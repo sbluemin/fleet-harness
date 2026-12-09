@@ -483,12 +483,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   /** 드로어 2샷 기본 FOV(°)와 그 FOV의 거리 1당 가로 반폭(투영 맞춤 기준). */
   const DRAWER_BASE_FOV = 44;
   /** 드로어 2샷이 가시 영역에 다 들어오지 않을 때 넓힐 수 있는 최대 FOV(°). */
-  const DRAWER_MAX_FIT_FOV = 62;
+  const DRAWER_MAX_FIT_FOV = 68;
   /** 가시 영역 양쪽 안전 여백(NDC, 1280폭에서 약 32px). */
   const DRAWER_FIT_MARGIN_NDC = 0.05;
-  /** 투영 맞춤 대상 몸 반폭(world unit): 사령관(새싹·말풍선 앵커 포함)·제독(모자 챙 포함). */
+  /** 투영 맞춤 대상 몸 반폭(world unit): 사령관(새싹·말풍선 앵커 포함)·제독(모자 챙·망토 포함). */
   const DRAWER_FIT_ACTOR_RADIUS = 0.8;
-  const DRAWER_FIT_PLAYER_RADIUS = 0.72;
+  const DRAWER_FIT_PLAYER_RADIUS = 0.78;
   /** 세로 맞춤: 몸 중심(맞춤 기준 y) 대비 아래(허리)·위(새싹/모자 꼭대기) 높이와 위아래 안전 여백(NDC). */
   const DRAWER_FIT_ACTOR_BELOW = 0.65;
   const DRAWER_FIT_ACTOR_ABOVE = 0.95;
@@ -515,12 +515,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let drawerResolvedCenterNdc = Number.NaN;
   let drawerResolvedIsNear = false;
   const DRAWER_FIT_SHIFT_DEADBAND = 0.04;
+  const DRAWER_FIT_TIER_YAW = new Float64Array(3);
+  const DRAWER_FIT_TIER_DIST = new Float64Array(3);
+  const DRAWER_FIT_TIER_PITCH = new Float64Array(3);
+  const DRAWER_FIT_TIER_SCORE = new Float64Array(3);
   const DRAWER_TIER_YAW = new Float64Array(3);
   const DRAWER_TIER_DIST = new Float64Array(3);
   const DRAWER_TIER_PITCH = new Float64Array(3);
   const DRAWER_TIER_SCORE = new Float64Array(3);
-  const DRAWER_FIT_LATS = new Float64Array(8);
-  const DRAWER_FIT_DEPTHS = new Float64Array(8);
+  const DRAWER_FIT_LATS = new Float64Array(4);
+  const DRAWER_FIT_DEPTHS = new Float64Array(4);
+  const DRAWER_FIT_RADII = new Float64Array(4);
   let customizerFaceTargetYaw: number | null = null;
   let prevCustomizerTargetId: string | null = null;
   let photoFovOverride: number | null = null;
@@ -550,8 +555,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     -0.72, -0.58, -0.88, -1.02, -0.46,
     1.25, -1.25, 1.6, -1.6, 2.2, -2.2, Math.PI,
   ] as const;
-  // 드로어 2샷 거리·피치 패스. 낮은 피치에서 모두 막히면(건물로 둘러싸인 T4·T5 안뜰) 더 높은 피치로 둘레 벽 위를 넘겨 본다.
-  // 마지막 [7.2, 0.78]은 카메라를 약 6m(T4 지붕선 위)로 올려 반경 5~6u 안뜰에서도 두 몸을 다 담는 내려다보기 3/4 구도다.
+  // 드로어 2샷 거리·피치 패스. 낮은 피치에서 모두 막히면(건물로 둘러싸인 T4·T5 안뜰·담장 인접) 더 높은 피치로 둘레 벽 위를 넘겨 본다.
+  // 끝쪽 [8.8, 0.78]·[10.2, 0.88]은 T5 지붕선 위까지 올려 좁은 가시 영역에서도 두 몸이 서랍 오른쪽에 온전히 들어오게 한다.
   const DRAWER_VIEW_PASSES: ReadonlyArray<readonly [number, number]> = [
     [9.0, 0.30],
     [7.4, 0.38],
@@ -559,6 +564,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     [7.6, 0.54],
     [6.6, 0.64],
     [7.2, 0.78],
+    [8.8, 0.78],
+    [10.2, 0.88],
   ];
   const FOCUS_YAW_OFFSETS_CUSTOMIZER = [0, 0.62, -0.62, 1.25, -1.25, 1.95, -1.95, Math.PI] as const;
   const FOCUS_YAW_OFFSETS_DISTRICT = [0, -0.44, 0.44, -0.92, 0.92, -1.48, 1.48, Math.PI] as const;
@@ -746,6 +753,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let lastFocusClearOccVersion = -1;
   let lastFocusClearOccRef: readonly CameraOccluder[] | null = null;
   let lastFocusClearOccLen = -1;
+  let lastFocusClearDrawerCenterNdc = Number.NaN;
+  let lastFocusClearAspect = Number.NaN;
 
   // update() 호출 중 호이스팅된 차폐 헬퍼들이 공유하는 현재 프레임 입력 참조 (프레임당 0 클로저 할당)
   let curUpdateOpts!: Parameters<PlayerAndCameraController["update"]>[0];
@@ -1140,12 +1149,22 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     const fwdZ = -cy * cp;
     const rightX = cy;
     const rightZ = -sy;
-    const bandL = Math.min(0.6, 2 * Math.max(0, drawerScreenCenterNdc) - 1 + DRAWER_FIT_MARGIN_NDC);
-    const bandR = 1 - DRAWER_FIT_MARGIN_NDC;
+    const leftDrawer = drawerScreenCenterNdc >= 0;
+    const drawerEdgeNdc = leftDrawer
+      ? (drawerScreenCenterNdc > 0 ? 2 * drawerScreenCenterNdc - 1 : -1)
+      : (2 * drawerScreenCenterNdc + 1);
+    const visibleSpanNdc = leftDrawer ? Math.max(0.16, 1 - drawerEdgeNdc) : Math.max(0.16, drawerEdgeNdc + 1);
+    const marginNdc = Math.min(DRAWER_FIT_MARGIN_NDC, Math.max(0.02, visibleSpanNdc * 0.12));
+    const bandL = leftDrawer
+      ? Math.min(1 - marginNdc - 0.12, drawerEdgeNdc + marginNdc)
+      : -1 + marginNdc;
+    const bandR = leftDrawer
+      ? 1 - marginNdc
+      : Math.max(bandL + 0.12, drawerEdgeNdc - marginNdc);
     const k0 = drawerBaseHalfWidthPerDist;
-    // 몸 모서리 점: 사령관·제독 각각 아래(허리)·위(꼭대기) 높이의 좌·우 (lat0, depth).
+    // 몸 모서리 점: 사령관·제독 각각 아래(허리)·위(꼭대기) 높이의 좌·우 (lat0, depth, radius).
     // 피치가 있으면 같은 몸이라도 높이마다 깊이가 달라 가로 투영이 달라지므로 위아래 모두 넣는다.
-    // 사령관 점이 항상 앞쪽(0~3)에 온다(맞춤 불가 시 사령관 우선 보장에 쓴다).
+    // 사령관 점이 항상 앞쪽(0~3)에 온다(맞춤 불가 시 사령관·경계 우선 보장에 쓴다).
     let n = pushDrawerFitPoint(0, actorX - camX, actorY - DRAWER_FIT_ACTOR_BELOW - camY, actorZ - camZ, fwdX, fwdY, fwdZ, rightX, rightZ, DRAWER_FIT_ACTOR_RADIUS);
     n = pushDrawerFitPoint(n, actorX - camX, actorY + DRAWER_FIT_ACTOR_ABOVE - camY, actorZ - camZ, fwdX, fwdY, fwdZ, rightX, rightZ, DRAWER_FIT_ACTOR_RADIUS);
     const actorPointCount = n;
@@ -1153,17 +1172,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       n = pushDrawerFitPoint(n, playerX - camX, playerY - DRAWER_FIT_PLAYER_BELOW - camY, playerZ - camZ, fwdX, fwdY, fwdZ, rightX, rightZ, DRAWER_FIT_PLAYER_RADIUS);
       n = pushDrawerFitPoint(n, playerX - camX, playerY + DRAWER_FIT_PLAYER_ABOVE - camY, playerZ - camZ, fwdX, fwdY, fwdZ, rightX, rightZ, DRAWER_FIT_PLAYER_RADIUS);
     }
+    const expectedPoints = includePlayer ? 4 : 2;
     const lats = DRAWER_FIT_LATS;
     const depths = DRAWER_FIT_DEPTHS;
+    const radii = DRAWER_FIT_RADII;
     if (n === 0) {
       out.shift = drawerLateralShift(d);
       out.k = k0;
-      out.feasible = true;
+      out.feasible = false;
       return out;
     }
-    // 필요한 최소 k: 모든 (i, j) 쌍에서 lat_i − lat_j ≤ k · (R·depth_i − L·depth_j)
+    // 원기둥 실루엣 투영 보정: 중심 (lat, depth)에서 반경 r인 원기둥이 NDC 선 B를 넘지 않으려면
+    // (lat − Δ) − B·k·depth ≥ r·√(1 + (B·k)²) (좌경계) / ≤ −r·√(1 + (B·k)²) (우경계).
+    const kMax = Math.tan((DRAWER_MAX_FIT_FOV * Math.PI) / 360) * drawerAspect;
+    // 필요한 최소 k: 모든 (i, j) 쌍에서 (lat_i + r_i·secR) − (lat_j − r_j·secL) ≤ k · (R·depth_i − L·depth_j).
+    // secL/secR은 실제 k가 커질수록 커지므로 보수적 상한(k0..kMax 중간)으로 1차 kReq를 구하고 1회 정제한다.
     let kReq = k0;
-    let feasible = true;
+    let feasible = n === expectedPoints;
     // 세로: 카메라가 바짝 당겨져 가까운 제독이 거대해지면 화면 아래로 잘린다. 몸 위아래 끝이 세로 NDC 안에 오도록 k 하한을 더한다
     // (세로 반폭 계수 = k / aspect, 가로 이동과 무관). 카메라 up = right × forward = (−sy·sp, cp, −cy·sp).
     {
@@ -1183,29 +1208,37 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         );
       }
     }
-    for (let i = 0; i < n; i += 1) {
-      for (let j = 0; j < n; j += 1) {
-        const du = lats[i]! - lats[j]!;
-        if (du <= 0) continue;
-        const denom = bandR * depths[i]! - bandL * depths[j]!;
-        if (denom <= 1e-4) {
-          feasible = false;
-          continue;
+    for (let iter = 0; iter < 3; iter += 1) {
+      const kEst = Math.min(kMax, kReq);
+      const secL = Math.hypot(1, bandL * kEst);
+      const secR = Math.hypot(1, bandR * kEst);
+      for (let i = 0; i < n; i += 1) {
+        const rightEdgeI = lats[i]! + radii[i]! * secR;
+        for (let j = 0; j < n; j += 1) {
+          const leftEdgeJ = lats[j]! - radii[j]! * secL;
+          const du = rightEdgeI - leftEdgeJ;
+          if (du <= 0) continue;
+          const denom = bandR * depths[i]! - bandL * depths[j]!;
+          if (denom <= 1e-4) {
+            feasible = false;
+            continue;
+          }
+          const kNeed = du / denom;
+          if (kNeed > kReq) kReq = kNeed;
         }
-        const kNeed = du / denom;
-        if (kNeed > kReq) kReq = kNeed;
       }
     }
-    const kMax = Math.tan((DRAWER_MAX_FIT_FOV * Math.PI) / 360) * drawerAspect;
     if (kReq > kMax) {
       kReq = kMax;
       feasible = false;
     }
+    const secLFinal = Math.hypot(1, bandL * kReq);
+    const secRFinal = Math.hypot(1, bandR * kReq);
     let lo = Number.NEGATIVE_INFINITY;
     let hi = Number.POSITIVE_INFINITY;
     for (let i = 0; i < n; i += 1) {
-      const lowBound = lats[i]! - bandR * depths[i]! * kReq;
-      const highBound = lats[i]! - bandL * depths[i]! * kReq;
+      const lowBound = lats[i]! + radii[i]! * secRFinal - bandR * depths[i]! * kReq;
+      const highBound = lats[i]! - radii[i]! * secLFinal - bandL * depths[i]! * kReq;
       if (lowBound > lo) lo = lowBound;
       if (highBound < hi) hi = highBound;
     }
@@ -1213,18 +1246,36 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     let shift = (lo + hi) * 0.5;
     const fits = feasible && lo <= hi + 1e-6;
     if (!fits) {
-      // 스프링암이 아주 가깝게 당겨져 FOV 상한으로도 두 몸이 다 들어가지 않으면 사령관 점들을 우선 보장하고,
-      // 그 범위 안에서 2샷 절충 위치에 가장 가깝게 둔다(제독은 드로어 쪽으로 일부 잘릴 수 있다).
-      let actorLo = Number.NEGATIVE_INFINITY;
-      let actorHi = Number.POSITIVE_INFINITY;
-      for (let i = 0; i < actorPointCount; i += 1) {
-        actorLo = Math.max(actorLo, lats[i]! - bandR * depths[i]! * kReq);
-        actorHi = Math.min(actorHi, lats[i]! - bandL * depths[i]! * kReq);
+      // FOV 상한으로도 기본 여백 안에 다 들어가지 않으면, 뷰포트 반대쪽 여백을 최소화(0.015)해서라도
+      // 드로어 경계(hardBandL/R) 안쪽으로 제독·사령관이 침범하지 않도록 먼저 보장한다.
+      const hardBandL = leftDrawer
+        ? (drawerScreenCenterNdc > 0 ? Math.min(0.96, drawerEdgeNdc + 0.015) : -0.985)
+        : -0.985;
+      const hardBandR = leftDrawer
+        ? 0.985
+        : Math.max(-0.96, drawerEdgeNdc - 0.015);
+      const secHardL = Math.hypot(1, hardBandL * kReq);
+      const secHardR = Math.hypot(1, hardBandR * kReq);
+      let allHardLo = Number.NEGATIVE_INFINITY;
+      let allHardHi = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < n; i += 1) {
+        allHardLo = Math.max(allHardLo, lats[i]! + radii[i]! * secHardR - hardBandR * depths[i]! * kReq);
+        allHardHi = Math.min(allHardHi, lats[i]! - radii[i]! * secHardL - hardBandL * depths[i]! * kReq);
       }
-      if (actorPointCount > 0) {
-        // 사령관 혼자서도 FOV 상한에 다 들어가지 않을 만큼 가까우면(구간이 빔) 사령관 몸을 가시 영역 가운데에 둔다
-        // (제독 쪽 절충으로 사령관이 드로어 경계 왼쪽으로 넘어가지 않게).
-        shift = actorLo <= actorHi ? Math.max(actorLo, Math.min(actorHi, shift)) : (actorLo + actorHi) * 0.5;
+      if (allHardLo <= allHardHi + 1e-6) {
+        shift = Math.max(allHardLo, Math.min(allHardHi, shift));
+      } else if (actorPointCount > 0) {
+        let actorHardLo = Number.NEGATIVE_INFINITY;
+        let actorHardHi = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < actorPointCount; i += 1) {
+          actorHardLo = Math.max(actorHardLo, lats[i]! + radii[i]! * secHardR - hardBandR * depths[i]! * kReq);
+          actorHardHi = Math.min(actorHardHi, lats[i]! - radii[i]! * secHardL - hardBandL * depths[i]! * kReq);
+        }
+        // 드로어 경계 쪽을 최우선으로 밀어 제독 침범을 최소화하되 사령관은 가시 영역에 남긴다.
+        const drawerTarget = leftDrawer ? allHardHi : allHardLo;
+        shift = actorHardLo <= actorHardHi
+          ? Math.max(actorHardLo, Math.min(actorHardHi, drawerTarget))
+          : (actorHardLo + actorHardHi) * 0.5;
       }
     }
     out.shift = shift;
@@ -1251,7 +1302,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     return (drawerAspect * Math.abs(up)) / ((1 - DRAWER_FIT_MARGIN_V_NDC) * depth);
   }
 
-  /** 투영 맞춤 점(좌·우 가장자리) 2개를 `DRAWER_FIT_LATS/DEPTHS[n..n+1]`에 기록하고 다음 인덱스를 돌려준다(0-GC). */
+  /** 투영 맞춤 중심점(반경 포함)을 `DRAWER_FIT_LATS/DEPTHS/RADII[n]`에 기록하고 다음 인덱스를 돌려준다(0-GC). */
   function pushDrawerFitPoint(
     n: number,
     vx: number,
@@ -1267,11 +1318,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     const depth = vx * fwdX + vy * fwdY + vz * fwdZ;
     if (depth < 0.6) return n;
     const lat = vx * rightX + vz * rightZ;
-    DRAWER_FIT_LATS[n] = lat - radius;
+    DRAWER_FIT_LATS[n] = lat;
     DRAWER_FIT_DEPTHS[n] = depth;
-    DRAWER_FIT_LATS[n + 1] = lat + radius;
-    DRAWER_FIT_DEPTHS[n + 1] = depth;
-    return n + 2;
+    DRAWER_FIT_RADII[n] = radius;
+    return n + 1;
   }
 
   /** 투영 맞춤에 필요한 FOV(°). */
@@ -1420,8 +1470,14 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     let bestDist = 7.4;
     let bestPitch = 0.38;
     let bestScore = -1;
-    // 얼굴 방향 계층별(0 정면/3/4 · 1 옆모습 · 2 뒤통수) 최선 후보. 시선이 충분히 열린(acceptable) 후보가 있는
-    // 가장 앞 계층을 고른다 → 정면 후보가 하나라도 쓸 만하면 옆모습·뒤통수가 점수로 이기지 못한다.
+    // 얼굴 방향 계층별(0 정면/3/4 · 1 옆모습 · 2 뒤통수) 최선 후보.
+    // 두 몸이 드로어 오른쪽에 온전히 들어오는(`bothFit`) 후보 계층을 먼저 채택해,
+    // 제독이 드로어 뒤로 잘리는 정면 후보가 온전한 옆모습·상단 후보를 밀어내지 않게 한다.
+    const fitTierYaw = DRAWER_FIT_TIER_YAW;
+    const fitTierDist = DRAWER_FIT_TIER_DIST;
+    const fitTierPitch = DRAWER_FIT_TIER_PITCH;
+    const fitTierScore = DRAWER_FIT_TIER_SCORE;
+    fitTierScore.fill(-1);
     const tierYaw = DRAWER_TIER_YAW;
     const tierDist = DRAWER_TIER_DIST;
     const tierPitch = DRAWER_TIER_PITCH;
@@ -1457,12 +1513,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           isNear,
         );
         // 2) 런타임 스프링암과 같은 기준(정적 메시·실린더, foliage 제외)으로 타깃→카메라 축이 실제로 닿는 거리를 잰다.
-        //    벽에 막혀 당겨질 후보는 그 당겨진 거리에서 다시 맞춰 보고 평가한다(후보 채택 후 카메라가 벽에 밀려 잘리는 것을 막는다).
+        //    벽에 막혀 당겨질 후보는 그 당겨진 거리에서 다시 맞추고, 새 이동 타깃의 스프링암 거리까지 1회 재확인한다.
         const cp0 = Math.cos(passPitch);
         const reachTx = midX + Math.cos(candYaw) * fit.shift;
         const reachTz = midZ - Math.sin(candYaw) * fit.shift;
         const armClear = measureYawClearance(candYaw, passPitch, reachTx, midY, reachTz, passDist, undefined, false);
-        const reach = Math.max(MIN_SPRING_ARM_DIST, Math.min(passDist, armClear));
+        let reach = Math.max(MIN_SPRING_ARM_DIST, Math.min(passDist, armClear));
         if (reach < passDist - 0.3 && cp0 > 0) {
           fit = solveDrawerTwoShotFit(
             candYaw,
@@ -1479,6 +1535,28 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             playerZ,
             isNear,
           );
+          const reachTx2 = midX + Math.cos(candYaw) * fit.shift;
+          const reachTz2 = midZ - Math.sin(candYaw) * fit.shift;
+          const armClear2 = measureYawClearance(candYaw, passPitch, reachTx2, midY, reachTz2, passDist, undefined, false);
+          const reach2 = Math.max(MIN_SPRING_ARM_DIST, Math.min(passDist, armClear2));
+          if (reach2 < reach - 0.25) {
+            reach = reach2;
+            fit = solveDrawerTwoShotFit(
+              candYaw,
+              passPitch,
+              reach,
+              midX,
+              midY,
+              midZ,
+              focusX,
+              focusY - 0.2,
+              focusZ,
+              playerX,
+              midY - 0.2,
+              playerZ,
+              isNear,
+            );
+          }
         }
         const latShift = fit.shift;
         const bothFit = fit.feasible;
@@ -1512,16 +1590,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           ? (absOffset <= 1.15 ? 0 : absOffset <= 1.65 ? 1 : 2)
           : (absOffset > 1.9 ? 2 : 0);
         const facingPenalty = facingTier === 0 ? 1.0 : facingTier === 1 ? 0.55 : 0.25;
-        if (clear >= clearThreshold && facingTier === 0 && fitPenalty === 1.0) {
+        if (clear >= clearThreshold && facingTier === 0 && fitPenalty === 1.0 && bothFit) {
           return { yaw: candYaw, dist: passDist, pitch: passPitch };
         }
+        const candDist = Math.max(5.4, Math.min(passDist, clear));
         // 계층 안 순위: 시선 여유 × 맞춤 감점. 시선이 거리의 60% 이상 열려야 계층 대표로 인정한다.
         if (clear >= reach * 0.6) {
           const tierCandScore = clear * fitPenalty;
+          if (bothFit && tierCandScore > fitTierScore[facingTier]!) {
+            fitTierScore[facingTier] = tierCandScore;
+            fitTierYaw[facingTier] = candYaw;
+            fitTierDist[facingTier] = candDist;
+            fitTierPitch[facingTier] = passPitch;
+          }
           if (tierCandScore > tierScore[facingTier]!) {
             tierScore[facingTier] = tierCandScore;
             tierYaw[facingTier] = candYaw;
-            tierDist[facingTier] = Math.max(5.4, Math.min(passDist, clear));
+            tierDist[facingTier] = candDist;
             tierPitch[facingTier] = passPitch;
           }
         }
@@ -1529,9 +1614,14 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (score > bestScore) {
           bestScore = score;
           bestYaw = candYaw;
-          bestDist = Math.max(5.4, Math.min(passDist, clear));
+          bestDist = candDist;
           bestPitch = passPitch;
         }
+      }
+    }
+    for (let t = 0; t < 3; t += 1) {
+      if (fitTierScore[t]! >= 0) {
+        return { yaw: fitTierYaw[t]!, dist: fitTierDist[t]!, pitch: fitTierPitch[t]! };
       }
     }
     for (let t = 0; t < 3; t += 1) {
@@ -3052,7 +3142,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       {
         const centerX = opts.focusScreenCenterX;
         drawerScreenCenterNdc = typeof centerX === "number" && Number.isFinite(centerX)
-          ? Math.max(-0.85, Math.min(0.85, centerX))
+          ? Math.max(-0.90, Math.min(0.90, centerX))
           : 0;
         const aspect = opts.camera.aspect > 0 && Number.isFinite(opts.camera.aspect) ? opts.camera.aspect : 16 / 9;
         drawerViewHalfWidthPerDist = Math.tan((DRAWER_BASE_FOV * Math.PI) / 360) * aspect;
@@ -3265,8 +3355,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         drawerFraming
         && focusFraming === prevFocusFraming
         && !focusActorJumped
-        && Number.isFinite(drawerResolvedCenterNdc)
-        && (Math.abs(drawerScreenCenterNdc - drawerResolvedCenterNdc) > 0.05 || drawerIsNearNow !== drawerResolvedIsNear);
+        && (
+          !Number.isFinite(drawerResolvedCenterNdc)
+          || Math.abs(drawerScreenCenterNdc - drawerResolvedCenterNdc) > 0.02
+          || drawerIsNearNow !== drawerResolvedIsNear
+        );
       if (focusFraming !== prevFocusFraming || focusActorJumped || drawerResolveStale) {
         if (drawerFraming && opts.focusActorPos) {
           const isNear = drawerIsNearNow;
@@ -4215,7 +4308,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             && Math.abs(focusSubjY - lastFocusClearSubjY) < 1e-4
             && Math.abs(focusSubjZ - lastFocusClearSubjZ) < 1e-4
             && Math.abs(player.x - lastFocusClearPlayerX) < 1e-4
-            && Math.abs(player.z - lastFocusClearPlayerZ) < 1e-4;
+            && Math.abs(player.z - lastFocusClearPlayerZ) < 1e-4
+            && Math.abs(drawerScreenCenterNdc - lastFocusClearDrawerCenterNdc) < 1e-3
+            && Math.abs(drawerAspect - lastFocusClearAspect) < 1e-3;
           if (!canReuseFocusClear) {
             let customizerFoliageBlocked = false;
             if (focusClearMode === 2) {
@@ -4263,12 +4358,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 player.x,
                 player.z,
               ) < effDist * 0.85;
-              // 스프링암이 실제로 당긴 거리에서 두 몸이 가시 영역에 다 들어오지 않으면(벽에 박힌 근접) 막힌 것으로 보고 다시 푼다.
-              if (!drawerActorBlocked && minAllowedDist < effDist - 0.3) {
+              // 실제 정착 거리에서 두 몸이 드로어 오른쪽 가시 영역에 다 들어오지 않으면 막힌 것으로 보고 다시 푼다.
+              if (!drawerActorBlocked) {
+                const checkDist = Math.min(effDist, minAllowedDist);
                 drawerActorBlocked = !solveDrawerTwoShotFit(
                   effYaw,
                   effPitch,
-                  minAllowedDist,
+                  checkDist,
                   midX,
                   midY,
                   midZ,
@@ -4306,7 +4402,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                   player.x,
                   player.z,
                 );
-                if (Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12 || Math.abs(resolved.dist - drawerResolvedDist) > 0.4) {
+                if (
+                  Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12
+                  || Math.abs(resolved.dist - drawerResolvedDist) > 0.4
+                  || Math.abs(resolved.pitch - drawerResolvedPitch) > 0.08
+                ) {
                   autoDialogueYaw = resolved.yaw;
                   drawerResolvedDist = resolved.dist;
                   drawerResolvedPitch = resolved.pitch;
@@ -4346,6 +4446,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             lastFocusClearOccVersion = occCacheVersion;
             lastFocusClearOccRef = curOccRef;
             lastFocusClearOccLen = curOccLen;
+            lastFocusClearDrawerCenterNdc = drawerScreenCenterNdc;
+            lastFocusClearAspect = drawerAspect;
           }
         } else {
           lastFocusClearValid = false;
