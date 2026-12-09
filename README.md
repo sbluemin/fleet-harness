@@ -122,11 +122,11 @@ Every Commodore builds a structured **Neural Map** across branches, topics, and 
 
 **TaskForce** is now generally available—no experimental switch required. Put several Commodores into one room whenever architecture, releases, or cross-repo changes span multiple Theaters.
 
-- **Full-Width Collaboration:** Discussion settings, members, and activity open from sleek cards without narrowing the conversation stream.
+- **Full-Width Collaboration:** Discussion settings and members open from sleek cards without narrowing the conversation stream.
 - **Theater-Grounded Consensus to Action:** Each Commodore responds from its own project folders and shared images; once you steer the decision, turn the conclusion directly into Objectives right from the room.
 
 <p align="center">
-  <img src=".github/taskforce.webp" alt="TaskForce decision room with multiple Commodores collaborating in a full-width conversation, card-based member and activity controls, and an Objective created directly from the discussion" width="100%" />
+  <img src=".github/taskforce.webp" alt="TaskForce decision room with multiple Commodores collaborating in a full-width conversation, card-based discussion settings and member controls, and an Objective created directly from the discussion" width="100%" />
 </p>
 
 ### 6. Fleet Browser & Multi-Agent Computer Use
