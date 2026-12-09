@@ -20,7 +20,7 @@ Defaults: base `canary`, merge `squash`, `auto_merge=true`. The base is always `
 | New commit, push, PR creation, changelog classification | [Publishing](references/publishing.md) |
 | Review start/resume, feedback application, final audit | [Judgment](references/judgment.md) |
 | Review-route selection, Codex activation and signal wait | [Review wait](references/review-wait.md) |
-| Final audit, canary-only CI pre-check, base integration, merge, post-merge `canary` CI, cleanup | [Merge and cleanup](references/merge-and-cleanup.md) |
+| Final audit, base integration, required PR checks, merge, cleanup | [Merge and cleanup](references/merge-and-cleanup.md) |
 
 ## Core contracts
 
@@ -48,6 +48,6 @@ When a review or CI wait is needed, use a signal-driven background task. Report 
 
 Record `FINAL_AUDIT_BASE` and re-check mergeability immediately before merging. Rebase only for a confirmed merge conflict, using `rebase-on-canary` and an authorized **head-only** `--force-with-lease`; repeat validation, audit and remote checks afterward.
 
-Merge also requires the re-check evidence when the gate in [Merge and cleanup](references/merge-and-cleanup.md) applies. Inside an objective, the Commander performs that gate's (b) and the Commodore evaluates the result; never enlist or assign members to review or re-check. Merge only through `gh pr merge`. Never use `--admin`, protected-branch direct pushes, or required-check bypasses. Green PR checks do not cover jobs that run only on a `canary` push: cover them locally before merge, and after merge watch the merge commit's `canary` runs to completion, as [Merge and cleanup](references/merge-and-cleanup.md) describes. Confirm actual `MERGED` state before cleaning the owned head worktree through `git-worktree`. Preserve draft/blocked/unmerged work.
+Merge also requires the re-check evidence when the gate in [Merge and cleanup](references/merge-and-cleanup.md) applies. Inside an objective, the Commander performs that gate's (b) and the Commodore evaluates the result; never enlist or assign members to review or re-check. Merge only through `gh pr merge`. Never use `--admin`, protected-branch direct pushes, or required-check bypasses. Keep change-specific verification and require every required PR check to succeed for the proposed head. Full `canary` CI and release gates still run under their own rules; rely on the shared canary failure notification rather than starting a separate post-merge watcher. Confirm actual `MERGED` state before cleaning the owned head worktree through `git-worktree`. Preserve draft/blocked/unmerged work.
 
 Report PR URL/head/base, frozen SHAs/final audit, FIX/DECLINE/DEFER, commits/push targets, validation, review termination basis, merge SHA or unmerged reason, stopped waits, and cleanup. The host owns title/body/changelog/final-report synthesis.
