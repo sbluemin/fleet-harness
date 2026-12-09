@@ -167,6 +167,7 @@ import { WorldChatLog, WorldSpeechSync } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
 import { WorldDistrictInspector, type WorldDistrictLinkedObjective, type WorldDistrictOrderInput } from "./world-district-inspector.js";
 import { WorldDistrictQuickMenu } from "./world-district-quick-menu.js";
+import { WORLD_DRAWER_EDGE_VAR } from "./world-drawer-resize.js";
 import { WorldFocusTimer } from "./world-focus-timer.js";
 import {
   computeWorldRecapDeltas,
@@ -1547,6 +1548,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         getFuzz: deps.getAvatarFuzz,
         isReducedMotion: deps.isReducedMotion,
         isLowerUnfocusedFrameRate: deps.isLowerUnfocusedFrameRate,
+        // 열린 좌측 드로어가 루트 인라인 스타일에 싣는 오른쪽 경계(px)를 매 프레임 계산 없이 그대로 읽는다.
+        getDrawerEdgePx: () => {
+          const raw = rootRef.current?.style.getPropertyValue(WORLD_DRAWER_EDGE_VAR) ?? "";
+          const parsed = Number.parseFloat(raw);
+          return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+        },
         onNearActorChanged: (id) => setNearWorldActor(id),
         onOverviewAutoExit: () => setOverviewMode(false),
         onCampfireStandUp: () => setSittingAtCampfire(false),
@@ -4846,6 +4853,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [activeRoundtableLive, activeRoundtableTaskforceId, roundtableParticipants, store.lifecycle]);
 
   const panelMode = selectedActor !== null ? resolveDrawerMode(store.interactionMode) : null;
+  /** 좌측(사이드바 오른쪽) 풀하이트 인월드 드로어(사령관 작전 수첩·권한 승인·원탁 회의) 중 하나가 열려 있는지. */
+  const worldDrawerOpen = panelMode !== null || approvalDrawerOpen || roundtableMeetingOpen;
   const activeDrawerVillage = useMemo(() => {
     if (panelMode === null || !selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) {
       return null;
@@ -5130,7 +5139,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   return (
     <div
       ref={rootRef}
-      className={`the-world-root${isSuspended ? " is-suspended" : ""}${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${panelMode !== null || approvalDrawerOpen ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
+      className={`the-world-root${isSuspended ? " is-suspended" : ""}${store.lifecycle === "diving" ? " is-diving" : ""}${store.lifecycle === "diving" && store.resumeDive ? " is-resume-dive" : ""}${store.lifecycle === "escaping" ? " is-escaping" : ""}${store.photoMode ? " is-photo-mode" : ""}${store.cinemaMode ? " is-cinema-mode" : ""}${store.chatActive ? " is-chat-active" : ""}${worldDrawerOpen ? " is-drawer-open" : ""}${anyModalOpen ? " is-modal-open" : ""}`}
       data-world-lifecycle={store.lifecycle}
       data-sky-phase={hudSkyPhase}
       data-flying={store.overviewMode ? "true" : undefined}
@@ -5511,7 +5520,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               ) : null}
             </div>
           ) : null}
-          {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !roundtableMeetingOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
+          {/* 하단 중앙 도구모음 위 근접 독: 도구모음·단축키와 같이 광장 채팅 펼침(`chatActive`) 중에는 숨겨 좌하단 채팅 패널을 덮지 않는다. */}
+          {!store.photoMode && !store.cinemaMode && !store.overviewMode && !store.standupOpen && !store.chatActive && !worldDrawerOpen && !anyModalOpen && !pondViewOpen && store.interactionMode === "closed"
             && (showNearFieldReviewChip || showDockInteractPrompt) ? (
             <div className="the-world-proximity-dock">
               {showNearFieldReviewChip && nearFieldReviewTarget ? (
@@ -5797,7 +5807,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           ) : null}
           <WorldFocusTimer
             visible={store.sittingAtCampfire || store.cinemaMode || store.focusTimerOpen}
-            suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen}
+            suppressed={store.photoMode || anyModalOpen || store.interactionMode === "radial" || store.cinemaPickerOpen || worldDrawerOpen}
             cinemaMode={store.cinemaMode && !store.sittingAtCampfire}
             sittingAtCampfire={store.sittingAtCampfire}
             belowOnboardingHint={onboardingHintVisible}
@@ -5814,8 +5824,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             && !store.cinemaMode
             && !anyModalOpen
             && !pondViewOpen
-            && panelMode === null
-            && !roundtableMeetingOpen
+            && !worldDrawerOpen
             && store.interactionMode === "closed" ? (() => {
               const flag = store.operationFlag;
               const slotOffset = (onboardingHintVisible ? 1 : 0) + (focusTimerDocked ? 1 : 0);
@@ -5869,8 +5878,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             && !anyModalOpen
             && !pondViewOpen
             && !store.standupOpen
-            && panelMode === null
-            && !roundtableMeetingOpen
+            && !worldDrawerOpen
             && store.interactionMode === "closed" ? (() => {
               const slotOffset =
                 (onboardingHintVisible ? 1 : 0)

@@ -17,7 +17,7 @@ export interface WorldApprovalDrawerProps {
 }
 
 /**
- * 더 월드 우측 인월드 「권한 승인」 드로어.
+ * 더 월드 좌측(사이드바 오른쪽) 풀하이트 인월드 「권한 승인」 드로어.
  *
  * `.the-world-drawer` · `useWorldDrawerResize` · `usePopupDismiss`(Esc LIFO) 구조를 재사용해
  * 모든 대기 승인(`computer.use` · `commodore.description`)을 상세 정보와 함께 나열하고
@@ -68,7 +68,7 @@ export const WorldApprovalDrawer = memo(function WorldApprovalDrawer({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
-      {/* 좌측 경계 드래그 리사이즈 핸들 (더블클릭으로 기본 너비 복원) */}
+      {/* 우측(월드 쪽) 경계 드래그 리사이즈 핸들 — 오른쪽으로 끌거나 → 키로 넓힘 (더블클릭으로 기본 너비 복원) */}
       <div
         role="separator"
         aria-orientation="vertical"

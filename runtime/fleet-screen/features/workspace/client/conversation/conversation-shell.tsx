@@ -812,7 +812,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 
 /**
  * 더 월드 3D 초원 호스트 — 좌측 사이드바 아래까지 전체 폭으로 깔리고, 사이드바는 그 위에 왼쪽 끝에 붙은 리퀴드 글래스 오버레이로 선다.
- * 좌측 HUD·모달·우측 드로어 가시 폭 기준 인셋은 기존 사이드바 폭 상태(`insets.left`)를 `--world-sidebar-inset`으로 공유한다.
+ * 좌측 HUD·모달·좌측 드로어 시작선 기준 인셋은 기존 사이드바 폭 상태(`insets.left`)를 `--world-sidebar-inset`으로 공유한다.
  */
 export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInsets }) {
   const { theWorld } = useFeatureRegistry();

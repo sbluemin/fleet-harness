@@ -75,22 +75,42 @@ const CHAT_MAX_WIDTH = 1120;
 const CHAT_MIN_HEIGHT = 240;
 const CHAT_MAX_HEIGHT = 760;
 
-type ChatResizeMode = "left" | "right" | "top" | "top-left" | "top-right";
+/** 좌하단 고정(left: 사이드바 + 12px) 채팅이므로 좌측 가장자리는 고정이고 우측·상단·우상단 모서리만 크기를 바꾼다. */
+type ChatResizeMode = "right" | "top" | "top-right";
 
-function getStageSize(el: HTMLElement | null): { readonly width: number; readonly height: number } {
+/** 좌하단 채팅 좌측 여백(`--space-3`). */
+const CHAT_SHELL_LEFT_GAP = 12;
+/** 우하단 미니맵(136px + 우측 16px) + 채팅과의 간격 12px. 펼친 채팅의 우측 경계가 미니맵을 넘지 않게 한다. */
+const CHAT_MINIMAP_RESERVE = 164;
+
+function getStageSize(el: HTMLElement | null): {
+  readonly width: number;
+  readonly height: number;
+  readonly sidebarInset: number;
+} {
   const stage = el?.closest<HTMLElement>(".the-world-root") ?? null;
   if (stage && stage.clientWidth > 0 && stage.clientHeight > 0) {
-    return { width: stage.clientWidth, height: stage.clientHeight };
+    const parsedInset = typeof getComputedStyle === "function"
+      ? Number.parseFloat(getComputedStyle(stage).getPropertyValue("--world-sidebar-inset"))
+      : Number.NaN;
+    return {
+      width: stage.clientWidth,
+      height: stage.clientHeight,
+      sidebarInset: Number.isFinite(parsedInset) && parsedInset > 0 ? parsedInset : 0,
+    };
   }
-  if (typeof window === "undefined") return { width: 1440, height: 900 };
+  if (typeof window === "undefined") return { width: 1440, height: 900, sidebarInset: 0 };
   return {
     width: window.innerWidth || 1440,
     height: window.innerHeight || 900,
+    sidebarInset: 0,
   };
 }
 
-function clampChatWidth(width: number, stageWidth = getStageSize(null).width): number {
-  const maxAllowed = Math.min(CHAT_MAX_WIDTH, Math.max(CHAT_MIN_WIDTH, stageWidth - 32));
+/** 좌하단 고정 채팅 폭 상한: 사이드바 우측 + 12px에서 시작해 우하단 미니맵 앞까지. */
+function clampChatWidth(width: number, stageWidth = getStageSize(null).width, sidebarInset = 0): number {
+  const available = stageWidth - sidebarInset - CHAT_SHELL_LEFT_GAP - CHAT_MINIMAP_RESERVE;
+  const maxAllowed = Math.min(CHAT_MAX_WIDTH, Math.max(CHAT_MIN_WIDTH, available));
   return Math.round(Math.max(CHAT_MIN_WIDTH, Math.min(maxAllowed, width)));
 }
 
@@ -2278,7 +2298,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
 }));
 
 /**
- * 가운데 하단 MMORPG 스타일 앰비언트/확장 채팅·시스템 오버레이 + `@` 멘션 자동완성 + 「채팅 설정」 창.
+ * 좌하단(사이드바 우측) MMORPG 스타일 앰비언트/확장 채팅·시스템 오버레이 + `@` 멘션 자동완성 + 「채팅 설정」 창.
  *
  * - 기본 비활성(`store.chatActive === false`): 배경·헤더·레일·입력창을 숨기고 최근 5줄의
  *   투명 플로팅 로그(`pointer-events: none`)와 작은 `Enter` 활성화 트리거만 표시한다.
@@ -2842,9 +2862,8 @@ export const WorldChatLog = memo(function WorldChatLog({
     const startHeight = Math.round((panelRect?.height || fallbackHeight));
     const startX = event.clientX;
     const startY = event.clientY;
-    const resizeWidth = mode === "left" || mode === "right" || mode === "top-left" || mode === "top-right";
-    const resizeHeight = mode === "top" || mode === "top-left" || mode === "top-right";
-    const horizSign = mode === "left" || mode === "top-left" ? -1 : 1;
+    const resizeWidth = mode === "right" || mode === "top-right";
+    const resizeHeight = mode === "top" || mode === "top-right";
 
     let latestWidth = startWidth;
     let latestHeight = startHeight;
@@ -2857,8 +2876,8 @@ export const WorldChatLog = memo(function WorldChatLog({
       if (!moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
       moved = true;
       const stage = getStageSize(shellRef.current);
-      // 중앙 정렬(left: 50%; translateX(-50%))이므로 좌/우 경계 드래그는 2배 폭 증감으로 포인터와 테두리를 일치시킨다.
-      latestWidth = resizeWidth ? clampChatWidth(startWidth + dx * horizSign * 2, stage.width) : startWidth;
+      // 좌하단 고정(좌측 가장자리 불변)이므로 우측 경계 드래그는 포인터 이동량 1배로 폭을 바꾼다.
+      latestWidth = resizeWidth ? clampChatWidth(startWidth + dx, stage.width, stage.sidebarInset) : startWidth;
       latestHeight = resizeHeight ? clampChatHeight(startHeight - dy, stage.height) : startHeight;
       setResizeDraft({ width: latestWidth, height: latestHeight, mode });
     };
@@ -2905,13 +2924,12 @@ export const WorldChatLog = memo(function WorldChatLog({
       return;
     }
     const step = event.shiftKey ? 64 : 28;
-    const handlesWidth = mode === "left" || mode === "right" || mode === "top-left" || mode === "top-right";
-    const handlesHeight = mode === "top" || mode === "top-left" || mode === "top-right";
+    const handlesWidth = mode === "right" || mode === "top-right";
+    const handlesHeight = mode === "top" || mode === "top-right";
     let dw = 0;
     let dh = 0;
     if (handlesWidth && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-      const growRight = mode === "right" || mode === "top-right";
-      dw = event.key === "ArrowRight" ? (growRight ? step : -step) : (growRight ? -step : step);
+      dw = event.key === "ArrowRight" ? step : -step;
     } else if (handlesHeight && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       dh = event.key === "ArrowUp" ? step : -step;
     } else {
@@ -2923,7 +2941,7 @@ export const WorldChatLog = memo(function WorldChatLog({
     setPrefs((prev) => {
       const currentW = prev.customWidth ?? Math.round(panelRef.current?.getBoundingClientRect().width || CHAT_DEFAULT_WIDTH);
       const currentH = prev.customHeight ?? (prev.expanded ? CHAT_EXPANDED_HEIGHT : CHAT_DEFAULT_HEIGHT);
-      const nextWidth = dw !== 0 ? clampChatWidth(currentW + dw, stage.width) : prev.customWidth;
+      const nextWidth = dw !== 0 ? clampChatWidth(currentW + dw, stage.width, stage.sidebarInset) : prev.customWidth;
       const nextHeight = dh !== 0 ? clampChatHeight(currentH + dh, stage.height) : prev.customHeight;
       return {
         ...prev,
@@ -3094,23 +3112,6 @@ export const WorldChatLog = memo(function WorldChatLog({
               aria-valuenow={effectiveWidth ?? CHAT_DEFAULT_WIDTH}
               title={resizeHandleTitle}
               tabIndex={chatActive ? 0 : -1}
-              className={`the-world-chat-resize-edge is-left${resizeDraft?.mode === "left" ? " is-active" : ""}`}
-              onPointerDown={(e) => startChatResize("left", e)}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                resetChatSize();
-              }}
-              onKeyDown={(e) => handleChatResizeKeyDown("left", e)}
-            />
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={t("theWorld.chat.resizeWidthAria")}
-              aria-valuemin={CHAT_MIN_WIDTH}
-              aria-valuemax={CHAT_MAX_WIDTH}
-              aria-valuenow={effectiveWidth ?? CHAT_DEFAULT_WIDTH}
-              title={resizeHandleTitle}
-              tabIndex={chatActive ? 0 : -1}
               className={`the-world-chat-resize-edge is-right${resizeDraft?.mode === "right" ? " is-active" : ""}`}
               onPointerDown={(e) => startChatResize("right", e)}
               onDoubleClick={(e) => {
@@ -3118,19 +3119,6 @@ export const WorldChatLog = memo(function WorldChatLog({
                 resetChatSize();
               }}
               onKeyDown={(e) => handleChatResizeKeyDown("right", e)}
-            />
-            <div
-              role="separator"
-              aria-label={t("theWorld.chat.resizeCornerAria")}
-              title={resizeHandleTitle}
-              tabIndex={chatActive ? 0 : -1}
-              className={`the-world-chat-resize-corner is-top-left${resizeDraft?.mode === "top-left" ? " is-active" : ""}`}
-              onPointerDown={(e) => startChatResize("top-left", e)}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                resetChatSize();
-              }}
-              onKeyDown={(e) => handleChatResizeKeyDown("top-left", e)}
             />
             <div
               role="separator"
