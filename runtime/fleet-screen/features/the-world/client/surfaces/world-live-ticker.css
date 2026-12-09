@@ -46,29 +46,29 @@
   height: 5px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--world-hud-working-ink, var(--mongle-teal));
+  background: var(--world-hud-working-ink, var(--aurora-ink));
   animation: the-world-ticker-pulse 2.2s var(--ease-soft) infinite;
 }
 
 .the-world-work-ticker[data-tone="amber"] .the-world-work-ticker-dot {
-  background: color-mix(in oklch, var(--mongle-amber) 76%, var(--world-hud-ink, var(--text-primary)));
+  background: var(--world-ink-amber, var(--warn-ink));
 }
 
 .the-world-work-ticker[data-tone="cerulean"] .the-world-work-ticker-dot {
-  background: color-mix(in oklch, var(--mongle-cerulean) 74%, var(--world-hud-ink, var(--text-primary)));
+  background: var(--world-ink-cerulean, var(--aurora-ink));
 }
 
 .the-world-work-ticker .the-world-icon {
   flex-shrink: 0;
-  color: var(--world-hud-working-ink, var(--mongle-teal));
+  color: var(--world-hud-working-ink, var(--aurora-ink));
 }
 
 .the-world-work-ticker[data-tone="amber"] .the-world-icon {
-  color: color-mix(in oklch, var(--mongle-amber) 76%, var(--world-hud-ink, var(--text-primary)));
+  color: var(--world-ink-amber, var(--warn-ink));
 }
 
 .the-world-work-ticker[data-tone="cerulean"] .the-world-icon {
-  color: color-mix(in oklch, var(--mongle-cerulean) 74%, var(--world-hud-ink, var(--text-primary)));
+  color: var(--world-ink-cerulean, var(--aurora-ink));
 }
 
 .the-world-work-ticker-label {
