@@ -2,13 +2,36 @@ import { useLongPress } from "../../../../../features/workspace/client/long-pres
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";
 import { activityOf } from "../../../../../features/workspace/client/commander-tab/commander-sort.js";
 import { ClusterRowAvatar, ClusterRowProgress, clusterRowSummary, useClusterRowActivity, type SideBarRowItem } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
+import { theaterLabelOrNull } from "../../../../../features/commodore/client/theater-owner.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import { useConversationTime } from "./mobile-conversation-row.js";
+import { MobileIcon } from "./mobile-icons.js";
 import { MobileMarkedRow } from "./mobile-row-mark.js";
 import { setMobileDestination, setMobileReturnDestination } from "./mobile-store.js";
+import "./mobile-commander.css";
 
 type Leave = (run: () => void) => void;
+
+interface TheaterGroup {
+  readonly key: string;
+  readonly label: string | null;
+  readonly items: readonly SideBarRowItem[];
+}
+
+function groupRowsByTheater(sorted: readonly SideBarRowItem[]): readonly TheaterGroup[] {
+  const byKey = new Map<string, { readonly label: string | null; readonly items: SideBarRowItem[] }>();
+  for (const item of sorted) {
+    const theaterId = item.layout.cluster.theaterId;
+    const commodoreId = item.layout.cluster.commodoreId;
+    const label = theaterLabelOrNull(commodoreId, theaterId);
+    const key = theaterId || "__none__";
+    const existing = byKey.get(key);
+    if (existing) existing.items.push(item);
+    else byKey.set(key, { label, items: [item] });
+  }
+  return [...byKey.entries()].map(([key, value]) => ({ key, label: value.label, items: value.items }));
+}
 
 /** 행 탭 한 번으로 바로 세션(또는 미시작 목표)을 연다. 길게 누르면 이름 변경·보관 시트를 연다. */
 export function MobileCommanderList({ rows, leave, hasAttention }: {
@@ -20,15 +43,28 @@ export function MobileCommanderList({ rows, leave, hasAttention }: {
 }) {
   const t = useT();
   const { sorted } = rows;
+  const groups = groupRowsByTheater(sorted);
+  const showGroupLabels = groups.length > 1 || (groups.length === 1 && groups[0]!.label !== null);
   return (
     <section className="mobile-commander-list" aria-label={t("commanderTab.aria")}>
       <div className="mobile-commander-bar">
         <span>{t("commanderTab.count", { count: sorted.length })}</span>
       </div>
       {sorted.length === 0 && !hasAttention ? <p className="mobile-conv-empty-note">{t("mobile.commodore.sessions.empty")}</p> : null}
-      {sorted.length > 0 ? <ol className="mobile-commander-rows">
-        {sorted.map((item) => <CommanderRow key={item.layout.cluster.id} item={item} leave={leave} />)}
-      </ol> : null}
+      {groups.map((group) => (
+        <div key={group.key} className="mobile-commander-group">
+          {showGroupLabels && group.label ? (
+            <h3 className="mobile-commander-group-label">
+              <MobileIcon name="folder" size={14} />
+              <span>{group.label}</span>
+              {groups.length > 1 ? <span className="mobile-commander-group-count">{group.items.length}</span> : null}
+            </h3>
+          ) : null}
+          <ol className="mobile-commander-rows">
+            {group.items.map((item) => <CommanderRow key={item.layout.cluster.id} item={item} leave={leave} />)}
+          </ol>
+        </div>
+      ))}
     </section>
   );
 }
@@ -64,6 +100,7 @@ function CommanderRow({ item, leave }: { readonly item: SideBarRowItem; readonly
             <span className={`mobile-conv-state is-${row.personTurnAt !== undefined ? "awaiting" : state}`}>{conversationLine}</span>
           </span>
         </span>
+        <MobileIcon name="right" size={16} className="mobile-commander-caret" />
       </button>
     </MobileMarkedRow>
   </li>;

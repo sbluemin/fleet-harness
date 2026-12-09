@@ -1,7 +1,18 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 
-import { commodoreListLoaded, commodoreSectionLabel, useCommodoreList, useSidebarOrder } from "../../../../../features/commodore/client/commodore-list.js";
+import {
+  commodoreListLoaded,
+  commodoreSectionLabel,
+  readCommodoreList,
+  refreshCommodoreList,
+  selectMobileCommodore,
+  useCommodoreList,
+  useMobileCommodoreSelection,
+  useSidebarOrder,
+} from "../../../../../features/commodore/client/commodore-list.js";
+import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
+import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
@@ -19,10 +30,12 @@ import type { ObjectiveCluster } from "../../../../../features/objectives/shared
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
 import { useT } from "../../i18n/index.js";
+import { describeTheaterRegistrationError } from "../../integration/failure-notices.js";
 import { openConsoleSwitcher, useMobileAppearance } from "../../integration/mobile-appearance-store.js";
 import { focusObjective } from "../../integration/store.js";
 import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
 import type { ConsoleState } from "../../integration/types.js";
+import { getActiveServer } from "../../runtime/server-bucket.js";
 import {
   useOptionalActiveServerStore,
   useOptionalServerStores,
@@ -34,15 +47,18 @@ import { useRailEntries } from "../pane/pane-registry.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { useConversationTime } from "./mobile-conversation-row.js";
-import { attentionMovesFirst, entryIconOf, featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, mobilePluginRows, useMobileDestinationBindings } from "./mobile-destinations.js";
+import { attentionMovesFirst, entryIconOf, type MobileAttentionRow } from "./mobile-destinations.js";
+import { MobileFolderSheet } from "./mobile-folder-sheet.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMonogram } from "./mobile-monogram.js";
 import { MobileConsoleHomeList, openMobileHomeCommodore, useMobileHomeScrollRestore, useMobileRosterPoll } from "./mobile-consoles.js";
-import { MobileShortcutSheet } from "./mobile-shortcut-sheet.js";
+import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { useMobileUpdateReady } from "./mobile-update-sheet.js";
-import { openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileReturnDestination } from "./mobile-store.js";
+import { openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileReturnDestination } from "./mobile-store.js";
 import { CommodoreRowActions } from "./mobile-sheet-host.js";
+import { showMobileToast } from "./mobile-toast.js";
 import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
+import "./mobile-home.css";
 
 const HOME_ATTENTION_LIMIT = 3;
 const HOME_OBJECTIVE_CHIP_LIMIT = 3;
@@ -97,15 +113,22 @@ function liveCommodoreState(chips: readonly HomeObjectiveChip[]): MongleState {
   return "idle";
 }
 
+function attentionRowTitle(row: MobileAttentionRow): string {
+  if (row.kind === "objectiveRecord") return row.objectiveRecord.title;
+  if (row.kind === "approval") return row.title;
+  return row.item.title;
+}
+
 /**
- * 홈 — 통합 지휘 허브(메신저형). 머리(Console 전환 알약 · 설정 · +), 최상단 확인 필요 스트립,
- * 사령관 행(실시간 상태 아바타 · 이름 · 마지막 말), 아래 통합 독(보관함/바로가기 · 통합 검색).
+ * 사령관 홈 — 최상단 좌측 드로어 · 콘솔 전환 알약 · + 생성, 첨부 1 여백의 중심 히어로와 요약 카드,
+ * 사령관별 시어터 추가·탐색 및 목표 진입 목록. 하단 공용 세 탭은 `mobile-shell`이 그린다.
  */
 export function MobileHome({ state }: { readonly state: ConsoleState }) {
-  const t = useT();
+  const t = useT(true);
   const appearance = useMobileAppearance();
   const updateReady = useMobileUpdateReady();
   const commodores = useCommodoreList();
+  const selectedCommodoreId = useMobileCommodoreSelection();
   const sections = useCommodoreSidebarCommands();
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
@@ -114,10 +137,8 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const commandBoardEnabled = useCommandBoardEnabled();
   const attentionRows = useMobileAttentionRows();
   const bindings = useRailEntries();
-  const shownDestinations = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
-  const featured = featuredDestinationBinding(shownDestinations);
-  const extraShortcuts = shownDestinations.filter((binding) => binding !== featured && isChipDestination(binding)).length + mobilePluginRows(bindings).length;
-  // 아바타 상태에 반영할 진행·검토 중 목표를 사령관별로 모은다.
+
+  // 아바타 상태와 홈 요약 카드·사령관별 목표 칩에 쓸 진행·검토 중 목표를 모은다.
   const chipsByCommodore = useMemo(() => {
     const map = new Map<string, HomeObjectiveChip[]>();
     for (const cluster of clusters) {
@@ -133,6 +154,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
     }
     return map;
   }, [clusters, state]);
+
   // 사령관과 TF는 데스크톱 사이드바처럼 한 목록이다 — 서버가 내린 전체 순서로 섞고, 순위에 없는 행은 뒤에 붙는다.
   const faces = useMemo((): readonly HomeFace[] => {
     const rank = (id: string) => { const index = order.indexOf(id); return index === -1 ? order.length : index; };
@@ -171,6 +193,23 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
           : "reconnecting";
   const fallbackName = t("sidebar.commodore.fallback");
   const open = openMobileHomeCommodore;
+  const selectedCommodore = selectedCommodoreId
+    ? commodores.find((item) => item.commodoreId === selectedCommodoreId) ?? null
+    : null;
+  const selectedCommodoreName = selectedCommodore ? commodoreSectionLabel(selectedCommodore, fallbackName) : null;
+  const selectedChips = selectedCommodore ? (chipsByCommodore.get(selectedCommodore.commodoreId) ?? []) : [];
+
+  const allActiveChips = useMemo(() => {
+    if (selectedCommodore) {
+      const own = chipsByCommodore.get(selectedCommodore.commodoreId) ?? [];
+      if (own.length > 0) return own;
+    }
+    const merged: HomeObjectiveChip[] = [];
+    for (const list of chipsByCommodore.values()) merged.push(...list);
+    merged.sort((a, b) => chipRank(a.tone) - chipRank(b.tone) || (b.cluster.row?.activityAt ?? 0) - (a.cluster.row?.activityAt ?? 0));
+    return merged;
+  }, [chipsByCommodore, selectedCommodore]);
+
   // 머리는 목록 위에 떠 있다 — 목록이 그 높이(`--m-screen-head`)만큼 위를 비운다.
   const listRef = useRef<HTMLElement>(null);
   const headRef = useRef<HTMLElement>(null);
@@ -180,7 +219,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   useMobileRosterPoll();
   useMobileHomeScrollRestore(scrollRef);
 
-  const visibleAttention = attentionRows.slice(0, HOME_ATTENTION_LIMIT);
   const otherBadgeCount = hasMultiServer
     ? (otherAttention.urgentCount > 0 ? otherAttention.urgentCount : otherAttention.unreadCount)
     : 0;
@@ -192,9 +230,187 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
     ? `${t("mobile.home.consoleSwitchAria", { name: consoleName })} · ${otherBadgeAria}`
     : t("mobile.home.consoleSwitchAria", { name: consoleName });
 
+  const openAttentionRow = (row: MobileAttentionRow) => {
+    if (row.kind === "objectiveRecord") {
+      setMobileReturnDestination(null);
+      setMobileDestination({ kind: "home" });
+      focusObjective(row.objectiveRecord.id);
+      return;
+    }
+    if (row.kind === "approval") {
+      openApprovalList();
+      return;
+    }
+    setMobileReturnDestination(null);
+    if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId());
+    row.item.open();
+  };
+
+  const openObjectiveChip = (chip: HomeObjectiveChip, returnToCommodore: boolean) => {
+    const ownerId = chip.cluster.commodoreId ?? null;
+    if (ownerId) selectMobileCommodore(ownerId);
+    setMobileReturnDestination(returnToCommodore && ownerId ? { kind: "plugin", entryId: "commodore", params: { commodoreId: ownerId } } : null);
+    if (chip.cluster.root) {
+      setMobileDestination({ kind: "home" });
+      focusObjective(chip.cluster.root);
+      return;
+    }
+    chip.cluster.open?.();
+  };
+
+  const openTheaterExplorer = (commodore: ConsoleCommodoreSummary, theaterId: string) => {
+    setMobileReturnDestination(null);
+    selectMobileCommodore(commodore.commodoreId);
+    setMobileListTheater({ commodoreId: commodore.commodoreId, theaterId });
+    openCommodoreMobile("sessions", commodore.commodoreId, true);
+  };
+
+  const openAddTheaterForCommodore = (commodoreId: string) => {
+    pushMobileSheet({
+      kind: "custom",
+      render: (dismiss) => (
+        <MobileFolderSheet
+          onClose={dismiss}
+          onConfirm={(path) => {
+            dismiss();
+            const originServer = getActiveServer();
+            void (async () => {
+              try {
+                const theaterId = await addCommodoreTheaterFromPath(commodoreId, path, originServer);
+                if (!theaterId) return;
+                await refreshCommodoreList(originServer);
+                if (originServer !== null && getActiveServer() !== originServer) return;
+                selectMobileCommodore(commodoreId);
+                setMobileListTheater({ commodoreId, theaterId });
+                const label = readCommodoreList(originServer).find((row) => row.commodoreId === commodoreId)?.theaters.find((row) => row.theaterId === theaterId)?.label;
+                if (label) showMobileToast(t("mobile.toast.theaterAdded", { name: label }));
+              } catch (error) {
+                if (originServer === null || getActiveServer() === originServer) {
+                  showMobileToast(describeTheaterRegistrationError(error, t));
+                }
+              }
+            })();
+          }}
+        />
+      ),
+    });
+  };
+
+  const commodoreNameById = (commodoreId: string | undefined): string => {
+    if (!commodoreId) return fallbackName;
+    const found = commodores.find((item) => item.commodoreId === commodoreId);
+    return found ? commodoreSectionLabel(found, fallbackName) : fallbackName;
+  };
+
+  // 첨부 1 요약 카드: 실제 확인 필요 → 진행·검토 목표 → 지휘판 → 선택된 사령관 요약 순으로 1장을 올린다.
+  // 선택하지 않은 사령관에게 임의 발신하거나 자동 선택하지 않는다.
+  const topAttention = attentionRows[0] ?? null;
+  const remainingAttention = attentionRows.slice(1, HOME_ATTENTION_LIMIT + 1);
+  const topActiveChip = allActiveChips[0] ?? null;
+  let boardInSummary = false;
+  let summaryCard: ReactNode = null;
+
+  if (topAttention) {
+    summaryCard = (
+      <div className={`mobile-home-summary-wrap${attentionRows.length > 1 ? " has-stack" : ""}`}>
+        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openAttentionRow(topAttention)}>
+          <span className="mobile-home-summary-badge is-awaiting" aria-hidden="true">
+            {topAttention.kind === "plugin" ? entryIconOf(bindings, topAttention.entryId) : <MobileIcon name="target" size={20} />}
+          </span>
+          <span className="mobile-home-summary-copy">
+            <span className="mobile-home-summary-title">{attentionRowTitle(topAttention)}</span>
+            <span className="mobile-home-summary-sub"><AttentionReason row={topAttention} /></span>
+          </span>
+          {attentionRows.length > 1 ? <span className="mobile-home-summary-meta">{attentionRows.length}</span> : null}
+          <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+        </button>
+      </div>
+    );
+  } else if (topActiveChip) {
+    const ownerLabel = commodoreNameById(topActiveChip.cluster.commodoreId);
+    const subParts = [ownerLabel, topActiveChip.progress].filter(Boolean).join(" · ");
+    summaryCard = (
+      <div className={`mobile-home-summary-wrap${allActiveChips.length > 1 ? " has-stack" : ""}`}>
+        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openObjectiveChip(topActiveChip, true)}>
+          <span className={`mobile-home-summary-badge is-${topActiveChip.tone}`} aria-hidden="true">
+            <MobileIcon name="target" size={20} />
+          </span>
+          <span className="mobile-home-summary-copy">
+            <span className="mobile-home-summary-title">{topActiveChip.cluster.title}</span>
+            <span className="mobile-home-summary-sub">{subParts}</span>
+          </span>
+          <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+        </button>
+      </div>
+    );
+  } else if (commandBoardEnabled) {
+    boardInSummary = true;
+    summaryCard = (
+      <div className="mobile-home-summary-wrap">
+        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => setMobileDestination({ kind: "command-board" })}>
+          <span className="mobile-home-summary-badge" aria-hidden="true"><CommandBoardGlyph size={20} /></span>
+          <span className="mobile-home-summary-copy">
+            <span className="mobile-home-summary-title">{t("commandBoard.title")}</span>
+            <span className="mobile-home-summary-sub">
+              {t("commandBoard.mobileEntrySummary", { fresh: boardCounts.fresh, active: boardCounts.active, review: boardCounts.review, done: boardCounts.done })}
+            </span>
+          </span>
+          {boardCounts.review > 0 ? <span className="mobile-home-summary-meta">{boardCounts.review}</span> : null}
+          <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+        </button>
+      </div>
+    );
+  } else if (selectedCommodore && selectedCommodoreName) {
+    if (selectedCommodore.theaters.length === 0) {
+      summaryCard = (
+        <div className="mobile-home-summary-wrap">
+          <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => openAddTheaterForCommodore(selectedCommodore.commodoreId)}>
+            <span className="mobile-home-summary-badge" aria-hidden="true"><MobileIcon name="folder" size={20} /></span>
+            <span className="mobile-home-summary-copy">
+              <span className="mobile-home-summary-title">{t("mobile.home.noTheater")}</span>
+              <span className="mobile-home-summary-sub">{selectedCommodoreName}</span>
+            </span>
+            <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+          </button>
+        </div>
+      );
+    } else {
+      summaryCard = (
+        <div className="mobile-home-summary-wrap">
+          <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => open(selectedCommodore)}>
+            <span className="mobile-home-summary-badge is-idle" aria-hidden="true"><MobileIcon name="chat" size={20} /></span>
+            <span className="mobile-home-summary-copy">
+              <span className="mobile-home-summary-title">{selectedCommodoreName}</span>
+              <span className="mobile-home-summary-sub">{selectedCommodore.last?.text ?? t("mobile.home.noMessage")}</span>
+            </span>
+            <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+          </button>
+        </div>
+      );
+    }
+  }
+
+  const heroSubtitle = selectedCommodore
+    ? (selectedCommodore.last?.text ?? t("mobile.home.noMessage"))
+    : attentionRows.length > 0
+      ? `${t("mobile.home.attention")} · ${attentionRows.length}`
+      : commodores.length > 0
+        ? `${t("mobile.search.kind.commodore")} · ${commodores.length}`
+        : t("mobile.home.noCommodore");
+
   return (
     <section ref={listRef} className="mobile-conv-list mobile-home">
-      <header ref={headRef} className="mobile-conv-head mobile-screen-head">
+      <header ref={headRef} className="mobile-conv-head mobile-screen-head mobile-home-head">
+        <button
+          type="button"
+          data-press="r1"
+          className="mobile-conv-round mobile-home-menu"
+          aria-label={updateReady ? `${t("mobile.list.shortcutsAria")} · ${t("chrome.system.helpUpdateReady")}` : t("mobile.list.shortcutsAria")}
+          onClick={openMobileDrawer}
+        >
+          <MobileIcon name="menu" />
+          {updateReady ? <span className="mobile-update-dot" aria-hidden="true" /> : null}
+        </button>
         {/* Console 전환 알약 — 지금 연결된 Console 이름과 상태를 홈 상단에서 바로 보고 전환한다. */}
         <button
           type="button"
@@ -204,7 +420,7 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
           aria-label={consoleSwitchAria}
           onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}
         >
-          <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={28} />
+          <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={26} />
           <span className="mobile-home-console-name">{consoleName}</span>
           <span className="mobile-home-console-dot" data-state={consoleDotState} aria-hidden="true" />
           {otherBadgeCount > 0 && otherBadgeAria ? (
@@ -221,21 +437,69 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
             <MobileIcon name="down" size={14} className="mobile-home-console-caret" />
           )}
         </button>
-        <span className="mobile-conv-gap" />
         <button
           type="button"
           data-press="r1"
           className="mobile-conv-round"
-          aria-label={updateReady ? `${t("mobile.home.settingsAria")} · ${t("chrome.system.helpUpdateReady")}` : t("mobile.home.settingsAria")}
-          onClick={() => pushMobileSheet({ kind: "profile" })}
+          aria-label={t("mobile.list.create")}
+          onClick={() => pushMobileSheet({ kind: "create" })}
         >
-          <MobileIcon name="gear" size={20} />
-          {updateReady ? <span className="mobile-update-dot" aria-hidden="true" /> : null}
+          <MobileIcon name="plus" />
         </button>
-        <button type="button" data-press="r1" className="mobile-conv-round" aria-label={t("mobile.list.create")} onClick={() => pushMobileSheet({ kind: "create" })}><MobileIcon name="plus" /></button>
       </header>
       <div ref={scrollRef} className="mobile-conv-scroll">
-        {commandBoardEnabled ? (
+        <section className="mobile-home-stage" aria-label={selectedCommodoreName ?? consoleName}>
+          <div className="mobile-home-hero">
+            {selectedCommodore && selectedCommodoreName ? (
+              <button type="button" data-press="r1" className="mobile-home-hero-trigger" onClick={() => open(selectedCommodore)}>
+                <KeyedAvatar
+                  avatarKey={commodoreAvatarKey(selectedCommodore.commodoreId)}
+                  role="commodore"
+                  state={liveCommodoreState(selectedChips)}
+                  size={52}
+                  label=""
+                  decorative
+                />
+                <h1 className="mobile-home-hero-title">{selectedCommodoreName}</h1>
+                <p className="mobile-home-hero-sub">{heroSubtitle}</p>
+              </button>
+            ) : (
+              <>
+                <h1 className="mobile-home-hero-title">{consoleName}</h1>
+                <p className="mobile-home-hero-sub">{heroSubtitle}</p>
+              </>
+            )}
+          </div>
+          {summaryCard}
+        </section>
+        {remainingAttention.length > 0 ? (
+          <section className="mobile-home-attention" aria-label={t("mobile.home.attention")}>
+            <div className="mobile-home-attention-head">
+              <span className="mobile-home-attention-title">
+                <span className="mobile-home-attention-dot" aria-hidden="true" />
+                {t("mobile.home.attention")} {attentionRows.length}
+              </span>
+              {attentionRows.length > HOME_ATTENTION_LIMIT + 1 ? (
+                <button type="button" data-press="r1" className="mobile-home-attention-all" onClick={() => setMobileDestination({ kind: "attention" })}>{t("mobile.home.attentionAll")}</button>
+              ) : null}
+            </div>
+            <div className="mobile-conv-attention">
+              {remainingAttention.map((row) => (
+                <button key={row.key} type="button" data-press="r1" className="mobile-conv-row" onClick={() => openAttentionRow(row)}>
+                  {row.kind === "plugin" ? (
+                    <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
+                  ) : null}
+                  <span className="mobile-conv-row-copy">
+                    <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{attentionRowTitle(row)}</span></span>
+                    <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-awaiting"><AttentionReason row={row} /></span></span>
+                  </span>
+                  <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+        {commandBoardEnabled && !boardInSummary ? (
           <button
             type="button"
             data-press="r1"
@@ -255,91 +519,48 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
             <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
           </button>
         ) : null}
-        {visibleAttention.length > 0 ? (
-          <section className="mobile-home-attention" aria-label={t("mobile.home.attention")}>
-            <div className="mobile-home-attention-head">
-              <span className="mobile-home-attention-title">
-                <span className="mobile-home-attention-dot" aria-hidden="true" />
-                {t("mobile.home.attention")} {attentionRows.length}
-              </span>
-              {attentionRows.length > HOME_ATTENTION_LIMIT ? (
-                <button type="button" data-press="r1" className="mobile-home-attention-all" onClick={() => setMobileDestination({ kind: "attention" })}>{t("mobile.home.attentionAll")}</button>
-              ) : null}
-            </div>
-            <div className="mobile-conv-attention">
-              {visibleAttention.map((row) => (
-                row.kind === "objectiveRecord" ? (
-                  <button key={row.key} type="button" data-press="r1" className="mobile-conv-row" onClick={() => { setMobileReturnDestination(null); setMobileDestination({ kind: "home" }); focusObjective(row.objectiveRecord.id); }}>
-                    <span className="mobile-conv-row-copy">
-                      <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{row.objectiveRecord.title}</span></span>
-                      <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-awaiting"><AttentionReason row={row} /></span></span>
-                    </span>
-                    <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-                  </button>
-                ) : row.kind === "approval" ? (
-                  <button key={row.key} type="button" data-press="r1" className="mobile-conv-row" onClick={() => openApprovalList()}>
-                    <span className="mobile-conv-row-copy">
-                      <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{row.title}</span></span>
-                      <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-awaiting"><AttentionReason row={row} /></span></span>
-                    </span>
-                    <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-                  </button>
-                ) : (
-                  <button key={row.key} type="button" data-press="r1" className="mobile-conv-row" onClick={() => { setMobileReturnDestination(null); if (attentionMovesFirst(bindings, row.entryId)) openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId()); row.item.open(); }}>
-                    <span className="mobile-conv-row-av"><span className="mobile-conv-round is-static">{entryIconOf(bindings, row.entryId)}</span></span>
-                    <span className="mobile-conv-row-copy">
-                      <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{row.item.title}</span></span>
-                      <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-awaiting"><AttentionReason row={row} /></span></span>
-                    </span>
-                    <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-                  </button>
-                )
-              ))}
-            </div>
-          </section>
-        ) : null}
         {sections.error ? <p className="mobile-home-section-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
-        <MobileConsoleHomeList scrollRef={scrollRef} local={<>
-        {faces.length === 0 && commodoreListLoaded() && sections.layout.sections.length === 0 ? <p className="mobile-conv-empty-note">{t("mobile.home.noCommodore")}</p> : null}
-        {buckets.map((bucket) => {
-          const rows = bucket.rows.map((face) => face.kind === "commodore"
-            ? <HomeCommodoreRow
-                key={face.id}
-                commodore={face.commodore}
-                name={commodoreSectionLabel(face.commodore, fallbackName)}
-                chips={(chipsByCommodore.get(face.id) ?? []).slice(0, HOME_OBJECTIVE_CHIP_LIMIT)}
-                time={time}
-                onOpen={() => open(face.commodore)}
-              />
-            : <HomeTaskforceRow key={face.id} taskforce={face.taskforce} time={time} onOpen={() => openTaskforce(face.id)} />);
-          if (bucket.id === undefined) return rows;
-          const sectionId = bucket.id;
-          const section = sections.layout.sections.find((item) => item.id === sectionId);
-          const name = section?.name ?? t("sidebar.commodoreSection.none");
-          const collapsed = section?.collapsed ?? sections.layout.unsectionedCollapsed;
-          return <section key={bucket.id ?? "none"} className="mobile-home-section" aria-label={name}>
-            <h2 className="mobile-home-section-heading">
-              <button type="button" data-press="r1" className="mobile-home-section-toggle" aria-expanded={!collapsed} disabled={sections.busy}
-                onClick={() => { void sections.run({ op: "collapse", sectionId, collapsed: !collapsed }); }}>
-                <span className="mobile-home-section-name">{name}</span><MobileIcon name={collapsed ? "right" : "down"} size={14} />
-              </button>
-            </h2>
-            {!collapsed ? rows.length ? rows : <p className="mobile-home-section-empty">{t("mobile.home.sectionEmpty")}</p> : null}
-          </section>;
-        })}
-        </>} />
+        <div className="mobile-home-roster">
+          {faces.length > 0 && sections.layout.sections.length === 0 ? (
+            <div className="mobile-home-roster-head">
+              <span>{t("mobile.search.kind.commodore")}</span>
+            </div>
+          ) : null}
+          <MobileConsoleHomeList scrollRef={scrollRef} local={<>
+            {faces.length === 0 && commodoreListLoaded() && sections.layout.sections.length === 0 ? <p className="mobile-conv-empty-note">{t("mobile.home.noCommodore")}</p> : null}
+            {buckets.map((bucket) => {
+              const rows = bucket.rows.map((face) => face.kind === "commodore"
+                ? <HomeCommodoreRow
+                    key={face.id}
+                    commodore={face.commodore}
+                    name={commodoreSectionLabel(face.commodore, fallbackName)}
+                    selected={selectedCommodoreId === face.id}
+                    chips={(chipsByCommodore.get(face.id) ?? []).slice(0, HOME_OBJECTIVE_CHIP_LIMIT)}
+                    time={time}
+                    onOpen={() => open(face.commodore)}
+                    onOpenTheater={(theaterId) => openTheaterExplorer(face.commodore, theaterId)}
+                    onAddTheater={() => openAddTheaterForCommodore(face.commodore.commodoreId)}
+                    onOpenObjective={(chip) => openObjectiveChip(chip, true)}
+                  />
+                : <HomeTaskforceRow key={face.id} taskforce={face.taskforce} time={time} onOpen={() => openTaskforce(face.id)} />);
+              if (bucket.id === undefined) return rows;
+              const sectionId = bucket.id;
+              const section = sections.layout.sections.find((item) => item.id === sectionId);
+              const name = section?.name ?? t("sidebar.commodoreSection.none");
+              const collapsed = section?.collapsed ?? sections.layout.unsectionedCollapsed;
+              return <section key={bucket.id ?? "none"} className="mobile-home-section" aria-label={name}>
+                <h2 className="mobile-home-section-heading">
+                  <button type="button" data-press="r1" className="mobile-home-section-toggle" aria-expanded={!collapsed} disabled={sections.busy}
+                    onClick={() => { void sections.run({ op: "collapse", sectionId, collapsed: !collapsed }); }}>
+                    <span className="mobile-home-section-name">{name}</span><MobileIcon name={collapsed ? "right" : "down"} size={14} />
+                  </button>
+                </h2>
+                {!collapsed ? rows.length ? rows : <p className="mobile-home-section-empty">{t("mobile.home.sectionEmpty")}</p> : null}
+              </section>;
+            })}
+          </>} />
+        </div>
       </div>
-      <footer className="mobile-home-dock">
-        {extraShortcuts > 0 ? (
-          <button type="button" data-press="r1" className="mobile-conv-round" aria-label={t("mobile.list.shortcutsAria")} onClick={() => pushMobileSheet({ kind: "custom", render: (close) => <MobileShortcutSheet onClose={close} /> })}><MobileIcon name="grid" /></button>
-        ) : (
-          <button type="button" data-press="r1" className="mobile-conv-round" aria-label={t("mobile.home.archive")} onClick={() => setMobileDestination({ kind: "archive" })}><MobileIcon name="archive" size={20} /></button>
-        )}
-        <button type="button" data-press="r1" className="mobile-conv-searchfield mobile-home-search" onClick={() => setMobileDestination({ kind: "search" })}>
-          <MobileIcon name="search" size={18} />
-          <span>{t("mobile.home.searchUnified")}</span>
-        </button>
-      </footer>
     </section>
   );
 }
@@ -370,45 +591,92 @@ function HomeTaskforceRow({ taskforce, time, onOpen }: {
 }
 
 /**
- * 사령관 한 줄 — 실시간 상태 아바타, 누르면 그 사령관의 대화.
+ * 사령관 카드 — 실시간 상태 아바타, 누르면 그 사령관의 대화.
+ * 아래에 이 사령관의 시어터 칩(+ 추가)과 진행·대기 목표 칩을 두어 사령관 → 시어터 → 목표/복귀 동선을 잇는다.
  * 길게 누르면(터치·펜) 그 사령관의 동작 시트(설정 · 이름과 모양 · 섹션 이동 · 삭제)를 연다.
  */
-function HomeCommodoreRow({ commodore, name, chips, time, onOpen }: {
+function HomeCommodoreRow({
+  commodore,
+  name,
+  selected,
+  chips,
+  time,
+  onOpen,
+  onOpenTheater,
+  onAddTheater,
+  onOpenObjective,
+}: {
   readonly commodore: ConsoleCommodoreSummary;
   readonly name: string;
+  readonly selected: boolean;
   readonly chips: readonly HomeObjectiveChip[];
   readonly time: (timestamp: number) => string;
   readonly onOpen: () => void;
+  readonly onOpenTheater: (theaterId: string) => void;
+  readonly onAddTheater: () => void;
+  readonly onOpenObjective: (chip: HomeObjectiveChip) => void;
 }) {
   const t = useT();
   const avatarState = liveCommodoreState(chips);
   const openActions = () => pushMobileSheet({ kind: "custom", render: (dismiss) => <CommodoreRowActions commodoreId={commodore.commodoreId} label={name} alias={commodore.alias ?? ""} onClose={dismiss} /> });
   const longPress = useLongPress<HTMLButtonElement>(openActions);
   return (
-    <button
-      type="button"
-      data-press="r1"
-      className="mobile-conv-row is-commodore"
-      data-commodore-id={commodore.commodoreId}
-      onPointerDown={longPress.onPointerDown}
-      onPointerMove={longPress.onPointerMove}
-      onPointerUp={longPress.onPointerUp}
-      onPointerCancel={longPress.onPointerCancel}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        if (longPress.claimContextMenu(event)) return;
-        openActions();
-      }}
-      onClick={onOpen}
-    >
-      <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state={avatarState} size={52} label="" decorative /></span>
-      <span className="mobile-conv-row-copy">
-        <span className="mobile-conv-row-top">
-          <span className="mobile-conv-row-title">{name}</span>
-          {commodore.last ? <span className="mobile-conv-row-aside">{time(commodore.last.at)}</span> : null}
+    <article className={`mobile-home-commodore${selected ? " is-selected" : ""}`}>
+      <button
+        type="button"
+        data-press="r1"
+        className="mobile-conv-row is-commodore"
+        data-commodore-id={commodore.commodoreId}
+        onPointerDown={longPress.onPointerDown}
+        onPointerMove={longPress.onPointerMove}
+        onPointerUp={longPress.onPointerUp}
+        onPointerCancel={longPress.onPointerCancel}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          if (longPress.claimContextMenu(event)) return;
+          openActions();
+        }}
+        onClick={onOpen}
+      >
+        <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state={avatarState} size={48} label="" decorative /></span>
+        <span className="mobile-conv-row-copy">
+          <span className="mobile-conv-row-top">
+            <span className="mobile-conv-row-title">{name}</span>
+            {commodore.last ? <span className="mobile-conv-row-aside">{time(commodore.last.at)}</span> : null}
+          </span>
+          <span className="mobile-conv-row-sub">{commodore.last?.text ?? t("mobile.home.noMessage")}</span>
         </span>
-        <span className="mobile-conv-row-sub">{commodore.last?.text ?? t("mobile.home.noMessage")}</span>
-      </span>
-    </button>
+      </button>
+      <div className="mobile-home-theaters" role="group" aria-label={t("theaterInbox.theaters.page")}>
+        {commodore.theaters.map((theater) => (
+          <button
+            key={theater.theaterId}
+            type="button"
+            data-press="r1"
+            className={`mobile-home-theater-chip${theater.status === "missing" ? " is-missing" : ""}`}
+            onClick={() => onOpenTheater(theater.theaterId)}
+          >
+            <MobileIcon name="theater" size={14} />
+            <span>{theater.label}{theater.status === "missing" ? ` · ${t("theaterInbox.theaters.missing")}` : ""}</span>
+          </button>
+        ))}
+        <button type="button" data-press="r1" className="mobile-home-theater-add" onClick={onAddTheater}>
+          <MobileIcon name="plus" size={13} />
+          <span>{t("theaterInbox.theaters.add")}</span>
+        </button>
+      </div>
+      {chips.length > 0 ? (
+        <div className="mobile-home-objectives">
+          {chips.map((chip) => (
+            <button key={chip.cluster.id} type="button" data-press="r1" className="mobile-home-objective-chip" onClick={() => onOpenObjective(chip)}>
+              <span className={`mobile-home-objective-dot is-${chip.tone}`} aria-hidden="true" />
+              <span className="mobile-home-objective-title">{chip.cluster.title}</span>
+              {chip.progress ? <span className="mobile-home-objective-progress">{chip.progress}</span> : null}
+              <MobileIcon name="right" size={14} className="mobile-home-chip-caret" />
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </article>
   );
 }

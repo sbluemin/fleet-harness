@@ -26,7 +26,7 @@ import { MobileTopBar } from "./mobile-top-bar.js";
 import { installMobileBackBridge } from "./mobile-back.js";
 import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
-import { consumeMobileReturnDestination, getMobileDestination, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, syncMobileDestinationUrl, pushMobileSheet, getMobileSheetStack } from "./mobile-store.js";
+import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getMobileDestination, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, syncMobileDestinationUrl } from "./mobile-store.js";
 import { ledgerObjectiveId, openLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
 import "../../styles/mobile.css";
 
@@ -68,31 +68,20 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     if (declared !== undefined && !destinationIds.has(entryId)) setMobileDestination({ kind: "home" });
   }, [bindings, destination, destinationIds]);
 
-  // 다른 화면에서 /objectives로 돌아오는 길이 도구·목적지 상태를 붙들고 있지 않게: 라우트가 홈이 아니면 홈으로 되돌려 둔다.
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const path = location.pathname.replace(/\/+$/, "");
-  useEffect(() => { if (path === "/settings") setMobileDestination({ kind: "home" }); }, [path]);
-  // 프로필 시트의 행으로 연 설정 상세(`/settings`)를 어떤 뒤로(브라우저·제스처·‹·브리지)로 떠나든 그 시트로 돌아온다 — 행이 시트의 history 항목을
-  // 상세로 바꿔 쓰므로(S-51, 항목이 늘지 않는다) 브라우저 뒤로는 시트 없는 홈에 닿는다. ‹·브리지는 이미 시트를 열었으면 다시 열지 않는다.
-  // 서버 전환 1차 커밋(`activeServerKey` 변경)에는 이전 서버의 `/settings`(`mobileProfileReturn`)가 아직 남아 있으므로
-  // 서버가 바뀐 커밋에서는 `profileDetail`을 새 서버에 넘기지 않아 2차 커밋(`/objectives`)의 유령 프로필 시트 복귀를 막는다.
-  const routeRef = useRef({ serverKey: activeServerKey, path, profileDetail: false });
-  const profileDetail = path === "/settings" && (location.state as { readonly mobileProfileReturn?: true } | null)?.mobileProfileReturn === true;
-  useEffect(() => {
-    const previous = routeRef.current;
-    const serverChanged = previous.serverKey !== activeServerKey;
-    routeRef.current = { serverKey: activeServerKey, path, profileDetail: serverChanged ? false : profileDetail };
-    if (!serverChanged && previous.profileDetail && path === "/objectives" && getMobileSheetStack().length === 0) {
-      pushMobileSheet({ kind: "profile" });
-    }
-  }, [activeServerKey, path, profileDetail]);
-  // 라우트 이동(replace)이 주소의 `?dest=`를 지울 수 있다 — 라우트가 정착한 뒤 목적지를 주소에 다시 적는다(새로고침 복원용).
-  useEffect(() => { syncMobileDestinationUrl(); }, [path, destination]);
+  // 라우트 이동(replace)이 주소의 `?dest=`를 지울 수 있다 — `/objectives`에 정착한 뒤에만 목적지를 주소에 다시 적는다(새로고침 복원용).
+  useEffect(() => { if (path === "/objectives") syncMobileDestinationUrl(); }, [path, destination]);
 
-  // 뒤로가 마지막 가드에 닿으면 — 열린 Objective이나 홈이 아닌 목적지 루트이면 대화 목록(홈)으로 돌아간다(S-51 3).
+  // 뒤로가 마지막 가드에 닿으면 — 설정에서는 원위치(`/objectives` + 저장된 쿼리)로, 열린 Objective이나 홈이 아닌 목적지 루트이면 대화 목록(홈)으로 돌아간다(S-51 3).
   // 대화 목록이 루트다(4): 앱이면 false를 돌려 앱 기본(Console 목록)에 맡기고, 브라우저는 가드 두 칸을 넘어 이전 페이지로 간다.
   const backRef = useRef<() => boolean>(() => false);
   backRef.current = () => {
+    if (path === "/settings") {
+      const returnSearch = consumeMobileSettingsReturn();
+      navigate({ pathname: "/objectives", search: returnSearch ?? "" }, { replace: true });
+      return true;
+    }
     const currentDest = getMobileDestination();
     if (path !== "/objectives" || currentDest.kind !== "home") {
       const returnTo = currentDest.kind === "plugin" && currentDest.entryId === "objectives" ? consumeMobileReturnDestination() : null;
@@ -114,7 +103,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   useEffect(() => installMobileBackBridge(() => backRef.current()), []);
 
   // 시스템 바 색(S-03): 시트가 열리면 아래가 시트 면. 앱이면 네이티브가 칠하고 브라우저는 무시한다.
-  const sheetOpen = useMobileSheetStack().length > 0;
+  const topSheetKind = useMobileSheetStack().at(-1)?.kind;
   const t = useT();
   const settingsHost = useMemo(() => ({ moreLabel: t("mobile.settings.more"), openChoice: openMobileChoice, openInput: openMobileInput, openSubScreen: openMobileSubScreen, ModelChoice: MobileModelChoice, CoordinateChoice: MobileCoordinateChoice }), [t]);
   const connection = useConsoleState().connection;
@@ -125,7 +114,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   // 엣지투엣지 opt-in도 같은 흐름으로: 첫 마운트·겹침 변화에 보내고, 재연결·페이지 복귀에 다시 보낸다(계약 §2).
   const reportFrameChrome = () => { reportChromeRef.current(); reportMobileEdge(); };
   const forgetFrameChrome = () => { forgetReportedMobileChrome(); forgetReportedMobileEdge(); };
-  useEffect(() => { reportFrameChrome(); }, [sheetOpen, choiceOpen]);
+  useEffect(() => { reportFrameChrome(); }, [topSheetKind, choiceOpen]);
   // 재연결·페이지 복귀 뒤에는 지금 겹침 상태를 앱에 다시 알린다(NV-7) — 앱이 상태 바를 되돌려 놓았을 수 있다.
   useEffect(() => {
     if (connection !== "live") return;

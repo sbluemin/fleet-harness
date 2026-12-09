@@ -6,11 +6,31 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { useMobileAttentionRows } from "./mobile-attention.js";
-import { featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, mobilePluginRows, renderEntryIcon, useMobileDestinationBindings, useMobileDestinationTrailing } from "./mobile-destinations.js";
+import { featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, renderEntryIcon, useMobileDestinationBindings, useMobileDestinationTrailing } from "./mobile-destinations.js";
 import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
 import { MobileSheet } from "./mobile-sheet.js";
-import { runAfterSheetRelease } from "./mobile-sheet-host.js";
-import { openMobilePluginDestination, setMobileDestination } from "./mobile-store.js";
+import { openMobileSettings } from "./mobile-settings-page.js";
+import { runAfterSheetRelease, openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileReturnDestination } from "./mobile-store.js";
+import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
+import { commodoreSectionLabel, readMobileCommodoreId, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
+import { openMobileHomeCommodore } from "./mobile-consoles.js";
+
+export function openMobileDrawer(): void {
+  pushMobileSheet({ kind: "drawer" });
+}
+
+export function openMobileConversation(): void {
+  const commodoreId = readMobileCommodoreId();
+  if (readMobileObjectiveId() !== null) setMobileDestination({ kind: "home" });
+  else if (commodoreId !== null) openMobilePluginDestination("commodore", null, commodoreId);
+  else openMobileDrawer();
+}
+
+export function openMobileHome(): void {
+  setMobileReturnDestination(null);
+  if (readMobileObjectiveId() !== null) closeMobileObjective(false);
+  setMobileDestination({ kind: "home" });
+}
 
 interface ShortcutRow {
   readonly key: string;
@@ -22,15 +42,12 @@ interface ShortcutRow {
   readonly run: () => void;
 }
 
-/**
- * 홈 아래 왼쪽 바로가기 단추의 시트 — 옛 칩 줄의 목적지를 한 장에 세로로 모았다. `RailEntryDescriptor.mobile.destination`을 선언한 플러그인
- * 목적지(`RailEntryDescriptor.mobile.destination`을 선언한 플러그인 중 `shown`이 허락하고 `chip: false`가 아닌 것을 order 순으로, `trailing` 값과 확인 필요 건수를 행 끝에 그대로 단다)와 보관함이 서고,
- * 상태를 말하는 목적지(사령관 — 홈 목록 자체가 그 입구다)는 빠진다. 목적지가 아닌 도구가 있으면 끝에 「더보기」가 「플러그인」 화면으로 이어 준다. 설정은 프로필 시트가 맡는다.
- */
+/** 왼쪽 탐색 서랍은 실제 사령관 명부와 현재 사용 가능한 목적지를 쓴다. 시트 호스트가 초점과 뒤로를 소유한다. */
 export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
   const locale = useConsoleLocale();
   const attention = useMobileAttentionRows();
+  const commodores = useCommodoreList();
   const bindings = useRailEntries();
   const shown = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
   const trailing = useMobileDestinationTrailing(bindings, mobileHomeCommodoreId());
@@ -45,12 +62,23 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
     run: () => openMobilePluginDestination(binding.entry.id, getViewedTheaterId(), getViewedCommodoreId()),
   }));
   rows.push({ key: "archive", icon: { name: "archive" }, label: t("mobile.home.archive"), count: 0, run: () => setMobileDestination({ kind: "archive" }) });
-  if (mobilePluginRows(bindings).length > 0) {
-    rows.push({ key: "plugins", icon: { name: "grid" }, label: t("mobile.list.more"), count: 0, run: () => setMobileDestination({ kind: "plugins" }) });
-  }
-
   return (
-    <MobileSheet title={t("mobile.list.shortcutsAria")} onClose={onClose} focusInputOnTouch={false}>
+    <MobileSheet className="mobile-glass-drawer" ariaLabel={t("mobile.list.shortcutsAria")} onClose={onClose} focusInputOnTouch={false}
+      footer={<>
+        <button type="button" className="mobile-drawer-create" onClick={() => pushMobileSheet({ kind: "create" })}><MobileIcon name="pencil" />{t("mobile.list.create")}</button>
+        <button type="button" aria-label={t("mobile.home.search")} onClick={() => runAfterSheetRelease(() => setMobileDestination({ kind: "search" }))}><MobileIcon name="search" /></button>
+        <button type="button" aria-label={t("mobile.home.settings")} onClick={() => runAfterSheetRelease(openMobileSettings)}><MobileIcon name="gear" /></button>
+      </>}>
+      <div className="mobile-drawer-primary">
+        <button type="button" onClick={() => runAfterSheetRelease(openMobileHome)}><MobileIcon name="home" />{t("conversation.rail.origin.home")}</button>
+        <button type="button" className="mobile-drawer-close" aria-label={t("mobile.sheet.close")} onClick={onClose}><MobileIcon name="x" size={18} /></button>
+        <button type="button" onClick={() => runAfterSheetRelease(openMobileConversation)}><MobileIcon name="chat" />{t("mobile.nav.conversation")}</button>
+        <button type="button" onClick={() => runAfterSheetRelease(() => setMobileDestination({ kind: "plugins" }))}><MobileIcon name="grid" />{t("mobile.list.more")}</button>
+      </div>
+      {commodores.length > 0 && <section className="mobile-drawer-section"><h2>{t("mobile.search.kind.commodore")}</h2>
+        {commodores.map((item) => <button type="button" className="mobile-drawer-commodore" key={item.commodoreId} onClick={() => runAfterSheetRelease(() => openMobileHomeCommodore(item))}><MobileIcon name="chat" size={18} /><span>{commodoreSectionLabel(item, t("sidebar.commodore.fallback"))}</span></button>)}
+      </section>}
+      <h2>{t("mobile.list.shortcutsAria")}</h2>
       {rows.map((row) => (
         <button type="button" key={row.key} className="mobile-sheet-row" onClick={() => runAfterSheetRelease(row.run)}>
           <span className="mobile-sheet-row-glyph" aria-hidden="true">{"name" in row.icon ? <MobileIcon name={row.icon.name} /> : row.icon.node}</span>

@@ -1,0 +1,87 @@
+/*
+ * 모바일 대화 표면·세션 상세 전용 스타일 — MobileSessionView와 MobileConversationInfo가 함께 쓴다.
+ * 공용 상단 막대·드로어·하단 내비·입력 캡슐 외곽은 코어 mobile.css가 소유하고,
+ * 여기서는 대화 뷰와 상세 화면의 여백·흐름·밀도만 다듬는다.
+ */
+
+.mobile-session-view {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--m-bg);
+}
+
+.mobile-session-body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--m-bg);
+}
+
+.mobile-session-body:focus {
+  outline: none;
+}
+
+/* 세션 상세 — 상단 둥근 뒤로 막대 아래로 흐르고, 하단 안전 영역(·내비)만큼 끝 여백을 확보한다. */
+.mobile-info-screen {
+  box-sizing: border-box;
+  padding-bottom: calc(24px + var(--m-safe-bottom, 0px));
+  scrollbar-width: none;
+}
+
+.mobile-info-screen::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-info-screen .mobile-info-segments {
+  top: 4px;
+  margin: 4px 16px 10px;
+  padding: 4px;
+  border-radius: 18px;
+}
+
+.mobile-info-screen .mobile-info-seg {
+  min-height: 38px;
+  border-radius: 14px;
+}
+
+.mobile-info-screen .mobile-info-hero {
+  gap: 14px;
+  padding: 12px 16px 16px;
+}
+
+.mobile-info-screen .mobile-info-title {
+  padding: 14px 18px;
+  border: 1px solid transparent;
+  border-radius: 22px;
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .mobile-info-screen .mobile-info-title {
+  border-color: var(--m-hairline);
+}
+
+.mobile-info-screen .mobile-info-body {
+  padding-top: 8px;
+}
+
+.mobile-info-screen.is-segmented .mobile-info-body {
+  padding-top: 4px;
+}
+
+.mobile-info-screen .mobile-info-panel {
+  padding: 0 16px 24px;
+}
+
+/* 가로 화면(844x390 등)에서는 상단 여백을 줄여 본문과 그룹 행이 바로 보이게 한다. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .mobile-info-screen .mobile-info-hero {
+    gap: 10px;
+    padding: 4px 16px 10px;
+  }
+
+  .mobile-info-screen .mobile-info-segments {
+    margin-bottom: 6px;
+  }
+}

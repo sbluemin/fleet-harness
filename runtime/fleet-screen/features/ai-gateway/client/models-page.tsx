@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type AiGatewayCatalogModel, type AiGatewayCatalogProvider, type AiGatewayProviderId } from "../../settings/client/execution-settings.js";
@@ -101,7 +102,10 @@ export function MobileModelsRow({ onOpen }: { readonly onOpen?: () => void } = {
     <button type="button" className="mobile-group-row" onClick={() => { if (onOpen) onOpen(); else openModelsPage(); }}>
       <span className="mobile-group-row-icon" aria-hidden="true"><ModelsGlyph /></span>
       <span className="mobile-group-row-copy">{t("models.mobileRow")}</span>
-      {count !== null ? <span className="mobile-group-row-value">{count > 0 ? t("models.mobilePoolCount", { n: count }) : t("models.mobilePoolEmpty")}</span> : null}
+      <span className="mobile-settings-row-trailing">
+        {count !== null ? <span className="mobile-group-row-value">{count > 0 ? t("models.mobilePoolCount", { n: count }) : t("models.mobilePoolEmpty")}</span> : null}
+        <MobileIcon name="right" size={16} className="mobile-settings-chevron" />
+      </span>
     </button>
   );
 }
@@ -472,10 +476,16 @@ export function MobileModelsScreen() {
   const [showHelp, setShowHelp] = useState(false);
   const launchRoster = useCommodoreRoster("launch");
   const pool = useRoutingPoolData(launchRoster, ct);
+  const connected = useMemo(() => pool.providers.filter((provider) => pool.providerVisible(provider.id)).length, [pool]);
   const idBase = useId();
   return (
     <div className="models-mobile" data-host-surface="mobile-screen">
-      <p className="models-mobile-scope">{t("models.scope")} · {t("models.mobilePoolCount", { n: pool.entries.length })}</p>
+      <dl className="models-mobile-stats" aria-label={t("models.scope")}>
+        <div><dt>{t("models.stat.pool")}</dt><dd>{pool.entries.length}</dd></div>
+        <div><dt>{t("models.stat.usable")}</dt><dd>{pool.usableCount}</dd></div>
+        <div><dt>{t("models.stat.providers")}</dt><dd>{connected}</dd></div>
+      </dl>
+      <p className="models-mobile-scope">{t("models.scope")}</p>
       <div className="models-mobile-bar">
         <ModelsTabs t={t} tab={tab} onTab={setTab} idBase={idBase} />
         {tab === "pool" ? (

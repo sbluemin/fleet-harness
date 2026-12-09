@@ -32,6 +32,9 @@
 .objectives-rw-stage { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; margin: 0 12px; overflow: hidden; border-radius: var(--radius-md); background: var(--canvas-abyss); }
 .objectives-rw-image { display: block; width: 100%; height: 100%; object-fit: contain; padding: 8px; box-sizing: border-box; }
 .objectives-rw-stage .objectives-result-markdown.markdown-body { max-height: none; height: 100%; overscroll-behavior: contain; }
+.objectives-rw-stage .objectives-shared-text-viewer { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
+.objectives-rw-stage .objectives-shared-text-toolbar { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 12px 0; }
+.objectives-rw-stage .objectives-shared-text-viewer .objectives-result-markdown.markdown-body { flex: 1; min-height: 0; height: auto; }
 .objectives-rw-foot { display: contents; }
 .objectives-rw-caption { flex: none; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 14px 0; font-size: var(--t-xs); }
 .objectives-rw-caption > :is(b, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -63,30 +66,53 @@
   .objectives-rw-strip button { width: 44px; height: 32px; }
 }
 
-/* 폰은 기존 전체 화면 읽기를 유지하고 임무 칩을 더한다. 데스크톱의 기하 기억은 건드리지 않는다. */
+/* 폰은 전체 화면 풀블리드 읽기를 유지하고 상단 알약·공유 전환·하단 띠를 모바일 토큰과 안전영역에 맞춘다. 데스크톱의 기하 기억은 건드리지 않는다. */
 .objectives-result-window.is-mobile { inset: 0; z-index: 70; border: 0; border-radius: 0; background: var(--m-bg); color: var(--m-text); font-family: var(--m-sans); }
-.objectives-result-window.is-mobile { --rw-head-h: calc(56px + var(--m-safe-top, 0px)); --rw-top-pad: var(--rw-top-h, var(--rw-head-h)); }
-.objectives-result-window.is-mobile .objectives-rw-head { position: absolute; top: 0; right: 0; left: 0; z-index: 2; box-sizing: border-box; height: var(--rw-head-h); padding: var(--m-safe-top, 0px) 12px 0 16px; background: transparent; border: 0; cursor: default; touch-action: auto; }
+.objectives-result-window.is-mobile { --rw-head-h: calc(60px + var(--m-safe-top, 0px)); --rw-top-pad: var(--rw-top-h, var(--rw-head-h)); }
+.objectives-result-window.is-mobile .objectives-rw-head { position: absolute; top: 0; right: 0; left: 0; z-index: 2; box-sizing: border-box; height: var(--rw-head-h); padding: var(--m-safe-top, 0px) calc(14px + var(--m-safe-right, 0px)) 0 calc(14px + var(--m-safe-left, 0px)); background: transparent; border: 0; cursor: default; touch-action: auto; }
 .objectives-result-window.is-mobile .objectives-rw-head::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: calc(var(--m-safe-top, 0px) + 84px); pointer-events: none; background: var(--m-fade-top, var(--m-fade-down, var(--m-bg))); }
-.objectives-result-window.is-mobile .objectives-rw-close { width: 40px; height: 40px; border: 1px solid var(--m-hairline-strong); border-radius: 50%; background: var(--m-surface); color: var(--m-text); box-shadow: var(--m-shadow); }
+.objectives-result-window.is-mobile .objectives-rw-head button.objectives-rw-source { width: auto; height: 44px; padding: 0 14px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-surface); color: var(--m-text); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); box-shadow: var(--m-shadow); }
+.objectives-result-window.is-mobile .objectives-rw-head button.objectives-rw-source:active { background: var(--m-selected); }
+.objectives-result-window.is-mobile .objectives-rw-close { width: 44px; height: 44px; border: 1px solid var(--m-hairline-strong); border-radius: 50%; background: var(--m-surface); color: var(--m-text); box-shadow: var(--m-shadow); }
+.objectives-result-window.is-mobile .objectives-rw-close:active { background: var(--m-selected); }
 .objectives-result-window.is-mobile .objectives-rw-body { display: flex; flex-direction: column; border-radius: 0; }
-.objectives-result-window.is-mobile .objectives-rw-missions { position: relative; z-index: 1; display: flex; flex: none; gap: 6px; padding: calc(var(--rw-head-h) + 4px) 12px 10px; background: transparent; overflow-x: auto; border: 0; }
-.objectives-result-window.is-mobile .objectives-rw-missions button { display: flex; width: auto; max-width: 220px; flex: none; min-height: 36px; padding: 0 12px; border: 1px solid var(--m-hairline); border-radius: var(--radius-pill); background: var(--m-surface); color: var(--m-text-muted); }
-.objectives-result-window.is-mobile .objectives-rw-missions button[aria-pressed=true] { background: var(--m-text); color: var(--m-bg); }
+.objectives-result-window.is-mobile .objectives-rw-missions { position: relative; z-index: 1; display: flex; flex: none; gap: 6px; padding: calc(var(--rw-head-h) + 4px) calc(14px + var(--m-safe-right, 0px)) 10px calc(14px + var(--m-safe-left, 0px)); background: transparent; overflow-x: auto; scrollbar-width: none; border: 0; }
+.objectives-result-window.is-mobile .objectives-rw-missions::-webkit-scrollbar { display: none; }
+.objectives-result-window.is-mobile .objectives-rw-missions button { display: flex; width: auto; max-width: 220px; flex: none; min-height: 38px; padding: 0 14px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-surface); color: var(--m-text-muted); font-size: var(--m-fs-caption); }
+.objectives-result-window.is-mobile .objectives-rw-missions button[aria-pressed=true] { border-color: var(--m-inverse); background: var(--m-inverse); color: var(--m-on-inverse); font-weight: var(--weight-bold); }
 .objectives-result-window.is-mobile .objectives-rw-missions .objectives-rw-mission-title { color: inherit; }
 .objectives-result-window.is-mobile .objectives-rw-main { flex: 1; margin-top: calc(-1 * var(--rw-top-h, 0px)); }
 /* 머리·임무 칩·캡션은 자기 면으로 읽힌다. 독은 짧은 베일만 남겨 본문이 홈 막대 뒤까지 비치고 캡션 면은 좌우·아래 가장자리를 막지 않는다. */
-.objectives-result-window.is-mobile .objectives-rw-titles { display: flex; align-items: center; gap: 8px; min-width: 0; height: 40px; margin-right: auto; padding: 0 16px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-surface); box-shadow: var(--m-shadow); }
+.objectives-result-window.is-mobile .objectives-rw-titles { display: flex; align-items: center; gap: 8px; min-width: 0; height: 44px; margin-right: auto; padding: 0 16px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-surface); box-shadow: var(--m-shadow); }
+.objectives-result-window.is-mobile .objectives-rw-heading { color: var(--m-text); font-size: var(--m-fs-secondary); }
+.objectives-result-window.is-mobile .objectives-rw-objective { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
 .objectives-result-window.is-mobile .objectives-rw-foot { position: relative; z-index: 1; display: flex; flex: none; flex-direction: column; background: transparent; }
 .objectives-result-window.is-mobile .objectives-rw-foot::before { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: -1; height: calc(var(--m-safe-bottom, 0px) + 92px); pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
-.objectives-result-window.is-mobile .objectives-rw-caption { margin: 0 12px; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--m-bg) 88%, transparent); }
+.objectives-result-window.is-mobile .objectives-rw-caption { margin: 0 calc(14px + var(--m-safe-right, 0px)) 0 calc(14px + var(--m-safe-left, 0px)); padding: 10px 14px; border: 1px solid var(--m-hairline-strong); border-radius: 18px; background: color-mix(in srgb, var(--m-surface) 92%, transparent); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .objectives-result-window.is-mobile .objectives-rw-caption { -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+}
+.objectives-result-window.is-mobile .objectives-rw-caption > b { color: var(--m-text); font-size: var(--m-fs-secondary); }
+.objectives-result-window.is-mobile .objectives-rw-caption > span { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
 .objectives-result-window.is-mobile .objectives-rw-mission-head { display: none; }
-.objectives-result-window.is-mobile .objectives-rw-strip { padding-bottom: calc(var(--m-safe-bottom, 0px) + 16px); }
-.objectives-result-window.is-mobile .objectives-rw-strip button { width: 60px; height: 44px; }
-.objectives-result-window.is-mobile .objectives-rw-stage { margin: 0 10px calc(-1 * var(--m-dock-h, 0px)); }
-:root .objectives-result-window.is-mobile .objectives-rw-stage .objectives-result-markdown { padding: calc(16px + var(--rw-top-pad)) 16px calc(16px + var(--m-dock-h, 0px)); scroll-padding-block: var(--rw-top-pad) var(--m-dock-h, 0px); }
-.objectives-result-window.is-mobile .objectives-rw-stage .objectives-rw-image { padding: calc(8px + var(--rw-top-pad)) 8px calc(8px + var(--m-dock-h, 0px)); }
+.objectives-result-window.is-mobile .objectives-rw-strip { padding: 10px calc(14px + var(--m-safe-right, 0px)) calc(var(--m-safe-bottom, 0px) + 16px) calc(14px + var(--m-safe-left, 0px)); scrollbar-width: none; }
+.objectives-result-window.is-mobile .objectives-rw-strip::-webkit-scrollbar { display: none; }
+.objectives-result-window.is-mobile .objectives-rw-strip-n { color: var(--m-text-faint); font-size: var(--m-fs-small); }
+.objectives-result-window.is-mobile .objectives-rw-strip-group + .objectives-rw-strip-group { border-left-color: var(--m-hairline-strong); }
+.objectives-result-window.is-mobile .objectives-rw-strip button { width: 60px; height: 44px; border: 1px solid var(--m-hairline-strong); border-radius: 12px; background: var(--m-surface); color: var(--m-text-muted); }
+.objectives-result-window.is-mobile .objectives-rw-strip button[aria-current=true] { border-color: var(--m-text); box-shadow: inset 0 0 0 1px var(--m-text); color: var(--m-text); }
+.objectives-result-window.is-mobile .objectives-rw-stage { margin: 0 0 calc(-1 * var(--m-dock-h, 0px)); border-radius: 0; background: var(--m-bg); }
+.objectives-result-window.is-mobile .objectives-rw-stage .objectives-shared-text-toolbar { padding: calc(8px + var(--rw-top-pad)) calc(16px + var(--m-safe-right, 0px)) 6px calc(16px + var(--m-safe-left, 0px)); }
+.objectives-result-window.is-mobile .objectives-rw-stage .objectives-shared-text-toolbar .objectives-btn { min-height: 36px; padding: 0 14px; border: 1px solid var(--m-hairline-strong); border-radius: var(--radius-pill); background: var(--m-surface); color: var(--m-text); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); }
+:root .objectives-result-window.is-mobile .objectives-rw-stage .objectives-result-markdown { padding: calc(16px + var(--rw-top-pad)) calc(16px + var(--m-safe-right, 0px)) calc(16px + var(--m-dock-h, 0px)) calc(16px + var(--m-safe-left, 0px)); scroll-padding-block: var(--rw-top-pad) var(--m-dock-h, 0px); }
+:root .objectives-result-window.is-mobile .objectives-rw-stage .objectives-shared-text-viewer .objectives-result-markdown { padding-top: 12px; }
+.objectives-result-window.is-mobile .objectives-rw-stage .objectives-rw-image { padding: calc(8px + var(--rw-top-pad)) calc(8px + var(--m-safe-right, 0px)) calc(8px + var(--m-dock-h, 0px)) calc(8px + var(--m-safe-left, 0px)); }
 .objectives-result-window.is-mobile .objectives-rw-stage :is(.objectives-rw-link-card, .objectives-result-textstate) { padding-top: calc(16px + var(--rw-top-pad)); padding-bottom: calc(16px + var(--m-dock-h, 0px)); }
+.objectives-result-window.is-mobile .objectives-rw-link-card > :is(.objectives-result-row, .objectives-rw-artifact) { padding: 18px; border: 1px solid var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); color: var(--m-text); }
+.objectives-result-window.is-mobile .objectives-rw-artifact p,
+.objectives-result-window.is-mobile .objectives-rw-artifact > span { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
+.objectives-result-window.is-mobile .objectives-rw-artifact a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: var(--radius-pill); background: var(--m-inverse); color: var(--m-on-inverse); font-size: var(--m-fs-caption); font-weight: var(--weight-bold); text-decoration: none; }
+.objectives-result-window.is-mobile .objectives-att-view-step { border: 1px solid var(--m-hairline-strong); border-radius: 50%; background: color-mix(in srgb, var(--m-surface) 88%, transparent); color: var(--m-text); box-shadow: var(--m-shadow); }
 
 /* 공유 폴더 파일 — 임무 목록 없이 형식별 띠로 옮겨 본다. */
 .objectives-result-window.is-shared .objectives-rw-body { grid-template-columns: minmax(0, 1fr); }

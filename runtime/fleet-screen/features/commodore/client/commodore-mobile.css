@@ -58,7 +58,7 @@
 
 /* 기록 탭 — 채팅 문법(S-26·S-27). */
 .objectives-cm-fill { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
-.objectives-cm-chat { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; padding: 8px 24px 16px; overflow-y: auto; scrollbar-width: none; }
+.objectives-cm-chat { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 0; padding: 12px 16px 16px; overflow-y: auto; scrollbar-width: none; }
 .objectives-cm-chat::-webkit-scrollbar { display: none; }
 /* 「지휘관 세션」 — 세션 행은 홈 행 문법 그대로 가장자리까지 선다(행이 자기 안쪽 여백을 가진다). */
 .objectives-cm-sessions { overflow-y: auto; overscroll-behavior: contain; padding-bottom: calc(24px + var(--m-safe-bottom, 0px)); }
@@ -69,8 +69,8 @@
 .objectives-cm-note { margin: 0; color: var(--m-danger); font-size: var(--m-fs-caption); line-height: 18px; }
 .objectives-cm-note.is-dim { color: var(--m-text-faint); }
 .objectives-cm-msg { display: flex; flex-direction: column; align-items: flex-end; align-self: flex-end; gap: 4px; max-width: 82%; }
-.objectives-cm-bubble { max-width: 100%; margin: 0; padding: 10px 16px; border: 1px solid transparent; border-radius: 20px; background: var(--m-surface); font-size: var(--m-fs-list); line-height: 23px; white-space: pre-wrap; overflow-wrap: anywhere; }
-:root[data-mobile-scheme="light"] .objectives-cm-bubble { border-color: var(--m-hairline); }
+.objectives-cm-bubble { max-width: 100%; margin: 0; padding: 11px 16px; border: 1px solid transparent; border-radius: 22px; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); font-size: var(--m-fs-list); line-height: 1.48; white-space: pre-wrap; overflow-wrap: anywhere; }
+:root[data-mobile-scheme="light"] .objectives-cm-bubble { border-color: transparent; background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
 .objectives-cm .objectives-cm-tbtn.is-center { align-self: center; }
 
 /*
@@ -80,8 +80,11 @@
  * 대기는 「사람을 기다림」 신호 하나로 말한다.
  */
 .objectives-cm-dock { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 16px calc(12px + var(--m-safe-bottom, 0px)); }
-/* 대화에서는 바깥 그룹 독이 홈 막대 몫을 한 번만 맡는다. */
-.objectives-cm-conversation .group-chat-dock .objectives-cm-dock { padding-bottom: 12px; }
+/* 대화에서는 바깥 그룹 독이 홈 막대·내비 몫(--m-safe-bottom)을 한 번만 맡는다. */
+.objectives-cm-conversation .group-chat-dock .objectives-cm-dock { padding: 4px 16px 10px; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .objectives-cm-conversation .group-chat-dock .objectives-cm-dock { padding: 2px 16px 6px; }
+}
 /* 기록 탭의 독도 기록 위에 떠 있다 — 대화 화면의 독(호스트 대화 화면이 진다)과 같은 페이드이고, 기록이 독 높이(--m-dock-h, 기록 탭이 잰다)만큼
    독 뒤로 늘어나 같은 몫을 아래 여백으로 되돌린다. */
 .objectives-cm-fill:not(.objectives-cm-conversation) > .objectives-cm-dock { position: relative; z-index: 1; background: transparent; }

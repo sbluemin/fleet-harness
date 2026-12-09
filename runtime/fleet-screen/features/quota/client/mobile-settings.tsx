@@ -1,8 +1,10 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
+import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
+import { providerGlyph } from "./cli-glyphs.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
@@ -47,9 +49,10 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
         return (
           <section className="quota-m-provider" key={id} data-provider={id}>
             <h3 className="quota-m-head">
-              {name}
-              {provider.plan ? <small>{displayPlanName(id, provider.plan)}</small> : null}
-              {manual && provider.fetchedAt !== undefined ? <small>{formatUpdatedAgo(provider.fetchedAt, now, t)}</small> : null}
+              <span className={`quota-m-mark quota-provider__mark quota-provider__mark--${id}`} aria-hidden="true">{providerGlyph(id)}</span>
+              <span className="quota-m-head-name">{name}</span>
+              {provider.plan ? <span className="quota-m-plan">{displayPlanName(id, provider.plan)}</span> : null}
+              {manual && provider.fetchedAt !== undefined ? <small className="quota-m-updated">{formatUpdatedAgo(provider.fetchedAt, now, t)}</small> : null}
             </h3>
             <div className="quota-m-group">
               {needsConsoleLogin(id, provider.status) ? <LoginRows api={api} provider={id} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} disconnect={() => connect("claude", false)} /> : null}
@@ -71,8 +74,11 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                 return (
                   <div className="quota-m-row" key={`${window.id}-${window.label ?? index}`}>
                     <span className="quota-m-copy">
-                      {label}
-                      <small>{[t("quota.meter.used", { pct: window.usedPercent }), reset].filter(Boolean).join(" · ")}</small>
+                      <span className="quota-m-meter-head">
+                        <span className="quota-m-meter-label">{label}</span>
+                        <span className={`quota-m-meter-pct is-${severity}`}>{t("quota.meter.used", { pct: window.usedPercent })}</span>
+                      </span>
+                      {reset ? <small>{reset}</small> : null}
                       <span className="quota-m-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={window.usedPercent}>
                         <i className={`is-${severity}`} style={{ width: `${percent}%` }} />
                       </span>
@@ -121,6 +127,7 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                   <span className="quota-m-copy">
                     {t(antigravityRefreshing ? "quota.antigravity.refreshing" : "quota.refresh")}
                   </span>
+                  <ChevronGlyph direction="right" className="quota-m-caret" />
                 </button>
               ) : null}
             </div>
@@ -165,15 +172,18 @@ function LoginRows({
               {t(expired ? "quota.login.action.again" : "quota.login.action")}
               <small>{expired ? loginExpiredBody(provider, t) : t(LOGIN_BODY_KEY[provider])}</small>
             </span>
+            <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
           {expired && provider === "claude" ? (
             <button type="button" className="quota-m-row quota-m-action" onClick={disconnect}>
               <span className="quota-m-copy">{t("quota.disconnect.action")}</span>
+              <ChevronGlyph direction="right" className="quota-m-caret" />
             </button>
           ) : null}
           {expired && provider !== "claude" ? (
             <button type="button" className="quota-m-row quota-m-action" onClick={() => logout(provider)}>
               <span className="quota-m-copy">{t("quota.login.logout")}</span>
+              <ChevronGlyph direction="right" className="quota-m-caret" />
             </button>
           ) : null}
         </>
@@ -193,9 +203,11 @@ function LoginRows({
           </div>
           <button type="button" className="quota-m-row quota-m-action" onClick={() => openExternal(login.url)}>
             <span className="quota-m-copy">{t("quota.login.open")}<small>{t(loginPendingKey(login))}</small></span>
+            <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
           <button type="button" className="quota-m-row quota-m-action" onClick={() => cancelLogin(api, provider)}>
             <span className="quota-m-copy">{t("quota.login.cancel")}</span>
+            <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
           {provider === "claude" ? <LoginPasteRow api={api} provider={provider} t={t} /> : null}
         </>
@@ -207,10 +219,12 @@ function LoginRows({
           {login.reason === "entitlement_required" && login.actionUrl !== undefined ? (
             <button type="button" className="quota-m-row quota-m-action" onClick={() => openExternal(login.actionUrl!)}>
               <span className="quota-m-copy">{t("quota.login.entitlement.action")}</span>
+              <ChevronGlyph direction="right" className="quota-m-caret" />
             </button>
           ) : null}
           <button type="button" className="quota-m-row quota-m-action" onClick={() => { resetLogin(provider); void startLogin(api, provider); }}>
             <span className="quota-m-copy">{t("quota.login.retry")}</span>
+            <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
         </>
       );

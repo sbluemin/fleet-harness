@@ -9,6 +9,7 @@ import {
   EMPTY_CONVERSATION_JOURNAL,
   reduceConversationJournal,
 } from "../group-timeline.js";
+import { MobileSurfaceProvider } from "../../mobile-surface.js";
 import { CommanderFlowConversation } from "./commander-flow.js";
 import { buildCommanderFlow, type FlowLoop } from "./commander-flow-model.js";
 import {
@@ -530,5 +531,38 @@ describe("CommanderFlowConversation collapsed fallback note parity (canvas plate
     const noteMatches = Array.from(firstLoopEl.querySelectorAll<HTMLElement>("[data-entry-id]"))
       .filter((el) => el.textContent?.includes("지휘관 사전 계획 메모 본문"));
     expect(noteMatches).toHaveLength(1);
+  });
+
+  it("variant thread는 모바일 표면에서만 시각 구분·발신 래퍼·하단 메타를 쓰고 데스크톱 컴패니언 DOM은 유지한다", () => {
+    const snap = buildPastNoteOnlySnapshot(1);
+    const desktopHost = renderFlow({ snapshot: snap, language: "ko", variant: "thread" });
+    expect(desktopHost.querySelector(".group-chat-time")).toBeNull();
+    expect(desktopHost.querySelector(".commander-flow-thread-human")).toBeNull();
+    expect(desktopHost.querySelector(".commander-flow-thread-meta")).toBeNull();
+    const desktopAnchor = desktopHost.querySelector<HTMLElement>("[data-flow-loop] > .commander-flow-thread-anchor");
+    expect(desktopAnchor).not.toBeNull();
+    expect(desktopAnchor!.querySelector(".commander-flow-ribbon-meta")).not.toBeNull();
+
+    const mobileHost = document.createElement("div");
+    document.body.appendChild(mobileHost);
+    const mobileRoot: Root = createRoot(mobileHost);
+    cleanups.push(() => {
+      act(() => { mobileRoot.unmount(); });
+      mobileHost.remove();
+    });
+    act(() => {
+      mobileRoot.render(
+        React.createElement(
+          MobileSurfaceProvider,
+          { mobile: true },
+          React.createElement(CommanderFlowConversation, { snapshot: snap, language: "ko", variant: "thread" }),
+        ),
+      );
+    });
+    expect(mobileHost.querySelector(".group-chat-time")).not.toBeNull();
+    const mobileHuman = mobileHost.querySelector<HTMLElement>("[data-flow-loop] > .commander-flow-thread-human");
+    expect(mobileHuman).not.toBeNull();
+    expect(mobileHuman!.querySelector(".commander-flow-thread-anchor .commander-flow-ribbon-meta")).toBeNull();
+    expect(mobileHuman!.querySelector(".commander-flow-thread-meta")).not.toBeNull();
   });
 });

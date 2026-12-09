@@ -1,3 +1,78 @@
-/* Settings in the mobile grammar (impl-spec S-48). Colours are mobile tokens only. */
+/* Settings in the mobile grammar (Attachment 3). Colours are mobile tokens only,
+   and every rule is scoped to mobile host surfaces so desktop settings stay untouched. */
 
-.settings-mobile-textlink { padding: 0; color: var(--m-text-nav); font: inherit; text-decoration: underline; background: none; border: 0; }
+.settings-mobile-textlink {
+  padding: 0;
+  color: var(--m-text-nav);
+  font: inherit;
+  text-decoration: underline;
+  background: none;
+  border: 0;
+}
+
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__title {
+  padding: 0 10px 8px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-medium);
+}
+
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 24px;
+}
+
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > * + * {
+  border-top: 1px solid var(--m-hairline);
+}
+
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:first-child,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:last-child,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:first-child,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:last-child,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > :not(.fc-settings-row),
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > :first-child:not(.fc-settings-row),
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > :last-child:not(.fc-settings-row) {
+  border-radius: 0;
+  background: transparent;
+}
+
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:active,
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:active {
+  background: var(--m-selected);
+}
+
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__desc {
+  padding: 10px 14px 0;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption, var(--t-sm));
+  line-height: 1.45;
+}
+
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile .fc-settings-row__icon {
+  color: var(--m-text);
+}
+
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile .settings-switch {
+  width: 48px;
+  height: 28px;
+  border-radius: 14px;
+}
+
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile .settings-switch-knob {
+  top: 3px;
+  left: 3px;
+  width: 22px;
+  height: 22px;
+}
+
+:root[data-view-mode="mobile"] .fc-settings-row.is-mobile .fc-settings-toggle__input:checked + .settings-switch .settings-switch-knob {
+  transform: translateX(20px);
+}

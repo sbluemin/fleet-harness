@@ -5,6 +5,7 @@ import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
 import { pushBackLayer } from "./mobile-back.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
+import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { getLiveMobileBar, useMobileBar, type MobileBarState } from "./mobile-store.js";
 import { ConversationPill } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
 
@@ -42,8 +43,8 @@ export function MobileTopBar() {
 
   return (
     <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : ""}${bar.round ? " is-round" : ""}`}>
-      <button type="button" className="mobile-bar-button" onClick={back} aria-label={t("mobile.bar.back")}>
-        <MobileIcon name="back" />
+      <button type="button" className="mobile-bar-button" onClick={bar.leading === "menu" ? openMobileDrawer : back} aria-label={t(bar.leading === "menu" ? "mobile.list.shortcutsAria" : "mobile.bar.back")}>
+        <MobileIcon name={bar.leading === "menu" ? "menu" : "back"} />
       </button>
       {title}
       {bar.variant === "centered" && actionsCount === 0 ? <span className="mobile-bar-spacer" aria-hidden="true" /> : null}

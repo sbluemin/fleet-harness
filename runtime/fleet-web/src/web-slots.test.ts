@@ -89,7 +89,7 @@ describe("createWebSlots and detectWebShell", () => {
 
     expect(slots.shell.appVersion).toBeNull();
     expect(slots.shell.routeBase).toBe("/console");
-    expect(slots.shell.layout).toBe("auto");
+    expect(slots.shell.layout).toBe("wide");
     expect(slots.shell.storage).toBeNull();
     expect(slots.shell.systemBars).toBeNull();
     expect(slots.shell.preferences).toBeNull();

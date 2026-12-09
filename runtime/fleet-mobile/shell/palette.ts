@@ -23,9 +23,9 @@ export interface Palette {
 export const PALETTE: Readonly<Record<Scheme, Palette>> = {
   dark: withScrimBar({
     scheme: "dark",
-    bgDeep: "#111111",
-    bg: "#151515",
-    surface: "#1f1f1f",
+    bgDeep: "#000000",
+    bg: "#050505",
+    surface: "#2c2c2c",
     text: "#f5f5f5",
     textMuted: "rgba(245,245,245,0.54)",
     inverse: "#f5f5f5",

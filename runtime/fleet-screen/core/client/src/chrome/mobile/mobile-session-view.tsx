@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -20,10 +20,11 @@ import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { closeTopBackLayer } from "./mobile-back.js";
 import { pushMobileSheet, setMobileDestination, setMobileObjectiveMenu, useMobileObjectiveMenu } from "./mobile-store.js";
 import { ObjectiveBodySlot, type ObjectiveBodyConfig } from "./objective-body-pool.js";
-import { ledgerObjectiveId, openLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
+import { ledgerObjectiveId, openLedger, subscribeLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
 import { ConversationPillContext, useConversationPillHost } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
 import { useMobileContextRailScope } from "../../../../../features/workspace/client/conversation/context-rail/mobile.js";
 import { openMobileCommanderSheet } from "./mobile-commander-sheet.js";
+import "./mobile-conversation.css";
 
 /**
  * An open objectiveRecord is its body under the top bar the shell draws: ‹ back to the conversation list, a pill with the
@@ -119,11 +120,17 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   // 본문이 덮는 화면(그룹 대화의 전언 대화 화면)이 이 pill 을 잠깐 바꾼다 — 그룹 대화는 화면 주인(지휘관)의 본문에 선다.
   const pill = useConversationPillHost({ kind: "objective", id: objectiveRecord.id }, !covered);
   const pillTakeover = pill.takeover;
+  const activeLedgerId = useSyncExternalStore(
+    subscribeLedger,
+    () => ledgerObjectiveId(objectiveRecord.id),
+    () => ledgerObjectiveId(objectiveRecord.id),
+  );
+  const inLedger = bodyObjective !== null || activeLedgerId !== null;
   const stepBack = () => {
     if (ledgerObjectiveId(objectiveRecord.id) !== null) openLedger(objectiveRecord.id, null);
     else closeMobileObjective();
   };
-  // 머리: ‹(직전 문맥 또는 목록) · 아바타와 제목·사령관/상태가 든 pill(누르면 세그먼트 대화 정보) · 지휘관 목록 글리프.
+  // 머리: 대화 최상위는 ≡(좌측 글래스 드로어), 원장·전언 상세에서는 ‹(대화 복귀) · 아바타와 제목·사령관/상태가 든 pill(누르면 세그먼트 대화 정보) · 지휘관 목록 글리프.
   const openCommanders = () => openMobileCommanderSheet(objectiveRecord.commodoreId);
   // 이 화면이 보이는 동안 대화 머리의 컨텍스트 칩이 읽을 대화 — 화면의 주인(지휘관)이 뿌리이고, 구성원 원장을 보면 그 구성원이 보는 세션이다.
   useMobileContextRailScope(covered ? null : { kind: "objective", objectiveId: objectiveRecord.parentObjectiveId ?? objectiveRecord.id, bodyObjectiveId: bodyOwner.id });
@@ -131,7 +138,7 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   useClaimMobileBar(covered ? null : {
     variant: "conversation",
     title: bodyOwner.title,
-    leading: "back",
+    leading: pillTakeover || inLedger ? "back" : "menu",
     // 본문이 pill 을 바꾼 동안(전언 대화 화면) ‹ 는 그 화면부터 닫고, 원장(구성원·지휘관)을 보는 동안에는 그룹 대화로 돌아간다.
     onBack: pillTakeover ? () => { if (!closeTopBackLayer()) stepBack(); } : stepBack,
     pill: {

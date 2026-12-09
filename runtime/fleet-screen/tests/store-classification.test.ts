@@ -347,7 +347,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     openExpandedSurface({ surfaceId: "shell-alpha", params: { cwd: "/alpha" } });
     setMobileDestination({ kind: "archive" });
     setMobileListTheater({ commodoreId: "c-a", theaterId: "t-a" });
-    pushMobileSheet({ kind: "profile" });
+    pushMobileSheet({ kind: "console" });
     getServerScrollMemory(storeA).save("chat:obj-a1", { scrollTop: 340, following: false, bottomDistance: 120 });
     ensureServerSseConnected(storeA);
     ensureServerObjectiveArchiveInstalled(storeA);

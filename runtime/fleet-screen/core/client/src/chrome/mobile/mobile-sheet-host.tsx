@@ -39,14 +39,16 @@ type ServerAddFailure = Extract<ServerAddResult, { readonly ok: false }>;
 import { mobileHomeCommodoreId } from "./mobile-destinations.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { pushBackLayer } from "./mobile-back.js";
+import { MobileShortcutSheet } from "./mobile-shortcut-sheet.js";
 import { MobileFolderSheet } from "./mobile-folder-sheet.js";
-import { MobileSettingsPage } from "./mobile-settings-page.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { showMobileToast } from "./mobile-toast.js";
 import { MobileMonogram } from "./mobile-monogram.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "./mobile-overlay-history.js";
 import { MobileSheet } from "./mobile-sheet.js";
-import { getMobileSheetStack, closeMobileSheets, popMobileSheet, pushMobileSheet, setMobileListTheater, useMobileSheetStack } from "./mobile-store.js";
+import { runAfterSheetRelease, getMobileSheetStack, closeMobileSheets, popMobileSheet, pushMobileSheet, setMobileListTheater, useMobileSheetStack } from "./mobile-store.js";
+
+export { runAfterSheetRelease } from "./mobile-store.js";
 
 /**
  * 하단 시트의 호스트. 쌓인 시트 가운데 맨 위 하나만 그리고, 닫으면 앞 시트로 돌아간다.
@@ -88,10 +90,10 @@ export function MobileSheetHost({ state }: { readonly state: ConsoleState }) {
 
   const top = stack.at(-1);
   if (!top) return null;
+  if (top.kind === "drawer") return <MobileShortcutSheet onClose={popMobileSheet} />;
   if (top.kind === "rename") return <RenameSheet key={top.objectiveId} state={state} objectiveId={top.objectiveId} />;
   if (top.kind === "console") return <ConsoleSheet />;
   if (top.kind === "create") return <CreateSheet state={state} />;
-  if (top.kind === "profile") return <ProfileSheet />;
   if (top.kind === "custom") return <>{top.render(popMobileSheet)}</>;
   if (top.kind === "confirm") return <ConfirmSheet spec={top.spec} resolve={top.resolve} />;
   if (top.kind === "folder") return <FolderSheetWithTarget onClose={popMobileSheet} />;
@@ -369,32 +371,6 @@ function CommodoreAliasSheet({ commodoreId, label, alias, onClose }: { readonly 
       />
     </MobileSheet>
   );
-}
-
-/**
- * 프로필·설정 시트 — 홈 머리 왼쪽 아바타가 연다. X로 닫는 전체 높이 시트이고, 본문은 설정 목록(Console 정체 카드 · 화면 · 에이전트 · 사용 ·
- * 정보)이다. 행을 열면 시트를 닫고 `/settings` 상세 라우트로 가며, 상세의 ‹는 이 시트로 돌아온다. Console 카드는 전환기를 연다.
- */
-function ProfileSheet() {
-  const t = useT();
-  const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
-  return (
-    <MobileSheet title={t("mobile.home.settings")} onClose={popMobileSheet} full className="is-profile" focusInputOnTouch={false}>
-      <MobileSettingsPage key={activeServerKey} embedded />
-    </MobileSheet>
-  );
-}
-
-/**
- * 시트를 닫고 다음 일을 한다 — 시트가 쌓아 둔 history 항목이 걷힌 뒤(popstate)에 한다. 걷히기 전에 하면 그 일이 쓰는 history가 걷히는
- * 항목과 뒤엉킨다: 목적지는 `?dest=`가 걷히는 항목에 쓰여 새로고침이 목록으로 돌아가고, 새 작업 시트는 자기 항목이 걷기에 밀려 표식 없이
- * 열려 브라우저 뒤로가 시트를 닫지 않고 페이지를 떠난다. 걷을 항목이 없으면 popstate가 없으니 짧은 시간 뒤에 한다.
- */
-export function runAfterSheetRelease(action: () => void): void {
-  const run = () => { window.removeEventListener("popstate", run); window.clearTimeout(timer); action(); };
-  const timer = window.setTimeout(run, 400);
-  window.addEventListener("popstate", run);
-  closeMobileSheets();
 }
 
 /**

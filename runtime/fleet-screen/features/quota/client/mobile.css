@@ -1,23 +1,253 @@
-/* 폰의 「설정 › 사용량」 — 색은 토큰만 쓴다(모바일에서 토큰이 --m-*로 덮인다). */
-/* 바깥 여백(위 4 · 좌우 14 · 아래 24)은 감싸는 설정 상세(.mobile-settings-detail)가 이미 준다 — 다시 두면 카드가 다른 설정 카드보다 28px 좁아진다. */
-.quota-m { display: flex; flex-direction: column; gap: 14px; }
-.quota-m-note { margin: 0; padding: 18px; color: var(--text-secondary); font-size: var(--t-md); }
-.quota-m-head { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 6px 4px 0; color: var(--text-tertiary); font-size: var(--t-md); font-weight: var(--weight-bold); }
-.quota-m-head small { font-size: var(--t-sm); font-weight: var(--weight-regular); }
-.quota-m-group { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-.quota-m-row { display: flex; align-items: center; gap: 14px; min-height: 72px; padding: 10px 16px; color: var(--text-primary); font-size: var(--t-lg); text-align: left; background: var(--surface-panel-raised); border: 0; border-radius: 4px; }
-.quota-m-group > .quota-m-row:first-child { border-top-left-radius: 22px; border-top-right-radius: 22px; }
-.quota-m-group > .quota-m-row:last-child { border-bottom-right-radius: 22px; border-bottom-left-radius: 22px; }
-.quota-m-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.quota-m-copy small { margin-top: 1px; color: var(--text-tertiary); font-size: var(--t-md); }
-.quota-m-bar { display: block; height: 6px; margin-top: 8px; overflow: hidden; background: var(--ink-veil); border-radius: 3px; }
-.quota-m-bar i { display: block; height: 100%; background: var(--text-secondary); }
-.quota-m-bar i.is-warning { background: var(--warn); }
-.quota-m-bar i.is-critical { background: var(--coral); }
+/* 폰의 「설정 › 사용량」 — 첨부 3 그룹형 둥근 카드와 헤어라인 구분선 문법.
+   색은 모바일 토큰(--m-*) 우선이며, 바깥 여백은 .mobile-settings-detail이 소유한다. */
+.quota-m {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.quota-m-note {
+  margin: 0;
+  padding: 18px 16px;
+  color: var(--m-text-muted, var(--text-secondary));
+  font-size: var(--m-fs-secondary, var(--t-md));
+  background: var(--m-surface, var(--surface-panel-raised));
+  border: 1px solid var(--m-hairline, var(--hairline));
+  border-radius: 24px;
+}
+
+.quota-m-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 10px 8px;
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-medium);
+}
+
+.quota-m-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.quota-m-mark svg {
+  width: 15px;
+  height: 15px;
+}
+
+.quota-m-head-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--m-text, var(--text-primary));
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-m-plan {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--m-hairline, var(--hairline));
+  border-radius: var(--radius-pill);
+  background: var(--m-chip, var(--control-rest));
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-micro, var(--t-2xs));
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+}
+
+.quota-m-updated {
+  flex: none;
+  margin-left: auto;
+  color: var(--m-text-faint, var(--text-tertiary));
+  font-size: var(--m-fs-micro, var(--t-2xs));
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+.quota-m-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  background: var(--m-surface, var(--surface-panel-raised));
+  border: 1px solid var(--m-hairline, var(--hairline));
+  border-radius: 24px;
+}
+
+.quota-m-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 14px 16px;
+  color: var(--m-text, var(--text-primary));
+  font-size: var(--m-fs-list, var(--t-lg));
+  font-weight: var(--weight-medium);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.quota-m-group > .quota-m-row + .quota-m-row {
+  border-top: 1px solid var(--m-hairline, var(--hairline));
+}
+
+.quota-m-action {
+  cursor: pointer;
+  transition: background 140ms ease-out;
+}
+
+.quota-m-action:active {
+  background: var(--m-selected, var(--wash-selected));
+  transition: none;
+}
+
+.quota-m-action:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
+}
+
+.quota-m-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.quota-m-caret {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--m-fs-body);
+  color: var(--m-text-faint, var(--text-tertiary));
+}
+
+.quota-m-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.quota-m-copy small {
+  margin-top: 0;
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+}
+
+.quota-m-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quota-m-meter-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-m-meter-pct {
+  flex: none;
+  color: var(--m-text-muted, var(--text-secondary));
+  font-size: var(--m-fs-secondary, var(--t-md));
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-m-meter-pct.is-warning {
+  color: var(--m-awaiting, var(--warn-ink));
+}
+
+.quota-m-meter-pct.is-critical {
+  color: var(--m-danger, var(--coral-ink));
+}
+
+.quota-m-bar {
+  display: block;
+  height: 6px;
+  margin-top: 6px;
+  overflow: hidden;
+  background: var(--m-chip, var(--ink-veil));
+  border-radius: var(--radius-pill);
+}
+
+.quota-m-bar i {
+  display: block;
+  height: 100%;
+  background: var(--m-text-nav, var(--text-secondary));
+  border-radius: var(--radius-pill);
+}
+
+.quota-m-bar i.is-warning {
+  background: var(--warn);
+}
+
+.quota-m-bar i.is-critical {
+  background: var(--m-danger, var(--coral));
+}
+
 /* Muse Code 로그인 코드 — 승인 페이지의 코드와 눈으로 맞춰 보는 값이라 고정폭으로 크게 둔다. */
-.quota-m-code { font-family: var(--font-code); font-size: var(--t-lg); font-weight: var(--weight-medium); letter-spacing: 0.12em; user-select: all; }
-/* Gemini 지출·예산 — 데스크톱 카드와 같은 폼을 묶음 카드의 행 안에서 쓴다. */
-.quota-m-row .quota-budget { flex: 1; margin-top: 0; }
-.quota-m-row .quota-budget__input { min-height: 38px; }
-.quota-m-row .quota-budget__label { font-size: var(--t-md); }
-.quota-m-amount { font-variant-numeric: tabular-nums; }
+.quota-m-code {
+  font-family: var(--m-mono, var(--font-code));
+  font-size: var(--t-lg);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+
+/* Gemini·Anthropic 지출·예산 및 Claude 코드 입력 — 묶음 카드의 행 안에서 44px 터치 치수를 지킨다. */
+.quota-m-row .quota-budget {
+  flex: 1;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.quota-m-row .quota-budget__input {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border-color: var(--m-hairline-strong, var(--hairline-strong));
+  background: var(--control-field);
+  color: var(--m-text, var(--text-primary));
+}
+
+.quota-m-row .quota-budget__label {
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-caption, var(--t-sm));
+}
+
+.quota-m-row .quota-button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--m-chip, var(--control-rest));
+  color: var(--m-text, var(--text-primary));
+}
+
+.quota-m-row .quota-button--primary {
+  background: var(--m-inverse, var(--text-primary));
+  color: var(--m-on-inverse, var(--canvas-abyss));
+  font-weight: var(--weight-medium);
+}
+
+.quota-m-amount {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quota-m-action {
+    transition: none;
+  }
+}

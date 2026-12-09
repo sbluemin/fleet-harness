@@ -10,12 +10,16 @@ import { SettingsCard, SettingsRow } from "../../settings/client/preferences-con
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 
 import { MAX_CONTEXT, unseenRecords, type Decision, type Objective, type ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { bandChoices, bandFailure } from "./board-actions.js";
-import { commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
+import { commodoreAliasOf, commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
-import { openResultWindow } from "./result-window.js";
+import { openResultWindow, openSharedFolderWindow } from "./result-window.js";
+import { bytesLabel, groupSharedFolderEntries } from "./result-content.js";
+import { useSharedFolder } from "./shared-folder-count.js";
+import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -464,7 +468,23 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
 
   const launchAvailable = useSyncExternalStore(subscribeObjective, () => launchAvailableFor(objectiveId), () => launchAvailableFor(objectiveId));
   const actions = objective ? objectiveActions(objective, objectiveRecords, t, launchAvailable) : null;
+  const leave = useCallback((run: () => void) => {
+    if (!mobileBar || section === null) { run(); return; }
+    mobileBar.leave(() => setSection(null), run);
+  }, [mobileBar, section]);
+  const openSession = useCallback((targetId: string) => {
+    leave(() => {
+      if (!embedded && objective?.commodoreId) {
+        setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: objective.commodoreId } });
+      }
+      focusObjective(targetId);
+    });
+  }, [embedded, leave, objective?.commodoreId]);
   const crew = useCrewActions(objective, objectiveRecords, t, api, language, say);
+  const sharedFolder = useSharedFolder(objective, visible);
+  const sharedEntries = sharedFolder.list?.entries ?? [];
+  const sharedGroups = groupSharedFolderEntries(sharedEntries);
+  const sharedOrdered = sharedGroups.flatMap((group) => group.entries);
   // 후속 시트는 볼 후보가 남아 있는 동안만 선다 — 그새 완료됐거나 모두 정리됐으면 닫는다.
   const followupCount = objective && !objective.done ? openFollowups(objective).length : 0;
   useEffect(() => { if (followupCount === 0) setFollowupSheet(false); }, [followupCount]);
@@ -556,7 +576,11 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
   const embeddedActions = embedded ? personActions(actions) : [];
   const rowActions = embeddedActions.some((item) => !item.disabled) ? embeddedActions : [];
   const rows = readObjectiveMobileRowValues(objective.id, locale);
+  const commodoreName = objective.commodoreId ? (commodoreAliasOf(objective.commodoreId) || t("objectives.actor.commodore")) : null;
   const heroStatus = fresh ? t("objectives.state.fresh") : objective.done ? t("objectives.mobile.state.done") : memberActivityWord(ownActivityOf(objectiveRecords, objective.id), t);
+  const heroSubtitle = [commodoreName, heroStatus].filter(Boolean).join(" · ");
+  const sharedCountText = sharedEntries.length > 0 ? t("objectives.results.count", { count: sharedEntries.length }) : null;
+  const firstSharedPath = sharedOrdered[0]?.path ?? "";
   const overlays = (
     <>
       {followupSheet && followupCount > 0 ? <FollowupSheet objective={objective} finish={actions.finish} t={t} api={api} language={language} onClose={() => setFollowupSheet(false)} /> : null}
@@ -589,10 +613,10 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
           <div className="objectives-m-hero">
             <ObjectiveAvatar objectiveId={objective.id} role="commander" state={commanderMongleState(objective, activityOf(objectiveRecords, objective.id))} size={104} />
             <h2 className="objectives-m-hero-name">{objective.title}</h2>
-            {heroStatus ? <p className="objectives-m-hero-status">{heroStatus}</p> : null}
+            {heroSubtitle ? <p className="objectives-m-hero-status">{heroSubtitle}</p> : null}
             {tidy && settingsHost?.openInput ? <button type="button" data-press="r3" className="objectives-m-edit" aria-label={t("objectives.mobile.editAria", { name: objective.title })} onClick={rename}>{t("objectives.mobile.edit")}</button> : null}
           </div>
-          <nav aria-label={t("objectives.tabs.aria")}>
+          <nav className="objectives-m-nav-groups" aria-label={t("objectives.tabs.aria")}>
             <div className="objectives-m-rows">
               <DetailRow tab="goal" icon={<GoalIcon />} label={t("objectives.tabs.goal")} value={rows.goal} onOpen={pickTab} />
               <DetailRow tab="crew" icon={<CrewIcon />} label={t("objectives.tabs.crew")} value={rows.crew} onOpen={pickTab} />
@@ -602,7 +626,23 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
                 {rows.results ? <span className={`objectives-m-prow-val${rows.results.tone ? ` is-${rows.results.tone}` : ""}`}>{rows.results.text}</span> : null}
                 <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
               </button>
+              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderWindow(objective.id, sharedEntries, firstSharedPath, event.currentTarget)}>
+                <span className="objectives-m-prow-ic"><FolderIcon /></span>
+                <span className="objectives-m-prow-lb">{t("objectives.shared.title")}</span>
+                {sharedCountText ? <span className="objectives-m-prow-val">{sharedCountText}</span> : null}
+                <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
+              </button>
             </div>
+            {objective.commodoreId ? (
+              <div className="objectives-m-rows">
+                <button type="button" data-press="r2" className="objectives-m-prow" onClick={() => { setMobileReturnDestination(null); openCommodoreMobile("log", objective.commodoreId); }}>
+                  <span className="objectives-m-prow-ic"><PennantIcon /></span>
+                  <span className="objectives-m-prow-lb">{commodoreName ?? t("objectives.actor.commodore")}</span>
+                  <span className="objectives-m-prow-val">{t("objectives.actor.commodore")}</span>
+                  <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
+                </button>
+              </div>
+            ) : null}
           </nav>
           {rows.foot ? <p className="objectives-m-profile-foot">{rows.foot}</p> : null}
           <div className="objectives-m-pad objectives-m-profile-actions">{attention}</div>
@@ -617,23 +657,43 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
         {attention}
         {activeTab === "goal" ? <>
           <BriefCard objective={objective} t={t} language={language} api={api} say={say} />
+          <CriteriaCard objective={objective} t={t} />
           <ProposalsCard objective={objective} t={t} language={language} api={api} say={say} />
+          <ArtifactsSection objective={objective} sharedEntries={sharedEntries} sharedOrdered={sharedOrdered} sharedFailed={sharedFolder.failed} sharedTruncated={sharedFolder.list?.truncated === true} t={t} />
           <DecisionHistory objective={objective} t={t} />
-          <FollowupResults objective={objective} t={t} language={language} api={api} say={say} />
+          <FollowupResults objective={objective} t={t} language={language} api={api} say={say} onOpenObjective={(targetId) => leave(() => openObjectiveOnPhone(targetId, objective.theaterId))} />
           <RetroCard objective={objective} t={t} />
         </> : activeTab === "crew" ? <>
-          <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} />
+          <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} onOpenSession={openSession} />
           {/* 임무 — 구성원 탭 맨 아래. 폰은 그래프 대신 글 목록이다 — 머리는 맡은 사람(구성원이 없으면 지휘관), 끝남은 줄 끝의 체크가 말한다. */}
           {objective.missions.length > 0 ? <>
-            <h2 className="objectives-m-glab">{t("objectives.missions.title")}</h2>
+            <h2 className="objectives-m-glab">
+              <span>{t("objectives.missions.title")}</span>
+              <span className="objectives-m-glab-count">{t("objectives.missions.count", { done: objective.missions.filter((m) => m.done).length, total: objective.missions.length })}</span>
+            </h2>
             <div className="objectives-m-grp">
-              {objective.missions.map((mission) => {
+              {objective.missions.map((mission, index) => {
                 const member = mission.member ? objective.members.find((candidate) => candidate.id === mission.member) : undefined;
+                const latestLine = mission.records.at(-1)?.lines[0]?.trim();
+                const missionResults = objective.results.filter((entry) => entry.sourceMissionId === mission.id);
                 return (
                   <div key={mission.id} className={`objectives-m-row is-mission${mission.done ? " is-done" : ""}`}>
                     {member ? <MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} /> : <CommanderMark objective={objective} objectiveRecords={objectiveRecords} />}
                     {/* 폰은 임무 팝업이 없다 — 이름이 있으면 그 아래에 상세 전문을, 없으면 상세 전문을 그대로 세워 지시를 다 읽게 한다. */}
-                    <span className="objectives-m-tx">{mission.title ? <>{mission.title}<span className="objectives-m-detail">{mission.text}</span></> : mission.text}</span>
+                    <span className="objectives-m-tx">
+                      <span className="objectives-m-mission-head">
+                        <span className="objectives-m-mission-n">{index + 1}</span>
+                        <span>{mission.title || mission.text}</span>
+                      </span>
+                      {mission.title ? <span className="objectives-m-detail">{mission.text}</span> : null}
+                      {latestLine ? <span className="objectives-m-mission-record">{latestLine}</span> : null}
+                      {missionResults.length > 0 ? (
+                        <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultWindow(objective.id, missionResults[0]!.id, event.currentTarget)}>
+                          <ResultsIcon size={14} />
+                          <span>{t("objectives.graph.results", { count: missionResults.length })}</span>
+                        </button>
+                      ) : null}
+                    </span>
                     {mission.done ? <span className="objectives-m-mission-done"><CheckIcon size={18} /></span> : null}
                   </div>
                 );
@@ -649,7 +709,10 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
 
 const GoalIcon = () => <Icon><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="4.5" /></Icon>;
 const CrewIcon = () => <Icon><circle cx="12" cy="8" r="3" /><path d="M5 19v-1.2A4.8 4.8 0 0 1 9.8 13h4.4A4.8 4.8 0 0 1 19 17.8V19" /></Icon>;
-const ResultsIcon = () => <Icon><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></Icon>;
+const ResultsIcon = ({ size }: { readonly size?: number }) => <Icon size={size ?? 20}><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></Icon>;
+const FolderIcon = () => <Icon><path d="M3 6h6l2 2h10v11H3z" /></Icon>;
+const ImageIcon = () => <Icon><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="10" r="1.5" /><path d="m20.5 16-4.8-4.8L9 18" /></Icon>;
+const PennantIcon = () => <Icon><path d="M5.5 21V3.5" /><path d="M5.5 4.5h13l-3.6 4.25 3.6 4.25h-13" /></Icon>;
 
 function DetailRow({ tab, icon, label, value, onOpen }: {
   readonly tab: DetailTab;
@@ -824,7 +887,7 @@ function CommenceCard({ objective, commence, t, language, api, say }: { readonly
  * 후속 목표 — 데스크톱 목표 탭의 「후속 목표」 묶음과 같은 내용이다. 진행 중에는 모인 후보를 읽기만 하고(고르기·폐기는
  * 검토 대기의 시트), 완료 뒤에는 고른 후보의 생성 결과(다시 시도)와 남긴 후보를 보인다. 폰은 접지 않고 펼쳐 둔다.
  */
-function FollowupResults({ objective, t, language, api, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void }) {
+function FollowupResults({ objective, t, language, api, say, onOpenObjective }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void; readonly onOpenObjective: (objectiveId: string) => void }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = openFollowups(objective);
   const batches = readBatches(objective);
@@ -856,7 +919,7 @@ function FollowupResults({ objective, t, language, api, say }: { readonly object
         language={language === "ko" ? "ko" : "en"}
         t={t}
         onRetry={(batchId, candidateId) => { void post(api, "/followup/retry", { objectiveId: objective.id, batchId, candidateId, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }}
-        onOpenObjective={(objectiveId) => openObjectiveOnPhone(objectiveId, objective.theaterId)}
+        onOpenObjective={onOpenObjective}
       />
     </section>
   );
@@ -949,7 +1012,7 @@ function CrewControls({ open, role, locked, lockedNote, note, t, children }: { r
  * 저장한다(데스크톱 메뉴와 같은 확정 규칙). 세션 판정은 지휘관 = Objective 이
  * 있거나 개시함, 구성원 = 세션 이름이 있음이다. 지휘관은 데스크톱과 같이 개시 전에만 바꾼다.
  */
-function CrewSection({ objective, objectiveRecords, t, crew }: { readonly objective: Objective; readonly objectiveRecords: ObjectiveIndex; readonly t: T; readonly crew: CrewActions }) {
+function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { readonly objective: Objective; readonly objectiveRecords: ObjectiveIndex; readonly t: T; readonly crew: CrewActions; readonly onOpenSession: (targetId: string) => void }) {
   const rows = useLaunchRows();
   const touchable = !objective.done;
   const commanderObjective = objectiveRecords.get(objective.id);
@@ -965,7 +1028,7 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
       <SettingsRow label={t("objectives.commander.title")} icon={<CommanderMark objective={objective} objectiveRecords={objectiveRecords} />}
         {...(commanderWord ? { badge: <span className="objectives-m-badge">{commanderWord}</span> } : {})}
         {...(commanderTitle ? { hint: commanderTitle } : {})}>
-        <CrewControls open={commanderSession ? () => focusObjective(objective.id) : null} role={t("objectives.commander.title")} locked={!touchable} note={commanderHasSession ? nextModelNote(objective.commander.next ?? null, rows, t) : null} t={t}>
+        <CrewControls open={commanderSession ? () => onOpenSession(objective.id) : null} role={t("objectives.commander.title")} locked={!touchable} note={commanderHasSession ? nextModelNote(objective.commander.next ?? null, rows, t) : null} t={t}>
           {commanderHasSession ? <CommanderLaunchControl t={t} commander={objective.commander} state={commanderState} rows={rows} touchable={touchable}
             onPick={(next) => { crew.send("/objective/patch", { patch: { launch: next } }).catch(crew.fail); }} /> : null}
         </CrewControls>
@@ -979,7 +1042,7 @@ function CrewSection({ objective, objectiveRecords, t, crew }: { readonly object
           <SettingsRow key={member.id} label={member.role} icon={<MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} />}
             badge={<span className={`objectives-m-badge${badge.failed ? " is-failed" : ""}`}>{badge.text}</span>}
             {...(title ? { hint: title } : {})}>
-            <CrewControls open={session ? () => focusObjective(member.id) : null} role={member.role} locked={!touchable} note={memberNote(member, state, rows, t)} t={t}>
+            <CrewControls open={session ? () => onOpenSession(member.id) : null} role={member.role} locked={!touchable} note={memberNote(member, state, rows, t)} t={t}>
               <MemberLaunchControl t={t} objective={objective} member={member} state={state} rows={rows} touchable={touchable}
                 onPickLaunched={(launch) => patchMember(member, launch)}
                 onPatchLaunch={(launch) => patchMember(member, launch)}
@@ -1030,6 +1093,118 @@ function BriefCard({ objective, t, language, api, say }: { readonly objective: O
         </>
       ) : null}
     </section>
+  );
+}
+
+/** 달성 기준 목록 — 충족 여부와 근거를 묶음 행 카드로 보여 준다. */
+function CriteriaCard({ objective, t }: { readonly objective: Objective; readonly t: T }) {
+  const total = objective.criteria.length;
+  if (total === 0) return null;
+  const met = criteriaMet(objective);
+  return (
+    <section className="objectives-m-section" aria-label={t("objectives.criteria.title")}>
+      <h2 className="objectives-m-glab">
+        <span>{t("objectives.criteria.title")}</span>
+        <span className="objectives-m-glab-count">{t("objectives.criteria.count", { met, total })}</span>
+      </h2>
+      <div className="objectives-m-grp">
+        {objective.criteria.map((criterion) => {
+          const isMet = criterion.met !== undefined;
+          const evidence = criterion.met?.trim();
+          return (
+            <div key={criterion.id} className={`objectives-m-row is-criterion${isMet ? " is-done" : ""}`}>
+              <span className={`objectives-m-crit-ic${isMet ? " is-met" : ""}`} aria-label={t(isMet ? "objectives.criteria.met" : "objectives.criteria.unchecked")}>
+                {isMet ? <CheckIcon size={16} /> : <span className="objectives-m-crit-ring" aria-hidden="true" />}
+              </span>
+              <span className="objectives-m-tx">
+                <LinkText text={criterion.text} />
+                {evidence ? <span className="objectives-m-detail">{t("objectives.criteria.evidence", { evidence })}</span> : null}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** 증거·공유 폴더(`shared/`) 실제 열람 묶음 — 목표 탭에서 각 결과물·공유 파일을 한 번 눌러 뷰어로 연다. */
+function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFailed, sharedTruncated, t }: {
+  readonly objective: Objective;
+  readonly sharedEntries: readonly SharedFolderEntry[];
+  readonly sharedOrdered: readonly SharedFolderEntry[];
+  readonly sharedFailed: boolean;
+  readonly sharedTruncated: boolean;
+  readonly t: T;
+}) {
+  const hasResults = objective.results.length > 0;
+  const hasShared = sharedOrdered.length > 0 || sharedFailed;
+  if (!hasResults && !hasShared) return null;
+  return (
+    <>
+      {hasResults ? (
+        <section className="objectives-m-section" aria-label={t("objectives.results.title")}>
+          <h2 className="objectives-m-glab">
+            <span>{t("objectives.results.title")}</span>
+            <span className="objectives-m-glab-count">{objective.results.length}</span>
+          </h2>
+          <div className="objectives-m-grp">
+            {objective.results.map((entry) => {
+              const title = entry.label ?? (entry.kind === "evidence" ? entry.name : entry.kind === "pr" ? `${entry.owner}/${entry.repo} #${entry.number}` : t("objectives.results.artifact.untitled"));
+              const sub = entry.kind === "evidence"
+                ? [entry.label ? entry.name : null, bytesLabel(entry.bytes)].filter(Boolean).join(" · ")
+                : entry.kind === "pr"
+                  ? `${entry.owner}/${entry.repo} #${entry.number} · ${t(`objectives.results.pr.${entry.observation.state}`)}`
+                  : (entry.note ?? entry.url);
+              const isImage = entry.kind === "evidence" && entry.mediaType !== "text/plain";
+              return (
+                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav" onClick={(event) => openResultWindow(objective.id, entry.id, event.currentTarget)}>
+                  <span className="objectives-m-prow-ic">{isImage ? <ImageIcon /> : <ResultsIcon />}</span>
+                  <span className="objectives-m-tx">
+                    <span className="objectives-m-row-title">{title}</span>
+                    {sub ? <span className="objectives-m-detail">{sub}</span> : null}
+                  </span>
+                  <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+      {hasShared ? (
+        <section className="objectives-m-section" aria-label={t("objectives.shared.title")}>
+          <h2 className="objectives-m-glab">
+            <span>{t("objectives.shared.title")}</span>
+            {sharedOrdered.length > 0 ? <span className="objectives-m-glab-count">{sharedOrdered.length}</span> : null}
+          </h2>
+          {sharedFailed && sharedOrdered.length === 0 ? (
+            <div className="objectives-m-grp">
+              <div className="objectives-m-row is-mission"><span className="objectives-m-detail">{t("objectives.shared.failed")}</span></div>
+            </div>
+          ) : (
+            <div className="objectives-m-grp">
+              {sharedOrdered.map((entry) => {
+                const slash = entry.path.lastIndexOf("/");
+                const name = slash >= 0 ? entry.path.slice(slash + 1) : entry.path;
+                const dir = slash > 0 ? entry.path.slice(0, slash) : "";
+                const meta = [dir || null, bytesLabel(entry.bytes)].filter(Boolean).join(" · ");
+                return (
+                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderWindow(objective.id, sharedEntries, entry.path, event.currentTarget)}>
+                    <span className="objectives-m-prow-ic">{entry.kind === "image" ? <ImageIcon /> : <ResultsIcon />}</span>
+                    <span className="objectives-m-tx">
+                      <span className="objectives-m-row-title">{name}</span>
+                      {meta ? <span className="objectives-m-detail is-mono">{meta}</span> : null}
+                    </span>
+                    <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {sharedTruncated ? <p className="objectives-m-secnote">{t("objectives.shared.truncated")}</p> : null}
+        </section>
+      ) : null}
+    </>
   );
 }
 

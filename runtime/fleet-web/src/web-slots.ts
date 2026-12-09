@@ -402,7 +402,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
 
   const shell: ShellSlot = {
     appVersion: null,
-    layout: "auto",
+    layout: "wide",
     routeBase: "/console",
     signalReady: () => {
       if (readySignaled) return;

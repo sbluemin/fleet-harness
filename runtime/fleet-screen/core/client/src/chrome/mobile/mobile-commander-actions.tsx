@@ -6,9 +6,10 @@ import { archiveObjectiveFromUi, type ArchiveOutcome } from "../../integration/o
 import { mobileObjectiveActions } from "./mobile-objective-menu.js";
 import { openMobileInput } from "./mobile-input-sheet.js";
 import { MobileSheet } from "./mobile-sheet.js";
-import { runAfterSheetRelease } from "./mobile-sheet-host.js";
 import { pushMobileSheet } from "./mobile-store.js";
+import { runAfterSheetRelease } from "./mobile-sheet-host.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
+import "./mobile-commander.css";
 
 /** 앱의 보관 결과·되돌리기 경로를 목록과 시트에도 건넨다. */
 export const MobileArchiveOutcomeContext = createContext<((outcome: ArchiveOutcome) => void) | null>(null);
@@ -26,10 +27,12 @@ export function useMobileCommanderActions(): (item: SideBarRowItem) => void {
     } : item.row.archive;
     const items = mobileObjectiveActions({ t, onRename: rename, onArchive: archive });
     pushMobileSheet({ kind: "custom", render: (close) => (
-      <MobileSheet title={item.layout.cluster.title} ariaLabel={t("mobile.bar.objectiveRecordMenu")} onClose={close} focusInputOnTouch={false}>
-        {items.map((action) => <button type="button" key={action.id} className="mobile-sheet-row" disabled={action.disabled} onClick={() => runAfterSheetRelease(action.run)}>
-          <span className="mobile-sheet-row-glyph">{action.icon}</span><span>{action.label}</span>
-        </button>)}
+      <MobileSheet title={item.layout.cluster.title} ariaLabel={t("mobile.bar.objectiveRecordMenu")} className="mobile-commander-actions-sheet" onClose={close} focusInputOnTouch={false}>
+        <div className="mobile-commander-action-group">
+          {items.map((action) => <button type="button" data-press="r2" key={action.id} className="mobile-sheet-row" disabled={action.disabled} onClick={() => runAfterSheetRelease(action.run)}>
+            <span className="mobile-sheet-row-glyph">{action.icon}</span><span>{action.label}</span>
+          </button>)}
+        </div>
       </MobileSheet>
     ) });
   };

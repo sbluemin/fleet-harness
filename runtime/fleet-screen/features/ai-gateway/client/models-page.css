@@ -103,8 +103,372 @@
 .ai-gateway-moved-glyph { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: var(--text-secondary); }
 .ai-gateway-moved-glyph svg { width: 18px; height: 18px; }
 
-/* ── 폰 모델 화면(설정 › 모델) ── */
-.models-mobile { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.models-mobile-scope { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); text-align: center; }
-.models-mobile-bar { display: flex; align-items: flex-end; gap: var(--space-2); }
-.models-mobile-bar .models-tabs { flex: 1; }
+/* ── 폰 모델 화면(설정 › 모델) — 첨부 3 그룹 카드·알약 탭 문법 ── */
+.models-mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.models-mobile-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 22px;
+}
+
+.models-mobile-stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 12px 8px;
+  text-align: center;
+}
+
+.models-mobile-stats > div + div {
+  border-left: 1px solid var(--m-hairline);
+}
+
+.models-mobile-stats dt {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-micro, var(--t-2xs));
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.models-mobile-stats dd {
+  margin: 0;
+  color: var(--m-text);
+  font-size: var(--m-fs-title, var(--t-xl));
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.models-mobile-scope {
+  margin: -6px 0 0;
+  padding: 0 8px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption, var(--t-xs));
+  text-align: center;
+}
+
+.models-mobile-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.models-mobile-bar .models-tabs {
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+  padding: 4px;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: var(--radius-pill);
+}
+
+.models-mobile-bar .models-tab {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-secondary, var(--t-md));
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.models-mobile-bar .models-tab:hover {
+  background: transparent;
+  color: var(--m-text);
+}
+
+.models-mobile-bar .models-tab[aria-selected="true"] {
+  background: var(--m-inverse);
+  color: var(--m-on-inverse);
+  font-weight: var(--weight-bold);
+  box-shadow: none;
+}
+
+.models-mobile-bar .commodore-pool-help-btn {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  color: var(--m-text-muted);
+}
+
+/* 라우팅 풀 본문(모바일 전용 스코프 — 데스크톱과 사령관 시트 불변) */
+.models-mobile .commodore-pool-view {
+  gap: 14px;
+  padding: 0;
+}
+
+.models-mobile .commodore-pool-sum {
+  padding: 0 8px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption, var(--t-sm));
+}
+
+.models-mobile .commodore-pool-strip {
+  padding: 12px;
+  gap: 8px;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 22px;
+}
+
+.models-mobile .commodore-pool-pchip {
+  min-height: 38px;
+  border-radius: var(--radius-pill);
+  background: var(--m-chip);
+  border: 1px solid var(--m-hairline);
+}
+
+.models-mobile .commodore-pool-pchip.is-expanded {
+  background: var(--m-selected);
+  border-color: var(--m-hairline-strong);
+}
+
+.models-mobile .commodore-pool-pchip-main {
+  min-height: 36px;
+}
+
+.models-mobile .commodore-pool-pchip-x {
+  min-width: 34px;
+  min-height: 34px;
+}
+
+.models-mobile .commodore-pool-detail {
+  padding: 14px 16px;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 22px;
+}
+
+.models-mobile .commodore-pool-opt {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+}
+
+.models-mobile .commodore-pool-intel {
+  padding: 14px 16px;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 22px;
+}
+
+.models-mobile .commodore-pool-add-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 4px 2px 0;
+}
+
+.models-mobile .commodore-pool-add-head > b {
+  padding: 0 8px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption, var(--t-sm));
+}
+
+.models-mobile .commodore-pool-find {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  color: var(--m-text);
+  font-size: var(--m-fs-list, var(--t-base));
+}
+
+.models-mobile .commodore-pool-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.models-mobile .commodore-pool-pgroup {
+  gap: 0;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: 24px;
+}
+
+.models-mobile .commodore-pool-pgroup-head {
+  min-height: 44px;
+  padding: 10px 14px 8px 16px;
+  border-bottom: 1px solid var(--m-hairline);
+}
+
+.models-mobile .commodore-pool-pin {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+}
+
+.models-mobile .commodore-pool-mrow {
+  min-height: 58px;
+  padding: 10px 14px 10px 16px;
+  gap: 10px;
+  border-radius: 0;
+}
+
+.models-mobile .commodore-pool-mrow + .commodore-pool-mrow {
+  border-top: 1px solid var(--m-hairline);
+}
+
+.models-mobile .commodore-pool-add-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+}
+
+.models-mobile .commodore-pool-toast {
+  position: sticky;
+  bottom: calc(14px + var(--m-safe-bottom, 0px));
+  border-radius: var(--radius-pill);
+}
+
+/* 공급자 연결 & 모델 게이트웨이 안내 행 (모바일 전용 스코프) */
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login-row {
+  min-height: 60px;
+  padding: 14px 16px;
+  gap: 10px 12px;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login-row + .ai-gateway-login-row {
+  border-top: 1px solid var(--m-hairline);
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-provider-heading {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-provider-name {
+  color: var(--m-text);
+  font-size: var(--m-fs-list, var(--t-base));
+  font-weight: var(--weight-medium);
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-transport {
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption, var(--t-xs));
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login-control {
+  gap: 8px;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login-control:has(> .ai-gateway-key-form) {
+  flex: 1 0 100%;
+  margin-left: 0;
+  justify-content: stretch;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-key-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-key-input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 14px;
+  background: var(--control-field);
+  color: var(--m-text);
+  font-size: var(--m-fs-secondary, var(--t-md));
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-add-button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--m-inverse);
+  color: var(--m-on-inverse);
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-medium);
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-signout {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--m-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--m-chip);
+  color: var(--m-text);
+  font-size: var(--m-fs-caption, var(--t-sm));
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login {
+  font-size: var(--m-fs-caption, var(--t-sm));
+  color: var(--m-text-muted);
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login.is-needed {
+  color: var(--m-awaiting, var(--warn));
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-endpoint {
+  margin-right: 0;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-endpoint .fc-select--mobile {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--m-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--m-chip);
+  color: var(--m-text);
+  font-size: var(--m-fs-caption, var(--t-sm));
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-moved-row {
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-moved-row .ai-gateway-pool-title {
+  color: var(--m-text);
+  font-size: var(--m-fs-secondary, var(--t-md));
+}
+
+:root[data-view-mode="mobile"] .ai-gateway-moved-row .ai-gateway-add-button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--m-inverse);
+  color: var(--m-on-inverse);
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-medium);
+}

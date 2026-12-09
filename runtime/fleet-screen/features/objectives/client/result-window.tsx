@@ -15,7 +15,7 @@ import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-conso
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
-import { absolute, bytesLabel, EvidenceTextContent, groupSharedFolderEntries, PrRow, safeExternalResultUrl, sharedFolderPreviewable, useNow } from "./result-content.js";
+import { absolute, bytesLabel, EvidenceTextContent, groupSharedFolderEntries, PrRow, safeExternalResultUrl, SharedFileTextContent, sharedFolderPreviewable, useNow } from "./result-content.js";
 import { LinkText } from "./link-text.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { attachmentFileUrl, resultFileUrl, sharedFileUrl } from "./file-urls.js";
@@ -173,7 +173,11 @@ function ResultWindow({ layerId, opened, objective, language, mobile }: { readon
   useEffect(() => { if (attachmentMode && attachmentAt < 0 && attachment) updateSelection({ ...opened, attachmentId: attachment.id }); }, [attachmentMode, attachmentAt, attachment, opened]);
   const attachmentLabel = attachment ? t("objectives.att.label", { n: attachment.n }) : "";
   const sharedMode = opened.shared !== undefined;
-  const sharedGroups = groupSharedFolderEntries(opened.shared?.entries ?? []);
+  // 첨부가 아닌 동안은 공유 폴더를 계속 읽는다 — 증거 모드에서도 실패를 알고, 공유 모드에서도 최신 목록·잘림을 반영한다.
+  const sharedFolder = useSharedFolder(objective, !attachmentMode);
+  const sharedList = sharedFolder.list;
+  const sharedEntries = sharedMode ? sharedList?.entries ?? opened.shared?.entries ?? [] : [];
+  const sharedGroups = groupSharedFolderEntries(sharedEntries);
   const sharedOrdered = sharedGroups.flatMap((item) => item.entries);
   const shared = sharedOrdered.find((entry) => entry.path === opened.shared?.path) ?? sharedOrdered[0] ?? null;
   const sharedIndex = sharedOrdered.findIndex((entry) => entry.path === shared?.path);
@@ -194,12 +198,9 @@ function ResultWindow({ layerId, opened, objective, language, mobile }: { readon
   const chooseShared = (path: string) => {
     if (!opened.shared) return;
     if (document.activeElement?.classList.contains("objectives-att-view-step")) rootRef.current?.focus({ preventScroll: true });
-    updateSelection({ ...opened, shared: { ...opened.shared, path } });
+    updateSelection({ ...opened, shared: { entries: sharedEntries, path } });
   };
   const sharedName = shared?.path.split("/").at(-1) ?? "";
-  // 첨부가 아닌 동안은 공유 폴더를 계속 읽는다 — 증거 모드에서도 실패를 알고, 공유 모드에서도 잘림을 말한다.
-  const sharedFolder = useSharedFolder(objective, !attachmentMode);
-  const sharedList = sharedFolder.list;
   useEffect(() => {
     if (!sharedMode && !attachmentMode && objective && objective.results.length === 0 && opened.resultId === null && sharedList) {
       const first = groupSharedFolderEntries(sharedList.entries)[0]?.entries[0];
@@ -331,13 +332,15 @@ function ResultWindow({ layerId, opened, objective, language, mobile }: { readon
               : <p className="objectives-result-textstate" role="status">{t("objectives.results.window.empty")}</p>
             : sharedMode && sharedFolder.failed
               ? <p className="objectives-result-textstate" role="status">{t("objectives.shared.failed")}</p>
+            : sharedMode && !shared && sharedList === null && objective !== null
+              ? <p className="objectives-result-textstate" role="status">{t("objectives.results.loading")}</p>
             : sharedMode && !shared
               ? <p className="objectives-result-textstate" role="status">{t("objectives.shared.empty")}</p>
             : shared ? !sharedFolderPreviewable(shared)
               ? <div className="objectives-rw-link-card"><div className="objectives-rw-artifact"><b>{sharedName}</b><span>{t("objectives.shared.noPreview")} · {bytesLabel(shared.bytes)}</span><a href={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path, true), activeServer)} download>{t("objectives.shared.download")}</a></div></div>
               : shared.kind === "image"
                 ? <img className="objectives-rw-image" key={shared.path} src={resolveObjectiveMediaUrl(sharedFileUrl(opened.objectiveId, shared.path), activeServer)} alt={sharedName} draggable={false} />
-                : <EvidenceTextContent key={shared.path} t={t} plain={!/\.md$/i.test(sharedName)} src={sharedFileUrl(opened.objectiveId, shared.path)} name={sharedName} />
+                : <SharedFileTextContent key={shared.path} t={t} objectiveId={opened.objectiveId} entry={shared} plain={!/\.(md|markdown|json)$/i.test(sharedName)} />
             : !result || !objective ? <p className="objectives-result-textstate" role="status">{t(!sharedMode && sharedFolder.failed && (objective?.results.length ?? 0) === 0 ? "objectives.shared.failed" : "objectives.results.window.empty")}</p>
             : result.kind === "evidence" ? result.mediaType === "text/plain"
               ? <EvidenceTextContent key={`${result.id}:${result.evidenceId}`} t={t} src={resultFileUrl(objective.id, result)} name={result.name} />

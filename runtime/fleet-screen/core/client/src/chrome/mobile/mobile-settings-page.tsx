@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { MobileGlobalPluginsRow } from "../../../../../features/commodore/client/commodore-plugins.js";
+import { getModelsT } from "../../../../../features/ai-gateway/client/i18n.js";
 import { MobileModelsRow } from "../../../../../features/ai-gateway/client/models-page.js";
 import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/ai-gateway/client/models-page-nav.js";
 import { SettingsRow, SettingsToggle } from "../../../../../features/settings/client/preferences-context.js";
@@ -13,6 +14,7 @@ import { useConsoleLocale, useT, type CoreMessageKey } from "../../i18n/index.js
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { pushBackLayer } from "./mobile-back.js";
 import {
+  buildCoreSettingsSections,
   collectPluginSettingsSections,
   isDisplaySettingsSection,
   renderSettingsSection,
@@ -21,6 +23,7 @@ import {
   type SettingsSectionId,
 } from "../../../../../features/settings/client/sections.js";
 import { useFeatureRegistry } from "../../integration/feature-registry-context.js";
+import { getConsoleRouteBase, navigateConsoleRoute } from "../../integration/console-location.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { openConsoleSwitcher, setMobileColorMode, setMobileFontScale, useMobileAppearance, type MobileAppearanceSnapshot, type MobileColorMode, type MobileFontScale } from "../../integration/mobile-appearance-store.js";
 import { openWhatsNew } from "../../integration/store.js";
@@ -33,10 +36,11 @@ import { MobileMonogram } from "./mobile-monogram.js";
 import { refreshConsole, resolveUpdateApplyCopyFor, useVersionRefresh, type VersionRefreshState } from "../components/console-update-action.js";
 import { openMobileUpdateSheet } from "./mobile-update-sheet.js";
 import { openMobileChoice, type HostChoiceOption } from "./mobile-choice-store.js";
-import { closeMobileSheets, pushMobileSheet } from "./mobile-store.js";
+import { consumeMobileSettingsReturn, pushMobileSheet, setMobileSettingsReturn } from "./mobile-store.js";
 import { clearMobileSubScreens, popMobileSubScreen, useMobileSubScreens } from "./mobile-subscreen-store.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "./mobile-overlay-history.js";
 import "../../styles/mobile.css";
+import "./mobile-settings-page.css";
 
 /**
  * The phone's Settings surface. The desktop keeps a section list beside the section it opens; on a
@@ -67,7 +71,11 @@ interface MobileSettingsRow {
   readonly title: string;
   /** What this row currently holds, so the list answers without being opened. */
   readonly value: string | null;
+  /** Short values render inline on the trailing side next to the chevron (Attachment 3). */
+  readonly valueInline?: true;
   readonly icon: ReactNode;
+  /** Search terms beyond the visible label so bottom settings search reaches every real option. */
+  readonly keywords?: readonly string[];
   /** 상세 대신 시트·팝업·동작으로 가는 행(새 기능, 선택 팝업). `anchor`는 눌린 행의 세로 범위다. */
   readonly act?: (anchor: { readonly top: number; readonly bottom: number }) => void;
   /** 값이 플러그인 섹션에서 오는 행 — 그 섹션의 `mobile.summary`가 보조 줄을 그리고 `subscribe`로 갱신한다. */
@@ -94,14 +102,22 @@ interface MobileSettingsGroup {
 /** A detail screen was reached from the list here, so its Back retraces that step. */
 interface MobileSettingsLocationState {
   readonly mobileSettingsEntry?: true;
-  /** 프로필 시트의 행으로 들어왔다 — 상세의 ‹는 목록 화면이 아니라 홈으로 돌아가 그 시트를 다시 연다. */
-  readonly mobileProfileReturn?: true;
 }
 
-export function MobileSettingsPage({ embedded = false }: {
-  /** 프로필 시트 안의 목록 — 상단 막대·라우트 주소를 읽지 않고 목록만 그린다. 행을 열면 시트를 닫고 `/settings` 상세로 간다. */
-  readonly embedded?: boolean;
-} = {}) {
+/** 현재 `/objectives` 위치(목적지·열린 Objective 쿼리)를 기억한 채 전체 화면 `/settings`를 연다. */
+export function openMobileSettings(): void {
+  if (typeof window !== "undefined") {
+    const base = getConsoleRouteBase();
+    const rawPath = window.location.pathname;
+    const stripped = (base && rawPath.startsWith(base) ? rawPath.slice(base.length) : rawPath).replace(/\/+$/, "");
+    if (stripped !== "/settings") {
+      setMobileSettingsReturn(window.location.search);
+    }
+  }
+  navigateConsoleRoute("/settings", "");
+}
+
+export function MobileSettingsPage() {
   const settings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
   const state = settings.state;
@@ -119,6 +135,7 @@ export function MobileSettingsPage({ embedded = false }: {
   const activeServerStatus = useOptionalSlotValue(activeServerStore?.connection.status ?? null, null);
   useOptionalSlotValue(activeServerStore?.connection.mark ?? null, null);
   const activeMark = activeServerStore ? resolveServerMark(activeServerStore.connection) : null;
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,49 +146,44 @@ export function MobileSettingsPage({ embedded = false }: {
 
   const pluginSections = collectPluginSettingsSections(registry.providers, locale, t, "mobile");
   const open = (id: MobileSectionId) => {
-    if (embedded) {
-      const entry: MobileSettingsLocationState = { mobileProfileReturn: true };
-      navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { replace: true, state: entry });
-      closeMobileSheets();
-      return;
-    }
     const entry: MobileSettingsLocationState = { mobileSettingsEntry: true };
     navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(id)}` }, { state: entry });
   };
   const versionRefresh = useVersionRefresh(refreshConsole);
   const groups = buildMobileSettingsGroups({ state, displayState: displaySettings.state, displaySavingFields: displaySettings.savingFields, appearance, version: consoleState.version, update: { available: consoleState.updateAvailable, latestVersion: consoleState.latestVersion, shellRequired: consoleState.shellUpdateRequired, refresh: versionRefresh }, pluginSections, t, locale });
   const rows = groups.flatMap((group) => group.rows);
-  const requested = embedded ? null : new URLSearchParams(location.search).get("section");
+  const requested = new URLSearchParams(location.search).get("section");
   // 폰 전용 상세는 그대로, 그 밖의 옛 id와 상대 레이아웃이 만든 id는 데스크톱과 같은 판정으로 옮긴다.
   const resolved = requested !== null && LOCAL_IDS.has(requested) ? requested : resolveSettingsSectionId(requested, new Set(rows.map((row) => row.id)));
   const active = resolved === null ? null : rows.find((row) => row.id === resolved && row.act === undefined) ?? null;
 
+  const leaveSettings = () => {
+    const returnSearch = consumeMobileSettingsReturn();
+    navigate({ pathname: "/objectives", search: returnSearch ?? "" }, { replace: true });
+  };
   const close = () => {
-    if ((location.state as MobileSettingsLocationState | null)?.mobileProfileReturn) {
-      navigate({ pathname: "/objectives", search: "" }, { replace: true });
-      pushMobileSheet({ kind: "profile" });
-      return;
-    }
     // Popping is only correct when the entry above is this list. A direct load or a reload has no
     // such entry, and popping there would leave the Console entirely.
     if ((location.state as MobileSettingsLocationState | null)?.mobileSettingsEntry) { navigate(-1); return; }
     navigate({ pathname: "/settings", search: "" }, { replace: true });
   };
 
-  // 막대는 호스트가 그린다 — 목록은 ‹(홈으로) + ⓘ(버전), 섹션 상세는 ‹(목록에서 왔으면 history 되돌리기). 프로필 시트 안에서는 올리지 않는다.
+  // 막대는 호스트가 그린다 — 목록은 ‹(원위치 복귀) + ⓘ(버전), 섹션 상세는 ‹(목록으로 복귀).
   const subScreens = useMobileSubScreens();
   const subScreen = subScreens.at(-1) ?? null;
-  useClaimMobileBar(embedded ? null : subScreen !== null
-    ? { variant: "centered", title: subScreen.title, leading: "back", onBack: popMobileSubScreen }
+  useClaimMobileBar(subScreen !== null
+    ? { variant: "centered", round: true, title: subScreen.title, leading: "back", onBack: popMobileSubScreen }
     : active !== null
-    ? { variant: "centered", title: active.title, leading: "back", onBack: close }
-    : { variant: "centered", title: t("mobile.home.settings"), leading: "back", actions: [{ id: "about", icon: <MobileIcon name="info" />, label: t("mobile.settings.about"), run: () => document.getElementById("mobile-settings-version")?.scrollIntoView({ block: "center", behavior: "smooth" }) }] });
+    ? { variant: "centered", round: true, title: active.title, leading: "back", onBack: close }
+    : { variant: "centered", round: true, title: t("mobile.home.settings"), leading: "back", onBack: leaveSettings, actions: [{ id: "about", icon: <MobileIcon name="info" />, label: t("mobile.settings.about"), run: () => { setSearchQuery(""); requestAnimationFrame(() => document.getElementById("mobile-settings-version")?.scrollIntoView({ block: "center", behavior: "smooth" })); } }] });
 
-  // 섹션 상세가 열려 있는 동안 하드웨어 뒤로는 그것을 닫는다(목록으로).
+  // 설정 목록은 원위치로, 섹션 상세는 목록으로 하드웨어 뒤로를 연결한다.
+  const leaveSettingsRef = useRef(leaveSettings);
+  leaveSettingsRef.current = leaveSettings;
   const closeRef = useRef(close);
   closeRef.current = close;
   const detailOpen = active !== null;
-  useEffect(() => (detailOpen ? pushBackLayer(() => closeRef.current()) : undefined), [detailOpen]);
+  useEffect(() => pushBackLayer(() => (detailOpen ? closeRef.current() : leaveSettingsRef.current())), [detailOpen]);
 
   // 하위 화면은 한 단마다 뒤로 레지스트리 층과 history 항목 하나를 든다 — 하드웨어·브라우저 뒤로가 한 단씩 걷는다.
   const subDepth = subScreens.length;
@@ -213,6 +225,14 @@ export function MobileSettingsPage({ embedded = false }: {
     if (active.id !== requested) navigate({ pathname: "/settings", search: `?section=${encodeURIComponent(active.id)}` }, { replace: true, state: location.state });
   }, [active, location.state, navigate, requested, state]);
 
+  const coreKeywords = useMemo(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const section of buildCoreSettingsSections(t, state)) {
+      map.set(section.id, [section.label, ...section.entries]);
+    }
+    return map;
+  }, [t, state]);
+
   if (active !== null) {
     const detailError = !LOCAL_IDS.has(active.id) && isDisplaySettingsSection(active.id as SettingsSectionId)
       ? displaySettings.error
@@ -248,29 +268,98 @@ export function MobileSettingsPage({ embedded = false }: {
   const consoleStateText = activeServerStatus !== null && activeServerStatus !== "open"
     ? t(serverStatusMessageKey(activeServerStatus))
     : t(connected ? "mobile.settings.connected" : "mobile.settings.reconnecting");
+
+  const searchTokens = searchQuery.trim().toLowerCase().split(/\s+/).filter((token) => token.length > 0);
+  const filtering = searchTokens.length > 0;
+  const matchesTokens = (parts: readonly (string | null | undefined)[]): boolean => {
+    if (!filtering) return true;
+    const haystack = parts.filter((part): part is string => typeof part === "string" && part.length > 0).join(" ").toLowerCase();
+    return searchTokens.every((token) => haystack.includes(token));
+  };
+  const modelsT = getModelsT(locale);
+  const showConsole = matchesTokens([consoleName, consoleAddress, consoleStateText, "console", "콘솔", "server", "서버", "switch", "전환"]);
+  const showModels = matchesTokens([
+    modelsT("models.mobileRow"),
+    modelsT("models.title"),
+    modelsT("models.tab.pool"),
+    modelsT("models.tab.providers"),
+    "models", "모델", "routing", "pool", "라우팅", "풀", "provider", "공급자", "gateway", "게이트웨이",
+    "api key", "oauth", "claude", "codex", "gemini", "xai", "anthropic", "opencode", "antigravity", "muse",
+  ]);
+  const showPlugins = matchesTokens(["plugins", "plugin", "플러그인", "marketplace", "마켓플레이스"]);
+  const visibleGroups = listedGroups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => matchesTokens([
+        row.title,
+        row.value,
+        row.toggle?.hint,
+        row.trailing?.text,
+        group.note,
+        ...(row.keywords ?? []),
+        ...(coreKeywords.get(row.id) ?? []),
+        ...(row.summarySection ? [row.summarySection.pluginLabel, row.summarySection.sectionTitle, ...row.summarySection.entries] : []),
+      ])),
+    }))
+    .filter((group) => group.rows.length > 0);
+  const hasAnyResult = showConsole || showModels || showPlugins || visibleGroups.length > 0;
+
   return (
-    <section className={`mobile-settings-page${embedded ? " is-embedded" : ""}`} aria-labelledby="mobile-settings-title">
+    <section className="mobile-settings-page" aria-labelledby="mobile-settings-title">
       <h1 id="mobile-settings-title" className="mobile-visually-hidden">{t("mobile.home.settings")}</h1>
       <div className="mobile-settings-scroll">
         <div className="mobile-settings-groups">
           {settings.error !== null ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
-          <button type="button" className="mobile-console-card" data-mobile-console-switcher="" onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>
-            <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={36} />
-            <span className="mobile-console-card-copy"><strong>{consoleName}</strong>{consoleAddress === null ? null : <small>{consoleAddress}</small>}</span>
-            <span className="mobile-state-chip">{consoleStateText}</span>
-            <MobileIcon name="down" size={18} className="mobile-group-row-caret" />
-          </button>
-          <div className="mobile-settings-group">
-            <div className="mobile-group is-flush"><MobileModelsRow onOpen={() => open(MODELS_SETTINGS_SECTION_ID)} /><MobileGlobalPluginsRow /></div>
-          </div>
-          {listedGroups.map((group) => (
+          {showConsole ? (
+            <button type="button" className="mobile-console-card" data-mobile-console-switcher="" onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>
+              <MobileMonogram label={consoleName} toneKey={consoleName} tone={consoleTone} letters={consoleMonogram} round size={36} />
+              <span className="mobile-console-card-copy"><strong>{consoleName}</strong>{consoleAddress === null ? null : <small>{consoleAddress}</small>}</span>
+              <span className="mobile-state-chip">{consoleStateText}</span>
+              <MobileIcon name="right" size={16} className="mobile-settings-chevron" />
+            </button>
+          ) : null}
+          {showModels || showPlugins ? (
+            <div className="mobile-settings-group">
+              <div className="mobile-group is-flush mobile-settings-card-group">
+                {showModels ? <MobileModelsRow onOpen={() => open(MODELS_SETTINGS_SECTION_ID)} /> : null}
+                {showPlugins ? <MobileGlobalPluginsRow /> : null}
+              </div>
+            </div>
+          ) : null}
+          {visibleGroups.map((group) => (
             <div className="mobile-settings-group" key={group.key}>
-              <div className="mobile-group is-flush">
+              <div className="mobile-group is-flush mobile-settings-card-group">
                 {group.rows.map((row) => <SettingsListRow key={row.id} row={row} locale={locale} onOpen={(id) => open(id)} />)}
               </div>
               {group.note ? <p className="mobile-secnote is-tight">{group.note}</p> : null}
             </div>
           ))}
+          {!hasAnyResult ? <p className="mobile-settings-search-empty" role="status">{t("settings.search.empty")}</p> : null}
+        </div>
+      </div>
+      <div className="mobile-settings-search-dock">
+        <div className="mobile-settings-search-pill" role="search">
+          <MobileIcon name="search" size={18} className="mobile-settings-search-icon" />
+          <input
+            type="search"
+            className="mobile-settings-search-input"
+            value={searchQuery}
+            placeholder={t("mobile.settings.searchPlaceholder")}
+            aria-label={t("settings.search.aria")}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => setSearchQuery(event.currentTarget.value)}
+          />
+          {searchQuery.length > 0 ? (
+            <button
+              type="button"
+              className="mobile-settings-search-clear"
+              aria-label={t("mobile.sheet.clear")}
+              onClick={() => setSearchQuery("")}
+            >
+              <MobileIcon name="x" size={14} />
+            </button>
+          ) : null}
         </div>
       </div>
     </section>
@@ -286,14 +375,25 @@ function SettingsListRow({ row, locale, onOpen }: { readonly row: MobileSettings
       </SettingsRow>
     );
   }
+  const inlineValue = row.valueInline === true && row.value !== null && !row.summarySection ? row.value : null;
+  const subValue = row.valueInline === true ? null : row.value;
+  const trailingText = row.trailing?.text ?? inlineValue;
+  const showChevron = row.info !== true;
   const body = (
     <>
       <span className="mobile-group-row-icon" aria-hidden="true">{row.icon}{row.dot ? <span className="mobile-update-dot" /> : null}</span>
-      <span className="mobile-group-row-copy">{row.title}{row.summarySection ? <SectionSummary section={row.summarySection} locale={locale} /> : row.value === null ? null : <small>{row.value}</small>}</span>
-      {row.trailing ? <span className={`mobile-group-row-value${row.trailing.failed ? " is-failed" : ""}`} role="status">{row.trailing.text}</span> : null}
+      <span className="mobile-group-row-copy">{row.title}{row.summarySection ? <SectionSummary section={row.summarySection} locale={locale} /> : subValue === null ? null : <small>{subValue}</small>}</span>
+      {trailingText !== null || showChevron ? (
+        <span className="mobile-settings-row-trailing">
+          {trailingText !== null ? (
+            <span className={`mobile-group-row-value${row.trailing?.failed ? " is-failed" : ""}`} role={row.trailing ? "status" : undefined}>{trailingText}</span>
+          ) : null}
+          {showChevron ? <MobileIcon name="right" size={16} className="mobile-settings-chevron" /> : null}
+        </span>
+      ) : null}
     </>
   );
-  const two = row.value === null && !row.summarySection ? "" : " is-two";
+  const two = subValue === null && !row.summarySection ? "" : " is-two";
   if (row.info) return <div className={`mobile-group-row${two} is-info`} id={`mobile-settings-${row.id}`}>{body}</div>;
   return (
     <button type="button" id={`mobile-settings-${row.id}`} className={`mobile-group-row${two}`} onClick={(event) => (row.act ? row.act(event.currentTarget.getBoundingClientRect()) : onOpen(row.id as MobileSectionId))}>
@@ -315,9 +415,9 @@ function LocalDetail({ id: _id }: { readonly id: LocalSectionId }) {
   const t = useT();
   return (
     <>
-      <div className="mobile-group is-flush">
+      <div className="mobile-group is-flush mobile-settings-card-group">
         {(["home", "start", "request", "pairing"] as const).map((topic) => (
-          <div className="mobile-group-row" key={topic}>
+          <div className="mobile-group-row is-info" key={topic}>
             <span className="mobile-group-row-icon" aria-hidden="true"><MobileIcon name="help" /></span>
             <span className="mobile-group-row-copy">{t(`mobile.settings.help.${topic}`)}</span>
           </div>
@@ -362,7 +462,8 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
     (anchor: { readonly top: number; readonly bottom: number }) => openMobileChoice({ title, value, options, onSelect, anchor });
   const deviceDisplay: MobileSettingsRow[] = [
     {
-      id: "color-mode", title: t("mobile.settings.colorMode"), value: t(`mobile.settings.color.${appearance.colorMode}`), icon: <MobileIcon name="moon" />,
+      id: "color-mode", title: t("mobile.settings.colorMode"), value: t(`mobile.settings.color.${appearance.colorMode}`), valueInline: true, icon: <MobileIcon name="moon" />,
+      keywords: ["theme", "dark", "light", "system", "테마", "다크", "라이트", "시스템"],
       act: choose(t("mobile.settings.colorMode"), appearance.colorMode, [
         { value: "system", label: t("mobile.settings.color.system"), icon: <MobileIcon name="monitor" /> },
         { value: "light", label: t("mobile.settings.color.light"), icon: <MobileIcon name="sun" /> },
@@ -370,13 +471,15 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
       ], (next) => setMobileColorMode(next as MobileColorMode)),
     },
     {
-      id: "font-scale", title: t("mobile.settings.fontScale"), value: t(`mobile.settings.font.${appearance.fontScale}`), icon: <MobileIcon name="text" />,
+      id: "font-scale", title: t("mobile.settings.fontScale"), value: t(`mobile.settings.font.${appearance.fontScale}`), valueInline: true, icon: <MobileIcon name="text" />,
+      keywords: ["font", "text", "size", "글꼴", "글자", "크기"],
       act: choose(t("mobile.settings.fontScale"), appearance.fontScale, (["small", "default", "large"] as const).map((scale) => ({ value: scale, label: t(`mobile.settings.font.${scale}`), previewSize: scale === "small" ? 15 : scale === "large" ? 19.5 : 17 })), (next) => setMobileFontScale(next as MobileFontScale)),
     },
   ];
   const display: MobileSettingsRow[] = [
     {
-      id: "language", title: t("mobile.settings.language"), value: displayState === null ? null : languageLabel(displayState, t, locale), icon: <MobileIcon name="globe" />,
+      id: "language", title: t("mobile.settings.language"), value: displayState === null ? null : languageLabel(displayState, t, locale), valueInline: true, icon: <MobileIcon name="globe" />,
+      keywords: ["language", "locale", "korean", "english", "언어", "한국어", "영어"],
       act: displayState === null ? () => undefined : choose(t("mobile.settings.language"), displayState.language, [
         { value: "auto", label: t("mobile.settings.language.auto"), description: `${t("mobile.settings.language.autoSub")} · ${locale === "ko" ? t("settings.language.ko") : t("settings.language.en")}` },
         { value: "en", label: t("settings.language.en") },
@@ -409,7 +512,7 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
     // 원격 접속은 실험 기능에서 승격되어 자기 행으로 선다 — 데스크톱의 「원격 접속」 범주와 같은 섹션(connectivity)을 연다.
     // 원격이 실리지 않은 콘솔(원격 세션)에는 포트만 남으므로 이름도 「연결」이다.
     { id: "connectivity", title: state?.remoteAccess === undefined ? t("settings.core.connectivity.label") : t("settings.remote.title"), value: null, icon: <MobileIcon name="remote" /> },
-    { id: "experiments", title: t("settings.core.experiments.label"), value: describeExperiments(state, t), icon: <MobileIcon name="flask" /> },
+    { id: "experiments", title: t("settings.core.experiments.label"), value: describeExperiments(state, t), valueInline: true, icon: <MobileIcon name="flask" /> },
   );
   const appVersion = appearance.appVersion;
   const appSuffix = appVersion ? ` · ${t("mobile.settings.appVersion")} ${appVersion}` : "";
@@ -431,8 +534,8 @@ function buildMobileSettingsGroups({ state, displayState, displaySavingFields, a
     return { ...base, value: `Console ${version} · ${t("mobile.settings.latest")}${appSuffix}`, trailing, act: () => { void update.refresh.refresh(); } };
   };
   const about: MobileSettingsRow[] = [
-    { id: "whatsnew", title: t("mobile.settings.whatsNew"), value: version, icon: <MobileIcon name="spark" />, act: () => openWhatsNew() },
-    { id: "help", title: t("mobile.settings.helpRow"), value: null, icon: <MobileIcon name="help" /> },
+    { id: "whatsnew", title: t("mobile.settings.whatsNew"), value: version, valueInline: true, icon: <MobileIcon name="spark" />, keywords: ["release", "changelog", "업데이트", "새 기능"], act: () => openWhatsNew() },
+    { id: "help", title: t("mobile.settings.helpRow"), value: null, icon: <MobileIcon name="help" />, keywords: ["help", "guide", "pairing", "도움말", "페어링"] },
     versionRow(),
   ];
   return [{ key: "device-display", rows: deviceDisplay, note: t("mobile.settings.color.note") }, { key: "display", rows: display }, { key: "agent", rows: agent }, { key: "use", rows: use }, { key: "about", rows: about }];

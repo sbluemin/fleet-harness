@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
@@ -12,13 +12,22 @@ import { navigateConsoleRoute } from "../../integration/console-location.js";
 import { focusObjective } from "../../integration/store.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { AttentionReason, useMobileAttentionRows } from "./mobile-attention.js";
+import { pushBackLayer } from "./mobile-back.js";
 import { MobileMarkedRow } from "./mobile-row-mark.js";
 import { useRailEntries } from "../pane/pane-registry.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { attentionMovesFirst, entryIconOf } from "./mobile-destinations.js";
+import { MobileIcon } from "./mobile-icons.js";
 import { getViewedCommodoreId, getViewedTheaterId } from "../../integration/viewed-theater.js";
-import { openMobilePluginDestination, setMobileDestination } from "./mobile-store.js";
+import {
+  consumeMobileReturnDestination,
+  getMobileDestination,
+  openMobilePluginDestination,
+  setMobileDestination,
+  setMobileReturnDestination,
+} from "./mobile-store.js";
 import { openApprovalList } from "../../../../../features/execution/client/approval/store.js";
+import "./mobile-tools-search.css";
 
 /** S-35 「확인 필요」 전체 화면 — 홈 맨 위 묶음이 세 건까지만 싣는 것의 전부. 답하면 이 목록에서 빠진다. */
 export function MobileAttentionScreen() {
@@ -29,38 +38,82 @@ export function MobileAttentionScreen() {
   const state = useConsoleState();
   const clusterIndex = useClusterIndex();
   const idleArrivalIds = useSyncExternalStore(subscribeIdleArrival, getIdleArrivalIds, getIdleArrivalIds);
+
+  const handleBack = () => {
+    const returnTo = consumeMobileReturnDestination();
+    setMobileDestination(returnTo ?? { kind: "home" });
+  };
+  const backRef = useRef(handleBack);
+  backRef.current = handleBack;
+
   // 플러그인 항목의 오른쪽 값은 그 항목이 온 목적지의 이름(예: 「목표」)이다 — 어디서 온 일인지 알린다.
   const sourceName = (entryId: string): string | null => {
     const entry = bindings.find((binding) => binding.entry.id === entryId)?.entry;
     return entry ? resolveLocalizedText(entry.mobile?.destination?.label ?? entry.title, locale) : null;
   };
-  useClaimMobileBar({ variant: "centered", title: t("mobile.home.attention"), leading: "back" });
+  useClaimMobileBar({ variant: "centered", title: t("mobile.home.attention"), leading: "back", round: true, onBack: handleBack });
+  useEffect(() => pushBackLayer(() => backRef.current()), []);
+  useEffect(() => () => {
+    if (getMobileDestination().kind !== "attention") setMobileReturnDestination(null);
+  }, []);
+
   return (
-    <section className="mobile-attention-screen">
+    <section className="mobile-attention-screen is-glass-list">
       {rows.length === 0 ? <p className="mobile-attention-empty">{t("mobile.attention.empty")}</p> : (
         <>
           <div className="mobile-group">
             {rows.map((row) => {
               const mark = row.kind === "objectiveRecord" ? clusterIndex.rowOf.get(row.objectiveRecord.id) : row.kind === "plugin" && row.clusterId ? clusterIndex.layouts.get(row.clusterId) : undefined;
               return (
-              <MobileMarkedRow key={row.key} mark={mark?.cluster.row?.mark}>
-                {row.kind === "objectiveRecord" ? (
-                  <button type="button" className="mobile-group-row is-two" onClick={() => { setMobileDestination({ kind: "home" }); navigateConsoleRoute("/objectives"); focusObjective(row.objectiveRecord.id); }}>
-                    <ObjectiveStatusIcon objectiveRecord={row.objectiveRecord} status={resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(row.objectiveRecord, state.objectiveRecordRuntime), objectiveId: row.objectiveRecord.id, idleArrivalIds })} size={28} decorative />
-                    <span className="mobile-group-row-copy">{row.objectiveRecord.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
-                  </button>
-                ) : row.kind === "approval" ? (
-                  <button type="button" className="mobile-group-row is-two" onClick={() => openApprovalList()}>
-                    <span className="mobile-group-row-copy">{row.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
-                  </button>
-                ) : (
-                  <button type="button" className="mobile-group-row is-two" onClick={() => { if (attentionMovesFirst(bindings, row.entryId)) { openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId()); navigateConsoleRoute("/objectives"); } row.item.open(); }}>
-                    <span className="mobile-group-row-icon" aria-hidden="true">{entryIconOf(bindings, row.entryId)}</span>
-                    <span className="mobile-group-row-copy">{row.item.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
-                    {sourceName(row.entryId) ? <span className="mobile-group-row-value">{sourceName(row.entryId)}</span> : null}
-                  </button>
-                )}
-              </MobileMarkedRow>
+                <MobileMarkedRow key={row.key} mark={mark?.cluster.row?.mark}>
+                  {row.kind === "objectiveRecord" ? (
+                    <button
+                      type="button"
+                      data-press="r1"
+                      className="mobile-group-row is-two"
+                      onClick={() => {
+                        setMobileReturnDestination(null);
+                        setMobileDestination({ kind: "home" });
+                        navigateConsoleRoute("/objectives");
+                        focusObjective(row.objectiveRecord.id);
+                      }}
+                    >
+                      <ObjectiveStatusIcon objectiveRecord={row.objectiveRecord} status={resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(row.objectiveRecord, state.objectiveRecordRuntime), objectiveId: row.objectiveRecord.id, idleArrivalIds })} size={28} decorative />
+                      <span className="mobile-group-row-copy">{row.objectiveRecord.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
+                    </button>
+                  ) : row.kind === "approval" ? (
+                    <button
+                      type="button"
+                      data-press="r1"
+                      className="mobile-group-row is-two"
+                      onClick={() => {
+                        setMobileReturnDestination(null);
+                        openApprovalList();
+                      }}
+                    >
+                      <span className="mobile-attention-approval-icon" aria-hidden="true"><MobileIcon name="spark" size={16} /></span>
+                      <span className="mobile-group-row-copy">{row.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-press="r1"
+                      className="mobile-group-row is-two"
+                      onClick={() => {
+                        setMobileReturnDestination(null);
+                        if (attentionMovesFirst(bindings, row.entryId)) {
+                          openMobilePluginDestination(row.entryId, getViewedTheaterId(), getViewedCommodoreId());
+                          navigateConsoleRoute("/objectives");
+                        }
+                        row.item.open();
+                      }}
+                    >
+                      <span className="mobile-group-row-icon" aria-hidden="true">{entryIconOf(bindings, row.entryId)}</span>
+                      <span className="mobile-group-row-copy">{row.item.title}<small className="is-awaiting"><AttentionReason row={row} /></small></span>
+                      {sourceName(row.entryId) ? <span className="mobile-group-row-value">{sourceName(row.entryId)}</span> : null}
+                    </button>
+                  )}
+                </MobileMarkedRow>
               );
             })}
           </div>

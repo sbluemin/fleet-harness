@@ -3679,7 +3679,7 @@
    같은 몫을 안쪽 여백으로 되돌려, 스크롤 범위와 독 위에 보이는 줄은 그대로이고 끝의 첫·마지막 줄은 막대·독에 가리지 않는다. */
 [data-mobile-surface] .agent-chat-log {
   margin-bottom: calc(-1 * var(--m-dock-h, 0px));
-  padding: calc(8px + var(--m-chrome-top, 0px)) 24px calc(16px + var(--m-dock-h, 0px));
+  padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(16px + var(--m-dock-h, 0px));
   scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, 0px);
   scrollbar-width: none;
   scrollbar-gutter: auto;
@@ -3687,7 +3687,19 @@
 
 [data-mobile-surface] .agent-chat-log::-webkit-scrollbar { display: none; }
 
-[data-mobile-surface] .agent-chat-log > * + * { margin-top: 16px; }
+[data-mobile-surface] .agent-chat-log > * + *,
+[data-mobile-surface] .agent-chat-history > * + *,
+[data-mobile-surface] .agent-chat-history:not([hidden]) + * { margin-top: 12px; }
+
+[data-mobile-surface] .agent-chat-time-break {
+  margin: 12px 0 4px;
+  text-align: center;
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+  color: var(--m-text-muted);
+  font-variant-numeric: tabular-nums;
+}
 
 /* 사람 말풍선 — 오른쪽, 최대 82%, 면 하나. 라이트에서만 헤어라인을 두른다(흰 면이 종이 위에서 녹지 않게). */
 [data-mobile-surface] .agent-chat-dispatch-meta { display: none; }
@@ -3756,18 +3768,24 @@
 [data-mobile-surface] .agent-chat-fold > summary,
 [data-mobile-surface] .agent-chat-fold.leads-to-answer > summary {
   display: inline-flex;
+  align-items: center;
   width: auto;
   max-width: 100%;
-  height: 32px;
-  padding: 0 12px;
+  min-height: 34px;
+  padding: 0 14px;
   gap: 8px;
-  border-radius: 16px;
-  background: var(--m-chip);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
   color: var(--m-text-muted);
   font-family: var(--m-sans);
   font-size: var(--m-fs-caption);
   white-space: nowrap;
   overflow: hidden;
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-fold > summary,
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-fold.leads-to-answer > summary {
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
 }
 
 [data-mobile-surface] .agent-chat-fold > summary::before {
@@ -3785,13 +3803,40 @@
 
 [data-mobile-surface] .agent-chat-fold-body { margin-top: 8px; }
 
-/* 진행 줄 — 도는 글리프 + 진행 문구, 14 sans muted. */
+/* 진행 줄 — 도는 글리프 + 진행 문구. 라이브 도구·생각 상태는 왼쪽 둥근 알약으로 세워 본문과 구분한다. */
 [data-mobile-surface] .agent-chat-tally {
   gap: 10px;
   padding: 0;
   font-family: var(--m-sans);
   font-size: var(--m-fs-meta);
   color: var(--m-text-muted);
+}
+
+[data-mobile-surface] .agent-chat-tally.is-live {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  color: var(--m-text);
+}
+
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat-tally.is-live {
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+}
+
+[data-mobile-surface] .agent-chat-follow {
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border-color: var(--m-hairline-strong);
+  background: var(--m-surface);
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  letter-spacing: 0;
 }
 
 /* 응답 동작 줄 — 응답 아래 위 2, 아이콘 18, 간격 22. 누를 자리는 아이콘보다 넓게 잡고 바깥 여백으로 되돌린다. */
@@ -4397,14 +4442,36 @@
 
 /* 문면 속 참조 토큰은 호스트 `.fc-mention-chip`이다(components.css). 여기에는 말풍선 자리를 두지 않는다. */
 
-/* 폰 1:1 대화도 그룹 대화의 폰 말풍선(group-chat.css 「폰 배치의 말풍선」)과 한 가족이다 — 답은 바탕보다 한 단 어두운 면, 사람 말은 반전 면,
-   답 말풍선은 열에서 표식 칸과 오른쪽 여유 20을 뺀 폭까지. 코드 블록은 위 규칙대로 바탕 면이다. */
-[data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble { max-width: calc(100% - 48px); border-color: transparent; background: var(--m-inverse); color: var(--m-on-inverse); }
+/* 폰 1:1 대화도 그룹 대화의 폰 말풍선(group-chat.css 「폰 배치의 말풍선」)과 한 가족이다 — 답은 좌측 짙은 면, 사람 말은 우측 정체성 면,
+   답 말풍선은 열에서 표식 칸과 오른쪽 여유 28을 뺀 폭까지. 코드 블록은 위 규칙대로 바탕 면이다. */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble {
+  max-width: min(82%, calc(100% - 48px));
+  padding: 11px 16px;
+  border-color: transparent;
+  border-radius: 22px;
+  background: var(--conversation-bubble-fill, var(--m-inverse));
+  color: var(--conversation-human-ink, var(--m-on-inverse));
+  line-height: 1.48;
+}
 :root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble { border-color: transparent; }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md *, .agent-chat-dispatch-text) { color: inherit; }
-[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-row { max-width: none; padding-right: 20px; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-row { max-width: none; padding-right: 28px; }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-name { color: var(--m-text-muted); font-weight: var(--weight-regular); }
-[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) { background: var(--m-chip); }
-:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) { border-color: transparent; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  padding: 12px 16px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+}
+:root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+}
 /* 말풍선 안 표·코드는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. */
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body :is(table, :not(pre) > code) { background: var(--m-bg); }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-end-note { padding-top: 4px; text-align: center; }
+
+@media (orientation: landscape) and (max-height: 520px) {
+  [data-mobile-surface] .agent-chat-log {
+    padding: calc(8px + var(--m-chrome-top, 0px)) 16px calc(12px + var(--m-dock-h, 0px));
+  }
+}

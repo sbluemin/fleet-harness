@@ -24,9 +24,9 @@ export function pluginSettingsSectionId(pluginId: string | null, sectionId: stri
  * 설정의 문이 아니다"라던 옛 메뉴 독트린은 이 결정으로 뒤집혔다 — 레일 취향도 이 문 뒤의
  * 겉모습 섹션에 산다.
  */
-export function GearGlyph() {
+export function GearGlyph({ size, className }: { readonly size?: number; readonly className?: string } = {}) {
   return (
-    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg width={size} height={size} className={className} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path
         d="M6.33 3.66L6.36 1.87L9.64 1.87L9.67 3.66L10.93 4.39L12.49 3.51L14.13 6.36L12.59 7.27L12.59 8.73L14.13 9.64L12.49 12.49L10.93 11.61L9.67 12.34L9.64 14.13L6.36 14.13L6.33 12.34L5.07 11.61L3.51 12.49L1.87 9.64L3.41 8.73L3.41 7.27L1.87 6.36L3.51 3.51L5.07 4.39Z"
         stroke="currentColor"

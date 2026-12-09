@@ -19,6 +19,7 @@ import { createSocketOpenError } from "../../../../../connection/index.js";
 import { useAgentChatStream, type AgentChatViewState } from "./chat-store.js";
 import { splitAgentChatTurn, type AgentChatStreamEvent, type AgentChatTurn } from "./chat-events.js";
 import { AgentChatView } from "./chat-view.js";
+import { MobileSurfaceProvider } from "../mobile-surface.js";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { GroupTimelineSnapshot } from "../../../shared/conversation/types.js";
 import type { ObjectiveClusterSource } from "../../../../objectives/shared/objective-clusters.js";
@@ -738,5 +739,69 @@ describe("AgentChatView session_id_conflict state", () => {
     expect(alert?.textContent).toContain("Start a new objective to continue.");
     const input = container.querySelector<HTMLTextAreaElement>(".agent-chat-composer-input");
     expect(input?.disabled).toBe(true);
+  });
+
+  it("injects avatar accent CSS variables and mobile time breaks only on mobileSurface", async () => {
+    const baseAt = Date.UTC(2026, 4, 15, 12, 0, 0);
+    const makeContext = (id: string) => ({
+      objectiveId: id,
+      language: "ko",
+      bodyLive: true,
+      objectiveRecord: { id, payload: {} },
+      runtimeState: null,
+    }) as never;
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(createElement(AgentChatView, { context: makeContext("op-desktop-accent") }));
+    });
+    await act(async () => { await Promise.resolve(); });
+    const desktopSocket = fakeConnection.sockets[0]!.socket;
+    act(() => {
+      desktopSocket.receive(JSON.stringify({ seq: 1, event: { kind: "replay-start" } }));
+      desktopSocket.receive(JSON.stringify({ seq: 2, event: { kind: "dispatch", text: "desktop hello", at: baseAt } }));
+      desktopSocket.receive(JSON.stringify({ seq: 3, event: { kind: "turn-start" } }));
+      desktopSocket.receive(JSON.stringify({ seq: 4, event: { kind: "replay-end", turns: 1 } }));
+      desktopSocket.receive(JSON.stringify({ seq: 5, event: { kind: "snapshot-end", turns: 1 } }));
+    });
+    const desktopSection = container.querySelector<HTMLElement>("section.agent-chat");
+    expect(desktopSection).not.toBeNull();
+    expect(container.querySelector(".agent-chat-dispatch-bubble")?.textContent).toContain("desktop hello");
+    expect(desktopSection!.style.getPropertyValue("--agent-chat-font")).toBe("var(--font-code)");
+    expect(desktopSection!.style.getPropertyValue("--conversation-bubble-fill")).toBe("");
+    expect(desktopSection!.style.getPropertyValue("--conversation-accent")).toBe("");
+    expect(container.querySelector(".agent-chat-time-break")).toBeNull();
+
+    unmount();
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() => {
+      root!.render(
+        createElement(
+          MobileSurfaceProvider,
+          { mobile: true },
+          createElement(AgentChatView, { context: makeContext("op-mobile-accent") }),
+        ),
+      );
+    });
+    await act(async () => { await Promise.resolve(); });
+    const mobileSocket = fakeConnection.sockets[1]!.socket;
+    act(() => {
+      mobileSocket.receive(JSON.stringify({ seq: 1, event: { kind: "replay-start" } }));
+      mobileSocket.receive(JSON.stringify({ seq: 2, event: { kind: "dispatch", text: "mobile hello", at: baseAt } }));
+      mobileSocket.receive(JSON.stringify({ seq: 3, event: { kind: "turn-start" } }));
+      mobileSocket.receive(JSON.stringify({ seq: 4, event: { kind: "replay-end", turns: 1 } }));
+      mobileSocket.receive(JSON.stringify({ seq: 5, event: { kind: "snapshot-end", turns: 1 } }));
+    });
+    const mobileSection = container.querySelector<HTMLElement>("section.agent-chat");
+    expect(mobileSection).not.toBeNull();
+    expect(container.querySelector(".agent-chat-dispatch-bubble")?.textContent).toContain("mobile hello");
+    expect(mobileSection!.style.getPropertyValue("--conversation-bubble-fill")).not.toBe("");
+    expect(mobileSection!.style.getPropertyValue("--conversation-human-ink")).toBe("var(--text-on-identity)");
+    expect(container.querySelector(".agent-chat-time-break")).not.toBeNull();
   });
 });
