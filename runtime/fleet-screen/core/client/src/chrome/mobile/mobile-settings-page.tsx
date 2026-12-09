@@ -105,7 +105,7 @@ interface MobileSettingsLocationState {
 }
 
 /** 현재 `/objectives` 위치(목적지·열린 Objective 쿼리)를 기억한 채 전체 화면 `/settings`를 연다. */
-export function openMobileSettings(): void {
+export function openMobileSettings(sectionId?: string): void {
   if (typeof window !== "undefined") {
     const base = getConsoleRouteBase();
     const rawPath = window.location.pathname;
@@ -114,7 +114,7 @@ export function openMobileSettings(): void {
       setMobileSettingsReturn(window.location.search);
     }
   }
-  navigateConsoleRoute("/settings", "");
+  navigateConsoleRoute("/settings", sectionId === undefined ? "" : `?section=${encodeURIComponent(sectionId)}`);
 }
 
 export function MobileSettingsPage() {

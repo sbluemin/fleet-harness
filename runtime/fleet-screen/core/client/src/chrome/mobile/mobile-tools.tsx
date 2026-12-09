@@ -10,7 +10,6 @@ import { useCommandBoardCounts } from "../../../../../features/workspace/client/
 import { useCommandBoardEnabled } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 
 import { useT } from "../../i18n/index.js";
-import { navigateConsoleRoute } from "../../integration/console-location.js";
 import { useExpandedSurfaceDescriptors, useFeatureRegistry } from "../../integration/feature-registry.js";
 import { useObjectiveArchive } from "../../integration/objective-archive.js";
 import { subscribe } from "../../integration/store.js";
@@ -205,7 +204,7 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
         sub: section.mobile?.pluginRow?.subtitle ? resolveLocalizedText(section.mobile.pluginRow.subtitle, language) : null,
         desktopOnly: false,
         disabled: false,
-        run: () => navigateConsoleRoute("/settings", `?section=${encodeURIComponent(section.id)}`),
+        run: () => openMobileSettings(section.id),
       });
     }
 
@@ -218,7 +217,7 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
         sub: null,
         desktopOnly: false,
         disabled: false,
-        run: () => navigateConsoleRoute("/settings", `?section=${encodeURIComponent(modelsSection.id)}`),
+        run: () => openMobileSettings(modelsSection.id),
       });
     }
 
