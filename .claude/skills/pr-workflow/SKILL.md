@@ -9,7 +9,7 @@ Deliver an authorized change as a PR on `sbluemin/fleet-harness`. Start new chan
 
 ## Scope and authority
 
-Run for the standing PR-to-`canary` delivery authorization in the root `AGENTS.md`, or when the user requests this lifecycle or explicitly authorizes publication/merge. The standing authorization is sufficient; do not request a new publication/merge decision per Objective. Honor local-only requests, explicit stops, and narrower delivery scopes. Automatic skill loading alone grants no authority. Do not ask again between ordinary steps within an authorized full lifecycle.
+Run for the standing PR-to-`canary` delivery authorization in the root `AGENTS.md`, or when the user requests this lifecycle or explicitly authorizes publication/merge. Do not ask again between ordinary steps in that authorized lifecycle: in-scope feature and bug-fix PRs merge once the applicable merge gates pass, without separate user sign-off. Honor local-only requests, explicit holds or stops, and narrower delivery scopes. Automatic skill loading alone grants no authority.
 
 Defaults: base `canary`, merge `squash`, `auto_merge=true`. The base is always `canary`: the PR Target Guard workflow closes every pull request aimed elsewhere, and a request to target `main`/`master` belongs to `release-version-update`, not a PR. Reject head=base. With `auto_merge=false`, stop at review completion and preserve branch/worktree. Read [Inputs](references/inputs.md) when options need resolving.
 
