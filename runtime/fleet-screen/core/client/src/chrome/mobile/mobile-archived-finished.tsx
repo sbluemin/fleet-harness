@@ -8,6 +8,7 @@ import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { useRailEntries, type RailEntryBinding } from "../pane/pane-registry.js";
 import { entryIconOf } from "./mobile-destinations.js";
 import { MobileIcon } from "./mobile-icons.js";
+import "./mobile-tools-search.css";
 
 /** 보관한 완료 목표는 살아 있는 지휘관 명단과 별개다. 세션 없는 목표도 복원 없이 읽을 입구를 남긴다. */
 export function MobileArchivedFinished({ commodoreId, leave }: {
@@ -20,22 +21,29 @@ export function MobileArchivedFinished({ commodoreId, leave }: {
   const finished = useFinishedItems(bindings, commodoreId, locale);
   const [open, setOpen] = useState(false);
   if (finished.length === 0) return null;
-  return <>
-    <div className="mobile-conv-section is-fold">
-      <button type="button" data-press="r1" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {t("mobile.list.archivedFinished", { count: finished.length })}<MobileIcon name={open ? "down" : "right"} size={16} />
+  return (
+    <div className="mobile-archived-finished">
+      <button type="button" data-press="r1" className="mobile-archived-finished-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>{t("mobile.list.archivedFinished", { count: finished.length })}</span>
+        <MobileIcon name={open ? "down" : "right"} size={16} />
       </button>
+      {open ? (
+        <div className="mobile-archived-finished-list">
+          {finished.map(({ entryId, item }) => (
+            <button key={`${entryId}:${item.id}`} type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(item.open)}>
+              <span className="mobile-conv-row-av">{item.avatarObjectiveId !== undefined
+                ? <KeyedAvatar avatarKey={objectiveRecordAvatarKey(item.avatarObjectiveId)} role="commander" state="done" size={40} label="" decorative />
+                : <span className="mobile-conv-round is-static">{entryIconOf(bindings, entryId)}</span>}</span>
+              <span className="mobile-conv-row-copy">
+                <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{item.title}</span></span>
+                <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-done">{t("mobile.search.state.done")}</span>{item.detail ? ` · ${item.detail}` : null}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
-    {open ? finished.map(({ entryId, item }) => <button key={`${entryId}:${item.id}`} type="button" data-press="r1" className="mobile-conv-row" onClick={() => leave(item.open)}>
-      <span className="mobile-conv-row-av">{item.avatarObjectiveId !== undefined
-        ? <KeyedAvatar avatarKey={objectiveRecordAvatarKey(item.avatarObjectiveId)} role="commander" state="done" size={52} label="" decorative />
-        : <span className="mobile-conv-round is-static">{entryIconOf(bindings, entryId)}</span>}</span>
-      <span className="mobile-conv-row-copy">
-        <span className="mobile-conv-row-top"><span className="mobile-conv-row-title">{item.title}</span></span>
-        <span className="mobile-conv-row-sub"><span className="mobile-conv-state is-done">{t("mobile.search.state.done")}</span>{item.detail ? ` · ${item.detail}` : null}</span>
-      </span>
-    </button>) : null}
-  </>;
+  );
 }
 
 /** 엔트리들이 `mobile.finished`로 올린 끝난 일 — 각 공급원의 구독을 하나의 틱으로 묶고, 값(id·제목·둘째 줄)이 같으면 다시 그리지 않는다. */

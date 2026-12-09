@@ -124,6 +124,11 @@ describe("document media URL routing through serverMediaUrl", () => {
   });
 
   it("rewrites result-window img src and shared download href through serverMediaUrl without double-prefixing EvidenceTextContent serverRequest", async () => {
+    const sharedEntries: readonly SharedFolderEntry[] = [
+      { path: "captures/ui.png", kind: "image", bytes: 300, modifiedAt: 3 },
+      { path: "bundle.zip", kind: "file", bytes: 400, modifiedAt: 2 },
+      { path: "notes/report.md", kind: "text", bytes: 100, modifiedAt: 1 },
+    ];
     const requestedPaths: string[] = [];
     bindPrefixedServer({
       id: "srv-mobile",
@@ -131,7 +136,7 @@ describe("document media URL routing through serverMediaUrl", () => {
       onRequest: (path) => {
         requestedPaths.push(path);
         if (path.startsWith("/api/v1/objectives/shared/list")) {
-          return new Response(JSON.stringify({ entries: [], truncated: false }), { status: 200 });
+          return new Response(JSON.stringify({ entries: sharedEntries, truncated: false }), { status: 200 });
         }
         return new Response("plain evidence text", { status: 200, headers: { "content-type": "text/plain" } });
       },
@@ -173,11 +178,6 @@ describe("document media URL routing through serverMediaUrl", () => {
     ]);
 
     // 2) Shared folder mode: image <img> and <a download> use serverMediaUrl; text file requests raw contract path via serverRequest.
-    const sharedEntries: readonly SharedFolderEntry[] = [
-      { path: "captures/ui.png", kind: "image", bytes: 300, modifiedAt: 3 },
-      { path: "bundle.zip", kind: "file", bytes: 400, modifiedAt: 2 },
-      { path: "notes/report.md", kind: "text", bytes: 100, modifiedAt: 1 },
-    ];
     act(() => { openSharedFolderWindow(objective.id, sharedEntries, "captures/ui.png"); });
     const sharedImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
     expect(sharedImgSrcs).toEqual([

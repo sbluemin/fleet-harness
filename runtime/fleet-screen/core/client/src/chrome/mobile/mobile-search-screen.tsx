@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useChromeHeightProperty } from "@fleet-console/ui/react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { commodoreSectionLabel, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
@@ -11,19 +10,38 @@ import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/pro
 import { useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
-import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { refreshObjectiveArchive, useObjectiveArchive } from "../../integration/objective-archive.js";
 import { ArchiveRows, useArchiveRestore } from "./mobile-archive-screen.js";
-import { ConversationRow, conversationStateWord, useMobileConversations } from "./mobile-conversation-row.js";
+import { pushBackLayer } from "./mobile-back.js";
+import { useClaimMobileBar } from "./mobile-bar-context.js";
+import { ConversationAvatar, ConversationRow, conversationStateWord, useMobileConversations } from "./mobile-conversation-row.js";
 import { MobileIcon } from "./mobile-icons.js";
-import { setMobileDestination, setMobileListTheater, setMobileReturnDestination } from "./mobile-store.js";
+import {
+  consumeMobileReturnDestination,
+  getMobileDestination,
+  setMobileDestination,
+  setMobileListTheater,
+  setMobileReturnDestination,
+} from "./mobile-store.js";
+import "./mobile-tools-search.css";
 
 type SearchKind = "all" | "commodore" | "conversation" | "archived";
 const KINDS: readonly SearchKind[] = ["all", "commodore", "conversation", "archived"];
+const RECENT_LIMIT = 8;
+
+interface RecentCardItem {
+  readonly key: string;
+  readonly title: string;
+  readonly meta: string;
+  readonly timestamp: number;
+  readonly avatar: ReactNode;
+  readonly run: () => void;
+}
 
 /**
- * 통합 검색(S-41) — 사령관·TaskForce·진행/미시작 목표·보관된 목표를 한곳에서 찾는다.
- * `scope="archive"`는 보관함 화면의 🔍가 여는 보관함 안 검색(D34)이다 — 이쪽은 보관한 작업 제목만 찾는다.
+ * 통합 검색(첨부 4) — 위에는 실제 최근 항목 가로 카드, 아래에는 떠 있는 검색 입력칸과 원형 닫기 단추를 둔다.
+ * 사령관·TaskForce·진행/미시작 목표·보관된 목표를 한곳에서 찾고 실제 대상으로 연다.
+ * `scope="archive"`는 보관함 화면의 🔍가 여는 보관함 안 검색이다 — 보관한 작업 제목만 찾고 하단 검색 바를 공유한다.
  */
 export function MobileSearchScreen({ state, scope, onBack }: { readonly state: ConsoleState; readonly scope?: "archive"; readonly onBack: () => void }) {
   return scope === "archive" ? <ArchiveSearch state={state} onBack={onBack} /> : <ConversationSearch state={state} onBack={onBack} />;
@@ -33,6 +51,7 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
   const t = useT();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SearchKind>("all");
+  const inputRef = useRef<HTMLInputElement>(null);
   const commodores = useCommodoreList();
   const taskforces = useTaskforces();
   const conversations = useMobileConversations(state);
@@ -40,14 +59,41 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
   const archive = useObjectiveArchive();
   const { busy, restored, restore } = useArchiveRestore();
   useEffect(() => { void refreshObjectiveArchive(); }, []);
-  // 이 화면이 자기 머리(✕ · 입력칸)를 그린다 — 호스트 상단 막대는 숨긴다.
-  useClaimMobileBar({ variant: "centered", title: "", leading: "back", onBack, hidden: true });
+
+  const handleClose = () => {
+    const returnTo = consumeMobileReturnDestination();
+    if (returnTo) setMobileDestination(returnTo);
+    else onBack();
+  };
+  const closeRef = useRef(handleClose);
+  closeRef.current = handleClose;
+
+  // 이 화면이 하단 검색 바·닫기를 직접 그린다 — 호스트 상단 막대는 숨기고 하드웨어 뒤로도 같은 복귀 경로를 쓴다.
+  useClaimMobileBar({ variant: "centered", title: "", leading: "back", onBack: handleClose, hidden: true });
+  useEffect(() => pushBackLayer(() => closeRef.current()), []);
+  useEffect(() => () => {
+    if (getMobileDestination().kind !== "search") setMobileReturnDestination(null);
+  }, []);
 
   const fallbackCommodore = t("sidebar.commodore.fallback");
   const commodoreNameById = useMemo(
     () => new Map(commodores.map((commodore) => [commodore.commodoreId, commodoreSectionLabel(commodore, fallbackCommodore)] as const)),
     [commodores, fallbackCommodore],
   );
+
+  const openCommodore = (commodore: (typeof commodores)[number]) => {
+    setMobileReturnDestination(null);
+    selectMobileCommodore(commodore.commodoreId);
+    const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
+    if (home) setMobileListTheater({ commodoreId: commodore.commodoreId, theaterId: home });
+    setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
+  };
+
+  const openConversation = (objectiveId: string) => {
+    setMobileReturnDestination(null);
+    setMobileDestination({ kind: "home" });
+    focusObjective(objectiveId);
+  };
 
   const needle = query.trim().toLowerCase();
   const foundCommodores = useMemo(() => (kind !== "all" && kind !== "commodore") ? [] : commodores.filter((commodore) => {
@@ -82,30 +128,61 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
   const archived = useMemo(() => (kind !== "all" && kind !== "archived") ? [] : (archive.snapshot?.entries ?? [])
     .filter((entry) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle))), [archive.snapshot, kind, needle, restored]);
 
+  // 실제 진행·갱신된 대화와 사령관만 최근 카드로 모은다(없는 데이터나 가상 파일은 만들지 않는다).
+  const recentItems = useMemo<readonly RecentCardItem[]>(() => {
+    const items: RecentCardItem[] = [
+      ...conversations.map((conversation): RecentCardItem => ({
+        key: `conv:${conversation.objectiveRecord.id}`,
+        title: conversation.objectiveRecord.title,
+        meta: conversationStateWord(conversation.face, t),
+        timestamp: conversation.objectiveRecord.ts.updatedAt,
+        avatar: <ConversationAvatar conversation={conversation} size={34} />,
+        run: () => openConversation(conversation.objectiveRecord.id),
+      })),
+      ...commodores.map((commodore): RecentCardItem => ({
+        key: `cmd:${commodore.commodoreId}`,
+        title: commodoreSectionLabel(commodore, fallbackCommodore),
+        meta: t("mobile.search.label.commodore"),
+        timestamp: commodore.last?.at ?? 0,
+        avatar: <KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={34} label="" decorative />,
+        run: () => openCommodore(commodore),
+      })),
+    ];
+    return items.sort((left, right) => right.timestamp - left.timestamp).slice(0, RECENT_LIMIT);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openCommodore/openConversation는 순수 스토어 전환이다.
+  }, [commodores, conversations, fallbackCommodore, t]);
+
+  const showRecent = needle === "" && kind === "all" && recentItems.length > 0;
   const hasAny = foundCommodores.length > 0 || foundTaskforces.length > 0 || found.length > 0 || foundFresh.length > 0 || archived.length > 0;
 
-  // 입력칸과 종류 칩은 결과 위에 떠 있는 머리 하나다 — 결과가 그 높이(`--m-screen-head`)만큼 위를 비운다.
-  const screenRef = useRef<HTMLElement>(null);
-  const headRef = useRef<HTMLDivElement>(null);
-  useChromeHeightProperty(headRef, screenRef, "--m-screen-head");
-
   return (
-    <section ref={screenRef} className="mobile-search-screen is-conversations">
-      <div ref={headRef} className="mobile-screen-head">
-      <div className="mobile-conv-searchbar">
-        <button type="button" data-press="r1" className="mobile-conv-round" onClick={onBack} aria-label={t("mobile.sheet.close")}><MobileIcon name="x" /></button>
-        <label className="mobile-conv-searchfield">
-          <MobileIcon name="search" size={20} />
-          <input autoFocus value={query} placeholder={t("mobile.search.placeholder")} aria-label={t("mobile.search.aria")} spellCheck={false} autoComplete="off" type="search" onChange={(event) => setQuery(event.target.value)} />
-        </label>
-      </div>
-      <div className="mobile-conv-filters" role="group" aria-label={t("mobile.search.kindAria")}>
-        {KINDS.map((item) => (
-          <button type="button" key={item} data-press="r1" className={`mobile-conv-chip${kind === item ? " is-on" : ""}`} aria-pressed={kind === item} onClick={() => setKind(item)}>{t(`mobile.search.kind.${item}`)}</button>
-        ))}
-      </div>
-      </div>
-      <div className="mobile-conv-scroll">
+    <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.aria")}>
+      <div className="mobile-search-scroll">
+        {showRecent ? (
+          <div className="mobile-search-recent">
+            <h2 className="mobile-search-recent-heading">{t("mobile.search.recent")}</h2>
+            <div className="mobile-search-recent-rail">
+              {recentItems.map((item) => (
+                <button key={item.key} type="button" data-press="r1" className="mobile-search-recent-card" onClick={item.run}>
+                  <span className="mobile-search-recent-title">{item.title}</span>
+                  <span className="mobile-search-recent-foot">
+                    <span className="mobile-search-recent-av">{item.avatar}</span>
+                    <span className="mobile-search-recent-meta">{item.meta}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="mobile-search-filters" role="group" aria-label={t("mobile.search.kindAria")}>
+          {KINDS.map((item) => (
+            <button type="button" key={item} data-press="r1" className={`mobile-conv-chip${kind === item ? " is-on" : ""}`} aria-pressed={kind === item} onClick={() => setKind(item)}>
+              {t(`mobile.search.kind.${item}`)}
+            </button>
+          ))}
+        </div>
+
         {foundCommodores.length > 0 || foundTaskforces.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.commodore")}</span></div>
@@ -118,13 +195,7 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
                   type="button"
                   data-press="r1"
                   className="mobile-conv-row"
-                  onClick={() => {
-                    setMobileReturnDestination(null);
-                    selectMobileCommodore(commodore.commodoreId);
-                    const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
-                    if (home) setMobileListTheater({ commodoreId: commodore.commodoreId, theaterId: home });
-                    setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
-                  }}
+                  onClick={() => openCommodore(commodore)}
                 >
                   <span className="mobile-conv-row-av"><KeyedAvatar avatarKey={commodoreAvatarKey(commodore.commodoreId)} role="commodore" state="idle" size={52} label="" decorative /></span>
                   <span className="mobile-conv-row-copy">
@@ -138,7 +209,13 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
               );
             })}
             {foundTaskforces.map((tf) => (
-              <button key={tf.id} type="button" data-press="r1" className="mobile-conv-row" onClick={() => openTaskforce(tf.id)}>
+              <button
+                key={tf.id}
+                type="button"
+                data-press="r1"
+                className="mobile-conv-row"
+                onClick={() => { setMobileReturnDestination(null); openTaskforce(tf.id); }}
+              >
                 <span className="mobile-conv-row-av"><TaskforceStack members={tf.members} /></span>
                 <span className="mobile-conv-row-copy">
                   <span className="mobile-conv-row-top">
@@ -151,6 +228,7 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
             ))}
           </>
         ) : null}
+
         {found.length > 0 || foundFresh.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.conversation")}</span></div>
@@ -167,7 +245,7 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
                   conversation={conversation}
                   trailing={<span className="mobile-conv-kind">{t(conversation.isCluster ? "mobile.search.label.cluster" : "mobile.search.label.conversation")}</span>}
                   sub={[ownerLabel ?? theaterLabel, conversationStateWord(conversation.face, t)].filter(Boolean).join(" · ")}
-                  onOpen={() => { setMobileReturnDestination(null); setMobileDestination({ kind: "home" }); focusObjective(conversation.objectiveRecord.id); }}
+                  onOpen={() => openConversation(conversation.objectiveRecord.id)}
                 />
               );
             })}
@@ -200,36 +278,105 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
             })}
           </>
         ) : null}
+
         {archived.length > 0 ? (
           <>
             <div className="mobile-conv-section"><span>{t("mobile.search.kind.archived")}</span></div>
             <ArchiveRows entries={archived} state={state} restore={restore} busy={busy} />
           </>
         ) : null}
+
         {!hasAny ? <p className="mobile-conv-empty-note">{t("mobile.search.empty")}</p> : null}
+      </div>
+
+      <div className="mobile-search-dock">
+        <label className="mobile-search-dock-field">
+          <MobileIcon name="search" size={20} />
+          <input
+            ref={inputRef}
+            autoFocus
+            value={query}
+            placeholder={t("mobile.search.placeholder")}
+            aria-label={t("mobile.search.aria")}
+            spellCheck={false}
+            autoComplete="off"
+            type="search"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              className="mobile-search-dock-clear"
+              aria-label={t("mobile.sheet.clear")}
+              onClick={() => { setQuery(""); inputRef.current?.focus(); }}
+            >
+              <MobileIcon name="x" size={14} />
+            </button>
+          ) : null}
+        </label>
+        <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={handleClose} aria-label={t("mobile.sheet.close")}>
+          <MobileIcon name="x" size={20} />
+        </button>
       </div>
     </section>
   );
 }
 
-/** 보관함 안 검색(D34): 보관한 작업 제목에서 찾고, 결과 행에서 복원한다. */
+/** 보관함 안 검색: 보관한 작업 제목에서 찾고 결과 행에서 바로 복원한다. 하단 검색 바는 통합 검색과 같은 첨부 4 문법이다. */
 function ArchiveSearch({ state, onBack }: { readonly state: ConsoleState; readonly onBack: () => void }) {
   const t = useT();
   const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
   const archive = useObjectiveArchive();
   const { busy, restored, restore } = useArchiveRestore();
   useEffect(() => { void refreshObjectiveArchive(); }, []);
+  const backRef = useRef(onBack);
+  backRef.current = onBack;
+
   const archived = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return (archive.snapshot?.entries ?? []).filter((entry) => !restored.has(entry.objectiveRecord.id) && (needle === "" || entry.objectiveRecord.title.toLowerCase().includes(needle)));
   }, [archive.snapshot, query, restored]);
-  useClaimMobileBar({ variant: "centered", title: "", leading: "back", onBack });
+
+  useClaimMobileBar({ variant: "centered", title: "", leading: "back", onBack, hidden: true });
+  useEffect(() => pushBackLayer(() => backRef.current()), []);
+
   return (
-    <section className="mobile-search-screen">
-      <div className="mobile-search-field">
-        <input className="mobile-field" autoFocus value={query} placeholder={t("mobile.search.placeholderArchive")} aria-label={t("mobile.search.ariaArchive")} spellCheck={false} autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
+    <section className="mobile-search-screen is-bottom-search" aria-label={t("mobile.search.ariaArchive")}>
+      <div className="mobile-search-scroll">
+        <h1 className="mobile-search-recent-heading">{t("mobile.home.archive")}</h1>
+        {archived.length === 0 ? <p className="mobile-attention-empty">{t("mobile.search.emptyArchive")}</p> : <ArchiveRows entries={archived} state={state} restore={restore} busy={busy} />}
       </div>
-      {archived.length === 0 ? <p className="mobile-attention-empty">{t("mobile.search.emptyArchive")}</p> : <ArchiveRows entries={archived} state={state} restore={restore} busy={busy} />}
+
+      <div className="mobile-search-dock">
+        <label className="mobile-search-dock-field">
+          <MobileIcon name="search" size={20} />
+          <input
+            ref={inputRef}
+            autoFocus
+            value={query}
+            placeholder={t("mobile.search.placeholderArchive")}
+            aria-label={t("mobile.search.ariaArchive")}
+            spellCheck={false}
+            autoComplete="off"
+            type="search"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query.length > 0 ? (
+            <button
+              type="button"
+              className="mobile-search-dock-clear"
+              aria-label={t("mobile.sheet.clear")}
+              onClick={() => { setQuery(""); inputRef.current?.focus(); }}
+            >
+              <MobileIcon name="x" size={14} />
+            </button>
+          ) : null}
+        </label>
+        <button type="button" data-press="r1" className="mobile-search-dock-close" onClick={onBack} aria-label={t("mobile.sheet.close")}>
+          <MobileIcon name="x" size={20} />
+        </button>
+      </div>
     </section>
   );
 }

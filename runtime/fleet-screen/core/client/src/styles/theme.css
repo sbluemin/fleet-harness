@@ -1387,9 +1387,9 @@
 :root[data-view-mode="mobile"][data-mobile-scheme="dark"] {
   color-scheme: dark;
 
-  --m-bg-deep: #111111;
-  --m-bg: #151515;
-  --m-surface: #1f1f1f;
+  --m-bg-deep: #000000;
+  --m-bg: #050505;
+  --m-surface: #2c2c2c;
   --dialog-cancel-face: oklch(27% 0 0);
   --m-chip: rgb(245 245 245 / 6%);
   --m-selected: rgb(245 245 245 / 8%);

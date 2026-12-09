@@ -8,6 +8,7 @@ import { useConversationDockHeight } from "../../../../../workspace/client/conve
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 import { getT } from "../../i18n/index.js";
+import { useMobileSurface } from "../../mobile-surface.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
@@ -77,6 +78,27 @@ interface InspectedItem {
 const USER_SCROLL_MS = 250;
 const PLATE_ROOT_MARGIN = "480px 0px";
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+const THREAD_TIME_BREAK_GAP_MS = 5 * 60_000;
+const THREAD_TIME_FORMATS = {
+  en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
+  ko: new Intl.DateTimeFormat("ko", { hour: "2-digit", minute: "2-digit" }),
+};
+const THREAD_DATE_FORMATS = {
+  en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
+  ko: new Intl.DateTimeFormat("ko", { month: "long", day: "numeric" }),
+};
+
+function formatThreadBreakLabel(at: number, now: number, language: ConsoleLocale | undefined): string {
+  const locale = language ?? "en";
+  const time = THREAD_TIME_FORMATS[locale].format(new Date(at));
+  const atDay = new Date(at).toDateString();
+  if (atDay === new Date(now).toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const t = getGroupT(locale);
+  if (atDay === yesterday.toDateString()) return t("group.time.yesterday", { time });
+  return t("group.time.dated", { date: THREAD_DATE_FORMATS[locale].format(new Date(at)), time });
+}
 
 function loopIdOfDomNode(log: HTMLElement, node: Node | null): string | null {
   const el = node instanceof Element ? node : node?.parentElement ?? null;
@@ -126,6 +148,7 @@ export function CommanderFlowConversation({
 }: CommanderFlowConversationProps) {
   const t = getGroupT(language);
   const coreT = getCoreT(language ?? "en");
+  const mobileThread = useMobileSurface() && variant === "thread";
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const commanderId = snapshot.rootObjectiveId
     ?? snapshot.participants.find(({ speaker }) => speaker.kind === "commander" || speaker.kind === "objectiveRecord")?.speaker.objectiveId
@@ -483,6 +506,7 @@ export function CommanderFlowConversation({
   }, [onOpenLedger]);
 
   const showOutcomeMark = React.useMemo(() => showsSpeakerMarks(snapshot.participants), [snapshot.participants]);
+  const threadNow = Date.now();
 
   const logElement = (
     <div
@@ -571,28 +595,43 @@ export function CommanderFlowConversation({
             }
           }
 
+          const prevLoopAt = index > 0 ? model.loops[index - 1]!.startedAt : null;
+          const showThreadBreak = mobileThread
+            && loop.startedAt !== null
+            && (
+              index === 0
+              || prevLoopAt === null
+              || loop.startedAt - prevLoopAt > THREAD_TIME_BREAK_GAP_MS
+              || new Date(loop.startedAt).toDateString() !== new Date(prevLoopAt).toDateString()
+            );
+
           return (
-            <FlowLoopSection
-              key={loop.id}
-              loop={loop}
-              variant={variant}
-              isReal={isReal}
-              isLast={isLast}
-              plateHeight={plateHeight}
-              isOpen={isOpen}
-              canCollapse={!forcedOpen}
-              showOutcomeMark={showOutcomeMark}
-              language={language}
-              inspector={activeInspector}
-              onRegisterElement={registerLoopElement}
-              onToggle={toggleLoop}
-              onNodeClick={handleNodeClick}
-              onEdgeClick={handleEdgeClick}
-              onCloseInspector={closeInspector}
-              onOpenLedger={onOpenLedger}
-              onOpenUISend={onOpenUISend}
-              onOpenUIDraft={onOpenUIDraft}
-            />
+            <React.Fragment key={loop.id}>
+              {showThreadBreak ? (
+                <div className="group-chat-time">{formatThreadBreakLabel(loop.startedAt!, threadNow, language)}</div>
+              ) : null}
+              <FlowLoopSection
+                loop={loop}
+                variant={variant}
+                mobileThread={mobileThread}
+                isReal={isReal}
+                isLast={isLast}
+                plateHeight={plateHeight}
+                isOpen={isOpen}
+                canCollapse={!forcedOpen}
+                showOutcomeMark={showOutcomeMark}
+                language={language}
+                inspector={activeInspector}
+                onRegisterElement={registerLoopElement}
+                onToggle={toggleLoop}
+                onNodeClick={handleNodeClick}
+                onEdgeClick={handleEdgeClick}
+                onCloseInspector={closeInspector}
+                onOpenLedger={onOpenLedger}
+                onOpenUISend={onOpenUISend}
+                onOpenUIDraft={onOpenUIDraft}
+              />
+            </React.Fragment>
           );
         })}
 
@@ -645,6 +684,7 @@ export function CommanderFlowConversation({
 interface FlowLoopSectionProps {
   readonly loop: FlowLoop;
   readonly variant: "canvas" | "thread";
+  readonly mobileThread: boolean;
   readonly isReal: boolean;
   readonly isLast: boolean;
   readonly plateHeight: number | null;
@@ -706,6 +746,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
     || prev.canCollapse !== next.canCollapse
     || prev.showOutcomeMark !== next.showOutcomeMark
     || prev.variant !== next.variant
+    || prev.mobileThread !== next.mobileThread
     || prev.language !== next.language
     || prev.inspector !== next.inspector
     || prev.onRegisterElement !== next.onRegisterElement
@@ -773,6 +814,7 @@ function formatStageClock(at: number | null, language: ConsoleLocale | undefined
 const FlowLoopSection = React.memo(function FlowLoopSection({
   loop,
   variant,
+  mobileThread,
   isReal,
   isLast,
   plateHeight,
@@ -1185,6 +1227,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
       ) : (
         <QuietThreadLoop
           loop={loop}
+          mobileThread={mobileThread}
           isOpen={isOpen}
           language={language}
           onToggle={handleToggle}
@@ -1397,12 +1440,14 @@ function N8nFlowBoard({
 
 function QuietThreadLoop({
   loop,
+  mobileThread,
   isOpen,
   language,
   onToggle,
   onOpenLedger,
 }: {
   readonly loop: FlowLoop;
+  readonly mobileThread: boolean;
   readonly isOpen: boolean;
   readonly language: ConsoleLocale | undefined;
   readonly onToggle: () => void;
@@ -1413,10 +1458,19 @@ function QuietThreadLoop({
 
   return (
     <>
-      <div className="commander-flow-thread-anchor">
-        <span className="commander-flow-thread-prompt">{loop.triggerMessage?.text || loop.prompt}</span>
-        {loop.durationLabel ? <span className="commander-flow-ribbon-meta">{loop.durationLabel}</span> : null}
-      </div>
+      {mobileThread ? (
+        <div className="commander-flow-thread-human">
+          <div className="commander-flow-thread-anchor">
+            <span className="commander-flow-thread-prompt">{loop.triggerMessage?.text || loop.prompt}</span>
+          </div>
+          {loop.durationLabel ? <span className="commander-flow-thread-meta">{loop.durationLabel}</span> : null}
+        </div>
+      ) : (
+        <div className="commander-flow-thread-anchor">
+          <span className="commander-flow-thread-prompt">{loop.triggerMessage?.text || loop.prompt}</span>
+          {loop.durationLabel ? <span className="commander-flow-ribbon-meta">{loop.durationLabel}</span> : null}
+        </div>
+      )}
 
       {loop.steps.length > 0 ? (
         <div className="commander-flow-thread-block">

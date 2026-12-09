@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
+import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaMessageKey } from "./i18n/index.js";
@@ -319,6 +320,7 @@ export function SpendRows(props: SpendRowProps) {
       ) : (
         <button type="button" className="quota-m-row quota-m-action" onClick={editor.begin}>
           <span className="quota-m-copy">{t(labels.set)}</span>
+          <ChevronGlyph direction="right" className="quota-m-caret" />
         </button>
       )}
       {block !== undefined ? (

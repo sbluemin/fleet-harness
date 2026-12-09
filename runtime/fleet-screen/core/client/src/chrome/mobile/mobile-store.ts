@@ -41,6 +41,7 @@ interface MobileNavBucket {
   destination: MobileDestination;
   mobileListTheater: MobileListTheater | null;
   returnDestination: MobileDestination | null;
+  settingsReturnSearch: string | null;
   pendingConversationTab: { readonly objectiveId: string; readonly tab: string } | null;
   activeTool: MobileTool | null;
   readonly objectiveRecordMenus: Map<string, readonly MobileBarMenuItem[]>;
@@ -78,6 +79,7 @@ function createMobileNavBucket(fromUrl: boolean): MobileNavBucket {
     destination,
     mobileListTheater: initialListTheaterForDestination(destination),
     returnDestination: null,
+    settingsReturnSearch: null,
     pendingConversationTab: null,
     activeTool: null,
     objectiveRecordMenus: new Map(),
@@ -97,6 +99,7 @@ const buckets = createServerBucket<MobileNavBucket>({
     bucket.destination = { kind: "home" };
     bucket.mobileListTheater = null;
     bucket.returnDestination = null;
+    bucket.settingsReturnSearch = null;
     bucket.pendingConversationTab = null;
     bucket.activeTool = null;
     bucket.objectiveRecordMenus.clear();
@@ -185,6 +188,18 @@ export function consumeMobileReturnDestination(): MobileDestination | null {
   const bucket = getBucket();
   const value = bucket.returnDestination;
   bucket.returnDestination = null;
+  return value;
+}
+
+/** `/settings` 진입 직전의 `/objectives` 쿼리(`?dest=`·`?op=`)를 서버별로 기억해 설정을 닫을 때 원위치로 돌아간다. */
+export function setMobileSettingsReturn(search: string | null): void {
+  getBucket().settingsReturnSearch = search;
+}
+
+export function consumeMobileSettingsReturn(): string | null {
+  const bucket = getBucket();
+  const value = bucket.settingsReturnSearch;
+  bucket.settingsReturnSearch = null;
   return value;
 }
 
@@ -281,8 +296,8 @@ export function registerMobileDestinationEntries(ids: ReadonlySet<string>): void
 // ── 하단 시트 (일시 크롬 — 서버 전환 시 닫음) ──────────────────────────────
 
 export type MobileSheetKind =
+  | { readonly kind: "drawer" }
   | { readonly kind: "theater" }
-  | { readonly kind: "profile" }
   | { readonly kind: "folder" }
   | { readonly kind: "create" }
   | { readonly kind: "console" }
@@ -311,6 +326,18 @@ export function closeMobileSheets(): void {
   emit();
 }
 
+/**
+ * 시트를 닫고 다음 일을 한다 — 시트가 쌓아 둔 history 항목이 걷힌 뒤(popstate)에 한다. 걷히기 전에 하면 그 일이 쓰는 history가 걷히는
+ * 항목과 뒤엉킨다: 목적지는 `?dest=`가 걷히는 항목에 쓰여 새로고침이 목록으로 돌아가고, 새 작업 시트는 자기 항목이 걷기에 밀려 표식 없이
+ * 열려 브라우저 뒤로가 시트를 닫지 않고 페이지를 떠난다. 걷을 항목이 없으면 popstate가 없으니 짧은 시간 뒤에 한다.
+ */
+export function runAfterSheetRelease(action: () => void): void {
+  const run = () => { window.removeEventListener("popstate", run); window.clearTimeout(timer); action(); };
+  const timer = window.setTimeout(run, 400);
+  window.addEventListener("popstate", run);
+  closeMobileSheets();
+}
+
 // ── 상단 막대 ────────────────────────────────────────────────────────────
 
 export interface MobileBarState {
@@ -318,7 +345,7 @@ export interface MobileBarState {
   readonly pill?: { readonly key: string; readonly label: string; readonly node: ReactNode; readonly onPress: () => void; readonly takeover?: ConversationPillTakeover | null };
   readonly title: string;
   readonly subtitle?: string;
-  readonly leading: "back";
+  readonly leading: "back" | "menu";
   readonly onBack?: () => void;
   readonly hidden?: boolean;
   readonly round?: boolean;

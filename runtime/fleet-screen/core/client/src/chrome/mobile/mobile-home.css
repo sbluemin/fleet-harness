@@ -1,0 +1,410 @@
+/*
+ * 모바일 사령관 홈 · 시어터 탐색 · 폴더 선택 시트 전용 스타일.
+ * 모든 선택자는 `:root[data-view-mode="mobile"]` 아래로 한정해 데스크톱 화면에 새지 않는다.
+ * 색·글자 크기·굵기·라운드는 theme.css 모바일 토큰(--m-*, --weight-*, --radius-*)만 소비한다.
+ */
+
+/* ── 홈 머리(좌측 드로어 · 콘솔 전환 · +)와 스크롤 안전 여백 ── */
+:root[data-view-mode="mobile"] .mobile-home .mobile-conv-head.mobile-home-head {
+  gap: 10px;
+  padding: 10px 16px 8px;
+}
+:root[data-view-mode="mobile"] .mobile-home .mobile-home-console {
+  margin-inline: auto;
+  height: 44px;
+  max-width: calc(100% - 112px);
+  padding: 0 12px 0 8px;
+}
+:root[data-view-mode="mobile"] .mobile-home .mobile-conv-scroll {
+  padding-bottom: calc(28px + var(--m-safe-bottom, 0px));
+}
+
+/* ── 첨부 1 여백과 중심 히어로 · 요약 카드 ── */
+:root[data-view-mode="mobile"] .mobile-home-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 44px 18px 28px;
+}
+:root[data-view-mode="mobile"] .mobile-home-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 340px;
+  text-align: center;
+}
+:root[data-view-mode="mobile"] .mobile-home-hero-trigger {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 8px 12px;
+  color: inherit;
+  font: inherit;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xl);
+  --pr-r: var(--radius-xl);
+}
+:root[data-view-mode="mobile"] .mobile-home-hero-title {
+  margin: 0;
+  max-width: 100%;
+  color: var(--m-text);
+  font-size: var(--m-fs-heading);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+:root[data-view-mode="mobile"] .mobile-home-hero-sub {
+  display: -webkit-box;
+  margin: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* 첨부 1 스타일의 겹침 요약 카드 — 복수 항목일 때만 아래 겹침 한 장을 드러낸다. */
+:root[data-view-mode="mobile"] .mobile-home-summary-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  isolation: isolate;
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-wrap.has-stack {
+  padding-bottom: 10px;
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-wrap.has-stack::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  bottom: 0;
+  left: 12px;
+  z-index: -1;
+  height: 28px;
+  background: color-mix(in srgb, var(--m-surface) 74%, var(--m-bg));
+  border: 1px solid var(--m-hairline);
+  border-radius: var(--radius-xl);
+  pointer-events: none;
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 76px;
+  padding: 15px 16px;
+  color: var(--m-text);
+  font: inherit;
+  text-align: left;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: var(--radius-xl);
+  --pr-r: var(--radius-xl);
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-badge {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--m-text-nav);
+  background: var(--m-chip);
+  border-radius: var(--radius-md);
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-badge.is-awaiting {
+  color: var(--m-awaiting);
+  background: var(--m-awaiting-glow);
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-badge.is-running {
+  color: var(--m-running);
+  background: var(--m-running-glow);
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-badge.is-idle {
+  color: var(--m-idle);
+  background: var(--m-idle-glow);
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-copy {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-title {
+  overflow: hidden;
+  color: var(--m-text);
+  font-size: var(--m-fs-secondary);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-sub {
+  overflow: hidden;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-meta);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-view-mode="mobile"] .mobile-home-summary-meta {
+  flex: none;
+  padding: 2px 8px;
+  color: var(--m-awaiting);
+  font-size: var(--m-fs-small);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  background: var(--m-awaiting-glow);
+  border-radius: var(--radius-pill);
+}
+
+/* ── 사령관 명부 · 시어터 탐색 칩 · 진행 목표 칩 ── */
+:root[data-view-mode="mobile"] .mobile-home-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 4px;
+}
+:root[data-view-mode="mobile"] .mobile-home-roster-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 20px 4px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+}
+:root[data-view-mode="mobile"] .mobile-home-commodore {
+  display: flex;
+  flex-direction: column;
+  margin: 0 12px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  background: transparent;
+}
+:root[data-view-mode="mobile"] .mobile-home-commodore.is-selected {
+  background: color-mix(in srgb, var(--m-surface) 58%, var(--m-bg));
+  border-color: var(--m-hairline);
+}
+:root[data-view-mode="mobile"] .mobile-home-commodore > .mobile-conv-row.is-commodore {
+  min-height: 68px;
+  padding: 10px 12px 8px;
+}
+:root[data-view-mode="mobile"] .mobile-home-theaters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 10px 76px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-view-mode="mobile"] .mobile-home-theaters::-webkit-scrollbar {
+  display: none;
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 180px;
+  min-height: 36px;
+  padding: 0 12px;
+  color: var(--m-text-nav);
+  font: inherit;
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline);
+  border-radius: var(--radius-pill);
+  --pr-r: var(--radius-pill);
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-chip svg {
+  flex: none;
+  color: var(--m-text-muted);
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-chip.is-missing {
+  color: var(--m-text-faint);
+  border-style: dashed;
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-chip[aria-pressed="true"] {
+  color: var(--m-on-inverse);
+  background: var(--m-inverse);
+  border-color: var(--m-inverse);
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-chip[aria-pressed="true"] svg {
+  color: var(--m-on-inverse);
+}
+:root[data-view-mode="mobile"] .mobile-home-theater-add {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 36px;
+  padding: 0 11px;
+  color: var(--m-text-muted);
+  font: inherit;
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+  background: transparent;
+  border: 1px dashed var(--m-hairline-strong);
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  --pr-r: var(--radius-pill);
+}
+:root[data-view-mode="mobile"] .mobile-home-objectives {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 12px 10px 76px;
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--m-text);
+  font: inherit;
+  font-size: var(--m-fs-caption);
+  text-align: left;
+  background: var(--m-chip);
+  border: 0;
+  border-radius: var(--radius-md);
+  --pr-r: var(--radius-md);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--m-text-muted);
+  border-radius: 50%;
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-dot.is-awaiting {
+  background: var(--m-awaiting);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-dot.is-running {
+  background: var(--m-running);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-dot.is-idle {
+  background: var(--m-idle);
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root[data-view-mode="mobile"] .mobile-home-objective-progress {
+  flex: none;
+  color: var(--m-text-faint);
+  font-size: var(--m-fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 사령관 「지휘관 세션」 상단의 시어터 탐색·추가 띠 ── */
+:root[data-view-mode="mobile"] .mobile-home-sessions-theaters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 16px 12px;
+  border-bottom: 1px solid var(--m-hairline);
+}
+:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-title {
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+}
+:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-chips::-webkit-scrollbar {
+  display: none;
+}
+:root[data-view-mode="mobile"] .mobile-home-sessions-theaters-empty {
+  margin: 0;
+  color: var(--m-text-faint);
+  font-size: var(--m-fs-caption);
+  line-height: 1.4;
+}
+
+/* ── 폴더 선택 시트 보강 ── */
+:root[data-view-mode="mobile"] .mobile-folder-path.is-picked {
+  color: var(--m-text);
+  font-weight: var(--weight-medium);
+}
+:root[data-view-mode="mobile"] .mobile-folder-filter-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+}
+:root[data-view-mode="mobile"] .mobile-folder-filter-wrap .mobile-field {
+  width: 100%;
+  padding-right: 40px;
+}
+:root[data-view-mode="mobile"] .mobile-folder-filter-clear {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--m-text-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+:root[data-view-mode="mobile"] .mobile-folder-row.is-picked {
+  background: var(--m-selected);
+}
+
+/* ── 가로(844×390) 및 짧은 화면 대응 ── */
+@media (orientation: landscape) and (max-height: 520px) {
+  :root[data-view-mode="mobile"] .mobile-home-stage {
+    gap: 12px;
+    padding: 14px 18px 16px;
+  }
+  :root[data-view-mode="mobile"] .mobile-home-hero-sub {
+    -webkit-line-clamp: 1;
+  }
+  :root[data-view-mode="mobile"] .mobile-home-summary-card {
+    min-height: 62px;
+    padding: 11px 14px;
+  }
+}

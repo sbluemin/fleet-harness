@@ -8,6 +8,7 @@ import { MobileSheet } from "./mobile-sheet.js";
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";
 import { pushMobileSheet, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "./mobile-store.js";
 import { runAfterSheetRelease } from "./mobile-sheet-host.js";
+import "./mobile-commander.css";
 
 /** 폰은 레일 대신 머리 제목에서 같은 명단을 연다. 시트 history가 걷힌 뒤 목적지를 바꾼다. */
 export function openMobileCommanderSheet(commodoreId: string): void {
@@ -19,19 +20,25 @@ function MobileCommanderSheet({ commodoreId, onClose }: { readonly commodoreId: 
   const state = useConsoleState();
   const destination = useMobileDestination();
   const openActions = useMobileCommanderActions();
-  const selectedId = destination.kind === "plugin" ? null : state.objectiveRecords.find((record) => record.id === state.activeObjectiveId && record.commodoreId === commodoreId)?.id ?? null;
+  const selectedId = destination.kind === "plugin"
+    ? (destination.entryId === "objectives" ? destination.params?.objectiveId ?? null : null)
+    : state.objectiveRecords.find((record) => record.id === state.activeObjectiveId && record.commodoreId === commodoreId)?.id ?? null;
   return <MobileSheet title={t("commanderTab.aria")} onClose={onClose} className="mobile-commander-sheet" focusInputOnTouch={false}>
-    <CommanderListOwner commodoreId={commodoreId} selected={selectedId === null} onSelect={() => runAfterSheetRelease(() => { setMobileReturnDestination(null); openCommodoreMobile("log", commodoreId); })} />
+    <div className="mobile-commander-sheet-owner">
+      <CommanderListOwner commodoreId={commodoreId} selected={selectedId === null} onSelect={() => runAfterSheetRelease(() => { setMobileReturnDestination(null); openCommodoreMobile("log", commodoreId); })} />
+    </div>
     <div className="commander-list-rule" role="separator" />
-    <CommodoreCommanderList commodoreId={commodoreId} selectedId={selectedId} onRowMenu={openActions}
-      onSelect={(item) => runAfterSheetRelease(() => {
-        setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
-        const root = item.layout.cluster.root;
-        if (!root) { item.layout.cluster.open?.(); return; }
-        openLedger(root, null);
-        setMobileDestination({ kind: "home" });
-        focusObjective(root);
-      })}
-    />
+    <div className="mobile-commander-sheet-list">
+      <CommodoreCommanderList commodoreId={commodoreId} selectedId={selectedId} onRowMenu={openActions}
+        onSelect={(item) => runAfterSheetRelease(() => {
+          setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
+          const root = item.layout.cluster.root;
+          if (!root) { item.layout.cluster.open?.(); return; }
+          openLedger(root, null);
+          setMobileDestination({ kind: "home" });
+          focusObjective(root);
+        })}
+      />
+    </div>
   </MobileSheet>;
 }

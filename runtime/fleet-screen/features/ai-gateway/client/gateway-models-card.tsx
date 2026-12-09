@@ -112,8 +112,8 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
 
   return (
     <div className="ai-gateway-models">
-      <SettingsGroup ariaLabel={heading} title={heading}>
-        {note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
+      <SettingsGroup ariaLabel={heading} title={heading} {...(mobile && note ? { note } : {})}>
+        {!mobile && note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
         {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
         {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
         {providers.map((provider) => (

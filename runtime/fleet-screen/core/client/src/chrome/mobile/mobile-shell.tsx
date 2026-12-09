@@ -20,7 +20,8 @@ import { MobileIcon } from "./mobile-icons.js";
 import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
 import { MobileTools } from "./mobile-tools.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "./mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileTool } from "./mobile-store.js";
+import { openMobileConversation, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { MobileArchiveScreen } from "./mobile-archive-screen.js";
 import { MobileSearchScreen } from "./mobile-search-screen.js";
@@ -52,6 +53,8 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   readonly onSelectObjective: (objectiveId: string | null) => void;
   readonly onCloseObjective: (objectiveId: string) => void;
 }) {
+  const t = useT();
+  const activeTool = useMobileTool();
   const storedDestination = useMobileDestination();
   // 목표 보드 실험이 꺼져 있으면 저장·복원된 보드 목적지도 홈으로 떨어진다(빈 화면 대신).
   const commandBoardEnabled = useCommandBoardEnabled();
@@ -186,9 +189,17 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     || consoleState.bootstrapped;
   useMobileFirstPaintSignal({ ready: hasGenuineContent, kind: paintedKind });
 
+  const commodorePage = destination.kind === "plugin" && destination.entryId === "commodore";
+  const showNav = !activeTool && (destination.kind === "home" || destination.kind === "plugins" || commodorePage);
+  const conversation = commodorePage || (destination.kind === "home" && selectedObjective !== null);
   return (
     <main className="mobile-shell">
       <div className="mobile-shell-content">{content}</div>
+      {showNav && <nav className="mobile-primary-nav" aria-label={t("mobile.list.shortcutsAria")}>
+        <button type="button" aria-label={t("conversation.rail.origin.home")} aria-current={destination.kind === "home" && !conversation ? "page" : undefined} onClick={openMobileHome}><MobileIcon name="home" /></button>
+        <button type="button" aria-label={t("mobile.nav.conversation")} aria-current={conversation ? "page" : undefined} onClick={openMobileConversation}><MobileIcon name="chat" /></button>
+        <button type="button" aria-label={t("mobile.list.more")} aria-current={destination.kind === "plugins" ? "page" : undefined} onClick={() => setMobileDestination({ kind: "plugins" })}><MobileIcon name="grid" /></button>
+      </nav>}
     </main>
   );
 }

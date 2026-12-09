@@ -21,6 +21,7 @@ import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
 import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
+import "./mobile-conversation.css";
 
 type InfoTab =
   | { readonly kind: "info"; readonly id: "info"; readonly title: string }
@@ -214,7 +215,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     </div>
   );
   return (
-    <section className="mobile-info-screen">
+    <section className={`mobile-info-screen${tabs.length > 1 ? " is-segmented" : ""}`}>
       {tabs.length > 1 ? (
         <nav className="mobile-info-segments" role="tablist" aria-label={t("mobile.info.tabsAria")}>
           {tabs.map((item) => {

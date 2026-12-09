@@ -30,7 +30,7 @@ describe("openModelsPage", () => {
 
   it("goes to Settings › Models on a phone, above any open sheet", () => {
     view.effective = "mobile";
-    pushMobileSheet({ kind: "profile" });
+    pushMobileSheet({ kind: "console" });
     expect(getMobileSheetStack()).toHaveLength(1);
     openModelsPage();
     expect(getMobileSheetStack()).toHaveLength(0);

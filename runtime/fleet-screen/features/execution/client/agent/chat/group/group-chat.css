@@ -1331,29 +1331,37 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
    뺀 폭까지 넓어진다. 사람 말은 오른쪽 반전 면(--m-inverse). 이름은 보조 글자, 표식은 묶음 마지막 말 옆이다. 색은 모바일 토큰만 쓴다. */
 /* 기록은 위로 상단 막대 뒤, 아래로 독 뒤까지 흐른다(셸의 --m-chrome-top, 이 대화가 잰 --m-dock-h). 독 몫만큼 상자를 아래로 늘리고 같은 몫을
    안쪽 여백으로 되돌려, 스크롤 범위와 독 위에 보이는 줄은 그대로이고 끝의 첫·마지막 말이 막대·독에 가리지 않는다. */
-:root[data-view-mode="mobile"] .group-chat-log { margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding: calc(8px + var(--m-chrome-top, 0px)) 16px calc(8px + var(--m-dock-h, 0px)); scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, 0px); scrollbar-width: none; scrollbar-gutter: auto; }
+:root[data-view-mode="mobile"] .group-chat-log { margin-bottom: calc(-1 * var(--m-dock-h, 0px)); padding: calc(12px + var(--m-chrome-top, 0px)) 16px calc(14px + var(--m-dock-h, 0px)); scroll-padding-block: var(--m-chrome-top, 0px) var(--m-dock-h, 0px); scrollbar-width: none; scrollbar-gutter: auto; }
+:root[data-view-mode="mobile"] .group-chat-column,
+:root[data-view-mode="mobile"] .group-chat-virtual-row { gap: 12px; }
+:root[data-view-mode="mobile"] .group-chat-time { margin: 12px 0 4px; font-family: var(--m-sans); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); color: var(--m-text-muted); }
 /* 진행 줄과 입력창은 대화 위에 떠 있는 독이다 — 면 대신 아래(바탕색)에서 위(투명)로 옅어지는 페이드가 경계를 대신한다. 진행 줄이 말하는 동안에는
-   그 글자 뒤만 바탕색으로 받쳐 지나가는 말풍선 위에서도 읽힌다. */
+   알약 면으로 받쳐 지나가는 말풍선 위에서도 도구·작업 상태가 또렷이 읽힌다. */
 :root[data-view-mode="mobile"] .group-chat-dock { position: relative; z-index: 1; display: flex; flex: none; flex-direction: column; padding-bottom: var(--m-safe-bottom, 0px); background: transparent; }
 :root[data-view-mode="mobile"] .group-chat-dock::before { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: -1; height: calc(var(--m-safe-bottom, 0px) + 92px); pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-composer-wrap { padding: 4px 16px 10px; }
 /* 원장 틀 — 폰 배치에서 머리 카드(「…의 원장 · 읽기 전용」 · 「대화로 돌아가기」)는 상단 막대 바로 아래에 떠 있는 카드다. 원장 본문(그 Objective 의
    채팅 면은 틀 전체를 채운다)은 막대와 카드 뒤로 흐르고, 본문 안의 막대 몫(--m-chrome-top)을 「막대 + 간격 + 카드 높이」로 바꿔 첫 줄이 카드에
    가리지 않는다(카드 높이 --group-ledger-head 는 틀이 잰다). 카드는 자기 면으로 읽히고 본문 위에 서서 눌린다. */
 :root[data-view-mode="mobile"] .group-ledger { position: relative; --group-ledger-inset: calc(var(--m-chrome-top, 0px) + var(--space-3) + var(--group-ledger-head, 0px)); }
-:root[data-view-mode="mobile"] .group-ledger-head { position: absolute; top: calc(var(--m-chrome-top, 0px) + var(--space-3)); right: 16px; left: 16px; z-index: 2; width: auto; margin: 0 auto; border-color: var(--m-hairline-strong); background: var(--m-surface); color: var(--m-text-muted); }
+:root[data-view-mode="mobile"] .group-ledger-head { position: absolute; top: calc(var(--m-chrome-top, 0px) + var(--space-3)); right: 16px; left: 16px; z-index: 2; width: auto; margin: 0 auto; border-color: var(--m-hairline-strong); border-radius: 18px; background: var(--m-surface); color: var(--m-text-muted); }
 :root[data-view-mode="mobile"] .group-ledger-body { --m-chrome-top: var(--group-ledger-inset); }
 /* 공유 화면 안내 줄(공유 중일 때만)도 막대 아래, 머리 카드 바로 밑에 선다 — 막대 자리에 서면 그 안의 「대화에서 보기」가 눌리지 않는다. 본문은
    이 줄 아래에서 시작한다(틀 위로 흐르는 채팅 면 대신 흐름 안의 본문이 그 몫을 받는다). */
 :root[data-view-mode="mobile"] .group-ledger > .group-ledger-operators { position: relative; z-index: 2; margin-top: var(--group-ledger-inset); }
 :root[data-view-mode="mobile"] .group-ledger-operators > span { min-width: 0; }
 :root[data-view-mode="mobile"] .group-ledger:has(> .group-ledger-operators) > .group-ledger-body { position: relative; --m-chrome-top: 0px; }
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) { background: transparent; }
-/* 진행 안내만 얇은 면으로 받친다 — 독 전체나 홈 막대 뒤를 단색으로 덮지 않는다. */
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) > * { border-radius: 14px; background: color-mix(in srgb, var(--m-bg) 88%, transparent); }
+:root[data-view-mode="mobile"] .group-chat-working { min-height: 36px; padding: 4px 16px; }
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-working.is-inline:not(.is-empty) { margin: 0; }
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) > * { border-radius: 0; background: transparent; }
 :root[data-view-mode="mobile"] .group-chat-log::-webkit-scrollbar { display: none; }
-:root[data-view-mode="mobile"] .group-chat-agent { grid-template-columns: 28px minmax(0, 1fr); max-width: none; }
+:root[data-view-mode="mobile"] .group-chat-agent { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; max-width: none; }
+:root[data-view-mode="mobile"] .group-chat-agent.is-continued { margin-top: -6px; }
 :root[data-view-mode="mobile"] .group-chat-agent.is-solo { grid-template-columns: minmax(0, 1fr); }
-:root[data-view-mode="mobile"] .group-chat-agent-box { align-items: flex-start; padding-right: 20px; }
+:root[data-view-mode="mobile"] .group-chat-agent-box { align-items: flex-start; gap: 4px; padding-right: 28px; }
+:root[data-view-mode="mobile"] .group-chat-agent.is-solo .group-chat-agent-box { padding-right: 36px; }
 :root[data-view-mode="mobile"] .group-chat-agent-mark .group-chat-mark { width: 28px; height: 28px; }
 :root[data-view-mode="mobile"] .group-chat-agent-name,
 :root[data-view-mode="mobile"] .group-chat-agent-name .group-chat-name { color: var(--m-text-muted); font-size: var(--m-fs-caption); font-weight: var(--weight-regular); }
@@ -1362,13 +1370,23 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root:not([data-theme="light"]):not([data-view-mode="mobile"]) :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone,
 :root[data-view-mode="mobile"]:not([data-mobile-scheme="light"]) :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] :is(.group-chat, .agent-chat) .group-chat-name.is-avatar-tone { color: var(--speaker-name-ink); }
-:root[data-view-mode="mobile"] .group-chat-bubble { max-width: 100%; padding: 10px 15px; border-radius: 20px; font-family: var(--m-sans); font-size: var(--m-fs-list); line-height: 24px; }
+:root[data-view-mode="mobile"] .group-chat-bubble { max-width: 100%; padding: 12px 16px; border-radius: 22px; font-family: var(--m-sans); font-size: var(--m-fs-list); line-height: 1.5; }
 :root[data-view-mode="mobile"] .group-chat-bubble.is-capped { padding: 0; }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-capped > .group-chat-bubble-body { padding: 10px 15px; }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent { border-color: transparent; background: var(--m-chip); color: var(--m-text); --group-chat-bubble-face: var(--m-chip); }
-:root[data-view-mode="mobile"] .group-chat-bubble.is-human { max-width: calc(100% - 48px); border-color: transparent; background: var(--conversation-bubble-fill, var(--m-inverse)); color: var(--conversation-human-ink, var(--m-on-inverse)); }
+:root[data-view-mode="mobile"] .group-chat-bubble.is-capped > .group-chat-bubble-body { padding: 12px 16px; }
+:root[data-view-mode="mobile"] .group-chat-bubble.is-agent { border-color: transparent; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); color: var(--m-text); --group-chat-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); }
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-bubble.is-agent { background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); --group-chat-bubble-face: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-bubble.is-human { max-width: min(82%, calc(100% - 48px)); padding: 11px 16px; border-color: transparent; background: var(--conversation-bubble-fill, var(--m-inverse)); color: var(--conversation-human-ink, var(--m-on-inverse)); }
+:root[data-view-mode="mobile"] .group-chat-pending { padding-right: 6px; font-family: var(--m-sans); font-size: var(--m-fs-caption); color: var(--m-text-muted); }
 /* 모바일 사령관 말풍선도 사람 말풍선과 같은 최대 폭으로 — 전체 폭이면 오른쪽에 선 것으로 보이지 않는다. */
-:root[data-view-mode="mobile"] .group-chat-bubble.is-commodore { max-width: calc(100% - 48px); }
+:root[data-view-mode="mobile"] .group-chat-bubble.is-commodore { max-width: min(82%, calc(100% - 48px)); }
+:root[data-view-mode="mobile"] .group-chat-notes { max-width: 100%; margin-left: 0; }
+:root[data-view-mode="mobile"] .group-chat-notes-chip { min-height: 36px; padding: 6px 12px; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); color: var(--m-text-muted); }
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-notes-chip { background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-card { width: 100%; margin-left: 0; border-color: var(--m-hairline-strong); border-radius: 22px; background: var(--m-surface); }
+@media (orientation: landscape) and (max-height: 520px) {
+  :root[data-view-mode="mobile"] .group-chat-log { padding: calc(8px + var(--m-chrome-top, 0px)) 16px calc(10px + var(--m-dock-h, 0px)); }
+  :root[data-view-mode="mobile"] .group-composer-wrap { padding: 2px 16px 6px; }
+}
 /* 말풍선 안 본문 — 읽기 서체 변수를 이 상자 안에서만 고딕으로 다시 잡는다(루트의 모바일 대입은 그대로). */
 :root[data-view-mode="mobile"] .group-chat-bubble :is(.markdown-body, .agent-chat-dispatch-md, .agent-chat-dispatch-text) {
   --font-content: var(--m-sans);

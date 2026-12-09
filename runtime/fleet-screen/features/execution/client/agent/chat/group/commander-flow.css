@@ -52,6 +52,7 @@
 
 :root[data-view-mode="mobile"] .commander-flow.has-mission-dock .commander-flow-log {
   margin-bottom: 0;
+  padding-top: calc(12px + var(--m-chrome-top, 0px));
   padding-bottom: var(--space-3);
   scroll-padding-bottom: var(--space-3);
 }
@@ -1351,6 +1352,212 @@
 .commander-flow-thread-step.is-error .commander-flow-thread-step-text {
   color: var(--coral-ink);
   font-weight: var(--weight-medium);
+}
+
+/* ── 모바일 대화 말풍선 문법 (첨부 5 기준) ───────────────────────────────
+   지휘관 Inner Loop도 모바일에서는 발신(우측 정체성 말풍선) · 수신(좌측 짙은 면 말풍선) ·
+   단계(좌측 둥근 알약) · 가운데 시각 구분으로 다른 모바일 대화와 한 가족을 이룬다. */
+
+:root[data-view-mode="mobile"] .commander-flow-column {
+  gap: 14px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-loop {
+  gap: 10px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-human {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  width: 100%;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-anchor {
+  align-self: flex-end;
+  max-width: min(82%, calc(100% - 48px));
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--conversation-bubble-fill, var(--m-inverse));
+  color: var(--conversation-human-ink, var(--m-on-inverse));
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-prompt {
+  color: inherit;
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-regular);
+  line-height: 1.48;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-meta {
+  align-self: flex-end;
+  padding-right: 6px;
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  color: var(--m-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-pending-list {
+  align-items: flex-end;
+  gap: 8px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-pending {
+  align-self: flex-end;
+  max-width: min(82%, calc(100% - 48px));
+  padding: 10px 16px;
+  border: 1px solid transparent;
+  border-radius: 22px;
+  background: var(--conversation-bubble-fill, var(--m-inverse));
+  color: var(--conversation-human-ink, var(--m-on-inverse));
+  opacity: 0.68;
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .commander-flow-pending {
+  opacity: 1;
+  border: 1px dashed var(--m-hairline-strong);
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+  color: var(--m-text);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-pending .commander-flow-human-mark {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-pending-text {
+  color: inherit;
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 1.48;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-pending .commander-flow-ribbon-meta {
+  color: inherit;
+  opacity: 0.8;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-right: 28px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-head {
+  padding-left: 4px;
+  gap: 6px;
+  color: var(--m-text-muted);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body {
+  --m-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border-radius: 22px;
+  background: var(--m-bubble-face);
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 1.5;
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .commander-flow-stage.is-thread .commander-flow-stage-body {
+  --m-bubble-face: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body.is-folded::after {
+  background: linear-gradient(180deg, transparent 0%, var(--m-bubble-face, var(--m-surface)) 100%);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body .markdown-body {
+  --font-content: var(--m-sans);
+  --font-content-size: var(--m-fs-list);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 1.5;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body .markdown-body :is(pre, table, :not(pre) > code) {
+  background: var(--m-bg);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin-left: 0;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .commander-flow-thread-block {
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-rail {
+  padding-top: 6px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-spine {
+  display: none;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-toggle {
+  min-height: 24px;
+  color: var(--m-text-muted);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-steps {
+  margin-top: 4px;
+  gap: 2px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-thread-step {
+  min-height: 40px;
+  margin-left: 0;
+  padding: 6px 8px;
+  border-radius: 12px;
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-meta);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-plate-outcome {
+  padding: 12px 16px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  color: var(--m-text);
+  font-family: var(--m-sans);
+  font-size: var(--m-fs-list);
+  line-height: 1.5;
+}
+
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .commander-flow-plate-outcome {
+  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
 }
 
 /* ── 모션 축소 및 고대비 접근성 ────────────────────────────────────────── */

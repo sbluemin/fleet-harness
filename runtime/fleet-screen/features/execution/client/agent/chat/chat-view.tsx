@@ -1,5 +1,7 @@
 import * as React from "react";
-import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
+import { MenuCheckGlyph, ChevronGlyph } from "@fleet-console/ui/react";
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { useAvatarAccent } from "../../../../workspace/client/avatar-accent.js";
 import { UseRequestCards } from "../use-request-card.js";
 import { ChatDispatchAttachments } from "./chat-dispatch-attachments.js";
 import { ChatReferenceLinks, ChatReferenceText, referenceLabelText } from "./chat-reference.js";
@@ -77,6 +79,39 @@ import "./chat-pending.css";
  * 팔로우가 곧바로 되돌려 깜빡임만 남는다.
  */
 const HISTORY_PEEK_PX = 56;
+const MOBILE_TIME_BREAK_GAP_MS = 5 * 60_000;
+const MOBILE_TIME_FORMATS = {
+  en: new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit" }),
+  ko: new Intl.DateTimeFormat("ko", { hour: "2-digit", minute: "2-digit" }),
+};
+const MOBILE_DATE_FORMATS = {
+  en: new Intl.DateTimeFormat("en", { month: "short", day: "numeric" }),
+  ko: new Intl.DateTimeFormat("ko", { month: "long", day: "numeric" }),
+};
+
+function chatTurnTimestamp(turn: AgentChatTurn): number | null {
+  return turn.dispatch?.at ?? turn.startedAt ?? null;
+}
+
+function shouldShowMobileTimeBreak(turn: AgentChatTurn, previous: AgentChatTurn | undefined): boolean {
+  const at = chatTurnTimestamp(turn);
+  if (at === null) return false;
+  if (!previous) return true;
+  const prevAt = chatTurnTimestamp(previous);
+  if (prevAt === null) return true;
+  return at - prevAt > MOBILE_TIME_BREAK_GAP_MS || new Date(at).toDateString() !== new Date(prevAt).toDateString();
+}
+
+function formatMobileTimeBreak(at: number, now: number, language: "en" | "ko"): string {
+  const time = MOBILE_TIME_FORMATS[language].format(new Date(at));
+  const atDay = new Date(at).toDateString();
+  if (atDay === new Date(now).toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const t = getGroupT(language);
+  if (atDay === yesterday.toDateString()) return t("group.time.yesterday", { time });
+  return t("group.time.dated", { date: MOBILE_DATE_FORMATS[language].format(new Date(at)), time });
+}
 
 /**
  * Chat Mode의 Objective 본문 — 지휘 로그.
@@ -137,6 +172,7 @@ export function AgentChatView({
   // 말풍선 문법에 서되, 상단 막대·⋮·입력 독·안전 영역 같은 모바일 고유의 틀은 셸과 [data-mobile-surface] 규칙이 그대로 진다.
   const mobileSurface = useMobileSurface();
   const conversationStyle = (useViewMode().effective === "desktop" || mobileSurface) && !isMemberChat;
+  const accent = useAvatarAccent(mobileSurface && conversationStyle ? objectiveRecordAvatarKey(context.objectiveId) : null);
   // 모바일 대화는 스레드 전체를 처음부터 편다 — 데스크톱 대화 화면(그룹 대화)이 지난 문답을 접지 않는 것과 같다. 「이전 대화」 띠와
   // 자동 접기는 이 화면에서 서지 않는다(데스크톱 패널의 자동 접기 선호는 그대로 그 패널의 것이다).
   const wholeThread = mobileSurface && conversationStyle;
@@ -210,10 +246,39 @@ export function AgentChatView({
   }, []);
   // 모바일 입력 독은 대화 위에 떠 있다 — 로그가 독 뒤까지 내려가고 독 높이(`--m-dock-h`)만큼 아래를 비운다. 독은 그대로 흐름 안에
   // 서므로(본문 상자 높이는 그대로) 따라가기·자리 지키기 계산과 부유물(Follow·허용 요청)의 자리는 바뀌지 않는다. 독 높이는 대화 면
-  // 바닥에서 본문 상자 바닥까지다 — 입력이 여러 줄로 자라거나 예약·안내 줄이 서면 본문이 줄어 다시 잰다.
+  // 바닥에서 본문 상자 바닥까지다 — 입력이 여러 줄로 자라거나 키보드 포커스로 하단 내비가 접혀도 즉시 다시 잰다.
   const bodyRef = React.useRef<HTMLDivElement>(null);
-  const noTarget = React.useRef<HTMLElement>(null);
-  useChromeHeightProperty(bodyRef, mobileSurface ? panelRef : noTarget, "--m-dock-h", (body) => (body.parentElement?.getBoundingClientRect().bottom ?? 0) - body.getBoundingClientRect().bottom);
+  React.useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const panel = panelRef.current;
+    if (!mobileSurface || !body || !panel) return;
+    let frame: number | null = null;
+    let written: string | null = null;
+    const write = () => {
+      frame = null;
+      const parentBottom = body.parentElement?.getBoundingClientRect().bottom ?? 0;
+      const height = parentBottom - body.getBoundingClientRect().bottom;
+      const value = `${Math.max(0, Math.ceil(height))}px`;
+      if (value === written) return;
+      written = value;
+      panel.style.setProperty("--m-dock-h", value);
+    };
+    write();
+    if (typeof ResizeObserver === "undefined") {
+      return () => { panel.style.removeProperty("--m-dock-h"); };
+    }
+    const observer = new ResizeObserver(() => {
+      if (frame === null) frame = requestAnimationFrame(write);
+    });
+    observer.observe(body);
+    if (body.parentElement) observer.observe(body.parentElement);
+    if (body.nextElementSibling instanceof HTMLElement) observer.observe(body.nextElementSibling);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      observer.disconnect();
+      panel.style.removeProperty("--m-dock-h");
+    };
+  }, [mobileSurface, isMemberChat]);
   // 팔로우는 두 축이다. 바닥을 따라가는 중이면 스트림이 자랄 때마다 바닥으로 간다. 자리를
   // 세우면 그 자리의 scrollTop 을 지킨다 — 예전에 쓰던 "바닥까지의 거리"는 패널 리사이즈에만
   // 쓴다. 스트림 성장에 거리를 고정하면 읽던 줄이 밑으로 끌려간다.
@@ -733,7 +798,7 @@ export function AgentChatView({
       /* 구성원 모드에서만 초점을 받을 수 있다 — tabIndex=-1이라 패널 안을 누르면 브라우저가
          초점을 준다. Tab 순서에는 들지 않는다. 일반 모드에는 속성을 두지 않는다. */
       {...(isMemberChat ? { tabIndex: -1 } : {})}
-      style={{ "--agent-chat-font": "var(--font-code)" } as React.CSSProperties}
+      style={(mobileSurface && accent ? { ...accent, "--agent-chat-font": "var(--font-code)" } : { "--agent-chat-font": "var(--font-code)" }) as React.CSSProperties}
       aria-label={t("terminal.chat.aria")}
       onKeyDown={onPanelKeyDown}
       onClick={onCodeCopyClick}
@@ -812,51 +877,63 @@ export function AgentChatView({
         />
       )}
       <div className="agent-chat-history" hidden={!historyOpen}>
-        {turns.slice(0, -1).map((turn, index) => (
-          <ChatTurn
-            key={index}
-            objectiveId={context.objectiveId}
-            turn={turn}
-            nextContextBefore={turns[index + 1]?.contextBefore}
-            language={language}
-            timeFormat={timeFormat}
-            streaming={false}
-            jobsByToolUse={jobsByToolUse}
-            onOpenJob={showJob}
-            onAnswer={state.answerAsk}
-            openedTools={openedToolIds}
-            onToggleTool={toggleToolId}
-            onOpenTool={openToolId}
-            speaker={speaker}
-            openui={objectiveCommander}
-            {...(openUISend ? { onOpenUISend: openUISend } : {})}
-            {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
-          />
-        ))}
+        {turns.slice(0, -1).map((turn, index) => {
+          const turnAt = wholeThread && shouldShowMobileTimeBreak(turn, turns[index - 1]) ? chatTurnTimestamp(turn) : null;
+          return (
+            <React.Fragment key={index}>
+              {turnAt !== null ? <div className="agent-chat-time-break">{formatMobileTimeBreak(turnAt, Date.now(), language)}</div> : null}
+              <ChatTurn
+                objectiveId={context.objectiveId}
+                turn={turn}
+                nextContextBefore={turns[index + 1]?.contextBefore}
+                language={language}
+                timeFormat={timeFormat}
+                streaming={false}
+                jobsByToolUse={jobsByToolUse}
+                onOpenJob={showJob}
+                onAnswer={state.answerAsk}
+                openedTools={openedToolIds}
+                onToggleTool={toggleToolId}
+                onOpenTool={openToolId}
+                speaker={speaker}
+                openui={objectiveCommander}
+                {...(openUISend ? { onOpenUISend: openUISend } : {})}
+                {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
+              />
+            </React.Fragment>
+          );
+        })}
       </div>
-      {turns.length > 0 ? (
-        <ChatTurn
-          key={turns.length - 1}
-          objectiveId={context.objectiveId}
-          turn={turns[turns.length - 1]!}
-          nextContextBefore={undefined}
-          language={language}
-          timeFormat={timeFormat}
-          streaming={turns[turns.length - 1]!.state === "working"}
-          jobsByToolUse={jobsByToolUse}
-          onOpenJob={showJob}
-          onAnswer={state.answerAsk}
-          openedTools={openedToolIds}
-          onToggleTool={toggleToolId}
-          onOpenTool={openToolId}
-          speaker={speaker}
-          liveSpeaker
-          openui={objectiveCommander}
-          {...(openUISend ? { onOpenUISend: openUISend } : {})}
-          {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
-          {...(mobileSurface && retryText !== null && !turnRunning ? { onRetry: retry } : {})}
-        />
-      ) : null}
+      {turns.length > 0 ? (() => {
+        const lastTurn = turns[turns.length - 1]!;
+        const lastAt = wholeThread && shouldShowMobileTimeBreak(lastTurn, turns[turns.length - 2]) ? chatTurnTimestamp(lastTurn) : null;
+        return (
+          <>
+            {lastAt !== null ? <div className="agent-chat-time-break">{formatMobileTimeBreak(lastAt, Date.now(), language)}</div> : null}
+            <ChatTurn
+              key={turns.length - 1}
+              objectiveId={context.objectiveId}
+              turn={lastTurn}
+              nextContextBefore={undefined}
+              language={language}
+              timeFormat={timeFormat}
+              streaming={lastTurn.state === "working"}
+              jobsByToolUse={jobsByToolUse}
+              onOpenJob={showJob}
+              onAnswer={state.answerAsk}
+              openedTools={openedToolIds}
+              onToggleTool={toggleToolId}
+              onOpenTool={openToolId}
+              speaker={speaker}
+              liveSpeaker
+              openui={objectiveCommander}
+              {...(openUISend ? { onOpenUISend: openUISend } : {})}
+              {...(openUIDraft ? { onOpenUIDraft: openUIDraft } : {})}
+              {...(mobileSurface && retryText !== null && !turnRunning ? { onRetry: retry } : {})}
+            />
+          </>
+        );
+      })() : null}
       {/* 예약된 사람 말 — 컴포저 위 목록은 취소 자리로 남고, 대화에는 아직 처리 전인 말로 선다.
           서버가 시작·취소 때 큐를 통째로 바꾸므로, 처리가 시작되면 이 자리는 걷히고 확정 말이 잇는다. */}
       <PendingPrompts queue={state.queue} language={language} />

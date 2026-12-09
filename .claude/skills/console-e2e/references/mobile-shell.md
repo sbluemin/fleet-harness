@@ -68,10 +68,9 @@ Collection `POST /api/v1/agent/sessions` returns 405. A person no longer starts 
 2. Retain that Commodore's UUID and the returned Theater id. Do not `POST /api/v1/agent/sessions` (405). Create an objective through [in-process SDK tools](setup.md#in-process-sdk-tools) (`sdk-calls` invoking `fleet-commodore` `objective_run` with `{ "action": "add", "theaterId", "title" }`, triggered by `POST /api/v1/commodore/message`), record its `objectiveId`, and call `POST /api/v1/objectives/plan/request` with `{ "objectiveId" }` using the page `Origin` so its Commander chat session launches (`chatActive` becomes true and `commodore/<uuid>/objectives/<id>/objective.json` is written).
 3. Stop that Console. Follow the linked child-session fixture to add one `sessions` entry in the generated `commodore/<uuid>/objectives/<id>/objective.json`, using that objective's root `cwd`. Keep its id and other metadata unchanged; do not put it in `state.json`.
 4. Start again with the same wrapper flags. The restored chat has `status: "registered"`, `chatActive: true`, and `sessions` still present, with no SDK child until a message or explicit preparation. Merely viewing the conversation may replay its journal but does not open an SDK child.
-5. Phone layout is a viewport at `max-width: 767px` (`view-mode-store.ts`), which sets `documentElement.dataset.viewMode` to `mobile`. Open that live group conversation; no storage write or reload is needed to enable it.
+5. Open that live group conversation in the mobile app. The bundled screen requests the compact layout at every width. No storage write or reload is needed to enable it.
 
-In the browser lane, check `viewMode` is `mobile`, `.group-composer` is present, and `.agent-chat-composer` is absent while the group conversation is open. This checks the mobile layout, not the native phone shell.
-
+A phone-width browser still runs the desktop web entry. For the phone composer use the app and the labels in [Group conversation on the phone](#group-conversation-on-the-phone).
 
 ## 3. Android
 
@@ -108,7 +107,7 @@ adb -s "$SERIAL" shell "am start -W -a android.intent.action.VIEW -d '$(cat "$E2
 
 **Observe.** Screenshot to an absolute path outside the worktree: `adb -s "$SERIAL" exec-out screencap -p > <evidence>/shot.png`. App-side logs: `adb -s "$SERIAL" logcat -d | grep -i -e ReactNativeJS -e AndroidRuntime`. The shell logs nothing when it refuses a navigation; judge from the screenshot and `adb -s "$SERIAL" shell dumpsys activity activities | grep topResumedActivity` (an OS browser takes over there, a refusal leaves `MainActivity`). Console-side proof that the device paired: the owner's Settings → Remote access table, or the device count in `$E2E_DIR/console/remote/paired-devices.json` (count only; the file holds device names).
 
-**Desktop-only surfaces.** The mobile layout opens no companion panel such as the Session Browser. The Fleet Mobile shell is always the mobile layout, at any width or density, and no control switches it, so such a surface cannot be reached in the shell. Check it in a browser at desktop width instead ([Narrow viewports use the mobile layout](verification.md#narrow-viewports-use-the-mobile-layout)).
+**Desktop-only surfaces.** The mobile layout opens no companion panel such as the Session Browser. The Fleet Mobile shell is always the mobile layout, at any width or density, and no control switches it, so such a surface cannot be reached in the shell. Check it in a browser at desktop width instead ([Narrow web and mobile app layouts](verification.md#narrow-web-and-mobile-app-layouts)).
 
 ## 4. iOS simulator
 

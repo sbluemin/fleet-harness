@@ -43,7 +43,7 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
         ...(spec.pill ? { pill: pluginPill(spec, spec.pill) } : {}),
         title: spec.title,
         ...(spec.subtitle ? { subtitle: spec.subtitle } : {}),
-        leading: "back",
+        leading: spec.pill && spec.depth === 0 && !spec.pill.takeover ? "menu" : "back",
         ...(spec.round ? { round: true } : {}),
         ...(spec.pill?.takeover ? { onBack: () => { if (!closeTopBackLayer()) window.history.back(); } } : spec.depth > 0 ? { onBack: () => window.history.back() } : {}),
         ...(spec.actions && spec.actions.length > 0 ? { actions: spec.actions } : {}),

@@ -46,7 +46,7 @@ export function openMobileHomeCommodore(commodore: ConsoleCommodoreSummary): voi
   selectMobileCommodore(commodore.commodoreId);
   // 바로가기의 범위는 마지막으로 연 사령관의 Theater 목록 첫 줄이다 — 옛 사령관 고르기 시트와 같은 규칙.
   const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
-  if (home) setMobileListTheater({ commodoreId: commodore.commodoreId, theaterId: home });
+  setMobileListTheater(home ? { commodoreId: commodore.commodoreId, theaterId: home } : null);
   setMobileDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
 }
 
@@ -71,8 +71,10 @@ export function useMobileConsoleArrival(): void {
       ? state.objectiveRecords.find((record) => record.id === jump.commanderId && record.commodoreId === commodore.commodoreId)
       : undefined;
     if (objective) {
-      setMobileReturnDestination(null);
+      setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: commodore.commodoreId } });
       selectMobileCommodore(commodore.commodoreId);
+      const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
+      setMobileListTheater(home ? { commodoreId: commodore.commodoreId, theaterId: home } : null);
       setMobileDestination({ kind: "home" });
       focusObjective(objective.id);
       return;

@@ -17,6 +17,7 @@ import { useChromeHeightProperty } from "@fleet-console/ui/react";
 import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 import { focusObjective, getState } from "../../../core/client/src/integration/store.js";
 
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
@@ -133,6 +134,7 @@ export const commodoreDestinationTrailing: RailEntryDestinationTrailing = {
 
 export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   const t = getT(ctx.language);
+  const coreT = getCoreT(ctx.language === "ko" ? "ko" : "en", true);
   const enabled = useCommodoreEnabled();
   const known = useCommodoreExperimentKnown();
   const { mobileBar, visible } = ctx;
@@ -163,7 +165,17 @@ export function MobileCommodore({ ctx }: { readonly ctx: PaneContext }) {
   }, [mobileBar, visible, screen, named, theaterLabel]);
 
   if (known && !enabled) return <CommodoreDisabled t={t} />;
-  if (!commodoreId) return <div className="objectives-cm" />;
+  if (!commodoreId) {
+    return (
+      <div className="objectives-cm">
+        <div className="objectives-cm-center">
+          <span className="objectives-cm-bigmono"><PennantIcon /></span>
+          <p className="objectives-cm-center-text">{coreT("mobile.home.noCommodore")}</p>
+          <button type="button" data-press="r3" className="objectives-cm-pill" onClick={() => setMobileDestination({ kind: "home" })}>{coreT("conversation.rail.origin.home")}</button>
+        </div>
+      </div>
+    );
+  }
   const scopeTheaterId = row?.theaters[0]?.theaterId ?? "";
   return <CommodoreScreen key={commodoreId} t={t} theaterId={scopeTheaterId} commodoreId={commodoreId} enabled={enabled} bar={visible ? mobileBar ?? null : null} title={named} alias={row?.alias ?? ""} panelRequest={visible ? ctx.params.commodorePanel : undefined} />;
 }
@@ -317,13 +329,13 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   const openMapObjective = useCallback((objectiveId: string) => {
     if (!commodoreId) return;
     leave(() => {
+      // 지휘관 목록에서 열 때와 같은 대화 착지·뒤로 가기 경로를 쓴다(시작 전 목표 포함). 정보 탭은 열지 않는다.
+      setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
       const hasConversation = getState().objectiveRecords.some((record) => record.id === objectiveId && record.commodoreId === commodoreId);
       if (!hasConversation) {
         openOwnedObjectiveOnPhone(commodoreId, objectiveId);
         return;
       }
-      // 지휘관 목록에서 열 때와 같은 대화 착지·뒤로 가기 경로를 쓴다. 정보 탭은 열지 않는다.
-      setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
       setMobileDestination({ kind: "home" });
       focusObjective(objectiveId);
     });
@@ -358,7 +370,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
           {section === "log" ? <CommodoreMobileLog t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} view={view} entries={entries} live={live} hasMore={hasMore} loaded={transcriptLoaded} online={online} failure={shownFailure} onFail={fail} onClear={clear} leave={leave} /> : null}
           {section === "routines" ? <div className="objectives-cm-content"><CommodoreRoutines commodoreId={commodoreId ?? ""} language={commodoreLanguage() ?? "en"} phone /></div> : null}
           {/* 정보 화면 — 설명 · 정보 아래 기억이 한 스크롤로 선다. 기억 항목을 열면 그 항목이 화면 전체를 받는다. */}
-          {section === "info" && view ? <CommodoreMobileMemory t={t} theaterId={commodoreId ?? ""} trail={memoryTrail} onOpen={openMemory} onTrim={trimMemory} leave={leave} header={<CommodoreMobileDescription t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} />} footer={<CommodoreTrailSection t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} phone onOpenObjective={(objectiveId) => leave(() => openObjectiveOnPhone(objectiveId, theaterId))} />} /> : null}
+          {section === "info" && view ? <CommodoreMobileMemory t={t} theaterId={commodoreId ?? ""} trail={memoryTrail} onOpen={openMemory} onTrim={trimMemory} leave={leave} header={<CommodoreMobileDescription t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} />} footer={<CommodoreTrailSection t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} phone onOpenObjective={(objectiveId) => leave(() => { if (commodoreId) setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } }); openObjectiveOnPhone(objectiveId, theaterId); })} />} /> : null}
           {section === "settings" && view ? <CommodoreMobileSettings t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} /> : null}
         </>
       ) : (
@@ -419,6 +431,13 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
 }) {
   const board = useObjectiveTheater(commodoreId);
   const memory = useCommodoreMemory(commodoreId);
+  const commodore = useCommodoreList().find((item) => item.commodoreId === commodoreId) ?? null;
+  const theaters = commodore?.theaters ?? [];
+  const theatersValue: ProfileValue = theaters.length === 1
+    ? { text: theaters[0]!.label }
+    : theaters.length > 1
+      ? { text: t("commodore.mobile.count", { n: theaters.length }) }
+      : null;
   const objectives = board.objectives.filter(isLive);
   const status = view && !view.boardReady ? t("commodore.failed.boardUnavailable") : commodorePillStatus(t, view);
   // 지휘관 세션 — 그 화면 머리의 「확인 필요 N」과 같은 수(호스트의 확인 필요 요약)가 먼저, 없으면 진행 중인 목표 수.
@@ -450,6 +469,7 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
       <nav className="objectives-cm-cards" aria-label={t("commodore.mobile.sections")}>
         <div className="objectives-cm-card">
           {sessions ? <ProfileRow section="sessions" icon={<TargetIcon />} label={t("commodore.tabs.sessions")} value={sessionsValue} onOpen={onOpen} /> : null}
+          <ProfileRow section="settings" dataSection="theaters" icon={<TheaterIcon />} label={t("commodore.mobile.theaters")} value={theatersValue} onOpen={onOpen} />
           <ProfileRow section="log" icon={<LogIcon />} label={t("commodore.tabs.log")} value={logValue} onOpen={onOpen} />
           <ProfileRow section="routines" icon={<ClockIcon />} label={t("commodore.tabs.routines")} value={routinesValue} onOpen={onOpen} />
         </div>
@@ -465,9 +485,9 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
 
 type ProfileValue = { readonly text: string; readonly tone?: "awaiting" | "danger" } | null;
 
-function ProfileRow({ section, icon, label, value, onOpen }: { readonly section: CommodoreMobileTab; readonly icon: ReactNode; readonly label: string; readonly value: ProfileValue; readonly onOpen: (section: CommodoreMobileTab) => void }) {
+function ProfileRow({ section, dataSection, icon, label, value, onOpen }: { readonly section: CommodoreMobileTab; readonly dataSection?: string; readonly icon: ReactNode; readonly label: string; readonly value: ProfileValue; readonly onOpen: (section: CommodoreMobileTab) => void }) {
   return (
-    <button type="button" data-press="r2" className="objectives-cm-prow" data-section={section} onClick={() => onOpen(section)}>
+    <button type="button" data-press="r2" className="objectives-cm-prow" data-section={dataSection ?? section} onClick={() => onOpen(section)}>
       <span className="objectives-cm-prow-ic">{icon}</span>
       <span className="objectives-cm-prow-lb">{label}</span>
       {value ? <span className={`objectives-cm-prow-val${value.tone ? ` is-${value.tone}` : ""}`}>{value.text}</span> : null}
@@ -531,7 +551,10 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
     setLoadingOlder(true);
     void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
   }, [commodoreId]);
-  const openReference = useCallback((objectiveId: string) => openOwnedObjectiveOnPhone(commodoreId, objectiveId), [commodoreId]);
+  const openReference = useCallback((objectiveId: string) => {
+    setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
+    openOwnedObjectiveOnPhone(commodoreId, objectiveId);
+  }, [commodoreId]);
   const references = useCommodoreReferenceHost(t, commodoreId, openReference);
   const openCommodore = useCallback((id: string) => openCommodoreMobile("log", id), []);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, openReference, openCommodore);
@@ -609,7 +632,10 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
   const asks = view?.state.asks;
   const index = useCommodoreObjectiveIndex(theaterId);
   const chat = useMemo(() => commodoreChatEntries(t, theaterId, entries, live, asks, index), [t, theaterId, entries, live, asks, index]);
-  const openReference = useCallback((objectiveId: string) => leave(() => openOwnedObjectiveOnPhone(theaterId, objectiveId)), [theaterId, leave]);
+  const openReference = useCallback((objectiveId: string) => leave(() => {
+    setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId: theaterId } });
+    openOwnedObjectiveOnPhone(theaterId, objectiveId);
+  }), [theaterId, leave]);
   const references = useCommodoreReferenceHost(t, theaterId, openReference);
   const openCommodore = useCallback((id: string) => leave(() => openCommodoreMobile("log", id)), [leave]);
   const openUIOpen = useCommodoreOpenUIPort(theaterId, openReference, openCommodore);

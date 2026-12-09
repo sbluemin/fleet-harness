@@ -1,0 +1,309 @@
+/* 모바일 지휘관 목록·전환 시트·행 동작 시트 전용 스타일.
+   공용 mobile.css를 건드리지 않고 첨부 3의 묶음 카드(둥근 면 + 내부 구분선 + 넉넉한 여백)와 풀블리드 안전영역을 적용한다. */
+
+.mobile-commander-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: calc(12px + var(--m-safe-bottom, 0px));
+}
+
+.mobile-commander-list .mobile-commander-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 20px 0;
+  border-bottom: 0;
+}
+
+.mobile-commander-list .mobile-commander-bar > span {
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.01em;
+}
+
+.mobile-commander-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mobile-commander-group-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 20px 0;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+  font-weight: var(--weight-bold);
+  line-height: 18px;
+}
+
+.mobile-commander-group-label svg {
+  flex: none;
+  color: var(--m-text-faint);
+}
+
+.mobile-commander-group-label span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-commander-group-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--m-text-faint);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 첨부 3 묶음 카드 — 하나의 둥근 표면 안에 행을 잇고 얇은 내부 선으로 가른다. */
+.mobile-commander-list .mobile-commander-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0 16px;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 22px;
+}
+
+.mobile-commander-list .mobile-commander-item {
+  position: relative;
+  min-width: 0;
+  border-radius: 0;
+}
+
+.mobile-commander-list .mobile-commander-item + .mobile-commander-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 68px;
+  border-top: 1px solid var(--m-hairline);
+  pointer-events: none;
+}
+
+:root[data-mobile-scheme="dark"] .mobile-commander-list .mobile-commander-item + .mobile-commander-item::before {
+  border-top-color: var(--m-hairline-strong);
+}
+
+.mobile-commander-list .mobile-commander-item .mobile-conv-row {
+  min-height: 68px;
+  gap: 12px;
+  padding: 12px 14px 12px 16px;
+  border-radius: 0;
+  background: transparent;
+  --pr-r: 0px;
+}
+
+.mobile-commander-list .mobile-commander-item .mobile-conv-row:active {
+  background: var(--m-selected);
+}
+
+.mobile-commander-list .mobile-commander-item .mobile-conv-row-av {
+  width: 40px;
+  height: 40px;
+}
+
+.mobile-commander-list .mobile-commander-item .mobile-conv-row-copy {
+  gap: 4px;
+}
+
+.mobile-commander-caret {
+  flex: none;
+  color: var(--m-text-faint);
+}
+
+/* ── 지휘관 전환 시트(MobileCommanderSheet) ───────────────────────── */
+
+.mobile-commander-sheet .mobile-sheet-body {
+  gap: 12px;
+  padding: 4px 16px 8px;
+}
+
+.mobile-commander-sheet-owner {
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 22px;
+}
+
+.mobile-commander-sheet .commander-list-owner {
+  min-height: 62px;
+  gap: 12px;
+  padding: 10px 16px;
+  border-radius: 0;
+  color: var(--m-text);
+  font-family: var(--m-sans);
+}
+
+.mobile-commander-sheet .commander-list-owner:active,
+.mobile-commander-sheet .commander-list-owner[aria-current="true"] {
+  background: var(--m-selected);
+}
+
+.mobile-commander-sheet .commander-list-owner strong {
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-bold);
+  color: var(--m-text);
+}
+
+.mobile-commander-sheet .commander-list-owner small {
+  font-size: var(--m-fs-caption);
+  color: var(--m-text-muted);
+}
+
+.mobile-commander-sheet .commander-list-rule {
+  display: none;
+}
+
+.mobile-commander-sheet-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mobile-commander-sheet .commander-tab {
+  padding: 0;
+  gap: 10px;
+}
+
+.mobile-commander-sheet .commander-tab-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mobile-commander-sheet .commander-tab-list.side-bar-group-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 22px;
+}
+
+.mobile-commander-sheet .commander-tab-settled-rule {
+  display: none;
+}
+
+.mobile-commander-sheet .side-bar-cluster-row {
+  position: relative;
+  min-height: 60px;
+  padding: 10px 16px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--m-text);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row + .side-bar-cluster-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 56px;
+  border-top: 1px solid var(--m-hairline);
+  pointer-events: none;
+}
+
+:root[data-mobile-scheme="dark"] .mobile-commander-sheet .side-bar-cluster-row + .side-bar-cluster-row::before {
+  border-top-color: var(--m-hairline-strong);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row.side-bar-cluster-row--active,
+.mobile-commander-sheet .side-bar-cluster-row:active {
+  background: var(--m-selected);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row-title {
+  color: var(--m-text);
+  font-size: var(--m-fs-list);
+  font-weight: var(--weight-medium);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row-preview {
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row-gauge {
+  background: var(--m-hairline-strong);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row-gauge > span {
+  background: var(--m-text-muted);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row-gauge.is-complete > span {
+  background: var(--m-idle);
+}
+
+.mobile-commander-sheet .side-bar-cluster-row-fraction {
+  color: var(--m-text-faint);
+  font-size: var(--m-fs-small);
+}
+
+/* ── 행 동작 시트(MobileCommanderActions) ───────────────────────── */
+
+.mobile-commander-actions-sheet .mobile-sheet-body {
+  padding: 4px 16px 8px;
+}
+
+.mobile-commander-action-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 22px;
+}
+
+.mobile-commander-action-group .mobile-sheet-row {
+  position: relative;
+  min-height: 58px;
+  padding: 0 18px;
+  border-radius: 0;
+  font-size: var(--m-fs-list);
+}
+
+.mobile-commander-action-group .mobile-sheet-row + .mobile-sheet-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 58px;
+  border-top: 1px solid var(--m-hairline);
+  pointer-events: none;
+}
+
+:root[data-mobile-scheme="dark"] .mobile-commander-action-group .mobile-sheet-row + .mobile-sheet-row::before {
+  border-top-color: var(--m-hairline-strong);
+}
+
+.mobile-commander-action-group .mobile-sheet-row:active {
+  background: var(--m-selected);
+}
+
+/* 가로 화면(844×390)에서 좌우 안전영역을 지킨다. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .mobile-commander-list .mobile-commander-bar,
+  .mobile-commander-group-label {
+    padding-inline: calc(20px + var(--m-safe-left, 0px)) calc(20px + var(--m-safe-right, 0px));
+  }
+  .mobile-commander-list .mobile-commander-rows {
+    margin-inline: calc(16px + var(--m-safe-left, 0px)) calc(16px + var(--m-safe-right, 0px));
+  }
+}

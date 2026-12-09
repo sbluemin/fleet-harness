@@ -8,9 +8,10 @@ import { getMobileSheetStack } from "./mobile-store.js";
  * 앱이 모르면 스토어가 `bg-deep`으로 대신 보낸다)이다. 아래쪽은 하단 시트면 시트 면(`surface`), 선택 팝업이면 `scrim`.
  */
 export function reportShellChrome(): void {
-  const sheet = getMobileSheetStack().length > 0;
+  const sheet = getMobileSheetStack().at(-1);
   const choice = isMobileChoiceOpen();
-  const top = sheet || choice ? "scrim" : "bg";
+  // Unlike a bottom sheet, the glass drawer extends its theme-colored face behind the clock.
+  const top = choice || (sheet && sheet.kind !== "drawer") ? "scrim" : "bg";
   // 선택 팝업은 스크림이 화면 전체를 덮으므로 아래 바도 스크림 면이다(S-03 정정). 하단 시트는 시트 면.
   const bottom = sheet ? "surface" : choice ? "scrim" : "bg";
   reportMobileChrome(top, bottom);

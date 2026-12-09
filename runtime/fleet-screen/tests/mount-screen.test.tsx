@@ -124,7 +124,8 @@ import { mountScreen } from "../index.js";
 import { ALL_SCREEN_ROUTE_PATHS } from "../core/client/src/app/app.js";
 import { BOOT_STATUS_REVEAL_DELAY_MS } from "../core/client/src/app/mount-screen.js";
 import { closeTopBackLayer } from "../core/client/src/chrome/mobile/mobile-back.js";
-import { closeMobileSheets, getMobileSheetStack, pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
+import { openMobileSettings } from "../core/client/src/chrome/mobile/mobile-settings-page.js";
+import { getMobileDestination, getMobileSheetStack, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { getStoredPaneWidth } from "../core/client/src/chrome/pane/pane-width-store.js";
 import { readStoredOuterWidth } from "../core/client/src/chrome/rail/pane-width.js";
 import { getRailStoreSnapshot } from "../core/client/src/chrome/rail/rail-store.js";
@@ -1466,7 +1467,7 @@ describe("mountScreen thin vertical slice", () => {
     unmountActive();
   });
 
-  it("does not reopen a phantom profile sheet after switching servers from mobile /settings detail, while preserving same-server profile return before and after switching", async () => {
+  it("opens full-screen mobile /settings with bottom search, steps back through detail to the original destination, and isolates server switches", async () => {
     appMock.useRealApp = true;
     window.history.replaceState(null, "", "/objectives");
     const popupRoot = document.createElement("div");
@@ -1559,72 +1560,88 @@ describe("mountScreen thin vertical slice", () => {
       expect(window.location.pathname).toBe("/objectives");
       expect(getMobileSheetStack()).toHaveLength(0);
 
-      const openProfileDetail = async () => {
-        if (getMobileSheetStack().length === 0) {
-          act(() => { pushMobileSheet({ kind: "profile" }); });
+      // Start from More (`plugins`) on Server A and enter full-screen /settings.
+      act(() => { setMobileDestination({ kind: "plugins" }); });
+      await flushUi();
+      expect(window.location.search).toBe("?dest=plugins");
+
+      const openSettingsDetail = async () => {
+        if (window.location.pathname !== "/settings") {
+          act(() => { openMobileSettings(); });
           await flushUi();
         }
-        expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+        expect(window.location.pathname).toBe("/settings");
+        expect(window.location.search).toBe("");
+        expect(getMobileSheetStack()).toHaveLength(0);
+        expect(root.querySelector(".mobile-sheet.is-profile")).toBeNull();
+        expect(root.querySelector('.mobile-settings-search-dock input[type="search"]')).not.toBeNull();
         const helpRow = root.querySelector<HTMLButtonElement>("#mobile-settings-help");
         expect(helpRow).not.toBeNull();
         act(() => { helpRow!.click(); });
         await flushUi();
         expect(window.location.pathname).toBe("/settings");
-        expect(getMobileSheetStack()).toHaveLength(0);
+        expect(window.location.search).toBe("?section=help");
       };
 
-      // (나-1) Same server A: profile detail -> back via route return (MobileFrame effect), back bridge, and top-bar ‹ all reopen ProfileSheet.
-      await openProfileDetail();
-      act(() => { navigateConsoleRoute("/objectives", ""); });
+      // Same server A: /settings detail -> back via back bridge and top-bar ‹ returns to /settings list, then back returns to More (`plugins`).
+      await openSettingsDetail();
+      act(() => { expect(closeTopBackLayer()).toBe(true); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/settings");
+      expect(window.location.search).toBe("");
+      expect(getMobileDestination()).toEqual({ kind: "plugins" });
+
+      await openSettingsDetail();
+      const detailBackBtn = root.querySelector<HTMLButtonElement>(".mobile-frame-head button.mobile-bar-button");
+      expect(detailBackBtn).not.toBeNull();
+      act(() => { detailBackBtn!.click(); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/settings");
+      expect(window.location.search).toBe("");
+
+      const listBackBtn = root.querySelector<HTMLButtonElement>(".mobile-frame-head button.mobile-bar-button");
+      expect(listBackBtn).not.toBeNull();
+      act(() => { listBackBtn!.click(); });
       await flushUi();
       expect(window.location.pathname).toBe("/objectives");
-      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
-      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+      expect(window.location.search).toBe("?dest=plugins");
+      expect(getMobileDestination()).toEqual({ kind: "plugins" });
 
-      await openProfileDetail();
+      // Hardware back from /settings list also returns to the original More destination.
+      act(() => { openMobileSettings(); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/settings");
       act(() => { expect(closeTopBackLayer()).toBe(true); });
       await flushUi();
       expect(window.location.pathname).toBe("/objectives");
-      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
-      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
+      expect(window.location.search).toBe("?dest=plugins");
+      expect(getMobileDestination()).toEqual({ kind: "plugins" });
 
-      await openProfileDetail();
-      const topBarBackBtn = root.querySelector<HTMLButtonElement>(".mobile-frame-head button.mobile-bar-button");
-      expect(topBarBackBtn).not.toBeNull();
-      act(() => { topBarBackBtn!.click(); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/objectives");
-      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
-      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
-
-      // (가) Server switch A -> B while on /settings (mobileProfileReturn: true): Server B home MUST have 0 profile sheets.
-      await openProfileDetail();
+      // Server switch A -> B while on /settings detail: Server B lands cleanly on its own home with 0 sheets and no leaked return search.
+      await openSettingsDetail();
       act(() => { appMock.registry!.select("srv-mobile-b"); });
       await flushUi();
       await flushUi();
       expect(getActiveServer()?.id).toBe("srv-mobile-b");
       expect(window.location.pathname).toBe("/objectives");
+      expect(window.location.search).toBe("");
+      expect(getMobileDestination()).toEqual({ kind: "home" });
       expect(getMobileSheetStack()).toHaveLength(0);
-      expect(root.querySelector(".mobile-sheet.is-profile")).toBeNull();
       expect(root.querySelector(".mobile-sheet")).toBeNull();
 
-      // (나-2) After switching to Server B, same-server profile detail -> back MUST reopen ProfileSheet cleanly.
-      await openProfileDetail();
-      act(() => { navigateConsoleRoute("/objectives", ""); });
+      // On Server B, full-screen /settings -> detail -> back -> list -> back returns cleanly to Server B home.
+      await openSettingsDetail();
+      act(() => { expect(closeTopBackLayer()).toBe(true); });
+      await flushUi();
+      expect(window.location.pathname).toBe("/settings");
+      expect(window.location.search).toBe("");
+      act(() => { expect(closeTopBackLayer()).toBe(true); });
       await flushUi();
       expect(getActiveServer()?.id).toBe("srv-mobile-b");
       expect(window.location.pathname).toBe("/objectives");
-      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
-      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
-
-      await openProfileDetail();
-      act(() => { expect(closeTopBackLayer()).toBe(true); });
-      await flushUi();
-      expect(window.location.pathname).toBe("/objectives");
-      expect(getMobileSheetStack()).toEqual([{ kind: "profile" }]);
-      expect(root.querySelector(".mobile-sheet.is-profile")).not.toBeNull();
-
-      act(() => { closeMobileSheets(); });
+      expect(window.location.search).toBe("");
+      expect(getMobileDestination()).toEqual({ kind: "home" });
+      expect(getMobileSheetStack()).toHaveLength(0);
     } finally {
       unmountActive();
       if (prevGetAnimations === undefined) delete (document as unknown as { getAnimations?: unknown }).getAnimations;

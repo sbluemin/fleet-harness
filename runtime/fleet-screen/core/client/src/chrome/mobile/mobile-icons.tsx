@@ -1,3 +1,4 @@
+import { GearGlyph } from "../../../../../features/settings/client/settings-entry.js";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import type { ReactNode } from "react";
 
@@ -6,7 +7,8 @@ import type { ReactNode } from "react";
  * 경로 문자열이 아니라 노드로 두는 이유는 SDK 계약(`MobileBarMenuItem.icon`)이 ReactNode를 받기 때문이다.
  */
 const PATHS = {
-  menu: <path d="M4 7h16M4 12h11M4 17h7" />,
+  home: <path d="m3.5 10 7-6a2.2 2.2 0 0 1 3 0l7 6v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-4v6H5A1.5 1.5 0 0 1 3.5 19Z" />,
+  menu: <path d="M4 8h16M4 15h10" />,
   plus: <path d="M12 5v14M5 12h14" />,
   kebab: <><circle cx="12" cy="5" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" /><circle cx="12" cy="19" r="1.4" fill="currentColor" stroke="none" /></>,
   back: <path d="M15 5l-7 7 7 7" />,
@@ -21,7 +23,6 @@ const PATHS = {
   grid: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>,
   archive: <><rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10h14V9M10 13h4" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>,
-  gear: <><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8" /></>,
   info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.6v.4" /></>,
   send: <path d="M12 19V5M6 11l6-6 6 6" />,
   pencil: <path d="M4 20h4L19 9l-4-4L4 16z" />,
@@ -46,9 +47,10 @@ const PATHS = {
   commanders: <><circle cx="9" cy="8" r="2.2" /><path d="M4.2 18.2v-.6a3.4 3.4 0 0 1 3.4-3.4h2.8a3.4 3.4 0 0 1 3.4 3.4v.6" /><circle cx="16.2" cy="9" r="1.8" /><path d="M15.2 14.2a3.2 3.2 0 0 1 3.1 2.4" /></>,
 } satisfies Record<string, ReactNode>;
 
-export type MobileIconName = keyof typeof PATHS | "check";
+export type MobileIconName = keyof typeof PATHS | "check" | "gear";
 
 export function MobileIcon({ name, size = 22, className }: { readonly name: MobileIconName; readonly size?: number; readonly className?: string }) {
+  if (name === "gear") return <GearGlyph size={size} className={className} />;
   if (name === "check") return <MenuCheckGlyph className={className} size={size} strokeWidth={1.7 / 1.5} />;
   return (
     <svg className={className} viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

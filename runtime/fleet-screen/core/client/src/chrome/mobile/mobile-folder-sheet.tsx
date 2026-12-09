@@ -7,6 +7,7 @@ import { describeTheaterFolderFailure } from "../../integration/failure-notices.
 import { useT } from "../../i18n/index.js";
 import { MobileIcon } from "./mobile-icons.js";
 import { MobileSheet } from "./mobile-sheet.js";
+import "./mobile-home.css";
 
 export interface FolderTargetCommodore {
   readonly commodoreId: string;
@@ -43,12 +44,15 @@ export function MobileFolderSheet({
     return commodores[0]!.commodoreId;
   });
 
-  const load = async (path: string | null, signal?: AbortSignal) => {
+  const load = async (path: string | null, signal?: AbortSignal, clearJump = false) => {
     setLoading(true);
     setFailureCode(null);
     setQuery("");
     setPicked(null);
-    try { setListing(await listTheaterFolders(path, signal)); }
+    try {
+      setListing(await listTheaterFolders(path, signal));
+      if (clearJump) setJump("");
+    }
     catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       setFailureCode(error instanceof ApiError ? error.message : "");
@@ -114,7 +118,7 @@ export function MobileFolderSheet({
           </div>
         </div>
       ) : null}
-      <p className="mobile-folder-path">{path ?? t("common.loading")}</p>
+      <p className={`mobile-folder-path${picked !== null ? " is-picked" : ""}`}>{targetPath ?? t("common.loading")}</p>
       {roots.length > 1 ? (
         <div className="mobile-folder-crumbs" role="group" aria-label={t("chrome.directoryBrowser.drives")}>
           {roots.map((root) => <button type="button" key={root} className="mobile-pill-secondary" disabled={loading} onClick={() => void load(root)}>{root.replace(/[\\/]+$/, "") || root}</button>)}
@@ -126,21 +130,28 @@ export function MobileFolderSheet({
         ))}
       </nav>
       <div className="mobile-folder-tools">
-        <input className="mobile-field" value={query} placeholder={t("mobile.sheet.folder.filter")} aria-label={t("chrome.directoryBrowser.filterAria")} spellCheck={false} autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
+        <div className="mobile-folder-filter-wrap">
+          <input className="mobile-field" value={query} placeholder={t("mobile.sheet.folder.filter")} aria-label={t("chrome.directoryBrowser.filterAria")} spellCheck={false} autoComplete="off" onChange={(event) => setQuery(event.target.value)} />
+          {query !== "" ? (
+            <button type="button" className="mobile-folder-filter-clear" aria-label={t("mobile.sheet.clear")} onClick={() => setQuery("")}>
+              <MobileIcon name="x" size={16} />
+            </button>
+          ) : null}
+        </div>
         <button type="button" className="mobile-pill-secondary" disabled={listing?.parentPath == null || loading} onClick={() => listing?.parentPath != null && void load(listing.parentPath)}>{t("chrome.directoryBrowser.up")}</button>
       </div>
       <div className="mobile-folder-tools">
-        <input className="mobile-field" value={jump} placeholder={t("mobile.sheet.folder.jumpPlaceholder", { example: windowsPaths ? "D:\\projects" : "~/workspace" })} aria-label={t("chrome.directoryBrowser.jumpAria")} spellCheck={false} autoComplete="off" onChange={(event) => setJump(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && jump.trim() !== "") void load(jump.trim()); }} />
-        <button type="button" className="mobile-pill-secondary" disabled={jump.trim() === "" || loading} onClick={() => void load(jump.trim())}>{t("chrome.directoryBrowser.go")}</button>
+        <input className="mobile-field" value={jump} placeholder={t("mobile.sheet.folder.jumpPlaceholder", { example: windowsPaths ? "D:\\projects" : "~/workspace" })} aria-label={t("chrome.directoryBrowser.jumpAria")} spellCheck={false} autoComplete="off" onChange={(event) => setJump(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && jump.trim() !== "") void load(jump.trim(), undefined, true); }} />
+        <button type="button" className="mobile-pill-secondary" disabled={jump.trim() === "" || loading} onClick={() => void load(jump.trim(), undefined, true)}>{t("chrome.directoryBrowser.go")}</button>
       </div>
       {failureCode !== null ? <FailureNotice {...describeTheaterFolderFailure(failureCode, t)} /> : null}
       <div className="mobile-group is-flush" aria-busy={loading}>
         {loading ? <p className="mobile-folder-state">{t("chrome.directoryBrowser.loadingFolders")}</p> : entries.length === 0 ? (
           <p className="mobile-folder-state">{query !== "" ? t("chrome.directoryBrowser.noMatch") : t("chrome.directoryBrowser.noFolders")}</p>
         ) : entries.map((entry) => (
-          <div className="mobile-group-row mobile-folder-row" key={entry.path}>
-            {/* 고르기(라디오)와 들어가기(›)를 나눈다 — 왼쪽 행은 고르고, 오른쪽 ›는 그 폴더 안으로 간다. */}
-            <button type="button" role="radio" aria-checked={picked === entry.path} className="mobile-folder-pick" disabled={!entry.accessible || loading} onClick={() => setPicked(entry.path)}>
+          <div className={`mobile-group-row mobile-folder-row${picked === entry.path ? " is-picked" : ""}`} key={entry.path}>
+            {/* 고르기(라디오)와 들어가기(›)를 나눈다 — 왼쪽 행은 고르고(다시 누르면 해제), 오른쪽 ›는 그 폴더 안으로 간다. */}
+            <button type="button" role="radio" aria-checked={picked === entry.path} className="mobile-folder-pick" disabled={!entry.accessible || loading} onClick={() => setPicked((current) => (current === entry.path ? null : entry.path))}>
               <span className={`mobile-radio${picked === entry.path ? " is-on" : ""}`} aria-hidden="true" />
               <span className="mobile-group-row-icon"><MobileIcon name="folder" /></span>
               <span className="mobile-group-row-copy">{entry.name}</span>
