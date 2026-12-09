@@ -723,18 +723,6 @@ export function ensureTheaterMetrics(options?: { readonly refresh?: boolean }): 
   return bucket.inFlight;
 }
 
-export {
-  deleteWorldPlaybook,
-  dispatchWorldCampaign,
-  ensureWorldCampaigns,
-  readWorldCampaigns,
-  saveWorldCampaignDraft,
-  saveWorldPlaybook,
-  subscribeWorldCampaigns,
-  updateWorldCampaignStatus,
-  WORLD_CAMPAIGNS_RETAIN_KEY,
-} from "./world-campaigns-store.js";
-
 interface CommodoreFeedCacheEntry {
   readonly actor: WorldActorSpec;
   readonly entries: readonly CommodoreTranscriptEntry[];

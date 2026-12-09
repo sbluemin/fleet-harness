@@ -27,13 +27,7 @@ import {
 } from "three";
 
 import { PLUSH_VIVID_TONES } from "../../../workspace/shared/mongle-3d-glsl.js";
-import type {
-  WorldActorSpec,
-  WorldCampaignArcInput,
-  WorldCampaignArcNode,
-  WorldGraphicsQuality,
-  WorldVillageSpec,
-} from "../../shared/world-types.js";
+import type { WorldActorSpec, WorldGraphicsQuality, WorldVillageSpec } from "../../shared/world-types.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 
@@ -165,11 +159,6 @@ export interface LivingWorkflowFx {
     arcs: readonly SharedTheaterArcInput[],
     nodes?: readonly SharedTheaterNodeInput[],
   ): void;
-  /** 활성 합동 캠페인 참여 마을들을 하늘의 은은한 별빛 호선·별가루·매듭 노드로 연결하거나(`[]`로) 해제한다. */
-  setCampaignStarlightArcs(
-    arcs: readonly WorldCampaignArcInput[],
-    nodes?: readonly WorldCampaignArcNode[],
-  ): void;
   /** 기억 정리(consolidate) 접수·처리 시 길드 회관 서고 창가와 대상 사령관 주변에 은은한 청록 반딧불 책갈피 오라를 연출한다. */
   triggerMemoryConsolidationAura(input: MemoryConsolidationAuraFxInput): void;
   /** 현재 활성 중인 기억 정리 오라 슬롯 수를 반환한다(읽기 전용 검사용). */
@@ -208,12 +197,6 @@ const MAX_SHARED_ARC_INSTANCES = MAX_SHARED_ARCS * SHARED_ARC_SEGMENTS;
 const MAX_SHARED_ARC_NODES = 12;
 const SHARED_ARC_PEARLS_PER_ARC = 3;
 const MAX_SHARED_ARC_PEARLS = MAX_SHARED_ARCS * SHARED_ARC_PEARLS_PER_ARC;
-const MAX_CAMPAIGN_ARCS = 16;
-const CAMPAIGN_ARC_SEGMENTS = 36;
-const MAX_CAMPAIGN_ARC_INSTANCES = MAX_CAMPAIGN_ARCS * CAMPAIGN_ARC_SEGMENTS;
-const MAX_CAMPAIGN_ARC_NODES = 16;
-const CAMPAIGN_ARC_PEARLS_PER_ARC = 2;
-const MAX_CAMPAIGN_ARC_PEARLS = MAX_CAMPAIGN_ARCS * CAMPAIGN_ARC_PEARLS_PER_ARC;
 const MAX_MAILBOX_CRESTS = 16;
 const MAX_WORKING_VILLAGES = 12;
 const WORK_SPARKS_PER_VILLAGE = 5;
@@ -450,41 +433,6 @@ void main() {
   float dayAlpha = smoothstep(0.06, 0.56, coreSoft) * clamp(vSegFade, 0.0, 1.0) * 0.88;
   float nightAlpha = coreSoft * clamp(vSegFade, 0.0, 1.0) * 0.72;
   float alpha = mix(dayAlpha, nightAlpha, uNight);
-  if (alpha < 0.006) discard;
-  fragColor = vec4(col, alpha);
-${GLSL3_TONEMAP_AND_COLORSPACE}
-}
-`;
-
-const CAMPAIGN_STARLIGHT_ARC_FRAGMENT = /* glsl */ `
-uniform float uNight;
-uniform float uSnow;
-in vec3 vNormalView;
-in vec3 vViewDir;
-in vec3 vInstColor;
-in float vSegFade;
-out vec4 fragColor;
-
-void main() {
-  if (vSegFade <= 0.004) discard;
-  float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float nightMix = smoothstep(0.08, 0.55, uNight);
-  float snowDay = clamp(uSnow * (1.0 - uNight * 0.85), 0.0, 1.0);
-  float coreSoft = pow(clamp(ndv, 0.0, 1.0), mix(0.78, 1.15, nightMix));
-  // 낮(설경 포함): 과하지 않은 딥 슬레이트-브론즈 외곽 대비 + 웜 앰버/앤티크 골드 중심으로 시인성 확보
-  // 노을·밤: 기존 차분한 달빛·별빛 실버-골드 톤과 부드럽게 보간 (블룸 과발광 억제)
-  vec3 dayEdge = mix(vec3(0.26, 0.22, 0.17), vec3(0.20, 0.16, 0.11), snowDay);
-  vec3 dayAmberCore = mix(vec3(0.76, 0.56, 0.24), vec3(0.66, 0.45, 0.16), snowDay);
-  vec3 dayCol = mix(dayEdge, mix(dayAmberCore, vInstColor * 0.72, 0.34), smoothstep(0.08, 0.84, coreSoft));
-  vec3 nightSilver = vec3(0.78, 0.85, 0.94);
-  vec3 nightMoonGold = vec3(0.92, 0.88, 0.74);
-  vec3 nightTint = mix(vInstColor, nightMoonGold, 0.44);
-  vec3 nightCol = mix(nightSilver, nightTint, 0.50 + coreSoft * 0.32);
-  vec3 col = min(mix(dayCol, nightCol, nightMix), vec3(0.92, 0.90, 0.82));
-
-  float dayAlpha = smoothstep(0.05, 0.50, coreSoft) * clamp(vSegFade, 0.0, 1.0) * mix(0.78, 0.84, snowDay);
-  float nightAlpha = coreSoft * clamp(vSegFade, 0.0, 1.0) * 0.68;
-  float alpha = clamp(mix(dayAlpha, nightAlpha, nightMix), 0.0, 0.86);
   if (alpha < 0.006) discard;
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -1680,130 +1628,6 @@ export function createLivingWorkflowFx(
   }));
   let sharedNodeSlotCount = 0;
 
-  // 5c. 활성 합동 캠페인 은은한 별빛 호선·별가루·매듭 노드 (3 InstancedMesh, 0-GC, sharedTheaterArcs와 완전 분리)
-  const campaignArcSegGeo = new CylinderGeometry(0.14, 0.14, 1.0, 6, 1, true);
-  const campaignArcFadeArray = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campaignArcFadeAttr = new InstancedBufferAttribute(campaignArcFadeArray, 1);
-  campaignArcFadeAttr.setUsage(DynamicDrawUsage);
-  campaignArcSegGeo.setAttribute("aSegFade", campaignArcFadeAttr);
-  const campaignArcSegMat = new ShaderMaterial({
-    glslVersion: GLSL3,
-    transparent: true,
-    depthWrite: false,
-    side: DoubleSide,
-    blending: NormalBlending,
-    uniforms: {
-      uNight: { value: 0 },
-      uSnow: { value: 0 },
-    },
-    vertexShader: STARLIGHT_CURVE_VERTEX,
-    fragmentShader: CAMPAIGN_STARLIGHT_ARC_FRAGMENT,
-  });
-  const campaignArcSegInst = new InstancedMesh(
-    campaignArcSegGeo,
-    campaignArcSegMat,
-    MAX_CAMPAIGN_ARC_INSTANCES,
-  );
-  campaignArcSegInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  campaignArcSegInst.frustumCulled = false;
-  campaignArcSegInst.count = 0;
-  campaignArcSegInst.visible = false;
-  campaignArcSegInst.renderOrder = 8;
-  root.add(campaignArcSegInst);
-
-  const campaignArcNodeGeo = new TorusGeometry(1.05, 0.08, 6, 24);
-  const campaignArcNodeMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.66,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const campaignArcNodeInst = new InstancedMesh(
-    campaignArcNodeGeo,
-    campaignArcNodeMat,
-    MAX_CAMPAIGN_ARC_NODES,
-  );
-  campaignArcNodeInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  campaignArcNodeInst.frustumCulled = false;
-  campaignArcNodeInst.count = 0;
-  campaignArcNodeInst.visible = false;
-  campaignArcNodeInst.renderOrder = 8;
-  root.add(campaignArcNodeInst);
-
-  const campaignArcPearlGeo = new SphereGeometry(0.24, 8, 6);
-  const campaignArcPearlMat = new MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.74,
-    blending: NormalBlending,
-    depthWrite: false,
-  });
-  const campaignArcPearlInst = new InstancedMesh(
-    campaignArcPearlGeo,
-    campaignArcPearlMat,
-    MAX_CAMPAIGN_ARC_PEARLS,
-  );
-  campaignArcPearlInst.instanceMatrix.setUsage(DynamicDrawUsage);
-  campaignArcPearlInst.frustumCulled = false;
-  campaignArcPearlInst.count = 0;
-  campaignArcPearlInst.visible = false;
-  campaignArcPearlInst.renderOrder = 9;
-  root.add(campaignArcPearlInst);
-
-  interface CampaignStarlightArcSlot {
-    sx: number;
-    sy: number;
-    sz: number;
-    cx: number;
-    cy: number;
-    cz: number;
-    tx: number;
-    ty: number;
-    tz: number;
-    colorHex: number;
-    sequential: boolean;
-    phaseOffset: number;
-  }
-  const campaignArcSlots: CampaignStarlightArcSlot[] = Array.from(
-    { length: MAX_CAMPAIGN_ARCS },
-    () => ({
-      sx: 0,
-      sy: 0,
-      sz: 0,
-      cx: 0,
-      cy: 0,
-      cz: 0,
-      tx: 0,
-      ty: 0,
-      tz: 0,
-      colorHex: 0xdbeafe,
-      sequential: false,
-      phaseOffset: 0,
-    }),
-  );
-  let campaignArcSlotCount = 0;
-  let campaignArcFadeAge = 0;
-
-  interface CampaignStarlightNodeSlot {
-    x: number;
-    y: number;
-    z: number;
-    colorHex: number;
-    hasBottleneck: boolean;
-  }
-  const campaignNodeSlots: CampaignStarlightNodeSlot[] = Array.from(
-    { length: MAX_CAMPAIGN_ARC_NODES },
-    () => ({
-      x: 0,
-      y: 0,
-      z: 0,
-      colorHex: 0xdbeafe,
-      hasBottleneck: false,
-    }),
-  );
-  let campaignNodeSlotCount = 0;
-
   // 6. 마을 정문 결재/검토 은은한 3D 봉투 메달리온 크레스트 (4 InstancedMesh 풀, 0-GC)
   //    - 메달리온 본체(양면 GLSL3 봉투 접힘선·루비 밀랍 봉인) + 앤티크 황동 베젤 + 상단 결합 피니얼 + 배면 은은한 등불 안개
   const mailboxBodyGeo = new CylinderGeometry(0.44, 0.44, 0.092, 32, 1);
@@ -2156,9 +1980,6 @@ export function createLivingWorkflowFx(
     sharedArcSegInst,
     sharedArcNodeInst,
     sharedArcPearlInst,
-    campaignArcSegInst,
-    campaignArcNodeInst,
-    campaignArcPearlInst,
     workHoloRingInst,
     workSparkInst,
     fwRocketInst,
@@ -2306,25 +2127,6 @@ export function createLivingWorkflowFx(
   let lastSharedDayWidthBoost = -1;
   let lastSharedFadeIn = -1;
   let lastSharedReducedMotion = false;
-
-  const campSegPx = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegPy = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegPz = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegQx = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegQy = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegQz = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegQw = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegLen = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegUMid = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegArcSin = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegEndFade = new Float32Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  const campSegArcIdx = new Uint16Array(MAX_CAMPAIGN_ARC_INSTANCES);
-  let campSegBakedCount = 0;
-  let campArcMatricesDirty = true;
-  let lastCampWidthFactor = -1;
-  let lastCampFadeIn = -1;
-  let lastCampNightLow = false;
-  let lastCampReducedMotion = false;
 
   // pushGroundAttentionFx 호이스팅 상태 (프레임당 0 클로저 할당)
   let attnGroundHaloCount = 0;
@@ -2869,114 +2671,6 @@ export function createLivingWorkflowFx(
       }
     }
     sharedNodeSlotCount = writeNode;
-  }
-
-  function setCampaignStarlightArcs(
-    arcs: readonly WorldCampaignArcInput[],
-    nodes?: readonly WorldCampaignArcNode[],
-  ): void {
-    let writeArc = 0;
-    for (let i = 0; i < arcs.length && writeArc < MAX_CAMPAIGN_ARCS; i += 1) {
-      const item = arcs[i]!;
-      const dist = Math.hypot(item.toX - item.fromX, item.toZ - item.fromZ);
-      if (dist < 0.5) continue;
-      const sy = getGroundHeight(item.fromX, item.fromZ) + 5.45;
-      const ty = getGroundHeight(item.toX, item.toZ) + 5.45;
-      const apexLift = Math.max(14.5, Math.min(31.0, dist * 0.38 + 2.5));
-      const slot = campaignArcSlots[writeArc]!;
-      slot.sx = item.fromX;
-      slot.sy = sy;
-      slot.sz = item.fromZ;
-      slot.tx = item.toX;
-      slot.ty = ty;
-      slot.tz = item.toZ;
-      slot.cx = (item.fromX + item.toX) * 0.5;
-      slot.cy = Math.max(sy, ty) + apexLift;
-      slot.cz = (item.fromZ + item.toZ) * 0.5;
-      slot.colorHex = item.colorHex ?? 0xdbeafe;
-      slot.sequential = item.sequential === true;
-      slot.phaseOffset = typeof item.phaseOffset === "number" && Number.isFinite(item.phaseOffset)
-        ? ((item.phaseOffset % 1) + 1) % 1
-        : 0;
-      writeArc += 1;
-    }
-
-    const wasEmpty = campaignArcSlotCount === 0;
-    campaignArcSlotCount = writeArc;
-    campSegBakedCount = 0;
-    campArcMatricesDirty = true;
-    lastCampWidthFactor = -1;
-    lastCampFadeIn = -1;
-    if (writeArc === 0) {
-      campaignArcFadeAge = 0;
-      campaignArcSegInst.count = 0;
-      campaignArcSegInst.visible = false;
-      campaignNodeSlotCount = 0;
-      campaignArcNodeInst.count = 0;
-      campaignArcNodeInst.visible = false;
-      campaignArcPearlInst.count = 0;
-      campaignArcPearlInst.visible = false;
-      return;
-    }
-    if (wasEmpty) {
-      campaignArcFadeAge = 0;
-    }
-    for (let ai = 0; ai < writeArc; ai += 1) {
-      const arc = campaignArcSlots[ai]!;
-      for (let s = 0; s < CAMPAIGN_ARC_SEGMENTS && campSegBakedCount < MAX_CAMPAIGN_ARC_INSTANCES; s += 1) {
-        const u0 = s / CAMPAIGN_ARC_SEGMENTS;
-        const u1 = (s + 1) / CAMPAIGN_ARC_SEGMENTS;
-        const inv0 = 1 - u0;
-        const inv1 = 1 - u1;
-        tmpPrev.set(
-          inv0 * inv0 * arc.sx + 2 * inv0 * u0 * arc.cx + u0 * u0 * arc.tx,
-          inv0 * inv0 * arc.sy + 2 * inv0 * u0 * arc.cy + u0 * u0 * arc.ty,
-          inv0 * inv0 * arc.sz + 2 * inv0 * u0 * arc.cz + u0 * u0 * arc.tz,
-        );
-        tmpNext.set(
-          inv1 * inv1 * arc.sx + 2 * inv1 * u1 * arc.cx + u1 * u1 * arc.tx,
-          inv1 * inv1 * arc.sy + 2 * inv1 * u1 * arc.cy + u1 * u1 * arc.ty,
-          inv1 * inv1 * arc.sz + 2 * inv1 * u1 * arc.cz + u1 * u1 * arc.tz,
-        );
-        tmpDir.subVectors(tmpNext, tmpPrev);
-        const segLen = tmpDir.length();
-        if (segLen < 1e-4) continue;
-        tmpDir.multiplyScalar(1 / segLen);
-        tmpPos.addVectors(tmpPrev, tmpNext).multiplyScalar(0.5);
-        tmpQuat.setFromUnitVectors(tmpUp, tmpDir);
-        const uMid = (u0 + u1) * 0.5;
-        const arcSin = Math.sin(uMid * Math.PI);
-        const idx = campSegBakedCount;
-        campSegPx[idx] = tmpPos.x;
-        campSegPy[idx] = tmpPos.y;
-        campSegPz[idx] = tmpPos.z;
-        campSegQx[idx] = tmpQuat.x;
-        campSegQy[idx] = tmpQuat.y;
-        campSegQz[idx] = tmpQuat.z;
-        campSegQw[idx] = tmpQuat.w;
-        campSegLen[idx] = segLen;
-        campSegUMid[idx] = uMid;
-        campSegArcSin[idx] = arcSin;
-        campSegEndFade[idx] = Math.pow(Math.max(0, arcSin), 0.88);
-        campSegArcIdx[idx] = ai;
-        campSegBakedCount += 1;
-      }
-    }
-
-    let writeNode = 0;
-    if (nodes && nodes.length > 0) {
-      for (let i = 0; i < nodes.length && writeNode < MAX_CAMPAIGN_ARC_NODES; i += 1) {
-        const node = nodes[i]!;
-        const slot = campaignNodeSlots[writeNode]!;
-        slot.x = node.x;
-        slot.y = getGroundHeight(node.x, node.z) + 5.45;
-        slot.z = node.z;
-        slot.colorHex = node.colorHex ?? 0xdbeafe;
-        slot.hasBottleneck = node.hasBottleneck === true;
-        writeNode += 1;
-      }
-    }
-    campaignNodeSlotCount = writeNode;
   }
 
   function pushTrailBead(x: number, y: number, z: number, colorHex: number, scale = 0.85): void {
@@ -3756,162 +3450,6 @@ export function createLivingWorkflowFx(
       sharedArcPearlInst.visible = false;
     }
 
-    // 5c) 활성 합동 캠페인 은은한 별빛 호선·별가루·매듭 노드 갱신 (비활성 시 Draw Call 0)
-    if (campaignArcSlotCount > 0) {
-      const reducedMotion = context?.reducedMotion === true;
-      campaignArcFadeAge = reducedMotion ? 1.0 : Math.min(1.0, campaignArcFadeAge + safeDt / 0.65);
-      const fadeIn = campaignArcFadeAge;
-      const dayWidthFactor = 1.0 + (1.0 - nightFactor) * 0.18 + snowFactor * (1.0 - nightFactor) * 0.12;
-      const pearlsPerArc = currentGraphicsQuality === "eco" ? 1 : CAMPAIGN_ARC_PEARLS_PER_ARC;
-      const campSegCount = campSegBakedCount;
-      const campNightLow = nightFactor < 0.35;
-      const needCampMatrices =
-        campArcMatricesDirty
-        || Math.abs(dayWidthFactor - lastCampWidthFactor) > 1e-4
-        || Math.abs(fadeIn - lastCampFadeIn) > 1e-4;
-      const needCampColorFade =
-        !reducedMotion || needCampMatrices || !lastCampReducedMotion || campNightLow !== lastCampNightLow;
-
-      if (needCampMatrices || needCampColorFade) {
-        const widthFadeMul = dayWidthFactor * (0.9 + fadeIn * 0.1);
-        tmpColorB.setHex(campNightLow ? 0xd97706 : 0xfef3c7);
-        for (let si = 0; si < campSegCount; si += 1) {
-          const ai = campSegArcIdx[si]!;
-          if (needCampMatrices) {
-            const radScale = (0.42 + campSegArcSin[si]! * 0.58) * widthFadeMul;
-            tmpPos.set(campSegPx[si]!, campSegPy[si]!, campSegPz[si]!);
-            tmpQuat.set(campSegQx[si]!, campSegQy[si]!, campSegQz[si]!, campSegQw[si]!);
-            tmpScale.set(radScale, campSegLen[si]! * 1.03, radScale);
-            tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-            campaignArcSegInst.setMatrixAt(si, tmpMat);
-          }
-          if (needCampColorFade) {
-            const arc = campaignArcSlots[ai]!;
-            const seqLift = arc.sequential ? 1.08 : 0.94;
-            const uMid = campSegUMid[si]!;
-            const shimmer = reducedMotion
-              ? 0.90
-              : 0.84 + 0.14 * Math.sin(uMid * 7.0 - elapsed * (arc.sequential ? 1.25 : 0.85) + arc.phaseOffset * 6.28318);
-            tmpColor.setHex(arc.colorHex);
-            const waveTint = reducedMotion
-              ? 0.24
-              : 0.20 + Math.max(0, Math.sin(uMid * 6.0 - elapsed * 0.95 + arc.phaseOffset * 6.28318)) * 0.22;
-            tmpColor.lerp(tmpColorB, waveTint);
-            campaignArcSegInst.setColorAt(si, tmpColor);
-            campaignArcFadeArray[si] = Math.min(1.0, campSegEndFade[si]! * shimmer * fadeIn * seqLift);
-          }
-        }
-        if (needCampMatrices) {
-          campArcMatricesDirty = false;
-          lastCampWidthFactor = dayWidthFactor;
-          lastCampFadeIn = fadeIn;
-        }
-        lastCampNightLow = campNightLow;
-        lastCampReducedMotion = reducedMotion;
-      }
-
-      let campPearlCount = 0;
-      tmpQuat.identity();
-      for (let ai = 0; ai < campaignArcSlotCount; ai += 1) {
-        const arc = campaignArcSlots[ai]!;
-        // 호선 위를 아주 느리고 우아하게 흐르는 작은 별가루(stardust pearl)
-        const driftSpeed = arc.sequential ? 0.056 : 0.042;
-        for (let pi = 0; pi < pearlsPerArc && campPearlCount < MAX_CAMPAIGN_ARC_PEARLS; pi += 1) {
-          const baseU = (pi + 0.5) / pearlsPerArc;
-          const rawU = reducedMotion
-            ? baseU
-            : baseU + elapsed * driftSpeed + arc.phaseOffset;
-          const u = ((rawU % 1) + 1) % 1;
-          const inv = 1 - u;
-          const px = inv * inv * arc.sx + 2 * inv * u * arc.cx + u * u * arc.tx;
-          const py = inv * inv * arc.sy + 2 * inv * u * arc.cy + u * u * arc.ty;
-          const pz = inv * inv * arc.sz + 2 * inv * u * arc.cz + u * u * arc.tz;
-          const env = Math.sin(u * Math.PI);
-          const pearlScale = Math.max(0.01, (0.45 + env * 0.68) * fadeIn);
-          tmpPos.set(px, py, pz);
-          tmpScale.setScalar(pearlScale);
-          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-          campaignArcPearlInst.setMatrixAt(campPearlCount, tmpMat);
-          if (campNightLow) {
-            tmpColor.setHex(0xb45309).lerp(tmpColorB.setHex(arc.colorHex), 0.38);
-          } else {
-            tmpColor.setHex(pi % 2 === 0 ? 0xf3e8c8 : 0xdbeafe);
-          }
-          campaignArcPearlInst.setColorAt(campPearlCount, tmpColor);
-          campPearlCount += 1;
-        }
-      }
-
-      campaignArcSegMat.uniforms["uNight"]!.value = nightFactor;
-      campaignArcSegMat.uniforms["uSnow"]!.value = snowFactor;
-      campaignArcSegInst.count = campSegCount;
-      campaignArcSegInst.visible = campSegCount > 0;
-      if (campSegCount > 0) {
-        if (needCampMatrices) campaignArcSegInst.instanceMatrix.needsUpdate = true;
-        if (needCampColorFade) {
-          if (campaignArcSegInst.instanceColor) campaignArcSegInst.instanceColor.needsUpdate = true;
-          campaignArcFadeAttr.needsUpdate = true;
-        }
-      }
-
-      campaignArcPearlMat.opacity = (0.68 - nightFactor * 0.02) * fadeIn;
-      campaignArcPearlInst.count = campPearlCount;
-      campaignArcPearlInst.visible = campPearlCount > 0;
-      if (campPearlCount > 0) {
-        campaignArcPearlInst.instanceMatrix.needsUpdate = true;
-        if (campaignArcPearlInst.instanceColor) campaignArcPearlInst.instanceColor.needsUpdate = true;
-      }
-
-      if (campaignNodeSlotCount > 0) {
-        for (let ni = 0; ni < campaignNodeSlotCount; ni += 1) {
-          const node = campaignNodeSlots[ni]!;
-          const bob = reducedMotion ? 0 : Math.sin(elapsed * 1.15 + ni * 1.3) * 0.12;
-          const pulse = reducedMotion
-            ? 1.0
-            : node.hasBottleneck
-              ? 0.96 + Math.sin(elapsed * 2.1 + ni) * 0.08
-              : 0.96 + Math.sin(elapsed * 1.3 + ni) * 0.04;
-          tmpPos.set(node.x, node.y + bob, node.z);
-          tmpEuler.set(Math.PI * 0.5, 0, reducedMotion ? 0 : elapsed * 0.28 + ni);
-          tmpQuat.setFromEuler(tmpEuler);
-          tmpScale.setScalar(pulse * fadeIn);
-          tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-          campaignArcNodeInst.setMatrixAt(ni, tmpMat);
-          if (node.hasBottleneck) {
-            const amberWave = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(elapsed * 2.1 + ni);
-            tmpColor.setHex(nightFactor < 0.35 ? 0xd97706 : 0xeab308).lerp(
-              tmpColorB.setHex(0xfde68a),
-              0.25 + amberWave * 0.25,
-            );
-          } else if (nightFactor < 0.35) {
-            tmpColor.setHex(0x8a6d3b).lerp(tmpColorB.setHex(node.colorHex), 0.45);
-          } else {
-            tmpColor.setHex(node.colorHex).lerp(tmpColorB.setHex(0xfef3c7), 0.36);
-          }
-          campaignArcNodeInst.setColorAt(ni, tmpColor);
-        }
-        campaignArcNodeMat.opacity = (0.62 - nightFactor * 0.02) * fadeIn;
-        campaignArcNodeInst.count = campaignNodeSlotCount;
-        campaignArcNodeInst.visible = true;
-        campaignArcNodeInst.instanceMatrix.needsUpdate = true;
-        if (campaignArcNodeInst.instanceColor) campaignArcNodeInst.instanceColor.needsUpdate = true;
-      } else {
-        campaignArcNodeInst.count = 0;
-        campaignArcNodeInst.visible = false;
-      }
-    } else if (
-      campaignArcSegInst.visible
-      || campaignArcNodeInst.visible
-      || campaignArcPearlInst.visible
-    ) {
-      campaignArcSegInst.count = 0;
-      campaignArcSegInst.visible = false;
-      campaignArcNodeInst.count = 0;
-      campaignArcNodeInst.visible = false;
-      campaignArcPearlInst.count = 0;
-      campaignArcPearlInst.visible = false;
-    }
-
     // 6) 마을 정문 결재/검토 대기 은은한 3D 봉투 메달리온 크레스트 갱신
     const mailboxReducedMotion = context?.reducedMotion === true;
     let mailboxCount = 0;
@@ -4510,9 +4048,6 @@ export function createLivingWorkflowFx(
     sharedArcSegInst.dispose();
     sharedArcNodeInst.dispose();
     sharedArcPearlInst.dispose();
-    campaignArcSegInst.dispose();
-    campaignArcNodeInst.dispose();
-    campaignArcPearlInst.dispose();
     mailboxBodyInst.dispose();
     mailboxRimInst.dispose();
     mailboxSealInst.dispose();
@@ -4555,12 +4090,6 @@ export function createLivingWorkflowFx(
     sharedArcNodeMat.dispose();
     sharedArcPearlGeo.dispose();
     sharedArcPearlMat.dispose();
-    campaignArcSegGeo.dispose();
-    campaignArcSegMat.dispose();
-    campaignArcNodeGeo.dispose();
-    campaignArcNodeMat.dispose();
-    campaignArcPearlGeo.dispose();
-    campaignArcPearlMat.dispose();
     mailboxBodyGeo.dispose();
     mailboxBodyMat.dispose();
     mailboxRimGeo.dispose();
@@ -4609,7 +4138,6 @@ export function createLivingWorkflowFx(
     setLandingPreview,
     spawnJointMissionArch,
     setSharedTheaterArcs,
-    setCampaignStarlightArcs,
     triggerMemoryConsolidationAura,
     getActiveMemoryAuraCount,
     setGraphicsQuality(quality) {

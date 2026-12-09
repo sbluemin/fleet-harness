@@ -17,8 +17,6 @@ import type {
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
 import { suspendTheWorld } from "../world-store.js";
-import { getWorldT } from "../i18n/index.js";
-import { useWorldCampaigns } from "./use-world-campaigns.js";
 import { WorldIcon } from "./world-icons.js";
 import {
   classifyPrDisplayState,
@@ -39,7 +37,6 @@ export interface WorldTrophyHallProps {
   readonly deps: TheWorldClientDeps;
   readonly initialCommodoreId?: string | null | undefined;
   readonly initialSection?: WorldTrophyHallSection | null | undefined;
-  readonly initialCampaignId?: string | null | undefined;
   readonly onVisitCommodore: (actorId: string, objectiveId?: string | null) => void;
   readonly onOpenDialogue: (actorId: string) => void;
   readonly onInspectObjective: (commodoreActorId: string, objectiveId: string) => void;
@@ -941,7 +938,6 @@ function WorldTrophyHallInner({
   deps,
   initialCommodoreId,
   initialSection,
-  initialCampaignId,
   onVisitCommodore,
   onOpenDialogue,
   onInspectObjective,
@@ -950,14 +946,9 @@ function WorldTrophyHallInner({
 }: WorldTrophyHallProps) {
   const language: ConsoleLocale = deps.commodore.language() === "en" ? "en" : "ko";
   const t = useMemo(() => getTrophyHallT(language), [language]);
-  const wt = useMemo(() => getWorldT(language), [language]);
-  const campaignState = useWorldCampaigns(deps);
 
   const [section, setSection] = useState<WorldTrophyHallSection>(
     () => initialSection ?? "all",
-  );
-  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(
-    () => initialCampaignId ?? null,
   );
   const [selectedCommodoreId, setSelectedCommodoreId] = useState<string>(
     () => initialCommodoreId ?? "all",
@@ -990,12 +981,6 @@ function WorldTrophyHallInner({
       setSelectedTheaterId("all");
     }
   }, [initialCommodoreId]);
-
-  useEffect(() => {
-    if (initialCampaignId !== undefined) {
-      setSelectedCampaignId(initialCampaignId ?? null);
-    }
-  }, [initialCampaignId]);
 
   const previewBackdropRef = useRef<HTMLDivElement | null>(null);
   const previewDialogRef = useRef<HTMLDivElement | null>(null);
@@ -1325,55 +1310,33 @@ function WorldTrophyHallInner({
     return theaterOptions.some((opt) => opt.id === selectedTheaterId) ? selectedTheaterId : "all";
   }, [selectedTheaterId, theaterOptions]);
 
-  const activeCampaign = useMemo(
-    () => (selectedCampaignId ? campaignState.campaigns.find((c) => c.id === selectedCampaignId) ?? null : null),
-    [selectedCampaignId, campaignState.campaigns],
-  );
-
-  const activeCampaignScope = useMemo(() => {
-    if (!activeCampaign) return null;
-    const objectiveIds = new Set(
-      activeCampaign.slots.map((s) => s.objectiveId).filter((id): id is string => Boolean(id)),
-    );
-    const commodoreIds = new Set(activeCampaign.slots.map((s) => s.commodoreId));
-    const hasDirectObjectiveMatch = allObjectives.some((item) => objectiveIds.has(item.objectiveId));
-    return { objectiveIds, commodoreIds, hasDirectObjectiveMatch };
-  }, [activeCampaign, allObjectives]);
-
   const matchesFilters = useCallback(
-    (commodoreId: string, theaterId: string, objectiveId?: string) => {
-      if (activeCampaignScope) {
-        if (activeCampaignScope.hasDirectObjectiveMatch && objectiveId) {
-          if (!activeCampaignScope.objectiveIds.has(objectiveId)) return false;
-        } else if (!activeCampaignScope.commodoreIds.has(commodoreId)) {
-          return false;
-        }
-      }
+    (commodoreId: string, theaterId: string) => {
       if (selectedCommodoreId !== "all" && commodoreId !== selectedCommodoreId) return false;
       if (effectiveTheaterId !== "all" && theaterId !== effectiveTheaterId) return false;
       return true;
     },
-    [activeCampaignScope, selectedCommodoreId, effectiveTheaterId],
+    [selectedCommodoreId, effectiveTheaterId],
   );
 
   const filteredObjectives = useMemo(
-    () => searchMatchedObjectives.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
+    () => searchMatchedObjectives.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
     [searchMatchedObjectives, matchesFilters],
   );
   const filteredPrs = useMemo(
-    () => searchMatchedPrs.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
+    () => searchMatchedPrs.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
     [searchMatchedPrs, matchesFilters],
   );
   const filteredEvidences = useMemo(
-    () => searchMatchedEvidences.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
+    () => searchMatchedEvidences.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
     [searchMatchedEvidences, matchesFilters],
   );
   const filteredArtifacts = useMemo(
-    () => searchMatchedArtifacts.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
+    () => searchMatchedArtifacts.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
     [searchMatchedArtifacts, matchesFilters],
   );
   const filteredFollowups = useMemo(
-    () => searchMatchedFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId, item.objectiveId)),
+    () => searchMatchedFollowups.filter((item) => matchesFilters(item.commodoreId, item.theaterId)),
     [searchMatchedFollowups, matchesFilters],
   );
 
@@ -1441,7 +1404,7 @@ function WorldTrophyHallInner({
   );
 
   // 섹션·필터·검색 조건이 바뀌면 추가 확장량을 즉시 0으로 리셋해 대량 DOM 잔류를 차단한다.
-  const paginationScopeKey = `${section}|${selectedCommodoreId}|${effectiveTheaterId}|${selectedCampaignId ?? ""}|${normalizedSearch}`;
+  const paginationScopeKey = `${section}|${selectedCommodoreId}|${effectiveTheaterId}|${normalizedSearch}`;
   const activeExtraLimits = extraLimitsState.key === paginationScopeKey ? extraLimitsState.extra : {};
   const pageStep = section === "all" ? ALL_SECTION_PAGE_STEP : SINGLE_SECTION_PAGE_STEP;
 
@@ -1591,43 +1554,6 @@ function WorldTrophyHallInner({
 
   return (
     <div className="the-world-th-root" data-trophy-hall="true">
-      {activeCampaign ? (
-        <div className="the-world-th-campaign-banner" data-testid="world-trophy-campaign-banner">
-          <div className="the-world-th-campaign-banner-head">
-            <div className="the-world-th-campaign-banner-title">
-              <WorldIcon name="crew" size={14} tone="indigo" />
-              <strong>{wt("theWorld.campaign.trophyFilterLabel", { title: activeCampaign.title })}</strong>
-              <span className="the-world-campaign-pill">
-                {activeCampaign.executionMode === "sequential"
-                  ? wt("theWorld.campaign.modeSequentialShort")
-                  : wt("theWorld.campaign.modeParallelShort")}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="the-world-btn"
-              data-testid="world-trophy-campaign-clear"
-              onClick={() => setSelectedCampaignId(null)}
-            >
-              <span>{wt("theWorld.campaign.trophyFilterClear")}</span>
-            </button>
-          </div>
-          <div className="the-world-th-campaign-slots">
-            {activeCampaign.slots.map((slot) => {
-              const actor = actorByCommodoreId.get(slot.commodoreId);
-              return (
-                <span key={slot.slotId} className="the-world-th-campaign-slot-chip">
-                  <span>{actor?.name ?? slot.commodoreId}</span>
-                  <span>·</span>
-                  <span>{slot.role}</span>
-                  {slot.theaterLabel ? <span>({slot.theaterLabel})</span> : null}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
-
       {/* 상단 KPI 요약 */}
       <div className="the-world-th-kpi-grid">
         <button
@@ -2303,7 +2229,6 @@ export const WorldTrophyHall = memo(WorldTrophyHallInner, (prev, next) => (
   && prev.deps === next.deps
   && prev.initialCommodoreId === next.initialCommodoreId
   && prev.initialSection === next.initialSection
-  && prev.initialCampaignId === next.initialCampaignId
   && prev.onVisitCommodore === next.onVisitCommodore
   && prev.onOpenDialogue === next.onOpenDialogue
   && prev.onInspectObjective === next.onInspectObjective

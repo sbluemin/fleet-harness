@@ -9,20 +9,12 @@ import type {
   WorldActorConversationState,
   WorldActorSpec,
   WorldApprovalDecision,
-  WorldCampaign,
-  WorldCampaignCreatedObjective,
-  WorldCampaignDispatchRequest,
-  WorldCampaignDraftSaveRequest,
-  WorldCampaignPlaybook,
-  WorldCampaignsStateResponse,
-  WorldCampaignStatusRequest,
   WorldChatFeedEntry,
   WorldCommandBoardSummary,
   WorldCommodoreMemoryState,
   WorldFollowupAdoptResult,
   WorldMemoryConsolidationResult,
   WorldMissionItem,
-  WorldPlaybookSaveRequest,
   WorldQuestBoardData,
   WorldRoutineTranscriptSignal,
   WorldTaskforceLiveSnapshot,
@@ -203,37 +195,6 @@ export interface TheWorldBridgeDeps {
   readonly hasCommodoreChatDraft?: ((commodoreId: string) => boolean) | undefined;
   /** 사령관 대화 입력창 초안 변경을 구독한다. */
   readonly subscribeCommodoreChatDraft?: ((commodoreId: string, listener: () => void) => () => void) | undefined;
-  /** 인월드 합동 캠페인 & 플레이북 영속 상태 조회·구독·갱신. */
-  readonly readWorldCampaigns?: (() => WorldCampaignsStateResponse) | undefined;
-  readonly subscribeWorldCampaigns?: ((listener: () => void) => () => void) | undefined;
-  readonly ensureWorldCampaigns?: ((options?: { readonly refresh?: boolean }) => Promise<void>) | undefined;
-  readonly saveWorldCampaignDraft?: ((input: WorldCampaignDraftSaveRequest) => Promise<{
-    readonly ok: boolean;
-    readonly campaign?: WorldCampaign | undefined;
-    readonly error?: string | undefined;
-  }>) | undefined;
-  readonly dispatchWorldCampaign?: ((input: WorldCampaignDispatchRequest) => Promise<{
-    readonly ok: boolean;
-    readonly campaign?: WorldCampaign | undefined;
-    readonly createdObjectives?: readonly WorldCampaignCreatedObjective[] | undefined;
-    readonly error?: string | undefined;
-  }>) | undefined;
-  readonly updateWorldCampaignStatus?: ((input: WorldCampaignStatusRequest) => Promise<{
-    readonly ok: boolean;
-    readonly campaign?: WorldCampaign | undefined;
-    readonly deletedId?: string | undefined;
-    readonly error?: string | undefined;
-  }>) | undefined;
-  readonly saveWorldPlaybook?: ((input: Omit<WorldPlaybookSaveRequest, "action">) => Promise<{
-    readonly ok: boolean;
-    readonly playbook?: WorldCampaignPlaybook | undefined;
-    readonly error?: string | undefined;
-  }>) | undefined;
-  readonly deleteWorldPlaybook?: ((playbookId: string) => Promise<{
-    readonly ok: boolean;
-    readonly deletedId?: string | undefined;
-    readonly error?: string | undefined;
-  }>) | undefined;
   readonly renderActorConversation: (props: {
     readonly actor: WorldActorSpec;
     readonly inspectedObjectiveId?: string | null | undefined;

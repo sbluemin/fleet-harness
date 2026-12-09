@@ -305,11 +305,11 @@
 
 /* 백그라운드 상주(suspended): 은은한 액센트 틴트 + 내부 면 미세 채움 + 미세 코어 점등 */
 .the-world-glyph[data-glyph-state="suspended"] {
-  color: color-mix(in oklch, var(--aurora) 70%, var(--text-primary));
+  color: color-mix(in oklab, var(--aurora) 70%, var(--text-primary));
 }
 
 .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet {
-  fill: color-mix(in oklch, var(--aurora) 14%, transparent);
+  fill: color-mix(in oklab, var(--aurora) 14%, transparent);
 }
 
 .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core {
@@ -325,11 +325,11 @@
 }
 
 .the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell {
-  fill: color-mix(in oklch, var(--aurora) 15%, transparent);
+  fill: color-mix(in oklab, var(--aurora) 15%, transparent);
 }
 
 .the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet {
-  fill: color-mix(in oklch, var(--aurora) 36%, transparent);
+  fill: color-mix(in oklab, var(--aurora) 36%, transparent);
 }
 
 .the-world-glyph[data-glyph-state="open"] .the-world-glyph-core {
@@ -338,11 +338,11 @@
 
 /* 라이트 모드: 과한 글로우 없이 명도 대비가 또렷한 깊은 액센트 잉크·소프트 면 채움으로 보정 */
 :root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] {
-  color: color-mix(in oklch, var(--aurora-ink) 74%, var(--text-primary));
+  color: color-mix(in oklab, var(--aurora-ink) 74%, var(--text-primary));
 }
 
 :root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet {
-  fill: color-mix(in oklch, var(--aurora) 13%, transparent);
+  fill: color-mix(in oklab, var(--aurora) 13%, transparent);
 }
 
 :root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core {
@@ -357,11 +357,11 @@
 }
 
 :root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell {
-  fill: color-mix(in oklch, var(--aurora) 14%, transparent);
+  fill: color-mix(in oklab, var(--aurora) 14%, transparent);
 }
 
 :root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet {
-  fill: color-mix(in oklch, var(--aurora) 30%, transparent);
+  fill: color-mix(in oklab, var(--aurora) 30%, transparent);
 }
 
 :root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-core {
@@ -482,8 +482,8 @@
   background:
     radial-gradient(
       circle at 50% 46%,
-      color-mix(in oklch, var(--mongle-indigo) 34%, oklch(12% 0.024 260)) 0%,
-      color-mix(in oklch, var(--mongle-cerulean) 14%, oklch(9% 0.02 258)) 38%,
+      color-mix(in oklab, var(--mongle-indigo) 34%, oklch(12% 0.024 260)) 0%,
+      color-mix(in oklab, var(--mongle-cerulean) 14%, oklch(9% 0.02 258)) 38%,
       oklch(6% 0.016 258) 100%
     );
   color: oklch(97% 0.006 85);
@@ -511,18 +511,18 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   height: min(max(calc(122 * var(--console-vw)), 122vh), 1180px);
   border-radius: 50%;
   will-change: transform;
-  mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 0 / 92%) 22%, oklch(0% 0 0 / 48%) 56%, transparent 74%);
-  -webkit-mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 0 / 92%) 22%, oklch(0% 0 0 / 48%) 56%, transparent 74%);
+  mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 none / 92%) 22%, oklch(0% 0 none / 48%) 56%, transparent 74%);
+  -webkit-mask-image: radial-gradient(circle at center, transparent 4%, oklch(0% 0 none / 92%) 22%, oklch(0% 0 none / 48%) 56%, transparent 74%);
 }
 
 .the-world-wormhole-vortex.is-outer {
   background: repeating-conic-gradient(
     from 0deg,
-    color-mix(in oklch, var(--mongle-cerulean) 38%, transparent) 0deg 14deg,
+    color-mix(in oklab, var(--mongle-cerulean) 38%, transparent) 0deg 14deg,
     transparent 14deg 34deg,
-    color-mix(in oklch, var(--mongle-indigo) 46%, transparent) 34deg 48deg,
+    color-mix(in oklab, var(--mongle-indigo) 46%, transparent) 34deg 48deg,
     transparent 48deg 66deg,
-    color-mix(in oklch, var(--mongle-amber) 24%, transparent) 66deg 76deg,
+    color-mix(in oklab, var(--mongle-amber) 24%, transparent) 66deg 76deg,
     transparent 76deg 90deg
   );
   opacity: 0.72;
@@ -534,9 +534,9 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   height: min(max(calc(86 * var(--console-vw)), 86vh), 820px);
   background: repeating-conic-gradient(
     from 20deg,
-    color-mix(in oklch, var(--mongle-teal) 44%, transparent) 0deg 10deg,
+    color-mix(in oklab, var(--mongle-teal) 44%, transparent) 0deg 10deg,
     transparent 10deg 28deg,
-    color-mix(in oklch, var(--mongle-amber) 34%, transparent) 28deg 38deg,
+    color-mix(in oklab, var(--mongle-amber) 34%, transparent) 28deg 38deg,
     transparent 38deg 60deg
   );
   opacity: 0.68;
@@ -556,14 +556,14 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
 }
 
 .the-world-wormhole-streak {
-  stroke: color-mix(in oklch, var(--mongle-cerulean) 74%, oklch(98% 0.004 255));
+  stroke: color-mix(in oklab, var(--mongle-cerulean) 74%, oklch(98% 0.004 255));
   stroke-width: 1.5;
   stroke-linecap: round;
   opacity: 0.62;
 }
 
 .the-world-wormhole-streak.is-warm {
-  stroke: color-mix(in oklch, var(--mongle-amber) 76%, oklch(98% 0.008 85));
+  stroke: color-mix(in oklab, var(--mongle-amber) 76%, oklch(98% 0.008 85));
   stroke-width: 1.8;
   opacity: 0.74;
 }
@@ -573,19 +573,19 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   width: min(calc(56 * var(--console-vw)), 56vh, 420px);
   height: min(calc(56 * var(--console-vw)), 56vh, 420px);
   border-radius: 50%;
-  border: 1.5px solid color-mix(in oklch, var(--mongle-cerulean) 68%, oklch(98% 0.005 255));
+  border: 1.5px solid color-mix(in oklab, var(--mongle-cerulean) 68%, oklch(98% 0.005 255));
   box-shadow:
-    0 0 26px color-mix(in oklch, var(--mongle-cerulean) 44%, transparent),
-    inset 0 0 18px color-mix(in oklch, var(--mongle-indigo) 38%, transparent);
+    0 0 26px color-mix(in oklab, var(--mongle-cerulean) 44%, transparent),
+    inset 0 0 18px color-mix(in oklab, var(--mongle-indigo) 38%, transparent);
   will-change: transform, opacity;
   animation: the-world-wormhole-tunnel 2.1s cubic-bezier(0.38, 0.02, 0.86, 0.72) infinite;
 }
 
 .the-world-wormhole-ring.is-warm {
-  border-color: color-mix(in oklch, var(--mongle-amber) 66%, oklch(98% 0.008 85));
+  border-color: color-mix(in oklab, var(--mongle-amber) 66%, oklch(98% 0.008 85));
   box-shadow:
-    0 0 24px color-mix(in oklch, var(--mongle-amber) 38%, transparent),
-    inset 0 0 16px color-mix(in oklch, var(--mongle-teal) 32%, transparent);
+    0 0 24px color-mix(in oklab, var(--mongle-amber) 38%, transparent),
+    inset 0 0 16px color-mix(in oklab, var(--mongle-teal) 32%, transparent);
 }
 
 .the-world-wormhole-core {
@@ -603,8 +603,8 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   background: radial-gradient(
     circle at center,
     oklch(99% 0.012 85 / 88%) 0%,
-    color-mix(in oklch, var(--mongle-cerulean) 54%, transparent) 38%,
-    color-mix(in oklch, var(--mongle-indigo) 26%, transparent) 68%,
+    color-mix(in oklab, var(--mongle-cerulean) 54%, transparent) 38%,
+    color-mix(in oklab, var(--mongle-indigo) 26%, transparent) 68%,
     transparent 100%
   );
   will-change: transform, opacity;
@@ -623,10 +623,10 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
     oklch(18% 0.028 258 / 92%) 0%,
     oklch(12% 0.024 258 / 96%) 100%
   );
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 56%, oklch(98% 0.008 85 / 55%));
+  border: 1px solid color-mix(in oklab, var(--mongle-amber) 56%, oklch(98% 0.008 85 / 55%));
   box-shadow:
-    0 0 28px color-mix(in oklch, var(--mongle-cerulean) 55%, transparent),
-    inset 0 0 12px color-mix(in oklch, var(--mongle-amber) 35%, transparent);
+    0 0 28px color-mix(in oklab, var(--mongle-cerulean) 55%, transparent),
+    inset 0 0 12px color-mix(in oklab, var(--mongle-amber) 35%, transparent);
   color: oklch(98% 0.01 85);
   will-change: transform;
   animation: the-world-wormhole-sigil-spin 5.6s linear infinite;
@@ -650,7 +650,7 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   font-weight: var(--weight-bold);
   letter-spacing: 0.01em;
   color: oklch(98% 0.006 85);
-  text-shadow: 0 2px 14px oklch(0% 0 0 / 72%);
+  text-shadow: 0 2px 14px oklch(0% 0 none / 72%);
 }
 
 .the-world-wormhole-sub {
@@ -659,7 +659,7 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   font-size: var(--t-xs);
   line-height: 1.5;
   color: oklch(86% 0.012 255);
-  text-shadow: 0 1px 10px oklch(0% 0 0 / 70%);
+  text-shadow: 0 1px 10px oklch(0% 0 none / 70%);
 }
 
 .the-world-wormhole-cancel {
@@ -669,7 +669,7 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   gap: 6px;
   height: 30px;
   padding: 0 12px;
-  border: 1px solid oklch(100% 0 0 / 16%);
+  border: 1px solid oklch(100% 0 none / 16%);
   border-radius: var(--radius-pill);
   background: oklch(14% 0.02 258 / 68%);
   color: oklch(88% 0.008 255);
@@ -682,7 +682,7 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
 
 .the-world-wormhole-cancel:hover {
   background: oklch(22% 0.024 258 / 86%);
-  border-color: oklch(100% 0 0 / 28%);
+  border-color: oklch(100% 0 none / 28%);
   color: oklch(98% 0.006 85);
 }
 
@@ -802,8 +802,8 @@ html[data-window-drag="true"] .the-world-fallback-veil {
   padding: 24px 22px 20px;
   border-radius: var(--radius-lg);
   background: oklch(16% 0.022 258 / 96%);
-  border: 1px solid oklch(100% 0 0 / 16%);
-  box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 0 / 12%);
+  border: 1px solid oklch(100% 0 none / 16%);
+  box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 12%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -819,15 +819,15 @@ html[data-window-drag="true"] .the-world-fallback-veil {
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: color-mix(in oklch, var(--mongle-amber) 18%, oklch(22% 0.02 258));
-  border: 1px solid color-mix(in oklch, var(--mongle-amber) 48%, oklch(100% 0 0 / 16%));
-  color: var(--mongle-amber);
+  background: color-mix(in oklab, var(--warn) 20%, oklch(22% 0.02 258));
+  border: 1px solid color-mix(in oklab, var(--warn) 56%, oklch(100% 0 none / 16%));
+  color: var(--warn);
 }
 
 .the-world-fallback-icon.is-warn {
-  background: color-mix(in oklch, var(--mongle-rose) 18%, oklch(22% 0.02 258));
-  border-color: color-mix(in oklch, var(--mongle-rose) 48%, oklch(100% 0 0 / 16%));
-  color: var(--mongle-rose);
+  background: color-mix(in oklab, var(--coral) 20%, oklch(22% 0.02 258));
+  border-color: color-mix(in oklab, var(--coral) 56%, oklch(100% 0 none / 16%));
+  color: var(--coral);
 }
 
 .the-world-fallback-title {
@@ -861,7 +861,7 @@ html[data-window-drag="true"] .the-world-fallback-veil {
   gap: 6px;
   height: 32px;
   padding: 0 12px;
-  border: 1px solid oklch(100% 0 0 / 16%);
+  border: 1px solid oklch(100% 0 none / 16%);
   border-radius: var(--radius-pill);
   background: oklch(22% 0.02 258 / 92%);
   color: oklch(96% 0.005 255);
@@ -876,6 +876,6 @@ html[data-window-drag="true"] .the-world-fallback-veil {
 }
 
 .the-world-fallback-btn.is-primary {
-  background: color-mix(in oklch, var(--mongle-amber) 24%, oklch(22% 0.02 258));
-  border-color: color-mix(in oklch, var(--mongle-amber) 60%, transparent);
+  background: color-mix(in oklab, var(--warn) 26%, oklch(22% 0.02 258));
+  border-color: color-mix(in oklab, var(--warn) 64%, transparent);
 }

@@ -296,7 +296,7 @@ describe("the-world engine resource cleanup", () => {
         fxMeshesWithColor.push(obj);
       }
     });
-    expect(fxMeshesWithColor).toHaveLength(22);
+    expect(fxMeshesWithColor).toHaveLength(19);
     for (const mesh of fxMeshesWithColor) {
       expect(mesh.instanceColor?.usage).toBe(DynamicDrawUsage);
     }
@@ -726,26 +726,22 @@ describe("the-world engine resource cleanup", () => {
     expect(groundHeightSpy.mock.calls.length).toBeGreaterThan(callsAfterFirst);
     fx.setSkyRingsVisible(false);
 
-    // 2. 공유/캠페인 아크 정적 베지에 세그먼트 행렬 dirty-gating:
+    // 2. 공유 아크 정적 베지에 세그먼트 행렬 dirty-gating:
     //    fade-in 완료 후 nightFactor/snowFactor가 같으면 instanceMatrix.version이 증가하지 않음
     fx.setSharedTheaterArcs([{ fromX: -12, fromZ: -8, toX: 14, toZ: 10, colorHex: 0x60a5fa }]);
-    fx.setCampaignStarlightArcs([{ fromX: -10, fromZ: 12, toX: 16, toZ: -12, colorHex: 0xdbeafe }]);
     fx.update(0.016, 2.0, villages, [], { nightFactor: 0.2, snowFactor: 0, flightAltitude: 0, reducedMotion: true });
     const activeArcMeshes = instanced.filter((m) => Boolean(m.geometry.getAttribute("aSegFade")) && m.visible && m.count > 0);
-    expect(activeArcMeshes.length).toBe(2);
-    const [sharedArcMesh, campArcMesh] = activeArcMeshes;
+    expect(activeArcMeshes.length).toBe(1);
+    const [sharedArcMesh] = activeArcMeshes;
     const sharedVer1 = sharedArcMesh!.instanceMatrix.version;
-    const campVer1 = campArcMesh!.instanceMatrix.version;
 
     // 다음 프레임(동일 nightFactor/snowFactor): 행렬 재업로드 없음
     fx.update(0.016, 2.016, villages, [], { nightFactor: 0.2, snowFactor: 0, flightAltitude: 0, reducedMotion: true });
     expect(sharedArcMesh!.instanceMatrix.version).toBe(sharedVer1);
-    expect(campArcMesh!.instanceMatrix.version).toBe(campVer1);
 
     // nightFactor 변경 시 폭 보정에 따라 행렬 재업로드
     fx.update(0.016, 2.032, villages, [], { nightFactor: 0.8, snowFactor: 0, flightAltitude: 0, reducedMotion: true });
     expect(sharedArcMesh!.instanceMatrix.version).toBeGreaterThan(sharedVer1);
-    expect(campArcMesh!.instanceMatrix.version).toBeGreaterThan(campVer1);
 
     fx.dispose();
 

@@ -66,9 +66,9 @@
   gap: 5px;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--world-ink-amber, var(--world-hud-attention-ink, var(--mongle-amber))) 42%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--world-ink-amber, var(--world-hud-attention-ink, var(--mongle-amber))) 14%, transparent);
-  color: var(--world-ink-amber, var(--world-hud-attention-ink, var(--mongle-amber)));
+  border: 1px solid color-mix(in oklab, var(--warn) 52%, var(--world-read-border, var(--surface-rim)));
+  background: color-mix(in oklab, var(--warn) 18%, var(--world-read-card, transparent));
+  color: var(--warn-ink);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   white-space: nowrap;
@@ -110,7 +110,7 @@
 .the-world-approval-link-btn:focus-visible {
   outline: none;
   border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
 }
 
 .the-world-approval-subject-row {
@@ -143,7 +143,7 @@
 }
 
 .the-world-approval-timer.is-low {
-  color: var(--coral);
+  color: var(--coral-ink, var(--coral));
   font-weight: var(--weight-bold);
 }
 
@@ -208,8 +208,8 @@
   flex-wrap: wrap;
   padding: 2px 7px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 32%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 11%, var(--world-read-chip, var(--surface-glass)));
+  border: 1px solid color-mix(in oklab, var(--warn) 42%, var(--world-read-border, var(--surface-rim)));
+  background: color-mix(in oklab, var(--warn) 14%, var(--world-read-chip, var(--surface-glass)));
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -232,11 +232,11 @@
   align-items: center;
   padding: 2px 7px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklch, var(--mongle-cerulean) 42%, var(--world-hud-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--mongle-cerulean) 14%, transparent);
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  border: 1px solid color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 48%, var(--world-hud-border, var(--surface-rim)));
+  background: color-mix(in oklab, var(--world-ink-cerulean, var(--aurora)) 18%, transparent);
+  color: var(--world-ink-cerulean, var(--aurora-ink));
   font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
   white-space: nowrap;
 }
 
@@ -285,16 +285,16 @@
 .the-world-approval-drawer .approval-diff-line.is-before,
 .the-world-quest-board .approval-diff-line.is-before,
 .the-world-standup-dock .approval-diff-line.is-before {
-  background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 6%, transparent);
-  border-left-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 62%, transparent);
+  background: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 6%, transparent);
+  border-left-color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 62%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line.is-after,
 .the-world-approval-drawer .approval-diff-line.is-after,
 .the-world-quest-board .approval-diff-line.is-after,
 .the-world-standup-dock .approval-diff-line.is-after {
-  background: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 7%, transparent);
-  border-left-color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 68%, transparent);
+  background: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 7%, transparent);
+  border-left-color: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 68%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line + .approval-diff-line,
@@ -322,14 +322,14 @@
 .the-world-approval-drawer .approval-diff-line.is-before .approval-diff-tag,
 .the-world-quest-board .approval-diff-line.is-before .approval-diff-tag,
 .the-world-standup-dock .approval-diff-line.is-before .approval-diff-tag {
-  color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 72%, var(--world-hud-ink-strong, var(--text-primary)));
+  color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 72%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-tag,
 .the-world-approval-drawer .approval-diff-line.is-after .approval-diff-tag,
 .the-world-quest-board .approval-diff-line.is-after .approval-diff-tag,
 .the-world-standup-dock .approval-diff-line.is-after .approval-diff-tag {
-  color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 68%, var(--world-hud-ink-strong, var(--text-primary)));
+  color: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 68%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-body,
@@ -364,9 +364,9 @@
   padding: 0;
   border-radius: 0;
   background: transparent;
-  color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 42%, var(--world-hud-ink-strong, var(--text-primary)));
+  color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 42%, var(--world-hud-ink-strong, var(--text-primary)));
   text-decoration: line-through;
-  text-decoration-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 78%, transparent);
+  text-decoration-color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 78%, transparent);
   text-decoration-thickness: 1.5px;
 }
 
@@ -379,7 +379,7 @@
   background: transparent;
   color: var(--world-hud-ink-strong, var(--text-primary));
   text-decoration: underline;
-  text-decoration-color: color-mix(in oklch, var(--world-ink-moss, var(--positive)) 76%, transparent);
+  text-decoration-color: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 76%, transparent);
   text-decoration-thickness: 1.75px;
   text-underline-offset: 3px;
   text-decoration-skip-ink: auto;
@@ -479,7 +479,7 @@
 .the-world-approval-btn:focus-visible {
   outline: none;
   border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
 }
 
 .the-world-approval-btn:disabled {
@@ -488,46 +488,46 @@
 }
 
 .the-world-approval-btn.is-allow {
-  border-color: color-mix(in oklch, var(--mongle-teal) 66%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--mongle-teal) 44%, oklch(34% 0.018 184));
-  color: oklch(98.5% 0.006 180);
+  border-color: var(--world-night-allow-border);
+  background: var(--world-night-allow-bg);
+  color: oklch(99% 0.004 164);
   font-weight: var(--weight-bold);
   box-shadow:
-    0 2px 8px color-mix(in oklch, var(--mongle-teal) 24%, transparent),
-    inset 0 1px 0 oklch(100% 0 0 / 20%);
+    0 2px 10px var(--world-night-allow-glow),
+    inset 0 1px 0 oklch(100% 0 none / 24%);
 }
 
 .the-world-approval-btn.is-allow:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--mongle-teal) 82%, transparent);
-  background: color-mix(in oklch, var(--mongle-teal) 54%, oklch(38% 0.018 184));
+  border-color: var(--world-night-allow-border-hover);
+  background: var(--world-night-allow-bg-hover);
   filter: none;
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-approval-btn.is-allow {
-  border-color: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 76%, oklch(26% 0.016 170));
-  background: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 86%, var(--mongle-moss, var(--positive)));
-  color: oklch(99% 0.004 100);
+  border-color: var(--world-day-allow-border);
+  background: var(--world-day-allow-bg);
+  color: oklch(99.5% 0.003 162);
   box-shadow:
-    0 2px 8px color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 24%, transparent),
-    inset 0 1px 0 oklch(100% 0 0 / 18%);
+    0 2px 10px var(--world-day-allow-glow),
+    inset 0 1px 0 oklch(100% 0 none / 28%);
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-approval-btn.is-allow:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 88%, oklch(20% 0.014 170));
-  background: color-mix(in oklch, var(--world-ink-teal, var(--mongle-teal)) 88%, oklch(24% 0.016 170));
+  border-color: var(--world-day-allow-border-hover);
+  background: var(--world-day-allow-bg-hover);
 }
 
 .the-world-root[data-sky-phase="sunset"] .the-world-approval-btn.is-allow {
-  border-color: color-mix(in oklch, var(--mongle-amber) 56%, var(--mongle-teal));
-  background: color-mix(in oklch, var(--mongle-amber) 34%, color-mix(in oklch, var(--mongle-teal) 54%, oklch(32% 0.016 160)));
-  color: oklch(99% 0.008 88);
+  border-color: var(--world-sunset-allow-border);
+  background: var(--world-sunset-allow-bg);
+  color: oklch(99% 0.006 160);
   box-shadow:
-    0 2px 8px color-mix(in oklch, var(--mongle-amber) 24%, oklch(18% 0.018 42 / 30%)),
-    inset 0 1px 0 oklch(100% 0.015 80 / 22%);
+    0 2px 10px var(--world-sunset-allow-glow),
+    inset 0 1px 0 oklch(100% 0.01 160 / 26%);
 }
 
 .the-world-root[data-sky-phase="sunset"] .the-world-approval-btn.is-allow:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-amber) 42%, color-mix(in oklch, var(--mongle-teal) 58%, oklch(36% 0.016 160)));
+  background: var(--world-sunset-allow-bg-hover);
 }
 
 .the-world-approval-btn.is-deny {
@@ -537,8 +537,8 @@
 }
 
 .the-world-approval-btn.is-deny:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 46%, var(--world-read-border, var(--surface-rim)));
-  background: color-mix(in oklch, var(--world-ink-crimson, var(--coral)) 10%, var(--world-read-card, transparent));
+  border-color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 46%, var(--world-read-border, var(--surface-rim)));
+  background: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 10%, var(--world-read-card, transparent));
   color: var(--world-ink-crimson, var(--coral));
   filter: none;
 }
@@ -547,8 +547,8 @@
   margin: 0;
   padding: 6px 9px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--coral) 48%, transparent);
-  background: color-mix(in oklch, var(--coral) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--coral) 48%, transparent);
+  background: color-mix(in oklab, var(--coral) 14%, transparent);
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-size: var(--t-2xs);
   line-height: 1.4;
@@ -584,8 +584,8 @@
 }
 
 .the-world-approval-drawer-portrait {
-  background: color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 16%, var(--world-hud-glass-hover, var(--surface-glass)));
-  border-color: color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 56%, var(--world-hud-border, var(--surface-rim)));
+  background: color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 16%, var(--world-hud-glass-hover, var(--surface-glass)));
+  border-color: color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 56%, var(--world-hud-border, var(--surface-rim)));
 }
 
 .the-world-approval-drawer-close {
@@ -666,7 +666,7 @@
 .the-world-approval-collapse-btn:focus-visible {
   outline: none;
   border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
 }
 
 /* ── 제독 퀘스트 게시판 「긴급 처리」 유형·사령관 필터 & 인라인 승인 카드 ── */
@@ -734,12 +734,12 @@
 .the-world-qb-filter-chip:focus-visible {
   outline: none;
   border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
 }
 
 .the-world-qb-filter-chip.is-active {
-  border-color: var(--world-glass-chip-active-border, color-mix(in oklch, var(--mongle-amber) 48%, var(--world-read-border, var(--surface-rim))));
-  background: var(--world-glass-chip-active-bg, color-mix(in oklch, var(--mongle-amber) 14%, var(--world-read-card, var(--surface-glass))));
+  border-color: var(--world-glass-chip-active-border, color-mix(in oklab, var(--warn) 54%, var(--world-read-border, var(--surface-rim))));
+  background: var(--world-glass-chip-active-bg, color-mix(in oklab, var(--warn) 18%, var(--world-read-card, var(--surface-glass))));
   box-shadow: var(--world-glass-chip-shadow, none);
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-weight: var(--weight-bold);
@@ -757,7 +757,7 @@
   height: 17px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--world-glass-pill-meta, var(--surface-glass)) 62%, transparent);
+  background: color-mix(in oklab, var(--world-glass-pill-meta, var(--surface-glass)) 62%, transparent);
   color: var(--world-hud-ink-muted, var(--text-secondary));
   font-family: var(--font-code);
   font-size: var(--t-2xs);
@@ -766,8 +766,8 @@
 }
 
 .the-world-qb-filter-chip.is-active .the-world-qb-filter-count {
-  background: color-mix(in oklch, var(--mongle-amber) 16%, transparent);
-  color: var(--world-ink-amber, var(--world-hud-ink-strong, var(--text-primary)));
+  background: color-mix(in oklab, var(--warn) 22%, transparent);
+  color: var(--warn-ink);
 }
 
 .the-world-qb-approval-item,
@@ -777,7 +777,7 @@
   gap: 9px;
   padding: 11px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklch, var(--world-ink-amber, var(--mongle-amber)) 40%, var(--world-read-border-subtle, var(--surface-rim)));
+  border: 1px solid color-mix(in oklab, var(--warn) 44%, var(--world-read-border-subtle, var(--surface-rim)));
   background: var(--world-read-card, var(--surface-glass));
   box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
   color: var(--world-hud-ink, var(--text-primary));

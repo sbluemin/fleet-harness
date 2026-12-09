@@ -31,7 +31,6 @@ import {
   cycleGraphicsQuality,
   hasOpenWorldModal,
   openAdmiralCustomizer,
-  openCampaignBoard,
   openMailbox,
   openQuestBoard,
   openTrophyHall,
@@ -47,7 +46,6 @@ import {
   setWorldTimeMode,
   toggleAuroraEnabled,
   toggleBgm,
-  toggleCampaignStarlightArcs,
   toggleCinemaActiveOnly,
   toggleCinemaMode,
   toggleCinemaPickerOpen,
@@ -206,9 +204,6 @@ export interface WorldHudProps {
   readonly onOpenMemoryArchive?: (() => void) | undefined;
   readonly memoryArchiveOpen?: boolean | undefined;
   readonly memoryTotalCount?: number | undefined;
-  readonly onOpenCampaignBoard?: (() => void) | undefined;
-  readonly campaignBoardOpen?: boolean | undefined;
-  readonly campaignTotalCount?: number | undefined;
   readonly onOpenAdmiralCustomizer?: (() => void) | undefined;
   readonly weatherMode?: WorldWeatherMode | undefined;
   readonly onSelectWeather?: ((mode: WorldWeatherMode) => void) | undefined;
@@ -275,9 +270,6 @@ export const WorldHud = memo(function WorldHud({
   onOpenMemoryArchive,
   memoryArchiveOpen = false,
   memoryTotalCount,
-  onOpenCampaignBoard,
-  campaignBoardOpen = false,
-  campaignTotalCount,
   onOpenAdmiralCustomizer,
   weatherMode: weatherModeProp,
   onSelectWeather,
@@ -1088,29 +1080,6 @@ export const WorldHud = memo(function WorldHud({
                       ) : null}
                     </button>
                   ) : null}
-
-                  {onOpenCampaignBoard ? (
-                    <button
-                      type="button"
-                      className={`the-world-tools-item${campaignBoardOpen ? " is-active" : ""}`}
-                      data-tools-action="campaign-board"
-                      data-testid="world-tools-campaign-board"
-                      aria-label={t("theWorld.hud.campaignBoardAria")}
-                      onClick={() => {
-                        if (!campaignBoardOpen && !guardDrawerDraftBeforeSwitch()) return;
-                        closeAllPopovers();
-                        onOpenCampaignBoard();
-                      }}
-                    >
-                      <WorldIcon name="crew" size={14} tone="indigo" />
-                      <span className="the-world-tools-item-label">{t("theWorld.hud.campaignBoardLabel")}</span>
-                      {(campaignTotalCount ?? 0) > 0 ? (
-                        <span className="the-world-tools-meta" data-testid="world-tools-campaign-count">
-                          {campaignTotalCount}
-                        </span>
-                      ) : null}
-                    </button>
-                  ) : null}
                 </div>
               </div>
 
@@ -1400,25 +1369,6 @@ export const WorldHud = memo(function WorldHud({
                   >
                     <WorldIcon name="rainbow" size={13} tone={store.auroraEnabled ? "amber" : "teal"} />
                     <span>{t("theWorld.hud.auroraToggle")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`the-world-debug-pill${store.campaignStarlightArcsEnabled ? " is-active" : ""}`}
-                    aria-label={t("theWorld.campaign.arcToggleTitle")}
-                    title={t("theWorld.campaign.arcToggleTitle")}
-                    aria-pressed={store.campaignStarlightArcsEnabled}
-                    data-testid="world-hud-campaign-arcs-toggle"
-                    onClick={() => {
-                      playDistrictHover();
-                      toggleCampaignStarlightArcs();
-                    }}
-                  >
-                    <WorldIcon name="sparkle" size={13} tone={store.campaignStarlightArcsEnabled ? "amber" : "cerulean"} />
-                    <span>
-                      {store.campaignStarlightArcsEnabled
-                        ? t("theWorld.campaign.arcToggleOn")
-                        : t("theWorld.campaign.arcToggleOff")}
-                    </span>
                   </button>
                 </div>
               </div>

@@ -64,8 +64,6 @@ export interface CommodoreBoardWatchDeps {
   readonly subscribeObjectives: (listener: (event: ObjectiveEvent) => void) => () => void;
   readonly observe?: BoardObserver;
   readonly notifyCommanderRest?: (objectiveId: string) => Promise<boolean>;
-  /** 명시적 합동 캠페인 휴면 목표 생성처럼 사령관 자동 턴을 깨우지 않아야 하는 신규 목표 판별기. */
-  readonly isSilentCreation?: (objectiveId: string) => boolean;
   /** 재시작 뒤 잇지 못한 목표 — 꺼낸 것은 다시 오지 않는다. */
   readonly resumeFailures?: {
     readonly take: (commodoreId: string) => readonly { readonly objectiveId: string; readonly title: string; readonly error: string }[];
@@ -142,7 +140,6 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   };
   /** 그룹 대화가 대기 중이 되기를 기다리지 않고 바로 깨울 대기 항목인가. */
   const immediate = (code: WakeCode, objective: Objective | undefined): boolean => {
-    if (code === "pending" && objective && deps.isSilentCreation?.(objective.id)) return false;
     const observe = deps.observe;
     if (!observe) return true;
     if (code === "followup-failed") return true;
@@ -348,7 +345,7 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
       if (runner.selfWrites.has(objective.id)) continue;
       // 임무가 끝나 인계를 기다리는 단계는 지휘관의 몫이다(회고를 모아 인계한다) — 사령관은 검토 대기나 정체로 깨운다.
       if (next.status === "missions-done") continue;
-      if (previous === undefined && (createdHere(objective) || deps.isSilentCreation?.(objective.id))) continue;
+      if (previous === undefined && createdHere(objective)) continue;
       const move = `${STATUS_WORDS[previous?.status ?? "new"]} → ${STATUS_WORDS[next.status]}`;
       changes.push({ id: objective.id, text: `"${objective.title}" ${move}`, move, fresh: previous === undefined, status: next.status });
     }

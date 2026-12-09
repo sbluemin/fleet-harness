@@ -23,7 +23,7 @@
   --th-border-subtle: var(--world-read-border-subtle, var(--hairline));
   --th-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
   --th-active: var(--world-glass-chip-active-bg, var(--world-hud-glass-active, var(--wash-selected)));
-  --th-active-border: var(--world-glass-chip-active-border, color-mix(in oklch, var(--mongle-amber) 48%, var(--th-border)));
+  --th-active-border: var(--world-glass-chip-active-border, color-mix(in oklab, var(--warn) 56%, var(--th-border)));
   --th-ink-strong: var(--world-hud-ink-strong, var(--text-primary));
   --th-ink: var(--world-hud-ink, var(--text-secondary));
   --th-ink-muted: var(--world-hud-ink-muted, var(--text-tertiary));
@@ -75,7 +75,7 @@
   border-color: var(--th-active-border);
   box-shadow:
     var(--th-chip-shadow),
-    0 0 0 1px color-mix(in oklch, var(--mongle-amber) 24%, transparent);
+    0 0 0 1px color-mix(in oklab, var(--warn) 34%, transparent);
 }
 
 .the-world-th-kpi-head {
@@ -233,7 +233,7 @@
 .the-world-th-chip-count {
   padding: 0 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--th-pill-meta) 64%, transparent);
+  background: color-mix(in oklab, var(--th-pill-meta) 64%, transparent);
   font-family: var(--font-code);
   font-size: var(--t-2xs);
   color: var(--th-ink-muted);
@@ -241,7 +241,7 @@
 }
 
 .the-world-th-section-chip.is-active .the-world-th-chip-count {
-  background: color-mix(in oklch, var(--mongle-amber) 18%, transparent);
+  background: color-mix(in oklab, var(--warn) 20%, transparent);
   color: var(--world-ink-amber, var(--th-ink-strong));
 }
 
@@ -297,8 +297,8 @@
   gap: 4px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px dashed color-mix(in oklch, var(--warn) 52%, var(--th-border));
-  background: color-mix(in oklch, var(--warn) 14%, var(--th-card));
+  border: 1px dashed color-mix(in oklab, var(--warn) 52%, var(--th-border));
+  background: color-mix(in oklab, var(--warn) 14%, var(--th-card));
   color: var(--th-attention-ink);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
@@ -307,7 +307,7 @@
 }
 
 .the-world-th-filter-clear:hover {
-  background: color-mix(in oklch, var(--warn) 22%, var(--th-card));
+  background: color-mix(in oklab, var(--warn) 22%, var(--th-card));
 }
 
 /* ── 로딩 & 빈 상태 ─────────────────────────────────────────────── */
@@ -488,7 +488,7 @@
 
 .the-world-th-btn:hover:not(:disabled) {
   background: var(--th-chip-hover);
-  border-color: color-mix(in oklch, var(--mongle-amber) 42%, var(--th-border));
+  border-color: color-mix(in oklab, var(--warn) 48%, var(--th-border));
 }
 
 .the-world-th-btn:disabled {
@@ -505,31 +505,31 @@
 }
 
 .the-world-th-btn.is-primary:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-amber) 22%, var(--th-card-hover));
-  border-color: color-mix(in oklch, var(--mongle-amber) 60%, var(--th-border));
+  background: color-mix(in oklab, var(--warn) 24%, var(--th-card-hover));
+  border-color: color-mix(in oklab, var(--warn) 64%, var(--th-border));
 }
 
 .the-world-th-btn.is-accent {
-  background: color-mix(in oklch, var(--mongle-amber) 14%, var(--th-card));
-  border-color: color-mix(in oklch, var(--mongle-amber) 46%, var(--th-border));
+  background: color-mix(in oklab, var(--warn) 18%, var(--th-card));
+  border-color: color-mix(in oklab, var(--warn) 52%, var(--th-border));
   box-shadow: var(--th-chip-shadow);
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
 
 .the-world-th-btn.is-accent:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-amber) 20%, var(--th-card-hover));
-  border-color: color-mix(in oklch, var(--mongle-amber) 56%, var(--th-border));
+  background: color-mix(in oklab, var(--warn) 24%, var(--th-card-hover));
+  border-color: color-mix(in oklab, var(--warn) 62%, var(--th-border));
 }
 
 .the-world-th-btn.is-danger {
-  color: var(--world-ink-crimson, var(--coral-ink));
-  border-color: color-mix(in oklch, var(--mongle-crimson) 32%, var(--th-border));
+  color: var(--coral-ink);
+  border-color: color-mix(in oklab, var(--coral) 42%, var(--th-border));
 }
 
 .the-world-th-btn.is-danger:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--mongle-crimson) 14%, var(--th-card-hover));
-  border-color: color-mix(in oklch, var(--mongle-crimson) 56%, var(--th-border));
+  background: color-mix(in oklab, var(--coral) 18%, var(--th-card-hover));
+  border-color: color-mix(in oklab, var(--coral) 62%, var(--th-border));
 }
 
 .the-world-th-btn.is-icon-only {
@@ -555,15 +555,15 @@
 }
 
 .the-world-th-badge.is-merged {
-  background: color-mix(in oklch, var(--positive) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--positive) 44%, var(--th-border));
-  color: var(--th-ink-strong);
+  background: color-mix(in oklab, var(--positive) 22%, var(--th-card));
+  border-color: color-mix(in oklab, var(--positive) 52%, var(--th-border));
+  color: var(--positive-ink, var(--th-ink-strong));
 }
 
 .the-world-th-badge.is-open {
-  background: color-mix(in oklch, var(--aurora) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--aurora) 44%, var(--th-border));
-  color: var(--th-ink-strong);
+  background: color-mix(in oklab, var(--aurora) 22%, var(--th-card));
+  border-color: color-mix(in oklab, var(--aurora) 52%, var(--th-border));
+  color: var(--aurora-ink, var(--th-ink-strong));
 }
 
 .the-world-th-badge.is-closed {
@@ -579,15 +579,15 @@
 }
 
 .the-world-th-badge.is-unavailable {
-  background: color-mix(in oklch, var(--warn) 14%, var(--th-card));
-  border: 1px dashed color-mix(in oklch, var(--warn) 52%, var(--th-border));
-  color: var(--th-attention-ink);
+  background: color-mix(in oklab, var(--warn) 18%, var(--th-card));
+  border: 1px dashed color-mix(in oklab, var(--warn) 56%, var(--th-border));
+  color: var(--warn-ink, var(--th-attention-ink));
 }
 
 .the-world-th-badge.is-error {
-  background: color-mix(in oklch, var(--coral) 16%, var(--th-card));
-  border-color: color-mix(in oklch, var(--coral) 46%, var(--th-border));
-  color: var(--th-ink-strong);
+  background: color-mix(in oklab, var(--coral) 20%, var(--th-card));
+  border-color: color-mix(in oklab, var(--coral) 54%, var(--th-border));
+  color: var(--coral-ink, var(--th-ink-strong));
 }
 
 .the-world-th-pr-reason {
@@ -597,15 +597,15 @@
 }
 
 .the-world-th-badge.is-warn {
-  background: color-mix(in oklch, var(--warn) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--warn) 44%, var(--th-border));
-  color: var(--th-attention-ink);
+  background: color-mix(in oklab, var(--warn) 22%, var(--th-card));
+  border-color: color-mix(in oklab, var(--warn) 52%, var(--th-border));
+  color: var(--warn-ink, var(--th-attention-ink));
 }
 
 .the-world-th-badge.is-positive {
-  background: color-mix(in oklch, var(--positive) 18%, var(--th-card));
-  border-color: color-mix(in oklch, var(--positive) 44%, var(--th-border));
-  color: var(--th-ink-strong);
+  background: color-mix(in oklab, var(--positive) 22%, var(--th-card));
+  border-color: color-mix(in oklab, var(--positive) 52%, var(--th-border));
+  color: var(--positive-ink, var(--th-ink-strong));
 }
 
 .the-world-th-code {
@@ -799,7 +799,7 @@
 /* ── 열린 후속 안건 카드 ────────────────────────────────────────── */
 
 .the-world-th-followup-card {
-  border-color: color-mix(in oklch, var(--warn) 34%, var(--th-border-subtle));
+  border-color: color-mix(in oklab, var(--warn) 34%, var(--th-border-subtle));
 }
 
 .the-world-th-followup-impact {
@@ -808,8 +808,8 @@
   gap: 6px;
   padding: 5px 8px;
   border-radius: var(--radius-xs);
-  background: color-mix(in oklch, var(--warn) 10%, var(--th-field));
-  border: 1px solid color-mix(in oklch, var(--warn) 28%, var(--th-border-subtle));
+  background: color-mix(in oklab, var(--warn) 10%, var(--th-field));
+  border: 1px solid color-mix(in oklab, var(--warn) 28%, var(--th-border-subtle));
   font-size: var(--t-xs);
   color: var(--th-ink-strong);
 }
@@ -863,8 +863,8 @@
 }
 
 .the-world-th-inline-status.is-adopted {
-  background: color-mix(in oklch, var(--positive) 18%, var(--th-card));
-  border: 1px solid color-mix(in oklch, var(--positive) 46%, var(--th-border));
+  background: color-mix(in oklab, var(--positive) 18%, var(--th-card));
+  border: 1px solid color-mix(in oklab, var(--positive) 46%, var(--th-border));
   color: var(--th-ink-strong);
 }
 
@@ -875,8 +875,8 @@
 }
 
 .the-world-th-inline-status.is-error {
-  background: color-mix(in oklch, var(--coral) 14%, var(--th-card));
-  border: 1px solid color-mix(in oklch, var(--coral) 46%, var(--th-border));
+  background: color-mix(in oklab, var(--coral) 14%, var(--th-card));
+  border: 1px solid color-mix(in oklab, var(--coral) 46%, var(--th-border));
   color: var(--th-ink-strong);
 }
 
