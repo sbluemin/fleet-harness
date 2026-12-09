@@ -158,6 +158,11 @@ export interface PlayerAndCameraController {
     readonly inputLocked: boolean;
     readonly focusActorPos: { readonly x: number; readonly z: number } | null;
     readonly focusFraming?: CameraFocusFraming | undefined;
+    /**
+     * 드로어 대화 2샷이 놓일 화면 가로 중심(NDC, -1=왼쪽 끝 · 0=가운데 · 1=오른쪽 끝).
+     * 좌측 드로어가 열리면 드로어 오른쪽 가시 월드 영역의 가운데(양수)를 넘겨 제독·사령관이 드로어에 가리지 않게 한다.
+     */
+    readonly focusScreenCenterX?: number | undefined;
     readonly customizerTarget?: CustomizerCameraTarget | null | undefined;
     readonly cinemaTarget?: CinemaCameraTarget | null | undefined;
     readonly companionCount?: number | undefined;
@@ -465,6 +470,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let autoDialogueYaw: number | null = null;
   let drawerResolvedDist = 9.0;
   let drawerResolvedPitch = 0.30;
+  /** 드로어 2샷 화면 중심(NDC). 양수면 드로어가 왼쪽에 있어 대상이 화면 오른쪽 가시 영역에 잡힌다. */
+  let drawerScreenCenterNdc = 0;
+  /** 거리 1당 화면 가로 반폭(world unit) = tan(fov/2) × aspect. */
+  let drawerViewHalfWidthPerDist = Math.tan((46 * Math.PI) / 360) * (16 / 9);
   let customizerFaceTargetYaw: number | null = null;
   let prevCustomizerTargetId: string | null = null;
   let photoFovOverride: number | null = null;
@@ -481,7 +490,19 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     readonly dist: number;
     timer: number;
   } | null = null;
+  // 먼 대상(2샷 아님) 드로어 프레이밍: 현재 구도 yaw 기준 차폐 회피 후보.
   const FOCUS_YAW_OFFSETS_DIALOGUE = [0, -1.84, 0.45, -1.39, -0.45, -2.29, 0.95, -0.95, 1.55, -1.55, 2.25, -2.25, Math.PI] as const;
+  /**
+   * 가까운 대화 2샷 어깨 너머 구도 후보: 대화 축(사령관→제독 방향 yaw) 기준 "2샷 중점→카메라" 방향의 각도.
+   * 0.72rad(약 41°)는 오른쪽 드로어 시절 실화면 기준선(사령관이 카메라를 3/4로 보고 제독은 어깨 너머 전경)과 같은 구도다.
+   * 0.45~1.05 띠를 먼저 양쪽으로 시도하고, 옆모습(~1.5)·뒤통수(>1.9) 쪽은 감점된 마지막 대안으로만 쓴다.
+   * `drawerSideSign()`을 곱해 사령관이 드로어에서 먼 쪽(좌측 드로어면 화면 오른쪽)에 서게 한다.
+   */
+  const DRAWER_TWO_SHOT_COMPOSITION_OFFSETS = [
+    0.72, 0.58, 0.88, 1.02, 0.46,
+    -0.72, -0.58, -0.88, -1.02, -0.46,
+    1.25, -1.25, 1.6, -1.6, 2.2, -2.2, Math.PI,
+  ] as const;
   const DRAWER_VIEW_PASSES: ReadonlyArray<readonly [number, number]> = [
     [9.0, 0.30],
     [7.4, 0.38],
@@ -915,10 +936,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     desiredP: number,
     tx: number,
     tz: number,
+    subjectLat?: number,
   ): number {
     const opts = curUpdateOpts;
     if (!opts.queryCameraOccludersInBox && !opts.getCameraOccluders) return desiredD;
     const horizD = Math.cos(desiredP) * desiredD;
+    const hasSubjectLat = typeof subjectLat === "number" && Number.isFinite(subjectLat);
     const sinY = Math.sin(candYaw);
     const cosY = Math.cos(candYaw);
     const camX = tx + sinY * horizD;
@@ -952,7 +975,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       if (depth < -occ.radius - 0.6 || depth > horizD + 1.4) continue;
       const lat = vx * rightX + vz * rightZ;
       const halfW = Math.max(1.0, Math.max(0, depth) * 0.52);
-      if (lat + occ.radius > -halfW - 0.65 && lat - occ.radius < halfW * 0.45) {
+      // `subjectLat`(타깃 축 기준 대상의 가로 위치)가 있으면 카메라→대상 시선 원뿔을 대상 쪽으로 기울여 검사한다
+      // (드로어 2샷: 대상이 화면 중심이 아니라 드로어 반대편 가시 영역에 있다). 없으면 기존 좌측 편향 창을 쓴다.
+      const blocks = hasSubjectLat
+        ? Math.abs(lat - subjectLat! * Math.min(1.15, Math.max(0, depth) / Math.max(0.5, horizD))) < halfW * 0.725 + 0.325 + occ.radius
+        : lat + occ.radius > -halfW - 0.65 && lat - occ.radius < halfW * 0.45;
+      if (blocks) {
         const effectiveDist = Math.max(1.0, depth - occ.radius - 0.5);
         if (effectiveDist < best) best = effectiveDist;
       }
@@ -1005,6 +1033,50 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     return bestYaw;
   }
 
+  /**
+   * 드로어 2샷 구도 좌우 부호: 사령관이 드로어에서 먼 쪽, 제독이 드로어 쪽 어깨 너머 전경에 서게 한다.
+   * 좌측 드로어(NDC ≥ 0, 미측정 포함)는 +1(사령관 화면 오른쪽), 오른쪽 드로어(NDC < 0)는 -1(기준선 구도).
+   */
+  function drawerSideSign(): 1 | -1 {
+    return drawerScreenCenterNdc < 0 ? -1 : 1;
+  }
+
+  /**
+   * 드로어 2샷 타깃의 카메라 우측 벡터 방향 오프셋(world unit, 부호 포함).
+   * 2샷 중점이 화면 NDC `drawerScreenCenterNdc`에 오도록 타깃을 반대로 민다(양수 = 타깃 오른쪽 = 대상이 화면 왼쪽).
+   */
+  function drawerLateralShift(dist: number): number {
+    return -drawerScreenCenterNdc * Math.max(0, dist) * drawerViewHalfWidthPerDist;
+  }
+
+  /**
+   * 제독이 카메라와 사령관 사이에 서서 사령관을 가리는지: 사령관 깊이에서 본 두 몸의 화면 가로 간격(world unit).
+   * 제독이 사령관보다 카메라에 가깝지 않으면 가림이 없으므로 `Infinity`.
+   */
+  function measureAdmiralOverActorSeparation(
+    camX: number,
+    camZ: number,
+    candYaw: number,
+    focusX: number,
+    focusZ: number,
+    playerX: number,
+    playerZ: number,
+  ): number {
+    const fwdX = -Math.sin(candYaw);
+    const fwdZ = -Math.cos(candYaw);
+    const rightX = Math.cos(candYaw);
+    const rightZ = -Math.sin(candYaw);
+    const aDepth = (focusX - camX) * fwdX + (focusZ - camZ) * fwdZ;
+    const pDepth = (playerX - camX) * fwdX + (playerZ - camZ) * fwdZ;
+    if (aDepth <= 0.4 || pDepth <= 0.4 || pDepth >= aDepth - 0.25) return Number.POSITIVE_INFINITY;
+    const aLat = (focusX - camX) * rightX + (focusZ - camZ) * rightZ;
+    const pLat = (playerX - camX) * rightX + (playerZ - camZ) * rightZ;
+    return Math.abs(aLat / aDepth - pLat / pDepth) * aDepth;
+  }
+
+  /** 사령관 얼굴이 제독 몸·모자에 가리지 않는 최소 화면 가로 간격(사령관 깊이 기준 world unit). */
+  const DRAWER_ADMIRAL_ACTOR_MIN_SEPARATION = 1.1;
+
   function measureDrawerActorClearance(
     candYaw: number,
     desiredD: number,
@@ -1016,63 +1088,85 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     focusX: number,
     focusY: number,
     focusZ: number,
+    playerX: number,
+    playerZ: number,
   ): number {
     const shiftedTx = midX + Math.cos(candYaw) * latShift;
     const shiftedTz = midZ - Math.sin(candYaw) * latShift;
+    // 실제 스프링-암이 따라갈 타깃→카메라 축
     const targetClear = measureYawClearance(candYaw, desiredP, shiftedTx, midY, shiftedTz, desiredD, undefined, true);
-    const leftFrustumClear = measureYawClearance(
-      normalizeAngle(candYaw - 0.24),
-      desiredP,
-      shiftedTx,
-      midY,
-      shiftedTz,
-      desiredD,
-      undefined,
-      true,
-    );
+    // 대상은 타깃 축에서 `-latShift`만큼 옆(드로어 반대편 가시 영역)에 놓이므로 건물 프러스텀 창을 그쪽으로 기울인다.
     const buildingFrustumClear = measureBuildingFrustumClearance(
       candYaw,
       desiredD,
       desiredP,
       shiftedTx,
       shiftedTz,
+      -latShift,
     );
     const cp = Math.cos(desiredP);
     const camX = shiftedTx + Math.sin(candYaw) * cp * desiredD;
     const camY = midY + Math.sin(desiredP) * desiredD;
     const camZ = shiftedTz + Math.cos(candYaw) * cp * desiredD;
-    const adx = camX - focusX;
-    const ady = camY - focusY;
-    const adz = camZ - focusZ;
-    const aDist = Math.hypot(adx, ady, adz);
-    if (aDist <= 0.4) return Math.min(targetClear, leftFrustumClear, buildingFrustumClear);
-    const aYaw = Math.atan2(adx, adz);
-    const aPitch = Math.asin(Math.max(-0.98, Math.min(0.98, ady / aDist)));
-    const actorClear = measureYawClearance(aYaw, aPitch, focusX, focusY, focusZ, aDist, undefined, true);
-    const normalizedActorClear = (actorClear / aDist) * desiredD;
-    return Math.min(targetClear, leftFrustumClear, buildingFrustumClear, normalizedActorClear);
+    // 대상(2샷 중점·사령관)에서 실제 카메라 위치까지의 시선 차폐를 거리 정규화해 잰다.
+    const subjectRayClear = (fx: number, fy: number, fz: number): number => {
+      const rdx = camX - fx;
+      const rdy = camY - fy;
+      const rdz = camZ - fz;
+      const rDist = Math.hypot(rdx, rdy, rdz);
+      if (rDist <= 0.4) return desiredD;
+      const rYaw = Math.atan2(rdx, rdz);
+      const rPitch = Math.asin(Math.max(-0.98, Math.min(0.98, rdy / rDist)));
+      const clear = measureYawClearance(rYaw, rPitch, fx, fy, fz, rDist, undefined, true);
+      return (clear / rDist) * desiredD;
+    };
+    const midRayClear = subjectRayClear(midX, midY, midZ);
+    const actorRayClear = subjectRayClear(focusX, focusY, focusZ);
+    // 제독이 카메라-사령관 시선 위에 서면(대화 축 근방 yaw) 간격 비율만큼 여유를 깎아 3/4 구도 후보가 이기게 한다.
+    const admiralSep = measureAdmiralOverActorSeparation(camX, camZ, candYaw, focusX, focusZ, playerX, playerZ);
+    const admiralClear = admiralSep >= DRAWER_ADMIRAL_ACTOR_MIN_SEPARATION
+      ? desiredD
+      : desiredD * 0.5 * (admiralSep / DRAWER_ADMIRAL_ACTOR_MIN_SEPARATION);
+    return Math.min(targetClear, buildingFrustumClear, midRayClear, actorRayClear, admiralClear);
   }
 
+  /**
+   * 드로어 2샷 카메라 yaw·거리·피치 해석.
+   * 2샷을 드로어 반대편 가시 영역으로 미는 가로 이동(`drawerLateralShift`)은 카메라→대상 시선을 `atan2(shift, 수평거리)`만큼 돌린다
+   * (1280폭 좌측 드로어에서 약 0.4rad). 후보는 "2샷 중점→카메라" 구도 각도로 정한 뒤 이 회전을 빼서 카메라 yaw로 바꾼다.
+   * 그래야 대상이 화면 어디에 놓이든 사령관이 카메라를 보는 각도(어깨 너머 3/4)가 유지된다.
+   * - `isNear`: `anchorYaw` = 대화 축(사령관→제독) yaw, 후보 = `DRAWER_TWO_SHOT_COMPOSITION_OFFSETS × drawerSideSign()`.
+   * - 아니면: `anchorYaw` = 현재 카메라 yaw(오프셋 0이 현재 구도 유지), 후보 = `FOCUS_YAW_OFFSETS_DIALOGUE`.
+   */
   function resolveDrawerTwoShotView(
     midX: number,
     midY: number,
     midZ: number,
-    preferredYaw: number,
+    anchorYaw: number,
+    isNear: boolean,
     focusX: number,
     focusY: number,
     focusZ: number,
+    playerX: number,
+    playerZ: number,
   ): { readonly yaw: number; readonly dist: number; readonly pitch: number } {
-    let bestYaw = preferredYaw;
+    let bestYaw = anchorYaw;
     let bestDist = 7.4;
     let bestPitch = 0.38;
     let bestScore = -1;
+    const sideSign = drawerSideSign();
+    const offsets: readonly number[] = isNear ? DRAWER_TWO_SHOT_COMPOSITION_OFFSETS : FOCUS_YAW_OFFSETS_DIALOGUE;
     for (let pi = 0; pi < DRAWER_VIEW_PASSES.length; pi += 1) {
       const [passDist, passPitch] = DRAWER_VIEW_PASSES[pi]!;
       const clearThreshold = passDist * 0.90;
-      const latShift = Math.min(1.85, Math.max(0.95, passDist * 0.195));
-      for (let oi = 0; oi < FOCUS_YAW_OFFSETS_DIALOGUE.length; oi += 1) {
-        const offset = FOCUS_YAW_OFFSETS_DIALOGUE[oi]!;
-        const candYaw = normalizeAngle(preferredYaw + offset);
+      const latShift = drawerLateralShift(passDist);
+      // 가로 이동이 만드는 카메라→대상 시선 회전(구도 yaw = 카메라 yaw + swing)
+      const swing = Math.atan2(latShift, Math.max(0.5, passDist * Math.cos(passPitch)));
+      const compositionBase = isNear ? anchorYaw : anchorYaw + swing;
+      if (pi === 0) bestYaw = normalizeAngle(compositionBase + (isNear ? offsets[0]! * sideSign : 0) - swing);
+      for (let oi = 0; oi < offsets.length; oi += 1) {
+        const offset = isNear ? offsets[oi]! * sideSign : offsets[oi]!;
+        const candYaw = normalizeAngle(compositionBase + offset - swing);
         const clear = measureDrawerActorClearance(
           candYaw,
           passDist,
@@ -1084,8 +1178,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           focusX,
           focusY,
           focusZ,
+          playerX,
+          playerZ,
         );
-        const behindActorPenalty = Math.abs(offset) > 1.9 ? 0.72 : 1.0;
+        // 가까운 2샷: 사령관이 옆모습(|구도각| > 1.3)이나 뒤통수(> 1.9)가 되는 후보는 감점한다.
+        const behindActorPenalty = Math.abs(offset) > 1.9 ? 0.72 : isNear && Math.abs(offset) > 1.3 ? 0.86 : 1.0;
         if (clear >= clearThreshold && behindActorPenalty === 1.0) {
           return { yaw: candYaw, dist: passDist, pitch: passPitch };
         }
@@ -2603,11 +2700,19 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         player.landSquash = Math.max(0, player.landSquash - opts.dt * 4.6);
       }
 
-      // 카메라 주시점 보간 (제독 드레스업 클로즈업 > 관전 시네마 > RTS 하늘 조망 > 구역 포커스 > RPG 2샷 대화 / 우측 드로어 좌측 삼분할 > 모닥불 불멍 > 방사형 근접 > 일반 추적/조망)
+      // 카메라 주시점 보간 (제독 드레스업 클로즈업 > 관전 시네마 > RTS 하늘 조망 > 구역 포커스 > RPG 2샷 대화 / 좌측 드로어 오른쪽 가시 영역 중심 > 모닥불 불멍 > 방사형 근접 > 일반 추적/조망)
       let desiredTargetX = opts.cameraMode === "orbit" ? orbitAnchor.x : player.x;
       let desiredTargetY = opts.cameraMode === "orbit" ? orbitAnchor.y : player.y + 1.12;
       let desiredTargetZ = opts.cameraMode === "orbit" ? orbitAnchor.z : player.z;
       const focusFraming = opts.focusFraming ?? "none";
+      {
+        const centerX = opts.focusScreenCenterX;
+        drawerScreenCenterNdc = typeof centerX === "number" && Number.isFinite(centerX)
+          ? Math.max(-0.85, Math.min(0.85, centerX))
+          : 0;
+        const aspect = opts.camera.aspect > 0 && Number.isFinite(opts.camera.aspect) ? opts.camera.aspect : 16 / 9;
+        drawerViewHalfWidthPerDist = Math.tan((opts.camera.fov * Math.PI) / 360) * aspect;
+      }
       const customizerFraming = focusFraming === "customizer";
       const cinemaFraming = focusFraming === "cinema" && opts.cinemaTarget != null;
       const pondFraming = pondFocus !== null && !overviewMode && !customizerFraming && !cinemaFraming && !player.diving;
@@ -2746,7 +2851,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         cinemaAvoidTargetYaw = null;
       }
 
-      // 우측 사령관 드로어 진입·전환 시 대화 축 우측 3/4 구도로 빼서 제독과 사령관이 좌측 열린 초원에 나란히 보이도록 정렬(우물·기둥 차폐 자동 회피), 드레스업 진입 시 제독 정면 클로즈업
+      // 사령관 드로어 진입·전환 시 대화 축 3/4 구도로 빼서 제독과 사령관이 드로어 반대편(좌측 드로어면 화면 오른쪽) 열린 초원에 나란히 보이도록 정렬(우물·기둥 차폐 자동 회피), 드레스업 진입 시 제독 정면 클로즈업
       const focusActorJumped =
         drawerFraming
         && opts.focusActorPos !== null
@@ -2803,8 +2908,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       if (focusFraming !== prevFocusFraming || focusActorJumped) {
         if (drawerFraming && opts.focusActorPos) {
           const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
+          // 가까우면 대화 축(사령관→제독) yaw, 멀면 현재 카메라 yaw를 기준으로 구도 후보를 푼다.
           const baseYaw = isNear
-            ? Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z) + 0.92
+            ? Math.atan2(player.x - opts.focusActorPos.x, player.z - opts.focusActorPos.z)
             : camYaw;
           const blendT = isNear ? 0.50 : 1.0;
           const midX = player.x + (opts.focusActorPos.x - player.x) * blendT;
@@ -2816,9 +2922,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             midY,
             midZ,
             baseYaw,
+            isNear,
             opts.focusActorPos.x,
             focusGy + 1.15,
             opts.focusActorPos.z,
+            player.x,
+            player.z,
           );
           drawerResolvedDist = resolved.dist;
           drawerResolvedPitch = resolved.pitch;
@@ -3225,13 +3334,13 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         desiredTargetY = districtFocus.y;
         desiredTargetZ = districtFocus.z;
       } else if (drawerFraming && opts.focusActorPos) {
-        // 우측 사령관 드로어 2샷 프레이밍: 실제 카메라 거리에 비례한 우측 오프셋으로 타깃을 밀어
-        // 좁은 광장에서 스프링암이 당겨져도 제독과 사령관이 좌측 55% 열린 시야에 나란히 가려짐 없이 잡히도록 배치
+        // 사령관 드로어 2샷 프레이밍: 실제 카메라 거리·FOV·화면비에 비례한 가로 오프셋으로 타깃을 밀어
+        // 좁은 광장에서 스프링암이 당겨져도 제독과 사령관이 좌측 드로어 오른쪽 가시 영역 가운데에 나란히 가려짐 없이 잡히도록 배치
         const blendT = focusDistToPlayer < 12.0 ? 0.50 : 1.0;
         const baseX = player.x + (opts.focusActorPos.x - player.x) * blendT;
         const baseZ = player.z + (opts.focusActorPos.z - player.z) * blendT;
         const baseGy = Math.max(-0.05, opts.getGroundHeight(baseX, baseZ));
-        const drawerLatShift = Math.min(1.85, Math.max(0.75, Math.min(smoothedEffDist, springArmDist) * 0.195));
+        const drawerLatShift = drawerLateralShift(Math.min(smoothedEffDist, springArmDist));
         desiredTargetX = baseX + Math.cos(camYaw) * drawerLatShift;
         desiredTargetY = baseGy + 1.05;
         desiredTargetZ = baseZ - Math.sin(camYaw) * drawerLatShift;
@@ -3737,7 +3846,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
               const midZ = player.z + (focusActor.z - player.z) * blendT;
               const midY = Math.max(-0.05, opts.getGroundHeight(midX, midZ)) + 1.05;
               const focusGy = Math.max(-0.05, opts.getGroundHeight(focusActor.x, focusActor.z));
-              const drawerLatShift = Math.min(1.85, Math.max(0.95, effDist * 0.195));
+              const drawerLatShift = drawerLateralShift(effDist);
               drawerActorBlocked = measureDrawerActorClearance(
                 effYaw,
                 effDist,
@@ -3749,6 +3858,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 focusActor.x,
                 focusGy + 1.15,
                 focusActor.z,
+                player.x,
+                player.z,
               ) < effDist * 0.85;
             }
             if (minAllowedDist < effDist * 0.78 || customizerFoliageBlocked || drawerActorBlocked) {
@@ -3756,7 +3867,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 const focusActor = opts.focusActorPos!;
                 const isNear = focusDistToPlayer > 0.25 && focusDistToPlayer < 12.0;
                 const baseYaw = isNear
-                  ? Math.atan2(player.x - focusActor.x, player.z - focusActor.z) + 0.92
+                  ? Math.atan2(player.x - focusActor.x, player.z - focusActor.z)
                   : effYaw;
                 const blendT = isNear ? 0.50 : 1.0;
                 const midX = player.x + (focusActor.x - player.x) * blendT;
@@ -3768,9 +3879,12 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                   midY,
                   midZ,
                   baseYaw,
+                  isNear,
                   focusActor.x,
                   focusGy + 1.15,
                   focusActor.z,
+                  player.x,
+                  player.z,
                 );
                 if (Math.abs(normalizeAngle(resolved.yaw - effYaw)) > 0.12 || Math.abs(resolved.dist - drawerResolvedDist) > 0.4) {
                   autoDialogueYaw = resolved.yaw;

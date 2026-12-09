@@ -63,7 +63,7 @@ export interface WorldRoundtableDrawerProps {
 }
 
 /**
- * 더 월드 우측 인월드 「합동 작전 원탁 회의」 드로어.
+ * 더 월드 좌측(사이드바 오른쪽) 풀하이트 인월드 「합동 작전 원탁 회의」 드로어.
  *
  * 사령관 작전 수첩과 동일한 `.the-world-drawer` 글래스 셸 · `useWorldDrawerResize` ·
  * `usePopupDismiss`(Esc LIFO)를 재사용하며, 실제 콘솔 `TaskforceBody` · `TaskforceDetails`를
@@ -147,7 +147,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
-      {/* 좌측 경계 드래그 리사이즈 핸들 (더블클릭으로 기본 너비 복원) */}
+      {/* 우측(월드 쪽) 경계 드래그 리사이즈 핸들 — 오른쪽으로 끌거나 → 키로 넓힘 (더블클릭으로 기본 너비 복원) */}
       <div
         role="separator"
         aria-orientation="vertical"

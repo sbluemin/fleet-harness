@@ -138,7 +138,7 @@ export interface WorldPanelModalProps {
 }
 
 /**
- * 더 월드 우측 플로팅 글래스 「사령관·지휘관 콘솔」 드로어.
+ * 더 월드 좌측(사이드바 오른쪽) 풀하이트 플로팅 글래스 「사령관·지휘관 콘솔」 드로어.
  *
  * 탭 바 없이 콘솔과 동일한 실제 사령관 대화·신경망·우측 ContextRail 카드와
  * 지휘관 플로우(`CommanderFlowConversation`)·읽기 전용 원장·우측 카드를 공유한다.
@@ -553,7 +553,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
-      {/* 좌측 경계 드래그 리사이즈 핸들 (더블클릭으로 기본 너비 복원) */}
+      {/* 우측(월드 쪽) 경계 드래그 리사이즈 핸들 — 오른쪽으로 끌거나 → 키로 넓힘 (더블클릭으로 기본 너비 복원) */}
       <div
         role="separator"
         aria-orientation="vertical"

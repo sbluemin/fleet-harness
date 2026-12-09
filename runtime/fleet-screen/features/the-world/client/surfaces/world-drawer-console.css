@@ -116,12 +116,13 @@
 .the-world-root .the-world-drawer.is-chat-mode {
   /* 사이드바 인셋을 제외한 가시 월드 폭 기준 46%로 유지해 풀블리드 캔버스에서도 이전과 같은 드로어 폭·초원 시야 확보 */
   width: clamp(480px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.46), 640px);
-  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 24px);
+  /* 좌측 시작선(max(신호등 컷아웃, 사이드바) + 여백)·우측 여백·윈도우 캡션 컷아웃을 뺀 폭까지만 쓴다. */
+  max-width: var(--world-drawer-max-width, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
 }
 
 .the-world-root .the-world-drawer.has-custom-width,
 .the-world-root .the-world-drawer.is-chat-mode.has-custom-width {
-  width: min(var(--world-drawer-width, 540px), calc(100% - var(--world-sidebar-inset, 0px) - 24px));
+  width: min(var(--world-drawer-width, 540px), var(--world-drawer-max-width, calc(100% - var(--world-sidebar-inset, 0px) - 24px)));
 }
 
 /* 사령관 드로어 인월드 목표 드릴다운 복귀 바 */
