@@ -361,12 +361,15 @@ export function createCommodoreBoardWatch(deps: CommodoreBoardWatchDeps, commodo
   };
 
 
-  // 재시작 뒤 잇지 못한 목표 — 재시작만으로는 깨우지 않고, 이어 가지 못한 목표가 있을 때만 깨운다. 감시를 세운 직후의 것도 한 번 본다.
+  // 재시작이나 턴 재기상으로 잇지 못한 목표가 있을 때만 사령관을 깨운다. 감시를 세운 직후의 것도 한 번 본다.
   if (deps.resumeFailures) {
     const failures = deps.resumeFailures;
     const report = () => {
       if (disposed) return;
-      for (const failure of failures.take(runner.commodoreId)) wake(runner, "resume-failed", { bump: true, detail: `"${failure.title}" (${failure.error})`, objectiveId: failure.objectiveId });
+      for (const failure of failures.take(runner.commodoreId)) {
+        const reason = failure.error === "commander_retry_failed" ? "the Commander's one automatic retry did not recover" : `after a Console restart: ${failure.error}`;
+        wake(runner, "resume-failed", { bump: true, detail: `"${failure.title}" (${reason})`, objectiveId: failure.objectiveId });
+      }
     };
     cleanups.push(failures.subscribe((commodoreId) => { if (commodoreId === runner.commodoreId) report(); }));
     const first = setTimeout(report, 0);

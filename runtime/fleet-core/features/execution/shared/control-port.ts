@@ -6,7 +6,8 @@ import type { ConsoleActionInput, ConsoleActionResult, ConsoleCoordinates, Conso
  */
 export interface ConsoleControlHost {
   /** 전달이 끝날 때까지(objectiveId 또는 실패) 기다린다. 실패는 코드 문자열을 message 로 던진다. 결과는 남지 않고, 같은 입력을 다시 보내면 다시 실행된다. */
-  request(input: ConsoleActionInput): Promise<ConsoleActionResult>;
+  /** Optional host-only guard is checked again immediately before chat delivery. */
+  request(input: ConsoleActionInput, canDeliver?: () => boolean): Promise<ConsoleActionResult>;
   /** 한 Objective 의 지금 관측 — 활동·생명주기·표면·마지막 산출. 모르면 null. */
   observe(objectiveId: string): ConsoleObjectiveObservation | null;
   /** 소유한 세션의 종료 snapshot. 다음 턴이 곧 시작해도 polling이 실패를 놓치지 않는다. */

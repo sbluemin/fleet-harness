@@ -181,6 +181,7 @@ ts: child.ts};
   const activity = new Map<string, "idle" | "running" | "awaiting" | "background" | "dormant">();
   const outcomes = new Map<string, "running" | "succeeded" | "completed" | "failed" | "interrupted" | "unknown">();
   const outputDetails = new Map<string, { readonly revision: number; readonly failure?: InjectedFailure; readonly report?: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnReport }>();
+  const chatGenerations = new Map<string, string>();
   const turnEndListeners = new Set<(event: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnEnd) => void>();
   // 떠 있는 세션이 init 에서 광고한 도구 — 없으면 호스트가 아직 모른다(null).
   const advertised = new Map<string, readonly string[]>();
@@ -269,6 +270,8 @@ title: input.title});
     return state ? {
       lifecycle: state === "dormant" ? "dormant" : "live",
       activity: state === "dormant" ? "idle" : state,
+      generation: chatGenerations.get(id),
+      attention: { kind: state === "awaiting" ? "permission" : "none" },
       supportedActions: ["send", ...(state === "running" ? ["interrupt"] : [])],
       ...(outcome ? { output: { status: "unavailable", outcome, ...outputDetails.get(id) } } : {}),
     } : null;
@@ -286,9 +289,11 @@ title: input.title});
     server: { origin: () => routingOrigin() ?? "http://console.invalid" },
     objectiveRecords: objectiveRecordsHost,
     consoleControl: {
-      request: async (input: ConsoleActionInput) => {
+      request: async (input: ConsoleActionInput, canDeliver?: () => boolean) => {
         if (input.kind === "send") {
+          if (canDeliver) await Promise.resolve();
           const duringSend = hostFault.duringSend; hostFault.duringSend = null; duringSend?.();
+          if (canDeliver && !canDeliver()) throw new Error("delivery_superseded");
           // 호스트 PTY 전달처럼, 보낸 순간 입력·권한 대기면 선택지를 확정하지 않도록 거절한다.
           if (activity.get(input.objectiveId!) === "awaiting") throw new Error("session_awaiting_input");
           if (hostFault.sendError) { const code = hostFault.sendError; hostFault.sendError = null; throw new Error(code); }
@@ -407,9 +412,9 @@ title: input.title});
   const objectiveFile = (objectiveId: string) => path.join(objectivesDir, objectiveId, "objective.json");
   const savedObjective = (objectiveId: string) => JSON.parse(fs.readFileSync(objectiveFile(objectiveId), "utf8")) as Saved;
   const savedIds = () => (fs.existsSync(objectivesDir) ? fs.readdirSync(objectivesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []);
-  return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, activity, outcomes, outputDetails, turnEndListeners, emitTurnEnd: (id: string) => {
+  return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, activity, outcomes, outputDetails, chatGenerations, turnEndListeners, emitTurnEnd: (id: string) => {
     const output = { status: "unavailable" as const, outcome: outcomes.get(id) ?? "unknown", ...outputDetails.get(id) };
-    for (const listener of turnEndListeners) listener({ objectiveId: id, output });
+    for (const listener of turnEndListeners) listener({ objectiveId: id, generation: chatGenerations.get(id), output });
   }, interrupted, resumed, disposedChats, disposeChatCalls, markedFresh, surfaces, hostChat, hostFault, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
 }
 
@@ -717,7 +722,75 @@ describe("Objectives contract", () => {
   });
 
 
-  // 개시한 구성원의 모델은 세션 좌표가 권위다. 고른 순간 바뀌고(일하는 중이면 그 턴 뒤), 호스트가 한 구성원을 거절해도 개시는 이어져야 한다.
+  it("continues a failed Commander once in the same chat and notifies only its Commodore if recovery fails", async () => {
+    const h = harness();
+    const { launch, store, deliveries, outputDetails, outcomes, hostFault, activity } = h;
+    const started = async (title: string) => {
+      const { id } = await launch.create({ commodoreId: "c1", theaterId: "t1", title, note: "brief" });
+      store.missionAdd(id, { text: "work" });
+      await launch.startCommander(id);
+      h.chatGenerations.set(id, `chat:${id}`);
+      return id;
+    };
+    const end = (id: string, revision: number, failure?: InjectedFailure) => {
+      outcomes.set(id, failure ? "failed" : "succeeded");
+      outputDetails.set(id, { revision, ...(failure ? { failure } : {}) });
+      h.emitTurnEnd(id);
+    };
+    const temporary: InjectedFailure = { error: "server_error", last_assistant_message: "API Error: 529 The backend is temporarily overloaded." };
+    const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const retryOf = (id: string) => deliveries.filter((entry) => entry.objectiveId === id && entry.liveOnly);
+    const first = await started("Recovers");
+    const second = await started("Fails again");
+    const missing = await started("Model missing");
+    const stopped = await started("Person stopped");
+    const approval = await started("Board approval pending");
+    const permission = await started("Tool approval pending");
+    const queued = await started("Another turn queued");
+    store.setCriteriaOpen(approval, true);
+    launch.planApplied(approval, { criteria: [{ text: "Needs approval" }] });
+    activity.set(permission, "awaiting");
+    const modelBefore = h.ctx.consoleControl!.coordinates!(first);
+    const notices: { objectiveId?: string; detail?: string }[] = [];
+    const watch = createCommodoreBoardWatch({
+      objectives: (id) => store.list(id), subscribeObjectives: () => () => {},
+      resumeFailures: { take: launch.takeResumeFailures, subscribe: launch.subscribeResumeFailures },
+    }, "c1", { automatic: () => true, wake: (code, input) => { if (code === "resume-failed" && input) notices.push(input); }, forget: () => {}, stalledChanged: () => {} });
+    try {
+      end(first, 1, temporary);
+      h.emitTurnEnd(first);
+      end(second, 1, temporary);
+      end(missing, 1, { error: "server_error", api_error: "model_not_found", last_assistant_message: "API Error: 404 model not found" });
+      end(stopped, 1, temporary);
+      await launch.stop(stopped);
+      end(approval, 1, temporary);
+      end(permission, 1, temporary);
+      await tick();
+      hostFault.duringSend = () => {
+        // Another accepted turn can even finish while the host is admitting the wake. It is not the retry.
+        end(queued, 2, { error: "invalid_request", last_assistant_message: "API Error: 400" });
+      };
+      end(queued, 1, temporary);
+      await tick();
+      const guardCheckedAtDelivery = hostFault.duringSend === null;
+      if (retryOf(first).length > 0) end(first, 2);
+      end(second, 2, temporary);
+      h.emitTurnEnd(second);
+      end(second, 3, temporary);
+      await tick();
+      const counts = [first, second, missing, stopped, approval, permission, queued].map((id) => retryOf(id).length);
+      expect({ counts, recovery: outcomes.get(first), notices: notices.length }).toEqual({ counts: [1, 1, 0, 0, 0, 0, 0], recovery: "succeeded", notices: 1 });
+      expect(guardCheckedAtDelivery).toBe(true);
+      expect(retryOf(first)[0]).toMatchObject({ text: expect.stringContaining("Do not repeat completed work"), objectiveId: first });
+      expect(retryOf(first)[0]).not.toHaveProperty("model");
+      expect(h.ctx.consoleControl!.coordinates!(first)).toEqual(modelBefore);
+      expect(notices).toEqual([expect.objectContaining({ objectiveId: second, detail: expect.stringContaining("one automatic retry did not recover") })]);
+      expect(launch.takeResumeFailures("other-owner")).toEqual([]);
+      expect(launch.takeResumeFailures("c1")).toEqual([]);
+    } finally { watch.dispose(); }
+  });
+
+  // 개시한 구성원의 모델은 세션 좌표가 권위다. 호스트가 한 구성원을 거절해도 개시는 이어져야 한다.
   it("switches a launched member's model now or after its turn and keeps one refused member from stopping the muster", async () => {
     const commodoreJudge = { model: "codex--gpt-6.2-sol", effort: "medium" };
     const { store, launch, route, objectiveRecords, objectiveRecordsHost, activity, resumed, hostFault, hostChat, surfaces, events, objectiveFile, objectivesDir } = harness(() => null, { commodoreSession: () => commodoreJudge });

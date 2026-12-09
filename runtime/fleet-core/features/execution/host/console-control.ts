@@ -109,6 +109,7 @@ interface InFlight {
   readonly caller: ConsoleCaller;
   readonly input: ConsoleActionInput;
   readonly policyId?: string;
+  readonly canDeliver?: () => boolean;
   readonly expiresAt: number;
   updatedAt: number;
   objectiveId?: string;
@@ -233,7 +234,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
    * 동작을 접수하고 전달을 시작한다. 검증 실패는 즉시 던지고, 전달의 성패는 돌려준 Promise 가 말한다.
    * 결과는 어디에도 남지 않는다 — 같은 입력을 다시 보내면 다시 실행된다. 지정 ID의 기동은 진행 중인 요청에만 합류한다.
    */
-  function accept(caller: ConsoleCaller, raw: ConsoleActionInput, policyId?: string): Promise<ConsoleActionResult> {
+  function accept(caller: ConsoleCaller, raw: ConsoleActionInput, policyId?: string, canDeliver?: () => boolean): Promise<ConsoleActionResult> {
     if (disposed) fail("console_unavailable");
     if (!callerAvailable(caller)) fail("caller_unavailable");
     if (!callerAuthorized(caller)) fail("console_use_not_authorized");
@@ -264,13 +265,13 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       }
     }
     const id = randomUUID();
-    const entry: InFlight = { caller, input, ...(policyId ? { policyId } : {}), expiresAt: now() + 15 * 60_000, updatedAt: now() };
+    const entry: InFlight = { caller, input, ...(policyId ? { policyId } : {}), ...(canDeliver ? { canDeliver } : {}), expiresAt: now() + 15 * 60_000, updatedAt: now() };
     inflight.set(id, entry);
     entry.result = Promise.resolve().then(() => dispatch(id, entry));
     return entry.result;
   }
-  function request(caller: ConsoleCaller, input: ConsoleActionInput): Promise<ConsoleActionResult> {
-    try { return accept(caller, input); }
+  function request(caller: ConsoleCaller, input: ConsoleActionInput, canDeliver?: () => boolean): Promise<ConsoleActionResult> {
+    try { return accept(caller, input, undefined, canDeliver); }
     catch (error) { return Promise.reject(error instanceof ConsoleControlError ? error : new ConsoleControlError(code(error))); }
   }
   function pausePolicy(policyId: string, lastError: string) {
@@ -283,6 +284,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       if (entry.expiresAt <= now()) fail("request_expired");
       if (!callerAvailable(entry.caller)) fail("caller_unavailable");
       if (!callerAuthorized(entry.caller)) fail("console_use_not_authorized");
+      if (entry.canDeliver && !entry.canDeliver()) fail("delivery_superseded");
       if (entry.policyId) {
         const policy = state.automations.find((a) => a.id === entry.policyId);
         if (!policy || policy.status !== "active" || Date.parse(policy.input.expiresAt) <= now()) fail("policy_paused");
