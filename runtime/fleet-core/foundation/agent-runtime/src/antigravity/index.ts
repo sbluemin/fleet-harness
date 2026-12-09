@@ -7,3 +7,4 @@ export {
   type AgyProcessSpawnRequest,
 } from "./process.js";
 export { createAntigravityRuntime, type AntigravityRuntimeOptions } from "./runtime.js";
+export { AGY_MIN_VERSION, isSupportedAgyVersion, parseAgyVersion, type AgySemver } from "./version.js";

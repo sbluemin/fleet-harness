@@ -1,7 +1,9 @@
 import os from "node:os";
 
 import {
+  isSupportedAgyVersion,
   locateAgyExecutable,
+  parseAgyVersion,
   withAgyAutoUpdateDisabled,
   type AgyExecutable,
 } from "@fleet-console/agent-runtime/antigravity";
@@ -15,25 +17,16 @@ import type {
 
 import { ANTIGRAVITY_MAX_WINDOWS, type AntigravityErrorCode } from "./antigravity-cache.js";
 
-export const ANTIGRAVITY_MIN_VERSION = "1.1.11";
 export const ANTIGRAVITY_VERSION_TIMEOUT_MS = 5_000;
 export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 15_000;
 export const ANTIGRAVITY_WSL_LIST_TIMEOUT_MS = 3_000;
 
-const MIN_VERSION_TUPLE = [1, 1, 11] as const;
 const MAX_OUTPUT_BYTES = 512 * 1024;
 const KILL_GRACE_MS = 500;
 const LABEL_MAX_LENGTH = 40;
 const SAFE_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 .+-]{0,39}$/;
 const SCOPE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const SEMVER_PATTERN = /\b(\d+)\.(\d+)\.(\d+)\b/;
 const WSL_UNC_PATTERN = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\/]+)/i;
-
-export interface AntigravitySemver {
-  readonly major: number;
-  readonly minor: number;
-  readonly patch: number;
-}
 
 export interface AntigravityCommandRunRequest {
   readonly command: string;
@@ -111,7 +104,7 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
   const versionTimeoutMs = positiveTimeout(deps.versionTimeoutMs, ANTIGRAVITY_VERSION_TIMEOUT_MS);
   const usageTimeoutMs = positiveTimeout(deps.usageTimeoutMs, ANTIGRAVITY_USAGE_TIMEOUT_MS);
 
-  // 1. Version gate: older agy (< 1.1.11) can treat `-p /usage` as a billable model prompt.
+  // 1. Version gate: Fleet runs no agy older than `AGY_MIN_VERSION` (older than 1.1.11 even treats `-p /usage` as a billable model prompt).
   const versionRun = await runCommand({
     command: executable.command,
     args: [...executable.prefixArgs, "--version"],
@@ -132,8 +125,8 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
     return errorResult("antigravity_refresh_failed");
   }
 
-  const version = parseAntigravityVersion(`${versionRun.stdout}\n${versionRun.stderr}`);
-  if (!version || !isSupportedAntigravityVersion(version)) {
+  const version = parseAgyVersion(`${versionRun.stdout}\n${versionRun.stderr}`);
+  if (!version || !isSupportedAgyVersion(version)) {
     return errorResult("antigravity_unsupported_version");
   }
 
@@ -167,23 +160,6 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
     return errorResult("antigravity_model_turn_latched");
   }
   return parsed.dto;
-}
-
-export function parseAntigravityVersion(output: string): AntigravitySemver | null {
-  const match = SEMVER_PATTERN.exec(output);
-  if (!match) return null;
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch)) return null;
-  return { major, minor, patch };
-}
-
-export function isSupportedAntigravityVersion(version: AntigravitySemver): boolean {
-  const [minMajor, minMinor, minPatch] = MIN_VERSION_TUPLE;
-  if (version.major !== minMajor) return version.major > minMajor;
-  if (version.minor !== minMinor) return version.minor > minMinor;
-  return version.patch >= minPatch;
 }
 
 export type ParsedAntigravityUsageOutcome =
