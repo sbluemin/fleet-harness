@@ -116,15 +116,8 @@ export interface CommodoreState {
   commanderSpeed?: "standard" | "fast" | "ultrafast" | undefined;
   /** 옛 저장값 — 지휘관 모델의 Fast 불리언. 읽을 때만 보존하고 `commanderSpeed`가 정본이다. */
   commanderFast?: boolean | undefined;
-  /** 사람이 고른 플러그인(`plugin@marketplace`) — 이 사령관 세션이 다음 턴부터 싣는다. 목표 세션은 `objectiveExcluded` 로 한 번 더 거른다. */
-  plugins?: string[] | undefined;
   /** 앞으로 생성되는 지휘관의 Claude Code 자동 메모리(없으면 켬). 생성 시 고정되어 새 구성원도 상속하며 기존 세션에는 소급하지 않는다. */
   autoMemoryEnabled?: boolean | undefined;
-  /**
-   * 이 사령관의 설치 중 목표 세션에 싣지 않을 id. 없거나 비어 있으면 고른 플러그인을 모두 함께 싣는다(현행).
-   * `plugins` 목록의 형태와 내용은 바꾸지 않는 옆 필드다.
-   */
-  objectiveExcluded?: string[] | undefined;
   routines?: CommodoreRoutine[] | undefined;
   /** 사람이 지운 루틴은 깨우지 않고 다음 성공한 턴에 알린다. */
   routineNotices?: { id: string; name: string }[] | undefined;
@@ -329,13 +322,13 @@ export type CommodoreEvent =
   /** fleet-memory 항목 하나가 바뀌었다 — 화면은 그 Theater 의 목록을 다시 읽는다. */
   | { readonly op: "memory"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly change: "save" | "update" | "verify" | "delete"; readonly ref: string }
   /**
-   * 전역 설치 목록이 바뀌었다 — 사령관마다 한 건씩 난다. 사령관 `state`는 그대로다. 하단 알약과 플러그인 팔레트는
+   * Fleet 플러그인 설치 목록이 바뀌었다 — 사령관마다 한 건씩 난다. 사령관 `state`는 그대로다. 하단 알약과 플러그인 팔레트는
    * 전역 목록 읽기(`commodore/plugins/global/list`)를 다시 읽는다. 사령관이 없어 바뀐 목록을 받을 곳이 없으면
    * 사건 없이 지나간다(목록 읽기가 진실이다).
    */
   | { readonly op: "global-plugins"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly plugins: readonly string[] };
 
-export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "plugins" | "auto-memory" | "plugin-reach" | "routines" | "language" | "run" | "clear" | "asks";
+export type CommodoreStateChange = "order" | "created" | "theaters" | "alias" | "description" | "coordinates" | "commander" | "auto-memory" | "routines" | "language" | "run" | "clear" | "asks";
 
 export interface CommodoreStateView {
   /** 보드 어댑터의 실행 가능 여부. */

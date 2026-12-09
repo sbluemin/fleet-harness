@@ -1,7 +1,5 @@
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
-import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
 import { modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
-import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
 import type { CommodoreToolTheater } from "./tools.js";
@@ -47,9 +45,11 @@ export interface CommodoreSessionOptions {
   readonly boardTools: readonly ConsoleMcpTool[];
   /** 호스트가 사령관 세션에만 싣는 Gateway 도구 묶음(`fleet-ai-gateway`). 없으면 싣지 않는다. */
   readonly gatewayTools?: AgentToolGroup;
-  /** 호스트가 이 사령관에 묶어 준 플러그인 MCP 서버(`ctx.host.admiralMcp.bindCommodore`) — 서버 이름 그대로 도구 그룹이 된다. */
-  /** 세션을 여는 순간 이 사령관이 고른 플러그인 — 로컬 경로와 호스트가 대신 여는 MCP 선언. */
-  readonly plugins?: () => readonly ResolvedPlugin[];
+  /**
+   * 세션을 여는 순간의 Fleet 플러그인 키(`${VAR}`) — 세션 프로세스 환경에만 얹는다. 플러그인 자체는 CLI 가 사람의 실제 홈에서
+   * 싣는다(이 세션이 플러그인 경로·MCP 선언을 따로 넘기지 않는다).
+   */
+  readonly pluginEnv?: () => Readonly<Record<string, string>>;
   /** 이 Theater 의 목표 — 사람에게 묻는 질문이 가리킬 목표를 확인한다. */
   readonly objective?: (objectiveId: string) => { readonly id: string; readonly title: string } | null;
   /** 턴 중 라이브 사건 — 저장하지 않고 방송만 한다. */
@@ -325,35 +325,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
-    // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
-    // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
-    const selected = options.plugins?.() ?? [];
-    const servers: Record<string, ClaudeGatewayExternalMcpServer> = {};
-    // 이름이 같은 플러그인(마켓플레이스만 다름)이나 도구 이름으로 정규화해 겹치는 서버는 먼저 고른 쪽만 싣는다 — 목표 세션의 자식도 같다.
-    // 서버 이름은 목표 세션의 자식이 같은 플러그인에 붙이는 `plugin:<플러그인>:<서버>` 그대로라 OAuth 토큰을 함께 쓴다.
-    // 키는 선언에 펼치지 않고 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
-    const taken = new Set<string>();
-    for (const plugin of selected) for (const [name, config] of Object.entries(plugin.mcpServers)) {
-      const prefix = name.replace(/[^a-zA-Z0-9_-]/g, "_");
-      if (taken.has(prefix)) continue;
-      taken.add(prefix);
-      servers[name] = config;
-    }
-    const env = { ...mergePluginEnv(selected), ...(options.coordinates.speed ? modelSpeedLaunchEnv(process.env, options.coordinates.speed) : {}) };
-    const plugins = selected.map((plugin) => ({ path: plugin.path, skipMcp: true }));
-    const fleetPluginMcpServers = selected.flatMap((plugin) => {
-      const prefix = `plugin:${plugin.name}:`;
-      return Object.keys(plugin.mcpServers).map((name) => ({
-        plugin: plugin.name,
-        server: name.startsWith(prefix) ? name.slice(prefix.length) : name,
-        name,
-      }));
-    });
-    const contextProvenance = {
-      fleetPlugins: selected.map((plugin) => plugin.name),
-      fleetPluginDirs: selected.map((plugin) => plugin.path),
-      fleetPluginMcpServers,
-    };
+    // 사용자 설정·훅·스킬·플러그인(Fleet 에서 설치한 것 포함)은 CLI 가 자기 홈에서 직접 읽는다. 키만 자식 환경에 얹는다 — 자식이 `${VAR}`를 펼친다.
+    const env = { ...(options.pluginEnv?.() ?? {}), ...(options.coordinates.speed ? modelSpeedLaunchEnv(process.env, options.coordinates.speed) : {}) };
     const created = await options.agent.createSession({
       model: options.coordinates.model,
       // 라벨과 UUID 앞부분으로 세션 이름을 만든다. provider 세션 id와는 별개다.
@@ -367,7 +340,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       settlement: "result",
       cwd: options.cwd,
       ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
-      workspace: { additionalDirectories: roots, ...(Object.keys(servers).length ? { mcpServers: servers } : {}), ...(Object.keys(env).length ? { env } : {}), ...(plugins.length ? { plugins } : {}), contextProvenance },
+      workspace: { additionalDirectories: roots, ...(Object.keys(env).length ? { env } : {}) },
       tools: {
         builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"],
         browser: { scopeId: `commodore:${options.commodoreId}` },

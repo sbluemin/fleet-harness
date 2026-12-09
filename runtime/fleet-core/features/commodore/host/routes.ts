@@ -25,9 +25,8 @@ import { z } from "zod";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
 
 import { CommodoreStoreError, safeErrorCode } from "./errors.js";
-import { effectiveCommodorePlugins, MAX_COMMODORE_PLUGINS } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import type { EffectiveCommodorePluginsView, GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
-import { commodorePluginSetSchema, effectivePluginsQuerySchema, globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
+import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { globalPluginSetSchema, marketplaceAddSchema, marketplaceEnableSchema, marketplaceIconQuerySchema, marketplaceNameRefSchema, marketplaceUpdateSchema, pluginAuthActionSchema, pluginAuthCallbackSchema, pluginAuthStatusSchema, pluginIconQuerySchema, pluginInspectSchema, pluginKeySetSchema, pluginUpdateSchema } from "./schemas/plugins.js";
 import { decisionAnswersSchema } from "./schemas/questions.js";
 import type { CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
@@ -59,12 +58,10 @@ export interface CommodoreRouteHooks {
   readonly plugins?: import("./plugins.js").CommodorePlugins;
   /** 플러그인 MCP 인증. 없으면 인증 라우트는 commodore_unavailable 로 거절한다. */
   readonly pluginAuth?: import("./plugin-auth.js").CommodorePluginAuth;
-  /** 키·토큰이 바뀐 플러그인 — 그 플러그인을 고른 사령관의 다음 턴이 새 세션으로 이어진다. */
+  /** 키·토큰이 바뀐 Fleet 플러그인 — 모든 사령관의 다음 턴이 새 세션으로 이어진다. */
   readonly pluginsChanged?: (pluginIds: readonly string[]) => void;
-  /** 전역 설치 목록이 바뀌었다 — 모든 사령관의 다음 턴이 새 세션으로 이어지고 `global-plugins` 사건이 난다. */
+  /** Fleet 설치 목록이나 홈 설치가 바뀌었다 — 모든 사령관의 다음 턴이 새 세션으로 이어지고 `global-plugins` 사건이 난다. */
   readonly globalPluginsChanged?: (plugins: readonly string[]) => void;
-  /** 전역 토글만 바뀌었다 — 사령관 세션은 그대로 두고 `global-plugins` 사건만 낸다. 목표 세션은 다음 실행부터 받는다. */
-  readonly globalPluginReachChanged?: () => void;
   readonly deletion?: ReturnType<typeof import("./deletion.js").createCommodoreDeletion>;
   readonly assertWritable?: (commodoreId: string) => void;
   readonly create?: (alias: string) => string;
@@ -173,30 +170,10 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     if (!state) throw new CommodoreStoreError("theater_unavailable");
     return state;
   };
-  /**
-   * 전역 목록 읽기 — 그 id를 직접 설치한 사령관과 함께. 파일 경로는 싣지 않는다. `installedBy`는 사령관이 직접
-   * 설치한 모든 플러그인 id를 가리킨다(전역 팔레트의 카탈로그 힌트가 읽는다). `state`(change `plugins`)와
-   * `global-plugins` 사건이 오면 다시 읽는다.
-   */
-  const globalView = (): GlobalPluginsView => {
-    const list = plugins().listGlobal();
-    const installedBy: Record<string, { readonly commodoreId: string; readonly alias?: string }[]> = {};
-    for (const commodoreId of store.availableCommodores()) {
-      const state = store.read(commodoreId);
-      if (!state?.plugins?.length) continue;
-      for (const pluginId of state.plugins) {
-        const rows = installedBy[pluginId] ??= [];
-        rows.push(state.alias ? { commodoreId, alias: state.alias } : { commodoreId });
-      }
-    }
-    return { plugins: list, objectiveExcluded: plugins().listGlobalExcluded(), installedBy };
-  };
-  /** 그 사령관의 실제 로드 id — 전역 먼저, 대체된 사령관 항목은 뺀다. 모든 적재 지점이 같은 계산을 쓴다. */
-  const effectiveIds = (commodoreId: string): readonly string[] =>
-    effectiveCommodorePlugins(plugins().listGlobal(), read(commodoreId).plugins ?? []).effective;
-  /** 플러그인 MCP 인증·키 범위 — 사령관 id 가 있으면 그 사령관의 실제 로드 목록, 없으면 전역 설치 목록이다. */
-  const authScope = (commodoreId: string | undefined): { readonly key: string; readonly ids: readonly string[] } =>
-    commodoreId ? { key: `c:${commodoreId}`, ids: effectiveIds(commodoreId) } : { key: "global", ids: plugins().listGlobal() };
+  /** Fleet 설치 목록 읽기. 파일 경로는 싣지 않는다. `global-plugins` 사건이 오면 다시 읽는다. */
+  const globalView = (): GlobalPluginsView => ({ plugins: plugins().listGlobal() });
+  /** 플러그인 MCP 인증·키 범위 — Fleet 설치 목록 전체다(모든 세션이 같은 홈 설치를 싣는다). */
+  const authScope = (): { readonly key: string; readonly ids: readonly string[] } => ({ key: "global", ids: plugins().listGlobal() });
 
   const imageQuery = z.object({ commodoreId: ids, messageId: z.string().refine(validCommodoreImageId), attachmentId: z.string().refine(validCommodoreImageId) }).strict();
   const image: RouteHandler = ({ req, res }) => {
@@ -306,60 +283,19 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     })) },
     { name: "commodore/marketplaces/enable", method: "POST", summary: "Turn a marketplace on or off; off hides its plugins and blocks new installs, installed ones stay.", handler: json(marketplaceEnableSchema, ({ name, enabled }) => plugins().enable(name, enabled)) },
     { name: "commodore/marketplaces/remove", method: "POST", summary: "Remove a custom marketplace; presets can only be turned off.", handler: json(marketplaceNameRefSchema, ({ name }) => plugins().remove(name)) },
-    { name: "commodore/plugins/inspect", method: "POST", summary: "Fetch a plugin into Console's plugin home and report its components and the commands it would run.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().inspect(pluginId) })) },
+    { name: "commodore/plugins/inspect", method: "POST", summary: "Fetch a plugin into Console's preview cache (never loaded by any session) and report its components and the commands it would run; one already in the person's Claude home is read from there.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().inspect(pluginId) })) },
     { name: "commodore/plugins/detail", method: "POST", summary: "Read a plugin's component names, run commands and README from inside its folder without executing plugin code.", handler: json(pluginInspectSchema, async ({ pluginId }) => ({ plugin: await plugins().detail(pluginId) })) },
-    { name: "commodore/plugins/set", method: "POST", summary: "Install or remove a plugin for one Commodore, or set whether its objectives' sessions load it. A reach-only change does not replace the Commodore session.", handler: json(commodorePluginSetSchema, async ({ commodoreId, pluginId, installed, trusted, forObjectives }) => {
-      const selected = () => read(commodoreId).plugins ?? [];
-      // 설치 여부가 그대로인 토글은 받지도, plugins 목록을 다시 쓰지도 않는다.
-      if (forObjectives !== undefined && installed === selected().includes(pluginId)) {
-        if (!installed) throw new CommodoreStoreError("plugin_not_found");
-        return view(commodoreId, store.setPluginReach(commodoreId, pluginId, forObjectives));
-      }
+    { name: "commodore/plugins/global/list", method: "POST", summary: "Read the plugins installed from Fleet.", handler: json(z.object({}).strict(), () => globalView(), false) },
+    { name: "commodore/plugins/global/set", method: "POST", summary: "Install a plugin into the person's Claude and agy homes with their plugin commands, or uninstall it from both. Every Commodore, Commander and member session and the terminal CLIs load it from those homes.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted }) => {
+      // 목록이 그대로여도 홈이 바뀌었을 수 있다(목록에 있던 것을 다시 설치·삭제) — 그때도 다음 턴을 새 세션으로 연다.
       if (installed) {
-        const before = selected();
-        if (!before.includes(pluginId) && before.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
-        await plugins().prepareInstall(pluginId, trusted === true);
-        // 받는 동안 같은 사령관의 다른 설치·제거가 끝났을 수 있다 — 저장 직전의 목록에 더한다.
-        const latest = selected();
-        if (!latest.includes(pluginId) && latest.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
-        store.setPlugins(commodoreId, [...latest, pluginId]);
+        const next = await plugins().install(pluginId, trusted === true);
+        if (next.changed || next.result.claude === "installed") hooks.globalPluginsChanged?.(next.plugins);
       } else {
-        store.setPlugins(commodoreId, selected().filter((id) => id !== pluginId));
-      }
-      if (forObjectives !== undefined && selected().includes(pluginId)) store.setPluginReach(commodoreId, pluginId, forObjectives);
-      return view(commodoreId, read(commodoreId));
-    }) },
-    { name: "commodore/plugins/global/list", method: "POST", summary: "Read the global plugin installs with the Commodores that installed each id directly.", handler: json(z.object({}).strict(), () => globalView(), false) },
-    { name: "commodore/plugins/global/set", method: "POST", summary: "Install or remove a global plugin, or set whether objective sessions load it. A reach-only change does not replace Commodore sessions.", handler: json(globalPluginSetSchema, async ({ pluginId, installed, trusted, forObjectives }) => {
-      const installedNow = plugins().listGlobal().includes(pluginId);
-      if (forObjectives !== undefined && installed === installedNow) {
-        if (!installed) throw new CommodoreStoreError("plugin_not_found");
-        const reach = plugins().setGlobalObjective(pluginId, forObjectives);
-        if (reach.changed) hooks.globalPluginReachChanged?.();
-        return globalView();
-      }
-      if (installed) {
-        const before = plugins().listGlobal();
-        if (!before.includes(pluginId) && before.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
-        await plugins().prepareInstall(pluginId, trusted === true);
-        // 받는 동안 다른 전역 설치·제거가 끝났을 수 있다 — 저장 직전의 목록에 더한다.
-        const latest = plugins().listGlobal();
-        if (!latest.includes(pluginId) && latest.length >= MAX_COMMODORE_PLUGINS) throw new CommodoreStoreError("limit");
-      }
-      const next = plugins().setGlobal(pluginId, installed);
-      // 목록이 그대로면 쓰지도 알리지도 않았다 — 세션을 헛되이 교체하지 않는다.
-      if (next.changed) hooks.globalPluginsChanged?.(next.plugins);
-      if (forObjectives !== undefined && plugins().listGlobal().includes(pluginId)) {
-        const reach = plugins().setGlobalObjective(pluginId, forObjectives);
-        if (reach.changed) hooks.globalPluginReachChanged?.();
+        const next = await plugins().uninstall(pluginId);
+        hooks.globalPluginsChanged?.(next.plugins);
       }
       return globalView();
-    }, false) },
-    { name: "commodore/plugins/effective", method: "POST", summary: "Read one Commodore's actual plugin load: the global list, the effective ids, and the replaced entries.", handler: json(effectivePluginsQuerySchema, ({ commodoreId }): EffectiveCommodorePluginsView => {
-      const state = read(commodoreId);
-      const global = plugins().listGlobal();
-      const { effective, replaced } = effectiveCommodorePlugins(global, state.plugins ?? []);
-      return { global, effective, replaced };
     }, false) },
     { name: "commodore/plugins/update", method: "POST", summary: "Update one plugin with the Claude Code CLI; applies from its next session and reports the old and new versions with the refreshed catalog.", handler: json(pluginUpdateSchema, async ({ pluginId, trusted, version, runs }) => {
       const result = await plugins().updatePlugin(pluginId, trusted === true, version, runs);
@@ -368,21 +304,21 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       hooks.pluginsChanged?.([pluginId]);
       return result;
     }, false) },
-    { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether global or Commodore plugin MCP servers need a sign-in or a key; checks through a Claude Code child that sends no model turn.", handler: json(pluginAuthStatusSchema, ({ commodoreId, refresh }) => {
-      const { key, ids } = authScope(commodoreId);
+    { name: "commodore/plugins/auth/status", method: "POST", summary: "Read whether Fleet plugin MCP servers need a sign-in or a key; checks through a Claude Code child that sends no model turn.", handler: json(pluginAuthStatusSchema, ({ refresh }) => {
+      const { key, ids } = authScope();
       return pluginAuth().status(key, ids, refresh === true);
     }, false) },
-    { name: "commodore/plugins/auth/action", method: "POST", summary: "Start, cancel or clear Claude Code's MCP OAuth sign-in for one global or Commodore plugin server; start returns the address to open in a browser.", handler: json(pluginAuthActionSchema, async ({ commodoreId, pluginId, server, action }) => {
-      const { key, ids } = authScope(commodoreId);
+    { name: "commodore/plugins/auth/action", method: "POST", summary: "Start, cancel or clear Claude Code's MCP OAuth sign-in for one Fleet plugin server; start returns the address to open in a browser.", handler: json(pluginAuthActionSchema, async ({ pluginId, server, action }) => {
+      const { key, ids } = authScope();
       if (action === "start") return await pluginAuth().start(key, ids, pluginId, server);
       return { view: action === "cancel" ? await pluginAuth().cancel(key, ids, pluginId, server) : await pluginAuth().clear(key, ids, pluginId, server) };
     }, false) },
-    { name: "commodore/plugins/auth/callback", method: "POST", summary: "Hand an OAuth callback address copied from another device's browser to the sign-in waiting on this computer.", handler: json(pluginAuthCallbackSchema, async ({ commodoreId, pluginId, server, callbackUrl }) => {
-      const { key, ids } = authScope(commodoreId);
+    { name: "commodore/plugins/auth/callback", method: "POST", summary: "Hand an OAuth callback address copied from another device's browser to the sign-in waiting on this computer.", handler: json(pluginAuthCallbackSchema, async ({ pluginId, server, callbackUrl }) => {
+      const { key, ids } = authScope();
       return { view: await pluginAuth().callback(key, ids, pluginId, server, callbackUrl) };
     }, false) },
-    { name: "commodore/plugins/key", method: "POST", summary: "Store or clear a key a plugin's MCP declaration asks for with ${VAR}; the value is never returned.", handler: json(pluginKeySetSchema, async ({ commodoreId, pluginId, name, value }) => {
-      const { key, ids } = authScope(commodoreId);
+    { name: "commodore/plugins/key", method: "POST", summary: "Store or clear a key a plugin's MCP declaration asks for with ${VAR}; the value is never returned.", handler: json(pluginKeySetSchema, async ({ pluginId, name, value }) => {
+      const { key, ids } = authScope();
       if (!ids.includes(pluginId)) throw new CommodoreStoreError("plugin_not_found");
       plugins().setKey(pluginId, name, value);
       pluginAuth().invalidate();

@@ -3,7 +3,7 @@ import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-con
 import { contextBreakdownOf, type ContextProvenance } from "./context-breakdown.js";
 import { CLAUDE_AUTO_COMPACT_RESERVE, claudeGatewayModelPolicy, compactThresholdTokens, findGatewayModel, type CompactCeiling } from "@fleet-console/ai-gateway";
 import path from "node:path";
-import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@fleet-console/agent-runtime/claude";
+import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
 import { FLEET_BROWSER_MCP_SERVER, type BrowserPluginConnection, type BrowserPluginOptions } from "../../../browser/host/mcp.js";
 import { FLEET_COMPUTER_USE_MCP_SERVER, type ComputerUsePluginConnection, type ComputerUsePluginOptions } from "../../../computer-use/host/mcp.js";
@@ -43,8 +43,6 @@ export interface AgentWorkspace {
    * 선언은 자리표시를 그대로 둔다. 실행 환경을 바꾸는 이름(PATH·CLAUDE_* 등)은 호출자가 걸러서 넘긴다.
    */
   readonly env?: Readonly<Record<string, string>>;
-  /** 사람이 고른 로컬 플러그인 디렉터리. 세션을 여는 순간의 목록이고, 바뀌면 다음 세션부터 실린다. */
-  readonly plugins?: readonly ClaudeGatewayLocalPlugin[];
   /** 컨텍스트 창 MCP·스킬 출처 분류용 메타(서버 전용, 브라우저 미전송). */
   readonly contextProvenance?: ContextProvenance;
 }
@@ -356,8 +354,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           embeddedServers,
           ...(options.workspace?.mcpServers ? { externalMcpServers: options.workspace.mcpServers } : {}),
           ...(options.workspace?.env ? { env: options.workspace.env } : {}),
-          // 추가 폴더의 스킬은 여기서 감싸지 않는다. 사람이 고른 플러그인만 싣는다.
-          ...(options.workspace?.plugins?.length ? { plugins: options.workspace.plugins } : {}),
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
       };

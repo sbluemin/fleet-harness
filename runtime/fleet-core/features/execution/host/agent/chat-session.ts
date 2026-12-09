@@ -2497,7 +2497,6 @@ class AgentChatSession {
       window ? window.unproject : undefined,
       {
         ...(this.fleetMcpServers?.length ? { fleetMcpServers: this.fleetMcpServers.map((server) => server.name) } : {}),
-        ...(this.claudeSession?.pluginDirs?.length ? { fleetPluginDirs: this.claudeSession.pluginDirs } : {}),
         claudeHomeDir: this.seed.claudeConfigDir,
         ...(this.seed.additionalDirectories?.length ? { theaterDirs: this.seed.additionalDirectories } : {}),
         cwd: this.seed.cwd,
@@ -2749,7 +2748,6 @@ class AgentChatSession {
                   return [] as readonly ServedMcpServer[];
                 }),
                 ...(policy.pluginEnv ? { env: policy.pluginEnv } : {}),
-                ...(policy.sdk?.request?.plugins?.length ? { plugins: policy.sdk.request.plugins } : {}),
                 ...(this.seed.additionalDirectories === undefined ? {} : { additionalDirectories: this.seed.additionalDirectories }),
               }),
               disallowedTools: this.seed.resolveAdditionalDisallowedTools?.() ?? [],

@@ -24,12 +24,11 @@ export async function startConsoleExecution(
   quotaStorage: import("../../../features/quota/host/storage.js").QuotaSettingsHost,
   commodoreLaunch: {
     readonly commodoreSystemPrompts: CommodoreSystemPromptService;
-    readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
-    readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
+    readonly fleetPluginEnv?: () => Readonly<Record<string, string>>;
     readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
   },
 ) {
-  const { commodoreSystemPrompts, commodorePluginDirs, commodorePluginEnv, commodoreAutoMemoryEnabled } = commodoreLaunch;
+  const { commodoreSystemPrompts, fleetPluginEnv, commodoreAutoMemoryEnabled } = commodoreLaunch;
   const agentCliPaths = createAgentCliPathStore(ctx.dataDir);
   // 런치·채팅·플러그인 에이전트가 같은 실행 파일을 쓰도록 한 자리에서 푼다. Windows cmd shim은 SDK가 직접 못 띄운다.
   const resolveClaudeExecutable = async (): Promise<string | undefined> => {
@@ -90,8 +89,7 @@ export async function startConsoleExecution(
     organize,
     agentOptionsService: ctx.agentOptions,
     commodoreSystemPrompts,
-    ...(commodorePluginDirs ? { commodorePluginDirs } : {}),
-    ...(commodorePluginEnv ? { commodorePluginEnv } : {}),
+    ...(fleetPluginEnv ? { fleetPluginEnv } : {}),
     ...(commodoreAutoMemoryEnabled ? { commodoreAutoMemoryEnabled } : {}),
     readAiGatewaySettings: aiGatewayStore.read,
     readProviderStatuses,

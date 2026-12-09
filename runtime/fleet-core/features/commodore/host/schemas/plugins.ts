@@ -1,6 +1,5 @@
 import { z } from "zod";
 import {
-  MAX_COMMODORE_PLUGINS,
   MAX_GLOBAL_PLUGINS,
   MAX_MARKETPLACE_REF,
   MAX_MARKETPLACE_SOURCE,
@@ -15,8 +14,7 @@ export const pluginIdSchema = z.string().max(256).refine((value) => {
   const at = value.lastIndexOf("@");
   return at > 0 && segment.test(value.slice(0, at)) && segment.test(value.slice(at + 1));
 });
-export const commodorePluginsSchema = z.array(pluginIdSchema).max(MAX_COMMODORE_PLUGINS);
-/** 전역 설치 목록 — `commodore-plugins/global.json`의 `plugins`. 순서를 유지한다. */
+/** Fleet 설치 목록 — `commodore-plugins/global.json`의 `plugins`. 순서를 유지한다. */
 export const globalPluginsSchema = z.array(pluginIdSchema).max(MAX_GLOBAL_PLUGINS);
 
 export const pluginIconQuerySchema = z.object({ pluginId: pluginIdSchema }).strict();
@@ -36,34 +34,21 @@ export const pluginInspectSchema = z.object({ pluginId: pluginIdSchema }).strict
  */
 const pluginRunSchema = z.object({ kind: z.enum(["hook", "mcp"]), label: z.string(), command: z.string() }).strict();
 export const pluginUpdateSchema = z.object({ pluginId: pluginIdSchema, trusted: z.boolean().optional(), version: z.string().min(1).max(128).optional(), runs: z.array(pluginRunSchema).optional() }).strict();
-export const commodorePluginSetSchema = z.object({
-  commodoreId: z.string().min(1).max(128),
-  pluginId: pluginIdSchema,
-  installed: z.boolean(),
-  trusted: z.boolean().optional(),
-  /** 목표의 지휘관·구성원 세션에도 실을지. 없으면 토글을 바꾸지 않는다. */
-  forObjectives: z.boolean().optional(),
-}).strict();
-/** 전역 설치·제거 — 사령관 설치와 같은 받기·신뢰를 거친다. 목록이 그대로면 쓰지 않는다. */
+/** Fleet 설치·제거 — 설치는 신뢰 확인 뒤 실제 Claude·agy 홈에 CLI 명령으로 한다. 목록이 그대로면 쓰지 않는다. */
 export const globalPluginSetSchema = z.object({
   pluginId: pluginIdSchema,
   installed: z.boolean(),
   trusted: z.boolean().optional(),
-  /** 목표의 지휘관·구성원 세션에도 실을지. 없으면 토글을 바꾸지 않는다. */
-  forObjectives: z.boolean().optional(),
 }).strict();
-/** 그 사령관의 실제 로드 목록 읽기 — 전역과 대체됨을 함께 준다. */
-export const effectivePluginsQuerySchema = z.object({ commodoreId: z.string().min(1).max(128) }).strict();
 
-const commodoreIdSchema = z.string().min(1).max(128);
 const pluginServerSchema = z.string().regex(segment);
 /** 플러그인 키 이름 — `${NAME}`의 NAME. */
 export const pluginKeyNameSchema = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/);
-/** `commodoreId`를 생략하면 전역 설치 목록을 대상으로 인증·키를 읽고 조작한다. */
-export const pluginAuthStatusSchema = z.object({ commodoreId: commodoreIdSchema.optional(), refresh: z.boolean().optional() }).strict();
-export const pluginAuthActionSchema = z.object({ commodoreId: commodoreIdSchema.optional(), pluginId: pluginIdSchema, server: pluginServerSchema, action: z.enum(["start", "cancel", "clear"]) }).strict();
-export const pluginAuthCallbackSchema = z.object({ commodoreId: commodoreIdSchema.optional(), pluginId: pluginIdSchema, server: pluginServerSchema, callbackUrl: z.string().min(1).max(4_096) }).strict();
-export const pluginKeySetSchema = z.object({ commodoreId: commodoreIdSchema.optional(), pluginId: pluginIdSchema, name: pluginKeyNameSchema, value: z.string().max(MAX_PLUGIN_KEY_LENGTH).nullable() }).strict();
+/** 인증·키는 Fleet 설치 목록 전체가 대상이다. */
+export const pluginAuthStatusSchema = z.object({ refresh: z.boolean().optional() }).strict();
+export const pluginAuthActionSchema = z.object({ pluginId: pluginIdSchema, server: pluginServerSchema, action: z.enum(["start", "cancel", "clear"]) }).strict();
+export const pluginAuthCallbackSchema = z.object({ pluginId: pluginIdSchema, server: pluginServerSchema, callbackUrl: z.string().min(1).max(4_096) }).strict();
+export const pluginKeySetSchema = z.object({ pluginId: pluginIdSchema, name: pluginKeyNameSchema, value: z.string().max(MAX_PLUGIN_KEY_LENGTH).nullable() }).strict();
 
 type AssertSame<SchemaOut, Protocol> = [SchemaOut] extends [Protocol]
   ? [Protocol] extends [SchemaOut] ? true : never

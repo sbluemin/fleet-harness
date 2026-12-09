@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import type { OwnedProcessPort } from "@fleet-console/process";
+import { withAgyAutoUpdateDisabled } from "@fleet-console/agent-runtime/antigravity";
 import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 
 import { inside, staysInside } from "./contained-path.js";
@@ -31,33 +33,35 @@ import { pluginIdSchema } from "./schemas/plugins.js";
 import { httpUrl } from "@fleet-console/protocol/features/commodore/shared/url";
 
 /**
- * 사령관 플러그인 등록부 — Console 데이터의 Fleet 전용 Claude 홈 하나를 소유한다.
+ * Fleet 플러그인 — 마켓플레이스 등록부와 미리보기 캐시는 Console 데이터에, 설치는 사람의 실제 Claude·agy 홈에 둔다.
  *
  * ```
- * <root>/registry.json   마켓플레이스 목록(기본 제공·커스텀, 켜짐·상태)과 신뢰한 플러그인 버전 — Fleet 의 진실
- * <root>/claude/          `claude plugin …` 이 쓰는 CLAUDE_CONFIG_DIR(known_marketplaces·installed_plugins·cache)
- * <root>/loaded/          marketplace.json 이 구성 요소를 선언하는(strict:false) 플러그인의 자립 사본
+ * <root>/registry.json         마켓플레이스 목록(기본 제공·커스텀, 켜짐·상태)과 신뢰한 플러그인 버전 — Fleet 의 진실
+ * <root>/global.json           Fleet 에서 설치한 플러그인 목록(`plugin@marketplace`) — 키·인증·agy 미러의 범위
+ * <root>/claude/               미리보기·신뢰 확인 캐시(CLAUDE_CONFIG_DIR) — 카탈로그와 설치 전 실행 명령 읽기 전용
+ * <root>/home-migration.json   옛 격리 설치본을 실제 홈으로 옮긴 기록
  * ```
  *
- * 받기·설치는 Claude Code CLI 에 맡긴다(github·git·URL 출처, 인증, 캐시). 사용자 `~/.claude` 는 읽지도 쓰지도 않는다.
- * 세션은 설치본 경로를 로컬 플러그인으로 싣는다. strict:false 플러그인은 설치본에 plugin.json 이 없어 로컬로 실으면
- * 구성 요소가 비므로(CLI 2.1.310 실측) 사본을 만들고 marketplace 항목의 구성 요소 선언을 plugin.json 으로 옮긴다.
- * Console 프로세스는 플러그인 코드를 실행하지 않는다 — 싣는 쪽은 언제나 세션의 Claude 자식이다.
+ * 미리보기 캐시는 어느 세션·키·인증 경로도 싣지 않는다. 설치·삭제·업데이트는 `claude plugin …`·`agy plugin …` 명령에만 맡기고,
+ * 그 자식은 Console 환경을 그대로 물려받아 사람의 실제 홈(`CLAUDE_CONFIG_DIR` 또는 `~/.claude`, agy 는 `~/.gemini`)을 쓴다.
+ * Fleet 은 실제 홈의 파일을 읽기만 하고 쓰지 않는다. 각 CLI 가 자기 홈에서 플러그인을 직접 싣는다 — 사령관·지휘관·구성원
+ * 세션과 사람의 터미널 모두. agy 에는 Claude 가 설치한 폴더를 `agy plugin install <폴더>` 로 하나씩 넘긴다. plugin.json 이
+ * 없는(marketplace 항목이 구성 요소를 선언하는 strict:false) 플러그인은 agy 가 받지 못해 건너뛴다.
+ * Console 프로세스는 플러그인 코드를 실행하지 않는다.
  */
 
 export interface CommodorePluginsOptions {
   /** `<consoleDataDir>/commodore-plugins`. */
   readonly root: string;
   readonly executable: () => Promise<string>;
+  /** 설치된 agy — 없으면 agy 쪽 설치·삭제를 건너뛴다. Windows cmd shim 이면 `prefixArgs`. */
+  readonly agy?: () => Promise<{ readonly command: string; readonly prefixArgs?: readonly string[] } | undefined>;
   readonly processes?: OwnedProcessPort;
   readonly now?: () => number;
-  /** 자식에게 줄 기반 환경. 생략하면 Console 프로세스 환경이다. */
+  /** 자식에게 줄 기반 환경. 생략하면 Console 프로세스 환경이다. 실제 홈 위치도 이 환경으로 읽는다. */
   readonly env?: () => NodeJS.ProcessEnv;
-  /**
-   * 사령관 state.json 의 `plugins`(`plugin@marketplace`)를 모두 모은 것. 기본 제공의 처음 켜짐을 한 번 정할 때만 읽는다.
-   * 미리보기(inspect)로 Fleet 홈에 받아 둔 플러그인은 여기 없다. 생략하면 고른 플러그인이 없는 것으로 친다.
-   */
-  readonly selectedPlugins?: () => readonly string[];
+  /** 실제 홈 경로 표기를 고를 플랫폼(테스트 주입용). 생략하면 이 프로세스의 플랫폼이다. */
+  readonly platform?: NodeJS.Platform;
   /**
    * GitHub owner 아바타를 가져오는 함수(테스트 주입용). 생략하면 고정 호스트(`github.com`·`avatars.githubusercontent.com`)에서만
    * 안전하게 읽는다.
@@ -65,28 +69,30 @@ export interface CommodorePluginsOptions {
   readonly fetchAvatar?: (owner: string) => Promise<{ readonly bytes: Buffer; readonly mime: string } | null>;
 }
 
+/**
+ * 사람의 실제 Claude 홈 설정 폴더 — 터미널의 Claude Code 와 Fleet 세션이 쓰는 그 홈이다. `CLAUDE_CONFIG_DIR` 가 있으면
+ * 그것, 없으면 OS 홈(Windows 는 `%USERPROFILE%`, 그 밖은 `$HOME`)의 `.claude`.
+ */
+export function realClaudeConfigDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  const configured = env.CLAUDE_CONFIG_DIR?.trim();
+  if (configured) return configured;
+  const home = (platform === "win32" ? env.USERPROFILE : env.HOME)?.trim() || os.homedir();
+  return (platform === "win32" ? path.win32 : path.posix).join(home, ".claude");
+}
+
+/** 실제 홈 설치 한 건의 결과. agy 쪽은 Claude 설치가 끝난 뒤의 미러 결과다. */
+export interface HomeInstallResult {
+  readonly claude: "installed" | "present";
+  readonly agy: AgyMirrorOutcome;
+}
+export type AgyMirrorOutcome = "installed" | "present" | "skipped-strict" | "unavailable" | "failed";
+
 /** 플러그인 단위 업데이트 결과 — 성공한 CLI 가 알린 이전·새 버전과 바뀐 카탈로그. */
 export interface PluginUpdateResult {
   readonly outcome: "updated" | "up_to_date";
   readonly oldVersion: string;
   readonly newVersion: string;
   readonly view: PluginCatalogView;
-}
-
-/** 세션이 싣는 플러그인 하나 — 로컬 경로와, 호스트가 대신 소유할 MCP 선언. */
-export interface ResolvedPlugin {
-  readonly id: string;
-  /** Claude Code 가 이 플러그인에 붙이는 이름(`pluginNameOf`) — 스킬 이름공간과 MCP 서버 이름의 가운데 몫. */
-  readonly name: string;
-  readonly path: string;
-  /**
-   * 서버 이름은 Claude Code 가 `--plugin-dir` 플러그인에 붙이는 `plugin:<플러그인>:<서버>` 그대로다. 값의 `${VAR}`는
-   * 자리표시 그대로 두고 키는 `pluginEnv`로 자식 환경에 얹는다 — 그래야 목표 세션(자식이 플러그인을 직접 읽는다)과
-   * 이름·`{type,url,headers}`가 글자 그대로 같아 CLI 보안 저장소의 OAuth 토큰을 함께 쓰고, 키가 argv 에 실리지 않는다.
-   */
-  readonly mcpServers: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
-  /** 그 선언의 `${VAR}`에 채울, 사람이 Console 에 넣은 키. 세션 자식의 환경에만 얹는다. */
-  readonly env: Readonly<Record<string, string>>;
 }
 
 /**
@@ -158,6 +164,13 @@ const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]{0,127})(:-[^}]*)?\}/g;
 const RESERVED_KEY = /^(?:PATH|HOME|SHELL|USER|LOGNAME|PWD|TMPDIR|TEMP|TMP|NODE_OPTIONS|NODE_PATH|(?:LD|DYLD|CLAUDE|ANTHROPIC|FLEET|FLEET_CONSOLE|NPM|npm)_[A-Za-z0-9_]*)$/;
 export const MAX_PLUGIN_KEY_BYTES = 8_192;
 const GLOBAL_FILE = "global.json";
+/** 옛 격리 홈 설치본을 실제 홈으로 옮긴 기록. */
+const MIGRATION_FILE = "home-migration.json";
+/** 이전 대상 상한 — 옛 전역 상한과 사령관 수를 넉넉히 덮는다. */
+const MAX_MIGRATION_PLUGINS = 512;
+/** 같은 id 의 이전을 다시 시도하는 기동 횟수 상한 — 넘으면 실패로 남기고 더 시도하지 않는다. */
+const MAX_MIGRATION_ATTEMPTS = 5;
+const AGY_CLI_TIMEOUT_MS = 60_000;
 const KEYS_FILE = "keys.json";
 const PRESET_REFRESH_MS = 24 * 60 * 60_000;
 /**
@@ -220,6 +233,8 @@ const readJson = (file: string): unknown => {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return undefined; }
 };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** 기록에 남길 오류 코드 — 한 낱말 소문자·밑줄만. */
+const safeCode = (code: string): string => /^[a-z_]{1,64}$/.test(code) ? code : "error";
 
 /**
  * 플러그인 폴더 안의 텍스트만 상한까지 읽는다. 링크가 폴더 밖을 가리키거나 널 바이트가 있으면 없는 파일로 친다.
@@ -538,8 +553,13 @@ const keywordsOf = (value: unknown): readonly string[] | undefined => {
 
 export function createCommodorePlugins(options: CommodorePluginsOptions) {
   const now = options.now ?? Date.now;
-  const home = path.join(options.root, "claude");
-  const loadedRoot = path.join(options.root, "loaded");
+  /** 미리보기·신뢰 확인 캐시 — 세션·키·인증 어느 경로도 이 홈을 싣지 않는다. */
+  const previewHome = path.join(options.root, "claude");
+  /** 옛 빌드가 strict:false 플러그인의 자립 사본을 두던 곳 — 이전이 끝나면 걷는다. */
+  const legacyLoadedRoot = path.join(options.root, "loaded");
+  const baseEnv = (): NodeJS.ProcessEnv => options.env?.() ?? process.env;
+  /** 사람의 실제 Claude 홈 — 읽기만 한다. 바꾸는 것은 `claude plugin …` 자식이다. */
+  const realHome = (): string => realClaudeConfigDir(baseEnv(), options.platform);
   const avatarCacheDir = path.join(options.root, AVATAR_CACHE_DIR);
   const registryFile = path.join(options.root, "registry.json");
   const fetchAvatar = options.fetchAvatar ?? fetchGitHubOwnerAvatar;
@@ -663,9 +683,9 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
   const update = (change: (registry: Registry) => Registry): Registry => { const next = change(readRegistry()); writeRegistry(next); return next; };
   /**
-   * 전역 설치 목록 — 모든 사령관 세션이 싣는다. 목표 세션은 `objectiveExcluded` 에 없는 것만 싣는다.
+   * Fleet 에서 설치한 플러그인 목록 — 키·인증·agy 미러가 다루는 범위다. 세션은 이 목록이 아니라 각 CLI 홈에서 싣는다.
    * registry.json 과 같은 방식(임시 파일 + rename, mode 0600)으로 쓰고, 파일이 없거나 형식이 틀리면 빈 목록으로 읽는다.
-   * `plugins` 의 순서와 내용은 토글을 저장할 때 바꾸지 않는다. 뺀 목록이 없으면 필드를 쓰지 않아 옛 파일과 같다.
+   * 옛 파일의 `objectiveExcluded` 는 읽지 않고, 다음 쓰기에서 떨어진다.
    */
   const globalFile = path.join(options.root, GLOBAL_FILE);
   const readIdList = (value: unknown, limit: number): string[] => {
@@ -680,22 +700,52 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     }
     return ids;
   };
-  const readGlobalRecord = (): { readonly plugins: string[]; readonly objectiveExcluded: string[] } => {
+  const readGlobal = (): string[] => {
     const raw = readJson(globalFile);
-    if (!isRecord(raw) || raw.version !== 1) return { plugins: [], objectiveExcluded: [] };
-    const plugins = readIdList(raw.plugins, MAX_GLOBAL_PLUGINS);
-    const allowed = new Set(plugins);
-    return { plugins, objectiveExcluded: readIdList(raw.objectiveExcluded, MAX_GLOBAL_PLUGINS).filter((id) => allowed.has(id)) };
+    return isRecord(raw) && raw.version === 1 ? readIdList(raw.plugins, MAX_GLOBAL_PLUGINS) : [];
   };
-  const writeGlobal = (plugins: readonly string[], objectiveExcluded: readonly string[]): void => {
-    const allowed = new Set(plugins);
-    const excluded = objectiveExcluded.filter((id) => allowed.has(id));
-    const body: { version: 1; plugins: readonly string[]; objectiveExcluded?: readonly string[] } = { version: 1, plugins };
-    if (excluded.length) body.objectiveExcluded = excluded;
+  const writeGlobal = (plugins: readonly string[]): void => {
     fs.mkdirSync(options.root, { recursive: true });
     const tmp = `${globalFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, `${JSON.stringify(body, null, 2)}\n`, { mode: 0o600 });
+    fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, plugins }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, globalFile);
+  };
+  /** 목록에 더하거나 뺀다 — 그대로면 쓰지 않고 `changed: false`. 상한을 넘기는 추가는 `limit`. */
+  const setGlobal = (pluginId: string, installed: boolean): { readonly plugins: readonly string[]; readonly changed: boolean } => {
+    const current = readGlobal();
+    const has = current.includes(pluginId);
+    if (has === installed) return { plugins: current, changed: false };
+    const next = installed ? [...current, pluginId] : current.filter((id) => id !== pluginId);
+    if (next.length > MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
+    writeGlobal(next);
+    return { plugins: next, changed: true };
+  };
+
+  /**
+   * 옛 격리 홈 이전 기록 — `pending` 은 아직 실제 홈에 옮기지 못한 id, `attempts` 는 실패 횟수, `results` 는 마지막 결과.
+   * 처음 만들 때 그 시점의 전역·사령관 설치 목록을 `pending` 으로 굳혀 두므로, 사령관 state.json 에서 옛 필드가 사라진 뒤에도
+   * 다음 기동이 이어서 옮긴다.
+   */
+  const migrationFile = path.join(options.root, MIGRATION_FILE);
+  interface MigrationRecord {
+    readonly version: 1;
+    readonly pending: readonly string[];
+    readonly attempts: Readonly<Record<string, number>>;
+    readonly results: Readonly<Record<string, string>>;
+    readonly completedAt?: number;
+  }
+  const readMigration = (): MigrationRecord | null => {
+    const raw = readJson(migrationFile);
+    if (!isRecord(raw) || raw.version !== 1) return null;
+    const numbers = isRecord(raw.attempts) ? Object.fromEntries(Object.entries(raw.attempts).filter((entry): entry is [string, number] => typeof entry[1] === "number")) : {};
+    const results = isRecord(raw.results) ? Object.fromEntries(Object.entries(raw.results).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {};
+    return { version: 1, pending: readIdList(raw.pending, MAX_MIGRATION_PLUGINS), attempts: numbers, results, ...(typeof raw.completedAt === "number" ? { completedAt: raw.completedAt } : {}) };
+  };
+  const writeMigration = (record: MigrationRecord): void => {
+    fs.mkdirSync(options.root, { recursive: true });
+    const tmp = `${migrationFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, migrationFile);
   };
   const patchMarketplace = (name: string, patch: Partial<RegistryMarketplace>, clearError = false) => update((registry) => ({
     ...registry,
@@ -717,16 +767,16 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     fs.writeFileSync(tmp, `${JSON.stringify({ settled: true })}\n`, { mode: 0o600 });
     fs.renameSync(tmp, activationFile);
   };
-  /** 전역·사령관이 고른 플러그인이 가리키는 마켓플레이스 이름. 형식이 아닌 값은 건너뛴다. */
+  /** Fleet 설치 목록과 아직 옮기지 못한 이전 대상이 가리키는 마켓플레이스 이름. 형식이 아닌 값은 건너뛴다. */
   const selectedMarketplaceNames = (): ReadonlySet<string> => {
     const names = new Set<string>();
-    for (const id of [...readGlobalRecord().plugins, ...(options.selectedPlugins?.() ?? [])]) {
+    for (const id of [...readGlobal(), ...(readMigration()?.pending ?? [])]) {
       if (!pluginIdSchema.safeParse(id).success) continue;
       names.add(splitPluginId(id).marketplace);
     }
     return names;
   };
-  /** 고른 플러그인이 가리키는 기본 제공 이름. 형식이 아닌 값과 기본 제공이 아닌 마켓은 설치로 치지 않는다. */
+  /** 설치한 플러그인이 가리키는 기본 제공 이름. 형식이 아닌 값과 기본 제공이 아닌 마켓은 설치로 치지 않는다. */
   const selectedPresetNames = (): ReadonlySet<string> => {
     const names = new Set<string>();
     // 전역 설치도 기본 켜짐을 한 번 정할 때 본다 — 어느 사령관도 고르지 않은 기본 제공을 전역이 가리키면 그대로 둔다.
@@ -755,7 +805,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     });
   };
   /**
-   * 이미 있는 기본 제공 행의 켜짐을 한 번만 맞춘다. 기본으로 꺼 둘 마켓은, 어느 사령관이든 그 마켓 플러그인을 골랐으면
+   * 이미 있는 기본 제공 행의 켜짐을 한 번만 맞춘다. 기본으로 꺼 둘 마켓은, Fleet 에서 그 마켓 플러그인을 설치했으면
    * 그대로 두고(켜져 있었으면 켜진 채), 아니면 끈다. 기본으로 켜 둘 마켓과 사람이 이미 끈 행은 건드리지 않는다.
    * 표시를 남긴 뒤에는 다시 쓰지 않는다. 고른 목록을 읽지 못하면 표시도 남기지 않고 다음 목록 읽기에서 다시 본다.
    */
@@ -774,13 +824,17 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     writeActivation();
   };
 
-  const runCli = async (args: readonly string[]): Promise<CliResult> => {
+  /**
+   * `claude plugin … --json`. `preview` 는 미리보기 캐시(CLAUDE_CONFIG_DIR 를 덮는다), `home` 은 Console 환경을 그대로 물려받아
+   * 사람의 실제 홈을 쓴다 — 사람이 정한 `CLAUDE_CONFIG_DIR` 도 그대로 따른다.
+   */
+  const runCli = async (args: readonly string[], target: "preview" | "home" = "preview"): Promise<CliResult> => {
     // Claude Code CLI 를 찾지 못한 것도 CLI 실패 하나로 돌려준다 — 던지면 받는 중(syncing)으로 적어 둔 상태가 그대로 남고,
     // 화면은 받는 중인 동안 2초마다 목록을 다시 읽으며 그때마다 기본 제공 받기를 또 시도한다.
     let command: string;
     try { command = await options.executable(); } catch { return { outcome: "failed", failureCode: "cli_unavailable" }; }
-    fs.mkdirSync(home, { recursive: true });
-    const env: NodeJS.ProcessEnv = { ...(options.env?.() ?? process.env), CLAUDE_CONFIG_DIR: home, GIT_TERMINAL_PROMPT: "0" };
+    if (target === "preview") fs.mkdirSync(previewHome, { recursive: true });
+    const env: NodeJS.ProcessEnv = { ...baseEnv(), ...(target === "preview" ? { CLAUDE_CONFIG_DIR: previewHome } : {}), GIT_TERMINAL_PROMPT: "0" };
     for (const key of Object.keys(env)) if (key.startsWith("FLEET_CONSOLE_")) delete env[key];
     return await new Promise<CliResult>((resolve) => {
       const fullArgs = ["plugin", ...args, "--json"];
@@ -841,50 +895,28 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return "fetch_failed";
   };
 
-  const known = (): Record<string, { readonly installLocation?: string }> => {
-    const raw = readJson(path.join(home, "plugins", "known_marketplaces.json"));
+  const knownIn = (configDir: string): Record<string, { readonly installLocation?: string }> => {
+    const raw = readJson(path.join(configDir, "plugins", "known_marketplaces.json"));
     return isRecord(raw) ? raw as Record<string, { readonly installLocation?: string }> : {};
   };
-  type InstallRecord = { readonly installPath?: string; readonly version?: string; readonly gitCommitSha?: string };
-  /** CLI 가 쓴 설치 기록 그대로. 업데이트가 새 설치본을 판단할 때만 직접 읽는다. */
-  const installedRaw = (): Record<string, readonly InstallRecord[]> => {
-    const raw = readJson(path.join(home, "plugins", "installed_plugins.json"));
+  /** 미리보기 캐시가 받아 둔 마켓플레이스 — 카탈로그는 이것으로 읽는다. */
+  const known = () => knownIn(previewHome);
+  type InstallRecord = { readonly scope?: string; readonly installPath?: string; readonly version?: string; readonly gitCommitSha?: string };
+  /** CLI 가 쓴 설치 기록 그대로 읽는다. 쓰지 않는다. */
+  const installsIn = (configDir: string): Record<string, readonly InstallRecord[]> => {
+    const raw = readJson(path.join(configDir, "plugins", "installed_plugins.json"));
     return isRecord(raw) && isRecord(raw.plugins) ? raw.plugins as Record<string, readonly InstallRecord[]> : {};
   };
-  /**
-   * 업데이트 중인 플러그인의 업데이트 전 기록. CLI 는 끝나기 전에 설치 기록을 바꾸므로, 신뢰 판단이 끝날 때까지
-   * 세션·카탈로그는 이 기록으로 읽는다 — 그 사이 열리는 세션이 확인 안 된 새 버전을 싣지 않는다.
-   */
-  const pinned = new Map<string, readonly InstallRecord[] | undefined>();
-  const installed = (): Record<string, readonly InstallRecord[]> => {
-    const rows = installedRaw();
-    if (!pinned.size) return rows;
-    const view: Record<string, readonly InstallRecord[]> = { ...rows };
-    for (const [id, record] of pinned) { if (record) view[id] = record; else delete view[id]; }
-    return view;
-  };
-  /** 업데이트 전 설치 기록 스냅샷 — 신뢰 없는 새 버전을 되돌릴 때 그대로 쓴다. */
-  const snapshotInstalled = (id: string): unknown[] | undefined => {
-    const raw = readJson(path.join(home, "plugins", "installed_plugins.json"));
-    if (!isRecord(raw) || !isRecord(raw.plugins) || !Array.isArray(raw.plugins[id])) return undefined;
-    return JSON.parse(JSON.stringify(raw.plugins[id])) as unknown[];
-  };
-  /** 설치 기록을 스냅샷으로 되돌린다 — 캐시에 남은 이전 버전 폴더가 다시 설치본이 된다. */
-  const restoreInstalled = (id: string, snapshot: unknown[] | undefined): void => {
-    const file = path.join(home, "plugins", "installed_plugins.json");
-    const raw = readJson(file);
-    if (!isRecord(raw) || !isRecord(raw.plugins)) return;
-    const plugins = { ...(raw.plugins as Record<string, unknown>) };
-    if (snapshot === undefined) delete plugins[id];
-    else plugins[id] = snapshot;
-    let mode: number | undefined;
-    try { mode = fs.statSync(file).mode; } catch { mode = undefined; }
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    if (mode === undefined) fs.writeFileSync(tmp, `${JSON.stringify({ ...raw, plugins }, null, 2)}\n`);
-    else fs.writeFileSync(tmp, `${JSON.stringify({ ...raw, plugins }, null, 2)}\n`, { mode });
-    fs.renameSync(tmp, file);
-  };
+  /** 실제 홈의 사용자 범위 설치 — 없으면 그 id 의 첫 기록. */
+  const userRecord = (rows: readonly InstallRecord[] | undefined): InstallRecord | undefined => rows?.find((row) => row.scope === "user") ?? rows?.[0];
+  /** 실제 홈의 설치 기록 — 카탈로그의 「설치됨」·업데이트 후보·키·인증이 이것을 본다. */
+  const installed = (): Record<string, readonly InstallRecord[]> => installsIn(realHome());
+  const homeRecord = (id: string): InstallRecord | undefined => userRecord(installsIn(realHome())[id]);
+  const previewRecord = (id: string): InstallRecord | undefined => installsIn(previewHome)[id]?.[0];
+  const existingDir = (record: InstallRecord | undefined): string | null =>
+    record?.installPath && fs.existsSync(record.installPath) ? record.installPath : null;
+  /** 실제 홈에 설치된 폴더 — CLI 가 세션에서 싣는 그 폴더다. */
+  const homeDirOf = (id: string): string | null => existingDir(homeRecord(id));
 
   /** marketplace.json 원문과, 받은 것이 디렉터리(git 출처)면 그 루트. url 출처는 파일 하나라 루트가 없다. */
   const documentOf = (name: string): { readonly root: string | null; readonly raw: Record<string, unknown> } | null => {
@@ -973,30 +1005,18 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     text(manifestOf(dir).version, 128) ?? text(entry.version, 128) ?? cachedRevision(id, document, entry)?.slice(0, 12);
 
   /**
-   * 세션이 실을 디렉터리. 설치본에 plugin.json 이 있거나 marketplace 항목이 strict 이면 설치본 그대로다.
-   * strict:false 이면 설치본을 `loaded/` 로 복사하고 항목의 구성 요소 선언을 plugin.json 으로 쓴다.
+   * 그 폴더 플러그인의 구성 요소 선언 — 폴더의 plugin.json, 없고 marketplace 항목이 strict:false 이면 그 항목의 선언이다.
+   * Claude Code 가 strict:false 플러그인을 싣는 방식을 읽기로만 따른다(파일을 만들지 않는다). 실행 명령 확인·MCP 이름·키가 쓴다.
    */
-  const loadDirOf = (id: string, install: InstallRecord | undefined = installed()[id]?.[0]): string | null => {
-    if (!install?.installPath || !fs.existsSync(install.installPath)) return null;
+  const manifestFor = (id: string, dir: string): Record<string, unknown> => {
+    if (fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json"))) return manifestOf(dir);
     const entry = entryOf(id);
-    const ownManifest = fs.existsSync(path.join(install.installPath, ".claude-plugin", "plugin.json"));
-    if (ownManifest || entry?.strict !== false) return install.installPath;
-    const { plugin, marketplace } = splitPluginId(id);
-    const target = path.join(loadedRoot, marketplace, plugin, path.basename(install.installPath));
-    if (fs.existsSync(path.join(target, ".claude-plugin", "plugin.json"))) return target;
-    fs.rmSync(path.join(loadedRoot, marketplace, plugin), { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.cpSync(install.installPath, target, { recursive: true, dereference: false, filter: (source) => path.basename(source) !== ".in_use" });
-    const manifest: Record<string, unknown> = { name: plugin };
+    if (entry?.strict !== false) return {};
+    const manifest: Record<string, unknown> = { name: splitPluginId(id).plugin };
     if (typeof entry.version === "string") manifest.version = entry.version;
     if (typeof entry.description === "string") manifest.description = entry.description;
     for (const key of COMPONENT_KEYS) if (entry[key] !== undefined) manifest[key] = entry[key];
-    const metaDir = path.join(target, ".claude-plugin");
-    if (fs.lstatSync(metaDir, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(metaDir);
-    fs.mkdirSync(metaDir, { recursive: true });
-    fs.rmSync(path.join(metaDir, "marketplace.json"), { force: true });
-    fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
-    return target;
+    return manifest;
   };
 
   /** 선언된 경로 목록(문자열·배열)을 기본 디렉터리와 함께 푼다. */
@@ -1016,7 +1036,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return count;
   };
 
-  const hookCommands = (dir: string): string[][] => {
+  const hookCommands = (dir: string, manifest: Record<string, unknown> = manifestOf(dir)): string[][] => {
     const commands: string[][] = [];
     const absorb = (value: unknown) => {
       const table = isRecord(value) && isRecord(value.hooks) ? value.hooks : value;
@@ -1029,7 +1049,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       }
     };
     const readInside = (file: string | null) => file && staysInside(dir, file) ? readJson(file) : undefined;
-    const declared = manifestOf(dir).hooks;
+    const declared = manifest.hooks;
     for (const item of Array.isArray(declared) ? declared : [declared]) {
       if (typeof item === "string") absorb(readInside(inside(dir, item)));
       else absorb(item);
@@ -1039,9 +1059,9 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
 
   const describe = (id: string, dir: string): Pick<PluginCatalogEntry, "components" | "runs" | "version"> => {
-    const manifest = manifestOf(dir);
-    const hooks = hookCommands(dir);
-    const mcp = mcpDeclarations(dir);
+    const manifest = manifestFor(id, dir);
+    const hooks = hookCommands(dir, manifest);
+    const mcp = mcpDeclarations(dir, manifest);
     const components: PluginComponents = {
       skills: countEntries(declaredDirs(dir, manifest.skills, "skills"), (name, full) => fs.existsSync(path.join(full, "SKILL.md"))),
       agents: countEntries(declaredDirs(dir, manifest.agents, "agents"), (name) => name.endsWith(".md")),
@@ -1061,7 +1081,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
           : []),
       ]),
     ];
-    const version = typeof manifest.version === "string" ? manifest.version : installed()[id]?.[0]?.version;
+    const version = typeof manifest.version === "string" ? manifest.version : (homeDirOf(id) === dir ? homeRecord(id) : previewRecord(id))?.version;
     return { components, ...(runs.length ? { runs } : {}), ...(version ? { version } : {}) };
   };
 
@@ -1088,10 +1108,10 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     };
   };
   /** 구성 이름. 플러그인 코드는 실행하지 않고, 폴더 밖 링크는 이름에도 넣지 않는다. */
-  const contentsOf = (dir: string): PluginContents => {
-    const manifest = manifestOf(dir);
+  const contentsOf = (id: string, dir: string): PluginContents => {
+    const manifest = manifestFor(id, dir);
     const events: string[] = [];
-    for (const [event] of hookCommands(dir)) {
+    for (const [event] of hookCommands(dir, manifest)) {
       if (!event || events.includes(event) || events.length >= MAX_PLUGIN_PARTS) continue;
       events.push(event.slice(0, 120));
     }
@@ -1100,12 +1120,12 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       commands: partNames(dir, declaredDirs(dir, manifest.commands, "commands"), (name) => name.endsWith(".md")),
       agents: partNames(dir, declaredDirs(dir, manifest.agents, "agents"), (name) => name.endsWith(".md")),
       hooks: events,
-      mcp: Object.keys(mcpDeclarations(dir)).slice(0, MAX_PLUGIN_PARTS),
+      mcp: Object.keys(mcpDeclarations(dir, manifest)).slice(0, MAX_PLUGIN_PARTS),
     };
   };
-  /** 표시에 쓸 폴더 — 받은 것은 설치본, 아니면 마켓플레이스 안의 상대 경로 폴더. */
+  /** 표시에 쓸 폴더 — 실제 홈 설치본, 미리보기로 받은 것, 마켓플레이스 안의 상대 경로 폴더 순이다. */
   const displayDirOf = (id: string, document: MarketplaceDocument, entry: MarketplaceEntry, installs: ReturnType<typeof installed>): string | null =>
-    (installs[id] ? loadDirOf(id) : null) ?? bundledDirOf(document, entry);
+    existingDir(userRecord(installs[id])) ?? existingDir(previewRecord(id)) ?? bundledDirOf(document, entry);
 
   const view = (row: RegistryMarketplace): MarketplaceView => {
     const document = documentOf(row.name);
@@ -1146,7 +1166,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     }
     const source = isRecord(entry.source) ? entry.source : null;
     const sha = source && typeof source.sha === "string" && source.sha ? source.sha : cachedRevision(id, document, entry);
-    const installedSha = installs[id]?.[0]?.gitCommitSha;
+    const installedSha = userRecord(installs[id])?.gitCommitSha;
     if (!source || !sha || !installedSha || sha === installedSha) return {};
     const display = text(entry.version, 128) ?? sha.slice(0, 12);
     if (!display) return {};
@@ -1173,15 +1193,129 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return { marketplaces, plugins };
   };
 
+  /** CLI 가 명령 확인을 요구했다는 실패인가 — 신뢰 확인으로 돌려준다. */
+  const confirmationRequired = (result: CliResult): boolean =>
+    result.failureCode === "trust_required" || result.failureCode === "confirmation_required" || result.failureCode === "accept_command" || result.failureCode === "command_confirmation" || /--accept-command/i.test(result.message ?? "");
+
   /**
-   * 플러그인 단위 업데이트 — `claude plugin update <id> --json` 으로 올린다. `-y`·`--accept-command` 는 쓰지 않는다.
-   * 같은 플러그인의 동시 요청은 직렬로 줄 세운다. 실패하면 설치본은 그대로다(CLI 가 그렇게 남긴다).
+   * 실제 홈이 그 마켓플레이스를 알게 한다 — 모르면 등록부 출처로 `claude plugin marketplace add`, 알면 `marketplace update`
+   * (실패해도 받아 둔 목록으로 설치를 시도한다). 실제 홈의 마켓은 Fleet 이 그 마켓 플러그인을 설치할 때만 더한다.
+   */
+  const ensureHomeMarketplace = async (name: string): Promise<void> => {
+    if (knownIn(realHome())[name]) {
+      const result = await runCli(["marketplace", "update", name], "home");
+      if (result.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+      return;
+    }
+    const row = readRegistry().marketplaces.find((item) => item.name === name);
+    const preset = PRESET_MARKETPLACES.find((item) => item.name === name);
+    const source = row ? detectMarketplaceSource(row.locator, row.ref) : preset ? detectMarketplaceSource(preset.repo) : null;
+    if (!source) throw new CommodoreStoreError(row || preset ? "invalid_source" : "not_found");
+    const result = await runCli(["marketplace", "add", source.cliSource], "home");
+    if (result.outcome !== "ok") throw new CommodoreStoreError(errorCode(result));
+    if (result.marketplace !== name) throw new CommodoreStoreError("no_manifest");
+  };
+
+  /** `agy plugin …`. agy 가 없으면 `unavailable`. 사람의 실제 agy 홈을 쓴다(HOME 을 바꾸지 않는다). */
+  const runAgy = async (args: readonly string[]): Promise<{ readonly ok: boolean; readonly stdout: string; readonly unavailable?: true }> => {
+    let agy: Awaited<ReturnType<NonNullable<CommodorePluginsOptions["agy"]>>>;
+    try { agy = await options.agy?.(); } catch { agy = undefined; }
+    if (!agy) return { ok: false, stdout: "", unavailable: true };
+    const env: NodeJS.ProcessEnv = withAgyAutoUpdateDisabled(baseEnv());
+    for (const key of Object.keys(env)) if (key.startsWith("FLEET_CONSOLE_")) delete env[key];
+    const fullArgs = [...(agy.prefixArgs ?? []), "plugin", ...args];
+    return await new Promise((resolve) => {
+      let owned: ReturnType<OwnedProcessPort["spawnOwned"]> | undefined;
+      let child: ReturnType<typeof spawn> | NonNullable<typeof owned>;
+      try {
+        owned = options.processes?.spawnOwned({ command: agy.command, args: fullArgs, cwd: options.root, env, stdin: "ignore" });
+        child = owned ?? spawn(agy.command, fullArgs, { cwd: options.root, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      } catch { resolve({ ok: false, stdout: "" }); return; }
+      let stdout = "";
+      const timer = setTimeout(() => { if (owned) owned.killGroup("SIGTERM"); else child.kill("SIGTERM"); }, AGY_CLI_TIMEOUT_MS);
+      child.stdout?.on("data", (chunk: Buffer) => { if (stdout.length < 1_000_000) stdout += chunk.toString("utf8"); });
+      child.stderr?.on("data", () => undefined);
+      child.on("error", () => { clearTimeout(timer); resolve({ ok: false, stdout }); });
+      child.on("close", (code) => { clearTimeout(timer); resolve({ ok: code === 0, stdout }); });
+    });
+  };
+  /** agy 홈에 설치된 플러그인 이름. agy 가 없으면 `unavailable`, 목록을 읽지 못하면 null. */
+  const agyNames = async (): Promise<ReadonlySet<string> | "unavailable" | null> => {
+    const result = await runAgy(["list", "--json"]);
+    if (result.unavailable) return "unavailable";
+    if (!result.ok) return null;
+    const start = result.stdout.indexOf("[");
+    try {
+      const parsed: unknown = JSON.parse(start >= 0 ? result.stdout.slice(start) : result.stdout);
+      return new Set(Array.isArray(parsed) ? parsed.flatMap((row) => isRecord(row) && typeof row.name === "string" ? [row.name] : []) : []);
+    } catch { return null; }
+  };
+  /** agy 가 그 폴더 플러그인에 붙이는 이름 — plugin.json `name`. plugin.json 이 없으면(strict:false) agy 가 받지 못한다. */
+  const agyNameOf = (id: string, dir: string | null): string | null =>
+    dir && fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")) ? pluginNameOf(dir, splitPluginId(id).plugin) : null;
+  /**
+   * Claude 가 실제 홈에 설치한 그 폴더를 `agy plugin install <폴더>` 로 넘긴다. 이미 같은 이름이 있으면 그대로 쓴다.
+   * strict:false 는 agy 가 받지 못해 건너뛴다 — Fleet 이 manifest 를 만들어 주지 않는다. 실패는 로그로만 남긴다.
+   */
+  const mirrorToAgy = async (id: string): Promise<AgyMirrorOutcome> => {
+    const dir = homeDirOf(id);
+    const name = agyNameOf(id, dir);
+    if (!dir || !name) {
+      console.warn(`[commodore] plugin ${id}: agy install skipped — no plugin.json (strict:false marketplace plugin)`);
+      return "skipped-strict";
+    }
+    const names = await agyNames();
+    if (names === "unavailable") return "unavailable";
+    if (names?.has(name)) return "present";
+    const result = await runAgy(["install", dir]);
+    if (!result.ok) { console.warn(`[commodore] plugin ${id}: agy plugin install failed`); return "failed"; }
+    return "installed";
+  };
+  /** agy 홈에서 그 이름을 지운다. 없으면 아무 일도 없다. */
+  const removeFromAgy = async (id: string, name: string | null): Promise<void> => {
+    if (!name) return;
+    const names = await agyNames();
+    if (!(names instanceof Set) || !names.has(name)) return;
+    const result = await runAgy(["uninstall", name]);
+    if (!result.ok) console.warn(`[commodore] plugin ${id}: agy plugin uninstall failed`);
+  };
+
+  /**
+   * 실제 홈 설치 — 이미 설치돼 있으면 다시 설치하지 않고 그대로 쓴다. 아니면 그 마켓을 실제 홈에 알린 뒤
+   * `claude plugin install <id>`. `reviewedRuns` 가 있으면 실제로 받은 실행 명령이 사람이 본 것과 다를 때(그 버전을 신뢰한
+   * 기록도 없을 때) 방금 깐 것을 `claude plugin uninstall` 로 거두고 `trust_required` 로 돌려준다. 그다음 agy 에 넘긴다.
+   */
+  const installHome = async (id: string, reviewedRuns: string | null): Promise<HomeInstallResult> => {
+    let claude: HomeInstallResult["claude"] = "present";
+    if (!homeDirOf(id)) {
+      await ensureHomeMarketplace(splitPluginId(id).marketplace);
+      const result = await runCli(["install", id], "home");
+      if (result.outcome !== "ok" || !homeDirOf(id)) {
+        if (confirmationRequired(result)) throw new CommodoreStoreError("trust_required");
+        throw new CommodoreStoreError(result.failureCode === "cli_unavailable" ? "cli_unavailable" : "install_failed");
+      }
+      claude = "installed";
+      const dir = homeDirOf(id)!;
+      const runs = describe(id, dir).runs ?? [];
+      const version = text(manifestFor(id, dir).version, 128) ?? homeRecord(id)?.version ?? "unversioned";
+      if (reviewedRuns !== null && runs.length > 0 && JSON.stringify(runs) !== reviewedRuns && readRegistry().trusted[id] !== version) {
+        await runCli(["uninstall", id], "home");
+        // 미리보기가 낡았다 — 다음 확인이 실제로 받을 버전의 명령을 보게 새로 받는다.
+        await runCli(["marketplace", "update", splitPluginId(id).marketplace], "preview");
+        await runCli(["update", id], "preview");
+        throw new CommodoreStoreError("trust_required");
+      }
+    }
+    return { claude, agy: await mirrorToAgy(id) };
+  };
+
+  /**
+   * 플러그인 단위 업데이트 — 실제 홈의 설치본을 `claude plugin update <id> --json` 으로 올린다. `-y`·`--accept-command` 는 쓰지 않는다.
+   * 실패하면 설치본은 그대로다(CLI 가 그렇게 남긴다).
    *
-   * 신뢰(기준 6): 새 버전에 실행 명령이 있고 그 버전을 신뢰한 적이 없으면, 사람이 확인하기 전에 새 버전이 어떤 세션에도
-   * 실리지 않게 거절한다(`trust_required`, details `{ version, runs }`). 상대 경로 출처는 업데이트 전에 번들 폴더로
-   * 판단하므로 CLI 를 부르기 전에 거절한다. 미리 읽을 수 없으면(외부 출처·커밋도 확인하지 못한 상대 플러그인) 업데이트 뒤 새
-   * 설치본으로 판단하고, 신뢰가 없으면 설치 기록을 이전 버전(캐시에 남아 있음)으로 되돌린 뒤 같은 거절을 낸다.
-   * `trusted` 로 다시 오면 `trusted[id] = 새 버전` 을 기록하고 진행한다.
+   * 신뢰: 새 버전에 실행 명령이 있고 그 버전을 신뢰한 적이 없으면 실제 홈을 바꾸기 전에 거절한다(`trust_required`, details
+   * `{ version, runs }`). 상대 경로 출처는 번들 폴더로, 그 밖은 미리보기 캐시에 새 버전을 받아 판단한다 — 미리보기 캐시는 어느 세션도
+   * 싣지 않는다. `trusted` 로 다시 오면 `trusted[id] = 새 버전` 을 기록하고 진행한다. 올린 뒤 agy 에 있던 것은 새 폴더로 바꿔 넘긴다.
    */
   const updateOne = async (id: string, trustedFlag: boolean, reviewedVersion?: string, reviewedRuns?: PluginCatalogEntry["runs"]): Promise<PluginUpdateResult> => {
     const { marketplace } = splitPluginId(id);
@@ -1189,71 +1323,86 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     if (!row.enabled) throw new CommodoreStoreError("disabled");
     const entry = entryOf(id);
     if (!entry) throw new CommodoreStoreError("plugin_not_found");
+    const before = homeRecord(id);
+    const beforeDir = existingDir(before);
+    if (!beforeDir) throw new CommodoreStoreError("plugin_not_found");
     // 신뢰는 사람이 본 그 버전과 그 명령에만 준다 — 확인한 뒤 출처가 바뀌었으면 받은 것으로 다시 묻는다.
     const approves = (version: string, runs: PluginCatalogEntry["runs"]) =>
       trustedFlag && reviewedVersion === version && JSON.stringify(reviewedRuns ?? null) === JSON.stringify(runs ?? []);
-    const installs = installed();
-    const before = installs[id]?.[0];
-    const beforeDir = loadDirOf(id);
-    const beforeDescribed = beforeDir ? describe(id, beforeDir) : undefined;
-    const beforeVersion = beforeDescribed?.version ?? before?.version;
-    const beforeRuns = JSON.stringify(beforeDescribed?.runs ?? []);
-    // 상대 출처는 업데이트 전에 번들 폴더로 새 버전·실행 명령을 안다 — 신뢰 없으면 CLI 를 부르기 전에 거절한다.
+    const beforeDescribed = describe(id, beforeDir);
+    const beforeVersion = beforeDescribed.version ?? before?.version;
+    const beforeRuns = JSON.stringify(beforeDescribed.runs ?? []);
+    const beforeAgyName = agyNameOf(id, beforeDir);
+    /** 실행 명령이 있고, 그 버전을 신뢰한 기록이 없거나 명령이 지금 것과 달라졌으면 사람이 본 것과 같을 때만 진행한다. */
+    const judge = (version: string, runs: NonNullable<PluginCatalogEntry["runs"]>) => {
+      if (!runs.length || (readRegistry().trusted[id] === version && JSON.stringify(runs) === beforeRuns)) return;
+      if (!approves(version, runs)) throw new CommodoreStoreError("trust_required", undefined, { version, runs });
+      update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: version } }));
+    };
+    // 새 버전의 실행 명령을 실제 홈을 바꾸기 전에 읽는다 — 상대 출처는 번들 폴더, 그 밖은 미리보기 캐시에 받은 새 버전.
     const document = documentOf(row.name);
     const bundled = bundledDirOf(document, entry);
     const candidate = bundled ? bundledVersion(id, document, entry, bundled) : undefined;
-    const preRuns = bundled ? describe(id, bundled).runs ?? [] : [];
-    if (bundled && candidate && beforeVersion && candidate !== beforeVersion && preRuns.length > 0 && readRegistry().trusted[id] !== candidate) {
-      if (!approves(candidate, preRuns)) throw new CommodoreStoreError("trust_required", undefined, { version: candidate, runs: preRuns });
-      update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: candidate } }));
-    }
-    const snapshot = snapshotInstalled(id);
-    pinned.set(id, installedRaw()[id]);
-    try {
-      const result = await runCli(["update", id]);
-      if (result.outcome !== "ok") {
-        // CLI 가 명령 확인을 요구하면 신뢰 확인으로 돌려준다.
-        if (result.failureCode === "trust_required" || result.failureCode === "confirmation_required" || result.failureCode === "accept_command" || result.failureCode === "command_confirmation" || /--accept-command/i.test(result.message ?? "")) {
-          const version = candidate ?? (typeof result.newVersion === "string" && result.newVersion ? result.newVersion : undefined) ?? beforeVersion;
-          throw new CommodoreStoreError("trust_required", undefined, { ...(version ? { version } : {}), runs: preRuns });
-        }
-        if (result.failureCode === "source_missing") throw new CommodoreStoreError("source_missing");
-        if (result.failureCode === "not_found") throw new CommodoreStoreError("not_found");
-        if (result.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+    let preview: { readonly version: string; readonly runs: NonNullable<PluginCatalogEntry["runs"]> } | null = null;
+    if (bundled && candidate) {
+      preview = { version: candidate, runs: describe(id, bundled).runs ?? [] };
+    } else {
+      const fetched = await runCli([previewRecord(id) ? "update" : "install", id], "preview");
+      if (fetched.outcome !== "ok") {
+        if (fetched.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+        if (fetched.failureCode === "source_missing") throw new CommodoreStoreError("source_missing");
         throw new CommodoreStoreError("update_failed");
       }
-      const oldVersion = typeof result.oldVersion === "string" && result.oldVersion ? result.oldVersion : undefined;
-      const newVersion = typeof result.newVersion === "string" && result.newVersion ? result.newVersion : undefined;
-      if (!oldVersion || !newVersion) throw new CommodoreStoreError("update_failed");
-      // 표시 버전이 같아도 설치본(경로·커밋)이 바뀌었으면 새 내용으로 본다.
-      const afterInstall = installedRaw()[id]?.[0];
-      const moved = afterInstall?.installPath !== before?.installPath || afterInstall?.gitCommitSha !== before?.gitCommitSha;
-      if (!moved && (result.updateOutcome === "up_to_date" || oldVersion === newVersion)) {
-        pinned.delete(id);
-        return { outcome: "up_to_date" as const, oldVersion, newVersion, view: catalog() };
-      }
-      // 새 설치본으로 신뢰를 판단한다(미리 읽은 상대 출처도 실제로 받은 것을 다시 본다).
-      const afterDir = loadDirOf(id, afterInstall);
-      if (!afterDir) throw new CommodoreStoreError("update_failed");
-      const after = describe(id, afterDir);
-      const key = text(manifestOf(afterDir).version, 128) ?? afterInstall?.version ?? newVersion;
-      const runs = after.runs ?? [];
-      // 신뢰는 실행 명령에 대한 것이다 — 표시 버전이 같아 기록이 맞아도, 바뀐 설치본의 명령이 달라졌으면 다시 묻는다.
-      const commandsChanged = moved && JSON.stringify(runs) !== beforeRuns;
-      if (runs.length > 0 && (readRegistry().trusted[id] !== key || commandsChanged)) {
-        if (!approves(key, runs)) {
-          restoreInstalled(id, snapshot);
-          throw new CommodoreStoreError("trust_required", undefined, { version: key, runs });
-        }
-        update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: key } }));
-      }
-      // 카탈로그는 고정을 푼 뒤에 읽어야 새 버전이 보인다.
-      pinned.delete(id);
-      return { outcome: "updated" as const, oldVersion, newVersion, view: catalog() };
-    } finally {
-      pinned.delete(id);
+      const dir = existingDir(previewRecord(id));
+      if (dir) preview = { version: text(manifestFor(id, dir).version, 128) ?? previewRecord(id)?.version ?? "unversioned", runs: describe(id, dir).runs ?? [] };
     }
+    // 표시 버전이 같아도 명령이 바뀌었으면 묻는다.
+    if (preview && (preview.version !== beforeVersion || JSON.stringify(preview.runs) !== beforeRuns)) judge(preview.version, preview.runs);
+    await ensureHomeMarketplace(marketplace);
+    const result = await runCli(["update", id], "home");
+    if (result.outcome !== "ok") {
+      if (confirmationRequired(result)) {
+        const version = preview?.version ?? (typeof result.newVersion === "string" && result.newVersion ? result.newVersion : undefined) ?? beforeVersion;
+        throw new CommodoreStoreError("trust_required", undefined, { ...(version ? { version } : {}), runs: preview?.runs ?? [] });
+      }
+      if (result.failureCode === "source_missing") throw new CommodoreStoreError("source_missing");
+      if (result.failureCode === "not_found") throw new CommodoreStoreError("not_found");
+      if (result.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+      throw new CommodoreStoreError("update_failed");
+    }
+    const oldVersion = typeof result.oldVersion === "string" && result.oldVersion ? result.oldVersion : undefined;
+    const newVersion = typeof result.newVersion === "string" && result.newVersion ? result.newVersion : undefined;
+    if (!oldVersion || !newVersion) throw new CommodoreStoreError("update_failed");
+    // 표시 버전이 같아도 설치본(경로·커밋)이 바뀌었으면 새 내용으로 본다.
+    const after = homeRecord(id);
+    const moved = after?.installPath !== before?.installPath || after?.gitCommitSha !== before?.gitCommitSha;
+    if (!moved && (result.updateOutcome === "up_to_date" || oldVersion === newVersion)) return { outcome: "up_to_date" as const, oldVersion, newVersion, view: catalog() };
+    const afterDir = existingDir(after);
+    if (!afterDir) throw new CommodoreStoreError("update_failed");
+    // 확인한 것과 실제로 받은 명령이 다르면 알린다 — 실제 홈은 CLI 명령으로만 바꾸므로 되돌리지 않는다.
+    const runs = describe(id, afterDir).runs ?? [];
+    if (runs.length && JSON.stringify(runs) !== JSON.stringify(preview?.runs ?? JSON.parse(beforeRuns))) console.warn(`[commodore] plugin ${id}: updated commands differ from the reviewed preview`);
+    if (beforeAgyName) {
+      await removeFromAgy(id, beforeAgyName);
+      await mirrorToAgy(id);
+    }
+    return { outcome: "updated" as const, oldVersion, newVersion, view: catalog() };
   };
+
+  /**
+   * 실제 홈 삭제 — 설치본에서 agy 이름을 먼저 읽고 `claude plugin uninstall <id>`, agy 에 그 이름이 있으면 `agy plugin uninstall`.
+   * 터미널에서 먼저 깐 같은 플러그인도 지워진다(홈이 하나다). 그다음 Fleet 목록에서 뺀다.
+   */
+  const uninstallHome = async (id: string): Promise<void> => {
+    const dir = homeDirOf(id);
+    const agyName = agyNameOf(id, dir);
+    if (homeRecord(id)) {
+      const result = await runCli(["uninstall", id], "home");
+      if (homeRecord(id)) throw new CommodoreStoreError(result.failureCode === "cli_unavailable" ? "cli_unavailable" : "install_failed");
+    }
+    await removeFromAgy(id, agyName);
+  };
+
   /**
    * 마켓 갱신 뒤 그 마켓의 설치본 중 새 버전 후보가 보이는 것을 차례로 올린다. 사람의 확인 없이 도므로 신뢰는 주지 않는다 —
    * 새 버전에 신뢰하지 않은 실행 명령이 있으면 `updateOne` 이 거절·되돌리고 이전 버전에 머문다(개별 업데이트로 확인 후 올린다).
@@ -1261,7 +1410,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    */
   const updateInstalledOf = async (name: string): Promise<string[]> => {
     const updated: string[] = [];
-    const candidates = catalog().plugins.filter((plugin) => plugin.marketplace === name && plugin.latestVersion);
+    const fleet = new Set(readGlobal());
+    const candidates = catalog().plugins.filter((plugin) => plugin.marketplace === name && plugin.latestVersion && fleet.has(plugin.id));
     for (const plugin of candidates) {
       try {
         const result = await updateOne(plugin.id, false);
@@ -1328,24 +1478,29 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     return row;
   };
 
-  /** 받아 두고(Fleet 홈에 설치) 구성 요소와 실행 명령을 채운 항목. 꺼진 마켓플레이스는 거절한다. */
-  const inspect = (id: string): Promise<PluginCatalogEntry> => serial(async () => {
+  /**
+   * 구성 요소와 실행 명령을 채운 항목. 실제 홈에 이미 있으면 그 설치본을, 아니면 미리보기 캐시에 받아 읽는다 — 신뢰 확인 전에
+   * 실제 홈을 바꾸지 않는다. 꺼진 마켓플레이스는 거절한다.
+   */
+  const inspectNow = async (id: string): Promise<PluginCatalogEntry> => {
     const { plugin, marketplace } = splitPluginId(id);
     const row = requireRow(marketplace);
     if (!row.enabled) throw new CommodoreStoreError("disabled");
     const entry = entryOf(id);
     if (!entry) throw new CommodoreStoreError("plugin_not_found");
-    if (!installed()[id] || !loadDirOf(id)) {
-      const result = await runCli(["install", id]);
+    let dir = homeDirOf(id) ?? existingDir(previewRecord(id));
+    if (!dir) {
+      const result = await runCli(["install", id], "preview");
       if (result.outcome !== "ok") throw new CommodoreStoreError(result.failureCode === "cli_unavailable" ? "cli_unavailable" : "install_failed");
+      dir = existingDir(previewRecord(id));
     }
-    const dir = loadDirOf(id);
     if (!dir) throw new CommodoreStoreError("install_failed");
     return { id, name: plugin, marketplace, ...display(entry, dir), ...describe(id, dir) };
-  });
+  };
+  const inspect = (id: string): Promise<PluginCatalogEntry> => serial(() => inspectNow(id));
 
   /**
-   * 상세. 받은 설치본이나 마켓 안 상대 경로 폴더가 있으면 그대로 읽고, 없으면 inspect 와 같이 Fleet 홈에 받은 뒤 읽는다.
+   * 상세. 실제 홈 설치본·미리보기로 받은 것·마켓 안 상대 경로 폴더가 있으면 그대로 읽고, 없으면 inspect 와 같이 미리보기 캐시에 받은 뒤 읽는다.
    * README·구성 이름은 그 폴더 안에서만. 플러그인 코드는 실행하지 않는다.
    */
   const detail = (id: string): Promise<PluginDetail> => serial(async () => {
@@ -1356,17 +1511,17 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     if (!entry) throw new CommodoreStoreError("plugin_not_found");
     let dir = displayDirOf(id, documentOf(marketplace), entry, installed());
     if (!dir) {
-      const result = await runCli(["install", id]);
+      const result = await runCli(["install", id], "preview");
       if (result.outcome !== "ok") throw new CommodoreStoreError(result.failureCode === "cli_unavailable" ? "cli_unavailable" : "install_failed");
-      dir = loadDirOf(id);
+      dir = existingDir(previewRecord(id));
       if (!dir) throw new CommodoreStoreError("install_failed");
     }
     const described = describe(id, dir);
     const version = described.version ?? (typeof entry.version === "string" ? entry.version : undefined);
-    const readme = readmeOf(dir, [manifestOf(dir).readme, entry.readme]);
+    const readme = readmeOf(dir, [manifestFor(id, dir).readme, entry.readme]);
     return {
       id, name: plugin, marketplace, ...display(entry, dir, MAX_PLUGIN_DETAIL_DESCRIPTION), ...described,
-      ...(version ? { version } : {}), contents: contentsOf(dir),
+      ...(version ? { version } : {}), contents: contentsOf(id, dir),
       ...(readme ? { readme: readme.text, ...(readme.truncated ? { readmeTruncated: true as const } : {}) } : {}),
     };
   });
@@ -1404,7 +1559,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
 
   /**
    * 플러그인 키 — `<root>/keys.json`(0600). 화면·로그·세션 기록에는 싣지 않고, 세션을 열 때 자식 환경에만 얹는다.
-   * 사령관마다가 아니라 플러그인마다 하나다 — OAuth 토큰도 Claude Code 보안 저장소에 서버마다 하나다.
+   * 세션마다가 아니라 플러그인마다 하나다 — OAuth 토큰도 Claude Code 보안 저장소에 서버마다 하나다.
    */
   const keysFile = path.join(options.root, KEYS_FILE);
   const readKeys = (): Readonly<Record<string, Readonly<Record<string, string>>>> => {
@@ -1426,26 +1581,45 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     fs.renameSync(tmp, keysFile);
   };
 
-  /** 세션에 실을 수 있는 플러그인과 그 MCP 서버(`pluginMcpServers`). */
+  /**
+   * 실제 홈에 설치된 플러그인과 그 MCP 서버(`pluginMcpServers`) — 각 CLI 가 홈에서 싣는 그 선언이다. 서버 이름은 Claude Code 가
+   * 홈 플러그인에 붙이는 `plugin:<플러그인>:<서버>`, `${CLAUDE_PLUGIN_ROOT}` 는 그 설치 폴더다. 홈에 없는 것은 건너뛴다.
+   */
   const loadable = (ids: readonly string[]) => {
     const found: { readonly id: string; readonly dir: string; readonly name: string; readonly servers: readonly PluginMcpServer[] }[] = [];
     for (const id of ids) {
-      let dir: string | null = null;
-      try { dir = loadDirOf(id); } catch (error) { console.warn(`[commodore] plugin ${id} unavailable: ${error instanceof Error ? error.message : String(error)}`); }
+      const dir = homeDirOf(id);
       if (!dir) continue;
-      const name = pluginNameOf(dir, splitPluginId(id).plugin);
-      found.push({ id, dir, name, servers: pluginMcpServers(dir, name) });
+      const manifest = manifestFor(id, dir);
+      const name = typeof manifest.name === "string" && segment.test(manifest.name) ? manifest.name : splitPluginId(id).plugin;
+      found.push({ id, dir, name, servers: pluginMcpServers(dir, name, manifest) });
     }
     return found;
   };
 
-  const resolve = (ids: readonly string[]): readonly ResolvedPlugin[] => {
+  /** 그 플러그인들의 MCP 선언이 가리키는, 사람이 Console 에 넣은 키. 같은 이름을 두 플러그인이 쓰면 앞선 쪽이다. */
+  const envOf = (ids: readonly string[]): Record<string, string> => {
     const stored = readKeys();
-    return loadable(ids).map(({ id, dir, name, servers }) => {
-      const env: Record<string, string> = {};
-      for (const { config } of servers) for (const key of keyNamesOf(config)) { const value = stored[id]?.[key]; if (value) env[key] = value; }
-      return { id, name, path: dir, mcpServers: Object.fromEntries(servers.map((server) => [server.name, server.config])), env };
-    });
+    const env: Record<string, string> = {};
+    for (const { id, servers } of loadable(ids)) {
+      for (const { config } of servers) for (const key of keyNamesOf(config)) {
+        const value = stored[id]?.[key];
+        if (value && !(key in env)) env[key] = value;
+      }
+    }
+    return env;
+  };
+
+  /** 설치 전 확인 — 실행 명령이 있고 이 버전을 신뢰한 적이 없으면 trust_required. trusted 면 기록한다. 사람이 본 명령을 돌려준다. */
+  const confirmTrust = async (id: string, trusted: boolean): Promise<string> => {
+    const entry = await inspectNow(id);
+    const runs = JSON.stringify(entry.runs ?? []);
+    if (!entry.runs?.length) return runs;
+    const version = entry.version ?? "unversioned";
+    if (readRegistry().trusted[id] === version) return runs;
+    if (!trusted) throw new CommodoreStoreError("trust_required");
+    update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: version } }));
+    return runs;
   };
 
   return {
@@ -1461,42 +1635,73 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       void ensurePresets();
       return catalog();
     },
-    /** 전역 설치 목록 — 파일이 없거나 형식이 틀리면 빈 목록이다. */
+    /** Fleet 에서 설치한 플러그인 목록 — 파일이 없거나 형식이 틀리면 빈 목록이다. */
     listGlobal(): readonly string[] {
-      return readGlobalRecord().plugins;
-    },
-    /** 목표 세션에서 뺀 전역 id. 필드가 없으면 빈 목록(모두 함께 싣기)이다. */
-    listGlobalExcluded(): readonly string[] {
-      return readGlobalRecord().objectiveExcluded;
+      return readGlobal();
     },
     /**
-     * 전역 설치·제거 — 목록이 그대로면 쓰지 않고 `changed: false` 로 돌려준다(세션을 헛되이 교체하지 않는다).
-     * 상한을 넘기는 추가는 `limit` 로 거절한다. 받는 것(CLI 설치)은 라우트가 `prepareInstall` 로 먼저 한다.
-     * 뺀 목록은 그대로 두되, 제거된 id만 떨어뜨린다.
+     * Fleet 설치 — 신뢰 확인(미리보기) 뒤 실제 Claude 홈에 `claude plugin install`, 이어 agy 홈에 `agy plugin install <폴더>`,
+     * 그다음 Fleet 목록에 더한다. 이미 실제 홈에 있으면 다시 설치하지 않는다. 다른 CLI 작업·이전과 같은 줄에서 돈다.
      */
-    setGlobal(pluginId: string, installed: boolean): { readonly plugins: readonly string[]; readonly changed: boolean } {
-      const current = readGlobalRecord();
-      const next = installed
-        ? (current.plugins.includes(pluginId) ? current.plugins : [...current.plugins, pluginId])
-        : (current.plugins.includes(pluginId) ? current.plugins.filter((id) => id !== pluginId) : current.plugins);
-      if (next === current.plugins) return { plugins: current.plugins, changed: false };
-      if (next.length > MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
-      writeGlobal(next, current.objectiveExcluded);
-      return { plugins: next, changed: true };
+    install(pluginId: string, trusted: boolean): Promise<{ readonly plugins: readonly string[]; readonly changed: boolean; readonly result: HomeInstallResult }> {
+      return serial(async () => {
+        const before = readGlobal();
+        if (!before.includes(pluginId) && before.length >= MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
+        const reviewed = await confirmTrust(pluginId, trusted);
+        const result = await installHome(pluginId, reviewed);
+        return { ...setGlobal(pluginId, true), result };
+      });
+    },
+    /** Fleet 삭제 — 실제 Claude·agy 홈에서 지우고 목록에서 뺀다. 터미널에서 먼저 깐 같은 플러그인도 지워진다. */
+    uninstall(pluginId: string): Promise<{ readonly plugins: readonly string[]; readonly changed: boolean }> {
+      return serial(async () => {
+        await uninstallHome(pluginId);
+        return setGlobal(pluginId, false);
+      });
     },
     /**
-     * 그 전역 설치를 목표 세션에도 실을지. `plugins` 배열은 그대로 다시 쓴다.
-     * 설치되지 않은 id는 `plugin_not_found`. 그대로면 쓰지 않는다.
+     * 옛 격리 홈 설치본을 실제 홈으로 옮긴다 — 마켓 출처는 registry.json, 대상은 전역 목록과 `legacyIds`(옛 사령관 state.json 의
+     * `plugins`)다. 처음 돌 때 대상을 이전 기록에 굳혀 두고, 실패한 id 는 다음 기동에 다시 시도한다(상한 `MAX_MIGRATION_ATTEMPTS`).
+     * 이미 실제 홈에 있는 것은 다시 설치하지 않는다. 사람이 예전에 신뢰한 설치이므로 다시 묻지 않는다. 미리보기로만 받아 둔 것은
+     * 대상이 아니다. Claude CLI 를 찾지 못하면 시도 횟수를 늘리지 않고 다음 기동에 다시 본다. 설치·삭제와 같은 줄에서 돈다.
+     * 실제 홈에 옮긴(또는 이미 있던) 수를 돌려준다.
      */
-    setGlobalObjective(pluginId: string, forObjectives: boolean): { readonly plugins: readonly string[]; readonly objectiveExcluded: readonly string[]; readonly changed: boolean } {
-      const current = readGlobalRecord();
-      if (!current.plugins.includes(pluginId)) throw new CommodoreStoreError("plugin_not_found");
-      const next = forObjectives ? current.objectiveExcluded.filter((id) => id !== pluginId) : current.objectiveExcluded.includes(pluginId) ? current.objectiveExcluded : [...current.objectiveExcluded, pluginId];
-      if (next.length === current.objectiveExcluded.length && next.every((id, index) => id === current.objectiveExcluded[index])) {
-        return { plugins: current.plugins, objectiveExcluded: current.objectiveExcluded, changed: false };
-      }
-      writeGlobal(current.plugins, next);
-      return { plugins: current.plugins, objectiveExcluded: next, changed: true };
+    migrate(legacyIds: readonly string[]): Promise<number> {
+      return serial(async () => {
+        let record = readMigration();
+        if (!record) {
+          const pending = readIdList([...readGlobal(), ...legacyIds], MAX_MIGRATION_PLUGINS);
+          if (!pending.length) return 0;
+          record = { version: 1, pending, attempts: {}, results: {} };
+          writeMigration(record);
+        }
+        if (!record.pending.length) return 0;
+        let moved = 0;
+        const attempts: Record<string, number> = { ...record.attempts };
+        const results: Record<string, string> = { ...record.results };
+        const left: string[] = [];
+        let unavailable = false;
+        for (const id of record.pending) {
+          if (unavailable) { left.push(id); continue; }
+          try {
+            const result = await installHome(id, null);
+            results[id] = result.claude;
+            setGlobal(id, true);
+            moved += 1;
+            console.info(`[commodore] plugin ${id} moved to the Claude home (${result.claude}); agy: ${result.agy}`);
+          } catch (error) {
+            const code = error instanceof CommodoreStoreError ? error.code : "error";
+            if (code === "cli_unavailable") { unavailable = true; left.push(id); continue; }
+            attempts[id] = (attempts[id] ?? 0) + 1;
+            results[id] = `failed:${safeCode(code)}`;
+            console.warn(`[commodore] plugin ${id} could not move to the Claude home (${results[id]}, attempt ${attempts[id]}/${MAX_MIGRATION_ATTEMPTS})`);
+            if (attempts[id]! < MAX_MIGRATION_ATTEMPTS) left.push(id);
+          }
+        }
+        writeMigration({ version: 1, pending: left, attempts, results, ...(left.length ? {} : { completedAt: now() }) });
+        if (!left.length) fs.rmSync(legacyLoadedRoot, { recursive: true, force: true });
+        return moved;
+      });
     },
     async add(rawSource: string, ref?: string): Promise<MarketplaceView> {
       const source = detectMarketplaceSource(rawSource, ref);
@@ -1555,25 +1760,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     detail,
     icon,
     marketplaceIcon,
-    /** 설치 전 확인 — 실행 명령이 있고 이 버전을 신뢰한 적이 없으면 trust_required. trusted 면 기록한다. */
-    async prepareInstall(id: string, trusted: boolean): Promise<void> {
-      const entry = await inspect(id);
-      if (!entry.runs?.length) return;
-      const version = entry.version ?? "unversioned";
-      if (readRegistry().trusted[id] === version) return;
-      if (!trusted) throw new CommodoreStoreError("trust_required");
-      update((registry) => ({ ...registry, trusted: { ...registry.trusted, [id]: version } }));
-    },
     /** 플러그인 단위 업데이트 — `updateOne` 을 다른 CLI 작업과 줄 세워 돈다. */
     async updatePlugin(id: string, trustedFlag: boolean, reviewedVersion?: string, reviewedRuns?: PluginCatalogEntry["runs"]): Promise<PluginUpdateResult> {
       return await serial(() => updateOne(id, trustedFlag, reviewedVersion, reviewedRuns));
     },
-    /**
-     * 세션을 여는 순간 고른 플러그인을 경로와 MCP 선언으로 푼다. 받지 않았거나 사라진 것은 건너뛴다 — 세션을 막지 않는다.
-     * 마켓플레이스를 꺼도 이미 설치한 것은 실린다(끄기는 새 설치만 막는다).
-     */
-    resolve,
-    /** 고른 플러그인의 서버 중 사람의 인증이 필요할 수 있는 것 — OAuth 원격 서버와 `${VAR}` 키를 받는 서버. */
+    /** 실제 홈에 설치된 그 플러그인들의 서버 중 사람의 인증이 필요할 수 있는 것 — OAuth 원격 서버와 `${VAR}` 키를 받는 서버. */
     authServers(ids: readonly string[]): readonly PluginAuthServer[] {
       const stored = readKeys();
       const base = options.env?.() ?? process.env;
@@ -1593,11 +1784,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       return found;
     },
     /**
-     * 그 플러그인들의 MCP 선언이 가리키는 키 값 — 사령관·목표 세션과 인증 확인 자식의 환경에 얹는다. 선언이 가리키지 않는
-     * 이름과 실행 환경 이름은 싣지 않는다. 같은 이름을 두 플러그인이 쓰면 먼저 고른 쪽이다.
+     * 키 값 — 생략하면 Fleet 목록 전체다. 모든 Claude·agy 세션 프로세스와 인증 확인 자식의 환경에 얹는다(그 CLI 가 홈 플러그인
+     * 선언의 `${VAR}` 를 펼치는 기본 동작에 맡긴다). 선언이 가리키지 않는 이름과 실행 환경 이름은 싣지 않는다.
      */
-    pluginEnv(ids: readonly string[]): Readonly<Record<string, string>> {
-      return mergePluginEnv(resolve(ids));
+    pluginEnv(ids: readonly string[] = readGlobal()): Readonly<Record<string, string>> {
+      return envOf(ids);
     },
     /** 플러그인 키를 넣거나(`value`) 지운다(`null`). 그 플러그인 MCP 선언이 가리키는 이름만 받는다. 값은 돌려주지 않는다. */
     setKey(pluginId: string, key: string, value: string | null): void {
@@ -1611,13 +1802,6 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       writeKeys(keys);
     },
   };
-}
-
-/** 여러 플러그인의 키를 한 환경으로. 같은 이름은 먼저 고른 플러그인 쪽이다. */
-export function mergePluginEnv(plugins: readonly Pick<ResolvedPlugin, "env">[]): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const plugin of plugins) for (const [key, value] of Object.entries(plugin.env)) if (!(key in env)) env[key] = value;
-  return env;
 }
 
 /** 플러그인 폴더의 plugin.json — 없거나 형식이 틀리면 빈 객체다. */

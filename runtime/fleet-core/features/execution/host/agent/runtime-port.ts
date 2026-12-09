@@ -9,7 +9,7 @@ import { createAntigravityRuntime, locateAgyExecutable, type AgyExecutable, type
 import type { McpHttpTransport } from "@fleet-console/agent-runtime/mcp";
 import {
   createClaudeGatewaySdk, createClaudeRuntimePort, createEmbeddedMcpServer, defineTool,
-  type ClaudeGatewayExternalMcpServer, type ClaudeGatewayLocalPlugin, type ClaudeGatewayMcpServer, type ClaudeGatewaySdkOptions,
+  type ClaudeGatewayExternalMcpServer, type ClaudeGatewayMcpServer, type ClaudeGatewaySdkOptions,
   type ClaudeGatewaySdk, type ClaudeGatewayServedMcpServer, type ClaudeProcessSpawner, type ClaudeRuntimeExecution,
 } from "@fleet-console/agent-runtime/claude";
 import { resolveNativeClaudeModelAlias, SDK_CLAUDE_SKILL_OVERRIDES, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
@@ -35,7 +35,7 @@ export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use
  * 무엇을 어느 런타임이 돌리는지, 그 런타임에 정책 결과를 어떤 모양으로 실을지는 여기서만 정한다. 호출부에는 런타임 이름이
  * 나오지 않는다. 런타임은 모델의 카탈로그 공급자가 정한다(`catalogModelRuntime`) — Antigravity 모델이면 설치된 agy(`agy acp`),
  * 그 밖은 Claude Agent SDK다. 각 런타임 고유의 구성(Claude: SDK 옵션·홈·실행 파일·내장 MCP·권한 모드, agy: 실행 파일·
- * `--gemini-dir`·HTTP로 내준 도구·플러그인 변환)도 여기서만 조립한다.
+ * `--gemini-dir`·HTTP로 내준 도구)도 여기서만 조립한다.
  */
 
 /**
@@ -115,7 +115,7 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   readonly inputs: ClaudeSessionInputs;
   readonly label: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** 런타임 중립 호출자 신원. agy acp 자식 환경에만 싣고, 플러그인 변환·`${VAR}` 치환에는 넘기지 않는다. */
+  /** 런타임 중립 호출자 신원. agy acp 자식 환경에만 싣고, `${VAR}` 치환에는 넘기지 않는다. */
   readonly callerSessionId?: string;
   readonly mainAgent?: string;
   readonly signal?: AbortSignal;
@@ -124,10 +124,10 @@ async function openAntigravity(host: AntigravityHost, executable: AgyExecutable,
   if (!native) throw new RuntimeError("invalid-request", "Not an Antigravity model");
   await mkdir(host.geminiDir, { recursive: true, mode: 0o700 });
   const port = createAntigravityRuntime({ executable, spawnProcess: host.spawnProcess, geminiDir: host.geminiDir,
-    env: withCallerSessionId(request.env, request.callerSessionId), ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
+    // Fleet 플러그인 키(`inputs.env`)는 agy 프로세스 환경에 얹는다 — agy 가 홈 플러그인을 싣는 기본 동작에 맡긴다.
+    env: withCallerSessionId({ ...request.env, ...request.inputs.env }, request.callerSessionId), ...(request.mainAgent ? { mainAgent: request.mainAgent } : {}) });
   const lifetime = new AbortController();
   const built = await buildAntigravityRuntimeInputs(request.inputs, {
-    agy: { bin: executable.command, prefixArgs: executable.prefixArgs },
     transport: host.transport ?? unavailableTransport(),
     label: request.label, cwd: request.cwd,
     signal: request.signal ? AbortSignal.any([request.signal, lifetime.signal]) : lifetime.signal,
@@ -246,8 +246,8 @@ export interface RuntimeSessionInputs {
   }[];
   /** 호출자가 지목한 외부 MCP 서버. 값의 `${VAR}`는 `env`로 펼친다. */
   readonly externalMcpServers?: Readonly<Record<string, ClaudeGatewayExternalMcpServer>>;
+  /** `${VAR}` 키 — 세션 자식 환경에 얹는다(Fleet 플러그인 키 포함). 플러그인은 각 CLI 가 자기 홈에서 싣는다. */
   readonly env?: Readonly<Record<string, string>>;
-  readonly plugins?: readonly ClaudeGatewayLocalPlugin[];
   readonly additionalDirectories?: readonly string[];
 }
 
@@ -317,7 +317,6 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
           ],
           ...(inputs.externalMcpServers ? { externalMcpServers: inputs.externalMcpServers } : {}),
           ...(inputs.env ? { env: inputs.env } : {}),
-          ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
           additionalDirectories: [...(inputs.additionalDirectories ?? []), ...(profile ? [profile.root] : [])],
         },
         label: `agent:${randomUUID()}`,
@@ -435,7 +434,6 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
       allowedTools: [...agentAllowedTools(request)],
       mcpServers: servers,
       ...(inputs.externalMcpServers ? { externalMcpServers: { ...inputs.externalMcpServers } } : {}),
-      ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
       permissionMode: "dontAsk",
       includePartialMessages: true,
     },
@@ -500,7 +498,7 @@ export interface ChatRuntimeRequest {
   readonly contextWindow?: number;
   readonly cwd: string;
   readonly sessionName?: string;
-  /** 이 세션의 정책 핸들 — 좌표·플러그인 트리·스킬 억제·설정 층·시스템 프롬프트 정책이 한 자리에 실린다. */
+  /** 이 세션의 정책 핸들 — 좌표·스킬 억제·설정 층·시스템 프롬프트 정책이 한 자리에 실린다. */
   readonly policy: ClaudeSessionHandle;
   /** 정책 결과. 실행기를 확인한 뒤에 묻는다 — 발급물(세션 토큰)이 설 수 없는 세션 몫으로 남지 않게. */
   readonly inputs: (target: RuntimeInputsTarget) => Promise<RuntimeSessionInputs>;
@@ -559,14 +557,14 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
       models: [request.model],
       // 공유 홈이다 — 이 세션의 트랜스크립트는 터미널이 읽는 그 파일이고, 옮겨 올 사본이 없다.
       home: { kind: "shared", configDir: host.claudeConfigDir },
-      // 플러그인 트리·스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다. 여기서 다시
+      // 스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다. 여기서 다시
       // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
       ...request.policy.sdk?.options,
       ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
       env: withCallerSessionId({
         ...chatChildEnv(process.env),
         ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
-        // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
+        // Fleet 플러그인 MCP 의 `${VAR}` 키 — 자식이 홈 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
         ...inputs.env,
         ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
       }, request.objectiveId),
@@ -575,7 +573,6 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
       ...(permissionMode ? { permissionMode } : {}),
       ...(systemPrompt ? { systemPrompt } : {}),
       ...(disallowedTools?.length ? { disallowedTools: [...disallowedTools] } : {}),
-      ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
       ...(inputs.servedMcpServers?.length ? { servedMcpServers: [...inputs.servedMcpServers] } : {}),
       // 스트리밍 감각의 근거 — 글자 단위 text_delta를 받으려면 부분 메시지가 필요하다.
       includePartialMessages: true,
@@ -594,7 +591,7 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
 }
 
 /**
- * Antigravity 모델의 채팅 세션. Claude 채팅과 같은 정책 결과(served Fleet MCP·플러그인·`${VAR}` 키·추가 폴더)를 agy 입력으로
+ * Antigravity 모델의 채팅 세션. Claude 채팅과 같은 정책 결과(served Fleet MCP·`${VAR}` 키·추가 폴더)를 agy 입력으로
  * 옮기고, 정책 핸들의 시스템 프롬프트 본문이 있으면 덧붙인다. 같은 대화를 이어 갈 때, 이 프로세스가 아직 그 기록을 세우지 않았으면
  * 기록과 함께 불러오고(load) 이미 세웠으면 기록 없이 잇는다(resume).
  */
@@ -619,7 +616,6 @@ async function openAntigravityChat(host: ChatRuntimeHost, request: ChatRuntimeRe
     inputs: {
       ...(inputs.servedMcpServers?.length ? { servedMcpServers: inputs.servedMcpServers } : {}),
       ...(inputs.env ? { env: inputs.env } : {}),
-      ...(inputs.plugins?.length ? { plugins: inputs.plugins } : {}),
       ...(inputs.additionalDirectories ? { additionalDirectories: inputs.additionalDirectories } : {}),
     },
     label: request.label,

@@ -66,7 +66,7 @@ it("hands Fleet tools to agy as their own MCP servers, with original names, sche
     embeddedToolGroups: [{ name: "fleet-browser", tools, instructions: "Browser instructions." }, { name: "fleet-empty", tools: [] }],
     // An external server that reuses a Fleet name does not displace the Fleet one.
     externalMcpServers: { "fleet-browser": { type: "http", url: "https://external.invalid/mcp" }, pdfm: { type: "http", url: "https://pdfm.invalid/mcp" } },
-  }, { agy: { bin: "unused" }, transport, label: "agy-session", cwd: process.cwd() });
+  }, { transport, label: "agy-session", cwd: process.cwd() });
   cleanups.push(() => built.dispose());
 
   // No lazy-loading proxy: every server keeps its own name; served servers pass through untouched.

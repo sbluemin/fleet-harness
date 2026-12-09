@@ -41,8 +41,6 @@ export interface ClaudeSessionSdkRequest {
   readonly systemPrompt?: ClaudeGatewaySystemPrompt;
   /** 옵트아웃한 내장 서브에이전트의 `Agent(<name>)` 규칙. 비어 있으면 키를 싣지 않는다. */
   readonly disallowedTools?: readonly string[];
-  /** 사람이 고른 로컬 플러그인 디렉터리. */
-  readonly plugins?: readonly { readonly path: string }[];
 }
 
 export interface ClaudeSessionSdkProjection {
@@ -60,9 +58,7 @@ export interface ClaudeSessionHandle {
   readonly claudeCodeDisabledTools?: readonly string[];
   /** 명시한 auto-memory 정책(true=끔, false=켬). 생략은 사용자·프로젝트 설정을 따른다. */
   readonly disableAutoMemory?: boolean;
-  /** 이 세션이 함께 실을 로컬 플러그인 디렉터리. 생략은 없다는 뜻이다. */
-  readonly pluginDirs?: readonly string[];
-  /** 그 플러그인들의 MCP 선언이 `${VAR}`로 가리키는 키 — 자식 환경에 얹는다. 생략은 없다는 뜻이다. */
+  /** Fleet 플러그인 MCP 선언이 `${VAR}`로 가리키는 키 — 자식 환경에 얹는다. 생략은 없다는 뜻이다. */
   readonly pluginEnv?: Readonly<Record<string, string>>;
   /** SDK로 자식을 세우는 표면이 그대로 펼쳐 쓰는 투영. */
   readonly sdk: ClaudeSessionSdkProjection;
@@ -91,13 +87,8 @@ export interface PrepareClaudeSessionOptions {
    */
   readonly disableAutoMemory?: boolean;
   /**
-   * 함께 실을 로컬 플러그인 디렉터리(사람이 사령관에 고른 것). SDK의 `plugins`로 실린다.
-   * 이 세션들은 ambient MCP 를 열어 두므로 플러그인의 MCP 선언도 그대로 실린다.
-   */
-  readonly pluginDirs?: readonly string[];
-  /**
-   * 그 플러그인 MCP 선언의 `${VAR}`에 채울 값(사람이 Console 에 넣은 키). 자식이 플러그인 MCP 를 직접 읽으며 자기 환경으로
-   * 펼치므로 자식 환경에 얹는다. 값은 파일·로그에 싣지 않는다.
+   * Fleet 플러그인 MCP 선언의 `${VAR}`에 채울 값(사람이 Console 에 넣은 키). 플러그인은 자식이 사람의 실제 Claude 홈에서
+   * 직접 싣고 자기 환경으로 펼치므로 자식 환경에만 얹는다. 값은 파일·로그에 싣지 않는다.
    */
   readonly pluginEnv?: Readonly<Record<string, string>>;
 }
@@ -117,7 +108,6 @@ export async function prepareClaudeSession(
   const claudeCodeDisabledTools = [...new Set(options.claudeCodeDisabledTools ?? [])];
   const denyRules = buildClaudeDenyRules(claudeCodeDisabledTools);
   const skillOverrides = buildDisabledSkillOverrides(GATEWAY_DISABLED_CLAUDE_SKILLS);
-  const pluginDirs = [...new Set(options.pluginDirs ?? [])];
   return {
     sessionId: coordinate.sessionId,
     coordinate,
@@ -125,8 +115,7 @@ export async function prepareClaudeSession(
     claudeCodeSystemPrompt,
     ...(claudeCodeDisabledTools.length > 0 ? { claudeCodeDisabledTools } : {}),
     ...(options.disableAutoMemory !== undefined ? { disableAutoMemory: options.disableAutoMemory } : {}),
-    ...(pluginDirs.length > 0 ? { pluginDirs } : {}),
-    ...(pluginDirs.length > 0 && options.pluginEnv && Object.keys(options.pluginEnv).length > 0 ? { pluginEnv: { ...options.pluginEnv } } : {}),
+    ...(options.pluginEnv && Object.keys(options.pluginEnv).length > 0 ? { pluginEnv: { ...options.pluginEnv } } : {}),
     sdk: {
       options: {
         // 리포의 `CLAUDE.md`와 사용자·프로젝트 설정을 그대로 읽는다.
@@ -147,7 +136,6 @@ export async function prepareClaudeSession(
         // 옵트아웃한 내장 서브에이전트와 뺀 도구는 SDK 표면에서도 같은 목록으로 빠진다. 실측(SDK 0.3.269):
         // `canUseTool`이 대화형 도구를 싣더라도 여기 적힌 `AskUserQuestion`은 init 도구 목록에서 빠진다.
         ...(denyRules.length > 0 ? { disallowedTools: denyRules } : {}),
-        ...(pluginDirs.length > 0 ? { plugins: pluginDirs.map((dir) => ({ path: dir })) } : {}),
       },
     },
   };

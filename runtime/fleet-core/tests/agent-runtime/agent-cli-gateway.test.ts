@@ -37,24 +37,20 @@ describe("agent CLI registry and message sanitization", () => {
 });
 
 describe("prepareClaudeSession SDK projection", () => {
-  it("projects disabled tools, skill overrides, and local plugins onto the SDK request", async () => {
+  it("projects disabled tools, skill overrides, and plugin keys onto the SDK request", async () => {
     const root = path.resolve("workspace-fixture");
-    const pluginA = path.join(root, "plugins", "alpha");
-    const pluginB = path.join(root, "plugins", "beta");
 
     const session = await prepareClaudeSession({
       cliId: "claude",
       cwd: root,
       origin: { kind: "new" },
       claudeCodeDisabledTools: ["AskUserQuestion", "AskUserQuestion"],
-      pluginDirs: [pluginA, pluginB, pluginA],
       pluginEnv: { PLUGIN_TOKEN: "secret-val" },
     });
 
     expect(session.sdk.request.permissionMode).toBe("bypassPermissions");
     expect(session.sdk.request.disallowedTools).toEqual(["AskUserQuestion"]);
-    expect(session.sdk.request.plugins).toEqual([{ path: pluginA }, { path: pluginB }]);
-    expect(session.pluginDirs).toEqual([pluginA, pluginB]);
+    expect(session.sdk.request).not.toHaveProperty("plugins");
     expect(session.pluginEnv).toEqual({ PLUGIN_TOKEN: "secret-val" });
     expect(session.sdk.options.settingSources).toEqual(["user", "project", "local"]);
     expect(session.sdk.options.allowAmbientMcpServers).toBe(true);
@@ -65,10 +61,9 @@ describe("prepareClaudeSession SDK projection", () => {
       cliId: "claude",
       cwd: root,
       origin: { kind: "new" },
-      pluginEnv: { IGNORED_WITHOUT_PLUGINS: "1" },
+      pluginEnv: {},
     });
     expect(untouched.sdk.request).not.toHaveProperty("disallowedTools");
-    expect(untouched.sdk.request).not.toHaveProperty("plugins");
     expect(untouched.pluginEnv).toBeUndefined();
   });
 

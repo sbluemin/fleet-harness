@@ -12,7 +12,6 @@ import { ClaudeTrustError, trustClaudeTheater } from "../../workspace/host/theat
 import { createCommodoreDeletion, type CommodoreDeletionHost } from "./deletion.js";
 export type { CommodoreDeletionHost } from "./deletion.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { effectiveCommodorePlugins, objectiveSessionPlugins } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodoreOwnership } from "./ownership.js";
@@ -38,7 +37,8 @@ import { createTaskforceFeature } from "./taskforce/index.js";
 import { createCommodoreMessenger } from "./messaging.js";
 import { createCommodoreCreator } from "./creation.js";
 import { createCommodoreManagementTools } from "./console-tools.js";
-import { createCommodorePlugins, type ResolvedPlugin } from "./plugins.js";
+import { createCommodorePlugins } from "./plugins.js";
+import { locateAgyExecutable } from "@fleet-console/agent-runtime/antigravity";
 export { readMcpAuthSignal } from "./plugin-auth.js";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createCommodoreSupervisor } from "./supervisor.js";
@@ -104,12 +104,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const emit = (event: CommodoreEvent | TaskforceEvent) => {
     deps.events.publish(COMMODORE_CHANNEL, event);
   };
-  // 목록을 읽기 전에 연결한다. 등록부가 기본 켜짐을 정할 때 어느 사령관의 state.json `plugins` 든 본다.
-  let selectedPlugins = (): readonly string[] => [];
   const plugins = createCommodorePlugins({
     root: path.join(deps.paths.consoleDataDir, "commodore-plugins"),
     executable: deps.agent.resolveExecutablePath,
-    selectedPlugins: () => selectedPlugins(),
+    // 세션이 쓰는 그 agy(`AGY_BIN` 또는 PATH·설치 위치) — 없으면 agy 쪽 설치·삭제를 건너뛴다.
+    agy: async () => locateAgyExecutable({ env: process.env, ...(process.env.AGY_BIN?.trim() ? { override: process.env.AGY_BIN.trim() } : {}) }),
     ...(deps.processes ? { processes: deps.processes } : {}),
   });
   const store = createCommodoreStore({ dirOf: entities.dirOf, commodoreIds: entities.ids, theatersOf: entities.theatersOf, theaterIdsOf: theaterIds, replaceTheatersInIndex: entities.replaceTheatersInIndex, emit });
@@ -129,14 +128,6 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       onReplaced: (proposerId) => noteProposal(proposerId, "description-proposal", "replaced"),
     });
   }
-  /**
-   * 목표 세션에 실을 id — 전역 우선 대체를 유지한 뒤, 전역 토글과 이 사령관 토글의 OR 로 거른다.
-   * 뺀 목록이 없으면 지금과 같이 전부 싣는다. 사령관 세션(`plugins` 아래)과 인증은 이 함수를 쓰지 않는다.
-   */
-  const objectiveIds = (commodoreId: string): readonly string[] => {
-    const state = store.read(commodoreId);
-    return objectiveSessionPlugins(plugins.listGlobal(), state?.plugins ?? [], plugins.listGlobalExcluded(), state?.objectiveExcluded);
-  };
   /**
    * TF 삭제는 사이드바 한 줄도 함께 걷는다 — 순서와 섹션 소속에서 id를 뺀다.
    * 사령관 삭제 경로(서버 cleanup)가 같은 일을 하므로 두 삭제는 같은 뒷정리를 공유한다.
@@ -162,7 +153,16 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     isKnownCommodore: (id) => entities.ids().includes(id),
     onDeleted: forgetTaskforceRow,
   });
-  selectedPlugins = () => entities.ids().flatMap((id) => store.read(id)?.plugins ?? []);
+  // 옛 사령관별 플러그인 선택 — 저장소가 읽으며 버리기 전에 원본 state.json 에서 모아 실제 홈 이전 대상에 더한다.
+  const legacyPluginIds = entities.ids().flatMap((id) => {
+    const dir = entities.dirOf(id);
+    if (!dir) return [];
+    try {
+      const raw: unknown = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
+      const list = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { plugins?: unknown }).plugins : undefined;
+      return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+    } catch { return []; }
+  });
   const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
   const supervisor = createCommodoreSupervisor({
     store, agent, isolatedAgent, board: () => board, theaterIds, cwd: entities.dirOf, isDeleting: ownership.isDeleting,
@@ -181,7 +181,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
       create: (input) => createFromCommodore(commodoreId, input),
       message: (input) => messageFromCommodore(commodoreId, input, turn),
     }),
-    plugins: (ids) => plugins.resolve(effectiveCommodorePlugins(plugins.listGlobal(), ids).effective),
+    pluginEnv: () => plugins.pluginEnv(),
     ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
     ...(deps.voiceOf ? { voiceOf: deps.voiceOf } : {}),
     emit,
@@ -192,29 +192,28 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   });
   noteProposal = (commodoreId, kind, status) => supervisor.noteProposal(commodoreId, kind, status);
   /**
-   * 키·토큰이 바뀐 플러그인을 고른 사령관 — 고른 목록은 그대로라 저장소 사건이 없으므로 감독자에게 직접 알려 다음 턴을 새 세션
-   * (새 환경·새 MCP 연결)으로 연다. 전역 플러그인이면 모든 사령관이다. 목표 세션은 다음 실행부터 받는다.
+   * 키·토큰이 바뀐 Fleet 플러그인 — 저장소 사건이 없으므로 감독자에게 직접 알려 모든 사령관의 다음 턴을 새 세션
+   * (새 환경·새 MCP 연결)으로 연다. 목표 세션은 다음 실행부터 받는다.
    */
   const pluginsChanged = (pluginIds: readonly string[]) => {
     const global = new Set(plugins.listGlobal());
-    const touchesGlobal = pluginIds.some((id) => global.has(id));
-    for (const commodoreId of entities.ids()) {
-      if (touchesGlobal || (store.read(commodoreId)?.plugins ?? []).some((id) => pluginIds.includes(id))) supervisor.replaceSessionNext(commodoreId);
-    }
+    if (!pluginIds.some((id) => global.has(id))) return;
+    for (const commodoreId of entities.ids()) supervisor.replaceSessionNext(commodoreId);
   };
   /**
-   * 전역 플러그인 알림. 목록이 바뀌면 모든 사령관의 다음 턴을 새 세션으로 연다. 토글만 바뀌면 세션은 그대로 두고
-   * 사건만 낸다(하단 알약이 목록을 다시 읽는다). 목표 세션은 어느 쪽이든 다음 실행부터 받는다.
+   * Fleet 플러그인 알림 — 모든 사령관의 다음 턴을 새 세션으로 열고(홈 설치가 바뀌었다) 하단 알약이 목록을 다시 읽게 사건을 낸다.
+   * 목표 세션은 다음 실행부터 받는다.
    */
-  const announceGlobalPlugins = (next: readonly string[], rotate: boolean) => {
+  const globalPluginsChanged = (next: readonly string[]) => {
     const list = [...next];
     for (const commodoreId of entities.ids()) {
-      if (rotate) supervisor.replaceSessionNext(commodoreId);
+      supervisor.replaceSessionNext(commodoreId);
       emit({ op: "global-plugins", commodoreId, theaterIds: theaterIds(commodoreId), plugins: list });
     }
   };
-  const globalPluginsChanged = (next: readonly string[]) => announceGlobalPlugins(next, true);
-  const globalPluginReachChanged = () => announceGlobalPlugins(plugins.listGlobal(), false);
+  void plugins.migrate(legacyPluginIds)
+    .then((moved) => { if (moved > 0 && !disposed) globalPluginsChanged(plugins.listGlobal()); })
+    .catch((error: unknown) => console.warn(`[commodore] plugin home migration failed: ${error instanceof Error ? error.name : "error"}`));
   const pluginAuth = createCommodorePluginAuth({
     servers: (ids) => plugins.authServers(ids),
     env: (ids) => plugins.pluginEnv(ids),
@@ -324,7 +323,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   });
   const commodoreRoutes = createCommodoreRoutes(context, store, {
     ...(deps.models ? { models: deps.models } : {}),
-    sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
+    sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: (id) => deps.readCliStatus!(supervisor.coordinates(id)?.model ?? "") } : {}),
     theaterIds, summary, list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map(summary),
     order: orderedIds,
@@ -426,10 +425,8 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     sync: () => { restored = true; supervisor.sync("restart"); },
     /** 응답 말투가 바뀌었다 — 진행 중인 턴은 끊지 않고 다음 턴을 새 세션으로 연다(모델 변경과 같은 경로). */
     replaceSessionNext: (commodoreId: string) => supervisor.replaceSessionNext(commodoreId),
-    /** 이 사령관 목표의 지휘관·구성원 세션이 여는 플러그인 경로 — 전역 우선 대체 뒤, 토글 OR 로 거른다. 사령관 세션은 거르지 않는다. */
-    pluginDirs: (commodoreId: string): readonly string[] => plugins.resolve(objectiveIds(commodoreId)).map((plugin) => plugin.path),
-    /** 그 플러그인 MCP 선언의 `${VAR}` 키 — 목표 세션에 실리는 id만. 같은 세션의 자식 환경에 얹는다. */
-    pluginEnv: (commodoreId: string): Readonly<Record<string, string>> => plugins.pluginEnv(objectiveIds(commodoreId)),
+    /** Fleet 플러그인 MCP 선언의 `${VAR}` 키 — 모든 Claude·agy 세션 프로세스 환경에 얹는다. 세션은 플러그인을 각 CLI 홈에서 싣는다. */
+    pluginEnv: (): Readonly<Record<string, string>> => plugins.pluginEnv(),
     async dispose() {
       if (disposed) return;
       disposed = true;

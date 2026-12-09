@@ -15,7 +15,7 @@ export interface AiGatewayLaunchBinding {
  * Chat Mode 세션을 열 때 넘기는 좌표 — admiral의 세션 옵션 가운데 채팅이 실제로 읽어 넘기는 것만 고른다.
  * CLI 식별자와 도구 목록은 여기서 정책으로 채운다. 옵션에 필드가 늘어도 채팅이 넘기기 전까지는 받지 않는다.
  */
-export type ChatSessionPreparationDeps = Pick<PrepareClaudeSessionOptions, "cwd" | "origin" | "pluginDirs" | "pluginEnv" | "claudeCodeSystemPrompt" | "disableAutoMemory"> & {
+export type ChatSessionPreparationDeps = Pick<PrepareClaudeSessionOptions, "cwd" | "origin" | "pluginEnv" | "claudeCodeSystemPrompt" | "disableAutoMemory"> & {
   /** 목표 세션(지휘관·구성원)이면 피어 도구를 더 뺀다. */
   readonly objectiveMessaging?: boolean;
 };
@@ -45,7 +45,7 @@ export function isGatewayLaunchEffortAllowed(
 /**
  * Chat Mode 세션이 SDK에 넘길 Claude 세션 핸들을 admiral에서 받는다.
  *
- * 여기서 조립하는 것은 아무것도 없다 — 세션 id, 플러그인 트리, 스킬 억제, 설정 층, 시스템
+ * 여기서 조립하는 것은 아무것도 없다 — 세션 id, 스킬 억제, 설정 층, 시스템
  * 프롬프트 정책은 전부 핸들이 들고 온다. 반환된 핸들의 `release`를 세션 teardown에 연결하지 않으면
  * 트리가 회수되지 않는다.
  */
@@ -55,7 +55,6 @@ export async function prepareChatClaudeSession(
   return prepareClaudeSession({
     cliId: CHAT_PLUGIN_CLI_ID,
     cwd: deps.cwd,
-    ...(deps.pluginDirs?.length ? { pluginDirs: deps.pluginDirs } : {}),
     ...(deps.pluginEnv ? { pluginEnv: deps.pluginEnv } : {}),
     origin: deps.origin,
     ...(deps.claudeCodeSystemPrompt ? { claudeCodeSystemPrompt: deps.claudeCodeSystemPrompt } : {}),

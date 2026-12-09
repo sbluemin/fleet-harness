@@ -88,8 +88,8 @@ export interface CommodoreSupervisorDeps {
   readonly managementTools?: (commodoreId: string, turn: CommodoreTurnBindings) => readonly ConsoleMcpTool[];
   /** 사령관 세션에만 싣는 Gateway 도구 묶음. */
   readonly gatewayTools?: import("../../execution/shared/agent.js").AgentToolGroup;
-  /** 사령관이 고른 플러그인을 세션을 여는 순간 푼다. */
-  readonly plugins?: (pluginIds: readonly string[]) => readonly import("./plugins.js").ResolvedPlugin[];
+  /** Fleet 플러그인 MCP 선언의 `${VAR}` 키 — 세션을 여는 순간 읽어 세션 프로세스 환경에 얹는다. 플러그인은 CLI 가 홈에서 싣는다. */
+  readonly pluginEnv?: () => Readonly<Record<string, string>>;
   readonly emit: (event: CommodoreEvent) => void;
   readonly now?: () => number;
   readonly isDeleting?: (commodoreId: string) => boolean;
@@ -122,7 +122,7 @@ export interface CommodoreSupervisor {
   /** 실험 기능과 보드가 준비되면 사람 메시지를 받는다. */
   acceptsMessage(commodoreId: string): boolean;
   /**
-   * 다음 턴을 새 세션으로 연다 — 고른 플러그인 목록은 그대로지만 그 MCP 의 키나 토큰이 바뀌어, 살아 있는 자식의 환경·연결이
+   * 다음 턴을 새 세션으로 연다 — 플러그인 설치는 그대로지만 그 MCP 의 키나 토큰이 바뀌어, 살아 있는 자식의 환경·연결이
    * 낡았다. 실행기가 없으면 다음 실행기가 어차피 새 세션으로 연다.
    */
   replaceSessionNext(commodoreId: string): void;
@@ -775,7 +775,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       boardTools: boardTools(runner), now,
       ...(deps.gatewayTools ? { gatewayTools: deps.gatewayTools } : {}),
       onOpenUIFeedback: (note) => { runner.openUIFeedback = note ?? undefined; },
-      ...(deps.plugins ? { plugins: () => deps.plugins!(deps.store.read(runner.commodoreId)?.plugins ?? []) } : {}),
+      ...(deps.pluginEnv ? { pluginEnv: deps.pluginEnv } : {}),
       ...(deps.proposals ? { proposals: deps.proposals(runner.commodoreId) } : {}),
       requestMemoryConsolidation: () => consolidator.requestManual(runner.commodoreId),
       ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
@@ -1753,7 +1753,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (event.change === "routines") { scheduleRoutines(runner); return; }
       if (event.change === "asks") { scheduleIdleReclaim(runner); return; }
       if (event.change === "description" && meta?.wake !== false) wake(runner, "description", { detail: `rev ${event.state.description.rev}` });
-      else if (event.change === "coordinates" || event.change === "plugins") { runner.rotateNext ??= "replaced"; }
+      else if (event.change === "coordinates") { runner.rotateNext ??= "replaced"; }
       return;
     }
     // 사람이 사령관의 질문에 답했다 — 답은 asks 도구로 읽는다(깨움 문장에는 싣지 않는다).

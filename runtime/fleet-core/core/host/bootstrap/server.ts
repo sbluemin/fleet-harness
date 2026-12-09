@@ -3303,8 +3303,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
       }), consoleActions, consoleFeaturePorts.storage, {
         commodoreSystemPrompts,
-        commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
-        commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
+        fleetPluginEnv: () => commodore?.pluginEnv() ?? {},
         commodoreAutoMemoryEnabled: (commodoreId) => commodore?.commanderAutoMemoryEnabled(commodoreId) ?? true,
       });
       coreLaunchKinds = execution.launchKinds;

@@ -6,11 +6,12 @@ import type { PluginAuthServer } from "./plugins.js";
 import type { CommodorePluginAuthView, PluginAuthFailure, PluginServerAuthView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 
 /**
- * 사령관 플러그인 MCP 인증 — 상태를 읽고, Claude Code 의 내장 MCP OAuth 로 로그인시키고, 해제한다.
+ * Fleet 플러그인 MCP 인증 — 상태를 읽고, Claude Code 의 내장 MCP OAuth 로 로그인시키고, 해제한다.
  *
  * Console 은 OAuth 클라이언트로 등록하지 않는다(서비스가 클라이언트 이름으로 동적 등록을 거르는 일이 있다). 대신 모델 턴 없는
- * Claude 자식(인증 확인 자식)을 사령관 세션과 따로 띄워, 세션들이 쓰는 것과 같은 서버 이름·설정으로 붙인다. 토큰은 그 자식이
- * Claude Code 보안 저장소에 두고(이름과 `{type,url,headers}`가 열쇠), 사령관·목표 세션이 같은 열쇠로 읽는다. 이 모듈은
+ * Claude 자식(인증 확인 자식)을 사령관 세션과 따로 띄워, 세션들이 실제 홈 플러그인에서 읽는 것과 같은 서버 이름
+ * (`plugin:<플러그인>:<서버>`)·설정으로 붙인다. 토큰은 그 자식이 Claude Code 보안 저장소에 두고(이름과 `{type,url,headers}`가
+ * 열쇠), 사령관·목표 세션과 터미널 Claude Code 가 같은 열쇠로 읽는다. 이 모듈은
  * 토큰을 보지도 저장하지도 않는다.
  *
  * - 상태: 화면이 물을 때 자식을 띄워 `mcp_status`를 읽고 잠시 기억한다. 사령관 세션이 살아 있든 없든 같은 답이다.
@@ -99,7 +100,7 @@ type States = ReadonlyMap<string, ClaudeMcpServerState["status"]>;
 export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
   const now = options.now ?? Date.now;
   /**
-   * 사령관마다 지금의 확인 자식 하나 — 고른 플러그인과 키가 다르면 붙일 서버와 환경도 다르다. 바뀌어 물러난 자식은 쥔 인증
+   * 범위(키)마다 지금의 확인 자식 하나 — 플러그인 목록과 키가 다르면 붙일 서버와 환경도 다르다. 바뀌어 물러난 자식은 쥔 인증
    * 흐름이 끝날 때까지 살아 있다(그 자식이 loopback 콜백을 기다린다).
    */
   const brokers = new Map<string, Broker>();
@@ -355,7 +356,7 @@ export function createCommodorePluginAuth(options: CommodorePluginAuthOptions) {
     return { plugins, checked };
   };
 
-  /** 고른 플러그인의 인증 상태. 확인 자식을 띄울 수 없으면 키 상태만 알고, OAuth 는 모르는 상태다. */
+  /** Fleet 플러그인의 인증 상태. 확인 자식을 띄울 수 없으면 키 상태만 알고, OAuth 는 모르는 상태다. */
   const status = async (commodoreId: string, pluginIds: readonly string[], refresh = false): Promise<CommodorePluginAuthView> => {
     let states: ReadonlyMap<string, ClaudeMcpServerState["status"]> = new Map();
     let checked = true;

@@ -64,10 +64,11 @@ interface AgentRouteDeps {
   readonly commodoreSystemPrompts?: CommodoreSystemPromptService;
   /** 직접 만드는 새 지휘관의 정책. 기존·재개 세션에는 읽지 않는다. */
   readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
-  /** 사령관이 고른 플러그인의 로컬 디렉터리 — 그 사령관 목표의 세션이 새로 열릴 때 싣는다. */
-  readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
-  /** 그 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 같은 세션의 자식 환경에 얹는다. */
-  readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
+  /**
+   * Fleet 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 새로 여는 모든 채팅 세션(Claude·agy)의 자식 환경에 얹는다.
+   * 플러그인은 각 CLI 가 사람의 실제 홈에서 싣는다.
+   */
+  readonly fleetPluginEnv?: () => Readonly<Record<string, string>>;
   readonly aiGateway?: AiGatewayLaunchBinding;
   readonly readAiGatewaySettings?: () => AiGatewayStoredSettings;
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
@@ -1621,8 +1622,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
             ...(chatBasePromptEnabled ? {} : { claudeCodeSystemPrompt: "off" as const }),
             ...(chatDisableAutoMemory !== undefined ? { disableAutoMemory: chatDisableAutoMemory } : {}),
             ...(node.parentObjectiveId || ctx.isCommanderSession?.(node.id) ? { objectiveMessaging: true as const } : {}),
-            ...(node.commodoreId && deps.commodorePluginDirs ? { pluginDirs: deps.commodorePluginDirs(node.commodoreId) } : {}),
-            ...(node.commodoreId && deps.commodorePluginEnv ? { pluginEnv: deps.commodorePluginEnv(node.commodoreId) } : {}),
+            ...(deps.fleetPluginEnv ? { pluginEnv: deps.fleetPluginEnv() } : {}),
             origin: fresh
               ? { kind: "new", preferredSessionId: hadSession ? crypto.randomUUID() : node.id }
               : (sessionOrigin.kind === "resume"

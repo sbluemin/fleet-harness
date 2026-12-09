@@ -28,8 +28,8 @@ import { createCommodoreCreator } from "../features/commodore/host/creation.js";
 import { createCommodoreManagementTools } from "../features/commodore/host/console-tools.js";
 import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
-import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
-import { effectiveCommodorePlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { createCommodorePlugins, realClaudeConfigDir } from "../features/commodore/host/plugins.js";
+import { MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
@@ -1471,67 +1471,175 @@ describe("commodore theater state", () => {
     expect(rows().has("team")).toBe(true);
     await expect(plugins.inspect("tool@team")).rejects.toMatchObject({ code: "cli_unavailable" });
   });
-  it("loads a globally installed plugin once when a Commodore also selects it by the same id or name", async () => {
-    // 전역∪사령관 중복 제거의 대표 계약 — 전역 쪽만 실제 적재 경로(resolve)에 한 번 실린다.
+  it("installs, migrates and uninstalls Fleet plugins in the person's Claude and agy homes only through their plugin commands", async () => {
+    // 사람의 실제 홈 대역 — HOME·USERPROFILE·CLAUDE_CONFIG_DIR 를 모두 임시 폴더로 둔다. 사람의 실제 홈은 쓰지 않는다.
     const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
-    const market = path.join(root, "markets", "team");
-    const pluginDir = path.join(market, "plugins", "tool");
-    fs.mkdirSync(path.join(pluginDir, ".claude-plugin"), { recursive: true });
-    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
-    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
-    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", plugins: [{ name: "tool", source: "./plugins/tool" }] }));
-    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
-    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
-    fs.writeFileSync(path.join(pluginDir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "tool", version: "1.0.0" }));
-    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "tool@team": [{ installPath: pluginDir, version: "1.0.0" }] } }));
-    const plugins = createCommodorePlugins({ root, executable: async () => { throw new Error("unexpected_cli_call"); } });
+    const base = path.join(h.objectivesDir, "home-boundary");
+    const home = path.join(base, "home");
+    const claudeHome = path.join(home, ".claude");
+    const root = path.join(base, "commodore-plugins");
+    const market = path.join(base, "market");
+    const writeLog = path.join(base, "cli-writes.log");
+    const writeJson = (file: string, value: unknown) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+    writeJson(path.join(market, "plugins", "tool", ".claude-plugin", "plugin.json"), { name: "tool", version: "1.0.0" });
+    writeJson(path.join(market, "plugins", "tool", ".mcp.json"), { mcpServers: { docs: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer ${TOOL_KEY}" } } } });
+    writeJson(path.join(market, "plugins", "keep", ".claude-plugin", "plugin.json"), { name: "keep", version: "1.0.0" });
+    fs.mkdirSync(path.join(market, "plugins", "loose", "skills", "s"), { recursive: true });
+    fs.writeFileSync(path.join(market, "plugins", "loose", "skills", "s", "SKILL.md"), "# S\n");
+    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { name: "team", plugins: [
+      { name: "tool", source: "./plugins/tool" },
+      { name: "keep", source: "./plugins/keep" },
+      // strict:false — 구성 요소를 marketplace 항목이 선언한다. agy 는 이 설치본을 받지 못한다.
+      { name: "loose", source: "./plugins/loose", strict: false, version: "0.1.0", skills: ["./skills/s"] },
+    ] });
+    // Fleet 데이터: 등록부·전역 목록·미리보기 캐시. 옛 격리 홈 설치 기록은 이전 대상이 아니다.
+    writeJson(path.join(root, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} });
+    writeJson(path.join(root, "global.json"), { version: 1, plugins: ["keep@team", "loose@team"], objectiveExcluded: ["loose@team"] });
+    writeJson(path.join(root, "claude", "plugins", "known_marketplaces.json"), { team: { installLocation: market } });
+    writeJson(path.join(root, "claude", "plugins", "installed_plugins.json"), { plugins: { "preview-only@team": [{ installPath: path.join(market, "plugins", "keep") }] } });
+    // 사람이 터미널에서 먼저 설치한 keep — 홈에 이미 있으니 다시 설치하지 않고 그대로 쓴다.
+    fs.cpSync(path.join(market, "plugins", "keep"), path.join(claudeHome, "plugins", "cache", "team", "keep", "1.0.0"), { recursive: true });
+    writeJson(path.join(claudeHome, "plugins", "installed_plugins.json"), { version: 2, plugins: { "keep@team": [{ scope: "user", installPath: path.join(claudeHome, "plugins", "cache", "team", "keep", "1.0.0"), version: "1.0.0" }] } });
+    writeJson(path.join(claudeHome, "settings.json"), { enabledPlugins: { "keep@team": true } });
+    writeJson(path.join(home, ".gemini", "settings.json"), { userOnly: true });
 
-    // 전역 목록은 쓰고 다시 읽어도 같다. 그대로 두면 쓰지도 않는다.
-    expect(plugins.listGlobal()).toEqual([]);
-    expect(plugins.setGlobal("tool@team", true)).toEqual({ plugins: ["tool@team"], changed: true });
-    expect(createCommodorePlugins({ root, executable: async () => { throw new Error("unexpected_cli_call"); } }).listGlobal()).toEqual(["tool@team"]);
-    expect(plugins.setGlobal("tool@team", true)).toEqual({ plugins: ["tool@team"], changed: false });
-    expect(plugins.setGlobal("tool@gone", false)).toEqual({ plugins: ["tool@team"], changed: false });
+    // CLI 대역 — 자기 홈에 쓰는 모든 경로를 기록한다. Fleet 프로세스가 홈을 바꾸면 기록에 없는 변화로 드러난다.
+    const claudeStub = path.join(base, "claude-stub.mjs");
+    fs.writeFileSync(claudeStub, `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+const home = process.env.CLAUDE_CONFIG_DIR;
+const wrote = (target) => fs.appendFileSync(${JSON.stringify(writeLog)}, target + "\\n");
+const out = (value) => { console.log(JSON.stringify(value)); process.exit(value.outcome === "ok" ? 0 : 1); };
+const [, op, a, b] = process.argv.slice(2);
+const knownFile = path.join(home, "plugins", "known_marketplaces.json");
+const installedFile = path.join(home, "plugins", "installed_plugins.json");
+const read = (file, empty) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return empty; } };
+const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); wrote(file); };
+if (op === "marketplace" && a === "add" && b === "org/team") { write(knownFile, { ...read(knownFile, {}), team: { installLocation: ${JSON.stringify(market)} } }); out({ outcome: "ok", marketplace: "team" }); }
+if (op === "marketplace" && a === "update") out({ outcome: "ok" });
+const name = (a ?? "").slice(0, (a ?? "").lastIndexOf("@"));
+const source = path.join(${JSON.stringify(market)}, "plugins", name);
+if (op === "install") {
+  if (!read(knownFile, {}).team) out({ outcome: "failed", failureCode: "not_found", message: "marketplace not found" });
+  if (!name || !fs.existsSync(source)) out({ outcome: "failed", failureCode: "not_found", message: "plugin not found" });
+  const target = path.join(home, "plugins", "cache", "team", name, "1.0.0");
+  fs.cpSync(source, target, { recursive: true }); wrote(target);
+  const raw = read(installedFile, { version: 2, plugins: {} });
+  raw.plugins[a] = [{ scope: "user", installPath: target, version: "1.0.0" }];
+  write(installedFile, raw); out({ outcome: "ok" });
+}
+if (op === "uninstall") {
+  const raw = read(installedFile, { version: 2, plugins: {} });
+  for (const row of raw.plugins[a] ?? []) { fs.rmSync(row.installPath, { recursive: true, force: true }); wrote(row.installPath); }
+  delete raw.plugins[a]; write(installedFile, raw); out({ outcome: "ok" });
+}
+out({ outcome: "failed", failureCode: "unexpected", message: process.argv.slice(2).join(" ") });
+`);
+    fs.chmodSync(claudeStub, 0o755);
+    const agyStub = path.join(base, "agy-stub.mjs");
+    fs.writeFileSync(agyStub, `import fs from "node:fs";
+import path from "node:path";
+const plugins = path.join(process.env.HOME, ".gemini", "config", "plugins");
+const wrote = (target) => fs.appendFileSync(${JSON.stringify(writeLog)}, target + "\\n");
+const [, op, arg] = process.argv.slice(2);
+if (op === "list") { console.log(JSON.stringify(fs.existsSync(plugins) ? fs.readdirSync(plugins).map((name) => ({ name })) : [])); process.exit(0); }
+if (op === "install") {
+  const manifest = path.join(arg, ".claude-plugin", "plugin.json");
+  if (!fs.existsSync(manifest)) { console.error("could not detect plugin structure"); process.exit(1); }
+  const target = path.join(plugins, JSON.parse(fs.readFileSync(manifest, "utf8")).name);
+  fs.cpSync(arg, target, { recursive: true }); wrote(target); process.exit(0);
+}
+if (op === "uninstall") { const target = path.join(plugins, arg); fs.rmSync(target, { recursive: true, force: true }); wrote(target); process.exit(0); }
+process.exit(2);
+`);
+    const env = () => ({ ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: claudeHome });
+    const plugins = createCommodorePlugins({ root, env, executable: async () => claudeStub, agy: async () => ({ command: process.execPath, prefixArgs: [agyStub] }) });
+    const snapshot = () => {
+      const files = new Map<string, string>();
+      const walk = (dir: string) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) { const full = path.join(dir, entry.name); if (entry.isDirectory()) walk(full); else files.set(full, fs.readFileSync(full, "utf8")); } };
+      walk(home);
+      return files;
+    };
+    const before = snapshot();
 
-    // 같은 id·같은 이름은 전역 쪽만 실리고, 사령관 쪽은 대체됨으로 남는다.
-    const { effective, replaced } = effectiveCommodorePlugins(plugins.listGlobal(), ["tool@team", "tool@other"]);
-    expect(effective).toEqual(["tool@team"]);
-    expect(replaced).toEqual([
-      { pluginId: "tool@team", by: "tool@team", reason: "same-id" },
-      { pluginId: "tool@other", by: "tool@team", reason: "same-name" },
-    ]);
-    // 실제 적재 경로도 전역 쪽을 한 번만 싣는다 — CLI 를 부르지 않는다.
-    expect(plugins.resolve(effective).map((plugin) => plugin.id)).toEqual(["tool@team"]);
+    // 이전: 전역 목록과 옛 사령관 선택을 합쳐 실제 홈에 CLI 로 옮긴다. 이미 있던 keep 은 다시 설치하지 않는다.
+    expect(await plugins.migrate(["tool@team", "not a plugin"])).toBe(3);
+    const migration = JSON.parse(fs.readFileSync(path.join(root, "home-migration.json"), "utf8")) as { pending: string[]; results: Record<string, string>; completedAt?: number };
+    expect(migration).toMatchObject({ pending: [], results: { "keep@team": "present", "loose@team": "installed", "tool@team": "installed" } });
+    expect(migration.completedAt).toEqual(expect.any(Number));
+    expect(plugins.listGlobal()).toEqual(["keep@team", "loose@team", "tool@team"]);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "global.json"), "utf8"))).toEqual({ version: 1, plugins: ["keep@team", "loose@team", "tool@team"] });
+    const installed = () => Object.keys((JSON.parse(fs.readFileSync(path.join(claudeHome, "plugins", "installed_plugins.json"), "utf8")) as { plugins: object }).plugins).sort();
+    expect(installed()).toEqual(["keep@team", "loose@team", "tool@team"]);
+    // agy 에는 Claude 설치 폴더를 하나씩 넘긴다. strict:false 는 건너뛴다. 미리보기로만 받은 것은 옮기지 않는다.
+    const agyPlugins = () => fs.readdirSync(path.join(home, ".gemini", "config", "plugins")).sort();
+    expect(agyPlugins()).toEqual(["keep", "tool"]);
+    expect(await plugins.migrate([])).toBe(0);
 
-    // 목표 세션만 토글로 거른다. 뺀 목록이 없으면 적재 목록과 같고, plugins 배열은 토글을 저장해도 그대로다.
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@team", "tool@other"], undefined, undefined)).toEqual(["tool@team"]);
-    expect(objectiveSessionPlugins(["tool@team"], [], ["tool@team"], undefined)).toEqual([]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"], ["tool@team"], [])).toEqual(["tool@team"]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"], ["tool@team"], ["tool@team"])).toEqual([]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@other"], ["tool@team"], [])).toEqual(["tool@team"]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@other"], ["tool@team"], ["tool@other"])).toEqual([]);
-    expect(objectiveSessionPlugins(["a@m"], ["b@n"], ["a@m"], [])).toEqual(["b@n"]);
-    const globalFile = path.join(root, "global.json");
-    const before = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[] };
-    expect(plugins.setGlobalObjective("tool@team", false)).toMatchObject({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], changed: true });
-    const after = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[]; objectiveExcluded: string[] };
-    expect(after.plugins).toEqual(before.plugins);
-    expect(after.objectiveExcluded).toEqual(["tool@team"]);
-    expect(plugins.setGlobalObjective("tool@team", false).changed).toBe(false);
-    expect(plugins.setGlobalObjective("tool@team", true).changed).toBe(true);
-    expect(JSON.parse(fs.readFileSync(globalFile, "utf8"))).toEqual({ version: 1, plugins: ["tool@team"] });
-    expect(plugins.listGlobalExcluded()).toEqual([]);
+    // 키는 홈 설치본의 선언(`plugin:<플러그인>:<서버>`)으로 받고, Fleet 목록 전체 키를 세션 환경으로 넘긴다.
+    plugins.setKey("tool@team", "TOOL_KEY", "tool-secret");
+    expect(plugins.pluginEnv()).toEqual({ TOOL_KEY: "tool-secret" });
+    expect(plugins.authServers(plugins.listGlobal()).map((server) => server.name)).toEqual(["plugin:tool:docs"]);
+
+    // 삭제는 두 홈에서 CLI 로 지운다 — 터미널에서 먼저 깐 keep 도 홈에서 사라진다. 설치는 같은 경로로 다시 깐다.
+    expect(await plugins.uninstall("keep@team")).toEqual({ plugins: ["loose@team", "tool@team"], changed: true });
+    expect(installed()).toEqual(["loose@team", "tool@team"]);
+    expect(agyPlugins()).toEqual(["tool"]);
+    await plugins.uninstall("tool@team");
+    expect(plugins.pluginEnv()).toEqual({});
+    expect(await plugins.install("tool@team", false)).toMatchObject({ plugins: ["loose@team", "tool@team"], changed: true, result: { claude: "installed", agy: "installed" } });
+    expect(await plugins.install("loose@team", false)).toMatchObject({ changed: false, result: { claude: "present", agy: "skipped-strict" } });
+
+    // 홈 경계: 홈의 모든 변화는 CLI 대역이 쓴 경로 안에서만 생겼다. 사람 설정 파일은 그대로다.
+    const written = fs.readFileSync(writeLog, "utf8").trim().split("\n");
+    const after = snapshot();
+    const changed = [...new Set([...before.keys(), ...after.keys()])].filter((file) => before.get(file) !== after.get(file));
+    expect(changed.length).toBeGreaterThan(0);
+    for (const file of changed) expect(written.some((target) => file === target || file.startsWith(target + path.sep))).toBe(true);
+    expect(after.get(path.join(claudeHome, "settings.json"))).toBe(before.get(path.join(claudeHome, "settings.json")));
+    expect(after.get(path.join(home, ".gemini", "settings.json"))).toBe(before.get(path.join(home, ".gemini", "settings.json")));
+
+    // 실패한 이전은 다음 기동에 다시 시도하고, 횟수만 기록에 남긴다. 실패가 영구로 굳지 않는다.
+    const retryRoot = path.join(base, "retry");
+    writeJson(path.join(retryRoot, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} });
+    writeJson(path.join(retryRoot, "global.json"), { version: 1, plugins: ["ghost@team"] });
+    const retry = () => createCommodorePlugins({ root: retryRoot, env, executable: async () => claudeStub, agy: async () => undefined });
+    expect(await retry().migrate([])).toBe(0);
+    expect(await retry().migrate([])).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(retryRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["ghost@team"], attempts: { "ghost@team": 2 }, results: { "ghost@team": "failed:install_failed" } });
+
+    // 실제 홈 위치는 세션과 같은 규칙이다 — CLAUDE_CONFIG_DIR, 없으면 OS 홈(Windows 는 %USERPROFILE%)의 .claude.
+    expect(realClaudeConfigDir({ USERPROFILE: "C:\\Users\\fleet", HOME: "/ignored" }, "win32")).toBe("C:\\Users\\fleet\\.claude");
+    expect(realClaudeConfigDir({ USERPROFILE: "C:\\Users\\fleet", CLAUDE_CONFIG_DIR: "D:\\claude" }, "win32")).toBe("D:\\claude");
+    expect(realClaudeConfigDir({ HOME: "/home/fleet" }, "linux")).toBe("/home/fleet/.claude");
+  });
+  it("drops the retired per-Commodore plugin fields from an existing state.json without failing reads or writes", () => {
+    const h = harness();
+    h.store.setDescription("t1", "keep me");
+    const file = path.join(h.objectivesDir, "state.json");
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), plugins: ["tool@team"], objectiveExcluded: ["tool@team"] }));
+    const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
+    const state = reopened.read("t1")!;
+    expect(state.description.text).toBe("keep me");
+    expect(state).not.toHaveProperty("plugins");
+    reopened.setDescription("t1", "still writable");
+    const written = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    expect(written).not.toHaveProperty("plugins");
+    expect(written).not.toHaveProperty("objectiveExcluded");
   });
   it("computes the next plugin version from files only and updates one plugin through its trust boundary", async () => {
-    // 업데이트 호스트 픽스처 — 상대 출처(tool·nover)와 외부 출처(ext·ext2), 설치본 캐시, CLI 대역 스크립트.
+    // 업데이트 호스트 픽스처 — 상대 출처(tool·nover)와 외부 출처(ext·ext2), 사람의 실제 홈 대역의 설치본 캐시, CLI 대역 스크립트.
+    // 새 버전의 실행 명령은 실제 홈을 바꾸기 전에 읽는다 — 상대 출처는 번들 폴더, 외부 출처는 미리보기 캐시(`<root>/claude`)에 받은 것.
     const SHA_A = "a".repeat(40);
     const SHA_B = "b".repeat(40);
     const SHA_C = "c".repeat(40);
     const h = harness();
     const root = path.join(h.objectivesDir, "commodore-plugins");
     const market = path.join(root, "markets", "team");
-    const cache = path.join(root, "claude", "plugins", "cache", "team");
+    const home = path.join(h.objectivesDir, "home-update", ".claude");
+    const preview = path.join(root, "claude");
+    const cache = path.join(home, "plugins", "cache", "team");
     const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
       fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
       fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
@@ -1559,11 +1667,13 @@ describe("commodore theater state", () => {
       { name: "ext", source: { source: "github", repo: "org/ext", ref: "v2.0.0", sha: SHA_C }, version: "2.0.0" },
       { name: "ext2", source: { source: "github", repo: "org/ext2", ref: "main", sha: SHA_C } },
     ] }));
-    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
-    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    for (const dir of [preview, home]) {
+      fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    }
     const install = (id: string, version: string, sha: string) => ({ scope: "user", installPath: path.join(cache, id.slice(0, id.lastIndexOf("@")), version), version, installedAt: "2026-10-29T00:00:00Z", lastUpdated: "2026-10-29T00:00:00Z", gitCommitSha: sha });
-    const installedFile = () => JSON.parse(fs.readFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { installPath: string; version: string; gitCommitSha: string }[]> };
-    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: {
+    const installedFile = () => JSON.parse(fs.readFileSync(path.join(home, "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { installPath: string; version: string; gitCommitSha: string }[]> };
+    fs.writeFileSync(path.join(home, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: {
       "tool@team": [install("tool@team", "1.0.0", SHA_A)],
       "nover@team": [install("nover@team", "b2271ea45eea", SHA_A)],
       "ext@team": [install("ext@team", "1.9.0", SHA_A)],
@@ -1576,44 +1686,33 @@ describe("commodore theater state", () => {
 import fs from "node:fs";
 import path from "node:path";
 const home = process.env.CLAUDE_CONFIG_DIR ?? "";
+const previewing = home === ${JSON.stringify(preview)};
+const cache = ${JSON.stringify(cache)};
 const log = process.env.FLEET_UPDATE_STUB_LOG ?? "";
 const mode = process.env.FLEET_UPDATE_STUB_MODE ?? "";
 const [command, op, id] = process.argv.slice(2, 5);
 if (command === "plugin" && op === "marketplace" && id === "update") {
   console.log(JSON.stringify({ outcome: "ok" })); process.exit(0);
 }
-if (command !== "plugin" || op !== "update" || !id) {
+if (command !== "plugin" || (op !== "update" && op !== "install") || !id) {
   console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", message: "unexpected args" }));
   process.exit(1);
 }
-if (log) fs.appendFileSync(log, "update " + id + " " + mode + "\\n");
+if (log && !previewing) fs.appendFileSync(log, op + " " + id + " " + mode + "\\n");
 const file = path.join(home, "plugins", "installed_plugins.json");
-const at = id.lastIndexOf("@");
-const bump = (version, sha, oldVersion) => {
-  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  const rows = raw.plugins[id];
-  rows[0] = { ...rows[0], version, gitCommitSha: sha, installPath: path.join(home, "plugins", "cache", id.slice(at + 1), id.slice(0, at), version), lastUpdated: "2026-10-29T00:00:01Z" };
+const name = id.slice(0, id.lastIndexOf("@"));
+const move = (version, sha, dir) => {
+  let raw; try { raw = JSON.parse(fs.readFileSync(file, "utf8")); } catch { raw = { plugins: {} }; }
+  const oldVersion = raw.plugins[id]?.[0]?.version ?? "";
+  raw.plugins[id] = [{ scope: "user", version, gitCommitSha: sha, installPath: path.join(cache, name, dir), lastUpdated: "2026-10-29T00:00:01Z" }];
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(raw, null, 2));
-  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion, newVersion: version }));
+  console.log(JSON.stringify({ command: op, outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: oldVersion || version, newVersion: version }));
 };
-if (mode === "updated-tool") bump("1.1.0", "${SHA_B}", "1.0.0");
-else if (mode === "swapped-tool") {
-  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  raw.plugins[id][0] = { ...raw.plugins[id][0], version: "1.1.0", gitCommitSha: "${SHA_C}", installPath: path.join(home, "plugins", "cache", "team", "tool", "1.1.0-x") };
-  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
-  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "1.0.0", newVersion: "1.1.0" }));
-}
-else if (mode === "updated-nover") {
-  const sha = process.env.FLEET_UPDATE_STUB_SHA;
-  bump(sha.slice(0, 12), sha, JSON.parse(fs.readFileSync(file, "utf8")).plugins[id][0].version);
-}
-else if (mode === "relabel-ext2" || mode === "relabel-ext2-c") {
-  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  const [dir, sha] = mode === "relabel-ext2" ? ["1.0.0-b", "${SHA_B}"] : ["1.0.0-c", "${SHA_C}"];
-  raw.plugins[id][0] = { ...raw.plugins[id][0], gitCommitSha: sha, installPath: path.join(home, "plugins", "cache", "team", "ext2", dir) };
-  fs.writeFileSync(file, JSON.stringify(raw, null, 2));
-  console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "1.0.0", newVersion: "1.0.0" }));
-}
+if (mode === "updated-tool") move("1.1.0", "${SHA_B}", "1.1.0");
+else if (mode === "updated-nover") { const sha = process.env.FLEET_UPDATE_STUB_SHA; move(sha.slice(0, 12), sha, sha.slice(0, 12)); }
+else if (mode === "relabel-ext2") move("1.0.0", "${SHA_B}", "1.0.0-b");
+else if (mode === "relabel-ext2-c") move("1.0.0", "${SHA_C}", "1.0.0-c");
 else if (mode === "up_to_date") console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "up_to_date", pluginId: id, oldVersion: "1.1.0", newVersion: "1.1.0" }));
 else if (mode === "source_missing") { console.log(JSON.stringify({ command: "update", outcome: "failed", pluginId: id, message: "Plugin source not found at /gone/" + id, failureCode: "source_missing" })); process.exitCode = 1; }
 else if (mode === "confirm") { console.log(JSON.stringify({ command: "update", outcome: "failed", pluginId: id, message: "This update runs new commands. Re-run with --accept-command <sha256> to approve them.", failureCode: "confirmation_required" })); process.exitCode = 1; }
@@ -1623,7 +1722,7 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
     const stubLog = path.join(root, "stub.log");
     let mode = "updated-tool";
     let sourceSha = "";
-    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, FLEET_UPDATE_STUB_MODE: mode, FLEET_UPDATE_STUB_LOG: stubLog, FLEET_UPDATE_STUB_SHA: sourceSha }) });
+    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, CLAUDE_CONFIG_DIR: home, FLEET_UPDATE_STUB_MODE: mode, FLEET_UPDATE_STUB_LOG: stubLog, FLEET_UPDATE_STUB_SHA: sourceSha }) });
     const updateLog = () => (fs.existsSync(stubLog) ? fs.readFileSync(stubLog, "utf8") : "");
     const trusted = () => (JSON.parse(fs.readFileSync(path.join(root, "registry.json"), "utf8")) as { trusted: Record<string, string> }).trusted;
     const changed = vi.fn();
@@ -1647,17 +1746,13 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
     expect(candidate.latestRuns).toEqual([{ kind: "hook", label: "SessionStart", command: "echo hi" }]);
     expect(updateLog()).toBe("");
 
-    // 신뢰 없는 업데이트는 CLI 를 부르기 전에 거절하고 설치본을 그대로 둔다.
+    // 신뢰 없는 업데이트는 실제 홈의 CLI 를 부르기 전에 거절하고 설치본을 그대로 둔다.
     expect(await updateRoute({ pluginId: "tool@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo hi" }] } } });
     expect(updateLog()).toBe("");
     expect(installedFile().plugins["tool@team"]![0]).toMatchObject({ version: "1.0.0", gitCommitSha: SHA_A });
     // 확인은 사람이 본 버전과 함께 와야 한다 — 다른 버전이면 다시 거절한다.
     expect(await updateRoute({ pluginId: "tool@team", trusted: true, version: "1.0.9" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0" } } });
     expect(updateLog()).toBe("");
-    // 본 명령과 다른 명령이 설치되면 그 명령으로 다시 묻고 설치본을 되돌린다.
-    mode = "swapped-tool";
-    expect(await updateRoute({ pluginId: "tool@team", trusted: true, version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo hi" }] })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.1.0", runs: [{ kind: "hook", label: "SessionStart", command: "echo swapped" }] } } });
-    expect(installedFile().plugins["tool@team"]![0]).toMatchObject({ version: "1.0.0", gitCommitSha: SHA_A });
     // 본 버전·명령 그대로 받으면 신뢰를 기록하고 진행한다.
     mode = "updated-tool";
     fs.writeFileSync(stubLog, "");
@@ -1671,10 +1766,11 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
     expect(trusted()).toEqual({ "tool@team": "1.1.0" });
     expect(changed).toHaveBeenCalledWith(["tool@team"]);
     expect(invalidate).toHaveBeenCalledTimes(1);
-    // 표시 버전이 같아도 설치본이 바뀌어 새 명령이 생기면 신뢰를 묻고 되돌린다.
+    // 표시 버전이 같아도 새 설치본에 새 명령이 생기면 미리보기 캐시로 받은 것을 보고 실제 홈을 바꾸기 전에 묻는다.
     mode = "relabel-ext2";
     expect(await updateRoute({ pluginId: "ext2@team" })).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "1.0.0", runs: [{ kind: "mcp", label: "remote headersHelper", command: "echo added" }] } } });
     expect(installedFile().plugins["ext2@team"]![0]).toMatchObject({ installPath: path.join(cache, "ext2", "1.0.0"), gitCommitSha: SHA_A });
+    expect(updateLog()).not.toContain("ext2@team");
     // 그 명령을 신뢰한 뒤에도 같은 표시 버전 아래 명령이 다시 바뀌면 또 묻는다.
     expect(await updateRoute({ pluginId: "ext2@team", trusted: true, version: "1.0.0", runs: [{ kind: "mcp", label: "remote headersHelper", command: "echo added" }] })).toMatchObject({ status: 200, value: { outcome: "updated" } });
     mode = "relabel-ext2-c";
@@ -1694,7 +1790,7 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
     expect(await updateRoute({ pluginId: "ghost@team" })).toMatchObject({ status: 409, value: { error: "plugin_not_found" } });
     expect(updateLog()).not.toContain("ghost@team");
     // CLI 없이는 같은 이유로 거절한다.
-    const offline = createCommodorePlugins({ root, executable: async () => { throw new Error("agent_cli_unavailable"); } });
+    const offline = createCommodorePlugins({ root, executable: async () => { throw new Error("agent_cli_unavailable"); }, env: () => ({ ...process.env, CLAUDE_CONFIG_DIR: home }) });
     expect(await h.route("commodore/plugins/update", { pluginId: "tool@team" }, { plugins: offline })).toMatchObject({ status: 409, value: { error: "cli_unavailable" } });
 
     // 무버전 설치의 갱신→후보→신뢰→업데이트 계약. 기존 버전 문자열 사례는 실제 Git HEAD 변화 경로를 지나지 않았다.
@@ -1712,7 +1808,7 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
     for (const name of ["nover", "floating"]) writePlugin(path.join(cache, name, firstSha.slice(0, 12)), { name });
     const initial = installedFile();
     for (const name of ["nover", "floating"]) initial.plugins[`${name}@team`] = [install(`${name}@team`, firstSha.slice(0, 12), firstSha)];
-    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify(initial));
+    fs.writeFileSync(path.join(home, "plugins", "installed_plugins.json"), JSON.stringify(initial));
     await plugins.refresh("team");
     for (const name of ["nover", "floating"]) expect(byId().get(`${name}@team`)).not.toHaveProperty("latestVersion");
     // 플러그인 폴더 밖의 변경도 CLI 와 같은 마켓 HEAD 판정으로 잡는다.
@@ -1739,71 +1835,6 @@ else { console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected"
       expect(trusted()[`${name}@team`]).toBe(nextVersion);
     }
   });
-  it("rolls an untrusted plugin update back to the previously installed version", async () => {
-    // Git 커밋도 없는 상대 플러그인 — 미리 새 버전을 알 수 없어 업데이트 뒤 새 설치본으로 신뢰를 판단한다.
-    const SHA_A = "a".repeat(40);
-    const SHA_B = "b".repeat(40);
-    const h = harness();
-    const root = path.join(h.objectivesDir, "commodore-plugins");
-    const market = path.join(root, "markets", "team");
-    const cache = path.join(root, "claude", "plugins", "cache", "team");
-    const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
-      fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
-      fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
-      if (hooks !== undefined) {
-        fs.mkdirSync(path.join(dir, "hooks"), { recursive: true });
-        fs.writeFileSync(path.join(dir, "hooks", "hooks.json"), JSON.stringify(hooks));
-      }
-    };
-    const hooksOf = (command: string) => ({ hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] } });
-    writePlugin(path.join(market, "plugins", "nover"), { name: "nover" });
-    writePlugin(path.join(cache, "nover", "b2271ea45eea"), { name: "nover" });
-    writePlugin(path.join(cache, "nover", "b8394fda9111"), { name: "nover" }, hooksOf("echo new"));
-    fs.mkdirSync(path.join(market, ".claude-plugin"), { recursive: true });
-    fs.writeFileSync(path.join(market, ".claude-plugin", "marketplace.json"), JSON.stringify({ name: "team", plugins: [{ name: "nover", source: "./plugins/nover" }] }));
-    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
-    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
-    const record = (version: string, sha: string) => ({ scope: "user", installPath: path.join(cache, "nover", version), version, installedAt: "2026-10-29T00:00:00Z", lastUpdated: "2026-10-29T00:00:00Z", gitCommitSha: sha });
-    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "nover@team": [record("b2271ea45eea", SHA_A)] } }));
-    fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} }));
-    const stub = path.join(root, "update-stub.mjs");
-    fs.writeFileSync(stub, `#!/usr/bin/env node
-import fs from "node:fs";
-import path from "node:path";
-const home = process.env.CLAUDE_CONFIG_DIR ?? "";
-const [command, op, id] = process.argv.slice(2, 5);
-if (command !== "plugin" || op !== "update" || id !== "nover@team") {
-  console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", message: "unexpected args" }));
-  process.exit(1);
-}
-const file = path.join(home, "plugins", "installed_plugins.json");
-const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-raw.plugins[id][0] = { ...raw.plugins[id][0], version: "b8394fda9111", gitCommitSha: "${SHA_B}", installPath: path.join(home, "plugins", "cache", "team", "nover", "b8394fda9111"), lastUpdated: "2026-10-29T00:00:01Z" };
-fs.writeFileSync(file, JSON.stringify(raw, null, 2));
-setTimeout(() => console.log(JSON.stringify({ command: "update", outcome: "ok", updateOutcome: "updated", pluginId: id, oldVersion: "b2271ea45eea", newVersion: "b8394fda9111" })), Number(process.env.FLEET_UPDATE_STUB_DELAY ?? 0));
-`);
-    fs.chmodSync(stub, 0o755);
-    let delay = "400";
-    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, FLEET_UPDATE_STUB_DELAY: delay }) });
-    const changed = vi.fn();
-    const updateRoute = (body: Record<string, unknown>) => h.route("commodore/plugins/update", body, { plugins, pluginsChanged: changed });
-    const installedFile = () => JSON.parse(fs.readFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { version: string; installPath: string; gitCommitSha: string }[]> };
-
-    // 신뢰 없이는 새 설치본을 확인한 뒤 설치 기록을 이전 버전으로 되돌리고 거절한다. 새 캐시 폴더가 남아도 설치본은 옛 폴더를 가리킨다.
-    // CLI 가 기록을 바꾼 뒤 끝나기 전에 열리는 세션도 옛 설치본을 싣는다.
-    const pending = updateRoute({ pluginId: "nover@team" });
-    await vi.waitFor(() => expect(installedFile().plugins["nover@team"]![0]!.gitCommitSha).toBe(SHA_B));
-    expect(plugins.resolve(["nover@team"]).map((plugin) => plugin.path)).toEqual([path.join(cache, "nover", "b2271ea45eea")]);
-    delay = "0";
-    expect(await pending).toMatchObject({ status: 409, value: { error: "trust_required", details: { version: "b8394fda9111", runs: [{ kind: "hook", label: "SessionStart", command: "echo new" }] } } });
-    expect(installedFile().plugins["nover@team"]![0]).toMatchObject({ version: "b2271ea45eea", gitCommitSha: SHA_A, installPath: path.join(cache, "nover", "b2271ea45eea") });
-    expect(changed).not.toHaveBeenCalled();
-    // trusted 로 다시 오면 새 버전을 신뢰한 것으로 기록하고 진행한다.
-    expect(await updateRoute({ pluginId: "nover@team", trusted: true, version: "b8394fda9111", runs: [{ kind: "hook", label: "SessionStart", command: "echo new" }] })).toMatchObject({ status: 200, value: { outcome: "updated", oldVersion: "b2271ea45eea", newVersion: "b8394fda9111" } });
-    expect(installedFile().plugins["nover@team"]![0]).toMatchObject({ version: "b8394fda9111", gitCommitSha: SHA_B });
-    expect(JSON.parse(fs.readFileSync(path.join(root, "registry.json"), "utf8"))).toMatchObject({ trusted: { "nover@team": "b8394fda9111" } });
-    expect(changed).toHaveBeenCalledWith(["nover@team"]);
-  });
   it("updates installed plugins together when their marketplace is refreshed, keeping the trust boundary", async () => {
     // 마켓 갱신 = 설치본 업데이트. 새 버전 후보가 있는 것만 올리고, 신뢰가 필요한 것과 실패한 것은 이전 버전에 남긴다.
     const SHA_A = "a".repeat(40);
@@ -1811,7 +1842,9 @@ setTimeout(() => console.log(JSON.stringify({ command: "update", outcome: "ok", 
     const h = harness();
     const root = path.join(h.objectivesDir, "commodore-plugins");
     const market = path.join(root, "markets", "team");
-    const cache = path.join(root, "claude", "plugins", "cache", "team");
+    const home = path.join(h.objectivesDir, "home-refresh", ".claude");
+    const preview = path.join(root, "claude");
+    const cache = path.join(home, "plugins", "cache", "team");
     const writePlugin = (dir: string, manifest: unknown, hooks?: unknown) => {
       fs.mkdirSync(path.join(dir, ".claude-plugin"), { recursive: true });
       fs.writeFileSync(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify(manifest));
@@ -1836,10 +1869,14 @@ setTimeout(() => console.log(JSON.stringify({ command: "update", outcome: "ok", 
       { name: "same", source: "./plugins/same" },
       { name: "broken", source: { source: "github", repo: "org/broken", ref: "main", sha: SHA_C }, version: "2.0.0" },
     ] }));
-    fs.mkdirSync(path.join(root, "claude", "plugins"), { recursive: true });
-    fs.writeFileSync(path.join(root, "claude", "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    for (const dir of [preview, home]) {
+      fs.mkdirSync(path.join(dir, "plugins"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "plugins", "known_marketplaces.json"), JSON.stringify({ team: { installLocation: market } }));
+    }
     const install = (name: string) => ({ scope: "user", installPath: path.join(cache, name, "1.0.0"), version: "1.0.0", installedAt: "2026-10-29T00:00:00Z", lastUpdated: "2026-10-29T00:00:00Z", gitCommitSha: SHA_A });
-    fs.writeFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: Object.fromEntries(["auto", "held", "same", "broken"].map((name) => [`${name}@team`, [install(name)]])) }));
+    fs.writeFileSync(path.join(home, "plugins", "installed_plugins.json"), JSON.stringify({ plugins: Object.fromEntries(["auto", "held", "same", "broken"].map((name) => [`${name}@team`, [install(name)]])) }));
+    // 갱신이 올리는 것은 Fleet 에서 설치한 플러그인뿐이다 — 홈에 있어도 목록 밖(same)은 Fleet 이 올리지 않는다.
+    fs.writeFileSync(path.join(root, "global.json"), JSON.stringify({ version: 1, plugins: ["auto@team", "held@team", "broken@team"] }));
     // held 1.0.0 의 명령은 설치 때 신뢰했다 — 새 버전은 아직 신뢰하지 않았다.
     fs.writeFileSync(path.join(root, "registry.json"), JSON.stringify({ version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: { "held@team": "1.0.0" } }));
     const stub = path.join(root, "refresh-stub.mjs");
@@ -1848,9 +1885,9 @@ import fs from "node:fs";
 import path from "node:path";
 const home = process.env.CLAUDE_CONFIG_DIR ?? "";
 const [command, op, id] = process.argv.slice(2, 5);
-fs.appendFileSync(process.env.FLEET_REFRESH_STUB_LOG, process.argv.slice(3, -1).join(" ") + "\\n");
+fs.appendFileSync(process.env.FLEET_REFRESH_STUB_LOG, (home === ${JSON.stringify(preview)} ? "preview " : "home ") + process.argv.slice(3, -1).join(" ") + "\\n");
 if (command === "plugin" && op === "marketplace" && id === "update") { console.log(JSON.stringify({ outcome: "ok" })); process.exit(0); }
-if (command === "plugin" && op === "update" && id === "broken@team") {
+if (command === "plugin" && (op === "update" || op === "install") && id === "broken@team") {
   console.log(JSON.stringify({ command: "update", outcome: "failed", pluginId: id, message: "Plugin source not found", failureCode: "source_missing" })); process.exit(1);
 }
 if (command === "plugin" && op === "update" && (id === "auto@team" || id === "held@team")) {
@@ -1867,8 +1904,8 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     fs.chmodSync(stub, 0o755);
     const stubLog = path.join(root, "refresh-stub.log");
     fs.writeFileSync(stubLog, "");
-    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, FLEET_REFRESH_STUB_LOG: stubLog }) });
-    const installedFile = () => JSON.parse(fs.readFileSync(path.join(root, "claude", "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { version: string }[]> };
+    const plugins = createCommodorePlugins({ root, executable: async () => stub, env: () => ({ ...process.env, CLAUDE_CONFIG_DIR: home, FLEET_REFRESH_STUB_LOG: stubLog }) });
+    const installedFile = () => JSON.parse(fs.readFileSync(path.join(home, "plugins", "installed_plugins.json"), "utf8")) as { plugins: Record<string, { version: string }[]> };
     const changed = vi.fn();
     const invalidate = vi.fn();
 
@@ -1887,7 +1924,8 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     expect(installedFile().plugins["broken@team"]![0]!.version).toBe("1.0.0");
     expect(view.plugins.find((plugin) => plugin.id === "broken@team")).toMatchObject({ latestVersion: "2.0.0" });
     const calls = fs.readFileSync(stubLog, "utf8").trim().split("\n");
-    expect(calls).toEqual(["marketplace update team", "update auto@team", "update broken@team"]);
+    // 외부 출처(broken)는 실제 홈보다 미리보기 캐시에서 먼저 받아 보고, 거기서 실패하면 실제 홈은 부르지 않는다.
+    expect(calls).toEqual(["preview marketplace update team", "home marketplace update team", "home update auto@team", "preview install broken@team"]);
     // 올린 플러그인만 고른 사령관에 알리고 인증 캐시를 버린다.
     expect(changed).toHaveBeenCalledTimes(1);
     expect(changed).toHaveBeenCalledWith(["auto@team"]);
@@ -1924,7 +1962,7 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     expect(fresh.catalog().marketplaces.some((row) => row.name === "claude-community" && row.preset)).toBe(true);
     await fresh.refresh("claude-plugins-official");
 
-    // 옛 등록부: 퇴역한 기본 제공 4종이 남아 있다. knowledge-work 만 사령관이 골랐고 나머지는 미설치다.
+    // 옛 등록부: 퇴역한 기본 제공 4종이 남아 있다. knowledge-work 만 Fleet 에서 설치했고 나머지는 미설치다.
     const legacyRoot = path.join(h.objectivesDir, "plugins-legacy");
     const chosen = ["brief@knowledge-work-plugins", "tool@team", "not a plugin"];
     fs.mkdirSync(path.join(legacyRoot, "claude", "plugins"), { recursive: true });
@@ -1935,7 +1973,8 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
       marketplaces: previous.map((name) => ({ name, kind: "github", locator: `anthropics/${name}`, preset: true, enabled: true, status: "ready", updatedAt: 1 })),
       trusted: {},
     }));
-    const legacy = createCommodorePlugins({ root: legacyRoot, executable: unavailable, selectedPlugins: () => chosen });
+    fs.writeFileSync(path.join(legacyRoot, "global.json"), JSON.stringify({ version: 1, plugins: chosen }));
+    const legacy = createCommodorePlugins({ root: legacyRoot, executable: unavailable });
     legacy.catalog();
     // 사용하지 않는 퇴역 프리셋 3종은 정리되고, 사용 중인 knowledge-work-plugins 는 일반 마켓(preset: false)으로 내려 계속 쓰고 제거도 가능하다.
     expect(registryMarketplaces(legacyRoot).map((row) => ({ name: row.name, preset: row.preset, enabled: row.enabled }))).toEqual([
@@ -1948,7 +1987,7 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     await legacy.refresh("claude-plugins-official");
   });
 
-  it("supports global plugin MCP auth and key routes when commodoreId is omitted", async () => {
+  it("scopes plugin MCP auth and key routes to the Fleet plugin list", async () => {
     const h = harness();
     const calls: string[] = [];
     const setKey = vi.fn();

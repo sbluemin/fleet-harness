@@ -175,8 +175,7 @@ describe("Console-owned plugin Agent", () => {
     const events: AgentEvent[] = [];
     const host = hostFor();
     const theater = path.join(dataRoot, "Theater A"); await fs.mkdir(path.join(theater, ".claude", "skills"), { recursive: true });
-    const selected = path.join(dataRoot, "selected-plugin"); await fs.mkdir(selected, { recursive: true });
-    const session = await host.createSession({ ...options, cwd, callerSessionId: "commodore:comm-claude", workspace: { additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, onEvent: (event) => events.push(event) });
+    const session = await host.createSession({ ...options, cwd, callerSessionId: "commodore:comm-claude", workspace: { additionalDirectories: [theater, path.join(dataRoot, "no-skills")], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, onEvent: (event) => events.push(event) });
     expect(homes[0]).toMatchObject({ kind: "shared", configDir: home });
     expect(residentEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-claude");
 
@@ -200,7 +199,7 @@ describe("Console-owned plugin Agent", () => {
     expect(events.filter((event) => event.kind === "result")).toEqual([expect.objectContaining({ isError: false, usage: expect.objectContaining({ inputTokens: 30, outputTokens: 3, costUsd: 0.25 }) })]);
     expect(events.findIndex((event) => event.kind === "input-started" && event.id === "m1")).toBeLessThan(events.findIndex((event) => event.kind === "text" && event.text === "and that"));
     expect(settingSources[0]).toEqual(["user"]);
-    expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], plugins: [{ path: selected, skipMcp: true }], permissionMode: "dontAsk" });
+    expect(opened[0]).toMatchObject({ additionalDirectories: [theater, path.join(dataRoot, "no-skills")], permissionMode: "dontAsk" });
     expect(JSON.stringify(events)).not.toContain(dataRoot);
     expect(events).toContainEqual({ kind: "text", text: "on first at [workspace] with [workspace]" });
 
