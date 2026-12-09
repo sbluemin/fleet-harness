@@ -739,6 +739,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let lastSpringArmDrawer = false;
   let lastSpringArmDrawerX = 0;
   let lastSpringArmDrawerZ = 0;
+  let lastSpringArmDrawerCenter = Number.NaN;
+  let lastSpringArmDrawerAspect = Number.NaN;
   let lastSpringArmMinAllowed = 0;
 
   // 드로어/커스터마이저 정지 프레임 3D 레이캐스트 재계산 생략 캐시
@@ -4118,7 +4120,15 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           && sameExcl
           && isOrbitOverview === lastSpringArmOrbit
           && drawerArmActive === lastSpringArmDrawer
-          && (!drawerArmActive || (Math.abs(drawerArmBaseX - lastSpringArmDrawerX) < 1e-4 && Math.abs(drawerArmBaseZ - lastSpringArmDrawerZ) < 1e-4))
+          && (
+            !drawerArmActive
+            || (
+              Math.abs(drawerArmBaseX - lastSpringArmDrawerX) < 1e-4
+              && Math.abs(drawerArmBaseZ - lastSpringArmDrawerZ) < 1e-4
+              && Math.abs(drawerScreenCenterNdc - lastSpringArmDrawerCenter) < 1e-3
+              && Math.abs(drawerAspect - lastSpringArmDrawerAspect) < 1e-3
+            )
+          )
           && occCacheVersion === lastSpringArmOccVersion
           && curOccRef === lastSpringArmOccRef
           && curOccLen === lastSpringArmOccLen
@@ -4134,15 +4144,66 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (canReuseSpringArm) {
           minAllowedDist = lastSpringArmMinAllowed;
         } else if (drawerArmActive) {
-          minAllowedDist = measureDrawerSpringArmClearance(
+          // `cameraTarget`은 이전 프레임 `springArmDist` 기준 가로 이동을 품고 있으므로,
+          // 스프링암 판정은 `effDist` 자체의 목표 가로 이동으로 `resolveDrawerTwoShotView`와 동일한
+          // 카메라 위치를 검사해 전환 중 일시 당김이 `2.45m`에 고착되는 피드백 루프를 원천 차단한다.
+          const focusActor = opts.focusActorPos!;
+          const focusFitGy = Math.max(-0.05, opts.getGroundHeight(focusActor.x, focusActor.z));
+          const desiredFitShift = solveDrawerTwoShotFit(
+            effYaw,
+            effPitch,
+            effDist,
             drawerArmBaseX,
             drawerArmBaseY,
             drawerArmBaseZ,
-            baseCamX,
-            baseCamY,
-            baseCamZ,
+            focusActor.x,
+            focusFitGy + 0.95,
+            focusActor.z,
+            player.x,
+            player.y + 0.85,
+            player.z,
+            focusDistToPlayer < 12.0,
+          ).shift;
+          const desiredCamX = drawerArmBaseX + rightX * desiredFitShift + dirX * effDist;
+          const desiredCamY = drawerArmBaseY + dirY * effDist;
+          const desiredCamZ = drawerArmBaseZ + rightZ * desiredFitShift + dirZ * effDist;
+          let drawerClear = measureDrawerSpringArmClearance(
+            drawerArmBaseX,
+            drawerArmBaseY,
+            drawerArmBaseZ,
+            desiredCamX,
+            desiredCamY,
+            desiredCamZ,
             effDist,
           );
+          if (drawerClear < effDist - 0.3) {
+            const pulledFitShift = solveDrawerTwoShotFit(
+              effYaw,
+              effPitch,
+              drawerClear,
+              drawerArmBaseX,
+              drawerArmBaseY,
+              drawerArmBaseZ,
+              focusActor.x,
+              focusFitGy + 0.95,
+              focusActor.z,
+              player.x,
+              player.y + 0.85,
+              player.z,
+              focusDistToPlayer < 12.0,
+            ).shift;
+            const pulledClear = measureDrawerSpringArmClearance(
+              drawerArmBaseX,
+              drawerArmBaseY,
+              drawerArmBaseZ,
+              drawerArmBaseX + rightX * pulledFitShift + dirX * drawerClear,
+              drawerArmBaseY + dirY * drawerClear,
+              drawerArmBaseZ + rightZ * pulledFitShift + dirZ * drawerClear,
+              drawerClear,
+            );
+            if (pulledClear < drawerClear) drawerClear = pulledClear;
+          }
+          minAllowedDist = drawerClear;
           lastSpringArmValid = true;
           lastSpringArmOriginX = armOriginX;
           lastSpringArmOriginY = armOriginY;
@@ -4160,6 +4221,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           lastSpringArmDrawer = true;
           lastSpringArmDrawerX = drawerArmBaseX;
           lastSpringArmDrawerZ = drawerArmBaseZ;
+          lastSpringArmDrawerCenter = drawerScreenCenterNdc;
+          lastSpringArmDrawerAspect = drawerAspect;
           lastSpringArmMinAllowed = minAllowedDist;
         } else {
         if (hasCylinderOccluders) {
