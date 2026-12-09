@@ -1565,6 +1565,7 @@ if (op === "install") {
   const target = path.join(plugins, JSON.parse(fs.readFileSync(manifest, "utf8")).name);
   fs.cpSync(arg, target, { recursive: true }); wrote(target); process.exit(0);
 }
+if (op === "uninstall" && fs.existsSync(${JSON.stringify(path.join(base, "agy-uninstall-fail"))})) process.exit(1);
 if (op === "uninstall") { const target = path.join(plugins, arg); fs.rmSync(target, { recursive: true, force: true }); wrote(target); process.exit(0); }
 process.exit(2);
 `);
@@ -1628,6 +1629,15 @@ process.exit(2);
     expect(await plugins.install("loose@team", false)).toMatchObject({ result: { claude: "installed", agy: "failed" } });
     fs.rmSync(path.join(base, "agy-fail"));
     expect(fs.existsSync(path.join(root, "agy-staging")) ? fs.readdirSync(path.join(root, "agy-staging")) : []).toEqual([]);
+    // agy 쪽 삭제가 실패하면 성공으로 보이지 않는다 — 목록에 남고, 다음 기동(또는 삭제 요청)이 agy 쪽만 다시 지운다.
+    fs.writeFileSync(path.join(base, "agy-uninstall-fail"), "");
+    await expect(plugins.uninstall("tool@team")).rejects.toMatchObject({ code: "install_failed" });
+    expect(plugins.listGlobal()).toContain("tool@team");
+    expect(agyPlugins()).toContain("tool");
+    fs.rmSync(path.join(base, "agy-uninstall-fail"));
+    await plugins.migrate([]);
+    expect(agyPlugins()).not.toContain("tool");
+    expect(plugins.listGlobal()).not.toContain("tool@team");
 
     // 홈 경계: 홈의 모든 변화는 CLI 대역이 쓴 경로 안에서만 생겼다. 사람 설정 파일은 그대로다.
     const written = fs.readFileSync(writeLog, "utf8").trim().split("\n");
@@ -1637,6 +1647,26 @@ process.exit(2);
     for (const file of changed) expect(written.some((target) => file === target || file.startsWith(target + path.sep))).toBe(true);
     expect(after.get(path.join(claudeHome, "settings.json"))).toBe(before.get(path.join(claudeHome, "settings.json")));
     expect(after.get(path.join(home, ".gemini", "settings.json"))).toBe(before.get(path.join(home, ".gemini", "settings.json")));
+
+    // 이전은 옛 설치를 신뢰한 뒤 마켓에서 바뀐 명령까지 확인 없이 깔지 않는다 — 신뢰 필요로 남겨 화면의 설치(신뢰 확인)에 맡긴다.
+    const trustRoot = path.join(base, "trust");
+    const hooksOf = (commands: string[]) => ({ hooks: { SessionStart: [{ hooks: commands.map((command) => ({ type: "command", command })) }] } });
+    writeJson(path.join(market, "plugins", "hooky", ".claude-plugin", "plugin.json"), { name: "hooky", version: "2.0.0" });
+    writeJson(path.join(market, "plugins", "hooky", "hooks", "hooks.json"), hooksOf(["echo trusted", "echo added"]));
+    const marketDoc = JSON.parse(fs.readFileSync(path.join(market, ".claude-plugin", "marketplace.json"), "utf8")) as { plugins: unknown[] };
+    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { ...marketDoc, plugins: [...marketDoc.plugins, { name: "hooky", source: "./plugins/hooky" }] });
+    const oldHooky = path.join(trustRoot, "claude", "plugins", "cache", "team", "hooky", "1.0.0");
+    writeJson(path.join(oldHooky, ".claude-plugin", "plugin.json"), { name: "hooky", version: "1.0.0" });
+    writeJson(path.join(oldHooky, "hooks", "hooks.json"), hooksOf(["echo trusted"]));
+    writeJson(path.join(trustRoot, "claude", "plugins", "known_marketplaces.json"), { team: { installLocation: market } });
+    writeJson(path.join(trustRoot, "claude", "plugins", "installed_plugins.json"), { plugins: { "hooky@team": [{ installPath: oldHooky, version: "1.0.0" }] } });
+    writeJson(path.join(trustRoot, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: { "hooky@team": "1.0.0" } });
+    writeJson(path.join(trustRoot, "global.json"), { version: 1, plugins: ["hooky@team"] });
+    const trust = createCommodorePlugins({ root: trustRoot, env, executable: async () => claudeStub, agy: async () => undefined });
+    expect(await trust.migrate([])).toBe(0);
+    expect(installed()).not.toContain("hooky@team");
+    expect(trust.listGlobal()).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(trustRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["hooky@team"], results: { "hooky@team": "failed:trust_required" } });
 
     // 실패한 이전은 다음 기동에 다시 시도하고, 횟수만 기록에 남긴다. 실패가 영구로 굳지 않는다.
     const retryRoot = path.join(base, "retry");

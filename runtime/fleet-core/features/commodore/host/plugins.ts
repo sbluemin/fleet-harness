@@ -738,7 +738,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
   const readGlobal = (): string[] => {
     const raw = readJson(globalFile);
-    return isRecord(raw) && raw.version === 1 ? readIdList(raw.plugins, MAX_GLOBAL_PLUGINS) : [];
+    // 이전은 옛 사령관별 선택까지 합쳐 새 설치 상한을 넘을 수 있다 — 읽기는 이전 상한까지 보존한다.
+    return isRecord(raw) && raw.version === 1 ? readIdList(raw.plugins, MAX_MIGRATION_PLUGINS) : [];
   };
   const writeGlobal = (plugins: readonly string[]): void => {
     fs.mkdirSync(options.root, { recursive: true });
@@ -746,13 +747,16 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, plugins }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, globalFile);
   };
-  /** 목록에 더하거나 뺀다 — 그대로면 쓰지 않고 `changed: false`. 상한을 넘기는 추가는 `limit`. */
-  const setGlobal = (pluginId: string, installed: boolean): { readonly plugins: readonly string[]; readonly changed: boolean } => {
+  /**
+   * 목록에 더하거나 뺀다 — 그대로면 쓰지 않고 `changed: false`. 상한을 넘기는 추가는 `limit`. 새 설치 상한은 `MAX_GLOBAL_PLUGINS` 이고,
+   * 이전은 이미 홈에 옮긴 옛 선택 전체를 보존하도록 `MAX_MIGRATION_PLUGINS` 로 부른다.
+   */
+  const setGlobal = (pluginId: string, installed: boolean, limit: number = MAX_GLOBAL_PLUGINS): { readonly plugins: readonly string[]; readonly changed: boolean } => {
     const current = readGlobal();
     const has = current.includes(pluginId);
     if (has === installed) return { plugins: current, changed: false };
     const next = installed ? [...current, pluginId] : current.filter((id) => id !== pluginId);
-    if (next.length > MAX_GLOBAL_PLUGINS) throw new CommodoreStoreError("limit");
+    if (next.length > limit) throw new CommodoreStoreError("limit");
     writeGlobal(next);
     return { plugins: next, changed: true };
   };
@@ -1317,7 +1321,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    * agy 쪽을 uninstall 뒤 새 사본으로 다시 깔아 Claude 원본 버전을 따라가게 한다.
    */
   const mirrorFile = path.join(options.root, "agy-mirror.json");
-  type MirrorRecord = { readonly name: string; readonly installPath: string; readonly gitCommitSha?: string; readonly version?: string; readonly transforms: string };
+  /** `pendingRemoval`: Claude 쪽은 지웠지만 agy 쪽 삭제가 실패했다 — 다음 삭제 요청과 기동 때 다시 지운다. */
+  type MirrorRecord = { readonly name: string; readonly installPath: string; readonly gitCommitSha?: string; readonly version?: string; readonly transforms: string; readonly pendingRemoval?: true };
   const readMirror = (): Record<string, MirrorRecord> => {
     const raw = readJson(mirrorFile);
     return isRecord(raw) && isRecord(raw.plugins) ? raw.plugins as Record<string, MirrorRecord> : {};
@@ -1439,13 +1444,20 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     } finally { source.release(); }
   };
   /** agy 홈에서 그 이름을 지운다. 없으면 아무 일도 없다. Fleet 사본 기록도 걷는다. */
-  const removeFromAgy = async (id: string, name: string | null): Promise<void> => {
+  /**
+   * agy 홈에서 그 이름을 지운다. 없거나 agy 가 없으면 지운 것으로 친다. 지웠으면 Fleet 사본 기록도 걷는다.
+   * 목록을 읽지 못하거나 uninstall 이 실패하면 false — 기록은 남겨 다시 지울 수 있게 한다.
+   */
+  const removeFromAgy = async (id: string, name: string | null): Promise<boolean> => {
+    let removed = true;
+    if (name) {
+      const names = await agyNames();
+      if (names === null) removed = false;
+      else if (names instanceof Set && names.has(name)) removed = (await runAgy(["uninstall", name])).ok;
+    }
+    if (!removed) { console.warn(`[commodore] plugin ${id}: agy plugin uninstall failed`); return false; }
     if (readMirror()[id]) writeMirror(id, null);
-    if (!name) return;
-    const names = await agyNames();
-    if (!(names instanceof Set) || !names.has(name)) return;
-    const result = await runAgy(["uninstall", name]);
-    if (!result.ok) console.warn(`[commodore] plugin ${id}: agy plugin uninstall failed`);
+    return true;
   };
 
   /**
@@ -1561,12 +1573,52 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    */
   const uninstallHome = async (id: string): Promise<void> => {
     const dir = homeDirOf(id);
-    const agyName = agyNameOf(id, dir);
+    const mirrored = readMirror()[id];
+    // Claude 쪽을 이미 지운 재시도에서도 agy 이름을 잃지 않게 Fleet 사본 기록의 이름을 쓴다.
+    const agyName = agyNameOf(id, dir) ?? mirrored?.name ?? null;
     if (homeRecord(id)) {
       const result = await runCli(["uninstall", id], "home");
       if (homeRecord(id)) throw new CommodoreStoreError(result.failureCode === "cli_unavailable" ? "cli_unavailable" : "install_failed");
     }
-    await removeFromAgy(id, agyName);
+    if (!await removeFromAgy(id, agyName)) {
+      // 부분 실패는 성공으로 보이지 않게 오류로 돌려준다. 목록에는 남고, 다음 삭제 요청과 기동 때 agy 쪽을 다시 지운다.
+      if (agyName) writeMirror(id, { ...(mirrored ?? { installPath: "", transforms: "" }), name: agyName, pendingRemoval: true });
+      throw new CommodoreStoreError("install_failed");
+    }
+  };
+
+  /** 지난 삭제에서 agy 쪽만 남은 것을 다시 지운다. 지우면 Fleet 목록에서도 뺀다. 그사이 다시 설치했으면 표시만 걷는다. */
+  const retryPendingRemovals = async (): Promise<void> => {
+    for (const [id, record] of Object.entries(readMirror())) {
+      if (!record.pendingRemoval) continue;
+      if (homeRecord(id)) { writeMirror(id, { ...record, pendingRemoval: undefined } as MirrorRecord); continue; }
+      if (await removeFromAgy(id, record.name)) setGlobal(id, false);
+    }
+  };
+
+  /**
+   * 이전 후보의 실행 명령을 확인한다 — 이전은 사람이 예전에 신뢰한 설치를 옮기는 일이라 다시 묻지 않지만, 그 뒤 마켓에서 바뀐
+   * 명령까지 신뢰한 것은 아니다. 실제 홈을 바꾸기 전에 받을 버전의 명령(상대 출처는 번들 폴더, 그 밖은 미리보기 캐시에 받은 것)을
+   * 옛 설치본(미리보기 캐시 = 옛 격리 홈의 설치 기록) 명령과 비교해, 다르고 그 버전을 신뢰한 기록도 없으면 `trust_required`.
+   * 같으면 그 명령을 돌려줘 `installHome` 이 실제로 받은 것과 한 번 더 맞춰 보게 한다. 이미 홈에 있으면 설치하지 않으므로 보지 않는다.
+   */
+  const reviewMigration = async (id: string): Promise<string | null> => {
+    if (homeDirOf(id)) return null;
+    const entry = entryOf(id);
+    if (!entry) return null;
+    const oldDir = existingDir(previewRecord(id));
+    const oldRuns = JSON.stringify(oldDir ? describe(id, oldDir).runs ?? [] : []);
+    let candidate = bundledDirOf(documentOf(splitPluginId(id).marketplace), entry);
+    if (!candidate) {
+      const fetched = await runCli([previewRecord(id) ? "update" : "install", id], "preview");
+      if (fetched.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+      candidate = existingDir(previewRecord(id));
+      if (fetched.outcome !== "ok" || !candidate) throw new CommodoreStoreError("install_failed");
+    }
+    const runs = describe(id, candidate).runs ?? [];
+    const version = text(manifestFor(id, candidate).version, 128) ?? text(entry.version, 128) ?? previewRecord(id)?.version ?? "unversioned";
+    if (runs.length && JSON.stringify(runs) !== oldRuns && readRegistry().trusted[id] !== version) throw new CommodoreStoreError("trust_required");
+    return JSON.stringify(runs);
   };
 
   /**
@@ -1855,6 +1907,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
      */
     migrate(legacyIds: readonly string[]): Promise<number> {
       return serial(async () => {
+        await retryPendingRemovals();
         let record = readMigration();
         if (!record) {
           const pending = readIdList([...readGlobal(), ...legacyIds], MAX_MIGRATION_PLUGINS);
@@ -1871,14 +1924,22 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         for (const id of record.pending) {
           if (unavailable) { left.push(id); continue; }
           try {
-            const result = await installHome(id, null);
+            const result = await installHome(id, await reviewMigration(id));
             results[id] = result.claude;
-            setGlobal(id, true);
+            setGlobal(id, true, MAX_MIGRATION_PLUGINS);
             moved += 1;
             console.info(`[commodore] plugin ${id} moved to the Claude home (${result.claude}); agy: ${result.agy}`);
           } catch (error) {
             const code = error instanceof CommodoreStoreError ? error.code : "error";
             if (code === "cli_unavailable") { unavailable = true; left.push(id); continue; }
+            if (code === "trust_required") {
+              // 바뀐 명령은 사람의 확인 없이 깔지 않는다 — 목록에서 빼 화면이 설치(신뢰 확인)를 다시 내게 하고, 다음 기동에 같은 판정을 한다.
+              results[id] = "failed:trust_required";
+              setGlobal(id, false);
+              left.push(id);
+              console.warn(`[commodore] plugin ${id} was not moved to the Claude home: its commands changed since they were trusted`);
+              continue;
+            }
             attempts[id] = (attempts[id] ?? 0) + 1;
             results[id] = `failed:${safeCode(code)}`;
             console.warn(`[commodore] plugin ${id} could not move to the Claude home (${results[id]}, attempt ${attempts[id]}/${MAX_MIGRATION_ATTEMPTS})`);
