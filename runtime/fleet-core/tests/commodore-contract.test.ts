@@ -1532,6 +1532,16 @@ if (op === "install") {
   raw.plugins[a] = [{ scope: "user", installPath: target, version: "1.0.0" }];
   write(installedFile, raw); out({ outcome: "ok" });
 }
+if (op === "update") {
+  const raw = read(installedFile, { version: 2, plugins: {} });
+  const before = raw.plugins[a]?.[0];
+  const version = JSON.parse(fs.readFileSync(path.join(source, ".claude-plugin", "plugin.json"), "utf8")).version;
+  if (!before || before.version === version) out({ outcome: "ok", updateOutcome: "up_to_date", oldVersion: version, newVersion: version });
+  const target = path.join(home, "plugins", "cache", "team", name, version);
+  fs.cpSync(source, target, { recursive: true }); wrote(target);
+  raw.plugins[a] = [{ scope: "user", installPath: target, version }];
+  write(installedFile, raw); out({ outcome: "ok", updateOutcome: "updated", oldVersion: before.version, newVersion: version });
+}
 if (op === "uninstall") {
   const raw = read(installedFile, { version: 2, plugins: {} });
   for (const row of raw.plugins[a] ?? []) { fs.rmSync(row.installPath, { recursive: true, force: true }); wrote(row.installPath); }
@@ -1546,7 +1556,9 @@ import path from "node:path";
 const plugins = path.join(process.env.HOME, ".gemini", "config", "plugins");
 const wrote = (target) => fs.appendFileSync(${JSON.stringify(writeLog)}, target + "\\n");
 const [, op, arg] = process.argv.slice(2);
-if (op === "list") { console.log(JSON.stringify(fs.existsSync(plugins) ? fs.readdirSync(plugins).map((name) => ({ name })) : [])); process.exit(0); }
+const versionOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".claude-plugin", "plugin.json"), "utf8")).version; } catch { return undefined; } };
+if (op === "list") { console.log(JSON.stringify(fs.existsSync(plugins) ? fs.readdirSync(plugins).map((name) => ({ name, version: versionOf(path.join(plugins, name)) })) : [])); process.exit(0); }
+if (op === "install" && fs.existsSync(${JSON.stringify(path.join(base, "agy-fail"))})) { console.error("install failed"); process.exit(1); }
 if (op === "install") {
   const manifest = path.join(arg, ".claude-plugin", "plugin.json");
   if (!fs.existsSync(manifest)) { console.error("could not detect plugin structure"); process.exit(1); }
@@ -1575,9 +1587,11 @@ process.exit(2);
     expect(JSON.parse(fs.readFileSync(path.join(root, "global.json"), "utf8"))).toEqual({ version: 1, plugins: ["keep@team", "loose@team", "tool@team"] });
     const installed = () => Object.keys((JSON.parse(fs.readFileSync(path.join(claudeHome, "plugins", "installed_plugins.json"), "utf8")) as { plugins: object }).plugins).sort();
     expect(installed()).toEqual(["keep@team", "loose@team", "tool@team"]);
-    // agy 에는 Claude 설치 폴더를 하나씩 넘긴다. strict:false 는 건너뛴다. 미리보기로만 받은 것은 옮기지 않는다.
+    // agy 에는 Claude 설치 폴더를 하나씩 넘긴다. strict:false 는 홈 밖 사본에 plugin.json 을 세워 넘긴다. 미리보기로만 받은 것은 옮기지 않는다.
     const agyPlugins = () => fs.readdirSync(path.join(home, ".gemini", "config", "plugins")).sort();
-    expect(agyPlugins()).toEqual(["keep", "tool"]);
+    expect(agyPlugins()).toEqual(["keep", "loose", "tool"]);
+    expect(JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "plugins", "loose", ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ name: "loose", version: "0.1.0", skills: ["./skills/s"] });
+    expect(fs.existsSync(path.join(claudeHome, "plugins", "cache", "team", "loose", "1.0.0", ".claude-plugin"))).toBe(false);
     const agyToolServers = () => Object.keys((JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "plugins", "tool", ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers);
     expect(agyToolServers()).toEqual(["open"]);
     // 원본 설치본(Claude 홈)은 그대로다 — 뺀 판은 홈 밖 Fleet 임시 사본에서 만들고 지운다.
@@ -1596,12 +1610,24 @@ process.exit(2);
     // 삭제는 두 홈에서 CLI 로 지운다 — 터미널에서 먼저 깐 keep 도 홈에서 사라진다. 설치는 같은 경로로 다시 깐다.
     expect(await plugins.uninstall("keep@team")).toEqual({ plugins: ["loose@team", "tool@team"], changed: true });
     expect(installed()).toEqual(["loose@team", "tool@team"]);
-    expect(agyPlugins()).toEqual(["tool"]);
+    expect(agyPlugins()).toEqual(["loose", "tool"]);
     await plugins.uninstall("tool@team");
     expect(plugins.pluginEnv()).toEqual({});
     expect(await plugins.install("tool@team", false)).toMatchObject({ plugins: ["loose@team", "tool@team"], changed: true, result: { claude: "installed", agy: "installed" } });
     expect(agyToolServers()).toEqual(["open"]);
-    expect(await plugins.install("loose@team", false)).toMatchObject({ changed: false, result: { claude: "present", agy: "skipped-strict" } });
+    expect(await plugins.install("loose@team", false)).toMatchObject({ changed: false, result: { claude: "present", agy: "present" } });
+
+    // agy 사본은 Claude 원본 버전을 따른다 — 업데이트로 원본이 바뀌면 uninstall 뒤 새 사본(키 서버 뺀 판)으로 다시 깐다.
+    writeJson(path.join(market, "plugins", "tool", ".claude-plugin", "plugin.json"), { name: "tool", version: "1.1.0" });
+    expect(await plugins.updatePlugin("tool@team", false)).toMatchObject({ outcome: "updated", oldVersion: "1.0.0", newVersion: "1.1.0" });
+    expect(JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "plugins", "tool", ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ version: "1.1.0" });
+    expect(agyToolServers()).toEqual(["open"]);
+    // 임시 사본은 실패에도 남지 않는다.
+    fs.writeFileSync(path.join(base, "agy-fail"), "");
+    await plugins.uninstall("loose@team");
+    expect(await plugins.install("loose@team", false)).toMatchObject({ result: { claude: "installed", agy: "failed" } });
+    fs.rmSync(path.join(base, "agy-fail"));
+    expect(fs.existsSync(path.join(root, "agy-staging")) ? fs.readdirSync(path.join(root, "agy-staging")) : []).toEqual([]);
 
     // 홈 경계: 홈의 모든 변화는 CLI 대역이 쓴 경로 안에서만 생겼다. 사람 설정 파일은 그대로다.
     const written = fs.readFileSync(writeLog, "utf8").trim().split("\n");

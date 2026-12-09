@@ -60,6 +60,8 @@ export interface CommodorePluginsOptions {
   readonly now?: () => number;
   /** 자식에게 줄 기반 환경. 생략하면 Console 프로세스 환경이다. 실제 홈 위치도 이 환경으로 읽는다. */
   readonly env?: () => NodeJS.ProcessEnv;
+  /** agy 사본 변환 지점(`AGY_COPY_TRANSFORMS`)을 하나씩 끈다. 생략하면 모두 켠다. */
+  readonly agyTransforms?: Partial<Record<AgyCopyTransform, boolean>>;
   /** 실제 홈 경로 표기를 고를 플랫폼(테스트 주입용). 생략하면 이 프로세스의 플랫폼이다. */
   readonly platform?: NodeJS.Platform;
   /**
@@ -86,6 +88,28 @@ export interface HomeInstallResult {
   readonly agy: AgyMirrorOutcome;
 }
 export type AgyMirrorOutcome = "installed" | "present" | "skipped-strict" | "unavailable" | "failed";
+
+/**
+ * 변환 지점 — Fleet 이 agy 에 넘길 플러그인 사본을 바꾸는 곳은 여기 적은 두 가지뿐이다. 사람 원칙 "CLI 홈 설정 존중(변환 금지)"의
+ * 예외라 한 곳에 모아 두고, `CommodorePluginsOptions.agyTransforms` 로 하나씩 끌 수 있다. 바꾸는 것은 언제나 홈 밖 Fleet 임시
+ * 사본이고(원본 설치본·홈은 그대로), agy 홈에 쓰는 것은 `agy plugin install` 자신이다.
+ */
+export const AGY_COPY_TRANSFORMS = Object.freeze({
+  /**
+   * 무엇: 사본의 MCP 선언(`.mcp.json`, plugin.json `mcpServers` 와 그것이 가리키는 JSON, strict:false 면 세우는 plugin.json)에서
+   * 키 서버(기본값 없는 `${VAR}` 를 쓰는 서버)를 뺀다.
+   * 왜: agy 는 홈 플러그인의 `${VAR}` 를 펼치지 못한다. 그 서버는 Fleet 이 Console 키를 채워 `<플러그인>_<서버>` 로 ACP 에 싣는다.
+   * 끄면: Fleet agy 세션에서 같은 서버가 홈(펼치지 못한 채)과 ACP 로 두 번 실린다. 터미널 agy 에는 펼치지 못한 서버가 보인다.
+   */
+  stripKeyServers: true,
+  /**
+   * 무엇: plugin.json 이 없는 strict:false 설치본 사본에, marketplace 항목의 구성 요소 선언(`manifestFor`)으로 `.claude-plugin/plugin.json` 을 세운다.
+   * 왜: agy 는 marketplace 항목 선언을 읽지 못해 그 설치본을 플러그인으로 알아보지 못한다(`could not detect plugin structure`).
+   * 끄면: strict:false 플러그인은 agy(Fleet 세션·터미널)에 설치되지 않는다.
+   */
+  strictManifest: true,
+} as const);
+export type AgyCopyTransform = keyof typeof AGY_COPY_TRANSFORMS;
 
 /**
  * 세션 하나가 받는 Fleet 플러그인 몫 — 두 런타임이 같은 세션 집합에서 같은 호출로 받는다.
@@ -1262,25 +1286,69 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       return new Set(Array.isArray(parsed) ? parsed.flatMap((row) => isRecord(row) && typeof row.name === "string" ? [row.name] : []) : []);
     } catch { return null; }
   };
-  /** agy 가 그 폴더 플러그인에 붙이는 이름 — plugin.json `name`. plugin.json 이 없으면(strict:false) agy 가 받지 못한다. */
-  const agyNameOf = (id: string, dir: string | null): string | null =>
-    dir && fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")) ? pluginNameOf(dir, splitPluginId(id).plugin) : null;
+  /** agy 가 알리는 그 플러그인의 버전 — 모르면 undefined. */
+  const agyVersionOf = async (name: string): Promise<string | undefined> => {
+    const result = await runAgy(["list", "--json"]);
+    if (!result.ok) return undefined;
+    const start = result.stdout.indexOf("[");
+    try {
+      const parsed: unknown = JSON.parse(start >= 0 ? result.stdout.slice(start) : result.stdout);
+      const row = Array.isArray(parsed) ? parsed.find((item) => isRecord(item) && item.name === name) : undefined;
+      return isRecord(row) && typeof row.version === "string" && row.version ? row.version : undefined;
+    } catch { return undefined; }
+  };
+  const transformOn = (name: AgyCopyTransform): boolean => options.agyTransforms?.[name] ?? AGY_COPY_TRANSFORMS[name];
+  /** strict:false 설치본에 세울 plugin.json — 변환 지점 `strictManifest` 가 꺼져 있거나 strict:false 가 아니면 없다. */
+  const strictManifestOf = (id: string, dir: string): Record<string, unknown> | undefined => {
+    if (fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")) || !transformOn("strictManifest")) return undefined;
+    const manifest = manifestFor(id, dir);
+    return Object.keys(manifest).length ? manifest : undefined;
+  };
+  /** agy 가 그 설치본에 붙이는 이름 — plugin.json `name`, strict:false 면 세울 plugin.json 의 이름. agy 에 깔 수 없으면 null. */
+  const agyNameOf = (id: string, dir: string | null): string | null => {
+    if (!dir) return null;
+    if (fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json"))) return pluginNameOf(dir, splitPluginId(id).plugin);
+    const manifest = strictManifestOf(id, dir);
+    return manifest && typeof manifest.name === "string" && segment.test(manifest.name) ? manifest.name : null;
+  };
+
+  /**
+   * agy 에 넘긴 사본의 기록 — Fleet 데이터(`agy-mirror.json`)에만 둔다. 원본 설치본(경로·커밋)과 변환 서명이 기록과 다르면
+   * agy 쪽을 uninstall 뒤 새 사본으로 다시 깔아 Claude 원본 버전을 따라가게 한다.
+   */
+  const mirrorFile = path.join(options.root, "agy-mirror.json");
+  type MirrorRecord = { readonly name: string; readonly installPath: string; readonly gitCommitSha?: string; readonly version?: string; readonly transforms: string };
+  const readMirror = (): Record<string, MirrorRecord> => {
+    const raw = readJson(mirrorFile);
+    return isRecord(raw) && isRecord(raw.plugins) ? raw.plugins as Record<string, MirrorRecord> : {};
+  };
+  const writeMirror = (id: string, record: MirrorRecord | null): void => {
+    const plugins = { ...readMirror() };
+    if (record) plugins[id] = record; else delete plugins[id];
+    fs.mkdirSync(options.root, { recursive: true });
+    const tmp = `${mirrorFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, plugins }, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, mirrorFile);
+  };
   /**
    * 키 서버 — 선언(기본값 없는 `${VAR}` 를 쓰는 MCP 서버)만으로 정한다. Console 에 키가 있는지와 무관해서 agy 설치판이
    * 키 입력에 따라 바뀌지 않는다. agy 는 홈 플러그인의 `${VAR}` 를 펼치지 못하므로 이 서버들은 agy 홈에 두지 않고 세션마다
    * 키를 채워 ACP 로 싣는다(`agyKeyedServers`).
    */
-  const keyedServerKeys = (id: string, dir: string): ReadonlySet<string> =>
+  const keyedServerKeys = (id: string, dir: string): ReadonlySet<string> => !transformOn("stripKeyServers") ? new Set() :
     new Set(pluginMcpServers(dir, splitPluginId(id).plugin, manifestFor(id, dir)).filter(({ config }) => placeholdersOf(config).length > 0).map(({ server }) => server));
 
   /**
-   * agy 에 넘길 설치 원본. 키 서버가 없으면 Claude 설치 폴더 그대로다. 있으면 홈 밖 Fleet 임시 폴더에 링크를 따라가지 않고 사본을 만들고
-   * 그 사본의 MCP 선언(`.mcp.json`, plugin.json `mcpServers` 와 그것이 가리키는 JSON)에서 키 서버만 뺀다 — 원본 설치본과 홈은
-   * 건드리지 않는다. 사본 안 링크는 따라 쓰지 않는다(지우고 새로 쓴다). `release` 로 사본을 거둔다.
-   * strict:false 처럼 plugin.json 이 없는 설치본에 `manifest` 를 세우는 몫도 이 함수가 맡을 수 있게 열어 둔다.
+   * agy 에 넘길 설치 원본 — 변환 지점(`AGY_COPY_TRANSFORMS`)을 적용하는 유일한 곳이다. 바꿀 것이 없으면 Claude 설치 폴더 그대로다.
+   * 있으면 홈 밖 Fleet 임시 폴더에 링크를 따라가지 않고(`.in_use` 제외) 사본을 만들고 한 사본에서 둘 다 처리한다:
+   * `manifest` 가 있으면(strictManifest) `.claude-plugin/plugin.json` 을 세우고, `drop` 이 있으면(stripKeyServers) 사본의 MCP 선언
+   * (`.mcp.json`, plugin.json `mcpServers` 와 그것이 가리키는 JSON)에서 그 서버만 뺀다. 원본 설치본과 홈은 건드리지 않는다.
+   * 사본 안 링크는 따라 쓰지 않는다(지우고 새로 쓴다). 호출자는 성공·실패와 무관하게 `release` 로 사본을 거둔다.
    */
   const agyInstallSource = (id: string, dir: string, drop: ReadonlySet<string>, manifest?: Record<string, unknown>): { readonly path: string; release(): void } => {
     if (!drop.size && !manifest) return { path: dir, release: () => undefined };
+    // 사본은 줄 세운 CLI 작업 안에서만 세운다 — 중단으로 남은 이전 사본도 여기서 걷는다.
+    fs.rmSync(agyStagingRoot, { recursive: true, force: true });
     fs.mkdirSync(agyStagingRoot, { recursive: true, mode: 0o700 });
     const base = fs.mkdtempSync(path.join(agyStagingRoot, "plugin-"));
     const copy = path.join(base, path.basename(dir));
@@ -1329,38 +1397,50 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
 
   /**
-   * Claude 가 실제 홈에 설치한 그 플러그인을 agy 홈에 맞춘다. 키 서버가 있으면 그것을 뺀 사본을, 없으면 설치 폴더를 그대로
-   * `agy plugin install` 로 넘긴다. 키 서버가 있는 플러그인이 이미 agy 에 있으면(원본 그대로일 수 있다) uninstall 뒤 뺀 판으로
-   * 다시 깐다 — 홈판과 ACP 가 같은 서버를 둘 다 싣지 않게. 키 서버가 없고 이미 있으면 그대로 쓴다.
-   * strict:false 는 agy 가 받지 못해 건너뛴다. 실패는 로그로만 남긴다.
+   * Claude 가 실제 홈에 설치한 그 플러그인을 agy 홈에 맞춘다. 변환 지점(`AGY_COPY_TRANSFORMS`)이 필요하면 홈 밖 임시 사본을,
+   * 아니면 설치 폴더를 그대로 `agy plugin install` 로 넘긴다. 이미 agy 에 같은 이름이 있으면, 그것이 지금 원본 설치본(경로·커밋)과
+   * 변환에서 만든 Fleet 사본이 아니거나 버전이 다를 때 uninstall 뒤 다시 깐다 — 업데이트·이전·재설치가 모두 이 경로라 agy 쪽이
+   * Claude 원본 버전을 따른다. 변환이 필요 없고 버전도 같은 기존 설치(터미널에서 먼저 깐 것)는 그대로 쓴다. 실패는 로그로만 남긴다.
    */
-  const mirrorToAgy = async (id: string): Promise<AgyMirrorOutcome> => {
+  const mirrorToAgy = async (id: string, previousName?: string | null): Promise<AgyMirrorOutcome> => {
     const dir = homeDirOf(id);
     const name = agyNameOf(id, dir);
     if (!dir || !name) {
-      console.warn(`[commodore] plugin ${id}: agy install skipped — no plugin.json (strict:false marketplace plugin)`);
+      console.warn(`[commodore] plugin ${id}: agy install skipped — no plugin.json and the strictManifest transform is off`);
       return "skipped-strict";
     }
     const names = await agyNames();
     if (names === "unavailable") return "unavailable";
     const drop = keyedServerKeys(id, dir);
+    const manifest = strictManifestOf(id, dir);
+    const record = homeRecord(id);
+    const version = text((manifest ?? manifestOf(dir)).version, 128) ?? record?.version;
+    const transforms = JSON.stringify([[...drop].sort(), manifest ? "manifest" : null]);
+    const wanted: MirrorRecord = { name, installPath: dir, ...(record?.gitCommitSha ? { gitCommitSha: record.gitCommitSha } : {}), ...(version ? { version } : {}), transforms };
+    const mirrored = readMirror()[id];
+    if (previousName && previousName !== name && names?.has(previousName)) await removeFromAgy(id, previousName);
     if (names?.has(name)) {
-      if (!drop.size) return "present";
+      const current = mirrored && mirrored.name === name && mirrored.installPath === wanted.installPath && mirrored.gitCommitSha === wanted.gitCommitSha && mirrored.transforms === transforms;
+      const agyVersion = await agyVersionOf(name);
+      const stale = agyVersion !== undefined && version !== undefined && agyVersion !== version;
+      if ((current || (!mirrored && !drop.size && !manifest)) && !stale) return "present";
       const removed = await runAgy(["uninstall", name]);
       if (!removed.ok) { console.warn(`[commodore] plugin ${id}: agy plugin uninstall failed`); return "failed"; }
     }
     let source: ReturnType<typeof agyInstallSource>;
-    try { source = agyInstallSource(id, dir, drop); }
+    try { source = agyInstallSource(id, dir, drop, manifest); }
     catch { console.warn(`[commodore] plugin ${id}: agy install copy failed`); return "failed"; }
     try {
       const result = await runAgy(["install", source.path]);
-      if (!result.ok) { console.warn(`[commodore] plugin ${id}: agy plugin install failed`); return "failed"; }
+      if (!result.ok) { console.warn(`[commodore] plugin ${id}: agy plugin install failed`); writeMirror(id, null); return "failed"; }
+      writeMirror(id, wanted);
       if (drop.size) console.info(`[commodore] plugin ${id}: installed into agy without ${drop.size} key server(s); sessions load them through ACP`);
       return "installed";
     } finally { source.release(); }
   };
-  /** agy 홈에서 그 이름을 지운다. 없으면 아무 일도 없다. */
+  /** agy 홈에서 그 이름을 지운다. 없으면 아무 일도 없다. Fleet 사본 기록도 걷는다. */
   const removeFromAgy = async (id: string, name: string | null): Promise<void> => {
+    if (readMirror()[id]) writeMirror(id, null);
     if (!name) return;
     const names = await agyNames();
     if (!(names instanceof Set) || !names.has(name)) return;
@@ -1470,10 +1550,8 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     // 확인한 것과 실제로 받은 명령이 다르면 알린다 — 실제 홈은 CLI 명령으로만 바꾸므로 되돌리지 않는다.
     const runs = describe(id, afterDir).runs ?? [];
     if (runs.length && JSON.stringify(runs) !== JSON.stringify(preview?.runs ?? JSON.parse(beforeRuns))) console.warn(`[commodore] plugin ${id}: updated commands differ from the reviewed preview`);
-    if (beforeAgyName) {
-      await removeFromAgy(id, beforeAgyName);
-      await mirrorToAgy(id);
-    }
+    // agy 쪽도 새 원본 버전을 따른다(이름이 바뀌었으면 옛 이름을 걷는다).
+    await mirrorToAgy(id, beforeAgyName);
     return { outcome: "updated" as const, oldVersion, newVersion, view: catalog() };
   };
 
