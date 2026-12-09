@@ -1610,17 +1610,27 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    * 옛 명령은 처음 평가 때 한 번만 읽어 `remember` 로 이전 기록에 고정한다 — 후보를 받느라 미리보기 캐시가 새 버전으로 바뀐 뒤의
    * 기동에서 기준선이 새 명령으로 옮겨 가 확인 없이 설치되지 않게.
    */
-  const reviewMigration = async (id: string, baseline: string | undefined, remember: (runs: string) => void): Promise<string | null> => {
+  const reviewMigration = async (id: string, baseline: string | undefined, remember: (runs: string) => void, refreshed: Set<string>): Promise<string | null> => {
     if (homeDirOf(id)) return null;
-    const entry = entryOf(id);
-    if (!entry) return null;
+    if (!entryOf(id)) return null;
     let oldRuns = baseline;
     if (oldRuns === undefined) {
       const oldDir = existingDir(previewRecord(id));
       oldRuns = JSON.stringify(oldDir ? describe(id, oldDir).runs ?? [] : []);
       remember(oldRuns);
     }
-    let candidate = bundledDirOf(documentOf(splitPluginId(id).marketplace), entry);
+    // 후보는 실제 홈에 깔릴 그 버전이어야 한다 — `installHome` 이 홈 마켓을 갱신하고 설치하므로, 판정 전에 미리보기 쪽 마켓도 같은
+    // 출처에서 다시 받는다(이 기동에서 마켓마다 한 번). 그래야 번들(상대 출처)도 옛 클론이 아니라 새 버전의 명령으로 판정하고,
+    // 미신뢰 명령이 사람 홈에 한 순간도 깔리지 않는다. 기준선은 그 전에 고정했다.
+    const { marketplace } = splitPluginId(id);
+    if (!refreshed.has(marketplace)) {
+      refreshed.add(marketplace);
+      const updated = await runCli(["marketplace", "update", marketplace], "preview");
+      if (updated.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+    }
+    const entry = entryOf(id);
+    if (!entry) return null;
+    let candidate = bundledDirOf(documentOf(marketplace), entry);
     if (!candidate) {
       const fetched = await runCli([previewRecord(id) ? "update" : "install", id], "preview");
       if (fetched.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
@@ -1932,6 +1942,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
         const attempts: Record<string, number> = { ...record.attempts };
         const results: Record<string, string> = { ...record.results };
         const baselines: Record<string, string> = { ...record.baselines };
+        const refreshed = new Set<string>();
         const left: string[] = [];
         let unavailable = false;
         for (const id of record.pending) {
@@ -1941,7 +1952,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
               baselines[id] = runs;
               // 후보를 받기 전에 남긴다 — 이 기동이 중간에 끊겨도 다음 기동이 같은 기준선으로 비교한다.
               writeMigration({ ...record!, attempts, results, baselines });
-            }));
+            }, refreshed));
             results[id] = result.claude;
             setGlobal(id, true, MAX_MIGRATION_PLUGINS);
             moved += 1;

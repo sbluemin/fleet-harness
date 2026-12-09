@@ -1520,7 +1520,8 @@ const installedFile = path.join(home, "plugins", "installed_plugins.json");
 const read = (file, empty) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return empty; } };
 const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); wrote(file); };
 if (op === "marketplace" && a === "add" && b === "org/team") { write(knownFile, { ...read(knownFile, {}), team: { installLocation: ${JSON.stringify(market)} } }); out({ outcome: "ok", marketplace: "team" }); }
-if (op === "marketplace" && a === "update") out({ outcome: "ok" });
+// 갱신은 그 홈의 마켓 클론을 지금의 마켓으로 맞춘다(미리보기 쪽이 옛 클론이던 경우를 흉내 낸다).
+if (op === "marketplace" && a === "update") { if (read(knownFile, {}).team?.installLocation !== ${JSON.stringify(market)}) write(knownFile, { ...read(knownFile, {}), team: { installLocation: ${JSON.stringify(market)} } }); out({ outcome: "ok" }); }
 const name = (a ?? "").slice(0, (a ?? "").lastIndexOf("@"));
 const source = path.join(${JSON.stringify(market)}, "plugins", name);
 if (op === "install") {
@@ -1676,6 +1677,26 @@ process.exit(2);
     const settled = JSON.parse(fs.readFileSync(path.join(trustRoot, "home-migration.json"), "utf8")) as Record<string, unknown>;
     expect(settled).toMatchObject({ pending: [] });
     expect(settled).not.toHaveProperty("baselines");
+
+    // 번들(상대 출처)도 같다 — 미리보기 쪽 마켓 클론이 옛 버전이어도 실제 홈에 깔릴 새 버전의 명령으로 판정해, 홈에는 한 번도 깔지 않는다.
+    const staleMarket = path.join(base, "stale-market");
+    writeJson(path.join(staleMarket, ".claude-plugin", "marketplace.json"), { name: "team", plugins: [{ name: "bundled", source: "./plugins/bundled" }] });
+    writeJson(path.join(staleMarket, "plugins", "bundled", ".claude-plugin", "plugin.json"), { name: "bundled", version: "0.1.0" });
+    writeJson(path.join(staleMarket, "plugins", "bundled", "hooks", "hooks.json"), hooksOf(["echo trusted"]));
+    writeJson(path.join(market, "plugins", "bundled", ".claude-plugin", "plugin.json"), { name: "bundled", version: "0.3.0" });
+    writeJson(path.join(market, "plugins", "bundled", "hooks", "hooks.json"), hooksOf(["echo trusted", "echo added"]));
+    const currentDoc = JSON.parse(fs.readFileSync(path.join(market, ".claude-plugin", "marketplace.json"), "utf8")) as { plugins: unknown[] };
+    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { ...currentDoc, plugins: [...currentDoc.plugins, { name: "bundled", source: "./plugins/bundled" }] });
+    const bundledRoot = path.join(base, "trust-bundled");
+    const oldBundled = path.join(bundledRoot, "claude", "plugins", "cache", "team", "bundled", "0.1.0");
+    fs.cpSync(path.join(staleMarket, "plugins", "bundled"), oldBundled, { recursive: true });
+    writeJson(path.join(bundledRoot, "claude", "plugins", "known_marketplaces.json"), { team: { installLocation: staleMarket } });
+    writeJson(path.join(bundledRoot, "claude", "plugins", "installed_plugins.json"), { plugins: { "bundled@team": [{ installPath: oldBundled, version: "0.1.0" }] } });
+    writeJson(path.join(bundledRoot, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: { "bundled@team": "0.1.0" } });
+    writeJson(path.join(bundledRoot, "global.json"), { version: 1, plugins: ["bundled@team"] });
+    expect(await createCommodorePlugins({ root: bundledRoot, env, executable: async () => claudeStub, agy: async () => undefined }).migrate([])).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(bundledRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["bundled@team"], results: { "bundled@team": "failed:trust_required" } });
+    expect(fs.readFileSync(writeLog, "utf8")).not.toContain(path.join(claudeHome, "plugins", "cache", "team", "bundled"));
 
     // 실패한 이전은 다음 기동에 다시 시도하고, 횟수만 기록에 남긴다. 실패가 영구로 굳지 않는다.
     const retryRoot = path.join(base, "retry");
