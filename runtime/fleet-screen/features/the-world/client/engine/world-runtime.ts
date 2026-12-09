@@ -2016,6 +2016,35 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     return count;
   };
 
+  // 드로어 대화 2샷 전경 가림 검사용 주변 액터 풀(대화 상대 사령관·제독 제외, 0-GC 재사용).
+  const drawerAvatarOccPool: CinemaAvatarOccluder[] = [];
+  const DRAWER_AVATAR_OCC_RANGE = 16;
+  const populateDrawerAvatarOccluders = (focusX: number, focusZ: number, excludeActorId: string): number => {
+    const maxR2 = DRAWER_AVATAR_OCC_RANGE * DRAWER_AVATAR_OCC_RANGE;
+    let count = 0;
+    for (const m of director.motions.values()) {
+      if (m.spec.id === excludeActorId) continue;
+      const dx = m.x - focusX;
+      const dz = m.z - focusZ;
+      if (dx * dx + dz * dz > maxR2) continue;
+      const y = meadow.getGroundHeight(m.x, m.z) + m.flightAlt;
+      const height = m.spec.role === "commodore" ? 1.68 : 1.50;
+      let slot = drawerAvatarOccPool[count];
+      if (!slot) {
+        slot = { x: m.x, y, z: m.z, radius: 0.72, height };
+        drawerAvatarOccPool.push(slot);
+      } else {
+        slot.x = m.x;
+        slot.y = y;
+        slot.z = m.z;
+        slot.radius = 0.72;
+        slot.height = height;
+      }
+      count += 1;
+    }
+    return count;
+  };
+
   const CINEMA_TIER_LABEL_KO: Record<string, string> = {
     meadow: "초원",
     camp: "캠프",
@@ -2442,6 +2471,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     focusActorPos: null,
     focusFraming: "none",
     focusScreenCenterX: 0,
+    drawerAvatarOccluders: undefined,
+    drawerAvatarOccluderCount: 0,
     customizerTarget: null,
     cinemaTarget: null,
     companionCount: 0,
@@ -2589,6 +2620,16 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       : 0;
     const drawerScreenCenterNdc = cssWidth > 0 ? drawerEdgePx / cssWidth : 0;
     playerUpdateScratch.focusScreenCenterX = focusFraming === "drawer" ? drawerScreenCenterNdc : 0;
+    if (focusFraming === "drawer" && focusedMotion) {
+      playerUpdateScratch.drawerAvatarOccluders = drawerAvatarOccPool;
+      playerUpdateScratch.drawerAvatarOccluderCount = populateDrawerAvatarOccluders(
+        focusedMotion.x,
+        focusedMotion.z,
+        focusedMotion.spec.id,
+      );
+    } else {
+      playerUpdateScratch.drawerAvatarOccluderCount = 0;
+    }
     playerUpdateScratch.customizerTarget = customizerFocusMotion ? customizerTargetScratch : null;
     playerUpdateScratch.cinemaTarget = activeCinemaTarget;
     playerUpdateScratch.companionCount = director.getCompanionActorIds().length;
