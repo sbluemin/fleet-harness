@@ -486,9 +486,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   const DRAWER_MAX_FIT_FOV = 68;
   /** 가시 영역 양쪽 안전 여백(NDC, 1280폭에서 약 32px). */
   const DRAWER_FIT_MARGIN_NDC = 0.05;
-  /** 투영 맞춤 대상 몸 반폭(world unit): 사령관(새싹·말풍선 앵커 포함)·제독(모자 챙·망토 포함). */
-  const DRAWER_FIT_ACTOR_RADIUS = 0.8;
-  const DRAWER_FIT_PLAYER_RADIUS = 0.78;
+  /** 투영 맞춤 대상 몸 반폭(world unit): 원기둥 투영 계수(`√(1+(B·k)²)`)와 함께 실제 실루엣에 맞춘다. */
+  const DRAWER_FIT_ACTOR_RADIUS = 0.66;
+  const DRAWER_FIT_PLAYER_RADIUS = 0.68;
   /** 세로 맞춤: 몸 중심(맞춤 기준 y) 대비 아래(허리)·위(새싹/모자 꼭대기) 높이와 위아래 안전 여백(NDC). */
   const DRAWER_FIT_ACTOR_BELOW = 0.65;
   const DRAWER_FIT_ACTOR_ABOVE = 0.95;
@@ -566,6 +566,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     [7.2, 0.78],
     [8.8, 0.78],
     [10.2, 0.88],
+    [11.4, 1.02],
   ];
   const FOCUS_YAW_OFFSETS_CUSTOMIZER = [0, 0.62, -0.62, 1.25, -1.25, 1.95, -1.95, Math.PI] as const;
   const FOCUS_YAW_OFFSETS_DISTRICT = [0, -0.44, 0.44, -0.92, 0.92, -1.48, 1.48, Math.PI] as const;
@@ -735,6 +736,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let lastSpringArmOccVersion = -1;
   let lastSpringArmOccRef: readonly CameraOccluder[] | null = null;
   let lastSpringArmOccLen = -1;
+  let lastSpringArmDrawer = false;
+  let lastSpringArmDrawerX = 0;
+  let lastSpringArmDrawerZ = 0;
   let lastSpringArmMinAllowed = 0;
 
   // 드로어/커스터마이저 정지 프레임 3D 레이캐스트 재계산 생략 캐시
@@ -1272,10 +1276,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           actorHardHi = Math.min(actorHardHi, lats[i]! - radii[i]! * secHardL - hardBandL * depths[i]! * kReq);
         }
         // 드로어 경계 쪽을 최우선으로 밀어 제독 침범을 최소화하되 사령관은 가시 영역에 남긴다.
+        // 사령관 단독 구간이 비는 초근접에서도 뷰포트 반대쪽 끝까지 최대한 밀어 제독 공간을 확보한다.
         const drawerTarget = leftDrawer ? allHardHi : allHardLo;
         shift = actorHardLo <= actorHardHi
           ? Math.max(actorHardLo, Math.min(actorHardHi, drawerTarget))
-          : (actorHardLo + actorHardHi) * 0.5;
+          : (leftDrawer ? actorHardLo : actorHardHi);
       }
     }
     out.shift = shift;
@@ -1357,6 +1362,31 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   /** 사령관 얼굴이 제독 몸·모자에 가리지 않는 최소 화면 가로 간격(사령관 깊이 기준 world unit). */
   const DRAWER_ADMIRAL_ACTOR_MIN_SEPARATION = 1.1;
 
+  /**
+   * 드로어 2샷 스프링암 차폐 거리: 좌측 드로어 뒤로 민 가짜 타깃(`cameraTarget`)이 아닌
+   * 실제 가시 대상 중점(`baseX, baseY, baseZ`)에서 카메라 위치(`camX, camY, camZ`)까지의
+   * 정적 차폐와 카메라 렌즈 내부 침범을 검사해 `desiredD` 척도로 돌려준다.
+   */
+  function measureDrawerSpringArmClearance(
+    baseX: number,
+    baseY: number,
+    baseZ: number,
+    camX: number,
+    camY: number,
+    camZ: number,
+    desiredD: number,
+  ): number {
+    const rdx = camX - baseX;
+    const rdy = camY - baseY;
+    const rdz = camZ - baseZ;
+    const rDist = Math.hypot(rdx, rdy, rdz);
+    if (rDist <= 0.4) return desiredD;
+    const rYaw = Math.atan2(rdx, rdz);
+    const rPitch = Math.asin(Math.max(-0.98, Math.min(0.98, rdy / rDist)));
+    const clear = measureYawClearance(rYaw, rPitch, baseX, baseY, baseZ, rDist, undefined, false);
+    return Math.max(MIN_SPRING_ARM_DIST, Math.min(desiredD, (clear / rDist) * desiredD));
+  }
+
   function measureDrawerActorClearance(
     candYaw: number,
     desiredD: number,
@@ -1370,11 +1400,10 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     focusZ: number,
     playerX: number,
     playerZ: number,
+    includePlayer = true,
   ): number {
     const shiftedTx = midX + Math.cos(candYaw) * latShift;
     const shiftedTz = midZ - Math.sin(candYaw) * latShift;
-    // 실제 스프링-암이 따라갈 타깃→카메라 축
-    const targetClear = measureYawClearance(candYaw, desiredP, shiftedTx, midY, shiftedTz, desiredD, undefined, true);
     // 대상은 타깃 축에서 `-latShift`만큼 옆(드로어 반대편 가시 영역)에 놓이므로 건물 프러스텀 창을 그쪽으로 기울인다.
     const buildingFrustumClear = measureBuildingFrustumClearance(
       candYaw,
@@ -1388,7 +1417,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     const camX = shiftedTx + Math.sin(candYaw) * cp * desiredD;
     const camY = midY + Math.sin(desiredP) * desiredD;
     const camZ = shiftedTz + Math.cos(candYaw) * cp * desiredD;
-    // 대상(2샷 중점·사령관)에서 실제 카메라 위치까지의 시선 차폐를 거리 정규화해 잰다.
+    // 대상(2샷 중점·사령관·제독)에서 실제 카메라 위치까지의 시선 차폐를 거리 정규화해 잰다.
     const subjectRayClear = (fx: number, fy: number, fz: number): number => {
       const rdx = camX - fx;
       const rdy = camY - fy;
@@ -1414,6 +1443,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     };
     const midRayClear = subjectRayClear(midX, midY, midZ);
     const actorRayClear = subjectRayClear(focusX, focusY, focusZ);
+    const playerRayClear = includePlayer ? subjectRayClear(playerX, midY - 0.15, playerZ) : desiredD;
     // 사령관 몸 아래쪽(얼굴보다 0.6m 낮은 몸통)도 앞에 선 다른 액터에 반쯤 가리지 않는지 본다.
     // 낮은 울타리 등 정적 소품까지 넣으면 좋은 후보가 과하게 탈락하므로 액터 실린더만 검사한다.
     let actorBodyClear = desiredD;
@@ -1443,7 +1473,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     const admiralClear = admiralSep >= DRAWER_ADMIRAL_ACTOR_MIN_SEPARATION
       ? desiredD
       : desiredD * 0.5 * (admiralSep / DRAWER_ADMIRAL_ACTOR_MIN_SEPARATION);
-    return Math.min(targetClear, buildingFrustumClear, midRayClear, actorRayClear, actorBodyClear, admiralClear);
+    return Math.min(buildingFrustumClear, midRayClear, actorRayClear, playerRayClear, actorBodyClear, admiralClear);
   }
 
   /**
@@ -1512,13 +1542,23 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           playerZ,
           isNear,
         );
-        // 2) 런타임 스프링암과 같은 기준(정적 메시·실린더, foliage 제외)으로 타깃→카메라 축이 실제로 닿는 거리를 잰다.
-        //    벽에 막혀 당겨질 후보는 그 당겨진 거리에서 다시 맞추고, 새 이동 타깃의 스프링암 거리까지 1회 재확인한다.
+        // 2) 런타임 드로어 스프링암과 같은 기준(대상 중점→카메라 정적 차폐 + 렌즈 가드, foliage 제외)으로
+        //    실제로 닿는 거리를 잰다. 당겨질 후보는 그 거리에서 다시 맞추고 새 카메라 위치까지 1회 재확인한다.
         const cp0 = Math.cos(passPitch);
-        const reachTx = midX + Math.cos(candYaw) * fit.shift;
-        const reachTz = midZ - Math.sin(candYaw) * fit.shift;
-        const armClear = measureYawClearance(candYaw, passPitch, reachTx, midY, reachTz, passDist, undefined, false);
-        let reach = Math.max(MIN_SPRING_ARM_DIST, Math.min(passDist, armClear));
+        const sp0 = Math.sin(passPitch);
+        const sy0 = Math.sin(candYaw);
+        const cy0 = Math.cos(candYaw);
+        const reachTx = midX + cy0 * fit.shift;
+        const reachTz = midZ - sy0 * fit.shift;
+        let reach = measureDrawerSpringArmClearance(
+          midX,
+          midY,
+          midZ,
+          reachTx + sy0 * cp0 * passDist,
+          midY + sp0 * passDist,
+          reachTz + cy0 * cp0 * passDist,
+          passDist,
+        );
         if (reach < passDist - 0.3 && cp0 > 0) {
           fit = solveDrawerTwoShotFit(
             candYaw,
@@ -1535,10 +1575,17 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             playerZ,
             isNear,
           );
-          const reachTx2 = midX + Math.cos(candYaw) * fit.shift;
-          const reachTz2 = midZ - Math.sin(candYaw) * fit.shift;
-          const armClear2 = measureYawClearance(candYaw, passPitch, reachTx2, midY, reachTz2, passDist, undefined, false);
-          const reach2 = Math.max(MIN_SPRING_ARM_DIST, Math.min(passDist, armClear2));
+          const reachTx2 = midX + cy0 * fit.shift;
+          const reachTz2 = midZ - sy0 * fit.shift;
+          const reach2 = measureDrawerSpringArmClearance(
+            midX,
+            midY,
+            midZ,
+            reachTx2 + sy0 * cp0 * reach,
+            midY + sp0 * reach,
+            reachTz2 + cy0 * cp0 * reach,
+            reach,
+          );
           if (reach2 < reach - 0.25) {
             reach = reach2;
             fit = solveDrawerTwoShotFit(
@@ -1581,6 +1628,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             focusZ,
             playerX,
             playerZ,
+            isNear,
           ),
         );
         // 얼굴 방향 계층: 가까운 2샷에서 사령관 정면/3/4(|구도각| ≤ 1.15)를 옆모습(≤ 1.65, ×0.55)·뒤통수(×0.25)가
@@ -1593,7 +1641,8 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         if (clear >= clearThreshold && facingTier === 0 && fitPenalty === 1.0 && bothFit) {
           return { yaw: candYaw, dist: passDist, pitch: passPitch };
         }
-        const candDist = Math.max(5.4, Math.min(passDist, clear));
+        // `bothFit`을 검증한 실제 스프링암 도달 거리(`reach`)를 그대로 목표 거리로 써 런타임에 더 가깝게 줄어들어 잘리는 것을 막는다.
+        const candDist = reach;
         // 계층 안 순위: 시선 여유 × 맞춤 감점. 시선이 거리의 60% 이상 열려야 계층 대표로 인정한다.
         if (clear >= reach * 0.6) {
           const tierCandScore = clear * fitPenalty;
@@ -4052,12 +4101,24 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         const sameExcl = exclBuilding
           ? (Math.abs(exclX - lastSpringArmExclX) < 1e-5 && Math.abs(exclZ - lastSpringArmExclZ) < 1e-5 && Math.abs(exclR - lastSpringArmExclR) < 1e-5)
           : Number.isNaN(lastSpringArmExclX);
+        const drawerArmActive = drawerFraming && opts.focusActorPos !== null;
+        let drawerArmBaseX = 0;
+        let drawerArmBaseY = 0;
+        let drawerArmBaseZ = 0;
+        if (drawerArmActive) {
+          const blendT = focusDistToPlayer < 12.0 ? 0.50 : 1.0;
+          drawerArmBaseX = player.x + (opts.focusActorPos!.x - player.x) * blendT;
+          drawerArmBaseZ = player.z + (opts.focusActorPos!.z - player.z) * blendT;
+          drawerArmBaseY = Math.max(-0.05, opts.getGroundHeight(drawerArmBaseX, drawerArmBaseZ)) + 1.05;
+        }
         const canReuseSpringArm =
           lastSpringArmValid
           && !occBoundsDirty
           && !snapSpringArmOnNextFrame
           && sameExcl
           && isOrbitOverview === lastSpringArmOrbit
+          && drawerArmActive === lastSpringArmDrawer
+          && (!drawerArmActive || (Math.abs(drawerArmBaseX - lastSpringArmDrawerX) < 1e-4 && Math.abs(drawerArmBaseZ - lastSpringArmDrawerZ) < 1e-4))
           && occCacheVersion === lastSpringArmOccVersion
           && curOccRef === lastSpringArmOccRef
           && curOccLen === lastSpringArmOccLen
@@ -4072,6 +4133,34 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
 
         if (canReuseSpringArm) {
           minAllowedDist = lastSpringArmMinAllowed;
+        } else if (drawerArmActive) {
+          minAllowedDist = measureDrawerSpringArmClearance(
+            drawerArmBaseX,
+            drawerArmBaseY,
+            drawerArmBaseZ,
+            baseCamX,
+            baseCamY,
+            baseCamZ,
+            effDist,
+          );
+          lastSpringArmValid = true;
+          lastSpringArmOriginX = armOriginX;
+          lastSpringArmOriginY = armOriginY;
+          lastSpringArmOriginZ = armOriginZ;
+          lastSpringArmYaw = effYaw;
+          lastSpringArmPitch = effPitch;
+          lastSpringArmDist = effDist;
+          lastSpringArmOrbit = isOrbitOverview;
+          lastSpringArmExclX = exclX;
+          lastSpringArmExclZ = exclZ;
+          lastSpringArmExclR = exclR;
+          lastSpringArmOccVersion = occCacheVersion;
+          lastSpringArmOccRef = curOccRef;
+          lastSpringArmOccLen = curOccLen;
+          lastSpringArmDrawer = true;
+          lastSpringArmDrawerX = drawerArmBaseX;
+          lastSpringArmDrawerZ = drawerArmBaseZ;
+          lastSpringArmMinAllowed = minAllowedDist;
         } else {
         if (hasCylinderOccluders) {
           let occluders: readonly CameraOccluder[];
@@ -4265,6 +4354,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         lastSpringArmOccVersion = occCacheVersion;
         lastSpringArmOccRef = curOccRef;
         lastSpringArmOccLen = curOccLen;
+        lastSpringArmDrawer = false;
         lastSpringArmMinAllowed = minAllowedDist;
         }
 
@@ -4274,7 +4364,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         } else {
           const armLerp = reduceMotion
             ? 1
-            : 1 - Math.exp(-opts.dt * (minAllowedDist < springArmDist ? 22.0 : 4.8));
+            : 1 - Math.exp(-opts.dt * (minAllowedDist < springArmDist ? 22.0 : drawerArmActive ? 8.0 : 4.8));
           springArmDist += (minAllowedDist - springArmDist) * armLerp;
         }
         finalDist = Math.min(effDist, springArmDist);
@@ -4357,6 +4447,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                 focusActor.z,
                 player.x,
                 player.z,
+                blendT < 1,
               ) < effDist * 0.85;
               // 실제 정착 거리에서 두 몸이 드로어 오른쪽 가시 영역에 다 들어오지 않으면 막힌 것으로 보고 다시 푼다.
               if (!drawerActorBlocked) {
