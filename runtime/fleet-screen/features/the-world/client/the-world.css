@@ -19720,10 +19720,6 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root .the-world-drawer .group-chat-dock > .commodore-decision-line {
-  background: linear-gradient(to top, var(--world-read-glass-strong) 55%, transparent);
-}
-
 .the-world-root .the-world-drawer .commodore-decision-quick {
   border-color: var(--world-read-border);
   background: var(--world-read-card);

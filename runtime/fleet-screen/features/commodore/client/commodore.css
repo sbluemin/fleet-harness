@@ -1357,9 +1357,6 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-foot .commodore-decision-line,
 .objectives-commodore-foot .commodore-decision-detail-in { padding-inline: 0; }
 .objectives-cm-dock .commodore-decision-detail-in { padding-inline: 0; }
-:root:not([data-view-mode="mobile"]) .group-chat-dock > .commodore-decision-line {
-  background: linear-gradient(to top, var(--conversation-surface, var(--canvas-abyss)) 55%, color-mix(in oklch, var(--conversation-surface, var(--canvas-abyss)) 0%, transparent));
-}
 .commodore-decision-nav { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .commodore-decision-nav button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-secondary); font: inherit; line-height: 1; cursor: pointer; }
 .commodore-decision-nav button:hover:not(:disabled) { background: var(--control-wash-hover); }
