@@ -103,9 +103,11 @@ export const AGY_COPY_TRANSFORMS = Object.freeze({
    */
   stripKeyServers: true,
   /**
-   * 무엇: plugin.json 이 없는 strict:false 설치본 사본에, marketplace 항목의 구성 요소 선언(`manifestFor`)으로 `.claude-plugin/plugin.json` 을 세운다.
+   * 무엇: plugin.json 이 없는 strict:false 설치본 사본에, marketplace 항목의 구성 요소 선언(`manifestFor`, COMPONENT_KEYS 전부)으로
+   * `.claude-plugin/plugin.json` 을 세운다. 항목의 MCP 선언(객체·경로 참조)과 사본에 이미 있던 `.mcp.json` 은 사본의 `.mcp.json` 하나로
+   * 모으고 plugin.json 에는 싣지 않는다 — agy 1.5.27 은 plugin.json 의 `mcpServers`(인라인·경로 모두)를 읽지 않고 `.mcp.json` 만 읽는다(실측).
    * 왜: agy 는 marketplace 항목 선언을 읽지 못해 그 설치본을 플러그인으로 알아보지 못한다(`could not detect plugin structure`).
-   * 끄면: strict:false 플러그인은 agy(Fleet 세션·터미널)에 설치되지 않는다.
+   * 끄면: strict:false 플러그인은 agy(Fleet 세션·터미널)에 설치되지 않는다(스킬·MCP 모두).
    */
   strictManifest: true,
 } as const);
@@ -1385,10 +1387,28 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
       };
       const metaDir = path.join(copy, ".claude-plugin");
       if (manifest) {
+        const { mcpServers: declared, ...rest } = manifest;
+        // MCP 선언은 agy 가 읽는 `.mcp.json` 으로 모은다 — Claude Code 와 같이 항목 선언 뒤에 기존 `.mcp.json` 을 덮는다. `${…}` 는 원문 그대로다.
+        const servers: Record<string, unknown> = {};
+        const absorb = (value: unknown) => {
+          const table = isRecord(value) && isRecord(value.mcpServers) ? value.mcpServers : value;
+          if (isRecord(table)) for (const [name, config] of Object.entries(table)) if (isRecord(config) && segment.test(name)) servers[name] = config;
+        };
+        const readCopyJson = (relative: string) => {
+          const file = inside(copy, relative);
+          return file && staysInside(copy, file) ? readJson(file) : undefined;
+        };
+        for (const item of Array.isArray(declared) ? declared : [declared]) absorb(typeof item === "string" ? readCopyJson(item) : item);
+        absorb(readCopyJson(".mcp.json"));
         if (fs.lstatSync(metaDir, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(metaDir);
         fs.mkdirSync(metaDir, { recursive: true });
         fs.rmSync(path.join(metaDir, "plugin.json"), { force: true });
-        fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+        fs.writeFileSync(path.join(metaDir, "plugin.json"), `${JSON.stringify(rest, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+        if (Object.keys(servers).length) {
+          const dotMcp = path.join(copy, ".mcp.json");
+          fs.rmSync(dotMcp, { force: true });
+          fs.writeFileSync(dotMcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+        }
       }
       if (drop.size) {
         const pluginJson = path.join(metaDir, "plugin.json");
@@ -1612,7 +1632,6 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
    */
   const reviewMigration = async (id: string, baseline: string | undefined, remember: (runs: string) => void, refreshed: Set<string>): Promise<string | null> => {
     if (homeDirOf(id)) return null;
-    if (!entryOf(id)) return null;
     let oldRuns = baseline;
     if (oldRuns === undefined) {
       const oldDir = existingDir(previewRecord(id));
@@ -1625,11 +1644,11 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     const { marketplace } = splitPluginId(id);
     if (!refreshed.has(marketplace)) {
       refreshed.add(marketplace);
-      const updated = await runCli(["marketplace", "update", marketplace], "preview");
-      if (updated.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+      await refreshPreviewMarketplace(marketplace);
     }
+    // 판정할 후보를 읽지 못하면 설치하지 않는다(fail-closed) — pending 에 남아 다음 기동에 다시 판정한다.
     const entry = entryOf(id);
-    if (!entry) return null;
+    if (!entry) throw new CommodoreStoreError("plugin_not_found");
     let candidate = bundledDirOf(documentOf(marketplace), entry);
     if (!candidate) {
       const fetched = await runCli([previewRecord(id) ? "update" : "install", id], "preview");
@@ -1719,15 +1738,42 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
   };
 
   /**
-   * 구성 요소와 실행 명령을 채운 항목. 실제 홈에 이미 있으면 그 설치본을, 아니면 미리보기 캐시에 받아 읽는다 — 신뢰 확인 전에
-   * 실제 홈을 바꾸지 않는다. 꺼진 마켓플레이스는 거절한다.
+   * 미리보기 쪽 마켓을 실제 홈 설치가 받을 그 출처에서 다시 받는다(`installHome` 은 홈 마켓을 갱신하고 설치한다). 갱신 뒤에도
+   * 카탈로그를 읽지 못하면(클론이 사라졌거나 망가짐) 등록부 출처로 미리보기 쪽 마켓을 한 번 지우고 다시 추가한다. 홈은 건드리지 않는다.
    */
-  const inspectNow = async (id: string): Promise<PluginCatalogEntry> => {
+  const refreshPreviewMarketplace = async (name: string): Promise<void> => {
+    const updated = await runCli(["marketplace", "update", name], "preview");
+    if (updated.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+    if (documentOf(name)) return;
+    const row = readRegistry().marketplaces.find((item) => item.name === name);
+    const preset = PRESET_MARKETPLACES.find((item) => item.name === name);
+    const source = row ? detectMarketplaceSource(row.locator, row.ref) : preset ? detectMarketplaceSource(preset.repo) : null;
+    if (!source) return;
+    await runCli(["marketplace", "remove", name], "preview");
+    await runCli(["marketplace", "add", source.cliSource], "preview");
+  };
+
+  /**
+   * 구성 요소와 실행 명령을 채운 항목. 실제 홈에 이미 있으면 그 설치본을, 아니면 미리보기 캐시에 받아 읽는다 — 신뢰 확인 전에
+   * 실제 홈을 바꾸지 않는다. 꺼진 마켓플레이스는 거절한다. `fresh` 면(화면의 설치 확인) 미리보기 쪽 마켓과 그 플러그인을 먼저
+   * 실제 홈 설치가 받을 버전으로 갱신한다 — 신뢰 확인이 실제로 깔릴 버전의 명령을 보여 주고, 확인한 뒤의 설치가 홈에 깔았다
+   * 되돌리는 일이 없게. 설치 때의 확인(`confirmTrust`)은 갱신하지 않고 사람이 본 그 사본을 쓴다.
+   */
+  const inspectNow = async (id: string, fresh = false): Promise<PluginCatalogEntry> => {
     const { plugin, marketplace } = splitPluginId(id);
     const row = requireRow(marketplace);
     if (!row.enabled) throw new CommodoreStoreError("disabled");
     const entry = entryOf(id);
     if (!entry) throw new CommodoreStoreError("plugin_not_found");
+    if (fresh && !homeDirOf(id)) {
+      await refreshPreviewMarketplace(marketplace);
+      if (!entryOf(id)) throw new CommodoreStoreError("plugin_not_found");
+      if (previewRecord(id)) {
+        const updated = await runCli(["update", id], "preview");
+        if (updated.failureCode === "cli_unavailable") throw new CommodoreStoreError("cli_unavailable");
+        if (updated.outcome !== "ok") throw new CommodoreStoreError("install_failed");
+      }
+    }
     let dir = homeDirOf(id) ?? existingDir(previewRecord(id));
     if (!dir) {
       const result = await runCli(["install", id], "preview");
@@ -1737,7 +1783,7 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     if (!dir) throw new CommodoreStoreError("install_failed");
     return { id, name: plugin, marketplace, ...display(entry, dir), ...describe(id, dir) };
   };
-  const inspect = (id: string): Promise<PluginCatalogEntry> => serial(() => inspectNow(id));
+  const inspect = (id: string): Promise<PluginCatalogEntry> => serial(() => inspectNow(id, true));
 
   /**
    * 상세. 실제 홈 설치본·미리보기로 받은 것·마켓 안 상대 경로 폴더가 있으면 그대로 읽고, 없으면 inspect 와 같이 미리보기 캐시에 받은 뒤 읽는다.

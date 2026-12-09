@@ -1487,11 +1487,13 @@ describe("commodore theater state", () => {
     writeJson(path.join(market, "plugins", "keep", ".claude-plugin", "plugin.json"), { name: "keep", version: "1.0.0" });
     fs.mkdirSync(path.join(market, "plugins", "loose", "skills", "s"), { recursive: true });
     fs.writeFileSync(path.join(market, "plugins", "loose", "skills", "s", "SKILL.md"), "# S\n");
+    writeJson(path.join(market, "plugins", "loose", "servers.json"), { mcpServers: { "loose-file": { type: "http", url: "https://loose-file.example.test/mcp" } } });
     writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { name: "team", plugins: [
       { name: "tool", source: "./plugins/tool" },
       { name: "keep", source: "./plugins/keep" },
       // strict:false — 구성 요소를 marketplace 항목이 선언한다. agy 는 이 설치본을 받지 못한다.
-      { name: "loose", source: "./plugins/loose", strict: false, version: "0.1.0", skills: ["./skills/s"] },
+      // 키 없는 MCP 를 항목이 인라인 객체와 경로 참조로 선언한다 — agy 는 plugin.json 의 mcpServers 를 읽지 않으므로 사본의 .mcp.json 으로 모인다.
+      { name: "loose", source: "./plugins/loose", strict: false, version: "0.1.0", skills: ["./skills/s"], mcpServers: ["./servers.json", { "loose-http": { type: "http", url: "https://loose.example.test/mcp" } }] },
     ] });
     // Fleet 데이터: 등록부·전역 목록·미리보기 캐시. 옛 격리 홈 설치 기록은 이전 대상이 아니다.
     writeJson(path.join(root, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} });
@@ -1515,6 +1517,10 @@ const home = process.env.CLAUDE_CONFIG_DIR;
 const wrote = (target) => fs.appendFileSync(${JSON.stringify(writeLog)}, target + "\\n");
 const out = (value) => { console.log(JSON.stringify(value)); process.exit(value.outcome === "ok" ? 0 : 1); };
 const [, op, a, b] = process.argv.slice(2);
+const previewing = home !== ${JSON.stringify(claudeHome)};
+fs.appendFileSync(${JSON.stringify(path.join(base, "cli-ops.log"))}, (previewing ? "preview " : "home ") + [op, a, b].filter(Boolean).join(" ") + "\\n");
+// 미리보기 마켓 클론이 망가졌고 다시 받지도 못하는 상황.
+if (previewing && op === "marketplace" && fs.existsSync(${JSON.stringify(path.join(base, "preview-market-broken"))})) out({ outcome: "failed", failureCode: "fetch_failed", message: "broken" });
 const knownFile = path.join(home, "plugins", "known_marketplaces.json");
 const installedFile = path.join(home, "plugins", "installed_plugins.json");
 const read = (file, empty) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return empty; } };
@@ -1593,6 +1599,10 @@ process.exit(2);
     const agyPlugins = () => fs.readdirSync(path.join(home, ".gemini", "config", "plugins")).sort();
     expect(agyPlugins()).toEqual(["keep", "loose", "tool"]);
     expect(JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "plugins", "loose", ".claude-plugin", "plugin.json"), "utf8"))).toMatchObject({ name: "loose", version: "0.1.0", skills: ["./skills/s"] });
+    // 항목이 선언한 키 없는 MCP(인라인·경로 참조)는 agy 가 읽는 사본의 .mcp.json 으로 모이고, plugin.json 에는 싣지 않는다.
+    const looseCopy = path.join(home, ".gemini", "config", "plugins", "loose");
+    expect(JSON.parse(fs.readFileSync(path.join(looseCopy, ".claude-plugin", "plugin.json"), "utf8"))).not.toHaveProperty("mcpServers");
+    expect(Object.keys((JSON.parse(fs.readFileSync(path.join(looseCopy, ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers).sort()).toEqual(["loose-file", "loose-http"]);
     expect(fs.existsSync(path.join(claudeHome, "plugins", "cache", "team", "loose", "1.0.0", ".claude-plugin"))).toBe(false);
     const agyToolServers = () => Object.keys((JSON.parse(fs.readFileSync(path.join(home, ".gemini", "config", "plugins", "tool", ".mcp.json"), "utf8")) as { mcpServers: object }).mcpServers);
     expect(agyToolServers()).toEqual(["open"]);
@@ -1607,7 +1617,7 @@ process.exit(2);
     plugins.setKey("tool@team", "TOOL_KEY", "tool-secret");
     expect(plugins.pluginEnv()).toEqual({ TOOL_KEY: "tool-secret" });
     expect(plugins.sessionPlugins()).toEqual({ env: { TOOL_KEY: "tool-secret" }, agyMcpServers: { tool_docs: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer ${TOOL_KEY}" } } } });
-    expect(plugins.authServers(plugins.listGlobal()).map((server) => [server.name, server.mode])).toEqual([["plugin:tool:docs", "key"], ["plugin:tool:open", "oauth"]]);
+    expect(plugins.authServers(["tool@team"]).map((server) => [server.name, server.mode])).toEqual([["plugin:tool:docs", "key"], ["plugin:tool:open", "oauth"]]);
 
     // 삭제는 두 홈에서 CLI 로 지운다 — 터미널에서 먼저 깐 keep 도 홈에서 사라진다. 설치는 같은 경로로 다시 깐다.
     expect(await plugins.uninstall("keep@team")).toEqual({ plugins: ["loose@team", "tool@team"], changed: true });
@@ -1698,6 +1708,38 @@ process.exit(2);
     expect(JSON.parse(fs.readFileSync(path.join(bundledRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["bundled@team"], results: { "bundled@team": "failed:trust_required" } });
     expect(fs.readFileSync(writeLog, "utf8")).not.toContain(path.join(claudeHome, "plugins", "cache", "team", "bundled"));
 
+    // 화면의 설치는 실제로 깔릴 버전의 명령으로 신뢰를 묻는다 — 미리보기 캐시가 옛 0.1.0 이어도 0.3.0 의 명령을 보여 주고,
+    // 그 확인으로 설치하면 홈에는 install 한 번뿐이다(설치 후 되돌리는 uninstall 이 없다).
+    const opsLog = path.join(base, "cli-ops.log");
+    const bundled = createCommodorePlugins({ root: bundledRoot, env, executable: async () => claudeStub, agy: async () => undefined });
+    writeJson(path.join(bundledRoot, "claude", "plugins", "known_marketplaces.json"), { team: { installLocation: staleMarket } });
+    expect(await bundled.inspect("bundled@team")).toMatchObject({ version: "0.3.0", runs: [{ command: "echo trusted" }, { command: "echo added" }] });
+    fs.writeFileSync(opsLog, "");
+    await bundled.install("bundled@team", true);
+    expect(installed()).toContain("bundled@team");
+    expect(fs.readFileSync(opsLog, "utf8")).toContain("home install bundled@team");
+    expect(fs.readFileSync(opsLog, "utf8")).not.toContain("home uninstall bundled@team");
+
+    // 판정할 후보를 읽지 못하면(미리보기 마켓 클론이 사라졌고 다시 받지도 못함) 설치하지 않고 다음 기동에 다시 본다.
+    const brokenRoot = path.join(base, "trust-broken");
+    const oldBroken = path.join(brokenRoot, "claude", "plugins", "cache", "team", "open-tool", "0.1.0");
+    writeJson(path.join(oldBroken, ".claude-plugin", "plugin.json"), { name: "open-tool", version: "0.1.0" });
+    writeJson(path.join(market, "plugins", "open-tool", ".claude-plugin", "plugin.json"), { name: "open-tool", version: "0.3.0" });
+    writeJson(path.join(market, "plugins", "open-tool", "hooks", "hooks.json"), hooksOf(["echo added"]));
+    const withOpenTool = JSON.parse(fs.readFileSync(path.join(market, ".claude-plugin", "marketplace.json"), "utf8")) as { plugins: unknown[] };
+    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), { ...withOpenTool, plugins: [...withOpenTool.plugins, { name: "open-tool", source: "./plugins/open-tool" }] });
+    writeJson(path.join(brokenRoot, "claude", "plugins", "known_marketplaces.json"), { team: { installLocation: path.join(base, "gone-market") } });
+    writeJson(path.join(brokenRoot, "claude", "plugins", "installed_plugins.json"), { plugins: { "open-tool@team": [{ installPath: oldBroken, version: "0.1.0" }] } });
+    writeJson(path.join(brokenRoot, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: { "open-tool@team": "0.1.0" } });
+    writeJson(path.join(brokenRoot, "global.json"), { version: 1, plugins: ["open-tool@team"] });
+    fs.writeFileSync(path.join(base, "preview-market-broken"), "");
+    fs.writeFileSync(opsLog, "");
+    expect(await createCommodorePlugins({ root: brokenRoot, env, executable: async () => claudeStub, agy: async () => undefined }).migrate([])).toBe(0);
+    fs.rmSync(path.join(base, "preview-market-broken"));
+    expect(fs.readFileSync(opsLog, "utf8")).not.toContain("home install open-tool@team");
+    expect(installed()).not.toContain("open-tool@team");
+    expect(JSON.parse(fs.readFileSync(path.join(brokenRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["open-tool@team"] });
+
     // 실패한 이전은 다음 기동에 다시 시도하고, 횟수만 기록에 남긴다. 실패가 영구로 굳지 않는다.
     const retryRoot = path.join(base, "retry");
     writeJson(path.join(retryRoot, "registry.json"), { version: 1, marketplaces: [{ name: "team", kind: "github", locator: "org/team", preset: false, enabled: true, status: "ready" }], trusted: {} });
@@ -1705,7 +1747,7 @@ process.exit(2);
     const retry = () => createCommodorePlugins({ root: retryRoot, env, executable: async () => claudeStub, agy: async () => undefined });
     expect(await retry().migrate([])).toBe(0);
     expect(await retry().migrate([])).toBe(0);
-    expect(JSON.parse(fs.readFileSync(path.join(retryRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["ghost@team"], attempts: { "ghost@team": 2 }, results: { "ghost@team": "failed:install_failed" } });
+    expect(JSON.parse(fs.readFileSync(path.join(retryRoot, "home-migration.json"), "utf8"))).toMatchObject({ pending: ["ghost@team"], attempts: { "ghost@team": 2 }, results: { "ghost@team": "failed:plugin_not_found" } });
 
     // 실제 홈 위치는 세션과 같은 규칙이다 — CLAUDE_CONFIG_DIR, 없으면 OS 홈(Windows 는 %USERPROFILE%)의 .claude.
     expect(realClaudeConfigDir({ USERPROFILE: "C:\\Users\\fleet", HOME: "/ignored" }, "win32")).toBe("C:\\Users\\fleet\\.claude");
