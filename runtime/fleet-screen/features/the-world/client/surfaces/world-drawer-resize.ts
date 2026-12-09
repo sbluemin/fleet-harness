@@ -215,7 +215,8 @@ export function useWorldDrawerResize(
     if (!drawer || !stage) return;
     let written: string | null = null;
     const publish = () => {
-      const edge = Math.max(0, Math.round(measureDrawerLeft(drawer, stage) + drawer.offsetWidth));
+      const measuredWidth = Math.max(drawer.offsetWidth, drawer.getBoundingClientRect().width);
+      const edge = Math.max(0, Math.ceil(measureDrawerLeft(drawer, stage) + measuredWidth));
       const next = `${edge}px`;
       if (next === written) return;
       written = next;
