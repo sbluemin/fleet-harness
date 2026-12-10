@@ -2430,13 +2430,6 @@ describe("commodore session", () => {
     await session.dispose();
     expect(stub.disposedCount()).toBe(1);
     await expect(session.turn({ reasons: ["routine"] })).rejects.toThrow("session_disposed");
-
-    // 도구 제한 해제 — 켠 사령관의 다음 세션만 사령관 정책으로 막았던 쓰기 도구를 받는다. Console 전체가 끈 도구는 여전히 없다.
-    h.store.setUnrestrictedTools("t1", true);
-    const unrestricted = createCommodoreSession({ commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: stub.agent, store: h.store, coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [], now: () => 10_000 });
-    await unrestricted.turn({ reasons: ["routine"] });
-    expect(stub.created.at(-1)!.tools!.builtins).toEqual(["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill", "Write", "Edit", "NotebookEdit", "TaskStop", "Agent", "Task", "Workflow"]);
-    await unrestricted.dispose();
   });
 
   it("classifies a turn failure, masks the cause in the local error log, and records one safe detail line", async () => {
