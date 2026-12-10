@@ -843,6 +843,8 @@ export interface WorldStoreSnapshot {
   readonly nearActorId: string | null;
   readonly interactionMode: WorldInteractionMode;
   readonly inspectedObjectiveId: string | null;
+  /** 대화 서랍(사령관·지휘관·단체방) 열림/전환/재선택마다 증가하는 입력 포커스 시퀀스. */
+  readonly drawerFocusSeq: number;
   readonly sidebarFocusRequest: WorldSidebarFocusRequest | null;
   readonly selectedDistrictId: string | null;
   readonly hoveredDistrictId: string | null;
@@ -1004,6 +1006,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     nearActorId: null,
     interactionMode: "closed",
     inspectedObjectiveId: null,
+    drawerFocusSeq: 0,
     sidebarFocusRequest: null,
     selectedDistrictId: null,
     hoveredDistrictId: null,
@@ -1974,6 +1977,7 @@ export function openActorPanel(actorId: string, mode: WorldActorPanelMode, objec
     selectedActorId: actorId,
     interactionMode: mode,
     inspectedObjectiveId: objectiveId ?? null,
+    drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
     selectedDistrictId: null,
     districtContextMenu: null,
     emoteWheelOpen: false,
@@ -1997,7 +2001,11 @@ export function openActorPanel(actorId: string, mode: WorldActorPanelMode, objec
 
 export function setInspectedObjectiveId(objectiveId: string | null): void {
   if (storeRef.state.inspectedObjectiveId === objectiveId) return;
-  storeRef.state = { ...storeRef.state, inspectedObjectiveId: objectiveId };
+  storeRef.state = {
+    ...storeRef.state,
+    inspectedObjectiveId: objectiveId,
+    drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
+  };
   emit();
 }
 
@@ -3560,6 +3568,7 @@ export function openRoundtableMeeting(taskforceId: string): void {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
     activeRoundtableTaskforceId: taskforceId,
+    drawerFocusSeq: storeRef.state.drawerFocusSeq + 1,
     roundtableOpen: false,
     ...STANDUP_RESET,
     selectedActorId: null,

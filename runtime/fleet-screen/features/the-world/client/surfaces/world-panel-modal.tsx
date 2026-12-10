@@ -38,6 +38,7 @@ import {
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon } from "./world-icons.js";
 import { blurStrandedHudControl } from "./use-world-shortcuts.js";
+import { useWorldDrawerComposerFocus } from "./world-drawer-composer-focus.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
 import "./world-drawer-console.css";
 
@@ -515,6 +516,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const initialIntent: WorldConversationInitialIntent = isCommodore
     ? (mode === "goals" ? "goals" : mode === "info" ? "map" : "chat")
     : (mode === "info" ? "ledger" : "chat");
+
+  useWorldDrawerComposerFocus({
+    drawerRef,
+    enabled: mode !== "info",
+    blocked: jumpPickerOpen || approvalPanelOpen,
+    focusKey: `${actor.id}:${inspectedObjectiveId ?? ""}:${mode}:${store.drawerFocusSeq}`,
+  });
 
   const handleOpenObjectiveInDrawer = useCallback((objectiveId: string) => {
     setInspectedObjectiveId(objectiveId);
