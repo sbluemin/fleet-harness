@@ -31,6 +31,10 @@ export interface MissionDockLayout {
   readonly isPannable: boolean;
   readonly panX: number;
   readonly panY: number;
+  readonly panMinX: number;
+  readonly panMaxX: number;
+  readonly panMinY: number;
+  readonly panMaxY: number;
   readonly overflowX: number;
   readonly overflowY: number;
 }
@@ -87,6 +91,10 @@ export function computeMissionDockLayout(
       isPannable: false,
       panX: 0,
       panY: 0,
+      panMinX: 0,
+      panMaxX: 0,
+      panMinY: 0,
+      panMaxY: 0,
       overflowX: 0,
       overflowY: 0,
     };
@@ -112,13 +120,14 @@ export function computeMissionDockLayout(
   }
 
   // 프로토콜의 missionDepths로 위상 깊이를 계산한다(미분류·순환 보호 포함).
+  // 가로 도크에서는 미분류 임무가 한 열에 세로 적층되지 않도록 배치된 마지막 열 다음부터 좌→우로 흐르게 둔다.
   const depth = missionDepths(placed);
   const maxPlacedRank = placed.length > 0 ? Math.max(0, ...depth.values()) : -1;
-  const looseRank = placed.length > 0 ? maxPlacedRank + 1 : 0;
-  for (const mission of loose) {
-    depth.set(mission.id, looseRank);
+  const looseStartRank = placed.length > 0 ? maxPlacedRank + 1 : 0;
+  loose.forEach((mission, index) => {
+    depth.set(mission.id, direction === "horizontal" ? looseStartRank + index : looseStartRank);
     prereqsById.set(mission.id, []);
-  }
+  });
 
   const maxRank = Math.max(0, ...depth.values());
   const ranks: ObjectiveMission[][] = Array.from({ length: maxRank + 1 }, () => []);
@@ -216,14 +225,26 @@ export function computeMissionDockLayout(
   const scale = Math.max(MIN_READABLE_SCALE, fitScale);
   const scaledW = contentW * scale;
   const scaledH = contentH * scale;
-  const overflowX = Math.max(0, (scaledW - innerW) / 2);
-  const overflowY = Math.max(0, (scaledH - innerH) / 2);
+  const excessW = Math.max(0, scaledW - innerW);
+  const excessH = Math.max(0, scaledH - innerH);
+  const overflowX = excessW / 2;
+  const overflowY = excessH / 2;
   const isPannable = overflowX > 2 || overflowY > 2;
-  const clampedPanX = isPannable ? clamp(panX, -overflowX, overflowX) : 0;
-  const clampedPanY = isPannable ? clamp(panY, -overflowY, overflowY) : 0;
 
-  const offsetX = (safeW - scaledW) / 2 + clampedPanX;
-  const offsetY = (safeH - scaledH) / 2 + clampedPanY;
+  // 주 흐름 축이 넘칠 때는 첫 임무(가로=좌측, 세로=상단)부터 보이도록 시작 정렬하고, 교차축은 중앙 정렬한다.
+  const startAlignX = direction === "horizontal" && overflowX > 2;
+  const startAlignY = direction === "vertical" && overflowY > 2;
+  const panMinX = overflowX > 2 ? (startAlignX ? -excessW : -overflowX) : 0;
+  const panMaxX = overflowX > 2 ? (startAlignX ? 0 : overflowX) : 0;
+  const panMinY = overflowY > 2 ? (startAlignY ? -excessH : -overflowY) : 0;
+  const panMaxY = overflowY > 2 ? (startAlignY ? 0 : overflowY) : 0;
+  const clampedPanX = isPannable ? clamp(panX, panMinX, panMaxX) : 0;
+  const clampedPanY = isPannable ? clamp(panY, panMinY, panMaxY) : 0;
+
+  const baseOffsetX = startAlignX ? padX : (safeW - scaledW) / 2;
+  const baseOffsetY = startAlignY ? padY : (safeH - scaledH) / 2;
+  const offsetX = baseOffsetX + clampedPanX;
+  const offsetY = baseOffsetY + clampedPanY;
 
   const nodes = new Map<string, MissionDockNodeBox>();
   for (const [id, box] of rawNodes.entries()) {
@@ -273,6 +294,10 @@ export function computeMissionDockLayout(
     isPannable,
     panX: clampedPanX,
     panY: clampedPanY,
+    panMinX,
+    panMaxX,
+    panMinY,
+    panMaxY,
     overflowX,
     overflowY,
   };

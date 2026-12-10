@@ -36,6 +36,13 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
   const [links, setLinks] = useState<{ d: string; down: boolean }[]>([]);
   const clipId = `${id}-links`;
   const [position, setPosition] = useState<{ x: number; y: number; width: number; height: number; side: string; tail: number } | null>(null);
+  const focusRef = useRef(focus); focusRef.current = focus;
+  const hasPlacedRef = useRef(false);
+  const scrollRetryRef = useRef(false);
+  useLayoutEffect(() => {
+    hasPlacedRef.current = false;
+    scrollRetryRef.current = false;
+  }, [missionId]);
   useLayoutEffect(() => {
     const pop = ref.current;
     // 완료·잇기로 미분류와 본 그래프 사이를 옮기면 같은 임무의 DOM이 교체된다.
@@ -47,6 +54,8 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
     if (!pop || !node) { setPosition(null); return; }
     const ancestors: HTMLElement[] = [];
     for (let parent = node.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
+    let frame = 0;
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
     const place = () => {
       if (!node.isConnected) { setPosition(null); return; }
       const area = getConsoleAreaRect();
@@ -64,6 +73,13 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
         if (clipY) { visibleTop = Math.max(visibleTop, bounds.top + ancestor.clientTop * sy); visibleBottom = Math.min(visibleBottom, bounds.top + (ancestor.clientTop + ancestor.clientHeight) * sy); }
       }
       if (nb.x + nb.w <= visibleLeft || nb.x >= visibleRight || nb.y + nb.h <= visibleTop || nb.y >= visibleBottom || visibleLeft >= visibleRight || visibleTop >= visibleBottom) {
+        // 1클릭 임무 초점으로 처음 열릴 때 레이아웃·스크롤이 아직 안착하지 않았으면 한 번 더 노드를 드러낸 뒤 재측정한다.
+        if (!hasPlacedRef.current && focusRef.current && !scrollRetryRef.current) {
+          scrollRetryRef.current = true;
+          node.scrollIntoView({ block: "nearest", inline: "nearest" });
+          schedule();
+          return;
+        }
         onAnchorLeaveRef.current(scrollContainer(boundary) ?? boundary);
         pop.style.visibility = "hidden";
         setPosition(null);
@@ -101,8 +117,19 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
         }
       }
       candidates.sort((a, b) => a.score - b.score);
-      const best = candidates[0];
+      const best = candidates[0] ?? (() => {
+        const belowRoom = bottom - maxY - 6;
+        const aboveRoom = minY - 6 - top;
+        const side = belowRoom >= aboveRoom ? "below" : "above";
+        const height = Math.max(80, Math.min(full, bottom - top));
+        const x = Math.max(left, Math.min(cx - width / 2, right - width));
+        const y = side === "below"
+          ? Math.max(top, Math.min(maxY + 6, bottom - height))
+          : Math.max(top, Math.min(minY - height - 6, bottom - height));
+        return { x, y, width, height, side, tail: Math.max(10, Math.min(width - 10, cx - x)), score: Number.MAX_SAFE_INTEGER };
+      })();
       if (best) {
+        hasPlacedRef.current = true;
         const placed = { ...best, x: best.x - origin.x, y: best.y - origin.y };
         setPosition(old => old && ["x", "y", "width", "height", "tail", "side"].every(k => old[k as keyof typeof old] === placed[k as keyof typeof placed]) ? old : placed);
         // 팝업 위에서 대상 선을 이어 그리되, 본문 대신 안쪽 여백을 따라 우회하여 글자를 가로지르지 않는다.
@@ -134,8 +161,6 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
       }
     };
     place();
-    let frame = 0;
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; place(); }); };
     const observer = new ResizeObserver(schedule);
     observer.observe(pop); observer.observe(boundary); observer.observe(node);
     for (const ancestor of ancestors) observer.observe(ancestor);
@@ -149,12 +174,12 @@ export function GraphPopup({ id, missionId, layout, boundary, pinned, closing, f
     const pop = ref.current;
     if (!pop || !position || !focus || closing || hidden || focused.current) return;
     // 위치가 커밋되어 보인 뒤에만 초점을 준다 — 스크롤 reveal과 같은 프레임의 숨은 DOM은 focus를 받지 못한다.
-    (pop.querySelector<HTMLElement>("textarea") ?? pop.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+    (pop.querySelector<HTMLElement>("textarea") ?? pop.querySelector<HTMLElement>("button:not(:disabled)") ?? pop).focus({ preventScroll: true });
     focused.current = pop.contains(document.activeElement);
   }, [position, focus, closing, hidden, missionId]);
   return (
     <PopupPortal open layerId={layerId} mode={pinned ? "modal" : "passive"} interactive>
-      <div ref={ref} id={id} role="dialog" aria-label={label} data-graph-popup data-side={position?.side} className={`objectives-graph-popup${pinned ? " is-pinned" : ""}${closing ? " is-closing" : ""}`} style={{ left: position?.x ?? 0, top: position?.y ?? 0, width: position?.width ?? 280, maxHeight: position?.height ?? 490, visibility: !position || hidden ? "hidden" : undefined }} onPointerEnter={onKeep} onPointerMove={onMove} onPointerLeave={onLeave} onPointerDown={onPin} onFocus={onKeep}>
+      <div ref={ref} id={id} role="dialog" tabIndex={-1} aria-label={label} data-graph-popup data-side={position?.side} className={`objectives-graph-popup${pinned ? " is-pinned" : ""}${closing ? " is-closing" : ""}`} style={{ left: position?.x ?? 0, top: position?.y ?? 0, width: position?.width ?? 280, maxHeight: position?.height ?? 490, visibility: !position || hidden ? "hidden" : undefined }} onPointerEnter={onKeep} onPointerMove={onMove} onPointerLeave={onLeave} onPointerDown={onPin} onFocus={onKeep}>
         <span className={`objectives-popup-tail is-${position?.side ?? "below"}`} style={position?.side === "left" || position?.side === "right" ? { top: position.tail } : { left: position?.tail ?? 20 }} />
         <div className="objectives-popup-body" style={{ maxHeight: position ? position.height - 22 : 468 }}>{children}</div>
       </div>
