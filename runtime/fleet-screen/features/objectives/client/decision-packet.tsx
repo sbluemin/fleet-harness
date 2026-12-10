@@ -480,15 +480,20 @@ export function DecisionPacket({
   );
   const liveObjective = useSyncExternalStore(subscribeObjectiveOrFinished, readLiveObjective, readLiveObjective);
 
+  const nextObjectiveId = useMemo(() => {
+    if (currentIndex < 0) return null;
+    const nextObjectiveStep = steps.slice(currentIndex + 1).find((step) => step.kind === "objective");
+    return nextObjectiveStep?.kind === "objective" ? nextObjectiveStep.entry.id : null;
+  }, [currentIndex, steps]);
+
   useEffect(() => {
     if (!currentObjectiveId || !objectivesApi()) return;
     void loadObjective(currentObjectiveId).catch(() => undefined);
     // 다음 목표 항목도 미리 수화해 연속 전환 지연을 줄인다.
-    const nextObjectiveStep = steps.slice(currentIndex + 1).find((step) => step.kind === "objective");
-    if (nextObjectiveStep?.kind === "objective") {
-      void loadObjective(nextObjectiveStep.entry.id).catch(() => undefined);
+    if (nextObjectiveId && nextObjectiveId !== currentObjectiveId) {
+      void loadObjective(nextObjectiveId).catch(() => undefined);
     }
-  }, [currentIndex, currentObjectiveId, steps]);
+  }, [currentObjectiveId, nextObjectiveId]);
 
   // 항목 전환 시 펼침 토글 초기화
   useEffect(() => {
