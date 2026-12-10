@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
 const view = vi.hoisted(() => ({ effective: "desktop" as "desktop" | "mobile" }));
 const closeSettingsModal = vi.hoisted(() => vi.fn());
@@ -13,6 +14,7 @@ vi.mock("../../../core/client/src/integration/view-mode-store.js", async (import
 vi.mock("../../settings/client/settings-door.js", () => ({ closeSettingsModal, openSettingsSurface }));
 
 const { placePopover, QUOTA_PANEL_OPEN_EVENT, requestQuotaPanelOpen } = await import("./toolbar-summary.js");
+const { meterSeverity, riskNote } = await import("./quota-panel.js");
 const { quotaClient } = await import("./index.js");
 
 function summary(visible: boolean): HTMLElement {
@@ -71,5 +73,55 @@ describe("composer quota summary", () => {
     expect(placed.left! + placed.width).toBe(1200);
     expect(placed.bottom).toBe(900 - 754);
     expect(placed.top).toBeUndefined();
+  });
+});
+
+describe("quota meter risk note", () => {
+  const now = 1_000_000;
+  const t = ((key: string, vars?: Record<string, unknown>) =>
+    `${key}(${Object.entries(vars ?? {}).map(([name, value]) => `${name}=${String(value)}`).join(",")})`
+  ) as unknown as Parameters<typeof riskNote>[2];
+
+  const makeWindow = (usedPercent: number, risk?: QuotaWindow["risk"]): QuotaWindow => ({
+    id: "weekly",
+    usedPercent,
+    ...(risk ? { risk } : {}),
+  });
+
+  it("omits pace note when pressure is elevated or critical on usage alone while keeping warning severity", () => {
+    const elevatedUsage = makeWindow(84, { pressure: "elevated", paceRatio: 1.02, elapsedFraction: 0.82 });
+    expect(meterSeverity(elevatedUsage)).toBe("warning");
+    expect(riskNote(elevatedUsage, now, t)).toBeNull();
+
+    const criticalUsage = makeWindow(96, { pressure: "critical", paceRatio: 1.0, elapsedFraction: 0.96 });
+    expect(meterSeverity(criticalUsage)).toBe("critical");
+    expect(riskNote(criticalUsage, now, t)).toBeNull();
+  });
+
+  it("keeps pace note when paceRatio reaches the elevated or critical threshold", () => {
+    const elevatedPace = makeWindow(64, { pressure: "elevated", paceRatio: 1.1, elapsedFraction: 0.58 });
+    expect(meterSeverity(elevatedPace)).toBe("warning");
+    expect(riskNote(elevatedPace, now, t)).toBe("quota.meter.pace(n=1.1)");
+
+    const criticalPace = makeWindow(44, { pressure: "critical", paceRatio: 1.5, elapsedFraction: 0.29 });
+    expect(meterSeverity(criticalPace)).toBe("critical");
+    expect(riskNote(criticalPace, now, t)).toBe("quota.meter.pace(n=1.5)");
+  });
+
+  it("prefers live exhaustion forecast over pace note", () => {
+    const projected = makeWindow(84, {
+      pressure: "elevated",
+      paceRatio: 1.02,
+      elapsedFraction: 0.82,
+      projectedExhaustionAt: now + 3_600_000,
+    });
+    expect(riskNote(projected, now, t)).toBe("quota.meter.exhausts(t=1h 0m)");
+
+    const lapsed = makeWindow(44, {
+      pressure: "critical",
+      paceRatio: 1.5,
+      projectedExhaustionAt: now - 60_000,
+    });
+    expect(riskNote(lapsed, now, t)).toBe("quota.meter.pace(n=1.5)");
   });
 });

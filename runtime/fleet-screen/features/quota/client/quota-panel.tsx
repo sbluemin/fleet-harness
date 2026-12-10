@@ -5,7 +5,15 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
-import type { CreditBalance, ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow, ResetCredits } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import {
+  QUOTA_PACE_ELEVATED,
+  type CreditBalance,
+  type ProviderDto,
+  type ProviderStatus,
+  type QuotaSummaryDto,
+  type QuotaWindow,
+  type ResetCredits,
+} from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { isLoginProvider, isManualQuotaProvider, isProviderId, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, sameProviderOrder, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
@@ -393,8 +401,9 @@ export function riskNote(window: QuotaWindow, now: number, t: T): string | null 
   if (!risk) return null;
   const exhaust = exhaustNote(window, now, t);
   if (exhaust !== null) return exhaust;
-  // Below the gateway's own elevated threshold a ratio is just noise on a bar.
-  if (risk.paceRatio !== undefined && risk.pressure !== "ok") {
+  // Pressure also rises on usedPercent alone (80% / 95%), so guard the pace
+  // caption with the gateway's own elevated pace threshold rather than pressure.
+  if (risk.paceRatio !== undefined && risk.paceRatio >= QUOTA_PACE_ELEVATED && risk.pressure !== "ok") {
     return t("quota.meter.pace", { n: formatPace(risk.paceRatio) });
   }
   return null;
