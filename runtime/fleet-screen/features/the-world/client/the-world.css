@@ -22824,10 +22824,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   padding: 4px;
   border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
-  background: var(--popover-face, var(--world-panel-bg));
+  background: var(--popover-face);
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
-  box-shadow: var(--shadow-md, 0 10px 26px oklch(0% 0 none / 28%));
+  box-shadow: var(--shadow-floating);
 }
 
 .the-world-root .the-world-rh-more-item {
