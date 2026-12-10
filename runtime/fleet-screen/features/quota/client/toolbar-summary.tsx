@@ -561,7 +561,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
             );
           })}
           {!inCapsule ? (
-            // 좁은 컴포저(컨테이너 폭 < 560px)에서는 미연결 공급자를 제외하고 가장 압박이 큰 공급자 1개 요약 칩(없으면 막대 글리프)으로 축약한다.
+            // 좁은 컴포저(컨테이너 폭 <= 600px)에서는 미연결 공급자를 제외하고 가장 압박이 큰 공급자 1개 요약 칩(없으면 막대 글리프)으로 축약한다.
             peakEntry !== null && peakEntry.ring.percent !== null ? (
               <button
                 type="button"
