@@ -141,6 +141,13 @@ export interface CommodoreSession {
   dispose(): Promise<void>;
 }
 
+/** 도구 제한 사령관(꺼짐, 기본)의 내장 도구 — 현행 사령관 정책. */
+const RESTRICTED_COMMODORE_BUILTINS = ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"] as const;
+/**
+ * 도구 제한을 푼 사령관(켜짐)의 내장 도구 — 사령관 정책으로만 막았던 쓰기·편집 도구와 백그라운드 작업 중지를 더한다.
+ * Console 전체가 끄는 대화형 도구, Fleet 가 따로 소유하는 메시징·깨움·하위 에이전트 도구는 그대로 없다.
+ */
+const UNRESTRICTED_COMMODORE_BUILTINS = [...RESTRICTED_COMMODORE_BUILTINS, "Write", "Edit", "NotebookEdit", "TaskStop"] as const;
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 const MAX_SUMMARY = 200;
 const MAX_BOARD_REMARK_SUMMARY = 600;
@@ -324,6 +331,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
+    // 도구 제한 해제는 세션을 여는 순간의 값이다 — 바뀌면 감독자가 다음 턴부터 새 세션으로 교대한다.
+    const unrestrictedTools = options.store.read(options.commodoreId)?.unrestrictedTools === true;
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
@@ -369,7 +378,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       ...(options.coordinates.compactAt ? { compactAt: options.coordinates.compactAt } : {}),
       workspace: { additionalDirectories: roots, ...(Object.keys(servers).length ? { mcpServers: servers } : {}), ...(Object.keys(env).length ? { env } : {}), ...(plugins.length ? { plugins } : {}), contextProvenance },
       tools: {
-        builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"],
+        builtins: [...(unrestrictedTools ? UNRESTRICTED_COMMODORE_BUILTINS : RESTRICTED_COMMODORE_BUILTINS)],
         browser: { scopeId: `commodore:${options.commodoreId}` },
         // 컴퓨터 사용은 사령관의 기본 승인이다 — 허용 카드도 사령관별 허용 칸도 없다. 켜고 끄는 것은 사람의 전체 실험 스위치 하나이고,
         // 호스트가 호출마다 그 스위치를 묻는다. 스위치가 꺼진 채 열린 세션도 도구를 받아(resident), 사람이 켜면 곧바로 쓴다.
