@@ -1130,12 +1130,12 @@ function railResultKey(panelId: string, resultId: string): string {
  * 사령관 행 문구의 '작업 중' — 같은 행 아바타의 묶음 마크가 실행 중이거나 사령관 자신이 턴 중일 때만 참이다.
  * 대기(awaiting) 등 다른 신호는 넣지 않는다. 거짓이면 행은 상태 문구를 두지 않는다.
  */
-export function commodorePaletteWorking(groupMark: MongleState, commodoreRunPhase: string | null): boolean {
+function commodorePaletteWorking(groupMark: MongleState, commodoreRunPhase: string | null): boolean {
   return groupMark === "running" || commodoreRunPhase === "turn";
 }
 
 /** 사령관 행 아바타의 얼굴 — 묶음의 지휘관 중 가장 급한 활동 하나만 말한다(실행 중 > 대기, 그 밖 쉼). */
-export function commodoreGroupMark(group: CommodorePaletteGroup, idleArrivalIds: ReadonlySet<string>): MongleState {
+function commodoreGroupMark(group: CommodorePaletteGroup, idleArrivalIds: ReadonlySet<string>): MongleState {
   let awaiting = false;
   for (const row of group.rows) {
     if (row.kind !== "objective" || row.context) continue;
