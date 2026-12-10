@@ -25,7 +25,7 @@ import type { AgentToolGroup } from "../../shared/agent.js";
 import type { ConsoleMcpTool } from "../../shared/tools.js";
 import { buildAntigravityRuntimeInputs, type ClaudeSessionInputs } from "../runtime-inputs/antigravity.js";
 import { userClaudeHome } from "../runtime-inputs/claude-user-layer.js";
-import { chatChildEnv, defaultClaudeConversationAccount, defaultClaudeConversationEnv, stripConsoleInternalEnv, usesNativeClaudeModel, withCallerSessionId, type ClaudeConversationAccount } from "./launch-env.js";
+import { chatChildEnv, stripConsoleInternalEnv, withCallerSessionId } from "./launch-env.js";
 
 export const AGENT_RESERVED_TOOL_GROUPS: readonly string[] = ["fleet-console-use", FLEET_COMPUTER_USE_MCP_SERVER, FLEET_BROWSER_MCP_SERVER];
 
@@ -215,12 +215,10 @@ function delegate(inner: RuntimeSession, overrides: Partial<Pick<RuntimeSession,
 }
 
 /** Claude 세션은 Claude 모델로만 좌표를 바꾼다 — 다른 런타임의 모델이면 세션을 새로 열어야 한다. */
-function claudeOnly(inner: RuntimeSession, defaultProfile = false): RuntimeSession {
+function claudeOnly(inner: RuntimeSession): RuntimeSession {
   return delegate(inner, {
     async configure(selection) {
       if (runtimeOfModel(selection.model) !== "claude") throw new RuntimeError("unsupported", "The model runs on another runtime");
-      // A live child cannot change profiles or read this instance's discovery cache from the default profile.
-      if (defaultProfile && !usesNativeClaudeModel(selection.model)) throw new RuntimeError("invalid-request", "Start a new chat to use a gateway model from the Console profile.");
       if (!inner.configure) throw new RuntimeError("unsupported", "This session cannot change its model");
       await inner.configure(selection);
     },
@@ -405,7 +403,6 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
     servers[group.name] = createEmbeddedMcpServer({ name: group.name, tools, ...(group.alwaysLoad ? { alwaysLoad: true } : {}) });
   }
   for (const embedded of inputs.embeddedServers ?? []) servers[embedded.name] = embedded.server;
-  const account = request.resident ? defaultClaudeConversationAccount(request.model) : undefined;
   const execution: ClaudeRuntimeExecution = request.resident
     ? { kind: "resident-loop", settlement: request.settlement }
     : { kind: "loop", continuation: request.continuation, settlement: request.settlement,
@@ -416,20 +413,18 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
     sdkOptions: async (): Promise<ClaudeGatewaySdkOptions> => {
       const baseEnv = { ...stripConsoleInternalEnv(process.env), ...inputs.env };
       delete baseEnv.FLEET_CONSOLE_SESSION_ID;
-      const env = withCallerSessionId(account ? defaultClaudeConversationEnv(process.env, account) : baseEnv, request.callerSessionId);
+      const env = withCallerSessionId(baseEnv, request.callerSessionId);
       const executablePath = await deps.resolveExecutablePath?.();
       if (request.resident && (typeof executablePath !== "string" || !executablePath.trim())) throw new Error("agent_cli_unavailable");
       const modelAutoCompactWindows = sessionModelAutoCompactWindows(request.model, request.compactAt, deps.compactCeiling?.() ?? null);
       return {
-        ...(account ? { connection: "claude-default" as const } : { baseUrl }),
-        models: [request.model], env, modelPolicy: claudeGatewayModelPolicy,
+        baseUrl, models: [request.model], env, modelPolicy: claudeGatewayModelPolicy,
         ...(deps.spawnProcess === undefined ? {} : { spawnProcess: deps.spawnProcess }),
         ...(request.resident ? { disableBundledSkills: true as const, skillOverrides: SDK_CLAUDE_SKILL_OVERRIDES } : {}),
-        ...(account ? { autoMemoryEnabled: false } : request.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: request.autoMemoryEnabled }),
+        ...(request.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: request.autoMemoryEnabled }),
         ...(request.resident ? {
-          home: { kind: "shared" as const, configDir: account ? path.join(account.homedir, ".claude") : userClaudeHome(env).configDir },
-          // The default-profile opt-in is for login, not for importing local hooks or ambient tools.
-          settingSources: account ? [] : ["user"], allowAmbientMcpServers: !account,
+          home: { kind: "shared" as const, configDir: userClaudeHome(env).configDir },
+          settingSources: ["user"], allowAmbientMcpServers: true,
         } : { tempRoot: request.cwd }), // 비상주 세션의 cwd는 호스트가 만든 전용 임시 폴더다.
         ...(executablePath === undefined ? {} : { executablePath }),
         ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
@@ -440,7 +435,7 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
       allowedTools: [...agentAllowedTools(request)],
       mcpServers: servers,
       ...(inputs.externalMcpServers ? { externalMcpServers: { ...inputs.externalMcpServers } } : {}),
-      ...(!account && inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
+      ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
       permissionMode: "dontAsk",
       includePartialMessages: true,
     },
@@ -526,7 +521,6 @@ export interface ChatRuntimeHost {
   readonly baseUrl: string;
   /** 사용자의 실제 Claude 홈 — 터미널로 띄운 CLI와 같은 트랜스크립트 자리다. */
   readonly claudeConfigDir: string;
-  readonly defaultClaudeAccount?: ClaudeConversationAccount;
   readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
   readonly resolveExecutablePath?: () => Promise<string>;
@@ -541,8 +535,6 @@ export interface ChatRuntimeHost {
  * 실행 파일을 찾지 못하면 `chat_cli_unavailable`을 알리고 던진다 — 그 오류 메시지가 호출자가 다시 분류하지 않게 하는 표식이다.
  */
 export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntimeRequest): Promise<RuntimeSession> {
-  const account = host.defaultClaudeAccount;
-  if (account && !usesNativeClaudeModel(request.model)) throw new RuntimeError("invalid-request", "The default Claude profile only supports native Claude models.");
   if (runtimeOfModel(request.model) === "antigravity") return await openAntigravityChat(host, request);
   const executablePath = await host.resolveExecutablePath?.().catch((error: unknown) => {
     host.onUnavailable("chat_cli_unavailable");
@@ -557,33 +549,33 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
       : { mode: "new", ...(sessionId ? { requestedId: coordinate(sessionId) } : {}) };
   const modelAutoCompactWindows = claudeModelAutoCompactWindows(GATEWAY_MODELS, host.compactCeiling ?? null);
   const inputs = await request.inputs({});
-  const inherited = {
-    ...chatChildEnv(process.env),
-    ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
-    // Plugin MCP ${VAR} keys stay in the child's environment, not its config file.
-    ...inputs.env,
-    ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
-  };
   const port = createClaudeRuntimePort({
     execution: { kind: "session" },
     createSdk: host.createSdk,
     sdkOptions: {
       modelPolicy: claudeGatewayModelPolicy,
       ...(executablePath === undefined ? {} : { executablePath }),
-      // 플러그인 트리·스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다.
-      ...request.policy.sdk?.options,
-      ...(account ? { connection: "claude-default" as const } : { baseUrl: host.baseUrl }),
+      baseUrl: host.baseUrl,
       models: [request.model],
-      home: { kind: "shared", configDir: account ? path.join(account.homedir, ".claude") : host.claudeConfigDir },
+      // 공유 홈이다 — 이 세션의 트랜스크립트는 터미널이 읽는 그 파일이고, 옮겨 올 사본이 없다.
+      home: { kind: "shared", configDir: host.claudeConfigDir },
+      // 플러그인 트리·스킬 억제·설정 층은 admiral이 확정해 준 그대로 싣는다. 여기서 다시
+      // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
+      ...request.policy.sdk?.options,
       ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-      ...(account ? { settingSources: [], allowAmbientMcpServers: false, autoMemoryEnabled: false } : {}),
-      env: withCallerSessionId(account ? defaultClaudeConversationEnv(process.env, account) : inherited, request.objectiveId),
+      env: withCallerSessionId({
+        ...chatChildEnv(process.env),
+        ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
+        // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
+        ...inputs.env,
+        ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
+      }, request.objectiveId),
     },
     session: {
       ...(permissionMode ? { permissionMode } : {}),
       ...(systemPrompt ? { systemPrompt } : {}),
       ...(disallowedTools?.length ? { disallowedTools: [...disallowedTools] } : {}),
-      ...(!account && inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
+      ...(inputs.plugins?.length ? { plugins: inputs.plugins.map((plugin) => ({ ...plugin })) } : {}),
       ...(inputs.servedMcpServers?.length ? { servedMcpServers: [...inputs.servedMcpServers] } : {}),
       // 스트리밍 감각의 근거 — 글자 단위 text_delta를 받으려면 부분 메시지가 필요하다.
       includePartialMessages: true,
@@ -598,7 +590,7 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
     ...(inputs.additionalDirectories === undefined ? {} : { additionalRoots: [...inputs.additionalDirectories] }),
     ...(request.sessionName ? { title: request.sessionName } : {}),
     signal: request.signal,
-  }), account !== undefined);
+  }));
 }
 
 /**

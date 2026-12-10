@@ -31,7 +31,6 @@ import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
 import { consoleRuntimeHosts, loadRuntimeHistory } from "./runtime-port.js";
-import { defaultClaudeChatAccount, defaultClaudeConversationAccount, ownedDefaultClaudeTranscript, type ClaudeConversationAccount } from "./launch-env.js";
 import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
@@ -74,7 +73,7 @@ interface AgentRouteDeps {
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
   /** 지휘관 채팅의 CLI 문 — 사령관 채팅과 같은 리졸버·자식 환경으로 읽기 전용 판정한다. */
-  readonly readCliStatus?: (model: string, account?: ClaudeConversationAccount) => Promise<import("@fleet-console/protocol/features/commodore/shared/contracts/cli-status").CommodoreCliStatusView>;
+  readonly readCliStatus?: (model: string) => Promise<import("@fleet-console/protocol/features/commodore/shared/contracts/cli-status").CommodoreCliStatusView>;
   /**
    * Claude 별칭을 설치된 Claude Code가 푸는 정식 id로 고정한다(`opus[1m]` → `claude-opus-5-5[1m]`). 사령관 세션과 같은
    * 통로(ModelRosterHost.pinClaudeVersion)이며, 지휘관 채팅만 이 값으로 연다. 저장 좌표는 별칭 그대로 둔다.
@@ -610,10 +609,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       if (req.method !== "GET") return methodNotAllowed(res);
       const id = new URL(req.url ?? "/", "http://localhost").searchParams.get("objectiveId");
       // 구버전 화면은 id 없이 Claude 상태를 묻는다. 아직 세션이 없는 목표는 막지 않는다.
-      const node = id ? ctx.host.objectiveRecords.get(id) : null;
-      const model = id ? (node ? readCoordinates(id).model : null) : "opus[1m]";
+      const model = id ? (ctx.host.objectiveRecords.get(id) ? readCoordinates(id).model : null) : "opus[1m]";
       const status = model && deps.readCliStatus
-        ? await deps.readCliStatus(model, defaultClaudeChatAccount(model, readProviderSession(node))).catch(() => ({ status: "ready" as const }))
+        ? await deps.readCliStatus(model).catch(() => ({ status: "ready" as const }))
         : { status: "ready" as const };
       ctx.host.http.writeJson(res, 200, status);
       return true;
@@ -1342,14 +1340,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
    * 그래서 휴면 세션을 읽어도 휴면은 그대로이고 모델 호출이 생기지 않는다. 언제 부를지는 클라이언트가 정한다.
    * 저장된 Claude 트랜스크립트를 재생한다. 응답에는 경로·세션 id가 없다.
    */
-  async function resolveChatTranscript(session: CapturedAgentSession | undefined, cwd: string | null): Promise<string | null> {
-    if (!session?.transcriptPath) return null;
-    if (!session.defaultClaudeProfile) return resolveTranscriptPath(session.transcriptPath);
-    const account = defaultClaudeConversationAccount("opus[1m]");
-    const owned = account && cwd ? await ownedDefaultClaudeTranscript(account, cwd, session.id) : null;
-    return owned === session.transcriptPath ? owned : null;
-  }
-
   async function handleChatHistory(req: AgentRequest, res: AgentResponse, sessionId: string): Promise<boolean> {
     const node = openChatSession(req, res, ["GET"], sessionId);
     if (!node) return true;
@@ -1362,10 +1352,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       ctx.host.http.writeJson(res, 409, { error: "session_id_conflict" });
       return true;
     }
-    const cwd = confirmedObjectiveCwd(sessionId, node);
-    const transcriptPath = await resolveChatTranscript(providerSession, cwd);
+    const capturePath = providerSession?.transcriptPath;
+    const transcriptPath = capturePath ? await resolveTranscriptPath(capturePath) : null;
     // 전사록을 남기지 않는 런타임의 좌표 — 그 런타임에서 기록만 불러와 같은 모양으로 답한다(채팅 재생과 같은 문).
     if (!transcriptPath && providerSession?.runtime) {
+      const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
       const session = readAgentSession(node);
       const history = cwd ? await loadRuntimeHistory({ runtimes: runtimeHosts }, { runtime: providerSession.runtime, id: providerSession.id }, {
         model: session?.model ?? "", ...(session?.effort ? { effort: session.effort } : {}), cwd,
@@ -1374,7 +1365,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
         return true;
       }
-      const entries = runtimeHistoryJournal(history, cwd ?? undefined).slice(-CHAT_HISTORY_ENTRY_LIMIT).map((event, index) => ({ seq: index + 1, event }));
+      const entries = runtimeHistoryJournal(history, cwd).slice(-CHAT_HISTORY_ENTRY_LIMIT).map((event, index) => ({ seq: index + 1, event }));
       ctx.host.http.writeJson(res, 200, { entries, truncated: false });
       return true;
     }
@@ -1382,6 +1373,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
       return true;
     }
+    const cwd = confirmedObjectiveCwd(sessionId, node) ?? undefined;
     const history = await readTranscriptHistory(transcriptPath, { ...(cwd ? { cwd } : {}), limit: CHAT_HISTORY_ENTRY_LIMIT, maxBytes: CHAT_HISTORY_MAX_BYTES, resolveSessionMessageRecipient: resolveRecipient });
     if (!history) {
       ctx.host.http.writeJson(res, 404, { error: "history_unavailable" });
@@ -1432,8 +1424,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return { ok: false, status: 409, error: "session_id_conflict" };
     }
     const existingSession = readAgentSession(node);
-    const cwd = confirmedObjectiveCwd(node.id, node);
-    if (!cwd) return { ok: false, status: 404, error: "unavailable" };
     const previousTranscriptPaths: string[] = [];
     // 전사록이 없는 런타임의 지난 좌표 — `after`는 그 앞에 선 지난 전사록 수다. 재생이 둘을 시각 순으로 섞는다.
     const runtimeEntries: { readonly runtime: "antigravity"; readonly id: string; readonly after: number }[] = [];
@@ -1441,12 +1431,14 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       for (const prev of existingSession.previousSessions) {
         if (prev.runtime && prev.id) runtimeEntries.push({ runtime: prev.runtime, id: prev.id, after: previousTranscriptPaths.length });
         if (prev.transcriptPath && !findDuplicateBindingOwner(node.id, { id: prev.id, transcriptPath: prev.transcriptPath })) {
-          const resolved = await resolveChatTranscript(prev, cwd);
+          const resolved = await resolveTranscriptPath(prev.transcriptPath);
           if (resolved) previousTranscriptPaths.push(resolved);
         }
       }
     }
-    const transcriptPath = await resolveChatTranscript(providerSession, cwd);
+    const transcriptPath = providerSession?.transcriptPath
+      ? await resolveTranscriptPath(providerSession.transcriptPath)
+      : null;
     // transcript 부재는 두 가지 뜻일 수 있고, 그것을 가르는 것은 태생이 아니라 **좌표가 한 번
     // 이라도 심겼는지**다.
     //
@@ -1461,8 +1453,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     // 전사록을 남기지 않는 런타임의 좌표는 그 런타임이 이어 간다. 새로 열라는 표시가 걸려 있으면 잇지 않는다.
     const savedSession = providerSession?.runtime && !freshOpenSessions.has(node.id)
       ? { runtime: providerSession.runtime, id: providerSession.id } : undefined;
-    const replacingDefaultProfile = providerSession?.defaultClaudeProfile && freshOpenSessions.has(node.id);
-    if (!transcriptPath && !neverStarted && !providerSession?.runtime && !replacingDefaultProfile) return { ok: false, status: 409, error: "chat_transcript_missing" };
+    if (!transcriptPath && !neverStarted && !providerSession?.runtime) return { ok: false, status: 409, error: "chat_transcript_missing" };
     // 전사록이 없는 런타임의 지난 좌표 — 재생이 그 런타임에서 기록만 불러온다. 지금 좌표도 새로 여는 표시가 걸려 이어 가지 않으면
     // 지난 대화다. 좌표마다 런타임을 한 번 띄우므로 최근 몇 개만 싣는다.
     const previousRuntimeSessions = [
@@ -1474,14 +1465,12 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       : { kind: "fresh" };
     const origin = ctx.host.server.origin();
     if (!origin) return { ok: false, status: 503, error: "chat_gateway_unavailable" };
+    const cwd = confirmedObjectiveCwd(node.id, node);
+    if (!cwd) return { ok: false, status: 404, error: "unavailable" };
     // resume core와 같은 좌표 정책: launchModel이 없던 구세대 Objective은 native Opus 1M로 계속된다.
     // 저장된 bare 네이티브 별칭은 시드부터 `[1m]`라서 첫 라이브 미터가 200k로 열리지 않는다.
     const storedModel = readAgentSession(node)?.model;
     const model = (storedModel ? resolveNativeClaudeModelAlias(storedModel) ?? storedModel : undefined) || "opus[1m]";
-    const defaultClaudeAccount = defaultClaudeChatAccount(model, providerSession);
-    if (providerSession?.defaultClaudeProfile && (!defaultClaudeAccount || !transcriptPath) && !replacingDefaultProfile) {
-      return { ok: false, status: 409, error: "chat_transcript_missing" };
-    }
     // 지휘관은 사령관과 같은 모델 id로 연다 — 별칭을 설치 CLI가 푸는 정식 버전으로 고정한다. 구성원은 별칭 그대로다.
     const launchModel = ctx.isCommanderSession?.(node.id) && deps.pinClaudeVersion
       ? await deps.pinClaudeVersion(model).catch(() => model)
@@ -1564,7 +1553,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         ...(ignoreCwdAsProject ? { ignoreCwdAsProject: true } : {}),
         ...(sessionName ? { sessionName } : {}),
         claudeConfigDir,
-        ...(defaultClaudeAccount ? { defaultClaudeAccount } : {}),
         origin: sessionOrigin,
         ...(previousTranscriptPaths.length > 0 ? { previousTranscriptPaths } : {}),
         ...(savedSession ? { savedSession } : {}),
@@ -1670,12 +1658,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
             const existingPrevious = existing?.previousSessions;
             const archivePrevious = existing?.id !== undefined && existing.id !== updated.id;
             const previousSessions = archivePrevious && existing
-              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.runtime ? { runtime: existing.runtime } : {}), ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.defaultClaudeProfile ? { defaultClaudeProfile: true as const } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
+              ? [...(existingPrevious ?? []), { harness: "claude-code" as const, id: existing.id, ...(existing.runtime ? { runtime: existing.runtime } : {}), ...(existing.transcriptPath ? { transcriptPath: existing.transcriptPath } : {}), ...(existing.source ? { source: existing.source } : {}), capturedAt: existing.capturedAt ?? new Date().toISOString() }]
               : existingPrevious;
-            const updatedSession = {
-              ...mergeCapturedAgentSession(objectiveRecord, updated),
-              ...(updated.defaultClaudeProfile ? { defaultClaudeProfile: true as const } : {}),
-            };
+            const updatedSession = mergeCapturedAgentSession(objectiveRecord, updated);
             const patched = {
               ...objectiveRecord,
               session: {

@@ -192,16 +192,15 @@ export interface ReadClaudeSupportedModelsOptions {
   readonly spawnProcess?: ClaudeProcessSpawner;
 }
 
-export type ClaudeGatewaySdkOptions = ClaudeSdkOptions & (
-  /** Explicit host-only choice for a native conversation. The CLI uses its official endpoint. */
-  | { readonly connection: "claude-default"; readonly baseUrl?: never }
-  /** Gateway callers must provide the full HTTP(S) endpoint; there is no implicit fallback. */
-  | { readonly connection?: "gateway"; readonly baseUrl: string }
-);
-
-interface ClaudeSdkOptions {
+export interface ClaudeGatewaySdkOptions {
   /** 모델 의미와 discovery 표기는 호출자가 소유한다. */
   readonly modelPolicy: ClaudeModelPolicy;
+  /**
+   * Anthropic 호환 `/v1` endpoint의 절대 URL. 호스트가 `createAiGatewayRouter`를 서빙한 주소를
+   * 그대로 넘긴다. 이 패키지는 listener를 만들지 않고, 값이 없거나 절대 HTTP(S) URL이 아니면
+   * 생성 시점에 throw한다 — Anthropic 공개 endpoint로 조용히 내려가지 않는다.
+   */
+  readonly baseUrl: string;
   /**
    * 이 인스턴스가 실행을 허용하는 모델 id. 빈 배열은 거부한다.
    *

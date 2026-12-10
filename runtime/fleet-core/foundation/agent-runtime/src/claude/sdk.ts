@@ -46,13 +46,11 @@ export async function createClaudeGatewaySdk(
       }
     }
   }
-  const baseUrl = options.connection === "claude-default" ? undefined : normalizeBaseUrl(options.baseUrl);
+  const baseUrl = normalizeBaseUrl(options.baseUrl);
   const accepted = resolveModels(options.models, options.modelPolicy.resolve);
   // 캐시는 카탈로그 별칭을 유효하게 만드는 장치다. 네이티브 모델은 실을 것이 없다.
-  const catalogModels = accepted.flatMap((entry) => entry.discovery ? [entry.discovery] : []);
-  if (baseUrl === undefined && (options.home?.kind !== "shared" || catalogModels.length > 0)) {
-    throw new TypeError("The official Claude connection requires a shared home and native models.");
-  }
+  const catalogModels = accepted
+    .flatMap((entry) => entry.discovery ? [entry.discovery] : []);
   const inherited = options.env ?? process.env;
 
   const configDir = options.home?.kind === "shared"
@@ -92,7 +90,7 @@ export async function createClaudeGatewaySdk(
    * 거쳐야 두 경로가 같은 자식을 얻는다.
    */
   const prepareLaunch = async (): Promise<ReturnType<typeof claudeGatewayLaunchEnv>> => {
-    if (baseUrl !== undefined) await configDir.writeModelCache({ baseUrl, models: catalogModels, fetchedAt: Date.now() });
+    await configDir.writeModelCache({ baseUrl, models: catalogModels, fetchedAt: Date.now() });
     // 자식은 게이트웨이와 플러그인 zip을 루프백에서 부른다. 사용자 프록시가 그 요청을 삼키지 않게 한다.
     return withLoopbackProxyBypass(claudeGatewayLaunchEnv(inherited, {
       baseUrl,
