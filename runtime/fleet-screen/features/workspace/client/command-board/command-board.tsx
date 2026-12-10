@@ -1603,7 +1603,7 @@ function MoveStatusMenu({
   };
 
   return (
-    <div className="command-board-popover-anchor" ref={anchorRef}>
+    <div className={variant === "card" ? "command-board-move-anchor-card" : "command-board-popover-anchor"} ref={anchorRef}>
       <button
         type="button"
         className={variant === "card" ? "command-board-card-move-btn" : "command-board-col-btn"}

@@ -997,8 +997,12 @@
   height: 13px;
 }
 
+.command-board-move-anchor-card {
+  display: inline-flex;
+}
+
 .command-board-move-menu {
-  min-width: 210px;
+  min-width: 196px;
 }
 
 .command-board-move-menu.is-left {
