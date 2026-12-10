@@ -515,7 +515,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       return details;
     } catch (error: unknown) {
       deps.log?.(`managed-lifecycle-bridge getDetails(${connection.id}) failed: ${error instanceof Error ? error.message : String(error)}`);
-      return null;
+      return lastDetailsByTarget.get(connection.id) ?? null;
     }
   };
 

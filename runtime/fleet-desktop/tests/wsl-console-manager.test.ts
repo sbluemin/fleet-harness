@@ -202,8 +202,7 @@ describe("WSL console manager", () => {
       await expect(missing.distros()).resolves.toEqual([]);
       await expect(manager(missing).managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
       await expect(manager(missing).distros()).rejects.toThrow("wsl_list_failed");
-      // Other callers that use `host.distros()` keep reading a failed listing as no distributions.
-      await expect(manager(missing).list()).resolves.toMatchObject([{ distro: "Ubuntu", lifecycle: "stopped" }]);
+      await expect(manager(missing).list()).rejects.toThrow("wsl_list_failed");
       if (process.platform === "win32") {
         // wsl.exe runs and exits non-zero: a Node binary standing in for it rejects `--list --verbose`.
         const system = path.join(root, "windows", "System32");
@@ -213,6 +212,7 @@ describe("WSL console manager", () => {
         await expect(failing.listDistros()).resolves.toBeNull();
         await expect(manager(failing).managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
         await expect(manager(failing).distros()).rejects.toThrow("wsl_list_failed");
+        await expect(manager(failing).list()).rejects.toThrow("wsl_list_failed");
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -565,6 +565,82 @@ describe("WSL console manager", () => {
       write(`${home}/.profile`, `export PATH="${userBin}:/usr/bin:/bin"\n`);
       expect((await manager.inspect("Ubuntu")).ownFleet).toBe(true);
     } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** A transient `wsl.exe` listing failure preserves watched state, cached runtime versions, and registrations. */
+  it("keeps watched state, version cache, and registration across a transient wsl listing failure", async () => {
+    vi.useFakeTimers();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-transient-"));
+    const slot = path.join(root, "slot");
+    fs.mkdirSync(slot, { mode: 0o700 });
+    const lockFile = path.join(slot, "console.lock");
+    const registryFile = path.join(root, "wsl-consoles.json");
+    fs.writeFileSync(registryFile, JSON.stringify({ v: 1, consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: "/home/me", arch: "x64" }] }));
+    fs.writeFileSync(lockFile, JSON.stringify({
+      pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(),
+      token: "secret", version: "1.2.3", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 },
+    }), { mode: 0o600 });
+
+    let listed: readonly WslDistro[] | null = [{ name: "Ubuntu", running: true, version: 2 }];
+    let versionReads = 0;
+    const onChange = vi.fn();
+    const host: WslHost = {
+      distros: async () => listed ?? [],
+      listDistros: async () => listed,
+      windowsPath: () => lockFile,
+      pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+      sh: vi.fn(async (_distro, _user, script) => {
+        if (script.includes("echo node=")) versionReads++;
+        return { code: 0, stdout: "node=v22.0.0\nconsole=1\nconsole_version=1.2.3\n", stderr: "" };
+      }),
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ pid: 4321 }), { status: 200 })));
+    const manager = new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
+      packageName: "@dotobokuri/fleet-console",
+      nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }),
+      consoleTarball: async () => "",
+      consoleTarget: async () => ({ version: "1.3.0", tarball: async () => "" }),
+      log: { info: () => undefined, error: () => undefined },
+      onChange,
+    });
+    try {
+      // Seed watched state and populate the installed-version / update cache.
+      manager.watch(1_000);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Wait for async refreshVersions() microtasks to resolve and emit its update change.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(versionReads).toBe(1);
+      const before = await manager.list();
+      expect(before).toMatchObject([{ key: "one", lifecycle: "running", update: { console: { installed: "1.2.3", target: "1.3.0" } } }]);
+      const changesBeforeFailure = onChange.mock.calls.length;
+
+      // Transient listing failure: list() and remove() reject, watch() stays silent, and registration stays intact.
+      listed = null;
+      await expect(manager.list()).rejects.toThrow("wsl_list_failed");
+      await expect(manager.remove("one")).rejects.toThrow("wsl_list_failed");
+      expect(JSON.parse(fs.readFileSync(registryFile, "utf8")).consoles).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(onChange).toHaveBeenCalledTimes(changesBeforeFailure);
+
+      // Recovery with unchanged state: version cache survived (no re-read) and watch() emits no spurious change.
+      listed = [{ name: "Ubuntu", running: true, version: 2 }];
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onChange).toHaveBeenCalledTimes(changesBeforeFailure);
+      const recovered = await manager.list();
+      expect(recovered).toMatchObject([{ key: "one", lifecycle: "running", update: { console: { installed: "1.2.3", target: "1.3.0" } } }]);
+      expect(versionReads).toBe(1);
+
+      // An actual state change after recovery (empty distro list = stopped) is still reported normally.
+      listed = [];
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(onChange).toHaveBeenCalledTimes(changesBeforeFailure + 1);
+      expect(await manager.list()).toMatchObject([{ key: "one", lifecycle: "stopped", update: null }]);
+    } finally {
+      manager.unwatch();
+      vi.useRealTimers();
       fs.rmSync(root, { recursive: true, force: true });
     }
   });

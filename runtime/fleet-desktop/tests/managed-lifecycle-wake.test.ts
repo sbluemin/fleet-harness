@@ -265,6 +265,7 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     const removeSpy = vi.fn(async (_key: string) => true);
 
     let wslViews: ManagedWslTargetSnapshot[] = [];
+    let failWslList = false;
 
     const lifecycle = createManagedLifecycleBridge({
       registry,
@@ -275,7 +276,10 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
         permissions: () => ({ screenRecording: "granted", accessibility: "denied" }),
       },
       managedWsl: {
-        list: async () => wslViews,
+        list: async () => {
+          if (failWslList) throw new Error("wsl_list_failed");
+          return wslViews;
+        },
         run: async () => "http://127.0.0.1:5200",
         distros: async () => [{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }],
         inspect: async (distro) => ({
@@ -388,6 +392,22 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(updateSpy).toHaveBeenCalledWith("wsl-ubuntu");
     expect(await lifecycle.update(targetId)).toEqual({ ok: false, reason: "no_update" });
     expect(wakes.at(-1)).toEqual({ reason: "online", id: targetId });
+
+    // Transient WSL list failure keeps registry target and cached details, and rejects actions cleanly.
+    const runningDetails = await lifecycle.getDetails(targetId);
+    expect(runningDetails?.lifecycle).toBe("running");
+    const detailCountBeforeFailure = detailEvents.length;
+    failWslList = true;
+    await lifecycle.syncManagedWsl();
+    expect(registry.get(targetId)?.origin).toBe("http://127.0.0.1:5202");
+    expect(detailEvents).toHaveLength(detailCountBeforeFailure);
+    expect(await lifecycle.getDetails(targetId)).toEqual(runningDetails);
+    expect(await lifecycle.remove(targetId)).toEqual({ ok: false, reason: "managed_remove_failed" });
+    expect(removeSpy).not.toHaveBeenCalled();
+    expect(await lifecycle.run(targetId, "stop")).toEqual({ ok: false, reason: "managed_run_failed" });
+    expect(await lifecycle.takeOver(targetId)).toEqual({ ok: false, reason: "managed_takeover_failed" });
+    expect(await lifecycle.update(targetId)).toEqual({ ok: false, reason: "managed_update_failed" });
+    failWslList = false;
 
     // Once stopped, remove succeeds and emits null details.
     wslViews = [{
