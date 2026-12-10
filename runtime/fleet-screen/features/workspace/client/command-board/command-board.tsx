@@ -26,7 +26,7 @@ import { CommanderRowGlyphs } from "../commander-tab/commander-row-glyphs.js";
 import { DecisionPacket, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry } from "../../../objectives/client/decision-packet.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
-import { CommandBoardCardSheet } from "./command-board-card-sheet.js";
+import { CommandBoardCardSheet, useCardSheetPresentation } from "./command-board-card-sheet.js";
 import {
   COMMAND_BOARD_COLUMNS,
   availableCommandBoardMoves,
@@ -367,6 +367,12 @@ export function CommandBoardStage() {
   const itemMap = useMemo(() => new Map(board.items.map((item) => [item.id, item])), [board.items]);
   const selectedCard = selectedCardId ? itemMap.get(selectedCardId) ?? null : null;
   const selectedCommodore = selectedCard ? commodoreMap.get(selectedCard.commodoreId) ?? null : null;
+  const restoreCardTriggerFocus = useCallback(() => {
+    if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
+  }, []);
+  const desktopSheet = useCardSheetPresentation(selectedCard, selectedCommodore, {
+    onExited: restoreCardTriggerFocus,
+  });
 
   // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   usePopupDismiss({
@@ -389,6 +395,7 @@ export function CommandBoardStage() {
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
     onDismiss: (reason) => {
+      if (reason !== "escape") desktopSheet.dismissImmediately();
       setCommandBoardSelectedCardId(null);
       if (reason === "escape" && lastOpenedCardTriggerRef.current?.isConnected) {
         lastOpenedCardTriggerRef.current.focus();
@@ -1714,61 +1721,64 @@ export function CommandBoardStage() {
             </div>
           ) : null}
 
-          {/* 1층 통합 목표 카드 상세 시트(카드 뒷면) — 보드 영역 내부 슬라이드오버 */}
-          {selectedCard && selectedCommodore ? (
+          {/* 트렐로형 가운데 카드 모달(카드 뒷면) — 닫힘 애니메이션 종료 후 언마운트 */}
+          {desktopSheet.presented ? (
             <div
               ref={inspectorModalRef}
-              className="command-board-sheet-backdrop"
+              className={`command-board-sheet-backdrop${desktopSheet.closing ? " is-closing" : ""}`}
+              data-sheet-state={desktopSheet.closing ? "closing" : "open"}
               role="dialog"
               aria-modal="true"
-              aria-label={selectedCard.title}
+              aria-label={desktopSheet.presented.card.title}
               onClick={(event) => {
                 if (event.target === event.currentTarget) {
                   setCommandBoardSelectedCardId(null);
-                  if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
                 }
               }}
             >
-              <div className="command-board-sheet-panel command-board-inspector-modal">
+              <div
+                ref={desktopSheet.panelRef}
+                className="command-board-sheet-panel command-board-inspector-modal"
+                onAnimationEnd={desktopSheet.handlePanelAnimationEnd}
+              >
                 <CommandBoardCardSheet
-                  key={selectedCard.id}
-                  item={selectedCard}
-                  commodore={selectedCommodore}
-                  tone={toneOf(commodoreAvatarKey(selectedCommodore.id))}
+                  key={desktopSheet.presented.card.id}
+                  item={desktopSheet.presented.card}
+                  commodore={desktopSheet.presented.commodore}
+                  tone={toneOf(commodoreAvatarKey(desktopSheet.presented.commodore.id))}
                   language={language}
                   autoFocusClose
                   onClose={() => {
                     setCommandBoardSelectedCardId(null);
-                    if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
                   }}
-                  onOpenObjective={() => handleOpenObjectiveChat(selectedCard.commodoreId, selectedCard.id)}
-                  onOpenCommodore={() => handleOpenCommodoreChat(selectedCard.commodoreId)}
+                  onOpenObjective={() => handleOpenObjectiveChat(desktopSheet.presented!.card.commodoreId, desktopSheet.presented!.card.id)}
+                  onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
                   onSelectObjective={(nextId) => {
                     if (!itemMap.has(nextId)) return false;
                     setCommandBoardSelectedCardId(nextId);
                     return true;
                   }}
-                  onDispatch={(text) => handleDispatchCard(selectedCard, text)}
+                  onDispatch={(text) => handleDispatchCard(desktopSheet.presented!.card, text)}
                   headerAction={(
                     <>
-                      {triageItemIdSet.has(selectedCard.id) ? (
+                      {triageItemIdSet.has(desktopSheet.presented.card.id) ? (
                         <button
                           type="button"
                           className="command-board-col-btn"
-                          onClick={() => openDecisionPacketFor(selectedCard.id)}
+                          onClick={() => openDecisionPacketFor(desktopSheet.presented!.card.id)}
                         >
                           {t("commandBoard.sheet.openPacket")}
                         </button>
                       ) : null}
-                      {pendingDispatches.has(selectedCard.id) ? null : (
+                      {pendingDispatches.has(desktopSheet.presented.card.id) ? null : (
                         <MoveStatusMenu
-                          from={selectedCard.column}
+                          from={desktopSheet.presented.card.column}
                           open={sheetMoveMenuOpen}
                           onOpenChange={setSheetMoveMenuOpen}
                           onSelect={(to) => {
                             setSheetMoveMenuOpen(false);
                             setCommandBoardSelectedCardId(null);
-                            triggerMoveIntent(selectedCard.id, to);
+                            triggerMoveIntent(desktopSheet.presented!.card.id, to);
                           }}
                           variant="inspector"
                         />
@@ -1892,14 +1902,6 @@ export function MobileCommandBoard({
   const [dispatchingIds, setDispatchingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
 
-  usePopupDismiss({
-    open: selectedCardId !== null,
-    surfaceRef: mobileInspectorRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setSelectedCardId(null),
-  });
-
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
   const visible = useMemo(
     () => (selectedCommodore ? board.items.filter((item) => item.commodoreId === selectedCommodore) : board.items),
@@ -1908,6 +1910,18 @@ export function MobileCommandBoard({
   const tabItems = useMemo(() => visible.filter((item) => item.column === activeTab), [activeTab, visible]);
   const activeCard = selectedCardId ? board.items.find((item) => item.id === selectedCardId) ?? null : null;
   const activeCardCommodore = activeCard ? commodoreMap.get(activeCard.commodoreId) ?? null : null;
+  const mobileSheet = useCardSheetPresentation(activeCard, activeCardCommodore);
+
+  usePopupDismiss({
+    open: selectedCardId !== null,
+    surfaceRef: mobileInspectorRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      if (reason !== "escape") mobileSheet.dismissImmediately();
+      setSelectedCardId(null);
+    },
+  });
 
   return (
     <div className="command-board-mobile">
@@ -1976,41 +1990,48 @@ export function MobileCommandBoard({
         }) : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
       </div>
 
-      {activeCard && activeCardCommodore ? (
+      {mobileSheet.presented ? (
         <div
           ref={mobileInspectorRef}
-          className="command-board-sheet-backdrop is-mobile"
+          className={`command-board-sheet-backdrop is-mobile${mobileSheet.closing ? " is-closing" : ""}`}
+          data-sheet-state={mobileSheet.closing ? "closing" : "open"}
           role="dialog"
           aria-modal="true"
-          aria-label={activeCard.title}
+          aria-label={mobileSheet.presented.card.title}
           onClick={(event) => { if (event.target === event.currentTarget) setSelectedCardId(null); }}
         >
-          <div className="command-board-sheet-panel command-board-inspector-modal">
+          <div
+            ref={mobileSheet.panelRef}
+            className="command-board-sheet-panel command-board-inspector-modal"
+            onAnimationEnd={mobileSheet.handlePanelAnimationEnd}
+          >
             <CommandBoardCardSheet
-              key={activeCard.id}
-              item={activeCard}
-              commodore={activeCardCommodore}
-              tone={toneOf(commodoreAvatarKey(activeCardCommodore.id))}
+              key={mobileSheet.presented.card.id}
+              item={mobileSheet.presented.card}
+              commodore={mobileSheet.presented.commodore}
+              tone={toneOf(commodoreAvatarKey(mobileSheet.presented.commodore.id))}
               language={language}
               phone
               onClose={() => setSelectedCardId(null)}
-              onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(activeCard); } : undefined}
+              onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(mobileSheet.presented!.card); } : undefined}
               onSelectObjective={(nextId) => {
                 if (!board.items.some((entry) => entry.id === nextId)) return false;
                 setSelectedCardId(nextId);
                 return true;
               }}
               onDispatch={async (text) => {
-                setDispatchingIds((prev) => new Set([...prev, activeCard.id]));
+                const targetCard = mobileSheet.presented!.card;
+                const targetCommodore = mobileSheet.presented!.commodore;
+                setDispatchingIds((prev) => new Set([...prev, targetCard.id]));
                 try {
-                  await dispatchObjectivePrompt(activeCard.commodoreId, activeCard.id, text);
+                  await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, text);
                   setSelectedCardId(null);
-                  setToast(t("commandBoard.toast.sent", { name: activeCardCommodore.name, title: activeCard.title }));
+                  setToast(t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title }));
                   setTimeout(() => setToast(null), 4_000);
                 } finally {
                   setDispatchingIds((prev) => {
                     const next = new Set(prev);
-                    next.delete(activeCard.id);
+                    next.delete(targetCard.id);
                     return next;
                   });
                 }
