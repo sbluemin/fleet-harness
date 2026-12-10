@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
+import { buildCardDispatchPayload } from "../features/workspace/client/command-board/command-board-card-sheet.js";
 import {
   computeCommandBoardCounts,
   selectTriageItems,
@@ -159,5 +161,18 @@ describe("command board unified triage contract", () => {
     expect(
       selectTriageOpenAsks(asks, { selectedCommodores: new Set(["comm-a"]), searchQuery: "credentials" }),
     ).toEqual([]);
+  });
+
+  it("keeps inline reference marks aligned with references when merging card target", () => {
+    const M = CONVERSATION_REFERENCE_MARK;
+    // 현재 목표를 이미 인라인 멘션한 경우: 중복 표식을 추가하지 않는다.
+    const selfMention = buildCardDispatchPayload("obj-self", `Check ${M} and ${M}`, ["obj-self", "obj-other"]);
+    expect(selfMention.references).toEqual(["obj-self", "obj-other"]);
+    expect(selfMention.body.split(M).length - 1).toBe(selfMention.references.length);
+
+    // 다른 참조 3개를 멘션한 경우: 현재 목표 표식을 붙이되 상한(3)을 넘는 표식과 참조를 함께 잘라낸다.
+    const threeOthers = buildCardDispatchPayload("obj-self", `Compare ${M}, ${M}, and ${M}`, ["obj-1", "obj-2", { kind: "commodore", id: "comm-3" }]);
+    expect(threeOthers.references).toEqual(["obj-self", "obj-1", "obj-2"]);
+    expect(threeOthers.body.split(M).length - 1).toBe(threeOthers.references.length);
   });
 });

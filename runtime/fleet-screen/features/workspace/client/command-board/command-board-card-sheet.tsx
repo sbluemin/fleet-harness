@@ -214,6 +214,50 @@ function collectFocusable(container: HTMLElement): HTMLElement[] {
   });
 }
 
+/**
+ * 카드 모달 컴포저 본문의 인라인 U+FFFC 표식과 참조 배열을 서버 계약(routes.ts: 표식 수 === 참조 수, 중복·상한 금지)에 맞게 맞춘다.
+ * 이미 현재 목표가 멘션돼 있으면 표식·참조를 그대로 유지하고, 아니면 현재 목표 표식을 맨 앞에 붙이면서 상한을 넘는 추가 표식·참조를 함께 잘라낸다.
+ */
+export function buildCardDispatchPayload(
+  objectiveId: string,
+  rawText: string,
+  references: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
+): {
+  readonly body: string;
+  readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[];
+} {
+  const trimmed = rawText.trim();
+  const segments = trimmed.split(CONVERSATION_REFERENCE_MARK);
+  const inlineCount = Math.min(segments.length - 1, references.length);
+  const hasSelf = references.slice(0, inlineCount).some((entry) => entry === objectiveId);
+
+  if (hasSelf) {
+    const keptCount = Math.min(inlineCount, MAX_COMMODORE_REFERENCES);
+    let body = segments[0] ?? "";
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      if (i < keptCount) body += CONVERSATION_REFERENCE_MARK;
+      body += segments[i + 1] ?? "";
+    }
+    return {
+      body: body.trim(),
+      references: references.slice(0, keptCount),
+    };
+  }
+
+  const maxExtra = Math.max(0, MAX_COMMODORE_REFERENCES - 1);
+  const keptExtra = Math.min(inlineCount, maxExtra);
+  let rest = segments[0] ?? "";
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    if (i < keptExtra) rest += CONVERSATION_REFERENCE_MARK;
+    rest += segments[i + 1] ?? "";
+  }
+  const cleanRest = rest.trim();
+  return {
+    body: cleanRest ? `${CONVERSATION_REFERENCE_MARK} ${cleanRest}` : CONVERSATION_REFERENCE_MARK,
+    references: [objectiveId, ...references.slice(0, keptExtra)],
+  };
+}
+
 export interface PresentedCardSheet {
   readonly card: CommandBoardCardItem;
   readonly commodore: CommandBoardCommodore;
@@ -608,14 +652,12 @@ export function CommandBoardCardSheet({
       setPickedPresetId(null);
       return;
     }
-    const extraRefs = references.filter((entry) => entry !== objective.id);
-    const mergedRefs = [objective.id, ...extraRefs].slice(0, MAX_COMMODORE_REFERENCES);
-    const body = `${CONVERSATION_REFERENCE_MARK} ${text.trim()}`;
+    const payload = buildCardDispatchPayload(objective.id, text, references);
     await messageCommodore(
       commodore.id,
-      body,
+      payload.body,
       attachmentIds.length > 0 ? attachmentIds : undefined,
-      mergedRefs,
+      payload.references,
     );
     setPickedPresetId(null);
     onClose();
