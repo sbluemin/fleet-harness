@@ -81,6 +81,7 @@ export function AddManagedDialog({
   const aliveRef = useRef(true);
   const loadSeqRef = useRef(0);
   const startInitiatedRef = useRef(false);
+  const isRunningRef = useRef(false);
 
   const [step, setStep] = useState<WslDialogStep>("pick");
   const [loading, setLoading] = useState(true);
@@ -208,6 +209,7 @@ export function AddManagedDialog({
       if (!aliveRef.current || ev.target !== addedTarget || !ev.details) return;
       const details = ev.details;
       if (details.lifecycle === "running") {
+        isRunningRef.current = true;
         setProgressPhase(3);
         setProgressStage("running");
         setStartFailure(null);
@@ -332,18 +334,53 @@ export function AddManagedDialog({
     setStartFailure(null);
     setProgressStage("starting");
     setProgressPhase(seen?.runtime === "ready" ? 2 : 1);
+    let runFailed = false;
     try {
       const res = await bridge.shell.managedRun({ target: addedTarget, action: "start" });
       if (!aliveRef.current) return;
       if (!res.ok) {
-        setProgressStage((prev) => (prev === "running" ? prev : "failed"));
+        runFailed = true;
       }
     } catch {
       if (!aliveRef.current) return;
-      setProgressStage((prev) => (prev === "running" ? prev : "failed"));
-    } finally {
-      if (aliveRef.current) setBusy(null);
+      runFailed = true;
     }
+
+    let reconciled = false;
+    if (!isRunningRef.current && bridge.shell.managedGetDetails) {
+      try {
+        const res = await bridge.shell.managedGetDetails({ target: addedTarget });
+        if (!aliveRef.current) return;
+        const details = res.details;
+        if (details && !isRunningRef.current) {
+          if (details.lifecycle === "running") {
+            isRunningRef.current = true;
+            setProgressPhase(3);
+            setProgressStage("running");
+            setStartFailure(null);
+            reconciled = true;
+          } else if (details.lifecycle === "failed" || details.failure !== null) {
+            setStartFailure(details.failure);
+            setProgressStage("failed");
+            reconciled = true;
+          } else if (details.installing) {
+            setProgressPhase(1);
+            setProgressStage("starting");
+          } else if (details.lifecycle === "starting") {
+            setProgressPhase(2);
+            setProgressStage("starting");
+          }
+        }
+      } catch {
+        if (!aliveRef.current) return;
+      }
+    }
+
+    if (!aliveRef.current) return;
+    if (runFailed && !reconciled && !isRunningRef.current) {
+      setProgressStage("failed");
+    }
+    setBusy(null);
   };
 
   const showBack = Boolean(onBack) && step === "pick";
