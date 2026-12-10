@@ -7,11 +7,11 @@ import { z } from "zod";
 
 import { CommodoreStoreError } from "./errors.js";
 import {
-  classifyMemoryProtection,
   containedInMemoryRoot,
   hasMemoryBodyHeading,
   isSafeMemoryLocator,
   looksSecret,
+  maskMemorySecrets,
   MAX_MEMORY_BODY,
   MAX_MEMORY_DESCRIPTION,
   MAX_MEMORY_ENTRIES,
@@ -27,32 +27,41 @@ import {
   writeFileAtomic,
   type CommodoreMemory,
   type MemoryChange,
-  type MemoryProtection,
   type MemoryStoredRecord,
 } from "./memory.js";
+import { maskSensitiveInfo } from "./session.js";
 
 /**
- * 사령관 fleet-memory 정리 저장소 — 후보 선별·변경 추적·재시도 상태·가역 아카이브·CAS·중복 방지·로컬 실행/변경 기록의 단일 소유자.
+ * 사령관 fleet-memory 정리 저장소 — 후보 선별·변경 추적·재시도 상태·CAS·중복 방지·로컬 실행/변경 기록의 단일 소유자.
  *
  * 디렉터리 구조(`<commodoreDir>/memory-maintenance/`):
  * - `state.json`: 기준 시각(`baselineAt`), 일반 변경 ref 집합(`pendingChanges`), 실행·재시도 시각, 미확인 재확인 쿨다운(`recheckStates`),
- *   보관/병합된 옛 ref 리다이렉트(`refAliases`), 중간 장애 복구용 `inflightOps`.
+ *   중간 장애 복구용 `inflightOps`.
  * - `runs.jsonl`: 실행 요약(시각·트리거·수량·결과·오류). 원문 본문을 복제하지 않는다.
- * - `changes.jsonl`: 변경별 ref·사유·호스트 발급 근거 좌표·복구 참조(`archiveIds`)·전후 버전.
- * - `archives/arc_<uuid>.json`: 변경/보관 전 디스크 원문 바이트의 불변 복구 스냅샷(호스트 발급 ID·상대 경로만 허용).
+ * - `changes.jsonl`: 변경별 ref·사유·호스트 발급 근거 좌표·전후 버전.
  */
 
-export const MEMORY_CONSOLIDATION_MAX_CANDIDATES = 10;
-export const MEMORY_CONSOLIDATION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
-export const MEMORY_CONSOLIDATION_DIRTY_THRESHOLD = 5;
-export const MEMORY_CONSOLIDATION_RETRY_DELAY_MS = 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_MAX_CANDIDATES = MAX_MEMORY_ENTRIES;
+export const MEMORY_CONSOLIDATION_MIN_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_BURST_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_DIRTY_THRESHOLD = 10;
+export const MEMORY_CONSOLIDATION_STALE_THRESHOLD = 10;
+export const MEMORY_CONSOLIDATION_BURST_DIRTY_THRESHOLD = 20;
+export const MEMORY_CONSOLIDATION_BURST_ADDED_THRESHOLD = 15;
+export const MEMORY_CONSOLIDATION_PRESSURE_ENTRIES = 160;
+export const MEMORY_CONSOLIDATION_PRESSURE_THRESHOLD = 5;
+export const MEMORY_CONSOLIDATION_RETRY_DELAY_MS = 6 * 60 * 60 * 1000;
 export const MEMORY_RECHECK_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT = 4_000;
+export const MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL = 1_000;
+export const MEMORY_CONSOLIDATION_MAX_FAILURE_SCHEMA_ISSUES = 20;
+const MAX_FAILURE_SCHEMA_ISSUE_LENGTH = 240;
 
 export const MEMORY_CONSOLIDATION_TRIGGERS = ["idle", "manual", "retry"] as const;
 export type MemoryConsolidationTrigger = (typeof MEMORY_CONSOLIDATION_TRIGGERS)[number];
 
 export type MemoryConsolidationInspectMode = "auto" | "manual";
-export type MemoryCandidateReason = "stale_recheck" | "dirty" | "topic_peer" | "manual_review";
+export type MemoryCandidateReason = "stale_recheck" | "dirty" | "topic_peer" | "manual_review" | "full_sweep";
 export type MemoryEvidenceKind = "file" | "objective" | "conversation" | "taskforce" | "memory" | "other";
 
 export interface MemoryEvidenceItem {
@@ -87,7 +96,7 @@ export type MemoryConsolidationAction =
       readonly sourceRefs: readonly string[];
       readonly patch: MemoryConsolidationPatch;
       readonly reason: string;
-      readonly evidenceIds: readonly string[];
+      readonly evidenceIds?: readonly string[];
       readonly confirmVerified?: boolean;
     }
   | {
@@ -96,7 +105,7 @@ export type MemoryConsolidationAction =
       readonly ref: string;
       readonly patch: MemoryConsolidationPatch;
       readonly reason: string;
-      readonly evidenceIds: readonly string[];
+      readonly evidenceIds?: readonly string[];
       readonly confirmVerified?: boolean;
     }
   | {
@@ -104,14 +113,14 @@ export type MemoryConsolidationAction =
       readonly opKey?: string;
       readonly ref: string;
       readonly reason: string;
-      readonly evidenceIds: readonly string[];
+      readonly evidenceIds?: readonly string[];
     }
   | {
       readonly op: "verify";
       readonly opKey?: string;
       readonly ref: string;
       readonly reason: string;
-      readonly evidenceIds: readonly string[];
+      readonly evidenceIds?: readonly string[];
     }
   | {
       readonly op: "keep_unverified";
@@ -132,6 +141,14 @@ export interface MemoryConsolidationCandidateRef {
   readonly version: string;
 }
 
+export interface MemoryConsolidationHeldAction {
+  readonly index: number;
+  readonly op?: string;
+  readonly ref?: string;
+  readonly sourceRefs?: readonly string[];
+  readonly reason: string;
+}
+
 export interface MemoryConsolidationPlan {
   readonly runId: string;
   readonly commodoreId: string;
@@ -140,6 +157,7 @@ export interface MemoryConsolidationPlan {
   readonly evaluatedAt: number;
   readonly candidates: readonly MemoryConsolidationCandidateRef[];
   readonly actions: readonly MemoryConsolidationAction[];
+  readonly heldActions?: readonly MemoryConsolidationHeldAction[];
   readonly citedEvidence: readonly MemoryEvidenceItem[];
 }
 
@@ -157,7 +175,6 @@ export interface MemoryConsolidationCandidate {
   readonly topic: string;
   readonly slug: string;
   readonly version: string;
-  readonly protection: MemoryProtection;
   readonly reasons: readonly MemoryCandidateReason[];
   readonly waitingSince: number;
   readonly updated: number;
@@ -180,10 +197,10 @@ export interface MemoryConsolidationInspection {
   readonly baselineAt: number;
   readonly pendingChangedRefs: readonly string[];
   readonly pendingChangedCount: number;
+  readonly pendingAddedCount: number;
   readonly staleRecheckCount: number;
   readonly candidates: readonly MemoryConsolidationCandidate[];
   readonly totalEligibleCount: number;
-  readonly protectedSkippedCount: number;
   readonly lastSuccessAt: number | null;
   readonly lastAttemptAt: number | null;
   readonly lastFailureAt: number | null;
@@ -196,7 +213,7 @@ export interface MemoryConsolidationRunCounts {
   readonly inspected: number;
   readonly updated: number;
   readonly merged: number;
-  readonly archived: number;
+  readonly deleted: number;
   readonly verified: number;
   readonly unconfirmed: number;
   readonly kept: number;
@@ -215,9 +232,14 @@ export interface MemoryConsolidationRunRecord {
   readonly outcome: MemoryConsolidationRunOutcome;
   readonly counts: MemoryConsolidationRunCounts;
   readonly error?: string;
+  readonly errorDetail?: string;
+  readonly resultDetail?: string;
+  readonly rawOutput?: string;
+  readonly schemaIssues?: readonly string[];
+  readonly heldReasons?: readonly string[];
 }
 
-export type MemoryConsolidationChangeKind = "update" | "merge" | "delete" | "verify" | "keep_unverified" | "restore";
+export type MemoryConsolidationChangeKind = "update" | "merge" | "delete" | "verify" | "keep_unverified";
 
 export interface MemoryConsolidationChangeRecord {
   readonly changeId: string;
@@ -228,27 +250,9 @@ export interface MemoryConsolidationChangeRecord {
   readonly sourceRefs?: readonly string[];
   readonly reason: string;
   readonly evidence: readonly MemoryEvidenceAuditRef[];
-  readonly archiveIds: readonly string[];
   readonly preVersions: Readonly<Record<string, string>>;
   readonly postVersion?: string;
   readonly at: number;
-}
-
-export interface MemoryArchiveSnapshot {
-  readonly archiveId: string;
-  /** `archives/arc_<uuid>.json` 형태의 호스트 발급 상대 경로. */
-  readonly relativePath: string;
-  readonly runId: string;
-  readonly opKey: string;
-  readonly kind: "update" | "merge_target" | "merge_source" | "delete";
-  readonly ref: string;
-  readonly targetRef?: string;
-  readonly version: string;
-  readonly raw: string;
-  readonly entry: MemoryEntry;
-  readonly reason: string;
-  readonly evidence: readonly MemoryEvidenceAuditRef[];
-  readonly archivedAt: number;
 }
 
 export interface MemoryConsolidationActionResult {
@@ -259,7 +263,6 @@ export interface MemoryConsolidationActionResult {
   readonly status: "applied" | "deduplicated" | "noop" | "held" | "rejected";
   readonly recovered?: boolean;
   readonly error?: string;
-  readonly archiveIds?: readonly string[];
   readonly preVersion?: string;
   readonly postVersion?: string;
 }
@@ -274,35 +277,28 @@ export interface MemoryConsolidationApplyResult {
   readonly runRecord: MemoryConsolidationRunRecord;
 }
 
-export type MemoryRefResolution =
-  | { readonly status: "active"; readonly ref: string; readonly record: MemoryStoredRecord; readonly lastArchiveId?: string }
-  | { readonly status: "merged"; readonly ref: string; readonly targetRef: string; readonly targetRecord?: MemoryStoredRecord; readonly archiveId: string; readonly archive: MemoryArchiveSnapshot }
-  | { readonly status: "archived"; readonly ref: string; readonly archiveId: string; readonly archive: MemoryArchiveSnapshot }
-  | { readonly status: "missing"; readonly ref: string };
-
-export interface MemoryArchiveRestoreResult {
-  readonly archiveId: string;
-  readonly ref: string;
-  readonly restoredVersion: string;
-  readonly entry: MemoryEntry;
-}
-
 export interface CommodoreMemoryConsolidation {
   /** 일반 저장·내용 수정·삭제만 distinct ref로 누적한다(verify·copy·정리 자체 쓰기 제외). */
   recordNormalChange(commodoreId: string, change: "save" | "update" | "delete", ref: string): void;
   /** 모델 호출 전 호스트가 후보·더티 수·재시도 상태를 단일 조회한다. */
   inspectCandidates(commodoreId: string, options?: MemoryConsolidationInspectOptions): MemoryConsolidationInspection;
-  /** 정리 계획을 보호·근거·CAS·중복·장애복구 검증을 거쳐 원자적 보관 후 적용한다. */
+  /** 정리 계획을 보호·근거·CAS·중복·장애복구 검증을 거쳐 적용한다. */
   applyPlan(plan: MemoryConsolidationPlan): MemoryConsolidationApplyResult;
   /** 정리 실행 실패 기록 — lastSuccessAt을 올리지 않고 1회 실패 시 +1시간 재시도 시각을 설정한다. */
-  recordRunFailure(commodoreId: string, input: { readonly runId: string; readonly trigger: MemoryConsolidationTrigger; readonly startedAt: number; readonly finishedAt?: number; readonly error: string; readonly counts?: Partial<MemoryConsolidationRunCounts> }): MemoryConsolidationRunRecord;
+  recordRunFailure(commodoreId: string, input: {
+    readonly runId: string;
+    readonly trigger: MemoryConsolidationTrigger;
+    readonly startedAt: number;
+    readonly finishedAt?: number;
+    readonly error: string;
+    readonly errorDetail?: string;
+    readonly resultDetail?: string;
+    readonly rawOutput?: string;
+    readonly schemaIssues?: readonly string[];
+    readonly counts?: Partial<MemoryConsolidationRunCounts>;
+  }): MemoryConsolidationRunRecord;
   /** 사람 메시지 등 우선 입력으로 양보/중단된 실행 기록 — lastSuccessAt·연속 실패 횟수를 바꾸지 않는다. */
   recordRunDeferred(commodoreId: string, input: { readonly runId: string; readonly trigger: MemoryConsolidationTrigger; readonly startedAt: number; readonly finishedAt?: number; readonly reason: string; readonly counts?: Partial<MemoryConsolidationRunCounts> }): MemoryConsolidationRunRecord;
-  /** 보관된 원본 스냅샷을 복원한다. 이후 수정·충돌이 있으면 memory_conflict로 덮어쓰기를 중단한다. */
-  restoreArchive(commodoreId: string, archiveId: string, options?: { readonly reason?: string }): MemoryArchiveRestoreResult;
-  /** 활성 항목 또는 병합/보관된 옛 ref를 원본 스냅샷과 대표 항목까지 추적한다. */
-  resolveRef(commodoreId: string, ref: string): MemoryRefResolution;
-  readArchive(commodoreId: string, archiveId: string): MemoryArchiveSnapshot;
   listRuns(commodoreId: string, limit?: number): readonly MemoryConsolidationRunRecord[];
   listChanges(commodoreId: string, options?: { readonly ref?: string; readonly runId?: string; readonly limit?: number }): readonly MemoryConsolidationChangeRecord[];
 }
@@ -318,15 +314,8 @@ export interface CommodoreMemoryConsolidationOptions {
 interface PendingNormalChange {
   readonly firstChangedAt: number;
   readonly lastChangedAt: number;
+  readonly firstChange?: "save" | "update" | "delete";
   readonly lastChange: "save" | "update" | "delete";
-}
-
-interface RefAliasEntry {
-  readonly kind: "merged" | "archived";
-  readonly targetRef?: string;
-  readonly archiveId: string;
-  readonly runId: string;
-  readonly at: number;
 }
 
 interface InflightConsolidationOp {
@@ -335,11 +324,9 @@ interface InflightConsolidationOp {
   readonly op: "update" | "merge" | "delete" | "verify";
   readonly ref: string;
   readonly sourceRefs?: readonly string[];
-  readonly archiveIds: readonly string[];
   readonly preVersions: Readonly<Record<string, string>>;
   readonly targetExpectedPostRaw?: string;
   readonly targetExpectedPostVersion?: string;
-  readonly aliasEntries?: readonly { readonly oldRef: string; readonly kind: "merged" | "archived"; readonly targetRef?: string; readonly archiveId: string }[];
   readonly reason: string;
   readonly evidence: readonly MemoryEvidenceAuditRef[];
   readonly startedAt: number;
@@ -355,7 +342,6 @@ interface MaintenanceState {
   readonly nextRetryAt: number | null;
   readonly lastNormalChangeAt: number | null;
   readonly recheckStates: Record<string, MemoryRecheckState>;
-  readonly refAliases: Record<string, RefAliasEntry>;
   readonly inflightOps: Record<string, InflightConsolidationOp>;
 }
 
@@ -363,8 +349,6 @@ const MAINT_DIR = "memory-maintenance";
 const STATE_FILE = "state.json";
 const RUNS_FILE = "runs.jsonl";
 const CHANGES_FILE = "changes.jsonl";
-const ARCHIVES_DIR = "archives";
-const ARCHIVE_ID_PATTERN = /^arc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_REASON_LENGTH = 300;
 const MAX_ID_LENGTH = 128;
 
@@ -379,7 +363,7 @@ const evidenceItemSchema = z.object({
   id: z.string().trim().min(1).max(MAX_ID_LENGTH),
   kind: z.enum(["file", "objective", "conversation", "taskforce", "memory", "other"]),
   locator: z.string().min(1).max(300),
-  refs: z.array(z.string().min(5).max(160)).min(1).max(64),
+  refs: z.array(z.string().min(5).max(160)).min(1).max(MAX_MEMORY_ENTRIES),
 }).strict();
 
 function emptyCounts(inspected = 0): MemoryConsolidationRunCounts {
@@ -387,7 +371,7 @@ function emptyCounts(inspected = 0): MemoryConsolidationRunCounts {
     inspected,
     updated: 0,
     merged: 0,
-    archived: 0,
+    deleted: 0,
     verified: 0,
     unconfirmed: 0,
     kept: 0,
@@ -395,6 +379,22 @@ function emptyCounts(inspected = 0): MemoryConsolidationRunCounts {
     deduplicated: 0,
     errors: 0,
   };
+}
+
+function sanitizeFailureDiagnostic(text: string | undefined, maxLength: number): string | undefined {
+  if (text === undefined || !text.trim()) return undefined;
+  const masked = maskMemorySecrets(maskSensitiveInfo(text));
+  const clipped = masked.length > maxLength ? `${masked.slice(0, maxLength - 1)}…` : masked;
+  return looksSecret(clipped) ? "[redacted_secret]" : clipped;
+}
+
+function sanitizeSchemaIssues(issues: readonly string[] | undefined): readonly string[] | undefined {
+  if (!issues?.length) return undefined;
+  const sanitized = issues
+    .slice(0, MEMORY_CONSOLIDATION_MAX_FAILURE_SCHEMA_ISSUES)
+    .map((issue) => sanitizeFailureDiagnostic(issue, MAX_FAILURE_SCHEMA_ISSUE_LENGTH))
+    .filter((issue): issue is string => issue !== undefined);
+  return sanitized.length > 0 ? sanitized : undefined;
 }
 
 function refOf(branch: MemoryBranch, topic: string, slug: string): string {
@@ -451,7 +451,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
   const stateFileFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), STATE_FILE);
   const runsFileFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), RUNS_FILE);
   const changesFileFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), CHANGES_FILE);
-  const archivesDirFor = (commodoreId: string) => path.join(maintRootFor(commodoreId), ARCHIVES_DIR);
 
   const memoryFileOf = (commodoreId: string, ref: string) => {
     const { branch, topic, slug } = parseMemoryRef(ref);
@@ -475,7 +474,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         nextRetryAt: typeof parsed.nextRetryAt === "number" ? parsed.nextRetryAt : null,
         lastNormalChangeAt: typeof parsed.lastNormalChangeAt === "number" ? parsed.lastNormalChangeAt : null,
         recheckStates: parsed.recheckStates && typeof parsed.recheckStates === "object" ? { ...parsed.recheckStates } : {},
-        refAliases: parsed.refAliases && typeof parsed.refAliases === "object" ? { ...parsed.refAliases } : {},
         inflightOps: parsed.inflightOps && typeof parsed.inflightOps === "object" ? { ...parsed.inflightOps } : {},
       };
     }
@@ -489,7 +487,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       nextRetryAt: null,
       lastNormalChangeAt: null,
       recheckStates: {},
-      refAliases: {},
       inflightOps: {},
     };
     if (createIfMissing) saveState(commodoreId, initial);
@@ -509,32 +506,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     writeFile(file, JSON.stringify(state));
-  };
-
-  const readArchiveSnapshot = (commodoreId: string, archiveId: string): MemoryArchiveSnapshot => {
-    if (!ARCHIVE_ID_PATTERN.test(archiveId)) throw new CommodoreStoreError("invalid_ref");
-    const root = maintRootFor(commodoreId);
-    const file = path.join(archivesDirFor(commodoreId), `${archiveId}.json`);
-    const snapshot = readContainedJson<MemoryArchiveSnapshot>(root, file);
-    if (!snapshot || snapshot.archiveId !== archiveId || typeof snapshot.raw !== "string") {
-      throw new CommodoreStoreError("unknown_archive");
-    }
-    return snapshot;
-  };
-
-  const writeArchiveSnapshot = (
-    commodoreId: string,
-    input: Omit<MemoryArchiveSnapshot, "archiveId" | "relativePath">,
-  ): MemoryArchiveSnapshot => {
-    const root = maintRootFor(commodoreId);
-    const archivesDir = archivesDirFor(commodoreId);
-    prepareMemoryDirectory(root, [archivesDir]);
-    const archiveId = `arc_${randomUUID()}`;
-    const relativePath = `${ARCHIVES_DIR}/${archiveId}.json`;
-    const file = path.join(archivesDir, `${archiveId}.json`);
-    const snapshot: MemoryArchiveSnapshot = { archiveId, relativePath, ...input };
-    writeFile(file, JSON.stringify(snapshot));
-    return snapshot;
   };
 
   const readDiskRaw = (commodoreId: string, ref: string): string | null => {
@@ -663,8 +634,13 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const state = readState(commodoreId, true);
     const existing = state.pendingChanges[normalized];
     const nextPending: PendingNormalChange = existing
-      ? { firstChangedAt: existing.firstChangedAt, lastChangedAt: at, lastChange: change }
-      : { firstChangedAt: at, lastChangedAt: at, lastChange: change };
+      ? {
+          firstChangedAt: existing.firstChangedAt,
+          lastChangedAt: at,
+          firstChange: existing.firstChange ?? existing.lastChange,
+          lastChange: change,
+        }
+      : { firstChangedAt: at, lastChangedAt: at, firstChange: change, lastChange: change };
     const nextRecheck = { ...state.recheckStates };
     delete nextRecheck[normalized];
     saveState(commodoreId, {
@@ -686,16 +662,18 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const state = reconcileInflightOps(commodoreId, readState(commodoreId, true)).state;
     const records = options.memory.inspectAll(commodoreId);
     const pendingChangedRefs = Object.keys(state.pendingChanges).sort();
+    const pendingAddedCount = Object.values(state.pendingChanges).filter(
+      (meta) => (meta.firstChange ?? meta.lastChange) === "save" && meta.lastChange !== "delete",
+    ).length;
 
-    let protectedSkippedCount = 0;
     let staleRecheckCount = 0;
 
-    // dirty/stale이 속한 (branch, topic)을 수집해 동일 주제 비보호 peer도 함께 노출한다.
+    // dirty/stale이 속한 (branch, topic)을 수집해 우선순위 표식에 반영한다.
     const touchedTopics = new Set<string>();
     for (const dirtyRef of pendingChangedRefs) {
       try {
         const parsed = parseMemoryRef(dirtyRef);
-        if (parsed.branch !== "person") touchedTopics.add(`${parsed.branch}/${parsed.topic}`);
+        touchedTopics.add(`${parsed.branch}/${parsed.topic}`);
       } catch { /* 무시 */ }
     }
 
@@ -704,15 +682,9 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       readonly candidate: MemoryConsolidationCandidate;
     }
 
-    const unprotectedRecords: MemoryStoredRecord[] = [];
     const staleRefs = new Set<string>();
 
     for (const record of records) {
-      if (record.protection.protected) {
-        protectedSkippedCount += 1;
-        continue;
-      }
-      unprotectedRecords.push(record);
       const stale = now - record.entry.verified > MEMORY_STALE_MS;
       const recheck = state.recheckStates[record.entry.ref];
       const inCooldown = recheck !== undefined
@@ -728,7 +700,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     }
 
     const scored: ScoredCandidate[] = [];
-    for (const record of unprotectedRecords) {
+    for (const record of records) {
       const ref = record.entry.ref;
       const stale = now - record.entry.verified > MEMORY_STALE_MS;
       const recheck = state.recheckStates[ref];
@@ -755,13 +727,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         priority = Math.min(priority, 3);
         waitingSince = record.entry.updated;
       }
-      if (reasons.length === 0 && mode === "manual") {
-        reasons.push("manual_review");
+      if (reasons.length === 0) {
+        reasons.push(mode === "manual" ? "manual_review" : "full_sweep");
         priority = 4;
         waitingSince = Math.min(record.entry.verified, record.entry.updated);
       }
-
-      if (reasons.length === 0) continue;
 
       scored.push({
         priority,
@@ -771,7 +741,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           topic: record.entry.topic,
           slug: record.entry.slug,
           version: record.version,
-          protection: record.protection,
           reasons,
           waitingSince,
           updated: record.entry.updated,
@@ -794,10 +763,10 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       baselineAt: state.baselineAt,
       pendingChangedRefs,
       pendingChangedCount: pendingChangedRefs.length,
+      pendingAddedCount,
       staleRecheckCount,
       candidates: scored.slice(0, maxCandidates).map((item) => item.candidate),
       totalEligibleCount: scored.length,
-      protectedSkippedCount,
       lastSuccessAt: state.lastSuccessAt,
       lastAttemptAt: state.lastAttemptAt,
       lastFailureAt: state.lastFailureAt,
@@ -814,10 +783,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     inflight: InflightConsolidationOp,
     at: number,
   ): { readonly state: MaintenanceState; readonly change: MemoryConsolidationChangeRecord; readonly emitted: readonly { readonly change: MemoryChange; readonly ref: string }[] } => {
-    // 선행 아카이브가 모두 온전한지 먼저 확인한다.
-    for (const archiveId of inflight.archiveIds) readArchiveSnapshot(commodoreId, archiveId);
-
-    // 쓰기 전 모든 대상·원본의 CAS와 보호 상태를 먼저 확인한다(사람 수정·보호 전환이 있으면 절대 덮어쓰거나 재활성화하지 않음).
+    // 쓰기 전 모든 대상·원본의 CAS를 먼저 확인한다(사람 수정이 있으면 절대 덮어쓰거나 재활성화하지 않음).
     let needWriteTarget = false;
     const sourcesToUnlink: string[] = [];
 
@@ -826,8 +792,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       if (currentRaw === null) throw new CommodoreStoreError("memory_conflict");
       const currentVersion = memoryContentVersion(currentRaw);
       if (currentVersion === inflight.preVersions[inflight.ref]) {
-        const currentRecord = options.memory.inspect(commodoreId, inflight.ref);
-        if (currentRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
         needWriteTarget = true;
       } else if (currentVersion !== inflight.targetExpectedPostVersion) {
         throw new CommodoreStoreError("memory_conflict");
@@ -842,8 +806,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (currentSourceVersion !== inflight.preVersions[sourceRef]) {
             throw new CommodoreStoreError("memory_conflict");
           }
-          const sourceRecord = options.memory.inspect(commodoreId, sourceRef);
-          if (sourceRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
           sourcesToUnlink.push(sourceRef);
         }
       }
@@ -854,14 +816,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         if (currentVersion !== inflight.preVersions[inflight.ref]) {
           throw new CommodoreStoreError("memory_conflict");
         }
-        const currentRecord = options.memory.inspect(commodoreId, inflight.ref);
-        if (currentRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
         sourcesToUnlink.push(inflight.ref);
       }
     }
 
     const emitted: { readonly change: MemoryChange; readonly ref: string }[] = [];
-    const nextAliases = { ...state.refAliases };
     const postVersion = inflight.op === "delete" ? undefined : inflight.targetExpectedPostVersion;
 
     if (needWriteTarget) {
@@ -879,16 +838,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       emitted.push({ change: "delete", ref: inflight.ref });
     }
 
-    for (const alias of inflight.aliasEntries ?? []) {
-      nextAliases[alias.oldRef] = {
-        kind: alias.kind,
-        ...(alias.targetRef ? { targetRef: alias.targetRef } : {}),
-        archiveId: alias.archiveId,
-        runId: inflight.runId,
-        at,
-      };
-    }
-
     rebuildMemoryIndex(memoryRootFor(commodoreId), writeFile);
 
     const changeRecord: MemoryConsolidationChangeRecord = {
@@ -900,7 +849,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       ...(inflight.sourceRefs ? { sourceRefs: inflight.sourceRefs } : {}),
       reason: inflight.reason,
       evidence: inflight.evidence,
-      archiveIds: inflight.archiveIds,
       preVersions: inflight.preVersions,
       ...(postVersion ? { postVersion } : {}),
       at,
@@ -915,7 +863,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
 
     const nextState: MaintenanceState = {
       ...state,
-      refAliases: nextAliases,
       recheckStates: nextRecheck,
       inflightOps: nextInflight,
     };
@@ -924,8 +871,8 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
   };
 
   /**
-   * 재시작·다음 inspect/apply/resolveRef 진입 시 남아 있는 이전 실행의 in-flight 저널을 자체 정산한다.
-   * - `changes.jsonl`에 이미 커밋된 opKey면 중복 로그를 쓰지 않고 누락된 `refAliases`·`inflightOps` 정리만 맞춘다.
+   * 재시작·다음 inspect/apply 진입 시 남아 있는 이전 실행의 in-flight 저널을 자체 정산한다.
+   * - `changes.jsonl`에 이미 커밋된 opKey면 중복 로그를 쓰지 않고 `recheckStates`·`inflightOps` 정리만 맞춘다.
    * - 아직 미커밋이면 CAS·보호 재검증 후 `recoverInflightOp`로 정산하고, 사람 수정/보호 전환 충돌이면 덮어쓰지 않고
    *   충돌 기록만 남긴 채 저널에서 비운다.
    */
@@ -955,25 +902,13 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     for (const [opKey, inflight] of entries) {
       const alreadyCommitted = committedByOpKey.get(opKey);
       if (alreadyCommitted) {
-        // changes.jsonl append 직후 state.json 저장 전 크래시 — 중복 로그 없이 별칭·재확인 상태·저널만 맞춘다.
-        const nextAliases = { ...state.refAliases };
-        for (const alias of inflight.aliasEntries ?? []) {
-          if (!nextAliases[alias.oldRef] && readDiskRaw(commodoreId, alias.oldRef) === null) {
-            nextAliases[alias.oldRef] = {
-              kind: alias.kind,
-              ...(alias.targetRef ? { targetRef: alias.targetRef } : {}),
-              archiveId: alias.archiveId,
-              runId: inflight.runId,
-              at: alreadyCommitted.at,
-            };
-          }
-        }
+        // changes.jsonl append 직후 state.json 저장 전 크래시 — 중복 로그 없이 재확인 상태·저널만 맞춘다.
         const nextRecheck = { ...state.recheckStates };
         if (inflight.op === "verify" || inflight.op === "delete") delete nextRecheck[inflight.ref];
         for (const sourceRef of inflight.sourceRefs ?? []) delete nextRecheck[sourceRef];
         const nextInflight = { ...state.inflightOps };
         delete nextInflight[opKey];
-        state = { ...state, refAliases: nextAliases, recheckStates: nextRecheck, inflightOps: nextInflight };
+        state = { ...state, recheckStates: nextRecheck, inflightOps: nextInflight };
         saveState(commodoreId, state);
         rebuildMemoryIndex(memoryRootFor(commodoreId), writeFile);
         continue;
@@ -1048,11 +983,29 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const actionResults: MemoryConsolidationActionResult[] = [];
     const mutatedInThisRun = new Set<string>();
     const processedRefs = new Set<string>();
+    const rawHeldReasons: string[] = [];
+
+    const isKnownOp = (op: string | undefined): op is MemoryConsolidationAction["op"] =>
+      op === "merge" || op === "update" || op === "delete" || op === "verify" || op === "keep_unverified" || op === "keep";
+
+    for (const held of plan.heldActions ?? []) {
+      const sanitizedReason = sanitizeFailureDiagnostic(held.reason, MAX_FAILURE_SCHEMA_ISSUE_LENGTH) ?? "invalid_action";
+      counts.held += 1;
+      rawHeldReasons.push(sanitizedReason);
+      actionResults.push({
+        opKey: `${plan.runId}:held:${held.index}`,
+        op: isKnownOp(held.op) ? held.op : "keep",
+        ref: held.ref ?? "",
+        ...(held.sourceRefs?.length ? { sourceRefs: held.sourceRefs } : {}),
+        status: "held",
+        error: sanitizedReason,
+      });
+    }
 
     const incrementForOp = (op: MemoryConsolidationAction["op"]) => {
       if (op === "update") counts.updated += 1;
       else if (op === "merge") counts.merged += 1;
-      else if (op === "delete") counts.archived += 1;
+      else if (op === "delete") counts.deleted += 1;
       else if (op === "verify") counts.verified += 1;
       else if (op === "keep_unverified") counts.unconfirmed += 1;
       else if (op === "keep") counts.kept += 1;
@@ -1086,7 +1039,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           ...(justRecovered.sourceRefs ? { sourceRefs: justRecovered.sourceRefs } : {}),
           status: "applied",
           recovered: true,
-          archiveIds: justRecovered.archiveIds,
           ...(justRecovered.postVersion ? { postVersion: justRecovered.postVersion } : {}),
         });
         continue;
@@ -1110,7 +1062,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           ref: alreadyCommitted.ref,
           ...(alreadyCommitted.sourceRefs ? { sourceRefs: alreadyCommitted.sourceRefs } : {}),
           status: "deduplicated",
-          archiveIds: alreadyCommitted.archiveIds,
           ...(alreadyCommitted.postVersion ? { postVersion: alreadyCommitted.postVersion } : {}),
         });
         continue;
@@ -1154,7 +1105,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             ref: primaryRef,
             reason,
             evidence,
-            archiveIds: [],
             preVersions: { [primaryRef]: current.version },
             at,
           };
@@ -1175,9 +1125,8 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           const expectedVersion = candidateVersions.get(primaryRef);
           if (!expectedVersion) throw new CommodoreStoreError("candidate_not_in_plan");
           if (mutatedInThisRun.has(primaryRef)) throw new CommodoreStoreError("memory_conflict");
-          const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], true);
+          const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], false);
           const current = options.memory.inspect(commodoreId, primaryRef);
-          if (current.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
           const updatedEntry: MemoryEntry = { ...current.entry, verified: at };
@@ -1189,7 +1138,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             opKey,
             op: "verify",
             ref: primaryRef,
-            archiveIds: [],
             preVersions: { [primaryRef]: current.version },
             targetExpectedPostRaw: postRaw,
             targetExpectedPostVersion: postVersion,
@@ -1211,7 +1159,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             ref: primaryRef,
             reason,
             evidence,
-            archiveIds: [],
             preVersions: { [primaryRef]: current.version },
             postVersion,
             at,
@@ -1243,12 +1190,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (!Object.values(patch).some((value) => value !== undefined)) {
             throw new CommodoreStoreError("invalid_request");
           }
-          const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], true);
+          const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], false);
           const current = options.memory.inspect(commodoreId, primaryRef);
-          if (current.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
-          // 정리 수정은 confirmVerified: true + 근거가 있을 때만 verified를 올린다.
+          // 정리 수정은 confirmVerified: true일 때만 verified를 올린다.
           const updatedEntry: MemoryEntry = {
             ...current.entry,
             ...(patch.title !== undefined ? { title: patch.title } : {}),
@@ -1258,33 +1204,14 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             updated: at,
             verified: action.confirmVerified === true ? at : current.entry.verified,
           };
-          // 패치된 내용이 사람 발언 귀속을 새로 삽입하는 것도 막는다.
-          if (classifyMemoryProtection(updatedEntry).protected) {
-            throw new CommodoreStoreError("memory_protected");
-          }
           const postRaw = serializeMemoryEntry(updatedEntry);
           const postVersion = memoryContentVersion(postRaw);
-
-          // 적용 전 원본 스냅샷을 먼저 원자적으로 보관한다.
-          const archive = writeArchiveSnapshot(commodoreId, {
-            runId: plan.runId,
-            opKey,
-            kind: "update",
-            ref: primaryRef,
-            version: current.version,
-            raw: current.raw,
-            entry: current.entry,
-            reason,
-            evidence,
-            archivedAt: at,
-          });
 
           const inflight: InflightConsolidationOp = {
             runId: plan.runId,
             opKey,
             op: "update",
             ref: primaryRef,
-            archiveIds: [archive.archiveId],
             preVersions: { [primaryRef]: current.version },
             targetExpectedPostRaw: postRaw,
             targetExpectedPostVersion: postVersion,
@@ -1307,7 +1234,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             ref: primaryRef,
             reason,
             evidence,
-            archiveIds: [archive.archiveId],
             preVersions: { [primaryRef]: current.version },
             postVersion,
             at,
@@ -1332,7 +1258,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             op: "update",
             ref: primaryRef,
             status: "applied",
-            archiveIds: [archive.archiveId],
             preVersion: current.version,
             postVersion,
           });
@@ -1343,34 +1268,16 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           const expectedVersion = candidateVersions.get(primaryRef);
           if (!expectedVersion) throw new CommodoreStoreError("candidate_not_in_plan");
           if (mutatedInThisRun.has(primaryRef)) throw new CommodoreStoreError("memory_conflict");
-          const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], true);
+          const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], false);
           const current = options.memory.inspect(commodoreId, primaryRef);
-          if (current.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
-          // 영구 삭제 금지 — 먼저 복구 가능한 원본 스냅샷을 안전하게 보관한다.
-          const archive = writeArchiveSnapshot(commodoreId, {
-            runId: plan.runId,
-            opKey,
-            kind: "delete",
-            ref: primaryRef,
-            version: current.version,
-            raw: current.raw,
-            entry: current.entry,
-            reason,
-            evidence,
-            archivedAt: at,
-          });
-
-          const aliasEntries = [{ oldRef: primaryRef, kind: "archived" as const, archiveId: archive.archiveId }];
           const inflight: InflightConsolidationOp = {
             runId: plan.runId,
             opKey,
             op: "delete",
             ref: primaryRef,
-            archiveIds: [archive.archiveId],
             preVersions: { [primaryRef]: current.version },
-            aliasEntries,
             reason,
             evidence,
             startedAt: at,
@@ -1390,7 +1297,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             ref: primaryRef,
             reason,
             evidence,
-            archiveIds: [archive.archiveId],
             preVersions: { [primaryRef]: current.version },
             at,
           };
@@ -1403,10 +1309,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           delete nextRecheck[primaryRef];
           const nextState: MaintenanceState = {
             ...state,
-            refAliases: {
-              ...state.refAliases,
-              [primaryRef]: { kind: "archived", archiveId: archive.archiveId, runId: plan.runId, at },
-            },
             recheckStates: nextRecheck,
             inflightOps: nextInflight,
           };
@@ -1414,7 +1316,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           state = nextState;
           options.emitMemoryChange?.(commodoreId, "delete", primaryRef);
 
-          counts.archived += 1;
+          counts.deleted += 1;
           mutatedInThisRun.add(primaryRef);
           processedRefs.add(primaryRef);
           actionResults.push({
@@ -1422,7 +1324,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             op: "delete",
             ref: primaryRef,
             status: "applied",
-            archiveIds: [archive.archiveId],
             preVersion: current.version,
           });
           continue;
@@ -1439,16 +1340,14 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (mutatedInThisRun.has(ref)) throw new CommodoreStoreError("memory_conflict");
         }
         const patch = validatePatch(action.patch);
-        const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, allInvolvedRefs, true);
+        const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, allInvolvedRefs, false);
 
         const targetRecord = options.memory.inspect(commodoreId, primaryRef);
-        if (targetRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
         if (targetRecord.version !== candidateVersions.get(primaryRef)) throw new CommodoreStoreError("memory_conflict");
 
         const sourceRecords: MemoryStoredRecord[] = [];
         for (const sourceRef of normalizedSources) {
           const sourceRecord = options.memory.inspect(commodoreId, sourceRef);
-          if (sourceRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (sourceRecord.version !== candidateVersions.get(sourceRef)) throw new CommodoreStoreError("memory_conflict");
           sourceRecords.push(sourceRecord);
         }
@@ -1468,55 +1367,17 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           sources: mergedSources,
           links: mergedLinks,
           updated: at,
-          // 단순 병합은 확인이 아니다 — confirmVerified: true + 근거일 때만 갱신, 아니면 보수적 min(verified) 유지.
+          // 단순 병합은 확인이 아니다 — confirmVerified: true일 때만 갱신, 아니면 보수적 min(verified) 유지.
           verified: action.confirmVerified === true ? at : minVerified,
         };
-        if (classifyMemoryProtection(mergedEntry).protected) {
-          throw new CommodoreStoreError("memory_protected");
-        }
 
         const postRaw = serializeMemoryEntry(mergedEntry);
         const postVersion = memoryContentVersion(postRaw);
 
-        // 대표 대상의 변경 전 원본 + 병합되는 모든 원본 스냅샷을 먼저 보관한다.
-        const targetArchive = writeArchiveSnapshot(commodoreId, {
-          runId: plan.runId,
-          opKey,
-          kind: "merge_target",
-          ref: primaryRef,
-          version: targetRecord.version,
-          raw: targetRecord.raw,
-          entry: targetRecord.entry,
-          reason,
-          evidence,
-          archivedAt: at,
-        });
-        const sourceArchives = sourceRecords.map((sourceRecord) =>
-          writeArchiveSnapshot(commodoreId, {
-            runId: plan.runId,
-            opKey,
-            kind: "merge_source",
-            ref: sourceRecord.entry.ref,
-            targetRef: primaryRef,
-            version: sourceRecord.version,
-            raw: sourceRecord.raw,
-            entry: sourceRecord.entry,
-            reason,
-            evidence,
-            archivedAt: at,
-          }));
-
-        const archiveIds = [targetArchive.archiveId, ...sourceArchives.map((a) => a.archiveId)];
         const preVersions: Record<string, string> = {
           [primaryRef]: targetRecord.version,
           ...Object.fromEntries(sourceRecords.map((r) => [r.entry.ref, r.version] as const)),
         };
-        const aliasEntries = sourceArchives.map((archive) => ({
-          oldRef: archive.ref,
-          kind: "merged" as const,
-          targetRef: primaryRef,
-          archiveId: archive.archiveId,
-        }));
 
         const inflight: InflightConsolidationOp = {
           runId: plan.runId,
@@ -1524,11 +1385,9 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           op: "merge",
           ref: primaryRef,
           sourceRefs: normalizedSources,
-          archiveIds,
           preVersions,
           targetExpectedPostRaw: postRaw,
           targetExpectedPostVersion: postVersion,
-          aliasEntries,
           reason,
           evidence,
           startedAt: at,
@@ -1550,7 +1409,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           sourceRefs: normalizedSources,
           reason,
           evidence,
-          archiveIds,
           preVersions,
           postVersion,
           at,
@@ -1562,18 +1420,8 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         delete nextInflight[opKey];
         const nextRecheck = { ...state.recheckStates };
         if (action.confirmVerified === true) delete nextRecheck[primaryRef];
-        const nextAliases = { ...state.refAliases };
-        for (const alias of aliasEntries) {
-          delete nextRecheck[alias.oldRef];
-          nextAliases[alias.oldRef] = {
-            kind: "merged",
-            targetRef: primaryRef,
-            archiveId: alias.archiveId,
-            runId: plan.runId,
-            at,
-          };
-        }
-        const nextState: MaintenanceState = { ...state, refAliases: nextAliases, recheckStates: nextRecheck, inflightOps: nextInflight };
+        for (const sourceRef of normalizedSources) delete nextRecheck[sourceRef];
+        const nextState: MaintenanceState = { ...state, recheckStates: nextRecheck, inflightOps: nextInflight };
         saveState(commodoreId, nextState);
         state = nextState;
 
@@ -1591,7 +1439,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           ref: primaryRef,
           sourceRefs: normalizedSources,
           status: "applied",
-          archiveIds,
           preVersion: targetRecord.version,
           postVersion,
         });
@@ -1622,13 +1469,14 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     }
 
     const finishedAt = options.now();
-    const succeededCount = counts.updated + counts.merged + counts.archived + counts.verified + counts.unconfirmed + counts.kept + counts.deduplicated + counts.held;
+    const succeededCount = counts.updated + counts.merged + counts.deleted + counts.verified + counts.unconfirmed + counts.kept + counts.deduplicated + counts.held;
     const outcome: "ok" | "partial" | "error" = counts.errors === 0
       ? "ok"
       : succeededCount > 0
         ? "partial"
         : "error";
 
+    const heldReasons = sanitizeSchemaIssues(rawHeldReasons);
     const runRecord: MemoryConsolidationRunRecord = {
       runId: plan.runId,
       trigger: plan.trigger,
@@ -1636,10 +1484,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       finishedAt,
       outcome,
       counts,
+      ...(heldReasons ? { heldReasons } : {}),
     };
     appendContainedJsonl(maintRootFor(commodoreId), runsFileFor(commodoreId), runRecord);
 
-    // pendingChanges 정리: 실행 시작(startedAt) 이후 새로 바뀐 ref는 남기고, 처리된(또는 ok 시 시작 전 삭제·보호된) ref만 비운다.
+    // pendingChanges 정리: 실행 시작(startedAt) 이후 새로 바뀐 ref는 남기고, 처리된(또는 ok 시 시작 전 삭제된) ref만 비운다.
     const nextPending = { ...state.pendingChanges };
     for (const [ref, meta] of Object.entries(nextPending)) {
       if (meta.lastChangedAt > plan.startedAt) continue;
@@ -1647,14 +1496,8 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         delete nextPending[ref];
         continue;
       }
-      if (outcome === "ok") {
-        if (readDiskRaw(commodoreId, ref) === null) {
-          delete nextPending[ref];
-          continue;
-        }
-        try {
-          if (options.memory.inspect(commodoreId, ref).protection.protected) delete nextPending[ref];
-        } catch { /* 건너뛴다 */ }
+      if (outcome === "ok" && readDiskRaw(commodoreId, ref) === null) {
+        delete nextPending[ref];
       }
     }
 
@@ -1696,6 +1539,10 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const state = readState(commodoreId, true);
     const consecutiveFailures = state.consecutiveFailures + 1;
     const counts: MemoryConsolidationRunCounts = { ...emptyCounts(0), ...input.counts, errors: Math.max(1, input.counts?.errors ?? 1) };
+    const errorDetail = sanitizeFailureDiagnostic(input.errorDetail, MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL);
+    const resultDetail = sanitizeFailureDiagnostic(input.resultDetail, MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL);
+    const rawOutput = sanitizeFailureDiagnostic(input.rawOutput, MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT);
+    const schemaIssues = sanitizeSchemaIssues(input.schemaIssues);
     const runRecord: MemoryConsolidationRunRecord = {
       runId: input.runId,
       trigger: input.trigger,
@@ -1704,6 +1551,10 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       outcome: "error",
       counts,
       error: input.error.slice(0, 128),
+      ...(errorDetail ? { errorDetail } : {}),
+      ...(resultDetail ? { resultDetail } : {}),
+      ...(rawOutput ? { rawOutput } : {}),
+      ...(schemaIssues ? { schemaIssues } : {}),
     };
     appendContainedJsonl(maintRootFor(commodoreId), runsFileFor(commodoreId), runRecord);
     saveState(commodoreId, {
@@ -1738,152 +1589,12 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     return runRecord;
   };
 
-  const restoreArchive: CommodoreMemoryConsolidation["restoreArchive"] = (commodoreId, archiveId, restoreOptions) => {
-    const snapshot = readArchiveSnapshot(commodoreId, archiveId);
-    const normalizedRef = normalizeRef(snapshot.ref);
-    const at = options.now();
-    const reason = validateReason(restoreOptions?.reason ?? `Restore archived snapshot ${archiveId}`);
-    const state = readState(commodoreId, true);
-
-    if (snapshot.kind === "delete" || snapshot.kind === "merge_source") {
-      if (readDiskRaw(commodoreId, normalizedRef) !== null) {
-        throw new CommodoreStoreError("memory_conflict");
-      }
-      if (options.memory.list(commodoreId).length >= MAX_MEMORY_ENTRIES) {
-        throw new CommodoreStoreError("too_many_memories");
-      }
-      writeDiskRaw(commodoreId, normalizedRef, snapshot.raw);
-      rebuildMemoryIndex(memoryRootFor(commodoreId), writeFile);
-
-      const nextAliases = { ...state.refAliases };
-      if (nextAliases[normalizedRef]?.archiveId === archiveId) delete nextAliases[normalizedRef];
-      saveState(commodoreId, { ...state, refAliases: nextAliases });
-
-      const restoredVersion = memoryContentVersion(snapshot.raw);
-      const changeRecord: MemoryConsolidationChangeRecord = {
-        changeId: `chg_${randomUUID()}`,
-        runId: `restore_${randomUUID()}`,
-        opKey: `restore:${archiveId}:${at}`,
-        kind: "restore",
-        ref: normalizedRef,
-        reason,
-        evidence: [{ id: archiveId, kind: "memory", locator: snapshot.relativePath }],
-        archiveIds: [archiveId],
-        preVersions: {},
-        postVersion: restoredVersion,
-        at,
-      };
-      appendContainedJsonl(maintRootFor(commodoreId), changesFileFor(commodoreId), changeRecord);
-      options.emitMemoryChange?.(commodoreId, "save", normalizedRef);
-      return {
-        archiveId,
-        ref: normalizedRef,
-        restoredVersion,
-        entry: options.memory.read(commodoreId, normalizedRef),
-      };
-    }
-
-    // update / merge_target 복원: 정리 직후 버전(postVersion)이 그대로일 때만 복원(이후 사람이 수정했으면 자동 덮어쓰기 중단).
-    const changes = listAllChanges(commodoreId);
-    const originChange = [...changes].reverse().find((item) => item.archiveIds.includes(archiveId));
-    if (!originChange?.postVersion) throw new CommodoreStoreError("memory_conflict");
-    const currentRaw = readDiskRaw(commodoreId, normalizedRef);
-    if (currentRaw === null) throw new CommodoreStoreError("memory_conflict");
-    const currentVersion = memoryContentVersion(currentRaw);
-    if (currentVersion !== originChange.postVersion) {
-      throw new CommodoreStoreError("memory_conflict");
-    }
-
-    writeDiskRaw(commodoreId, normalizedRef, snapshot.raw);
-    rebuildMemoryIndex(memoryRootFor(commodoreId), writeFile);
-
-    const restoredVersion = memoryContentVersion(snapshot.raw);
-    const changeRecord: MemoryConsolidationChangeRecord = {
-      changeId: `chg_${randomUUID()}`,
-      runId: `restore_${randomUUID()}`,
-      opKey: `restore:${archiveId}:${at}`,
-      kind: "restore",
-      ref: normalizedRef,
-      reason,
-      evidence: [{ id: archiveId, kind: "memory", locator: snapshot.relativePath }],
-      archiveIds: [archiveId],
-      preVersions: { [normalizedRef]: currentVersion },
-      postVersion: restoredVersion,
-      at,
-    };
-    appendContainedJsonl(maintRootFor(commodoreId), changesFileFor(commodoreId), changeRecord);
-    options.emitMemoryChange?.(commodoreId, "update", normalizedRef);
-    return {
-      archiveId,
-      ref: normalizedRef,
-      restoredVersion,
-      entry: options.memory.read(commodoreId, normalizedRef),
-    };
-  };
-
-  const resolveRef: CommodoreMemoryConsolidation["resolveRef"] = (commodoreId, ref) => {
-    const normalizedRef = normalizeRef(ref);
-    const currentState = reconcileInflightOps(commodoreId, readState(commodoreId, false)).state;
-    try {
-      const record = options.memory.inspect(commodoreId, normalizedRef);
-      const changes = listAllChanges(commodoreId);
-      const latestChange = [...changes].reverse().find((item) =>
-        item.ref === normalizedRef && (item.kind === "update" || item.kind === "merge" || item.kind === "restore"));
-      const lastArchiveId = latestChange
-        && (latestChange.kind === "update" || latestChange.kind === "merge")
-        && latestChange.postVersion === record.version
-        ? latestChange.archiveIds[0]
-        : undefined;
-      return {
-        status: "active",
-        ref: normalizedRef,
-        record,
-        ...(lastArchiveId ? { lastArchiveId } : {}),
-      };
-    } catch (error) {
-      if (!(error instanceof CommodoreStoreError) || error.code !== "unknown_memory") throw error;
-    }
-
-    const state = currentState;
-    const directAlias = state.refAliases[normalizedRef];
-    if (!directAlias) return { status: "missing", ref: normalizedRef };
-
-    const archive = readArchiveSnapshot(commodoreId, directAlias.archiveId);
-    if (directAlias.kind === "archived") {
-      return { status: "archived", ref: normalizedRef, archiveId: directAlias.archiveId, archive };
-    }
-
-    // 병합 체인(A -> B -> C)을 순환 없이 끝까지 추적한다.
-    let targetRef = directAlias.targetRef!;
-    const visited = new Set<string>([normalizedRef]);
-    while (!visited.has(targetRef)) {
-      visited.add(targetRef);
-      const next = state.refAliases[targetRef];
-      if (!next || next.kind !== "merged" || !next.targetRef) break;
-      targetRef = next.targetRef;
-    }
-
-    let targetRecord: MemoryStoredRecord | undefined;
-    try { targetRecord = options.memory.inspect(commodoreId, targetRef); } catch { targetRecord = undefined; }
-    return {
-      status: "merged",
-      ref: normalizedRef,
-      targetRef,
-      ...(targetRecord ? { targetRecord } : {}),
-      archiveId: directAlias.archiveId,
-      archive,
-    };
-  };
-
   return {
     recordNormalChange,
     inspectCandidates,
     applyPlan,
     recordRunFailure,
     recordRunDeferred,
-    restoreArchive,
-    resolveRef,
-    readArchive: readArchiveSnapshot,
     listRuns(commodoreId, limit = 50) {
       const runs = listAllRuns(commodoreId);
       return runs.slice(Math.max(0, runs.length - Math.max(1, limit)));

@@ -30,16 +30,10 @@ export const MAX_MEMORY_BODY = 1_500;
 /** 턴마다 싣는 인덱스의 상한(UTF-8 바이트) — 넘으면 키만 남기고, 그래도 넘으면 갈래 요약으로 줄인다. */
 export const MAX_MEMORY_INDEX_PROMPT = 4 * 1024;
 
-export interface MemoryProtection {
-  readonly protected: boolean;
-  readonly reason?: "person_branch" | "unknown_source";
-}
-
 export interface MemoryStoredRecord {
   readonly entry: MemoryEntry;
   readonly raw: string;
   readonly version: string;
-  readonly protection: MemoryProtection;
 }
 
 export interface MemoryListFilter {
@@ -84,9 +78,9 @@ export interface CommodoreMemory {
   list(commodoreId: string, filter?: MemoryListFilter): readonly MemoryEntry[];
   /** 없으면 `unknown_memory`, 이름이 규칙 밖이면 `invalid_ref`. */
   read(commodoreId: string, ref: string): MemoryEntry;
-  /** 디스크 원문·다이제스트 버전·출처·보호 판정까지 함께 읽는다. */
+  /** 디스크 원문·다이제스트 버전·출처를 함께 읽는다. */
   inspect(commodoreId: string, ref: string): MemoryStoredRecord;
-  /** 전체 항목의 원문·버전·출처·보호 판정을 읽는다. */
+  /** 전체 항목의 원문·버전·출처를 읽는다. */
   inspectAll(commodoreId: string, filter?: MemoryListFilter): readonly MemoryStoredRecord[];
   save(commodoreId: string, input: MemorySaveInput): MemoryEntry;
   /** 새 사령관으로 선택한 기억을 복사한다. 이관은 재검증이 아니므로 원래 시각을 보존한다. */
@@ -120,8 +114,20 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/i,
 ];
 
+const PEM_PRIVATE_KEY_BLOCK = /-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
+
 export function looksSecret(text: string): boolean {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** `looksSecret`가 탐지하는 토큰·키 패턴을 원문에서 `[redacted]`로 가린다. */
+export function maskMemorySecrets(text: string): string {
+  let masked = text.replace(PEM_PRIVATE_KEY_BLOCK, "[redacted]");
+  for (const pattern of SECRET_PATTERNS) {
+    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+    masked = masked.replace(new RegExp(pattern.source, flags), "[redacted]");
+  }
+  return masked;
 }
 
 /** 디스크 원문 바이트 기준 CAS 버전 다이제스트. */
@@ -138,13 +144,6 @@ export function isSafeMemoryLocator(locator: string): boolean {
   if (trimmed.split(/[\\/]/).some((segment) => segment === "..")) return false;
   if (looksSecret(trimmed)) return false;
   return true;
-}
-
-/** 정리 세션에 넘기기 전과 쓰기 직전에 강제한다. 다른 갈래에 인용된 사람의 말은 세션이 문맥을 보고 보존한다. */
-export function classifyMemoryProtection(entry: Pick<MemoryEntry, "branch" | "sources" | "why">): MemoryProtection {
-  if (entry.branch === "person") return { protected: true, reason: "person_branch" };
-  if (!entry.sources.length && !entry.why.trim()) return { protected: true, reason: "unknown_source" };
-  return { protected: false };
 }
 
 /** ref 를 갈래·주제·slug 로 — 규칙 밖이면 `invalid_ref`. 디렉터리 이름은 NFC 로 맞춘다. */
@@ -375,7 +374,7 @@ export function rebuildMemoryIndex(
   return rendered;
 }
 
-/** 사령관 `memory/` 트리를 읽어 원문·버전·출처·보호 판정과 함께 갈래·주제·제목 순으로 정렬한다. */
+/** 사령관 `memory/` 트리를 읽어 원문·버전·출처와 함께 갈래·주제·제목 순으로 정렬한다. */
 export function listMemoryStoredRecords(root: string): MemoryStoredRecord[] {
   if (!isRealDir(root)) return [];
   const records: MemoryStoredRecord[] = [];
@@ -481,12 +480,10 @@ export function parseMemoryStoredRecord(raw: string, branch: MemoryBranch, topic
     links: parsed.data.links.filter((link) => { try { parseMemoryRef(link); return true; } catch { return false; } }),
     created: Date.parse(parsed.data.created), updated: Date.parse(parsed.data.updated), verified: Date.parse(parsed.data.verified),
   };
-  const protection = classifyMemoryProtection(entry);
   return {
     entry,
     raw,
     version: memoryContentVersion(raw),
-    protection,
   };
 }
 
