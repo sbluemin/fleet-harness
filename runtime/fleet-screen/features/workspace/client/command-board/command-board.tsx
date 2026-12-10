@@ -274,6 +274,212 @@ function useCommandBoardScrollMemory(
   }, [scrollKey, scrollerRef, serverStore]);
 }
 
+const EXIT_MOTION_FALLBACK_MS = 180;
+const PACKET_EXIT_MOTION_MS = 170;
+const CARD_FLIP_DURATION_MS = 240;
+const CARD_FLIP_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
+const CARD_SETTLE_FALLBACK_MS = 280;
+const COUNT_BUMP_FALLBACK_MS = 280;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function supportsCssExitMotion(): boolean {
+  return typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.animate === "function";
+}
+
+/**
+ * 팝오버·메뉴·보관함·결정 패킷·토스트의 열림/닫힘 생명주기를 통일한다.
+ * 닫힘 시 즉시 언마운트하지 않고 `.is-closing` + `data-motion-state="closing"`을 유지한 뒤
+ * 닫힘 애니메이션 완료(`onAnimationEnd`) 또는 안전 타이머로 언마운트한다.
+ */
+function usePresenceMotion(open: boolean, fallbackMs = EXIT_MOTION_FALLBACK_MS): {
+  readonly mounted: boolean;
+  readonly closing: boolean;
+  readonly motionState: "open" | "closing";
+  readonly finishClosing: () => void;
+} {
+  const [mounted, setMounted] = useState(open);
+  const canAnimate = supportsCssExitMotion();
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return undefined;
+    }
+    if (!mounted) return undefined;
+    if (!canAnimate) {
+      setMounted(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setMounted(false);
+    }, fallbackMs);
+    return () => clearTimeout(timer);
+  }, [canAnimate, fallbackMs, mounted, open]);
+
+  const finishClosing = useCallback(() => {
+    if (!open) setMounted(false);
+  }, [open]);
+
+  const effectiveMounted = open || (canAnimate && mounted);
+  const effectiveClosing = !open && effectiveMounted;
+  return {
+    mounted: effectiveMounted,
+    closing: effectiveClosing,
+    motionState: effectiveClosing ? "closing" : "open",
+    finishClosing,
+  };
+}
+
+function AnimatedColumnCount({ value }: { readonly value: number }) {
+  const prevRef = useRef(value);
+  const [bumpNonce, setBumpNonce] = useState(0);
+
+  useEffect(() => {
+    if (prevRef.current !== value) {
+      prevRef.current = value;
+      setBumpNonce((n) => n + 1);
+    }
+  }, [value]);
+
+  useEffect(() => {
+    if (bumpNonce === 0) return undefined;
+    const timer = setTimeout(() => setBumpNonce(0), COUNT_BUMP_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [bumpNonce]);
+
+  return (
+    <span
+      key={bumpNonce}
+      className={`command-board-col-count${bumpNonce > 0 ? " is-bumped" : ""}`}
+      onAnimationEnd={() => setBumpNonce(0)}
+    >
+      {value}
+    </span>
+  );
+}
+
+interface CardRectSnapshot {
+  readonly left: number;
+  readonly top: number;
+}
+
+/**
+ * 열 이동·순서 변경·필터 전환 시 `[data-command-board-card]`의 이전/이후 위치 차이를 계산해
+ * Web Animations API FLIP 이동을 적용한다. `prefers-reduced-motion: reduce`에서는 건너뛴다.
+ */
+function useCardFlipMotion(
+  stageRef: RefObject<HTMLElement | null>,
+  viewMode: string,
+  signature: string,
+): void {
+  const prevViewRef = useRef<string>(viewMode);
+  const prevRectsRef = useRef<Map<string, CardRectSnapshot>>(new Map());
+  const activeAnimsRef = useRef<Map<string, Animation>>(new Map());
+
+  const captureRects = useCallback((root: HTMLElement): Map<string, CardRectSnapshot> => {
+    const rects = new Map<string, CardRectSnapshot>();
+    const stageRect = root.getBoundingClientRect();
+    for (const el of root.querySelectorAll<HTMLElement>("[data-command-board-card]")) {
+      const id = el.dataset.commandBoardCard;
+      if (!id) continue;
+      const rect = el.getBoundingClientRect();
+      rects.set(id, { left: rect.left - stageRect.left, top: rect.top - stageRect.top });
+    }
+    return rects;
+  }, []);
+
+  useEffect(() => {
+    const root = stageRef.current;
+    if (!root) return undefined;
+    let raf = 0;
+    const onScroll = () => {
+      if (activeAnimsRef.current.size > 0) return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        if (activeAnimsRef.current.size === 0 && stageRef.current) {
+          prevRectsRef.current = captureRects(stageRef.current);
+        }
+      });
+    };
+    root.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    return () => {
+      cancelAnimationFrame(raf);
+      root.removeEventListener("scroll", onScroll, true);
+    };
+  }, [captureRects, stageRef]);
+
+  useLayoutEffect(() => {
+    const root = stageRef.current;
+    if (!root) return;
+
+    const sameView = prevViewRef.current === viewMode;
+    prevViewRef.current = viewMode;
+
+    const prevRects = prevRectsRef.current;
+    const elementsById = new Map<string, HTMLElement>();
+    for (const el of root.querySelectorAll<HTMLElement>("[data-command-board-card]")) {
+      const id = el.dataset.commandBoardCard;
+      if (id) elementsById.set(id, el);
+    }
+
+    const stageRect = root.getBoundingClientRect();
+    const visualRects = new Map<string, CardRectSnapshot>();
+    for (const [id, anim] of activeAnimsRef.current) {
+      const el = elementsById.get(id);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        visualRects.set(id, { left: rect.left - stageRect.left, top: rect.top - stageRect.top });
+      }
+      anim.cancel();
+    }
+    activeAnimsRef.current.clear();
+
+    const nextRects = new Map<string, CardRectSnapshot>();
+    const reduced = prefersReducedMotion();
+    for (const [id, el] of elementsById) {
+      const rect = el.getBoundingClientRect();
+      const target = { left: rect.left - stageRect.left, top: rect.top - stageRect.top };
+      nextRects.set(id, target);
+
+      if (!sameView || reduced || typeof el.animate !== "function") continue;
+      const prev = visualRects.get(id) ?? prevRects.get(id);
+      if (!prev) continue;
+      const dx = prev.left - target.left;
+      const dy = prev.top - target.top;
+      if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) continue;
+      const anim = el.animate(
+        [
+          { transform: `translate(${dx}px, ${dy}px)` },
+          { transform: "translate(0px, 0px)" },
+        ],
+        {
+          duration: CARD_FLIP_DURATION_MS,
+          easing: CARD_FLIP_EASING,
+        },
+      );
+      activeAnimsRef.current.set(id, anim);
+      anim.onfinish = () => {
+        if (activeAnimsRef.current.get(id) === anim) activeAnimsRef.current.delete(id);
+      };
+      anim.oncancel = () => {
+        if (activeAnimsRef.current.get(id) === anim) activeAnimsRef.current.delete(id);
+      };
+    }
+
+    prevRectsRef.current = nextRects;
+  }, [signature, stageRef, viewMode]);
+
+  useEffect(() => () => {
+    for (const anim of activeAnimsRef.current.values()) anim.cancel();
+    activeAnimsRef.current.clear();
+  }, []);
+}
+
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 카드 상세·지시 팝업 + 가드레일 드래그 지시.
@@ -313,16 +519,29 @@ export function CommandBoardStage() {
   const [quickAddCommodoreId, setQuickAddCommodoreId] = useState<string | null>(null);
 
   const [dragCardId, setDragCardId] = useState<string | null>(null);
+  const [dragCardHeight, setDragCardHeight] = useState<number | null>(null);
   const [dragOverCol, setDragOverCol] = useState<CommandBoardColumnId | null>(null);
   const [dragOverLane, setDragOverLane] = useState<{ readonly commodoreId: string; readonly col: CommandBoardColumnId } | null>(null);
+  const [settlingCardIds, setSettlingCardIds] = useState<ReadonlySet<string>>(() => new Set());
+  const settleTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const prevCardColumnsRef = useRef<Map<string, CommandBoardColumnId>>(new Map());
   const [pendingMove, setPendingMove] = useState<PendingMoveIntent | null>(null);
   const [moveBarError, setMoveBarError] = useState<string | null>(null);
   const [personHoldMove, setPersonHoldMove] = useState<PersonHoldMoveIntent | null>(null);
   const [sendingMove, setSendingMove] = useState(false);
 
   const [toast, setToast] = useState<ToastNotice | null>(null);
+  const [renderedToast, setRenderedToast] = useState<ToastNotice | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const filterMotion = usePresenceMotion(filterOpen);
+  const doneMenuMotion = usePresenceMotion(doneMenuOpen);
+  const archiveMotion = usePresenceMotion(archiveOpen);
+  const packetMotion = usePresenceMotion(store.viewMode === "triage" && triageMode === "packet", PACKET_EXIT_MOTION_MS);
+  const toastMotion = usePresenceMotion(toast !== null);
+  const activeToast = toast ?? renderedToast;
+
+  const stageMainRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const filterAnchorRef = useRef<HTMLDivElement | null>(null);
   const filterSearchRef = useRef<HTMLInputElement | null>(null);
@@ -452,7 +671,61 @@ export function CommandBoardStage() {
     return () => cancelAnimationFrame(raf);
   }, [archiveOpen]);
 
+  const triggerCardSettle = useCallback((cardId: string) => {
+    const existing = settleTimersRef.current.get(cardId);
+    if (existing !== undefined) clearTimeout(existing);
+    setSettlingCardIds((prev) => {
+      if (prev.has(cardId)) return prev;
+      const next = new Set(prev);
+      next.add(cardId);
+      return next;
+    });
+    const timer = setTimeout(() => {
+      settleTimersRef.current.delete(cardId);
+      setSettlingCardIds((prev) => {
+        if (!prev.has(cardId)) return prev;
+        const next = new Set(prev);
+        next.delete(cardId);
+        return next;
+      });
+    }, CARD_SETTLE_FALLBACK_MS);
+    settleTimersRef.current.set(cardId, timer);
+  }, []);
+
+  const clearCardSettle = useCallback((cardId: string) => {
+    const existing = settleTimersRef.current.get(cardId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      settleTimersRef.current.delete(cardId);
+    }
+    setSettlingCardIds((prev) => {
+      if (!prev.has(cardId)) return prev;
+      const next = new Set(prev);
+      next.delete(cardId);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => () => {
+    for (const timer of settleTimersRef.current.values()) clearTimeout(timer);
+    settleTimersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const prev = prevCardColumnsRef.current;
+    const next = new Map<string, CommandBoardColumnId>();
+    for (const item of board.items) {
+      next.set(item.id, item.column);
+      const oldCol = prev.get(item.id);
+      if (oldCol !== undefined && oldCol !== item.column) {
+        triggerCardSettle(item.id);
+      }
+    }
+    prevCardColumnsRef.current = next;
+  }, [board.items, triggerCardSettle]);
+
   const showToast = useCallback((next: ToastNotice) => {
+    setRenderedToast(next);
     setToast(next);
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
     toastTimerRef.current = setTimeout(() => {
@@ -622,6 +895,14 @@ export function CommandBoardStage() {
   const hasCommodores = board.commodores.length > 0;
   const scrollReady = hasCommodores;
   const scrollSignature = visibleItems.length + collapsedLanes.size * 1000;
+  const cardFlipSignature = useMemo(() => {
+    if (store.viewMode === "triage") {
+      if (packetMotion.mounted) return "triage:packet";
+      return `triage:${triageItems.map((item) => item.id).join(",")}`;
+    }
+    return `${store.viewMode}:${visibleItems.map((item) => `${item.id}@${item.column}`).join(",")}:${[...collapsedLanes].sort().join(",")}`;
+  }, [collapsedLanes, packetMotion.mounted, store.viewMode, triageItems, visibleItems]);
+  useCardFlipMotion(stageMainRef, store.viewMode, cardFlipSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:canvas" : null, canvasScrollRef, scrollReady, scrollSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:fresh" : null, colListFreshRef, scrollReady, scrollSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:active" : null, colListActiveRef, scrollReady, scrollSignature);
@@ -838,6 +1119,7 @@ export function CommandBoardStage() {
         language={language}
         selected={selectedCardId === item.id}
         dragging={dragCardId === item.id}
+        settling={settlingCardIds.has(item.id)}
         movePending={movePending}
         pendingDispatch={pendingDispatch}
         hideCommodore={options?.hideCommodore === true}
@@ -846,15 +1128,37 @@ export function CommandBoardStage() {
         onSelect={(el) => handleOpenCard(item.id, el)}
         onOpenPacket={options?.onOpenPacket}
         onMoveTo={pendingDispatch === null ? (to) => triggerMoveIntent(item.id, to) : undefined}
+        onSettleEnd={() => clearCardSettle(item.id)}
         onDragStart={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
           setDragCardId(item.id);
+          setDragCardHeight(rect.height > 0 ? Math.round(rect.height) : null);
           event.dataTransfer.effectAllowed = "move";
           event.dataTransfer.setData("text/plain", item.id);
+          if (!prefersReducedMotion() && typeof event.dataTransfer.setDragImage === "function" && rect.width > 0) {
+            const ghost = event.currentTarget.cloneNode(true) as HTMLElement;
+            ghost.style.position = "fixed";
+            ghost.style.top = "-10000px";
+            ghost.style.left = "-10000px";
+            ghost.style.width = `${rect.width}px`;
+            ghost.style.margin = "0";
+            ghost.style.pointerEvents = "none";
+            ghost.style.transform = "rotate(-1.5deg) scale(1.02)";
+            ghost.style.boxShadow = "0 12px 26px rgb(0 0 0 / 38%)";
+            ghost.style.opacity = "0.96";
+            document.body.appendChild(ghost);
+            const offsetX = Math.max(12, Math.min(rect.width - 12, event.clientX - rect.left));
+            const offsetY = Math.max(12, Math.min(rect.height - 12, event.clientY - rect.top));
+            event.dataTransfer.setDragImage(ghost, offsetX, offsetY);
+            requestAnimationFrame(() => ghost.remove());
+          }
         }}
         onDragEnd={() => {
           setDragCardId(null);
+          setDragCardHeight(null);
           setDragOverCol(null);
           setDragOverLane(null);
+          triggerCardSettle(item.id);
         }}
       />
     );
@@ -879,9 +1183,13 @@ export function CommandBoardStage() {
     event.preventDefault();
     const droppedId = dragCardId ?? event.dataTransfer.getData("text/plain");
     setDragCardId(null);
+    setDragCardHeight(null);
     setDragOverCol(null);
     setDragOverLane(null);
-    if (droppedId) triggerMoveIntent(droppedId, colId);
+    if (droppedId) {
+      triggerCardSettle(droppedId);
+      triggerMoveIntent(droppedId, colId);
+    }
   };
 
   const laneCellDropClass = (commodoreId: string, colId: CommandBoardColumnId): string => {
@@ -907,9 +1215,11 @@ export function CommandBoardStage() {
     event.preventDefault();
     const droppedId = dragCardId ?? event.dataTransfer.getData("text/plain");
     setDragCardId(null);
+    setDragCardHeight(null);
     setDragOverCol(null);
     setDragOverLane(null);
     if (!droppedId) return;
+    triggerCardSettle(droppedId);
     const dropped = itemMap.get(droppedId);
     if (!dropped || dropped.commodoreId !== commodoreId) return;
     triggerMoveIntent(dropped.id, colId);
@@ -999,8 +1309,16 @@ export function CommandBoardStage() {
                 ) : null}
               </button>
 
-              {filterOpen ? (
-                <div className="command-board-popover" role="dialog" aria-label={t("commandBoard.filter.title")}>
+              {filterMotion.mounted ? (
+                <div
+                  className={`command-board-popover${filterMotion.closing ? " is-closing" : ""}`}
+                  data-motion-state={filterMotion.motionState}
+                  role="dialog"
+                  aria-label={t("commandBoard.filter.title")}
+                  onAnimationEnd={(event) => {
+                    if (filterMotion.closing && event.target === event.currentTarget) filterMotion.finishClosing();
+                  }}
+                >
                   <div className="command-board-popover-head">
                     <span className="command-board-popover-title">{t("commandBoard.filter.title")}</span>
                     <div className="command-board-popover-head-actions">
@@ -1206,16 +1524,18 @@ export function CommandBoardStage() {
           ) : null}
 
           <div className="command-board-body">
-            <div className="command-board-stage-main">
+            <div ref={stageMainRef} className="command-board-stage-main">
               {store.viewMode === "unified" ? (
                 <div ref={canvasScrollRef} className="command-board-canvas">
                   <div className="command-board-grid">
                     {COMMAND_BOARD_COLUMNS.map((col) => {
                       const colItems = visibleItems.filter((item) => item.column === col.id);
+                      const dropClass = columnDropClass(col.id);
+                      const showDropPlaceholder = dropClass === " is-drop-valid";
                       return (
                         <section
                           key={col.id}
-                          className={`command-board-col${columnDropClass(col.id)}`}
+                          className={`command-board-col${dropClass}`}
                           data-command-board-col={col.id}
                           aria-label={t(col.labelKey)}
                           onDragOver={(event) => handleColumnDragOver(event, col.id)}
@@ -1230,7 +1550,7 @@ export function CommandBoardStage() {
                             <div className="command-board-col-head-left">
                               <span className={`command-board-col-dot is-${col.id}`} aria-hidden="true" />
                               <span className="command-board-col-title">{t(col.labelKey)}</span>
-                              <span className="command-board-col-count">{colItems.length}</span>
+                              <AnimatedColumnCount value={colItems.length} />
                             </div>
 
                             {col.id === "done" ? (
@@ -1248,8 +1568,15 @@ export function CommandBoardStage() {
                                 >
                                   <DotsGlyph />
                                 </button>
-                                {doneMenuOpen ? (
-                                  <div className="command-board-menu-popover" role="menu">
+                                {doneMenuMotion.mounted ? (
+                                  <div
+                                    className={`command-board-menu-popover${doneMenuMotion.closing ? " is-closing" : ""}`}
+                                    data-motion-state={doneMenuMotion.motionState}
+                                    role="menu"
+                                    onAnimationEnd={(event) => {
+                                      if (doneMenuMotion.closing && event.target === event.currentTarget) doneMenuMotion.finishClosing();
+                                    }}
+                                  >
                                     {doneVisible.length > 0 ? (
                                       <button
                                         type="button"
@@ -1280,9 +1607,18 @@ export function CommandBoardStage() {
                           </div>
 
                           <div ref={colListRefFor(col.id)} className="command-board-col-list">
+                            {showDropPlaceholder ? (
+                              <div
+                                className="command-board-drop-placeholder"
+                                style={dragCardHeight ? { minHeight: dragCardHeight } : undefined}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                             {colItems.length > 0
                               ? colItems.map((item) => renderCard(item, { draggable: true }))
-                              : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
+                              : !showDropPlaceholder
+                                ? <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>
+                                : null}
                           </div>
 
                           {col.id === "fresh" ? (
@@ -1321,7 +1657,7 @@ export function CommandBoardStage() {
                           <div key={col.id} className="command-board-swim-col-head">
                             <span className={`command-board-col-dot is-${col.id}`} aria-hidden="true" />
                             <span className="command-board-col-title">{t(col.labelKey)}</span>
-                            <span className="command-board-col-count">{count}</span>
+                            <AnimatedColumnCount value={count} />
                           </div>
                         );
                       })}
@@ -1352,7 +1688,7 @@ export function CommandBoardStage() {
                                       {comm.autonomous ? <span className="command-board-lane-badge">{t("commandBoard.lane.autonomous")}</span> : null}
                                     </button>
                                     <div className="command-board-lane-actions">
-                                      <span className="command-board-col-count">{laneItems.length}</span>
+                                      <AnimatedColumnCount value={laneItems.length} />
                                       <button type="button" className="command-board-col-btn" onClick={() => handleOpenCommodoreChat(comm.id)}>
                                         {t("commandBoard.lane.openChat")}
                                       </button>
@@ -1366,10 +1702,12 @@ export function CommandBoardStage() {
                                     <div className="command-board-lane-grid">
                                       {COMMAND_BOARD_COLUMNS.map((col) => {
                                         const cellItems = laneItems.filter((item) => item.column === col.id);
+                                        const cellDropClass = laneCellDropClass(comm.id, col.id);
+                                        const showCellPlaceholder = cellDropClass === " is-drop-valid";
                                         return (
                                           <div
                                             key={col.id}
-                                            className={`command-board-lane-cell${laneCellDropClass(comm.id, col.id)}`}
+                                            className={`command-board-lane-cell${cellDropClass}`}
                                             data-command-board-lane={comm.id}
                                             data-command-board-col={col.id}
                                             onDragOver={(event) => handleLaneDragOver(event, comm.id, col.id)}
@@ -1384,9 +1722,16 @@ export function CommandBoardStage() {
                                             }}
                                             onDrop={(event) => handleLaneDrop(event, comm.id, col.id)}
                                           >
+                                            {showCellPlaceholder ? (
+                                              <div
+                                                className="command-board-drop-placeholder"
+                                                style={dragCardHeight ? { minHeight: dragCardHeight } : undefined}
+                                                aria-hidden="true"
+                                              />
+                                            ) : null}
                                             {cellItems.length > 0
                                               ? cellItems.map((item) => renderCard(item, { hideCommodore: true, draggable: true }))
-                                              : <div className="command-board-lane-dot" aria-hidden="true">·</div>}
+                                              : null}
                                           </div>
                                         );
                                       })}
@@ -1420,7 +1765,7 @@ export function CommandBoardStage() {
                 </div>
               ) : (
                 <div ref={triageScrollRef} className="command-board-triage-scroll">
-                  <div className={`command-board-triage${triageMode === "packet" ? " is-packet" : ""}`} data-command-board-triage-mode={triageMode}>
+                  <div className={`command-board-triage${packetMotion.mounted ? " is-packet" : ""}`} data-command-board-triage-mode={triageMode}>
                     <div className="command-board-triage-head">
                       <div>
                         <h3 className="command-board-triage-title">{t("commandBoard.triage.title")}</h3>
@@ -1453,38 +1798,52 @@ export function CommandBoardStage() {
                       </div>
                     </div>
 
-                    {triageMode === "packet" ? (
-                      <DecisionPacket
-                        entries={packetEntries}
-                        asks={packetAsks}
-                        filterKey={packetFilterKey}
-                        commodoreIds={packetCommodoreIds}
-                        commodoreNames={packetCommodoreNames}
-                        language={language}
-                        focusObjectiveId={packetFocus.id}
-                        focusNonce={packetFocus.nonce}
-                        renderCommodoreMark={(cid) => {
-                          const comm = commodoreMap.get(cid);
-                          return comm ? (
-                            <CommodoreAvatar
-                              commodoreId={comm.id}
-                              state={comm.running ? "running" : "idle"}
-                              size={16}
-                              label=""
-                              decorative
-                            />
-                          ) : null;
+                    {packetMotion.mounted ? (
+                      <div
+                        className={`command-board-packet-stage${packetMotion.closing ? " is-closing" : ""}`}
+                        data-motion-state={packetMotion.motionState}
+                        onAnimationEnd={(event) => {
+                          if (
+                            packetMotion.closing
+                            && (event.target === event.currentTarget
+                              || (event.target instanceof Element && event.target.classList.contains("objectives-packet")))
+                          ) {
+                            packetMotion.finishClosing();
+                          }
                         }}
-                        onOpenCardSheet={(objectiveId) => handleOpenCard(objectiveId, null)}
-                        onOpenObjectiveChat={handleOpenObjectiveChat}
-                        onOpenCommodoreChat={(commodoreId) => { handleOpenCommodoreChat(commodoreId); }}
-                        onBackToList={() => setTriageMode("list")}
-                        onBackToBoard={() => {
-                          setTriageMode("list");
-                          setCommandBoardViewMode("unified");
-                        }}
-                        onStepChange={resetTriageScrollTop}
-                      />
+                      >
+                        <DecisionPacket
+                          entries={packetEntries}
+                          asks={packetAsks}
+                          filterKey={packetFilterKey}
+                          commodoreIds={packetCommodoreIds}
+                          commodoreNames={packetCommodoreNames}
+                          language={language}
+                          focusObjectiveId={packetFocus.id}
+                          focusNonce={packetFocus.nonce}
+                          renderCommodoreMark={(cid) => {
+                            const comm = commodoreMap.get(cid);
+                            return comm ? (
+                              <CommodoreAvatar
+                                commodoreId={comm.id}
+                                state={comm.running ? "running" : "idle"}
+                                size={16}
+                                label=""
+                                decorative
+                              />
+                            ) : null;
+                          }}
+                          onOpenCardSheet={(objectiveId) => handleOpenCard(objectiveId, null)}
+                          onOpenObjectiveChat={handleOpenObjectiveChat}
+                          onOpenCommodoreChat={(commodoreId) => { handleOpenCommodoreChat(commodoreId); }}
+                          onBackToList={() => setTriageMode("list")}
+                          onBackToBoard={() => {
+                            setTriageMode("list");
+                            setCommandBoardViewMode("unified");
+                          }}
+                          onStepChange={resetTriageScrollTop}
+                        />
+                      </div>
                     ) : (
                       <>
                         {triageAsks.length > 0 ? (
@@ -1791,19 +2150,24 @@ export function CommandBoardStage() {
           ) : null}
 
           {/* 보드 위 보관함 슬라이드오버 (기존 ArchiveContent 재사용) */}
-          {archiveOpen ? (
+          {archiveMotion.mounted ? (
             <div
-              className="command-board-archive-scrim"
+              className={`command-board-archive-scrim${archiveMotion.closing ? " is-closing" : ""}`}
+              data-motion-state={archiveMotion.motionState}
               onClick={(event) => {
                 if (event.target === event.currentTarget) closeArchiveDrawer(false);
               }}
             >
               <aside
                 ref={archiveDrawerRef}
-                className="command-board-archive-drawer"
+                className={`command-board-archive-drawer${archiveMotion.closing ? " is-closing" : ""}`}
+                data-motion-state={archiveMotion.motionState}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="command-board-archive-title"
+                onAnimationEnd={(event) => {
+                  if (archiveMotion.closing && event.target === event.currentTarget) archiveMotion.finishClosing();
+                }}
               >
                 <header className="command-board-archive-head">
                   <h2 id="command-board-archive-title" className="command-board-archive-title">
@@ -1867,11 +2231,19 @@ export function CommandBoardStage() {
         />
       ) : null}
 
-      {toast ? (
-        <div className={`command-board-toast${toast.warn ? " is-warn" : ""}${pendingMove ? " is-above-bar" : ""}`} role="status" aria-live="polite">
-          <span>{toast.text}</span>
-          {toast.commodoreId ? (
-            <button type="button" className="command-board-toast-btn" onClick={() => handleOpenCommodoreChat(toast.commodoreId!)}>
+      {toastMotion.mounted && activeToast ? (
+        <div
+          className={`command-board-toast${activeToast.warn ? " is-warn" : ""}${pendingMove ? " is-above-bar" : ""}${toastMotion.closing ? " is-closing" : ""}`}
+          data-motion-state={toastMotion.motionState}
+          role="status"
+          aria-live="polite"
+          onAnimationEnd={(event) => {
+            if (toastMotion.closing && event.target === event.currentTarget) toastMotion.finishClosing();
+          }}
+        >
+          <span>{activeToast.text}</span>
+          {activeToast.commodoreId ? (
+            <button type="button" className="command-board-toast-btn" onClick={() => handleOpenCommodoreChat(activeToast.commodoreId!)}>
               {t("commandBoard.toast.openChat")}
             </button>
           ) : null}
@@ -1901,6 +2273,9 @@ export function MobileCommandBoard({
   const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
   const [dispatchingIds, setDispatchingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
+  const [renderedToast, setRenderedToast] = useState<string | null>(null);
+  const mobileToastMotion = usePresenceMotion(toast !== null);
+  const activeMobileToast = toast ?? renderedToast;
 
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
   const visible = useMemo(
@@ -2026,7 +2401,9 @@ export function MobileCommandBoard({
                 try {
                   await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, text);
                   setSelectedCardId(null);
-                  setToast(t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title }));
+                  const sentText = t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title });
+                  setRenderedToast(sentText);
+                  setToast(sentText);
                   setTimeout(() => setToast(null), 4_000);
                 } finally {
                   setDispatchingIds((prev) => {
@@ -2041,7 +2418,18 @@ export function MobileCommandBoard({
         </div>
       ) : null}
 
-      {toast ? <div className="command-board-toast" role="status">{toast}</div> : null}
+      {mobileToastMotion.mounted && activeMobileToast ? (
+        <div
+          className={`command-board-toast${mobileToastMotion.closing ? " is-closing" : ""}`}
+          data-motion-state={mobileToastMotion.motionState}
+          role="status"
+          onAnimationEnd={(event) => {
+            if (mobileToastMotion.closing && event.target === event.currentTarget) mobileToastMotion.finishClosing();
+          }}
+        >
+          {activeMobileToast}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -2066,6 +2454,7 @@ function MoveStatusMenu({
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const options = useMemo(() => availableCommandBoardMoves(from), [from]);
+  const menuMotion = usePresenceMotion(open);
 
   useEffect(() => {
     if (!open) return;
@@ -2127,14 +2516,18 @@ function MoveStatusMenu({
         <MoveGlyph />
         {variant === "inspector" ? <span>{t("commandBoard.move.menuLabel")}</span> : null}
       </button>
-      {open ? (
+      {menuMotion.mounted ? (
         <div
           ref={menuRef}
-          className={`command-board-menu-popover command-board-move-menu${variant === "inspector" ? " is-left" : ""}`}
+          className={`command-board-menu-popover command-board-move-menu${variant === "inspector" ? " is-left" : ""}${menuMotion.closing ? " is-closing" : ""}`}
+          data-motion-state={menuMotion.motionState}
           role="menu"
           aria-label={t("commandBoard.move.menuLabel")}
           onClick={(event) => event.stopPropagation()}
           onKeyDown={handleMenuKeyDown}
+          onAnimationEnd={(event) => {
+            if (menuMotion.closing && event.target === event.currentTarget) menuMotion.finishClosing();
+          }}
         >
           <div className="command-board-move-menu-head">{t("commandBoard.move.menuLabel")}</div>
           {options.length > 0 ? options.map((opt) => {
@@ -2165,7 +2558,7 @@ function MoveStatusMenu({
   );
 }
 
-/** 제목 우선 트렐로 스타일 목표 카드 — 휴지 시 0개 아이콘, hover/focus 시 퀵 글리프 노출, 키보드 포커스 지원. */
+/** 제목 우선 트렐로 스타일 목표 카드 — 5행 계층(제목·사람 차례·메타 배지·푸터 사령관/퀵액션·진행 막대). */
 function CommandBoardCard({
   item,
   commodore,
@@ -2173,6 +2566,7 @@ function CommandBoardCard({
   language,
   selected,
   dragging,
+  settling = false,
   movePending,
   pendingDispatch,
   hideCommodore,
@@ -2181,6 +2575,7 @@ function CommandBoardCard({
   onSelect,
   onOpenPacket,
   onMoveTo,
+  onSettleEnd,
   onDragStart,
   onDragEnd,
 }: {
@@ -2190,6 +2585,7 @@ function CommandBoardCard({
   readonly language: "en" | "ko";
   readonly selected: boolean;
   readonly dragging: boolean;
+  readonly settling?: boolean;
   readonly movePending: boolean;
   readonly pendingDispatch: CommandBoardPendingDispatch | null;
   readonly hideCommodore: boolean;
@@ -2198,6 +2594,7 @@ function CommandBoardCard({
   readonly onSelect: (trigger: HTMLElement | null) => void;
   readonly onOpenPacket?: () => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
+  readonly onSettleEnd?: () => void;
   readonly onDragStart?: (event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd?: () => void;
 }) {
@@ -2214,8 +2611,13 @@ function CommandBoardCard({
     "--cb-tone-body": `var(--mongle-${tone})`,
   } as CSSProperties;
 
-  const hasLiveTag = item.column === "active" && (item.mongleState === "running" || item.mongleState === "awaiting");
-  const showOwnerName = !hideCommodore && !(hasLiveTag && item.due !== null);
+  const showRunningTag = item.column === "active" && item.mongleState === "running";
+  const showAwaitingTag = item.column === "active" && item.mongleState === "awaiting";
+  const showNoteBadge = Boolean(item.note) && item.column !== "done";
+  const showDoneStamp = item.column === "done";
+  const showFreshUpdated = !item.due && !item.progress && !item.note && item.column === "fresh";
+  const hasMetaBadges = Boolean(item.due) || showRunningTag || showAwaitingTag || Boolean(item.progress) || showNoteBadge || showDoneStamp || showFreshUpdated;
+  const showFooterLane = !hideCommodore;
   const allMissionsDone = item.progress !== null && item.progress.done === item.progress.total;
   const triageColumnBadge = showColumnBadge
     ? item.column === "review"
@@ -2236,6 +2638,7 @@ function CommandBoardCard({
         "command-board-card",
         selected ? "is-selected" : "",
         dragging ? "is-dragging" : "",
+        settling ? "is-settling" : "",
         movePending ? "is-move-pending" : "",
         moveMenuOpen ? "is-menu-open" : "",
         item.column === "done" ? "is-done" : "",
@@ -2245,6 +2648,11 @@ function CommandBoardCard({
       draggable={draggable}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget && event.animationName === "command-board-card-settle") {
+          onSettleEnd?.();
+        }
+      }}
       onClick={(event) => {
         if ((event.target as Element).closest("button, [data-stop-card]")) return;
         onSelect(openButtonRef.current ?? event.currentTarget);
@@ -2291,7 +2699,7 @@ function CommandBoardCard({
         {item.title}
       </button>
 
-      {/* 검토 대기 항목만 시그널 배지로 사유 노출 */}
+      {/* Row 2: 사람 차례 문구(검토 대기/대기 사유) — 절제된 1줄 톤 칩 */}
       {showReviewPill ? (
         <div className="command-board-review-pill">
           <span className="command-board-review-dot" aria-hidden="true" />
@@ -2309,67 +2717,72 @@ function CommandBoardCard({
           </span>
         </div>
       ) : (
-        /* Row 2: 1줄 정돈 메타 + 우측 하단 단일 사령관 아바타 (호버·포커스 시 빠른 실행으로 교체) */
-        <div className="command-board-card-meta">
-          <div className="command-board-card-meta-left">
-            {item.due ? (
-              <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
-                <ClockGlyph />
-                <span>{formatShortDueDate(item.due.date)}</span>
-              </span>
-            ) : null}
+        <>
+          {/* Row 3: 트렐로 배지 줄 (메타 전용 — 호버 퀵액션이 절대 가리지 않음) */}
+          {hasMetaBadges ? (
+            <div className="command-board-card-badges">
+              {item.due ? (
+                <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
+                  <ClockGlyph />
+                  <span>{formatShortDueDate(item.due.date)}</span>
+                </span>
+              ) : null}
 
-            {item.column === "active" && item.mongleState === "running" ? (
-              <span className="command-board-live-tag">
-                <span className="command-board-live-dot" aria-hidden="true" />
-                <span>{t("commandBoard.inspector.statusRunning")}</span>
-              </span>
-            ) : null}
+              {showRunningTag ? (
+                <span className="command-board-live-tag">
+                  <span className="command-board-live-dot" aria-hidden="true" />
+                  <span>{t("commandBoard.inspector.statusRunning")}</span>
+                </span>
+              ) : null}
 
-            {item.column === "active" && item.mongleState === "awaiting" ? (
-              <span className="command-board-awaiting-tag">
-                <span className="command-board-review-dot" aria-hidden="true" />
-                <span>{item.activityLine ?? t("commanderTab.status.awaiting")}</span>
-              </span>
-            ) : null}
+              {showAwaitingTag ? (
+                <span className="command-board-awaiting-tag">
+                  <span className="command-board-review-dot" aria-hidden="true" />
+                  <span>{item.activityLine ?? t("commanderTab.status.awaiting")}</span>
+                </span>
+              ) : null}
 
-            {item.progress ? (
-              <span
-                className={`command-board-meta-item${allMissionsDone ? " is-done" : ""}`}
-                title={t("commandBoard.card.missionsCount", { done: item.progress.done, total: item.progress.total })}
-              >
-                <CheckBoxGlyph />
-                <span>{item.progress.done}/{item.progress.total}</span>
-              </span>
-            ) : null}
+              {item.progress ? (
+                <span
+                  className={`command-board-meta-item${allMissionsDone ? " is-done" : ""}`}
+                  title={t("commandBoard.card.missionsCount", { done: item.progress.done, total: item.progress.total })}
+                >
+                  <CheckBoxGlyph />
+                  <span>{item.progress.done}/{item.progress.total}</span>
+                </span>
+              ) : null}
 
-            {item.note && item.column !== "done" ? (
-              <span className="command-board-meta-item" title={item.note}>
-                <NoteGlyph />
-              </span>
-            ) : null}
+              {showNoteBadge ? (
+                <span className="command-board-meta-item is-icon-only" title={item.note}>
+                  <NoteGlyph />
+                </span>
+              ) : null}
 
-            {item.column === "done" ? (
-              <span className="command-board-done-stamp">
-                ✓ {item.doneAt ? formatDoneStamp(item.doneAt, language) : t("commandBoard.col.done")}
-              </span>
-            ) : null}
+              {showDoneStamp ? (
+                <span className="command-board-done-stamp">
+                  ✓ {item.doneAt ? formatDoneStamp(item.doneAt, language) : t("commandBoard.col.done")}
+                </span>
+              ) : null}
 
-            {!item.due && !item.progress && !item.note && item.column === "fresh" ? (
-              <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
-            ) : null}
-          </div>
-
-          {!hideCommodore ? (
-            <span className="command-board-card-owner">
-              {showOwnerName ? <span className="command-board-card-owner-name" aria-hidden="true">{commodore.name}</span> : null}
-              <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
-                <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label={commodore.name} />
-              </span>
-            </span>
+              {showFreshUpdated ? (
+                <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
+              ) : null}
+            </div>
           ) : null}
 
-          {/* 호버 · 키보드 포커스 시 제목을 가리지 않고 메타 우측에 드러나는 퀵 액션 */}
+          {/* Row 4: 카드 푸터 전용 레인 — 1280 4열에서도 사령관 아바타·이름 전체가 읽히며, 사령관별 보기에서는 숨겨 빈 높이를 남기지 않는다 */}
+          {showFooterLane ? (
+            <div className="command-board-card-foot">
+              <span className="command-board-card-owner">
+                <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
+                  <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
+                </span>
+                <span className="command-board-card-owner-name">{commodore.name}</span>
+              </span>
+            </div>
+          ) : null}
+
+          {/* 호버·포커스 플로팅 퀵액션 필 — 카드 하단 가장자리에 떠서 제목·메타 배지·사령관 이름을 전혀 가리지 않는다 */}
           <div className="command-board-card-actions" data-stop-card="1">
             {draggable ? (
               <span className="command-board-card-grip" aria-hidden="true">
@@ -2393,7 +2806,7 @@ function CommandBoardCard({
               onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
             />
           </div>
-        </div>
+        </>
       )}
 
       {/* 진행 중 카드의 임무 진행률: 하단 3px 슬림 트랙 */}
