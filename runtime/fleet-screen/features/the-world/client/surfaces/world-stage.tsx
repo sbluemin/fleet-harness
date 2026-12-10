@@ -2660,6 +2660,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     selectDistrict(null);
     setControlsGuideOpen(false);
     setPondViewOpen(false);
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
     deps.openApprovals();
   }, [deps]);
 
@@ -5139,6 +5141,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       selectDistrict(null);
       setControlsGuideOpen(false);
       setPondViewOpen(false);
+      setRoutineBoardOpen(false);
+      setRoutineBoardCommodoreId(null);
     } else if (approvalsOpen && !hadConflict && hasExclusiveApprovalConflict) {
       deps.closeApprovals?.();
     }
