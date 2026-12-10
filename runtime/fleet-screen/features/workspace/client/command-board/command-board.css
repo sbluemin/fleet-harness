@@ -642,6 +642,8 @@
 .command-board-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(244px, 1fr));
+  /* 행을 캔버스 높이에 묶는다 — 암묵 auto 행은 카드 수만큼 늘어나 열의 max-height: 100%를 무력화하고, 캔버스가 넘친 카드를 잘라 스크롤이 사라진다. */
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--space-3);
   height: 100%;
   align-items: start;
