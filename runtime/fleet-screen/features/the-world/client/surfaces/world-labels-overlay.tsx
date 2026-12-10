@@ -56,7 +56,6 @@ const POS_DEADZONE_PX = 0.5;
 const LOD_EPSILON = 0.02;
 const COLLIDE_X_THRESHOLD_PX = 128;
 const COLLIDE_Y_THRESHOLD_PX = 30;
-const INTERACT_EXTRA_HEIGHT_PX = 28;
 const ATTENTION_EXTRA_HEIGHT_PX = 28;
 const WORK_TICKER_EXTRA_HEIGHT_PX = 26;
 const WORK_TICKER_BOX_WIDTH_PX = 192;
@@ -106,6 +105,10 @@ const ONBOARDING_HINT_CLEARANCE_PX = 104;
 const ONBOARDING_HINT_HARD_HIDE_PX = 82;
 const MINIMAP_CLEARANCE_W_PX = 196;
 const MINIMAP_CLEARANCE_H_PX = 196;
+const TACTICAL_MAP_FALLBACK_W_PX = 468;
+const TACTICAL_MAP_FALLBACK_H_PX = 476;
+const FLIGHT_BANNER_CLEARANCE_H_PX = 68;
+const FLIGHT_BANNER_SAFE_PAD_PX = 12;
 /** 좌하단 고정 채팅(left: 사이드바 + 12px) 기준 펼친 채팅 기본 폭·접힌 앰비언트 폴백 폭. */
 const CHAT_SHELL_LEFT_GAP_PX = 12;
 const EXPANDED_CHAT_WIDTH_PX = 680;
@@ -403,6 +406,8 @@ export interface WorldLabelsOverlayProps {
   readonly onboardingHintVisible?: boolean | undefined;
   /** 우하단 원형 레이더 미니맵 펼침 여부(미니맵 뒤 라벨 자동 페이드). */
   readonly minimapVisible?: boolean | undefined;
+  /** 우하단 `[M]` 확장 전술 지도 열림 여부(전술 지도 뒤 라벨 자동 페이드). */
+  readonly tacticalMapOpen?: boolean | undefined;
   /** 좌하단 확장 채팅창 활성 여부(채팅 패널 뒤 라벨 자동 페이드). */
   readonly chatActive?: boolean | undefined;
   /** 광장 아침 점호(Morning Standup) 활성 여부. */
@@ -456,6 +461,7 @@ export const WorldLabelsOverlay = memo(
       overviewMode = false,
       onboardingHintVisible = false,
       minimapVisible = false,
+      tacticalMapOpen = false,
       chatActive = false,
       standupOpen = false,
       standupEntriesByActorId,
@@ -515,8 +521,22 @@ export const WorldLabelsOverlay = memo(
     standupFullCardIdsRef.current = standupFullCardIds;
     const minimapVisibleRef = useRef(minimapVisible);
     minimapVisibleRef.current = minimapVisible;
+    const tacticalMapOpenRef = useRef(tacticalMapOpen);
+    tacticalMapOpenRef.current = tacticalMapOpen;
     const chatActiveRef = useRef(chatActive);
     chatActiveRef.current = chatActive;
+    const flightBannerRectRef = useRef<{
+      readonly left: number;
+      readonly right: number;
+      readonly top: number;
+      readonly bottom: number;
+    } | null>(null);
+    const tacticalMapRectRef = useRef<{
+      readonly left: number;
+      readonly right: number;
+      readonly top: number;
+      readonly bottom: number;
+    } | null>(null);
     const plazaLabelRef = useRef("");
     plazaLabelRef.current = t("theWorld.projection.plazaLabel");
     const meadowLabelRef = useRef("");
@@ -723,6 +743,88 @@ export const WorldLabelsOverlay = memo(
         window.removeEventListener("resize", measureDock);
       };
     }, [standupOpen, standupFocusedCommodoreId]);
+    useEffect(() => {
+      if (!overviewMode || lifecycle !== "open") {
+        flightBannerRectRef.current = null;
+        return;
+      }
+      const measureFlightBanner = () => {
+        const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+        const bannerEl = stageRoot?.querySelector<HTMLElement>(".the-world-overview-banner") ?? null;
+        if (!stageRoot || !bannerEl) {
+          flightBannerRectRef.current = null;
+          return;
+        }
+        const stageRect = stageRoot.getBoundingClientRect();
+        const bannerRect = bannerEl.getBoundingClientRect();
+        if (stageRect.width > 0 && bannerRect.width > 0 && bannerRect.height > 0) {
+          flightBannerRectRef.current = {
+            left: bannerRect.left - stageRect.left,
+            right: bannerRect.right - stageRect.left,
+            top: bannerRect.top - stageRect.top,
+            bottom: bannerRect.bottom - stageRect.top,
+          };
+        } else {
+          flightBannerRectRef.current = null;
+        }
+      };
+      measureFlightBanner();
+      const rafId = window.requestAnimationFrame(measureFlightBanner);
+      const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+      const bannerEl = stageRoot?.querySelector<HTMLElement>(".the-world-overview-banner") ?? null;
+      let ro: ResizeObserver | null = null;
+      if (bannerEl && typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(measureFlightBanner);
+        ro.observe(bannerEl);
+      }
+      window.addEventListener("resize", measureFlightBanner);
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        ro?.disconnect();
+        window.removeEventListener("resize", measureFlightBanner);
+      };
+    }, [lifecycle, overviewMode]);
+    useEffect(() => {
+      if (!tacticalMapOpen || lifecycle !== "open") {
+        tacticalMapRectRef.current = null;
+        return;
+      }
+      const measureTacticalMap = () => {
+        const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+        const mapEl = stageRoot?.querySelector<HTMLElement>(".the-world-minimap.is-expanded") ?? null;
+        if (!stageRoot || !mapEl) {
+          tacticalMapRectRef.current = null;
+          return;
+        }
+        const stageRect = stageRoot.getBoundingClientRect();
+        const mapRect = mapEl.getBoundingClientRect();
+        if (stageRect.width > 0 && mapRect.width > 0 && mapRect.height > 0) {
+          tacticalMapRectRef.current = {
+            left: mapRect.left - stageRect.left,
+            right: mapRect.right - stageRect.left,
+            top: mapRect.top - stageRect.top,
+            bottom: mapRect.bottom - stageRect.top,
+          };
+        } else {
+          tacticalMapRectRef.current = null;
+        }
+      };
+      measureTacticalMap();
+      const rafId = window.requestAnimationFrame(measureTacticalMap);
+      const stageRoot = labelsRootRef.current?.closest<HTMLElement>(".the-world-root") ?? null;
+      const mapEl = stageRoot?.querySelector<HTMLElement>(".the-world-minimap.is-expanded") ?? null;
+      let ro: ResizeObserver | null = null;
+      if (mapEl && typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(measureTacticalMap);
+        ro.observe(mapEl);
+      }
+      window.addEventListener("resize", measureTacticalMap);
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        ro?.disconnect();
+        window.removeEventListener("resize", measureTacticalMap);
+      };
+    }, [lifecycle, tacticalMapOpen]);
     const initialArea = getConsoleAreaRect();
     const viewportSizeRef = useRef<{ width: number; height: number }>({
       width: initialArea.width || 1280,
@@ -1448,7 +1550,6 @@ export const WorldLabelsOverlay = memo(
               : COLLIDE_X_THRESHOLD_PX;
           const compactBoxHeight =
             COLLIDE_Y_THRESHOLD_PX
-            + (hasNearBadge ? INTERACT_EXTRA_HEIGHT_PX : 0)
             + (hasAttentionBadge ? ATTENTION_EXTRA_HEIGHT_PX : 0)
             + (hasTicker ? WORK_TICKER_EXTRA_HEIGHT_PX : 0);
           const actorBoxWidth = activeSpeech ? SPEECH_BOX_WIDTH_PX : compactBoxWidth;
@@ -1573,7 +1674,7 @@ export const WorldLabelsOverlay = memo(
               if (liftedY - boxH >= hudCeiling + 4) {
                 slotY = liftedY;
               } else {
-                const minSafeX = halfW + EDGE_SAFE_PADDING_PX;
+                const minSafeX = sidebarInsetRef.current + halfW + EDGE_SAFE_PADDING_PX;
                 const maxSafeX = Math.max(minSafeX, vw - halfW - EDGE_SAFE_PADDING_PX);
                 const sideOffset = 104 + halfW;
                 const pushedX = slotX < cx ? cx - sideOffset : cx + sideOffset;
@@ -1600,8 +1701,8 @@ export const WorldLabelsOverlay = memo(
         }
         setWorldPerfSkyPins(isFlying ? visibleSkyPinCount : 0);
 
-        // 호버 중인 구역 툴팁도 화면 가장자리에서 글자가 잘리지 않도록 안전 여백 보정
-        const tipX = Math.max(88, Math.min(vw - 88, positions.hoveredDistrict.x));
+        // 호버 중인 구역 툴팁도 좌측 사이드바와 화면 가장자리에서 글자가 잘리지 않도록 안전 여백 보정
+        const tipX = Math.max(sidebarInsetRef.current + 88, Math.min(vw - 88, positions.hoveredDistrict.x));
         const tipY = Math.max(TOP_HUD_HARD_HIDE_PX + COLLIDE_Y_THRESHOLD_PX, Math.min(vh - 20, positions.hoveredDistrict.y));
         applyAnchorPosition(
           "district-tooltip",
@@ -1611,7 +1712,7 @@ export const WorldLabelsOverlay = memo(
           positions.hoveredDistrict.visible,
         );
 
-        const trophyX = Math.max(108, Math.min(vw - 108, positions.hoveredTrophyStatue.x));
+        const trophyX = Math.max(sidebarInsetRef.current + 108, Math.min(vw - 108, positions.hoveredTrophyStatue.x));
         const trophyY = Math.max(TOP_HUD_HARD_HIDE_PX + COLLIDE_Y_THRESHOLD_PX, Math.min(vh - 28, positions.hoveredTrophyStatue.y));
         applyAnchorPosition(
           "trophy-plaque",
@@ -1784,7 +1885,7 @@ export const WorldLabelsOverlay = memo(
             const isFull = slot.boxHeight >= STANDUP_CARD_BOX_HEIGHT_PX;
             const mustShow = isFull || slot.priority === 0;
             const halfW = slot.boxWidth * 0.5;
-            const minSafeX = EDGE_SAFE_PADDING_PX + halfW;
+            const minSafeX = sidebarInsetRef.current + EDGE_SAFE_PADDING_PX + halfW;
             const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
             const anchorX = Math.max(minSafeX, Math.min(maxSafeX, slot.x));
             const dockMaxY = vh - standupDockClearanceRef.current - 6;
@@ -2117,25 +2218,26 @@ export const WorldLabelsOverlay = memo(
           }
         }
 
-        // 화면 가장자리 안전 여백 & 상단 HUD 64px 침범 방지 페이드 (글자 절단 금지)
+        // 화면 가장자리(좌측 사이드바 포함) 안전 여백 & 상단 HUD 64px 침범 방지 페이드 (글자 절단 금지)
+        const leftSafeEdge = sidebarInsetRef.current + EDGE_SAFE_PADDING_PX;
         for (let i = 0; i < slotCount; i += 1) {
           const slot = pool[i]!;
           const halfW = slot.boxWidth * 0.5;
-          const minSafeX = halfW + EDGE_SAFE_PADDING_PX;
+          const minSafeX = leftSafeEdge + halfW;
           const maxSafeX = vw - halfW - EDGE_SAFE_PADDING_PX;
 
-          // 화면 밖으로 완전히 벗어난 라벨은 숨기고, 가장자리 근처는 텍스트가 잘리지 않게 페이드·보정
-          if (slot.x < EDGE_SAFE_PADDING_PX || slot.x > vw - EDGE_SAFE_PADDING_PX || slot.y > vh - 10) {
+          // 사이드바 뒤 또는 화면 밖으로 완전히 벗어난 라벨은 숨기고, 가장자리 근처는 텍스트가 잘리지 않게 안전 여백 안으로 보정
+          if (slot.x < sidebarInsetRef.current + 4 || slot.x > vw - EDGE_SAFE_PADDING_PX || slot.y > vh - 10) {
             slot.opacity = 0;
           } else if (minSafeX < maxSafeX) {
             if (slot.x < minSafeX) {
-              const ratio = Math.max(0, (slot.x - EDGE_SAFE_PADDING_PX) / halfW);
+              const ratio = Math.max(0, (slot.x - leftSafeEdge) / Math.max(1, halfW));
               slot.x = minSafeX;
-              slot.opacity *= 0.25 + ratio * 0.75;
+              slot.opacity *= 0.72 + ratio * 0.28;
             } else if (slot.x > maxSafeX) {
-              const ratio = Math.max(0, (vw - EDGE_SAFE_PADDING_PX - slot.x) / halfW);
+              const ratio = Math.max(0, (vw - EDGE_SAFE_PADDING_PX - slot.x) / Math.max(1, halfW));
               slot.x = maxSafeX;
-              slot.opacity *= 0.25 + ratio * 0.75;
+              slot.opacity *= 0.72 + ratio * 0.28;
             }
           }
 
@@ -2255,13 +2357,41 @@ export const WorldLabelsOverlay = memo(
             }
           }
 
-          // 우하단 원형 레이더 미니맵 영역과 겹치는 3D 라벨 페이드
-          if (
+          // 우하단 원형 레이더 미니맵 및 확장 `[M]` 전술 지도 영역과 겹치는 3D 라벨 페이드
+          if (tacticalMapOpenRef.current) {
+            const mapRect = tacticalMapRectRef.current;
+            const mapLeft = (mapRect ? mapRect.left : vw - TACTICAL_MAP_FALLBACK_W_PX) - 8;
+            const mapTop = (mapRect ? mapRect.top : vh - TACTICAL_MAP_FALLBACK_H_PX) - 8;
+            if (slot.x + halfW > mapLeft && slot.y > mapTop) {
+              slot.opacity = 0;
+            }
+          } else if (
             minimapVisibleRef.current
             && slot.x + halfW > vw - MINIMAP_CLEARANCE_W_PX
             && slot.y > vh - MINIMAP_CLEARANCE_H_PX
           ) {
             slot.opacity = 0;
+          }
+
+          // 별빛 비행 중 하단 비행 힌트 바(`.the-world-overview-banner`)와 3D 랜드마크/마을 핀 겹침 방지
+          if (isFlying && slot.opacity > 0.03) {
+            const bannerRect = flightBannerRectRef.current;
+            const bannerLeft = (bannerRect ? bannerRect.left : sidebarInsetRef.current + 100) - FLIGHT_BANNER_SAFE_PAD_PX;
+            const bannerRight = (bannerRect ? bannerRect.right : vw - 100) + FLIGHT_BANNER_SAFE_PAD_PX;
+            const bannerTop = (bannerRect ? bannerRect.top : vh - FLIGHT_BANNER_CLEARANCE_H_PX) - FLIGHT_BANNER_SAFE_PAD_PX;
+            const bannerBottom = (bannerRect ? bannerRect.bottom : vh) + 8;
+            const slotLeft = slot.x - halfW;
+            const slotRight = slot.x + halfW;
+            const slotTop = slot.y - slot.boxHeight;
+            const slotBottom = slot.y;
+            if (
+              slotRight > bannerLeft
+              && slotLeft < bannerRight
+              && slotBottom > bannerTop
+              && slotTop < bannerBottom
+            ) {
+              slot.opacity = 0;
+            }
           }
 
           // 비행 중에는 비행 중인 제독 캐릭터 얼굴·모자 중앙 실루엣과 겹치는 3D 시설 표지·이름표·하늘 핀을 우선순위 무관하게 회피한다.
@@ -2791,31 +2921,11 @@ export const WorldLabelsOverlay = memo(
                   <span aria-hidden="true">{lbl.role === "commodore" ? "?" : "!"}</span>
                 </button>
               ) : null}
-              {showActorEPrompt ? (
-                <span className="the-world-interact-prompt-bob">
-                  <button
-                    type="button"
-                    className="the-world-interact-prompt"
-                    aria-label={t("theWorld.labels.interactShortcutAria", { name: lbl.name })}
-                    onClick={() => onInteractActor(lbl.actorId)}
-                    onPointerEnter={() => {
-                      hoveredActorIdRef.current = lbl.actorId;
-                      onHoverActor?.(lbl.actorId);
-                    }}
-                    onPointerLeave={() => {
-                      if (hoveredActorIdRef.current === lbl.actorId) hoveredActorIdRef.current = null;
-                      onHoverActor?.(null);
-                    }}
-                  >
-                    <span className="the-world-keycap">E</span>
-                    <span>{t("theWorld.labels.interact")}</span>
-                  </button>
-                </span>
-              ) : null}
               <button
                 type="button"
-                className={`the-world-nametag${lbl.isSelected ? " is-selected" : ""}`}
-                aria-label={actorInteractAria}
+                className={`the-world-nametag${lbl.isSelected ? " is-selected" : ""}${showActorEPrompt ? " has-interact-key" : ""}`}
+                data-interact-prompt={showActorEPrompt ? "true" : undefined}
+                aria-label={showActorEPrompt ? t("theWorld.labels.interactShortcutAria", { name: lbl.name }) : actorInteractAria}
                 onClick={() => onInteractActor(lbl.actorId)}
                 onPointerEnter={() => {
                   hoveredActorIdRef.current = lbl.actorId;
@@ -2833,6 +2943,11 @@ export const WorldLabelsOverlay = memo(
                   tone={lbl.quaker ? "moss" : lbl.role === "commodore" ? "amber" : lbl.role === "commander" ? "cerulean" : "inherit"}
                 />
                 <span>{lbl.name}</span>
+                {showActorEPrompt ? (
+                  <span className="the-world-nametag-interact" aria-hidden="true">
+                    <kbd className="the-world-keycap">E</kbd>
+                  </span>
+                ) : null}
               </button>
             </div>
           );
