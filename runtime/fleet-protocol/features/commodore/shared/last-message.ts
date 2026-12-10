@@ -58,7 +58,11 @@ function stripInlineCodeSpans(input: string): { readonly text: string; readonly 
   return { text: out, spans, sentinel };
 }
 
-function stripPreviewMarkdown(raw: string): string {
+/**
+ * 대화 미리보기 한 줄 — 코드 울타리와 인라인 마크다운 기호(백틱·강조·링크·제목·인용·목록)는 빼고 글자는 유지한 채
+ * 공백을 한 칸으로 접는다. 사령관의 마지막 말과 TaskForce 원장 미리보기가 같은 평문 규칙을 쓴다.
+ */
+export function previewPlainText(raw: string): string {
   const withoutFences = raw.replace(/```[\s\S]*?(```|$)/g, " ");
   const withoutBlockPrefixes = withoutFences
     .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, "")
@@ -101,7 +105,7 @@ function personPreviewWords(text: string): string {
  */
 export function commodoreLastMessage(entry: CommodoreTranscriptEntry): CommodoreLastMessage | null {
   if (entry.kind !== "message" && entry.kind !== "text") return null;
-  const text = stripPreviewMarkdown(entry.kind === "message" ? personPreviewWords(entry.text) : entry.text);
+  const text = previewPlainText(entry.kind === "message" ? personPreviewWords(entry.text) : entry.text);
   if (!text) return null;
   return { at: entry.at, text, from: entry.kind === "message" ? "person" : "commodore" };
 }

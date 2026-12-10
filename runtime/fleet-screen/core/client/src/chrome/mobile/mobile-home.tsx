@@ -16,6 +16,7 @@ import { openTaskforce, TaskforceStack } from "../../../../../features/commodore
 import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { commodoreSidebarBuckets, useCommodoreSidebarCommands } from "../../../../../features/commodore/client/sidebar-sections.js";
 import { useAvatarClaims, KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -574,7 +575,7 @@ function HomeTaskforceRow({ taskforce, time, onOpen }: {
           <span className="mobile-conv-row-title">{taskforce.name}</span>
           <span className="mobile-conv-row-aside">{time(taskforce.preview?.at ?? taskforce.createdAt)}</span>
         </span>
-        <span className="mobile-conv-row-sub">{taskforce.preview?.text.trim() || taskforce.topic || t("mobile.home.noMessage")}</span>
+        <span className="mobile-conv-row-sub">{previewPlainText(taskforce.preview?.text ?? "") || taskforce.topic || t("mobile.home.noMessage")}</span>
       </span>
     </button>
   );

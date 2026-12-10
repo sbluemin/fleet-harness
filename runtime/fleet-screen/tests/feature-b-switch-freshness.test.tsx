@@ -67,6 +67,8 @@ interface MutableTaskforceSeed {
     readonly text: string;
     readonly mentions: readonly string[];
   }>;
+  /** 참이면 목록 응답이 실제 서버처럼 마지막 원장 줄을 `preview`로 싣는다. */
+  readonly listPreview?: boolean;
 }
 
 interface MutableServerState {
@@ -288,6 +290,9 @@ function makeMutableServer(initial: MutableServerState): {
             members: tf.members,
             judging: [],
             lastSeq: tf.entries.at(-1)?.seq ?? 0,
+            ...(tf.listPreview && tf.entries.length > 0
+              ? { preview: { seq: tf.entries.at(-1)!.seq, at: tf.entries.at(-1)!.at, text: tf.entries.at(-1)!.text, speaker: tf.entries.at(-1)!.speaker } }
+              : {}),
           })),
         }), { status: 200 });
       }
@@ -873,6 +878,31 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     act(() => { openTaskforce("tf-beta-1"); });
     await flushUi(400);
     expect(root.textContent).toContain("Fresh Beta TF Ledger Line");
+  });
+
+  it("sidebar TaskForce preview shows the last line as plain text without raw markdown backticks", async () => {
+    const wide = await mountPair("wide", { taskforceEnabled: true, preferred: "srv-a" });
+    wide.serverB.state.taskforces.push({
+      id: "tf-beta-md",
+      name: "Beta Markdown TF",
+      topic: "Markdown TF Topic",
+      members: [BETA_COMMODORE_1_ID],
+      entries: [{
+        seq: 1,
+        at: 3,
+        speaker: { kind: "commodore", commodoreId: BETA_COMMODORE_1_ID },
+        text: "좋습니다. 그러면 `nebula-design-kit` 토큰 표 → **orbit-gateway** 순서로 정리하겠습니다.",
+        mentions: [],
+      }],
+      listPreview: true,
+    });
+
+    await wide.selectServer("srv-b");
+    const sidebar = root.querySelector(".objective-records-side-bar")?.textContent ?? "";
+    expect(sidebar).toContain("Beta Markdown TF");
+    expect(sidebar).toContain("좋습니다. 그러면 nebula-design-kit 토큰 표 → orbit-gateway 순서로 정리하겠습니다.");
+    expect(sidebar).not.toContain("`nebula-design-kit`");
+    expect(sidebar).not.toContain("**orbit-gateway**");
   });
 
   it("taskforce/state switch freshness (mobile): shows taskforce created on inactive server B", async () => {

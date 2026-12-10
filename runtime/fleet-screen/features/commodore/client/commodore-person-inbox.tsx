@@ -224,7 +224,7 @@ function QuickAnswer({ item, theaterId, language, phone, onAnswered, onFailed }:
 /**
  * 넘긴 검토의 「범위 넓히기」 — 입력창(답 칸)에 쓴 글을 한마디로 목표를 넓히고 계속 진행을 전한다. 글이 비어 있으면 아무것도 보내지 않고
  * 입력창으로 초점만 옮긴다. 보내기가 끝나면 입력창을 비우고, 실패는 빠른 답과 같은 길(`onFailed`)로 알린다. 한 줄의 높이는 그대로고,
- * 좁은 폭에서는 제목이 읽히도록 아이콘만 남는다(이름은 `aria-label`·`title`).
+ * 좁은 폭에서는 제목이 읽히도록 아이콘만 남는다(이름은 `aria-label`·`title`). 아이콘은 폰 목표 화면의 범위 넓히기(`objectives/client/mobile.tsx` `ExtendIcon`)의 가운데 `+`만 쓴다 — 12px에서는 모서리 괄호까지 넣으면 획이 뭉친다.
  */
 export function ExtendAction({ item, theaterId, language, onFailed }: {
   readonly item: Pick<InboxItem, "kind" | "objectiveId">;
@@ -244,7 +244,7 @@ export function ExtendAction({ item, theaterId, language, onFailed }: {
   const label = t("commodore.decision.extend");
   return (
     <button type="button" className="commodore-decision-quick has-icon" disabled={busy} aria-busy={busy || undefined} aria-label={label} title={`${label} — ${t("commodore.decision.extendHint")}`} onClick={run}>
-      <svg className="commodore-decision-quick-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 8h11M5 5.5 2.5 8 5 10.5M11 5.5 13.5 8 11 10.5" /></svg>
+      <svg className="commodore-decision-quick-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>
       <span className="commodore-decision-quick-label">{label}</span>
     </button>
   );
