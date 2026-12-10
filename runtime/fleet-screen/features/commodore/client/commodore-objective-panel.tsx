@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
+import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { ChatReferenceContext } from "../../execution/client/agent/chat/chat-reference.js";
@@ -27,8 +28,14 @@ import {
   hasActiveCommanderSession,
   isObjectivePanelVisible,
   markObjectiveRead,
-  OBJECTIVE_PANEL_DRAWER_PX,
+  OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
+  OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_MAX_WIDTH_PX,
+  OBJECTIVE_PANEL_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_SPLIT_CHROME_PX,
+  OBJECTIVE_PANEL_WIDTH_SPEC,
   setExpandedObjective,
+  useObjectivePanelDrawerMode,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
 import {
@@ -44,6 +51,23 @@ import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import "./commodore-objective-panel.css";
 
 type PanelFilter = "all" | "active";
+
+export {
+  OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
+  OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_MAX_WIDTH_PX,
+  OBJECTIVE_PANEL_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_SPLIT_CHROME_PX,
+  OBJECTIVE_PANEL_WIDTH_SPEC,
+};
+
+const ACCORDION_CLOSE_MS = 220;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 const TIME_FORMATS = {
   en: new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" }),
@@ -104,7 +128,7 @@ function mergeTimelineWithFlows(
  * - 상단에는 검색·필터 바만 두고(탭·접기 글리프 없음), 목록 행은 좌측 사이드바의 `SideBarClusterRow(compactObjective)`를 그대로 재사용한다.
  * - 행 클릭 시 인라인 아코디언으로 펼쳐 시각 구분선·지휘관↔사령관 자문 대화(OpenUI 지원)·`DispatchFlowBlock`·메인 언급 참조·인라인 입력창을 표시한다.
  * - 하단 인라인 입력창은 해당 목표를 언급한 메시지로 메인 채팅에 전달한다(사령관 응답은 메인 채팅에만 노출).
- * - `<900px`에서는 어두운 스크림과 함께 우측 슬라이드 드로어로 전환되며 바깥 클릭·Escape로 닫힌다.
+ * - `<900px`이거나 사이드 작업대·사이드바 등으로 대화 스테이지가 도킹 최소 폭(`828px`)보다 좁아지면 어두운 스크림과 함께 우측 슬라이드 드로어로 전환되며 바깥 클릭·Escape로 닫힌다.
  */
 export function CommodoreObjectivePanel({
   commodoreId,
@@ -117,8 +141,9 @@ export function CommodoreObjectivePanel({
 }) {
   const t = getT(language);
   const desktop = useViewMode().effective !== "mobile";
-  const areaWidth = useConsoleAreaRect().width;
-  const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
+  const { isDrawer: isDrawerViewport, stageWidth } = useObjectivePanelDrawerMode();
+  const widthStorage = useOptionalScreenStorage()?.device ?? null;
+  const splitRef = useRef<HTMLDivElement | null>(null);
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const name = useCommodoreName(commodoreId, t);
@@ -148,6 +173,13 @@ export function CommodoreObjectivePanel({
   );
   const hasActiveSession = hasActiveCommanderSession(allGoals);
   const visible = desktop && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
+  const widthSplit = useColumnSplitWidth({
+    spec: OBJECTIVE_PANEL_WIDTH_SPEC,
+    widthStorage,
+    containerWidth: stageWidth > 0 ? stageWidth : undefined,
+    active: visible && !isDrawerViewport,
+    splitRef,
+  });
 
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const split = useMemo(
@@ -294,25 +326,27 @@ export function CommodoreObjectivePanel({
             onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst })}
           />
         </ol>
-        {isExpanded && objectiveId !== null ? (
-          <ObjectiveExpandedBody
-            commodoreId={commodoreId}
-            commodoreName={name}
-            objectiveId={objectiveId}
-            language={language}
-            t={t}
-            timeline={timeline}
-            references={references}
-            onOpenBoardRecord={handleOpenBoardRecord}
-            onOpenUISend={sendOpenUI}
-            onOpenUIDraft={draftOpenUI}
-            draft={drafts[objectiveId] ?? ""}
-            onDraftChange={(value) => setDrafts((prev) => ({ ...prev, [objectiveId]: value }))}
-            onSend={() => { void handleSend(objectiveId); }}
-            canSend={canSend}
-            sending={sendingId === objectiveId}
-            error={sendError[objectiveId] ?? null}
-          />
+        {objectiveId !== null ? (
+          <ObjectiveAccordionFold open={isExpanded}>
+            <ObjectiveExpandedBody
+              commodoreId={commodoreId}
+              commodoreName={name}
+              objectiveId={objectiveId}
+              language={language}
+              t={t}
+              timeline={timeline}
+              references={references}
+              onOpenBoardRecord={handleOpenBoardRecord}
+              onOpenUISend={sendOpenUI}
+              onOpenUIDraft={draftOpenUI}
+              draft={drafts[objectiveId] ?? ""}
+              onDraftChange={(value) => setDrafts((prev) => ({ ...prev, [objectiveId]: value }))}
+              onSend={() => { void handleSend(objectiveId); }}
+              canSend={canSend}
+              sending={sendingId === objectiveId}
+              error={sendError[objectiveId] ?? null}
+            />
+          </ObjectiveAccordionFold>
         ) : null}
       </div>
     );
@@ -321,83 +355,166 @@ export function CommodoreObjectivePanel({
   const hasAnyRows = open.length > 0 || completed.length > 0;
   const hasVisibleRows = visibleOpen.length > 0 || visibleCompleted.length > 0;
 
+  const panelStyle: CSSProperties | undefined = isDrawerViewport
+    ? (accent ?? undefined)
+    : { ...(accent ?? {}), width: `${widthSplit.effectiveWidth}px` };
+
+  const panelElement = (
+    <aside
+      className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
+      style={panelStyle}
+      aria-label={t("commodore.panel.aria")}
+      data-objective-panel=""
+      data-drawer={isDrawerViewport ? "true" : undefined}
+    >
+      <div className="commodore-objective-panel-search-wrap">
+        <div className="commodore-objective-panel-search">
+          <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
+          <input
+            type="search"
+            className="commodore-objective-panel-search-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("commodore.panel.searchPlaceholder")}
+            aria-label={t("commodore.panel.searchPlaceholder")}
+          />
+          <button
+            type="button"
+            className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
+            aria-label={t("commodore.panel.filterAria")}
+            aria-pressed={filterOpen || filter !== "all"}
+            title={t("commodore.panel.filterAria")}
+            onClick={() => setFilterOpen((current) => !current)}
+          >
+            <FilterGlyph />
+          </button>
+        </div>
+        {filterOpen ? (
+          <div className="commodore-objective-panel-filters" role="group" aria-label={t("commodore.panel.filterAria")}>
+            {(["all", "active"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
+                aria-pressed={filter === option}
+                onClick={() => setFilter(option)}
+              >
+                {option === "all" ? t("commodore.panel.filterAll") : t("commodore.panel.filterActive")}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="commodore-objective-panel-list">
+        {!hasAnyRows ? (
+          <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
+        ) : !hasVisibleRows ? (
+          <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
+        ) : (
+          <>
+            {visibleOpen.map(renderObjectiveItem)}
+            {visibleCompleted.length > 0 ? (
+              <>
+                <div className="commodore-objective-panel-divider" role="separator">
+                  <span>{t("commodore.panel.completedDivider", { n: visibleCompleted.length })}</span>
+                </div>
+                {visibleCompleted.map(renderObjectiveItem)}
+              </>
+            ) : null}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+
   return (
     <OpenUIPluginBoundary port={openUIOpen} language={language}>
       <ConversationCommodoreContext.Provider value={commodoreId}>
         {isDrawerViewport ? (
+          <>
+            <div
+              className="commodore-objective-panel-scrim"
+              aria-hidden="true"
+              onClick={() => closeObjectivePanelDrawer(commodoreId)}
+            />
+            {panelElement}
+          </>
+        ) : (
           <div
-            className="commodore-objective-panel-scrim"
-            aria-hidden="true"
-            onClick={() => closeObjectivePanelDrawer(commodoreId)}
-          />
-        ) : null}
-        <aside
-          className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
-          style={accent ?? undefined}
-          aria-label={t("commodore.panel.aria")}
-          data-objective-panel=""
-          data-drawer={isDrawerViewport ? "true" : undefined}
-        >
-          <div className="commodore-objective-panel-search-wrap">
-            <div className="commodore-objective-panel-search">
-              <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-              <input
-                type="search"
-                className="commodore-objective-panel-search-input"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={t("commodore.panel.searchPlaceholder")}
-                aria-label={t("commodore.panel.searchPlaceholder")}
-              />
-              <button
-                type="button"
-                className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-                aria-label={t("commodore.panel.filterAria")}
-                aria-pressed={filterOpen || filter !== "all"}
-                title={t("commodore.panel.filterAria")}
-                onClick={() => setFilterOpen((current) => !current)}
-              >
-                <FilterGlyph />
-              </button>
-            </div>
-            {filterOpen ? (
-              <div className="commodore-objective-panel-filters" role="group" aria-label={t("commodore.panel.filterAria")}>
-                {(["all", "active"] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
-                    aria-pressed={filter === option}
-                    onClick={() => setFilter(option)}
-                  >
-                    {option === "all" ? t("commodore.panel.filterAll") : t("commodore.panel.filterActive")}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            ref={splitRef}
+            className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}`}
+            data-objective-panel-split=""
+          >
+            <ColumnSplitDivider
+              label={t("commodore.panel.resizeDivider")}
+              split={widthSplit}
+              className="commodore-objective-panel-split-divider"
+            />
+            {panelElement}
           </div>
-          <div className="commodore-objective-panel-list">
-            {!hasAnyRows ? (
-              <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
-            ) : !hasVisibleRows ? (
-              <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
-            ) : (
-              <>
-                {visibleOpen.map(renderObjectiveItem)}
-                {visibleCompleted.length > 0 ? (
-                  <>
-                    <div className="commodore-objective-panel-divider" role="separator">
-                      <span>{t("commodore.panel.completedDivider", { n: visibleCompleted.length })}</span>
-                    </div>
-                    {visibleCompleted.map(renderObjectiveItem)}
-                  </>
-                ) : null}
-              </>
-            )}
-          </div>
-        </aside>
+        )}
       </ConversationCommodoreContext.Provider>
     </OpenUIPluginBoundary>
+  );
+}
+
+/** 아코디언 펼침·접힘 전환 래퍼 — 닫힌 행의 타임라인 DOM은 유지하지 않고, 열고 닫을 때만 부드럽게 높이를 전환한다. */
+function ObjectiveAccordionFold({
+  open,
+  children,
+}: {
+  readonly open: boolean;
+  readonly children: ReactNode;
+}) {
+  const [mounted, setMounted] = useState(open);
+  const [expanded, setExpanded] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      if (prefersReducedMotion() || typeof requestAnimationFrame === "undefined") {
+        setExpanded(true);
+        return;
+      }
+      let frame2 = 0;
+      const frame1 = requestAnimationFrame(() => {
+        frame2 = requestAnimationFrame(() => {
+          setExpanded(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(frame1);
+        if (frame2 !== 0) cancelAnimationFrame(frame2);
+      };
+    }
+    setExpanded(false);
+    if (!mounted) return;
+    if (prefersReducedMotion()) {
+      setMounted(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setMounted(false);
+    }, ACCORDION_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [open, mounted]);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      className={`commodore-objective-panel-accordion${expanded ? " is-open" : ""}`}
+      aria-hidden={!open || undefined}
+      onTransitionEnd={(event) => {
+        if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+          setMounted(false);
+        }
+      }}
+    >
+      <div className="commodore-objective-panel-accordion-inner">
+        {children}
+      </div>
+    </div>
   );
 }
 

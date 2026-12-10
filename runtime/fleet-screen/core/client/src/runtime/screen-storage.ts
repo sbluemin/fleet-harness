@@ -4,6 +4,10 @@ import type { DeviceStorage } from "../../../../slots/index.js";
 export const BROWSER_COLUMN_WIDTH_KEY = "fleet-console.browser.columnWidth";
 /** Fleet Browser 칸 기본 폭 (CSS px, 옛 셸 메모리 기본값과 동일). */
 export const DEFAULT_BROWSER_COLUMN_WIDTH_PX = 560;
+/** 사령관 목표 패널 폭 기기 키 (CSS px 정수 문자열). */
+export const OBJECTIVE_PANEL_WIDTH_KEY = "fleet-console.commodore.objectivePanelWidth";
+/** 사령관 목표 패널 기본 폭 (CSS px). */
+export const DEFAULT_OBJECTIVE_PANEL_WIDTH_PX = 380;
 /** 마지막으로 보고 있던 서버 연결 id 기기 키. */
 export const ACTIVE_CONNECTION_STORAGE_KEY = "fleet-console.active-connection";
 /** 화면 표시 언어 기기 키. */

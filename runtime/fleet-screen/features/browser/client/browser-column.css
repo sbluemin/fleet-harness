@@ -8,34 +8,6 @@
   min-width: 0;
 }
 
-.browser-column-divider {
-  position: relative;
-  flex: 0 0 4px;
-  width: 4px;
-  cursor: col-resize;
-  background: var(--hairline);
-  touch-action: none;
-  user-select: none;
-  outline: none;
-}
-
-.browser-column-divider::before {
-  content: "";
-  position: absolute;
-  inset: 0 -3px;
-}
-
-.browser-column-divider:hover,
-.browser-column-divider:focus-visible,
-.browser-column-divider.is-dragging {
-  background: var(--brass);
-}
-
-.browser-column-divider[aria-disabled="true"] {
-  cursor: default;
-  background: var(--hairline);
-}
-
 .browser-column-host {
   flex: 0 0 auto;
   height: 100%;

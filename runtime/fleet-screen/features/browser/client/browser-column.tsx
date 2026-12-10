@@ -1,18 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
+import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
-import {
-  BROWSER_COLUMN_MIN_WIDTH_PX,
-  canResizeBrowserColumn,
-  clampBrowserColumnWidth,
-  maxBrowserColumnWidth,
-  readBrowserColumnWidth,
-  resizeBrowserColumnWithKeyboard,
-  writeBrowserColumnWidth,
-} from "./browser-pane-width.js";
+import { BROWSER_COLUMN_WIDTH_SPEC } from "./browser-pane-width.js";
 import { samePageSurface, usePagePresentation } from "./browser-page-slot.js";
 import {
   resolveActiveBrowserPageSurface,
@@ -71,25 +64,16 @@ export function BrowserColumn({
     [isControlled],
   );
 
-  const [desiredWidth, setDesiredWidth] = useState<number>(() => readBrowserColumnWidth(widthStorage));
-  const [measuredContainerWidth, setMeasuredContainerWidth] = useState<number>(0);
-  const [dragging, setDragging] = useState(false);
-
   const splitRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<{ readonly pointerId: number; readonly startX: number; readonly startWidth: number } | null>(null);
-  const widthRef = useRef(desiredWidth);
-  widthRef.current = desiredWidth;
 
-  // 저장소가 바뀔 때 저장된 폭을 다시 읽는다.
-  useEffect(() => {
-    setDesiredWidth(readBrowserColumnWidth(widthStorage));
-  }, [widthStorage]);
-
-  const effectiveContainerWidth = providedContainerWidth ?? measuredContainerWidth;
-  const effectiveWidth = clampBrowserColumnWidth(desiredWidth, effectiveContainerWidth);
-  const resizable = effectiveContainerWidth <= 0 || canResizeBrowserColumn(effectiveContainerWidth);
-  const maxWidth = effectiveContainerWidth > 0 ? maxBrowserColumnWidth(effectiveContainerWidth) : effectiveWidth;
+  const split = useColumnSplitWidth({
+    spec: BROWSER_COLUMN_WIDTH_SPEC,
+    widthStorage,
+    containerWidth: providedContainerWidth,
+    active: open,
+    splitRef,
+  });
 
   const presentation = usePagePresentation(pages, surface);
   const observedAttachedRef = useRef(false);
@@ -132,21 +116,6 @@ export function BrowserColumn({
     }
   }, [open, presentation, setOpen]);
 
-  // 부모 분할 컨테이너 폭 실측(`containerWidth`가 외부에서 주어지지 않았을 때).
-  useEffect(() => {
-    if (!open || providedContainerWidth !== undefined) return;
-    const parent = splitRef.current?.parentElement;
-    if (!parent) return;
-    const measure = () => {
-      setMeasuredContainerWidth(parent.clientWidth);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(parent);
-    return () => observer.disconnect();
-  }, [open, providedContainerWidth]);
-
   // 열려 있는 동안 host div에 PageSlot 표면을 붙이고, 접히거나 언마운트되면 detach를 호출한다.
   useEffect(() => {
     if (!open || pages === null || connectionId === null || surfaceId === null) return;
@@ -160,91 +129,18 @@ export function BrowserColumn({
 
   if (pages === null || surface === null || !open) return null;
 
-  const commitWidth = (next: number) => {
-    const clamped = clampBrowserColumnWidth(next, effectiveContainerWidth);
-    widthRef.current = clamped;
-    setDesiredWidth(clamped);
-    writeBrowserColumnWidth(widthStorage, clamped);
-  };
-
-  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!resizable || event.button !== 0) return;
-    event.preventDefault();
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // jsdom 등 포인터 캡처 미지원 환경에서도 드래그 상태는 이어 간다.
-    }
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth: effectiveWidth,
-    };
-    setDragging(true);
-  };
-
-  const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const active = dragRef.current;
-    if (active === null || active.pointerId !== event.pointerId) return;
-    const next = clampBrowserColumnWidth(
-      active.startWidth + (active.startX - event.clientX),
-      effectiveContainerWidth,
-    );
-    widthRef.current = next;
-    setDesiredWidth(next);
-  };
-
-  const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
-    const active = dragRef.current;
-    if (active === null || active.pointerId !== event.pointerId) return;
-    dragRef.current = null;
-    setDragging(false);
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
-    } catch {
-      // ignore
-    }
-    writeBrowserColumnWidth(widthStorage, widthRef.current);
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!resizable) return;
-    const next = resizeBrowserColumnWithKeyboard(
-      effectiveWidth,
-      event.key,
-      effectiveContainerWidth,
-      event.shiftKey,
-    );
-    if (next === effectiveWidth) return;
-    event.preventDefault();
-    commitWidth(next);
-  };
-
   return (
     <div ref={splitRef} className="browser-column-split" data-browser-column="open">
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={dividerLabel}
-        aria-valuenow={effectiveWidth}
-        aria-valuemin={resizable ? BROWSER_COLUMN_MIN_WIDTH_PX : effectiveWidth}
-        aria-valuemax={resizable ? maxWidth : effectiveWidth}
-        aria-disabled={resizable ? undefined : true}
-        tabIndex={resizable ? 0 : -1}
-        className={`browser-column-divider${dragging ? " is-dragging" : ""}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishDrag}
-        onPointerCancel={finishDrag}
-        onKeyDown={handleKeyDown}
+      <ColumnSplitDivider
+        label={dividerLabel}
+        split={split}
+        className="browser-column-divider"
       />
       <div
         ref={hostRef}
         className="browser-column-host"
         data-browser-surface-id={surface.surfaceId}
-        style={{ width: `${effectiveWidth}px` }}
+        style={{ width: `${split.effectiveWidth}px` }}
       />
     </div>
   );

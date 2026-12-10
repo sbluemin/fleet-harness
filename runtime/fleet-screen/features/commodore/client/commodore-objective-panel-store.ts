@@ -1,19 +1,97 @@
 import { useSyncExternalStore } from "react";
+import { getConsoleAreaWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
+import {
+  COLUMN_SPLIT_DIVIDER_PX,
+  type ColumnSplitWidthSpec,
+} from "../../../core/client/src/chrome/pane/column-split-width.js";
+import {
+  DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
+  OBJECTIVE_PANEL_WIDTH_KEY,
+} from "../../../core/client/src/runtime/screen-storage.js";
 import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import {
+  getConversationStageWidth,
+  useConversationStageWidth,
+} from "../../workspace/client/conversation/conversation-dock-height.js";
+import {
+  getSideBarState,
+  useSideBarState,
+} from "../../workspace/client/sidebar/objective-records-side-bar-store.js";
 import { isRunningObjective } from "./board.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import { subscribeCommodorePruned } from "./commodore-state.js";
 
 /**
- * 사령관별 목표 패널 UI 상태 — 열림 여부(사용자 토글), 좁은 창 드로어 열림, 펼친 목표 행,
+ * 사령관별 목표 패널 UI 상태 — 열림 여부(사용자 토글), 좁은 창·좁은 스테이지 드로어 열림, 펼친 목표 행,
  * 그리고 목표별 읽음 기준선(`readWatermark`, 마지막으로 읽은 패널 활동 시각 `ms`)을 세션 수명 동안 보관한다.
  * 서버 전환·사령관 삭제 시 자동으로 비워져 다른 사령관/서버의 상태가 누출되지 않는다.
  */
 
 export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = 1140;
 export const OBJECTIVE_PANEL_DRAWER_PX = 900;
+/** 목표 패널 최소 폭(CSS px). */
+export const OBJECTIVE_PANEL_MIN_WIDTH_PX = 320;
+/** 목표 패널 최대 폭(CSS px). 넓은 창에서도 대화 열을 과도하게 침범하지 않는 상한. */
+export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 640;
+/** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, `CONVERSATION_MIN_WIDTH`와 일치). */
+export const OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX = 480;
+/** 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
+export const OBJECTIVE_PANEL_SPLIT_CHROME_PX = COLUMN_SPLIT_DIVIDER_PX + 24;
+/** 도킹 목표 패널이 최소 폭(320px)을 유지할 수 있는 최소 스테이지 폭(CSS px). */
+export const OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX =
+  OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX + OBJECTIVE_PANEL_SPLIT_CHROME_PX + OBJECTIVE_PANEL_MIN_WIDTH_PX;
+
+export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
+  storageKey: OBJECTIVE_PANEL_WIDTH_KEY,
+  defaultWidthPx: DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
+  minWidthPx: OBJECTIVE_PANEL_MIN_WIDTH_PX,
+  maxWidthPx: OBJECTIVE_PANEL_MAX_WIDTH_PX,
+  leadingMinWidthPx: OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
+  chromeWidthPx: OBJECTIVE_PANEL_SPLIT_CHROME_PX,
+};
+
+function sidebarCompactReclaimPx(
+  areaWidth: number,
+  sideBar: { readonly compact: boolean; readonly width: number; readonly compactWidth: number },
+): number {
+  if (areaWidth <= 0 || areaWidth >= OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX || sideBar.compact) return 0;
+  return Math.max(0, sideBar.width - sideBar.compactWidth);
+}
+
+/**
+ * Console 영역 폭과 실제 대화 스테이지 폭을 함께 보아 목표 패널을 드로어로 띄울지 판정한다.
+ * 사이드 작업대·넓은 사이드바 등으로 스테이지 폭이 도킹 최소 폭(`OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX`)보다
+ * 좁아지면 도킹 패널이 최소 폭(320px) 아래나 0px로 찌그러지기 전에 드로어로 전환한다.
+ */
+export function isObjectivePanelDrawerLayout(
+  areaWidth: number,
+  stageWidth = 0,
+  reclaimPx = 0,
+): boolean {
+  if (areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX) return true;
+  if (stageWidth > 0 && stageWidth + Math.max(0, reclaimPx) < OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX) return true;
+  return false;
+}
+
+/** 명령 팔레트·온보딩 등 React 바깥에서 현재 드로어 모드 여부를 판정한다. */
+export function isCurrentObjectivePanelDrawerLayout(): boolean {
+  const areaWidth = getConsoleAreaWidth();
+  const stageWidth = getConversationStageWidth();
+  return isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, getSideBarState()));
+}
+
+/** 현재 Console 영역·대화 스테이지 실측 폭을 기준으로 목표 패널의 드로어 모드 여부와 스테이지 폭을 구독한다. */
+export function useObjectivePanelDrawerMode(): { readonly isDrawer: boolean; readonly stageWidth: number } {
+  const areaWidth = useConsoleAreaRect().width;
+  const stageWidth = useConversationStageWidth();
+  const sideBar = useSideBarState();
+  return {
+    isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, sideBar)),
+    stageWidth,
+  };
+}
 
 export interface CommodoreObjectivePanelSnapshot {
   /** 사용자가 명시적으로 토글한 열림 여부. `null`이면 진행 중 지휘관 세션 유무에 따른 기본값을 쓴다. */

@@ -1,0 +1,40 @@
+/* 공용 수직 분할선 — Fleet Browser 분할 칸과 사령관 목표 패널 분할이 동일한 트랙·히트 슬롭·강조·드래그 금지 규칙을 공유한다. */
+
+.column-split-divider {
+  position: relative;
+  flex: 0 0 4px;
+  width: 4px;
+  cursor: col-resize;
+  background: var(--hairline);
+  touch-action: none;
+  user-select: none;
+  outline: none;
+  transition: background var(--duration-fast);
+}
+
+.column-split-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+
+.column-split-divider:hover,
+.column-split-divider:focus-visible,
+.column-split-divider.is-dragging {
+  background: var(--brass);
+}
+
+.column-split-divider[aria-disabled="true"] {
+  cursor: default;
+  background: var(--hairline);
+}
+
+html[data-window-drag="true"] .column-split-divider {
+  -webkit-app-region: no-drag;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .column-split-divider {
+    transition: none;
+  }
+}

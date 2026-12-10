@@ -1,27 +1,63 @@
-/* 사령관 오른쪽 목표 패널 — 좌측 사이드바와 같은 목록 구조(SideBarClusterRow compactObjective)를 유지하면서,
+/* 사령관 오른쪽 목표 패널 — 상단 콘솔 셸 띠(--conversation-top-row / --titlebar-trailing-height) 아래에서
+   바깥 가장자리와 여백·둥근 모서리·은은한 1px hairline 테두리로 분리된 표면으로 선다.
+   라이트 테마에서는 순백(--surface-panel), 다크 테마에서는 대화 바탕보다 한 단 정돈된 패널 면을 쓰고,
+   목록 행은 SideBarClusterRow(compactObjective)를 그대로 따르며,
    목표별 자문 대화(화자 분리·아바타·OpenUI)·목표 오케스트레이션 흐름·메인 채팅 언급 참조·인라인 입력창을 정숙한 시각 언어로 담는다. */
 
 .commodore-objective-panel-scrim {
+  --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   position: absolute;
-  inset: 0;
+  top: var(--objective-panel-top);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 19;
   background: oklch(0% 0 0 / 32%);
+  animation: commodore-objective-panel-scrim-in var(--duration-fast) ease;
 }
 
 :root[data-theme="light"] .commodore-objective-panel-scrim {
   background: oklch(0% 0 0 / 12%);
 }
 
+/* 도킹 분할 래퍼 — 상단 셸 띠와 Windows 캡션 버튼 아래에서 공용 수직 분할선(.column-split-divider)과 분리된 패널을 나란히 세운다. */
+.commodore-objective-panel-split {
+  --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: var(--space-3);
+  margin-top: var(--objective-panel-top);
+  height: calc(100% - var(--objective-panel-top));
+  padding: 0 var(--space-3) var(--space-3) 0;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  animation: commodore-objective-panel-enter var(--duration-base) var(--ease-spring);
+}
+
+.commodore-objective-panel-split.is-resizing {
+  user-select: none;
+}
+
+/* 공용 수직 분할선(.column-split-divider)의 4px 트랙·히트 슬롭·색을 그대로 쓰되, 둥근 패널 모서리 높이에 맞춰 단정히 정렬한다. */
+.commodore-objective-panel-split-divider {
+  margin-block: var(--space-2);
+  border-radius: var(--radius-pill);
+}
+
 .commodore-objective-panel {
-  flex: 0 0 clamp(320px, calc((100% - 74px) * 0.37), 540px);
-  width: clamp(320px, calc((100% - 74px) * 0.37), 540px);
+  flex: 0 0 auto;
   min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--surface-panel);
-  border-left: 1px solid var(--hairline-column);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 28px -16px oklch(0% 0 0 / 48%);
   color: var(--text-primary);
   font-family: var(--font-ui);
   /* 사령관 메인 채팅(.group-chat)과 같은 코드 서체 채널을 공유한다. */
@@ -31,20 +67,76 @@
 
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-objective-panel {
   background: var(--surface-panel);
-  border-left-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-panel));
+  border-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-panel));
+  box-shadow: 0 2px 12px -4px oklch(0% 0 0 / 6%), 0 1px 2px oklch(0% 0 0 / 4%);
 }
 
 .commodore-objective-panel.is-drawer {
+  --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  top: var(--objective-panel-top);
+  right: var(--space-3);
+  bottom: var(--space-3);
   z-index: 20;
   flex: none;
+  height: auto;
   width: min(420px, max(320px, 42vw));
   max-width: calc(100% - 24px);
-  border-left: 1px solid var(--hairline-strong);
-  box-shadow: -24px 0 48px oklch(0% 0 0 / 55%);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 20px 48px -12px oklch(0% 0 0 / 56%);
+  animation: commodore-objective-panel-drawer-in var(--duration-base) var(--ease-spring);
+}
+
+:root[data-theme="light"] .commodore-objective-panel.is-drawer {
+  border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-panel));
+  box-shadow: 0 16px 40px -12px oklch(0% 0 0 / 16%), 0 2px 8px oklch(0% 0 0 / 6%);
+}
+
+/* 프레임 없는 데스크톱 창 — 상단 52px 셸 띠의 창 드래그는 유지하되, 패널·분할선·검색창·목록·스크림 전체는 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
+html[data-window-drag="true"] .commodore-objective-panel,
+html[data-window-drag="true"] .commodore-objective-panel :is(
+  .commodore-objective-panel-search-wrap,
+  .commodore-objective-panel-search,
+  .commodore-objective-panel-filters,
+  .commodore-objective-panel-list,
+  input,
+  button,
+  a,
+  select,
+  textarea,
+  [role="button"],
+  [tabindex]
+),
+html[data-window-drag="true"] .commodore-objective-panel-split-divider,
+html[data-window-drag="true"] .commodore-objective-panel-scrim {
+  -webkit-app-region: no-drag;
+}
+
+@keyframes commodore-objective-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes commodore-objective-panel-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes commodore-objective-panel-scrim-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* 상단 검색/필터 바 — 탭·접기 버튼 없이 검색과 필터만 둔다. */
@@ -52,21 +144,27 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 10px 8px;
+  gap: 8px;
+  padding: 12px 12px 8px;
 }
 
 .commodore-objective-panel-search {
-  height: 32px;
+  min-height: 36px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 6px 0 10px;
+  gap: 8px;
+  padding: 0 6px 0 11px;
   border-radius: var(--radius-md);
-  background: var(--control-field);
+  background: var(--control-rest);
   border: 1px solid var(--hairline);
   transition: border-color var(--duration-fast);
 }
+
+:root[data-theme="light"] .commodore-objective-panel-search {
+  background: var(--control-field);
+  border-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
+}
+
 .commodore-objective-panel-search:focus-within {
   border-color: var(--hairline-strong);
 }
@@ -91,9 +189,11 @@
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--font-body-size);
+  line-height: 1.4;
   outline: none;
 }
+/* 복합 입력 필드는 바깥 래퍼(.commodore-objective-panel-search)만 포커스 경계를 소유한다. */
 .commodore-objective-panel-search-input:focus-visible {
   box-shadow: none;
   outline: none;
@@ -109,8 +209,8 @@
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -124,7 +224,8 @@
   color: var(--text-primary);
 }
 .commodore-objective-panel-filter-btn.is-active {
-  color: var(--aurora-ink, var(--aurora));
+  background: var(--wash-selected);
+  color: var(--text-primary);
 }
 .commodore-objective-panel-filter-btn svg {
   width: 14px;
@@ -134,8 +235,20 @@
 .commodore-objective-panel-filters {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  animation: commodore-objective-panel-filters-in var(--duration-fast) var(--ease-spring);
 }
+@keyframes commodore-objective-panel-filters-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .commodore-objective-panel-filter-chip {
   height: 26px;
   padding: 0 10px;
@@ -245,6 +358,24 @@
   height: 7px;
   border-radius: var(--radius-pill);
   background: var(--aurora);
+}
+
+/* 아코디언 펼침·접힘 부드러운 높이 전환 */
+.commodore-objective-panel-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows var(--duration-base) var(--ease-spring), opacity var(--duration-fast) var(--ease-glide);
+}
+.commodore-objective-panel-accordion.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+.commodore-objective-panel-accordion-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* 펼친 본문 */
@@ -648,11 +779,36 @@
   height: 14px;
 }
 
+/* 분할선 드래그 중·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·레일·패널 전환을 끈다. */
+.conversation-stage:has(.commodore-objective-panel-split.is-resizing) :is(
+  .group-chat-column,
+  .group-chat-dock,
+  .context-rail-overlay,
+  .commodore-objective-panel,
+  .commodore-objective-panel-accordion
+),
+html[data-viewport-resizing="true"] :is(
+  .commodore-objective-panel-split,
+  .commodore-objective-panel,
+  .commodore-objective-panel-item,
+  .commodore-objective-panel-accordion,
+  .commodore-objective-panel-scrim
+) {
+  transition: none;
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .commodore-objective-panel-split,
+  .commodore-objective-panel,
+  .commodore-objective-panel.is-drawer,
+  .commodore-objective-panel-scrim,
   .commodore-objective-panel-search,
   .commodore-objective-panel-filter-btn,
+  .commodore-objective-panel-filters,
   .commodore-objective-panel-filter-chip,
   .commodore-objective-panel-item,
+  .commodore-objective-panel-accordion,
   .commodore-objective-panel-composer,
   .commodore-objective-panel-send {
     animation: none;
