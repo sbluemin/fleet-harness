@@ -378,7 +378,8 @@ function Highlight({ text, query }: { readonly text: string; readonly query: str
   return <>{parts}</>;
 }
 
-export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) {
+export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveContentDeps; readonly onClose?: () => void }) {
+  const dismiss = onClose ?? closeSettingsModal;
   const activeServer = useOptionalActiveServerStore();
   const t = useT();
   const locale = useConsoleLocale();
@@ -532,7 +533,7 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
   };
   const open = (id: string) => {
     if (!openRestoredObjective(id)) { setNotice("archive.notice.restoreFailed"); return; }
-    closeSettingsModal();
+    dismiss();
   };
   const restore = async (ids: readonly string[]) => {
     if (busyRef.current) return;
@@ -729,7 +730,7 @@ export function ArchiveContent({ deps }: { readonly deps: ArchiveContentDeps }) 
           <h3 id="archive-sheet-other-title" className="archive-sheet-section-head">{t("archive.otherArchives")}</h3>
           {sections.map(({ section, count }) => <section key={section.id} className="archive-sheet-section" aria-labelledby={`archive-sheet-section-${section.id}`} data-archive-section={section.id}>
             <h4 id={`archive-sheet-section-${section.id}`} className="archive-sheet-section-head"><span>{section.title(locale)}</span><span className="archive-sheet-section-count">{count}</span></h4>
-            <div className="archive-sheet-section-body">{theaterIds.filter((id) => section.count(id, query) > 0).map((id) => <div key={id}><p className="archive-sheet-plugin-theater">{deps.commodores.flatMap((owner) => owner.theaters).find((theater) => theater.theaterId === id)?.label}</p>{section.render({ language: locale, theaterId: id, query, close: closeSettingsModal })}</div>)}</div>
+            <div className="archive-sheet-section-body">{theaterIds.filter((id) => section.count(id, query) > 0).map((id) => <div key={id}><p className="archive-sheet-plugin-theater">{deps.commodores.flatMap((owner) => owner.theaters).find((theater) => theater.theaterId === id)?.label}</p>{section.render({ language: locale, theaterId: id, query, close: dismiss })}</div>)}</div>
           </section>)}
         </section> : null}
       </div>
