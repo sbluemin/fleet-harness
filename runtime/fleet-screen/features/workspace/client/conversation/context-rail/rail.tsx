@@ -74,12 +74,11 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
   const [flyTop, setFlyTop] = React.useState(0);
   const [bubbleTop, setBubbleTop] = React.useState(0);
   const [fade, setFade] = React.useState({ top: false, bottom: false });
-  // 레일 맨 아래 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만 선다. 위 묶음과 따로 스크롤한다.
+  // 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만, 모든 카드의 맨 아래(브라우저 칩 바로 아래)에 이어 선다.
   const topEntries = useComposerTopEntries();
   const desktop = useViewMode().effective !== "mobile";
   const showQuota = quota && desktop && topEntries.length > 0;
   const quotaRef = React.useRef<HTMLDivElement | null>(null);
-  const [quotaFade, setQuotaFade] = React.useState({ top: false, bottom: false });
   const overId = React.useRef<string | null>(null);
   const focusId = React.useRef<string | null>(null);
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
@@ -146,15 +145,10 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
   const placeFloating = React.useCallback((scrollIntoView: boolean) => {
     const stack = stackRef.current;
     if (!stack) return;
-    const edges = (box: HTMLElement) => {
-      const overflow = box.scrollHeight - box.clientHeight > 1;
-      return { top: overflow && box.scrollTop > 1, bottom: overflow && box.scrollTop + box.clientHeight < box.scrollHeight - 1 };
-    };
-    const { top, bottom } = edges(stack);
+    const overflow = stack.scrollHeight - stack.clientHeight > 1;
+    const top = overflow && stack.scrollTop > 1;
+    const bottom = overflow && stack.scrollTop + stack.clientHeight < stack.scrollHeight - 1;
     setFade((current) => current.top === top && current.bottom === bottom ? current : { top, bottom });
-    const quotaBox = quotaRef.current;
-    const quotaEdges = quotaBox ? edges(quotaBox) : { top: false, bottom: false };
-    setQuotaFade((current) => current.top === quotaEdges.top && current.bottom === quotaEdges.bottom ? current : quotaEdges);
     const id = state.flyout ?? bubbleId;
     const node = id === null ? null : chipRefs.current.get(id) ?? null;
     if (state.flyout !== null && node && scrollIntoView && broughtIntoView.current !== state.flyout) {
@@ -182,6 +176,7 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
     if (!stack || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => placeFloating(false));
     observer.observe(stack);
+    // 링 열의 높이가 바뀌어도(공급자 추가·압박 필 펼침) 한 스크롤 상자의 넘침·페이드를 다시 잰다.
     if (quotaRef.current) observer.observe(quotaRef.current);
     return () => observer.disconnect();
   }, [placeFloating, showQuota]);
@@ -207,7 +202,7 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
       {showOverlay ? (
         <div
           ref={overlayRef}
-          className={`context-rail-overlay${showQuota ? " has-quota" : ""}`}
+          className="context-rail-overlay"
           role="group"
           aria-label={t("conversation.rail.title")}
         >
@@ -282,25 +277,19 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
                 onFocusChange={(focused) => { focusId.current = focused ? BROWSER_CHIP_KEY : focusId.current === BROWSER_CHIP_KEY ? null : focusId.current; syncBubble(); }}
               />
             </div>
+            {showQuota ? (
+              // 쿼터 링 열 — 모든 카드의 맨 아래, 브라우저 칩 바로 아래에 디바이더 하나를 두고 이어 선다. 레일이 넘치면 카드와 한 흐름으로 스크롤된다.
+              <>
+                <hr className="context-rail-divider is-quota" />
+                <div ref={quotaRef} className="context-rail-quota">
+                  {topEntries.map((entry) => {
+                    const Render = entry.render;
+                    return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={quotaRef} layout="desktop" placement="rail" /></FeatureErrorBoundary>;
+                  })}
+                </div>
+              </>
+            ) : null}
           </div>
-          {showQuota ? (
-            // 쿼터 링 열 — 브라우저 칩 아래, 레일 맨 아래에 늘 붙는다. 제 높이까지 자라되 위 묶음 몫(--context-rail-top-min)은 남기고, 넘치면 제 안에서 스크롤한다.
-            <div className="context-rail-quota">
-              <hr className="context-rail-divider is-quota" />
-              <div
-                ref={quotaRef}
-                className="context-rail-quota-scroll"
-                onScroll={() => placeFloating(false)}
-                {...(quotaFade.top ? { "data-fade-top": "" } : {})}
-                {...(quotaFade.bottom ? { "data-fade-bottom": "" } : {})}
-              >
-                {topEntries.map((entry) => {
-                  const Render = entry.render;
-                  return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={quotaRef} layout="desktop" placement="rail" /></FeatureErrorBoundary>;
-                })}
-              </div>
-            </div>
-          ) : null}
           {bubbleSession ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{bubbleSession.name}</strong>

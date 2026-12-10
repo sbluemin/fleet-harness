@@ -490,7 +490,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       ))}
       <hr className="commodore-composer-chips-div" aria-hidden="true" />
       {chip("commander", commanderAria, null, judgment ? (
-        <RailCoordinate role="commander" judgmentWord={commanderWord} warning={commanderWarning} />
+        <RailCoordinate role="commander" warning={commanderWarning} />
       ) : (
         <RailCoordinate role="commander" display={commanderDisplay} warning={commanderWarning} />
       ))}
@@ -501,7 +501,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
             <span className="commodore-composer-chip-count">{theaterCount}</span>
           </span>
-          <span className="commodore-composer-chip-word" aria-hidden="true">{ct("theaterInbox.theaters.page")}</span>
         </>
       ))}
     </div>
@@ -662,25 +661,21 @@ function RoleCoordinate({ role, display, judgmentWord, warning }: {
 }
 
 /**
- * 레일 칸의 몸 — 공급자 아이콘(라우팅이면 라우팅 글리프) 귀퉁이에 역할 표식, 그 아래 짧은 낱말(모델 이름·「라우팅」) 한 줄.
- * 강도와 전체 좌표는 칸의 접근 이름과 레일 왼쪽 말풍선이 말한다.
+ * 레일 칸의 몸 — 칸에 맞춘 공급자 아이콘(라우팅이면 라우팅 글리프) 하나와 귀퉁이 역할 표식만 선다. 낱말(모델 이름·「라우팅」)은 싣지 않고,
+ * 모델·강도와 전체 좌표는 칸의 접근 이름과 레일 왼쪽 말풍선이 말한다. 꺼진 모델은 아이콘을 흐리게 둔다.
  */
-function RailCoordinate({ role, display, judgmentWord, warning }: {
+function RailCoordinate({ role, display, warning }: {
   readonly role: "commodore" | "commander";
   readonly display?: ReturnType<typeof modelCoordinateDisplay>;
-  readonly judgmentWord?: string;
   readonly warning: boolean;
 }) {
   const removed = display?.struck && display.removedProvider ? display.removedProvider : null;
   return (
-    <>
-      <span className="commodore-composer-chip-mark">
-        {display ? <ProviderMark provider={removed ? null : display.provider} /> : <CommodoreJudgmentMark />}
-        <CommodoreRoleInsignia role={role} className="commodore-composer-chip-insignia" />
-        {warning ? <span className="commodore-composer-chips-warn" aria-hidden="true" /> : null}
-      </span>
-      <span className={`commodore-composer-chip-word${display?.struck ? " is-off" : ""}`} aria-hidden="true">{display ? display.words.model : judgmentWord}</span>
-    </>
+    <span className={`commodore-composer-chip-mark${display?.struck ? " is-off" : ""}`}>
+      {display ? <ProviderMark provider={removed ? null : display.provider} /> : <CommodoreJudgmentMark />}
+      <CommodoreRoleInsignia role={role} className="commodore-composer-chip-insignia" />
+      {warning ? <span className="commodore-composer-chips-warn" aria-hidden="true" /> : null}
+    </span>
   );
 }
 

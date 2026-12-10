@@ -56,50 +56,28 @@
 .context-rail-stack::-webkit-scrollbar { display: none; }
 
 /* 넘침 페이드 — 바탕색 띠를 덧칠하지 않고 스크롤 상자 내용의 알파만 18px에 걸쳐 줄인다(mask). 대화 바탕이 단색이 아닌 표면(더 월드 유리 서랍)에서도
-   색 띠로 드러나지 않는다(#3026·#3041과 같은 이유). 위 묶음과 쿼터 링 열이 같은 규칙을 쓴다. */
-:is(.context-rail-stack, .context-rail-quota-scroll)[data-fade-top] {
+   색 띠로 드러나지 않는다(#3026·#3041과 같은 이유). 카드와 쿼터 링 열이 한 상자 안에서 한 흐름으로 스크롤한다. */
+.context-rail-stack[data-fade-top] {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
 }
-:is(.context-rail-stack, .context-rail-quota-scroll)[data-fade-bottom] {
+.context-rail-stack[data-fade-bottom] {
   -webkit-mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
   mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
 }
-:is(.context-rail-stack, .context-rail-quota-scroll)[data-fade-top][data-fade-bottom] {
+.context-rail-stack[data-fade-top][data-fade-bottom] {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
 }
 
-/* 쿼터 링 열 — 레일 맨 아래(브라우저 칩 아래)에 늘 붙는다(margin-top: auto). 제 높이까지 자라되 위 묶음에 사령관 링과 신경망 몫
-   (--context-rail-top-min, 128px)을 남기고, 그보다 모자라면 열 안에서 스크롤한다. 위 묶음은 그 나머지 높이에서 스스로 스크롤한다.
-   링 열 뒤에 위 내용을 가릴 면을 두지 않으려고(sticky면 면이 필요하고 더 월드에서 띠가 된다) 두 스크롤 상자로 나눴다. */
-.context-rail-overlay.has-quota { --context-rail-top-min: 128px; }
+/* 쿼터 링 열 — 모든 카드의 맨 아래(브라우저 칩 바로 아래), 디바이더 하나 뒤에 이어 선다. 바닥에 고정하지 않고 칩 폭(58px) 열 가운데에 링을 세운다. */
 .context-rail-quota {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-height: 0;
-  max-height: max(66px, calc(100% - var(--context-rail-top-min)));
-  margin-top: auto;
-}
-.context-rail-divider.is-quota { margin: 0 var(--context-rail-pad); }
-.context-rail-quota-scroll {
-  flex: 0 1 auto;
+  flex: none;
   display: flex;
   flex-direction: column;
   align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 0;
-  padding: var(--context-rail-pad);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  pointer-events: auto;
-  scrollbar-width: none;
+  width: var(--context-rail-chip-width);
 }
-.context-rail-quota-scroll::-webkit-scrollbar { display: none; }
 
 .context-rail-chip-slot { position: relative; }
 .context-rail-divider { width: var(--context-rail-chip-width); flex: none; margin: 0; border: 0; border-top: 1px solid var(--hairline-strong); }

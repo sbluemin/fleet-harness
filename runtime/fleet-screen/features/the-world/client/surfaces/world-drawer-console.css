@@ -555,7 +555,7 @@
   display: none;
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser, .is-group) {
+.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser, .is-group, .is-quota) {
   display: none;
 }
 

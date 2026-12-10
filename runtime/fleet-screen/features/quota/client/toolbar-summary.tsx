@@ -269,7 +269,7 @@ export function requestQuotaPanelOpen(): void {
   }, 0);
 }
 
-/** 요약이 서는 자리. `top`은 입력창 위 한 줄, `capsule`은 입력 캡슐 안, `rail`은 데스크톱 컨텍스트 레일 맨 아래의 세로 열이다. */
+/** 요약이 서는 자리. `top`은 입력창 위 한 줄, `capsule`은 입력 캡슐 안, `rail`은 데스크톱 컨텍스트 레일 카드 맨 아래(브라우저 칩 아래)의 세로 열이다. */
 export type QuotaSummaryPlacement = "top" | "capsule" | "rail";
 
 export interface QuotaToolbarSummaryProps {

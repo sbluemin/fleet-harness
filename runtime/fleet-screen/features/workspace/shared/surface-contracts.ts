@@ -43,12 +43,12 @@ export interface SidebarTopEntryDescriptor {
   readonly render: (context: SidebarTopEntryContext) => ReactNode;
 }
 
-/** 컴포저 부속 항목(쿼터 링 등) — 데스크톱 대화는 컨텍스트 레일 맨 아래에 세로로 서고, 그 밖의 자리는 입력창 위 한 줄이다. 호스트가 명시적으로 켠 표면에만 서며 플러그인끼리 의존하지 않는다. */
+/** 컴포저 부속 항목(쿼터 링 등) — 데스크톱 대화는 컨텍스트 레일 카드 맨 아래(브라우저 칩 아래)에 세로로 서고, 그 밖의 자리는 입력창 위 한 줄이다. 호스트가 명시적으로 켠 표면에만 서며 플러그인끼리 의존하지 않는다. */
 export interface ComposerTopEntryContext {
   /** 생략하면 데스크톱으로 다룬다. */
   readonly layout?: "mobile" | "desktop";
   /**
-   * 서는 자리 — `"top"` 은 컴포저 위 한 줄(기본), `"capsule"` 은 입력 캡슐 안 오른쪽, `"rail"` 은 데스크톱 컨텍스트 레일 맨 아래(브라우저 칩 아래)의
+   * 서는 자리 — `"top"` 은 컴포저 위 한 줄(기본), `"capsule"` 은 입력 캡슐 안 오른쪽, `"rail"` 은 데스크톱 컨텍스트 레일 카드 맨 아래(브라우저 칩 아래)의
    * 58px 세로 열이다. 레일 자리의 상세 팝업은 레일 왼쪽으로 열린다.
    */
   readonly placement?: "top" | "capsule" | "rail";

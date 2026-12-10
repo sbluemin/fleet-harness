@@ -198,7 +198,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   }], extras, {
     pinned: true,
     control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />,
-    // 데스크톱은 입력창 위 줄 대신 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링(맨 아래)을 싣는다. 폰은 지금 자리를 쓴다.
+    // 데스크톱은 입력창 위 줄 대신 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링(브라우저 칩 아래)을 싣는다. 폰은 지금 자리를 쓴다.
     ...(desktop && view ? {
       settings: (
         <CommodoreComposerSettings
@@ -247,7 +247,7 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
     ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
     : undefined;
-  // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 레일 맨 아래에 선다(데스크톱).
+  // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 브라우저 칩 아래에 선다(데스크톱).
   return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }), { pinned: false, quota: desktop })}</>;
 };
 
