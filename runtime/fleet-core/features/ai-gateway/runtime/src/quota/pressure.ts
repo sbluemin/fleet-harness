@@ -17,7 +17,12 @@
  * here means "could not tell", never "safe".
  */
 
-import type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import {
+  QUOTA_PACE_ELEVATED,
+  type QuotaCadence,
+  type QuotaWindowPressure,
+  type QuotaWindowRisk,
+} from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
 export type { QuotaCadence, QuotaWindowPressure, QuotaWindowRisk };
 
@@ -32,7 +37,7 @@ const CADENCE_WEEKLY_MAX_MS = 20 * 24 * MS_PER_HOUR;
  */
 const MIN_ELAPSED_FRACTION = 0.05;
 const PACE_CRITICAL = 1.5;
-const PACE_ELEVATED = 1.1;
+const PACE_ELEVATED = QUOTA_PACE_ELEVATED;
 const USED_CRITICAL_PERCENT = 95;
 const USED_ELEVATED_PERCENT = 80;
 

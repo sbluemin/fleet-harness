@@ -1,6 +1,13 @@
 export type QuotaCadence = "session" | "daily" | "weekly" | "monthly";
 export type QuotaWindowPressure = "ok" | "elevated" | "critical";
 
+/**
+ * Burn-pace ratio at or above which a window enters elevated pressure on pace
+ * alone. Shared between the gateway verdict and UI captions so a usage-only
+ * warning never attaches a pace warning below this threshold.
+ */
+export const QUOTA_PACE_ELEVATED = 1.1;
+
 export interface QuotaWindowRisk {
   /** Normalized reset-length class; window ids like `cycle` do not name one. */
   readonly cadence?: QuotaCadence;
