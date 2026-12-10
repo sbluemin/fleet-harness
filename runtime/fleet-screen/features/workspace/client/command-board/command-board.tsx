@@ -1340,7 +1340,9 @@ export function CommandBoardStage() {
                     if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
                   }}
                   onSelectObjective={(nextId) => {
-                    if (itemMap.has(nextId)) setSelectedCardId(nextId);
+                    if (!itemMap.has(nextId)) return false;
+                    setSelectedCardId(nextId);
+                    return true;
                   }}
                   onDispatch={(text) => handleDispatchCard(selectedCard, text)}
                   headerAction={pendingDispatches.has(selectedCard.id) ? undefined : (
@@ -1527,7 +1529,9 @@ export function MobileCommandBoard({
               onClose={() => setSelectedCardId(null)}
               onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(activeCard); } : undefined}
               onSelectObjective={(nextId) => {
-                if (board.items.some((entry) => entry.id === nextId)) setSelectedCardId(nextId);
+                if (!board.items.some((entry) => entry.id === nextId)) return false;
+                setSelectedCardId(nextId);
+                return true;
               }}
               onDispatch={async (text) => {
                 setDispatchingIds((prev) => new Set([...prev, activeCard.id]));

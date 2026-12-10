@@ -159,7 +159,7 @@ export interface CommandBoardCardSheetProps {
   readonly headerAction?: ReactNode;
   readonly onClose: () => void;
   readonly onOpenObjective?: () => void;
-  readonly onSelectObjective?: (objectiveId: string) => void;
+  readonly onSelectObjective?: (objectiveId: string) => boolean;
   readonly onDispatch: (text: string) => Promise<void>;
 }
 
@@ -334,13 +334,19 @@ export function CommandBoardCardSheet({
   }, [item.commodoreId, item.id, onOpenObjective]);
 
   const handleOpenRelatedObjective = useCallback((targetId: string) => {
-    if (onSelectObjective) {
-      onSelectObjective(targetId);
+    if (onSelectObjective?.(targetId)) return;
+    const navigateTo = (target: Objective | null) => {
+      if (!target || target.removed) return;
+      onClose();
+      goToObjective(target.id, target.theaterId, Boolean(target.done));
+    };
+    const cached = findAnyObjective(targetId);
+    if (cached) {
+      navigateTo(cached);
       return;
     }
-    const target = findAnyObjective(targetId);
-    if (target) goToObjective(target.id, target.theaterId, Boolean(target.done));
-  }, [onSelectObjective]);
+    void loadObjective(targetId).then(navigateTo).catch(() => undefined);
+  }, [onClose, onSelectObjective]);
 
   // personHold가 없더라도 대기 중인 기준 제안 제자리 처리 (/criterion/* 계약 재사용)
   const runCriterionAction = useCallback(async (path: string, body: Record<string, unknown>) => {
