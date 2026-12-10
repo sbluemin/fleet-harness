@@ -31,7 +31,27 @@ const JUMP_TTL_MS = 15_000;
 let pendingJump: PendingServerJump | null = null;
 const jumpListeners = createListenerSet();
 
-let addServerModalOpen = false;
+export type AddServerModalStep = "choose" | "link";
+export type AddServerModalFocusTarget = "wsl" | "link";
+
+export interface OpenAddServerModalOptions {
+  readonly initialStep?: AddServerModalStep;
+  readonly initialFocusTarget?: AddServerModalFocusTarget;
+}
+
+export interface AddServerModalState {
+  readonly open: boolean;
+  readonly initialStep: AddServerModalStep;
+  readonly initialFocusTarget: AddServerModalFocusTarget | null;
+}
+
+const CLOSED_ADD_SERVER_MODAL: AddServerModalState = {
+  open: false,
+  initialStep: "choose",
+  initialFocusTarget: null,
+};
+
+let addServerModalState: AddServerModalState = CLOSED_ADD_SERVER_MODAL;
 const addServerModalListeners = createListenerSet();
 
 export type ServerAddNoticeFailure = Extract<ServerAddResult, { readonly ok: false }>;
@@ -127,24 +147,40 @@ export function usePendingServerJump(serverId: string | null): PendingServerJump
   );
 }
 
-export function openAddServerModal(): void {
-  if (addServerModalOpen) return;
-  addServerModalOpen = true;
+export function openAddServerModal(options?: OpenAddServerModalOptions): void {
+  const nextStep: AddServerModalStep = options?.initialStep ?? "choose";
+  const nextFocus: AddServerModalFocusTarget | null = options?.initialFocusTarget ?? null;
+  if (
+    addServerModalState.open
+    && addServerModalState.initialStep === nextStep
+    && addServerModalState.initialFocusTarget === nextFocus
+  ) {
+    return;
+  }
+  addServerModalState = {
+    open: true,
+    initialStep: nextStep,
+    initialFocusTarget: nextFocus,
+  };
   addServerModalListeners.emit();
 }
 
 export function closeAddServerModal(): void {
-  if (!addServerModalOpen) return;
-  addServerModalOpen = false;
+  if (!addServerModalState.open) return;
+  addServerModalState = CLOSED_ADD_SERVER_MODAL;
   addServerModalListeners.emit();
 }
 
-export function useAddServerModalOpen(): boolean {
+export function useAddServerModalState(): AddServerModalState {
   return useSyncExternalStore(
     addServerModalListeners.subscribe,
-    () => addServerModalOpen,
-    () => false,
+    () => addServerModalState,
+    () => CLOSED_ADD_SERVER_MODAL,
   );
+}
+
+export function useAddServerModalOpen(): boolean {
+  return useAddServerModalState().open;
 }
 
 export function serverUrgentCount(attention: ServerAttentionSnapshot): number {

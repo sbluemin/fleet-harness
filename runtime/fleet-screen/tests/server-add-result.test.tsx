@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   KNOWN_SERVER_ADD_FAILURE_REASONS,
@@ -13,16 +13,23 @@ import {
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import type { CoreMessageKey } from "../core/client/src/i18n/index.js";
 import { mountScreen } from "../core/client/src/app/mount-screen.js";
+import { closeAddServerModal, openAddServerModal } from "../core/client/src/runtime/server-navigation.js";
+import { resetAddHostDraftForTest } from "../features/remote-access/client/add-host-dialog.js";
+import { RemoteAccessSection } from "../features/remote-access/client/settings-section.js";
 import type { ScreenHandle, ServerAddResult } from "../slots/index.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let stubAppExtra: (() => ReactNode) | null = null;
 
 vi.mock("../core/client/src/app/app.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/client/src/app/app.js")>();
   return {
     ...actual,
     App: ({ connectionId }: { readonly connectionId?: string | null }) => (
-      <div data-testid="stub-app" data-connection-id={connectionId ?? ""} />
+      <div data-testid="stub-app" data-connection-id={connectionId ?? ""}>
+        {stubAppExtra ? stubAppExtra() : null}
+      </div>
     ),
   };
 });
@@ -115,7 +122,7 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
     const retry429Ko = describeServerAddResult({ ok: false, reason: "too_many_attempts", retryAfterMs: 12_200 }, tKo);
     expect(retry429Ko).toEqual({
       kind: "error",
-      message: `${screenKo["screen.addError.tooManyAttempts"]} 13초 뒤 다시 시도하세요.`,
+      message: `${screenKo["screen.addError.tooManyAttempts"]} 13초 뒤 다시 시도해 주세요.`,
     });
     const retry503En = describeServerAddResult({ ok: false, reason: "busy", retryAfterMs: 500 }, tEn);
     expect(retry503En).toEqual({
@@ -169,7 +176,7 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
     await flushUi();
     const firstNotice = root.querySelector<HTMLElement>(".screen-add-notice");
     expect(firstNotice?.getAttribute("data-notice-nonce")).toBe("1");
-    expect(firstNotice?.textContent).toContain("5초 뒤 다시 시도하세요.");
+    expect(firstNotice?.textContent).toContain("5초 뒤 다시 시도해 주세요.");
     expect(firstNotice?.textContent).not.toContain("too_many_attempts");
 
     act(() => { manage.emitExternalAdd({ ok: false, reason: "too_many_attempts", retryAfterMs: 5_000 }); });
@@ -257,5 +264,264 @@ describe("ServerAddResult reason table & ServerManagement.onExternalAdd (contrac
     expect(catchErr?.textContent).toBe(screenEn["screen.addError.generic"]);
     expect(catchErr?.textContent).not.toContain("SENSITIVE_EXCEPTION_DETAIL_DO_NOT_SHOW");
     expect(errSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AddHostDialog path choice, link errors, reserved alert slot, and draft preservation", () => {
+  let root: HTMLDivElement;
+  let activeHandle: ScreenHandle | null = null;
+
+  beforeEach(() => {
+    resetAddHostDraftForTest();
+    closeAddServerModal();
+    root = document.createElement("div");
+    document.body.appendChild(root);
+  });
+
+  afterEach(() => {
+    stubAppExtra = null;
+    if (activeHandle) {
+      const closing = activeHandle;
+      activeHandle = null;
+      act(() => { closing.unmount(); });
+    }
+    closeAddServerModal();
+    resetAddHostDraftForTest();
+    root.remove();
+    vi.restoreAllMocks();
+  });
+
+  const bootOk = (path: string) => {
+    if (path.startsWith("/api/v1/objectives/records")) {
+      return new Response(JSON.stringify({ objectiveRecords: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ state: { theme: "dark", language: "ko" } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  const setTextareaValue = (el: HTMLTextAreaElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  it("shows path choice only when openAddManaged exists, supports WSL onBack focus restore, link/back navigation, and direct link mode for re-pair", async () => {
+    // 1) Without openAddManaged (macOS/web/mobile) -> opens directly in link view, title '콘솔 추가', no back button
+    const connMac = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
+    const macBundle = createFakeScreenSlots({
+      connections: [connMac],
+      home: connMac,
+      withManage: true,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, macBundle.slots); });
+    await flushUi();
+    act(() => { openAddServerModal(); });
+    await flushUi();
+
+    let card = document.body.querySelector<HTMLElement>(".add-host-card")!;
+    expect(card).not.toBeNull();
+    expect(card.querySelector(".add-host-choices")).toBeNull();
+    expect(card.querySelector(".add-host-back")).toBeNull();
+    expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
+    expect(card.querySelector("textarea")).not.toBeNull();
+    expect(card.querySelector(".add-host-managed-row")).toBeNull();
+
+    // Reserved error slot is always present with role="alert" even before any error
+    const emptyAlert = card.querySelector<HTMLElement>('.add-host-error[role="alert"]');
+    expect(emptyAlert).not.toBeNull();
+    expect(emptyAlert?.textContent).toBe("");
+
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+    closeAddServerModal();
+
+    // 2) With openAddManaged (Windows Desktop) -> opens in path choice view
+    const connWin = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
+    const winBundle = createFakeScreenSlots({
+      connections: [connWin],
+      home: connWin,
+      withManage: true,
+      withManaged: true,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+    const managed = winBundle.managed!;
+
+    act(() => { activeHandle = mountScreen(root, winBundle.slots); });
+    await flushUi();
+    act(() => { openAddServerModal(); });
+    await flushUi();
+
+    card = document.body.querySelector<HTMLElement>(".add-host-card")!;
+    expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
+    expect(card.querySelector(".add-host-lede")?.textContent).toBe("어떤 콘솔을 추가할까요?");
+    const wslBtn = card.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!;
+    const linkBtn = card.querySelector<HTMLButtonElement>('[data-choice="link"]')!;
+    expect(wslBtn).not.toBeNull();
+    expect(linkBtn).not.toBeNull();
+
+    // Link choice -> switches to link screen with back button, back returns to choice screen
+    act(() => { linkBtn.click(); });
+    await flushUi();
+    expect(card.querySelector(".add-host-title")?.textContent).toBe("액세스 링크로 연결");
+    const backBtn = card.querySelector<HTMLButtonElement>(".add-host-back")!;
+    expect(backBtn).not.toBeNull();
+    expect(card.querySelector("textarea")).not.toBeNull();
+
+    act(() => { backBtn.click(); });
+    await flushUi();
+    expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
+    expect(card.querySelector(".add-host-choices")).not.toBeNull();
+
+    // WSL choice -> calls openAddManaged({ onBack }) and closes dialog; calling onBack reopens in choice mode with focus on WSL row
+    act(() => { card.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!.click(); });
+    await flushUi();
+    expect(document.body.querySelector(".add-host-card")).toBeNull();
+    expect(managed.openAddManagedCalls).toBe(1);
+    const onBack = managed.openAddManagedOptions[0]?.onBack;
+    expect(typeof onBack).toBe("function");
+
+    act(() => { onBack!(); });
+    await flushUi();
+    const reopenedCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
+    expect(reopenedCard).not.toBeNull();
+    expect(reopenedCard.querySelector(".add-host-choices")).not.toBeNull();
+    expect(document.activeElement).toBe(reopenedCard.querySelector('[data-choice="wsl"]'));
+
+    // Re-pair path (initialStep: "link") skips path choice even when openAddManaged exists
+    act(() => { closeAddServerModal(); });
+    await flushUi();
+    act(() => { openAddServerModal({ initialStep: "link" }); });
+    await flushUi();
+    const repairCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
+    expect(repairCard.querySelector(".add-host-choices")).toBeNull();
+    expect(repairCard.querySelector(".add-host-back")).toBeNull();
+    expect(repairCard.querySelector("textarea")).not.toBeNull();
+  });
+
+  it("shows cause-specific polite errors (not link / truncated / unreachable) and preserves draft across close until add succeeds", async () => {
+    let nextResult: ServerAddResult = { ok: false, reason: "pairing_target_invalid" };
+    const manage = createFakeServerManagement({
+      onAdd: () => nextResult,
+    });
+    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      manage,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi();
+    act(() => { openAddServerModal(); });
+    await flushUi();
+
+    const getTextarea = () => document.body.querySelector<HTMLTextAreaElement>(".add-host-card textarea")!;
+    const getAlert = () => document.body.querySelector<HTMLElement>('.add-host-error[role="alert"]')!;
+    const submitEnter = () => {
+      const textarea = getTextarea();
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    };
+
+    // 1) Not an access link
+    act(() => { setTextareaValue(getTextarea(), "hello"); });
+    await act(async () => { submitEnter(); });
+    await flushUi();
+    expect(getAlert().textContent).toBe("Fleet Console 액세스 링크가 아니에요. fleet://join 으로 시작하는 링크를 붙여넣어 주세요.");
+
+    // 2) Truncated fleet:// link
+    nextResult = { ok: false, reason: "pairing_target_invalid" };
+    act(() => { setTextareaValue(getTextarea(), "fleet://join?code=abc\n"); });
+    expect(getTextarea().value).toBe("fleet://join?code=abc");
+    await act(async () => { submitEnter(); });
+    await flushUi();
+    expect(getAlert().textContent).toBe("링크가 잘렸거나 일부가 빠졌어요. 받은 링크 전체를 다시 복사해 주세요.");
+
+    // 3) Unreachable console
+    nextResult = { ok: false, reason: "unreachable" };
+    const longLink = "fleet://join?code=" + "a1B2c3D4".repeat(12);
+    act(() => { setTextareaValue(getTextarea(), longLink); });
+    await act(async () => { submitEnter(); });
+    await flushUi();
+    expect(getAlert().textContent).toBe("그 콘솔이 응답하지 않아요. 꺼져 있거나 다른 망에 있을 수 있어요.");
+
+    // 4) Close via Cancel -> reopen preserves draft in memory (not storage) and clears error
+    act(() => { document.body.querySelector<HTMLButtonElement>(".add-host-cancel")!.click(); });
+    await flushUi();
+    expect(document.body.querySelector(".add-host-card")).toBeNull();
+    expect(bundle.storage.get("fleet-console.add-host-draft")).toBeNull();
+
+    act(() => { openAddServerModal(); });
+    await flushUi();
+    expect(getTextarea().value).toBe(longLink);
+    expect(getAlert().textContent).toBe("");
+
+    // 5) Successful add clears draft and closes
+    nextResult = { ok: true, id: "srv-added" };
+    await act(async () => { submitEnter(); });
+    await flushUi();
+    expect(document.body.querySelector(".add-host-card")).toBeNull();
+
+    act(() => { openAddServerModal(); });
+    await flushUi();
+    expect(getTextarea().value).toBe("");
+  });
+
+  it("supports WSL onBack reopening from RemoteAccessSection", async () => {
+    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
+    const bundle = createFakeScreenSlots({
+      connections: [conn],
+      home: conn,
+      withManage: true,
+      withManaged: true,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+    const managed = bundle.managed!;
+    const remoteState: ComponentProps<typeof RemoteAccessSection>["remote"] = {
+      enabled: false,
+      publicEndpointEnabled: false,
+      listenAddress: "",
+      listenPort: { mode: "auto", value: 0 },
+      advertisedHost: "",
+      advertisedPort: { mode: "auto", value: 0 },
+      acknowledgment: null,
+    };
+    stubAppExtra = () => <RemoteAccessSection remote={remoteState} saving={false} />;
+
+    act(() => { activeHandle = mountScreen(root, bundle.slots); });
+    await flushUi();
+
+    const subTabs = root.querySelectorAll<HTMLButtonElement>('[role="tab"].remote-subtab');
+    expect(subTabs.length).toBeGreaterThanOrEqual(2);
+    act(() => { subTabs[1]!.click(); });
+    await flushUi();
+
+    const addBtn = root.querySelector<HTMLButtonElement>('[data-remote-card="hosts"] .remote-create.is-primary')!;
+    expect(addBtn).not.toBeNull();
+    act(() => { addBtn.click(); });
+    await flushUi();
+
+    const wslBtn = document.body.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!;
+    expect(wslBtn).not.toBeNull();
+    act(() => { wslBtn.click(); });
+    await flushUi();
+
+    expect(document.body.querySelector(".add-host-card")).toBeNull();
+    const onBack = managed.openAddManagedOptions[0]?.onBack;
+    expect(typeof onBack).toBe("function");
+
+    act(() => { onBack!(); });
+    await flushUi();
+    const reopened = document.body.querySelector<HTMLElement>(".add-host-card")!;
+    expect(reopened).not.toBeNull();
+    expect(document.activeElement).toBe(reopened.querySelector('[data-choice="wsl"]'));
   });
 });

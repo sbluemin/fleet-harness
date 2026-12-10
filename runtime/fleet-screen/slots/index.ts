@@ -331,7 +331,7 @@ export interface ManagedConsoleControls {
   /** Ask the operating system for a permission a managed server needs, or open its settings page. Null where the runtime cannot. */
   readonly requestPermission: ((target: string, kind: "screen-recording" | "accessibility") => Promise<void>) | null;
   /** Open the runtime's own flow for adding a managed server. Null where there is none. */
-  readonly openAddManaged: (() => void) | null;
+  readonly openAddManaged: ((options?: { readonly onBack?: () => void }) => void) | null;
   /** Open the runtime's own details view of a managed server. Null where there is none. */
   readonly openDetails: ((target: string) => void) | null;
   /** Capture one window of this device for a managed server. `windowId` is the window's name as that server's API gives it. Null where the runtime cannot capture. */

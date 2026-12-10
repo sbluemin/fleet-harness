@@ -889,7 +889,7 @@ export const chromeKo: Record<keyof typeof chromeEn, string> = {
   "chrome.consoles.wsl.title": "WSL 배포판",
   "chrome.consoles.wsl.lede": "WSL 배포판을 추가하면 Desktop에 등록돼요. 콘솔은 추가한 뒤에 시작할 수 있어요.",
   "chrome.consoles.wsl.running": "실행 중",
-  "chrome.consoles.wsl.stopped": "멈춤",
+  "chrome.consoles.wsl.stopped": "중지됨",
   "chrome.consoles.wsl.managed": "추가됨",
   "chrome.consoles.wsl.check": "확인",
   "chrome.consoles.wsl.checkWake": "깨우고 확인",
