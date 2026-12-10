@@ -17,6 +17,14 @@ import {
   REMOTE_PREVIEW_VIEWERS_EVENT,
 } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { RemoteStreamCanvas } from "../../../foundation/remote-stream/index.js";
+import {
+  computeFloatingShareCardOffsets,
+  EMPTY_SHARE_CARD_PARENT_METRICS,
+  FloatingShareCard,
+  type ShareCardDimensions,
+  type ShareCardParentMetrics,
+  type ShareCardStatus,
+} from "../../../foundation/share-card/index.js";
 import type { Capture, CaptureFailure, CaptureTarget, RemoteFrame } from "./capture-types.js";
 import { useRemoteCaptures } from "./use-remote-captures.js";
 import "../../execution/client/agent/computer-screen-share.css";
@@ -867,60 +875,13 @@ export function useCommodoreComputerShareActive(commodoreId: string): boolean {
   return useContext(CaptureContext).some(({ target }) => target.commodoreId === commodoreId);
 }
 
-/**
- * 폰 배치에서 본문 위에 떠 있는 상단 막대의 몫(px) — 셸이 `--m-chrome-top`으로 물려준다. 데스크톱에는 그 속성이 없어 0이다.
- * 카드를 끌거나 키울 때 이 몫 위로는 올라가지 않는다(막대에 가리면 카드를 다시 잡을 수 없다).
- */
-function chromeTopInset(element: Element): number {
-  return Number.parseFloat(getComputedStyle(element).getPropertyValue("--m-chrome-top")) || 0;
-}
-
 const CARD_DEFAULT_WIDTH = 256;
 const CARD_DEFAULT_HEIGHT = 160;
+const CARD_MIN_WIDTH = 96;
+const CARD_MIN_HEIGHT = 72;
+const CARD_STACK_MIN_HEIGHT = 112;
 const CARD_GAP = 12;
 const CARD_EDGE_MARGIN = 12;
-
-type ParentLayoutMetrics = {
-  readonly width: number;
-  readonly height: number;
-  readonly inset: number;
-  readonly baseBottom: number;
-};
-
-const EMPTY_PARENT_METRICS: ParentLayoutMetrics = { width: 0, height: 0, inset: 0, baseBottom: CARD_EDGE_MARGIN };
-
-/** 여러 창이 동시에 뜰 때 겹치지 않도록 카드별 초기 오프셋(우·하 기준 px)을 계산한다. */
-function computeCardOffsets(
-  targets: readonly CaptureTarget[],
-  metrics: ParentLayoutMetrics,
-  cardHeights: Readonly<Record<string, number>>,
-): readonly { readonly x: number; readonly y: number }[] {
-  if (targets.length <= 1) return targets.map(() => ({ x: 0, y: 0 }));
-  const availableWidth = metrics.width > 0 ? Math.max(CARD_DEFAULT_WIDTH, metrics.width - CARD_EDGE_MARGIN * 2) : 0;
-  const columns = availableWidth > 0 ? Math.max(1, Math.floor((availableWidth + CARD_GAP) / (CARD_DEFAULT_WIDTH + CARD_GAP))) : 1;
-  const rowHeights: number[] = [];
-  for (let index = 0; index < targets.length; index++) {
-    const row = Math.floor(index / columns);
-    const height = cardHeights[targets[index]!.id] ?? CARD_DEFAULT_HEIGHT;
-    rowHeights[row] = Math.max(rowHeights[row] ?? 0, height);
-  }
-  const rowOffsets: number[] = [0];
-  for (let row = 1; row < rowHeights.length; row++) {
-    rowOffsets[row] = rowOffsets[row - 1]! + rowHeights[row - 1]! + CARD_GAP;
-  }
-  return targets.map((target, index) => {
-    const col = index % columns;
-    const row = Math.floor(index / columns);
-    const x = col * (CARD_DEFAULT_WIDTH + CARD_GAP);
-    let y = rowOffsets[row] ?? 0;
-    if (row > 0 && metrics.height > 0) {
-      const cardHeight = cardHeights[target.id] ?? CARD_DEFAULT_HEIGHT;
-      const maxY = Math.max(28 * row, metrics.height - metrics.baseBottom - metrics.inset - cardHeight - CARD_EDGE_MARGIN);
-      y = Math.min(y, maxY);
-    }
-    return { x, y };
-  });
-}
 
 function ComputerScreenShareCard({
   own,
@@ -932,7 +893,7 @@ function ComputerScreenShareCard({
   offsetX,
   offsetY,
   onReportMetrics,
-  onReportHeight,
+  onReportSize,
 }: {
   readonly own: Capture;
   readonly commodoreId: string;
@@ -942,8 +903,8 @@ function ComputerScreenShareCard({
   readonly total: number;
   readonly offsetX: number;
   readonly offsetY: number;
-  readonly onReportMetrics: (metrics: ParentLayoutMetrics) => void;
-  readonly onReportHeight: (targetId: string, height: number) => void;
+  readonly onReportMetrics: (metrics: ShareCardParentMetrics) => void;
+  readonly onReportSize: (targetId: string, size: ShareCardDimensions) => void;
 }) {
   const t = useT();
   const activity = useContext(ObjectiveUseContext);
@@ -951,24 +912,16 @@ function ComputerScreenShareCard({
   const requestPermission = useContext(PermissionRequesterContext);
   const reportStillCardVisibility = useContext(VisibleStillCardContext);
   const video = useRef<HTMLVideoElement | null>(null);
+  const [cardElement, setCardElement] = useState<HTMLElement | null>(null);
   const visibleOperators = matchOperatorsForTarget(activity.computerOperators, own.target);
   const cardActorId = own.target.actor
     ?? (own.target.ownerKind === "commodore" || own.target.objectiveId === null
       ? commodoreId
       : own.target.objectiveId);
-  const card = useRef<HTMLElement | null>(null);
-  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
-  const positionRef = useRef(position);
-  positionRef.current = position;
-  const lastBaseBottomRef = useRef(CARD_EDGE_MARGIN);
-  const [size, setSize] = useState({ width: CARD_DEFAULT_WIDTH, height: 144 });
-  const [dragging, setDragging] = useState(false);
-  const [maximized, setMaximized] = useState(false);
   /** 이 실패에 대해 권한 요청을 보냈는가. 다른 실패(새 대상·다른 사유)가 오면 버튼을 되살린다. */
   const [accessibilityRequested, setAccessibilityRequested] = useState<string | null>(null);
   /** 이 실패에 대해 화면 기록 설정을 열었는가. 다른 대상이 오면 버튼을 되살린다. */
   const [screenSettingsOpened, setScreenSettingsOpened] = useState<string | null>(null);
-  const preferredSize = useRef<{ width: number; height: number } | null>(null);
   /** 원격 정지 화면의 가로세로비 — 이미지가 처음 읽힐 때 정한다. 영상은 트랙 설정에서 읽는다. */
   const [remoteRatio, setRemoteRatio] = useState<number | null>(null);
   /**
@@ -979,24 +932,24 @@ function ComputerScreenShareCard({
   const videoRatio = videoFrame && videoFrame.stream === own.stream ? videoFrame.ratio : null;
   const stillId = own.target.offscreen ? own.target.id : null;
   useEffect(() => {
-    const element = card.current;
-    if (!stillId || !element) return;
+    if (!stillId || !cardElement) return;
     let intersects = false;
     let visible = false;
     const update = () => {
       const next = intersects && document.visibilityState === "visible" &&
-        (element.checkVisibility?.({ visibilityProperty: true }) ?? true);
+        (cardElement.checkVisibility?.({ visibilityProperty: true }) ?? true);
       if (next !== visible) { visible = next; reportStillCardVisibility(stillId, visible); }
     };
     const observer = new IntersectionObserver(([entry]) => { intersects = entry?.isIntersecting === true; update(); });
-    observer.observe(element);
+    observer.observe(cardElement);
     document.addEventListener("visibilitychange", update);
     return () => {
       observer.disconnect();
       document.removeEventListener("visibilitychange", update);
       if (visible) reportStillCardVisibility(stillId, false);
     };
-  }, [stillId, reportStillCardVisibility]);
+  }, [stillId, cardElement, reportStillCardVisibility]);
+
   const remote = own.remote;
   const remoteLive = remote !== undefined && !remote.off;
   /** 미리보기 자리(영상 또는 원격 스트림/로컬 정지 화면)가 있는가 — 크기·최대화·끌기 규칙은 둘이 같다. */
@@ -1023,51 +976,7 @@ function ComputerScreenShareCard({
   useEffect(() => {
     setAnnouncement(stale ? t("settings.computerUse.remotePreviewStale", { seconds: String(staleSecondsRef.current ?? 0) }) : "");
   }, [stale, t]);
-  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; scaleX: number; scaleY: number; resizing: boolean; width: number; height: number } | null>(null);
-  useEffect(() => {
-    const element = card.current;
-    const parent = element?.parentElement;
-    if (!element || !parent) return;
-    const resize = () => {
-      const settings = own.stream?.getVideoTracks()[0]?.getSettings();
-      const ratio = own.stream ? videoRatio ?? (settings?.width || 16) / (settings?.height || 9) : remoteRatio ?? 16 / 10;
-      const preferred = preferredSize.current;
-      const inset = chromeTopInset(element);
-      if (index === 0 && positionRef.current === null) {
-        const rawBottom = Number.parseFloat(getComputedStyle(element).bottom);
-        if (Number.isFinite(rawBottom) && rawBottom > 0) lastBaseBottomRef.current = rawBottom;
-      }
-      const baseBottom = lastBaseBottomRef.current;
-      if (index === 0) {
-        onReportMetrics({ width: parent.clientWidth, height: parent.clientHeight, inset, baseBottom });
-      }
-      const availableWidth = Math.max(1, parent.clientWidth - 24);
-      let width = Math.max(1, Math.min(preferred?.width ?? Math.min(CARD_DEFAULT_WIDTH, CARD_DEFAULT_WIDTH * ratio), availableWidth));
-      let height = Math.max(1, Math.min(preferred?.height ?? width / ratio, parent.clientHeight - 24 - inset));
-      // 좁은 화면(모바일 등)에서 여러 장이 세로로 쌓일 때는 기본 높이를 화면 안에 맞춰 서로 가리지 않게 한다.
-      const singleColumn = parent.clientWidth > 0 && parent.clientWidth - CARD_EDGE_MARGIN * 2 < CARD_DEFAULT_WIDTH * 2 + CARD_GAP;
-      if (total > 1 && singleColumn && !preferred && parent.clientHeight > 0) {
-        const availableStackHeight = parent.clientHeight - baseBottom - inset - CARD_GAP * (total - 1) - CARD_EDGE_MARGIN;
-        const maxPerCardHeight = Math.max(112, Math.floor(availableStackHeight / total));
-        if (height > maxPerCardHeight) {
-          height = maxPerCardHeight;
-          width = Math.max(1, Math.min(Math.round(height * ratio), availableWidth));
-        }
-      }
-      setSize({ width, height });
-      if (total > 1) {
-        onReportHeight(own.target.id, Math.round(media ? height : (element.offsetHeight || CARD_DEFAULT_HEIGHT)));
-      }
-      setPosition((previous) => previous ? {
-        x: Math.max(0, Math.min(previous.x, parent.clientWidth - width)),
-        y: Math.max(inset, Math.min(previous.y, parent.clientHeight - height)),
-      } : null);
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(parent);
-    return () => observer.disconnect();
-  }, [own.stream, own.target.id, remoteRatio, videoRatio, index, total, media, onReportMetrics, onReportHeight]);
+
   useEffect(() => {
     const element = video.current;
     const stream = own.stream;
@@ -1086,142 +995,189 @@ function ComputerScreenShareCard({
       element.srcObject = null;
     };
   }, [own.stream]);
-  // 칩은 영상 위에는 겹쳐도 되지만 문구(실패·권한 안내) 위에는 겹치면 안 된다 — 영상이 없을 때는 CSS 가 칩을 본문 위 한 줄로 내린다.
+
+  const settings = own.stream?.getVideoTracks()[0]?.getSettings();
+  const aspectRatio = own.stream
+    ? (videoRatio ?? (settings?.width || 16) / (settings?.height || 9))
+    : (remoteRatio ?? 16 / 10);
+
+  const handleReportCardSize = useCallback((nextSize: ShareCardDimensions) => {
+    onReportSize(own.target.id, nextSize);
+  }, [onReportSize, own.target.id]);
+
   const chip = visibleOperators.length === 0 && actor && cardActorId ? actor(cardActorId, own.target) : null;
   const hasActorChips = visibleOperators.length > 0 || Boolean(chip);
-  return <aside ref={card} data-capture-target-id={own.target.id} data-capture-index={index} className={`computer-screen-share${className ? ` ${className}` : ""}${hasActorChips ? " has-actor" : ""}${media ? " is-streaming" : ""}${remote ? " is-remote" : ""}${dragging ? " is-dragging" : ""}${maximized && media ? " is-maximized" : ""}`} aria-label={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
-    // 최대화는 폰 배치의 떠 있는 상단 막대 아래에서 멈춘다(데스크톱은 막대 몫이 없어 틀 전체).
-    style={maximized && media ? { inset: "var(--m-chrome-top, 0px) 0 0 0", width: "100%", height: "calc(100% - var(--m-chrome-top, 0px))", maxWidth: "100%", maxHeight: "calc(100% - var(--m-chrome-top, 0px))" } : {
-      width: media ? size.width : CARD_DEFAULT_WIDTH,
-      height: media ? size.height : undefined,
-      ...(position
-        ? { left: position.x, top: position.y, right: "auto", bottom: "auto" }
-        : {
-          ...(offsetX > 0 ? { right: `calc(var(--computer-share-right, .75rem) + ${offsetX}px)` } : {}),
-          ...(offsetY > 0 ? { bottom: `calc(var(--computer-share-bottom, .75rem) + ${offsetY}px)` } : {}),
-        }),
-    }}
-    onPointerDown={(event) => {
-      const resizing = event.target instanceof Element && Boolean(event.target.closest(".computer-screen-share-resize"));
-      if (event.button !== 0 || (maximized && media) || (!resizing && event.target instanceof Element && event.target.closest("button"))) return;
-      const element = event.currentTarget;
-      const parent = element.parentElement;
-      if (!parent) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const bounds = parent.getBoundingClientRect();
-      const rect = element.getBoundingClientRect();
-      const scaleX = bounds.width / parent.offsetWidth || 1;
-      const scaleY = bounds.height / parent.offsetHeight || 1;
-      drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: (rect.left - bounds.left) / scaleX, top: (rect.top - bounds.top) / scaleY, scaleX, scaleY, resizing, width: element.offsetWidth, height: element.offsetHeight };
-      if (resizing) setPosition({ x: drag.current.left, y: drag.current.top });
-      element.setPointerCapture(event.pointerId);
-      setDragging(true);
-    }}
-    onPointerMove={(event) => {
-      const start = drag.current;
-      const element = event.currentTarget;
-      const parent = element.parentElement;
-      if (!start || start.id !== event.pointerId || !parent) return;
-      event.stopPropagation();
-      if (start.resizing) {
-        const next = {
-          width: Math.min(parent.clientWidth - start.left, Math.max(96, start.width + (event.clientX - start.x) / start.scaleX)),
-          height: Math.min(parent.clientHeight - start.top, Math.max(72, start.height + (event.clientY - start.y) / start.scaleY)),
-        };
-        preferredSize.current = next;
-        setSize(next);
-        return;
-      }
-      setPosition({
-        x: Math.max(0, Math.min(start.left + (event.clientX - start.x) / start.scaleX, parent.clientWidth - element.offsetWidth)),
-        y: Math.max(chromeTopInset(element), Math.min(start.top + (event.clientY - start.y) / start.scaleY, parent.clientHeight - element.offsetHeight)),
-      });
-    }}
-    onPointerUp={(event) => {
-      if (drag.current?.id !== event.pointerId) return;
-      event.stopPropagation();
-      drag.current = null;
-      setDragging(false);
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }}
-    onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
-    onClick={(event) => event.stopPropagation()}>
-    {visibleOperators.length > 0 ? (
-      <span className="computer-screen-share-actor">
-        {visibleOperators.map((operator) => {
-          const appsText = operator.apps.join(", ");
-          const targetLabel = appsText || t("settings.computerUse.title");
-          const actorNode = actor ? actor(operator.actor, own.target) : null;
-          return (
-            <span key={operator.id} className="computer-screen-share-actor-row" data-computer-operator-id={operator.id}>
-              {actorNode ?? <span className="computer-screen-share-apps">{targetLabel}</span>}
-              {actorNode && appsText ? <span className="computer-screen-share-apps">{appsText}</span> : null}
-              <ComputerUseStopButton operatorId={operator.id} target={targetLabel} className="computer-screen-share-stop" />
-            </span>
-          );
-        })}
+  const singleOperator = visibleOperators.length === 1 ? visibleOperators[0]! : null;
+  const singleOperatorApps = singleOperator ? singleOperator.apps.join(", ") : "";
+  const singleOperatorTargetLabel = singleOperator ? (singleOperatorApps || t("settings.computerUse.title")) : "";
+  const singleOperatorActorNode = singleOperator && actor ? actor(singleOperator.actor, own.target) : null;
+
+  const actorContent = singleOperator ? (
+    <span className="computer-screen-share-actor">
+      <span className="computer-screen-share-actor-row" data-computer-operator-id={singleOperator.id}>
+        {singleOperatorActorNode ?? <span className="computer-screen-share-apps">{singleOperatorTargetLabel}</span>}
       </span>
-    ) : chip ? <span className="computer-screen-share-actor">{chip}</span> : null}
-    {(own.stream || own.localStillUrl) && remoteViewers > 0 ? <span className="computer-screen-share-remote" data-remote-viewers={remoteViewers}>{t("settings.computerUse.shareRemote")}</span> : null}
-    {remoteLive || stillId !== null ? (minimizedStill
-      // 최소화된 창은 정지 화면을 만들 수 없다(Windows DWM). 빈 자리 대신 사유와 되돌리는 방법을 말한다.
-      ? <p className="computer-screen-share-still is-empty is-minimized" role="status">{t("settings.computerUse.shareMinimized")}</p>
-      : remoteLive
-      ? (
-        <RemoteStreamCanvas
-          className={remote.hasFrame ? "computer-screen-share-still" : "computer-screen-share-still is-empty"}
-          session={remote.session}
-          onSnapshot={(snapshot) => {
-            const last = snapshot.lastFrame;
-            if (last && last.width > 0 && last.height > 0) {
-              const nextRatio = last.width / last.height;
-              setRemoteRatio((previous) => (
-                previous !== null && Math.abs(previous - nextRatio) < 0.001 ? previous : nextRatio
-              ));
-            }
-          }}
-        />
-      )
-      : localStillUrl
-      ? <img className="computer-screen-share-still" src={localStillUrl} alt="" draggable={false} onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) setRemoteRatio(image.naturalWidth / image.naturalHeight); }} />
-      : <span className="computer-screen-share-still is-empty" />) : null}
-    {remote ? <>
-      {!remoteLive ? <p>{t("settings.computerUse.remotePreviewOff")}</p> : null}
-      {staleSeconds !== null ? <p className="computer-screen-share-stale" aria-hidden="true">{t("settings.computerUse.remotePreviewStale", { seconds: String(staleSeconds) })}</p> : null}
-      <span className="computer-screen-share-announce" role="status">{announcement}</span>
-    </> : null}
-    {media ? <>{own.stream ? <video ref={video} muted playsInline aria-label={t("settings.computerUse.sharePreview")} /> : null}
-      <button type="button" className="computer-screen-share-maximize" aria-label={t(maximized ? "settings.computerUse.shareRestore" : "settings.computerUse.shareMaximize")} title={t(maximized ? "settings.computerUse.shareRestore" : "settings.computerUse.shareMaximize")} onClick={() => setMaximized((value) => !value)}>
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">{maximized ? <><path d="M5 5V2h9v9h-3" /><rect x="2" y="5" width="9" height="9" rx="1" /></> : <path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4" />}</svg>
-      </button>
-      {!maximized ? <button type="button" className="computer-screen-share-resize" aria-label={t("settings.computerUse.shareResize")} onKeyDown={(event) => {
-        const direction = { ArrowRight: [16, 0], ArrowLeft: [-16, 0], ArrowDown: [0, 16], ArrowUp: [0, -16] }[event.key];
-        const parent = card.current?.parentElement;
-        if (!direction || !parent) return;
-        event.preventDefault(); event.stopPropagation();
-        const next = { width: Math.min(parent.clientWidth - (position?.x ?? 12), Math.max(96, size.width + direction[0]!)), height: Math.min(parent.clientHeight - (position?.y ?? 12), Math.max(72, size.height + direction[1]!)) };
-        preferredSize.current = next; setSize(next);
-      }}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="m5 13 8-8m-3 8 3-3" /></svg></button> : null}
-    </> : remote ? null : <><p role="status">{t("settings.computerUse.shareError")}</p>{own.failure === "screen_recording_permission_required" ? <>
-        <p>{t("settings.computerUse.shareScreenRecording")}</p>
-        <p>{t("settings.computerUse.shareScreenRecordingRestart")}</p>
-        {screenSettingsOpened === own.target.id ? <p>{t("settings.computerUse.shareScreenRecordingOpened")}</p>
-          : <button type="button" className="computer-screen-share-retry" onClick={() => {
-            setScreenSettingsOpened(own.target.id);
-            requestPermission("screen-recording");
-          }}>{t("settings.computerUse.shareScreenRecordingOpen")}</button>}
-        {own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button> : null}
-      </> : own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button>
-      : own.failure === "accessibility_permission_required" ? <>
-        <p>{t("settings.computerUse.shareAccessibility")}</p>
-        {accessibilityRequested === own.target.id ? <p>{t("settings.computerUse.shareAccessibilityRequested")}</p>
-          : <button type="button" className="computer-screen-share-retry" onClick={() => {
-            setAccessibilityRequested(own.target.id);
-            requestPermission("accessibility");
-          }}>{t("settings.computerUse.shareAccessibilityRequest")}</button>}
-      </> : <p>{t("settings.computerUse.sharePermission")}</p>}</>}
-  </aside>;
+    </span>
+  ) : visibleOperators.length > 1 ? (
+    <span className="computer-screen-share-actor">
+      {visibleOperators.map((operator) => {
+        const appsText = operator.apps.join(", ");
+        const targetLabel = appsText || t("settings.computerUse.title");
+        const actorNode = actor ? actor(operator.actor, own.target) : null;
+        return (
+          <span key={operator.id} className="computer-screen-share-actor-row" data-computer-operator-id={operator.id}>
+            {actorNode ?? <span className="computer-screen-share-apps">{targetLabel}</span>}
+            {actorNode && appsText ? <span className="computer-screen-share-apps">{appsText}</span> : null}
+            <ComputerUseStopButton operatorId={operator.id} target={targetLabel} className="computer-screen-share-stop" />
+          </span>
+        );
+      })}
+    </span>
+  ) : chip ? <span className="computer-screen-share-actor">{chip}</span> : null;
+
+  const trailingControl = singleOperator ? (
+    <ComputerUseStopButton
+      operatorId={singleOperator.id}
+      target={singleOperatorTargetLabel}
+      className="computer-screen-share-stop"
+    />
+  ) : null;
+
+  const rawWindowTitle = own.target.title.trim();
+  const windowTitle = hasActorChips
+    ? (rawWindowTitle || (singleOperatorActorNode ? singleOperatorApps : "") || null)
+    : null;
+  const windowSubtitle = hasActorChips && singleOperatorActorNode && rawWindowTitle && singleOperatorApps && rawWindowTitle !== singleOperatorApps
+    ? singleOperatorApps
+    : null;
+
+  // 공용 확장 상태 칩 인터페이스로 꼭 필요한 상태(프레임 지연·원격 기기 시청)만 은은하게 전달한다.
+  const status: ShareCardStatus | null = staleSeconds !== null
+    ? {
+        label: t("settings.computerUse.remotePreviewStale", { seconds: String(staleSeconds) }),
+        tone: "warn",
+        className: "computer-screen-share-stale",
+      }
+    : (own.stream || own.localStillUrl) && remoteViewers > 0
+      ? {
+          label: t("settings.computerUse.shareRemote"),
+          tone: "warn",
+          pulse: true,
+          className: "computer-screen-share-remote",
+          dataAttributes: { "data-remote-viewers": remoteViewers },
+        }
+      : null;
+
+  const cardClasses = [
+    "computer-screen-share",
+    className ?? "",
+    hasActorChips ? "has-actor" : "",
+    media ? "is-streaming" : "",
+    remote ? "is-remote" : "",
+  ].filter(Boolean).join(" ");
+
+  return (
+    <FloatingShareCard
+      cardRef={setCardElement}
+      className={cardClasses}
+      maximizeClassName="computer-screen-share-maximize"
+      resizeClassName="computer-screen-share-resize"
+      dataAttributes={{
+        "data-capture-target-id": own.target.id,
+        "data-capture-index": index,
+      }}
+      ariaLabel={t(remote ? "settings.computerUse.remotePreviewLabel" : "settings.computerUse.sharePreview")}
+      actor={actorContent}
+      trailingControl={trailingControl}
+      title={windowTitle}
+      titleTooltip={windowTitle}
+      subtitle={windowSubtitle}
+      subtitleTooltip={windowSubtitle}
+      showMaximize={media}
+      maximizeLabel={t("settings.computerUse.shareMaximize")}
+      restoreLabel={t("settings.computerUse.shareRestore")}
+      hasMedia={media}
+      status={status}
+      stageOverlay={remote ? <span className="computer-screen-share-announce" role="status">{announcement}</span> : null}
+      defaultWidth={CARD_DEFAULT_WIDTH}
+      defaultStageRatio={16 / 10}
+      minWidth={CARD_MIN_WIDTH}
+      minHeight={CARD_MIN_HEIGHT}
+      maxStackCardMinHeight={CARD_STACK_MIN_HEIGHT}
+      aspectRatio={aspectRatio}
+      cardGap={CARD_GAP}
+      edgeMargin={CARD_EDGE_MARGIN}
+      index={index}
+      total={total}
+      offsetX={offsetX}
+      offsetY={offsetY}
+      rightCssVar="--computer-share-right"
+      bottomCssVar="--computer-share-bottom"
+      resizable={media}
+      resizeLabel={t("settings.computerUse.shareResize")}
+      onReportMetrics={onReportMetrics}
+      onReportSize={handleReportCardSize}
+    >
+      {media ? (
+        <>
+          {remoteLive || stillId !== null ? (minimizedStill
+            // 최소화된 창은 정지 화면을 만들 수 없다(Windows DWM). 빈 자리 대신 사유와 되돌리는 방법을 말한다.
+            ? <p className="computer-screen-share-still is-empty is-minimized" role="status">{t("settings.computerUse.shareMinimized")}</p>
+            : remoteLive
+              ? (
+                <RemoteStreamCanvas
+                  className={remote.hasFrame ? "computer-screen-share-still" : "computer-screen-share-still is-empty"}
+                  session={remote.session}
+                  onSnapshot={(snapshot) => {
+                    const last = snapshot.lastFrame;
+                    if (last && last.width > 0 && last.height > 0) {
+                      const nextRatio = last.width / last.height;
+                      setRemoteRatio((previous) => (
+                        previous !== null && Math.abs(previous - nextRatio) < 0.001 ? previous : nextRatio
+                      ));
+                    }
+                  }}
+                />
+              )
+              : localStillUrl
+                ? <img className="computer-screen-share-still" src={localStillUrl} alt="" draggable={false} onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) setRemoteRatio(image.naturalWidth / image.naturalHeight); }} />
+                : <span className="computer-screen-share-still is-empty" />) : null}
+          {own.stream ? <video ref={video} muted playsInline aria-label={t("settings.computerUse.sharePreview")} /> : null}
+        </>
+      ) : remote ? (
+        <p>{t("settings.computerUse.remotePreviewOff")}</p>
+      ) : (
+        <>
+          <p role="status">{t("settings.computerUse.shareError")}</p>
+          {own.failure === "screen_recording_permission_required" ? (
+            <>
+              <p>{t("settings.computerUse.shareScreenRecording")}</p>
+              <p>{t("settings.computerUse.shareScreenRecordingRestart")}</p>
+              {screenSettingsOpened === own.target.id ? <p>{t("settings.computerUse.shareScreenRecordingOpened")}</p>
+                : <button type="button" className="computer-screen-share-retry" onClick={() => {
+                  setScreenSettingsOpened(own.target.id);
+                  requestPermission("screen-recording");
+                }}>{t("settings.computerUse.shareScreenRecordingOpen")}</button>}
+              {own.retry ? <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button> : null}
+            </>
+          ) : own.retry ? (
+            <button type="button" className="computer-screen-share-retry" onClick={own.retry}>{t("settings.computerUse.shareRetry")}</button>
+          ) : own.failure === "accessibility_permission_required" ? (
+            <>
+              <p>{t("settings.computerUse.shareAccessibility")}</p>
+              {accessibilityRequested === own.target.id ? <p>{t("settings.computerUse.shareAccessibilityRequested")}</p>
+                : <button type="button" className="computer-screen-share-retry" onClick={() => {
+                  setAccessibilityRequested(own.target.id);
+                  requestPermission("accessibility");
+                }}>{t("settings.computerUse.shareAccessibilityRequest")}</button>}
+            </>
+          ) : (
+            <p>{t("settings.computerUse.sharePermission")}</p>
+          )}
+        </>
+      )}
+    </FloatingShareCard>
+  );
 }
 
 /** 소유 범위로 걸러낸 창 목록을 카드별로 그린다 — 다중 캡처 통합 테스트와 본체(`ComputerScreenShare`)가 같은 경로를 쓴다. */
@@ -1231,25 +1187,41 @@ export function ComputerScreenShareCards({ captures, commodoreId, actor, classNa
   readonly actor?: (participantId: string, target: ComputerScreenShareActorTarget) => ReactNode;
   readonly className?: string;
 }) {
-  const [parentMetrics, setParentMetrics] = useState<ParentLayoutMetrics>(EMPTY_PARENT_METRICS);
-  const [cardHeights, setCardHeights] = useState<Readonly<Record<string, number>>>({});
-  const handleReportMetrics = useCallback((next: ParentLayoutMetrics) => {
+  const [parentMetrics, setParentMetrics] = useState<ShareCardParentMetrics>(EMPTY_SHARE_CARD_PARENT_METRICS);
+  const [cardSizes, setCardSizes] = useState<Readonly<Record<string, ShareCardDimensions>>>({});
+  const handleReportMetrics = useCallback((next: ShareCardParentMetrics) => {
     setParentMetrics((previous) => (
       previous.width === next.width
       && previous.height === next.height
       && previous.inset === next.inset
       && previous.baseBottom === next.baseBottom
+      && previous.baseRight === next.baseRight
         ? previous
         : next
     ));
   }, []);
-  const handleReportHeight = useCallback((targetId: string, height: number) => {
-    setCardHeights((previous) => (previous[targetId] === height ? previous : { ...previous, [targetId]: height }));
+  const handleReportSize = useCallback((targetId: string, next: ShareCardDimensions) => {
+    setCardSizes((previous) => {
+      const current = previous[targetId];
+      return current && current.width === next.width && current.height === next.height
+        ? previous
+        : { ...previous, [targetId]: next };
+    });
   }, []);
   if (!commodoreId) return null;
   const owned = captures.filter(({ target }) => target.commodoreId === commodoreId);
   if (owned.length === 0) return null;
-  const offsets = computeCardOffsets(owned.map((capture) => capture.target), parentMetrics, cardHeights);
+  const offsets = computeFloatingShareCardOffsets(
+    owned.map((capture) => capture.target.id),
+    parentMetrics,
+    cardSizes,
+    {
+      defaultWidth: CARD_DEFAULT_WIDTH,
+      defaultHeight: CARD_DEFAULT_HEIGHT,
+      gap: CARD_GAP,
+      edgeMargin: CARD_EDGE_MARGIN,
+    },
+  );
   return (
     <>
       {owned.map((capture, index) => (
@@ -1264,7 +1236,7 @@ export function ComputerScreenShareCards({ captures, commodoreId, actor, classNa
           offsetX={offsets[index]!.x}
           offsetY={offsets[index]!.y}
           onReportMetrics={handleReportMetrics}
-          onReportHeight={handleReportHeight}
+          onReportSize={handleReportSize}
         />
       ))}
     </>

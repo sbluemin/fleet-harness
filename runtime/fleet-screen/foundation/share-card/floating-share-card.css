@@ -1,0 +1,446 @@
+/* 공용 부유 공유화면 카드(SSOT) — 플릿 브라우저 미리보기와 컴퓨터 유스 화면공유가 같은 틀·조작·상태 칩 문법을 공유한다. */
+.fc-share-card {
+  position: absolute;
+  right: var(--share-card-right, .75rem);
+  bottom: var(--share-card-bottom, .75rem);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - 1.5rem);
+  /* 폰 배치에서는 떠 있는 상단 막대의 몫(--m-chrome-top)만큼 덜 자란다. 데스크톱은 0이다. */
+  max-height: calc(100% - 1.5rem - var(--m-chrome-top, 0px));
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--popover-rim);
+  border-radius: var(--popover-radius);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  text-align: left;
+  font-family: var(--font-ui);
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+  /* 창 끌기 띠와 겹쳐도 카드 조작은 카드가 받는다. */
+  -webkit-app-region: no-drag;
+  user-select: none;
+  /* Doctrine: 무채색 깊이 그림자·미세 상단 하이라이트 리터럴(깊이 예외) */
+  box-shadow:
+    0 12px 32px -8px rgb(0 0 0 / 34%),
+    0 2px 8px -2px rgb(0 0 0 / 20%),
+    inset 0 1px 0 rgb(255 255 255 / 5%);
+  transition: background var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+:root[data-theme="light"] .fc-share-card {
+  box-shadow:
+    0 12px 28px -10px rgb(0 0 0 / 14%),
+    0 2px 8px -2px rgb(0 0 0 / 7%);
+}
+
+.fc-share-card:not(.is-maximized):hover {
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)), var(--surface-panel-raised);
+}
+
+.fc-share-card.is-dragging {
+  cursor: grabbing;
+  z-index: 6;
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)), var(--surface-panel-raised);
+  box-shadow:
+    0 20px 44px -10px rgb(0 0 0 / 46%),
+    0 6px 14px -4px rgb(0 0 0 / 24%),
+    inset 0 1px 0 rgb(255 255 255 / 8%);
+}
+
+.fc-share-card.is-maximized {
+  cursor: default;
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  /* .objectives-menu(60) 위에 두고 단축키 스크림(80)·전면 모달(--z-overlay: 100) 아래를 유지한다. */
+  z-index: 65;
+}
+
+/* Windows titleBarOverlay 우상단 창 제어(─ □ ×)가 최대화 카드 우상단 버튼을 가리지 않도록 안전 여백을 확보한다. */
+.fc-share-card.is-maximized .fc-share-card-head {
+  padding-right: calc(8px + var(--titlebar-trailing-width, 0px));
+}
+
+.fc-share-card-head {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 2px;
+  padding: 7px 8px 7px 10px;
+  border-bottom: 1px solid var(--surface-rule-soft);
+  min-width: 0;
+}
+
+.fc-share-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 빈 공간 쪽 상단 모서리에 크기 조절 손잡이가 설 때 조작자·버튼과 겹치지 않게 모서리 여백을 비운다. */
+.fc-share-card[data-resize-corner="top-left"]:not(.is-maximized) .fc-share-card-top {
+  padding-left: 16px;
+}
+
+.fc-share-card[data-resize-corner="top-right"]:not(.is-maximized) .fc-share-card-top {
+  padding-right: 20px;
+}
+
+.fc-share-card-actor {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1 1 auto;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* 공용 카드 머리 안의 조작자 표시는 중첩 테두리 상자를 걷고 머리에 자연스럽게 녹여 미니멀하게 둔다. */
+.fc-share-card-actor .group-share-actor {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  gap: 5px;
+}
+
+.fc-share-card-actor .group-share-actor-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-share-card-actor .group-share-actor-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+}
+
+.fc-share-card-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
+.fc-share-card-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast), opacity var(--duration-fast);
+}
+
+.fc-share-card-btn svg {
+  width: 100%;
+  height: 100%;
+}
+
+.fc-share-card-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.fc-share-card-btn:focus-visible {
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+}
+
+/* 머리가 없는 경량 카드(조작자·제목 없음)에서는 최대화 버튼만 우상단에 은은하게 얹는다. */
+.fc-share-card-floating-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity var(--duration-fast);
+}
+
+.fc-share-card-floating-actions .fc-share-card-btn {
+  border-color: var(--popover-rim);
+  background: color-mix(in oklab, var(--surface-panel-raised) 86%, transparent);
+  color: var(--text-secondary);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.fc-share-card:hover .fc-share-card-floating-actions,
+.fc-share-card:focus-within .fc-share-card-floating-actions,
+.fc-share-card.is-maximized .fc-share-card-floating-actions {
+  opacity: 1;
+}
+
+.fc-share-card-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fc-share-card-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.fc-share-card-subtitle {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  line-height: 1.25;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: ltr;
+  text-align: left;
+}
+
+/* 잔여 영역 전체를 라이브 화면이 채운다. */
+.fc-share-card-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-panel);
+}
+
+/* 영상·스트림이 없는 안내/권한 상태는 자연스러운 높이로 본문을 흐르게 한다. */
+.fc-share-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 공용 확장 상태 칩 인터페이스 — 화면 하단 중앙에 은은하게 녹아드는 중립 반투명 캡슐.
+   과한 네온 글로우·그라데이션 테두리를 없애고, 꼭 필요한 상태(warn/danger)만 신호 톤으로 조용히 알린다. */
+.fc-share-card-status {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: calc(100% - 24px);
+  padding: 3px 9px 3px 7px;
+  border: 1px solid var(--popover-rim);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--surface-panel-raised) 86%, transparent);
+  backdrop-filter: blur(10px) saturate(1.12);
+  -webkit-backdrop-filter: blur(10px) saturate(1.12);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 22%);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  pointer-events: none;
+  transition: background var(--duration-fast), border-color var(--duration-fast), box-shadow var(--duration-fast), color var(--duration-fast);
+}
+
+:root[data-theme="light"] .fc-share-card-status {
+  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+}
+
+button.fc-share-card-status {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+button.fc-share-card-status:hover {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover), 0 2px 8px rgb(0 0 0 / 22%);
+}
+
+:root[data-theme="light"] button.fc-share-card-status:hover {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover), 0 2px 8px rgb(0 0 0 / 10%);
+}
+
+button.fc-share-card-status:focus-visible {
+  box-shadow: var(--focus-face), 0 2px 8px rgb(0 0 0 / 22%);
+}
+
+.fc-share-card-status[data-status-tone="warn"] {
+  border-color: color-mix(in oklab, var(--warn) 38%, var(--popover-rim));
+  color: var(--warn-ink);
+}
+
+.fc-share-card-status[data-status-tone="danger"] {
+  border-color: color-mix(in oklab, var(--coral) 42%, var(--popover-rim));
+  color: var(--coral-ink);
+}
+
+.fc-share-card-status-dot {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+
+.fc-share-card-status[data-status-tone="active"] .fc-share-card-status-dot {
+  background: color-mix(in oklch, var(--agent-control-badge) 76%, var(--text-primary) 24%);
+}
+
+.fc-share-card-status[data-status-tone="warn"] .fc-share-card-status-dot {
+  background: var(--warn);
+}
+
+.fc-share-card-status[data-status-tone="danger"] .fc-share-card-status-dot {
+  background: var(--coral);
+}
+
+.fc-share-card-status.is-pulsing .fc-share-card-status-dot {
+  animation: fc-share-card-dot-pulse 2.2s ease-in-out infinite;
+  animation-name: var(--state-motion, fc-share-card-dot-pulse);
+}
+
+.fc-share-card-status-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 빈 공간 쪽 모서리 크기 조절 손잡이(기본 좌상단) — 테두리 상자 없이 모서리에 자연스럽게 안착하는 미니멀 그립. */
+.fc-share-card-resize {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  touch-action: none;
+  opacity: .48;
+  transition: opacity var(--duration-fast), background var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.fc-share-card-resize[data-corner="top-left"] {
+  top: 0;
+  left: 0;
+  border-radius: var(--popover-radius) 0 var(--radius-xs) 0;
+  cursor: nwse-resize;
+}
+
+.fc-share-card-resize[data-corner="top-right"] {
+  top: 0;
+  right: 0;
+  border-radius: 0 var(--popover-radius) 0 var(--radius-xs);
+  cursor: nesw-resize;
+}
+
+.fc-share-card-resize[data-corner="bottom-left"] {
+  bottom: 0;
+  left: 0;
+  border-radius: 0 var(--radius-xs) 0 var(--popover-radius);
+  cursor: nesw-resize;
+}
+
+.fc-share-card-resize[data-corner="bottom-right"] {
+  right: 0;
+  bottom: 0;
+  border-radius: var(--radius-xs) 0 var(--popover-radius) 0;
+  cursor: nwse-resize;
+}
+
+.fc-share-card:hover .fc-share-card-resize,
+.fc-share-card:focus-within .fc-share-card-resize,
+.fc-share-card.is-dragging .fc-share-card-resize {
+  opacity: .84;
+}
+
+.fc-share-card-resize:hover {
+  opacity: 1;
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.fc-share-card-resize:focus-visible {
+  opacity: 1;
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+}
+
+.fc-share-card-resize svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+}
+
+@media (hover: none) {
+  .fc-share-card-resize {
+    opacity: .76;
+  }
+  .fc-share-card-floating-actions {
+    opacity: 1;
+  }
+}
+
+@keyframes fc-share-card-dot-pulse {
+  0%, 100% {
+    opacity: .92;
+  }
+  50% {
+    opacity: .38;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fc-share-card-status.is-pulsing .fc-share-card-status-dot {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .fc-share-card,
+  .fc-share-card-status {
+    border-color: CanvasText;
+  }
+  .fc-share-card-btn:hover,
+  .fc-share-card-resize:hover {
+    border-color: Highlight;
+  }
+}
