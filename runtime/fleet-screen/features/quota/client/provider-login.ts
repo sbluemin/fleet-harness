@@ -46,6 +46,7 @@ let states: LoginStates = idleStates();
 const generations = new Map<LoginProvider, number>();
 const pollTimers = new Map<LoginProvider, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
+let switchGeneration = 0;
 
 function setState(provider: LoginProvider, next: LoginState): void {
   states = { ...states, [provider]: next };
@@ -249,6 +250,7 @@ export async function disconnectQuotaProvider(
 ): Promise<boolean> {
   const capability = explicitApi ?? getQuotaApi();
   if (capability === null) return false;
+  const startGeneration = switchGeneration;
   const agyRevision = getAntigravityRevision();
   try {
     const response = await capability.fetch("quota/connect", {
@@ -256,8 +258,9 @@ export async function disconnectQuotaProvider(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ provider, connected: false }),
     });
-    if (!response.ok) return false;
+    if (!response.ok || startGeneration !== switchGeneration) return false;
     const summary = await response.json() as QuotaSummaryDto;
+    if (startGeneration !== switchGeneration) return false;
     publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
     return true;
   } catch {
@@ -273,6 +276,7 @@ export async function logoutQuotaProvider(
   const capability = explicitApi ?? getQuotaApi();
   if (capability === null) return false;
   resetLogin(provider);
+  const startGeneration = switchGeneration;
   const agyRevision = getAntigravityRevision();
   try {
     const response = await capability.fetch(`quota/${provider}/logout`, {
@@ -280,8 +284,9 @@ export async function logoutQuotaProvider(
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    if (!response.ok) return false;
+    if (!response.ok || startGeneration !== switchGeneration) return false;
     const summary = await response.json() as QuotaSummaryDto;
+    if (startGeneration !== switchGeneration) return false;
     publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
     return true;
   } catch {
@@ -299,6 +304,7 @@ export function disposeLogins(): void {
 }
 
 registerConnectionSwitchReset("quota:provider-login", () => {
+  switchGeneration += 1;
   disposeLogins();
   for (const listener of listeners) listener();
 });
