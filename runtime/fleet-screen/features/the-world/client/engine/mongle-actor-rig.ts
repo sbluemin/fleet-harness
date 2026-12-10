@@ -453,6 +453,41 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
   return res;
 }
 
+#if ACTOR_KIND != 2
+// 눈 날씨 사령관 전용 산타 모자(mId == 17: 진홍 벨벳 고깔, mId == 18: 푹신한 흰 털 테두리·방울):
+// 몸 원형(모양·색)·가슴/목 휘장·측면 별빛 참을 건드리지 않고 머리 위 기존 모자만 눈 날씨 동안 임시 교체한다.
+vec2 mapSantaHat(vec2 res, vec3 hatOrigin, float hb, float sMin, float t, float pop) {
+  float pScale = max(pop, 0.05);
+  vec3 sp = (hatOrigin - vec3(0.0, hb, 0.0)) / pScale;
+  sp.yz = rot2(-0.14 - hb * 0.58) * sp.yz;
+  sp.xy = rot2(-0.08) * sp.xy;
+
+  // 머리 곡면을 푹신하게 감싸는 흰 털 테두리 링 (mId == 18)
+  float aTrim = atan(sp.z, sp.x);
+  float rEll = length(sp.xz / vec2(0.365, 0.345));
+  float puff = sin(aTrim * 8.0) * 0.008 + cos(aTrim * 5.0 + 1.1) * 0.006;
+  vec2 qTrim = vec2((rEll - 1.0) * 0.355, sp.y - 0.015);
+  float trimRing = (length(qTrim) - (0.092 + puff)) * 0.84;
+
+  // 오른쪽 뒤로 부드럽게 꺾여 내려오는 진홍 벨벳 고깔 (mId == 17)
+  float sway = sin(t * 2.4) * 0.016;
+  vec3 peak = vec3(0.11 + sway * 0.4, 0.38, -0.04);
+  vec3 tip = vec3(0.40 + sway, 0.23 - hb * 0.24, -0.10);
+  float coneLower = sdRoundCone(sp, vec3(0.0, 0.04, 0.0), peak, 0.335, 0.165);
+  float coneTail = sdRoundCone(sp, peak, tip, 0.155, 0.058);
+  float cone = smin(coneLower, coneTail, 0.13);
+
+  // 고깔 끝에 달린 동그란 흰 털 방울 (mId == 18)
+  vec3 pomPos = vec3(0.45 + sway * 1.25, 0.19 - hb * 0.30, -0.11);
+  float pomPuff = sin(atan(sp.z - pomPos.z, sp.x - pomPos.x) * 6.0) * 0.005;
+  float pom = sdSphere(sp - pomPos, 0.108 + pomPuff);
+
+  res = opU(res, vec2(cone * pScale * sMin, 17.0));
+  res = opU(res, vec2(min(trimRing, pom) * pScale * sMin, 18.0));
+  return res;
+}
+#endif
+
 #if ACTOR_KIND == 1
 // 진급 퀘이커 사령관 전용 약모(Garrison / Side Cap — uHat == 5):
 // 제독의 넓은 흰 해군 제독모(uHat == 0)와 실루엣·색상 모두 뚜렷이 구분되는 날렵한 비스듬 약모 + 3종별 모자 포인트.
@@ -803,20 +838,26 @@ vec2 mapScene(vec3 p, AnimRig rig) {
   res = opU(res, vec2(sdRoundCone(bp, vec3(0.0, 0.048, -0.02), vec3(0.0, -0.082, 0.105), 0.090, 0.030) * sMin, 6.0));
 
   res = mapQuakerInsignia(res, pq, sMin, t);
-  if (uHat == 5) {
+  bool santaActive = (uRole == 0 && uSnowWeather > 0.02);
+  if (santaActive) {
+    float santaPop = smoothstep(0.02, 0.45, clamp(uSnowWeather, 0.0, 1.0));
+    res = mapSantaHat(res, pq - vec3(0.0, 0.39, 0.0), rig.hatBounce, sMin, t, santaPop);
+  } else if (uHat == 5) {
     res = mapCommanderGarrisonCap(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin);
   } else {
     res = mapAdmiralHats(res, pq - vec3(0.0, 0.41, 0.0), rig.hatBounce, sMin, uHat);
   }
   if (uRainUmbrella > 0.02) {
-    float umbTop = (uHat == 3) ? 0.56
+    float umbTop = santaActive ? 0.72
+      : ((uHat == 3) ? 0.56
       : ((uHat == 4) ? 0.62
       : ((uHat == 5) ? 0.68
-      : ((uHat == 2) ? 0.74 : 0.72)));
-    float stemClearX = (uHat == 3) ? 0.0
+      : ((uHat == 2) ? 0.74 : 0.72))));
+    float stemClearX = santaActive ? 0.54
+      : ((uHat == 3) ? 0.0
       : ((uHat == 5) ? 0.44
       : ((uHat == 2) ? 0.74
-      : ((uHat == 0) ? 0.62 : 0.48)));
+      : ((uHat == 0) ? 0.62 : 0.48))));
     res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, rig.hatBounce, sMin, t);
   }
   return res;
@@ -828,12 +869,18 @@ vec2 mapScene(vec3 p, AnimRig rig) {
     float drop = sdSphere(q - vec3(0.54, 0.16 + bob, 0.08), 0.058);
     res = opU(res, vec2(drop * sMin, 10.0));
   }
-  if (uGiftHat >= 0 && uGiftHat != 3) {
+  bool santaActive = (uRole == 0 && uSnowWeather > 0.02);
+  if (santaActive) {
+    float topY = shapeCrownY(uShape);
+    float santaPop = smoothstep(0.02, 0.45, clamp(uSnowWeather, 0.0, 1.0));
+    res = mapSantaHat(res, q - vec3(0.0, topY - 0.04, 0.0), rig.hatBounce, sMin, t, santaPop);
+  }
+  if (!santaActive && uGiftHat >= 0 && uGiftHat != 3) {
     // 사령관 선물 모자 착용 (제독모·황금 왕관·탐험가 모자·들꽃 화관)
     float topY = shapeCrownY(uShape);
     float giftY = (uGiftHat == 1) ? (topY + 0.01) : ((uGiftHat == 4) ? (topY - 0.01) : (topY - 0.03));
     res = mapAdmiralHats(res, q - vec3(0.0, giftY, 0.0), rig.hatBounce, sMin, uGiftHat);
-  } else if (uRole == 0) {
+  } else if (uRole == 0 && (uGiftHat < 0 || uGiftHat == 3)) {
     float charmBob = sin(t * 2.35) * 0.028;
     vec3 sp = q - vec3(-0.47, 0.44 + charmBob + rig.hatBounce * 0.45, 0.18);
     sp.yz = rot2(0.06 + sin(t * 1.8) * 0.04) * sp.yz;
@@ -862,13 +909,17 @@ vec2 mapScene(vec3 p, AnimRig rig) {
 
   if (uRainUmbrella > 0.02) {
     float topY = shapeCrownY(uShape);
-    bool hasGiftHat = (uGiftHat >= 0 && uGiftHat != 3);
-    float umbTop = hasGiftHat
-      ? ((uGiftHat == 4) ? (topY + 0.14) : ((uGiftHat == 2) ? min(topY + 0.26, 0.74) : min(topY + 0.24, 0.72)))
-      : ((uRole == 1) ? min(topY + 0.24, 0.72) : (topY + 0.06));
-    float stemClearX = hasGiftHat
-      ? ((uGiftHat == 2) ? 0.74 : ((uGiftHat == 0) ? 0.62 : 0.48))
-      : ((uRole == 1) ? 0.28 : 0.0);
+    bool hasGiftHat = (!santaActive && uGiftHat >= 0 && uGiftHat != 3);
+    float umbTop = santaActive
+      ? min(topY + 0.24, 0.72)
+      : (hasGiftHat
+        ? ((uGiftHat == 4) ? (topY + 0.14) : ((uGiftHat == 2) ? min(topY + 0.26, 0.74) : min(topY + 0.24, 0.72)))
+        : ((uRole == 1) ? min(topY + 0.24, 0.72) : (topY + 0.06)));
+    float stemClearX = santaActive
+      ? 0.54
+      : (hasGiftHat
+        ? ((uGiftHat == 2) ? 0.74 : ((uGiftHat == 0) ? 0.62 : 0.48))
+        : ((uRole == 1) ? 0.28 : 0.0));
     res = mapRainLeafUmbrella(res, q, umbTop, stemClearX, rig.hatBounce, sMin, t);
   }
   return res;
@@ -1577,6 +1628,24 @@ void main() {
         }
       }
 #endif
+#if ACTOR_KIND != 2
+      else if (mId == 17) {
+        // 산타 모자 진홍 벨벳 고깔 (따뜻한 림 + 미세 펠트결)
+        float santaRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.25);
+        float velvetGrain = (camDist < 22.0) ? (1.0 + (noise3(q * 62.0) - 0.5) * 0.08) : 1.0;
+        vec3 redDeep = toLinear(vec3(0.46, 0.05, 0.08));
+        vec3 redLit = toLinear(vec3(0.84, 0.12, 0.16));
+        coreCol = mix(redDeep, redLit, 0.26 + 0.74 * wrap) * velvetGrain
+          + toLinear(vec3(0.98, 0.44, 0.38)) * santaRim * 0.26;
+      }
+      else if (mId == 18) {
+        // 산타 모자 푹신한 흰 털 테두리·방울 (주간 블룸 번짐 방지를 위해 선형 알베도 상한 절제)
+        float woolRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
+        float woolGrain = (camDist < 22.0) ? (1.0 + (noise3(q * 76.0) - 0.5) * 0.095) : 1.0;
+        coreCol = toLinear(vec3(0.94, 0.93, 0.91)) * (0.42 + 0.54 * wrap) * woolGrain
+          + toLinear(vec3(0.98, 0.96, 0.93)) * woolRim * 0.14;
+      }
+#endif
       else coreCol = toLinear(uBaseCol) * (0.35 + 0.80 * wrap);
       if (mId != 10) {
         float skyUpAcc = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
@@ -1591,11 +1660,11 @@ void main() {
           coreCol += coreCol * amberRimCol * warmWrapA * 0.34 * warmAmt;
           emissiveCol += amberRimCol * warmRimA * 0.22 * warmAmt;
         }
-        if (snowAmt > 0.01 && (mId == 3 || mId == 8 || mId == 15)) {
+        if (snowAmt > 0.01 && (mId == 3 || mId == 8 || mId == 15 || mId == 17)) {
           // 모자 상단에도 눈 날씨 은은한 서리 기운을 살짝 얹어 솜결·주변 설경과 통일
           float hatFrost = smoothstep(0.35, 0.90, N.y) * snowAmt;
           vec3 hatFrostCol = mix(vec3(0.82, 0.89, 0.97), vec3(0.28, 0.41, 0.62), nightAmt);
-          coreCol = mix(coreCol, hatFrostCol, hatFrost * 0.18);
+          coreCol = mix(coreCol, hatFrostCol, hatFrost * (mId == 17 ? 0.14 : 0.18));
         }
       }
     }
@@ -1634,14 +1703,14 @@ void main() {
         float furOpacity = 0.30;
         float furBright = 0.94;
 #elif ACTOR_KIND == 1
-        float capMask = (uHat != 3)
+        float capMask = (uHat != 3 || (uRole == 0 && snowAmt > 0.02))
           ? smoothstep(0.42 + rig.hatBounce, 0.28 + rig.hatBounce, qs.y)
           : 1.0;
         float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
         float furOpacity = 0.52;
         float furBright = 1.05;
 #else
-        float capMask = (uGiftHat >= 0 && uGiftHat != 3)
+        float capMask = ((uGiftHat >= 0 && uGiftHat != 3) || (uRole == 0 && snowAmt > 0.02))
           ? smoothstep(shapeCrownY(uShape) + 0.04 + rig.hatBounce, shapeCrownY(uShape) - 0.10 + rig.hatBounce, qs.y)
           : 1.0;
         float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
