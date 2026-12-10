@@ -4,6 +4,13 @@
    떠 있는 것은 가운데 머리 pill 과 아래 입력 캡슐뿐이다.
    색은 테마 토큰만 쓴다. 선택·위치는 brass 한 채널이 말하고, 상태는 원형 글리프가 말한다. */
 
+/* 반경·흐림 — 말풍선은 theme.css의 --bubble-radius를, 공용 어휘와 값이 다른 나머지는 여기 역할 이름을 쓴다. 값은 원래 리터럴 그대로다. */
+:root {
+  --conversation-radius-gauge: 2px;
+  --conversation-radius-sidebar-row: 12px; /* 라이트 사이드바 대화 행 */
+  --conversation-pill-backdrop: blur(14px);
+}
+
 .console-shell.is-objective-records-view {
   /* 대화·세부 정보의 바탕과 사이드바의 바탕 — 네 테마 모두 기존 토큰에서 고른다(새 색 체계를 만들지 않는다).
      Desktop 의 Windows 캡션 버튼 띠도 대화 바탕과 같은 색이다(desktop-contract.ts DESKTOP_CONVERSATION_OVERLAYS). */
@@ -302,7 +309,7 @@
   font-family: var(--font-ui);
   padding: 0 4px 0 var(--space-3);
   /* 내용 위에 떠 있으므로 자기 면으로 글자를 읽히게 한다. */
-  backdrop-filter: blur(14px);
+  backdrop-filter: var(--conversation-pill-backdrop);
   font-size: var(--t-md);
   font-weight: var(--weight-bold);
 }
@@ -744,7 +751,7 @@ html[data-window-drag="true"] .conversation-profile-popover {
 /* 말풍선은 그룹 대화와 같은 문법 — 테두리 없는 면, 큰 반경(22px, group-chat.css 와 같은 값). */
 .conversation-body .agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream) {
   border-color: transparent;
-  border-radius: 22px;
+  border-radius: var(--bubble-radius);
 }
 
 /* 대화 다크의 응답 본문은 Grok 처럼 거의 흰 글자다. 공용 .markdown-body 는 본문을 --text-secondary 로 칠하는데, 대화 다크의
@@ -759,17 +766,17 @@ html[data-window-drag="true"] .conversation-profile-popover {
 /* 사람의 말풍선은 그룹 대화와 같은 회색 면이다. */
 .conversation-body .agent-chat.is-conversation .agent-chat-dispatch-bubble {
   background: var(--ink-veil);
-  border-radius: 22px;
+  border-radius: var(--bubble-radius);
 }
 
 /* 라이트 말풍선만 반경 18·줄높이 22. 에이전트는 0.5px 링(#e6e6e6). 사람 면(--ink-veil)은 그대로다. */
 :root[data-theme="light"] .conversation-body .agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream) {
   border: 0.5px solid color-mix(in srgb, var(--ink-pearl) 10%, var(--canvas-abyss));
-  border-radius: 18px;
+  border-radius: var(--bubble-radius-light);
   line-height: 22px;
 }
 :root[data-theme="light"] .conversation-body .agent-chat.is-conversation .agent-chat-dispatch-bubble {
-  border-radius: 18px;
+  border-radius: var(--bubble-radius-light);
   line-height: 22px;
 }
 .conversation-body .agent-chat.is-conversation .agent-chat-log {
@@ -856,7 +863,7 @@ html[data-window-drag="true"] .conversation-profile-popover {
   border-radius: var(--radius-md);
   margin: 0;
 }
-:root[data-theme="light"] .side-bar-cluster-row--conversation { border-radius: 12px; }
+:root[data-theme="light"] .side-bar-cluster-row--conversation { border-radius: var(--conversation-radius-sidebar-row); }
 
 .side-bar-cluster-row--conversation .side-bar-cluster-row-title {
   font-weight: var(--weight-medium);
@@ -1887,7 +1894,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 .side-bar-cluster-row-preview:is(.is-awaiting, .is-unseen) { color: var(--brass-ink); }
 .side-bar-cluster-row-preview.is-review { color: var(--apex); }
 .side-bar-cluster-row-preview.is-done { color: var(--positive); }
-.side-bar-cluster-row-gauge { flex: none; width: 56px; height: 3px; border-radius: 2px; background: var(--hairline); overflow: hidden; }
+.side-bar-cluster-row-gauge { flex: none; width: 56px; height: 3px; border-radius: var(--conversation-radius-gauge); background: var(--hairline); overflow: hidden; }
 .side-bar-cluster-row-gauge > span { display: block; height: 100%; border-radius: inherit; background: var(--text-tertiary); }
 .side-bar-cluster-row-gauge.is-complete > span { background: var(--positive); }
 .side-bar-cluster-row-fraction { flex: none; color: var(--text-tertiary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }

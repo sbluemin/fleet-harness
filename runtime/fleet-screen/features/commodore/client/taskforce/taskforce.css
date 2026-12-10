@@ -1,3 +1,14 @@
+/* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다.
+   --radius-xs·md는 모바일에서 커지므로(6→8, 10→14) 데스크톱 값이 같아도 여기서 빌리지 않는다. */
+:root {
+  --taskforce-radius-link: 3px;
+  --taskforce-radius-text-button: 4px;
+  --taskforce-radius-member-hit: 6px;
+  --taskforce-radius-member: 8px;
+  --taskforce-radius-row: 10px; /* 대화상자 입력·피커 선택 줄·월드 라이트 구성원 줄 */
+  --taskforce-radius-notice: 12px;
+}
+
 .taskforce-menu-shortcut { margin-left: auto; color: var(--text-tertiary); font-family: var(--font-ui); font-size: var(--t-xs); }
 .taskforce-stack { --taskforce-avatar-size: 60%; display: block; position: relative; flex: 0 0 32px; width: 32px; height: 32px; overflow: hidden; }
 .taskforce-stack[data-count="1"] { --taskforce-avatar-size: 100%; }
@@ -18,7 +29,7 @@
 .taskforce-close { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; color: var(--text-secondary); background: transparent; font-size: var(--t-xl); cursor: pointer; }
 .taskforce-dialog-body { display: grid; gap: 16px; padding: 18px 22px; }
 .taskforce-dialog label { display: grid; gap: 6px; font-size: var(--t-sm); color: var(--text-secondary); }
-.taskforce-dialog input, .taskforce-dialog textarea { width: 100%; min-width: 0; border: 1px solid var(--hairline-strong); border-radius: 10px; padding: 9px 11px; color: var(--text-primary); background: var(--surface-panel); font: inherit; font-size: var(--t-md); resize: vertical; }
+.taskforce-dialog input, .taskforce-dialog textarea { width: 100%; min-width: 0; border: 1px solid var(--hairline-strong); border-radius: var(--taskforce-radius-row); padding: 9px 11px; color: var(--text-primary); background: var(--surface-panel); font: inherit; font-size: var(--t-md); resize: vertical; }
 .taskforce-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .taskforce-dialog legend { color: var(--text-secondary); font-size: var(--t-sm); margin-bottom: 6px; }
 .taskforce-dialog small { color: var(--text-tertiary); font-size: var(--t-sm); }
@@ -36,7 +47,7 @@
 .taskforce-create-tip [role="tooltip"] { display: none; position: absolute; right: 0; bottom: calc(100% + 8px); width: max-content; max-width: 240px; padding: 8px 10px; border-radius: var(--popover-radius); color: var(--text-primary); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); font-size: var(--t-sm); z-index: 1; }
 .taskforce-create-tip:hover [role="tooltip"], .taskforce-create-tip:focus-visible [role="tooltip"] { display: block; }
 .taskforce-picked { display: grid; gap: 4px; margin-bottom: 8px; }
-.taskforce-picker { position: fixed; z-index: calc(var(--z-overlay) + 6); overflow: hidden; border-radius: 16px; color: var(--text-primary); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); font-size: var(--t-md); }
+.taskforce-picker { position: fixed; z-index: calc(var(--z-overlay) + 6); overflow: hidden; border-radius: var(--radius-lg); color: var(--text-primary); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); font-size: var(--t-md); }
 .taskforce-picker-search { width: 100%; height: 35px; border: 0; border-bottom: 1px solid var(--hairline); background: transparent; padding: 0 12px; color: inherit; font: inherit; }
 .taskforce-picker-search::placeholder { color: var(--text-tertiary); }
 .taskforce-picker-search:focus-visible { outline: none; }
@@ -48,7 +59,7 @@
 .taskforce-picker-group-btn:hover { background: var(--wash-hover); }
 .taskforce-picker-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .taskforce-picker-group-count { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-2xs); font-weight: var(--weight-medium); }
-.taskforce-picker-option { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 12px; padding: 4px 12px 4px 11px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.taskforce-picker-option { display: flex; width: 100%; min-height: 46px; align-items: center; gap: 12px; padding: 4px 12px 4px 11px; border: 0; border-radius: var(--taskforce-radius-row); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .taskforce-picker-option[data-active="true"], .taskforce-picker-option:hover { background: var(--wash-hover); }
 .taskforce-picker-empty { display: flex; min-height: 46px; align-items: center; margin: 0; padding: 4px 11px; color: var(--text-tertiary); font-size: var(--t-sm); }
 .taskforce-close:hover { background: var(--wash-hover); }
@@ -116,7 +127,7 @@
 .taskforce-scrim[data-appearance="world-light"] .taskforce-member {
   padding: 2px 6px 2px 2px;
   border: 1px solid oklch(32% 0.022 145 / 12%);
-  border-radius: 10px;
+  border-radius: var(--taskforce-radius-row);
   background: oklch(96.4% 0.009 98 / 78%);
 }
 .taskforce-scrim[data-appearance="world-light"] .taskforce-member:hover,
@@ -137,7 +148,7 @@
 .taskforce-scrim[data-appearance="world-light"] .commodore-theaters-add {
   padding: 5px 8px;
   border: 1px solid oklch(32% 0.022 145 / 14%);
-  border-radius: 10px;
+  border-radius: var(--taskforce-radius-row);
   background: oklch(99.2% 0.005 98 / 72%);
   color: var(--brass-ink);
 }
@@ -214,7 +225,7 @@
 .taskforce-foot { width: 100%; padding: 8px clamp(16px, 4cqi, 48px) 16px; }
 /* 사령관 1:1과 같이 입력 캡슐이 대화 열 너비를 다 쓴다. */
 .taskforce-foot .objectives-commodore-composer { width: 100%; max-width: none; box-sizing: border-box; }
-.taskforce-paused { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid color-mix(in oklch, var(--warn) 35%, transparent); border-radius: 12px; background: color-mix(in oklch, var(--warn) 9%, var(--surface-panel)); color: var(--text-primary); font-size: var(--t-md); }
+.taskforce-paused { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid color-mix(in oklch, var(--warn) 35%, transparent); border-radius: var(--taskforce-radius-notice); background: color-mix(in oklch, var(--warn) 9%, var(--surface-panel)); color: var(--text-primary); font-size: var(--t-md); }
 .taskforce-paused > div { flex: 1; }
 .taskforce-paused strong { font-weight: var(--weight-medium); }
 .taskforce-paused small { display: block; color: var(--text-secondary); margin-top: 2px; font-size: var(--t-sm); }
@@ -226,18 +237,18 @@
 /* 멤버 행은 참고 앱처럼 촘촘하게 — 아바타 사이가 행 높이의 절반을 넘지 않는다. */
 .taskforce-member-list { display: grid; gap: 6px; min-width: 0; }
 /* '멤버 추가'는 오버 때 멤버 행과 같은 높이·모서리의 면으로 밝아진다. + 칸은 아바타 칸, 글자는 이름 줄에 맞춘다. */
-.taskforce-details .commodore-theaters-add { gap: 8px; min-height: 36px; padding: 4px; border-radius: 8px; }
+.taskforce-details .commodore-theaters-add { gap: 8px; min-height: 36px; padding: 4px; border-radius: var(--taskforce-radius-member); }
 .taskforce-details .commodore-theaters-add > .objectives-plus { width: 28px; }
-.taskforce-member { display: flex; gap: 8px; align-items: center; padding-right: 6px; border-radius: 8px; }
+.taskforce-member { display: flex; gap: 8px; align-items: center; padding-right: 6px; border-radius: var(--taskforce-radius-member); }
 .taskforce-member:hover, .taskforce-member:focus-within { background: var(--wash-hover); }
-.taskforce-member-open, .taskforce-member-picked { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.taskforce-member-open, .taskforce-member-picked { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; padding: 4px; border: 0; border-radius: var(--taskforce-radius-member-hit); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .taskforce-member-picked { cursor: default; }
 .taskforce-member strong { font-weight: var(--weight-medium); }
 .taskforce-member .taskforce-text-button { visibility: hidden; }
 .taskforce-member:hover .taskforce-text-button, .taskforce-member:focus-within .taskforce-text-button { visibility: visible; }
 .taskforce-member .taskforce-member-remove { padding: 4px 10px; border-radius: var(--radius-pill); color: var(--coral); background: color-mix(in oklch, var(--coral) 12%, transparent); }
-.taskforce-link { padding: 0; border: 0; border-radius: 3px; background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 2px; font: inherit; font-size: var(--t-sm); cursor: pointer; text-align: left; }
-.taskforce-text-button { padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); cursor: pointer; }
+.taskforce-link { padding: 0; border: 0; border-radius: var(--taskforce-radius-link); background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 2px; font: inherit; font-size: var(--t-sm); cursor: pointer; text-align: left; }
+.taskforce-text-button { padding: 4px; border: 0; border-radius: var(--taskforce-radius-text-button); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); cursor: pointer; }
 .taskforce-action-list { display: grid; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient-list { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }

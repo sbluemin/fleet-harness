@@ -1,3 +1,21 @@
+/* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다.
+   --radius-xs·md는 모바일에서 커지므로(6→8, 10→14) 데스크톱 값이 같아도 여기서 빌리지 않는다. 공용 어휘로 맞추는 것은 시각 변경이라 별도 결정이다. */
+:root {
+  --commodore-radius-bar: 1px; /* 1~4px 두께 막대·밑줄 */
+  --commodore-radius-corner: 2px; /* 포커스 모서리·팝오버 꼭지 */
+  --commodore-radius-seam: 3px; /* 4px 폭 이음매 손잡이 */
+  --commodore-radius-tag: 4px; /* 작은 꼬리표·폰 인라인 판 */
+  --commodore-radius-icon: 5px; /* 18px 아이콘 단추 */
+  --commodore-radius-glyph: 6px; /* 22px 글리프 단추·스켈레톤 줄 */
+  --commodore-radius-row: 8px; /* 추가 줄·28px 글리프 */
+  --commodore-radius-tile-row: 5px; /* 플러그인 타일 — 크기별 */
+  --commodore-radius-tile-market: 9px;
+  --commodore-radius-tile-card: 10px;
+  --commodore-radius-tile-phone: 11px;
+  --commodore-radius-tile-detail: 12px;
+  --commodore-radius-tile-hero: 14px;
+}
+
 /* 보드 공용 부품에서 값 그대로 복사한 사령관의 버튼·메뉴 보조 스타일. */
 .objectives-btn {
   background: var(--control-rest);
@@ -21,7 +39,7 @@
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-tertiary);
-  border-radius: 6px;
+  border-radius: var(--commodore-radius-glyph);
   width: 22px;
   height: 22px;
   display: inline-grid;
@@ -108,7 +126,7 @@
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--commodore-radius-icon);
   background: transparent;
   cursor: pointer;
 }
@@ -162,7 +180,7 @@
   text-decoration: underline; text-decoration-color: var(--surface-rim-strong); text-underline-offset: 3px;
 }
 .objectives-commodore-default:hover { color: var(--text-primary); text-decoration-color: currentColor; }
-.objectives-commodore-default:focus-visible { border-radius: 2px; box-shadow: var(--focus-face); }
+.objectives-commodore-default:focus-visible { border-radius: var(--commodore-radius-corner); box-shadow: var(--focus-face); }
 
 .objectives-commodore-retry { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 28px 0; color: var(--warn-ink); font-size: var(--t-xs); }
 
@@ -329,7 +347,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .objectives-commodore-trail-seam::before { content: ""; position: absolute; inset: 0 -5px; }
 .objectives-commodore-trail-seam-pill {
-  position: absolute; top: 50%; left: 50%; width: 4px; height: 28px; border-radius: 3px; background: var(--hairline-strong);
+  position: absolute; top: 50%; left: 50%; width: 4px; height: 28px; border-radius: var(--commodore-radius-seam); background: var(--hairline-strong);
   transform: translate(-50%, -50%); opacity: 0; pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
@@ -926,7 +944,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .is-sheet .commodore-create-body > * { flex-shrink: 0; }
 .is-sheet .commodore-create-hero { height: 132px; }
 .is-sheet .commodore-create-body .mongle-picker-preview { margin-top: -14px; }
-.is-sheet .commodore-create-name { height: 56px; padding: 0 20px; font-size: var(--m-fs-heading); font-weight: var(--weight-medium); background: var(--m-surface); border: 1px solid var(--m-hairline); border-radius: 20px; }
+.is-sheet .commodore-create-name { height: 56px; padding: 0 20px; font-size: var(--m-fs-heading); font-weight: var(--weight-medium); background: var(--m-surface); border: 1px solid var(--m-hairline); border-radius: var(--radius-xl); }
 .is-sheet .commodore-create-name::placeholder { color: var(--m-text-faint); opacity: 0.7; }
 .is-sheet .commodore-create-name:focus { border-color: var(--m-hairline-strong); }
 .is-sheet .commodore-create-body .mongle-picker-bases { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); justify-items: center; gap: 6px 4px; }
@@ -965,7 +983,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-theaters-list li.is-confirming { flex-wrap: wrap; }
 .commodore-theaters-confirm { flex: 1 1 100%; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .commodore-theaters-confirm > span:first-child { flex: 1; min-width: 0; }
-.commodore-theaters-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px; border-radius: 8px; color: var(--brass-ink); background: none; border: 0; font: inherit; font-size: var(--t-sm); text-align: start; cursor: pointer; }
+.commodore-theaters-add { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 4px; border-radius: var(--commodore-radius-row); color: var(--brass-ink); background: none; border: 0; font: inherit; font-size: var(--t-sm); text-align: start; cursor: pointer; }
 .commodore-theaters-add:hover:not(:disabled) { background: var(--wash-hover); }
 .commodore-theaters-add:focus-visible { box-shadow: var(--focus-face); }
 .commodore-theaters-add:disabled { opacity: 0.45; cursor: default; }
@@ -991,7 +1009,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-delete-keep { margin: 0; color: var(--text-secondary); font-size: var(--t-md); line-height: 1.5; }
 .commodore-delete-keep small { display: block; margin-top: 2px; color: var(--text-tertiary); font-size: var(--t-sm); }
 .commodore-delete-skeleton { display: grid; gap: 8px; }
-.commodore-delete-skeleton i { display: block; height: 14px; border-radius: 6px; background: color-mix(in oklch, var(--text-primary) 8%, transparent); animation: commodore-delete-pulse 1.2s ease-in-out infinite; }
+.commodore-delete-skeleton i { display: block; height: 14px; border-radius: var(--commodore-radius-glyph); background: color-mix(in oklch, var(--text-primary) 8%, transparent); animation: commodore-delete-pulse 1.2s ease-in-out infinite; }
 .commodore-delete-skeleton i:nth-child(2) { width: 82%; } .commodore-delete-skeleton i:nth-child(3) { width: 64%; }
 @keyframes commodore-delete-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .commodore-delete-skeleton i { animation: none; } }
@@ -1012,7 +1030,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-delete-sheet .commodore-delete-irreversible { color: var(--m-danger); }
 .commodore-delete-sheet .commodore-delete-prompt strong { color: var(--m-text); }
 .commodore-delete-sheet .commodore-delete-group h3 { color: var(--m-text-muted); }
-.commodore-delete-sheet .commodore-delete-list { border-color: var(--m-hairline-strong, var(--m-hairline)); background: var(--m-surface); border-radius: 16px; }
+.commodore-delete-sheet .commodore-delete-list { border-color: var(--m-hairline-strong, var(--m-hairline)); background: var(--m-surface); border-radius: var(--radius-lg); }
 .commodore-delete-sheet .commodore-delete-list li { padding: 11px 14px; color: var(--m-text); }
 .commodore-delete-sheet .commodore-delete-list li + li { border-top-color: var(--m-hairline); }
 .commodore-delete-sheet .commodore-delete-list li > span:last-child { color: var(--m-text-muted); }
@@ -1057,7 +1075,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-plugins-update-actions button { width: auto; padding: 6px 10px; font-size: var(--t-sm); }
 .commodore-plugins-update-actions button.is-go { color: var(--brass-ink); }
 .commodore-plugins-inline { grid-column: 2 / -1; display: grid; gap: 6px; padding-top: 4px; user-select: text; }
-.commodore-plugins-inline.is-phone { padding: 10px 16px 12px; border-radius: 4px; background: var(--m-surface); }
+.commodore-plugins-inline.is-phone { padding: 10px 16px 12px; border-radius: var(--commodore-radius-tag); background: var(--m-surface); }
 .commodore-plugins-inline > .commodore-plugins-field { width: 100%; }
 .commodore-plugins-inline-actions { display: flex; justify-content: flex-end; gap: 12px; }
 .commodore-plugins-meta .commodore-plugins-text.is-meta { padding: 0; font-size: var(--t-2xs); }
@@ -1087,11 +1105,11 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 /* 머리 타일 — 아이콘이 없으면(대부분) 무채색 이니셜, 있으면 같은 자리·같은 모서리의 그림. 해시 색으로 구별하지 않는다.
    흰 바탕 아이콘이 밝은 테마에서 번지지 않게 그림 위에 안쪽 1px 고리를 겹친다. */
 .commodore-tile { position: relative; display: inline-grid; place-items: center; flex: none; overflow: hidden; background: color-mix(in oklch, var(--text-primary) 7%, transparent); color: var(--text-secondary); font-family: var(--font-ui); font-weight: var(--weight-medium); letter-spacing: 0.02em; line-height: 1; user-select: none; }
-.commodore-tile.is-row { width: 20px; height: 20px; border-radius: 5px; font-size: var(--t-2xs); }
-.commodore-tile.is-card { width: 36px; height: 36px; border-radius: 10px; font-size: var(--t-sm); }
-.commodore-tile.is-market { width: 36px; height: 36px; border-radius: 9px; font-size: var(--t-md); }
-.commodore-tile.is-phone { width: 40px; height: 40px; border-radius: 11px; font-size: var(--t-base); }
-.commodore-tile.is-detail { width: 44px; height: 44px; border-radius: 12px; font-size: var(--t-md); }
+.commodore-tile.is-row { width: 20px; height: 20px; border-radius: var(--commodore-radius-tile-row); font-size: var(--t-2xs); }
+.commodore-tile.is-card { width: 36px; height: 36px; border-radius: var(--commodore-radius-tile-card); font-size: var(--t-sm); }
+.commodore-tile.is-market { width: 36px; height: 36px; border-radius: var(--commodore-radius-tile-market); font-size: var(--t-md); }
+.commodore-tile.is-phone { width: 40px; height: 40px; border-radius: var(--commodore-radius-tile-phone); font-size: var(--t-base); }
+.commodore-tile.is-detail { width: 44px; height: 44px; border-radius: var(--commodore-radius-tile-detail); font-size: var(--t-md); }
 .commodore-tile.has-icon { background: none; }
 .commodore-tile.has-icon::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--surface-rim); pointer-events: none; }
 .commodore-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
@@ -1122,7 +1140,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-market-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--hairline); }
 .commodore-market-card-status { flex: 1 1 auto; min-width: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
 .commodore-marketplaces-add { display: grid; gap: 6px; padding-top: 10px; }
-.commodore-marketplaces-add-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px; border-radius: 8px; }
+.commodore-marketplaces-add-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px; border-radius: var(--commodore-radius-row); }
 .commodore-marketplaces-add-line:hover:not(:focus-within):has(> input:not(.is-ref):placeholder-shown:not([readonly])) { background: var(--wash-hover); }
 .commodore-marketplaces-add-hint { margin: 0 0 0 26px; color: var(--text-tertiary); font-size: var(--t-xs); }
 .commodore-plugins-field { flex: 1 1 220px; min-width: 0; padding: 6px 10px; border: 1px solid var(--surface-rim); border-radius: var(--radius-md); background: var(--control-field); color: var(--text-primary); font-family: var(--font-code); font-size: var(--t-xs); outline: none; }
@@ -1309,12 +1327,12 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-palette-reach { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 14px 10px; }
 :root[data-view-mode="mobile"] .commodore-palette-scrim { place-items: end stretch; padding: 0; background: var(--m-scrim); }
 :root[data-view-mode="mobile"] .commodore-palette { width: auto; height: calc(100% - 56px); padding-bottom: calc(12px + var(--m-safe-bottom, 0px)); border: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; background: var(--m-surface); box-shadow: none; }
-:root[data-view-mode="mobile"] .commodore-palette-row .commodore-tile.is-card { width: 40px; height: 40px; border-radius: 11px; font-size: var(--t-base); }
+:root[data-view-mode="mobile"] .commodore-palette-row .commodore-tile.is-card { width: 40px; height: 40px; border-radius: var(--commodore-radius-tile-phone); font-size: var(--t-base); }
 :root[data-view-mode="mobile"] .commodore-palette-action { height: 60px; }
 .commodore-plugin-detail { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .commodore-plugin-detail-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 20px 24px; }
 .commodore-plugin-detail-hero { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.commodore-plugin-detail-hero .commodore-tile.is-detail { width: 56px; height: 56px; border-radius: 14px; font-size: var(--t-lg); }
+.commodore-plugin-detail-hero .commodore-tile.is-detail { width: 56px; height: 56px; border-radius: var(--commodore-radius-tile-hero); font-size: var(--t-lg); }
 .commodore-plugin-detail-heading { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; }
 .commodore-plugin-detail-name { margin: 0; color: var(--text-primary); font-size: var(--t-xl); font-weight: var(--weight-bold); line-height: 1.25; overflow-wrap: anywhere; text-wrap: balance; }
 .commodore-plugin-detail-meta { margin: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; overflow-wrap: anywhere; }
@@ -1341,7 +1359,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-plugin-detail-rows ul { margin: 0; padding: 0; list-style: none; }
 .commodore-plugin-detail-row { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 14px; }
 .commodore-plugin-detail-row + .commodore-plugin-detail-row { border-top: 1px solid var(--hairline); }
-.commodore-plugin-detail-glyph { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: color-mix(in oklch, var(--text-primary) 7%, transparent); color: var(--text-secondary); }
+.commodore-plugin-detail-glyph { display: grid; flex: none; place-items: center; width: 28px; height: 28px; border-radius: var(--commodore-radius-row); background: color-mix(in oklch, var(--text-primary) 7%, transparent); color: var(--text-secondary); }
 .commodore-plugin-detail-glyph svg { width: 14px; height: 14px; }
 .commodore-plugin-detail-row-main { display: grid; flex: 1 1 auto; gap: 1px; min-width: 0; }
 .commodore-plugin-detail-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-size: var(--t-md); font-weight: var(--weight-medium); }
@@ -1754,7 +1772,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-pool-sdot.is-rest { background: var(--warn); }
 .commodore-pool-pchip-x {
   flex: none; display: grid; place-items: center; width: 18px; height: 18px; margin-right: 4px; padding: 0;
-  border: 0; border-radius: 5px; background: transparent; color: var(--text-tertiary); cursor: pointer;
+  border: 0; border-radius: var(--commodore-radius-icon); background: transparent; color: var(--text-tertiary); cursor: pointer;
 }
 .commodore-pool-pchip-x:hover:not(:disabled) { background: var(--wash-selected); color: var(--text-primary); }
 .commodore-pool-pchip-x svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
@@ -1837,7 +1855,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-pool-ex-zone { position: absolute; top: 9px; font-size: var(--t-2xs); font-weight: var(--weight-bold); letter-spacing: 0.08em; color: var(--text-tertiary); }
 .commodore-pool-ex-sample { position: absolute; right: 10px; top: 8px; font-size: var(--t-2xs); color: var(--text-tertiary); }
 .commodore-pool-ex-tray { position: absolute; left: 10px; right: 10px; bottom: 8px; height: 44px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--hairline); }
-.commodore-pool-ex-tray > span { position: absolute; left: 8px; top: -7px; padding: 0 5px; border-radius: 4px; background: var(--popover-face); font-size: var(--t-2xs); font-weight: var(--weight-bold); color: var(--text-tertiary); }
+.commodore-pool-ex-tray > span { position: absolute; left: 8px; top: -7px; padding: 0 5px; border-radius: var(--commodore-radius-tag); background: var(--popover-face); font-size: var(--t-2xs); font-weight: var(--weight-bold); color: var(--text-tertiary); }
 .commodore-pool-ex-gate {
   position: absolute; display: grid; place-items: center; gap: 2px; width: 46px; padding: 6px 0 5px;
   border-radius: var(--radius-xs); background: var(--popover-face); box-shadow: 0 0 0 1px var(--hairline);
@@ -1868,7 +1886,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-pool-ex-card .task { font-size: var(--t-xs); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .commodore-pool-ex-card .seat { display: flex; align-items: center; gap: 5px; height: 18px; font-size: var(--t-xs); color: var(--text-tertiary); white-space: nowrap; overflow: hidden; }
 .commodore-pool-ex-card .seat b { color: var(--text-primary); font-weight: var(--weight-bold); }
-.commodore-pool-ex-card .eff { font-size: var(--t-2xs); font-weight: var(--weight-bold); padding: 1px 5px; border-radius: 4px; background: var(--control-wash); color: var(--text-primary); }
+.commodore-pool-ex-card .eff { font-size: var(--t-2xs); font-weight: var(--weight-bold); padding: 1px 5px; border-radius: var(--commodore-radius-tag); background: var(--control-wash); color: var(--text-primary); }
 .commodore-pool-ex-tile {
   position: absolute; left: 0; top: 0; width: 56px; padding-inline: 2px; box-sizing: border-box; display: grid; justify-items: center; gap: 3px;
   transition: transform 700ms var(--ease-spring), opacity 400ms; will-change: transform;
@@ -1879,7 +1897,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .commodore-pool-ex-tile .face > svg { width: 20px; height: 20px; }
 .commodore-pool-ex-tile .face::after {
-  content: ""; position: absolute; left: 50%; bottom: -3px; width: 0; height: 2px; border-radius: 1px;
+  content: ""; position: absolute; left: 50%; bottom: -3px; width: 0; height: 2px; border-radius: var(--commodore-radius-bar);
   background: var(--aurora); transform: translateX(-50%); transition: width 300ms var(--ease-spring);
 }
 .commodore-pool-ex-tile .lbl { max-width: 52px; font-size: var(--t-2xs); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity 200ms; }
@@ -1923,7 +1941,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-pool-ex-play svg { width: 12px; height: 12px; fill: currentColor; }
 .commodore-settings-popover-nub {
   position: absolute; bottom: -5px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg);
-  background: var(--popover-face); box-shadow: 0.5px 0.5px 0 0 var(--popover-rim); border-bottom-right-radius: 2px;
+  background: var(--popover-face); box-shadow: 0.5px 0.5px 0 0 var(--popover-rim); border-bottom-right-radius: var(--commodore-radius-corner);
 }
 .commodore-settings-popover.is-placed .commodore-settings-popover-nub { transition: left 380ms var(--ease-spring); }
 /* 강도 알약과 모델 행은 기존 문법 그대로 쓴다. */
@@ -2028,7 +2046,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-intel-none { color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }
 .commodore-intel-bars { position: relative; display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; padding: 0 1px; }
 .commodore-intel-bars::after { content: ""; position: absolute; left: -3px; right: -3px; bottom: var(--commodore-intel-th, 12px); border-top: 1px dashed var(--text-tertiary); pointer-events: none; }
-.commodore-intel-bars > i { width: 4px; border-radius: 1px; background: color-mix(in oklch, var(--text-primary) 24%, transparent); }
+.commodore-intel-bars > i { width: 4px; border-radius: var(--commodore-radius-bar); background: color-mix(in oklch, var(--text-primary) 24%, transparent); }
 .commodore-intel-bars > i.is-met { background: var(--text-primary); }
 .commodore-intel-bars > i.is-none { height: 4px; background: transparent; box-shadow: inset 0 0 0 1px var(--hairline-strong); }
 .commodore-intel-bars > i.is-off { height: 0; }
@@ -2095,7 +2113,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-pool-intel-nm > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commodore-pool-intel-track { position: relative; height: 22px; }
 .commodore-pool-intel-zone { position: absolute; top: 0; bottom: 0; right: 0; background: var(--wash-hover); border-left: 1px dashed var(--text-tertiary); }
-.commodore-pool-intel-range { position: absolute; top: 50%; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--hairline-strong); }
+.commodore-pool-intel-range { position: absolute; top: 50%; height: 2px; margin-top: -1px; border-radius: var(--commodore-radius-bar); background: var(--hairline-strong); }
 .commodore-pool-intel-dot { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--text-primary); }
 .commodore-pool-intel-dot.is-off { background: var(--popover-face); box-shadow: inset 0 0 0 1.5px var(--text-tertiary); }
 .commodore-pool-intel-na { position: absolute; inset: 3px 0; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--hairline-strong); color: var(--text-tertiary); font-size: var(--t-2xs); }
