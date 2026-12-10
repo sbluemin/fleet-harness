@@ -1457,6 +1457,10 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .commodore-decision-title:hover { background: var(--control-wash-hover); }
 .commodore-decision-title:focus-visible { box-shadow: var(--focus-face); outline: none; }
+.commodore-decision-sep { flex: none; color: var(--text-tertiary); font-size: var(--t-xs); }
+.commodore-decision-title.is-compact { flex: 0 1 auto; margin-left: 0; font-weight: var(--weight-medium); color: var(--text-secondary); }
+.commodore-decision-title.is-compact:hover { color: var(--text-primary); }
+.commodore-decision-line.is-compact .commodore-decision-quick { margin-left: auto; }
 .commodore-decision-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commodore-decision-title-chev { flex: none; width: 12px; height: 12px; color: var(--aurora-ink); transition: transform var(--duration-slow) var(--ease-glide); }
 .commodore-decision-title[aria-expanded="true"] .commodore-decision-title-chev { transform: rotate(180deg); }
@@ -1733,7 +1737,14 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-decision-shell .commodore-decision-quick { padding: 3px 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); }
 .commodore-decision-shell .commodore-decision-quick.is-primary { background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
 .commodore-decision-shell .commodore-decision-quick:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
-.commodore-decision-shell .commodore-decision-card { margin: 0; padding: 12px 14px 4px; border: 0; border-radius: 0; background: none; }
+.commodore-decision-shell .commodore-decision-card { margin: 0; padding: 12px 14px 10px; border: 0; border-radius: 0; background: none; }
+/* 펼친 상세 아래에 스크롤할 내용이 남았을 때만 18px 내용 알파 마스크(결정 efa59641)로 잘림을 읽히게 한다. 끝까지 스크롤하면 사라진다. */
+.commodore-decision-shell .commodore-decision-card[data-fade-bottom] {
+  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
+}
+/* 펼친 상태에서 상세와 하단 결정 줄 사이는 셸이 이미 쓰는 헤어라인(--hairline) 하나로 나눈다. */
+.commodore-decision-shell .commodore-decision-line.is-open { border-top: 1px solid var(--hairline); }
 /* 펼친 상세의 처리 단추(거절·승인·어노테이션·돌려주기)도 셸 안에서는 글자 단추다 — 주 처리만 굵은 글자와 옅은 면. */
 .commodore-decision-shell .group-card-send { padding: 5px 10px; border-color: transparent; border-radius: var(--radius-xs); background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
 .commodore-decision-shell .group-card-send.is-quiet { background: none; color: var(--text-secondary); font-weight: var(--weight-medium); }

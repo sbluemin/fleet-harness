@@ -293,11 +293,11 @@ export function CommodoreChatPane({
     fillCommodoreComposerDraft(commodoreId, text);
   }, [commodoreId]);
 
-  const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, onEnded: fail });
-  const dock = readOnly ? null : decision;
   // 데스크톱 대화 — 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
   // 폰은 지금 배치(입력창 위 줄의 설정 칩, 독 흐름의 결정 줄)를 그대로 쓴다.
   const desktop = useViewMode().effective !== "mobile";
+  const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, compactOpen: desktop, onEnded: fail });
+  const dock = readOnly ? null : decision;
   const decisionShell = desktop && Conversation !== undefined && Conversation !== null;
   // 레일의 설정 묶음이 저장에 실패하면 이 대화의 실패 줄이 말한다.
   useEffect(() => subscribeCommodoreSettingsOutcome((id, error) => {
