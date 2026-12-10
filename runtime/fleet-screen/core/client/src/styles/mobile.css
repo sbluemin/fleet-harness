@@ -1013,8 +1013,8 @@
 .mobile-drawer-primary button { font-size: var(--m-fs-heading); font-weight: var(--weight-medium); }
 .mobile-drawer-primary .mobile-drawer-close { position: absolute; right: 0; top: 0; justify-content: center; width: 44px; }
 .mobile-drawer-commodore { width: 100%; }
-.mobile-drawer-commodore > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mobile-drawer-commodore svg { flex: none; }
+.mobile-drawer-commodore > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-drawer-commodore .mongle-avatar { flex: none; }
 .mobile-glass-drawer .mobile-sheet-row { flex: none; gap: 12px; padding: 4px 8px; background: transparent; }
 .mobile-glass-drawer .mobile-sheet-foot { justify-content: start; padding-inline: 18px; }
 .mobile-glass-drawer .mobile-sheet-foot button { justify-content: center; min-width: 46px; border-radius: var(--radius-pill); background: var(--m-surface); box-shadow: inset 0 0 0 1px var(--m-hairline); }

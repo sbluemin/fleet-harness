@@ -204,17 +204,6 @@
   min-height: 68px;
   padding: 10px 12px 8px;
 }
-:root[data-view-mode="mobile"] .mobile-home-theaters {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px 10px 76px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-:root[data-view-mode="mobile"] .mobile-home-theaters::-webkit-scrollbar {
-  display: none;
-}
 :root[data-view-mode="mobile"] .mobile-home-theater-chip {
   position: relative;
   display: inline-flex;

@@ -11,7 +11,6 @@ import {
   useMobileCommodoreSelection,
   useSidebarOrder,
 } from "../../../../../features/commodore/client/commodore-list.js";
-import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
 import { openTaskforce, TaskforceStack } from "../../../../../features/commodore/client/taskforce/taskforce.js";
 import { useTaskforces } from "../../../../../features/commodore/client/taskforce/state.js";
@@ -256,13 +255,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
       return;
     }
     chip.cluster.open?.();
-  };
-
-  const openTheaterExplorer = (commodore: ConsoleCommodoreSummary, theaterId: string) => {
-    setMobileReturnDestination(null);
-    selectMobileCommodore(commodore.commodoreId);
-    setMobileListTheater({ commodoreId: commodore.commodoreId, theaterId });
-    openCommodoreMobile("sessions", commodore.commodoreId, true);
   };
 
   const openAddTheaterForCommodore = (commodoreId: string) => {
@@ -538,8 +530,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
                     chips={(chipsByCommodore.get(face.id) ?? []).slice(0, HOME_OBJECTIVE_CHIP_LIMIT)}
                     time={time}
                     onOpen={() => open(face.commodore)}
-                    onOpenTheater={(theaterId) => openTheaterExplorer(face.commodore, theaterId)}
-                    onAddTheater={() => openAddTheaterForCommodore(face.commodore.commodoreId)}
                     onOpenObjective={(chip) => openObjectiveChip(chip, true)}
                   />
                 : <HomeTaskforceRow key={face.id} taskforce={face.taskforce} time={time} onOpen={() => openTaskforce(face.id)} />);
@@ -592,7 +582,7 @@ function HomeTaskforceRow({ taskforce, time, onOpen }: {
 
 /**
  * 사령관 카드 — 실시간 상태 아바타, 누르면 그 사령관의 대화.
- * 아래에 이 사령관의 시어터 칩(+ 추가)과 진행·대기 목표 칩을 두어 사령관 → 시어터 → 목표/복귀 동선을 잇는다.
+ * 아래에 진행·대기 목표 칩을 두어 사령관 → 목표/복귀 동선을 잇는다.
  * 길게 누르면(터치·펜) 그 사령관의 동작 시트(설정 · 이름과 모양 · 섹션 이동 · 삭제)를 연다.
  */
 function HomeCommodoreRow({
@@ -602,8 +592,6 @@ function HomeCommodoreRow({
   chips,
   time,
   onOpen,
-  onOpenTheater,
-  onAddTheater,
   onOpenObjective,
 }: {
   readonly commodore: ConsoleCommodoreSummary;
@@ -612,8 +600,6 @@ function HomeCommodoreRow({
   readonly chips: readonly HomeObjectiveChip[];
   readonly time: (timestamp: number) => string;
   readonly onOpen: () => void;
-  readonly onOpenTheater: (theaterId: string) => void;
-  readonly onAddTheater: () => void;
   readonly onOpenObjective: (chip: HomeObjectiveChip) => void;
 }) {
   const t = useT();
@@ -647,24 +633,6 @@ function HomeCommodoreRow({
           <span className="mobile-conv-row-sub">{commodore.last?.text ?? t("mobile.home.noMessage")}</span>
         </span>
       </button>
-      <div className="mobile-home-theaters" role="group" aria-label={t("theaterInbox.theaters.page")}>
-        {commodore.theaters.map((theater) => (
-          <button
-            key={theater.theaterId}
-            type="button"
-            data-press="r1"
-            className={`mobile-home-theater-chip${theater.status === "missing" ? " is-missing" : ""}`}
-            onClick={() => onOpenTheater(theater.theaterId)}
-          >
-            <MobileIcon name="theater" size={14} />
-            <span>{theater.label}{theater.status === "missing" ? ` · ${t("theaterInbox.theaters.missing")}` : ""}</span>
-          </button>
-        ))}
-        <button type="button" data-press="r1" className="mobile-home-theater-add" onClick={onAddTheater}>
-          <MobileIcon name="plus" size={13} />
-          <span>{t("theaterInbox.theaters.add")}</span>
-        </button>
-      </div>
       {chips.length > 0 ? (
         <div className="mobile-home-objectives">
           {chips.map((chip) => (
