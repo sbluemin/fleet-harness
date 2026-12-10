@@ -148,7 +148,7 @@ function formatBoardMemoryEvidence(objective: Objective): CommodoreBoardMemoryEv
   const summary = clipBoardText(maskBoardText(parts.join(" | ")), MAX_BOARD_EVIDENCE_SUMMARY);
   return {
     objectiveId: objective.id,
-    title: objective.title.slice(0, 120),
+    title: clipBoardText(maskBoardText(objective.title), MAX_BOARD_SUMMARY_TEXT),
     status,
     updatedAt: objectiveUpdatedAt(objective),
     summary,

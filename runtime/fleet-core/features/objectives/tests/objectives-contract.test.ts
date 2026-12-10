@@ -2174,6 +2174,7 @@ describe("Objectives contract", () => {
     ]);
     // 재확인 근거도 PR 상태·제목을 싣는다.
     expect(boardMemoryEvidence(board, "c1", ["sum-done"])[0]!.summary).toContain("result: PR #3058(merged): Remove legacy proxy");
+    expect(boardMemoryEvidence(board, "c1", ["sum-open"])[0]!.title).toBe("Open overhaul sk-*** at /$HOME/repo");
     // 다른 사령관·제거된 목표는 목록에 섞여 와도 싣지 않고, 진행 중 목표가 한도 안에서 먼저 선다.
     const open = board.find("sum-open")!;
     const mixed = [
