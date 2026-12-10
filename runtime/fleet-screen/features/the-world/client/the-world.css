@@ -16977,7 +16977,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --ink-spectral: oklch(30% 0.018 250);
   --ink-pearl: oklch(20% 0.018 250);
   --text-primary: oklch(21% 0.018 250);
-  --recommend-ink: color-mix(in oklab, var(--text-primary) 40%, var(--recommend-base));
   --text-secondary: oklch(39% 0.016 250);
   --text-tertiary: oklch(50% 0.014 250);
   --text-on-brass: oklch(99.5% 0.002 240);
