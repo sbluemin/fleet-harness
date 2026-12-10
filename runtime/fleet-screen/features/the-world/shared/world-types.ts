@@ -843,7 +843,7 @@ export interface WorldMemoryConsolidationResult {
   readonly reason?: string | undefined;
 }
 
-export type WorldWarRoomTab = "overview" | "routines" | "memory";
+export type WorldWarRoomTab = "overview" | "memory";
 
 export interface WorldMemoryConsolidationAuraInput {
   readonly commodoreId: string;

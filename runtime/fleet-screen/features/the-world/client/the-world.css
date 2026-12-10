@@ -22669,6 +22669,80 @@ html[data-window-drag="true"] .the-world-root :is(
   cursor: default;
 }
 
+.the-world-root .the-world-rh-card.is-menu-open {
+  position: relative;
+  z-index: 20;
+}
+
+.the-world-root .the-world-rh-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.the-world-root .the-world-rh-act-btn.is-more {
+  min-width: 28px;
+  padding: 0 7px;
+  justify-content: center;
+  letter-spacing: 0.04em;
+}
+
+.the-world-root .the-world-rh-more-menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  min-width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-border);
+  background: var(--popover-face, var(--world-panel-bg));
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: var(--shadow-md, 0 10px 26px oklch(0% 0 none / 28%));
+}
+
+.the-world-root .the-world-rh-more-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-rh-more-item:hover:not(:disabled) {
+  background: var(--world-read-card-hover);
+}
+
+.the-world-root .the-world-rh-more-item.is-danger {
+  color: var(--world-ink-crimson);
+}
+
+.the-world-root .the-world-rh-more-item.is-danger:hover:not(:disabled),
+.the-world-root .the-world-rh-more-item.is-danger.is-armed {
+  background: color-mix(in oklab, var(--world-ink-crimson) 16%, transparent);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-rh-more-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 @media (max-width: 640px) {
   .the-world-root .the-world-rh-kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -23151,6 +23225,10 @@ html[data-window-drag="true"] .the-world-root :is(
   white-space: nowrap;
 }
 
+.the-world-root .the-world-memory-card.is-collapsible {
+  cursor: pointer;
+}
+
 .the-world-root .the-world-memory-card-title {
   margin: 0;
   font-size: var(--t-sm);
@@ -23164,6 +23242,13 @@ html[data-window-drag="true"] .the-world-root :is(
   font-size: var(--t-xs);
   color: var(--world-hud-ink-muted);
   line-height: 1.45;
+}
+
+.the-world-root .the-world-memory-card.is-collapsible .the-world-memory-card-desc:not(.is-expanded) {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .the-world-root .the-world-memory-card-details {
@@ -23241,6 +23326,17 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-root .the-world-memory-action-btn:disabled {
   opacity: 0.48;
   cursor: default;
+}
+
+.the-world-root .the-world-memory-action-btn.is-expand {
+  margin-right: auto;
+  background: transparent;
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-memory-action-btn.is-expand:hover:not(:disabled) {
+  color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-memory-empty {
@@ -23971,9 +24067,33 @@ html[data-window-drag="true"] .the-world-root :is(
   font-weight: var(--weight-bold);
 }
 
+.the-world-root .the-world-war-room .the-world-wr-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-tab-meta {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-tab-meta strong {
+  color: var(--world-hud-ink-strong);
+  font-family: var(--font-code);
+  font-weight: var(--weight-medium);
+}
+
 .the-world-root .the-world-war-room .the-world-wr-body {
-  padding: 12px var(--space-4) 14px;
-  gap: 10px;
+  padding: 10px var(--space-4) 14px;
+  gap: 8px;
 }
 
 /* 1. 단일 반투명 요약 리본 (4개 개별 카드 박스 대신 미세 세로 구분선 1단) */

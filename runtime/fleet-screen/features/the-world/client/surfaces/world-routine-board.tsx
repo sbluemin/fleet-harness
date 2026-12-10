@@ -24,7 +24,7 @@ import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js"
 import { getWorldT, type TheWorldMessageKey } from "../i18n/index.js";
 import { WorldIcon } from "./world-icons.js";
 
-export type RoutineTimelineBucket = "all" | "next24h" | "running" | "recent" | "paused";
+export type RoutineTimelineBucket = "all" | "next24h" | "running" | "attention" | "recent" | "paused";
 
 const WEEKDAY_INDICES = [1, 2, 3, 4, 5, 6, 0] as const;
 
@@ -186,11 +186,25 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
   const [submitting, setSubmitting] = useState(false);
   const [busyRoutineId, setBusyRoutineId] = useState<string | null>(null);
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
+  const [openMenuRoutineId, setOpenMenuRoutineId] = useState<string | null>(null);
   const [subtleNoteByKey, setSubtleNoteByKey] = useState<Readonly<Record<string, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const formNameRef = useRef<HTMLInputElement | null>(null);
+  const openMenuRef = useRef<HTMLDivElement | null>(null);
+
+  usePopupDismiss({
+    open: openMenuRoutineId !== null,
+    surfaceRef: openMenuRef,
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    outsidePolicy: "topmost",
+    onDismiss: () => {
+      setOpenMenuRoutineId(null);
+      setArmedDeleteId(null);
+    },
+  });
 
   // 인라인 루틴 생성·수정 폼이 열려 있는 동안 Escape는 상위 모달(퀘스트 게시판·상황실·풍차)을 닫지 않고
   // 이 인라인 폼만 먼저 닫는다(폼 내부 Select 팝업은 자식 층이라 Select가 먼저 소비한다).
@@ -374,6 +388,10 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     if (bucket === "running") {
       const items = scopedRoutines.filter((r) => r.isRunning);
       return items.length ? [{ id: "running", label: t("theWorld.routines.sectionRunning"), tone: "amber" as const, items }] : [];
+    }
+    if (bucket === "attention") {
+      const items = scopedRoutines.filter((r) => r.needsAttention).sort(sortByRecent);
+      return items.length ? [{ id: "attention", label: t("theWorld.routines.sectionAttention"), tone: "warn" as const, items }] : [];
     }
     if (bucket === "next24h") {
       const items = scopedRoutines.filter((r) => r.isScheduledWithin24h).sort(sortByNext);
@@ -624,36 +642,14 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     { id: "all", label: t("theWorld.routines.bucketAll"), count: counts.total },
     { id: "next24h", label: t("theWorld.routines.bucketNext24h"), count: counts.next24h },
     { id: "running", label: t("theWorld.routines.bucketRunning"), count: counts.running, pulse: counts.running > 0 },
+    { id: "attention", label: t("theWorld.routines.bucketAttention"), count: counts.attention, pulse: counts.attention > 0 },
     { id: "recent", label: t("theWorld.routines.bucketRecent"), count: counts.recent },
     { id: "paused", label: t("theWorld.routines.bucketPaused"), count: counts.paused },
   ];
 
   return (
     <div className="the-world-rh-root" data-testid="world-routine-hub">
-      {/* KPI 요약 4종 */}
-      <div className="the-world-rh-kpis">
-        <div className="the-world-rh-kpi">
-          <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiTotal")}</span>
-          <strong className="the-world-rh-kpi-val">{counts.total}</strong>
-          <span className="the-world-rh-kpi-sub">
-            {t("theWorld.routines.kpiActiveSub", { active: counts.active })}
-          </span>
-        </div>
-        <div className="the-world-rh-kpi" data-testid="world-routine-kpi-next24h">
-          <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiNext24h")}</span>
-          <strong className="the-world-rh-kpi-val">{counts.next24h}</strong>
-        </div>
-        <div className={`the-world-rh-kpi${counts.running > 0 ? " is-running" : ""}`}>
-          <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiRunning")}</span>
-          <strong className="the-world-rh-kpi-val">{counts.running}</strong>
-        </div>
-        <div className={`the-world-rh-kpi${counts.attention > 0 ? " is-attention" : ""}`}>
-          <span className="the-world-rh-kpi-label">{t("theWorld.routines.kpiAttention")}</span>
-          <strong className="the-world-rh-kpi-val">{counts.attention}</strong>
-        </div>
-      </div>
-
-      {/* 검색 + 필터 바 + 새 루틴 버튼 */}
+      {/* 검색 + 필터 바 + 새 루틴 버튼 (4종 KPI 숫자는 하단 버킷 칩으로 통합 유지) */}
       <div className="the-world-rh-toolbar">
         <div className="the-world-rh-controls">
           <div className="the-world-rh-search-wrap">
@@ -1072,7 +1068,16 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                   const village = villageByCommodoreId.get(item.commodoreId);
                   const isBusy = busyRoutineId === item.id;
                   const isArmedDelete = armedDeleteId === item.id;
+                  const isMenuOpen = openMenuRoutineId === item.id;
                   const cardNote = subtleNoteByKey[`routine:${item.id}`];
+                  const nextRunClock = item.enabled
+                    ? formatClockTime(item.nextRunAt, locale, item.timeZone)
+                    : null;
+                  const fullScheduleSummary = formatRoutineScheduleSummary(item.schedule, locale, item.timeZone);
+                  const schedulePillLabel =
+                    item.schedule.kind === "once" && nextRunClock && fullScheduleSummary.includes(nextRunClock)
+                      ? (locale === "en" ? "Once" : "1회")
+                      : fullScheduleSummary;
 
                   const stateBadge = item.isRunning
                     ? { label: t("theWorld.routines.stateRunning"), cls: "is-running" }
@@ -1093,7 +1098,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                   return (
                     <article
                       key={`${item.commodoreId}:${item.id}`}
-                      className={`the-world-rh-card${item.isRunning ? " is-running" : ""}${item.needsAttention ? " is-attention" : ""}${!item.enabled ? " is-paused" : ""}`}
+                      className={`the-world-rh-card${item.isRunning ? " is-running" : ""}${item.needsAttention ? " is-attention" : ""}${!item.enabled ? " is-paused" : ""}${isMenuOpen ? " is-menu-open" : ""}`}
                       data-testid={`world-routine-card-${item.id}`}
                       data-routine-state={item.runtimeState}
                     >
@@ -1129,7 +1134,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
 
                         <div className="the-world-rh-card-badges">
                           <span className="the-world-rh-schedule-pill">
-                            {formatRoutineScheduleSummary(item.schedule, locale, item.timeZone)}
+                            {schedulePillLabel}
                           </span>
                           <span className={`the-world-rh-state-pill ${stateBadge.cls}`}>
                             {stateBadge.label}
@@ -1188,57 +1193,101 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                                 : t("theWorld.routines.resumeBtn")}
                             </button>
                           ) : null}
-                          <button
-                            type="button"
-                            className="the-world-rh-act-btn"
-                            data-testid={`world-routine-edit-${item.id}`}
-                            disabled={isBusy}
-                            onClick={() => openEditForm(item)}
+                          <div
+                            ref={isMenuOpen ? openMenuRef : null}
+                            className="the-world-rh-more-wrap"
                           >
-                            {t("theWorld.routines.editBtn")}
-                          </button>
-                          {deps.removeCommodoreRoutine ? (
                             <button
                               type="button"
-                              className={`the-world-rh-act-btn is-danger${isArmedDelete ? " is-armed" : ""}`}
-                              data-testid={`world-routine-remove-${item.id}`}
+                              className={`the-world-rh-act-btn is-more${isMenuOpen ? " is-open" : ""}`}
+                              data-testid={`world-routine-more-${item.id}`}
+                              aria-label={t("theWorld.routines.moreActionsAria")}
+                              aria-haspopup="menu"
+                              aria-expanded={isMenuOpen}
                               disabled={isBusy}
-                              onClick={() => void handleRemoveRoutine(item)}
-                            >
-                              {isArmedDelete
-                                ? t("theWorld.routines.removeConfirmBtn")
-                                : t("theWorld.routines.removeBtn")}
-                            </button>
-                          ) : null}
-                          {onOpenDialogue ? (
-                            <button
-                              type="button"
-                              className="the-world-rh-act-btn"
-                              data-testid={`world-routine-chat-${item.id}`}
-                              aria-label={t("theWorld.routines.chatCommodoreAria", { name: item.commodoreName })}
                               onClick={() => {
-                                playDistrictSelect();
-                                onOpenDialogue(item.commodoreActorId);
+                                playDistrictHover();
+                                setArmedDeleteId(null);
+                                setOpenMenuRoutineId((prev) => (prev === item.id ? null : item.id));
                               }}
                             >
-                              <WorldIcon name="chat" size={11} tone="amber" />
-                              <span>{t("theWorld.routines.chatCommodoreBtn")}</span>
+                              <span aria-hidden="true">⋯</span>
                             </button>
-                          ) : null}
-                          {village && onVisitVillage ? (
-                            <button
-                              type="button"
-                              className="the-world-rh-act-btn"
-                              aria-label={t("theWorld.routines.visitVillageAria", { name: village.label })}
-                              onClick={() => {
-                                playDistrictSelect();
-                                onVisitVillage(village);
-                              }}
-                            >
-                              <WorldIcon name="windmill" size={11} tone="amber" />
-                              <span>{t("theWorld.routines.visitVillageBtn")}</span>
-                            </button>
-                          ) : null}
+                            {isMenuOpen ? (
+                              <div
+                                className="the-world-rh-more-menu"
+                                role="menu"
+                                aria-label={t("theWorld.routines.moreActionsAria")}
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="the-world-rh-more-item"
+                                  data-testid={`world-routine-edit-${item.id}`}
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setOpenMenuRoutineId(null);
+                                    openEditForm(item);
+                                  }}
+                                >
+                                  <span>{t("theWorld.routines.editBtn")}</span>
+                                </button>
+                                {onOpenDialogue ? (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="the-world-rh-more-item"
+                                    data-testid={`world-routine-chat-${item.id}`}
+                                    aria-label={t("theWorld.routines.chatCommodoreAria", { name: item.commodoreName })}
+                                    onClick={() => {
+                                      setOpenMenuRoutineId(null);
+                                      playDistrictSelect();
+                                      onOpenDialogue(item.commodoreActorId);
+                                    }}
+                                  >
+                                    <WorldIcon name="chat" size={11} tone="amber" />
+                                    <span>{t("theWorld.routines.chatCommodoreBtn")}</span>
+                                  </button>
+                                ) : null}
+                                {village && onVisitVillage ? (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="the-world-rh-more-item"
+                                    aria-label={t("theWorld.routines.visitVillageAria", { name: village.label })}
+                                    onClick={() => {
+                                      setOpenMenuRoutineId(null);
+                                      playDistrictSelect();
+                                      onVisitVillage(village);
+                                    }}
+                                  >
+                                    <WorldIcon name="windmill" size={11} tone="amber" />
+                                    <span>{t("theWorld.routines.visitVillageBtn")}</span>
+                                  </button>
+                                ) : null}
+                                {deps.removeCommodoreRoutine ? (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className={`the-world-rh-more-item is-danger${isArmedDelete ? " is-armed" : ""}`}
+                                    data-testid={`world-routine-remove-${item.id}`}
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      const willDelete = armedDeleteId === item.id;
+                                      void handleRemoveRoutine(item);
+                                      if (willDelete) setOpenMenuRoutineId(null);
+                                    }}
+                                  >
+                                    <span>
+                                      {isArmedDelete
+                                        ? t("theWorld.routines.removeConfirmBtn")
+                                        : t("theWorld.routines.removeBtn")}
+                                    </span>
+                                  </button>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                     </article>
