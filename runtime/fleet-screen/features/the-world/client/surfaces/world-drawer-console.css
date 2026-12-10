@@ -21,11 +21,6 @@
   --wdc-glass-pill: oklch(96% 0.014 248 / 12%);
   --wdc-glass-active-bg: oklch(98% 0.012 248 / 16%);
   --wdc-glass-active-border: oklch(92% 0.018 248 / 38%);
-  --wdc-primary-bg: oklch(95% 0.010 248);
-  --wdc-primary-bg-hover: oklch(99% 0.006 248);
-  --wdc-primary-bg-press: oklch(88% 0.014 248);
-  --wdc-primary-ink: oklch(16% 0.022 258);
-  --wdc-primary-border: oklch(98% 0.008 248 / 86%);
   --wdc-border: var(--world-read-border, var(--hairline-strong));
   --wdc-border-subtle: var(--world-read-border-subtle, var(--hairline));
   --wdc-highlight: var(--world-read-highlight, var(--hairline));
@@ -60,11 +55,6 @@
   --wdc-glass-pill: oklch(100% 0 none / 82%);
   --wdc-glass-active-bg: color-mix(in oklch, var(--wdc-ink-strong) 10%, oklch(100% 0 none / 90%));
   --wdc-glass-active-border: oklch(52% 0.014 250 / 42%);
-  --wdc-primary-bg: oklch(23% 0.018 250);
-  --wdc-primary-bg-hover: oklch(18% 0.018 250);
-  --wdc-primary-bg-press: oklch(14% 0.018 250);
-  --wdc-primary-ink: oklch(99.6% 0 none);
-  --wdc-primary-border: oklch(20% 0.018 250);
   --wdc-border: oklch(66% 0.014 245 / 44%);
   --wdc-border-subtle: oklch(76% 0.012 245 / 38%);
   --wdc-highlight: oklch(100% 0 none / 92%);
@@ -93,11 +83,6 @@
   --wdc-glass-pill: oklch(98% 0.022 68 / 13%);
   --wdc-glass-active-bg: oklch(98% 0.020 72 / 18%);
   --wdc-glass-active-border: oklch(94% 0.020 70 / 38%);
-  --wdc-primary-bg: oklch(96% 0.014 78);
-  --wdc-primary-bg-hover: oklch(99% 0.010 80);
-  --wdc-primary-bg-press: oklch(89% 0.016 74);
-  --wdc-primary-ink: oklch(18% 0.024 32);
-  --wdc-primary-border: oklch(98% 0.012 78 / 88%);
   --wdc-ink-amber: var(--world-sunset-ink-amber, oklch(82% 0.02 74));
   --wdc-ink-teal: var(--world-sunset-ink-teal, oklch(80% 0.02 192));
   --wdc-ink-cerulean: var(--world-sunset-ink-cerulean, oklch(78% 0.02 236));
@@ -116,11 +101,6 @@
   --wdc-glass-pill: oklch(96% 0.014 248 / 12%);
   --wdc-glass-active-bg: color-mix(in oklab, var(--world-night-warn, oklch(81% 0.02 84)) 20%, oklch(20% 0.024 258 / 72%));
   --wdc-glass-active-border: color-mix(in oklab, var(--world-night-warn, oklch(81% 0.02 84)) 56%, oklch(88% 0.022 248 / 26%));
-  --wdc-primary-bg: oklch(95% 0.010 248);
-  --wdc-primary-bg-hover: oklch(99% 0.006 248);
-  --wdc-primary-bg-press: oklch(88% 0.014 248);
-  --wdc-primary-ink: oklch(16% 0.022 258);
-  --wdc-primary-border: oklch(98% 0.008 248 / 86%);
   --wdc-ink-amber: var(--world-night-ink-amber, oklch(81% 0.02 74));
   --wdc-ink-teal: var(--world-night-ink-teal, oklch(79% 0.02 192));
   --wdc-ink-cerulean: var(--world-night-ink-cerulean, oklch(77% 0.02 236));
@@ -1355,10 +1335,10 @@
 
 .the-world-root .the-world-real-chat-host .group-composer-action.is-primary:not(.is-armed):not(.is-review),
 .the-world-root .the-world-real-chat-host .group-composer-action[aria-pressed="true"]:not(.is-armed):not(.is-review) {
-  --board-on-fill: var(--wdc-primary-ink);
-  border-color: var(--wdc-primary-border);
-  background: var(--wdc-primary-bg);
-  color: var(--wdc-primary-ink);
+  --board-on-fill: var(--ink-abyss);
+  border-color: color-mix(in oklab, var(--wdc-ink-strong) 88%, transparent);
+  background: color-mix(in oklab, var(--wdc-ink-strong) 94%, var(--ink-abyss));
+  color: var(--ink-abyss);
   font-weight: var(--weight-bold);
   box-shadow: none;
 }
@@ -1367,16 +1347,16 @@
 .the-world-root .the-world-real-chat-host .group-composer-action[aria-pressed="true"]:not(.is-armed):not(.is-review):not([aria-disabled="true"]):hover,
 .the-world-root .the-world-real-chat-host .group-composer-action.is-primary:not(.is-armed):not(.is-review):not([aria-disabled="true"]):focus-visible,
 .the-world-root .the-world-real-chat-host .group-composer-action[aria-pressed="true"]:not(.is-armed):not(.is-review):not([aria-disabled="true"]):focus-visible {
-  border-color: var(--wdc-primary-border);
-  background: var(--wdc-primary-bg-hover);
-  color: var(--wdc-primary-ink);
+  border-color: var(--wdc-ink-strong);
+  background: var(--wdc-ink-strong);
+  color: var(--ink-abyss);
   box-shadow: none;
 }
 
 .the-world-root .the-world-real-chat-host .group-composer-action.is-primary:not(.is-armed):not(.is-review):not([aria-disabled="true"]):active,
 .the-world-root .the-world-real-chat-host .group-composer-action[aria-pressed="true"]:not(.is-armed):not(.is-review):not([aria-disabled="true"]):active {
-  background: var(--wdc-primary-bg-press);
-  color: var(--wdc-primary-ink);
+  background: color-mix(in oklab, var(--wdc-ink-strong) 84%, var(--ink-abyss));
+  color: var(--ink-abyss);
   box-shadow: none;
 }
 
