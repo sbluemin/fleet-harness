@@ -524,4 +524,47 @@ describe("WSL console manager", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  /**
+   * `inspect()` runs its own login-shell probe for real: without a user-installed `fleet` in the distribution,
+   * `ownFleet` stays false even when login startup prints a `/`-prefixed line (e.g. Ubuntu MOTD's `/root/.hushlogin file.`),
+   * and turns true when a real user-installed `fleet` is on the login PATH.
+   */
+  it.skipIf(process.platform === "win32")("reports ownFleet only when the distribution has a user-installed fleet", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-own-"));
+    const home = `${root}/home`;
+    const tools = `${root}/tools`;
+    const userBin = `${home}/bin`;
+    const write = (file: string, body: string, mode = 0o644) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, body, { mode }); };
+    write(`${tools}/uname`, "#!/bin/sh\necho x86_64\n", 0o755);
+    write(`${tools}/getent`, `#!/bin/sh\necho "$2:x:1000:1000::${home}:/bin/bash"\n`, 0o755);
+    write(`${tools}/setsid`, '#!/bin/sh\n[ "$1" = "-w" ] && shift\nexec "$@"\n', 0o755);
+    write(`${tools}/timeout`, '#!/bin/sh\nshift\nexec "$@"\n', 0o755);
+    const host: WslHost = {
+      ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]),
+      windowsPath: () => `${root}/console.lock`,
+      pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+      sh: vi.fn(async (_distro, _user, script) => {
+        const ran = spawnSync("/bin/sh", ["-s"], { input: script, encoding: "utf8", env: { HOME: home, PATH: `${tools}:/usr/bin:/bin` } });
+        return { code: ran.status ?? 1, stdout: ran.stdout, stderr: ran.stderr };
+      }),
+    };
+    const manager = new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile: `${root}/registry.json`, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: false,
+      packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "",
+      log: { info: () => undefined, error: () => undefined },
+    });
+    try {
+      // No user-installed fleet, while login startup emits a `/`-prefixed line like Ubuntu MOTD: ownFleet must be false.
+      write(`${home}/.profile`, 'export PATH="/usr/bin:/bin"\nprintf "Welcome\\n/root/.hushlogin file.\\n"\n');
+      expect((await manager.inspect("Ubuntu")).ownFleet).toBe(false);
+
+      // Actual user-installed fleet on the user's login PATH: ownFleet must be true.
+      write(`${userBin}/fleet`, "#!/bin/sh\nexit 0\n", 0o755);
+      write(`${home}/.profile`, `export PATH="${userBin}:/usr/bin:/bin"\n`);
+      expect((await manager.inspect("Ubuntu")).ownFleet).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

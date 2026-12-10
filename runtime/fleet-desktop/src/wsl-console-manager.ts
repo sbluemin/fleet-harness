@@ -236,7 +236,7 @@ export class WslConsoleManager {
 echo user=$(id -un); echo uid=$(id -u); echo home=$HOME; echo machine=$(uname -m)
 for tool in ${BUILD_TOOLS.join(" ")}; do command -v "$tool" >/dev/null 2>&1 || echo "missing_$(echo "$tool" | tr -c 'a-z0-9\\n' '_')=1"; done
 shell=$(getent passwd "$(id -un)" | cut -d: -f7); [ -x "$shell" ] || shell=/bin/sh
-own=$(timeout 20 setsid -w "$shell" -lic 'command -v fleet' 2>/dev/null </dev/null | grep '^/' | grep -v '^/mnt/' | tail -1)
+own=$(timeout 20 setsid -w "$shell" -lic 'printf "\\n__FLEET_OWN__%s\\n" "$(command -v fleet 2>/dev/null)"' 2>/dev/null </dev/null | sed -n 's/^__FLEET_OWN__//p' | grep '^/' | grep -v '^/mnt/' | tail -1)
 [ -n "$own" ] && echo own_fleet=1
 echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
 `, 45_000);
