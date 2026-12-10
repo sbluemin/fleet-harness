@@ -23,14 +23,11 @@ export const MEMORY_CONSOLIDATION_PROMPT = `Consolidate this fleet-memory batch.
 
 export type CommodoreLanguage = "en" | "ko";
 
-/** 진급 사령관(보리·토리·도리)의 퀘이커 보이스 키. */
-export type CommodoreVoice = "tori" | "bori" | "dori";
-
 /** 모드별 문면 모듈이 받는 입력 — 문면을 무엇으로 나눌지(언어 등)는 각 모듈이 정한다. */
 export interface CommodorePromptContext {
   readonly theaterLabel: string;
   readonly language: CommodoreLanguage;
-  readonly identity?: { readonly commodoreId: string; readonly alias?: string; readonly voice?: CommodoreVoice } | undefined;
+  readonly identity?: { readonly commodoreId: string; readonly alias?: string | undefined } | undefined;
 }
 
 /**
