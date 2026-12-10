@@ -23,6 +23,7 @@ import { useAvatarToneOf } from "../avatar-accent.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
 import { CommanderRowGlyphs } from "../commander-tab/commander-row-glyphs.js";
+import { DecisionPacket, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry } from "../../../objectives/client/decision-packet.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { CommandBoardCardSheet } from "./command-board-card-sheet.js";
@@ -301,6 +302,8 @@ export function CommandBoardStage() {
   const [doneMenuOpen, setDoneMenuOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
 
+  const [triageMode, setTriageMode] = useState<"list" | "packet">("list");
+  const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const [pendingDispatches, setPendingDispatches] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
@@ -537,6 +540,57 @@ export function CommandBoardStage() {
     }),
     [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores],
   );
+  const packetEntries = useMemo<readonly DecisionPacketObjectiveEntry[]>(
+    () => triageItems.map((item) => ({
+      id: item.id,
+      commodoreId: item.commodoreId,
+      commodoreName: commodoreMap.get(item.commodoreId)?.name ?? t("sidebar.commodore.fallback"),
+      title: item.title,
+      column: item.column,
+      due: item.due,
+      reviewNote: item.reviewNote,
+      updatedAt: item.updatedAt,
+    })),
+    [commodoreMap, t, triageItems],
+  );
+  const packetAsks = useMemo<readonly DecisionPacketAskEntry[]>(
+    () => triageAsks.map((item) => ({
+      commodoreId: item.commodoreId,
+      commodoreName: item.commodoreName,
+      ask: item.ask,
+    })),
+    [triageAsks],
+  );
+  const packetCommodoreIds = useMemo(
+    () => board.commodores
+      .filter((comm) => store.selectedCommodores.size === 0 || store.selectedCommodores.has(comm.id))
+      .map((comm) => comm.id),
+    [board.commodores, store.selectedCommodores],
+  );
+  const packetFilterKey = useMemo(
+    () => `${packetCommodoreIds.join(",")}|${searchQuery.trim()}|${onlyAttention ? 1 : 0}|${onlyDue ? 1 : 0}|${onlyOverdue ? 1 : 0}`,
+    [onlyAttention, onlyDue, onlyOverdue, packetCommodoreIds, searchQuery],
+  );
+  const packetCommodoreNames = useMemo(
+    () => new Map(board.commodores.map((comm) => [comm.id, comm.name])),
+    [board.commodores],
+  );
+  const triageItemIdSet = useMemo(() => new Set(triageItems.map((item) => item.id)), [triageItems]);
+  const resetTriageScrollTop = useCallback(() => {
+    if (triageScrollRef.current) triageScrollRef.current.scrollTop = 0;
+  }, []);
+  const openDecisionPacketFor = useCallback((objectiveId: string | null = null) => {
+    setCommandBoardSelectedCardId(null);
+    setArchiveOpen(false);
+    setPendingMove(null);
+    setMoveBarError(null);
+    setPersonHoldMove(null);
+    if (store.viewMode !== "triage") setCommandBoardViewMode("triage");
+    setPacketFocus((prev) => ({ id: objectiveId, nonce: prev.nonce + 1 }));
+    setTriageMode("packet");
+    resetTriageScrollTop();
+    requestAnimationFrame(resetTriageScrollTop);
+  }, [resetTriageScrollTop, store.viewMode]);
   const filteredTriageTotal = triageItems.length + triageAsks.length;
   const unfilteredTriageTotal = typeof board.counts.attention === "number"
     ? board.counts.attention
@@ -755,7 +809,12 @@ export function CommandBoardStage() {
 
   const renderCard = (
     item: CommandBoardCardItem,
-    options?: { readonly hideCommodore?: boolean; readonly draggable?: boolean; readonly showColumnBadge?: boolean },
+    options?: {
+      readonly hideCommodore?: boolean;
+      readonly draggable?: boolean;
+      readonly showColumnBadge?: boolean;
+      readonly onOpenPacket?: () => void;
+    },
   ) => {
     const commodore = commodoreMap.get(item.commodoreId);
     if (!commodore) return null;
@@ -778,6 +837,7 @@ export function CommandBoardStage() {
         showColumnBadge={options?.showColumnBadge === true}
         draggable={draggable}
         onSelect={(el) => handleOpenCard(item.id, el)}
+        onOpenPacket={options?.onOpenPacket}
         onMoveTo={pendingDispatch === null ? (to) => triggerMoveIntent(item.id, to) : undefined}
         onDragStart={(event) => {
           setDragCardId(item.id);
@@ -1353,73 +1413,136 @@ export function CommandBoardStage() {
                 </div>
               ) : (
                 <div ref={triageScrollRef} className="command-board-triage-scroll">
-                  <div className="command-board-triage">
+                  <div className={`command-board-triage${triageMode === "packet" ? " is-packet" : ""}`} data-command-board-triage-mode={triageMode}>
                     <div className="command-board-triage-head">
                       <div>
                         <h3 className="command-board-triage-title">{t("commandBoard.triage.title")}</h3>
                         <p className="command-board-triage-desc">{t("commandBoard.triage.desc")}</p>
                       </div>
-                      <span className="command-board-triage-badge">{filteredTriageTotal}</span>
+                      <div className="command-board-triage-head-right">
+                        <div className="command-board-triage-switch" role="group" aria-label={t("commandBoard.triage.modeGroupAria")}>
+                          <button
+                            type="button"
+                            className={`command-board-triage-switch-btn${triageMode === "list" ? " is-active" : ""}`}
+                            aria-pressed={triageMode === "list"}
+                            onClick={() => setTriageMode("list")}
+                          >
+                            {t("commandBoard.triage.modeList")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`command-board-triage-switch-btn${triageMode === "packet" ? " is-active" : ""}`}
+                            aria-pressed={triageMode === "packet"}
+                            onClick={() => {
+                              setPacketFocus((prev) => ({ id: null, nonce: prev.nonce }));
+                              setTriageMode("packet");
+                              resetTriageScrollTop();
+                            }}
+                          >
+                            {t("commandBoard.triage.modePacket")}
+                          </button>
+                        </div>
+                        <span className="command-board-triage-badge">{filteredTriageTotal}</span>
+                      </div>
                     </div>
 
-                    {triageAsks.length > 0 ? (
-                      <section className="command-board-triage-asks" aria-label={t("commandBoard.triage.asksTitle")}>
-                        <div className="command-board-triage-asks-head">
-                          <span className="command-board-triage-asks-title">
-                            <span className="command-board-review-dot" aria-hidden="true" />
-                            <span>{t("commandBoard.triage.asksTitle")}</span>
-                          </span>
-                          <span className="command-board-triage-asks-count">
-                            {t("commandBoard.triage.asksCount", { n: triageAsks.length })}
-                          </span>
-                        </div>
-                        <ul className="command-board-triage-asks-list">
-                          {triageAsks.map((ask) => {
-                            const comm = commodoreMap.get(ask.commodoreId);
-                            return (
-                              <li key={`${ask.commodoreId}:${ask.id}`} className="command-board-triage-ask-row">
-                                <div className="command-board-triage-ask-main">
-                                  <span className="command-board-triage-ask-who">
-                                    <CommodoreAvatar
-                                      commodoreId={ask.commodoreId}
-                                      state={comm?.running ? "running" : "awaiting"}
-                                      size={18}
-                                      label=""
-                                      decorative
-                                    />
-                                    <span className="command-board-triage-ask-name">{ask.commodoreName}</span>
-                                    {ask.objectiveTitle ? (
-                                      <span className="command-board-triage-ask-obj" title={ask.objectiveTitle}>
-                                        {ask.objectiveTitle}
+                    {triageMode === "packet" ? (
+                      <DecisionPacket
+                        entries={packetEntries}
+                        asks={packetAsks}
+                        filterKey={packetFilterKey}
+                        commodoreIds={packetCommodoreIds}
+                        commodoreNames={packetCommodoreNames}
+                        language={language}
+                        focusObjectiveId={packetFocus.id}
+                        focusNonce={packetFocus.nonce}
+                        renderCommodoreMark={(cid) => {
+                          const comm = commodoreMap.get(cid);
+                          return comm ? (
+                            <CommodoreAvatar
+                              commodoreId={comm.id}
+                              state={comm.running ? "running" : "idle"}
+                              size={16}
+                              label=""
+                              decorative
+                            />
+                          ) : null;
+                        }}
+                        onOpenCardSheet={(objectiveId) => handleOpenCard(objectiveId, null)}
+                        onOpenObjectiveChat={handleOpenObjectiveChat}
+                        onOpenCommodoreChat={(commodoreId) => { handleOpenCommodoreChat(commodoreId); }}
+                        onBackToList={() => setTriageMode("list")}
+                        onBackToBoard={() => {
+                          setTriageMode("list");
+                          setCommandBoardViewMode("unified");
+                        }}
+                        onStepChange={resetTriageScrollTop}
+                      />
+                    ) : (
+                      <>
+                        {triageAsks.length > 0 ? (
+                          <section className="command-board-triage-asks" aria-label={t("commandBoard.triage.asksTitle")}>
+                            <div className="command-board-triage-asks-head">
+                              <span className="command-board-triage-asks-title">
+                                <span className="command-board-review-dot" aria-hidden="true" />
+                                <span>{t("commandBoard.triage.asksTitle")}</span>
+                              </span>
+                              <span className="command-board-triage-asks-count">
+                                {t("commandBoard.triage.asksCount", { n: triageAsks.length })}
+                              </span>
+                            </div>
+                            <ul className="command-board-triage-asks-list">
+                              {triageAsks.map((ask) => {
+                                const comm = commodoreMap.get(ask.commodoreId);
+                                return (
+                                  <li key={`${ask.commodoreId}:${ask.id}`} className="command-board-triage-ask-row">
+                                    <div className="command-board-triage-ask-main">
+                                      <span className="command-board-triage-ask-who">
+                                        <CommodoreAvatar
+                                          commodoreId={ask.commodoreId}
+                                          state={comm?.running ? "running" : "awaiting"}
+                                          size={18}
+                                          label=""
+                                          decorative
+                                        />
+                                        <span className="command-board-triage-ask-name">{ask.commodoreName}</span>
+                                        {ask.objectiveTitle ? (
+                                          <span className="command-board-triage-ask-obj" title={ask.objectiveTitle}>
+                                            {ask.objectiveTitle}
+                                          </span>
+                                        ) : null}
                                       </span>
-                                    ) : null}
-                                  </span>
-                                  <p className="command-board-triage-ask-text" title={ask.text}>
-                                    {ask.text}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="command-board-triage-ask-reply"
-                                  aria-label={t("commandBoard.triage.replyInCommodoreAria", { commodore: ask.commodoreName })}
-                                  onClick={() => handleOpenCommodoreChat(ask.commodoreId)}
-                                >
-                                  {t("commandBoard.triage.replyInCommodore")}
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </section>
-                    ) : null}
+                                      <p className="command-board-triage-ask-text" title={ask.text}>
+                                        {ask.text}
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="command-board-triage-ask-reply"
+                                      aria-label={t("commandBoard.triage.replyInCommodoreAria", { commodore: ask.commodoreName })}
+                                      onClick={() => handleOpenCommodoreChat(ask.commodoreId)}
+                                    >
+                                      {t("commandBoard.triage.replyInCommodore")}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </section>
+                        ) : null}
 
-                    {triageItems.length > 0 ? (
-                      <div className="command-board-triage-list">
-                        {triageItems.map((item) => renderCard(item, { showColumnBadge: true }))}
-                      </div>
-                    ) : triageAsks.length === 0 ? (
-                      <div className="command-board-col-empty">{t("commandBoard.triage.empty")}</div>
-                    ) : null}
+                        {triageItems.length > 0 ? (
+                          <div className="command-board-triage-list">
+                            {triageItems.map((item) => renderCard(item, {
+                              showColumnBadge: true,
+                              onOpenPacket: () => openDecisionPacketFor(item.id),
+                            }))}
+                          </div>
+                        ) : triageAsks.length === 0 ? (
+                          <div className="command-board-col-empty">{t("commandBoard.triage.empty")}</div>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -1626,18 +1749,31 @@ export function CommandBoardStage() {
                     return true;
                   }}
                   onDispatch={(text) => handleDispatchCard(selectedCard, text)}
-                  headerAction={pendingDispatches.has(selectedCard.id) ? undefined : (
-                    <MoveStatusMenu
-                      from={selectedCard.column}
-                      open={sheetMoveMenuOpen}
-                      onOpenChange={setSheetMoveMenuOpen}
-                      onSelect={(to) => {
-                        setSheetMoveMenuOpen(false);
-                        setCommandBoardSelectedCardId(null);
-                        triggerMoveIntent(selectedCard.id, to);
-                      }}
-                      variant="inspector"
-                    />
+                  headerAction={(
+                    <>
+                      {triageItemIdSet.has(selectedCard.id) ? (
+                        <button
+                          type="button"
+                          className="command-board-col-btn"
+                          onClick={() => openDecisionPacketFor(selectedCard.id)}
+                        >
+                          {t("commandBoard.sheet.openPacket")}
+                        </button>
+                      ) : null}
+                      {pendingDispatches.has(selectedCard.id) ? null : (
+                        <MoveStatusMenu
+                          from={selectedCard.column}
+                          open={sheetMoveMenuOpen}
+                          onOpenChange={setSheetMoveMenuOpen}
+                          onSelect={(to) => {
+                            setSheetMoveMenuOpen(false);
+                            setCommandBoardSelectedCardId(null);
+                            triggerMoveIntent(selectedCard.id, to);
+                          }}
+                          variant="inspector"
+                        />
+                      )}
+                    </>
                   )}
                 />
               </div>
@@ -2022,6 +2158,7 @@ function CommandBoardCard({
   showColumnBadge = false,
   draggable,
   onSelect,
+  onOpenPacket,
   onMoveTo,
   onDragStart,
   onDragEnd,
@@ -2038,6 +2175,7 @@ function CommandBoardCard({
   readonly showColumnBadge?: boolean;
   readonly draggable: boolean;
   readonly onSelect: (trigger: HTMLElement | null) => void;
+  readonly onOpenPacket?: () => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
   readonly onDragStart?: (event: DragEvent<HTMLElement>) => void;
   readonly onDragEnd?: () => void;
@@ -2241,6 +2379,22 @@ function CommandBoardCard({
       {!dispatching && item.column === "active" && item.progress ? (
         <div className="command-board-progress">
           <span className={`command-board-progress-fill${allMissionsDone ? " is-done" : ""}`} style={{ width: `${pct}%` }} />
+        </div>
+      ) : null}
+
+      {/* 검토 대기함 목록 전용: 카드에서 바로 결정 패킷 연속 검토로 진입 */}
+      {onOpenPacket ? (
+        <div className="command-board-triage-card-foot" data-stop-card="1">
+          <button
+            type="button"
+            className="command-board-triage-packet-btn"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenPacket();
+            }}
+          >
+            {t("commandBoard.triage.openPacket")} →
+          </button>
         </div>
       ) : null}
     </article>
