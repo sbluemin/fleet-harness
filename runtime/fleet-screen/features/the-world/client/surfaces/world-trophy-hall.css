@@ -23,7 +23,7 @@
   --th-border-subtle: var(--world-read-border-subtle, var(--hairline));
   --th-shadow: var(--world-read-shadow, var(--dialog-surface-shadow));
   --th-active: var(--world-glass-chip-active-bg, var(--world-hud-glass-active, var(--wash-selected)));
-  --th-active-border: var(--world-glass-chip-active-border, color-mix(in oklab, var(--warn) 56%, var(--th-border)));
+  --th-active-border: var(--world-glass-chip-active-border, var(--th-border));
   --th-ink-strong: var(--world-hud-ink-strong, var(--text-primary));
   --th-ink: var(--world-hud-ink, var(--text-secondary));
   --th-ink-muted: var(--world-hud-ink-muted, var(--text-tertiary));
@@ -249,8 +249,8 @@
 }
 
 .the-world-th-section-chip.is-active .the-world-th-chip-count {
-  background: color-mix(in oklab, var(--warn) 20%, transparent);
-  color: var(--world-ink-amber, var(--th-ink-strong));
+  background: color-mix(in oklab, var(--th-ink-strong) 10%, transparent);
+  color: var(--th-ink-strong);
 }
 
 .the-world-th-filter-clear {
@@ -259,9 +259,9 @@
   gap: 4px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px dashed color-mix(in oklab, var(--warn) 52%, var(--th-border));
-  background: color-mix(in oklab, var(--warn) 14%, var(--th-card));
-  color: var(--th-attention-ink);
+  border: 1px dashed var(--th-border);
+  background: var(--th-chip);
+  color: var(--th-ink);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -269,7 +269,8 @@
 }
 
 .the-world-th-filter-clear:hover {
-  background: color-mix(in oklab, var(--warn) 22%, var(--th-card));
+  background: var(--th-chip-hover);
+  color: var(--th-ink-strong);
 }
 
 /* ── 로딩 & 빈 상태 ─────────────────────────────────────────────── */
