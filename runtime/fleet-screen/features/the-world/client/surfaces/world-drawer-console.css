@@ -130,11 +130,11 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--wdc-border-subtle);
   background: var(--wdc-glass-sub);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   flex-shrink: 0;
 }
 
@@ -517,8 +517,8 @@
   border: 1px solid var(--wdc-border-subtle);
   border-radius: var(--radius-xs);
   background: var(--world-drawer-rail-chip-bg);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   color: var(--wdc-ink);
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
   cursor: pointer;
@@ -590,8 +590,8 @@
   --context-rail-ink: var(--wdc-ink-strong);
   border-color: var(--wdc-border-subtle);
   background: var(--world-drawer-rail-chip-bg);
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   color: var(--wdc-ink-strong);
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
 }
@@ -689,15 +689,15 @@
   max-width: calc(100cqi - 82px);
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(14px) saturate(155%);
-  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-card {
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(14px) saturate(155%);
-  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   color: var(--wdc-ink);
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
@@ -1077,8 +1077,8 @@
 }
 
 .the-world-root .the-world-real-chat-host .commander-flow-alert {
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
 
@@ -1228,8 +1228,8 @@
   border: 1px solid var(--wdc-border);
   border-radius: var(--radius-md);
   background: var(--wdc-glass-strong);
-  backdrop-filter: blur(18px) saturate(155%);
-  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-shadow);
 }
 
@@ -1274,8 +1274,8 @@
   border-color: var(--wdc-border);
   background: var(--world-drawer-fly-bg);
   color: var(--wdc-ink-strong);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
 }
 
 .the-world-root .the-world-real-chat-host .mission-dock-switch {
@@ -1308,8 +1308,8 @@
 .the-world-root .the-world-real-chat-host .fc-composer-deck {
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(18px) saturate(135%);
-  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   box-shadow: var(--popover-surface-shadow);
   color: var(--wdc-ink-strong);
 }
@@ -1458,8 +1458,8 @@
 .the-world-root .the-world-real-chat-host .agent-chat-follow {
   border-color: color-mix(in oklab, var(--aurora) 48%, var(--wdc-border));
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
 }
 
 /* ── 7. CommodoreMapScreen (드로어 신경망 모드) ───────────────────────────── */
@@ -1522,8 +1522,8 @@
 .the-world-root .the-world-real-chat-host .commodore-map-notice {
   border-color: var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   color: var(--wdc-ink);
   box-shadow: inset 0 1px 0 var(--wdc-highlight);
 }
@@ -1547,8 +1547,8 @@
   bottom: 8px;
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   box-shadow: var(--popover-surface-shadow);
   color: var(--wdc-ink-strong);
 }

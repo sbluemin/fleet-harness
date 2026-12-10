@@ -784,7 +784,8 @@ html[data-window-drag="true"] .the-world-wormhole-splash {
   justify-content: center;
   padding: var(--space-4);
   background: oklch(11% 0.016 258 / 88%);
-  backdrop-filter: blur(18px) saturate(130%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   pointer-events: auto;
 }
 
