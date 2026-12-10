@@ -58,6 +58,7 @@ import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@flee
 import { readConsoleQuotaSnapshot } from "../../../features/ai-gateway/host/gateway-loadout.js";
 import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
+import { defaultClaudeConversationAccount, defaultClaudeConversationEnv } from "../../../features/execution/host/agent/launch-env.js";
 import { createModelRosterHost } from "../../../features/ai-gateway/host/model-roster.js";
 import { createConsoleControl } from "../../../features/execution/host/console-control.js";
 import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-mcp.js";
@@ -1418,7 +1419,9 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       readProviderStatuses: () => readGatewayProviderStatuses?.(),
       readClaudeLogin: async () => {
         const executable = await resolveClaudeExecutable?.();
-        return executable ? (await probeClaudeAuth(executable, { home: "shared" })) !== "signedout" : null;
+        if (!executable) return null;
+        const account = defaultClaudeConversationAccount("opus[1m]");
+        return (await probeClaudeAuth(executable, { home: "shared", ...(account ? { env: defaultClaudeConversationEnv(process.env, account) } : {}) })) !== "signedout";
       },
       readGatewaySettings: () => readGatewaySettings?.(),
       ensureClaudeNativeModels: async () => { await ensureClaudeNativeModels?.(); },

@@ -1,5 +1,7 @@
 import { claudeGatewayModelPolicy } from "@fleet-console/ai-gateway";
 import { existsSync } from "node:fs";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +60,33 @@ beforeEach(() => {
 describe("construction", () => {
   it("refuses a missing baseUrl rather than falling back to the public endpoint", async () => {
     await expect(createClaudeGatewaySdk({ modelPolicy: claudeGatewayModelPolicy, baseUrl: "", models: [LUNA] })).rejects.toThrow(/baseUrl is required/);
+  });
+
+  it("opens an explicitly selected official native connection without an endpoint override or cache write", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "fleet-sdk-default-profile-"));
+    try {
+      const configDir = path.join(dir, ".claude");
+      const cache = path.join(configDir, "cache", "gateway-models.json");
+      const config = { connection: "claude-default", modelPolicy: claudeGatewayModelPolicy, home: { kind: "shared", configDir } } as const;
+      await mkdir(path.dirname(cache), { recursive: true });
+      await writeFile(cache, "existing cache");
+      await expect(createClaudeGatewaySdk({ ...config, models: [LUNA] })).rejects.toThrow(/shared home and native models/);
+      await expect(createClaudeGatewaySdk({ ...config, models: ["opus[1m]"], home: { kind: "isolated" } })).rejects.toThrow(/shared home and native models/);
+      const sdk = await createClaudeGatewaySdk({ ...config, models: ["opus[1m]"], env: {
+        HOME: dir, ANTHROPIC_BASE_URL: "https://fixture.invalid", CLAUDE_CODE_CUSTOM_OAUTH_URL: "https://fixture.invalid",
+        CLAUDE_CONFIG_DIR: "/fixture/instance", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
+      } });
+      try {
+        const session = await sdk.openSession({ model: "opus[1m]", cwd: dir });
+        const options = runVendorSession.mock.lastCall?.[0].options;
+        expect(options).toMatchObject({ env: { HOME: dir }, settingSources: [], strictMcpConfig: true });
+        for (const key of ["ANTHROPIC_BASE_URL", "CLAUDE_CODE_CUSTOM_OAUTH_URL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"]) {
+          expect(options.env).not.toHaveProperty(key);
+        }
+        session.close();
+      } finally { await sdk.dispose(); }
+      expect(await readFile(cache, "utf8")).toBe("existing cache");
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
   it("owns an isolated config directory", async () => {

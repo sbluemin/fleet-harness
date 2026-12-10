@@ -1,6 +1,12 @@
+import { randomUUID } from "node:crypto";
+import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir, userInfo } from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { defaultClaudeChatAccount, defaultClaudeConversationAccount, defaultClaudeConversationEnv, ownedDefaultClaudeTranscript } from "../../features/execution/host/agent/launch-env.js";
+import { openAgentRuntime } from "../../features/execution/host/agent/runtime-port.js";
 
-import { AgentChatRegistry, type AgentChatSessionSeed } from "../../features/execution/host/agent/chat-session.js";
+import { AgentChatRegistry, type AgentChatSessionSeed, type CreateChatSdk } from "../../features/execution/host/agent/chat-session.js";
 import { chatReplayFromTranscriptLine } from "../../features/execution/host/agent/chat-events.js";
 import { probeClaudeAuth } from "../../features/execution/host/agent/claude-auth-status.js";
 import type { AgentChatStreamEvent } from "../../features/execution/host/agent/chat-events.js";
@@ -128,6 +134,120 @@ describe("commander chat CLI failure classification", () => {
 
     unsub();
     await registry.disposeAll();
+  });
+
+  it("uses the same default login for an opted-in native chat and its status probe, without moving Console state", async () => {
+    const account = { ...userInfo(), uid: 1001 };
+    const active = { HOME: account.homedir, USER: account.username, LOGNAME: account.username, CLAUDE_CONFIG_DIR: "/fixture/console/claude",
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/fixture/console/key", CLAUDE_CODE_OAUTH_TOKEN: "not-an-account-token", FLEET_CONSOLE_DATA_DIR: "/fixture/console" };
+    const opted = { ...active, FLEET_CONSOLE_CLAUDE_PROFILE: "user-default" };
+    for (const [key, value] of Object.entries(opted)) vi.stubEnv(key, value);
+    try {
+      expect(defaultClaudeConversationAccount("opus[1m]", active)).toBeUndefined();
+      expect(defaultClaudeConversationAccount("opus[1m]", { ...opted, HOME: "/elsewhere" })).toBeUndefined();
+      expect(defaultClaudeConversationAccount("claude-gateway--codex--gpt-5.5", opted)).toBeUndefined();
+      expect(defaultClaudeChatAccount("opus[1m]", { source: "chat-mode", transcriptPath: `${account.homedir}/.claude/projects/claimed.jsonl` })).toBeUndefined();
+      const selected = defaultClaudeConversationAccount("opus[1m]", opted, () => account);
+      expect(selected?.username).toBe(account.username);
+      const env = defaultClaudeConversationEnv(opted, selected!);
+      let probed: NodeJS.ProcessEnv | undefined;
+      const status = await probeClaudeAuth("/fixture/claude", { home: "shared", env, run: async (_bin, _args, childEnv) => {
+        probed = childEnv;
+        return { stdout: JSON.stringify({ loggedIn: !childEnv.CLAUDE_CONFIG_DIR }) };
+      } });
+      expect(status).toBe("ready");
+      const createSdk = vi.fn<CreateChatSdk>(async () => { throw new Error("Stop before spawning any provider process"); });
+      const registry = new AgentChatRegistry(createSdk);
+      try {
+        const session = await registry.ensure("obj-default-login", () => baseSeed({ defaultClaudeAccount: selected!, claudeConfigDir: active.CLAUDE_CONFIG_DIR }));
+        session.send("synthetic");
+        await vi.waitFor(() => expect(createSdk).toHaveBeenCalledOnce());
+        expect(createSdk).toHaveBeenCalledWith(expect.objectContaining({
+          connection: "claude-default", home: { kind: "shared", configDir: path.join(account.homedir, ".claude") },
+          env: expect.objectContaining({ HOME: probed?.HOME, USER: probed?.USER, LOGNAME: probed?.LOGNAME, FLEET_CONSOLE_DATA_DIR: active.FLEET_CONSOLE_DATA_DIR }),
+          settingSources: [], allowAmbientMcpServers: false, autoMemoryEnabled: false,
+        }));
+        expect(await session.changeCoordinates("claude-gateway--codex--gpt-6-luna", null)).toMatchObject({ ok: false, error: "coordinates_apply_failed" });
+        const sdkEnv = createSdk.mock.lastCall?.[0].env;
+        expect(sdkEnv).toBeDefined();
+        for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "FLEET_CONSOLE_CLAUDE_PROFILE"]) {
+          expect(probed?.[key]).toBeUndefined(); expect(sdkEnv?.[key]).toBeUndefined();
+        }
+        expect(process.env.CLAUDE_CONFIG_DIR).toBe(active.CLAUDE_CONFIG_DIR);
+      } finally { await registry.disposeAll(); }
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.skipIf(userInfo().uid <= 0)("leaves nonresident and Gateway sessions isolated from the opt-in", async () => {
+    const user = userInfo();
+    const configDir = path.resolve("fixture-instance-config");
+    const baseUrl = "http://127.0.0.1:9/gateway";
+    for (const [key, value] of Object.entries({ HOME: user.homedir, USER: user.username, LOGNAME: user.username,
+      FLEET_CONSOLE_CLAUDE_PROFILE: "user-default", CLAUDE_CONFIG_DIR: configDir })) vi.stubEnv(key, value);
+    try {
+      for (const [resident, model] of [[false, "opus[1m]"], [true, "claude-gateway--codex--gpt-6-luna"], [true, "opus[1m]"]] as const) {
+        const stop = new Error("Stop before spawning any provider process");
+        const createSdk = vi.fn<CreateChatSdk>(async () => { throw stop; });
+        await expect(openAgentRuntime(baseUrl, { createSdk, resolveExecutablePath: async () => "/fixture/claude" }, {
+          model, instructions: "fixture", cwd: configDir, resident, continuation: resident ? "conversation" : "oneshot",
+          settlement: "result-required", builtins: [], inputs: { env: { ANTHROPIC_BASE_URL: "https://fixture.invalid" } },
+        })).rejects.toThrow(stop.message);
+        const options = createSdk.mock.lastCall?.[0];
+        if (!resident) {
+          expect(options).toMatchObject({ baseUrl, tempRoot: configDir });
+          expect(options?.home).toBeUndefined();
+        } else if (model.startsWith("claude-gateway")) {
+          expect(options).toMatchObject({ baseUrl, home: { kind: "shared", configDir }, settingSources: ["user"] });
+        } else {
+          expect(options).toMatchObject({ connection: "claude-default", home: { kind: "shared" }, settingSources: [] });
+          expect(options?.env).not.toHaveProperty("ANTHROPIC_BASE_URL");
+        }
+        expect(options?.env).not.toHaveProperty("FLEET_CONSOLE_CLAUDE_PROFILE");
+      }
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.skipIf(process.platform === "win32")("checks only the Console-owned workspace file and rejects links and path coordinates", async () => {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "fleet-profile-fixture-")));
+    try {
+      const account = { ...userInfo(), homedir: root };
+      const cwd = path.join(root, "workspace");
+      const other = path.join(root, "unrelated");
+      const project = path.join(root, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+      await Promise.all([cwd, other, project].map((dir) => mkdir(dir, { recursive: true })));
+      const id = randomUUID();
+      const own = path.join(project, `${id}.jsonl`);
+      const unrelated = path.join(other, `${id}.jsonl`);
+      await writeFile(unrelated, "unrelated fixture");
+      expect(await ownedDefaultClaudeTranscript(account, cwd, unrelated)).toBeNull();
+      expect(await ownedDefaultClaudeTranscript(account, cwd, id)).toBeNull();
+      await symlink(unrelated, own);
+      expect(await ownedDefaultClaudeTranscript(account, cwd, id)).toBeNull();
+      await rm(own);
+      await link(unrelated, own);
+      expect(await ownedDefaultClaudeTranscript(account, cwd, id)).toBeNull();
+      await rm(own);
+      await writeFile(own, "owned fixture");
+      expect(await ownedDefaultClaudeTranscript(account, cwd, id)).toBe(own);
+      expect(await ownedDefaultClaudeTranscript(account, other, id)).toBeNull();
+
+      const openSession = vi.fn(async () => { throw new Error("Stop at SDK handoff"); });
+      const registry = new AgentChatRegistry(async () => ({
+        configDir: path.join(root, ".claude"), models: ["opus[1m]"], openSession,
+        startTurn: async () => { throw new Error("Not a turn fixture"); }, dispose: async () => {},
+      }));
+      try {
+        for (const [key, origin] of [["fresh", { kind: "fresh" }], ["owned", { kind: "resume", transcriptPath: own }]] as const) {
+          const session = await registry.ensure(key, () => baseSeed({ cwd, origin, defaultClaudeAccount: account,
+            resolveClaudeSession: async () => ({ sdk: { request: { resume: id, permissionMode: "bypassPermissions" } } }) as never,
+          }));
+          await expect(session.prepare()).rejects.toThrow("Stop at SDK handoff");
+        }
+        expect(openSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ sessionId: expect.any(String) }));
+        expect(openSession).not.toHaveBeenNthCalledWith(1, expect.objectContaining({ resume: id }));
+        expect(openSession).toHaveBeenNthCalledWith(2, expect.objectContaining({ resume: id }));
+      } finally { await registry.disposeAll(); }
+    } finally { await rm(root, { recursive: true, force: true }); }
   });
 
   it("replays synthetic authentication_failed assistant lines as chat_cli_signed_out instead of raw text", () => {

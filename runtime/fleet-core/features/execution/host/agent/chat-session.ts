@@ -1,5 +1,6 @@
 import { CONTEXT_RESERVED_NAME, CONTEXT_UNSPENT, contextDetailRowsOf } from "./context-breakdown.js";
 import type { ModelSpeedChoice } from "@fleet-console/ai-gateway";
+import { ownedDefaultClaudeTranscript, usesNativeClaudeModel, type ClaudeConversationAccount } from "./launch-env.js";
 import { resolveNativeClaudeModelAlias } from "@fleet-console/agent-runtime/fleet";
 import { RuntimeError, type RuntimeCommand, type RuntimeAgent, type RuntimeContextUsage, type RuntimeEvent, type RuntimeHistoryEntry, type RuntimeId, type RuntimePermissionDecision, type RuntimeSession, type RuntimeSessionId } from "@fleet-console/agent-runtime/canonical";
 import { randomUUID } from "node:crypto";
@@ -137,6 +138,7 @@ export interface AgentChatSessionSeed {
    * 바로 그 홈이며, 트랜스크립트가 한 자리에서 자라는 근거다.
    */
   readonly claudeConfigDir: string;
+  readonly defaultClaudeAccount?: ClaudeConversationAccount;
   readonly origin: AgentChatSessionOrigin;
   /** 보존된 이전 세션들의 트랜스크립트 파일 경로 목록 — 화면 저널 재생 시 시간 순서대로 이어 읽는다. */
   readonly previousTranscriptPaths?: readonly string[];
@@ -1022,6 +1024,8 @@ class AgentChatSession {
   private childCloseFlight: Promise<void> | null = null;
   /** 이 세션 인스턴스의 라이브 Claude 자식에서 실제로 관측한 최신 세션 id. */
   private observedClaudeSessionId: string | null = null;
+  // A default-profile ID must have been assigned or verified by this Console before any file lookup.
+  private ownedDefaultClaudeSessionId: string | null = null;
   /** `/clear`로 문맥이 비워진 뒤 아직 새 Claude 전사록이 확인되지 않은 상태. 이전 좌표로 되돌아가지 않게 막는다. */
   private contextCleared = false;
 
@@ -1603,6 +1607,10 @@ class AgentChatSession {
   async changeCoordinates(model: string, launchEffort: string | null): Promise<AgentChatCoordinatesResult> {
     this.clearIdleTimer();
     const canonical = resolveNativeClaudeModelAlias(model) ?? model;
+    if (this.seed.defaultClaudeAccount && !usesNativeClaudeModel(canonical)) {
+      this.refreshIdleTimer();
+      return { ok: false, error: "coordinates_apply_failed", cause: { message: "Start a new chat to switch away from the default Claude profile." } };
+    }
     let target: ChatCoordinates;
     if (launchEffort === null) {
       target = this.makeCoordinates(canonical, null, undefined);
@@ -2674,6 +2682,22 @@ class AgentChatSession {
   private async resolveClaudeOpenPolicy(base: ClaudeSessionHandle): Promise<ClaudeSessionHandle> {
     if (!base.sdk?.request) return base;
     const observed = this.observedClaudeSessionId;
+    if (this.seed.defaultClaudeAccount) {
+      const { sessionId: _sessionId, resume, forkSession: _forkSession, ...rest } = base.sdk.request;
+      // The seed has already verified a durable Console capture. Never use a resolver-supplied
+      // resume coordinate as ownership proof, and never fall back to another conversation.
+      const verified = this.seed.origin.kind === "resume" ? path.basename(this.seed.origin.transcriptPath, ".jsonl") : null;
+      const prior = this.ownedDefaultClaudeSessionId;
+      const resumable = prior ?? (!this.contextCleared && resume === verified ? verified : null);
+      if (resumable && await ownedDefaultClaudeTranscript(this.seed.defaultClaudeAccount, this.seed.cwd, resumable)) {
+        this.ownedDefaultClaudeSessionId = resumable;
+        return { ...base, sdk: { ...base.sdk, request: { ...rest, resume: resumable } } };
+      }
+      if (resumable && (resumable === verified || resumable === this.reportedSessionId)) throw new Error("chat_transcript_missing");
+      const sessionId = randomUUID();
+      this.ownedDefaultClaudeSessionId = sessionId;
+      return { ...base, sdk: { ...base.sdk, request: { ...rest, sessionId } } };
+    }
     if (observed !== null && await this.locateTranscript(observed) !== null) {
       const { sessionId: _sessionId, resume: _resume, forkSession: _forkSession, ...rest } = base.sdk.request;
       return {
@@ -2724,6 +2748,7 @@ class AgentChatSession {
               createSdk: this.createSdk,
               baseUrl: this.seed.baseUrl,
               claudeConfigDir: this.seed.claudeConfigDir,
+              ...(this.seed.defaultClaudeAccount ? { defaultClaudeAccount: this.seed.defaultClaudeAccount } : {}),
               ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
               ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
               ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
@@ -2974,6 +2999,16 @@ class AgentChatSession {
         if (this.disposed || this.idleClosingSessions.has(session)) break;
         if (event.kind === "session") {
           const id = event.session.id;
+          if (this.seed.defaultClaudeAccount && event.session.runtime === "claude" && id !== this.ownedDefaultClaudeSessionId) {
+            // The live CLI can create a fresh coordinate during its own /clear. No other
+            // unexpected coordinate may replay, bind, or keep streaming another session.
+            if (this.commandLane?.name === "clear") this.ownedDefaultClaudeSessionId = id;
+            else {
+              this.push({ kind: "error", code: "session_id_conflict" });
+              this.retireSession(session);
+              break;
+            }
+          }
           if (id !== verifiedSessionId) {
             if (this.seed.acceptProviderSessionId && !this.seed.acceptProviderSessionId(id)) {
               this.push({ kind: "error", code: "session_id_conflict" });
@@ -3764,6 +3799,7 @@ class AgentChatSession {
     const accepted = this.seed.onProviderSessionUpdate({
       harness: "claude-code",
       ...record,
+      ...(this.latestRuntime === "claude" && this.seed.defaultClaudeAccount && record.transcriptPath ? { defaultClaudeProfile: true as const } : {}),
       source: "chat-mode",
       capturedAt: new Date().toISOString(),
     });
@@ -3783,6 +3819,10 @@ class AgentChatSession {
    * 여기서 성립하지 않는다.
    */
   private async locateTranscript(sessionId: string): Promise<string | null> {
+    if (this.seed.defaultClaudeAccount) {
+      return sessionId === this.ownedDefaultClaudeSessionId
+        ? ownedDefaultClaudeTranscript(this.seed.defaultClaudeAccount, this.seed.cwd, sessionId) : null;
+    }
     if (this.seed.origin.kind === "resume") {
       const sibling = path.join(path.dirname(this.seed.origin.transcriptPath), `${sessionId}.jsonl`);
       if (await isExistingFile(sibling)) return sibling;
