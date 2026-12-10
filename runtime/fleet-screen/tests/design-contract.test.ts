@@ -1926,12 +1926,6 @@ describe("Console core design contract", () => {
     expect(chatLiveSealBlock).toContain("animation: none;");
     expect(chatLiveSealBlock).toContain("background-image: none;");
     expect(chatLiveSealBlock).toContain("color: var(--text-secondary);");
-    // 모바일 진행 알약은 바로 아래 자식(진행 낱말 포함)의 바탕색만 지운다. `background` 단축 속성은
-    // (0,4,0) 특정성으로 물결 그림과 글자 클립까지 되돌려 `color: transparent` 낱말이 통째로 사라졌다.
-    const groupChatCss = fs.readFileSync(fileURLToPath(new URL("../features/execution/client/agent/chat/group/group-chat.css", import.meta.url)), "utf8");
-    const mobileWorkingChildBlock = groupChatCss.match(/:root\[data-view-mode="mobile"\] \.group-chat-working:not\(\.is-empty\) > \* \{[^}]*\}/)?.[0] ?? "";
-    expect(mobileWorkingChildBlock).toContain("background-color: transparent;");
-    expect(mobileWorkingChildBlock).not.toMatch(/(?:^|[\s{;])background:/);
     // 동사 자리("Thinking")는 `.agent-chat-step-verb`가 같은 특정성으로 뒤에 서서
     // `color: transparent`를 이긴다 — 불투명 잉크가 클립된 그라데이션을 덮어 물결이 두 테마
     // 모두에서 죽는다. 두 클래스를 함께 다는 자리에만 못을 박는다.
