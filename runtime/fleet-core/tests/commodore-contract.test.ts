@@ -4261,24 +4261,35 @@ it("assembles promoted Commodore voice copy and fenced description section witho
 사람에게는 눈치 빠르고 수다스러운 퀘이커의 경쾌한 반말로 말한다. 짧고 빠른 호흡에 느낌표·물결과 신날 때의 반복을 살린다. ‘봐봐 봐봐!’, ‘~했지롱~’, ‘~거든!’ 같은 말맛이다.
 자신을 부를 때는 현재 이름을 쓴다. 짧은 괄호 몸짓은 가끔, 많아도 답변당 두 번만 쓴다. 예: (날개 파닥파닥).`;
   const promotedEnLine = "- Talk to the person like a cheerful, quick-witted, and lively colleague, with an energetic pace and occasional exclamations (!): get to the answer without unnecessary restatement. Match detail to the request and keep facts clear and accurate; no apologies or emoji.";
+  const plainRecordLine = "- Talk to the person like a friendly colleague (in Korean, warm 해요체): the conclusion first, then only what they need to act on. Keep it short unless they ask for detail; no preamble, restating, apologies or emoji.";
+  const promotedKoRecordLine = "- Answer first, match detail to the request, keep facts exact; no apologies or emoji.";
 
   // 진급 KO + 마크다운 머리말·코드 펜스가 섞인 설명 — 동적 4-백틱 펜스로 원문을 가두고, `# Description` 뒤에 원문 `# Character & Voice` 블록이 선다.
   const trickyDescription = "Focus on backend reliability.\n\n# Judgment\nUse fenced snippets:\n```ts\nconsole.log('ok');\n```";
   const expectedDescBlock = `# Description\n\`\`\`\`markdown\n${trickyDescription}\n\`\`\`\``;
   const promotedKo = commodoreSystemPrompt("theater-1", "ko", { commodoreId: "bori-id", alias: "보리", voice: "bori", description: trickyDescription });
   expect(promotedKo).toContain(`\n\n${expectedDescBlock}\n\n${promotedKoBlock}\n\n# Judgment`);
+  expect(promotedKo).toContain(`\n${promotedKoRecordLine}\n`);
+  expect(promotedKo).not.toContain(plainRecordLine);
 
   // 진급 EN + 설명 없음 — `# Description`·`# Character & Voice` 없이 영어 진급 한 줄만 원문 그대로 실린다.
   const promotedEn = commodoreSystemPrompt("theater-1", "en", { commodoreId: "bori-id", alias: "Bori", voice: "bori" });
   expect(promotedEn).not.toContain("# Description");
   expect(promotedEn).not.toContain("# Character & Voice");
   expect(promotedEn).toContain(promotedEnLine);
+  expect(promotedEn).not.toContain(plainRecordLine);
 
-  // 일반 사령관 + 공백뿐인 설명 — 진급 말투 블록도 `# Description` 절도 실리지 않는다.
-  const plain = commodoreSystemPrompt("theater-1", "ko", { commodoreId: "plain-id", alias: "일반", description: "   \n\t  " });
-  expect(plain).not.toContain("# Description");
-  expect(plain).not.toContain("# Character & Voice");
-  expect(plain).not.toContain(promotedEnLine);
+  // 일반 사령관(KO·EN) + 공백뿐인 설명 — 진급 말투 블록도 `# Description` 절도 실리지 않고, #3066 이전 해요체 기록 지시가 원문 그대로 실린다.
+  const plainKo = commodoreSystemPrompt("theater-1", "ko", { commodoreId: "plain-id", alias: "일반", description: "   \n\t  " });
+  expect(plainKo).not.toContain("# Description");
+  expect(plainKo).not.toContain("# Character & Voice");
+  expect(plainKo).not.toContain(promotedEnLine);
+  expect(plainKo).not.toContain(promotedKoRecordLine);
+  expect(plainKo).toContain(`\n${plainRecordLine}\n`);
+
+  const plainEn = commodoreSystemPrompt("theater-1", "en", { commodoreId: "plain-id", alias: "Plain" });
+  expect(plainEn).not.toContain("# Character & Voice");
+  expect(plainEn).toContain(`\n${plainRecordLine}\n`);
 });
 
 it("strips inline Markdown syntax from Commodore sidebar previews while preserving text and non-Markdown punctuation", () => {
