@@ -173,6 +173,7 @@
 /* ── 2. 실시간 콘솔 호스트 레이아웃 및 시간대별 시맨틱 토큰 매핑 ───────────── */
 
 .the-world-root .the-world-real-chat-host {
+  position: relative;
   /* 드로어 헤더가 바깥에 있으므로 컨텍스트 레일 상단 기준을 드로어 본문 우상단으로 당긴다. */
   --conversation-top-row: 4px;
   --conversation-overlay-top: 8px;
@@ -494,10 +495,6 @@
 }
 
 /* ── 3. 우측 ContextRailHost 칩 스택·플라이아웃·목표/루틴 패널 ─────────────── */
-
-.the-world-root .the-world-real-chat-host {
-  position: relative;
-}
 
 .the-world-root .the-world-real-chat-host[data-rail-collapsed="true"] {
   --world-drawer-rail-clearance: var(--space-3);
