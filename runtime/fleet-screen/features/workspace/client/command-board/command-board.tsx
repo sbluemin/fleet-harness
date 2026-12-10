@@ -1833,9 +1833,9 @@ function CommandBoardCard({
           </div>
 
           {!hideCommodore ? (
-            <span className="command-board-card-owner" title={commodore.name}>
-              {showOwnerName ? <span className="command-board-card-owner-name">{commodore.name}</span> : null}
-              <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
+            <span className="command-board-card-owner" title={commodore.name} data-tooltip={commodore.name}>
+              {showOwnerName ? <span className="command-board-card-owner-name" aria-hidden="true">{commodore.name}</span> : null}
+              <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label={commodore.name} />
             </span>
           ) : null}
 
