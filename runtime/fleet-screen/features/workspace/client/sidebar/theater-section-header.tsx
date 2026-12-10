@@ -120,7 +120,8 @@ export function TheaterSectionHeader({
     wasEditingRef.current = editingAlias;
   }, [editingAlias]);
   const displayName = theater.commodore?.alias ?? theater.label;
-  const summaryText = lastResponse ?? t("sidebar.commodore.noConversation");
+  // 대화가 없는 사령관은 둘째 줄을 비운다 — 빈 상태 문구를 행마다 되풀이하지 않고 이름 한 줄로 선다. 작업 중 물결과 도구 줄은 그대로다.
+  const summaryText = lastResponse && lastResponse.length > 0 ? lastResponse : null;
   // 사령관이 자기 세션으로 플릿 브라우저를 쓰는 동안 둘째 줄이 그 도구를 말한다 — 목표 줄이 지휘관의 사용을 말하는 것과 같은 문구·물결이다.
   // 그 사령관의 목표가 쓰는 것은 목표 줄의 몫이고, 자기 아바타를 가진 행(TaskForce)은 사령관이 아니다.
   const localBrowsing = useCommodoreBrowserUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
@@ -252,7 +253,7 @@ export function TheaterSectionHeader({
           {mark === null ? avatarAnchor(false) : null}
           <span className="side-bar-theater-text">
             <TheaterAliasInput clampAlias={clampAlias} theater={theater} onDone={(alias, viaKey) => { keyFinishRef.current = viaKey; onFinishAliasEdit(theater.id, alias); }} />
-            <span className="side-bar-theater-sub">{[theater.label, summaryText].join(" · ")}</span>
+            <span className="side-bar-theater-sub">{summaryText ? `${theater.label} · ${summaryText}` : theater.label}</span>
           </span>
         </>
       ) : (
@@ -289,10 +290,12 @@ export function TheaterSectionHeader({
               ) : null}
               {accessory}
             </span>
-            <span className={`side-bar-theater-swap${rowTool ? " is-tool-using" : ""}`}>
-              <span className="side-bar-theater-sub">{summaryText}</span>
-              <RowToolUse tool={rowTool} label={rowToolLabel} />
-            </span>
+            {summaryText !== null || rowTool !== null ? (
+              <span className={`side-bar-theater-swap${rowTool ? " is-tool-using" : ""}`}>
+                {summaryText !== null ? <span className="side-bar-theater-sub">{summaryText}</span> : null}
+                <RowToolUse tool={rowTool} label={rowToolLabel} />
+              </span>
+            ) : null}
           </span>
           {computerOperators.length > 0 ? (
             <span className="side-bar-theater-computer-stops">

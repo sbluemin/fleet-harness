@@ -484,7 +484,8 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   const avatarState = row.run === "waiting" ? "awaiting" : row.run === "working" ? "running" : "idle";
   // 서 있는 콘솔의 행에만 기존 사령관 동작을 둔다 — 별칭 입력은 행 머리에, 나머지는 ⋯ 메뉴의 통합 이동 아래에.
   const standingRow = standingHere && standingMenu ? row : null;
-  const previewText = row.preview && row.preview.length > 0 ? row.preview : t("sidebar.commodore.noConversation");
+  // 대화가 없는 사령관은 둘째 줄을 비운다 — 이름 한 줄로 서고, 작업 중 물결은 이름이 그대로 진다.
+  const previewText = row.preview && row.preview.length > 0 ? row.preview : null;
   const commanders = row.commanders ?? [];
   const moreCommanders = row.moreCommanders ?? 0;
   const dim = row.status === "unreachable";
@@ -560,7 +561,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
           <span className={row.run === "working" ? "side-bar-theater-name is-live" : "side-bar-theater-name"} onClick={() => open(null)}>{row.name}</span>
           {machineChip}
         </span>
-        <span className="side-bar-theater-sub">{previewText}</span>
+        {previewText !== null ? <span className="side-bar-theater-sub">{previewText}</span> : null}
       </span>
       <button type="button" className="unified-row-menu-trigger" aria-label={t("sidebar.commodoreSection.actions", { name: row.name })}
         title={t("sidebar.commodoreSection.actions", { name: row.name })}

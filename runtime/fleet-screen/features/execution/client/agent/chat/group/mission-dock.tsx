@@ -225,7 +225,10 @@ export function MissionDockSplit({
 
   const isPhone = compact || docMobile;
   const isNarrow = size.width > 0 && size.width < LIMITS.minChatWidth + LIMITS.minVerticalWidth + LIMITS.separatorAllowance;
-  const placement: "side" | "bottom" = isPhone || isNarrow || prefs.direction === "horizontal" ? "bottom" : "side";
+  // 폰·좁은 서랍처럼 폭이 하단 도킹을 정하는 자리에서는 좌우/상하 분할을 고를 수 없다 — 분할 전환 버튼 2개를 그래프 머리에서 뺀다.
+  // 그래프 방향은 넓은 자리에서 고른 값을 그대로 따른다.
+  const dockLocked = isPhone || isNarrow;
+  const placement: "side" | "bottom" = dockLocked || prefs.direction === "horizontal" ? "bottom" : "side";
   // 데스크톱 좁은 창에서 자동 스택돼도 실제 우측 레일은 보이므로 칩 영역을 계속 비운다.
   const effectiveReserveRail = !isPhone && reserveRail;
 
@@ -416,7 +419,7 @@ export function MissionDockSplit({
         data-resizing={dragging ? "true" : undefined}
         aria-label={t("dock.region.aria")}
       >
-        {renderMissionGraph(prefs.direction, controls)}
+        {renderMissionGraph(prefs.direction, dockLocked ? null : controls)}
       </aside>
 
       <span className="mission-dock-sr-only" aria-live="polite" aria-atomic="true">
