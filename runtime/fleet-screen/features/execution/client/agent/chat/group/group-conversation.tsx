@@ -102,7 +102,7 @@ export interface GroupConversationProps {
   readonly composer?: React.ReactNode;
   /** 쓰기 가능한 사령관·그룹 대화에서만 진행 줄을 입력창 위 한 줄로 세운다. */
   readonly inlineWorking?: boolean;
-  /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. */
+  /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. 결정 대기 중에도 남는다(진행 줄은 서지 않는다). */
   readonly composerTopEntries?: boolean;
   /** 입력창 위 줄 왼쪽 끝에 세울 표면 소유 내용(사령관 설정 칩). 있으면 진행 줄이 그 줄 가운데로 간다. 결정 대기 중에도 남는다. */
   readonly composerLead?: React.ReactNode;
@@ -1362,7 +1362,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         {decision?.card}
         {decision?.line}
         {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
-          {decision ? (composerLead ? <ComposerTopEntries start={composerLead} omitEntries /> : null) : inlineWorking ? <ComposerTopEntries leading={workingLine} start={composerLead} omitEntries={!composerTopEntries} /> : workingLine}
+          {decision ? <ComposerTopEntries start={composerLead} omitEntries={!(inlineWorking && composerTopEntries)} /> : inlineWorking ? <ComposerTopEntries leading={workingLine} start={composerLead} omitEntries={!composerTopEntries} /> : workingLine}
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
           {renderedComposer ? <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>{renderedComposer}</div> : null}
         </>}
