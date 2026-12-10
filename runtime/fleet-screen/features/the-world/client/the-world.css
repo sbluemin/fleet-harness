@@ -595,10 +595,9 @@ html[data-window-drag="true"] .the-world-root :is(
   --popover-face: oklch(17% 0.024 258 / 58%);
 }
 
-/* T8·T4: 밤 쿼터 호버 카드 부유감(L +6%) 및 월드 문맥 4px 그리드 패딩(12px) 정렬 */
+/* T8: 밤 쿼터 호버 카드 부유감(L +6%). 4px 격자 패딩(12px)은 공용 quota.css가 이미 같은 값으로 갖는다. */
 :root[data-the-world-open="true"] .quota-hover-card {
   --popover-face: oklch(21% 0.024 258 / 78%);
-  padding: var(--space-3);
 }
 
 /* T8: 승인 팝오버 내부 카드·diff를 글래스 위 회색 대신 반투명 유리 계층으로 정렬 (밤·노을 공통) */

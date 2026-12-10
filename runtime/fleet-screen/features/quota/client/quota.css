@@ -174,7 +174,6 @@
   overflow: hidden;
   border: 1px solid var(--gauge-rim);
   border-radius: var(--radius-pill);
-  background: var(--ink-veil);
 }
 
 .quota-legend__swatch i {
@@ -412,6 +411,14 @@
   overflow: hidden;
   border: 1px solid var(--gauge-rim);
   border-radius: var(--radius-pill);
+}
+
+/* 계기 트랙 — 미터 막대·범례 견본·호버 카드 막대는 한 바탕에 앉는다. 일반 콘솔의 팝업 면은 늘 불투명이고
+   라이트 계기 무게 사다리(theme.css 계기 채널)는 이 트랙(--ink-veil) 위 합성으로 실측됐으므로, 유리 위 회색을
+   걷는 더 월드 정책은 여기서 따르지 않는다. 더 월드는 팝업 범위의 --ink-veil을 하늘 단계별로 다시 꽂아 이 자리를 물들인다. */
+.quota-legend__swatch,
+.quota-meter__bar,
+.quota-hover-card__bar {
   background: var(--ink-veil);
 }
 
@@ -1086,7 +1093,8 @@
 
 /* ── 공급자 개별 호버 프리뷰 카드 ────────────────────────────────────
    document.body로 포털되는 공유 1장 카드다. 이웃 링으로 이동할 때 DOM을 갈지 않고
-   --quota-hover-x/y를 transform으로 스프링 글라이드해 깜빡임 없이 사용량을 훑게 한다. */
+   --quota-hover-x/y를 transform으로 스프링 글라이드해 깜빡임 없이 사용량을 훑게 한다.
+   안쪽 여백은 4px 격자의 한 값(--space-3)으로 네 변이 같다. */
 .quota-hover-card {
   --quota-hover-x: 0px;
   --quota-hover-y: 0px;
@@ -1097,7 +1105,7 @@
   left: 0;
   z-index: var(--z-overlay);
   width: 248px;
-  padding: 11px 13px 10px;
+  padding: var(--space-3);
   border-radius: var(--popover-radius);
   background: var(--popover-face);
   box-shadow: var(--popover-surface-shadow);
@@ -1236,7 +1244,6 @@
   overflow: hidden;
   border: 1px solid var(--gauge-rim);
   border-radius: var(--radius-pill);
-  background: var(--ink-veil);
 }
 
 .quota-hover-card__fill {
