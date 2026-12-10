@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, promises as nodeFs, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -1665,6 +1665,42 @@ describe("AgentChatRegistry — idle child eviction", () => {
     } finally {
       await registry.disposeAll();
     }
+  });
+
+  it.skipIf(process.platform === "win32")("never resumes a cleared default-profile transcript after idle eviction", async () => {
+    const home = realpathSync(tempDir("chat-idle-claude-default-"));
+    const cwd = path.join(home, "workspace");
+    const project = path.join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(cwd);
+    mkdirSync(project, { recursive: true });
+    const id = "11111111-2222-4333-8444-555555555555";
+    const transcript = path.join(project, `${id}.jsonl`);
+    writeFileSync(transcript, "");
+    const result = { type: "result", subtype: "success", is_error: false, duration_ms: 1 };
+    const { factory, openSession } = createFakeSdkFactory([
+      { messages: [{ type: "system", subtype: "init", session_id: id }, result] },
+      { messages: [{ type: "conversation_reset", session_id: id }, result] },
+    ]);
+    const registry = new AgentChatRegistry(factory, { idleTtlMs: 250 });
+    try {
+      const chat = await registry.ensure("default-idle", () => ({
+        ...seedFor(transcript), cwd, defaultClaudeAccount: { ...os.userInfo(), homedir: home },
+      }));
+      const events: AgentChatJournalEvent[] = [];
+      chat.subscribe((entry) => events.push(entry));
+      chat.send("before clear");
+      await drainTurn(registry, "default-idle");
+      expect(openSession).toHaveBeenNthCalledWith(1, expect.objectContaining({ resume: id }));
+      chat.send("/clear");
+      await drainTurn(registry, "default-idle");
+      expect(events.some((entry) => entry.event.kind === "cleared")).toBe(true);
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+      await chat.prepare();
+      const next = openSession.mock.calls[1]?.[0];
+      expect(next).not.toHaveProperty("resume");
+      expect(next).toHaveProperty("sessionId", expect.any(String));
+      expect(next).not.toHaveProperty("sessionId", id);
+    } finally { await registry.disposeAll(); }
   });
 
   it("reclaims an idle Antigravity child and resumes the same ACP session without replaying duplicate history", async () => {

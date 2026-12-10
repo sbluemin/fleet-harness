@@ -11,6 +11,7 @@ import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../feature
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { antigravityRuntimeHost, locateAgy, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
+import { defaultClaudeConversationAccount, defaultClaudeConversationEnv, type ClaudeConversationAccount } from "../../../features/execution/host/agent/launch-env.js";
 import { createAgentChatTransport } from "../../../features/execution/host/agent/chat-transport.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
 import type { CommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
@@ -37,19 +38,20 @@ export async function startConsoleExecution(
     return resolution.resolved && resolution.resolved.prefixArgs.length === 0 ? resolution.resolved.bin : undefined;
   };
   const agy = antigravityRuntimeHost(ctx);
-  const probes = new Map<"shared" | "isolated", Promise<CommodoreCliStatusView>>();
-  const readCliStatus = async (model: string, home: "isolated" | "shared" = "isolated"): Promise<CommodoreCliStatusView> => {
+  const probes = new Map<"shared" | "isolated" | "user-default", Promise<CommodoreCliStatusView>>();
+  const readCliStatus = async (model: string, home: "isolated" | "shared" = "isolated", account: ClaudeConversationAccount | undefined = home === "isolated" ? defaultClaudeConversationAccount(model) : undefined): Promise<CommodoreCliStatusView> => {
     if (runtimeOfModel(model) === "antigravity") {
       // agy에는 읽기 전용 인증 상태 명령이 없다. 설치 여부만 보고, 인증을 추측하거나 턴을 열지 않는다.
       return { cli: "agy", status: locateAgy(agy) ? "ready" : "missing" };
     }
     // 여러 입력창이 함께 열려도 같은 홈의 Claude 인증 프로세스는 하나만 띄운다. 결과는 캐시하지 않는다.
-    const active = probes.get(home);
+    const profile = account ? "user-default" : home;
+    const active = probes.get(profile);
     if (active) return active;
     const probe = resolveClaudeExecutable().then(async (exe): Promise<CommodoreCliStatusView> => ({
-      status: exe ? await probeClaudeAuth(exe, { home }) : "missing",
-    })).finally(() => probes.delete(home));
-    probes.set(home, probe);
+      status: exe ? await probeClaudeAuth(exe, account ? { home: "shared", env: defaultClaudeConversationEnv(process.env, account) } : { home }) : "missing",
+    })).finally(() => probes.delete(profile));
+    probes.set(profile, probe);
     return probe;
   };
   const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startAiGateway({
@@ -95,7 +97,7 @@ export async function startConsoleExecution(
     ...(commodoreAutoMemoryEnabled ? { commodoreAutoMemoryEnabled } : {}),
     readAiGatewaySettings: aiGatewayStore.read,
     readProviderStatuses,
-    readCliStatus: (model) => readCliStatus(model, "shared"),
+    readCliStatus: (model, account) => readCliStatus(model, "shared", account),
     // 지휘관 채팅은 사령관과 같은 별칭 고정을 쓴다.
     ...(models.pinClaudeVersion ? { pinClaudeVersion: models.pinClaudeVersion } : {}),
     aiGateway: {
