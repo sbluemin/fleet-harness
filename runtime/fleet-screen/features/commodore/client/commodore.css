@@ -1640,6 +1640,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   position: fixed; z-index: var(--z-overlay); display: flex; flex-direction: column; min-height: 0; overflow: visible;
   border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow);
   color: var(--text-primary); cursor: default; container: commodore-settings-pop / inline-size;
+  /* :root가 아닌 포털 자체의 --text-primary로 다시 계산한다(다크 루트 위 더 월드 낮 테마 등 호스트 극성 전환 대응). */
+  --recommend-ink: color-mix(in oklch, var(--text-primary) 40%, var(--recommend-base));
 }
 .commodore-settings-popover.is-placed { transition: left 380ms var(--ease-spring); }
 .commodore-settings-popover.is-closing { pointer-events: none; }

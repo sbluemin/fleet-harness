@@ -4,7 +4,7 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { publishQuotaSummary } from "./summary-store.js";
+import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
 export type LoginFailure = "denied" | "expired" | "failed" | "entitlement_required";
@@ -240,6 +240,53 @@ export function resetLogin(provider: LoginProvider): void {
   stopPolling(provider);
   bump(provider);
   setState(provider, IDLE);
+}
+
+/** Claude의 사용량 연결 동의를 거둔다(터미널 claude 로그인은 유지). */
+export async function disconnectQuotaProvider(
+  provider: "claude",
+  explicitApi?: ClientApiCapability,
+): Promise<boolean> {
+  const capability = explicitApi ?? getQuotaApi();
+  if (capability === null) return false;
+  const agyRevision = getAntigravityRevision();
+  try {
+    const response = await capability.fetch("quota/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, connected: false }),
+    });
+    if (!response.ok) return false;
+    const summary = await response.json() as QuotaSummaryDto;
+    publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Console에 저장된 OAuth 공급자(Codex·xAI·Muse Code) 자격을 로그아웃한다. */
+export async function logoutQuotaProvider(
+  provider: Exclude<LoginProvider, "claude">,
+  explicitApi?: ClientApiCapability,
+): Promise<boolean> {
+  const capability = explicitApi ?? getQuotaApi();
+  if (capability === null) return false;
+  resetLogin(provider);
+  const agyRevision = getAntigravityRevision();
+  try {
+    const response = await capability.fetch(`quota/${provider}/logout`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (!response.ok) return false;
+    const summary = await response.json() as QuotaSummaryDto;
+    publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 플러그인이 내려갈 때 폴링을 멈춘다. 서버의 로그인은 그대로 둔다(유효 시간이 지나면 서버가 정리한다). */

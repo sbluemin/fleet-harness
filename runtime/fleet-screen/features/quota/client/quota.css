@@ -75,7 +75,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 0 16px;
+  padding: 0 16px 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -600,18 +600,14 @@
   font-size: var(--t-sm);
 }
 
-.quota-strip--expired {
-  border-left: 3px solid var(--coral);
-  background: var(--coral-glow);
-}
-
+.quota-strip--expired,
 .quota-strip--error {
-  border-left: 3px solid var(--coral);
+  border-color: color-mix(in oklab, var(--coral) 28%, var(--hairline));
   background: var(--coral-glow);
 }
 
 .quota-strip--stale {
-  border-left: 3px solid var(--warn);
+  border-color: color-mix(in oklab, var(--warn) 28%, var(--hairline));
   background: var(--warn-glow);
 }
 
@@ -626,21 +622,6 @@
   color: var(--coral-ink);
 }
 
-.quota-footer {
-  flex: none;
-  border-top: 1px solid var(--popover-divider);
-  padding: 7px 12px;
-}
-
-.quota-footer__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-}
-
 .quota-refresh {
   padding: 4px 6px;
   border: 0;
@@ -651,83 +632,6 @@
   font-family: var(--font-ui);
   font-size: var(--t-sm);
   cursor: pointer;
-}
-
-/* 팝업 바닥 글리프 토글 줄 — 문구 없이 중앙 정렬한다. 공급자마다 글리프 하나가 켬/끔을 진다. */
-.quota-footer__toolbar {
-  justify-content: center;
-  font-family: var(--font-ui);
-}
-
-.quota-toolbar-picks {
-  display: flex;
-  flex: none;
-  gap: 2px;
-  touch-action: none;
-}
-
-.quota-toolbar-picks.is-reordering {
-  cursor: grabbing;
-}
-
-/* 꺼진 글리프는 무채색으로 물러나고, 켜진 글리프는 제 색과 고른 행의 중립 워시를 얻는다. */
-.quota-toolbar-pick {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  cursor: grab;
-  user-select: none;
-  transition:
-    background var(--duration-fast) var(--ease-glide),
-    border-color var(--duration-fast) var(--ease-glide);
-}
-
-.quota-toolbar-pick svg {
-  width: 13px;
-  height: 13px;
-  opacity: 0.4;
-  filter: grayscale(1);
-  transition: opacity var(--duration-fast) var(--ease-glide), filter var(--duration-fast) var(--ease-glide);
-}
-
-.quota-toolbar-pick:hover,
-.quota-toolbar-pick:focus-visible {
-  background: var(--wash-hover);
-  outline: none;
-}
-
-.quota-toolbar-pick:hover svg,
-.quota-toolbar-pick:focus-visible svg {
-  opacity: 0.75;
-}
-
-.quota-toolbar-pick:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
-.quota-toolbar-pick[aria-pressed="true"] {
-  background: var(--wash-selected);
-}
-
-.quota-toolbar-pick[aria-pressed="true"] svg {
-  opacity: 1;
-  filter: none;
-}
-
-.quota-toolbar-pick.is-dragging {
-  position: relative;
-  z-index: 1;
-  cursor: grabbing;
-  background: var(--wash-selected);
-}
-
-.quota-toolbar-pick.is-dragging svg {
-  opacity: 1;
 }
 
 /* ── 도구모음 요약(Bridge) ─────────────────────────────────────────
@@ -933,6 +837,78 @@
 .quota-toolbar-summary__ring--elevated.is-hovered,
 .quota-toolbar-summary__ring--elevated:hover {
   background: color-mix(in oklch, var(--text-primary) 12%, transparent);
+}
+
+/* 좁은 컴포저(< 560px)용 1개 요약 칩·글리프 폴백. 넓은 폭에서는 display: none으로 레이아웃과 접근성 트리에서 제외한다. */
+.quota-toolbar-summary__ring.quota-toolbar-summary__ring--compact {
+  display: none;
+  padding: 0 7px 0 1px;
+  background: var(--wash-selected);
+}
+
+.quota-toolbar-summary__ring.quota-toolbar-summary__ring--compact.is-hovered,
+.quota-toolbar-summary__ring.quota-toolbar-summary__ring--compact:hover {
+  background: color-mix(in oklch, var(--text-primary) 12%, transparent);
+}
+
+.quota-toolbar-summary__ring--compact.is-hovered .quota-toolbar-summary__dial,
+.quota-toolbar-summary__ring--compact:hover .quota-toolbar-summary__dial {
+  transform: scale(1.03);
+}
+
+.quota-toolbar-summary__compact-pct {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: 4px;
+  font-size: var(--t-xs);
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quota-toolbar-summary__narrow-glyph {
+  display: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.quota-toolbar-summary__narrow-glyph:hover,
+.quota-toolbar-summary__narrow-glyph:focus-visible {
+  color: var(--text-secondary);
+  background: var(--wash-hover);
+}
+
+.quota-toolbar-summary__narrow-glyph:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.quota-toolbar-summary__narrow-glyph svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 컴포저 컨테이너 폭이 560px 미만이면 8개 링을 숨기고 가장 압박이 큰 공급자 1개 요약 칩(또는 막대 글리프)만 표시한다. */
+@container (max-width: 559px) {
+  .quota-toolbar-summary:not(.quota-toolbar-summary--capsule) .quota-toolbar-summary__ring:not(.quota-toolbar-summary__ring--compact) {
+    display: none;
+  }
+
+  .quota-toolbar-summary:not(.quota-toolbar-summary--capsule) .quota-toolbar-summary__ring.quota-toolbar-summary__ring--compact {
+    display: inline-flex;
+  }
+
+  .quota-toolbar-summary:not(.quota-toolbar-summary--capsule) .quota-toolbar-summary__narrow-glyph {
+    display: grid;
+  }
 }
 
 .quota-toolbar-summary__dial {
@@ -1290,6 +1266,7 @@
 .quota-hover-card__notice {
   margin: 0;
   padding: 5px 8px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
   color: var(--text-secondary);
   font-size: var(--t-2xs);
@@ -1297,12 +1274,12 @@
 }
 
 .quota-hover-card__notice--stale {
-  border-left: 2px solid var(--warn);
+  border-color: color-mix(in oklab, var(--warn) 28%, var(--hairline));
   background: var(--warn-glow);
 }
 
 .quota-hover-card__notice--error {
-  border-left: 2px solid var(--coral);
+  border-color: color-mix(in oklab, var(--coral) 28%, var(--hairline));
   background: var(--coral-glow);
 }
 
@@ -1368,9 +1345,7 @@
   .quota-toolbar-summary__glyph,
   .quota-hover-card,
   .quota-hover-card__fill,
-  .quota-hover-card__arrow,
-  .quota-toolbar-pick,
-  .quota-toolbar-pick svg {
+  .quota-hover-card__arrow {
     transition: none;
   }
 }
@@ -1381,11 +1356,44 @@
   }
 }
 
-/* 연결되지 않은 공급자는 한 줄이다. 로그인 진행·실패는 기존 안내와 복구 컨트롤을 그대로 펼친다. */
-.quota-disconnected { border-top: 1px solid var(--popover-divider); padding-top: 10px; }
+/* 연결되지 않은 공급자는 기본 접힘(「연결 안 됨 N ▸」)이며, 펼치면 한 줄 카드로 선다. */
+.quota-disconnected { border-top: 1px solid var(--popover-divider); padding: 8px 0 10px; }
 /* 연결된 공급자가 없으면 머리 아래 선만 남긴다. 앞에 공급자 구역이 있을 때의 경계는 유지한다. */
 .quota-disconnected:first-child { border-top: 0; }
-.quota-disconnected > h3 { margin: 0 0 5px; color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-medium); }
+.quota-disconnected__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  padding: 3px 6px 3px 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-glide);
+}
+.quota-disconnected__toggle:hover,
+.quota-disconnected__toggle:focus-visible {
+  color: var(--text-primary);
+  outline: none;
+}
+.quota-disconnected__toggle:focus-visible {
+  box-shadow: var(--focus-face);
+}
+.quota-disconnected__toggle[aria-expanded="true"] {
+  margin-bottom: 5px;
+}
+.quota-disconnected__count {
+  font-variant-numeric: tabular-nums;
+}
+.quota-disconnected__caret {
+  font-size: var(--t-2xs);
+  line-height: 1;
+}
 .quota-disconnected > :is(.quota-connect-card, .quota-provider) { padding: 5px 0; }
 .quota-disconnected .quota-provider__header { min-height: 28px; }
 .quota-connect-hint { flex: none; color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }

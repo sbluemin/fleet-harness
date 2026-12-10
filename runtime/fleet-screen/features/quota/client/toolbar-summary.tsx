@@ -423,14 +423,52 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
     ? readings.find((reading) => reading.id === cardState.providerId) ?? null
     : null;
 
+  const presentations = readings.map((reading) => ({
+    reading,
+    ring: ringPresentationOf(reading, snapshot.data),
+  }));
+  const peakEntry = presentations
+    .filter(({ ring }) => !ring.disconnected && !ring.loading && ring.percent !== null)
+    .sort((a, b) => (SEVERITY_RANK[b.ring.severity] - SEVERITY_RANK[a.ring.severity]) || ((b.ring.percent ?? 0) - (a.ring.percent ?? 0)))[0] ?? null;
+
   // 모바일 390px 폭에서는 7개 링이 컴포저 동작 칩과 충돌해 잘린다 — 단일 요약 알약으로 접고 누르면 전체 사용량 팝오버를 연다.
   const mobileCompact = mobile && !glyphOnly;
-  const mobilePeak = mobileCompact
-    ? readings
-      .map((reading) => ringPresentationOf(reading, snapshot.data))
-      .filter((ring) => !ring.disconnected && !ring.loading && ring.percent !== null)
-      .sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0))[0] ?? null
-    : null;
+  const mobilePeak = mobileCompact ? peakEntry?.ring ?? null : null;
+
+  const renderDial = (id: ProviderId, ring: RingPresentation) => {
+    const showArc = !ring.disconnected && !ring.loading && ring.percent !== null && ring.percent > 0;
+    return (
+      <span className="quota-toolbar-summary__dial" aria-hidden="true">
+        <svg className="quota-toolbar-summary__svg" viewBox="0 0 24 24">
+          {ring.exhausted ? <circle className="quota-toolbar-summary__exhaust" cx="12" cy="12" r="9.3" /> : null}
+          <circle
+            className={`quota-toolbar-summary__track${ring.disconnected || ring.loading ? " quota-toolbar-summary__track--dotted" : ""}`}
+            cx="12"
+            cy="12"
+            r={RING_RADIUS}
+            strokeWidth="1.6"
+          />
+          {showArc && ring.percent !== null ? (
+            <circle
+              className={`quota-toolbar-summary__arc quota-toolbar-summary__arc--${ring.severity}`}
+              cx="12"
+              cy="12"
+              r={RING_RADIUS}
+              strokeWidth="1.8"
+              strokeDasharray={RING_CIRCUMFERENCE.toFixed(2)}
+              strokeDashoffset={ringArcOffset(ring.percent).toFixed(2)}
+            />
+          ) : null}
+        </svg>
+        <span className={`quota-toolbar-summary__glyph quota-provider__mark quota-provider__mark--${id}`}>
+          {providerGlyph(id)}
+        </span>
+        {ring.stale ? (
+          <span className="quota-toolbar-summary__pip quota-toolbar-summary__pip--stale" />
+        ) : null}
+      </span>
+    );
+  };
 
   return (
     <>
@@ -474,11 +512,9 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
             if (hoveredId !== null || cardState !== null) hideHover(false);
           }}
         >
-          {readings.map((reading) => {
-            const ring = ringPresentationOf(reading, snapshot.data);
+          {presentations.map(({ reading, ring }) => {
             const ariaLabel = readingAriaLabel(reading, snapshot.data, mobile, t);
             const hovered = hoveredId === reading.id;
-            const showArc = !ring.disconnected && !ring.loading && ring.percent !== null && ring.percent > 0;
             const ringClassName = [
               "quota-toolbar-summary__ring",
               ring.elevated ? "quota-toolbar-summary__ring--elevated" : "",
@@ -511,35 +547,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
                 }}
                 onClick={(event) => togglePopoverFor(reading.id, event.currentTarget)}
               >
-                <span className="quota-toolbar-summary__dial" aria-hidden="true">
-                  <svg className="quota-toolbar-summary__svg" viewBox="0 0 24 24">
-                    {ring.exhausted ? <circle className="quota-toolbar-summary__exhaust" cx="12" cy="12" r="9.3" /> : null}
-                    <circle
-                      className={`quota-toolbar-summary__track${ring.disconnected || ring.loading ? " quota-toolbar-summary__track--dotted" : ""}`}
-                      cx="12"
-                      cy="12"
-                      r={RING_RADIUS}
-                      strokeWidth="1.6"
-                    />
-                    {showArc && ring.percent !== null ? (
-                      <circle
-                        className={`quota-toolbar-summary__arc quota-toolbar-summary__arc--${ring.severity}`}
-                        cx="12"
-                        cy="12"
-                        r={RING_RADIUS}
-                        strokeWidth="1.8"
-                        strokeDasharray={RING_CIRCUMFERENCE.toFixed(2)}
-                        strokeDashoffset={ringArcOffset(ring.percent).toFixed(2)}
-                      />
-                    ) : null}
-                  </svg>
-                  <span className={`quota-toolbar-summary__glyph quota-provider__mark quota-provider__mark--${reading.id}`}>
-                    {providerGlyph(reading.id)}
-                  </span>
-                  {ring.stale ? (
-                    <span className="quota-toolbar-summary__pip quota-toolbar-summary__pip--stale" />
-                  ) : null}
-                </span>
+                {renderDial(reading.id, ring)}
                 <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">
                   <span className="quota-toolbar-summary__pill-lines">
                     {ring.pillLines.map((line, index) => (
@@ -552,6 +560,58 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
               </button>
             );
           })}
+          {!inCapsule ? (
+            // 좁은 컴포저(컨테이너 폭 < 560px)에서는 미연결 공급자를 제외하고 가장 압박이 큰 공급자 1개 요약 칩(없으면 막대 글리프)으로 축약한다.
+            peakEntry !== null && peakEntry.ring.percent !== null ? (
+              <button
+                type="button"
+                data-provider={peakEntry.reading.id}
+                className={[
+                  "quota-toolbar-summary__ring",
+                  "quota-toolbar-summary__ring--compact",
+                  peakEntry.ring.stale ? "quota-toolbar-summary__ring--stale" : "",
+                  hoveredId === peakEntry.reading.id ? "is-hovered" : "",
+                ].filter(Boolean).join(" ")}
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                aria-controls={open ? popoverId : undefined}
+                aria-describedby={cardState?.visible && cardState.providerId === peakEntry.reading.id ? hoverCardId : undefined}
+                aria-label={readingAriaLabel(peakEntry.reading, snapshot.data, mobile, t)}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "touch") return;
+                  requestHover(peakEntry.reading.id, event.currentTarget, false);
+                }}
+                onPointerDown={() => hideHover(true)}
+                onFocus={(event) => {
+                  if (!event.currentTarget.matches(":focus-visible")) return;
+                  requestHover(peakEntry.reading.id, event.currentTarget, true);
+                }}
+                onBlur={() => {
+                  if (hoveredId === peakEntry.reading.id) hideHover(false);
+                }}
+                onClick={(event) => togglePopoverFor(null, event.currentTarget)}
+              >
+                {renderDial(peakEntry.reading.id, peakEntry.ring)}
+                <span className="quota-toolbar-summary__compact-pct" aria-hidden="true">
+                  <span className={`quota-toolbar-summary__pct quota-toolbar-summary__pct--${peakEntry.ring.severity}`}>
+                    {Math.round(peakEntry.ring.percent)}%
+                  </span>
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="quota-toolbar-summary__narrow-glyph"
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                aria-controls={open ? popoverId : undefined}
+                aria-label={fullSummaryLabel}
+                onClick={(event) => togglePopoverFor(null, event.currentTarget)}
+              >
+                <QuotaBarsGlyph />
+              </button>
+            )
+          ) : null}
           {inCapsule ? (
             // 좁은 캡슐(420px 이하)에서 링 대신 서는 막대 글리프 — 누르면 전체 사용 한도를 연다.
             <button

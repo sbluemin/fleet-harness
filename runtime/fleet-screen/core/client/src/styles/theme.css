@@ -100,9 +100,10 @@
   /* 추천 채널은 사령관·지휘관 모델 팝업의 추천 행 전용이다 — 역할 기준(지능 점수)에 닿는 모델을 금빛 글자·막대·한 번 훑는 빛으로 말한다.
      신호도 티어도 아니며, 다른 자리에서 빌리지 않는다. 한 금빛을 본문 잉크와 섞어 정의해 다크에서는 밝게, 라이트에서는 짙게
      저절로 맞는다 — 테마마다 다시 조율하지 않는 토큰이라 폰 팔레트에 짝을 둘 필요가 없다. */
-  --recommend-ink: color-mix(in oklch, var(--text-primary) 40%, oklch(80% 0.13 82));
-  --recommend-wash: color-mix(in oklch, oklch(80% 0.13 82) 9%, transparent);
-  --recommend-glow: color-mix(in oklch, oklch(80% 0.13 82) 55%, transparent);
+  --recommend-base: oklch(80% 0.13 82);
+  --recommend-ink: color-mix(in oklch, var(--text-primary) 40%, var(--recommend-base));
+  --recommend-wash: color-mix(in oklch, var(--recommend-base) 9%, transparent);
+  --recommend-glow: color-mix(in oklch, var(--recommend-base) 55%, transparent);
   --recommend-sheen: color-mix(in oklch, var(--text-primary) 20%, oklch(88% 0.14 88));
 
   /* 컨텍스트 창 범주 채움 — 상태가 아니라 내역의 종류를 말한다(승인 시안 v2). 신호·정체성 채널을 빌리지 않는다.
