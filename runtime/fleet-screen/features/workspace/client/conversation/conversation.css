@@ -1947,7 +1947,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --ink-fog: oklch(74% 0.014 248);
   --brass: oklch(97% 0.006 85);
   --brass-bright: oklch(99% 0.004 85);
-  --brass-ink: var(--world-night-warn-ink, oklch(82% 0.02 84));
+  --brass-ink: oklch(97% 0.006 85);
   --brass-quiet-ink: oklch(86% 0.014 248);
   --aurora: var(--world-night-aurora, oklch(79% 0.02 200));
   --aurora-deep: var(--world-night-aurora-deep, oklch(75% 0.02 200));
@@ -2050,7 +2050,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --ink-fog: oklch(52% 0.014 250);
   --brass: oklch(23% 0.018 250);
   --brass-bright: oklch(18% 0.018 250);
-  --brass-ink: var(--world-day-warn-ink, oklch(44% 0.02 72));
+  --brass-ink: oklch(22% 0.018 250);
   --brass-quiet-ink: oklch(42% 0.016 250);
   --aurora: var(--world-day-aurora, oklch(48% 0.02 208));
   --aurora-deep: var(--world-day-aurora-deep, oklch(42% 0.02 210));
@@ -2144,7 +2144,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --ink-fog: oklch(78% 0.018 66);
   --brass: oklch(98% 0.010 80);
   --brass-bright: oklch(99% 0.008 82);
-  --brass-ink: var(--world-sunset-warn-ink, oklch(83% 0.02 82));
+  --brass-ink: oklch(96% 0.014 78);
   --brass-quiet-ink: oklch(88% 0.018 72);
   --aurora: var(--world-sunset-aurora, oklch(80% 0.02 198));
   --aurora-deep: var(--world-sunset-aurora-deep, oklch(76% 0.02 198));
@@ -2352,5 +2352,5 @@ html:root .console-body.is-conversation .objective-records-side-bar[data-screen-
 }
 
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objective-records-side-bar-resize-handle:hover {
-  background: color-mix(in oklab, var(--warn) 34%, var(--world-sidebar-glass-highlight));
+  background: color-mix(in oklch, var(--text-primary) 16%, var(--world-sidebar-glass-highlight));
 }
