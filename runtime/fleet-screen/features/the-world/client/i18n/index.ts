@@ -503,7 +503,7 @@ export const theWorldEn = {
   "theWorld.guide.urgentDesc": "Focus Commodore needing attention",
   "theWorld.guide.cinemaDesc": "Companion Cinema Mode",
   // Sprint 14: Shooting Star Flight & Meteor Dive
-  "theWorld.flight.banner": "Starlight Flight · WASD fly · Q/E altitude · Shift boost · Space barrel roll · Click ground/village to meteor land · F land",
+  "theWorld.flight.banner": "Starlight Flight · WASD fly · Q/E altitude · F / Esc land",
   "theWorld.flight.diveToast": "Meteor diving to {label}!",
   "theWorld.flight.landToast": "Landing back on the meadow!",
   // Sprint 17: Companion Walk & Wingman Flight · Sky Command · Live Clock · Photo Studio · Emote Wheel
@@ -2001,7 +2001,7 @@ export const theWorldKo: Record<keyof typeof theWorldEn, string> = {
   "theWorld.guide.urgentDesc": "확인 필요 사령관 즉시 포커스",
   "theWorld.guide.cinemaDesc": "관전 / 작업 동반자 모드",
   // Sprint 14: 별똥별 자유 비행 & 유성 급강하 착지
-  "theWorld.flight.banner": "별빛 비행 · WASD 이동 · Q/E 고도 · Shift 부스트 · Space 배럴롤 · 땅/마을 클릭 유성 착지 · F 착지",
+  "theWorld.flight.banner": "별빛 비행 · WASD 이동 · Q/E 고도 · F / Esc 착지",
   "theWorld.flight.diveToast": "{label}{{으로}} 별똥별 급강하!",
   "theWorld.flight.landToast": "초원으로 별똥별 착지!",
   // Sprint 17: 동행 산책 & 하늘 순찰 · 스카이 커맨드 · 현실 시각 · 포토 스튜디오 · 이모트 휠

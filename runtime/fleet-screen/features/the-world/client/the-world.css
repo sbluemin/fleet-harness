@@ -7585,7 +7585,22 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-guide-scroll-wrap.is-scrollable-bottom .the-world-guide-body {
-  padding-bottom: 34px;
+  padding-bottom: 18px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+}
+
+.the-world-scroll-hint-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--world-read-divider);
+}
+
+.the-world-root .the-world-scroll-hint-footer .the-world-fast-travel-fade {
+  margin: 0;
 }
 
 .the-world-guide-body {
@@ -11919,7 +11934,10 @@ html[data-window-drag="true"] .the-world-root :is(
 /* ── Round 1 커머셜 UX: 최초 진입 온보딩 힌트 · 접이식 바이옴 · 선물 포커스 ── */
 
 .the-world-help-btn {
-  padding: 0 8px;
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  justify-content: center;
 }
 
 .the-world-onboarding-hint {
@@ -12047,11 +12065,10 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-ink-cerulean) 18%, oklch(20% 0.02 258 / 88%));
-  border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 42%, oklch(100% 0 none / 12%));
-  color: oklch(92% 0.01 255);
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -20601,6 +20618,12 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   min-height: 0;
 }
 
+.the-world-root .the-world-gazette-modal .the-world-wr-ranking-wrap.is-scrollable-bottom .the-world-gazette-list {
+  padding-bottom: 18px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+}
+
 .the-world-root .the-world-gazette-modal .the-world-gazette-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -20614,7 +20637,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
     overflow-y: auto;
   }
 
-  .the-world-root .the-world-gazette-modal .the-world-gazette-list {
+  .the-world-root .the-world-gazette-modal .the-world-wr-ranking-wrap.is-scrollable-bottom .the-world-gazette-list {
+  padding-bottom: 18px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+}
+
+.the-world-root .the-world-gazette-modal .the-world-gazette-list {
     max-height: min(336px, 42vh);
   }
 }
@@ -21098,10 +21127,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-guide-menu-tag {
-  background: color-mix(in oklab, var(--world-ink-teal) 14%, var(--world-read-card));
-  border-color: color-mix(in oklab, var(--world-ink-teal) 46%, var(--world-read-border));
-  color: var(--world-ink-teal);
-  font-weight: var(--weight-bold);
+  background: transparent;
+  border-color: transparent;
+  color: var(--world-hud-ink-muted);
+  font-weight: var(--weight-medium);
 }
 
 /* (f) 항해 수첩 (스탬프북) */
@@ -25456,11 +25485,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--world-hud-ink-muted);
+  padding: 5px 8px;
+  border: 1px solid var(--world-read-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--world-read-glass-sub);
+  color: var(--world-hud-ink);
   cursor: pointer;
   transition:
     background var(--duration-fast) var(--ease-soft),
@@ -25470,7 +25499,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-tools-disclosure-trigger:hover {
   background: var(--world-read-card-hover);
-  border-color: var(--world-read-border-subtle);
+  border-color: var(--world-read-border);
   color: var(--world-hud-ink-strong);
 }
 
@@ -25496,7 +25525,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-tools-disclosure-trigger.is-subtle {
-  opacity: 0.82;
+  opacity: 0.88;
 }
 
 .the-world-root .the-world-tools-disclosure-trigger.is-subtle:hover,
@@ -25505,8 +25534,17 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-tools-disclosure-caret {
-  font-size: var(--t-2xs);
-  opacity: 0.78;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  opacity: 0.86;
+}
+
+.the-world-root .the-world-tools-disclosure-caret svg {
+  width: 12px;
+  height: 12px;
 }
 
 .the-world-root .the-world-tools-danger-body {

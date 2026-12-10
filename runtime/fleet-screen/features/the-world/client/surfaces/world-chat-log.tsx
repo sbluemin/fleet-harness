@@ -3024,29 +3024,32 @@ export const WorldChatLog = memo(function WorldChatLog({
             ))}
           </div>
         ) : null}
-        <div className="the-world-chat-ambient-bar">
-          <button
-            type="button"
-            className="the-world-chat-ambient-trigger"
-            tabIndex={chatActive || hidden ? -1 : 0}
-            aria-label={t("theWorld.chat.activateAria")}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => activateChat()}
-          >
-            <WorldIcon name="chat" size={13} tone="amber" />
-            <span className="the-world-keycap">Enter</span>
-            <span>{t("theWorld.chat.enterHint")}</span>
-            {unreadCount > 0 ? <span className="the-world-chat-unread">{unreadCount}</span> : null}
-          </button>
-          {(() => {
-            const ambientHidden = ambientCollapsed || (ambientFaded && ambientEntries.length > 0);
-            const toggleLabel = ambientHidden
-              ? t("theWorld.chat.ambientShow")
-              : t("theWorld.chat.ambientHide");
-            const toggleTitle = ambientHidden
-              ? t("theWorld.chat.ambientShowTitle")
-              : t("theWorld.chat.ambientHideTitle");
-            return (
+        {(() => {
+          const ambientHidden = ambientCollapsed || (ambientFaded && ambientEntries.length > 0);
+          const showCollapseCount = ambientHidden && ambientEntries.length > 0;
+          const toggleLabel = ambientHidden
+            ? t("theWorld.chat.ambientShow")
+            : t("theWorld.chat.ambientHide");
+          const toggleTitle = ambientHidden
+            ? t("theWorld.chat.ambientShowTitle")
+            : t("theWorld.chat.ambientHideTitle");
+          return (
+            <div className="the-world-chat-ambient-bar">
+              <button
+                type="button"
+                className="the-world-chat-ambient-trigger"
+                tabIndex={chatActive || hidden ? -1 : 0}
+                aria-label={t("theWorld.chat.activateAria")}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => activateChat()}
+              >
+                <WorldIcon name="chat" size={13} tone="amber" />
+                <span className="the-world-keycap">Enter</span>
+                <span>{t("theWorld.chat.enterHint")}</span>
+                {!showCollapseCount && unreadCount > 0 ? (
+                  <span className="the-world-chat-unread">{unreadCount}</span>
+                ) : null}
+              </button>
               <button
                 type="button"
                 className={`the-world-chat-collapse-btn${ambientHidden ? " is-collapsed" : ""}`}
@@ -3067,13 +3070,13 @@ export const WorldChatLog = memo(function WorldChatLog({
               >
                 <span aria-hidden="true">{ambientHidden ? "▴" : "▾"}</span>
                 <span>{toggleLabel}</span>
-                {ambientHidden && ambientEntries.length > 0 ? (
+                {showCollapseCount ? (
                   <span className="the-world-chat-collapse-count">{ambientEntries.length}</span>
                 ) : null}
               </button>
-            );
-          })()}
-        </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 활성 상태: 부드러운 확장 애니메이션으로 펼쳐지는 풀 MMORPG 채팅창 */}

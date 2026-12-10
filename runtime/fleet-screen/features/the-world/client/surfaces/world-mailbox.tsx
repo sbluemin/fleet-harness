@@ -331,7 +331,6 @@ export const WorldMailbox = memo(function WorldMailbox({
   );
 
   const unreadNewsCount = unreadNewsKeys.length;
-  const totalItemCount = newsItems.length;
   const isEmpty = newsItems.length === 0;
   const isUnreadFilterEmpty = !isEmpty && filter === "unread" && unreadNewsCount === 0;
 
@@ -453,7 +452,6 @@ export const WorldMailbox = memo(function WorldMailbox({
                 }}
               >
                 <span>{t("theWorld.mailbox.filterAll")}</span>
-                <span className="the-world-mailbox-filter-count">{totalItemCount}</span>
               </button>
               <button
                 type="button"
@@ -465,28 +463,9 @@ export const WorldMailbox = memo(function WorldMailbox({
                 }}
               >
                 <span>{t("theWorld.mailbox.filterUnread")}</span>
-                <span className={`the-world-mailbox-filter-count${unreadNewsCount > 0 ? " is-unread" : ""}`}>
-                  {unreadNewsCount}
-                </span>
               </button>
             </div>
             <div className="the-world-mailbox-toolbar-actions">
-              {onOpenTrophyHall ? (
-                <button
-                  type="button"
-                  className="the-world-btn"
-                  data-mailbox-open-trophy="true"
-                  aria-label={t("theWorld.mailbox.openTrophyHallAria")}
-                  onClick={() => {
-                    playDistrictSelect();
-                    onClose();
-                    onOpenTrophyHall(null, null);
-                  }}
-                >
-                  <WorldIcon name="trophy" size={12} tone="brass" />
-                  <span>{t("theWorld.mailbox.openTrophyHallBtn")}</span>
-                </button>
-              ) : null}
               <button
                 type="button"
                 className="the-world-btn"
@@ -573,12 +552,6 @@ export const WorldMailbox = memo(function WorldMailbox({
               {/* 도착 보고 & 완료 소식 */}
               {visibleNewsItems.length > 0 ? (
                 <section className="the-world-mailbox-section">
-                  <h3 className="the-world-mailbox-section-title">
-                    <WorldIcon name="scroll" size={13} tone="teal" />
-                    <span>{t("theWorld.mailbox.reportsHeading")}</span>
-                    <span className="the-world-qb-tab-count">{visibleNewsItems.length}</span>
-                  </h3>
-
                   <div className="the-world-mailbox-list">
                     {visibleNewsItems.map((item) => {
                       const unread = !readKeySet.has(item.key);
@@ -588,8 +561,13 @@ export const WorldMailbox = memo(function WorldMailbox({
                         <article
                           key={item.key}
                           className={`the-world-mailbox-item${unread ? " is-unread" : ""}`}
+                          data-mailbox-item-key={item.key}
+                          data-mailbox-unread={unread ? "true" : "false"}
                           onClick={() => {
-                            if (unread) markMailboxRead([item.key]);
+                            if (unread) {
+                              playDistrictHover();
+                              markMailboxRead([item.key]);
+                            }
                           }}
                         >
                           <div className="the-world-mailbox-item-main">
@@ -674,21 +652,6 @@ export const WorldMailbox = memo(function WorldMailbox({
                               >
                                 <WorldIcon name="trophy" size={12} tone="brass" />
                                 <span>{t("theWorld.deliverables.openTrophyHallShort")}</span>
-                              </button>
-                            ) : null}
-                            {unread ? (
-                              <button
-                                type="button"
-                                className="the-world-btn"
-                                aria-label={t("theWorld.mailbox.markReadAria", { title: item.title })}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  playDistrictHover();
-                                  markMailboxRead([item.key]);
-                                }}
-                              >
-                                <WorldIcon name="sparkle" size={12} tone="teal" />
-                                <span>{t("theWorld.mailbox.markRead")}</span>
                               </button>
                             ) : null}
                             {village && onWarpToVillage ? (
