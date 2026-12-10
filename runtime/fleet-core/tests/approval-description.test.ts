@@ -251,7 +251,7 @@ it("applies self-targeted propose immediately without waking self or displacing 
     expect(sentByCommodore.get("a")).toHaveLength(2);
     expect(sentByCommodore.get("a")!.at(-1)).toContain("description changed: rev 2");
     const wakesAfterApprove = store.transcriptRead("a").entries.flatMap((entry) => entry.kind === "wake" ? [entry.reasons] : []);
-    expect(wakesAfterApprove).toEqual([["message"], ["description"]]);
+    expect(wakesAfterApprove).toEqual([["message"], ["description", "rotated"]]);
   } finally {
     await supervisor.dispose();
     binding.dispose();

@@ -5,8 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { createAvatarRouter, createAvatarStore } from "../features/workspace/host/avatars.js";
+import { commodoreIdOfAvatarKey, COMPANION_APPEARANCE_INVALIDATED_HEADER, mongleVoiceOf } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { createAvatarRouter, createAvatarStore, type AvatarChange } from "../features/workspace/host/avatars.js";
 
 /**
  * 몽글 아바타 책의 저장 무결성 — 공개 라우트 하나에서 본다.
@@ -22,6 +22,7 @@ afterEach(() => {
 function harness(options: {
   readonly authorized?: boolean;
   readonly canWrite?: (key: string) => boolean;
+  readonly afterWrite?: (change: AvatarChange) => void;
   readonly onCommodoreChanged?: () => void;
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-avatars-"));
@@ -33,6 +34,7 @@ function harness(options: {
   const router = createAvatarRouter({
     store,
     ...(options.canWrite ? { canWrite: options.canWrite } : {}),
+    ...(options.afterWrite ? { afterWrite: options.afterWrite } : {}),
     ...(options.onCommodoreChanged ? { onCommodoreChanged: options.onCommodoreChanged } : {}),
     isAuthorized: () => options.authorized !== false,
     readJsonBody: async <T,>() => body as T,
@@ -193,5 +195,48 @@ describe("avatar store", () => {
     });
     expect(unauth.status).toBe(401);
     expect(unauth.headers.get(headerKey)).toBeUndefined();
+  });
+
+  it("reports before/after on set via afterWrite so voice rotation triggers only when a commodore voice changes", async () => {
+    const changes: AvatarChange[] = [];
+    const rotated: string[] = [];
+    const { call } = harness({
+      afterWrite: (change) => {
+        changes.push(change);
+        const commodoreId = commodoreIdOfAvatarKey(change.key);
+        if (commodoreId === null || (change.before ? mongleVoiceOf(change.before.base) : null) === mongleVoiceOf(change.after.base)) return;
+        rotated.push(commodoreId);
+      },
+    });
+    const key = "theater:commodore:c1";
+
+    // claim 은 set 이 아니므로 afterWrite 를 부르지 않는다.
+    await call("PUT", { mode: "claim", entries: [{ key, base: 4 }] });
+    expect(changes).toHaveLength(0);
+    expect(rotated).toEqual([]);
+
+    // 일반 몽글끼리 변경 — afterWrite 는 호출되지만 말투가 그대로(null -> null)라 교대하지 않는다.
+    await call("PUT", { mode: "set", key, base: 9, tone: "teal" });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ key, before: { base: 4 }, after: { base: 9 } });
+    expect(rotated).toEqual([]);
+
+    // 일반 -> 진급(토리) — 말투 변경(null -> tori)이라 교대한다.
+    await call("PUT", { mode: "set", key, base: 16, tone: null });
+    expect(rotated).toEqual(["c1"]);
+
+    // 같은 진급 값 재저장 — 실제 쓰기가 없으므로 afterWrite 가 불리지 않는다.
+    await call("PUT", { mode: "set", key, base: 16, tone: null });
+    expect(changes).toHaveLength(2);
+    expect(rotated).toEqual(["c1"]);
+
+    // 진급 -> 다른 진급(보리) 및 진급 -> 일반 — 둘 다 말투 변경이라 교대한다.
+    await call("PUT", { mode: "set", key, base: 17, tone: null });
+    await call("PUT", { mode: "set", key, base: 5, tone: null });
+    expect(rotated).toEqual(["c1", "c1", "c1"]);
+
+    // 사령관이 아닌 키 — 교대하지 않는다.
+    await call("PUT", { mode: "set", key: "objective:o1", base: 6, tone: null });
+    expect(rotated).toEqual(["c1", "c1", "c1"]);
   });
 });

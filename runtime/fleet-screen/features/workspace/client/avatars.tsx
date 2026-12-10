@@ -8,7 +8,7 @@ import {
   usePopupViewportFit,
 } from "@fleet-console/ui/popup-layer";
 
-import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, commodoreIdOfAvatarKey, isPromotedBaseId, mongleStateOf, mongleVoiceOf, objectiveRecordAvatarKey, type MongleFacts, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { claimMongleLooks, drawMongleBase, resolveMongleLook, setMongleLook, useAvatarBook, useMongleLook } from "./avatar-events.js";
 import { MongleAvatar } from "./components/mongle-avatar.js";
 import type { MonglePlacement } from "./components/mongle-3d-renderer.js";
@@ -224,6 +224,7 @@ interface Draft {
 interface Undo {
   readonly base: number;
   readonly tone: IdentityTone | null;
+  readonly voiceChanged: boolean;
 }
 
 /**
@@ -276,7 +277,8 @@ function useAvatarEditorSession(avatarKey: string, role: MongleRole, state: Mong
       setBusy(false);
       if (!ok) return false;
       setDraft(null);
-      setUndo(previous);
+      // 사령관의 응답 말투(진급 캐릭터)가 바뀌면 다음 턴부터 새 세션이 답한다 — 서버가 세션을 바꾸고, 여기서는 그것을 알린다.
+      setUndo({ ...previous, voiceChanged: role === "commodore" && mongleVoiceOf(previous.base) !== mongleVoiceOf(draft.base) });
       if (undoTimer.current) clearTimeout(undoTimer.current);
       undoTimer.current = setTimeout(() => setUndo(null), 8000);
       return true;
@@ -415,13 +417,14 @@ function AvatarEditorPopover({ session, anchorRef, layout, portal = false, autoF
   ) : panel;
 }
 
-/** 적용 뒤 한동안 서는 줄 — 「적용했어요 · 되돌리기」. */
+/** 적용 뒤 한동안 서는 줄 — 「적용했어요 · 되돌리기」, 사령관 말투가 바뀌었으면 다음 턴부터라는 안내. */
 function AvatarEditorUndo({ session, className }: { readonly session: AvatarEditorSession; readonly className?: string }) {
   const t = useT();
   if (!session.undo || session.draft) return null;
   return (
     <div className={`avatar-editor-undo${className ? ` ${className}` : ""}`} role="status">
       <span>{t("avatar.editor.applied")}</span>
+      {session.undo.voiceChanged ? <span className="avatar-editor-undo-note">{t("avatar.editor.voiceNextTurn")}</span> : null}
       <button type="button" className="avatar-editor-undo-button" onClick={() => { void session.revert(); }}>{t("avatar.editor.undo")}</button>
     </div>
   );
