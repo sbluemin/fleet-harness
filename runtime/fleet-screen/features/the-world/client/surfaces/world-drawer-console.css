@@ -114,8 +114,8 @@
 /* ── 1. 드로어 폭·풀하이트 채팅/플로우 호스트·서브바 ──────────────────────── */
 
 .the-world-root .the-world-drawer.is-chat-mode {
-  /* 사이드바 인셋을 제외한 가시 월드 폭 기준 46%로 유지해 풀블리드 캔버스에서도 이전과 같은 드로어 폭·초원 시야 확보 */
-  width: clamp(480px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.46), 640px);
+  /* 사이드바 인셋을 제외한 가시 월드 폭 기준 50%(최소 520px)로 넓혀 1280에서도 4열 표·컴포저 칩 여유와 초원 시야를 함께 확보한다. */
+  width: clamp(520px, calc((100% - var(--world-sidebar-inset, 0px)) * 0.50), 660px);
   /* 좌측 시작선(max(신호등 컷아웃, 사이드바) + 여백)·우측 여백·윈도우 캡션 컷아웃을 뺀 폭까지만 쓴다. */
   max-width: var(--world-drawer-max-width, calc(100% - var(--world-sidebar-inset, 0px) - 24px));
 }
@@ -495,9 +495,74 @@
 
 /* ── 3. 우측 ContextRailHost 칩 스택·플라이아웃·목표/루틴 패널 ─────────────── */
 
+.the-world-root .the-world-real-chat-host {
+  position: relative;
+}
+
+.the-world-root .the-world-real-chat-host[data-rail-collapsed="true"] {
+  --world-drawer-rail-clearance: var(--space-3);
+}
+
+.the-world-root .the-world-real-chat-host[data-rail-collapsed="true"] > .conversation-main > .context-rail-overlay {
+  display: none;
+}
+
+.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 6;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--wdc-border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--world-drawer-rail-chip-bg);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  color: var(--wdc-ink);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
+  cursor: pointer;
+  opacity: 0.84;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
+    opacity var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle:hover,
+.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle:focus-visible,
+.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle.is-expanded {
+  opacity: 1;
+  border-color: var(--wdc-border);
+  background: var(--world-drawer-rail-chip-hover);
+  color: var(--wdc-ink-strong);
+  outline: none;
+}
+
+.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+/* 일반(비경고) 컨텍스트 링 칩(0% 포함)은 서랍 레일에서 숨기고, 경고(≥75%)·위험 링과 보조 카드(신경망·목표·루틴·논의 설정·멤버·브라우저)만 남긴다. */
+.the-world-root .the-world-real-chat-host .context-rail-chip-slot:has(> .context-rail-chip:not(.is-warn):not(.is-critical) > .context-rail-ring) {
+  display: none;
+}
+
+.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser) {
+  display: none;
+}
+
 .the-world-root .the-world-real-chat-host .context-rail-overlay {
   top: calc(var(--conversation-top-row, 4px) + var(--space-2) - var(--context-rail-pad, 4px));
   right: calc(var(--space-2) - var(--context-rail-pad, 4px));
+}
+
+.the-world-root .the-world-real-chat-host[data-rail-collapsible="true"] .context-rail-overlay {
+  top: calc(var(--conversation-top-row, 4px) + 38px - var(--context-rail-pad, 4px));
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top]::before,
@@ -806,6 +871,22 @@
 .the-world-root .the-world-real-chat-host .commander-flow-head {
   border-bottom-color: var(--wdc-border-subtle);
   background: var(--world-drawer-canvas-head);
+  gap: var(--space-2);
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-head-left {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-head-right {
+  flex: none;
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-real-chat-host .commander-flow-head-dur {
+  white-space: nowrap;
+  flex: none;
 }
 
 /* 임무 그래프 패널 — 플로우 캔버스와 동일한 얇은 유리 틴트·점 그리드로 통일하되 상태·아바타 강조 테두리를 선명히 보존한다. */
@@ -1014,11 +1095,178 @@
   background: var(--wdc-card-hover);
 }
 
-/* MissionDockSplit — 우측 58px 레일 여백과 글래스 리사이저·스위치 정렬 */
+/* MissionDockSplit — 우측 58px 레일 여백과 글래스 리사이저·스위치 정렬 + 좁은 서랍 1줄 기본 접힘 */
 .the-world-root .the-world-real-chat-host .mission-dock-split {
   --mission-dock-rail-reserve: var(--world-drawer-rail-clearance);
   --mission-dock-top-inset: var(--space-2);
   --mission-dock-inline-start: var(--space-3);
+}
+
+.the-world-root .the-world-real-chat-host .the-world-mission-dock-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--wdc-border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--wdc-glass-chip);
+  color: var(--wdc-ink);
+  font-size: var(--t-xs);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle:hover,
+.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle:focus-visible {
+  border-color: var(--wdc-border);
+  background: var(--wdc-glass-chip-hover);
+  color: var(--wdc-ink-strong);
+  outline: none;
+}
+
+.the-world-root .the-world-real-chat-host .the-world-mission-dock-toggle:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .mission-dock-split {
+  flex-direction: column;
+}
+
+.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .mission-dock-split > .mission-dock-resizer {
+  display: none;
+}
+
+.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .mission-dock-split > .mission-dock-panel {
+  width: auto;
+  height: auto;
+  margin-top: var(--space-1);
+  margin-left: var(--mission-dock-inline-start);
+}
+
+.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .objectives-mission-dock {
+  height: auto;
+  min-height: 0;
+}
+
+.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .objectives-mission-dock-head {
+  border-bottom: 0;
+  min-height: 34px;
+  padding: 5px 10px;
+}
+
+.the-world-root .the-world-real-chat-host[data-mission-graph-collapsed="true"] .objectives-mission-dock-canvas {
+  display: none;
+}
+
+/* #4: 좁은 서랍 내 4열 마크다운 표가 버블 바깥으로 잘리지 않도록 가로 스크롤·셀 여백 보정 */
+.the-world-root .the-world-real-chat-host .group-chat-bubble .markdown-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble .markdown-body table {
+  width: 100%;
+  max-width: 100%;
+  font-size: var(--t-xs);
+}
+
+.the-world-root .the-world-real-chat-host .group-chat-bubble .markdown-body :is(th, td) {
+  padding: 5px 7px;
+  overflow-wrap: anywhere;
+}
+
+/* #1: 1280 서랍에서 모델·라우팅 칩 열림 시 [📁] 폴더 칩과 우측 쿼터 링의 물리적 겹침 방지 */
+.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start {
+  grid-template-columns: minmax(0, max-content) minmax(0, auto) minmax(0, 1fr);
+  column-gap: var(--space-2);
+}
+
+.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start > .conversation-composer-top-start,
+.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start > .conversation-composer-top-end {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start .commodore-composer-chips {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start .commodore-composer-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start .commodore-composer-chip .commodore-composer-chip-value {
+  max-width: 96px;
+}
+
+/* U1: 단체방 서랍 헤더 '⋯' 더 보기 메뉴(삭제 버튼 격리) */
+.the-world-root .the-world-roundtable-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.the-world-root .the-world-roundtable-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 24;
+  min-width: 152px;
+  padding: 4px;
+  border: 1px solid var(--wdc-border);
+  border-radius: var(--radius-md);
+  background: var(--wdc-glass-strong);
+  backdrop-filter: blur(18px) saturate(155%);
+  -webkit-backdrop-filter: blur(18px) saturate(155%);
+  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-shadow);
+}
+
+.the-world-root .the-world-roundtable-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--wdc-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-roundtable-more-item.is-danger {
+  color: var(--wdc-ink-crimson);
+}
+
+.the-world-root .the-world-roundtable-more-item.is-danger:hover,
+.the-world-root .the-world-roundtable-more-item.is-danger:focus-visible {
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-crimson);
+  outline: none;
+}
+
+.the-world-root .the-world-roundtable-more-item:focus-visible {
+  box-shadow: var(--focus-face);
 }
 
 .the-world-root .the-world-real-chat-host .mission-dock-resizer-pill {

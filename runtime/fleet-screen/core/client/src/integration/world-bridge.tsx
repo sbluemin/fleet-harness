@@ -164,7 +164,7 @@ import {
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { contextRailExtraFlyoutId, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
+import { contextRailExtraFlyoutId, setContextFlyout, useContextRailState } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
 
@@ -1025,25 +1025,103 @@ function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string 
   );
 }
 
+const WORLD_DRAWER_NARROW_WIDTH_PX = 600;
+
+function DrawerRailToggleGlyph() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="2" />
+      <path d="M10.2 2.5v11" />
+    </svg>
+  );
+}
+
 function WorldRealChatHost({
   role,
   railScope,
   railNav,
+  scopeKey,
+  initialRailExpanded = false,
+  missionGraphCollapsed,
+  onNarrowChange,
   children,
 }: {
   readonly role: string;
   readonly railScope: ContextRailScope;
   readonly railNav?: CommodoreContextRailNavigation | undefined;
+  readonly scopeKey: string;
+  readonly initialRailExpanded?: boolean | undefined;
+  readonly missionGraphCollapsed?: boolean | undefined;
+  readonly onNarrowChange?: ((narrow: boolean) => void) | undefined;
   readonly children: ReactNode;
 }) {
+  const locale = activeLocale();
+  const worldT = getWorldT(locale);
+  const railState = useContextRailState();
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
+  const [isNarrow, setIsNarrow] = useState(true);
+  const [railExpanded, setRailExpanded] = useState(initialRailExpanded);
+
+  useEffect(() => {
+    setRailExpanded(initialRailExpanded);
+  }, [scopeKey, initialRailExpanded]);
+
+  useEffect(() => {
+    if (!hostEl) return undefined;
+    const measure = () => {
+      const width = hostEl.getBoundingClientRect().width;
+      const next = width > 0 ? width < WORLD_DRAWER_NARROW_WIDTH_PX : true;
+      setIsNarrow((prev) => (prev === next ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(hostEl);
+    return () => observer.disconnect();
+  }, [hostEl]);
+
+  useEffect(() => {
+    onNarrowChange?.(isNarrow);
+  }, [isNarrow, onNarrowChange]);
+
+  const showRail = !isNarrow || railExpanded || railState.flyout !== null;
+  const toggleLabel = worldT(showRail ? "theWorld.drawer.railToggleHide" : "theWorld.drawer.railToggleShow");
+
   const content = (
     <ContextRailHost scope={railScope} slot={null}>
       {children}
     </ContextRailHost>
   );
   return (
-    <div ref={setHostEl} className="the-world-real-chat-host" data-role={role}>
+    <div
+      ref={setHostEl}
+      className="the-world-real-chat-host"
+      data-role={role}
+      data-rail-collapsible={isNarrow ? "true" : "false"}
+      data-rail-collapsed={showRail ? "false" : "true"}
+      data-mission-graph-collapsed={missionGraphCollapsed === undefined ? undefined : (missionGraphCollapsed ? "true" : "false")}
+    >
+      {isNarrow ? (
+        <button
+          type="button"
+          className={`the-world-drawer-rail-toggle${showRail ? " is-expanded" : ""}`}
+          data-testid="world-drawer-rail-toggle"
+          data-context-rail-keep=""
+          aria-expanded={showRail}
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onClick={() => {
+            if (showRail) {
+              setContextFlyout(null);
+              setRailExpanded(false);
+            } else {
+              setRailExpanded(true);
+            }
+          }}
+        >
+          <DrawerRailToggleGlyph />
+        </button>
+      ) : null}
       <ConversationDockHost.Provider value={hostEl}>
         {railNav ? (
           <CommodoreContextRailNavigationContext.Provider value={railNav}>
@@ -1156,7 +1234,13 @@ function WorldCommodoreConversationHost({
   ) : null;
 
   return (
-    <WorldRealChatHost role="commodore" railScope={railScope} railNav={railNav}>
+    <WorldRealChatHost
+      role="commodore"
+      railScope={railScope}
+      railNav={railNav}
+      scopeKey={`commodore:${commodoreId}`}
+      initialRailExpanded={initialIntent === "goals"}
+    >
       <div className="world-commodore-chat-body">
         <CommodoreChatPane
           commodoreId={commodoreId}
@@ -1277,6 +1361,7 @@ function WorldObjectiveConversationHost({
   readonly onClose: () => void;
 }) {
   const locale = activeLocale();
+  const worldT = getWorldT(locale);
   const cliT = getCommodoreT(locale);
   const consoleState = useConsoleState();
   const rawSnapshot = useGroupTimeline(rootObjectiveId);
@@ -1285,11 +1370,14 @@ function WorldObjectiveConversationHost({
   const useRequests = useWorldGroupUseRequests(rootObjectiveId);
   const [answered, setAnswered] = useState<readonly string[]>([]);
   const [openLedgerId, setOpenLedgerId] = useState<string | null>(initialLedgerObjectiveId ?? null);
+  const [isNarrowHost, setIsNarrowHost] = useState(true);
+  const [graphExpandedOverride, setGraphExpandedOverride] = useState<boolean | null>(null);
 
   useEffect(() => {
     ensureObjectiveTimeline(rootObjectiveId);
     setAnswered([]);
     setOpenLedgerId(initialLedgerObjectiveId ?? null);
+    setGraphExpandedOverride(null);
     setContextFlyout(null);
     return () => {
       setContextFlyout(null);
@@ -1416,8 +1504,17 @@ function WorldObjectiveConversationHost({
     [openLedgerId, resolveRecord, rootObjectiveId],
   );
 
+  const graphCollapsed = Boolean(renderGraph) && (graphExpandedOverride !== null ? !graphExpandedOverride : isNarrowHost);
+  const graphToggleLabel = worldT(graphCollapsed ? "theWorld.drawer.missionGraphExpand" : "theWorld.drawer.missionGraphCollapse");
+
   return (
-    <WorldRealChatHost role={actor.role === "commodore" ? "commander" : actor.role} railScope={railScope}>
+    <WorldRealChatHost
+      role={actor.role === "commodore" ? "commander" : actor.role}
+      railScope={railScope}
+      scopeKey={`objective:${rootObjectiveId}`}
+      missionGraphCollapsed={renderGraph ? graphCollapsed : undefined}
+      onNarrowChange={setIsNarrowHost}
+    >
       <div className="world-objective-flow-body">
         {openLedgerId && ledgerRecord ? (
           <MemberLedger
@@ -1444,7 +1541,29 @@ function WorldObjectiveConversationHost({
               cards={cards}
               composer={composer}
               browserNotice={<BrowserActivityLines objectiveId={rootObjectiveId} />}
-              {...(renderGraph ? { renderMissionGraph: (direction, controls) => renderGraph(direction, controls, locale) } : {})}
+              {...(renderGraph
+                ? {
+                    renderMissionGraph: (direction, controls) =>
+                      renderGraph(
+                        direction,
+                        <span className="the-world-mission-dock-controls">
+                          {!graphCollapsed ? controls : null}
+                          <button
+                            type="button"
+                            className="the-world-mission-dock-toggle"
+                            data-testid="world-mission-graph-toggle"
+                            aria-expanded={!graphCollapsed}
+                            aria-label={graphToggleLabel}
+                            title={graphToggleLabel}
+                            onClick={() => setGraphExpandedOverride(graphCollapsed)}
+                          >
+                            <span aria-hidden="true">{graphCollapsed ? "▸" : "▾"}</span>
+                          </button>
+                        </span>,
+                        locale,
+                      ),
+                  }
+                : {})}
               {...(actions ? { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI } : {})}
             />
           </OpenUINavigationContext.Provider>
@@ -1702,7 +1821,7 @@ function WorldTaskforceConversationHost({
   );
 
   return (
-    <WorldRealChatHost role="taskforce" railScope={railScope}>
+    <WorldRealChatHost role="taskforce" railScope={railScope} scopeKey={`taskforce:${taskforceId}`}>
       <TaskforceBody
         key={taskforceId}
         id={taskforceId}

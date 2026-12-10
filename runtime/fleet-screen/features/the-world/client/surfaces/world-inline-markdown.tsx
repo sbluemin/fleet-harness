@@ -99,6 +99,24 @@ export function hasSafeHttpLink(text: string): boolean {
   return parseInlineMarkdownLinks(text).some((token) => token.kind === "link");
 }
 
+/**
+ * 한 줄 미리보기·3D 말풍선 등에 마크다운 기호(백틱·강조·링크 등)가 원시 문자 그대로 노출되지 않도록 평문화한다.
+ */
+export function stripInlineMarkdown(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/```[a-z0-9_-]*\s*([\s\S]*?)```/gi, "$1")
+    .replace(/`([^`\r\n]+)`/g, "$1")
+    .replace(/`+/g, "")
+    .replace(/!\[([^\]\r\n]*)\]\([^)\r\n]+\)/g, "$1")
+    .replace(/\[([^\]\r\n]+)\]\([^)\r\n]+\)/g, "$1")
+    .replace(/(\*\*|__|~~)([^*\r\n~_]+?)\1/g, "$2")
+    .replace(/(^|\s)[*_]([^*\r\n_]+?)[*_](?=\s|[.,;:!?)\]]|$)/g, "$1$2")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s+)/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export interface WorldInlineMarkdownProps {
   readonly text: string;
   readonly linkClassName?: string | undefined;
