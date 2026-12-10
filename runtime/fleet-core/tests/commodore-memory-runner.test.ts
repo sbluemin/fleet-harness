@@ -288,6 +288,15 @@ describe("commodore fleet-memory consolidation execution policy", () => {
                   if (!text.includes("tools: []") || !text.includes("inheritMcp: false") || !text.includes("subagent: false")) process.exit(2);
                   fs.writeFileSync(process.argv[2], profile);
                 }
+                if (method === "session/prompt") {
+                  process.stdout.write(JSON.stringify({
+                    jsonrpc: "2.0",
+                    method: "session/update",
+                    params: { sessionId: "iso-agy", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: '{"summary":"ok","actions":[]}' } } },
+                  }) + "\\n");
+                  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } }) + "\\n");
+                  return;
+                }
                 const result = method === "initialize"
                   ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { additionalDirectories: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } }
                   : { sessionId: "iso-agy", configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "medium" }] };
@@ -298,20 +307,44 @@ describe("commodore fleet-memory consolidation execution policy", () => {
         },
       },
     });
-    const agySession = await agyHost.createSession({
-      model: "antigravity--gemini-4-neon",
-      systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
-      continuation: "oneshot",
-      settlement: "result-required",
-      timeoutMs: 10_000,
-      maxTurns: 1,
-      autoMemoryEnabled: false,
-      tools: { builtins: [], custom: [] },
+    const agyCommDir = path.join(fakeHome, "comm-agy");
+    await fsp.mkdir(agyCommDir, { recursive: true });
+    const agyStore = createCommodoreStore({
+      dirOf: () => agyCommDir,
+      theatersOf: () => [{ path: fakeHome }],
+      theaterIdsOf: () => ["t1"],
+      emit: () => {},
     });
+    agyStore.memory.save("c-agy", {
+      branch: "lessons",
+      topic: "ci",
+      slug: "agy-item",
+      title: "Agy item",
+      description: "Desc",
+      why: "Why",
+      how: "How",
+      sources: [{ objectiveId: "obj-agy", title: "Obj Agy" }],
+    });
+    const agyCreateSpy = vi.spyOn(agyHost, "createSession");
+    const agyConsolidator = createCommodoreMemoryConsolidator({
+      store: agyStore,
+      isolatedAgent: agyHost,
+      board: () => null,
+      canRun: () => true,
+      isIdle: () => true,
+      resolveCoordinates: async () => ({ model: "antigravity--gemini-4-neon" }),
+    });
+    const agyStarted = agyConsolidator.requestManual("c-agy");
+    expect(agyStarted.status).toBe("started");
+    await vi.waitFor(() => expect(agyConsolidator.isRunning("c-agy")).toBe(false));
+    expect(agyCreateSpy).toHaveBeenCalledTimes(1);
+    expect(agyCreateSpy.mock.calls[0]![0].maxTurns).toBeUndefined();
+    expect(agyCreateSpy.mock.calls[0]![0].maxBudgetUsd).toBeUndefined();
+    expect(agyStore.memoryConsolidation.listRuns("c-agy").at(-1)).toMatchObject({ outcome: "ok" });
     const profilePath = await fsp.readFile(profileReceipt, "utf8");
     expect(profilePath).toContain(path.join(".agents", "agents", "fleet-isolated-"));
-    await agySession.dispose();
     await expect(fsp.stat(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
+    await agyConsolidator.dispose();
     await agyHost.dispose();
   });
 

@@ -812,7 +812,7 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           continuation: "oneshot",
           settlement: "result-required",
           timeoutMs,
-          maxTurns: 1,
+          // 도구 없는 단발(oneshot) 세션은 도구 반복이 없고 Antigravity가 turn.limits(maxTurns)를 거절하므로 limits를 넘기지 않는다.
           // 사령관과 정리 전용 세션 모두 SDK 자동 메모리는 항상 끈다.
           autoMemoryEnabled: false,
           tools: { builtins: [], custom: [] },
