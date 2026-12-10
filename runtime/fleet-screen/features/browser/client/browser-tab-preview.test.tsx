@@ -647,6 +647,35 @@ describe("BrowserTabPreviewCard", () => {
     expect(node.querySelector(".browser-tab-preview-placeholder")).toBeNull();
     expect(node.querySelector("canvas.browser-tab-preview-canvas")).not.toBeNull();
 
+    // Action -> null -> action transitions keep the same status pill mounted without flickering out.
+    const enT = getBrowserT("en");
+    const statusPill = node.querySelector<HTMLElement>(".browser-tab-preview-stage > .browser-tab-preview-status");
+    expect(statusPill).not.toBeNull();
+    expect(statusPill?.dataset.statusTone).toBe("active");
+    expect(statusPill?.querySelector(".browser-tab-preview-action")?.textContent).toBe(
+      formatBrowserPreviewAction("observe", enT),
+    );
+
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [{ ...tab1, action: null }] });
+    });
+    await flushMicrotasks(8);
+    expect(node.querySelector(".browser-tab-preview-stage > .browser-tab-preview-status")).toBe(statusPill);
+    expect(statusPill?.dataset.statusTone).toBe("active");
+    expect(statusPill?.querySelector(".browser-tab-preview-action")?.textContent).toBe(
+      formatBrowserPreviewAction(null, enT),
+    );
+
+    act(() => {
+      emitChannel("objective-use:state", { browserPreviews: [{ ...tab1, action: "navigate" }] });
+    });
+    await flushMicrotasks(8);
+    expect(node.querySelector(".browser-tab-preview-stage > .browser-tab-preview-status")).toBe(statusPill);
+    expect(statusPill?.dataset.statusTone).toBe("active");
+    expect(statusPill?.querySelector(".browser-tab-preview-action")?.textContent).toBe(
+      formatBrowserPreviewAction("navigate", enT),
+    );
+
     // Switch to Tab 2 via SSE while Tab 1 is active
     act(() => {
       emitChannel("objective-use:state", { browserPreviews: [tab2] });
@@ -694,14 +723,20 @@ describe("BrowserTabPreviewCard", () => {
       handoffReason: "2단계 인증 코드 입력",
     };
 
-    const request = vi.fn((path: string) => {
+    const tabSelectBodies: unknown[] = [];
+    const request = vi.fn((path: string, init?: RequestInit) => {
       if (path === "/api/v1/objective-use") {
         return Promise.resolve(new Response(JSON.stringify({ browserPreviews: [handoffPreview] }), { status: 200 }));
+      }
+      if (path === "/api/v1/browser/objectives/global/tabs" && init?.method === "POST") {
+        tabSelectBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve(new Response(JSON.stringify({ selected: true }), { status: 200 }));
       }
       return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
     });
 
-    const { managed } = setupManagedDesktop(request);
+    const { pages, managed } = setupManagedDesktop(request);
+    const selectSpaceSpy = vi.spyOn(pages!, "selectSpace");
     const node = mount(
       <ComputerScreenShareProvider managed={managed} connectionId="srv-local">
         <BrowserTabPreviewCard commodoreId={CMD_1} resolveActors={fixtureActors} />
@@ -716,16 +751,12 @@ describe("BrowserTabPreviewCard", () => {
     expect(pill.getAttribute("title")).toContain("2단계 인증 코드 입력");
 
     // Clicking the handoff pill itself opens the tab via browser-surface (same as ↗ button).
-    const openCalls: Array<{ spaceId: string; tabId: string }> = [];
-    const onOpen = vi.fn((event: Event) => {
-      const detail = (event as CustomEvent<{ spaceId?: string; tabId?: string }>).detail;
-      if (detail?.spaceId && detail?.tabId) openCalls.push({ spaceId: detail.spaceId, tabId: detail.tabId });
-    });
-    window.addEventListener("fleet:open-browser-tab", onOpen);
     act(() => {
       pill.click();
     });
-    window.removeEventListener("fleet:open-browser-tab", onOpen);
+    await flushMicrotasks();
+    expect(selectSpaceSpy).toHaveBeenCalledWith(expect.anything(), `commodore:${CMD_1}`);
+    expect(tabSelectBodies).toEqual([{ action: "select", tabId: "tab-handoff" }]);
 
     // Advance past expiry -> pill switches to .is-expired + Expired label.
     await act(async () => {
@@ -744,7 +775,6 @@ describe("BrowserTabPreviewCard", () => {
     document.removeEventListener("pointerdown", onDocPointerDown, true);
     expect(node.querySelector(".browser-tab-preview-card.is-maximized")).not.toBeNull();
     expect(onDocPointerDown).toHaveBeenCalledTimes(1);
-    expect(openCalls.length).toBeGreaterThanOrEqual(0);
   });
 
   it("renders independent canvases when two participants share one tab and keeps the surviving card live after either unmounts", async () => {
