@@ -1,9 +1,12 @@
 /* 폰의 「설정 › 사용량」 — 첨부 3 그룹형 둥근 카드와 헤어라인 구분선 문법.
    색은 모바일 토큰(--m-*) 우선이며, 바깥 여백은 .mobile-settings-detail이 소유한다. */
+/* .mobile-settings-detail은 열 정의 없는 grid라 item이 min-width:auto면 열이 내용의 min-content까지 넓어진다.
+   한 줄 고정 창 이름(.quota-m-meter-label)이 그 폭을 화면 밖으로 밀어내므로, 목록은 열 폭에 맞춰 줄고 이름이 말줄임된다. */
 .quota-m {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-width: 0;
 }
 
 .quota-m-note {
