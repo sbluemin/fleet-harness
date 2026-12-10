@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import {
@@ -43,7 +43,7 @@ import {
   windowLabel,
 } from "./quota-panel.js";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
-import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
+import { getQuotaToolbarSetting, setQuotaProviderOrder, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 
 /** 사용량 요약 — 데스크톱 사령관·지휘관 대화의 입력창 위 한 줄 오른쪽 끝에 선다. 평상시에는 공급자 글리프를 정밀 원형 링으로 감싸 공간을 줄이고,
  * 경고·위험 압박에 들어간 공급자만 캡슐 안에 2층 퍼센트를 상시 표출한다. 호버 시 공유 글라이딩 카드로
@@ -63,6 +63,10 @@ const HOVER_HANDOFF_GRACE_MS = 260;
 const HOVER_EXIT_UNMOUNT_MS = 180;
 const HOVER_GAP = 10;
 const HOVER_ARROW_INSET = 14;
+
+/** 레일 링 끌기 시작 임계값과 열 끝 여유. 이 거리 전에는 일반 클릭(상세 팝오버)으로 다룬다. */
+const RAIL_DRAG_THRESHOLD_PX = 5;
+const RAIL_DRAG_BOUND_SLACK_PX = 6;
 
 type T = Translate<QuotaMessageKey>;
 type RingSeverity = "normal" | "warning" | "critical";
@@ -89,7 +93,7 @@ export interface QuotaToolbarReading {
   readonly spendPercent?: number;
 }
 
-interface RingPresentation {
+export interface RingPresentation {
   readonly id: ProviderId;
   readonly provider: ProviderDto | undefined;
   readonly windows: readonly QuotaWindow[];
@@ -102,6 +106,8 @@ interface RingPresentation {
   /** 경고·위험 공급자 캡슐의 2층 퍼센트(최대 2줄). 평상시 링 ↔ 캡슐 전환 모션이 끊기지 않도록 읽을 수 있을 때 채워 둔다. */
   readonly pillLines: readonly PillLine[];
   readonly elevated: boolean;
+  /** 레일에서는 읽을 수 있는 모든 링이 평상시에도 퍼센트를 상시 표출한다(캡슐 바탕 강조는 `elevated`만 유지). */
+  readonly showPercent: boolean;
 }
 
 function readableWindows(id: ProviderId, provider: ProviderDto | undefined): readonly QuotaWindow[] {
@@ -110,6 +116,107 @@ function readableWindows(id: ProviderId, provider: ProviderDto | undefined): rea
   const windows = provider?.windows ?? [];
   const pools = windows.filter((window) => window.isAggregate !== true);
   return pools.length > 0 ? pools : windows;
+}
+
+/**
+ * 레일에서 보이는 공급자끼리의 상대 순서만 바꾼다.
+ * 숨긴 공급자는 전체 `providerOrder` 안의 원래 자리를 그대로 지킨다.
+ */
+export function reorderVisibleProviders(
+  order: readonly ProviderId[],
+  visibleIds: readonly ProviderId[],
+  sourceId: ProviderId,
+  targetIndex: number,
+): ProviderId[] {
+  const full = sanitizeProviderOrder(order);
+  const visibleSet = new Set(visibleIds);
+  const currentVisible = full.filter((id) => visibleSet.has(id));
+  const fromIndex = currentVisible.indexOf(sourceId);
+  if (fromIndex < 0 || currentVisible.length <= 1) return full;
+  const clampedTarget = Math.max(0, Math.min(currentVisible.length - 1, targetIndex));
+  if (clampedTarget === fromIndex) return full;
+  const reorderedVisible = currentVisible.slice();
+  reorderedVisible.splice(fromIndex, 1);
+  reorderedVisible.splice(clampedTarget, 0, sourceId);
+  let cursor = 0;
+  return full.map((id) => (visibleSet.has(id) ? reorderedVisible[cursor++]! : id));
+}
+
+interface RailDragSlot {
+  readonly id: ProviderId;
+  readonly top: number;
+  readonly height: number;
+  readonly centerY: number;
+}
+
+interface RailDragSession {
+  readonly pointerId: number;
+  readonly sourceId: ProviderId;
+  readonly fromIndex: number;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startScrollTop: number;
+  readonly scrollContainer: HTMLElement | null;
+  readonly slots: readonly RailDragSlot[];
+  readonly minDragY: number;
+  readonly maxDragY: number;
+  readonly dragging: boolean;
+  readonly dragY: number;
+  readonly targetIndex: number;
+}
+
+interface PendingFlip {
+  readonly tops: ReadonlyMap<ProviderId, number>;
+  readonly draggedId: ProviderId;
+}
+
+function computeDragTargetIndex(
+  slots: readonly RailDragSlot[],
+  fromIndex: number,
+  dragCenterY: number,
+): number {
+  let target = 0;
+  for (let index = 0; index < slots.length; index += 1) {
+    if (index === fromIndex) continue;
+    if (slots[index]!.centerY < dragCenterY) target += 1;
+  }
+  return target;
+}
+
+function computeSiblingShifts(
+  slots: readonly RailDragSlot[],
+  fromIndex: number,
+  targetIndex: number,
+): ReadonlyMap<ProviderId, number> {
+  const shifts = new Map<ProviderId, number>();
+  if (slots.length <= 1 || fromIndex === targetIndex) return shifts;
+  const preview = slots.slice();
+  const [moved] = preview.splice(fromIndex, 1);
+  if (!moved) return shifts;
+  preview.splice(targetIndex, 0, moved);
+  const gap = slots[1]!.top - (slots[0]!.top + slots[0]!.height);
+  let cursorY = slots[0]!.top;
+  for (const item of preview) {
+    if (item.id !== moved.id) {
+      const shift = cursorY - item.top;
+      if (Math.abs(shift) >= 0.5) shifts.set(item.id, shift);
+    }
+    cursorY += item.height + gap;
+  }
+  return shifts;
+}
+
+function prefersReducedMotion(element: HTMLElement | null): boolean {
+  const doc = element?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  if (doc?.documentElement.dataset.stateMotion === "stepped") return true;
+  const win = doc?.defaultView ?? (typeof window !== "undefined" ? window : null);
+  return typeof win?.matchMedia === "function" && win.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function dragTransformOf(dragY: number, reducedMotion: boolean): string {
+  return reducedMotion
+    ? `translate3d(0, ${dragY}px, 0)`
+    : `translate3d(0, ${dragY}px, 0) scale(1.04)`;
 }
 
 /** 고른 공급자마다 한 칸 — 사용자 순서를 따른다. 값이 없어도 칸은 선다(켜고 끈 것만 폭을 바꾼다). */
@@ -173,9 +280,10 @@ function pillLinesOf(reading: QuotaToolbarReading, readable: boolean): readonly 
   return [];
 }
 
-function ringPresentationOf(
+export function ringPresentationOf(
   reading: QuotaToolbarReading,
   data: QuotaSummaryDto | null,
+  placement: QuotaSummaryPlacement = "top",
 ): RingPresentation {
   const provider = providerDtoOf(data, reading.id);
   const loading = data === null;
@@ -192,6 +300,7 @@ function ringPresentationOf(
     : (percent !== null ? spendSeverity(percent) : "normal");
   const pillLines = pillLinesOf(reading, readable);
   const elevated = readable && severity !== "normal" && pillLines.length > 0;
+  const showPercent = elevated || (placement === "rail" && readable && pillLines.length > 0);
 
   return {
     id: reading.id,
@@ -205,6 +314,7 @@ function ringPresentationOf(
     severity,
     pillLines,
     elevated,
+    showPercent,
   };
 }
 
@@ -299,12 +409,30 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   } | null>(null);
 
   const summaryRef = useRef<HTMLElement | null>(null);
+  const ringRefs = useRef(new Map<ProviderId, HTMLButtonElement>());
   const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
   const showTimerRef = useRef<number | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const hiddenAtRef = useRef(0);
   const visibleRef = useRef(false);
   visibleRef.current = cardState?.visible === true;
+
+  const [dragSession, setDragSession] = useState<RailDragSession | null>(null);
+  const dragSessionRef = useRef<RailDragSession | null>(null);
+  const detachDragListenersRef = useRef<(() => void) | null>(null);
+  const pendingFlipRef = useRef<PendingFlip | null>(null);
+  const flipFrameRef = useRef<number | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  const escapedPointerCleanupRef = useRef<(() => void) | null>(null);
+
+  const readings = loaded ? toolbarReadings(snapshot.data, shown, providerOrder) : [];
+  const visibleIds = readings.map((reading) => reading.id);
+  const orderKey = visibleIds.join(",");
+  const providerOrderRef = useRef(providerOrder);
+  providerOrderRef.current = providerOrder;
+  const visibleIdsRef = useRef<readonly ProviderId[]>(visibleIds);
+  visibleIdsRef.current = visibleIds;
 
   const popoverId = useId();
   const hoverCardId = useId();
@@ -394,13 +522,189 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
 
   useEffect(() => () => clearHoverTimers(), [clearHoverTimers]);
 
+  const clearSuppressClick = useCallback(() => {
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+    if (escapedPointerCleanupRef.current !== null) {
+      escapedPointerCleanupRef.current();
+      escapedPointerCleanupRef.current = null;
+    }
+    suppressClickRef.current = false;
+  }, []);
+
+  const armSuppressClick = useCallback((waitForPointerId?: number) => {
+    clearSuppressClick();
+    suppressClickRef.current = true;
+    const scheduleRelease = () => {
+      if (suppressClickTimerRef.current !== null) window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressClickTimerRef.current = null;
+        suppressClickRef.current = false;
+      }, 0);
+    };
+    if (waitForPointerId === undefined) {
+      scheduleRelease();
+      return;
+    }
+    // Escape로 끌기를 취소한 뒤 아직 버튼을 누르고 있으면, 그 포인터가 떨어질 때까지 클릭 누출을 막는다.
+    const cleanup = () => {
+      window.removeEventListener("pointerup", onDone, true);
+      window.removeEventListener("pointercancel", onDone, true);
+      window.removeEventListener("blur", onBlur);
+      escapedPointerCleanupRef.current = null;
+    };
+    const onDone = (event: PointerEvent) => {
+      if (event.pointerId !== waitForPointerId) return;
+      cleanup();
+      scheduleRelease();
+    };
+    const onBlur = () => {
+      cleanup();
+      suppressClickRef.current = false;
+    };
+    window.addEventListener("pointerup", onDone, true);
+    window.addEventListener("pointercancel", onDone, true);
+    window.addEventListener("blur", onBlur);
+    escapedPointerCleanupRef.current = cleanup;
+  }, [clearSuppressClick]);
+
+  const cancelInFlightFlip = useCallback(() => {
+    const win = getOwnerWindow(summaryRef.current) ?? window;
+    if (flipFrameRef.current !== null) {
+      win.cancelAnimationFrame(flipFrameRef.current);
+      flipFrameRef.current = null;
+    }
+    pendingFlipRef.current = null;
+    for (const node of ringRefs.current.values()) {
+      node.style.transition = "";
+      node.style.transform = "";
+    }
+  }, []);
+
+  const releaseDragCapture = useCallback((sourceId: ProviderId, pointerId: number) => {
+    const node = ringRefs.current.get(sourceId);
+    if (!node || typeof node.hasPointerCapture !== "function") return;
+    try {
+      if (node.hasPointerCapture(pointerId)) node.releasePointerCapture(pointerId);
+    } catch {
+      /* 이미 해제된 캡처는 무시한다. */
+    }
+  }, []);
+
+  const detachDragListeners = useCallback(() => {
+    if (detachDragListenersRef.current !== null) {
+      detachDragListenersRef.current();
+      detachDragListenersRef.current = null;
+    }
+  }, []);
+
+  const finishRailDrag = useCallback((commit: boolean, viaEscape: boolean) => {
+    const snap = dragSessionRef.current;
+    detachDragListeners();
+    if (snap === null) return;
+    releaseDragCapture(snap.sourceId, snap.pointerId);
+    if (snap.dragging) {
+      const tops = new Map<ProviderId, number>();
+      for (const [id, node] of ringRefs.current) {
+        tops.set(id, node.getBoundingClientRect().top);
+      }
+      pendingFlipRef.current = { tops, draggedId: snap.sourceId };
+      armSuppressClick(viaEscape ? snap.pointerId : undefined);
+    }
+    dragSessionRef.current = null;
+    setDragSession(null);
+    if (commit && snap.dragging && snap.targetIndex !== snap.fromIndex) {
+      const nextOrder = reorderVisibleProviders(
+        providerOrderRef.current,
+        visibleIdsRef.current,
+        snap.sourceId,
+        snap.targetIndex,
+      );
+      void setQuotaProviderOrder(nextOrder);
+    }
+  }, [detachDragListeners, releaseDragCapture, armSuppressClick]);
+
+  useEffect(() => () => {
+    detachDragListeners();
+    clearSuppressClick();
+    cancelInFlightFlip();
+  }, [detachDragListeners, clearSuppressClick, cancelInFlightFlip]);
+
+  // 끌기 중 공급자 구성이나 배치가 바뀌면 끌기를 안전하게 접는다.
+  useEffect(() => {
+    const current = dragSessionRef.current;
+    if (current === null) return;
+    const slotsOrderKey = current.slots.map((slot) => slot.id).join(",");
+    if (!inRail || open || visibleIdsRef.current.length <= 1 || slotsOrderKey !== orderKey) {
+      detachDragListeners();
+      releaseDragCapture(current.sourceId, current.pointerId);
+      const node = ringRefs.current.get(current.sourceId);
+      if (node) node.style.transform = "";
+      dragSessionRef.current = null;
+      setDragSession(null);
+    }
+  }, [inRail, open, orderKey, detachDragListeners, releaseDragCapture]);
+
+  // 놓기·취소 직후 DOM 재배치에서 이웃 링이 역방향으로 튀지 않게 잡고, 남은 거리만 FLIP으로 안착시킨다.
+  useLayoutEffect(() => {
+    const pending = pendingFlipRef.current;
+    if (pending === null) return;
+    pendingFlipRef.current = null;
+    const win = getOwnerWindow(summaryRef.current);
+    if (flipFrameRef.current !== null && win) {
+      win.cancelAnimationFrame(flipFrameRef.current);
+      flipFrameRef.current = null;
+    }
+    const reduced = prefersReducedMotion(summaryRef.current);
+    const nodes: HTMLButtonElement[] = [];
+    const inverted: Array<{ readonly node: HTMLButtonElement; readonly transform: string }> = [];
+    for (const [id] of pending.tops) {
+      const node = ringRefs.current.get(id);
+      if (!node) continue;
+      nodes.push(node);
+      node.style.transition = "none";
+      node.style.transform = "";
+    }
+    for (const [id, prevTop] of pending.tops) {
+      const node = ringRefs.current.get(id);
+      if (!node) continue;
+      const deltaY = prevTop - node.getBoundingClientRect().top;
+      if (reduced) continue;
+      if (id === pending.draggedId) {
+        inverted.push({ node, transform: `translate3d(0, ${deltaY}px, 0) scale(1.04)` });
+      } else if (Math.abs(deltaY) >= 0.5) {
+        inverted.push({ node, transform: `translate3d(0, ${deltaY}px, 0)` });
+      }
+    }
+    if (inverted.length > 0) {
+      for (const { node, transform } of inverted) {
+        node.style.transform = transform;
+      }
+      summaryRef.current?.getBoundingClientRect();
+    }
+    const release = () => {
+      flipFrameRef.current = null;
+      for (const node of nodes) {
+        if (!node.isConnected) continue;
+        node.style.transition = "";
+        node.style.transform = "";
+      }
+    };
+    if (win && typeof win.requestAnimationFrame === "function") {
+      flipFrameRef.current = win.requestAnimationFrame(release);
+    } else {
+      release();
+    }
+  }, [dragSession, orderKey]);
+
   // 저장값을 읽기 전에는 그리지 않는다 — 전부(기본)로 그렸다가 저장된 선택으로 줄어드는 깜빡임을 막는다.
   if (!loaded) return null;
   const locale = currentLocale();
   const t = getT(locale, mobile);
   // 저장된 선호는 그대로 두고, 지원하는 공급자만 표시한다.
   const glyphOnly = shown.length === 0;
-  const readings = toolbarReadings(snapshot.data, shown, providerOrder);
 
   const togglePopoverFor = (providerId: ProviderId | null, trigger: HTMLButtonElement | null) => {
     hideHover(true);
@@ -415,6 +719,117 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
     });
   };
 
+  const beginRailDrag = (event: ReactPointerEvent<HTMLButtonElement>, sourceId: ProviderId) => {
+    hideHover(true);
+    clearSuppressClick();
+    if (!inRail || open || !event.isPrimary || event.button !== 0) return;
+    if (visibleIds.length <= 1) return;
+    const fromIndex = visibleIds.indexOf(sourceId);
+    if (fromIndex < 0) return;
+    cancelInFlightFlip();
+    const slots: RailDragSlot[] = [];
+    for (const id of visibleIds) {
+      const node = ringRefs.current.get(id);
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      slots.push({ id, top: rect.top, height: rect.height, centerY: rect.top + rect.height / 2 });
+    }
+    const first = slots[0]!;
+    const last = slots[slots.length - 1]!;
+    const dragged = slots[fromIndex]!;
+    const scrollContainer = summaryRef.current?.closest<HTMLElement>(".context-rail-stack") ?? null;
+    detachDragListeners();
+    const pointerId = event.pointerId;
+    dragSessionRef.current = {
+      pointerId,
+      sourceId,
+      fromIndex,
+      startX: event.clientX,
+      startY: event.clientY,
+      startScrollTop: scrollContainer?.scrollTop ?? 0,
+      scrollContainer,
+      slots,
+      minDragY: first.top - dragged.top - RAIL_DRAG_BOUND_SLACK_PX,
+      maxDragY: (last.top + last.height) - (dragged.top + dragged.height) + RAIL_DRAG_BOUND_SLACK_PX,
+      dragging: false,
+      dragY: 0,
+      targetIndex: fromIndex,
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      const current = dragSessionRef.current;
+      if (current === null) return;
+      if (moveEvent.pointerType === "mouse" && moveEvent.buttons === 0) {
+        finishRailDrag(false, false);
+        return;
+      }
+      if (!current.dragging) {
+        const distance = Math.hypot(moveEvent.clientX - current.startX, moveEvent.clientY - current.startY);
+        if (distance < RAIL_DRAG_THRESHOLD_PX) return;
+        hideHover(true);
+        const dragNode = ringRefs.current.get(current.sourceId);
+        if (dragNode && typeof dragNode.setPointerCapture === "function") {
+          try {
+            dragNode.setPointerCapture(moveEvent.pointerId);
+          } catch {
+            /* 합성 포인터 등 캡처 미지원 환경에서도 window 리스너로 이어간다. */
+          }
+        }
+      }
+      moveEvent.preventDefault();
+      const scrollDelta = current.scrollContainer ? current.scrollContainer.scrollTop - current.startScrollTop : 0;
+      const rawDeltaY = (moveEvent.clientY - current.startY) + scrollDelta;
+      const dragY = Math.max(current.minDragY, Math.min(current.maxDragY, rawDeltaY));
+      const dragCenterY = current.slots[current.fromIndex]!.centerY + rawDeltaY;
+      const targetIndex = computeDragTargetIndex(current.slots, current.fromIndex, dragCenterY);
+      const next: RailDragSession = { ...current, dragging: true, dragY, targetIndex };
+      dragSessionRef.current = next;
+      const dragNode = ringRefs.current.get(current.sourceId);
+      if (dragNode) {
+        dragNode.style.transform = dragTransformOf(dragY, prefersReducedMotion(summaryRef.current));
+      }
+      if (!current.dragging || targetIndex !== current.targetIndex) {
+        setDragSession(next);
+      }
+    };
+    const onPointerUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      finishRailDrag(true, false);
+    };
+    const onPointerCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      finishRailDrag(false, false);
+    };
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key !== "Escape" || dragSessionRef.current?.dragging !== true) return;
+      keyEvent.preventDefault();
+      keyEvent.stopPropagation();
+      finishRailDrag(false, true);
+    };
+    const onBlur = () => finishRailDrag(false, false);
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    detachDragListenersRef.current = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  };
+
+  const reordering = dragSession?.dragging === true;
+  const reorderableRail = inRail && visibleIds.length > 1;
+  const siblingShifts = reordering
+    ? computeSiblingShifts(dragSession.slots, dragSession.fromIndex, dragSession.targetIndex)
+    : null;
+  const reducedMotion = reordering ? prefersReducedMotion(summaryRef.current) : false;
+
   const fullSummaryLabel = glyphOnly
     ? t("quota.panel.title")
     : snapshot.data === null
@@ -427,7 +842,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
 
   const presentations = readings.map((reading) => ({
     reading,
-    ring: ringPresentationOf(reading, snapshot.data),
+    ring: ringPresentationOf(reading, snapshot.data, placement),
   }));
   const peakEntry = presentations
     .filter(({ ring }) => !ring.disconnected && !ring.loading && ring.percent !== null)
@@ -507,48 +922,71 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
       ) : (
         <div
           ref={(node) => { summaryRef.current = node; }}
-          className={`quota-toolbar-summary${placementClass}${hoveredId !== null ? " is-hovering" : ""}${open ? " is-open" : ""}`}
+          className={`quota-toolbar-summary${placementClass}${reorderableRail ? " quota-toolbar-summary--reorderable" : ""}${reordering ? " is-reordering" : ""}${hoveredId !== null ? " is-hovering" : ""}${open ? " is-open" : ""}`}
           role="group"
           aria-label={t("quota.toolbar.group")}
           onPointerLeave={() => {
+            if (dragSessionRef.current !== null) return;
             if (hoveredId !== null || cardState !== null) hideHover(false);
           }}
         >
           {presentations.map(({ reading, ring }, index) => {
             const ariaLabel = readingAriaLabel(reading, snapshot.data, mobile, t);
             const hovered = hoveredId === reading.id;
+            const isDragging = reordering && dragSession.sourceId === reading.id;
+            const shiftY = !isDragging ? siblingShifts?.get(reading.id) : undefined;
+            const ringStyle: CSSProperties | undefined = isDragging
+              ? { transform: dragTransformOf(dragSessionRef.current?.dragY ?? dragSession.dragY, reducedMotion) }
+              : shiftY !== undefined
+                ? { transform: `translate3d(0, ${shiftY}px, 0)` }
+                : undefined;
             const ringClassName = [
               "quota-toolbar-summary__ring",
               ring.elevated ? "quota-toolbar-summary__ring--elevated" : "",
+              ring.showPercent && !ring.elevated ? "quota-toolbar-summary__ring--percent" : "",
               ring.disconnected || ring.loading ? "quota-toolbar-summary__ring--muted" : "",
               ring.stale ? "quota-toolbar-summary__ring--stale" : "",
               hovered ? "is-hovered" : "",
+              isDragging ? "is-dragging" : "",
             ].filter(Boolean).join(" ");
             return (
               <Fragment key={reading.id}>
               {inRail && index > 0 ? <hr className="quota-toolbar-summary__divider" aria-hidden="true" /> : null}
               <button
+                ref={(node) => {
+                  if (node) ringRefs.current.set(reading.id, node);
+                  else ringRefs.current.delete(reading.id);
+                }}
                 type="button"
                 data-provider={reading.id}
                 className={ringClassName}
+                style={ringStyle}
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 aria-controls={open ? popoverId : undefined}
                 aria-describedby={cardState?.visible && cardState.providerId === reading.id ? hoverCardId : undefined}
                 aria-label={ariaLabel}
                 onPointerEnter={(event) => {
-                  if (event.pointerType === "touch") return;
+                  if (event.pointerType === "touch" || dragSessionRef.current !== null) return;
                   requestHover(reading.id, event.currentTarget, false);
                 }}
-                onPointerDown={() => hideHover(true)}
+                onPointerDown={(event) => beginRailDrag(event, reading.id)}
                 onFocus={(event) => {
-                  if (!event.currentTarget.matches(":focus-visible")) return;
+                  if (dragSessionRef.current !== null || !event.currentTarget.matches(":focus-visible")) return;
                   requestHover(reading.id, event.currentTarget, true);
                 }}
                 onBlur={() => {
                   if (hoveredId === reading.id) hideHover(false);
                 }}
-                onClick={(event) => togglePopoverFor(reading.id, event.currentTarget)}
+                onClick={(event) => {
+                  if (suppressClickRef.current) {
+                    clearSuppressClick();
+                    event.preventDefault();
+                    event.stopPropagation();
+                    return;
+                  }
+                  togglePopoverFor(reading.id, event.currentTarget);
+                }}
               >
                 {renderDial(reading.id, ring)}
                 <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">

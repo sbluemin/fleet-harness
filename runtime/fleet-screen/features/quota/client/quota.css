@@ -672,10 +672,58 @@
 .quota-toolbar-summary--rail {
   flex-direction: column;
   gap: 0;
+  width: 100%;
   height: auto;
   padding: 2px 0;
 }
 .quota-toolbar-summary--rail.is-open { background: none; }
+/* 레일 폭(--context-rail-chip-width: 58px) 안에서 3자리(100%)·2줄 %도 잘리지 않고 링 열이 곧게 서게 폭을 조인다. */
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring {
+  max-width: 100%;
+}
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--percent,
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--elevated {
+  padding: 0 4px 0 1px;
+}
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--percent .quota-toolbar-summary__pill-slot,
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--elevated .quota-toolbar-summary__pill-slot {
+  margin-left: 3px;
+}
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--percent .quota-toolbar-summary__pill-lines,
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--elevated .quota-toolbar-summary__pill-lines {
+  min-width: 24px;
+}
+/* 레일 링이 2개 이상이면 링 자체를 끌어 순서를 바꿀 수 있다(별도 손잡이·안내 요소 없음). */
+.quota-toolbar-summary--rail.quota-toolbar-summary--reorderable .quota-toolbar-summary__ring {
+  cursor: grab;
+  user-select: none;
+}
+.quota-toolbar-summary--rail.is-reordering {
+  cursor: grabbing;
+}
+.quota-toolbar-summary--rail.is-reordering .quota-toolbar-summary__divider {
+  pointer-events: none;
+}
+.quota-toolbar-summary--rail.is-reordering .quota-toolbar-summary__ring:active {
+  transform: none;
+}
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring.is-dragging {
+  z-index: 2;
+  cursor: grabbing;
+  background: var(--wash-selected);
+  box-shadow: var(--gauge-face-lift);
+  opacity: 1;
+  transition:
+    background var(--duration-fast) var(--ease-glide),
+    box-shadow var(--duration-fast) var(--ease-glide),
+    opacity var(--duration-fast) var(--ease-glide);
+}
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring--elevated.is-dragging {
+  background: color-mix(in oklch, var(--text-primary) 12%, transparent);
+}
+.quota-toolbar-summary--rail .quota-toolbar-summary__ring.is-dragging .quota-toolbar-summary__dial {
+  transform: none;
+}
 .quota-toolbar-summary__divider {
   flex: none;
   width: 20px;
@@ -847,10 +895,15 @@
   opacity: 0.72;
 }
 
-.quota-toolbar-summary__ring.is-hovered,
-.quota-toolbar-summary__ring:hover {
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring.is-hovered,
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring:hover {
   background: var(--wash-hover);
   opacity: 1;
+}
+
+/* 평상 링이 레일에서 퍼센트를 상시 표출할 때 — 경고·위험 캡슐 바탕 없이 수치만 펼친다. */
+.quota-toolbar-summary__ring--percent {
+  padding: 0 5px 0 1px;
 }
 
 /* 경고·위험 공급자는 호버 탄성 없이 중립 캡슐 안에 2층 퍼센트를 상시 표출한다. */
@@ -859,8 +912,8 @@
   background: var(--wash-selected);
 }
 
-.quota-toolbar-summary__ring--elevated.is-hovered,
-.quota-toolbar-summary__ring--elevated:hover {
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring--elevated.is-hovered,
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring--elevated:hover {
   background: color-mix(in oklch, var(--text-primary) 12%, transparent);
 }
 
@@ -874,13 +927,15 @@
   transition: transform var(--duration-base) var(--ease-spring);
 }
 
-.quota-toolbar-summary__ring.is-hovered .quota-toolbar-summary__dial,
-.quota-toolbar-summary__ring:hover .quota-toolbar-summary__dial {
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring.is-hovered .quota-toolbar-summary__dial,
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring:hover .quota-toolbar-summary__dial {
   transform: scale(1.07);
 }
 
-.quota-toolbar-summary__ring--elevated.is-hovered .quota-toolbar-summary__dial,
-.quota-toolbar-summary__ring--elevated:hover .quota-toolbar-summary__dial {
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring--elevated.is-hovered .quota-toolbar-summary__dial,
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring--elevated:hover .quota-toolbar-summary__dial,
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring--percent.is-hovered .quota-toolbar-summary__dial,
+.quota-toolbar-summary:not(.is-reordering) .quota-toolbar-summary__ring--percent:hover .quota-toolbar-summary__dial {
   transform: scale(1.03);
 }
 
@@ -985,7 +1040,8 @@
     opacity var(--duration-fast) var(--ease-glide);
 }
 
-.quota-toolbar-summary__ring--elevated .quota-toolbar-summary__pill-slot {
+.quota-toolbar-summary__ring--elevated .quota-toolbar-summary__pill-slot,
+.quota-toolbar-summary__ring--percent .quota-toolbar-summary__pill-slot {
   grid-template-columns: 1fr;
   margin-left: 3.5px;
   opacity: 1;
@@ -1307,6 +1363,8 @@
   .quota-connect-card::before,
   .quota-toolbar-summary,
   .quota-toolbar-summary__ring,
+  .quota-toolbar-summary--rail .quota-toolbar-summary__ring,
+  .quota-toolbar-summary--rail .quota-toolbar-summary__ring.is-dragging,
   .quota-toolbar-summary__dial,
   .quota-toolbar-summary__pill-slot,
   .quota-toolbar-summary__track,
@@ -1317,6 +1375,12 @@
   .quota-hover-card__arrow {
     transition: none;
   }
+}
+
+/* Console '동작 줄이기' 설정(:root[data-state-motion="stepped"])에서도 레일 링 재배열 미끄러짐을 끈다. */
+:root[data-state-motion="stepped"] .quota-toolbar-summary--rail .quota-toolbar-summary__ring,
+:root[data-state-motion="stepped"] .quota-toolbar-summary--rail .quota-toolbar-summary__ring.is-dragging {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

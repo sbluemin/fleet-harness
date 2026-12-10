@@ -586,6 +586,10 @@
 .the-world-root .the-world-real-chat-host .quota-toolbar-summary__divider {
   border-top-color: var(--world-hud-sep, var(--wdc-border-subtle));
 }
+/* 더 월드 드로어(낮·노을·밤)에서 레일 평상 쿼터 링의 %가 콘솔 전역 테마와 어긋나지 않게 드로어 잉크를 따른다. */
+.the-world-root .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__pct--normal {
+  color: var(--wdc-ink-muted);
+}
 
 .the-world-root .the-world-real-chat-host .context-rail-chip {
   --context-rail-ink: var(--wdc-ink-strong);
@@ -1779,6 +1783,14 @@
   box-shadow:
     inset 0 0 0 1px var(--wdc-glass-active-border),
     inset 0 1px 0 var(--wdc-highlight);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__ring.is-dragging {
+  background: oklch(100% 0 none / 96%);
+  box-shadow:
+    inset 0 0 0 1px var(--wdc-glass-active-border),
+    inset 0 1px 0 var(--wdc-highlight),
+    var(--wdc-hud-shadow);
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__track {
