@@ -393,24 +393,26 @@ export function createChristmasDecorations(
       });
       b.addTorus(matMatte, [x, y, z + 0.02 * scale], [0.54 * scale, 0.62 * scale, 0.54 * scale], [Math.PI * 0.5, 0, 0], {
         color: 0x2d7a49,
+        receiveShadow: true,
       });
       // 상단 리본 매듭 + 양쪽 꼬리
       b.addBox(matMatte, [x, y + 0.28 * scale, z + 0.05 * scale], [0.22 * scale, 0.11 * scale, 0.07 * scale], undefined, {
         color: accentHex,
+        receiveShadow: true,
       });
       b.addBox(
         matMatte,
         [x - 0.07 * scale, y + 0.16 * scale, z + 0.05 * scale],
         [0.06 * scale, 0.20 * scale, 0.04 * scale],
         [0, 0, 0.28],
-        { color: accentHex },
+        { color: accentHex, receiveShadow: true },
       );
       b.addBox(
         matMatte,
         [x + 0.07 * scale, y + 0.16 * scale, z + 0.05 * scale],
         [0.06 * scale, 0.20 * scale, 0.04 * scale],
         [0, 0, -0.28],
-        { color: accentHex },
+        { color: accentHex, receiveShadow: true },
       );
       // 금빛·붉은 방울 장식 6개
       for (let bi = 0; bi < 6; bi += 1) {
@@ -457,17 +459,21 @@ export function createChristmasDecorations(
         const rw = Math.max(0.06, Math.min(width, depth) * 0.20);
         b.addBox(matMatte, [0, height * 0.51, 0], [width * 1.09, height * 1.01, rw], undefined, {
           color: ribbonHex,
+          receiveShadow: true,
         });
         b.addBox(matMatte, [0, height * 0.51, 0], [rw, height * 1.01, depth * 1.09], undefined, {
           color: ribbonHex,
+          receiveShadow: true,
         });
         // 상단 리본 매듭
         const bowS = Math.max(0.11, Math.min(width, depth) * 0.34);
         b.addSphere(matMatte, [-bowS * 0.42, height + bowS * 0.28, 0], [bowS, bowS * 0.62, bowS * 0.68], [0, 0, 0.25], {
           color: ribbonHex,
+          receiveShadow: true,
         });
         b.addSphere(matMatte, [bowS * 0.42, height + bowS * 0.28, 0], [bowS, bowS * 0.62, bowS * 0.68], [0, 0, -0.25], {
           color: ribbonHex,
+          receiveShadow: true,
         });
       });
       giftCount += 1;
@@ -533,28 +539,41 @@ export function createChristmasDecorations(
           color: accentHex,
           receiveShadow: true,
         });
-        b.addTorus(matMatte, [0, 0.08, 0], [2.35, 0.24, 2.35], undefined, { color: 0xf4d26b });
+        b.addTorus(matMatte, [0, 0.08, 0], [2.35, 0.24, 2.35], undefined, { color: 0xf4d26b, receiveShadow: true });
 
-        // 원목 기둥 (히어로 트리는 그림자 투사)
-        b.addCylinder(matMatte, [0, 0.62, 0], [0.56, 1.24, 0.56], undefined, {
-          tapered: true,
+        // 원목 기둥 (단일 cylinder 버킷 공유)
+        b.addCylinder(matMatte, [0, 0.62, 0], [0.54, 1.24, 0.54], undefined, {
           color: 0x5c3a21,
-          castShadow: isHero,
           receiveShadow: true,
         });
 
-        // 4단 전나무 수관 + 각 단 눈 덮임 레이어
+        // 4단 전나무 수관 + 각 단 눈 덮임 레이어 (단일 cone 버킷 공유, 그림자 투사)
         const tiers: readonly { readonly y: number; readonly r: number; readonly h: number; readonly hex: number }[] = [
           { y: 1.72, r: 2.95, h: 1.85, hex: 0x1b5e36 },
           { y: 2.86, r: 2.38, h: 1.65, hex: 0x206b3d },
           { y: 3.88, r: 1.76, h: 1.44, hex: 0x247544 },
           { y: 4.74, r: 1.12, h: 1.16, hex: 0x2a804b },
         ];
+        const surfaceRadiusAt = (y: number): number => {
+          let maxR = 0.16;
+          for (let ti = 0; ti < tiers.length; ti += 1) {
+            const tier = tiers[ti]!;
+            const bottom = tier.y - tier.h * 0.5;
+            const top = tier.y + tier.h * 0.5;
+            if (y >= bottom && y <= top) {
+              const frac = (y - bottom) / tier.h;
+              const rad = tier.r * 0.5 * (1 - frac);
+              if (rad > maxR) maxR = rad;
+            }
+          }
+          return maxR;
+        };
+
         for (let ti = 0; ti < tiers.length; ti += 1) {
           const tier = tiers[ti]!;
           b.addCone(matMatte, [0, tier.y, 0], [tier.r, tier.h, tier.r], [0, ti * 0.42, 0], {
             color: tier.hex,
-            castShadow: isHero,
+            castShadow: true,
             receiveShadow: true,
           });
           // 눈 쌓인 상단 캡 (각 단 윗면 하얀 눈 덮임)
@@ -563,34 +582,34 @@ export function createChristmasDecorations(
             [0, tier.y + tier.h * 0.22, 0],
             [tier.r * 0.66, tier.h * 0.54, tier.r * 0.66],
             [0, ti * 0.42 + 0.2, 0],
-            { color: 0xf1f6fc, receiveShadow: true },
+            { color: 0xf1f6fc, castShadow: true, receiveShadow: true },
           );
         }
 
         // 꼭대기 8각 금빛 별 탑퍼 (교차 Octahedron 2개)
-        const starY = 5.46;
-        b.addOctahedron(matStar, [0, starY, 0], [0.58, 0.58, 0.22], [0, 0, 0], { color: 0xffe484 });
-        b.addOctahedron(matStar, [0, starY, 0], [0.46, 0.46, 0.22], [0, 0, Math.PI * 0.25], { color: 0xfff0aa });
+        const starY = 5.44;
+        b.addOctahedron(matStar, [0, starY, 0], [0.62, 0.62, 0.22], [0, 0, 0], { color: 0xffe484 });
+        b.addOctahedron(matStar, [0, starY, 0], [0.48, 0.48, 0.22], [0, 0, Math.PI * 0.25], { color: 0xfff0aa });
 
-        // 나선형 꼬마전구 + 빛나는 오너먼트 방울
+        // 나선형 꼬마전구 + 빛나는 오너먼트 방울 (각 단 콘 외곽 표면에 정확히 밀착)
         const spiralTurns = isHero ? 4.4 : 3.2;
-        const bulbSteps = isHero ? 38 : 18;
+        const bulbSteps = isHero ? 40 : 18;
         for (let bi = 0; bi < bulbSteps; bi += 1) {
           const t = bi / Math.max(1, bulbSteps - 1);
-          const y = 1.05 + t * 3.92;
-          const r = (1.42 * (1 - t) + 0.16) * 1.03;
+          const y = 0.96 + t * 3.96;
+          const r = surfaceRadiusAt(y) + 0.04;
           const ang = t * Math.PI * 2 * spiralTurns;
           const bx = Math.cos(ang) * r;
           const bz = Math.sin(ang) * r;
           const bColor = BULB_PALETTE[(seed + bi) % BULB_PALETTE.length]!;
-          addBulb([bx, y, bz], isHero ? 0.11 : 0.12, bColor, seed + bi);
+          addBulb([bx, y, bz], isHero ? 0.115 : 0.12, bColor, seed + bi);
         }
 
         const ornamentCount = isHero ? 26 : 12;
         for (let oi = 0; oi < ornamentCount; oi += 1) {
-          const t = (oi + 0.4) / ornamentCount;
-          const y = 1.12 + t * 3.72;
-          const r = (1.38 * (1 - t) + 0.18) * 1.02;
+          const t = (oi + 0.35) / ornamentCount;
+          const y = 1.02 + t * 3.82;
+          const r = surfaceRadiusAt(y) + 0.05;
           const ang = oi * 2.39996 + seed * 0.7; // golden angle 분포
           const ox = Math.cos(ang) * r;
           const oz = Math.sin(ang) * r;
@@ -660,33 +679,71 @@ export function createChristmasDecorations(
         });
 
         // 목도리 링 + 늘어진 끝자락
-        b.addTorus(matMatte, [0, 1.15, 0], [0.48, 0.82, 0.48], undefined, { color: scarfHex });
-        b.addBox(matMatte, [0.16, 0.98, 0.24], [0.11, 0.30, 0.06], [0.12, 0, -0.18], { color: scarfHex });
+        b.addTorus(matMatte, [0, 1.15, 0], [0.48, 0.82, 0.48], undefined, { color: scarfHex, receiveShadow: true });
+        b.addBox(matMatte, [0.16, 0.98, 0.24], [0.11, 0.30, 0.06], [0.12, 0, -0.18], {
+          color: scarfHex,
+          receiveShadow: true,
+        });
 
         // 당근 코 (+Z 정면)
-        b.addCone(matMatte, [0, 1.36, 0.29], [0.09, 0.26, 0.09], [Math.PI * 0.5, 0, 0], { color: 0xf07524 });
+        b.addCone(matMatte, [0, 1.36, 0.29], [0.09, 0.26, 0.09], [Math.PI * 0.5, 0, 0], {
+          color: 0xf07524,
+          castShadow: true,
+          receiveShadow: true,
+        });
 
         // 석탄 눈 2개 + 가슴 단추 3개
         for (const ex of [-0.09, 0.09]) {
-          b.addSphere(matMatte, [ex, 1.43, 0.19], [0.055, 0.055, 0.055], undefined, { color: 0x1e242b });
+          b.addSphere(matMatte, [ex, 1.43, 0.19], [0.055, 0.055, 0.055], undefined, {
+            color: 0x1e242b,
+            receiveShadow: true,
+          });
         }
         for (const by of [0.80, 0.94, 1.06]) {
-          b.addSphere(matMatte, [0, by, 0.30], [0.055, 0.055, 0.055], undefined, { color: 0x1e242b });
+          b.addSphere(matMatte, [0, by, 0.30], [0.055, 0.055, 0.055], undefined, {
+            color: 0x1e242b,
+            receiveShadow: true,
+          });
         }
 
         // 나뭇가지 양팔
-        b.addCylinder(matMatte, [-0.42, 0.98, 0.04], [0.045, 0.56, 0.045], [0, 0, 1.08], { color: 0x5c3c24 });
-        b.addCylinder(matMatte, [0.42, 0.98, 0.04], [0.045, 0.56, 0.045], [0, 0, -1.08], { color: 0x5c3c24 });
+        b.addCylinder(matMatte, [-0.42, 0.98, 0.04], [0.045, 0.56, 0.045], [0, 0, 1.08], {
+          color: 0x5c3c24,
+          receiveShadow: true,
+        });
+        b.addCylinder(matMatte, [0.42, 0.98, 0.04], [0.045, 0.56, 0.045], [0, 0, -1.08], {
+          color: 0x5c3c24,
+          receiveShadow: true,
+        });
 
         // 모자 (실크햇 또는 빨간 방울 니트 모자)
         if (useTopHat) {
-          b.addCylinder(matMatte, [0, 1.56, 0], [0.54, 0.05, 0.54], [0, 0, 0.06], { color: 0x222831 });
-          b.addCylinder(matMatte, [0, 1.72, 0], [0.34, 0.28, 0.34], [0, 0, 0.06], { color: 0x222831 });
-          b.addCylinder(matMatte, [0, 1.61, 0], [0.36, 0.06, 0.36], [0, 0, 0.06], { color: scarfHex });
+          b.addCylinder(matMatte, [0, 1.56, 0], [0.54, 0.05, 0.54], [0, 0, 0.06], {
+            color: 0x222831,
+            receiveShadow: true,
+          });
+          b.addCylinder(matMatte, [0, 1.72, 0], [0.34, 0.28, 0.34], [0, 0, 0.06], {
+            color: 0x222831,
+            receiveShadow: true,
+          });
+          b.addCylinder(matMatte, [0, 1.61, 0], [0.36, 0.06, 0.36], [0, 0, 0.06], {
+            color: scarfHex,
+            receiveShadow: true,
+          });
         } else {
-          b.addTorus(matMatte, [0, 1.54, 0], [0.42, 0.65, 0.42], [0.08, 0, -0.06], { color: 0xf8fafc });
-          b.addCone(matMatte, [-0.03, 1.70, -0.02], [0.40, 0.36, 0.40], [-0.14, 0, 0.14], { color: scarfHex });
-          b.addSphere(matMatte, [-0.07, 1.88, -0.06], [0.12, 0.12, 0.12], undefined, { color: 0xffffff });
+          b.addTorus(matMatte, [0, 1.54, 0], [0.42, 0.65, 0.42], [0.08, 0, -0.06], {
+            color: 0xf8fafc,
+            receiveShadow: true,
+          });
+          b.addCone(matMatte, [-0.03, 1.70, -0.02], [0.40, 0.36, 0.40], [-0.14, 0, 0.14], {
+            color: scarfHex,
+            castShadow: true,
+            receiveShadow: true,
+          });
+          b.addSphere(matMatte, [-0.07, 1.88, -0.06], [0.12, 0.12, 0.12], undefined, {
+            color: 0xffffff,
+            receiveShadow: true,
+          });
         }
       });
 
@@ -706,21 +763,22 @@ export function createChristmasDecorations(
       if (!isSafeLandSpot(lx, lz, 1.6)) return;
       const gy = getGroundHeight(lx, lz);
       b.withFrame(lx, gy, lz, armYaw, 1, () => {
-        // 기둥 나선형 전구 7개
-        for (let i = 0; i < 7; i += 1) {
-          const t = i / 6;
-          const y = 1.08 + t * 1.32;
-          const ang = t * Math.PI * 3.4 + seed;
-          const r = 0.15;
+        // 기둥 나선형 전구 9개
+        for (let i = 0; i < 9; i += 1) {
+          const t = i / 8;
+          const y = 0.95 + t * 1.52;
+          const ang = t * Math.PI * 4.0 + seed;
+          const r = 0.165;
           const col = BULB_PALETTE[(seed + i) % BULB_PALETTE.length]!;
-          addBulb([Math.cos(ang) * r, y, Math.sin(ang) * r], 0.075, col, seed + i);
+          addBulb([Math.cos(ang) * r, y, Math.sin(ang) * r], 0.09, col, seed + i);
         }
         // 램프 팔 아래 작은 가랜드 + 빨간 리본 칼라
         if (includeCollar) {
-          b.addTorus(matMatte, [0, 2.34, 0], [0.24, 0.42, 0.24], undefined, { color: 0x1f6239 });
-          b.addBox(matMatte, [0, 2.30, 0.14], [0.16, 0.10, 0.08], undefined, { color: 0xd93848 });
-          addBulb([0, 2.30, 0.26], 0.075, 0xffdf7a, seed + 1);
-          addBulb([0, 2.18, 0.46], 0.08, 0xffb347, seed + 2);
+          b.addTorus(matMatte, [0, 2.34, 0], [0.24, 0.42, 0.24], undefined, { color: 0x1f6239, receiveShadow: true });
+          b.addBox(matMatte, [0, 2.30, 0.14], [0.16, 0.10, 0.08], undefined, { color: 0xd93848, receiveShadow: true });
+          addBulb([0, 2.32, 0.24], 0.085, 0xffdf7a, seed + 1);
+          addBulb([0, 2.24, 0.36], 0.085, 0xff6b6b, seed + 2);
+          addBulb([0, 2.16, 0.48], 0.09, 0x68e394, seed + 3);
         }
       });
     }
@@ -739,8 +797,8 @@ export function createChristmasDecorations(
 
     // ─── 1. 중앙 길드 광장 (Central Plaza) ───────────────────────────────────────────
 
-    // 1a. 광장 메인 큰 트리 (길드 회관 우측 앞마당, 1280 광장 구도 주인공 · 스폰/회관 정면 비가림)
-    addChristmasTree(4.6, -3.4, 1.16, {
+    // 1a. 광장 메인 큰 트리 (길드 회관 우측 앞마당, 1280 구도에서 별 탑퍼까지 온전히 노출 · 스폰/회관 정면 비가림)
+    addChristmasTree(4.7, -4.6, 0.94, {
       isHero: true,
       accentHex: 0xd93848,
       giftRingCount: 14,
