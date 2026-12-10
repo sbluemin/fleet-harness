@@ -898,6 +898,31 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
   .conversation-composer-top.has-start.has-decision > .conversation-composer-top-center { grid-column: 1 / -1; grid-row: 1; justify-self: stretch; justify-content: center; }
   .conversation-composer-top.has-start.has-decision > :is(.conversation-composer-top-start, .conversation-composer-top-end) { grid-row: 2; }
 }
+/* 결정 묶음이 위 줄에 선 데스크톱 대화(GroupConversation `data-decision-row`) — 기록이 독 뒤로 흐르지 않고 독 윗선(결정 줄, 펼쳤으면 상세의
+   윗선)에서 끝난다. 결정 줄과 상세는 바탕 없이 서므로, 기록이 독 뒤로 흐르면 위로 읽는 동안 응답 글자가 꼬리표 양옆·칩 아래·결정 줄 뒤로
+   지나가 겹친다. 맨 아래에서는 지금처럼 마지막 말이 독 위에서 끝나고, 상세가 열려 독이 자라면 기록 칸이 같은 배치에서 줄어 대화가 함께 올라간다. */
+.group-chat[data-decision-row] > .group-chat-log {
+  margin-bottom: 0;
+  padding-bottom: var(--space-2);
+  scroll-padding-bottom: 0;
+}
+/* 위로 읽는 동안에도 결정 묶음(결정 줄과 펼친 상세)은 선다 — 결정을 둔 채 앞선 응답을 거슬러 읽는다. 같은 줄의 설정 칩·쿼터 링만 지금처럼
+   캡슐 뒤로 내려가 비켜난다(#3064 전에도 읽는 동안 설정 줄은 비켜나고 결정 줄은 따로 선 한 줄이었다). 키보드로 그 칸에 들어오면 그 칸이 선다. */
+.group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision { transform: none; opacity: 1; }
+.group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :is(.conversation-composer-top-center, .group-chat-decision),
+.group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :is(.conversation-composer-top-center, .group-chat-decision) * { pointer-events: auto; }
+.group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) {
+  transition: transform var(--duration-base) var(--ease-glide), opacity var(--duration-fast) var(--ease-glide);
+}
+.group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision):not(:focus-within) {
+  transform: translateY(100%);
+  opacity: 0;
+}
+.group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision):not(:focus-within),
+.group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision):not(:focus-within) * { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) { transition: none; }
+}
 
 /* 제안 줄 — 입력창 바로 위 한 줄. 보드가 고른 지금 할 일이 칩으로 선다(받는 이 칩과 같은 알약 문법). 할 일이 없으면 서지 않는다. */
 .group-composer-suggest {

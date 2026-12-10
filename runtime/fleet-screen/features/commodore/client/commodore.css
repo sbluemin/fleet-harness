@@ -1546,9 +1546,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .group-chat-decision > .commodore-decision-line.is-open::before,
 .group-chat-decision > .commodore-decision-line.is-open::after { opacity: 1; }
-/* 상세를 연 채 위로 읽어도 줄과 상세는 선다 — 상세를 펼쳐 둔 채 앞선 대화를 거슬러 읽을 수 있다. */
-:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .conversation-composer-top:has(.commodore-decision-detail.is-open) { transform: none; opacity: 1; }
-:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .conversation-composer-top:has(.commodore-decision-detail.is-open) * { pointer-events: auto; }
+/* 위로 읽는 동안에도 결정 줄과 펼친 상세는 서고, 기록은 독 윗선에서 끝나 그 뒤로 흐르지 않는다(group-chat.css `data-decision-row`·`.has-decision`). */
 @media (prefers-reduced-motion: reduce) {
   .group-chat-decision .commodore-decision-card,
   .group-chat-decision > .commodore-decision-line,
@@ -1982,6 +1980,10 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top { transform: none; opacity: 1; }
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top,
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top * { pointer-events: auto; }
+/* 결정 대기 중에는 읽는 동안 양끝 칸만 따로 비켜난다(group-chat.css `.has-decision`) — 팝오버가 열린 동안은 그 칸도 붙잡아 둔다. */
+.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) { transform: none; opacity: 1; }
+.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision),
+.objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) * { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
   /* 모델·강도 펼침은 칩 줄의 상태 선택자와 theme.css의 전역 transition-duration !important를 함께 이겨야 바로 바뀐다. */
   .commodore-composer-chip-words, .commodore-composer-chip-words > span, .commodore-composer-chip { transition: none !important; }
