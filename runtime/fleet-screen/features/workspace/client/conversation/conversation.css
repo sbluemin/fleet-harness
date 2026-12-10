@@ -75,7 +75,6 @@
   border-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
 }
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice:hover:not(.is-disabled) {
-  border-color: color-mix(in srgb, var(--ink-pearl) 22%, var(--surface-round-control));
   background: color-mix(in srgb, var(--ink-pearl) 4.5%, var(--surface-round-control));
 }
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on {
@@ -97,7 +96,6 @@
 }
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-own:focus {
   border-color: var(--hairline-strong);
-  background: var(--surface-round-control);
 }
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet) {
   background: var(--brass);
