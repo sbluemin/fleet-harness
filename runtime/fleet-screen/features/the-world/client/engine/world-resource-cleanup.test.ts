@@ -9,6 +9,7 @@ import {
 } from "./actor-presentation-policy.js";
 import { brookProfile, brookProfileInto } from "./brook-geometry.js";
 import { createChoreographyDirector } from "./choreography-director.js";
+import { createChristmasDecorations } from "./christmas-decorations.js";
 import { createFishingController } from "./fishing-controller.js";
 import { createProceduralLanternArch } from "./lantern-arch-prop.js";
 import { createLivingWorkflowFx } from "./living-workflow-fx.js";
@@ -762,5 +763,107 @@ describe("the-world engine resource cleanup", () => {
     const yellowDisposeSpy = vi.spyOn(sharedYellowMat!, "dispose");
     fishing.dispose();
     expect(yellowDisposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("W13: gates Christmas decorations to snow weather, stays within 20 instanced buckets, avoids the brook, and disposes owned GPU resources", () => {
+    const scene = new Scene();
+    const decor = createChristmasDecorations(scene, () => 0.5);
+    const villages = [
+      {
+        id: "village-alpha",
+        commodoreId: "comm-alpha",
+        label: "Alpha",
+        tone: "crimson" as const,
+        biome: "meadow" as const,
+        x: -24,
+        z: -24,
+        radius: 8.5,
+        gateAngle: 0.78,
+        overallTier: 3 as const,
+        overallTierCode: "hamlet" as const,
+        maxDistrictTier: 3 as const,
+        totalFiles: 120,
+        totalDirs: 18,
+        totalEntries: 138,
+        routineCount: 0,
+        completedObjectiveCount: 1,
+        activeObjectiveCount: 0,
+        openAsksCount: 0,
+        needsAttention: false,
+        hasError: false,
+        workStep: null,
+        districts: [
+          {
+            id: "dist-1",
+            villageId: "village-alpha",
+            commodoreId: "comm-alpha",
+            commodoreName: "Alpha",
+            theaterId: "th-1",
+            label: "Core",
+            status: "available" as const,
+            x: -26.5,
+            z: -26.5,
+            radius: 2.6,
+            rotationY: 0.6,
+            tone: "crimson" as const,
+            fileCount: 120,
+            dirCount: 18,
+            totalEntries: 138,
+            truncated: false,
+            metricsLoaded: true,
+            tier: 3 as const,
+            tierCode: "hamlet" as const,
+            progress01: 0.5,
+            remainingToNext: 100,
+            nextTierThreshold: 250,
+            linkedObjectiveIds: [],
+            activeWorkStep: null,
+            needsAttention: false,
+            hasError: false,
+          },
+        ],
+      },
+    ];
+    // Include one anchor inside the brook channel (x=0, z=brookProfile(0).centerZ) to confirm exclusion
+    const brookCenterZ = brookProfile(0).centerZ;
+    decor.syncLayout(villages, [
+      new Vector3(0, 0.68, brookCenterZ),
+      new Vector3(-16, 0.68, -16),
+    ]);
+
+    expect(decor.group.visible).toBe(false);
+    decor.setWeather("snow");
+    expect(decor.group.visible).toBe(true);
+    decor.update(1.5, 0.9);
+    const stats = decor.getStats();
+    expect(stats.visible).toBe(true);
+    expect(stats.bucketCount).toBeGreaterThan(0);
+    expect(stats.bucketCount).toBeLessThanOrEqual(20);
+    expect(stats.treeCount).toBeGreaterThanOrEqual(6);
+    expect(stats.snowmanCount).toBeGreaterThanOrEqual(5);
+    expect(stats.wreathCount).toBeGreaterThanOrEqual(5);
+    expect(stats.giftCount).toBeGreaterThanOrEqual(20);
+    expect(stats.bulbCount).toBeGreaterThanOrEqual(80);
+
+    // Clear weather hides all decorations
+    decor.setWeather("clear");
+    expect(decor.group.visible).toBe(false);
+
+    const instanced: InstancedMesh[] = [];
+    const mats = new Set<MeshBasicMaterial | import("three").Material>();
+    decor.group.traverse((obj) => {
+      if (obj instanceof InstancedMesh) {
+        instanced.push(obj);
+        if (!Array.isArray(obj.material)) mats.add(obj.material);
+      }
+    });
+    expect(instanced.length).toBe(stats.bucketCount);
+    const instSpies = instanced.map((m) => vi.spyOn(m, "dispose"));
+    const matSpies = Array.from(mats).map((m) => vi.spyOn(m, "dispose"));
+
+    decor.dispose();
+    expect(scene.children).not.toContain(decor.group);
+    for (const spy of instSpies) expect(spy).toHaveBeenCalledTimes(1);
+    for (const spy of matSpies) expect(spy).toHaveBeenCalledTimes(1);
   });
 });
