@@ -504,6 +504,12 @@
   display: none;
 }
 
+.the-world-root .the-world-drawer-head .the-world-drawer-rail-toggle.is-expanded {
+  border-color: var(--world-hud-border-highlight, var(--wdc-border));
+  background: var(--world-read-chip-hover, var(--world-drawer-rail-chip-hover));
+  color: var(--world-hud-ink-strong, var(--wdc-ink-strong));
+}
+
 .the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle {
   position: absolute;
   top: 8px;
@@ -558,7 +564,7 @@
   right: calc(var(--space-2) - var(--context-rail-pad, 4px));
 }
 
-.the-world-root .the-world-real-chat-host[data-rail-collapsible="true"] .context-rail-overlay {
+.the-world-root .the-world-real-chat-host[data-rail-collapsible="true"]:not([data-rail-toggle-in-header="true"]) .context-rail-overlay {
   top: calc(var(--conversation-top-row, 4px) + 38px - var(--context-rail-pad, 4px));
 }
 

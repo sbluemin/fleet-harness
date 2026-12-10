@@ -824,7 +824,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 ) : (
                   <>
                     {showApprovalsSection ? (
-                      <div className="the-world-qb-section" data-testid="world-quest-urgent-approvals">
+                      <div className="the-world-qb-section is-approvals" data-testid="world-quest-urgent-approvals">
                         <h3 className="the-world-qb-section-title">
                           <WorldIcon name="warning" size={13} tone="warn" />
                           <span>{t("theWorld.questBoard.approvalsHeading")}</span>
@@ -832,27 +832,54 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                         </h3>
                         {scopedApprovals.length > 0 ? (
                           <div className="the-world-qb-stack">
-                            {scopedApprovals.map((approval) => (
-                              <article
-                                key={approval.id}
-                                className="the-world-qb-approval-item"
-                                data-testid={`world-quest-approval-item-${approval.id}`}
-                              >
-                                <WorldApprovalItem
-                                  approval={approval}
-                                  deps={deps}
-                                  now={approvalNow}
-                                  onFocusActor={
-                                    approval.actorId
-                                      ? (actorId) => onVisitCommodore(actorId, approval.objectiveId)
-                                      : undefined
-                                  }
-                                  allowTestId={`world-quest-approval-allow-${approval.id}`}
-                                  denyTestId={`world-quest-approval-deny-${approval.id}`}
-                                  focusTestId={`world-quest-approval-focus-${approval.id}`}
-                                />
-                              </article>
-                            ))}
+                            {scopedApprovals.map((approval) => {
+                              const moveAction = approval.actorId ? (
+                                <button
+                                  type="button"
+                                  className="approval-btn"
+                                  data-testid={`world-quest-approval-focus-${approval.id}`}
+                                  aria-label={t("theWorld.approval.focusActorAria")}
+                                  onClick={() => {
+                                    playDistrictSelect();
+                                    onVisitCommodore(approval.actorId!, approval.objectiveId);
+                                  }}
+                                >
+                                  {t("theWorld.approval.focusActor")}
+                                </button>
+                              ) : undefined;
+                              const sharedCard = deps.renderApprovalCard?.({
+                                approvalId: approval.id,
+                                actions: moveAction,
+                              });
+                              if (sharedCard !== undefined) {
+                                return (
+                                  <div key={approval.id} data-testid={`world-quest-approval-item-${approval.id}`}>
+                                    {sharedCard}
+                                  </div>
+                                );
+                              }
+                              return (
+                                <article
+                                  key={approval.id}
+                                  className="the-world-qb-approval-item"
+                                  data-testid={`world-quest-approval-item-${approval.id}`}
+                                >
+                                  <WorldApprovalItem
+                                    approval={approval}
+                                    deps={deps}
+                                    now={approvalNow}
+                                    onFocusActor={
+                                      approval.actorId
+                                        ? (actorId) => onVisitCommodore(actorId, approval.objectiveId)
+                                        : undefined
+                                    }
+                                    allowTestId={`world-quest-approval-allow-${approval.id}`}
+                                    denyTestId={`world-quest-approval-deny-${approval.id}`}
+                                    focusTestId={`world-quest-approval-focus-${approval.id}`}
+                                  />
+                                </article>
+                              );
+                            })}
                           </div>
                         ) : (
                           <div className="the-world-qb-approval-banner">

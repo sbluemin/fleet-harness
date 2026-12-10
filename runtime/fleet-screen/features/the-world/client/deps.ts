@@ -102,6 +102,11 @@ export interface TheWorldBridgeDeps {
   readonly subscribeSessionWorkSteps?: ((listener: () => void) => () => void) | undefined;
   /** 인월드 원클릭 권한 승인 응답(`POST /api/v1/approvals/answer`). */
   readonly answerApproval?: ((id: string, decision: WorldApprovalDecision) => Promise<void>) | undefined;
+  /** 공용 `ApprovalCard`(approval-surface 단일 카드) 재사용 포트. */
+  readonly renderApprovalCard?: ((props: {
+    readonly approvalId: string;
+    readonly actions?: ReactNode | undefined;
+  }) => ReactNode) | undefined;
   /** 기존 2D 승인 카드의 단어 단위 Diff 뷰 재사용 포트. */
   readonly renderApprovalDiff?: ((props: {
     readonly now: string | null;
@@ -119,6 +124,7 @@ export interface TheWorldBridgeDeps {
   readonly useWorldTaskforceLive?: ((taskforceId: string | null) => WorldTaskforceLiveSnapshot | null) | undefined;
   readonly renderTaskforceConversation?: ((props: {
     readonly taskforceId: string;
+    readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
     readonly onOpenCommodore: (commodoreId: string) => void;
     readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   }) => ReactNode) | undefined;
@@ -198,11 +204,18 @@ export interface TheWorldBridgeDeps {
     readonly actor: WorldActorSpec;
     readonly inspectedObjectiveId?: string | null | undefined;
     readonly initialIntent?: WorldConversationInitialIntent | undefined;
+    readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
     readonly onOpenObjective: (objectiveId: string) => void;
     readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
     readonly onClose: () => void;
   }) => ReactNode;
   readonly renderCommodoreAsks: (commodoreId: string) => ReactNode;
+}
+
+export interface WorldDrawerRailToggleState {
+  readonly expanded: boolean;
+  readonly label: string;
+  readonly toggle: () => void;
 }
 
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {
