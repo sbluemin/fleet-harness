@@ -26,7 +26,7 @@ import { hydrateGlobalSettings } from "../features/settings/client/global-settin
 import { openCommanderConversation } from "../features/workspace/client/commander-tab/commander-navigation.js";
 import { __resetCommandBoardStoreForTests, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
 import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
-import { getContextRailState, setContextFlyout, setContextRailEnabled } from "../features/workspace/client/conversation/context-rail/store.js";
+import { getContextRailState, setContextFlyout } from "../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
@@ -315,12 +315,11 @@ describe("plugin stage shell integration", () => {
     expect(isStageViewOpen("global-plugins")).toBe(false);
   });
 
-  it("hides right conversation rail chrome on Plugins entry, restores prior open vs collapsed state on return, and avoids false reappearance on non-sidebar bodies", () => {
+  it("hides right conversation rail chrome on Plugins entry, restores it on return, and avoids false reappearance on non-sidebar bodies", () => {
     const { store } = setupShellHarness();
 
     // 1) Conversation with ContextRail OPEN and ConversationWorkbench OPEN.
     act(() => {
-      setContextRailEnabled(true, store);
       openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store);
     });
     act(() => {
@@ -332,7 +331,7 @@ describe("plugin stage shell integration", () => {
     act(() => { setContextFlyout("ctx-session-1", store); });
     expect(getContextRailState(store).flyout).toBe("ctx-session-1");
 
-    // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden, enabled preserved.
+    // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden.
     const navBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!;
     act(() => { navBtn.click(); });
     expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
@@ -340,35 +339,13 @@ describe("plugin stage shell integration", () => {
     expect(mountNode!.querySelector(".conversation-workbench")).toBeNull();
     expect(getRailStoreSnapshot(store).railOccupiedPx).toBe(0);
     expect(getContextRailState(store).flyout).toBeNull();
-    expect(getContextRailState(store).enabled).toBe(true);
 
     // Return to conversation -> ContextRail (open) and ConversationWorkbench (open) restore.
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
 
-    // 2) Collapse ContextRail, enter Plugins, then return -> stays collapsed.
-    act(() => {
-      setContextRailEnabled(false, store);
-    });
-    // Collapsed: the session chips go away; only the Fleet Browser chip stays at the bottom of the rail.
-    expect(mountNode!.querySelector(".context-rail-chip:not(.is-extra)")).toBeNull();
-    expect(mountNode!.querySelector(".context-rail-chip.is-browser")).not.toBeNull();
-
-    act(() => { navBtn.click(); });
-    expect(mountNode!.querySelector('[data-testid="plugins-stage-body"]')).not.toBeNull();
-
-    act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
-    expect(getContextRailState(store).enabled).toBe(false);
-    expect(mountNode!.querySelector(".context-rail-chip:not(.is-extra)")).toBeNull();
-    expect(mountNode!.querySelector(".context-rail-chip.is-browser")).not.toBeNull();
-
-    // 3) Re-open ContextRail on conversation, enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> does NOT appear.
-    act(() => {
-      setContextRailEnabled(true, store);
-    });
-    expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
-
+    // 2) Enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> ContextRail does NOT appear.
     act(() => { navBtn.click(); });
     act(() => { openCommandBoard(undefined, store); });
     expect(isCommandBoardOpen(store)).toBe(true);
@@ -379,7 +356,7 @@ describe("plugin stage shell integration", () => {
     expect(mountNode!.querySelector('[data-testid="surface-plain-body"]')).not.toBeNull();
     expect(mountNode!.querySelector(".context-rail-overlay")).toBeNull();
 
-    // 4) Non-surface RightRail panel hides visually/width-wise during Plugins without losing activePanelId, and restores on return.
+    // 3) Non-surface RightRail panel hides visually/width-wise during Plugins without losing activePanelId, and restores on return.
     act(() => { openRailPanel("test-extra-rail"); });
     expect(mountNode!.querySelector(".right-rail.is-open")).not.toBeNull();
     expect(getRailStoreSnapshot(store).activePanelId).toBe("test-extra-rail");

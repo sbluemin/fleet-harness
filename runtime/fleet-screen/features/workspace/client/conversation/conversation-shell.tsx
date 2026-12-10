@@ -709,7 +709,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       clearCommandBoardReturnOrigin();
     }
   }, [commandBoardReturnTarget, stageSubject, surfaceDescriptor]);
-  const tools = (lead: ReactNode = null, trail: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} trail={trail} tail={tail} band={band} />;
+  const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
 
   const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
   const splitBottom = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
@@ -913,25 +913,23 @@ interface HiddenTool {
   readonly active: boolean;
   readonly disabled: boolean;
   readonly element: HTMLButtonElement;
-  /** 레일 도구가 아닌 항목(컨텍스트 단추)의 글리프 — 메뉴가 원본의 SVG 를 그대로 다시 그린다. */
-  readonly icon?: string;
 }
 
 function sameHiddenTools(a: readonly HiddenTool[], b: readonly HiddenTool[]): boolean {
-  return a.length === b.length && a.every((tool, index) => tool.element === b[index]!.element && tool.active === b[index]!.active && tool.disabled === b[index]!.disabled && tool.icon === b[index]!.icon);
+  return a.length === b.length && a.every((tool, index) => tool.element === b[index]!.element && tool.active === b[index]!.active && tool.disabled === b[index]!.disabled);
 }
 
 /**
  * 가운데 대화 머리 줄의 공통 도구모음. 두 묶음으로 나뉜다.
- * - 칩 옆 묶음: pill(칩) 오른쪽에 바로 이어 선다 — 도구(Theater 도구 → 구분선 → Console 도구), 「⋯」, 컨텍스트, 승인 종 순서. 칩은 줄의
+ * - 칩 옆 묶음: pill(칩) 오른쪽에 바로 이어 선다 — 도구(Theater 도구 → 구분선 → Console 도구), 「⋯」, 승인 종 순서. 칩은 줄의
  *   가운데에 그대로 남는다(묶음은 폭 0 의 자리 표식에서 오른쪽으로 뻗고, 그 폭만큼 줄의 양쪽 여백이 같이 예약된다). 순서·켜짐·배지·말풍선·
  *   단축키 표기는 레일 도구(RailToolIcons · RailIcon) 그대로이고, 문맥은 보이는 대화의 Theater 라 도구를 누르면 그 Theater 로 열린다.
  * - 오른쪽 끝 묶음: 지구본(브라우저 문)과 그 앞의 브라우저 칸 자리. 작업 영역 맨 위 줄(.conversation-band)의 오른쪽 끝(Windows 캡션
  *   바로 왼쪽)에 선다 — 도구 분할이 열리고 닫혀도 같은 자리다.
  * 줄은 한 줄이다: 자리가 모자라면 칩 옆 묶음의 도구를 오른쪽 끝부터 걷어 「⋯」 메뉴에 모은다. 이름 pill 은 도구가 모두 걷힌 다음에야
- * 말줄임이 시작되고, 컨텍스트·승인 종·지구본은 걷히지 않는다(승인 종이 가장 나중까지 남는다).
+ * 말줄임이 시작되고, 승인 종·지구본은 걷히지 않는다(승인 종이 가장 나중까지 남는다).
  */
-function ConversationToolbar({ context, lead = null, trail = null, tail = null, band }: { readonly context: RailToolContext; readonly lead?: ReactNode; readonly trail?: ReactNode; readonly tail?: ReactNode; readonly band: HTMLDivElement | null }) {
+function ConversationToolbar({ context, lead = null, tail = null, band }: { readonly context: RailToolContext; readonly lead?: ReactNode; readonly tail?: ReactNode; readonly band: HTMLDivElement | null }) {
   const t = useT();
   const toolsRef = useRef<HTMLSpanElement | null>(null);
   // 오른쪽 끝 묶음(지구본 + 브라우저 칸 자리)과 그 안의 지구본 자리 — 줄의 오른쪽 예약을 이 폭으로 센다.
@@ -1060,10 +1058,6 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
       for (const item of items) item.removeAttribute("data-overflow");
       row.removeAttribute("data-clip");
       row.removeAttribute("data-left-relax");
-      // 컨텍스트 단추 — 도구가 다 걷힌 뒤에도 모자랄 때 「⋯」 메뉴로 들어간다.
-      const contextSlot = tools.querySelector<HTMLElement>(".conversation-pill-tools-trail > .conversation-rail-slot");
-      contextSlot?.removeAttribute("data-overflow");
-      const contextToggle = contextSlot?.querySelector<HTMLButtonElement>(".context-rail-toggle") ?? null;
       tools.dataset.more = "hidden";
       reserve();
       if (resize !== null) {
@@ -1076,7 +1070,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
         const titleElement = row.querySelector(":scope > .conversation-pill .conversation-pill-title");
         if (titleElement !== null) resize.observe(titleElement);
       }
-      // 줄이 모자랄 때 줄어드는 순서 — 부제는 SUB_FLOOR 까지, 도구는 「⋯」로, 그래도 모자라면 컨텍스트 단추도 「⋯」로, 이름은 TITLE_FLOOR 까지 줄인다.
+      // 줄이 모자랄 때 줄어드는 순서 — 부제는 SUB_FLOOR 까지, 도구는 「⋯」로, 이름은 TITLE_FLOOR 까지 줄인다.
       // (주소줄이 서 있으면 그 앞에서 주소창 120px → 캡처·주석·세션·뷰포트 「⋯」 순으로 먼저 줄어든다 — 주소줄 쪽 규칙.)
       // 그래도 모자라면 이름의 하한을 풀어 남은 자리에 말줄임하고, TITLE_COMPACT_MIN 조차 남지 않을 때만 표식으로 접는다.
       // 도구가 남아 있는 동안 이름은 원래 폭에 묶고, pill 내용이 상자 밖으로 흐르면 도구를 더 걷는다(fits).
@@ -1113,12 +1107,6 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
           }
           reserve();
           if (fits(row, pill, title)) break;
-        }
-        // 도구를 다 걷어도 모자라면 컨텍스트 단추를 걷는다.
-        if (contextSlot !== null && contextToggle !== null && !fits(row, pill, title)) {
-          contextSlot.setAttribute("data-overflow", "true");
-          next.push({ entryId: "context-rail", active: contextToggle.getAttribute("aria-pressed") === "true", disabled: contextToggle.disabled, element: contextToggle, icon: contextToggle.querySelector("svg")?.outerHTML ?? "" });
-          reserve();
         }
         // 도구를 다 걷어도 모자라면 이름을 우선 하한까지 풀어 준다. 이 단계부터는 글자 전체가 아니라 실제 배치가 들어가는지 본다.
         if (title !== null && !fits(row, pill, title)) {
@@ -1189,7 +1177,7 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
                   className={`conversation-pill-tools-menu-item${tool.active ? " is-active" : ""}`}
                   onClick={() => { setMenuOpen(false); tool.element.click(); }}
                 >
-                  <span className="conversation-pill-tools-menu-icon" aria-hidden="true">{icon ?? (tool.icon ? <span dangerouslySetInnerHTML={{ __html: tool.icon }} /> : null)}</span>
+                  <span className="conversation-pill-tools-menu-icon" aria-hidden="true">{icon}</span>
                   <span>{label}</span>
                 </button>
               );
@@ -1197,7 +1185,6 @@ function ConversationToolbar({ context, lead = null, trail = null, tail = null, 
           </div>
         </PopupPortal>
       </span>
-      {trail !== null && trail !== false ? <span className="conversation-pill-tools-trail">{trail}</span> : null}
       {tail !== null && tail !== false ? tail : null}
       <ToolbarTipLayer rootRef={toolsRef} />
     </span>
@@ -1326,8 +1313,8 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   readonly suppressContextRail?: boolean;
   /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
   readonly showBoardReturn?: boolean;
-  /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 서며, tail 은 알림 종 바로 오른쪽에 선다. */
-  readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
+  /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, tail 은 알림 종 바로 오른쪽에 선다. */
+  readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
   useConversationSurfaceHead(descriptor);
@@ -1387,7 +1374,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     }
   })();
   const pillRowRef = useRef<HTMLDivElement | null>(null);
-  const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
   const railScope = useMemo<ContextRailScope>(() => ({ kind: "surface", surfaceId: descriptor.id, params: selection.params }), [descriptor.id, selection.params]);
   return (
     <div className="conversation-column">
@@ -1406,7 +1392,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
             <span className="conversation-pill-title">{title}</span>
             {subtitle ? <span className="conversation-pill-sub">· {subtitle}</span> : null}
         </ConversationPill>
-        {tools(null, <span ref={setRailSlot} className="conversation-rail-slot" />, toolbarTail)}
+        {tools(null, toolbarTail)}
       </div>
       {profileOpen && profileAvailable ? (
         <ConversationProfilePopover
@@ -1418,7 +1404,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
           onClose={closeProfile}
         />
       ) : null}
-      <ContextRailHost scope={railScope} slot={railSlot} hidden={hideContextRail || suppressContextRail}>
+      <ContextRailHost scope={railScope} hidden={hideContextRail || suppressContextRail}>
         <div className="conversation-body is-surface">
           <ConversationPillContext.Provider value={pill.port}><FeatureErrorBoundary fallback={null}>{descriptor.render(context)}</FeatureErrorBoundary></ConversationPillContext.Provider>
         </div>
@@ -1439,8 +1425,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   readonly suppressContextRail?: boolean;
   /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
   readonly showBoardReturn?: boolean;
-  /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 선다. */
-  readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
+  /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 선다. */
+  readonly tools: (lead?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
   const t = useT();
   const capabilities = useHostCapabilities();
@@ -1457,7 +1443,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
     setProfileOpen((open) => !open);
   }, []);
   const pill = useConversationPillHost({ kind: "objective", id: objectiveRecord.id });
-  const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
   const clusterRoot = clusterIndex.rootOf.get(objectiveRecord.id) ?? null;
   const nested = state.nestedObjectiveRecords.filter((candidate) => candidate.parentObjectiveId === objectiveRecord.id);
   const chosen = state.nestedBodySelection[objectiveRecord.id];
@@ -1607,7 +1592,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
         </ConversationPill>
         {/* 사용 표식·시선 말풍선은 pill 바로 뒤의 면 없는 선반에 남긴다. Objective 메뉴는 사이드바 우클릭이 맡는다. */}
         <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
-        {tools(toolsLead, <span ref={setRailSlot} className="conversation-rail-slot" />)}
+        {tools(toolsLead)}
       </div>
       {profileOpen ? (
         <ConversationProfilePopover
@@ -1627,7 +1612,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
         />
       ) : null}
       {/* 구성원은 pill 의 「구성원 n」과 목표 팝업이 말한다. 본문(그룹 대화든 터미널이든) 위에 노드 줄을 따로 세우지 않는다. */}
-      <ContextRailHost scope={railScope} slot={railSlot} hidden={suppressContextRail}>
+      <ContextRailHost scope={railScope} hidden={suppressContextRail}>
         <div className="conversation-body" ref={bodyRef} onPointerDownCapture={activate}>
           <ConversationPillContext.Provider value={pill.port}>{custom ?? defaultBody}</ConversationPillContext.Provider>
         </div>

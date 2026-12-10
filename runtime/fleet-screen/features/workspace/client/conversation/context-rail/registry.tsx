@@ -9,12 +9,10 @@ import type { ContextRailExtraItem, ContextRailScope, ContextRailSession } from 
  */
 export type ContextRailProvider = ComponentType<{
   readonly scope: ContextRailScope;
-  /** 고정 레일은 세션 칩을 끌 수 없고, 필요하면 세션 아래에 보조 단추를 둔다. */
   readonly children: (sessions: readonly ContextRailSession[], extras?: readonly ContextRailExtraItem[], options?: ContextRailOptions) => ReactNode;
 }>;
 
 export interface ContextRailOptions {
-  readonly pinned: boolean;
   /** 세션 칩 바로 아래의 보조 단추(사령관 신경망 토글). */
   readonly control?: ReactNode;
   /** 보조 단추 아래, 디바이더 사이에 서는 세로 묶음(사령관 모델·지휘관 모델·작전 구역). 묶음이 제 플라이아웃을 소유한다. */

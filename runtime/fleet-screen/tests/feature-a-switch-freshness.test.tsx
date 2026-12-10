@@ -38,7 +38,6 @@ import {
 } from "../features/objectives/client/objectives-state.js";
 import { getQuotaSummarySnapshot } from "../features/quota/client/summary-store.js";
 import { getQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
-import { setContextRailEnabled } from "../features/workspace/client/conversation/context-rail/store.js";
 import { getWorkbenchKey, isWorkbenchEntryShown } from "../features/workspace/client/conversation/workbench/workbench-store.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1119,11 +1118,9 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       act(() => { bundle.manage!.emitExternalAdd({ ok: true, id }); });
     };
 
-    // Warm up Beta and close context rail on both servers so the conversation avatar stays mounted on A <-> B
-    act(() => { setContextRailEnabled(false); });
+    // Warm up Beta so the conversation avatar stays mounted on A <-> B
     selectServer("srv-b");
     await flushUi(500);
-    act(() => { setContextRailEnabled(false); });
     selectServer("srv-a");
     await flushUi(500);
     const pillMarkBefore = root.querySelector(".conversation-pill-mark");

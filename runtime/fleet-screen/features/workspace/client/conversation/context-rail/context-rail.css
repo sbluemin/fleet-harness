@@ -538,8 +538,6 @@ html[data-window-drag="true"] .context-rail-fly {
   border-top: 1px solid var(--popover-divider);
 }
 
-/* 대화 머리 오른쪽 끝의 자리 — 창을 켜고 끄는 단추. 도구 캡슐 안에 서므로 캡슐이 자리를 센다. */
-.conversation-rail-slot { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
 .context-rail-hchip {
   --context-rail-ink: var(--ink-fog);
   display: inline-flex;
@@ -554,28 +552,11 @@ html[data-window-drag="true"] .context-rail-fly {
   white-space: nowrap;
   cursor: pointer;
 }
-.context-rail-hchip:focus-visible,
-.context-rail-toggle:focus-visible { box-shadow: var(--focus-face); outline: none; }
+.context-rail-hchip:focus-visible { box-shadow: var(--focus-face); outline: none; }
 .context-rail-hchip[aria-expanded="true"] { border-color: var(--hairline-strong); background: var(--brass-glow); }
 .context-rail-hchip.is-warn { --context-rail-ink: var(--warn); }
 .context-rail-hchip.is-critical { --context-rail-ink: var(--coral); }
 .context-rail-hchip.is-stale { opacity: 0.55; }
-.context-rail-toggle {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-tertiary);
-  cursor: pointer;
-}
-.context-rail-toggle:hover { background: var(--brass-glow); }
-.context-rail-toggle[aria-pressed="true"] { color: var(--text-primary); }
-/* 본문을 통째로 쓰는 표면(지도)이 칩을 가리는 동안은 자리만 지킨다. */
-.context-rail-toggle:disabled { opacity: 0.35; cursor: default; background: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
   .context-rail-bar > i,
@@ -586,11 +567,9 @@ html[data-window-drag="true"] .context-rail-fly {
   .context-rail-bubble { transition: none; }
 }
 
-/* 모바일: 대화 머리의 칩과 단추는 본문 위로 떠 있으므로 불투명 표면(--m-surface)과 터치 과녁 크기를 지킨다. */
+/* 모바일: 대화 머리의 칩은 본문 위로 떠 있으므로 불투명 표면(--m-surface)과 터치 과녁 크기를 지킨다. */
 .context-rail-hchip.is-mobile { min-height: 36px; padding: 4px 10px; border-color: var(--m-hairline-strong); background: var(--m-surface); color: var(--m-text); }
 .context-rail-hchip.is-mobile[aria-expanded="true"] { border-color: var(--m-hairline-strong); background: var(--m-selected); }
-.context-rail-toggle.is-mobile { width: 40px; height: 40px; border: 1px solid var(--m-hairline-strong); border-radius: 50%; background: var(--m-surface); color: var(--m-text); }
-.context-rail-toggle.is-mobile:hover { background: var(--m-selected); }
 .context-rail-sheet { display: grid; gap: var(--space-3); padding-bottom: var(--space-3); }
 .context-rail-sheet .context-rail-card { font-size: var(--t-sm); }
 

@@ -1,5 +1,4 @@
 import * as React from "react";
-import { createPortal } from "react-dom";
 
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
@@ -10,7 +9,7 @@ import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextR
 import { useContextRailProviders } from "./registry.js";
 import { BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
 import {
-  CONTEXT_RAIL_EXTRA_PREFIX, contextRailExtraFlyoutId, setContextFlyout, setContextRailEnabled, toggleContextCard, toggleContextDetail, useContextRailState,
+  CONTEXT_RAIL_EXTRA_PREFIX, contextRailExtraFlyoutId, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
   type ContextRailState,
 } from "./store.js";
 import "./context-rail.css";
@@ -26,15 +25,11 @@ const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='d
 /**
  * 대화 칸 본문 위에 컨텍스트 창과 보조 엣지 칩(목표·루틴 등)을 띄운다. 폭으로 단계를 나누지 않는다 — 어느 폭에서나 같은 칩이
  * 채팅 우측 위(머리 아래)에 세로로 쌓이고, 본문을 밀지 않는다. 레일은 오른쪽 패널을 열거나 닫지 않는다.
- *
- * `slot`은 대화 머리 오른쪽 끝의 자리다. 컨텍스트 창을 켜고 끄는 단추만 거기에 선다.
  */
-export function ContextRailHost({ scope, slot, hidden, children }: {
+export function ContextRailHost({ scope, hidden, children }: {
   readonly scope: ContextRailScope;
-  readonly slot: HTMLElement | null;
   /**
    * 참이면 제공자 칩을 그리지 않는다 — 본문을 통째로 쓰는 표면(지도)이 가릴 때 쓴다.
-   * 머리 줄의 켜고 끄는 단추는 자리를 지킨 채 비활성으로 남겨, 전환할 때 옆 단추들이 밀리지 않게 한다.
    */
   readonly hidden?: boolean;
   readonly children: React.ReactNode;
@@ -46,7 +41,7 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
           {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0 || options?.settings != null || options?.quota === true)
-            ? <ContextRail sessions={sessions} extras={extras} pinned={options?.pinned === true} control={options?.control} settings={options?.settings} quota={options?.quota === true} slot={slot} hidden={hidden === true} />
+            ? <ContextRail sessions={sessions} extras={extras} control={options?.control} settings={options?.settings} quota={options?.quota === true} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -54,14 +49,12 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
   );
 }
 
-function ContextRail({ sessions, extras, pinned, control, settings, quota, slot, hidden }: {
+function ContextRail({ sessions, extras, control, settings, quota, hidden }: {
   readonly sessions: readonly ContextRailSession[];
   readonly extras: readonly ContextRailExtraItem[];
-  readonly pinned: boolean;
   readonly control?: React.ReactNode;
   readonly settings?: React.ReactNode;
   readonly quota: boolean;
-  readonly slot: HTMLElement | null;
   readonly hidden: boolean;
 }) {
   const t = useT();
@@ -83,8 +76,8 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
   const focusId = React.useRef<string | null>(null);
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
   const broughtIntoView = React.useRef<string | null>(null);
-  const showSessions = (pinned || state.enabled) && ordered.length > 0;
-  // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다 — 컨텍스트 칩을 꺼도 브라우저 입구는 남는다.
+  const showSessions = ordered.length > 0;
+  // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다.
   const browser = useBrowserRailChip();
   const showOverlay = !hidden;
   const openSession = showSessions ? ordered.find((session) => session.id === state.flyout) ?? null : null;
@@ -181,24 +174,8 @@ function ContextRail({ sessions, extras, pinned, control, settings, quota, slot,
     return () => observer.disconnect();
   }, [placeFloating, showQuota]);
 
-  const toggleLabel = t(state.enabled ? "conversation.rail.hide" : "conversation.rail.show");
-  const toggle = !pinned && ordered.length > 0 ? (
-    <button
-      type="button"
-      className="context-rail-toggle"
-      aria-pressed={state.enabled}
-      aria-label={toggleLabel}
-      title={toggleLabel}
-      disabled={hidden}
-      onClick={() => setContextRailEnabled(!state.enabled)}
-    >
-      <RailGlyph />
-    </button>
-  ) : null;
-
   return (
     <>
-      {slot && toggle ? createPortal(toggle, slot) : null}
       {showOverlay ? (
         <div
           ref={overlayRef}
@@ -979,16 +956,6 @@ export function ContextArc({ ratio, size }: { readonly ratio: number; readonly s
     <svg className="context-rail-arc" viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
       <circle className="context-rail-arc-track" cx="8" cy="8" r={radius} />
       <circle className="context-rail-arc-fill" cx="8" cy="8" r={radius} strokeDasharray={`${filled.toFixed(2)} ${circumference.toFixed(2)}`} />
-    </svg>
-  );
-}
-
-/** 떠 있는 창 — 둥근 테두리 안 우측 위에 작은 채워진 사각형. */
-export function RailGlyph() {
-  return (
-    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
-      <rect x="2.5" y="3" width="15" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <rect x="10.5" y="6" width="4.5" height="5" rx="1.2" fill="currentColor" stroke="none" />
     </svg>
   );
 }

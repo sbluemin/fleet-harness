@@ -3286,7 +3286,7 @@ function CompanionObjectiveLedger({
       />
       <div ref={setDockHostEl} className="companion-conversation-dock-host">
         <ConversationDockHost.Provider value={dockHostEl}>
-          <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: ledgerObjectiveId }} slot={null}>
+          <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: ledgerObjectiveId }}>
             <AgentLedger
               speaker={participant}
               commodoreId={commodoreId}
@@ -3683,7 +3683,7 @@ function CompanionObjectiveDetail({
 
       <div ref={setDetailDockHostEl} className="companion-conversation-dock-host">
         <ConversationDockHost.Provider value={detailDockHostEl}>
-          <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: objective.id }} slot={null}>
+          <ContextRailHost scope={{ kind: "objective", objectiveId: objective.id, bodyObjectiveId: objective.id }}>
         <div className="companion-objective-detail-scroll">
           <div className="companion-objective-detail-head">
             {editingTitle ? (
@@ -5351,7 +5351,7 @@ function CompanionCommodoreConversation({
               />
               <div ref={setDockHostEl} className="companion-conversation-dock-host">
                 <ConversationDockHost.Provider value={dockHostEl}>
-                  <ContextRailHost scope={railScope} slot={null} hidden={mapMode === "map"}>
+                  <ContextRailHost scope={railScope} hidden={mapMode === "map"}>
                     <div className="conversation-body is-surface companion-commodore-shared-body">
                       {conversationNode}
                     </div>

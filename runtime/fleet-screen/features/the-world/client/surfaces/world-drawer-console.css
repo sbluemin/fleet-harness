@@ -496,60 +496,6 @@
 
 /* ── 3. 우측 ContextRailHost 칩 스택·플라이아웃·목표/루틴 패널 ─────────────── */
 
-.the-world-root .the-world-real-chat-host[data-rail-collapsed="true"] {
-  --world-drawer-rail-clearance: var(--space-3);
-}
-
-.the-world-root .the-world-real-chat-host[data-rail-collapsed="true"] > .conversation-main > .context-rail-overlay {
-  display: none;
-}
-
-.the-world-root .the-world-drawer-head .the-world-drawer-rail-toggle.is-expanded {
-  border-color: var(--world-hud-border-highlight, var(--wdc-border));
-  background: var(--world-read-chip-hover, var(--world-drawer-rail-chip-hover));
-  color: var(--world-hud-ink-strong, var(--wdc-ink-strong));
-}
-
-.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  z-index: 6;
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--wdc-border-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--world-drawer-rail-chip-bg);
-  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
-  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
-  color: var(--wdc-ink);
-  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
-  cursor: pointer;
-  opacity: 0.84;
-  transition:
-    background var(--duration-fast) var(--ease-soft),
-    border-color var(--duration-fast) var(--ease-soft),
-    color var(--duration-fast) var(--ease-soft),
-    opacity var(--duration-fast) var(--ease-soft);
-}
-
-.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle:hover,
-.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle:focus-visible,
-.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle.is-expanded {
-  opacity: 1;
-  border-color: var(--wdc-border);
-  background: var(--world-drawer-rail-chip-hover);
-  color: var(--wdc-ink-strong);
-  outline: none;
-}
-
-.the-world-root .the-world-real-chat-host .the-world-drawer-rail-toggle:focus-visible {
-  box-shadow: var(--focus-face);
-}
-
 /* 일반(비경고) 컨텍스트 링 칩(0% 포함)은 서랍 레일에서 숨기고, 경고(≥75%)·위험 링과 보조 카드(신경망·목표·루틴·논의 설정·멤버·브라우저)만 남긴다. */
 .the-world-root .the-world-real-chat-host .context-rail-chip-slot:has(> .context-rail-chip:not(.is-warn):not(.is-critical) > .context-rail-ring) {
   display: none;
@@ -562,10 +508,6 @@
 .the-world-root .the-world-real-chat-host .context-rail-overlay {
   top: calc(var(--conversation-top-row, 4px) + var(--space-2) - var(--context-rail-pad, 4px));
   right: calc(var(--space-2) - var(--context-rail-pad, 4px));
-}
-
-.the-world-root .the-world-real-chat-host[data-rail-collapsible="true"]:not([data-rail-toggle-in-header="true"]) .context-rail-overlay {
-  top: calc(var(--conversation-top-row, 4px) + 38px - var(--context-rail-pad, 4px));
 }
 
 /* 레일 넘침 페이드는 콘솔 공용 규칙(context-rail.css)이 이미 스크롤 상자 mask로 한다 — 유리 위에 색 띠를 덧칠하지 않으므로 서랍이 덮어쓸 것이 없다. */
