@@ -28,7 +28,7 @@
     0 12px 32px -8px rgb(0 0 0 / 34%),
     0 2px 8px -2px rgb(0 0 0 / 20%),
     inset 0 1px 0 rgb(255 255 255 / 5%);
-  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  transition: background var(--duration-fast), box-shadow var(--duration-fast);
 }
 
 :root[data-theme="light"] .fc-share-card {
@@ -37,24 +37,14 @@
     0 2px 8px -2px rgb(0 0 0 / 7%);
 }
 
-.fc-share-card:hover {
-  border-color: var(--hairline-strong);
-  box-shadow:
-    0 16px 36px -8px rgb(0 0 0 / 40%),
-    0 4px 10px -2px rgb(0 0 0 / 22%),
-    inset 0 1px 0 rgb(255 255 255 / 7%);
-}
-
-:root[data-theme="light"] .fc-share-card:hover {
-  box-shadow:
-    0 16px 32px -10px rgb(0 0 0 / 18%),
-    0 4px 10px -2px rgb(0 0 0 / 9%);
+.fc-share-card:not(.is-maximized):hover {
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)), var(--surface-panel-raised);
 }
 
 .fc-share-card.is-dragging {
   cursor: grabbing;
   z-index: 6;
-  border-color: var(--hairline-strong);
+  background: linear-gradient(var(--wash-hover), var(--wash-hover)), var(--surface-panel-raised);
   box-shadow:
     0 20px 44px -10px rgb(0 0 0 / 46%),
     0 6px 14px -4px rgb(0 0 0 / 24%),

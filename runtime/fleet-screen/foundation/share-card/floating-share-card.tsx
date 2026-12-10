@@ -351,6 +351,11 @@ export function FloatingShareCard({
   const [dragging, setDragging] = useState(false);
   const [maximized, setMaximized] = useState(false);
   const [activeResizeCorner, setActiveResizeCorner] = useState<ShareCardResizeCorner | null>(null);
+  const activeResizeCornerRef = useRef<ShareCardResizeCorner | null>(null);
+  const setLockedResizeCorner = useCallback((corner: ShareCardResizeCorner | null) => {
+    activeResizeCornerRef.current = corner;
+    setActiveResizeCorner(corner);
+  }, []);
 
   const drag = useRef<{
     readonly id: number;
@@ -521,11 +526,16 @@ export function FloatingShareCard({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [effectiveMaximized, onMaximizeChange]);
 
+  useEffect(() => {
+    if (!canResize) setLockedResizeCorner(null);
+  }, [canResize, setLockedResizeCorner]);
+
   const toggleMaximize = useCallback(() => {
     const next = !effectiveMaximized;
+    setLockedResizeCorner(null);
     onMaximizeChange?.(next);
     setMaximized(next);
-  }, [effectiveMaximized, onMaximizeChange]);
+  }, [effectiveMaximized, onMaximizeChange, setLockedResizeCorner]);
 
   const handleKeyboardResize = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
     const delta = {
@@ -552,8 +562,12 @@ export function FloatingShareCard({
     const anchorBottom = currentTop + currentHeight;
     const topInset = chromeTopInset(element);
 
-    const fromLeft = resizeCorner.includes("left");
-    const fromTop = resizeCorner.includes("top");
+    const corner = activeResizeCornerRef.current ?? resizeCorner;
+    if (activeResizeCornerRef.current === null) {
+      setLockedResizeCorner(corner);
+    }
+    const fromLeft = corner.includes("left");
+    const fromTop = corner.includes("top");
     const dw = fromLeft ? -delta[0]! : delta[0]!;
     const dh = fromTop ? -delta[1]! : delta[1]!;
 
@@ -581,7 +595,7 @@ export function FloatingShareCard({
         setPosition(nextPos);
       }
     }
-  }, [minHeight, minWidth, resizeCorner]);
+  }, [minHeight, minWidth, resizeCorner, setLockedResizeCorner]);
 
   const cardClasses = [
     "fc-share-card",
@@ -666,8 +680,10 @@ export function FloatingShareCard({
           height: startHeight,
         };
         if (resizing) {
-          setActiveResizeCorner(corner);
+          setLockedResizeCorner(corner);
           setPosition({ x: Math.round(left), y: Math.round(top) });
+        } else {
+          setLockedResizeCorner(null);
         }
         element.setPointerCapture?.(event.pointerId);
         setDragging(true);
@@ -718,13 +734,13 @@ export function FloatingShareCard({
         if (drag.current?.id !== event.pointerId) return;
         event.stopPropagation();
         drag.current = null;
-        setActiveResizeCorner(null);
+        setLockedResizeCorner(null);
         setDragging(false);
         event.currentTarget.releasePointerCapture?.(event.pointerId);
       }}
       onLostPointerCapture={() => {
         drag.current = null;
-        setActiveResizeCorner(null);
+        setLockedResizeCorner(null);
         setDragging(false);
       }}
       onClick={(event) => event.stopPropagation()}
@@ -796,6 +812,9 @@ export function FloatingShareCard({
           aria-label={resizeLabel}
           title={resizeLabel}
           onKeyDown={handleKeyboardResize}
+          onBlur={() => {
+            if (!drag.current?.resizing) setLockedResizeCorner(null);
+          }}
         >
           <ResizeCornerGlyph corner={resizeCorner} />
         </button>

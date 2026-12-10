@@ -60,10 +60,29 @@ class FakeIntersectionObserver {
   }
 }
 
+class FakeResizeObserver {
+  static instances: FakeResizeObserver[] = [];
+  readonly callback: ResizeObserverCallback;
+  disconnected = false;
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback;
+    FakeResizeObserver.instances.push(this);
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {
+    this.disconnected = true;
+  }
+  trigger() {
+    if (!this.disconnected) this.callback([], this as unknown as ResizeObserver);
+  }
+}
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 const cleanups: Array<() => void> = [];
 let originalIO: typeof globalThis.IntersectionObserver | undefined;
+let originalRO: typeof globalThis.ResizeObserver | undefined;
 let originalCreateImageBitmap: typeof globalThis.createImageBitmap | undefined;
 let activeStreamSockets: FakeStreamSocket[] = [];
 
@@ -123,9 +142,12 @@ type FakeStreamSocket = ReturnType<typeof createFakeStreamSocket>;
 beforeEach(() => {
   channels.clear();
   FakeIntersectionObserver.instances = [];
+  FakeResizeObserver.instances = [];
   activeStreamSockets = [];
   originalIO = globalThis.IntersectionObserver;
   globalThis.IntersectionObserver = FakeIntersectionObserver as unknown as typeof IntersectionObserver;
+  originalRO = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
   originalCreateImageBitmap = globalThis.createImageBitmap;
   globalThis.createImageBitmap = vi.fn(async () => ({ width: 1280, height: 800, close: vi.fn() })) as unknown as typeof createImageBitmap;
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
@@ -143,6 +165,8 @@ afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()?.();
   resetBrowserSurfaceStateForTests();
   if (originalIO !== undefined) globalThis.IntersectionObserver = originalIO;
+  if (originalRO !== undefined) globalThis.ResizeObserver = originalRO;
+  else delete (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
   if (originalCreateImageBitmap !== undefined) globalThis.createImageBitmap = originalCreateImageBitmap;
   vi.restoreAllMocks();
 });
@@ -429,6 +453,11 @@ describe("BrowserTabPreviewCard", () => {
     Object.defineProperty(overlay, "offsetWidth", { value: 900, configurable: true });
     Object.defineProperty(overlay, "offsetHeight", { value: 700, configurable: true });
     overlay.getBoundingClientRect = () => new DOMRect(0, 0, 900, 700);
+    const mem1Head = mem1Card.querySelector(".fc-share-card-head") as HTMLElement;
+    Object.defineProperty(mem1Head, "offsetHeight", { value: 60, configurable: true });
+    act(() => {
+      for (const observer of FakeResizeObserver.instances) observer.trigger();
+    });
     mem1Card.getBoundingClientRect = () => new DOMRect(600, 380, 264, 225);
     Object.defineProperty(mem1Card, "offsetWidth", { value: 264, configurable: true });
     Object.defineProperty(mem1Card, "offsetHeight", { value: 225, configurable: true });
@@ -454,6 +483,7 @@ describe("BrowserTabPreviewCard", () => {
     const leftBeforeResize = Number.parseInt(mem1Card.style.left, 10);
     const topBeforeResize = Number.parseInt(mem1Card.style.top, 10);
     act(() => {
+      resizeBtn.focus();
       resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
       resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
     });
@@ -484,6 +514,32 @@ describe("BrowserTabPreviewCard", () => {
     expect(Number.parseInt(mem1Card.style.height, 10)).toBe(heightBeforeResize + 36);
     expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftBeforeResize - 46);
     expect(Number.parseInt(mem1Card.style.top, 10)).toBe(topBeforeResize - 36);
+
+    // 연속 키보드 리사이즈 중 여유 공간이 더 넓은 쪽이 바뀌어도 포커스 유지 동안에는 손잡이 모서리가 뒤집히지 않고, blur 시 새 빈 공간 모서리로 갱신된다.
+    const widthMid = Number.parseInt(mem1Card.style.width, 10);
+    const leftMid = Number.parseInt(mem1Card.style.left, 10);
+    const stepsAcrossMidpoint = 16;
+    act(() => {
+      resizeBtn.focus();
+    });
+    for (let step = 0; step < stepsAcrossMidpoint; step += 1) {
+      act(() => {
+        resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      });
+    }
+    expect(resizeBtn.dataset.corner).toBe("top-left");
+    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthMid + 16 * stepsAcrossMidpoint);
+    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftMid - 16 * stepsAcrossMidpoint);
+    act(() => {
+      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(resizeBtn.dataset.corner).toBe("top-left");
+    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthMid + 16 * (stepsAcrossMidpoint - 1));
+    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftMid - 16 * (stepsAcrossMidpoint - 1));
+    act(() => {
+      resizeBtn.blur();
+    });
+    expect(resizeBtn.dataset.corner).toBe("top-right");
 
     const maxBtn = mem1Card.querySelector(".browser-tab-preview-maximize") as HTMLButtonElement;
     act(() => {

@@ -46,8 +46,8 @@
 
 .computer-screen-share video { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .computer-screen-share p { margin: 0; padding: .75rem; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.45; }
-.computer-screen-share-retry { align-self: flex-start; margin: 0 .75rem .75rem; padding: .35rem .65rem; border: 1px solid var(--popover-rim); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-primary); cursor: pointer; font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); transition: background var(--duration-fast), border-color var(--duration-fast); }
-.computer-screen-share-retry:hover { background: var(--wash-hover); border-color: var(--hairline-strong); }
+.computer-screen-share-retry { align-self: flex-start; margin: 0 .75rem .75rem; padding: .35rem .65rem; border: 1px solid var(--popover-rim); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-primary); cursor: pointer; font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); transition: background var(--duration-fast); }
+.computer-screen-share-retry:hover { background: var(--wash-hover); }
 .computer-screen-share-retry:focus-visible { box-shadow: var(--focus-face); }
 
 /* 공용 카드 머리 안의 조작자 줄·앱 태그·중지 버튼은 카드 톤에 맞춰 조용하고 정돈되게 둔다. */
@@ -55,7 +55,7 @@
 .computer-screen-share-actor-row { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
 .computer-screen-share-apps { max-width: 140px; padding: 1px 6px; overflow: hidden; border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-2xs); line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
 .computer-screen-share-stop.computer-use-stop-button { height: 22px; padding: 0 7px; border-color: var(--popover-rim); background: transparent; color: var(--text-secondary); font-size: var(--t-2xs); line-height: 20px; }
-.computer-screen-share-stop.computer-use-stop-button:hover:not(:disabled) { border-color: var(--hairline-strong); background: var(--wash-hover); color: var(--text-primary); }
+.computer-screen-share-stop.computer-use-stop-button:hover:not(:disabled) { border-color: var(--popover-rim); background: var(--wash-hover); color: var(--text-primary); }
 
 /* 원격 정지 화면(결정 8cd1a62d) — 영상과 같은 자리·같은 맞춤이다. 첫 장 전에는 문구 없이 자리만 지킨다. */
 .computer-screen-share-still { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
