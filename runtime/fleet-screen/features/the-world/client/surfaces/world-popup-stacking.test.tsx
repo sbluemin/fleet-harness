@@ -1698,16 +1698,35 @@ describe("World drawer composer auto-focus contract", () => {
     const cmd1Input = mountNode!.querySelector<HTMLElement>('[data-testid="commodore-input-commodore:cmd-1"]')!;
     expect(document.activeElement).toBe(cmd1Input);
 
-    // 1st Escape blurs without closing; re-selecting same commodore re-focuses via drawerFocusSeq.
+    // 1st Escape blurs without closing; re-selecting same commodore re-focuses via drawerFocusSeq
+    // and collapses caret to the end of a saved draft even if focus() places a start selection.
     // jsdom does not implement HTMLElement.prototype.isContentEditable for contenteditable="true".
     Object.defineProperty(cmd1Input, "isContentEditable", { value: true, configurable: true });
+    cmd1Input.textContent = "saved draft";
+    const onCmd1Focus = () => {
+      const sel = window.getSelection();
+      if (!sel || !cmd1Input.firstChild) return;
+      const startRange = document.createRange();
+      startRange.setStart(cmd1Input.firstChild, 0);
+      startRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(startRange);
+    };
+    cmd1Input.addEventListener("focus", onCmd1Focus);
     pressKey(cmd1Input, "Escape");
     expect(document.activeElement).not.toBe(cmd1Input);
     expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
 
     act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
     flushRaf();
+    cmd1Input.removeEventListener("focus", onCmd1Focus);
     expect(document.activeElement).toBe(cmd1Input);
+    const caretSel = window.getSelection();
+    expect(caretSel?.rangeCount).toBe(1);
+    const caretRange = caretSel!.getRangeAt(0);
+    expect(caretRange.collapsed).toBe(true);
+    expect(caretRange.startContainer).toBe(cmd1Input);
+    expect(caretRange.startOffset).toBe(cmd1Input.childNodes.length);
 
     // Switching to cmd-2 while drawer stays mounted moves focus to cmd-2 composer.
     act(() => { openActorPanel("commodore:cmd-2", "chat", null); });

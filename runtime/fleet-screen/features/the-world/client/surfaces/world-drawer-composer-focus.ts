@@ -14,6 +14,11 @@ function hasExternalBlockingModal(worldRoot: HTMLElement | null): boolean {
   return false;
 }
 
+function isContentEditableElement(el: HTMLElement): boolean {
+  const ce = el.getAttribute("contenteditable");
+  return el.isContentEditable || ce === "true" || ce === "";
+}
+
 function isComposerFocusable(el: HTMLElement): boolean {
   if (!el.isConnected) return false;
   if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
@@ -21,8 +26,7 @@ function isComposerFocusable(el: HTMLElement): boolean {
     if (el.disabled || el.readOnly) return false;
   } else {
     if (el.getAttribute("aria-disabled") === "true") return false;
-    const ce = el.getAttribute("contenteditable");
-    if (ce !== "true" && ce !== "" && !el.isContentEditable) return false;
+    if (!isContentEditableElement(el)) return false;
   }
   if (typeof el.checkVisibility === "function") {
     try {
@@ -53,12 +57,9 @@ function placeCaretAtEnd(el: HTMLElement): void {
     }
     return;
   }
-  if (!el.isContentEditable || typeof window === "undefined") return;
+  if (!isContentEditableElement(el) || typeof window === "undefined") return;
   const selection = window.getSelection();
   if (!selection) return;
-  const alreadyInside =
-    selection.rangeCount > 0 && el.contains(selection.getRangeAt(0).startContainer);
-  if (alreadyInside) return;
   const range = document.createRange();
   range.selectNodeContents(el);
   range.collapse(false);
@@ -67,9 +68,12 @@ function placeCaretAtEnd(el: HTMLElement): void {
 }
 
 function focusComposerElement(el: HTMLElement): boolean {
+  const wasFocused = document.activeElement === el;
   el.focus({ preventScroll: true });
   if (document.activeElement !== el) return false;
-  placeCaretAtEnd(el);
+  if (!wasFocused) {
+    placeCaretAtEnd(el);
+  }
   return true;
 }
 
