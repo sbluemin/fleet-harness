@@ -1902,6 +1902,84 @@ describe("Objectives contract", () => {
     expect(updatedLegacy.answer.text).toBe("Resolved after review");
   });
 
+  it("prefers explicit missionId over the consultation missionId in decisionUpdate", () => {
+    const { store, add } = harness();
+    add("dec-explicit");
+    const m1 = store.missionAdd("dec-explicit", { text: "Mission 1" }).missions[0]!.id;
+    const m2 = store.missionAdd("dec-explicit", { text: "Mission 2" }).missions[1]!.id;
+    const consult = store.consultAsk("dec-explicit", { missionId: m1, question: "Which layout?" }).consultation;
+    const by = { kind: "commodore" as const, commodoreId: "c1" };
+    const created = store.decisionUpdate("dec-explicit", {
+      question: "Layout choice",
+      answer: "Horizontal",
+      consultId: consult.id,
+      missionId: m2,
+      by,
+    }).decision;
+    expect(created.missionId).toBe(m2);
+    const updated = store.decisionUpdate("dec-explicit", {
+      decisionId: created.id,
+      answer: "Horizontal locked",
+      consultId: consult.id,
+      missionId: m2,
+      by,
+    }).decision;
+    expect(updated.missionId).toBe(m2);
+  });
+
+  it("inherits consultation missionId only when that mission still exists, otherwise leaves missionId unset", () => {
+    const { store, add } = harness();
+    add("dec-inherit");
+    const mKeep = store.missionAdd("dec-inherit", { text: "Active mission" }).missions[0]!.id;
+    const mGone = store.missionAdd("dec-inherit", { text: "Removed mission" }).missions[1]!.id;
+    const cKeep = store.consultAsk("dec-inherit", { missionId: mKeep, question: "Keep link?" }).consultation;
+    const cGone = store.consultAsk("dec-inherit", { missionId: mGone, question: "Gone mission?" }).consultation;
+    const cNone = store.consultAsk("dec-inherit", { question: "General question?" }).consultation;
+    store.missionRemove("dec-inherit", mGone);
+    const by = { kind: "commodore" as const, commodoreId: "c1" };
+    const fromKeep = store.decisionUpdate("dec-inherit", { question: "Q1", answer: "A1", consultId: cKeep.id, by }).decision;
+    const fromGone = store.decisionUpdate("dec-inherit", { question: "Q2", answer: "A2", consultId: cGone.id, by }).decision;
+    const fromNone = store.decisionUpdate("dec-inherit", { question: "Q3", answer: "A3", consultId: cNone.id, by }).decision;
+    expect(fromKeep.missionId).toBe(mKeep);
+    expect(fromGone.missionId).toBeUndefined();
+    expect(fromNone.missionId).toBeUndefined();
+  });
+
+  it("applies consultId missionId inheritance on decisionId updates without retroactively backfilling stored decisions", () => {
+    const { store, add, objectiveRecordsHost, objectivesDir } = harness();
+    add("dec-update-retro");
+    const m1 = store.missionAdd("dec-update-retro", { text: "Mission 1" }).missions[0]!.id;
+    const mGone = store.missionAdd("dec-update-retro", { text: "Mission gone" }).missions[1]!.id;
+    const cLive = store.consultAsk("dec-update-retro", { missionId: m1, question: "Need link" }).consultation;
+    const cGone = store.consultAsk("dec-update-retro", { missionId: mGone, question: "Deleted later" }).consultation;
+    store.missionRemove("dec-update-retro", mGone);
+    const by = { kind: "commodore" as const, commodoreId: "c1" };
+    const target = store.decisionUpdate("dec-update-retro", { question: "Target", answer: "Initial", by }).decision;
+    expect(target.missionId).toBeUndefined();
+    // decisionId 수정 경로에 consultId를 넘기면 존재 임무는 상속하고, 삭제된 임무는 비워 둔다.
+    const linked = store.decisionUpdate("dec-update-retro", { decisionId: target.id, answer: "Linked", consultId: cLive.id, by }).decision;
+    expect(linked.missionId).toBe(m1);
+    const targetGone = store.decisionUpdate("dec-update-retro", { question: "Target gone", answer: "Initial", by }).decision;
+    const unlinked = store.decisionUpdate("dec-update-retro", { decisionId: targetGone.id, answer: "Still unlinked", consultId: cGone.id, by }).decision;
+    expect(unlinked.missionId).toBeUndefined();
+    // 이미 저장된 결정(consultId는 있으나 missionId가 비어 있음)에는 읽기나 일반 수정 시 소급하지 않는다.
+    const file = path.join(objectivesDir, "dec-update-retro", "objective.json");
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    raw.decisions.push({
+      id: "stored-without-mission",
+      at: 10,
+      by,
+      consultId: cLive.id,
+      question: { text: "Pre-existing consult decision", options: [], multiSelect: false },
+      answer: { selectedOptionIds: [], text: "Saved earlier" },
+    });
+    fs.writeFileSync(file, JSON.stringify(raw));
+    const reloaded = createObjectiveStore({ documentContext, dirOf: () => objectivesDir, objectiveRecords: objectiveRecordsHost, emit: () => {} });
+    expect(reloaded.find("dec-update-retro")!.decisions.find((d) => d.id === "stored-without-mission")?.missionId).toBeUndefined();
+    const touched = reloaded.decisionUpdate("dec-update-retro", { decisionId: "stored-without-mission", answer: "Edited without consultId", by }).decision;
+    expect(touched.missionId).toBeUndefined();
+  });
+
   it("delivers the person's message verbatim to the chosen session, tells the Commander of a member message in one quoted line, and reports a refused delivery instead of success", async () => {
     const { store, call, launch, route, sent, deliveries, activity, hostFault, objectiveRecords, objectiveRecordsHost } = harness(() => "http://console.invalid");
     stubEnabledModels();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
@@ -11,7 +11,7 @@ import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { missionTitle, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
+import { missionTitle, type MissionRecord, type Objective, type ObjectiveResult } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { getT } from "./i18n/index.js";
 import { findAnyObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
@@ -92,7 +92,7 @@ function closeWindow() {
 type Rect = { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
 type Direction = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 const DIRECTIONS: readonly Direction[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
-const GAP = 12, MIN_W = 360, MIN_H = 260;
+const GAP = 12, MIN_W = 360, MIN_H = 260, ZOOM_CLOSE_CLEARANCE = 8;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
 function fit(rect: Rect): Rect {
   const area = getConsoleAreaRect();
@@ -100,17 +100,62 @@ function fit(rect: Rect): Rect {
   const w = clamp(rect.w, Math.min(MIN_W, maxW), maxW), h = clamp(rect.h, Math.min(MIN_H, maxH), maxH);
   return { x: clamp(rect.x, area.left + GAP, area.right - GAP - w), y: clamp(rect.y, area.top + GAP, area.bottom - GAP - h), w, h };
 }
+function visibleZoomCloseRects(): readonly DOMRect[] {
+  return [...document.querySelectorAll<HTMLElement>(".objectives-zoom .objectives-zoom-head > button:last-of-type")]
+    .filter((node) => !node.closest("[hidden], [inert]") && node.getClientRects().length > 0)
+    .map((node) => node.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0);
+}
+function overlapsZoomClose(rect: Rect, box: DOMRect): boolean {
+  return (
+    rect.x < box.right + ZOOM_CLOSE_CLEARANCE &&
+    rect.x + rect.w > box.left - ZOOM_CLOSE_CLEARANCE &&
+    rect.y < box.bottom + ZOOM_CLOSE_CLEARANCE &&
+    rect.y + rect.h > box.top - ZOOM_CLOSE_CLEARANCE
+  );
+}
+/** .objectives-zoom 모달 위에 뜰 때 뒤 모달의 닫기(×) 버튼을 가리지 않도록 위치를 비켜 둔다. */
+function avoidZoomClose(rect: Rect): Rect {
+  const fitted = fit(rect);
+  const closes = visibleZoomCloseRects();
+  if (!closes.length) return fitted;
+  const blocking = closes.filter((box) => overlapsZoomClose(fitted, box));
+  if (!blocking.length) return fitted;
+  const area = getConsoleAreaRect();
+  const minTop = Math.max(...blocking.map((box) => box.bottom)) + ZOOM_CLOSE_CLEARANCE;
+  const availBelow = area.bottom - GAP - minTop;
+  if (availBelow >= Math.min(MIN_H, area.height - GAP * 2)) {
+    const below = fit({ ...fitted, y: minTop, h: Math.min(fitted.h, availBelow) });
+    if (!closes.some((box) => overlapsZoomClose(below, box))) return below;
+  }
+  const maxRight = Math.min(...blocking.map((box) => box.left)) - ZOOM_CLOSE_CLEARANCE;
+  const availLeft = maxRight - (area.left + GAP);
+  if (availLeft >= Math.min(MIN_W, area.width - GAP * 2)) {
+    const w = Math.min(fitted.w, availLeft);
+    const leftSide = fit({ ...fitted, x: maxRight - w, w });
+    if (!closes.some((box) => overlapsZoomClose(leftSide, box))) return leftSide;
+  }
+  return fitted;
+}
 function defaultRect(): Rect {
   const area = getConsoleAreaRect();
   const composerTop = visibleComposer()?.getBoundingClientRect().top ?? area.bottom - 76;
-  return fit({ x: area.right - 732, y: area.top + 72, w: 720, h: Math.min(560, composerTop - 84) });
+  return avoidZoomClose({ x: area.right - 732, y: area.top + 72, w: 720, h: Math.min(560, composerTop - 84) });
 }
 function initialRect(deviceStorage: SubscribableKeyValueStore | null): Rect {
   try {
     const value = JSON.parse(deviceStorage?.get(RECT_KEY) ?? "null") as Rect | null;
-    if (value && [value.x, value.y, value.w, value.h].every((part) => typeof part === "number" && Number.isFinite(part))) return fit(value);
+    if (value && [value.x, value.y, value.w, value.h].every((part) => typeof part === "number" && Number.isFinite(part))) return avoidZoomClose(value);
   } catch { /* 저장소 없이도 화면 안에서 연다. */ }
   return defaultRect();
+}
+function recordTime(at: number | null, language: ConsoleLocale, earlier: string): string {
+  if (at === null) return earlier;
+  const date = new Date(at);
+  const locale = language === "ko" ? "ko-KR" : "en-US";
+  const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  if (date.toDateString() === new Date().toDateString()) return time;
+  return `${new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date)} ${time}`;
 }
 function saveRect(deviceStorage: SubscribableKeyValueStore | null, rect: Rect) {
   try { deviceStorage?.set(RECT_KEY, JSON.stringify(rect)); } catch { /* 선택적 편의 상태 */ }
@@ -157,9 +202,9 @@ function ResultWindow({ layerId, opened, objective, language, mobile }: { readon
   // 임무 창(60)과 그래프 팝업(66)보다 위. 메뉴·토스트(80~)보다는 아래다.
   const zIndex = useFloatingWindowZ(RESULT_WINDOW_ID, 70);
   const drag = usePointerDrag();
-  const groups = objective ? objective.missions.map((mission, index) => ({ id: mission.id, n: index + 1, title: missionTitle(mission), record: mission.records.at(-1), results: objective.results.filter((result) => result.sourceMissionId === mission.id) })).filter((group) => group.results.length > 0) : [];
+  const groups = objective ? objective.missions.map((mission, index) => ({ id: mission.id, n: index + 1, title: missionTitle(mission), records: mission.records, results: objective.results.filter((result) => result.sourceMissionId === mission.id) })).filter((group) => group.results.length > 0) : [];
   const loose = objective?.results.filter((result) => !result.sourceMissionId || !objective.missions.some((mission) => mission.id === result.sourceMissionId)) ?? [];
-  if (loose.length) groups.push({ id: "loose", n: 0, title: t("objectives.results.loose"), record: undefined, results: loose });
+  if (loose.length) groups.push({ id: "loose", n: 0, title: t("objectives.results.loose"), records: [] as readonly MissionRecord[], results: loose });
   const ordered = groups.flatMap((group) => group.results);
   // 첨부 모드: 라이브 보드에서 같은 id 를 찾는다. 지워졌으면 같은 자리의 이웃을, 하나도 없으면 빈 상태를 보인다.
   const attachmentMode = opened.attachmentId != null;
@@ -235,8 +280,17 @@ function ResultWindow({ layerId, opened, objective, language, mobile }: { readon
     // 줄만 즉시 가로로 움직인다. 선택 칸을 가운데에 두되 양 끝에서는 스크롤 범위 안에 남긴다.
     strip.scrollLeft = clamp(strip.scrollLeft + currentRect.left - stripRect.left - strip.clientLeft - (strip.clientWidth - currentRect.width) / 2, 0, strip.scrollWidth - strip.clientWidth);
   }, [opened.objectiveId, result?.id, attachment?.id, shared?.path]);
+  const [recordsCollapsed, setRecordsCollapsed] = useState(false);
+  useEffect(() => { setRecordsCollapsed(false); }, [group?.id]);
+  useLayoutEffect(() => {
+    if (mobile) return;
+    setRect((current) => {
+      const next = avoidZoomClose(current);
+      return next.x === current.x && next.y === current.y && next.w === current.w && next.h === current.h ? current : next;
+    });
+  }, [mobile, opened.opener, opened.objectiveId]);
   useEffect(() => {
-    const resize = () => setRect((current) => fit(current));
+    const resize = () => setRect((current) => avoidZoomClose(current));
     return subscribeConsoleAreaResize(resize);
   }, []);
   useEffect(() => {
@@ -324,7 +378,46 @@ function ResultWindow({ layerId, opened, objective, language, mobile }: { readon
         {groups.map((item) => <button key={item.id} type="button" aria-pressed={item.id === group?.id} title={label(item)} onClick={() => chooseGroup(item.id)}><span>{item.n || "—"}</span><span className="objectives-rw-mission-title">{item.title}</span><span>{item.results.length}</span></button>)}
       </nav>}
       <div className="objectives-rw-main">
-        {group && !shared ? <div className="objectives-rw-mission-head"><b>{label(group)}</b>{group.record ? <span title={group.record.lines[0]}><LinkText text={group.record.lines[0] ?? ""} /></span> : null}</div> : null}
+        {group && !shared ? (
+          <div className="objectives-rw-mission-head">
+            <div className="objectives-rw-mission-row">
+              <b>{label(group)}</b>
+              {group.records.length > 1 ? (
+                <button
+                  type="button"
+                  className="objectives-rw-records-toggle"
+                  aria-expanded={!recordsCollapsed}
+                  onClick={() => setRecordsCollapsed((current) => !current)}
+                >
+                  {t("objectives.records.count", { index: group.n, count: group.records.length })}
+                  <span aria-hidden="true">{recordsCollapsed ? "+" : "−"}</span>
+                </button>
+              ) : null}
+            </div>
+            {group.records.length > 0 && !recordsCollapsed ? (
+              <ol className={`objectives-rw-records${group.records.length === 1 ? " is-single" : ""}`} aria-label={t("objectives.records.count", { index: group.n, count: group.records.length })}>
+                {group.records.map((record) => (
+                  <li key={record.id} className="objectives-rw-record">
+                    <div className="objectives-rw-record-meta">
+                      <span>{recordTime(record.at, language, t("objectives.records.earlier"))}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={record.kind === "redone" ? "is-redone" : undefined}>
+                        {t(record.kind === "redone" ? "objectives.records.redone" : "objectives.records.done")}
+                      </span>
+                    </div>
+                    <div className="objectives-rw-record-lines">
+                      {record.lines.map((line, at) => (
+                        <div key={at} className={at === 0 ? "objectives-rw-record-head" : "objectives-rw-record-line"}>
+                          <LinkText text={line} />
+                        </div>
+                      ))}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+          </div>
+        ) : null}
         <div className={`objectives-rw-stage${hasSteps ? " has-steps" : ""}`}>
           {attachmentMode
             ? attachment

@@ -2145,7 +2145,10 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
         if (stored.removed) throw new ObjectiveStoreError("objective_removed");
         if (input.missionId && !stored.missions.some((mission) => mission.id === input.missionId)) throw new ObjectiveStoreError("unknown_mission");
         if (input.memberId && !(stored.members ?? []).some((member) => member.id === input.memberId)) throw new ObjectiveStoreError("unknown_member");
-        if (input.consultId && !(stored.consultations ?? []).some((entry) => entry.id === input.consultId)) throw new ObjectiveStoreError("unknown_consultation");
+        const consultation = input.consultId ? (stored.consultations ?? []).find((entry) => entry.id === input.consultId) : undefined;
+        if (input.consultId && !consultation) throw new ObjectiveStoreError("unknown_consultation");
+        // 명시한 missionId가 우선이다. 없을 때만 상담에 연결된 임무가 아직 남아 있는 경우 이어받는다.
+        const resolvedMissionId = input.missionId ?? (consultation?.missionId && stored.missions.some((mission) => mission.id === consultation.missionId) ? consultation.missionId : undefined);
         const by = { kind: "commodore" as const, commodoreId: input.by.commodoreId, ...(input.why?.trim() ? { why: input.why.trim() } : {}) };
         const decisions = stored.decisions ?? [];
         const at = now();
@@ -2159,7 +2162,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
             question: { ...(header ? { header } : current.question.header ? { header: current.question.header } : {}), text: question, options: current.question.options, multiSelect: current.question.multiSelect },
             answer: { selectedOptionIds: current.answer.selectedOptionIds, text: answer },
             ...(input.consultId ? { consultId: input.consultId } : {}),
-            ...(input.missionId ? { missionId: input.missionId } : {}),
+            ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
             ...(input.memberId ? { memberId: input.memberId } : {}),
           };
           return editedStored(action({ ...stored, decisions: decisions.map((entry) => entry.id === decision.id ? decision : entry) }, by, "decision", { targetId: decision.id }), ["decision"], by);
@@ -2169,7 +2172,7 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
           question: { ...(header ? { header } : {}), text: rawQuestion!, options: [], multiSelect: false },
           answer: { selectedOptionIds: [], text: answer },
           ...(input.consultId ? { consultId: input.consultId } : {}),
-          ...(input.missionId ? { missionId: input.missionId } : {}),
+          ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
           ...(input.memberId ? { memberId: input.memberId } : {}),
         };
         return editedStored(action({ ...stored, decisions: [...decisions, decision] }, by, "decision", { targetId: decision.id }), ["decision"], by);

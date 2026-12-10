@@ -25,10 +25,19 @@
 .objectives-rw-mission-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
 .objectives-rw-missions button[aria-pressed=true] .objectives-rw-mission-title { color: var(--text-primary); }
 .objectives-rw-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.objectives-rw-mission-head { display: flex; flex-direction: column; flex: none; gap: 2px; padding: 10px 14px 8px; min-width: 0; }
-.objectives-rw-mission-head b { font-weight: var(--weight-medium); }
-.objectives-rw-mission-head > :is(b, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.objectives-rw-mission-head > span { color: var(--text-tertiary); font-size: var(--t-2xs); }
+.objectives-rw-mission-head { display: flex; flex-direction: column; flex: none; gap: 6px; padding: 10px 14px 8px; min-width: 0; }
+.objectives-rw-mission-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.objectives-rw-mission-row b { flex: 1; min-width: 0; font-weight: var(--weight-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.objectives-rw-records-toggle { display: inline-flex; flex: none; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-secondary); font: inherit; font-size: var(--t-2xs); font-variant-numeric: tabular-nums; cursor: pointer; }
+.objectives-rw-records-toggle:hover { background: var(--control-rest-hover); color: var(--text-primary); }
+.objectives-rw-records { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 128px; overflow-y: auto; overscroll-behavior: contain; }
+.objectives-rw-records.is-single { max-height: 84px; }
+.objectives-rw-record { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 4px 8px; border-left: 2px solid var(--hairline-strong); font-size: var(--t-xs); line-height: 1.45; overflow-wrap: anywhere; }
+.objectives-rw-record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--text-tertiary); font-size: var(--t-2xs); font-variant-numeric: tabular-nums; }
+.objectives-rw-record-meta .is-redone { color: var(--aurora); }
+.objectives-rw-record-lines { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.objectives-rw-record-head { color: var(--text-primary); }
+.objectives-rw-record-line { color: var(--text-secondary); }
 .objectives-rw-stage { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; margin: 0 12px; overflow: hidden; border-radius: var(--radius-md); background: var(--canvas-abyss); }
 .objectives-rw-image { display: block; width: 100%; height: 100%; object-fit: contain; padding: 8px; box-sizing: border-box; }
 .objectives-rw-stage .objectives-result-markdown.markdown-body { max-height: none; height: 100%; overscroll-behavior: contain; }
@@ -59,10 +68,12 @@
 .objectives-rw-artifact a { align-self: flex-start; color: var(--text-primary); text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; }
 .objectives-rw-artifact a:hover { text-decoration-color: currentColor; }
 .objectives-result-window.is-narrow .objectives-rw-body { grid-template-columns: minmax(0, 1fr); }
-.objectives-result-window.is-narrow :is(.objectives-rw-missions, .objectives-rw-heading, .objectives-rw-objective, .objectives-rw-mission-head > b) { display: none; }
+.objectives-result-window.is-narrow :is(.objectives-rw-missions, .objectives-rw-heading, .objectives-rw-objective, .objectives-rw-mission-row > b) { display: none; }
+.objectives-result-window.is-narrow .objectives-rw-records { max-height: 92px; }
 
 @container objectives-result (width < 400px) {
-  .objectives-rw-mission-head > span, .objectives-rw-caption > span:not(:last-of-type) { display: none; }
+  .objectives-rw-records { max-height: 72px; }
+  .objectives-rw-caption > span:not(:last-of-type) { display: none; }
   .objectives-rw-strip button { width: 44px; height: 32px; }
 }
 
@@ -133,3 +144,9 @@
 .objectives-result-window.is-shared .objectives-rw-download { padding-bottom: 0; }
 .objectives-result-window.is-shared.is-narrow :is(.objectives-rw-heading, .objectives-rw-objective) { display: revert; }
 .objectives-result-window.is-shared.is-narrow .objectives-rw-grip { display: none; }
+
+/* 결정 카드·달성 기준 근거에서 임무와 봉인 증거로 1클릭 이동하는 맥락 칩. */
+.objectives-context-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1px solid var(--hairline-strong); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-secondary); font: inherit; font-size: var(--t-2xs); line-height: 1.5; cursor: pointer; }
+.objectives-context-chip:hover { background: var(--control-rest-hover); color: var(--text-primary); }
+.objectives-context-chip:focus-visible { outline: none; box-shadow: var(--focus-face); }
+.objectives-criterion-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: 6px; vertical-align: baseline; }
