@@ -1070,6 +1070,8 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     });
 
     act(() => controller.openDetails("home"));
+    expect(controller.getState().dialog).toEqual({ kind: "managed-details", target: "home" });
+    act(() => controller.close());
     expect(controller.getState().dialog).toBeNull();
 
     // 1) Wide Console (browser pane closed, 1100x760) -> renders inline in `.console-area-popup-root`, holdCount=0.

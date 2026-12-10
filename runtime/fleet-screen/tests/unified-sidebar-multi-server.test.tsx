@@ -697,13 +697,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(document.querySelector(".unified-machine-card")).toBeNull();
 
     // A stopped WSL without commodores gets a ScreenMachineNotices entry (Start + Manage, 0 auto-starts),
-    // while the app menu holds only Help and Settings.
+    // while the app menu stays scoped to the active console + add/Help/Settings (no machine list or lifecycle rows).
     const stoppedWslNotice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
     expect(stoppedWslNotice).not.toBeNull();
     expect(stoppedWslNotice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
     expect(stoppedWslNotice?.querySelector('[data-action="managed-details"]')).not.toBeNull();
     const menu = openConsoleMenu(root);
-    expect(menu.children).toHaveLength(2);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
+    expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(menu.textContent).not.toMatch(/Start|Restart|No commodores/);
     expect(bundle.managed!.runCalls).toEqual([]);
@@ -789,10 +791,11 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(wslBar?.getAttribute("aria-haspopup")).toBe("dialog");
     act(() => { wslBar!.click(); });
     expect(cardBundle.managed!.openDetailsCalls).toEqual([WSL_CONNECTION_ID, WSL_CONNECTION_ID]);
-    // Away from home, the machine name shows only in the emblem menu's first line, above Help and Settings.
+    // Away from home, the machine name shows in the emblem menu's first line alongside console actions.
     const wslMenu = openConsoleMenu(root);
-    expect(wslMenu.children).toHaveLength(3);
     expect(wslMenu.firstElementChild?.textContent).toContain("Ubuntu");
+    expect(wslMenu.querySelector('[data-action="manage-console"]')).not.toBeNull();
+    expect(wslMenu.querySelector('[data-action="return-home"]')).not.toBeNull();
   });
 
   it("keeps 1-server Desktop unified while leaving Browser and Mobile (home:null regardless of layout) unchanged", async () => {
@@ -1340,5 +1343,196 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(400);
     expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
     expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
+  });
+
+  it("exposes active console header, emblem kind badge, console actions, and leaves the + menu unchanged", async () => {
+    const home = makeFakeServer({
+      id: "home",
+      kind: "home",
+      label: "This computer",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const wsl = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_MACHINE_ID,
+      kind: "remote",
+      label: "fleet-ux-probe",
+      commodores: [{ id: WSL_COMMODORE_ID, name: "WSL Commodore", theaterId: WSL_THEATER_ID, objectiveId: WSL_OBJECTIVE_ID }],
+    });
+    const remote = makeFakeServer({
+      id: REMOTE_MACHINE_ID,
+      machineId: REMOTE_MACHINE_ID,
+      kind: "remote",
+      label: "Studio Mac",
+      commodores: [{ id: REMOTE_COMMODORE_ID, name: "Remote Commodore", theaterId: REMOTE_THEATER_ID, objectiveId: REMOTE_OBJECTIVE_ID }],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, wsl.connection, remote.connection],
+      home: home.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+    setManagedStates(bundle.managed!, [
+      ["home", { lifecycle: "running", actions: ["restart"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
+    ]);
+
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => {
+      testMount = mountScreenForTest(root, bundle.slots);
+      activeHandle = testMount;
+    });
+    await flushUi(400);
+
+    const emblem = () => root.querySelector<HTMLButtonElement>("button.sidebar-emblem")!;
+
+    // 1) Local console: no kind badge, no live dot, accessible name names current console, header shows active console.
+    expect(emblem().getAttribute("aria-label")).toContain("This computer");
+    expect(emblem().querySelector(".sidebar-emblem-kind")).toBeNull();
+    expect(emblem().querySelector(".sidebar-emblem-status")).toBeNull();
+
+    let menu = openConsoleMenu(root);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
+    expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="add-wsl-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
+
+    // Clicking Manage this console on local opens details for "home".
+    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
+    expect(bundle.managed!.openDetailsCalls).toEqual(["home"]);
+
+    // Clicking Add WSL console... invokes shell.managed.openAddManaged().
+    menu = openConsoleMenu(root);
+    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="add-wsl-console"]')!.click(); });
+    expect(bundle.managed!.openAddManagedCalls).toBe(1);
+
+    // Clicking Add console... opens the AddHostDialog modal.
+    menu = openConsoleMenu(root);
+    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="add-console"]')!.click(); });
+    await flushUi(100);
+    const addDialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(addDialog).not.toBeNull();
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await flushUi(100);
+
+    // + menu stays unchanged: keeps its 3 existing entries (new commodore, new taskforce, add console) and does not add a WSL item.
+    const plusBtn = root.querySelector<HTMLButtonElement>('button[data-create-menu="sidebar"]');
+    expect(plusBtn).not.toBeNull();
+    act(() => { plusBtn!.click(); });
+    const plusItems = [...document.querySelectorAll<HTMLElement>('.taskforce-create-menu [role="menuitem"]')];
+    expect(plusItems).toHaveLength(3);
+    expect(plusItems.some((el) => /WSL/i.test(el.textContent ?? ""))).toBe(false);
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+
+    // 2) WSL console: emblem shows WSL badge without opening menu; menu has Manage + Return to this computer.
+    act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
+    await flushUi(300);
+    expect(emblem().getAttribute("aria-label")).toContain("fleet-ux-probe");
+    expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="wsl"]')).not.toBeNull();
+    expect(emblem().querySelector(".sidebar-emblem-status")).toBeNull();
+
+    // Disconnected / stopped WSL preserves the status dot signal alongside the WSL badge.
+    act(() => {
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "stopped", actions: ["start"] }],
+      ]);
+    });
+    await flushUi(100);
+    expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="wsl"]')).not.toBeNull();
+    expect(emblem().querySelector(".sidebar-emblem-status")?.getAttribute("data-connection")).toBe("offline");
+
+    act(() => {
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
+      ]);
+    });
+    await flushUi(100);
+
+    menu = openConsoleMenu(root);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("fleet-ux-probe");
+    expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="return-home"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="add-wsl-console"]')).not.toBeNull();
+    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
+    expect(bundle.managed!.openDetailsCalls).toEqual(["home", WSL_CONNECTION_ID]);
+
+    // Clicking Return to this computer switches back to home and clears the WSL badge.
+    menu = openConsoleMenu(root);
+    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="return-home"]')!.click(); });
+    await flushUi(300);
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
+    expect(emblem().querySelector(".sidebar-emblem-kind")).toBeNull();
+
+    // 3) Remote (unmanaged) console: Remote badge + live dot, no Manage this console, Return to this computer works.
+    act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
+    await flushUi(300);
+    expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="remote"]')).not.toBeNull();
+    expect(emblem().querySelector(".sidebar-emblem-status")?.getAttribute("data-connection")).toBe("live");
+    menu = openConsoleMenu(root);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("Studio Mac");
+    expect(menu.querySelector('[data-action="manage-console"]')).toBeNull();
+    expect(menu.querySelector('[data-action="return-home"]')).not.toBeNull();
+    act(() => { menu.querySelector<HTMLButtonElement>('[data-action="return-home"]')!.click(); });
+    await flushUi(300);
+    expect(root.querySelector<HTMLElement>("aside.objective-records-side-bar")?.dataset.activeServerId).toBe("home");
+
+    // 4) Non-Windows (openAddManaged = null) hides Add WSL console...; browser (no manage/managed) hides all console actions.
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+    const macBundle = createFakeScreenSlots({
+      connections: [home.connection],
+      home: home.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    const macSlots = {
+      ...macBundle.slots,
+      shell: {
+        ...macBundle.slots.shell,
+        managed: { ...macBundle.slots.shell.managed!, openAddManaged: null },
+      },
+    };
+    act(() => { activeHandle = mountScreenForTest(root, macSlots); });
+    await flushUi(300);
+    menu = openConsoleMenu(root);
+    expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="add-console"]')).not.toBeNull();
+    expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
+
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+    const browserBundle = createFakeScreenSlots({
+      connections: [home.connection],
+      home: null,
+      layout: "wide",
+      withWindow: false,
+      withManage: false,
+      withManaged: false,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "en" },
+    });
+    act(() => { activeHandle = mountScreenForTest(root, browserBundle.slots); });
+    await flushUi(300);
+    menu = openConsoleMenu(root);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
+    expect(menu.querySelector('[data-action="manage-console"]')).toBeNull();
+    expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
+    expect(menu.querySelector('[data-action="add-console"]')).toBeNull();
+    expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
   });
 });

@@ -72,7 +72,7 @@
   100% { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 12%, transparent), 0 0 0 10px color-mix(in oklch, var(--text-primary) 0%, transparent); }
 }
 
-/* 연결 상태 점 — 앰블럼 오른쪽 아래. 원격 연결 초록, 재연결 노랑, 끊김·중지 빨강. 로컬·WSL 정상은 점이 없다. */
+/* 연결 상태 점 — 앰블럼 오른쪽 아래. 원격 연결 초록, 재연결 노랑, 끊김·중지 빨강. 종류 표식이 같이 설 때는 오른쪽 위로 비켜 겹치지 않는다. */
 .sidebar-emblem-status {
   position: absolute;
   right: -1px;
@@ -83,8 +83,42 @@
   border-radius: 50%;
   background: var(--warn);
 }
+.sidebar-emblem-status.is-with-kind {
+  top: -1px;
+  bottom: auto;
+}
 .sidebar-emblem-status[data-connection="live"] { background: var(--positive); }
 .sidebar-emblem-status[data-connection="offline"] { background: var(--coral); }
+
+/* 비로컬 콘솔 종류 표식(WSL · 원격) — 앰블럼 오른쪽 아래에 얹어 메뉴를 열지 않아도 지금 콘솔을 알아본다. */
+.sidebar-emblem-kind {
+  position: absolute;
+  right: -6px;
+  bottom: -4px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--canvas-side);
+  box-shadow: inset 0 0 0 1px var(--aurora);
+  color: var(--aurora);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sidebar-emblem-kind[data-console-kind="remote"][data-connection="live"] {
+  box-shadow: inset 0 0 0 1px var(--positive);
+  color: var(--positive);
+}
+.sidebar-emblem-kind[data-connection="connecting"] {
+  box-shadow: inset 0 0 0 1px var(--warn);
+  color: var(--warn);
+}
+.sidebar-emblem-kind[data-connection="offline"] {
+  box-shadow: inset 0 0 0 1px var(--coral);
+  color: var(--coral);
+}
 
 /* 접힌 열(72px) — 검색·+가 없으니 앰블럼이 맨 위 가운데에 선다. */
 .console-shell.is-objective-records-view .objective-records-side-bar.is-compact .side-bar-top-strip:has(.sidebar-emblem-host) {
@@ -104,7 +138,7 @@
   z-index: 90;
   top: calc(100% + 5px);
   right: 0;
-  width: 224px;
+  width: 236px;
   min-width: var(--popover-min-width);
   max-width: calc(100 * var(--console-vw) - 16px);
   display: flex;
@@ -142,15 +176,13 @@
   transform-origin: top left;
 }
 
-/* 원격·WSL일 때만 서는 머리 줄 — 연결 상태 점과 종류·기기 이름. */
+/* 지금 활성 콘솔 머리글 — 연결 상태 점과 종류·기기 이름. 로컬·WSL·원격 모두 선다. */
 .sidebar-emblem-menu-head {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 4px 8px 8px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--hairline-column);
+  padding: 5px 8px 4px;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
 }
@@ -169,13 +201,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sidebar-emblem-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hairline-column);
+}
 
-/* 메뉴의 두 항목 (도움말 · 설정) */
+/* 메뉴 항목 (콘솔 제어 · 추가 · 도움말 · 설정) */
 .sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) {
   position: relative;
   display: block;
   width: 100%;
 }
+.sidebar-emblem-menu > button.sidebar-emblem-menu-item,
 .sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) > button {
   display: flex;
   align-items: center;
@@ -195,9 +233,11 @@
   min-height: var(--popover-row);
   font-weight: var(--weight-regular);
 }
+.sidebar-emblem-menu > button.sidebar-emblem-menu-item:hover,
 .sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) > button:hover {
   background: var(--wash-hover);
 }
+.sidebar-emblem-menu > button.sidebar-emblem-menu-item > svg,
 .sidebar-emblem-menu > :is(.command-band-system-anchor, .sidebar-emblem-settings) > button > svg {
   width: var(--popover-icon);
   height: var(--popover-icon);
