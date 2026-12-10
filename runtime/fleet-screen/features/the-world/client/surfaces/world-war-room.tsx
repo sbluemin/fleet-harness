@@ -447,9 +447,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 <span aria-hidden="true">·</span>
                 <span>
                   {t("theWorld.warRoom.kpiTopActivity")}{" "}
-                  <strong>
-                    {topActivityLevel > 0 ? t("theWorld.activityRank.badge", { level: topActivityLevel }) : "—"}
-                  </strong>
+                  <strong>{topActivityLevel > 0 ? `Lv.${topActivityLevel}` : "—"}</strong>
                 </span>
               </div>
             ) : null}
