@@ -208,10 +208,8 @@ export const WorldGazette = memo(function WorldGazette({
   const t = getWorldT(locale);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [articlesHasMoreBelow, setArticlesHasMoreBelow] = useState(false);
-  const [digestHasMoreBelow, setDigestHasMoreBelow] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const articlesListRef = useRef<HTMLDivElement | null>(null);
-  const digestListRef = useRef<HTMLDivElement | null>(null);
   const activeWeather = weatherModeProp ?? store.weatherMode;
   const activeTime = timeModeProp ?? store.timeMode;
   const effectiveFocusSessions = focusTodaySessions ?? store.focusTodaySessions;
@@ -342,24 +340,13 @@ export const WorldGazette = memo(function WorldGazette({
     setArticlesHasMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 6);
   }, []);
 
-  const updateDigestScrollHint = useCallback(() => {
-    const el = digestListRef.current;
-    if (!el) {
-      setDigestHasMoreBelow(false);
-      return;
-    }
-    setDigestHasMoreBelow(el.scrollHeight - el.clientHeight - el.scrollTop > 6);
-  }, []);
-
   useEffect(() => {
     if (!open) {
       setArticlesHasMoreBelow(false);
-      setDigestHasMoreBelow(false);
       return;
     }
     const syncHints = () => {
       updateArticlesScrollHint();
-      updateDigestScrollHint();
     };
     const id = window.requestAnimationFrame(syncHints);
     window.addEventListener("resize", syncHints);
@@ -367,14 +354,13 @@ export const WorldGazette = memo(function WorldGazette({
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(syncHints);
       if (articlesListRef.current) observer.observe(articlesListRef.current);
-      if (digestListRef.current) observer.observe(digestListRef.current);
     }
     return () => {
       window.cancelAnimationFrame(id);
       window.removeEventListener("resize", syncHints);
       observer?.disconnect();
     };
-  }, [articles.length, commodores.length, open, updateArticlesScrollHint, updateDigestScrollHint]);
+  }, [articles.length, open, updateArticlesScrollHint]);
 
   const handleCopyDailyBrief = useCallback(() => {
     playDistrictSelect();
@@ -496,86 +482,55 @@ export const WorldGazette = memo(function WorldGazette({
         </header>
 
         <div className="the-world-panel-body the-world-gazette-body">
-          {/* 상단 4 KPI 스트립 */}
-          <div className="the-world-gazette-kpis">
-            <div className="the-world-gazette-kpi">
-              <span className="the-world-gazette-kpi-label">
-                <WorldIcon name="trophy" size={12} tone="amber" />
-                <span>{t("theWorld.gazette.kpiCompleted")}</span>
-              </span>
-              <strong className="the-world-gazette-kpi-value">{metrics.completedOps}</strong>
-            </div>
-
-            <div className="the-world-gazette-kpi">
-              <span className="the-world-gazette-kpi-label">
-                <WorldIcon name="warRoom" size={12} tone="teal" />
-                <span>{t("theWorld.gazette.kpiVillages")}</span>
-              </span>
-              <strong className="the-world-gazette-kpi-value">{metrics.villageCount}</strong>
-            </div>
-
-            <div className="the-world-gazette-kpi">
-              <span className="the-world-gazette-kpi-label">
-                <WorldIcon name="scroll" size={12} tone="cerulean" />
-                <span>{t("theWorld.gazette.kpiEntries")}</span>
-              </span>
-              <strong className="the-world-gazette-kpi-value">{metrics.totalEntries.toLocaleString()}</strong>
-              {metrics.hasSharedTheaters ? (
-                <span className="the-world-gazette-kpi-hint">
-                  {t("theWorld.gazette.kpiEntriesSharedHint", {
-                    unique: metrics.uniqueDistrictCount,
-                    assigned: metrics.assignedDistrictCount,
-                  })}
-                </span>
-              ) : null}
-            </div>
-
-            {metrics.mvpEntry ? (
-              <button
-                type="button"
-                className="the-world-gazette-kpi is-mvp"
-                data-tone={metrics.mvpEntry.village.tone}
-                aria-label={t("theWorld.gazette.mvpWarpAria", { name: metrics.mvpEntry.village.label })}
-                onMouseEnter={() => playDistrictHover()}
-                onClick={() => handleWarpVillage(metrics.mvpEntry!.village)}
-              >
-                <span className="the-world-gazette-kpi-label">
-                  <WorldIcon name="crown" size={12} tone="amber" />
-                  <span>{t("theWorld.gazette.kpiMvp")}</span>
-                </span>
-                <strong className="the-world-gazette-kpi-mvp-name">
-                  <span>{metrics.mvpEntry.village.label}</span>
-                  <span className="the-world-gazette-tier-chip">Lv.{metrics.mvpEntry.activityRank.level}</span>
-                  <span className="the-world-gazette-tier-chip is-territory">T{metrics.mvpEntry.village.overallTier}</span>
-                </strong>
-                <span className="the-world-gazette-kpi-hint">
-                  <WorldIcon name="compass" size={11} tone="amber" />
-                  <span>{t("theWorld.gazette.kpiMvpWarpHint")}</span>
-                </span>
-              </button>
-            ) : (
-              <div className="the-world-gazette-kpi">
-                <span className="the-world-gazette-kpi-label">
-                  <WorldIcon name="crown" size={12} tone="amber" />
-                  <span>{t("theWorld.gazette.kpiMvp")}</span>
-                </span>
-                <span className="the-world-gazette-kpi-empty">{t("theWorld.gazette.kpiMvpEmpty")}</span>
-              </div>
-            )}
-          </div>
-
-          {/* 오늘의 함대 하이라이트 요약 카드 */}
+          {/* 오늘의 함대 컴팩트 요약 바 (핵심 지표 + 하이라이트 + 주요 액션 1행 통합, MVP 중복 제거) */}
           <div className="the-world-gazette-highlight">
             <div className="the-world-gazette-highlight-copy">
-              <div className="the-world-gazette-highlight-kicker">
-                <WorldIcon name="sparkle" size={13} tone="amber" />
-                <span>{t("theWorld.gazette.highlightTitle")}</span>
-              </div>
               <div className="the-world-gazette-highlight-pills">
-                <span className="the-world-gazette-highlight-chip">
+                <span className="the-world-gazette-highlight-chip" data-gazette-kpi="completed">
                   <WorldIcon name="trophy" size={11} tone="amber" />
-                  <span>{t("theWorld.gazette.highlightStamps", { count: highlightStats.stampsCount, total: 8 })}</span>
+                  <span>{t("theWorld.gazette.kpiCompleted")}</span>
+                  <strong>{metrics.completedOps}</strong>
                 </span>
+                <span className="the-world-gazette-highlight-chip" data-gazette-kpi="villages">
+                  <WorldIcon name="warRoom" size={11} tone="teal" />
+                  <span>{t("theWorld.gazette.kpiVillages")}</span>
+                  <strong>{metrics.villageCount}</strong>
+                </span>
+                <span
+                  className="the-world-gazette-highlight-chip"
+                  data-gazette-kpi="entries"
+                  title={
+                    metrics.hasSharedTheaters
+                      ? t("theWorld.gazette.kpiEntriesSharedHint", {
+                        unique: metrics.uniqueDistrictCount,
+                        assigned: metrics.assignedDistrictCount,
+                      })
+                      : undefined
+                  }
+                >
+                  <WorldIcon name="scroll" size={11} tone="cerulean" />
+                  <span>{t("theWorld.gazette.kpiEntries")}</span>
+                  <strong>{metrics.totalEntries.toLocaleString()}</strong>
+                </span>
+                {metrics.mvpEntry ? (
+                  <button
+                    type="button"
+                    className="the-world-gazette-highlight-chip is-mvp"
+                    data-tone={metrics.mvpEntry.village.tone}
+                    aria-label={t("theWorld.gazette.mvpWarpAria", { name: metrics.mvpEntry.village.label })}
+                    onMouseEnter={() => playDistrictHover()}
+                    onClick={() => handleWarpVillage(metrics.mvpEntry!.village)}
+                  >
+                    <WorldIcon name="crown" size={11} tone="amber" />
+                    <span>
+                      {t("theWorld.gazette.highlightMvp", {
+                        name: metrics.mvpEntry.village.label,
+                        level: metrics.mvpEntry.activityRank.level,
+                        tier: metrics.mvpEntry.village.overallTier,
+                      })}
+                    </span>
+                  </button>
+                ) : null}
                 {(questData?.trophyHall?.totalMergedPrCount ?? 0) > 0 ? (
                   <span className="the-world-gazette-highlight-chip is-deliverable-merged" data-gazette-merged-pr-chip="true">
                     <WorldIcon name="trophy" size={11} tone="moss" />
@@ -595,6 +550,10 @@ export const WorldGazette = memo(function WorldGazette({
                   </span>
                 ) : null}
                 <span className="the-world-gazette-highlight-chip">
+                  <WorldIcon name="trophy" size={11} tone="amber" />
+                  <span>{t("theWorld.gazette.highlightStamps", { count: highlightStats.stampsCount, total: 8 })}</span>
+                </span>
+                <span className="the-world-gazette-highlight-chip">
                   <WorldIcon name="sparkle" size={11} tone="teal" />
                   <span>{t("theWorld.gazette.highlightFish", { species: highlightStats.caughtSpecies, total: highlightStats.totalCatches })}</span>
                 </span>
@@ -602,18 +561,6 @@ export const WorldGazette = memo(function WorldGazette({
                   <span className="the-world-gazette-highlight-chip">
                     <WorldIcon name="clock" size={11} tone="teal" />
                     <span>{t("theWorld.gazette.highlightFocus", { count: effectiveFocusSessions })}</span>
-                  </span>
-                ) : null}
-                {metrics.mvpEntry ? (
-                  <span className="the-world-gazette-highlight-chip is-mvp">
-                    <WorldIcon name="crown" size={11} tone="amber" />
-                    <span>
-                      {t("theWorld.gazette.highlightMvp", {
-                        name: metrics.mvpEntry.village.label,
-                        level: metrics.mvpEntry.activityRank.level,
-                        tier: metrics.mvpEntry.village.overallTier,
-                      })}
-                    </span>
                   </span>
                 ) : null}
               </div>
@@ -661,7 +608,7 @@ export const WorldGazette = memo(function WorldGazette({
             </div>
           </div>
 
-          {/* 2컬럼 기사 본문: 최근 보고/완료 작전 + 사령관별 한 줄 현황 */}
+          {/* 단일 컬럼 기사 본문 (우측 상황실 중복 사령관 열 제거) */}
           <div className="the-world-gazette-columns">
             <section className="the-world-gazette-col">
               <div className="the-world-gazette-section-head">
@@ -843,123 +790,6 @@ export const WorldGazette = memo(function WorldGazette({
                       className="the-world-fast-travel-fade"
                       onClick={() => {
                         articlesListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
-                      }}
-                    >
-                      <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
-                    </button>
-                  ) : null}
-                </div>
-              )}
-            </section>
-
-            <section className="the-world-gazette-col">
-              <div className="the-world-gazette-section-head">
-                <WorldIcon name="commodore" size={13} tone="cerulean" />
-                <h3 className="the-world-qb-section-title">{t("theWorld.gazette.digestHeading")}</h3>
-                <span className="the-world-district-objectives-count">{commodores.length}</span>
-              </div>
-
-              {commodores.length === 0 ? (
-                <div className="the-world-gazette-empty">
-                  <WorldIcon name="commodore" size={15} tone="cerulean" />
-                  <span>{t("theWorld.gazette.digestEmpty")}</span>
-                </div>
-              ) : (
-                <div className={`the-world-wr-ranking-wrap${digestHasMoreBelow ? " is-scrollable-bottom" : ""}`}>
-                  <div
-                    ref={digestListRef}
-                    className="the-world-gazette-list"
-                    onScroll={updateDigestScrollHint}
-                  >
-                    {commodores.map((actor) => {
-                      const village = actor.commodoreId ? villageByCommodore.get(actor.commodoreId) : undefined;
-                      const resolvedStatus = resolveCommodoreStatusFromActor(actor);
-                      const rank = village
-                        ? (rankedByCommodore.get(village.commodoreId)?.activityRank ?? computeVillageActivityRank(village, questData))
-                        : undefined;
-                      const digestLine = resolveDigestLine(actor, village, t, locale);
-                      const statusClass = resolvedStatus.kind === "decision"
-                        ? " is-attention"
-                        : resolvedStatus.kind === "running" || resolvedStatus.kind === "queued"
-                          ? " is-working"
-                          : "";
-                      return (
-                        <div
-                          key={actor.id}
-                          className={`the-world-gazette-row is-digest-row${statusClass}`}
-                          data-tone={actor.tone}
-                        >
-                          <span className="the-world-gazette-avatar" aria-hidden="true">
-                            <MongleAvatar
-                              base={actor.baseId}
-                              tone={actor.tone}
-                              role={actor.role}
-                              state={actor.state}
-                              activity={actor.activity}
-                              size={18}
-                              label={actor.name}
-                              hideBadge
-                              placement="transcript"
-                              decorative
-                            />
-                          </span>
-                          <div className="the-world-gazette-row-copy">
-                            <div className="the-world-gazette-row-top">
-                              <span className="the-world-gazette-row-title">{actor.name}</span>
-                            </div>
-                            <div className="the-world-gazette-row-sub">
-                              {village && rank ? (
-                                <span className="the-world-gazette-row-chips">
-                                  <span className="the-world-gazette-mini-chip is-activity">
-                                    {t("theWorld.activityRank.badge", { level: rank.level })}
-                                  </span>
-                                  <span className="the-world-gazette-mini-chip">
-                                    {t("theWorld.territory.badge", { tier: village.overallTier })}
-                                  </span>
-                                  {rank.completedCount > 0 ? (
-                                    <span className="the-world-gazette-mini-chip is-done">
-                                      {t("theWorld.gazette.doneCount", { count: rank.completedCount })}
-                                    </span>
-                                  ) : null}
-                                </span>
-                              ) : null}
-                              <span className="the-world-gazette-row-meta">{digestLine}</span>
-                            </div>
-                          </div>
-                          <div className="the-world-gazette-row-actions">
-                            {village ? (
-                              <button
-                                type="button"
-                                className="the-world-gazette-action-pill"
-                                aria-label={t("theWorld.gazette.digestWarpAria", { name: actor.name })}
-                                onMouseEnter={() => playDistrictHover()}
-                                onClick={() => handleWarpVillage(village)}
-                              >
-                                <WorldIcon name="compass" size={11} tone="teal" />
-                                <span>{t("theWorld.gazette.digestWarp")}</span>
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="the-world-gazette-talk-pill"
-                              aria-label={t("theWorld.gazette.digestTalkAria", { name: actor.name })}
-                              onMouseEnter={() => playDistrictHover()}
-                              onClick={() => handleTalkActor(actor.id)}
-                            >
-                              <WorldIcon name="chat" size={11} tone={actor.needsAttention ? "amber" : "cerulean"} />
-                              <span>{t("theWorld.gazette.digestTalk")}</span>
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                  {digestHasMoreBelow ? (
-                    <button
-                      type="button"
-                      className="the-world-fast-travel-fade"
-                      onClick={() => {
-                        digestListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
                       }}
                     >
                       <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>

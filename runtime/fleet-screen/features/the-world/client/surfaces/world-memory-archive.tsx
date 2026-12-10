@@ -319,7 +319,17 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
   const [consolidatingId, setConsolidatingId] = useState<string | null>(null);
   const [consolidateFeedback, setConsolidateFeedback] = useState<ConsolidateFeedbackState | null>(null);
   const [activeCompareCommodoreId, setActiveCompareCommodoreId] = useState<string | null>(null);
+  const [expandedCardKeys, setExpandedCardKeys] = useState<ReadonlySet<string>>(() => new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const toggleCardExpanded = useCallback((cardKey: string) => {
+    setExpandedCardKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(cardKey)) next.delete(cardKey);
+      else next.add(cardKey);
+      return next;
+    });
+  }, []);
   const compareGridRef = useRef<HTMLDivElement | null>(null);
   const compareColRefs = useRef<Map<string, HTMLElement>>(new Map());
   const compareHighlightTimerRef = useRef<number | null>(null);
@@ -660,13 +670,23 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
       && entry.verified > 0
       && nowMs - entry.verified > MEMORY_STALE_MS;
     const isBusy = consolidatingId === commodoreId;
+    const cardKey = `${commodoreId}:${entry.ref}`;
+    const hasDetails = Boolean(entry.why || entry.how);
+    const isExpanded = expandedCardKeys.has(cardKey);
 
     return (
       <article
-        key={`${commodoreId}:${entry.ref}`}
-        className={`the-world-memory-card${theaterMatched ? " is-theater-match" : ""}`}
+        key={cardKey}
+        className={`the-world-memory-card${theaterMatched ? " is-theater-match" : ""}${hasDetails ? " is-collapsible" : ""}${isExpanded ? " is-expanded" : ""}`}
         data-branch={entry.branch}
         data-commodore-id={commodoreId}
+        onClick={
+          hasDetails
+            ? () => {
+                toggleCardExpanded(cardKey);
+              }
+            : undefined
+        }
       >
         <div className="the-world-memory-card-head">
           <div className="the-world-memory-card-meta">
@@ -700,10 +720,10 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
 
         <h4 className="the-world-memory-card-title">{entry.title}</h4>
         {entry.description ? (
-          <p className="the-world-memory-card-desc">{entry.description}</p>
+          <p className={`the-world-memory-card-desc${isExpanded ? " is-expanded" : ""}`}>{entry.description}</p>
         ) : null}
 
-        {entry.why || entry.how ? (
+        {hasDetails && isExpanded ? (
           <div className="the-world-memory-card-details">
             {entry.why ? (
               <div className="the-world-memory-detail-row">
@@ -720,7 +740,26 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
           </div>
         ) : null}
 
-        <div className="the-world-memory-card-actions">
+        <div
+          className="the-world-memory-card-actions"
+          onClick={(e) => {
+            e.stopPropagation();
+          }}
+        >
+          {hasDetails ? (
+            <button
+              type="button"
+              className="the-world-memory-action-btn is-expand"
+              data-testid="world-memory-expand-btn"
+              aria-expanded={isExpanded}
+              onClick={() => toggleCardExpanded(cardKey)}
+            >
+              <span>
+                {isExpanded ? t("theWorld.memory.collapseDetails") : t("theWorld.memory.expandDetails")}
+              </span>
+              <span aria-hidden="true">{isExpanded ? "▴" : "▾"}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="the-world-memory-action-btn is-quote"

@@ -132,7 +132,9 @@ const STANDUP_FULL_CARD_MAX_PARTICIPANTS = 4;
 const STANDUP_PILL_MAX_ABOVE_HEADS_PX = 50;
 /** 개별 사령관 이름표가 본인 머리 상단에서 과이탈해 짝지음이 끊어지지 않도록 수직 이동 상한을 고정한다. */
 const STANDUP_PILL_MAX_ACTOR_DRIFT_UP_PX = 54;
-const STANDUP_DOCK_CLEARANCE_H_PX = 296;
+const STANDUP_DOCK_CLEARANCE_H_PX = 312;
+/** 점호 도크 상단 테두리·크레스트와 3D 이름표 하단 사이 최소 안전 여백(px). */
+const STANDUP_DOCK_TOP_BUFFER_PX = 24;
 const STANDUP_DOCK_HALF_W_PX = 390;
 const STANDUP_ACTOR_FACE_HALF_W_PX = 30;
 const STANDUP_ACTOR_FACE_MIN_HALF_W_PX = 18;
@@ -713,6 +715,8 @@ export const WorldLabelsOverlay = memo(
         standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
         return;
       }
+      let ro: ResizeObserver | null = null;
+      let observedDock: HTMLElement | null = null;
       const measureDock = () => {
         const rootEl = labelsRootRef.current;
         const stageRoot = rootEl?.closest(".the-world-root") ?? document;
@@ -721,22 +725,21 @@ export const WorldLabelsOverlay = memo(
           standupDockClearanceRef.current = STANDUP_DOCK_CLEARANCE_H_PX;
           return;
         }
+        if (dockEl !== observedDock && typeof ResizeObserver !== "undefined") {
+          ro?.disconnect();
+          ro = new ResizeObserver(measureDock);
+          ro.observe(dockEl);
+          observedDock = dockEl;
+        }
         const dockRect = dockEl.getBoundingClientRect();
         const areaBottom = rootEl ? rootEl.getBoundingClientRect().bottom : window.innerHeight;
         if (dockRect.height > 0 && areaBottom > 0) {
-          const clearance = Math.ceil(areaBottom - dockRect.top);
+          const clearance = Math.ceil(areaBottom - dockRect.top) + STANDUP_DOCK_TOP_BUFFER_PX;
           standupDockClearanceRef.current = Math.max(STANDUP_DOCK_CLEARANCE_H_PX, clearance);
         }
       };
       measureDock();
       const rafId = window.requestAnimationFrame(measureDock);
-      const stageRoot = labelsRootRef.current?.closest(".the-world-root") ?? document;
-      const dockEl = stageRoot.querySelector<HTMLElement>(".the-world-standup-dock");
-      let ro: ResizeObserver | null = null;
-      if (dockEl && typeof ResizeObserver !== "undefined") {
-        ro = new ResizeObserver(measureDock);
-        ro.observe(dockEl);
-      }
       window.addEventListener("resize", measureDock);
       return () => {
         window.cancelAnimationFrame(rafId);
@@ -1374,7 +1377,14 @@ export const WorldLabelsOverlay = memo(
             const isFocusedStandup = standupEntry.commodoreId === focusedStandupCid;
             const isFullStandupCard = fullCardIds.has(standupEntry.commodoreId);
             const isClearedStandup = standupClearedIdsCurrent?.has(standupEntry.commodoreId) === true;
-            const hasAgenda = standupEntry.attentionCount > 0 || standupEntry.inProgressCount > 0;
+            const hasPendingAgenda =
+              (standupEntry.attentionCount > 0 && !isClearedStandup)
+              || standupEntry.status === "error";
+            const isWorkingStandup =
+              standupEntry.status === "running"
+              || standupEntry.status === "queued"
+              || standupEntry.inProgressCount > 0;
+            const hasAgenda = hasPendingAgenda || isWorkingStandup;
             const hasPillBadge = isClearedStandup || standupEntry.attentionCount > 0;
             const hasValidBody = Number.isFinite(p.hitY) && p.hitY > p.y + 8;
             const meterPx = hasValidBody
@@ -1400,6 +1410,19 @@ export const WorldLabelsOverlay = memo(
               bottom: faceBottom,
               feetY: trueFeetY,
             });
+            // 다열 대규모 점호(5명+)에서는 현재 포커스·안건 보유·작업 중 사령관만 또렷이 표시하고,
+            // 유휴 사령관 이름표는 숨겨 18명 이름표 중첩과 얼굴 가림을 방지한다.
+            if (
+              standupMap
+              && standupMap.size > STANDUP_FULL_CARD_MAX_PARTICIPANTS
+              && !isFocusedStandup
+              && !isFullStandupCard
+              && !hasAgenda
+            ) {
+              if (el.dataset.standupBand !== "hidden") el.dataset.standupBand = "hidden";
+              applyAnchorPosition(actorKey, el, p.x, p.y, false);
+              continue;
+            }
             const pillW = isFullStandupCard
               ? STANDUP_CARD_BOX_WIDTH_PX
               : estimateStandupPillWidthPx(standupEntry.name, hasPillBadge);
@@ -1416,7 +1439,7 @@ export const WorldLabelsOverlay = memo(
               p.distance,
               false,
               true,
-              isFullStandupCard ? 1 : hasAgenda ? 0.98 : 0.92,
+              isFocusedStandup || isFullStandupCard ? 1 : hasAgenda ? 0.98 : 0.92,
               1,
               0,
               false,
@@ -1884,12 +1907,12 @@ export const WorldLabelsOverlay = memo(
           for (let i = 0; i < slotCount; i += 1) {
             const slot = pool[i]!;
             const isFull = slot.boxHeight >= STANDUP_CARD_BOX_HEIGHT_PX;
-            const mustShow = isFull || slot.priority === 0;
+            const mustShow = isFull || slot.priority <= 2;
             const halfW = slot.boxWidth * 0.5;
             const minSafeX = sidebarInsetRef.current + EDGE_SAFE_PADDING_PX + halfW;
             const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
             const anchorX = Math.max(minSafeX, Math.min(maxSafeX, slot.x));
-            const dockMaxY = vh - standupDockClearanceRef.current - 6;
+            const dockMaxY = vh - standupDockClearanceRef.current;
             const baseCeiling = computeStandupHudCeiling(anchorX, halfW);
             const baseHudMinY = baseCeiling + slot.boxHeight + 4;
             const baseMaxY = Math.max(baseHudMinY, dockMaxY);
@@ -2264,8 +2287,9 @@ export const WorldLabelsOverlay = memo(
 
           // 좌하단 채팅 입력바(또는 확장된 채팅창) 및 하단 중앙 아침 점호 브리핑 도크 영역과 겹치는 라벨 회피
           if (isStandup) {
-            if (slot.y > vh - STANDUP_DOCK_CLEARANCE_H_PX && Math.abs(slot.x - vw * 0.5) < STANDUP_DOCK_HALF_W_PX + halfW * 0.45) {
-              const liftedY = vh - STANDUP_DOCK_CLEARANCE_H_PX - 12;
+            const standupDockClearance = standupDockClearanceRef.current;
+            if (slot.y > vh - standupDockClearance && Math.abs(slot.x - vw * 0.5) < STANDUP_DOCK_HALF_W_PX + halfW * 0.45) {
+              const liftedY = vh - standupDockClearance;
               if (liftedY - slot.boxHeight >= hudCeiling) {
                 slot.y = liftedY;
               } else {
@@ -2823,7 +2847,7 @@ export const WorldLabelsOverlay = memo(
                 ) : (
                   <button
                     type="button"
-                    className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
+                    className={`the-world-standup-pill${isFocused ? " is-focused" : ""}${standupEntry.attentionCount > 0 && !isCleared ? " is-attention" : ""}${standupEntry.status === "running" || standupEntry.status === "queued" || standupEntry.inProgressCount > 0 ? " is-working" : ""}${isCleared ? " is-cleared" : ""}${isCelebrated ? " is-celebrated" : ""}`}
                     aria-pressed={isFocused}
                     aria-label={t("theWorld.standup.overheadCardAria", {
                       name: standupEntry.name,

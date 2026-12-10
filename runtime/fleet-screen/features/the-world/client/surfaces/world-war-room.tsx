@@ -30,7 +30,6 @@ import type { TheWorldClientDeps } from "../deps.js";
 import { usePinnedDestinations } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import { WorldMemoryArchiveContent } from "./world-memory-archive.js";
-import { WorldRoutineHubContent } from "./world-routine-board.js";
 
 export interface WorldWarRoomProps {
   readonly snapshot: WorldSnapshot;
@@ -95,7 +94,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   onClose,
   onRallyAll,
   onVisitVillage,
-  onVisitWindmill,
+  onVisitWindmill: _onVisitWindmill,
   onVisitDistrict,
   onToggleSharedArc,
   onOpenCoOwnerRoundtable,
@@ -358,7 +357,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
         className="the-world-panel the-world-war-room"
         role="dialog"
         aria-modal="true"
-        aria-label={t("theWorld.warRoom.aria")}
+        aria-label={topTab === "memory" ? t("theWorld.memory.aria") : t("theWorld.warRoom.aria")}
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
       >
@@ -367,22 +366,46 @@ export const WorldWarRoom = memo(function WorldWarRoom({
         <header className="the-world-panel-head">
           <div className="the-world-dialogue-speaker">
             <span className="the-world-qb-emblem" aria-hidden="true">
-              <WorldIcon name="warRoom" size={18} tone="amber" />
+              <WorldIcon
+                name={topTab === "memory" ? "memory" : "warRoom"}
+                size={18}
+                tone={topTab === "memory" ? "teal" : "amber"}
+              />
             </span>
             <div>
-              <h2 className="the-world-dialogue-name">{t("theWorld.warRoom.title")}</h2>
-              <p className="the-world-dialogue-role">{t("theWorld.warRoom.subtitle")}</p>
+              <h2 className="the-world-dialogue-name">
+                {topTab === "memory" ? t("theWorld.memory.title") : t("theWorld.warRoom.title")}
+              </h2>
+              <p className="the-world-dialogue-role">
+                {topTab === "memory" ? t("theWorld.memory.subtitle") : t("theWorld.warRoom.subtitle")}
+              </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            className="the-world-chat-icon-btn"
-            aria-label={t("theWorld.warRoom.closeAria")}
-            onClick={onClose}
-          >
-            <WorldIcon name="close" size={15} />
-          </button>
+          <div className="the-world-wr-head-actions">
+            {topTab === "overview" ? (
+              <button
+                type="button"
+                className="the-world-wr-rally-btn"
+                aria-label={t("theWorld.warRoom.rallyAria")}
+                disabled={snapshot.villages.length === 0}
+                onClick={() => {
+                  onRallyAll();
+                }}
+              >
+                <WorldIcon name="rally" size={14} tone="amber" />
+                <span>{t("theWorld.warRoom.rallyBtn")}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="the-world-chat-icon-btn"
+              aria-label={t("theWorld.warRoom.closeAria")}
+              onClick={onClose}
+            >
+              <WorldIcon name="close" size={15} />
+            </button>
+          </div>
         </header>
 
         {deps ? (
@@ -404,25 +427,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
             <button
               type="button"
               role="tab"
-              aria-selected={topTab === "routines"}
-              data-testid="world-war-room-tab-routines"
-              className={`the-world-panel-tab${topTab === "routines" ? " is-active" : ""}`}
-              onClick={() => {
-                playDistrictHover();
-                setTopTab("routines");
-              }}
-            >
-              <WorldIcon name="windmill" size={14} tone={topTab === "routines" ? "inherit" : "amber"} />
-              <span>{t("theWorld.warRoom.topTabRoutines")}</span>
-              <span
-                className={`the-world-qb-tab-count${(snapshot.routines ?? []).some((r) => r.needsAttention) ? " is-urgent" : ""}`}
-              >
-                {(snapshot.routines ?? []).length}
-              </span>
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={topTab === "memory"}
               data-testid="world-war-room-tab-memory"
               className={`the-world-panel-tab${topTab === "memory" ? " is-active" : ""}`}
@@ -434,6 +438,19 @@ export const WorldWarRoom = memo(function WorldWarRoom({
               <WorldIcon name="memory" size={14} tone={topTab === "memory" ? "inherit" : "teal"} />
               <span>{t("theWorld.warRoom.topTabMemory")}</span>
             </button>
+            {topTab === "overview" ? (
+              <div className="the-world-wr-tab-meta" aria-label={t("theWorld.warRoom.kpiEntries")}>
+                <span>
+                  {t("theWorld.warRoom.kpiEntries")}{" "}
+                  <strong>{theaterSummary.uniqueTotalEntries.toLocaleString()}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {t("theWorld.warRoom.kpiTopActivity")}{" "}
+                  <strong>{topActivityLevel > 0 ? `Lv.${topActivityLevel}` : "—"}</strong>
+                </span>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -449,83 +466,8 @@ export const WorldWarRoom = memo(function WorldWarRoom({
               onQuoteToCommodore={onQuoteToCommodore}
               onConsolidationTriggered={onConsolidationTriggered}
             />
-          ) : topTab === "routines" && deps ? (
-            <WorldRoutineHubContent
-              snapshot={snapshot}
-              deps={deps}
-              locale={locale}
-              onVisitVillage={(village) => {
-                onClose();
-                (onVisitWindmill ?? onVisitVillage)(village);
-              }}
-              onOpenDialogue={
-                onChatVillage
-                  ? (actorId) => {
-                      const cid = actorId.replace(/^commodore:/, "");
-                      const v = snapshot.villages.find((item) => item.commodoreId === cid);
-                      if (v) {
-                        onClose();
-                        onChatVillage(v);
-                      }
-                    }
-                  : undefined
-              }
-            />
           ) : (
             <>
-              {/* 단일 반투명 글래스 요약 리본 */}
-              <div className="the-world-wr-kpis">
-                <div className="the-world-wr-kpi">
-                  <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiVillages")}</span>
-                  <span className="the-world-wr-kpi-val">{snapshot.villages.length}</span>
-                </div>
-                <div className="the-world-wr-kpi">
-                  <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiDistricts")}</span>
-                  <span className="the-world-wr-kpi-val">{theaterSummary.uniqueDistrictCount}</span>
-                  {theaterSummary.hasSharedTheaters ? (
-                    <span className="the-world-wr-kpi-sub">
-                      {t("theWorld.warRoom.kpiDistrictsSharedSub", {
-                        unique: theaterSummary.uniqueDistrictCount,
-                        assigned: theaterSummary.assignedDistrictCount,
-                      })}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="the-world-wr-kpi">
-                  <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiEntries")}</span>
-                  <span className="the-world-wr-kpi-val">
-                    {t("theWorld.warRoom.entriesCount", { count: theaterSummary.uniqueTotalEntries.toLocaleString() })}
-                  </span>
-                  {theaterSummary.hasSharedTheaters ? (
-                    <span className="the-world-wr-kpi-sub">
-                      {t("theWorld.warRoom.kpiEntriesSharedSub", { count: theaterSummary.sharedTheaterCount })}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="the-world-wr-kpi is-emphasis">
-                  <span className="the-world-wr-kpi-label">{t("theWorld.warRoom.kpiTopActivity")}</span>
-                  <span className="the-world-wr-kpi-val">
-                    {topActivityLevel > 0 ? t("theWorld.activityRank.badge", { level: topActivityLevel }) : "—"}
-                  </span>
-                </div>
-              </div>
-
-              {/* 전 사령관 긴급 소집 */}
-              <div className="the-world-wr-command-bar">
-                <button
-                  type="button"
-                  className="the-world-wr-rally-btn"
-                  aria-label={t("theWorld.warRoom.rallyAria")}
-                  disabled={snapshot.villages.length === 0}
-                  onClick={() => {
-                    onRallyAll();
-                  }}
-                >
-                  <WorldIcon name="rally" size={14} tone="amber" />
-                  <span>{t("theWorld.warRoom.rallyBtn")}</span>
-                </button>
-              </div>
-
               {/* 사령관 현황 & 고유 구역 아틀라스 */}
               <section
                 className="the-world-qb-section the-world-wr-list-section"
