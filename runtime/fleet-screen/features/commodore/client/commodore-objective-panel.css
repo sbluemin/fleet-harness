@@ -339,6 +339,12 @@
   margin: 4px 0;
   padding-left: 18px;
 }
+.commodore-objective-panel-agent-bubble blockquote {
+  margin: 4px 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--hairline-strong);
+  color: var(--text-secondary);
+}
 
 /* 사람 말풍선 (목표 패널 입력) */
 .commodore-objective-panel-human {
@@ -386,30 +392,6 @@
 }
 .commodore-objective-panel-mainref-btn:hover {
   text-decoration: underline;
-}
-
-/* 다중 목표 동시 보고 상호 링크 */
-.commodore-objective-panel-crosslink {
-  display: block;
-  width: 100%;
-  padding: 6px 9px;
-  border: 1px dashed color-mix(in oklch, var(--aurora) 42%, transparent);
-  border-radius: 9px;
-  background: color-mix(in oklch, var(--aurora) 6%, transparent);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--t-xs);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--duration-fast), border-color var(--duration-fast);
-}
-.commodore-objective-panel-crosslink:hover {
-  background: color-mix(in oklch, var(--aurora) 11%, transparent);
-  border-color: color-mix(in oklch, var(--aurora) 62%, transparent);
-}
-.commodore-objective-panel-crosslink strong {
-  color: var(--aurora-ink, var(--aurora));
-  font-weight: var(--weight-medium);
 }
 
 /* 목표별 지휘관↔사령관 자문 기록 */

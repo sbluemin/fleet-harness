@@ -90,13 +90,6 @@ export type ObjectivePanelTimelineItem =
       readonly excerpt: string;
     }
   | {
-      readonly kind: "cross-link";
-      readonly id: string;
-      readonly at: number;
-      readonly targetObjectiveId: string;
-      readonly targetTitle: string;
-    }
-  | {
       readonly kind: "consult";
       readonly id: string;
       readonly at: number;
@@ -445,6 +438,71 @@ function resolveObjectiveTitle(t: T, index: CommodoreObjectiveIndex, objectiveId
   return resolved.label || objectiveId;
 }
 
+function objectiveIdOfAsk(entry: Extract<CommodoreTranscriptEntry, { kind: "ask" }>): string | undefined {
+  const id = entry.objective?.id;
+  return id && !id.startsWith("commodore:") ? id : undefined;
+}
+
+function formatAlertTitle(t: T, index: CommodoreObjectiveIndex, objectiveIds: readonly string[]): string {
+  const primaryId = objectiveIds[0]!;
+  const primaryTitle = resolveObjectiveTitle(t, index, primaryId);
+  return objectiveIds.length > 1
+    ? t("commodore.panel.otherObjectives", { title: primaryTitle, n: objectiveIds.length - 1 })
+    : primaryTitle;
+}
+
+function hasResolutionBetween(
+  resolutionSeqs: readonly number[] | undefined,
+  earlierSeq: number,
+  laterSeq: number,
+): boolean {
+  if (!resolutionSeqs || resolutionSeqs.length === 0) return false;
+  return resolutionSeqs.some((seq) => seq > earlierSeq && seq < laterSeq);
+}
+
+/**
+ * 같은 목표에 대해 해결(답변·패널 메시지) 없이 겹친 결정 알림을 최신/대표 1줄로 병합한다.
+ * 다중 목표 알림에서 일부 목표가 별도 결정 알림과 겹치면 해당 목표만 빼고 남은 목표는 유지한다.
+ */
+function deduplicateDecisionAlerts(
+  rawAlerts: readonly MainDecisionAlertSpec[],
+  resolutionSeqsByObjective: ReadonlyMap<string, readonly number[]>,
+  t: T,
+  index: CommodoreObjectiveIndex,
+): readonly MainDecisionAlertSpec[] {
+  if (rawAlerts.length <= 1) return rawAlerts;
+  const sorted = [...rawAlerts].sort((a, b) => (a.at - b.at) || (a.maxSeq - b.maxSeq));
+  const latestCoveredSeqByObjective = new Map<string, number>();
+  const keptReversed: MainDecisionAlertSpec[] = [];
+
+  for (let i = sorted.length - 1; i >= 0; i -= 1) {
+    const candidate = sorted[i]!;
+    const keptIds = candidate.objectiveIds.filter((id) => {
+      const laterSeq = latestCoveredSeqByObjective.get(id);
+      if (laterSeq === undefined) return true;
+      return hasResolutionBetween(resolutionSeqsByObjective.get(id), candidate.maxSeq, laterSeq);
+    });
+    if (keptIds.length === 0) continue;
+    for (const id of keptIds) {
+      if (!latestCoveredSeqByObjective.has(id)) {
+        latestCoveredSeqByObjective.set(id, candidate.maxSeq);
+      } else {
+        // 별도 이전 주기의 알림을 남기는 경우에도 더 앞선 중복과 비교할 최신 기준을 갱신한다.
+        latestCoveredSeqByObjective.set(id, candidate.maxSeq);
+      }
+    }
+    const primaryObjectiveId = keptIds[0]!;
+    keptReversed.push({
+      ...candidate,
+      primaryObjectiveId,
+      objectiveIds: keptIds,
+      title: formatAlertTitle(t, index, keptIds),
+    });
+  }
+
+  return keptReversed.reverse();
+}
+
 /** 라이브 스트리밍 사건과 진행 중 턴(`run.turn`)을 메인 채팅 또는 목표 패널로 귀속한다. */
 export function resolveCommodoreLiveAttribution(
   entries: readonly CommodoreTranscriptEntry[],
@@ -571,14 +629,48 @@ export function projectCommodoreObjectiveSplit(input: {
   const { turns, turnIndexBySeq, panelMessageBySeq } = segmentTranscript(entries);
   const classifiedTurns = turns.map((segment) => classifyTurn(segment, panelMessageBySeq));
 
-  // 각 askId가 목표 패널 턴에서 발생했으면, 해당 ask-answered도 그 목표로 함께 귀속한다.
+  // 각 askId의 목표 귀속 맵 — 목표에 매인 확인 질문(`entry.objective?.id`)은 턴 기원과 무관하게 해당 목표로 이동한다.
   const askObjectiveMap = new Map<string, readonly string[]>();
-  for (const turn of classifiedTurns) {
-    for (const entry of turn.segment.entries) {
-      if (entry.kind !== "ask") continue;
-      const targets = resolveTurnEntryTargets(turn, entry);
-      if (!targets || targets.length === 0) continue;
-      askObjectiveMap.set(entry.askId, entry.objective?.id ? [entry.objective.id] : targets);
+  for (const entry of entries) {
+    if (entry.kind !== "ask") continue;
+    const askObjId = objectiveIdOfAsk(entry);
+    if (askObjId) {
+      askObjectiveMap.set(entry.askId, [askObjId]);
+      continue;
+    }
+    const tIdx = turnIndexBySeq.get(entry.seq);
+    if (tIdx === undefined) continue;
+    const targets = resolveTurnEntryTargets(classifiedTurns[tIdx]!, entry);
+    if (targets && targets.length > 0) {
+      askObjectiveMap.set(entry.askId, targets);
+    }
+  }
+
+  // 목표별 사람 응답(패널 메시지·확인 질문 답변) 시퀀스 — 결정 알림 중복 병합 시 주기 경계 판정에 사용한다.
+  const resolutionSeqsByObjective = new Map<string, number[]>();
+  const recordResolution = (objectiveId: string, seq: number) => {
+    let list = resolutionSeqsByObjective.get(objectiveId);
+    if (!list) {
+      list = [];
+      resolutionSeqsByObjective.set(objectiveId, list);
+    }
+    list.push(seq);
+  };
+  for (const entry of entries) {
+    if (entry.kind === "message" && entry.threadObjectiveId) {
+      recordResolution(entry.threadObjectiveId, entry.seq);
+    } else if (entry.kind === "ask-answered") {
+      const targetIds = askObjectiveMap.get(entry.askId);
+      if (targetIds) {
+        for (const id of targetIds) recordResolution(id, entry.seq);
+      }
+    } else if (entry.kind === "wake-scope") {
+      for (const item of entry.woke) {
+        if (!item.id || item.id.startsWith("commodore:")) continue;
+        if (item.codes.some((code) => code === "answered" || code === "returned")) {
+          recordResolution(item.id, entry.seq);
+        }
+      }
     }
   }
 
@@ -600,8 +692,9 @@ export function projectCommodoreObjectiveSplit(input: {
 
   // 메인에 남길 원본 transcript 항목을 추리고, 결정 필요 알림 삽입 지점을 기록한다.
   const mainTranscript: CommodoreTranscriptEntry[] = [];
-  const alerts: MainDecisionAlertSpec[] = [];
+  const rawAlerts: MainDecisionAlertSpec[] = [];
   const emittedAlertTurn = new Set<number>();
+  const emittedDecisionTurnByObj = new Set<string>();
 
   // 1) 모든 원본 항목을 순회하며 목표별 타임라인 구축 + 메인 항목 필터링
   for (const entry of entries) {
@@ -648,6 +741,53 @@ export function projectCommodoreObjectiveSplit(input: {
         continue;
       }
       mainTranscript.push(entry);
+      continue;
+    }
+
+    // 목표에 매인 확인 질문(`ask`)은 턴 기원(`human`/`mixed`/`wake`)과 무관하게 해당 목표 타임라인으로 이동하고,
+    // 메인 채팅에는 전체 질문 카드 대신 실제 발생 시각 자리에 결정 필요 1줄 알림만 남긴다(목표 없는 일반 질문만 메인 유지).
+    if (entry.kind === "ask") {
+      const askObjId = objectiveIdOfAsk(entry);
+      const tIdx = turnIndexBySeq.get(entry.seq);
+      const turn = tIdx !== undefined ? classifiedTurns[tIdx] : undefined;
+      const turnTargets = turn ? resolveTurnEntryTargets(turn, entry) : null;
+      const askTargets = askObjId ? [askObjId] : (turnTargets && turnTargets.length > 0 ? turnTargets : null);
+      if (!askTargets || askTargets.length === 0) {
+        mainTranscript.push(entry);
+        continue;
+      }
+      const md = askMarkdown(t, entry, asks);
+      const effectiveMaxSeq = Math.max(entry.seq, turn?.maxSeq ?? entry.seq);
+      for (const objectiveId of askTargets) {
+        const bucket = bucketOf(objectiveId);
+        pushTimeIfNeeded(bucket, `a${entry.seq}`, entry.at);
+        bucket.items.push({
+          kind: "reply",
+          id: `c${entry.seq}`,
+          seq: entry.seq,
+          at: entry.at,
+          text: md,
+          needsDecision: true,
+        });
+        const decisionKey = tIdx !== undefined ? `${tIdx}:${objectiveId}` : `ask:${entry.seq}:${objectiveId}`;
+        if (!emittedDecisionTurnByObj.has(decisionKey)) {
+          emittedDecisionTurnByObj.add(decisionKey);
+          bucket.decisionTurnSeqs.push(effectiveMaxSeq);
+        }
+        bucket.maxSeq = Math.max(bucket.maxSeq, effectiveMaxSeq);
+      }
+      const summary = plainFirstLine(entry.reason)
+        || plainFirstLine(entry.questions[0]?.text ?? "")
+        || t("commodore.panel.decisionFallback");
+      rawAlerts.push({
+        id: `alert:${entry.seq}`,
+        at: entry.at,
+        maxSeq: effectiveMaxSeq,
+        primaryObjectiveId: askTargets[0]!,
+        objectiveIds: askTargets,
+        title: formatAlertTitle(t, index, askTargets),
+        summary,
+      });
       continue;
     }
 
@@ -712,30 +852,6 @@ export function projectCommodoreObjectiveSplit(input: {
       continue;
     }
 
-    if (entry.kind === "ask") {
-      const entryTargets = resolveTurnEntryTargets(turn, entry);
-      if (!entryTargets || entryTargets.length === 0) {
-        mainTranscript.push(entry);
-        continue;
-      }
-      const md = askMarkdown(t, entry, asks);
-      const askTargets = entry.objective?.id ? [entry.objective.id] : entryTargets;
-      for (const objectiveId of askTargets) {
-        const bucket = bucketOf(objectiveId);
-        pushTimeIfNeeded(bucket, `a${entry.seq}`, entry.at);
-        bucket.items.push({
-          kind: "reply",
-          id: `c${entry.seq}`,
-          seq: entry.seq,
-          at: entry.at,
-          text: md,
-          needsDecision: true,
-        });
-        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
-      }
-      continue;
-    }
-
     if (!isObjectivePanelTurn(turn)) {
       mainTranscript.push(entry);
       continue;
@@ -749,32 +865,34 @@ export function projectCommodoreObjectiveSplit(input: {
       if (turn.source === "wake") {
         const hasVisibleContent = turn.segment.entries.some(
           (item) => (item.kind === "text" && item.text.trim().length > 0 && resolveTurnEntryTargets(turn, item) !== null)
-            || (item.kind === "ask" && resolveTurnEntryTargets(turn, item) !== null)
+            || (item.kind === "ask" && (objectiveIdOfAsk(item) !== undefined || resolveTurnEntryTargets(turn, item) !== null))
             || (item.kind === "tool" && item.ok !== false && item.action && item.action !== "consult_answer"),
         );
         if (hasVisibleContent) {
           for (const objectiveId of targetIds) {
             const bucket = bucketOf(objectiveId);
             const isDecisionHere = turn.needsDecision && turn.decisionObjectiveIds.includes(objectiveId);
-            if (isDecisionHere) bucket.decisionTurnSeqs.push(turn.maxSeq);
-            else bucket.updateTurnSeqs.push(turn.maxSeq);
+            if (isDecisionHere) {
+              const decisionKey = `${turnIdx}:${objectiveId}`;
+              if (!emittedDecisionTurnByObj.has(decisionKey)) {
+                emittedDecisionTurnByObj.add(decisionKey);
+                bucket.decisionTurnSeqs.push(turn.maxSeq);
+              }
+            } else {
+              bucket.updateTurnSeqs.push(turn.maxSeq);
+            }
             bucket.maxSeq = Math.max(bucket.maxSeq, turn.maxSeq);
           }
         }
         if (turn.needsDecision && hasVisibleContent && !emittedAlertTurn.has(turnIdx) && turn.decisionObjectiveIds.length > 0) {
           emittedAlertTurn.add(turnIdx);
-          const primaryId = turn.decisionObjectiveIds[0]!;
-          const primaryTitle = resolveObjectiveTitle(t, index, primaryId);
-          const title = turn.decisionObjectiveIds.length > 1
-            ? t("commodore.panel.otherObjectives", { title: primaryTitle, n: turn.decisionObjectiveIds.length - 1 })
-            : primaryTitle;
-          alerts.push({
+          rawAlerts.push({
             id: `alert:${entry.seq}`,
             at: turn.at,
             maxSeq: turn.maxSeq,
-            primaryObjectiveId: primaryId,
+            primaryObjectiveId: turn.decisionObjectiveIds[0]!,
             objectiveIds: turn.decisionObjectiveIds,
-            title,
+            title: formatAlertTitle(t, index, turn.decisionObjectiveIds),
             summary: summarizeDecisionTurn(t, turn),
           });
         }
@@ -783,57 +901,11 @@ export function projectCommodoreObjectiveSplit(input: {
     }
 
     if (entry.kind === "result") {
-      // 다중 목표 동시 깨움: 단일 threadObjectiveId가 없고 2개 이상 목표면 상호 링크 추가
-      if (turn.source === "wake" && !turn.threadObjectiveId && targetIds.length >= 2) {
-        const hasTurnContent = turn.segment.entries.some(
-          (item) => (item.kind === "text" && item.text.trim().length > 0 && resolveTurnEntryTargets(turn, item) !== null)
-            || (item.kind === "ask" && resolveTurnEntryTargets(turn, item) !== null),
-        );
-        if (hasTurnContent) {
-          for (const objectiveId of targetIds) {
-            const bucket = bucketOf(objectiveId);
-            for (const otherId of targetIds) {
-              if (otherId === objectiveId) continue;
-              bucket.items.push({
-                kind: "cross-link",
-                id: `xlink:${entry.seq}:${objectiveId}:${otherId}`,
-                at: entry.at,
-                targetObjectiveId: otherId,
-                targetTitle: resolveObjectiveTitle(t, index, otherId),
-              });
-            }
-          }
-        }
-      }
       // 턴 실패/취소 노트는 메인에 유지
       if (entry.outcome === "error" || entry.outcome === "cancelled") {
         mainTranscript.push(entry);
       }
       continue;
-    }
-  }
-
-  // 아직 result가 오지 않은(진행 중이거나 잘린) 다중 목표 깨움 턴도 상호 링크 보장
-  for (const turn of classifiedTurns) {
-    if (turn.source !== "wake" || turn.threadObjectiveId || turn.objectiveIds.length < 2) continue;
-    const hasResult = turn.segment.entries.some((entry) => entry.kind === "result");
-    if (hasResult) continue;
-    const hasTurnContent = turn.segment.entries.some(
-      (item) => (item.kind === "text" && item.text.trim().length > 0) || item.kind === "ask",
-    );
-    if (!hasTurnContent) continue;
-    for (const objectiveId of turn.objectiveIds) {
-      const bucket = bucketOf(objectiveId);
-      for (const otherId of turn.objectiveIds) {
-        if (otherId === objectiveId) continue;
-        bucket.items.push({
-          kind: "cross-link",
-          id: `xlink:open:${turn.maxSeq}:${objectiveId}:${otherId}`,
-          at: turn.at,
-          targetObjectiveId: otherId,
-          targetTitle: resolveObjectiveTitle(t, index, otherId),
-        });
-      }
     }
   }
 
@@ -850,7 +922,8 @@ export function projectCommodoreObjectiveSplit(input: {
     Number.POSITIVE_INFINITY,
   );
 
-  // 결정 필요 1줄 알림을 시각 순서대로 메인 엔트리에 끼워 넣는다.
+  // 같은 목표의 중복 결정 알림을 병합하고, 실제 발생 시각(`at`) 기준으로 메인 메시지 흐름 속에 정확히 끼워 넣는다.
+  const alerts = deduplicateDecisionAlerts(rawAlerts, resolutionSeqsByObjective, t, index);
   const alertEntries: Extract<AgentConversationEntry, { kind: "objective-alert" }>[] = alerts.map((alert) => {
     const seen = alert.objectiveIds.every((id) => (readWatermarks?.get(id) ?? 0) >= alert.maxSeq);
     return {
@@ -871,7 +944,7 @@ export function projectCommodoreObjectiveSplit(input: {
   const mergedMain: AgentConversationEntry[] = [];
   let nextAlert = 0;
   for (const entry of confirmedMain) {
-    while (nextAlert < alertEntries.length && entry.at !== null && (alertEntries[nextAlert]!.at ?? 0) <= entry.at) {
+    while (nextAlert < alertEntries.length && entry.at !== null && (alertEntries[nextAlert]!.at ?? 0) < entry.at) {
       mergedMain.push(alertEntries[nextAlert++]!);
     }
     mergedMain.push(entry);

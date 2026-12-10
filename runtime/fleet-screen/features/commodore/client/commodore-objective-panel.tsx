@@ -23,7 +23,6 @@ import {
   isObjectivePanelVisible,
   markObjectiveRead,
   OBJECTIVE_PANEL_DRAWER_PX,
-  openObjectiveInPanel,
   setExpandedObjective,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
@@ -186,7 +185,7 @@ export function CommodoreObjectivePanel({
     }
   }, [visible, commodoreId, expandedId, expandedTimeline, panelState.readWatermarks]);
 
-  // 알림·상호 링크 점프 하이라이트 자동 해제 + 행 스크롤
+  // 알림 점프 하이라이트 자동 해제 + 행 스크롤
   const highlight = panelState.highlight;
   useEffect(() => {
     if (!visible || !highlight) return;
@@ -237,15 +236,6 @@ export function CommodoreObjectivePanel({
     const maxSeq = split.byObjective.get(objectiveId)?.maxSeq ?? 0;
     if (maxSeq > 0) markObjectiveRead(commodoreId, objectiveId, maxSeq);
   }, [commodoreId, panelState.expandedObjectiveId, split.byObjective]);
-
-  const handleJumpObjective = useCallback((targetObjectiveId: string) => {
-    const readSeq = split.byObjective.get(targetObjectiveId)?.maxSeq ?? 0;
-    openObjectiveInPanel(commodoreId, targetObjectiveId, {
-      isDrawerViewport,
-      highlight: true,
-      readSeq,
-    });
-  }, [commodoreId, isDrawerViewport, split.byObjective]);
 
   const canSend = view?.boardReady === true && view.enabled;
 
@@ -341,7 +331,6 @@ export function CommodoreObjectivePanel({
             streamingText={isLiveHere ? split.live.streamingText : ""}
             references={references}
             onOpenBoardRecord={handleOpenBoardRecord}
-            onJumpObjective={handleJumpObjective}
             draft={drafts[objectiveId] ?? ""}
             onDraftChange={(value) => setDrafts((prev) => ({ ...prev, [objectiveId]: value }))}
             onSend={() => { void handleSend(objectiveId); }}
@@ -449,7 +438,6 @@ function ObjectiveExpandedBody({
   streamingText,
   references,
   onOpenBoardRecord,
-  onJumpObjective,
   draft,
   onDraftChange,
   onSend,
@@ -466,7 +454,6 @@ function ObjectiveExpandedBody({
   readonly streamingText: string;
   readonly references: ReturnType<typeof useCommodoreReferenceHost>;
   readonly onOpenBoardRecord: (request: BoardActionRecordRequest) => void;
-  readonly onJumpObjective: (targetObjectiveId: string) => void;
   readonly draft: string;
   readonly onDraftChange: (value: string) => void;
   readonly onSend: () => void;
@@ -558,19 +545,6 @@ function ObjectiveExpandedBody({
                       {t("commodore.panel.viewInMain")}
                     </button>
                   </div>
-                );
-              case "cross-link":
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="commodore-objective-panel-crosslink"
-                    onClick={() => onJumpObjective(item.targetObjectiveId)}
-                  >
-                    <span>{t("commodore.panel.crossLinkPrefix")}</span>{" "}
-                    <strong>{item.targetTitle}</strong>
-                    {t("commodore.panel.crossLinkSuffix") ? <> <span>{t("commodore.panel.crossLinkSuffix")}</span></> : null}
-                  </button>
                 );
               case "consult":
                 return (

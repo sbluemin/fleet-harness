@@ -791,6 +791,8 @@
 
   --brass-ink: var(--text-primary);
   --aurora-ink: oklch(42% 0.09 210);
+  /* 컨텍스트 레일 칩 hover·열림 강조 — 밝은 배경 위에서 비활성 이웃 칩과 뚜렷이 구분되는 고대비 청록(AA). */
+  --context-rail-accent: oklch(44% 0.095 195);
   --coral-ink: oklch(44% 0.15 25);
   --warn-ink: oklch(44% 0.1 82);
   --positive-ink: oklch(42% 0.11 160);
@@ -1465,6 +1467,7 @@
   --m-map-stage-grid: oklch(78% 0.016 245 / 6.5%);
   --identity-section-chip-ink-mix: 25%;
   --identity-section-chip-tint: 16%;
+  --context-rail-accent: oklch(82% 0.07 190);
 }
 
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] {
@@ -1543,6 +1546,7 @@
   --m-map-stage-grid: oklch(32% 0.02 245 / 7%);
   --identity-section-chip-ink-mix: 100%;
   --identity-section-chip-tint: 12%;
+  --context-rail-accent: oklch(44% 0.095 195);
 }
 
 /* 글자 배율 세 단(브리지 계약 fontScale) — 기본은 위 블록의 1. */
