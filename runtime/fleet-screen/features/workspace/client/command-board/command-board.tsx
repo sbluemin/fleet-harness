@@ -1402,7 +1402,7 @@ export function CommandBoardStage() {
                                   type="button"
                                   className="command-board-triage-ask-reply"
                                   aria-label={t("commandBoard.triage.replyInCommodoreAria", { commodore: ask.commodoreName })}
-                                  onClick={() => openCommodoreConversation(ask.commodoreId)}
+                                  onClick={() => handleOpenCommodoreChat(ask.commodoreId)}
                                 >
                                   {t("commandBoard.triage.replyInCommodore")}
                                 </button>
