@@ -702,11 +702,11 @@
   transform: rotate(180deg);
 }
 
-/* 퀘스트 게시판 내 공용 ApprovalCard 글래스 정렬 (approval-surface 카드 문법 일치) */
+/* 퀘스트 게시판 내 공용 ApprovalCard 글래스 정렬 (approval-surface 카드 문법·토큰 일치) */
 .the-world-root .the-world-quest-board .approval-card {
   background: oklch(100% 0 none / 7%);
   box-shadow: inset 0 1px 0 oklch(100% 0 none / 12%), inset 0 0 0 0.5px var(--hairline);
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  color: var(--text-primary);
 }
 
 .the-world-root .the-world-quest-board .approval-card .approval-diff {
@@ -714,8 +714,20 @@
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card {
+  color-scheme: light;
+  --text-primary: oklch(21% 0.018 250);
+  --text-secondary: oklch(39% 0.016 250);
+  --text-tertiary: oklch(50% 0.014 250);
+  --canvas-abyss: oklch(98.5% 0.003 240);
+  --surface-panel-raised: oklch(100% 0 none / 92%);
+  --surface-rim: oklch(76% 0.012 245 / 30%);
+  --hairline: oklch(78% 0.010 245 / 28%);
+  --hairline-strong: oklch(68% 0.014 245 / 40%);
+  --control-wash: oklch(97.4% 0.005 240 / 80%);
+  --control-wash-hover: oklch(95.2% 0.007 240 / 88%);
   background: oklch(100% 0 none / 82%);
   box-shadow: inset 0 1px 0 oklch(100% 0 none / 94%), inset 0 0 0 0.5px var(--hairline);
+  color: var(--text-primary);
 }
 
 .the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-diff {
@@ -724,6 +736,15 @@
 
 .the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-glyph {
   background: oklch(100% 0 none / 88%);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-quest-board .approval-card {
+  --text-primary: oklch(97% 0.012 76);
+  --text-secondary: oklch(87% 0.016 70);
+  --text-tertiary: oklch(78% 0.018 66);
+  --canvas-abyss: oklch(18% 0.024 32);
+  --surface-panel-raised: oklch(26% 0.026 38 / 58%);
+  color: var(--text-primary);
 }
 
 /* 사령관 드로어 헤더 '승인 대기 ▾' 공용 approval-surface 배치 */
