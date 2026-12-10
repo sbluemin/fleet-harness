@@ -982,7 +982,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeRoundtable();
     setRoutineBoardOpen(false);
     setRoutineBoardCommodoreId(null);
-    setApprovalDrawerOpen(false);
+    deps.closeApprovals?.();
     setControlsGuideOpen(false);
     setPondViewOpen(false);
     if (snap.overviewMode) {
@@ -1017,7 +1017,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     playDistrictSelect();
     openRoundtableMeeting(taskforceId);
     return false;
-  }, [clearPendingDiveArrival]);
+  }, [clearPendingDiveArrival, deps]);
 
   const handleOpenTaskforceFromRoundtable = useCallback((taskforceId: string) => {
     approachRoundtableAndArrive(taskforceId);
