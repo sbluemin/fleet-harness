@@ -410,7 +410,25 @@ function TaskforceActions({ actions, commodoreId, language, onOpenObjective }: {
   return <div className="taskforce-action-list">{actions.map((action, index) => <div key={`${action.objectiveId}:${index}`} className="taskforce-action"><span className="taskforce-action-kind">{actionWord(getCommodoreT(language === "ko" ? "ko" : "en"), action.kind)}</span><button type="button" className="taskforce-link" onClick={() => { if (commodoreId) openObjective(commodoreId, action.objectiveId); }} disabled={!commodoreId}>{targetOf(commodoreId, action).label ?? action.objectiveId}</button></div>)}</div>;
 }
 
-/** 사령관 발언의 수신자 — 목표 구분과 같은 하단 hairline이되 별도 영역이다. `none`(빈 mentions)은 그리지 않는다. */
+/**
+ * 사령관 발언의 수신자 줄 표시 여부 — 방의 다른 성원 전원에게 보낸 전체 발언(브로드캐스트)에서는
+ * 헤더·사이드바·멤버 레일·입력창과 중복되므로 숨기고, 일부 성원을 지목한 경우에만 보인다.
+ * `none`(빈 mentions)은 그리지 않는다.
+ */
+function shouldShowTaskforceRecipients(
+  speakerId: string,
+  mentions: readonly string[],
+  members: readonly string[] | undefined,
+): boolean {
+  if (!mentions.length) return false;
+  if (!members?.length) return true;
+  const others = members.filter((memberId) => memberId !== speakerId);
+  if (!others.length) return true;
+  const mentionSet = new Set(mentions);
+  return !others.every((memberId) => mentionSet.has(memberId));
+}
+
+/** 사령관 발언의 수신자 — 목표 구분과 같은 하단 hairline이되 별도 영역이다. 전체 브로드캐스트와 `none`은 그리지 않는다. */
 function TaskforceRecipients({ mentions, language }: { readonly mentions: readonly string[]; readonly language: string }) {
   const t = taskforceT(language === "ko" ? "ko" : "en");
   return <div className="taskforce-recipient-list" role="group" aria-label={t("taskforce.recipients")}>{mentions.map((id) => <span key={id} className="taskforce-recipient"><CommodoreAvatar commodoreId={id} state="idle" size={16} label="" decorative /><span className="taskforce-recipient-name">{memberName(id, language)}</span></span>)}</div>;
@@ -529,8 +547,8 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
     const entry = bySeq.get(Number(message.id)); if (!entry) return;
     const actions = [...(entry.actions ?? []), ...(actionsByReply.get(entry.seq) ?? [])];
     const owner = entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined;
-    // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 수신자는 하단 별도 구분에 아바타·이름으로 선다.
-    const recipients = entry.speaker.kind === "commodore" && entry.mentions.length ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
+    // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
+    const recipients = owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members) ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
     const actionFooter = actions.length ? <TaskforceActions actions={actions} {...(owner ? { commodoreId: owner } : {})} language={language} onOpenObjective={onOpenObjective} /> : null;
     const footer = recipients || actionFooter ? <>{recipients}{actionFooter}</> : null;
     return { ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(footer ? { footer } : {}) };
