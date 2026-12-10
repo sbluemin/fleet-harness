@@ -415,7 +415,7 @@ function TaskforceActions({ actions, commodoreId, language, onOpenObjective }: {
  * 헤더·사이드바·멤버 레일·입력창과 중복되므로 숨기고, 일부 성원을 지목한 경우에만 보인다.
  * `none`(빈 mentions)은 그리지 않는다.
  */
-export function shouldShowTaskforceRecipients(
+function shouldShowTaskforceRecipients(
   speakerId: string,
   mentions: readonly string[],
   members: readonly string[] | undefined,
