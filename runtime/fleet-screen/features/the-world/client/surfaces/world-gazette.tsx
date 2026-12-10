@@ -572,7 +572,7 @@ export const WorldGazette = memo(function WorldGazette({
                 aria-label={t("theWorld.gazette.copyBriefAria")}
                 onClick={handleCopyDailyBrief}
               >
-                <WorldIcon name={copiedBrief ? "sparkle" : "scroll"} size={13} tone={copiedBrief ? "amber" : "cerulean"} />
+                <WorldIcon name={copiedBrief ? "sparkle" : "scroll"} size={13} tone={copiedBrief ? "brass" : "cerulean"} />
                 <span>{copiedBrief ? t("theWorld.gazette.copyBriefDone") : t("theWorld.gazette.copyBriefBtn")}</span>
               </button>
               {onOpenTrophyHall ? (
@@ -587,7 +587,7 @@ export const WorldGazette = memo(function WorldGazette({
                     onOpenTrophyHall(null, null);
                   }}
                 >
-                  <WorldIcon name="trophy" size={13} tone="amber" />
+                  <WorldIcon name="trophy" size={13} tone="brass" />
                   <span>{t("theWorld.gazette.openTrophyHallBtn")}</span>
                 </button>
               ) : null}
@@ -601,7 +601,7 @@ export const WorldGazette = memo(function WorldGazette({
                     onOpenPhotoStudio();
                   }}
                 >
-                  <WorldIcon name="camera" size={13} tone="amber" />
+                  <WorldIcon name="camera" size={13} tone="brass" />
                   <span>{t("theWorld.gazette.highlightPhotoBtn")}</span>
                 </button>
               ) : null}

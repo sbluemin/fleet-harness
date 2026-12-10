@@ -336,35 +336,42 @@
   fill: var(--aurora);
 }
 
-/* 라이트 모드: 과한 글로우 없이 명도 대비가 또렷한 깊은 액센트 잉크·소프트 면 채움으로 보정 */
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] {
+/* 라이트 모드 및 콘솔 다크+월드 낮(day): 과한 글로우 없이 명도 대비가 또렷한 깊은 액센트 잉크·소프트 면 채움으로 보정 */
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"],
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="suspended"] {
   color: color-mix(in oklab, var(--aurora-ink) 74%, var(--text-primary));
 }
 
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet {
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet,
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-facet {
   fill: color-mix(in oklab, var(--aurora) 13%, transparent);
 }
 
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core {
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core,
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="suspended"] .the-world-glyph-core {
   fill: var(--aurora-deep);
   opacity: 0.92;
   filter: none;
 }
 
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] {
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"],
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="open"] {
   color: var(--aurora-deep);
   filter: none;
 }
 
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell {
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell,
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-shell {
   fill: color-mix(in oklab, var(--aurora) 14%, transparent);
 }
 
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet {
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet,
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-facet {
   fill: color-mix(in oklab, var(--aurora) 30%, transparent);
 }
 
-:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-core {
+:root[data-theme="light"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-core,
+:root[data-the-world-open="true"][data-the-world-sky-phase="day"] .the-world-glyph[data-glyph-state="open"] .the-world-glyph-core {
   fill: var(--aurora-deep);
 }
 
