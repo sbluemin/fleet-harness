@@ -232,7 +232,10 @@ export interface DesktopBridgeClient {
       | { readonly ok: false; readonly reason: "screen-recording-permission" | "unavailable" }
     >;
     managedClearCapture(): Promise<{ readonly ok: true }>;
-    managedWslList(): Promise<{ readonly distros: readonly BridgeWslDistro[] }>;
+    managedWslList(): Promise<
+      | { readonly ok: true; readonly distros: readonly BridgeWslDistro[] }
+      | { readonly ok: false; readonly error: "failed" }
+    >;
     managedWslInspect(input: { readonly distro: string }): Promise<
       | { readonly ok: true; readonly inspection: BridgeWslInspection }
       | { readonly ok: false; readonly error: "unusable" | "failed" }
@@ -800,6 +803,7 @@ export interface MemoryDesktopBridgeController {
   emitManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
   setManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
   setWslDistros(distros: readonly BridgeWslDistro[]): void;
+  setNextWslListError(error: "failed" | null): void;
   setWslInspection(distro: string, result: { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }): void;
   setNextWslAddError(error: "unusable" | "failed" | null): void;
   readonly openedLogsTargets: Array<string | null>;
@@ -1039,6 +1043,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     string,
     { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }
   >();
+  let nextWslListError: "failed" | null = null;
   let nextWslAddError: "unusable" | "failed" | null = null;
   const managedDetailsMap = new Map<string, BridgeManagedConsoleDetails>();
   if (managedTargetsList.includes("home")) {
@@ -1435,7 +1440,12 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       },
       async managedWslList() {
         record("shell.managedWslList", {});
-        return { distros: [...wslDistros] };
+        if (nextWslListError) {
+          const error = nextWslListError;
+          nextWslListError = null;
+          return { ok: false, error };
+        }
+        return { ok: true, distros: [...wslDistros] };
       },
       async managedWslInspect(input) {
         record("shell.managedWslInspect", input);
@@ -1915,6 +1925,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     setWslDistros(distros) {
       wslDistros = [...distros];
+    },
+    setNextWslListError(error) {
+      nextWslListError = error;
     },
     setWslInspection(distro, result) {
       wslInspections.set(distro, result);

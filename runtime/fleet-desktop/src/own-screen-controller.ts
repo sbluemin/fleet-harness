@@ -561,9 +561,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
 
     "shell.managedWslList": async () => {
       if (!deps.connections) {
-        return { distros: [] };
+        return { ok: false, error: "failed" };
       }
-      return { distros: await deps.connections.managedLifecycle.wslList() };
+      return deps.connections.managedLifecycle.wslList();
     },
 
     "shell.managedWslInspect": async ({ distro }) => {

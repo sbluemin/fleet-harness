@@ -359,7 +359,10 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     expect(permissionCalls).toEqual(["accessibility"]);
 
     // WSL list -> inspect -> add -> takeover -> update -> remove (refused while this-desktop running, allowed once stopped)
-    expect(await lifecycle.wslList()).toEqual([{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }]);
+    expect(await lifecycle.wslList()).toEqual({
+      ok: true,
+      distros: [{ name: "Ubuntu-24.04", version: 2, running: true, managed: false }],
+    });
     const inspected = await lifecycle.wslInspect("Ubuntu-24.04");
     expect(inspected.ok).toBe(true);
     const added = await lifecycle.wslAdd("Ubuntu-24.04");
@@ -560,10 +563,15 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
 
     const mainCaller = { sender: null, role: "main" as const, windowId: "win-main", surface: null };
     try {
-      // 1. shell.managedWslList returns the real distro list read-only without touching any distro.
+      // 1. shell.managedWslList surfaces listing failures separately from an empty list, and succeeds read-only.
+      distrosSpy.mockRejectedValueOnce(new Error("wsl_list_failed"));
+      expect(await controller.handlers["shell.managedWslList"]({}, mainCaller)).toEqual({
+        ok: false,
+        error: "failed",
+      });
       const listed = await controller.handlers["shell.managedWslList"]({}, mainCaller);
-      expect(listed).toEqual({ distros });
-      expect(distrosSpy).toHaveBeenCalledTimes(1);
+      expect(listed).toEqual({ ok: true, distros });
+      expect(distrosSpy).toHaveBeenCalledTimes(2);
       expect(inspectSpy).not.toHaveBeenCalled();
       expect(addSpy).not.toHaveBeenCalled();
       expect(startSpy).not.toHaveBeenCalled();

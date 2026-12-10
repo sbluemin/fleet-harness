@@ -193,7 +193,7 @@ describe("Diagnostic screen", () => {
         },
         async managedWslList() {
           realCalls.push({ method: "managedWslList", args: {} });
-          return { distros: [] };
+          return { ok: true, distros: [] };
         },
         async managedWslInspect(args) {
           realCalls.push({ method: "managedWslInspect", args });

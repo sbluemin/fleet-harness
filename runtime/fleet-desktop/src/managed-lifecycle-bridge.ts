@@ -10,6 +10,7 @@ import type {
   BridgeManagedPermissionKind,
   BridgeManagedWslAddResult,
   BridgeManagedWslInspectResult,
+  BridgeManagedWslListResult,
   BridgeOsPermissionStatus,
   BridgeWslDistro,
   BridgeWslInspection,
@@ -177,7 +178,7 @@ export interface ManagedLifecycleBridge {
   /** `shell.managedRequestPermission` 처리기. 관리 증명이 있는 대상만 OS 권한 안내를 연다. */
   requestPermission(target: string, kind: BridgeManagedPermissionKind): { readonly ok: boolean };
   /** `shell.managedWslList` 처리기. */
-  wslList(): Promise<readonly BridgeWslDistro[]>;
+  wslList(): Promise<BridgeManagedWslListResult>;
   /** `shell.managedWslInspect` 처리기. */
   wslInspect(distro: string): Promise<BridgeManagedWslInspectResult>;
   /** `shell.managedWslAdd` 처리기. */
@@ -529,13 +530,15 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     return { ok: deps.requestPermission(kind) };
   };
 
-  const wslList = async (): Promise<readonly BridgeWslDistro[]> => {
-    if (disposed || !deps.managedWsl?.distros) return [];
+  const wslList = async (): Promise<BridgeManagedWslListResult> => {
+    if (disposed || !deps.managedWsl?.distros) {
+      return { ok: false, error: "failed" };
+    }
     try {
-      return await deps.managedWsl.distros();
+      return { ok: true, distros: await deps.managedWsl.distros() };
     } catch (error: unknown) {
       deps.log?.(`managed-lifecycle-bridge wslList failed: ${error instanceof Error ? error.message : String(error)}`);
-      return [];
+      return { ok: false, error: "failed" };
     }
   };
 

@@ -150,6 +150,10 @@ export interface BridgeWslInspection {
   readonly ownFleet: boolean;
 }
 
+export type BridgeManagedWslListResult =
+  | { readonly ok: true; readonly distros: readonly BridgeWslDistro[] }
+  | { readonly ok: false; readonly error: "failed" };
+
 export type BridgeManagedWslInspectResult =
   | { readonly ok: true; readonly inspection: BridgeWslInspection }
   | { readonly ok: false; readonly error: "unusable" | "failed" };
@@ -527,7 +531,7 @@ export const SHELL_BRIDGE_ACTIONS = {
   managedWslList: defineShellAction<
     "shell.managedWslList",
     Record<string, never>,
-    { readonly distros: readonly BridgeWslDistro[] }
+    BridgeManagedWslListResult
   >({
     name: "shell.managedWslList",
     budget: { capacity: 6, refillPerSecond: 1 },
