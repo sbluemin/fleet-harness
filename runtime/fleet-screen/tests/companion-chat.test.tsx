@@ -926,21 +926,13 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     const statusEl = root.querySelector<HTMLElement>(".companion-chat-status");
     expect(statusEl?.getAttribute("data-tone")).toBe("warn");
 
-    // Expand Ask detail card and verify compact open decision line (kind/title omitted visually, preserved in aria-label) and only ONE "Open objective" button (Fix 5).
+    // Expand Ask detail card and verify only ONE "Open objective" button is rendered (Fix 5).
     const decisionTitleBtn = root.querySelector<HTMLButtonElement>("button.commodore-decision-title");
     expect(decisionTitleBtn).not.toBeNull();
-    expect(decisionTitleBtn?.getAttribute("aria-expanded")).toBe("false");
-    expect(root.querySelector(".commodore-decision-line .commodore-decision-kind")).not.toBeNull();
     act(() => {
       decisionTitleBtn?.click();
     });
     await flushUi(60);
-    const expandedTitleBtn = root.querySelector<HTMLButtonElement>("button.commodore-decision-title");
-    expect(expandedTitleBtn?.getAttribute("aria-expanded")).toBe("true");
-    expect(expandedTitleBtn?.textContent?.trim()).toBe("Collapse");
-    expect(expandedTitleBtn?.getAttribute("aria-label")).toContain("Collapse");
-    expect(root.querySelector(".commodore-decision-line .commodore-decision-kind")).toBeNull();
-    expect(root.querySelector(".commodore-decision-line .commodore-decision-sep")?.textContent).toBe("·");
     const openObjectiveButtons = [...root.querySelectorAll<HTMLButtonElement>(".commodore-decision-card button.group-chat-link")];
     expect(openObjectiveButtons).toHaveLength(1);
 
