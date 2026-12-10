@@ -129,8 +129,12 @@
 }
 
 .opi-alert:hover {
-  border-color: var(--warn-ink);
-  background: color-mix(in oklch, var(--warn-glow) 80%, var(--surface-panel));
+  background: var(--wash-hover);
+}
+
+.opi-alert:focus-visible {
+  background: var(--focus-face);
+  outline: none;
 }
 
 .opi-alert.is-seen {
@@ -219,8 +223,12 @@
 }
 
 .opi-rail-chip.is-goals:hover {
-  border-color: var(--context-rail-accent);
-  color: var(--context-rail-accent);
+  background: var(--wash-hover);
+}
+
+.opi-rail-chip.is-goals:focus-visible {
+  background: var(--focus-face);
+  outline: none;
 }
 
 .opi-rail-chip.is-goals[aria-pressed="true"] {
@@ -359,6 +367,11 @@
 
 .opi-row-btn:hover {
   background: var(--wash-hover);
+}
+
+.opi-row-btn:focus-visible {
+  background: var(--focus-face);
+  outline: none;
 }
 
 .opi-goal-item.is-open .opi-row-btn {
@@ -510,7 +523,7 @@
 }
 
 .opi-inline-input:focus {
-  border-color: var(--context-rail-accent);
+  border-color: var(--hairline-strong);
 }
 
 .opi-inline-send {

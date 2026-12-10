@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
+import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useDeviceDisplaySettingsStore } from "../../settings/client/global-settings-store.js";
@@ -467,7 +468,8 @@ export function ObjectivePanelIntroLink({ onLeave }: FeatureCardLinkProps): Reac
       : (list[0]?.commodoreId ?? targetId);
     onLeave();
     openCommodoreConversation(id);
-    setObjectivePanelOpen(id, true, typeof window !== "undefined" && window.innerWidth < OBJECTIVE_PANEL_DRAWER_PX);
+    const areaWidth = getConsoleAreaRect().width;
+    setObjectivePanelOpen(id, true, areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX);
   };
 
   return (
