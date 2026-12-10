@@ -38,6 +38,7 @@ import {
 } from "./command-board-data.js";
 import {
   clearCommandBoardCommodoreFilter,
+  closeCommandBoard,
   setCommandBoardViewMode,
   toggleCommandBoardCommodoreFilter,
   useCommandBoardState,
@@ -1464,7 +1465,10 @@ export function CommandBoardStage() {
                     <ArchiveContent
                       key={activeServer?.id}
                       deps={archiveDeps}
-                      onClose={() => closeArchiveDrawer(false)}
+                      onClose={() => {
+                        closeArchiveDrawer(false);
+                        closeCommandBoard();
+                      }}
                     />
                   </SettingsSectionEscape.Provider>
                 </div>
