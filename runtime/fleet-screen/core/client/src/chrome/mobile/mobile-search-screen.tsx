@@ -7,6 +7,7 @@ import { theaterFolderName, theaterLabelOf } from "../../../../../features/commo
 import { KeyedAvatar } from "../../../../../features/workspace/client/avatars.js";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
@@ -222,7 +223,7 @@ function ConversationSearch({ state, onBack }: { readonly state: ConsoleState; r
                     <span className="mobile-conv-row-title">{tf.name}</span>
                     <span className="mobile-conv-kind">TaskForce</span>
                   </span>
-                  <span className="mobile-conv-row-sub">{tf.preview?.text.trim() || tf.topic || t("mobile.home.noMessage")}</span>
+                  <span className="mobile-conv-row-sub">{previewPlainText(tf.preview?.text ?? "") || tf.topic || t("mobile.home.noMessage")}</span>
                 </span>
               </button>
             ))}

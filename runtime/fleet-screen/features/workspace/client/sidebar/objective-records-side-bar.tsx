@@ -23,6 +23,7 @@ import { useT, useConsoleLocale } from "../../../../core/client/src/i18n/index.j
 import { requestTaskforceCreate, requestTaskforceDelete, TASKFORCE_SURFACE_ID, TaskforceRowMenu, TaskforceStack, openTaskforce } from "../../../commodore/client/taskforce/taskforce.js";
 import { loadTaskforce, readTaskforce, useTaskforces } from "../../../commodore/client/taskforce/state.js";
 import type { TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { previewPlainText } from "@fleet-console/protocol/features/commodore/shared/last-message";
 import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
@@ -541,7 +542,7 @@ export function ObjectiveRecordsSideBar({
     renderHeader: (row, frame) => {
       const taskforce = row.commodoreId.startsWith("taskforce:") ? tfSummaries.find((item) => `taskforce:${item.id}` === row.commodoreId) : null;
       if (taskforce) return <TheaterSectionHeader theater={{ id: taskforce.id, label: taskforce.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
-        active={!stageOverlayOpen && taskforce.id === selectedTaskforceId} lastResponse={taskforce.preview?.text || taskforce.topic}
+        active={!stageOverlayOpen && taskforce.id === selectedTaskforceId} lastResponse={previewPlainText(taskforce.preview?.text ?? "") || taskforce.topic}
         editingAlias={false} clampAlias={clampAlias} onStartAliasEdit={() => {}} onFinishAliasEdit={() => {}}
         showStatusLiveTick={false} liveOverride={taskforce.judging.length > 0} selectedOverride={!stageOverlayOpen && taskforce.id === selectedTaskforceId}
         dragging={frame.dragging} dropTarget={frame.dropTarget} dragOffsetY={frame.dragOffsetY}
@@ -868,7 +869,7 @@ function TaskforceFaceRow({ face, selected, dragging, dragOffsetY, dropBefore, d
       <TheaterSectionHeader
         theater={{ id: face.id, label: face.row.name, createdAt: "", lastOpenedAt: "", activeAdmiralCount: 0 }}
         active={selected}
-        lastResponse={face.row.preview?.text || face.row.topic}
+        lastResponse={previewPlainText(face.row.preview?.text ?? "") || face.row.topic}
         editingAlias={false}
         clampAlias={clampAlias}
         onStartAliasEdit={() => {}}
