@@ -16,6 +16,10 @@ describe("shouldShowTaskforceRecipients", () => {
     expect(shouldShowTaskforceRecipients("tori", ["kkoti"], members)).toBe(true);
   });
 
+  it("keeps departed recipients visible when room membership shrinks", () => {
+    expect(shouldShowTaskforceRecipients("tori", ["bori", "dori"], ["tori", "bori"])).toBe(true);
+  });
+
   it("hides the recipient row when mentions are empty (to: none)", () => {
     expect(shouldShowTaskforceRecipients("tori", [], members)).toBe(false);
   });

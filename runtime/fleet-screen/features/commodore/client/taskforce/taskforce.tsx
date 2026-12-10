@@ -422,10 +422,14 @@ export function shouldShowTaskforceRecipients(
 ): boolean {
   if (!mentions.length) return false;
   if (!members?.length) return true;
-  const others = members.filter((memberId) => memberId !== speakerId);
-  if (!others.length) return true;
+  const others = new Set(members.filter((memberId) => memberId !== speakerId));
+  if (!others.size) return true;
   const mentionSet = new Set(mentions);
-  return !others.every((memberId) => mentionSet.has(memberId));
+  if (mentionSet.size !== others.size) return true;
+  for (const memberId of others) {
+    if (!mentionSet.has(memberId)) return true;
+  }
+  return false;
 }
 
 /** 사령관 발언의 수신자 — 목표 구분과 같은 하단 hairline이되 별도 영역이다. 전체 브로드캐스트와 `none`은 그리지 않는다. */
