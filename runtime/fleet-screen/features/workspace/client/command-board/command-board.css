@@ -804,7 +804,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 3px 2px 4px;
+  padding: 3px 2px 18px;
 }
 
 .command-board-col-empty {
@@ -965,7 +965,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 10px 11px 9px;
+  padding: 10px 11px 10px;
   border: 1px solid color-mix(in oklch, var(--hairline) 72%, transparent);
   border-radius: var(--radius-md);
   background: var(--surface-panel);
@@ -980,8 +980,12 @@
     opacity var(--duration-fast) ease;
 }
 
+.command-board-card:hover:not(.is-dragging),
+.command-board-card:focus-within:not(.is-dragging) {
+  z-index: 6;
+}
+
 .command-board-card:hover:not(.is-dragging) {
-  z-index: 2;
   border-color: var(--hairline-strong);
   background: var(--surface-panel-raised);
   transform: translateY(-2px);
@@ -1020,25 +1024,23 @@
   opacity: 0.82;
 }
 
-/* Row 4 푸터 전용 퀵액션 필 — 제목(Row 1)과 메타 배지 줄(Row 3)을 절대 가리지 않는다 */
+/* 카드 하단 가장자리 플로팅 퀵액션 필 — 제목·메타 배지·사령관 이름·진행 막대를 전혀 가리지 않는다 */
 .command-board-card-actions {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  right: 0;
-  margin: auto 0;
-  height: 24px;
-  z-index: 3;
+  top: calc(100% - 8px);
+  right: 8px;
+  height: 22px;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
   gap: 1px;
-  padding: 0 2px;
+  padding: 0 4px;
   border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-xs);
-  background: var(--surface-panel-raised);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 24%);
+  border-radius: var(--radius-pill);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
   opacity: 0;
-  transform: translateY(2px);
+  transform: translateY(-3px) scale(0.96);
   pointer-events: none;
   box-sizing: border-box;
   transition: opacity var(--duration-fast) var(--ease-spring), transform var(--duration-fast) var(--ease-spring);
@@ -1049,18 +1051,18 @@
 .command-board-card.is-menu-open .command-board-card-actions,
 .command-board-card-actions:focus-within {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
   pointer-events: auto;
 }
 
 .command-board-card-move-btn {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -1115,18 +1117,6 @@
   padding-left: var(--space-2);
   font-size: var(--t-xs);
   color: var(--text-tertiary);
-}
-
-@media (hover: hover) {
-  .command-board-card:hover .command-board-card-owner {
-    max-width: calc(100% - 126px);
-  }
-}
-
-.command-board-card:has(.command-board-card-title:focus-visible) .command-board-card-owner,
-.command-board-card.is-menu-open .command-board-card-owner,
-.command-board-card:has(.command-board-card-actions:focus-within) .command-board-card-owner {
-  max-width: calc(100% - 126px);
 }
 
 @media (hover: none) {
@@ -1302,15 +1292,15 @@
   font-weight: var(--weight-bold);
 }
 
-/* Row 4: 카드 푸터 전용 레인 (좌측 사령관 아바타·이름 + 우측 호버 퀵액션) */
+/* Row 4: 카드 푸터 사령관 레인 (1280 4열에서도 전체 이름 표시, 호버 퀵액션과 독립) */
 .command-board-card-foot {
   position: relative;
   margin-top: var(--space-2);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
-  min-height: 24px;
+  min-height: 20px;
 }
 
 .command-board-card-owner {
@@ -1956,7 +1946,7 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(210px, 1fr));
   gap: var(--space-2);
-  padding: 0 var(--space-2) var(--space-2);
+  padding: 0 var(--space-2) 14px;
   box-sizing: border-box;
 }
 
@@ -1976,16 +1966,6 @@
 
 .command-board-lane-cell.is-drop-invalid {
   box-shadow: inset 0 0 0 1.5px var(--coral);
-}
-
-.command-board-lane-dot {
-  flex: 1;
-  min-height: 36px;
-  display: grid;
-  place-items: center;
-  font-size: var(--t-sm);
-  color: var(--text-tertiary);
-  opacity: 0.4;
 }
 
 .command-board-empty-strip {

@@ -1731,9 +1731,7 @@ export function CommandBoardStage() {
                                             ) : null}
                                             {cellItems.length > 0
                                               ? cellItems.map((item) => renderCard(item, { hideCommodore: true, draggable: true }))
-                                              : !showCellPlaceholder
-                                                ? <div className="command-board-lane-dot" aria-hidden="true">·</div>
-                                                : null}
+                                              : null}
                                           </div>
                                         );
                                       })}
@@ -2619,7 +2617,7 @@ function CommandBoardCard({
   const showDoneStamp = item.column === "done";
   const showFreshUpdated = !item.due && !item.progress && !item.note && item.column === "fresh";
   const hasMetaBadges = Boolean(item.due) || showRunningTag || showAwaitingTag || Boolean(item.progress) || showNoteBadge || showDoneStamp || showFreshUpdated;
-  const showFooterLane = !hideCommodore || draggable || Boolean(onMoveTo);
+  const showFooterLane = !hideCommodore;
   const allMissionsDone = item.progress !== null && item.progress.done === item.progress.total;
   const triageColumnBadge = showColumnBadge
     ? item.column === "review"
@@ -2772,43 +2770,42 @@ function CommandBoardCard({
             </div>
           ) : null}
 
-          {/* Row 4: 카드 푸터 전용 레인 — 좌측 사령관 아바타·이름(1280 4열 상시 표시) + 우측 호버 퀵액션 */}
+          {/* Row 4: 카드 푸터 전용 레인 — 1280 4열에서도 사령관 아바타·이름 전체가 읽히며, 사령관별 보기에서는 숨겨 빈 높이를 남기지 않는다 */}
           {showFooterLane ? (
             <div className="command-board-card-foot">
-              {!hideCommodore ? (
-                <span className="command-board-card-owner">
-                  <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
-                    <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
-                  </span>
-                  <span className="command-board-card-owner-name">{commodore.name}</span>
+              <span className="command-board-card-owner">
+                <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
+                  <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
                 </span>
-              ) : null}
-
-              <div className="command-board-card-actions" data-stop-card="1">
-                {draggable ? (
-                  <span className="command-board-card-grip" aria-hidden="true">
-                    <GripGlyph />
-                  </span>
-                ) : null}
-                {onMoveTo ? (
-                  <MoveStatusMenu
-                    from={item.column}
-                    open={moveMenuOpen}
-                    onOpenChange={setMoveMenuOpen}
-                    onSelect={onMoveTo}
-                    variant="card"
-                    returnFocusTo={() => openButtonRef.current}
-                  />
-                ) : null}
-                <CommanderRowGlyphs
-                  commodoreId={item.commodoreId}
-                  objectiveId={item.id}
-                  title={item.title}
-                  onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
-                />
-              </div>
+                <span className="command-board-card-owner-name">{commodore.name}</span>
+              </span>
             </div>
           ) : null}
+
+          {/* 호버·포커스 플로팅 퀵액션 필 — 카드 하단 가장자리에 떠서 제목·메타 배지·사령관 이름을 전혀 가리지 않는다 */}
+          <div className="command-board-card-actions" data-stop-card="1">
+            {draggable ? (
+              <span className="command-board-card-grip" aria-hidden="true">
+                <GripGlyph />
+              </span>
+            ) : null}
+            {onMoveTo ? (
+              <MoveStatusMenu
+                from={item.column}
+                open={moveMenuOpen}
+                onOpenChange={setMoveMenuOpen}
+                onSelect={onMoveTo}
+                variant="card"
+                returnFocusTo={() => openButtonRef.current}
+              />
+            ) : null}
+            <CommanderRowGlyphs
+              commodoreId={item.commodoreId}
+              objectiveId={item.id}
+              title={item.title}
+              onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
+            />
+          </div>
         </>
       )}
 
