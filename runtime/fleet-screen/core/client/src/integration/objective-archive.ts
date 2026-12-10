@@ -7,6 +7,7 @@
 
 import { useSyncExternalStore } from "react";
 import { getState, requestObjectiveKeyboardFocus, setActiveObjective } from "./store.js";
+import { closeCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { closeConversationSurface } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 
 import { OBJECTIVE_ARCHIVE_CHANGED_EVENT, OBJECTIVE_CLUSTER_CHANGED_EVENT, type ObjectiveArchiveSnapshot } from "@fleet-console/protocol/features/objectives/shared/records/archive";
@@ -156,6 +157,7 @@ export function observeArchiveSection(server: ServerStore | null): () => void {
 export function openRestoredObjective(id: string): boolean {
   const node = getState().objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id);
   if (!node) return false;
+  closeCommandBoard();
   closeConversationSurface();
   setActiveObjective(node.id);
   requestObjectiveKeyboardFocus(node.id);
