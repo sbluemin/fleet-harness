@@ -11,7 +11,6 @@ import {
 import type { ManagedServerState, MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
-import { setConnectionState } from "../core/client/src/integration/store.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import {
@@ -1346,26 +1345,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(root.querySelector(".conversation-stage-connection-state")).toBeNull();
   });
 
-<<<<<<< HEAD
   it("exposes active console header, emblem kind badge, console actions, and leaves the + menu unchanged", async () => {
     const home = makeFakeServer({
       id: "home",
       kind: "home",
       label: "This computer",
-=======
-  it("unifies managed sidebar labels with manage popup, limits transitioning actions to Manage, and shows info restart banner", async () => {
-    const home = makeFakeServer({
-      id: "home",
-      machineId: "home",
-      kind: "home",
-      label: "이 컴퓨터",
-      status: "open",
->>>>>>> 47f077baa (feat(desktop): serialize managed WSL state sync, build-tool precheck, and unified sidebar/banner status)
       commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
     });
     const wsl = makeFakeServer({
       id: WSL_CONNECTION_ID,
-<<<<<<< HEAD
       machineId: WSL_MACHINE_ID,
       kind: "remote",
       label: "fleet-ux-probe",
@@ -1381,17 +1369,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     const bundle = createFakeScreenSlots({
       connections: [home.connection, wsl.connection, remote.connection],
-=======
-      machineId: WSL_CONNECTION_ID,
-      kind: "remote",
-      label: "fleet-ux-probe",
-      status: "closed",
-      commodores: [],
-    });
-
-    const bundle = createFakeScreenSlots({
-      connections: [home.connection, wsl.connection],
->>>>>>> 47f077baa (feat(desktop): serialize managed WSL state sync, build-tool precheck, and unified sidebar/banner status)
       home: home.connection,
       layout: "wide",
       withWindow: true,
@@ -1399,23 +1376,12 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       withManaged: true,
       popupRoot: document.body,
       routeBase: "",
-<<<<<<< HEAD
       storageInitial: { "fleet-console.locale": "en" },
     });
     bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
     setManagedStates(bundle.managed!, [
       ["home", { lifecycle: "running", actions: ["restart"] }],
       [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
-=======
-      storageInitial: {
-        "fleet-console.locale": "ko",
-      },
-    });
-    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
-    setManagedStates(bundle.managed!, [
-      ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
-      [WSL_CONNECTION_ID, { lifecycle: "stopped", phase: null, actions: ["start"] }],
->>>>>>> 47f077baa (feat(desktop): serialize managed WSL state sync, build-tool precheck, and unified sidebar/banner status)
     ]);
 
     let testMount!: ReturnType<typeof mountScreenForTest>;
@@ -1423,7 +1389,6 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       testMount = mountScreenForTest(root, bundle.slots);
       activeHandle = testMount;
     });
-<<<<<<< HEAD
     await flushUi(400);
 
     const emblem = () => root.querySelector<HTMLButtonElement>("button.sidebar-emblem")!;
@@ -1489,62 +1454,10 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       setManagedStates(bundle.managed!, [
         ["home", { lifecycle: "running", actions: ["restart"] }],
         [WSL_CONNECTION_ID, { lifecycle: "running", actions: ["restart", "stop"] }],
-=======
-    await flushUi(500);
-
-    const cases: ReadonlyArray<{
-      readonly state: ManagedServerState;
-      readonly expectedLabel: string;
-      readonly expectStartButton: boolean;
-    }> = [
-      { state: { lifecycle: "stopped", phase: null, actions: ["start"] }, expectedLabel: "중지됨", expectStartButton: true },
-      { state: { lifecycle: "failed", phase: null, actions: ["start"] }, expectedLabel: "시작하지 못했어요", expectStartButton: true },
-      { state: { lifecycle: "starting", phase: "starting", actions: [] }, expectedLabel: "시작 중", expectStartButton: false },
-      { state: { lifecycle: "stopping", phase: "stopping", actions: [] }, expectedLabel: "종료 중", expectStartButton: false },
-      { state: { lifecycle: "starting", phase: "installing", actions: [] }, expectedLabel: "설치 중", expectStartButton: false },
-      { state: { lifecycle: "starting", phase: "restarting", actions: [] }, expectedLabel: "재시작 중", expectStartButton: false },
-      { state: { lifecycle: "starting", phase: "updating", actions: [] }, expectedLabel: "런타임 업데이트 중", expectStartButton: false },
-    ];
-
-    for (const entry of cases) {
-      act(() => {
-        setManagedStates(bundle.managed!, [
-          ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
-          [WSL_CONNECTION_ID, entry.state],
-        ]);
-      });
-      await flushUi(100);
-
-      const notice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
-      expect(notice, `sidebar notice for ${entry.expectedLabel}`).not.toBeNull();
-      expect(notice!.querySelector("p")?.textContent).toBe(`fleet-ux-probe WSL · ${entry.expectedLabel}`);
-      expect(notice!.querySelector('[data-action="managed-details"]')).not.toBeNull();
-      expect(notice!.querySelector('[data-action="managed-start"]') !== null).toBe(entry.expectStartButton);
-    }
-
-    // Active managed console disconnected during restarting -> info banner instead of red disconnected banner.
-    act(() => {
-      wsl.connection.status.set("open");
-      setManagedStates(bundle.managed!, [
-        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
-        [WSL_CONNECTION_ID, { lifecycle: "running", phase: null, actions: ["restart", "stop"] }],
-      ]);
-    });
-    await flushUi(200);
-    act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
-    await flushUi(300);
-
-    act(() => {
-      setConnectionState("offline");
-      setManagedStates(bundle.managed!, [
-        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
-        [WSL_CONNECTION_ID, { lifecycle: "starting", phase: "restarting", actions: [] }],
->>>>>>> 47f077baa (feat(desktop): serialize managed WSL state sync, build-tool precheck, and unified sidebar/banner status)
       ]);
     });
     await flushUi(100);
 
-<<<<<<< HEAD
     menu = openConsoleMenu(root);
     expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("fleet-ux-probe");
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
@@ -1621,7 +1534,103 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
-=======
+  });
+
+  it("unifies managed sidebar labels with manage popup, limits transitioning actions to Manage, and shows info restart banner", async () => {
+    const home = makeFakeServer({
+      id: "home",
+      machineId: "home",
+      kind: "home",
+      label: "이 컴퓨터",
+      status: "open",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const wsl = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_CONNECTION_ID,
+      kind: "remote",
+      label: "fleet-ux-probe",
+      status: "closed",
+      commodores: [],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, wsl.connection],
+      home: home.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: {
+        "fleet-console.locale": "ko",
+      },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+    setManagedStates(bundle.managed!, [
+      ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "stopped", phase: null, actions: ["start"] }],
+    ]);
+
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => {
+      testMount = mountScreenForTest(root, bundle.slots);
+      activeHandle = testMount;
+    });
+    await flushUi(500);
+
+    const cases: ReadonlyArray<{
+      readonly state: ManagedServerState;
+      readonly expectedLabel: string;
+      readonly expectStartButton: boolean;
+    }> = [
+      { state: { lifecycle: "stopped", phase: null, actions: ["start"] }, expectedLabel: "중지됨", expectStartButton: true },
+      { state: { lifecycle: "failed", phase: null, actions: ["start"] }, expectedLabel: "시작하지 못했어요", expectStartButton: true },
+      { state: { lifecycle: "starting", phase: "starting", actions: [] }, expectedLabel: "시작 중", expectStartButton: false },
+      { state: { lifecycle: "stopping", phase: "stopping", actions: [] }, expectedLabel: "종료 중", expectStartButton: false },
+      { state: { lifecycle: "starting", phase: "installing", actions: [] }, expectedLabel: "설치 중", expectStartButton: false },
+      { state: { lifecycle: "starting", phase: "restarting", actions: [] }, expectedLabel: "재시작 중", expectStartButton: false },
+      { state: { lifecycle: "starting", phase: "updating", actions: [] }, expectedLabel: "런타임 업데이트 중", expectStartButton: false },
+    ];
+
+    for (const entry of cases) {
+      act(() => {
+        setManagedStates(bundle.managed!, [
+          ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+          [WSL_CONNECTION_ID, entry.state],
+        ]);
+      });
+      await flushUi(100);
+
+      const notice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
+      expect(notice, `sidebar notice for ${entry.expectedLabel}`).not.toBeNull();
+      expect(notice!.querySelector("p")?.textContent).toBe(`fleet-ux-probe WSL · ${entry.expectedLabel}`);
+      expect(notice!.querySelector('[data-action="managed-details"]')).not.toBeNull();
+      expect(notice!.querySelector('[data-action="managed-start"]') !== null).toBe(entry.expectStartButton);
+    }
+
+    // Active managed console disconnected during restarting -> info banner instead of red disconnected banner.
+    act(() => {
+      wsl.connection.status.set("open");
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", phase: null, actions: ["restart", "stop"] }],
+      ]);
+    });
+    await flushUi(200);
+    act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
+    await flushUi(300);
+
+    act(() => {
+      setConnectionState("offline");
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "starting", phase: "restarting", actions: [] }],
+      ]);
+    });
+    await flushUi(100);
+
     const infoBanner = root.querySelector<HTMLElement>(".console-link-banner.console-link-banner--info");
     expect(infoBanner).not.toBeNull();
     expect(infoBanner!.textContent).toContain("fleet-ux-probe를 재시작하는 중이에요. 다시 켜지면 이어서 연결해요.");
@@ -1641,6 +1650,5 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(offlineBanner).not.toBeNull();
     expect(offlineBanner!.textContent).toContain("연결 끊김");
     expect(offlineBanner!.querySelector("button")).not.toBeNull();
->>>>>>> 47f077baa (feat(desktop): serialize managed WSL state sync, build-tool precheck, and unified sidebar/banner status)
   });
 });
