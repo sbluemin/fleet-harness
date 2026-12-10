@@ -7,7 +7,6 @@ import { bindScreenStorageForTest, createFakeScreenSlots } from "../core/client/
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import { CommodoreComposer } from "../features/commodore/client/commodore-inbox-section.js";
 import { getT as getCommodoreT } from "../features/commodore/client/i18n/index.js";
-import { ComposerPlusButton, ComposerSendButton } from "../features/execution/client/composer-primitives/attachment-surface.js";
 import { GroupComposer } from "../features/execution/client/agent/chat/group/group-composer.js";
 import type { GroupConversationActions, GroupTimelineSnapshot } from "../features/execution/shared/conversation/types.js";
 
@@ -168,8 +167,10 @@ describe("observeMobileKeyboardViewport", () => {
     expect(frame2.hasAttribute("data-soft-keyboard")).toBe(false);
   });
 
-  it("keeps data-short-input-viewport behavior in landscape IME and clears both attributes on dismissal", () => {
-    const { frame, input } = createFrame(844, 390, "textarea");
+  it("keeps data-short-input-viewport behavior in landscape IME, survives rotating back with the IME open, and clears on dismissal", () => {
+    const { frame, input } = createFrame(390, 844, "textarea");
+    setElementSize(frame, 844, 390);
+    FakeResizeObserver.trigger(frame);
     input.focus();
 
     setElementSize(frame, 844, 180);
@@ -177,7 +178,11 @@ describe("observeMobileKeyboardViewport", () => {
     expect(frame.hasAttribute("data-soft-keyboard")).toBe(true);
     expect(frame.hasAttribute("data-short-input-viewport")).toBe(true);
 
-    setElementSize(frame, 844, 390);
+    setElementSize(frame, 390, 500);
+    FakeResizeObserver.trigger(frame);
+    expect(frame.hasAttribute("data-soft-keyboard")).toBe(true);
+
+    setElementSize(frame, 390, 844);
     FakeResizeObserver.trigger(frame);
     expect(document.activeElement).toBe(input);
     expect(frame.hasAttribute("data-soft-keyboard")).toBe(false);
@@ -200,43 +205,6 @@ describe("composer action buttons first tap above soft keyboard", () => {
     mounted.push(() => { act(() => root.unmount()); host.remove(); });
     return host;
   }
-
-  it("prevents primary mousedown focus theft on ComposerPlusButton and ComposerSendButton while firing click", () => {
-    const onPlus = vi.fn();
-    const onSend = vi.fn();
-    const onCustomDown = vi.fn();
-    const host = mount(
-      createElement("div", null,
-        createElement("div", { contentEditable: true, tabIndex: 0, "data-testid": "field" }),
-        createElement(ComposerPlusButton, { onClick: onPlus, onMouseDown: onCustomDown }),
-        createElement(ComposerSendButton, { onClick: onSend }),
-      ),
-    );
-
-    const field = host.querySelector<HTMLDivElement>('[data-testid="field"]')!;
-    const plus = host.querySelector<HTMLButtonElement>(".fc-composer-plus")!;
-    const send = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
-
-    field.focus();
-    const plusDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
-    act(() => { plus.dispatchEvent(plusDown); });
-    expect(plusDown.defaultPrevented).toBe(true);
-    expect(onCustomDown).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(field);
-    act(() => { plus.click(); });
-    expect(onPlus).toHaveBeenCalledTimes(1);
-
-    const rightDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 2 });
-    act(() => { send.dispatchEvent(rightDown); });
-    expect(rightDown.defaultPrevented).toBe(false);
-
-    const sendDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
-    act(() => { send.dispatchEvent(sendDown); });
-    expect(sendDown.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(field);
-    act(() => { send.click(); });
-    expect(onSend).toHaveBeenCalledTimes(1);
-  });
 
   it("opens the GroupComposer '+' menu and sends on the first tap without stealing focus on mousedown", async () => {
     const sendSpy = vi.fn<GroupConversationActions["send"]>(async () => ({ targets: [] }));

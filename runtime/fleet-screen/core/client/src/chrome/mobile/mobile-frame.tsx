@@ -49,10 +49,12 @@ function visibleViewportHeight(frame: HTMLElement): number {
  * The native shell reduces the WebView itself for a docked soft keyboard (and mobile browsers
  * shrink visualViewport). Remember the full height at this width so mobile chrome hides only
  * while a soft keyboard is actually shown: dismissing the IME on Android keeps DOM focus on
- * the field, and focusing with a hardware keyboard must not collapse chrome.
+ * the field, and focusing with a hardware keyboard must not collapse chrome. Rotating with the
+ * keyboard open can land directly on a shrunken viewport, so the full height is kept per width.
  */
 export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
   if (typeof ResizeObserver === "undefined") return () => undefined;
+  const fullHeights = new Map<number, number>();
   let width = frame.clientWidth;
   let fullHeight = visibleViewportHeight(frame);
   let keyboardOpen = false;
@@ -61,8 +63,9 @@ export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
     const visibleHeight = visibleViewportHeight(frame);
     const editableFocused = isEditableFocused(frame);
     if (frame.clientWidth !== width) {
+      fullHeights.set(width, fullHeight);
       width = frame.clientWidth;
-      fullHeight = visibleHeight;
+      fullHeight = Math.max(visibleHeight, fullHeights.get(width) ?? 0);
       keyboardOpen = false;
     } else if (!editableFocused && !keyboardOpen) {
       fullHeight = visibleHeight;
