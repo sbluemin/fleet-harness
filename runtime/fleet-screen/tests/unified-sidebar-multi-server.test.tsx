@@ -11,6 +11,7 @@ import {
 import type { ManagedServerState, MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
+import { setConnectionState } from "../core/client/src/integration/store.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import {
