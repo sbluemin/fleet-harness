@@ -73,8 +73,6 @@ export interface CommodoreStore {
   setDescription(commodoreId: string, text: string, options?: { readonly wake?: boolean }): CommodoreState;
   setCoordinates(commodoreId: string, coordinates: CommodoreCoordinates | null): CommodoreState;
   setAutoMemoryEnabled(commodoreId: string, enabled: boolean): CommodoreState;
-  /** 사령관 세션의 도구 제한 해제. 꺼짐은 필드를 지운다(없으면 꺼짐). */
-  setUnrestrictedTools(commodoreId: string, enabled: boolean): CommodoreState;
   /** 사령관이 만드는 목표의 지휘관 모델·강도·속도 — null 은 「라우팅」이다. */
   setCommander(commodoreId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null): CommodoreState;
   /** 사람이 고른 플러그인 목록 — 비면 필드를 지운다. 같으면 아무 일도 없다(세션을 헛되이 교체하지 않는다). 빠진 id는 목표 세션 제외 목록에서도 떨어진다. */
@@ -370,12 +368,6 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const current = load(commodoreId);
       if ((current.autoMemoryEnabled !== false) === enabled) return current;
       return commit(commodoreId, { ...current, autoMemoryEnabled: enabled }, "auto-memory");
-    },
-    setUnrestrictedTools(commodoreId, enabled) {
-      const current = load(commodoreId);
-      if ((current.unrestrictedTools === true) === enabled) return current;
-      const { unrestrictedTools: _unrestricted, ...rest } = current;
-      return commit(commodoreId, enabled ? { ...rest, unrestrictedTools: true } : rest, "unrestricted-tools");
     },
     setCommander(commodoreId, commander) {
       const current = load(commodoreId);

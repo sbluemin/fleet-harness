@@ -2,7 +2,7 @@ import { createObjectiveStorage } from "../features/objectives/host/storage.js";
 import { createDurableJsonStore } from "@fleet-console/infra";
 import { sanitizeDurableConsoleState, type DurableConsoleState } from "../features/workspace/host/durable-state.js";
 import { createCommodoreOwnership, prepareTheaterRegistryRetirement, migrateCommodoreAliases } from "../features/commodore/host/index.js";
-import { createCommodoreEntities } from "../features/commodore/host/entities.js";
+import { commodoreEntitySchema, createCommodoreEntities } from "../features/commodore/host/entities.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -849,6 +849,47 @@ it("migrates legacy commodore intel into per-commodore memory topic '정보' onc
   } finally {
     await feature?.dispose();
     vi.restoreAllMocks();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it("reads a state.json saved with the retired unrestrictedTools option without setting it aside, and drops the key on the next write", () => {
+  const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-unrestricted-migration-")));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const id = randomUUID();
+    const dir = path.join(temp, "commodore", id);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "state.json");
+    const saved = {
+      alias: "Harbor",
+      description: { text: "Keep the harbor tidy.", rev: 3, updatedAt: 1_700_000_000_000 },
+      language: "ko",
+      unrestrictedTools: true,
+      theaters: [{ path: temp }],
+    };
+    fs.writeFileSync(file, JSON.stringify(saved));
+
+    // 이관 F는 멱등이고 다른 키는 건드리지 않는다. 엔티티 색인 경로도 같은 이관을 거친다.
+    const migrated = migrateCommodoreState(saved);
+    expect(migrated).toEqual({ alias: "Harbor", description: saved.description, language: "ko", theaters: saved.theaters });
+    expect(migrateCommodoreState(migrated)).toEqual(migrated);
+    expect(commodoreEntitySchema.safeParse(saved).success).toBe(true);
+
+    const store = createCommodoreStore({ dirOf: (commodoreId) => (commodoreId === id ? dir : null), theatersOf: () => saved.theaters, theaterIdsOf: () => ["t1"], emit: () => {} });
+    const state = store.read(id)!;
+    expect(state).toMatchObject({ alias: "Harbor", description: saved.description, language: "ko" });
+    expect(state).not.toHaveProperty("unrestrictedTools");
+    expect(fs.readdirSync(dir).filter((name) => name.includes(".broken"))).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+
+    store.setAutoMemoryEnabled(id, false);
+    const written = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    expect(written).not.toHaveProperty("unrestrictedTools");
+    expect(written).toMatchObject({ alias: "Harbor", description: saved.description, language: "ko", autoMemoryEnabled: false, theaters: saved.theaters });
+    expect(fs.readdirSync(dir).filter((name) => name.includes(".broken"))).toEqual([]);
+  } finally {
+    warn.mockRestore();
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });

@@ -1750,7 +1750,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (event.change === "routines") { scheduleRoutines(runner); return; }
       if (event.change === "asks") { scheduleIdleReclaim(runner); return; }
       if (event.change === "description" && meta?.wake !== false) wake(runner, "description", { detail: `rev ${event.state.description.rev}` });
-      else if (event.change === "coordinates" || event.change === "plugins" || event.change === "unrestricted-tools") { runner.rotateNext ??= "replaced"; }
+      else if (event.change === "coordinates" || event.change === "plugins") { runner.rotateNext ??= "replaced"; }
       return;
     }
     // 사람이 사령관의 질문에 답했다 — 답은 asks 도구로 읽는다(깨움 문장에는 싣지 않는다).

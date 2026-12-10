@@ -1134,7 +1134,6 @@ export const setCommodoreCoordinates = (theaterId: string, coordinates: { readon
 export const setCommodoreCommander = (theaterId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null) =>
   write(theaterId, "/commodore/commander", commander ? { model: commander.model, effort: commander.effort ?? null, ...(commander.speed !== undefined ? { speed: commander.speed } : {}) } : { model: null });
 export const setCommodoreAutoMemory = (commodoreId: string, autoMemoryEnabled: boolean) => write(commodoreId, "/commodore/auto-memory", { autoMemoryEnabled });
-export const setCommodoreUnrestrictedTools = (commodoreId: string, unrestrictedTools: boolean) => write(commodoreId, "/commodore/unrestricted-tools", { unrestrictedTools });
 export const toggleCommodoreRoutine = (commodoreId: string, routineId: string, enabled: boolean) => write(commodoreId, "/commodore/routine-toggle", { routineId, enabled });
 export const removeCommodoreRoutine = (commodoreId: string, routineId: string) => write(commodoreId, "/commodore/routine-remove", { routineId });
 export const retryCommodore = (theaterId: string) => write(theaterId, "/commodore/retry", {});
