@@ -144,14 +144,48 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
 
       expect(slotsHandle.slots.shell.managed?.openAddManaged).not.toBeNull();
 
+      // Genuine empty list shows empty state without error or retry.
+      winFake.setWslDistros([]);
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openAddManaged!();
+        await flushAsync();
+      });
+      const popupRoot = slotsHandle.slots.popups.root.get()!;
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-empty']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-error']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-retry-btn']")).toBeNull();
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-close-btn']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+
+      // Failed list shows error + retry without empty state, and retry recovers into the distro list.
+      winFake.setWslDistros([
+        { name: "Ubuntu-24.04", version: 2, running: false, managed: false },
+        { name: "Debian", version: 2, running: true, managed: true },
+      ]);
+      winFake.setNextWslListError("failed");
       await act(async () => {
         slotsHandle.slots.shell.managed!.openAddManaged!();
         await flushAsync();
       });
 
-      const popupRoot = slotsHandle.slots.popups.root.get()!;
       const dialog = popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']") as HTMLElement;
       expect(dialog).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-error']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-empty']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-list']")).toBeNull();
+      const retryBtn = popupRoot.querySelector("[data-testid='rtui-wsl-retry-btn']") as HTMLButtonElement;
+      expect(retryBtn).not.toBeNull();
+
+      await act(async () => {
+        retryBtn.click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-error']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-retry-btn']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-list']")).not.toBeNull();
+
       // Modal dialog holds the popup layer.
       expect(winFake.calls.some(
         (c) => c.action === "popups.setState" && (c.args as { holdCount: number }).holdCount === 1,

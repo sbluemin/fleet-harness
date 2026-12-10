@@ -48,6 +48,8 @@ export function AddManagedDialog({
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [listFailed, setListFailed] = useState(false);
   const [distros, setDistros] = useState<readonly BridgeWslDistro[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [inspection, setInspection] = useState<BridgeWslInspection | null>(null);
@@ -78,10 +80,17 @@ export function AddManagedDialog({
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setListFailed(false);
+    setError(null);
+    setPicked(null);
+    setInspection(null);
     const load = async (): Promise<void> => {
       if (!bridge.shell.managedWslList) {
         if (active) {
           setDistros([]);
+          setListFailed(true);
+          setError("failed");
           setLoading(false);
         }
         return;
@@ -89,11 +98,19 @@ export function AddManagedDialog({
       try {
         const res = await bridge.shell.managedWslList();
         if (!active) return;
-        setDistros(res.distros);
-        setError(null);
+        if (res.ok) {
+          setDistros(res.distros);
+          setListFailed(false);
+          setError(null);
+        } else {
+          setDistros([]);
+          setListFailed(true);
+          setError("failed");
+        }
       } catch {
         if (!active) return;
         setDistros([]);
+        setListFailed(true);
         setError("failed");
       } finally {
         if (active) setLoading(false);
@@ -103,7 +120,7 @@ export function AddManagedDialog({
     return () => {
       active = false;
     };
-  }, [bridge]);
+  }, [bridge, loadAttempt]);
 
   const selectedDistro = distros.find((item) => item.name === picked) ?? null;
   const seen = inspection && inspection.distro === picked ? inspection : null;
@@ -188,8 +205,8 @@ export function AddManagedDialog({
 
           {loading ? (
             <p className="rtui-note" data-testid="rtui-wsl-loading">{t("common.loading")}</p>
-          ) : distros.length === 0 ? (
-            error ? null : <p className="rtui-note" data-testid="rtui-wsl-empty">{t("wsl.empty")}</p>
+          ) : listFailed ? null : distros.length === 0 ? (
+            <p className="rtui-note" data-testid="rtui-wsl-empty">{t("wsl.empty")}</p>
           ) : (
             <ul className="rtui-wsl-list" data-testid="rtui-wsl-list">
               {distros.map((item) => {
@@ -286,6 +303,20 @@ export function AddManagedDialog({
             <p className="rtui-error" role="alert" data-testid="rtui-wsl-error">
               {t(error === "unusable" ? "wsl.errorUnusable" : "wsl.errorFailed")}
             </p>
+          ) : null}
+
+          {!loading && listFailed ? (
+            <div className="rtui-actions">
+              <button
+                type="button"
+                className="rtui-btn"
+                disabled={busy !== null}
+                onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+                data-testid="rtui-wsl-retry-btn"
+              >
+                {t("wsl.retry")}
+              </button>
+            </div>
           ) : null}
         </div>
       </div>

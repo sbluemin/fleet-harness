@@ -201,9 +201,9 @@ describe("WSL console manager", () => {
       await expect(missing.listDistros()).resolves.toBeNull();
       await expect(missing.distros()).resolves.toEqual([]);
       await expect(manager(missing).managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
-      // Every other caller keeps reading a failed listing as no distributions.
+      await expect(manager(missing).distros()).rejects.toThrow("wsl_list_failed");
+      // Other callers that use `host.distros()` keep reading a failed listing as no distributions.
       await expect(manager(missing).list()).resolves.toMatchObject([{ distro: "Ubuntu", lifecycle: "stopped" }]);
-      await expect(manager(missing).distros()).resolves.toEqual([]);
       if (process.platform === "win32") {
         // wsl.exe runs and exits non-zero: a Node binary standing in for it rejects `--list --verbose`.
         const system = path.join(root, "windows", "System32");
@@ -212,6 +212,7 @@ describe("WSL console manager", () => {
         const failing = createWslHost("win32", { SystemRoot: path.join(root, "windows") })!;
         await expect(failing.listDistros()).resolves.toBeNull();
         await expect(manager(failing).managedBrowserLookup()).rejects.toThrow("wsl_list_failed");
+        await expect(manager(failing).distros()).rejects.toThrow("wsl_list_failed");
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

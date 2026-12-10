@@ -41,6 +41,7 @@ const MESSAGES = {
     "wsl.add": "Add this distribution",
     "wsl.errorUnusable": "This distribution cannot be used: its user or home could not be read.",
     "wsl.errorFailed": "Could not check WSL. Try again.",
+    "wsl.retry": "Try again",
 
     "managed.title": "Manage console",
     "managed.gone": "This console is no longer in the list.",
@@ -131,6 +132,7 @@ const MESSAGES = {
     "wsl.add": "이 배포판 추가",
     "wsl.errorUnusable": "이 배포판은 쓸 수 없어요. 사용자나 홈을 읽지 못했어요.",
     "wsl.errorFailed": "WSL을 확인하지 못했어요. 다시 시도해 주세요.",
+    "wsl.retry": "다시 시도",
 
     "managed.title": "콘솔 관리",
     "managed.gone": "이 콘솔은 더 이상 목록에 없어요.",

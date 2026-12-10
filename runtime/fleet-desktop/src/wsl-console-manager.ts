@@ -161,10 +161,12 @@ export class WslConsoleManager {
     } catch { /* No registry yet, or one that cannot be read: nothing is managed until the person adds it again. */ }
   }
 
-  /** Distributions as `wsl.exe` lists them, with which ones are already managed. Starts none. */
+  /** Distributions as `wsl.exe` lists them, with which ones are already managed. Starts none. Throws when `wsl.exe` could not list them. */
   async distros(): Promise<readonly { readonly name: string; readonly running: boolean; readonly version: 1 | 2 | null; readonly managed: boolean }[]> {
+    const listed = await this.options.host.listDistros();
+    if (listed === null) throw new Error("wsl_list_failed");
     const managed = new Set(this.records.map((record) => record.distro));
-    return (await this.options.host.distros()).map((distro) => ({ ...distro, managed: managed.has(distro.name) }));
+    return listed.map((distro) => ({ ...distro, managed: managed.has(distro.name) }));
   }
 
   /** The origins of managed Consoles that proved themselves just now; the window may be sent to these. */
