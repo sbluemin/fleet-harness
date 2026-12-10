@@ -1207,16 +1207,23 @@
 }
 
 .command-board-card-owner {
-  position: relative;
-  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
   flex: 0 4 auto;
+  pointer-events: none;
 }
 
-.command-board-card-owner::after {
+.command-board-card-avatar {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  flex: none;
+  pointer-events: auto;
+}
+
+.command-board-card-avatar::after {
   content: attr(data-tooltip);
   position: absolute;
   right: 0;
@@ -1238,7 +1245,7 @@
 }
 
 @media (hover: hover) {
-  .command-board-card-owner:hover::after {
+  .command-board-card-avatar:hover::after {
     opacity: 1;
   }
 }
@@ -2428,7 +2435,7 @@
 @media (prefers-reduced-motion: reduce) {
   .command-board-card,
   .command-board-card-actions,
-  .command-board-card-owner::after,
+  .command-board-card-avatar::after,
   .command-board-card-owner-name,
   .command-board-col,
   .command-board-lane-cell {
