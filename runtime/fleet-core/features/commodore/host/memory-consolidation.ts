@@ -125,45 +125,46 @@ const rawActionSchema = z.discriminatedUnion("op", [
     op: z.literal("merge"),
     targetRef: refSchema,
     sourceRefs: z.array(refSchema).min(1).max(CONSOLIDATION_MAX_CANDIDATES - 1),
-    patch: patchSchema,
+    patch: patchSchema.default({}),
     reason: reasonSchema,
     evidenceIds: evidenceIdsSchema.optional(),
-  }).strict(),
+  }),
   z.object({
     op: z.literal("update"),
     ref: refSchema,
     patch: patchSchema,
     reason: reasonSchema,
     evidenceIds: evidenceIdsSchema.optional(),
-  }).strict(),
+  }),
   z.object({
     op: z.literal("delete"),
     ref: refSchema,
     reason: reasonSchema,
     evidenceIds: evidenceIdsSchema.optional(),
-  }).strict(),
+  }),
   z.object({
     op: z.literal("verify"),
     ref: refSchema,
     reason: reasonSchema,
     evidenceIds: evidenceIdsSchema.optional(),
-  }).strict(),
+  }),
   z.object({
     op: z.literal("keep_unverified"),
     ref: refSchema,
     reason: reasonSchema,
-  }).strict(),
+    evidenceIds: evidenceIdsSchema.optional(),
+  }),
   z.object({
     op: z.literal("keep"),
     ref: refSchema,
-    reason: z.string().trim().max(MAX_REASON).optional(),
-  }).strict(),
+    reason: reasonSchema,
+  }),
 ]);
 
 const rawOutputSchema = z.object({
   summary: z.string().trim().max(MAX_SUMMARY).optional(),
   actions: z.array(rawActionSchema).max(CONSOLIDATION_MAX_CANDIDATES * 2),
-}).strict();
+});
 
 export interface ValidatedConsolidationDecisions {
   readonly summary: string;
@@ -192,12 +193,78 @@ function formatZodIssues(issues: readonly z.ZodIssue[]): string[] {
   });
 }
 
-/** 모델이 반환한 JSON 텍스트에서 JSON 본문을 추출한다(단일 코드 펜스 허용). */
-function extractJsonObject(raw: string): unknown {
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function tryParseJsonRecord(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isJsonRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 모델이 반환한 텍스트에서 JSON 객체를 추출한다.
+ * - 순수 JSON 객체, 코드 펜스(앞뒤 설명 문장 포함), 또는 설명 문장 사이의 균형 잡힌 JSON 객체를 허용한다.
+ * - 후보가 여러 개면 `actions` 키를 가진 객체를 우선 선택한다.
+ */
+function extractJsonObject(raw: string): Record<string, unknown> {
   const trimmed = raw.trim();
-  const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/iu.exec(trimmed);
-  const candidate = fenced ? fenced[1]!.trim() : trimmed;
-  return JSON.parse(candidate);
+  const direct = tryParseJsonRecord(trimmed);
+  if (direct) return direct;
+
+  let fallback: Record<string, unknown> | null = null;
+  const fencePattern = /```(?:json)?\s*\n?([\s\S]*?)```/giu;
+  for (const match of trimmed.matchAll(fencePattern)) {
+    const parsed = tryParseJsonRecord(match[1]!.trim());
+    if (!parsed) continue;
+    if ("actions" in parsed) return parsed;
+    fallback ??= parsed;
+  }
+  if (fallback) return fallback;
+
+  // 펜스 없이 앞뒤 문장이 붙은 경우 문자열 리터럴을 존중해 균형 잡힌 최상위 `{...}` 구간을 찾는다.
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === "\"") {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === "\"") {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === "}") {
+      if (depth === 0) continue;
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        const parsed = tryParseJsonRecord(trimmed.slice(start, i + 1));
+        start = -1;
+        if (!parsed) continue;
+        if ("actions" in parsed) return parsed;
+        fallback ??= parsed;
+      }
+    }
+  }
+  if (fallback) return fallback;
+
+  throw new Error("no JSON object found in model output");
 }
 
 function isPatchSafe(patch: MemoryConsolidationPatch, requireNonEmpty: boolean): boolean {
@@ -558,8 +625,21 @@ function buildBoundedModelInput(
   return { input: pack(), kept };
 }
 
-function buildConsolidationUserMessage(input: MemoryConsolidationModelInput): string {
-  return `Return JSON {"actions":[...]}. Each ref once. Ops: merge(targetRef,sourceRefs,patch), update(ref,patch), delete(ref), verify(ref), keep_unverified(ref), keep(ref). Include reason; cite related evidenceIds for each ref changed or verified. Patch only title,description,why,how. No secrets or ## headings. Omit unchanged refs.\n${JSON.stringify(input)}`;
+const CONSOLIDATION_OUTPUT_CONTRACT = [
+  "Return one JSON object (raw JSON or a single ```json``` block; no extra commentary needed):",
+  '{"summary":"optional short summary","actions":[...]}',
+  "Action shapes (each ref at most once; omit unchanged refs; reason is required, evidenceIds is optional):",
+  '- {"op":"merge","targetRef":"<ref>","sourceRefs":["<ref>"],"patch":{"title?":"...","description?":"...","why?":"...","how?":"..."},"reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"update","ref":"<ref>","patch":{"title?":"...","description?":"...","why?":"...","how?":"..."},"reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"delete","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"verify","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"keep_unverified","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"keep","ref":"<ref>","reason":"..."}',
+  "Rules: patch may only include title, description, why, how (never sources or links); no secrets or ## headings; omit evidenceIds when none apply.",
+].join("\n");
+
+export function buildConsolidationUserMessage(input: MemoryConsolidationModelInput): string {
+  return `${CONSOLIDATION_OUTPUT_CONTRACT}\n${JSON.stringify(input)}`;
 }
 
 export interface CommodoreMemoryConsolidatorDeps {

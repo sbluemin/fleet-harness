@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createCommodoreFeature } from "../features/commodore/host/index.js";
 import {
+  buildConsolidationUserMessage,
   createCommodoreMemoryConsolidator,
   evaluateConsolidationGate,
   parseAndValidateConsolidationOutput,
@@ -133,7 +134,21 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       .toEqual({ eligible: false, reason: "retry_exhausted" });
   });
 
-  it("validates strict model JSON: allows actions without evidenceIds, enforces once-per-batch refs, and blocks sources/links patches", () => {
+  it("validates consolidation JSON contract: accepts exact contract examples with optional wrappers/extra metadata, allows actions without evidenceIds, enforces once-per-batch refs, and blocks sources/links patches", () => {
+    const promptMessage = buildConsolidationUserMessage({
+      runId: "run-contract",
+      trigger: "manual",
+      now: "2026-12-01T00:00:00.000Z",
+      maxCandidates: CONSOLIDATION_MAX_CANDIDATES,
+      candidates: [],
+      evidence: [],
+    });
+    expect(promptMessage).toContain('"op":"merge"');
+    expect(promptMessage).toContain('"targetRef"');
+    expect(promptMessage).toContain('"sourceRefs"');
+    expect(promptMessage).toContain('"patch"');
+    expect(promptMessage).toContain('"reason"');
+    expect(promptMessage).toContain('"evidenceIds"');
     const candidates = [
       { ref: "lessons/ci/dup-a", stale: false },
       { ref: "lessons/ci/dup-b", stale: false },
@@ -155,8 +170,9 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const valid = parseAndValidateConsolidationOutput(
       JSON.stringify({
         summary: "Merged duplicate CI lesson, deleted obsolete note, and verified stale item",
+        extraMeta: "ignored",
         actions: [
-          { op: "merge", targetRef: "lessons/ci/dup-a", sourceRefs: ["lessons/ci/dup-b"], patch: { title: "CI retry rule" }, reason: "Semantic duplicate", evidenceIds: ["objective:obj-1"] },
+          { op: "merge", targetRef: "lessons/ci/dup-a", sourceRefs: ["lessons/ci/dup-b"], patch: { title: "CI retry rule" }, reason: "Semantic duplicate", evidenceIds: ["objective:obj-1"], note: "extra-ignored" },
           // 중복 사용된 ref는 무시한다.
           { op: "delete", ref: "lessons/ci/dup-b", reason: "Duplicate", evidenceIds: ["objective:obj-1"] },
           // 후보 밖 ref는 무시한다.
@@ -181,6 +197,60 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(valid.citedEvidence).toEqual([
       { id: "objective:obj-1", kind: "objective", locator: "obj-1", refs: ["lessons/ci/dup-a", "lessons/ci/dup-b"] },
     ]);
+
+    // 앞뒤 설명 문장 + 코드 펜스 래핑, 그리고 evidenceIds 생략 계약 예시도 스키마를 통과한다.
+    const fencedWithProse = [
+      "Here is the consolidation result:",
+      "```json",
+      JSON.stringify({
+        summary: "Reviewed batch",
+        actions: [
+          { op: "update", ref: "lessons/ci/dup-a", patch: { description: "Updated summary" }, reason: "Clarified wording", evidenceIds: ["objective:obj-1"] },
+          { op: "delete", ref: "lessons/ci/dup-b", reason: "Retired one-off note" },
+          { op: "keep_unverified", ref: "theater/repo/stale-one", reason: "Needs later check" },
+          { op: "keep", ref: "crew/plan/stale-two", reason: "Still relevant" },
+        ],
+      }),
+      "```",
+      "End of summary.",
+    ].join("\n");
+    const parsedFenced = parseAndValidateConsolidationOutput(fencedWithProse, candidates, evidence);
+    expect(parsedFenced.summary).toBe("Reviewed batch");
+    expect(parsedFenced.actions).toContainEqual({
+      op: "update",
+      ref: "lessons/ci/dup-a",
+      patch: { description: "Updated summary" },
+      reason: "Clarified wording",
+      evidenceIds: ["objective:obj-1"],
+    });
+    expect(parsedFenced.actions).toContainEqual({
+      op: "keep_unverified",
+      ref: "theater/repo/stale-one",
+      reason: "Needs later check",
+    });
+
+    // 펜스 없이 앞뒤 문장이 붙은 JSON 객체(문자열 내부 중괄호 포함)도 추출한다.
+    const bareWithProse = `Plan output:\n${JSON.stringify({
+      actions: [
+        { op: "verify", ref: "theater/repo/stale-one", reason: "Matches {current} layout", evidenceIds: ["objective:obj-2"] },
+      ],
+    })}\nDone.`;
+    const parsedBare = parseAndValidateConsolidationOutput(bareWithProse, candidates, evidence);
+    expect(parsedBare.actions).toContainEqual({
+      op: "verify",
+      ref: "theater/repo/stale-one",
+      reason: "Matches {current} layout",
+      evidenceIds: ["objective:obj-2"],
+    });
+
+    // reason 누락은 계약 위반으로 거절한다.
+    expect(() => parseAndValidateConsolidationOutput(
+      JSON.stringify({
+        actions: [{ op: "delete", ref: "lessons/ci/dup-a" }],
+      }),
+      candidates,
+      evidence,
+    )).toThrow("invalid_consolidation_output");
 
     // patch에 sources/links를 넣으면 strict 스키마가 거절한다.
     expect(() => parseAndValidateConsolidationOutput(
