@@ -9,6 +9,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -74,6 +75,19 @@ const CHAT_MIN_WIDTH = 400;
 const CHAT_MAX_WIDTH = 1120;
 const CHAT_MIN_HEIGHT = 240;
 const CHAT_MAX_HEIGHT = 760;
+const CHAT_INPUT_MAX_HEIGHT = 112;
+
+function isCaretOnFirstLine(el: HTMLTextAreaElement): boolean {
+  const start = el.selectionStart ?? 0;
+  const end = el.selectionEnd ?? start;
+  return start === end && !el.value.slice(0, start).includes("\n");
+}
+
+function isCaretOnLastLine(el: HTMLTextAreaElement): boolean {
+  const start = el.selectionStart ?? 0;
+  const end = el.selectionEnd ?? start;
+  return start === end && !el.value.slice(end).includes("\n");
+}
 
 /** 좌하단 고정(left: 사이드바 + 12px) 채팅이므로 좌측 가장자리는 고정이고 우측·상단·우상단 모서리만 크기를 바꾼다. */
 type ChatResizeMode = "right" | "top" | "top-right";
@@ -1163,7 +1177,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
 
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const mentionListRef = useRef<HTMLDivElement | null>(null);
   const activeMentionItemRef = useRef<HTMLButtonElement | null>(null);
   const sentHistoryRef = useRef<string[]>([]);
@@ -1177,6 +1191,20 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
     readonly mentionVisible: boolean;
     readonly draft: string;
   }>({ slashVisible: false, mentionVisible: false, draft: "" });
+
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      const nextHeight = Math.min(el.scrollHeight, CHAT_INPUT_MAX_HEIGHT);
+      el.style.height = `${nextHeight}px`;
+      el.style.overflowY = el.scrollHeight > CHAT_INPUT_MAX_HEIGHT ? "auto" : "hidden";
+    } else {
+      el.style.height = "";
+      el.style.overflowY = "hidden";
+    }
+  }, [draft, chatActive, mentionIds.length]);
 
   useImperativeHandle(ref, () => ({
     focusInput(moveCaretToEnd = false) {
@@ -1509,8 +1537,8 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
       });
     }
     if (trailingToken) {
-      const before = draft.slice(0, trailingToken.start).trimEnd();
-      setDraft(before ? `${before} ` : "");
+      const before = draft.slice(0, trailingToken.start).replace(/[ \t]+$/, "");
+      setDraft(before ? (before.endsWith("\n") ? before : `${before} `) : "");
     }
     setMentionDismissedAt(null);
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
@@ -1661,7 +1689,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
             ? await deps.sendMessageToObjective(recipient.objectiveId, body)
             : { ok: false, error: "no_target" };
         if (result.ok) {
-          pushActorSpeech(recipient.id, t("theWorld.chat.receivedSpeech", { text: body.slice(0, 24) }));
+          pushActorSpeech(recipient.id, t("theWorld.chat.receivedSpeech", { text: formatBubbleSnippet(body, 24) }));
           delivered.push(recipient.name);
         } else {
           const opt = pendingByRecipient.get(recipient.id);
@@ -2104,9 +2132,9 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
             );
           })}
 
-          <input
+          <textarea
             ref={inputRef}
-            type="text"
+            rows={1}
             tabIndex={chatActive ? 0 : -1}
             className="the-world-chat-input"
             value={draft}
@@ -2138,7 +2166,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   }
                   return;
                 }
-                if (!composing && e.key === "Enter") {
+                if (!composing && e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   e.stopPropagation();
                   const chosen = slashCandidates[slashIndex];
@@ -2187,7 +2215,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 }
                 if (
                   !composing
-                  && (e.key === "Enter" || (e.key === "Tab" && sharedGroups.length === 0))
+                  && ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && sharedGroups.length === 0))
                 ) {
                   e.preventDefault();
                   e.stopPropagation();
@@ -2204,12 +2232,12 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
               } else if (mentionOpen && trailingToken && matchesAlreadySelectedMention) {
                 if (
                   !composing
-                  && (e.key === "Enter" || (e.key === "Tab" && !showMentionPopover))
+                  && ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !showMentionPopover))
                 ) {
                   e.preventDefault();
                   e.stopPropagation();
-                  const before = draft.slice(0, trailingToken.start).trimEnd();
-                  setDraft(before ? `${before} ` : "");
+                  const before = draft.slice(0, trailingToken.start).replace(/[ \t]+$/, "");
+                  setDraft(before ? (before.endsWith("\n") ? before : `${before} `) : "");
                   setMentionDismissedAt(null);
                   window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
                   return;
@@ -2226,9 +2254,13 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 setMentionDismissedAt(draft);
                 return;
               }
-              if (!composing && e.key === "ArrowUp") {
+              if (!composing && e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
                 const history = sentHistoryRef.current;
-                if (history.length > 0 && (historyCursorRef.current >= 0 || draft.length === 0)) {
+                if (
+                  history.length > 0
+                  && isCaretOnFirstLine(e.currentTarget)
+                  && (historyCursorRef.current >= 0 || draft.length === 0)
+                ) {
                   e.preventDefault();
                   if (historyCursorRef.current === -1) {
                     historySavedDraftRef.current = draft;
@@ -2241,7 +2273,16 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                   return;
                 }
               }
-              if (!composing && e.key === "ArrowDown" && historyCursorRef.current >= 0) {
+              if (
+                !composing
+                && e.key === "ArrowDown"
+                && !e.shiftKey
+                && !e.altKey
+                && !e.ctrlKey
+                && !e.metaKey
+                && historyCursorRef.current >= 0
+                && isCaretOnLastLine(e.currentTarget)
+              ) {
                 e.preventDefault();
                 const nextCursor = historyCursorRef.current - 1;
                 historyCursorRef.current = nextCursor;
@@ -2264,7 +2305,7 @@ const WorldChatComposer = memo(forwardRef<WorldChatComposerHandle, WorldChatComp
                 setMentionIds((prev) => prev.slice(0, -1));
                 return;
               }
-              if (e.key === "Enter" && !composing) {
+              if (e.key === "Enter" && !e.shiftKey && !composing) {
                 e.preventDefault();
                 e.stopPropagation();
                 if (draft.trim().length === 0 && mentionIds.length === 0) {

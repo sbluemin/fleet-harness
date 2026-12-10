@@ -3269,6 +3269,10 @@ html[data-window-drag="true"] .the-world-root :is(
   color: oklch(98% 0.004 255);
 }
 
+.the-world-chat-bubble.is-mine .the-world-chat-md.markdown-body :is(p, li) {
+  white-space: pre-wrap;
+}
+
 .the-world-chat-row.is-grouped .the-world-chat-bubble.is-mine {
   border-radius: var(--world-radius-sheet) var(--radius-md) var(--radius-md) var(--world-radius-sheet);
 }
@@ -3911,7 +3915,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat-composer {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 5px;
   padding: 5px var(--space-3) 6px;
   border-top: 1px solid var(--world-read-divider);
@@ -3948,7 +3952,7 @@ html[data-window-drag="true"] .the-world-root :is(
   min-height: 26px;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 4px;
   padding: 2px 6px;
   border: 1px solid oklch(100% 0 none / 14%);
@@ -3971,6 +3975,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  margin-top: 1px;
   padding: 1px 4px 1px 6px;
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 48%, transparent);
@@ -4076,14 +4081,20 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat-input {
   flex: 1;
+  display: block;
   min-width: 72px;
-  height: 22px;
-  padding: 0 2px;
+  min-height: 22px;
+  max-height: 112px;
+  padding: 2px 2px;
   border: 0;
   background: transparent;
   color: oklch(98% 0.004 255);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
+  line-height: 18px;
+  resize: none;
+  overflow-y: hidden;
+  box-sizing: border-box;
   user-select: text;
 }
 
