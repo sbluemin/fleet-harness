@@ -56,13 +56,13 @@ function formatBoardPrRef(result: ObjectivePrResult): string {
 }
 
 function formatBoardSummaryItem(objective: Objective): CommodoreBoardMemorySummaryItem {
-  // 같은 번호는 한 번만, 최근에 붙은 PR부터 목표당 상한까지.
+  // 같은 정규 PR URL은 한 번만, 최근에 붙은 PR부터 목표당 상한까지.
   const prs: CommodoreBoardMemorySummaryPr[] = [];
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   for (const result of [...objective.results].reverse()) {
     if (prs.length >= MAX_BOARD_SUMMARY_PRS) break;
-    if (result.kind !== "pr" || seen.has(result.number)) continue;
-    seen.add(result.number);
+    if (result.kind !== "pr" || seen.has(result.url)) continue;
+    seen.add(result.url);
     const state = boardPrState(result);
     const title = boardPrTitle(result);
     prs.push({ number: result.number, ...(state ? { state } : {}), ...(title ? { title } : {}) });

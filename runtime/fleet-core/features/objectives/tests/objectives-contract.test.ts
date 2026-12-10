@@ -2147,13 +2147,18 @@ describe("Objectives contract", () => {
     const shipped = store.missionAdd("sum-done", { text: "Ship" }).missions[0]!;
     store.missionDone("sum-done", shipped.id, ["Done"], [
       { kind: "pr", url: "https://github.com/example/project/pull/3058" },
+      { kind: "pr", url: "https://github.com/example/other-repo/pull/3058" },
       { kind: "pr", url: "https://github.com/example/project/pull/3059", label: "Follow-up\tfor /Users/alice/repo" },
     ]);
     const service = createPrStatusService(store, {
-      lookup: async (url) => url.endsWith("/3058") ? { state: "merged", title: "Remove legacy proxy" } : { error: "network" },
+      lookup: async (url) => url.endsWith("/project/pull/3058")
+        ? { state: "merged", title: "Remove legacy proxy" }
+        : url.endsWith("/other-repo/pull/3058")
+          ? { state: "open", title: "Companion repo update" }
+          : { error: "network" },
     });
     try {
-      await vi.waitFor(() => expect(store.find("sum-done")!.results.map((result) => result.kind === "pr" ? result.observation.state : null)).toEqual(["merged", "error"]));
+      await vi.waitFor(() => expect(store.find("sum-done")!.results.map((result) => result.kind === "pr" ? result.observation.state : null)).toEqual(["merged", "open", "error"]));
     } finally { await service.dispose(); }
     store.handOff("sum-done", { by: "human" });
     store.complete("sum-done");
@@ -2170,10 +2175,11 @@ describe("Objectives contract", () => {
     expect(summary.find((item) => item.objectiveId === "sum-open")!.title).toBe("Open overhaul sk-*** at /$HOME/repo");
     expect(summary.find((item) => item.objectiveId === "sum-done")!.prs).toEqual([
       { number: 3058, state: "merged", title: "Remove legacy proxy" },
+      { number: 3058, state: "open", title: "Companion repo update" },
       { number: 3059, title: "Follow-up for /$HOME/repo" },
     ]);
     // 재확인 근거도 PR 상태·제목을 싣는다.
-    expect(boardMemoryEvidence(board, "c1", ["sum-done"])[0]!.summary).toContain("result: PR #3058(merged): Remove legacy proxy");
+    expect(boardMemoryEvidence(board, "c1", ["sum-done"])[0]!.summary).toContain("result: PR #3058(open): Companion repo update");
     expect(boardMemoryEvidence(board, "c1", ["sum-open"])[0]!.title).toBe("Open overhaul sk-*** at /$HOME/repo");
     // 다른 사령관·제거된 목표는 목록에 섞여 와도 싣지 않고, 진행 중 목표가 한도 안에서 먼저 선다.
     const open = board.find("sum-open")!;
