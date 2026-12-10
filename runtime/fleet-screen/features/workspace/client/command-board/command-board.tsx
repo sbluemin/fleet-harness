@@ -38,6 +38,8 @@ import {
   reconcilePendingDispatch,
   resolveCommandBoardMove,
   resolveCommandBoardStepTarget,
+  selectTriageItems,
+  selectTriageOpenAsks,
   useCommandBoardData,
   type CommandBoardCardItem,
   type CommandBoardColumnId,
@@ -524,19 +526,33 @@ export function CommandBoardStage() {
   const allFiltered = useMemo(() => filterItems(true), [filterItems]);
   const visibleItems = useMemo(() => filterItems(false), [filterItems]);
   const doneVisible = useMemo(() => visibleItems.filter((item) => item.column === "done"), [visibleItems]);
-  const triageItems = useMemo(
-    () => visibleItems.filter((item) => item.needsAttention || item.column === "review"),
-    [visibleItems],
+  const boardOpenAsks = board.openAsks ?? [];
+  const triageItems = useMemo(() => selectTriageItems(visibleItems), [visibleItems]);
+  const triageAsks = useMemo(
+    () => selectTriageOpenAsks(boardOpenAsks, {
+      selectedCommodores: store.selectedCommodores,
+      searchQuery,
+      onlyDue,
+      onlyOverdue,
+    }),
+    [boardOpenAsks, onlyDue, onlyOverdue, searchQuery, store.selectedCommodores],
   );
-  const attentionBadgeCount = useMemo(
-    () => board.items.filter((item) => item.column === "review" || item.due?.overdue === true).length,
-    [board.items],
-  );
+  const filteredTriageTotal = triageItems.length + triageAsks.length;
+  const unfilteredTriageTotal = typeof board.counts.attention === "number"
+    ? board.counts.attention
+    : selectTriageItems(board.items).length + boardOpenAsks.length;
 
   const activeFilterCount = store.selectedCommodores.size
     + (onlyAttention ? 1 : 0)
     + (onlyDue ? 1 : 0)
     + (onlyOverdue ? 1 : 0);
+  const isFiltered = activeFilterCount > 0 || searchQuery.trim().length > 0;
+  const showFilteredDockBadge = isFiltered && filteredTriageTotal !== unfilteredTriageTotal;
+  const dockBadgeText = showFilteredDockBadge
+    ? `${filteredTriageTotal}/${unfilteredTriageTotal}`
+    : filteredTriageTotal > 0
+      ? String(filteredTriageTotal)
+      : null;
 
   const clearAllFilters = useCallback(() => {
     clearCommandBoardFilters();
@@ -739,7 +755,7 @@ export function CommandBoardStage() {
 
   const renderCard = (
     item: CommandBoardCardItem,
-    options?: { readonly hideCommodore?: boolean; readonly draggable?: boolean },
+    options?: { readonly hideCommodore?: boolean; readonly draggable?: boolean; readonly showColumnBadge?: boolean },
   ) => {
     const commodore = commodoreMap.get(item.commodoreId);
     if (!commodore) return null;
@@ -759,6 +775,7 @@ export function CommandBoardStage() {
         movePending={movePending}
         pendingDispatch={pendingDispatch}
         hideCommodore={options?.hideCommodore === true}
+        showColumnBadge={options?.showColumnBadge === true}
         draggable={draggable}
         onSelect={(el) => handleOpenCard(item.id, el)}
         onMoveTo={pendingDispatch === null ? (to) => triggerMoveIntent(item.id, to) : undefined}
@@ -1342,15 +1359,67 @@ export function CommandBoardStage() {
                         <h3 className="command-board-triage-title">{t("commandBoard.triage.title")}</h3>
                         <p className="command-board-triage-desc">{t("commandBoard.triage.desc")}</p>
                       </div>
-                      <span className="command-board-triage-badge">{triageItems.length}</span>
+                      <span className="command-board-triage-badge">{filteredTriageTotal}</span>
                     </div>
+
+                    {triageAsks.length > 0 ? (
+                      <section className="command-board-triage-asks" aria-label={t("commandBoard.triage.asksTitle")}>
+                        <div className="command-board-triage-asks-head">
+                          <span className="command-board-triage-asks-title">
+                            <span className="command-board-review-dot" aria-hidden="true" />
+                            <span>{t("commandBoard.triage.asksTitle")}</span>
+                          </span>
+                          <span className="command-board-triage-asks-count">
+                            {t("commandBoard.triage.asksCount", { n: triageAsks.length })}
+                          </span>
+                        </div>
+                        <ul className="command-board-triage-asks-list">
+                          {triageAsks.map((ask) => {
+                            const comm = commodoreMap.get(ask.commodoreId);
+                            return (
+                              <li key={`${ask.commodoreId}:${ask.id}`} className="command-board-triage-ask-row">
+                                <div className="command-board-triage-ask-main">
+                                  <span className="command-board-triage-ask-who">
+                                    <CommodoreAvatar
+                                      commodoreId={ask.commodoreId}
+                                      state={comm?.running ? "running" : "awaiting"}
+                                      size={18}
+                                      label=""
+                                      decorative
+                                    />
+                                    <span className="command-board-triage-ask-name">{ask.commodoreName}</span>
+                                    {ask.objectiveTitle ? (
+                                      <span className="command-board-triage-ask-obj" title={ask.objectiveTitle}>
+                                        {ask.objectiveTitle}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  <p className="command-board-triage-ask-text" title={ask.text}>
+                                    {ask.text}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="command-board-triage-ask-reply"
+                                  aria-label={t("commandBoard.triage.replyInCommodoreAria", { commodore: ask.commodoreName })}
+                                  onClick={() => handleOpenCommodoreChat(ask.commodoreId)}
+                                >
+                                  {t("commandBoard.triage.replyInCommodore")}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    ) : null}
+
                     {triageItems.length > 0 ? (
                       <div className="command-board-triage-list">
-                        {triageItems.map((item) => renderCard(item))}
+                        {triageItems.map((item) => renderCard(item, { showColumnBadge: true }))}
                       </div>
-                    ) : (
+                    ) : triageAsks.length === 0 ? (
                       <div className="command-board-col-empty">{t("commandBoard.triage.empty")}</div>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               )}
@@ -1380,12 +1449,19 @@ export function CommandBoardStage() {
                     type="button"
                     className={`command-board-dock-btn${store.viewMode === "triage" ? " is-active" : ""}`}
                     aria-pressed={store.viewMode === "triage"}
+                    aria-label={
+                      showFilteredDockBadge
+                        ? t("commandBoard.triage.dockFilteredAria", { shown: filteredTriageTotal, total: unfilteredTriageTotal })
+                        : undefined
+                    }
                     onClick={() => setCommandBoardViewMode("triage")}
                   >
                     <InboxGlyph />
                     <span>{t("commandBoard.view.triage")}</span>
-                    {attentionBadgeCount > 0 ? (
-                      <span className="command-board-dock-badge">{attentionBadgeCount}</span>
+                    {dockBadgeText !== null ? (
+                      <span className="command-board-dock-badge" aria-hidden={showFilteredDockBadge || undefined}>
+                        {dockBadgeText}
+                      </span>
                     ) : null}
                   </button>
                 </nav>
@@ -1943,6 +2019,7 @@ function CommandBoardCard({
   movePending,
   pendingDispatch,
   hideCommodore,
+  showColumnBadge = false,
   draggable,
   onSelect,
   onMoveTo,
@@ -1958,6 +2035,7 @@ function CommandBoardCard({
   readonly movePending: boolean;
   readonly pendingDispatch: CommandBoardPendingDispatch | null;
   readonly hideCommodore: boolean;
+  readonly showColumnBadge?: boolean;
   readonly draggable: boolean;
   readonly onSelect: (trigger: HTMLElement | null) => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
@@ -1980,6 +2058,18 @@ function CommandBoardCard({
   const hasLiveTag = item.column === "active" && (item.mongleState === "running" || item.mongleState === "awaiting");
   const showOwnerName = !hideCommodore && !(hasLiveTag && item.due !== null);
   const allMissionsDone = item.progress !== null && item.progress.done === item.progress.total;
+  const triageColumnBadge = showColumnBadge
+    ? item.column === "review"
+      ? { tone: "is-review" as const, label: t("commandBoard.triage.colReview") }
+      : item.column === "active"
+        ? { tone: "is-overdue" as const, label: t("commandBoard.triage.colActiveOverdue") }
+        : item.column === "fresh"
+          ? { tone: "is-overdue" as const, label: t("commandBoard.triage.colFreshOverdue") }
+          : null
+    : null;
+  const showReviewPill = item.column === "review"
+    && Boolean(item.reviewNote)
+    && (!showColumnBadge || item.reviewNote !== t("commanderTab.status.review"));
 
   return (
     <article
@@ -2001,6 +2091,13 @@ function CommandBoardCard({
         onSelect(openButtonRef.current ?? event.currentTarget);
       }}
     >
+      {triageColumnBadge ? (
+        <span className={`command-board-card-col-badge ${triageColumnBadge.tone}`}>
+          <span className="command-board-card-col-dot" aria-hidden="true" />
+          <span>{triageColumnBadge.label}</span>
+        </span>
+      ) : null}
+
       {/* Row 1: 목표 제목을 최상단 히어로 버튼으로 (중첩 버튼 없는 접근성 구조 + 키보드 이동 단축키 유지) */}
       <button
         ref={openButtonRef}
@@ -2036,7 +2133,7 @@ function CommandBoardCard({
       </button>
 
       {/* 검토 대기 항목만 시그널 배지로 사유 노출 */}
-      {item.column === "review" && item.reviewNote ? (
+      {showReviewPill ? (
         <div className="command-board-review-pill">
           <span className="command-board-review-dot" aria-hidden="true" />
           <span className="command-board-review-text">{item.reviewNote}</span>

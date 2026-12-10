@@ -1,15 +1,17 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import type { CoreMessageKey } from "../../../../core/client/src/i18n/messages/index.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { resolveObjectiveActivity } from "../../../execution/client/objective-activity.js";
 import { commodoreSectionLabel, useCommodoreList, useCommodoreSidebarLayout, useSidebarOrder } from "../../../commodore/client/commodore-list.js";
 import { commodoreSidebarBuckets } from "../../../commodore/client/sidebar-sections.js";
-import { messageCommodore } from "../../../commodore/client/commodore-state.js";
+import { messageCommodore, openAsks, readCommodore, subscribeCommodore } from "../../../commodore/client/commodore-state.js";
 import { MAX_COMMODORE_REFERENCES } from "../../../commodore/client/commodore-reference-input.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { loadBoard, objectivesApi, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
@@ -206,6 +208,40 @@ export interface CommandBoardCardItem {
   readonly cluster: ObjectiveCluster | null;
 }
 
+export interface CommandBoardOpenAsk {
+  readonly id: string;
+  readonly commodoreId: string;
+  readonly commodoreName: string;
+  readonly objectiveId: string | null;
+  readonly objectiveTitle: string | null;
+  readonly text: string;
+  readonly reason: string;
+  readonly questionCount: number;
+  readonly createdAt: number;
+  readonly ask: CommodoreAsk;
+}
+
+export interface CommandBoardOpenAskFilter {
+  readonly selectedCommodores?: ReadonlySet<string>;
+  readonly searchQuery?: string;
+  readonly onlyDue?: boolean;
+  readonly onlyOverdue?: boolean;
+}
+
+export interface CommandBoardCounts {
+  readonly fresh: number;
+  readonly active: number;
+  readonly review: number;
+  readonly done: number;
+  readonly overdue: number;
+  readonly totalOpen: number;
+  readonly asks: number;
+  readonly triageObjectives: number;
+  readonly attention: number;
+}
+
+const EMPTY_OPEN_ASKS: readonly CommandBoardOpenAsk[] = [];
+
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -233,6 +269,73 @@ function compareCards(a: CommandBoardCardItem, b: CommandBoardCardItem): number 
   if (a.due && !b.due) return -1;
   if (!a.due && b.due) return 1;
   return b.updatedAt - a.updatedAt;
+}
+
+/** 검토 대기함·단일 배지 기준에 해당하는 목표(`review ∪ overdue`, 완료 제외)를 1목표=1건으로 추려 보드 정렬 순으로 돌려준다. */
+export function selectTriageItems(items: readonly CommandBoardCardItem[]): readonly CommandBoardCardItem[] {
+  const seen = new Set<string>();
+  const out: CommandBoardCardItem[] = [];
+  for (const item of items) {
+    if (item.column !== "review" && !(item.column !== "done" && item.due?.overdue === true)) continue;
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out.sort(compareCards);
+}
+
+/** 검토 대기함 필터와 동일한 조건으로 열린 사령관 질문을 거른다 — 기한 필터가 켜져 있으면 빈 배열을 돌려 독 배지와 본문 합계를 일치시킨다. */
+export function selectTriageOpenAsks(
+  asks: readonly CommandBoardOpenAsk[],
+  filter?: CommandBoardOpenAskFilter,
+): readonly CommandBoardOpenAsk[] {
+  if (asks.length === 0) return EMPTY_OPEN_ASKS;
+  if (filter?.onlyDue || filter?.onlyOverdue) return EMPTY_OPEN_ASKS;
+  const selected = filter?.selectedCommodores;
+  const hasCommodoreFilter = selected !== undefined && selected.size > 0;
+  const query = filter?.searchQuery?.trim().toLowerCase() ?? "";
+  if (!hasCommodoreFilter && !query) return asks;
+  return asks.filter((item) => {
+    if (hasCommodoreFilter && !selected.has(item.commodoreId)) return false;
+    if (!query) return true;
+    if (item.text.toLowerCase().includes(query)) return true;
+    if (item.reason.toLowerCase().includes(query)) return true;
+    if (item.commodoreName.toLowerCase().includes(query)) return true;
+    if (item.objectiveTitle && item.objectiveTitle.toLowerCase().includes(query)) return true;
+    return item.ask.questions.some((question) => question.text.toLowerCase().includes(query));
+  });
+}
+
+/** 보드 열 카운트와 통합 확인 필요 수(`attention = triageObjectives + asks`)를 단일 기준으로 계산한다. */
+export function computeCommandBoardCounts(
+  items: readonly CommandBoardCardItem[],
+  asksList: readonly CommandBoardOpenAsk[],
+): CommandBoardCounts {
+  let fresh = 0;
+  let active = 0;
+  let review = 0;
+  let done = 0;
+  let overdue = 0;
+  for (const item of items) {
+    if (item.column === "fresh") fresh += 1;
+    else if (item.column === "active") active += 1;
+    else if (item.column === "review") review += 1;
+    else done += 1;
+    if (item.column !== "done" && item.due?.overdue) overdue += 1;
+  }
+  const triageObjectives = selectTriageItems(items).length;
+  const asks = asksList.length;
+  return {
+    fresh,
+    active,
+    review,
+    done,
+    overdue,
+    totalOpen: fresh + active + review,
+    asks,
+    triageObjectives,
+    attention: triageObjectives + asks,
+  };
 }
 
 export function formatShortDueDate(iso: string): string {
@@ -268,7 +371,8 @@ export function useCommandBoardData(hydrate = true): {
   readonly commodores: readonly CommandBoardCommodore[];
   readonly sectionBuckets: readonly CommandBoardSectionBucket[];
   readonly items: readonly CommandBoardCardItem[];
-  readonly counts: { readonly fresh: number; readonly active: number; readonly review: number; readonly done: number; readonly overdue: number; readonly totalOpen: number };
+  readonly openAsks: readonly CommandBoardOpenAsk[];
+  readonly counts: CommandBoardCounts;
 } {
   const t = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
@@ -278,6 +382,7 @@ export function useCommandBoardData(hydrate = true): {
   const objectives = useAllObjectives();
   const clusterIndex = useClusterIndex();
   const consoleState = useConsoleState();
+  const contextServer = useOptionalActiveServerStore();
 
   // 지휘판이 열리면 모든 사령관의 보드를 한 번씩 적재해 시작 전·완료 목표가 빠지지 않게 한다.
   useEffect(() => {
@@ -404,27 +509,76 @@ export function useCommandBoardData(hydrate = true): {
     return out.sort(compareCards);
   }, [clusterIndex.clusters, commodores, consoleState.objectiveRecordRuntime, consoleState.objectiveRecords, language, objectives, t]);
 
-  const counts = useMemo(() => {
-    let fresh = 0;
-    let active = 0;
-    let review = 0;
-    let done = 0;
-    let overdue = 0;
-    for (const item of items) {
-      if (item.column === "fresh") fresh += 1;
-      else if (item.column === "active") active += 1;
-      else if (item.column === "review") review += 1;
-      else done += 1;
-      if (item.due?.overdue) overdue += 1;
+  const readOpenAsksSignature = useCallback((): string => {
+    if (commodores.length === 0) return "";
+    const server = contextServer ?? undefined;
+    let sig = "";
+    for (let i = 0; i < commodores.length; i += 1) {
+      const commodoreId = commodores[i]!.id;
+      const asks = openAsks(commodoreId, server);
+      if (asks.length === 0) continue;
+      const servedObjectives = readCommodore(commodoreId, server).view?.asks.objectives;
+      sig += `${commodoreId}:`;
+      for (let j = 0; j < asks.length; j += 1) {
+        const ask = asks[j]!;
+        const servedTitle = ask.objectiveId ? servedObjectives?.[ask.objectiveId]?.title ?? "" : "";
+        sig += `${ask.id}@${ask.at}@${ask.questions.length}@${ask.questions[0]?.text ?? ""}@${ask.reason}@${ask.objectiveId ?? ""}@${servedTitle},`;
+      }
+      sig += "|";
     }
-    return { fresh, active, review, done, overdue, totalOpen: fresh + active + review };
-  }, [items]);
+    return sig;
+  }, [commodores, contextServer]);
 
-  return { commodores, sectionBuckets, items, counts };
+  const openAsksSignature = useSyncExternalStore(subscribeCommodore, readOpenAsksSignature, readOpenAsksSignature);
+
+  const openAsksList = useMemo<readonly CommandBoardOpenAsk[]>(() => {
+    if (commodores.length === 0) return EMPTY_OPEN_ASKS;
+    const server = contextServer ?? undefined;
+    const objectiveTitleById = new Map<string, string>();
+    for (const objective of objectives) {
+      objectiveTitleById.set(objective.id, objective.title);
+    }
+    const out: CommandBoardOpenAsk[] = [];
+    for (const commodore of commodores) {
+      const asks = openAsks(commodore.id, server);
+      if (asks.length === 0) continue;
+      const servedObjectives = readCommodore(commodore.id, server).view?.asks.objectives;
+      const ordered = asks.length > 1 ? [...asks].sort((left, right) => left.at - right.at) : asks;
+      for (const ask of ordered) {
+        if (ask.settled) continue;
+        const objectiveTitle = ask.objectiveId
+          ? objectiveTitleById.get(ask.objectiveId) ?? servedObjectives?.[ask.objectiveId]?.title ?? null
+          : null;
+        const firstQuestion = ask.questions[0]?.text?.trim() ?? "";
+        const reason = ask.reason.trim();
+        out.push({
+          id: ask.id,
+          commodoreId: commodore.id,
+          commodoreName: commodore.name,
+          objectiveId: ask.objectiveId,
+          objectiveTitle,
+          text: firstQuestion || reason,
+          reason,
+          questionCount: ask.questions.length,
+          createdAt: ask.at,
+          ask,
+        });
+      }
+    }
+    return out.length > 0 ? out : EMPTY_OPEN_ASKS;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- openAsksSignature tracks openAsks store updates without re-rendering on streaming deltas.
+  }, [commodores, contextServer, objectives, openAsksSignature]);
+
+  const counts = useMemo<CommandBoardCounts>(
+    () => computeCommandBoardCounts(items, openAsksList),
+    [items, openAsksList],
+  );
+
+  return { commodores, sectionBuckets, items, openAsks: openAsksList, counts };
 }
 
 /** 좌측 사이드바 고정 행이 쓰는 가벼운 카운트 요약(별도 강제 fetch 없이 로드된 보드 상태를 구독). */
-export function useCommandBoardCounts() {
+export function useCommandBoardCounts(): CommandBoardCounts {
   return useCommandBoardData(false).counts;
 }
 

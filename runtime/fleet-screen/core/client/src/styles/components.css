@@ -3073,23 +3073,58 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   text-overflow: ellipsis;
 }
 
-.side-bar-command-board-overdue {
-  flex: none;
-  width: 6px;
-  height: 6px;
+.sidebar-count-badge {
+  position: relative;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: var(--coral);
+  background: var(--warn);
+  color: var(--canvas-abyss);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
 }
 
-/* 「목표」 줄 끝의 보관함 입구 — 줄 전체는 목표 단추로 두고, 보관함 알약만 오른쪽 끝에 얹는다. */
+.sidebar-count-badge.is-compact {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  box-shadow: 0 0 0 2px var(--canvas-side);
+}
+
+.sidebar-count-badge.is-danger {
+  background: var(--danger-fill);
+  color: var(--text-on-coral);
+}
+
+.side-bar-command-board-count {
+  transition: opacity var(--duration-fast) var(--ease-spring);
+}
+
+/* 「목표」 줄 끝의 보관함 입구 — 평상시에는 숫자 배지가 승인 행과 같은 우측 자리에 서고, 호버·포커스 시 보관함 알약과 자리를 바꾼다. */
 .side-bar-command-board-line {
   position: relative;
   display: flex;
   min-width: 0;
 }
 
-.side-bar-command-board-line > .side-bar-command-board-row {
+.side-bar-command-board-line:hover > .side-bar-command-board-row,
+.side-bar-command-board-line:has(:focus-visible) > .side-bar-command-board-row {
   padding-right: 56px;
+}
+
+.side-bar-command-board-line:hover .side-bar-command-board-count,
+.side-bar-command-board-line:has(:focus-visible) .side-bar-command-board-count {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .side-bar-archive-inline {
@@ -3127,7 +3162,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 }
 
 .side-bar-command-board-line:hover .side-bar-archive-inline,
-.side-bar-command-board-line:focus-within .side-bar-archive-inline,
+.side-bar-command-board-line:has(:focus-visible) .side-bar-archive-inline,
 .side-bar-archive-inline:focus-visible {
   opacity: 1;
   pointer-events: auto;
@@ -3146,9 +3181,34 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 }
 
 @media (hover: none) {
-  .side-bar-archive-inline {
+  .side-bar-command-board-line {
+    align-items: center;
+    gap: 4px;
+  }
+
+  .side-bar-command-board-line > .side-bar-command-board-row,
+  .side-bar-command-board-line:hover > .side-bar-command-board-row,
+  .side-bar-command-board-line:has(:focus-visible) > .side-bar-command-board-row {
+    flex: 1;
+    min-width: 0;
+    padding-right: var(--space-2);
+  }
+
+  .side-bar-command-board-line:hover .side-bar-command-board-count,
+  .side-bar-command-board-line:has(:focus-visible) .side-bar-command-board-count {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  .side-bar-archive-inline {
+    position: static;
+    transform: none;
+    flex: none;
+    height: 28px;
+    opacity: 1;
+    pointer-events: auto;
+    background: var(--control-rest);
+    box-shadow: inset 0 0 0 0.5px var(--hairline);
   }
 }
 
@@ -3160,6 +3220,7 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .side-bar-command-board-count,
   .side-bar-archive-inline { transition: none; }
 }
 
@@ -3186,16 +3247,6 @@ html[data-viewport-resizing="true"] .objective-records-side-bar {
   background: var(--surface-row-selected);
   border-color: var(--hairline-strong);
   color: var(--text-primary);
-}
-
-.side-bar-command-board-dot {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-pill);
-  background: var(--warn);
 }
 
 .objective-records-side-bar-chips {

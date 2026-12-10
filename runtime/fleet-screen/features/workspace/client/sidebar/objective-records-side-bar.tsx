@@ -28,6 +28,7 @@ import { taskforceT } from "../../../commodore/client/taskforce/i18n.js";
 import type { ObjectiveRecord } from "../../../../core/client/src/integration/types.js";
 import { useSearchShortcutLabel } from "../../../../core/client/src/integration/shortcuts.js";
 import { DirectoryBrowserModal } from "../../../../core/client/src/chrome/components/directory-browser-modal.js";
+import { SidebarCountBadge } from "../../../../core/client/src/chrome/sidebar-count-badge.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { isCommodoreConversationActive, isCommodoreConversationOpen, openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
@@ -66,7 +67,7 @@ import { clusterHasPersonDecision } from "../../../objectives/shared/objective-c
 import { useClusterIndex } from "../objective-clusters.js";
 import { ensureCommanderExpanded, noteCommanderNavigated, reselectCommander, useCommanderExpanded } from "./commander-expansion.js";
 import { CommandBoardGlyph } from "../command-board/command-board.js";
-import { useCommandBoardCounts } from "../command-board/command-board-data.js";
+import { useCommandBoardCounts, type CommandBoardCounts } from "../command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
 import { useCommandBoardEnabled } from "../command-board/command-board-experiment.js";
@@ -138,6 +139,21 @@ const DRAG_THRESHOLD_PX = 6;
 const AUTO_SCROLL_EDGE_PX = 34;
 const AUTO_SCROLL_STEP_PX = 18;
 
+/** 목표 행 툴팁·콤팩트 aria-label — 기본 단축키 문구 뒤에 0보다 큰 세부 항목만 ` · `로 이어 붙인다. */
+export function formatCommandBoardSidebarTooltip(
+  t: ReturnType<typeof useT>,
+  counts: Pick<CommandBoardCounts, "review" | "overdue" | "asks" | "fresh">,
+  shortcut: string,
+): string {
+  const base = t("commandBoard.sidebarTooltip", { shortcut });
+  const details: string[] = [];
+  if (counts.review > 0) details.push(t("commandBoard.sidebarTooltip.review", { n: counts.review }));
+  if (counts.overdue > 0) details.push(t("commandBoard.sidebarTooltip.overdue", { n: counts.overdue }));
+  if (counts.asks > 0) details.push(t("commandBoard.sidebarTooltip.asks", { n: counts.asks }));
+  if (counts.fresh > 0) details.push(t("commandBoard.sidebarTooltip.fresh", { n: counts.fresh }));
+  return details.length > 0 ? `${base} · ${details.join(" · ")}` : base;
+}
+
 export function ObjectiveRecordsSideBar({
   objectiveRecords,
   clampAlias,
@@ -152,6 +168,8 @@ export function ObjectiveRecordsSideBar({
   const commandBoardEnabled = useCommandBoardEnabled();
   const commandBoardCounts = useCommandBoardCounts();
   const commandBoardShortcut = shortcutCommandLabel("console.command-board");
+  const commandBoardTooltip = formatCommandBoardSidebarTooltip(t, commandBoardCounts, commandBoardShortcut);
+  const commandBoardBadgeTone = commandBoardCounts.overdue > 0 ? "danger" : "warn";
   const rootRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const sideBar = useSideBarState();
@@ -655,12 +673,17 @@ export function ObjectiveRecordsSideBar({
             type="button"
             className={`side-bar-command-board-compact${commandBoardOpen ? " is-active" : ""}`}
             aria-pressed={commandBoardOpen}
-            aria-label={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
-            title={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
+            aria-label={commandBoardTooltip}
+            title={commandBoardTooltip}
             onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
           >
             <CommandBoardGlyph size={16} />
-            {commandBoardCounts.review > 0 || commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-dot" aria-hidden="true" /> : null}
+            <SidebarCountBadge
+              count={commandBoardCounts.attention}
+              compact
+              tone={commandBoardBadgeTone}
+              className="side-bar-command-board-compact-count"
+            />
           </button>
         ) : (
           <div className="side-bar-command-board-line">
@@ -668,12 +691,16 @@ export function ObjectiveRecordsSideBar({
             type="button"
             className={`side-bar-command-board-row${commandBoardOpen ? " is-active" : ""}`}
             aria-pressed={commandBoardOpen}
-            title={t("commandBoard.sidebarTooltip", { fresh: commandBoardCounts.fresh, review: commandBoardCounts.review, shortcut: commandBoardShortcut })}
+            title={commandBoardTooltip}
             onClick={() => sidebarNav.openConsoleSurface(openCommandBoard, toggleCommandBoard)}
           >
             <span className="side-bar-command-board-icon" aria-hidden="true"><CommandBoardGlyph size={15} /></span>
             <span className="side-bar-command-board-label">{t("commandBoard.title")}</span>
-            {commandBoardCounts.overdue > 0 ? <span className="side-bar-command-board-overdue" aria-hidden="true" /> : null}
+            <SidebarCountBadge
+              count={commandBoardCounts.attention}
+              tone={commandBoardBadgeTone}
+              className="side-bar-command-board-count"
+            />
           </button>
           {/* 목표를 보는 자리에서 바로 보관함을 연다 — 하단 메뉴의 보관함과 같은 시트다. */}
           <ArchiveInlineButton />

@@ -599,6 +599,7 @@
 .command-board-link-btn:focus-visible,
 .command-board-card:has(.command-board-card-title:focus-visible),
 .command-board-card-move-btn:focus-visible,
+.command-board-triage-ask-reply:focus-visible,
 .command-board-dock-btn:focus-visible,
 .command-board-preset-chip:focus-visible,
 .command-board-send-btn:focus-visible,
@@ -3092,10 +3093,170 @@
   font-variant-numeric: tabular-nums;
 }
 
+.command-board-triage-asks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--warn) 34%, var(--hairline));
+  background: color-mix(in oklch, var(--warn-glow) 34%, var(--surface-panel));
+}
+
+.command-board-triage-asks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-triage-asks-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--warn-ink);
+}
+
+.command-board-triage-asks-count {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-triage-asks-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-board-triage-ask-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in oklch, var(--hairline) 72%, transparent);
+  background: var(--surface-panel);
+}
+
+.command-board-triage-ask-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.command-board-triage-ask-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.command-board-triage-ask-name {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.command-board-triage-ask-obj {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.command-board-triage-ask-text {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-triage-ask-reply {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+
+.command-board-triage-ask-reply:hover {
+  background: var(--wash-hover);
+}
+
 .command-board-triage-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.command-board-card-col-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.command-board-card-col-badge.is-review {
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+}
+
+.command-board-card-col-badge.is-overdue {
+  background: var(--coral-glow);
+  color: var(--coral-ink);
+}
+
+.command-board-card-col-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  flex: none;
+}
+
+.command-board-card-col-badge.is-review .command-board-card-col-dot {
+  background: var(--warn);
+}
+
+.command-board-card-col-badge.is-overdue .command-board-card-col-dot {
+  background: var(--coral);
 }
 
 /* ── 모달 (새 목표 지시 · 완료 일괄 정리 · 카드 상세 팝업) ── */
@@ -3480,6 +3641,7 @@
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
   .command-board-card-move-btn:focus-visible,
+  .command-board-triage-ask-reply:focus-visible,
   .command-board-dock-btn:focus-visible,
   .command-board-preset-chip:focus-visible,
   .command-board-send-btn:focus-visible,

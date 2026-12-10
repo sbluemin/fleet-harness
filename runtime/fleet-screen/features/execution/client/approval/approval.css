@@ -209,35 +209,6 @@
 }
 .approval-entry.is-compact.is-low .approval-compact-ring-arc { stroke: var(--coral); }
 
-.approval-count,
-.approval-compact-count {
-  position: relative;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--approval-pulse);
-  color: var(--canvas-abyss);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-}
-.approval-compact-count {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  box-shadow: 0 0 0 2px var(--canvas-side);
-}
-.approval-entry.is-low .approval-count,
-.approval-entry.is-low .approval-compact-count {
-  background: var(--danger-fill);
-  color: var(--text-on-coral);
-}
 .approval-entry:not(.is-idle) .approval-count::before {
   content: "";
   position: absolute;
