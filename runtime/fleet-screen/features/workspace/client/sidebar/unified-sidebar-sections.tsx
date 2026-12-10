@@ -20,7 +20,7 @@ import {
   serverStatusMessageKey,
 } from "../../../../core/client/src/runtime/server-navigation.js";
 import { refreshServerAttentionRoster, useServerAttention } from "../../../../core/client/src/runtime/server-attention.js";
-import { managedActionLabel, useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
+import { isManagedTransitioningState, managedActionLabel, useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { IDENTITY_TONES, isIdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -722,8 +722,8 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
   const [forgetting, setForgetting] = useState(false);
   const [cardState, setCardState] = useState<{ readonly anchor: DOMRect; readonly opener: HTMLElement } | null>(null);
 
-  const isManagedStopped = managed.isManaged && (managed.lifecycle === "stopped" || managed.lifecycle === "failed");
-  const isManagedTransitioning = managed.isManaged && (managed.lifecycle === "starting" || managed.lifecycle === "stopping");
+  const isManagedTransitioning = managed.isManaged && isManagedTransitioningState(managed.displayState);
+  const isManagedStopped = managed.isManaged && !isManagedTransitioning && (managed.displayState === "stopped" || managed.displayState === "failed");
   const isRemote = !managed.isManaged;
 
   const openManageAction = (opener: HTMLElement) => {

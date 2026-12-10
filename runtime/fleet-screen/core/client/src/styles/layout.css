@@ -112,6 +112,12 @@
   font-weight: var(--weight-medium);
 }
 
+.console-link-banner--info {
+  border-bottom-color: color-mix(in oklab, var(--aurora) 45%, var(--surface-rim));
+  background: var(--aurora-glow);
+  color: var(--aurora-ink);
+}
+
 .console-link-banner button,
 .right-rail-stale-veil button {
   padding: 4px 8px;
