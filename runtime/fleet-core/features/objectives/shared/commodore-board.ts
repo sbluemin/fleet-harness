@@ -55,12 +55,33 @@ export interface CommodoreBoardMemoryEvidence {
   readonly summary: string;
 }
 
+/** 메모리 정리용 짧은 보드 요약의 첨부 PR 한 건 — 상태·제목은 관측된 것만 싣는다. */
+export interface CommodoreBoardMemorySummaryPr {
+  readonly number: number;
+  readonly state?: "open" | "merged" | "closed";
+  readonly title?: string;
+}
+
+/** 메모리 정리용 짧은 보드 요약 한 줄 — 해당 사령관 소유의 진행 중·완료·보관 목표만 담는다(제거된 목표 제외). */
+export interface CommodoreBoardMemorySummaryItem {
+  readonly objectiveId: string;
+  readonly title: string;
+  readonly status: "open" | "done" | "archived";
+  readonly updatedAt: number;
+  readonly prs: readonly CommodoreBoardMemorySummaryPr[];
+}
+
 export interface CommodoreBoardAdapter {
   tools(commodoreId: string, turn: CommodoreTurnBindings): readonly ConsoleMcpTool[];
   watch(commodoreId: string, sink: CommodoreWakeSink): CommodoreBoardWatch;
   objective(commodoreId: string, id: string): { readonly id: string; readonly commodoreId: string; readonly title: string; readonly removed?: true } | null;
   /** 메모리 정리 재확인용 보드 근거 읽기 — 요청한 목표 id(및 선택적 최근 목표) 중 이 사령관 소유 목표만 제한된 요약으로 돌려준다. */
   memoryEvidence?(commodoreId: string, objectiveIds: readonly string[], options?: { readonly recentLimit?: number }): readonly CommodoreBoardMemoryEvidence[];
+  /**
+   * 메모리 정리용 짧은 보드 요약 — 이 사령관 소유 목표만, 진행 중(open)을 최신순으로 먼저 담고 남은 한도에 완료·보관 목표를 최신순으로 담는다.
+   * 제목·PR 제목은 정리·마스킹된 짧은 문자열이다.
+   */
+  boardSummary?(commodoreId: string, options?: { readonly limit?: number }): readonly CommodoreBoardMemorySummaryItem[];
   language?(commodoreId: string): "en" | "ko" | null;
   /** 보내는 사령관의 자기 목표 이미지 — 남의 목표·임의 경로는 읽지 않는다. */
   briefImages?(commodoreId: string): CommodoreAttachmentReader;

@@ -7,7 +7,7 @@ import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry }
 import type { ConsoleIsolatedAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { InternalAgentSession } from "../../execution/host/agent/agent-session.js";
 import type { AgentEvent } from "../../execution/shared/agent.js";
-import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence } from "../../objectives/shared/commodore-board.js";
+import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence, CommodoreBoardMemorySummaryItem } from "../../objectives/shared/commodore-board.js";
 import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_TITLE, looksSecret, maskMemorySecrets, renderMemoryIndex } from "./memory.js";
 import { searchCommodoreLedger, type MemorySearchTaskforce } from "./memory-search.js";
 import { MEMORY_CONSOLIDATION_PROMPT } from "./prompt.js";
@@ -18,6 +18,8 @@ import {
   CONSOLIDATION_BURST_CHANGED_REFS,
   CONSOLIDATION_BURST_INTERVAL_MS,
   CONSOLIDATION_INTERVAL_MS,
+  CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES,
+  CONSOLIDATION_MAX_BOARD_SUMMARY_ITEMS,
   CONSOLIDATION_MAX_CANDIDATES,
   CONSOLIDATION_MAX_EVIDENCE_EXCERPT,
   CONSOLIDATION_MAX_EVIDENCE_ITEMS,
@@ -536,6 +538,53 @@ function clipExcerpt(raw: string, max = CONSOLIDATION_MAX_EVIDENCE_EXCERPT): str
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+const BOARD_SUMMARY_TEXT_MAX = 120;
+const BOARD_SUMMARY_STATUSES = new Set<string>(["open", "done", "archived"]);
+const BOARD_SUMMARY_PR_STATES = new Set<string>(["open", "merged", "closed"]);
+
+/** 보드 요약 한 조각 — 개행·제어문자를 공백으로 접고 비밀값·홈 경로를 가린 뒤 코드 포인트 단위로 자른다. */
+function cleanBoardSummaryText(raw: string, max = BOARD_SUMMARY_TEXT_MAX): string {
+  const flat = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/gu, " ").replace(/\s+/gu, " ").trim();
+  const masked = maskMemorySecrets(maskSensitiveInfo(flat));
+  const chars = Array.from(masked);
+  return chars.length > max ? `${chars.slice(0, max - 1).join("")}…` : masked;
+}
+
+function boardSummaryDate(at: number): string {
+  if (!Number.isFinite(at) || Math.abs(at) > 8.64e15) return "unknown";
+  return new Date(at).toISOString().slice(0, 10);
+}
+
+/**
+ * 정리 모델에 주는 보드 요약 — 목표 하나를 한 줄로 그린다(`- [YYYY-MM-DD] [status] 제목 | PR #n(state): 제목; ...`).
+ * 입력 순서(진행 중 먼저, 이어서 완료·보관 최신순)를 지키고, UTF-8 바이트 상한은 줄 경계에서만 자른다.
+ */
+export function renderBoardSummary(
+  items: readonly CommodoreBoardMemorySummaryItem[],
+  maxBytes: number = CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES,
+): string {
+  const lines: string[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    const status = BOARD_SUMMARY_STATUSES.has(item.status) ? item.status : "open";
+    const title = cleanBoardSummaryText(item.title) || "(untitled)";
+    const prs = item.prs
+      .filter((pr) => Number.isSafeInteger(pr.number) && pr.number > 0)
+      .map((pr) => {
+        const state = pr.state && BOARD_SUMMARY_PR_STATES.has(pr.state) ? `(${pr.state})` : "";
+        const prTitle = pr.title ? cleanBoardSummaryText(pr.title) : "";
+        return `PR #${pr.number}${state}${prTitle ? `: ${prTitle}` : ""}`;
+      })
+      .join("; ");
+    const line = `- [${boardSummaryDate(item.updatedAt)}] [${status}] ${title}${prs ? ` | ${prs}` : ""}`;
+    const lineBytes = Buffer.byteLength(line, "utf8") + (lines.length ? 1 : 0);
+    if (bytes + lineBytes > maxBytes) break;
+    lines.push(line);
+    bytes += lineBytes;
+  }
+  return lines.join("\n");
+}
+
 function candidateSearchKeywords(candidate: LoadedCandidate): readonly string[] {
   const tokens: string[] = [];
   if (candidate.entry.topic.trim().length >= 2) tokens.push(candidate.entry.topic.trim());
@@ -700,38 +749,61 @@ interface PlannedConsolidationBatch {
   readonly kept: readonly GatheredEvidence[];
 }
 
+/**
+ * 후보 전체를 한 배치에 담는다 — 후보가 상한에 안 들면 null(갈래·청크 분할은 호출자 몫).
+ * 담는 순서: 후보 > 후보별 첫 근거 > 보드 요약(앞쪽 줄부터, 뒤쪽 오래된 줄부터 덜어냄) > 나머지 근거.
+ * 보드 요약은 후보를 버리거나 배치를 쪼개게 만들지 않는다.
+ */
 function packSingleBatch(
   base: Omit<MemoryConsolidationModelInput, "candidates" | "evidence">,
   candidates: readonly LoadedCandidate[],
   gathered: readonly GatheredEvidence[],
   maxInputBytes: number,
 ): PlannedConsolidationBatch | null {
+  const { boardSummary, ...rest } = base;
+  const summaryLines = boardSummary ? boardSummary.split("\n") : [];
   const modelCandidates = candidates.map((candidate) => candidate.model);
   const refSet = new Set(modelCandidates.map((candidate) => candidate.ref));
   const relevantEvidence = gathered.filter((item) => item.model.relatedRefs.some((ref) => refSet.has(ref)));
-  const pack = (kept: readonly GatheredEvidence[]): MemoryConsolidationModelInput => ({
-    ...base,
-    candidates: modelCandidates,
-    evidence: kept.map((item) => item.model),
-  });
-  const fits = (kept: readonly GatheredEvidence[]) =>
-    Buffer.byteLength(buildConsolidationUserMessage(pack(kept)), "utf8") <= maxInputBytes;
+  const pack = (kept: readonly GatheredEvidence[], summaryLineCount: number): MemoryConsolidationModelInput => {
+    const summary = summaryLines.slice(0, summaryLineCount).join("\n");
+    return {
+      ...rest,
+      candidates: modelCandidates,
+      evidence: kept.map((item) => item.model),
+      ...(summary ? { boardSummary: summary } : {}),
+    };
+  };
+  const fits = (kept: readonly GatheredEvidence[], summaryLineCount: number) =>
+    Buffer.byteLength(buildConsolidationUserMessage(pack(kept, summaryLineCount)), "utf8") <= maxInputBytes;
 
-  if (!fits([])) return null;
+  if (!fits([], 0)) return null;
 
   const kept: GatheredEvidence[] = [];
   for (const candidate of modelCandidates) {
     const first = relevantEvidence.find((item) => item.model.relatedRefs.includes(candidate.ref) && !kept.includes(item));
     if (!first) continue;
     kept.push(first);
-    if (!fits(kept)) kept.pop();
+    if (!fits(kept, 0)) kept.pop();
+  }
+  // 보드 요약은 줄 단위로만 덜어낸다 — 들어가는 최대 앞쪽 줄 수를 이분 탐색한다.
+  let summaryLineCount = summaryLines.length;
+  if (summaryLineCount > 0 && !fits(kept, summaryLineCount)) {
+    let low = 0;
+    let high = summaryLineCount;
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (fits(kept, mid)) low = mid;
+      else high = mid;
+    }
+    summaryLineCount = low;
   }
   for (const item of relevantEvidence) {
     if (kept.includes(item)) continue;
     kept.push(item);
-    if (!fits(kept)) kept.pop();
+    if (!fits(kept, summaryLineCount)) kept.pop();
   }
-  return { input: pack(kept), candidates, kept };
+  return { input: pack(kept, summaryLineCount), candidates, kept };
 }
 
 function chunkBranchBatches(
@@ -743,6 +815,8 @@ function chunkBranchBatches(
   maxInputBytes: number,
 ): PlannedConsolidationBatch[] {
   const batches: PlannedConsolidationBatch[] = [];
+  // 청크 크기는 후보만으로 정한다 — 보드 요약은 packSingleBatch가 남는 예산에 맞춰 줄인다.
+  const { boardSummary: _summary, ...probeBase } = base;
   let offset = 0;
   while (offset < branchCandidates.length) {
     const chunk: LoadedCandidate[] = [];
@@ -754,7 +828,7 @@ function chunkBranchBatches(
       let fittedIndex: string | null = null;
       for (const indexText of candidateIndexes) {
         const probe: MemoryConsolidationModelInput = {
-          ...base,
+          ...probeBase,
           scope: branch,
           index: indexText,
           candidates: nextChunk.map((item) => item.model),
@@ -814,7 +888,7 @@ function buildBoundedModelInput(
     }
 
     rawBatches.push(...chunkBranchBatches(
-      { runId: base.runId, trigger: base.trigger, now: base.now, maxCandidates: base.maxCandidates },
+      { runId: base.runId, trigger: base.trigger, now: base.now, maxCandidates: base.maxCandidates, ...(base.boardSummary ? { boardSummary: base.boardSummary } : {}) },
       branch,
       branchCandidates,
       branchIndex,
@@ -1112,6 +1186,14 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           board: deps.board,
           ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
         });
+        // 보드 요약은 선택 근거다 — 읽기 실패는 요약 없이 진행한다.
+        let boardSummary = "";
+        try {
+          const items = deps.board()?.boardSummary?.(commodoreId, { limit: CONSOLIDATION_MAX_BOARD_SUMMARY_ITEMS }) ?? [];
+          boardSummary = renderBoardSummary(items.slice(0, CONSOLIDATION_MAX_BOARD_SUMMARY_ITEMS));
+        } catch {
+          boardSummary = "";
+        }
         const batches = buildBoundedModelInput(
           {
             runId,
@@ -1119,6 +1201,7 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
             now: new Date(startedAt).toISOString(),
             maxCandidates: CONSOLIDATION_MAX_CANDIDATES,
             index,
+            ...(boardSummary ? { boardSummary } : {}),
           },
           candidates,
           gathered,

@@ -17,6 +17,7 @@ import {
   evaluateConsolidationGate,
   mergeValidatedBatchDecisions,
   parseAndValidateConsolidationOutput,
+  renderBoardSummary,
 } from "../features/commodore/host/memory-consolidation.js";
 import {
   MAX_MEMORY_BODY,
@@ -31,6 +32,8 @@ import {
   CONSOLIDATION_BURST_CHANGED_REFS,
   CONSOLIDATION_BURST_INTERVAL_MS,
   CONSOLIDATION_INTERVAL_MS,
+  CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES,
+  CONSOLIDATION_MAX_BOARD_SUMMARY_ITEMS,
   CONSOLIDATION_MAX_CANDIDATES,
   CONSOLIDATION_MAX_INPUT_BYTES,
   CONSOLIDATION_MIN_CHANGED_REFS,
@@ -55,7 +58,7 @@ import {
 } from "../features/execution/host/agent/console-resident.js";
 import type { InternalAgentSession } from "../features/execution/host/agent/agent-session.js";
 import type { AgentEvent } from "../features/execution/shared/agent.js";
-import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence } from "../features/objectives/shared/commodore-board.js";
+import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence, CommodoreBoardMemorySummaryItem } from "../features/objectives/shared/commodore-board.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 
 const dirs: string[] = [];
@@ -90,6 +93,28 @@ function makeInspection(overrides: Partial<MemoryConsolidationInspection> = {}):
 
 function makeFakeClaudeSdk(startTurn: (turn: ClaudeGatewayTurn) => Promise<unknown>) {
   return { startTurn: vi.fn(startTurn), dispose: vi.fn(async () => undefined) } as unknown as ClaudeGatewaySdk;
+}
+
+/** 보드 요약 포트만 쓰는 정리용 보드. */
+function summaryBoard(boardSummary: NonNullable<CommodoreBoardAdapter["boardSummary"]>, extra: Partial<CommodoreBoardAdapter> = {}): CommodoreBoardAdapter {
+  return {
+    tools: () => [],
+    watch: () => ({ recount: () => new Map(), scope: () => null, empty: () => true, brief: () => null, attribute: (t) => t, dispose: () => {} }),
+    objective: () => null,
+    boardSummary,
+    ...extra,
+  };
+}
+
+/** 한 줄이 2KB 가까운 보드 요약 항목 — 24KiB 상한을 줄 경계에서 자르게 만든다(한글·이모지·비밀값·홈 경로 포함). */
+function heavyBoardItems(count: number, newest: number): CommodoreBoardMemorySummaryItem[] {
+  return Array.from({ length: count }, (_, i) => ({
+    objectiveId: `obj-${i}`,
+    title: `${i === 0 ? "Open overhaul\nsk-abcdefghijklmnop /Users/alice/repo " : ""}보드 목표 ${i} 😀 ${"장기 개편 작업 제목 ".repeat(12)}`,
+    status: i < 3 ? "open" as const : i % 2 ? "done" as const : "archived" as const,
+    updatedAt: newest - i * 86_400_000,
+    prs: [0, 1, 2, 3].map((k) => ({ number: 3000 + i * 4 + k, state: (["open", "merged", "closed"] as const)[k % 3], title: "병합된 PR 제목 😀 ".repeat(10) })),
+  }));
 }
 
 function streamMessages(messages: readonly ClaudeGatewayMessage[]) {
@@ -426,6 +451,38 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(turns[0]).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, permissionMode: "dontAsk" });
     await session.dispose();
     await expect(fsp.stat(tempRoot)).rejects.toMatchObject({ code: "ENOENT" });
+
+    // 격리 Claude 정리 실행 — 보드 요약(최대 120건)은 입력 데이터로만 실리고 도구 0·자동 메모리 꺼짐은 그대로다.
+    const claudeCommDir = path.join(fakeHome, "comm-claude");
+    await fsp.mkdir(claudeCommDir, { recursive: true });
+    const claudeStore = createCommodoreStore({ dirOf: () => claudeCommDir, theatersOf: () => [{ path: fakeHome }], theaterIdsOf: () => ["t1"], emit: () => {} });
+    claudeStore.memory.save("c-claude", { branch: "lessons", topic: "proxy", slug: "legacy-proxy", title: "Legacy proxy workaround", description: "Desc", why: "Why", how: "How", sources: [] });
+    const summaryLimits: (number | undefined)[] = [];
+    const proxyItem: CommodoreBoardMemorySummaryItem = { objectiveId: "obj-proxy", title: "Retire legacy proxy", status: "done", updatedAt: Date.UTC(2026, 11, 1), prs: [{ number: 3058, state: "merged", title: "Remove legacy proxy" }] };
+    const claudeConsolidator = createCommodoreMemoryConsolidator({
+      store: claudeStore,
+      isolatedAgent: host,
+      board: () => summaryBoard((_commodoreId, options) => {
+        summaryLimits.push(options?.limit);
+        return [proxyItem, ...Array.from({ length: 129 }, (_, i) => ({ ...proxyItem, objectiveId: `o${i + 1}`, title: `Objective ${i + 1}`, prs: [] }))];
+      }),
+      canRun: () => true,
+      isIdle: () => true,
+      resolveCoordinates: async () => ({ model: "sonnet" }),
+    });
+    const turnsBefore = turns.length;
+    expect(claudeConsolidator.requestManual("c-claude").status).toBe("started");
+    await vi.waitFor(() => expect(claudeConsolidator.isRunning("c-claude")).toBe(false));
+    expect(claudeStore.memoryConsolidation.listRuns("c-claude").at(-1)).toMatchObject({ outcome: "ok" });
+    expect(summaryLimits).toEqual([CONSOLIDATION_MAX_BOARD_SUMMARY_ITEMS]);
+    expect(turns).toHaveLength(turnsBefore + 1);
+    expect(turns.at(-1)).toMatchObject({ tools: [], allowedTools: [], mcpServers: {}, permissionMode: "dontAsk" });
+    expect(capturedSdkOptions?.autoMemoryEnabled).toBe(false);
+    const sentPrompt = JSON.stringify(turns.at(-1)!.prompt);
+    expect(sentPrompt).toContain("- [2026-12-01] [done] Retire legacy proxy | PR #3058(merged): Remove legacy proxy");
+    expect(sentPrompt).toMatch(/\[done\] Objective 119(?!\d)/u);
+    expect(sentPrompt).not.toMatch(/\[done\] Objective 120(?!\d)/u);
+    await claudeConsolidator.dispose();
     await host.dispose();
 
     // Antigravity 런타임도 사용자 ~/.gemini 대신 격리 geminiDir과 tools:[], inheritMcp:false 프로필을 사용한다.
@@ -1159,7 +1216,10 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const diskBodyBytes = store.memory.inspectAll("c1").reduce((sum, rec) => sum + Buffer.byteLength(rec.raw, "utf8"), 0);
     expect(diskIndexBytes + diskBodyBytes).toBeGreaterThan(170 * 1024);
 
-    // 1) 기본 상한(CONSOLIDATION_MAX_INPUT_BYTES)에서는 95개 전체(목차+본문)가 단일 세션 1턴에 들어간다.
+    // 1) 기본 상한(CONSOLIDATION_MAX_INPUT_BYTES)에서는 95개 전체(목차+본문)와 24KiB 보드 요약이 단일 세션 1턴에 들어간다.
+    const boardItems = heavyBoardItems(130, clock);
+    const fullBoardSummary = renderBoardSummary(boardItems, Number.MAX_SAFE_INTEGER);
+    expect(Buffer.byteLength(fullBoardSummary, "utf8")).toBeGreaterThan(CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES);
     const singlePassPayloads: { raw: string; parsed: MemoryConsolidationModelInput }[] = [];
     const singleConsolidator = createCommodoreMemoryConsolidator({
       store,
@@ -1198,6 +1258,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
           updatedAt: clock,
           summary: "Shared board evidence across branches",
         }],
+        boardSummary: () => boardItems,
       }),
       canRun: () => true,
       isIdle: () => true,
@@ -1217,6 +1278,15 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(singlePassPayloads[0]!.parsed.index).toContain("# fleet-memory");
     expect(singlePassPayloads[0]!.parsed.candidates).toHaveLength(95);
     expect(singlePassPayloads[0]!.parsed.candidates.some((c) => c.branch === "person")).toBe(true);
+    // 보드 요약은 24KiB 상한을 줄 경계에서만 자르고(문자·서로게이트 쌍 절단 없음), 개행·비밀값·홈 경로를 싣지 않는다.
+    const sentSummary = singlePassPayloads[0]!.parsed.boardSummary!;
+    expect(Buffer.byteLength(sentSummary, "utf8")).toBeLessThanOrEqual(CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES);
+    expect(Buffer.byteLength(sentSummary, "utf8")).toBeGreaterThan(CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES - 4 * 1024);
+    expect(fullBoardSummary.startsWith(`${sentSummary}\n`)).toBe(true);
+    expect(Buffer.from(sentSummary, "utf8").toString("utf8")).toBe(sentSummary);
+    for (const line of sentSummary.split("\n")) expect(line).toMatch(/^- \[\d{4}-\d{2}-\d{2}\] \[(open|done|archived)\] .+ \| PR #\d+\((open|merged|closed)\): /u);
+    expect(sentSummary.split("\n")[0]).toContain("Open overhaul sk-*** /$HOME/repo 보드 목표 0");
+    expect(sentSummary).not.toMatch(/sk-abcdefghijklmnop|\/Users\/alice/u);
     expect(store.memoryConsolidation.listRuns("c1").at(-1)).toMatchObject({ outcome: "ok", counts: { deleted: 1, merged: 1, updated: 1 } });
     await singleConsolidator.dispose();
 
@@ -1286,6 +1356,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
           updatedAt: clock,
           summary: "Confirmed across branches",
         }],
+        boardSummary: () => boardItems,
       }),
       canRun: () => true,
       isIdle: () => true,
@@ -1362,7 +1433,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
           };
         },
       },
-      board: () => null,
+      board: () => summaryBoard(() => boardItems),
       canRun: () => true,
       isIdle: () => true,
       resolveCoordinates: async () => ({ model: "sonnet" }),
@@ -1377,6 +1448,52 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const chunkVisitedRefs = chunkPayloads.flatMap((p) => p.parsed.candidates.map((c) => c.ref));
     expect(chunkVisitedRefs).toHaveLength(12);
     expect(new Set(chunkVisitedRefs).size).toBe(12);
+    expect(splitStore.memoryConsolidation.listRuns("c1").at(-1)?.outcome).toBe("ok");
+
+    // 5) 후보는 다 들고 보드 요약만 넘치는 예산 — 배치를 쪼개거나 후보를 버리지 않고 보드 요약의 뒤쪽(오래된) 줄부터 덜어낸다.
+    const tightPayloads: string[] = [];
+    const runTight = async (budget: number, items: readonly CommodoreBoardMemorySummaryItem[]) => {
+      const consolidator = createCommodoreMemoryConsolidator({
+        store: splitStore,
+        maxInputBytes: budget,
+        isolatedAgent: {
+          async createSession(opts) {
+            return {
+              async send(input) {
+                tightPayloads.push(typeof input === "string" ? input : JSON.stringify(input));
+                opts.onEvent?.({ kind: "text", text: JSON.stringify({ summary: "tight ok", actions: [] }) });
+                opts.onEvent?.({ kind: "result", isError: false, source: "message" });
+              },
+              cancel() {},
+              async dispose() {},
+            };
+          },
+        },
+        board: () => summaryBoard(() => items),
+        canRun: () => true,
+        isIdle: () => true,
+        resolveCoordinates: async () => ({ model: "sonnet" }),
+        now: () => clock,
+      });
+      expect(consolidator.requestManual("c1").status).toBe("started");
+      await vi.waitFor(() => expect(consolidator.isRunning("c1")).toBe(false));
+      await consolidator.dispose();
+    };
+    await runTight(CONSOLIDATION_MAX_INPUT_BYTES, []);
+    const bareBytes = Buffer.byteLength(tightPayloads[0]!, "utf8");
+    const tightBudget = bareBytes + 6 * 1024;
+    await runTight(tightBudget, boardItems);
+    expect(tightPayloads).toHaveLength(2);
+    const tight = JSON.parse(tightPayloads[1]!.slice(tightPayloads[1]!.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
+    expect(Buffer.byteLength(tightPayloads[1]!, "utf8")).toBeLessThanOrEqual(tightBudget);
+    expect(tight.scope).toBe("all");
+    expect(tight.batch).toBeUndefined();
+    expect(tight.candidates).toHaveLength(12);
+    const keptLines = tight.boardSummary!.split("\n");
+    expect(keptLines.length).toBeGreaterThan(0);
+    expect(keptLines.length).toBeLessThan(renderBoardSummary(boardItems).split("\n").length);
+    expect(fullBoardSummary.startsWith(`${tight.boardSummary!}\n`)).toBe(true);
+    expect(splitStore.memoryConsolidation.listRuns("c1").at(-1)?.outcome).toBe("ok");
 
     await splitConsolidator.dispose();
     await chunkConsolidator.dispose();

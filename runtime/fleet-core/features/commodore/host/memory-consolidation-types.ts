@@ -22,6 +22,10 @@ export const CONSOLIDATION_MAX_EVIDENCE_ITEMS = 24;
 export const CONSOLIDATION_MAX_EVIDENCE_EXCERPT = 400;
 export const CONSOLIDATION_MAX_LEDGER_SEARCHES = 10;
 export const CONSOLIDATION_MAX_INPUT_BYTES = 320 * 1024;
+/** 정리 입력에 싣는 보드 요약 목표 수 상한(진행 중 우선, 이어서 완료·보관 최신순). */
+export const CONSOLIDATION_MAX_BOARD_SUMMARY_ITEMS = 120;
+/** 보드 요약 UTF-8 바이트 상한 — 줄 경계에서만 자른다. */
+export const CONSOLIDATION_MAX_BOARD_SUMMARY_BYTES = 24 * 1024;
 export const CONSOLIDATION_TIMEOUT_MS = 300_000;
 export type MemoryConsolidationStorePort = Pick<CommodoreMemoryConsolidation, "inspectCandidates" | "applyPlan" | "recordRunFailure" | "recordRunDeferred">;
 
@@ -66,6 +70,8 @@ export interface MemoryConsolidationModelInput {
   readonly index: string;
   readonly candidates: readonly MemoryConsolidationModelCandidate[];
   readonly evidence: readonly MemoryConsolidationModelEvidence[];
+  /** 이 사령관의 진행 중·완료·보관 목표와 첨부 PR 상태·제목 한 줄 요약(데이터 전용). 입력 예산이 빠듯하면 뒤쪽(오래된) 줄부터 줄이며, 비면 생략한다. */
+  readonly boardSummary?: string;
 }
 export interface MemoryConsolidationRequestResult {
   readonly status: "started" | "queued" | "already_running" | "no_candidates" | "unavailable";
