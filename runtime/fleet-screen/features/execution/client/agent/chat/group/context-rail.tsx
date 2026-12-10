@@ -57,7 +57,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     seen.add(record.id);
     sessions.push({ id: record.id, name: record.title, role: "member", measure: measureOf(contexts.get(record.id) ?? null), focus: scope.bodyObjectiveId === record.id, avatar: faceOf(record.id, "member") });
   }
-  // 기록된 목표의 데스크톱 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 맨 아래에 세운다.
+  // 기록된 목표의 데스크톱 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
   return <>{children(sessions, undefined, { pinned: groupStatus === "group", quota: desktop && board?.recordedObjective === true })}</>;
 };
 
