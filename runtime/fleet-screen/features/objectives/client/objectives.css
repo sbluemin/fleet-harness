@@ -1,8 +1,9 @@
 /* 목표·임무 팝업과 폰이 공유하는 목표 상세. 색은 토큰만 쓴다. */
 
 /* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다.
-   --radius-xs는 모바일에서 커지므로(6→8) 데스크톱 값이 같아도 여기서 빌리지 않는다. */
-:root {
+   --radius-xs는 모바일에서 커지므로(6→8) 데스크톱 값이 같아도 여기서 빌리지 않는다.
+   Objectives 시트는 문서 전체에 실리므로 :root가 아니라 이 토큰을 쓰는 .objectives- 요소에 직접 둔다(조상·포털 위치와 무관). */
+.objectives-glyph, .objectives-mission-add, .objectives-att-n, .objectives-followup-sel {
   --objectives-radius-mini: 4px; /* 첨부 수 꼬리표·15px 체크 상자 */
   --objectives-radius-glyph: 6px;
   --objectives-radius-add-row: 8px;
