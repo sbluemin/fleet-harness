@@ -848,8 +848,10 @@ export function ObjectiveSearch({
                       const resultKey = `commodore:${row.commodoreId}`;
                       const index = exactCount + (primaryIndexByKey.get(resultKey) ?? 0);
                       const active = index === clampedSelectedIndex;
-                      // 사령관 상태는 목록이 들고 온 run.phase다(턴 중이면 작업 중, 그 밖 대기 중).
-                      const working = (commodoreRunPhase.get(row.commodoreId) ?? null) === "turn";
+                      // 아바타와 문구는 같은 묶음 마크를 한 번 계산해 함께 읽는다. 문구는 그 마크가 실행 중이거나
+                      // 사령관 자신이 턴 중(목록의 run.phase)일 때만 '작업 중'이고, 그 밖에는 비운다.
+                      const groupMark = commodoreGroupMark(group, idleArrivalIds);
+                      const working = commodorePaletteWorking(groupMark, commodoreRunPhase.get(row.commodoreId) ?? null);
                       // 소속 섹션 칩 — 대화창(SpeakerName)과 같은 출처(사이드바 배치 스토어 + 사령관 아바타 톤)를 읽는다.
                       const section = commodoreSectionName(sidebarLayout, row.commodoreId);
                       const look = section ? resolveMongleLook(avatarBook, commodoreAvatarKey(row.commodoreId)) : null;
@@ -870,7 +872,7 @@ export function ObjectiveSearch({
                           onClick={() => selectCommodore(row.commodoreId)}
                         >
                           <span className="objective-search-commodore-mark">
-                            <CommodoreAvatar commodoreId={row.commodoreId} state={commodoreGroupMark(group, idleArrivalIds)} size={18} label={row.label} decorative />
+                            <CommodoreAvatar commodoreId={row.commodoreId} state={groupMark} size={18} label={row.label} decorative />
                           </span>
                           <span className="objective-search-result-text">
                             {section ? (
@@ -883,9 +885,12 @@ export function ObjectiveSearch({
                           </span>
                           {row.context ? null : (
                             <>
-                              <span className={`objective-search-status${working ? " is-running" : ""}`}>
-                                {working ? t("chrome.objectiveRecordSearch.commodoreWorking") : t("chrome.objectiveRecordSearch.commodoreWaiting")}
-                              </span>
+                              {/* 유휴 행은 문구를 두지 않는다 — 빈 상태 열은 ▸ 자리 덕에 오른쪽 끝이 그대로다. */}
+                              {working ? (
+                                <span className="objective-search-status is-running">
+                                  {t("chrome.objectiveRecordSearch.commodoreWorking")}
+                                </span>
+                              ) : null}
                               {/* 지휘관 행의 ▸와 같은 너비의 자리 — 상태 열의 오른쪽 끝을 맞춘다. */}
                               <ChevronGlyph direction="right" className="objective-search-row-arrow is-spacer" />
                             </>
@@ -1119,6 +1124,14 @@ function commandResultKey(commandId: string): string {
 
 function railResultKey(panelId: string, resultId: string): string {
   return `panel:${panelId}:${resultId}`;
+}
+
+/**
+ * 사령관 행 문구의 '작업 중' — 같은 행 아바타의 묶음 마크가 실행 중이거나 사령관 자신이 턴 중일 때만 참이다.
+ * 대기(awaiting) 등 다른 신호는 넣지 않는다. 거짓이면 행은 상태 문구를 두지 않는다.
+ */
+function commodorePaletteWorking(groupMark: MongleState, commodoreRunPhase: string | null): boolean {
+  return groupMark === "running" || commodoreRunPhase === "turn";
 }
 
 /** 사령관 행 아바타의 얼굴 — 묶음의 지휘관 중 가장 급한 활동 하나만 말한다(실행 중 > 대기, 그 밖 쉼). */
