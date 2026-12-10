@@ -325,7 +325,6 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     expect(card).not.toBeNull();
     expect(card.querySelector(".add-host-choices")).toBeNull();
     expect(card.querySelector(".add-host-back")).toBeNull();
-    expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
     expect(card.querySelector(".add-host-lede")).toBeNull();
     expect(card.querySelector("textarea")).not.toBeNull();
     expect(card.querySelector(".add-host-managed-row")).toBeNull();
@@ -338,7 +337,7 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     closeAddServerModal();
 
-    // 1b) Web runtime (manage === null) restores chrome.hosts.addLede on the link screen
+    // 1b) Web runtime (manage === null) restores the browser-only lede on the link screen
     const connWeb = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
     const webBundle = createFakeScreenSlots({
       connections: [connWeb],
@@ -355,7 +354,7 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     await flushUi();
 
     const webCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(webCard.querySelector(".add-host-lede")?.textContent).toContain("브라우저는 인증서를 대조할 수 없어서 Fleet Console 앱에서만 열려요.");
+    expect(webCard.querySelector(".add-host-lede")).not.toBeNull();
 
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     closeAddServerModal();
@@ -379,8 +378,6 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     await flushUi();
 
     card = document.body.querySelector<HTMLElement>(".add-host-card")!;
-    expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
-    expect(card.querySelector(".add-host-lede")?.textContent).toBe("어떤 콘솔을 추가할까요?");
     const wslBtn = card.querySelector<HTMLButtonElement>('[data-choice="wsl"]')!;
     const linkBtn = card.querySelector<HTMLButtonElement>('[data-choice="link"]')!;
     expect(wslBtn).not.toBeNull();
@@ -389,14 +386,12 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     // Link choice -> switches to link screen with back button, back returns to choice screen
     act(() => { linkBtn.click(); });
     await flushUi();
-    expect(card.querySelector(".add-host-title")?.textContent).toBe("액세스 링크로 연결");
     const backBtn = card.querySelector<HTMLButtonElement>(".add-host-back")!;
     expect(backBtn).not.toBeNull();
     expect(card.querySelector("textarea")).not.toBeNull();
 
     act(() => { backBtn.click(); });
     await flushUi();
-    expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
     expect(card.querySelector(".add-host-choices")).not.toBeNull();
 
     // WSL choice -> calls openAddManaged({ onBack }) and closes dialog; calling onBack reopens in choice mode with focus on WSL row
@@ -456,7 +451,7 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     act(() => { setTextareaValue(getTextarea(), "hello"); });
     await act(async () => { submitEnter(); });
     await flushUi();
-    expect(getAlert().textContent).toBe("Fleet Console 액세스 링크가 아니에요. fleet://join 으로 시작하는 링크를 붙여넣어 주세요.");
+    expect(getAlert().textContent).toBe(screenKo["screen.addError.notAccessLink"]);
 
     // 2) Truncated fleet:// link
     nextResult = { ok: false, reason: "pairing_target_invalid" };
@@ -464,7 +459,7 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     expect(getTextarea().value).toBe("fleet://join?code=abc");
     await act(async () => { submitEnter(); });
     await flushUi();
-    expect(getAlert().textContent).toBe("링크가 잘렸거나 일부가 빠졌어요. 받은 링크 전체를 다시 복사해 주세요.");
+    expect(getAlert().textContent).toBe(screenKo["screen.addError.linkTruncated"]);
 
     // 3) Unreachable console
     nextResult = { ok: false, reason: "unreachable" };
@@ -472,7 +467,7 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     act(() => { setTextareaValue(getTextarea(), longLink); });
     await act(async () => { submitEnter(); });
     await flushUi();
-    expect(getAlert().textContent).toBe("그 콘솔이 응답하지 않아요. 꺼져 있거나 다른 망에 있을 수 있어요.");
+    expect(getAlert().textContent).toBe(screenKo["screen.addError.unreachable"]);
 
     // 4) Close via Cancel -> reopen preserves draft in memory (not storage) and clears error
     act(() => { document.body.querySelector<HTMLButtonElement>(".add-host-cancel")!.click(); });

@@ -14,6 +14,7 @@ import "./runtime-ui.css";
 import type { RuntimeUiController } from "./types.js";
 
 const RUNTIME_UI_PREFERRED_SIZE = { width: 480, height: 520 } as const;
+const RUNTIME_UI_ADD_PREFERRED_SIZE = { width: 520, height: 520 } as const;
 /** Breathing margin around 480px dialogs so a split 600px Console area escalates onto `primary` over the page view. */
 const RUNTIME_UI_CONSOLE_MARGIN_PX = 80;
 
@@ -29,6 +30,7 @@ function createInlineConsoleAreaSlot(rootElement: HTMLElement): PopupLayerSlot {
 function decideRuntimeUiOpenPlacement(
   screenRoot: HTMLElement | null | undefined,
   layerSlot: PopupLayerSlot,
+  preferredSize: { readonly width: number; readonly height: number } = RUNTIME_UI_PREFERRED_SIZE,
 ): { readonly placement: ScreenPopupPlacement; readonly slot: PopupLayerSlot } {
   const doc = screenRoot?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const consoleArea = doc?.querySelector<HTMLElement>(".console-area") ?? null;
@@ -42,7 +44,7 @@ function decideRuntimeUiOpenPlacement(
     return { placement: "popup-layer", slot: layerSlot };
   }
   const placement = decideScreenPopupLayerPlacement({
-    preferredSize: RUNTIME_UI_PREFERRED_SIZE,
+    preferredSize,
     consoleAreaRect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
     marginPx: RUNTIME_UI_CONSOLE_MARGIN_PX,
   });
@@ -91,12 +93,14 @@ export function RuntimeUiHost({
       : state.dialog.kind;
 
   // Evaluate placement strictly at dialog open time (keyed only by `dialogKey`, never on resize while open).
-  // `add-managed` always mounts in the window-wide popup layer so its card aligns with screen's AddHostDialog.
   const openDecision = useMemo(() => {
-    if (dialogKey === null || dialogKey === "add-managed") {
+    if (dialogKey === null) {
       return { placement: "popup-layer" as const, slot: popups };
     }
-    return decideRuntimeUiOpenPlacement(screenRoot, popups);
+    const preferredSize = dialogKey === "add-managed"
+      ? RUNTIME_UI_ADD_PREFERRED_SIZE
+      : RUNTIME_UI_PREFERRED_SIZE;
+    return decideRuntimeUiOpenPlacement(screenRoot, popups, preferredSize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dialogKey, popups]);
 

@@ -313,7 +313,8 @@ export function AddManagedDialog({
         onAdded?.(res.target);
         setAddedTarget(res.target);
         setProgressPhase(1);
-        setProgressStage(seen.missingTools.length > 0 ? "added-missing-tools" : "added-ready");
+        const needsToolsToInstall = seen.runtime === "missing" && seen.missingTools.length > 0;
+        setProgressStage(needsToolsToInstall ? "added-missing-tools" : "added-ready");
       } else {
         setStep("plan");
         setError(res.error);
