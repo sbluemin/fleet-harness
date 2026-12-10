@@ -564,58 +564,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
               </Fragment>
             );
           })}
-          {placement === "top" ? (
-            // 좁은 컴포저(컨테이너 폭 <= 600px)에서는 미연결 공급자를 제외하고 가장 압박이 큰 공급자 1개 요약 칩(없으면 막대 글리프)으로 축약한다.
-            peakEntry !== null && peakEntry.ring.percent !== null ? (
-              <button
-                type="button"
-                data-provider={peakEntry.reading.id}
-                className={[
-                  "quota-toolbar-summary__ring",
-                  "quota-toolbar-summary__ring--compact",
-                  peakEntry.ring.stale ? "quota-toolbar-summary__ring--stale" : "",
-                  hoveredId === peakEntry.reading.id ? "is-hovered" : "",
-                ].filter(Boolean).join(" ")}
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                aria-controls={open ? popoverId : undefined}
-                aria-describedby={cardState?.visible && cardState.providerId === peakEntry.reading.id ? hoverCardId : undefined}
-                aria-label={readingAriaLabel(peakEntry.reading, snapshot.data, mobile, t)}
-                onPointerEnter={(event) => {
-                  if (event.pointerType === "touch") return;
-                  requestHover(peakEntry.reading.id, event.currentTarget, false);
-                }}
-                onPointerDown={() => hideHover(true)}
-                onFocus={(event) => {
-                  if (!event.currentTarget.matches(":focus-visible")) return;
-                  requestHover(peakEntry.reading.id, event.currentTarget, true);
-                }}
-                onBlur={() => {
-                  if (hoveredId === peakEntry.reading.id) hideHover(false);
-                }}
-                onClick={(event) => togglePopoverFor(null, event.currentTarget)}
-              >
-                {renderDial(peakEntry.reading.id, peakEntry.ring)}
-                <span className="quota-toolbar-summary__compact-pct" aria-hidden="true">
-                  <span className={`quota-toolbar-summary__pct quota-toolbar-summary__pct--${peakEntry.ring.severity}`}>
-                    {Math.round(peakEntry.ring.percent)}%
-                  </span>
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="quota-toolbar-summary__narrow-glyph"
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                aria-controls={open ? popoverId : undefined}
-                aria-label={fullSummaryLabel}
-                onClick={(event) => togglePopoverFor(null, event.currentTarget)}
-              >
-                <QuotaBarsGlyph />
-              </button>
-            )
-          ) : null}
           {inCapsule ? (
             // 좁은 캡슐(420px 이하)에서 링 대신 서는 막대 글리프 — 누르면 전체 사용 한도를 연다.
             <button
