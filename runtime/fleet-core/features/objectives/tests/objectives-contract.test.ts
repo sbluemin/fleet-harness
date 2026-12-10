@@ -14,6 +14,7 @@ import { createDurableJsonStore } from "@fleet-console/infra";
 import { sanitizeDurableConsoleState } from "../../workspace/host/durable-state.js";
 import { createObjectiveStorage } from "../host/storage.js";
 import { createObjectivesFeature, FLEET_COMMANDER_MCP_SERVER, FLEET_MEMBER_MCP_SERVER } from "../host/index.js";
+import { boardMemoryEvidence, boardMemorySummary } from "../host/memory-board.js";
 import { imageInfo } from "../host/attachments.js";
 import { criteriaSettleAdvice, inboxReasons } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { createCommodoreBoardTools, createObjectiveConsoleTools, MAX_REMARK, MAX_TOOL_TITLE } from "../host/console-tools.js";
@@ -2136,6 +2137,59 @@ describe("Objectives contract", () => {
       expect(shared.results?.[0]?.observation).toMatchObject({ state: "open", title: "Shared" });
       expect(shareStore.find("share-b")!.results[0]).toMatchObject({ observation: { state: "open", stale: false, title: "Shared" } });
     } finally { await shareService?.dispose(); }
+  });
+
+  it("summarizes only the commodore's own open, done and archived objectives with masked titles and PR state for memory consolidation", async () => {
+    const { store, add, objectiveRecordsHost, objectivesDir } = harness();
+    add("sum-open", { title: "Open overhaul\nsk-abcdefghijklmnop at /Users/alice/repo" });
+    add("sum-done", { title: "Shipped proxy removal" });
+    add("sum-archived", { title: "Archived spike" });
+    const shipped = store.missionAdd("sum-done", { text: "Ship" }).missions[0]!;
+    store.missionDone("sum-done", shipped.id, ["Done"], [
+      { kind: "pr", url: "https://github.com/example/project/pull/3058" },
+      { kind: "pr", url: "https://github.com/example/other-repo/pull/3058" },
+      { kind: "pr", url: "https://github.com/example/project/pull/3059", label: "Follow-up\tfor /Users/alice/repo" },
+    ]);
+    const service = createPrStatusService(store, {
+      lookup: async (url) => url.endsWith("/project/pull/3058")
+        ? { state: "merged", title: "Remove legacy proxy" }
+        : url.endsWith("/other-repo/pull/3058")
+          ? { state: "open", title: "Companion repo update" }
+          : { error: "network" },
+    });
+    try {
+      await vi.waitFor(() => expect(store.find("sum-done")!.results.map((result) => result.kind === "pr" ? result.observation.state : null)).toEqual(["merged", "open", "error"]));
+    } finally { await service.dispose(); }
+    store.handOff("sum-done", { by: "human" });
+    store.complete("sum-done");
+    store.adopt("sum-archived", { note: "spike notes" });
+    await objectiveRecordsHost.archive("sum-archived");
+    // 운영처럼 보관 위치를 아는 레코드 포트로 읽어야 보관 목표도 기록에 든다.
+    const board = createObjectiveStore({ documentContext, dirOf: () => objectivesDir, commodoreIds: () => ["c1"], objectiveRecords: objectiveRecordsHost, emit: () => {} });
+
+    const summary = boardMemorySummary(board.records("c1"), "c1");
+    // 가장 오래된 진행 중 목표가 더 최근의 완료·보관 목표보다 먼저 선다.
+    expect(summary[0]).toMatchObject({ objectiveId: "sum-open", status: "open" });
+    expect(Math.min(...summary.slice(1).map((item) => item.updatedAt))).toBeGreaterThan(summary[0]!.updatedAt);
+    expect(Object.fromEntries(summary.map((item) => [item.objectiveId, item.status]))).toEqual({ "sum-open": "open", "sum-done": "done", "sum-archived": "archived" });
+    expect(summary.find((item) => item.objectiveId === "sum-open")!.title).toBe("Open overhaul sk-*** at /$HOME/repo");
+    expect(summary.find((item) => item.objectiveId === "sum-done")!.prs).toEqual([
+      { number: 3058, state: "merged", title: "Remove legacy proxy" },
+      { number: 3058, state: "open", title: "Companion repo update" },
+      { number: 3059, title: "Follow-up for /$HOME/repo" },
+    ]);
+    // 재확인 근거도 PR 상태·제목을 싣는다.
+    expect(boardMemoryEvidence(board, "c1", ["sum-done"])[0]!.summary).toContain("result: PR #3058(open): Companion repo update");
+    expect(boardMemoryEvidence(board, "c1", ["sum-open"])[0]!.title).toBe("Open overhaul sk-*** at /$HOME/repo");
+    // 다른 사령관·제거된 목표는 목록에 섞여 와도 싣지 않고, 진행 중 목표가 한도 안에서 먼저 선다.
+    const open = board.find("sum-open")!;
+    const mixed = [
+      { ...open, id: "foreign", commodoreId: "c2" },
+      { ...open, id: "gone", removed: { at: 1 } },
+      ...board.records("c1"),
+    ] as Objective[];
+    expect(boardMemorySummary(mixed, "c1").map((item) => item.objectiveId).sort()).toEqual(["sum-archived", "sum-done", "sum-open"]);
+    expect(boardMemorySummary(mixed, "c1", { limit: 1 }).map((item) => item.objectiveId)).toEqual(["sum-open"]);
   });
 
   it("keeps criteria proposed until the person decides, then awaits hand-off and reaches review only through hand_off", async () => {
