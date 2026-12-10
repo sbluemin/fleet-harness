@@ -5,6 +5,20 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.341.0] - 2026-12-10
+
+### fleet-console
+
+#### Changed
+- Separate the Commodore goals panel beside the chat and context rail with a resizable divider, a unified white light-theme surface, typography matching main Commodore chat, and cleaner response cards without left accent bars.
+- Keep Commodore replies and decision requests in main chat while showing per-goal consultations and board activity in the Goals panel, with distinct Commander and Commodore avatars.
+- Restore centered sender and recipient chips for Commodore-to-Commodore messages in Commodore chat, opening the relay conversation view on click.
+
+#### Fixed
+- Keep Fleet Console tabs and The World responsive when three or more Console tabs are open at once in a browser.
+- Fix desktop window drag areas and Windows caption controls blocking or overlapping clicks in the goals panel search field.
+- Render OpenUI blocks inside Goals panel consultation entries instead of showing raw code.
+
 ## [1.340.0] - 2026-12-10
 
 ### fleet-console
