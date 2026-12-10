@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
-import { BriefMarkdown } from "@fleet-console/markdown/brief";
-import "@fleet-console/markdown/styles.css";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { openConsoleArchive } from "../../../settings/client/settings-door.js";
@@ -17,9 +15,9 @@ import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
 import { CommanderRowGlyphs } from "../commander-tab/commander-row-glyphs.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
+import { CommandBoardCardSheet } from "./command-board-card-sheet.js";
 import {
   COMMAND_BOARD_COLUMNS,
-  COMMAND_BOARD_PRESETS,
   availableCommandBoardMoves,
   createPendingDispatch,
   dispatchBatchDonePrompt,
@@ -137,12 +135,6 @@ const GripGlyph = () => (
   </svg>
 );
 
-const SendGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7" />
-  </svg>
-);
-
 const ExternalGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M6.5 3.5h6v6M12.5 3.5 5.5 10.5M3.5 6.5v6h6" />
@@ -202,6 +194,8 @@ export function CommandBoardStage() {
 
   const [collapsedLanes, setCollapsedLanes] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
+  useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const [pendingDispatches, setPendingDispatches] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
   const [modal, setModal] = useState<ActiveModal | null>(null);
 
@@ -1318,11 +1312,11 @@ export function CommandBoardStage() {
             </div>
           ) : null}
 
-          {/* 카드 상세 · 사령관 지시 중앙 모달 팝업 */}
+          {/* 1층 통합 목표 카드 상세 시트(카드 뒷면) — 보드 영역 내부 슬라이드오버 */}
           {selectedCard && selectedCommodore ? (
             <div
               ref={inspectorModalRef}
-              className="command-board-scrim"
+              className="command-board-sheet-backdrop"
               role="dialog"
               aria-modal="true"
               aria-label={selectedCard.title}
@@ -1333,8 +1327,8 @@ export function CommandBoardStage() {
                 }
               }}
             >
-              <div className="command-board-inspector-modal">
-                <CommandBoardInspector
+              <div className="command-board-sheet-panel command-board-inspector-modal">
+                <CommandBoardCardSheet
                   key={selectedCard.id}
                   item={selectedCard}
                   commodore={selectedCommodore}
@@ -1345,8 +1339,23 @@ export function CommandBoardStage() {
                     setSelectedCardId(null);
                     if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
                   }}
+                  onSelectObjective={(nextId) => {
+                    if (itemMap.has(nextId)) setSelectedCardId(nextId);
+                  }}
                   onDispatch={(text) => handleDispatchCard(selectedCard, text)}
-                  onMoveTo={pendingDispatches.has(selectedCard.id) ? undefined : (to) => triggerMoveIntent(selectedCard.id, to)}
+                  headerAction={pendingDispatches.has(selectedCard.id) ? undefined : (
+                    <MoveStatusMenu
+                      from={selectedCard.column}
+                      open={sheetMoveMenuOpen}
+                      onOpenChange={setSheetMoveMenuOpen}
+                      onSelect={(to) => {
+                        setSheetMoveMenuOpen(false);
+                        setSelectedCardId(null);
+                        triggerMoveIntent(selectedCard.id, to);
+                      }}
+                      variant="inspector"
+                    />
+                  )}
                 />
               </div>
             </div>
@@ -1408,6 +1417,8 @@ export function MobileCommandBoard({
   const [activeTab, setActiveTab] = useState<CommandBoardColumnId>("fresh");
   const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
+  useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
   const [dispatchingIds, setDispatchingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [toast, setToast] = useState<string | null>(null);
@@ -1499,21 +1510,25 @@ export function MobileCommandBoard({
       {activeCard && activeCardCommodore ? (
         <div
           ref={mobileInspectorRef}
-          className="command-board-scrim"
+          className="command-board-sheet-backdrop is-mobile"
           role="dialog"
           aria-modal="true"
           aria-label={activeCard.title}
           onClick={(event) => { if (event.target === event.currentTarget) setSelectedCardId(null); }}
         >
-          <div className="command-board-inspector-modal">
-            <CommandBoardInspector
+          <div className="command-board-sheet-panel command-board-inspector-modal">
+            <CommandBoardCardSheet
               key={activeCard.id}
               item={activeCard}
               commodore={activeCardCommodore}
               tone={toneOf(commodoreAvatarKey(activeCardCommodore.id))}
               language={language}
+              phone
               onClose={() => setSelectedCardId(null)}
               onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(activeCard); } : undefined}
+              onSelectObjective={(nextId) => {
+                if (board.items.some((entry) => entry.id === nextId)) setSelectedCardId(nextId);
+              }}
               onDispatch={async (text) => {
                 setDispatchingIds((prev) => new Set([...prev, activeCard.id]));
                 try {
@@ -2015,256 +2030,6 @@ function InlineQuickAddComposer({
           >
             {t("commandBoard.quickAdd.submit")}
           </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** 카드 상세 & 사령관 지시 팝업 본문(데스크톱·모바일 모달 공용). */
-function CommandBoardInspector({
-  item,
-  commodore,
-  tone,
-  language,
-  autoFocusClose = false,
-  onClose,
-  onOpenObjective,
-  onDispatch,
-  onMoveTo,
-}: {
-  readonly item: CommandBoardCardItem;
-  readonly commodore: CommandBoardCommodore;
-  readonly tone: string;
-  readonly language: "en" | "ko";
-  readonly autoFocusClose?: boolean;
-  readonly onClose: () => void;
-  readonly onOpenObjective?: () => void;
-  readonly onDispatch: (text: string) => Promise<void>;
-  readonly onMoveTo?: (to: CommandBoardColumnId) => void;
-}) {
-  const t = useT();
-  const [draft, setDraft] = useState("");
-  const [pickedPresetId, setPickedPresetId] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const closeRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (autoFocusClose) requestAnimationFrame(() => closeRef.current?.focus());
-  }, [autoFocusClose]);
-
-  const toneStyle = {
-    "--cb-tone-ink": `var(--id-${tone})`,
-    "--cb-tone-body": `var(--mongle-${tone})`,
-  } as CSSProperties;
-
-  const colMeta = COMMAND_BOARD_COLUMNS.find((c) => c.id === item.column);
-  const presets = COMMAND_BOARD_PRESETS[item.column];
-  const missions = item.objective.missions;
-  const doneCount = missions.filter((m) => m.done).length;
-
-  const submit = async () => {
-    const trimmed = draft.trim();
-    if (!trimmed) {
-      setError(t("commandBoard.error.emptyPrompt"));
-      inputRef.current?.focus();
-      return;
-    }
-    if (sending) return;
-    setSending(true);
-    setError(null);
-    try {
-      await onDispatch(trimmed);
-      setDraft("");
-      setPickedPresetId(null);
-    } catch (caught) {
-      const code = caught instanceof Error && caught.message ? caught.message : "failed";
-      setError(t("commandBoard.error.sendFailed", { code }));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void submit();
-    }
-  };
-
-  return (
-    <div className="command-board-inspector" style={toneStyle}>
-      <div className="command-board-inspector-head">
-        <div className="command-board-inspector-head-main">
-          <div className="command-board-inspector-badges">
-            {colMeta ? (
-              <span className="command-board-inspector-col-badge">
-                <span className={`command-board-col-dot is-${colMeta.id}`} aria-hidden="true" />
-                <span>{t(colMeta.labelKey)}</span>
-              </span>
-            ) : null}
-            <span className="command-board-inspector-comm">
-              <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={16} label="" decorative />
-              <span>{commodore.name}</span>
-            </span>
-            {item.due ? (
-              <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
-                {item.due.overdue
-                  ? t("commandBoard.card.overdue", { date: formatShortDueDate(item.due.date) })
-                  : formatShortDueDate(item.due.date)}
-              </span>
-            ) : null}
-          </div>
-          <h3 className="command-board-inspector-title">{item.title}</h3>
-        </div>
-        <button
-          ref={closeRef}
-          type="button"
-          className="command-board-icon-btn is-compact"
-          aria-label={t("commandBoard.inspector.closeAria")}
-          onClick={onClose}
-        >
-          <CloseGlyph />
-        </button>
-      </div>
-
-      <div className="command-board-inspector-scroll">
-        {/* 퀵 점프: 목표·구성원·증거 + 상태 이동 + 지휘관 대화 */}
-        <div className="command-board-inspector-jumps">
-          <div className="command-board-inspector-jumps-left">
-            <CommanderRowGlyphs
-              commodoreId={item.commodoreId}
-              objectiveId={item.id}
-              title={item.title}
-              onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
-            />
-            {onMoveTo ? (
-              <MoveStatusMenu
-                from={item.column}
-                open={moveMenuOpen}
-                onOpenChange={setMoveMenuOpen}
-                onSelect={onMoveTo}
-                variant="inspector"
-              />
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="command-board-link-btn"
-            onClick={() => {
-              if (onOpenObjective) onOpenObjective();
-              else openCommanderConversation(item.commodoreId, item.id);
-            }}
-          >
-            <span>{item.column === "fresh" ? t("commandBoard.card.openStart") : t("commandBoard.card.openChat")}</span>
-            <ExternalGlyph />
-          </button>
-        </div>
-
-        {item.column === "review" && item.reviewNote ? (
-          <div className="command-board-review-pill">
-            <span className="command-board-review-dot" aria-hidden="true" />
-            <span className="command-board-review-text">{item.reviewNote}</span>
-          </div>
-        ) : null}
-
-        {/* 브리핑 */}
-        <div className="command-board-inspector-sec">
-          <div className="command-board-inspector-sec-title">{t("commandBoard.inspector.brief")}</div>
-          {item.note ? (
-            <BriefMarkdown text={item.note} className="command-board-inspector-brief" />
-          ) : (
-            <p className="command-board-inspector-brief is-empty">
-              {t("commandBoard.inspector.noBrief")}
-            </p>
-          )}
-        </div>
-
-        {/* 임무 체크리스트 */}
-        {missions.length > 0 ? (
-          <div className="command-board-inspector-sec">
-            <div className="command-board-inspector-sec-title">
-              {t("commandBoard.inspector.missions", { done: doneCount, total: missions.length })}
-            </div>
-            <ul className="command-board-inspector-missions">
-              {missions.map((mission) => (
-                <li key={mission.id} className={`command-board-inspector-mission${mission.done ? " is-done" : ""}`}>
-                  <span className="command-board-inspector-mission-dot" aria-hidden="true">
-                    {mission.done ? <CheckMarkGlyph /> : null}
-                  </span>
-                  <span>{mission.text}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-
-        {/* 사령관 지시 컴포저 */}
-        <div className="command-board-inspector-composer-sec">
-          <div className="command-board-tray-who">
-            <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={16} label="" decorative />
-            <span>{t("commandBoard.card.instructHeading", { name: commodore.name })}</span>
-            <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
-          </div>
-
-          <div className="command-board-presets" role="group" aria-label={t("commandBoard.card.presetsAria")}>
-            {presets.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={`command-board-preset-chip${pickedPresetId === preset.id ? " is-picked" : ""}`}
-                onClick={() => {
-                  const text = t(preset.promptKey);
-                  setPickedPresetId(preset.id);
-                  setDraft(text);
-                  setError(null);
-                  requestAnimationFrame(() => {
-                    const el = inputRef.current;
-                    if (!el) return;
-                    el.focus();
-                    el.setSelectionRange(text.length, text.length);
-                  });
-                }}
-              >
-                {t(preset.labelKey)}
-              </button>
-            ))}
-          </div>
-
-          <div className="command-board-composer">
-            <span className="command-board-ref-chip">@{item.title}</span>
-            <div className="command-board-composer-row">
-              <textarea
-                ref={inputRef}
-                rows={3}
-                className="command-board-textarea"
-                value={draft}
-                disabled={sending}
-                placeholder={t("commandBoard.card.promptPlaceholder")}
-                aria-label={t("commandBoard.card.promptAria", { name: commodore.name })}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  if (error) setError(null);
-                }}
-                onKeyDown={handleKeyDown}
-              />
-              <button
-                type="button"
-                className="command-board-send-btn"
-                disabled={sending || !draft.trim()}
-                aria-label={t("commandBoard.card.sendAria", { name: commodore.name })}
-                title={t("commandBoard.card.sendAria", { name: commodore.name })}
-                onClick={() => { void submit(); }}
-              >
-                <SendGlyph />
-              </button>
-            </div>
-          </div>
-
-          {error ? <p className="command-board-error" role="alert">{error}</p> : null}
         </div>
       </div>
     </div>
