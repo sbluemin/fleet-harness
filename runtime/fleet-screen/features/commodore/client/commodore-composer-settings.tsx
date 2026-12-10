@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
@@ -62,7 +62,9 @@ type HeightChange = "section" | "content";
 interface SettingsPopoverPlacement {
   readonly left: number;
   readonly width: number;
-  readonly bottom: number;
+  /** 입력창 위 줄에서는 위로 열려 아래 끝(bottom)을, 레일에서는 왼쪽으로 열려 위 끝(top)을 준다. */
+  readonly bottom?: number;
+  readonly top?: number;
   readonly maxHeight: number;
   readonly nub: number;
 }
@@ -101,13 +103,42 @@ function placeSettingsPopover(chips: HTMLElement, chip: HTMLElement, panel: HTML
   return { left, width, bottom: area.height - edge, maxHeight, nub };
 }
 
+/** 레일 플라이아웃과 같은 규칙 — 누른 칩 높이에 서되, 레일 높이 안에서 최소 이만큼은 보이도록 위로 당긴다. */
+const RAIL_POPOVER_MIN = 360;
+const RAIL_POPOVER_GAP = 10;
+
+/**
+ * 레일 자리(데스크톱 컨텍스트 레일의 세로 묶음) — 팝오버는 레일 왼쪽, 누른 칩 높이에 뜬다. 레일 상자(머리 아래 ~ 입력 독 위) 안에서
+ * 아래로 넘치지 않게 위로 당기고, 대화 칸 왼쪽 여백 안에서 폭을 정한다. 꼬리는 두지 않는다(레일의 다른 플라이아웃과 같다).
+ */
+function placeRailSettingsPopover(chips: HTMLElement, chip: HTMLElement, panel: HTMLElement | null): SettingsPopoverPlacement {
+  const area = getConsoleAreaRect(getOwnerWindow(chips));
+  const origin = getFixedOrigin(panel ?? chips);
+  const rail = (chips.closest(".context-rail-overlay") ?? chips).getBoundingClientRect();
+  const conv = (chips.closest(".conversation-main") ?? chips.closest(".objectives-commodore-conversation") ?? chips.parentElement ?? chips).getBoundingClientRect();
+  const chipR = chip.getBoundingClientRect();
+  const right = rail.left - RAIL_POPOVER_GAP;
+  const width = Math.max(0, Math.min(POPOVER_MAX_WIDTH, right - Math.max(conv.left, area.left) - VIEWPORT_MARGIN));
+  const left = Math.max(VIEWPORT_MARGIN, right - width - origin.x);
+  const floor = Math.min(rail.bottom, area.bottom - VIEWPORT_MARGIN);
+  const ceiling = Math.max(rail.top, area.top + VIEWPORT_MARGIN);
+  const minHeight = Math.min(RAIL_POPOVER_MIN, floor - ceiling);
+  const top = Math.max(ceiling, Math.min(chipR.top, floor - minHeight));
+  return { left, width, top: top - origin.y, maxHeight: Math.max(120, floor - top), nub: 0 };
+}
+
 /* ── 칩 줄 + 칩 앵커 팝오버 ── */
 
-export function CommodoreComposerSettings({ t, commodoreId, view, disabled = false, onFail, onClear, onOpenChange }: {
+export function CommodoreComposerSettings({ t, commodoreId, view, disabled = false, rail = false, onFail, onClear, onOpenChange }: {
   readonly t: T;
   readonly commodoreId: string;
   readonly view: CommodoreView;
   readonly disabled?: boolean;
+  /**
+   * 데스크톱 컨텍스트 레일의 세로 묶음(B안)으로 선다 — 58px 캡슐 안에 세 칸이 디바이더로 나뉘어 세로로 쌓이고, 칸마다 공급자 표식과 짧은 낱말이 선다.
+   * 모델·강도 전체는 마우스를 올리거나 키보드 초점이 들면 레일 왼쪽 말풍선이 말한다. 팝오버는 레일 왼쪽으로 열린다. 거짓이면 입력창 위 줄(폰)이다.
+   */
+  readonly rail?: boolean;
   readonly onFail: (error: unknown) => void;
   readonly onClear: () => void;
   readonly onOpenChange?: (open: boolean) => void;
@@ -133,7 +164,10 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   const pool = useRoutingPoolData(launchRoster, t);
   const labels = launchLabels(t);
 
-  const chipIndicator = useSlidingIndicator(chipsRef, open !== null && !closing ? `[data-section="${open}"]` : null, `${open ?? ""}:${commodoreDisplayKey(state)}:${theaterCount}`);
+  const chipIndicator = useSlidingIndicator(chipsRef, !rail && open !== null && !closing ? `[data-section="${open}"]` : null, `${open ?? ""}:${commodoreDisplayKey(state)}:${theaterCount}`);
+  const place = rail ? placeRailSettingsPopover : placeSettingsPopover;
+  // 레일 칩의 이름표 말풍선 — 레일 스크롤 상자 밖(팝업 층)에 그려 상자에 잘리지 않는다. 열린 칩·누른 직후에는 말하지 않는다.
+  const [railTip, setRailTip] = useState<CommodoreComposerSettingsSection | null>(null);
 
   useEffect(() => {
     onOpenChange?.(open !== null && !closing);
@@ -169,8 +203,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     const chips = chipsRef.current;
     const chip = chipRefs.current.get(section);
     if (!chips || !chip) return;
-    setPlacement(placeSettingsPopover(chips, chip, panelRef.current));
-  }, []);
+    setPlacement(place(chips, chip, panelRef.current));
+  }, [place]);
 
   // 열려 있는 동안 창 크기·대화 폭·칩 너비 변화에 맞춰 팝오버 위치와 꼬리를 따라잡는다.
   useLayoutEffect(() => {
@@ -182,8 +216,8 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       const chips = chipsRef.current;
       const chip = chipRefs.current.get(open);
       if (chips && chip) {
-        const next = placeSettingsPopover(chips, chip, panelRef.current);
-        const key = `${next.left},${next.width},${next.bottom},${next.maxHeight},${next.nub}`;
+        const next = place(chips, chip, panelRef.current);
+        const key = `${next.left},${next.width},${next.bottom},${next.top},${next.maxHeight},${next.nub}`;
         if (key !== last) {
           last = key;
           setPlacement(next);
@@ -193,7 +227,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     };
     frame = window.requestAnimationFrame(track);
     return () => window.cancelAnimationFrame(frame);
-  }, [open, syncPlacement]);
+  }, [open, syncPlacement, place]);
 
   const close = useCallback((refocus: boolean) => {
     if (open === null || closingRef.current) return;
@@ -379,10 +413,13 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       }
     }
     if (open === null || closing) return;
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
+    // 레일의 세로 묶음은 ↑/↓ 로도 칸을 옮긴다.
+    const forward = event.key === "ArrowRight" || (rail && event.key === "ArrowDown");
+    const backward = event.key === "ArrowLeft" || (rail && event.key === "ArrowUp");
+    if (!forward && !backward && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
     const at = SECTIONS.indexOf(open);
-    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? SECTIONS.length - 1 : (at + (event.key === "ArrowRight" ? 1 : SECTIONS.length - 1)) % SECTIONS.length;
+    const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? SECTIONS.length - 1 : (at + (forward ? 1 : SECTIONS.length - 1)) % SECTIONS.length;
     const next = SECTIONS[nextIndex]!;
     setPopoverSlide(next !== open);
     setOpen(next);
@@ -424,54 +461,92 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       ref={(element) => { if (element) chipRefs.current.set(section, element); else chipRefs.current.delete(section); }}
       type="button"
       data-section={section}
-      data-tip={tip ?? undefined}
+      data-tip={rail ? undefined : tip ?? undefined}
       className={`commodore-composer-chip${section === "theaters" ? "" : " is-role"}`}
       aria-expanded={open === section && !closing}
       aria-controls={open === section ? panelId : undefined}
       aria-label={aria}
       disabled={disabled}
-      onClick={() => toggle(section)}
+      onClick={() => { setRailTip(null); toggle(section); }}
+      {...(rail ? {
+        onPointerEnter: (event: ReactPointerEvent<HTMLButtonElement>) => { if (event.pointerType !== "touch") setRailTip(section); },
+        onPointerLeave: () => setRailTip((current) => current === section ? null : current),
+        onFocus: (event: ReactFocusEvent<HTMLButtonElement>) => { if (event.currentTarget.matches(":focus-visible")) setRailTip(section); },
+        onBlur: () => setRailTip((current) => current === section ? null : current),
+      } : {})}
     >{body}</button>
   );
   const coordinateTitle = (display: ReturnType<typeof modelCoordinateDisplay>) => display.title;
+  const commodoreAria = `${t("commodore.settings.model")}: ${coordinateTitle(commodoreDisplay)}`;
+  const commanderAria = `${t("commodore.settings.commander")}: ${judgment ? commanderWord : coordinateTitle(commanderDisplay)}`;
+  const theatersAria = `${ct("theaterInbox.theaters.page")} ${theaterCount}`;
+  const railTipText = railTip === "commodore" ? coordinateTitle(commodoreDisplay)
+    : railTip === "commander" ? (judgment ? t("commodore.settings.commanderJudgmentHint") : coordinateTitle(commanderDisplay))
+      : railTip === "theaters" ? String(theaterCount) : "";
+  const railChips = rail ? (
+    <div ref={chipsRef} className={`commodore-composer-chips is-rail${open !== null && !closing ? " is-open" : ""}`} role="group" aria-label={t("commodore.composerSettings.region", { name })} onKeyDown={onChipKeyDown}>
+      {chip("commodore", commodoreAria, null, (
+        <RailCoordinate role="commodore" display={commodoreDisplay} warning={commodoreWarning} />
+      ))}
+      <hr className="commodore-composer-chips-div" aria-hidden="true" />
+      {chip("commander", commanderAria, null, judgment ? (
+        <RailCoordinate role="commander" judgmentWord={commanderWord} warning={commanderWarning} />
+      ) : (
+        <RailCoordinate role="commander" display={commanderDisplay} warning={commanderWarning} />
+      ))}
+      <hr className="commodore-composer-chips-div" aria-hidden="true" />
+      {chip("theaters", theatersAria, null, (
+        <>
+          <span className="commodore-composer-chip-mark">
+            <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
+            <span className="commodore-composer-chip-count">{theaterCount}</span>
+          </span>
+          <span className="commodore-composer-chip-word" aria-hidden="true">{ct("theaterInbox.theaters.page")}</span>
+        </>
+      ))}
+    </div>
+  ) : null;
   return (
     <>
-      <div ref={chipsRef} className={`commodore-composer-chips${open !== null && !closing ? " is-open" : ""}${tipMuted ? " is-tip-muted" : ""}`} role="group" aria-label={t("commodore.composerSettings.region", { name })} onKeyDown={onChipKeyDown}>
+      {rail ? railChips : <div ref={chipsRef} className={`commodore-composer-chips${open !== null && !closing ? " is-open" : ""}${tipMuted ? " is-tip-muted" : ""}`} role="group" aria-label={t("commodore.composerSettings.region", { name })} onKeyDown={onChipKeyDown}>
         <span
           className={`commodore-composer-chip-ind${open !== null && !closing ? " is-open" : ""}${chipIndicator?.placed ? " is-placed" : ""}`}
           style={chipIndicator ? { left: chipIndicator.left, width: chipIndicator.width } : undefined}
           aria-hidden="true"
         />
-        {chip("commodore", `${t("commodore.settings.model")}: ${coordinateTitle(commodoreDisplay)}`, null, (
+        {chip("commodore", commodoreAria, null, (
           <RoleCoordinate role="commodore" display={commodoreDisplay} warning={commodoreWarning} />
         ))}
-        {chip("commander", `${t("commodore.settings.commander")}: ${judgment ? commanderWord : coordinateTitle(commanderDisplay)}`, null, judgment ? (
+        {chip("commander", commanderAria, null, judgment ? (
           <RoleCoordinate role="commander" judgmentWord={commanderWord} warning={commanderWarning} />
         ) : (
           <RoleCoordinate role="commander" display={commanderDisplay} warning={commanderWarning} />
         ))}
-        {chip("theaters", `${ct("theaterInbox.theaters.page")} ${theaterCount}`, ct("theaterInbox.theaters.page"), (
+        {chip("theaters", theatersAria, ct("theaterInbox.theaters.page"), (
           <>
             <svg className="commodore-composer-chip-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h4l1.2 1.4h5.8v6.6h-11z" /></svg>
             <span className="commodore-composer-chip-count">{theaterCount}</span>
           </>
         ))}
-      </div>
+      </div>}
+      {rail && railTip !== null && open === null ? (
+        <RailChipTip anchor={chipRefs.current.get(railTip) ?? null} title={tabLabel(railTip)} detail={railTipText} />
+      ) : null}
       <PopupPortal open={open !== null} layerId={layerId} mode="modal">
         {open !== null ? (
           <div
             ref={panelRef}
             id={panelId}
-            className={`commodore-settings-popover${popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
+            className={`commodore-settings-popover${rail ? " is-rail" : ""}${popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
             role="dialog"
             aria-labelledby={titleId}
             onKeyDown={onPanelKeyDown}
             style={placement === null ? { visibility: "hidden" } : {
               left: placement.left,
               width: placement.width,
-              bottom: placement.bottom,
+              ...(placement.top !== undefined ? { top: placement.top } : { bottom: placement.bottom }),
               maxHeight: placement.maxHeight,
-              transformOrigin: `${placement.nub}px calc(100% + ${POPOVER_GAP}px)`,
+              transformOrigin: rail ? `calc(100% + ${RAIL_POPOVER_GAP}px) 24px` : `${placement.nub}px calc(100% + ${POPOVER_GAP}px)`,
             }}
           >
           <div className="commodore-settings-popover-clip">
@@ -523,11 +598,13 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
               ) : null}
             </div></div>
           </div>
-          <span
-            className="commodore-settings-popover-nub"
-            style={placement ? { left: placement.nub } : undefined}
-            aria-hidden="true"
-          />
+          {rail ? null : (
+            <span
+              className="commodore-settings-popover-nub"
+              style={placement ? { left: placement.nub } : undefined}
+              aria-hidden="true"
+            />
+          )}
           </div>
         ) : null}
       </PopupPortal>
@@ -581,6 +658,53 @@ function RoleCoordinate({ role, display, judgmentWord, warning }: {
         </span>
       </span>
     </>
+  );
+}
+
+/**
+ * 레일 칸의 몸 — 공급자 아이콘(라우팅이면 라우팅 글리프) 귀퉁이에 역할 표식, 그 아래 짧은 낱말(모델 이름·「라우팅」) 한 줄.
+ * 강도와 전체 좌표는 칸의 접근 이름과 레일 왼쪽 말풍선이 말한다.
+ */
+function RailCoordinate({ role, display, judgmentWord, warning }: {
+  readonly role: "commodore" | "commander";
+  readonly display?: ReturnType<typeof modelCoordinateDisplay>;
+  readonly judgmentWord?: string;
+  readonly warning: boolean;
+}) {
+  const removed = display?.struck && display.removedProvider ? display.removedProvider : null;
+  return (
+    <>
+      <span className="commodore-composer-chip-mark">
+        {display ? <ProviderMark provider={removed ? null : display.provider} /> : <CommodoreJudgmentMark />}
+        <CommodoreRoleInsignia role={role} className="commodore-composer-chip-insignia" />
+        {warning ? <span className="commodore-composer-chips-warn" aria-hidden="true" /> : null}
+      </span>
+      <span className={`commodore-composer-chip-word${display?.struck ? " is-off" : ""}`} aria-hidden="true">{display ? display.words.model : judgmentWord}</span>
+    </>
+  );
+}
+
+/** 레일 칸의 이름표 말풍선 — 칸 왼쪽, 칸 높이에 선다. 팝업 층에 그려 레일 스크롤 상자에 잘리지 않는다. */
+function RailChipTip({ anchor, title, detail }: { readonly anchor: HTMLElement | null; readonly title: string; readonly detail: string }) {
+  const tipRef = useRef<HTMLDivElement | null>(null);
+  const layerId = usePopupLayerId();
+  useLayoutEffect(() => {
+    const element = tipRef.current;
+    if (!element || !anchor?.isConnected) return;
+    const origin = getFixedOrigin(element);
+    const rail = (anchor.closest(".context-rail-overlay") ?? anchor).getBoundingClientRect();
+    const rect = anchor.getBoundingClientRect();
+    element.style.left = `${Math.round(rail.left - RAIL_POPOVER_GAP - element.offsetWidth - origin.x)}px`;
+    element.style.top = `${Math.round(rect.top + 6 - origin.y)}px`;
+  }, [anchor, title, detail]);
+  if (!anchor) return null;
+  return (
+    <PopupPortal open layerId={layerId} mode="passive">
+      <div ref={tipRef} className="commodore-rail-tip" aria-hidden="true">
+        <strong>{title}</strong>
+        {detail ? <span>{detail}</span> : null}
+      </div>
+    </PopupPortal>
   );
 }
 

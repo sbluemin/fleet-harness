@@ -750,8 +750,10 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         </ComposerMenu>
       ) : null}
       {panel !== null ? <div className="group-composer-panel">{panel}</div> : null}
+      {/* 데스크톱은 동작 줄(제안·안내)이 입력 캡슐과 한 몸(입력 셸의 위 칸)이다 — CLI 상태 줄은 셸 위에 서서 두 칸 사이를 가르지 않는다. */}
+      {!phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       {suggest || topEntries || workingLine ? (
-        <div className={`group-composer-top${workingLine ? " is-unified" : ""}`}>
+        <div className={`group-composer-top${workingLine ? " is-unified" : ""}${!phone && suggest && !topEntries && !workingLine ? " is-shell" : ""}`}>
           {workingLine}
           {suggest ? (
             <div className="group-composer-suggest">
@@ -787,7 +789,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
           {topEntries ? <div className="group-composer-top-summary">{topEntries}</div> : null}
         </div>
       ) : null}
-      {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
+      {phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
         className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
         onDragOver={attachmentInput.onDragOver}

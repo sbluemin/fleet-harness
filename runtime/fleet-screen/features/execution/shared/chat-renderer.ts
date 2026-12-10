@@ -169,13 +169,19 @@ export interface AgentConversationProps {
    * so only what the person presses moves the conversation.
    */
   readonly decision?: { readonly line: ReactNode; readonly card: ReactNode } | null;
+  /**
+   * The surface's composer seats `decision` itself, joined to its capsule as one composer shell (desktop). The conversation then
+   * draws neither part; it only ends the log at the dock's top edge while a decision waits and lets the decision take the place of the
+   * working line. Phones ignore it.
+   */
+  readonly decisionInComposer?: boolean;
   /** Optional domain-owned inline content and footer; omitted parts keep the standard message renderer. */
   readonly messageContent?: (entry: Extract<GroupTimelineEntry, { kind: "message" }>) => { readonly body?: ReactNode; readonly footer?: ReactNode } | undefined;
   /** Below the working line — the plugin's own composer, or a way back. */
   readonly composer?: ReactNode;
   /** Seat the working line as one row directly above the composer. Omitted on read-only records. */
   readonly inlineWorking?: boolean;
-  /** Opt this desktop conversation into the host's plugin summaries (the quota ring) at the right end of the row above the composer. Omitted on read-only records. */
+  /** Opt this conversation into the host's plugin summaries (the quota ring) in the row above the composer. Desktop conversations seat them at the bottom of the context rail instead, so the row never shows them there. Omitted on read-only records. */
   readonly composerTopEntries?: boolean;
   /**
    * Content seated at the left end of the row above the composer (the Commodore conversation's settings). When present, the row

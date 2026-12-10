@@ -24,7 +24,6 @@ import { isGroupConversationRoot, useGroupClusters, useGroupConversationStatus, 
 import { frameCommanderLedger, isCommanderLedgerChosen, setCommanderLedger, subscribeCommanderLedger, useCommanderLedgerChosen } from "./commander-ledger.js";
 import { DecisionCard, UseRequestGroupCard } from "./group-cards.js";
 import { fillGroupComposerDraft, GroupComposer } from "./group-composer.js";
-import { ComposerTopEntries } from "../composer-top-entries.js";
 import { CommanderFlowConversation } from "./commander-flow.js";
 import { GroupLedgerFrame } from "./group-conversation.js";
 import { getGroupT } from "./group-chat-i18n.js";
@@ -169,8 +168,6 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
   const conversation = clusters.find((cluster) => cluster.conversation?.objectiveId === root.id)?.conversation;
   const renderGraph = conversation?.renderMissionGraph;
   const openUIOpen = conversation?.openUIOpen;
-  // 보드 동작이 있는 일반 Objective도 있다. 목표 플러그인이 명시한 기록 여부만 요약 슬롯의 근거다.
-  const recordedObjective = conversation?.recordedObjective === true;
   // 답이 받아들여진 요청은 보드가 요청을 걷기 전에도 카드를 내린다. 답은 보드가 결정으로 남긴 대화 줄로 그 시각 자리에 선다.
   const [answered, setAnswered] = React.useState<readonly string[]>([]);
   React.useEffect(() => setAnswered([]), [root.id]);
@@ -219,7 +216,6 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
       snapshot={snapshot}
       actions={actions}
       language={language}
-      topEntries={recordedObjective && !phone ? <ComposerTopEntries /> : null}
       cliFailure={snapshot.cliFailure ?? null}
       onStopOne={stopOne}
     />
@@ -253,7 +249,7 @@ function StandInComposer({ rootId, language }: { readonly rootId: string; readon
   const actions = useGroupConversationActions(rootId);
   const conversation = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === rootId)?.conversation;
   return <div ref={dockRef} className="group-standin-dock">
-    <GroupComposer rootObjectiveId={rootId} snapshot={snapshot} actions={actions} language={language} topEntries={conversation?.recordedObjective ? <ComposerTopEntries /> : null} onStopOne={stopOne} />
+    <GroupComposer rootObjectiveId={rootId} snapshot={snapshot} actions={actions} language={language} onStopOne={stopOne} />
   </div>;
 }
 

@@ -549,7 +549,7 @@
   display: none;
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser) {
+.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser, .is-group) {
   display: none;
 }
 
@@ -562,27 +562,22 @@
   top: calc(var(--conversation-top-row, 4px) + 38px - var(--context-rail-pad, 4px));
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top]::before,
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-bottom]::after {
-  background: none;
-}
-
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top] .context-rail-stack {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
-}
-
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-bottom] .context-rail-stack {
-  -webkit-mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
-  mask-image: linear-gradient(to top, transparent 0, #000 18px, #000 100%);
-}
-
-.the-world-root .the-world-real-chat-host .context-rail-overlay[data-fade-top][data-fade-bottom] .context-rail-stack {
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-}
+/* 레일 넘침 페이드는 콘솔 공용 규칙(context-rail.css)이 이미 스크롤 상자 mask로 한다 — 유리 위에 색 띠를 덧칠하지 않으므로 서랍이 덮어쓸 것이 없다. */
 
 .the-world-root .the-world-real-chat-host .context-rail-divider {
+  border-top-color: var(--world-hud-sep, var(--wdc-border-subtle));
+}
+
+/* 레일의 사령관 설정 묶음(세로 칩 캡슐)도 레일 칩과 같은 유리 칩 재질이다. */
+.the-world-root .the-world-real-chat-host .commodore-composer-chips.is-rail {
+  border-color: var(--wdc-border-subtle);
+  background: var(--world-drawer-rail-chip-bg);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
+}
+.the-world-root .the-world-real-chat-host .commodore-composer-chips-div,
+.the-world-root .the-world-real-chat-host .quota-toolbar-summary__divider {
   border-top-color: var(--world-hud-sep, var(--wdc-border-subtle));
 }
 
@@ -1182,34 +1177,6 @@
 .the-world-root .the-world-real-chat-host .group-chat-bubble .markdown-body :is(th, td) {
   padding: 5px 7px;
   overflow-wrap: anywhere;
-}
-
-/* #1: 1280 서랍에서 모델·라우팅 칩 열림 시 [📁] 폴더 칩과 우측 쿼터 링의 물리적 겹침 방지 */
-.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start {
-  grid-template-columns: minmax(0, max-content) minmax(0, auto) minmax(0, 1fr);
-  column-gap: var(--space-2);
-}
-
-.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start > .conversation-composer-top-start,
-.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start > .conversation-composer-top-end {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-}
-
-.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start .commodore-composer-chips {
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start .commodore-composer-chips::-webkit-scrollbar {
-  display: none;
-}
-
-.the-world-root .the-world-real-chat-host .conversation-composer-top.has-start .commodore-composer-chip .commodore-composer-chip-value {
-  max-width: 96px;
 }
 
 /* U1: 단체방 서랍 헤더 '⋯' 더 보기 메뉴(삭제 버튼 격리) */
@@ -1843,4 +1810,70 @@
   .the-world-root .the-world-real-chat-host .group-ledger-head {
     border: 1px solid ButtonText;
   }
+}
+
+/* ── 입력 셸(데스크톱 결정 칸 · 목표 동작 줄, 결정 e1886be7) ─────────────────
+   셸은 캡슐과 한 몸이라 면은 캡슐의 유리(--surface-capsule = --wdc-glass) 하나뿐이다. 그 안의 배지·알약은 위 유리 칩·알약 규칙 대신 글자 단추로 선다 —
+   주 처리만 굵은 글자와 옅은 유리 칩 면, 상태 신호(질문·검토·두 번 누름)는 잉크로만 말한다. 위 규칙보다 구체적으로 덮는다. */
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell .commodore-decision-kind,
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell .commodore-decision-kind:is(.is-ask, .is-criteria, .is-review) {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell :is(.commodore-decision-quick, .group-card-send),
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell .group-card-send.is-quiet {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  color: var(--wdc-ink);
+}
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell :is(.commodore-decision-quick.is-primary, .group-card-send:not(.is-quiet)),
+.the-world-root[data-sky-phase] .the-world-drawer .the-world-real-chat-host .commodore-decision-shell .commodore-decision-quick.is-primary {
+  border-color: transparent;
+  background: var(--wdc-chip);
+  color: var(--wdc-ink-strong);
+  font-weight: var(--weight-bold);
+}
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell :is(.commodore-decision-quick, .group-card-send):hover:not(:disabled),
+.the-world-root .the-world-drawer .the-world-real-chat-host .commodore-decision-shell .group-card-send.is-quiet:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+}
+.the-world-root .the-world-real-chat-host .group-composer-top.is-shell .group-composer-action:not(.is-armed):not(.is-review),
+.the-world-root .the-world-real-chat-host .group-composer-top.is-shell .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review) {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+  color: var(--wdc-ink);
+  font-weight: var(--weight-medium);
+}
+.the-world-root .the-world-real-chat-host .group-composer-top.is-shell .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review) {
+  background: var(--wdc-chip);
+  color: var(--wdc-ink-strong);
+  font-weight: var(--weight-bold);
+}
+.the-world-root .the-world-real-chat-host .group-composer-top.is-shell .group-composer-action:not(.is-armed):not(.is-review):not([aria-disabled="true"]):is(:hover, :focus-visible, :active),
+.the-world-root .the-world-real-chat-host .group-composer-top.is-shell .group-composer-action:is(.is-primary, [aria-pressed="true"]):not(.is-armed):not(.is-review):not([aria-disabled="true"]):is(:hover, :focus-visible, :active) {
+  border-color: transparent;
+  background: var(--wdc-chip-hover);
+  color: var(--wdc-ink-strong);
+  box-shadow: none;
+}
+
+/* 셸의 면·테두리는 더 월드 캡슐(the-world.css `.fc-composer-capsule` — --world-read-field·--world-read-border)과 같다. 캡슐에 초점이 들면
+   셸 전체 테두리가 함께 호박빛으로 바뀌고, 캡슐에만 서는 바깥 고리는 셸을 가르지 않게 걷는다. 둘 사이 헤어라인은 그대로다. */
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) {
+  border-color: var(--world-read-border, var(--wdc-border));
+  background: var(--world-read-field, var(--wdc-field));
+  box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--wdc-highlight));
+}
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell):has(+ .fc-composer-capsule:focus-within) {
+  border-color: color-mix(in oklab, var(--world-ink-amber, var(--wdc-ink-amber)) 64%, var(--world-read-border, var(--wdc-border)));
+}
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) + .fc-composer-capsule,
+:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host :is(.commodore-decision-shell, .group-composer-top.is-shell) + .fc-composer-capsule:focus-within {
+  border-top-color: var(--world-read-border-subtle, var(--wdc-border-subtle));
+  box-shadow: none;
 }

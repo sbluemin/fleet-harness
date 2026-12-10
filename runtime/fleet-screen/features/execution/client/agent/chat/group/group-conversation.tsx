@@ -133,6 +133,11 @@ export interface GroupConversationProps {
    * 지금처럼 결정 줄이 독의 한 줄로 서고, 펼친 내용은 그 위 독 흐름에 선다.
    */
   readonly decision?: { readonly line: React.ReactNode; readonly card: React.ReactNode } | null;
+  /**
+   * 데스크톱 — 표면의 입력창이 `decision`을 캡슐과 한 몸(입력 셸)으로 직접 세운다. 이 대화는 조각을 그리지 않고, 결정이 기다리는 동안
+   * 기록을 독 윗선에서 끝내며(`data-decision-row`) 진행 줄 자리를 결정에 내준다. 폰은 이 값을 읽지 않는다.
+   */
+  readonly decisionInComposer?: boolean;
   /** 컴퓨터를 지금 조작하는 참여자 — 진행 줄의 그 사람 뒤에 「· 컴퓨터 사용」 꼬리가 붙는다. */
   readonly computerActor?: string | null;
   /** 일하는 사령관이 지금 하는 일의 계열 — 진행 줄의 사령관 이름 뒤 낱말이 된다. Objective 참여자는 세션에서 읽는다. */
@@ -169,7 +174,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -1093,7 +1098,14 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   // 설정 칩·쿼터 링이 다시 그려지지 않는다. 폰은 이 줄에 설정·요약이 없어 지금처럼 결정 줄이 독의 한 줄이다.
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
   const dockLayout = useViewMode().effective;
-  const decisionInTop = decision !== null && !renderComposerWithWorking && inlineWorking && dockLayout !== "mobile";
+  const desktopDock = dockLayout !== "mobile";
+  // 데스크톱은 결정을 입력 셸(입력창이 캡슐과 한 몸으로 세운다) 안에 둔다 — 이 칸은 그리지 않고 진행 줄 자리만 내준다.
+  const decisionInShell = decision !== null && decisionInComposer && desktopDock;
+  const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking && desktopDock;
+  // 데스크톱 쿼터 링은 컨텍스트 레일 맨 아래에 선다 — 입력창 위 줄에는 세우지 않는다(폰은 원래 이 줄에 요약을 세우지 않는다).
+  const topEntriesHere = composerTopEntries && !desktopDock;
+  // 데스크톱 진행 줄은 일하는 이가 있을 때만 선다 — 쉬는 동안 입력창 위에 빈 높이를 남기지 않는다. 결정이 기다리면 결정이 먼저다.
+  const topRowHere = !desktopDock || composerLead !== null || snapshot.working.length > 0;
 
   const renderItemAt = (index: number): React.ReactNode => {
     const item = items[index]!;
@@ -1196,7 +1208,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   };
 
   return (
-    <div ref={chatRef} className="group-chat" data-decision-row={decisionInTop ? "" : undefined} style={accent} onClick={onCodeCopyClick} onKeyDown={handleChatKeyDown}>
+    <div ref={chatRef} className="group-chat" data-decision-row={decisionInTop || decisionInShell ? "" : undefined} style={accent} onClick={onCodeCopyClick} onKeyDown={handleChatKeyDown}>
       <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
       <div
         ref={logRef}
@@ -1371,14 +1383,16 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           exitFindExpanded(logRef.current);
         }}
       >
-        {decision && !decisionInTop ? decision.card : null}
-        {decision && !decisionInTop ? decision.line : null}
+        {decision && !decisionInTop && !decisionInShell ? decision.card : null}
+        {decision && !decisionInTop && !decisionInShell ? decision.line : null}
         {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
-          {decision && !decisionInTop
-            ? <ComposerTopEntries start={composerLead} omitEntries={!(inlineWorking && composerTopEntries)} />
-            : inlineWorking
-              ? <ComposerTopEntries leading={decision ? <div className="group-chat-decision">{decision.card}{decision.line}</div> : workingLine} start={composerLead} omitEntries={!composerTopEntries} decision={decision !== null} />
-              : workingLine}
+          {decisionInShell
+            ? null
+            : decision && !decisionInTop
+              ? <ComposerTopEntries start={composerLead} omitEntries={!(inlineWorking && topEntriesHere)} />
+              : inlineWorking
+                ? (decision || topRowHere ? <ComposerTopEntries leading={decision ? <div className="group-chat-decision">{decision.card}{decision.line}</div> : workingLine} start={composerLead} omitEntries={!topEntriesHere} decision={decision !== null} /> : null)
+                : workingLine}
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
           {renderedComposer ? <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>{renderedComposer}</div> : null}
         </>}

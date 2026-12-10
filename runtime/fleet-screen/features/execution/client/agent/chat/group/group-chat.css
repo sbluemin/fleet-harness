@@ -924,6 +924,36 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
   .group-chat-dock > .conversation-composer-top.has-decision > :not(.conversation-composer-top-center, .group-chat-decision) { transition: none; }
 }
 
+/* 데스크톱 목표 대화의 동작 줄(제안·안내) — 입력 캡슐과 한 몸인 입력 셸의 위 칸이다(결정 e1886be7, 사령관 대화의 결정 칸과 같은 표현).
+   캡슐과 같은 면·테두리를 쓰고 둘 사이는 캡슐 윗변 헤어라인 하나뿐이다. 알약은 글자 단추로 낮추고(주행동만 굵은 글자와 옅은 면, 상태 신호는 잉크로만),
+   동작·두 번 누름·접근 이름은 그대로다. 셸의 면은 캡슐 자신의 면이라 독 뒤 띠가 아니다(#3026·#3041). 셸의 일부라 위로 읽는 동안에도 비켜나지 않는다. */
+.group-composer-top.is-shell {
+  min-height: 0;
+  padding: 3px 10px 3px 12px;
+  border: 1px solid var(--surface-capsule-rim);
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  background: var(--surface-capsule);
+  transition: border-color var(--duration-fast);
+}
+.group-composer-top.is-shell:has(+ .fc-composer-capsule:focus-within) { border-color: var(--hairline-strong); }
+.group-composer-top.is-shell + .fc-composer-capsule { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--hairline); }
+.group-composer-top.is-shell > .group-composer-suggest { flex: 1 1 auto; min-height: 36px; padding: 0; }
+.group-composer-top.is-shell .group-composer-action,
+.group-composer-top.is-shell .group-composer-action:not([aria-disabled="true"]):is(:hover, :focus-visible, :active) {
+  height: 26px; padding: 0 8px; border-color: transparent; border-radius: var(--radius-xs); box-shadow: none; transform: none;
+}
+.group-composer-top.is-shell .group-composer-action { background: none; color: var(--text-secondary); }
+.group-composer-top.is-shell .group-composer-action:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash-hover); color: var(--text-primary); }
+.group-composer-top.is-shell .group-composer-action:is(.is-primary, [aria-pressed="true"]) { background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
+.group-composer-top.is-shell .group-composer-action:is(.is-primary, [aria-pressed="true"]) .group-composer-action-detail { color: var(--text-tertiary); }
+.group-composer-top.is-shell .group-composer-action.is-review { background: none; color: var(--aurora-ink); font-weight: var(--weight-bold); }
+.group-composer-top.is-shell .group-composer-action.is-armed { background: none; color: var(--coral-ink); }
+.group-composer-top.is-shell .group-composer-action:is(.is-review, .is-armed):not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--wash-hover); }
+.group-chat[data-reading] .group-chat-dock .group-composer-top.is-shell { transform: none; opacity: 1; }
+.group-chat[data-reading] .group-chat-dock .group-composer-top.is-shell,
+.group-chat[data-reading] .group-chat-dock .group-composer-top.is-shell * { pointer-events: auto; }
+
 /* 제안 줄 — 입력창 바로 위 한 줄. 보드가 고른 지금 할 일이 칩으로 선다(받는 이 칩과 같은 알약 문법). 할 일이 없으면 서지 않는다. */
 .group-composer-suggest {
   display: flex;

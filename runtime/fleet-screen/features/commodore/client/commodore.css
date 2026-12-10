@@ -1655,6 +1655,72 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   .commodore-composer-chip .commodore-composer-chip-value { max-width: 110px; }
 }
 
+/* ── 데스크톱 컨텍스트 레일의 설정 묶음(B안 세로 칩) ─────────────────────
+   사령관 모델 · 지휘관 모델 · 작전 구역이 레일 칩과 같은 58px 폭·재질의 캡슐 하나에 세로로 쌓이고, 칸 사이는 디바이더다.
+   칸마다 공급자 표식(귀퉁이 역할 표식)과 짧은 낱말 한 줄이 서고, 모델·강도 전체는 레일 왼쪽 말풍선(.commodore-rail-tip)이 말한다.
+   누르면 같은 팝오버가 레일 왼쪽으로 열린다(꼬리 없음). 폰은 입력창 위 줄의 가로 칩 그대로다. */
+.commodore-composer-chips.is-rail {
+  flex-direction: column; align-items: stretch; gap: 0; height: auto;
+  width: var(--context-rail-chip-width, 58px); box-sizing: border-box; overflow: hidden;
+  border: 1px solid var(--hairline); border-radius: 14px;
+  background: color-mix(in oklch, var(--surface-capsule) 86%, transparent); backdrop-filter: blur(10px);
+}
+.commodore-composer-chips.is-rail .commodore-composer-chip {
+  flex-direction: column; justify-content: center; gap: 3px; width: 100%; height: auto; min-height: 50px;
+  padding: 6px 0 5px; border-radius: 0; font-size: var(--t-2xs); line-height: 1.2;
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+}
+.commodore-composer-chips.is-rail .commodore-composer-chip:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
+.commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] { background: var(--wash-selected); color: var(--text-primary); }
+.commodore-composer-chips.is-rail .commodore-composer-chip-mark { width: 18px; height: 18px; }
+.commodore-composer-chip-word {
+  max-width: calc(100% - 6px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--t-2xs); font-weight: var(--weight-medium); line-height: 1.2;
+}
+.commodore-composer-chip-word.is-off { color: var(--text-tertiary); text-decoration: line-through; }
+.commodore-composer-chips.is-rail .commodore-composer-chip-count {
+  position: absolute; top: -5px; right: -9px; min-width: 14px; height: 14px; padding: 0 3px;
+  background: var(--surface-panel-raised); box-shadow: 0 0 0 1.5px var(--surface-capsule); font-size: var(--t-2xs); line-height: 14px;
+}
+.commodore-composer-chips-div { flex: none; width: 34px; height: 0; margin: 0 auto; border: 0; border-top: 1px solid var(--hairline-strong); }
+/* 레일 칸의 이름표 — 레일 칩 말풍선(.context-rail-bubble)과 같은 모양이다. 팝업 층에 그려 레일 스크롤 상자에 잘리지 않는다. */
+.commodore-rail-tip {
+  position: fixed; z-index: var(--z-overlay); display: grid; gap: 1px; max-width: 320px;
+  padding: 7px 11px; border-radius: 12px 12px 4px 12px;
+  background: var(--text-primary); color: var(--ink-abyss); box-shadow: var(--popover-surface-shadow);
+  font-family: var(--font-ui); font-size: var(--t-sm); font-weight: var(--weight-bold); line-height: 1.35;
+  white-space: nowrap; pointer-events: none;
+}
+.commodore-rail-tip > span { overflow: hidden; text-overflow: ellipsis; font-size: var(--t-xs); font-weight: var(--weight-regular); color: color-mix(in oklch, var(--ink-abyss) 72%, var(--text-primary)); }
+
+/* ── 데스크톱 입력 셸의 결정 칸(결정 e1886be7) ─────────────────────────
+   결정 줄과 펼친 상세가 입력 캡슐 바로 위에서 캡슐과 같은 면·테두리를 쓰고, 둘 사이는 캡슐 윗변 헤어라인 하나로만 나뉜다 — 따로 뜬 상자·
+   꼬리표 말풍선·배지·알약 없이 입력창과 한 몸으로 읽힌다. 종류는 글자, 빠른 처리는 글자 단추(주 처리만 굵은 글자와 옅은 면)다.
+   셸의 면은 캡슐 자신의 면(--surface-capsule)이라 독 뒤에 띠를 깔지 않는다(#3026·#3041). 펼침은 0fr → 1fr(360ms)로 독을 키워 기록을 밀어 올리고,
+   상세는 대화 영역의 40%까지 자라 그 안에서 스크롤한다. 기록은 결정이 기다리는 동안 독 윗선에서 끝난다(group-chat.css `data-decision-row`). */
+.commodore-decision-shell {
+  display: flex; flex-direction: column; min-width: 0;
+  border: 1px solid var(--surface-capsule-rim); border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  background: var(--surface-capsule);
+  transition: border-color var(--duration-fast);
+}
+.commodore-decision-shell:has(+ .fc-composer-capsule:focus-within) { border-color: var(--hairline-strong); }
+.commodore-decision-shell + .fc-composer-capsule { border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--hairline); }
+.objectives-commodore-foot .commodore-decision-shell .commodore-decision-line { min-height: 40px; padding: 2px 10px 2px 12px; }
+.objectives-commodore-foot .commodore-decision-shell .commodore-decision-detail-in { padding-inline: 0; }
+.commodore-decision-shell .commodore-decision-kind { padding: 0; margin-left: 2px; border-radius: 0; background: none; color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: inherit; }
+.commodore-decision-shell .commodore-decision-kind.is-ask { color: var(--aurora-ink); }
+.commodore-decision-shell .commodore-decision-title-chev { color: var(--text-tertiary); }
+.commodore-decision-shell .commodore-decision-quick { padding: 3px 8px; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-secondary); }
+.commodore-decision-shell .commodore-decision-quick.is-primary { background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
+.commodore-decision-shell .commodore-decision-quick:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
+.commodore-decision-shell .commodore-decision-card { margin: 0; padding: 12px 14px 4px; border: 0; border-radius: 0; background: none; }
+/* 펼친 상세의 처리 단추(거절·승인·어노테이션·돌려주기)도 셸 안에서는 글자 단추다 — 주 처리만 굵은 글자와 옅은 면. */
+.commodore-decision-shell .group-card-send { padding: 5px 10px; border-color: transparent; border-radius: var(--radius-xs); background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
+.commodore-decision-shell .group-card-send.is-quiet { background: none; color: var(--text-secondary); font-weight: var(--weight-medium); }
+.commodore-decision-shell .group-card-send:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
+
 /* 칩에 매달려 위 줄 위로 뜨는 설정 팝오버 — QuotaPopover 와 같은 body 포털 + --popover-* 공통 표면. */
 .commodore-settings-popover {
   position: fixed; z-index: var(--z-overlay); display: flex; flex-direction: column; min-height: 0; overflow: visible;
@@ -1664,6 +1730,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   --recommend-ink: color-mix(in oklch, var(--text-primary) 40%, var(--recommend-base));
 }
 .commodore-settings-popover.is-placed { transition: left 380ms var(--ease-spring); }
+.commodore-settings-popover.is-rail.is-placed { transition: top 380ms var(--ease-spring); }
 .commodore-settings-popover.is-closing { pointer-events: none; }
 .commodore-settings-popover.is-flowing .commodore-composer-panel-body { overflow-y: hidden; }
 .commodore-settings-popover-clip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; padding: var(--popover-pad); }

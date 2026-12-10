@@ -1,11 +1,9 @@
-import { createContext, useContext, useRef, type ReactNode } from "react";
-import type { ComposerTopEntryDescriptor } from "../../../../workspace/shared/surface-contracts.js";
+import { useRef, type ReactNode } from "react";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
+import { useComposerTopEntries } from "../../../../workspace/client/conversation/composer-top-entries-context.js";
 
-// 호스트 조합 루트가 레지스트리 기여를 명시적으로 주입한다. 플러그인은 이 호스트 번들의 Context를 읽지 않는다.
-const ComposerTopEntriesContext = createContext<readonly ComposerTopEntryDescriptor[]>([]);
-export const ComposerTopEntriesProvider = ComposerTopEntriesContext.Provider;
+export { ComposerTopEntriesProvider } from "../../../../workspace/client/conversation/composer-top-entries-context.js";
 
 /**
  * 입력창 위 한 줄 — 왼쪽은 진행 줄(`leading`), 오른쪽 끝은 플러그인 요약(`composerTopEntries`, 쿼터 링 등)이다.
@@ -22,7 +20,7 @@ export function ComposerTopEntries({ leading, start, omitEntries = false, decisi
   /** `leading`이 진행 줄이 아니라 결정 묶음이다 — 좁은 대화 칸에서는 그 묶음이 줄 위 한 줄을 다 쓴다(group-chat.css `.has-decision`). */
   readonly decision?: boolean;
 }) {
-  const entries = useContext(ComposerTopEntriesContext) ?? [];
+  const entries = useComposerTopEntries();
   const layout = useViewMode().effective;
   const popoverAnchorRef = useRef<HTMLSpanElement>(null);
   const showEntries = !omitEntries && layout !== "mobile" && entries.length > 0;

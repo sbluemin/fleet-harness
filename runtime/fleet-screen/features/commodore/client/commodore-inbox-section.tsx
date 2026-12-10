@@ -844,6 +844,11 @@ interface CommodoreComposerProps {
    * 한 줄은 위 요약 줄 자리에, 펼친 내용은 그 위에 선다. 대화 독이 조각을 세우는 표면은 이 값을 주지 않는다.
    */
   readonly decisionDock?: CommodoreDecisionDock | null;
+  /**
+   * 데스크톱 대화 — 결정 조각을 입력 캡슐과 한 몸(입력 셸)으로 세운다. 결정 칸은 캡슐 바로 위에서 캡슐과 같은 면·테두리를 쓰고,
+   * 둘 사이는 헤어라인 하나로만 나뉜다. 안내 줄·CLI 상태 줄은 셸 위에 선다. 거짓이면 지금처럼 조각이 입력창 위 독 흐름에 선다.
+   */
+  readonly decisionShell?: boolean;
   readonly placeholder?: string;
   readonly onFail: (error: unknown) => void;
   readonly onClear: () => void;
@@ -878,7 +883,7 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, active, running = false, phone, decisionDock, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
   const ct = composerT(commodoreLanguage());
   const draft = commodoreDraft(theaterId, attachmentPort, attachmentLimits, server);
@@ -1108,9 +1113,10 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
     <>
     {failure ? <ComposerNotice tone="danger" text={failure} dismissLabel={ct("composer.notice.dismiss")} onDismiss={onClear} />
       : (budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct)) ? <ComposerNotice tone="warn" text={budgetNotice ?? composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { setBudgetNotice(null); draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
-    {decisionDock?.card}
-    {decisionDock?.line}
+    {decisionShell ? null : decisionDock?.card}
+    {decisionShell ? null : decisionDock?.line}
     {cliGate && cli.status ? <CommodoreCliGate t={t} status={cli.status} checking={cli.checking} recheck={cli.recheck} /> : null}
+    {decisionShell && decisionDock ? <div className="commodore-decision-shell" role="region" aria-label={t("commodore.decision.region")}>{decisionDock.card}{decisionDock.line}</div> : null}
     {capsule}
     {clear.armed ? <p className="objectives-commodore-clear-confirm" role="status">{t("commodore.clear.enterConfirm")}</p> : null}
     {active ? null : <p id={`objectives-commodore-composer-idle-${theaterId}`} className="objectives-commodore-hint objectives-commodore-composer-idle">{t("commodore.composer.idle")}</p>}
