@@ -43,6 +43,69 @@
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .fc-composer-capsule .fc-composer-plus:not(:hover):not(:focus-visible):not([aria-expanded="true"]) {
   background: color-mix(in srgb, var(--ink-pearl) 6%, var(--surface-round-control));
 }
+/* 라이트 데스크톱 입력 셸(결정 요청·목표 동작 줄)도 흰 캡슐과 같은 면·0.5px 12% 링·24px 반경으로 한 몸을 이룬다(더 월드 제외). */
+:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) {
+  background: var(--surface-round-control);
+  border-width: 0.5px;
+  border-bottom-width: 0;
+  border-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
+  border-radius: 24px 24px 0 0;
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *):has(+ .fc-composer-capsule:focus-within) {
+  border-color: var(--hairline-strong);
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) + .fc-composer-capsule,
+:root[data-theme="light"]:not([data-view-mode="mobile"]) :is(.commodore-decision-shell, .group-composer-top.is-shell):not(.the-world-root *) + .fc-composer-capsule:focus-within {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .commodore-decision-line.is-open {
+  border-top: 0.5px solid color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .commodore-decision-quick.is-primary {
+  background: color-mix(in srgb, var(--ink-pearl) 8%, var(--surface-round-control));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ink-pearl) 12%, transparent);
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .commodore-decision-quick.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink-pearl) 13%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice {
+  border-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice:hover:not(.is-disabled) {
+  border-color: color-mix(in srgb, var(--ink-pearl) 22%, var(--surface-round-control));
+  background: color-mix(in srgb, var(--ink-pearl) 4.5%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on {
+  border-color: var(--brass);
+  background: color-mix(in srgb, var(--ink-pearl) 6.5%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-key {
+  border-color: color-mix(in srgb, var(--ink-pearl) 16%, var(--surface-round-control));
+  background: color-mix(in srgb, var(--ink-pearl) 4%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-choice.is-on .group-card-key {
+  border-color: var(--brass);
+  background: var(--brass);
+  color: var(--text-on-brass);
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-own {
+  border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-round-control));
+  background: color-mix(in srgb, var(--ink-pearl) 3%, var(--surface-round-control));
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-own:focus {
+  border-color: var(--hairline-strong);
+  background: var(--surface-round-control);
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet) {
+  background: var(--brass);
+  color: var(--text-on-brass);
+}
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-decision-shell:not(.the-world-root *) .group-card-send:not(.is-quiet):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brass) 86%, var(--surface-round-control));
+  color: var(--text-on-brass);
+}
 
 /* Doctrine: 사령관·지휘관의 전용 패널은 아바타 색을 행동 강조로 쓰고, 주인 소유 흐름 화면
    (목표 오케스트레이션·지휘관 플로우·임무 그래프)은 외곽선·연결선·진행 중 표시(흐르는 선·패킷·노드 빛·aura)와

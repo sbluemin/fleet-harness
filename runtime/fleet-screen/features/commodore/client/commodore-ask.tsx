@@ -75,7 +75,6 @@ function askDecision(ask: CommodoreAsk, { theaterId, contextTheaterId, t, phone,
     })),
     answerMaxLength: MAX_DECISION_ANSWER_INPUT,
     handed: { label: t("commodore.board.ask.reason"), reason: ask.reason },
-    route: t("commodore.board.ask.route"),
     ...(objectiveId && objectiveOnBoard ? {
       open: () => {
         if (phone) { const open = () => openObjectiveOnPhone(objectiveId, contextTheaterId); if (leave) leave(open); else open(); return; }

@@ -1544,7 +1544,6 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 .commodore-decision-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 2px 6px; }
 .commodore-decision-card-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-bold); }
-.commodore-person-inbox-age { flex: none; color: var(--text-tertiary); font-size: var(--t-2xs); font-variant-numeric: tabular-nums; }
 .commodore-person-inbox-avatar { flex: none; display: inline-flex; }
 .commodore-person-inbox-open { flex: none; white-space: nowrap; }
 .commodore-person-inbox-detail { display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 2px; }
@@ -1776,6 +1775,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 /* 펼친 상태에서 상세와 하단 결정 줄 사이는 셸이 이미 쓰는 헤어라인(--hairline) 하나로 나눈다. */
 .commodore-decision-shell .commodore-decision-line.is-open { border-top: 1px solid var(--hairline); }
+/* 셸 안 질문 분류 태그는 회색 알약 대신 조용한 보조 텍스트(eyebrow)로 정리한다(더 월드 제외). */
+.commodore-decision-shell:not(.the-world-root *) .group-card.is-decision .group-card-header { padding: 0; border-radius: 0; background: none; color: var(--text-secondary); line-height: 1.4; }
 /* 펼친 상세의 처리 단추(거절·승인·어노테이션·돌려주기)도 셸 안에서는 글자 단추다 — 주 처리만 굵은 글자와 옅은 면. */
 .commodore-decision-shell .group-card-send { padding: 5px 10px; border-color: transparent; border-radius: var(--radius-xs); background: var(--control-wash); color: var(--text-primary); font-weight: var(--weight-bold); }
 .commodore-decision-shell .group-card-send.is-quiet { background: none; color: var(--text-secondary); font-weight: var(--weight-medium); }

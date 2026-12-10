@@ -263,7 +263,7 @@ export function ExtendAction({ item, theaterId, language, onFailed }: {
   );
 }
 
-/** 제목을 눌러 펼친 내용 — 머리(목표·대기 시간·목표 열기)와 그 결정의 처리 카드. 대화 영역 높이의 40%까지 자라고 그 안에서 스크롤한다. */
+/** 제목을 눌러 펼친 내용 — 목표 연결 결정의 머리(아바타·목표 제목·목표 열기)와 그 결정의 처리 카드. 대화 영역 높이의 40%까지 자라고 그 안에서 스크롤한다. */
 function DecisionCard({ item, theaterId, contextTheaterId, language, phone, leave, onEnded, onAnswered, openObjective }: {
   readonly item: InboxItem;
   readonly theaterId: string;
@@ -301,12 +301,13 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, phone, leav
   }, [item.id, syncFade]);
   return (
     <div ref={ref} className="commodore-decision-card" data-fade-bottom={fadeBottom ? "" : undefined} onScroll={syncFade}>
-      <div className="commodore-decision-card-head">
-        {item.objectiveId ? <span className="commodore-person-inbox-avatar">{renderObjectiveAvatar(theaterId, item.objectiveId, 18)}</span> : null}
-        <span className="commodore-decision-card-title">{item.title}</span>
-        <span className="commodore-person-inbox-age">{waitLabel(t, item.at)}</span>
-        {item.objectiveId ? <button type="button" className="group-chat-link commodore-person-inbox-open" onClick={openObjective}>{t("commodore.inbox.open")}</button> : null}
-      </div>
+      {item.objectiveId ? (
+        <div className="commodore-decision-card-head">
+          <span className="commodore-person-inbox-avatar">{renderObjectiveAvatar(theaterId, item.objectiveId, 18)}</span>
+          <span className="commodore-decision-card-title">{item.title}</span>
+          <button type="button" className="group-chat-link commodore-person-inbox-open" onClick={openObjective}>{t("commodore.inbox.open")}</button>
+        </div>
+      ) : null}
       <InboxBody item={item} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} phone={phone} leave={leave} onEnded={onEnded} onAnswered={onAnswered} openObjective={openObjective} />
     </div>
   );
@@ -330,13 +331,4 @@ function InboxBody({ item, theaterId, contextTheaterId, language, phone, leave, 
   if (!item.objectiveId || item.kind === "ask") return null;
   if (item.kind === "followup") return <>{renderHandedFollowup(item.objectiveId, { language, phone, open: openObjective })}</>;
   return <>{renderInboxDetail(item.objectiveId, item.kind, { language, phone })}</>;
-}
-
-function waitLabel(t: ReturnType<typeof getT>, at: number): string {
-  const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
-  if (minutes < 1) return t("commodore.inbox.wait.now");
-  if (minutes < 60) return t("commodore.inbox.wait.minutes", { n: minutes });
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return t("commodore.inbox.wait.hours", { n: hours });
-  return t("commodore.inbox.wait.days", { n: Math.round(hours / 24) });
 }
