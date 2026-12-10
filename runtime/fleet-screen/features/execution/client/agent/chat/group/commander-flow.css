@@ -427,6 +427,11 @@
   padding: var(--space-3) var(--space-3) var(--space-4);
 }
 
+/* 보드가 대화 열보다 넓으면(1280 + 세로 임무 도크) 가려진 쪽 가장자리를 흐려 가로 스크롤로 이어짐을 알린다. */
+.commander-flow-board-scroll[data-fade-end] { mask-image: linear-gradient(90deg, black 0, black calc(100% - 40px), transparent); }
+.commander-flow-board-scroll[data-fade-start] { mask-image: linear-gradient(90deg, transparent, black 40px, black); }
+.commander-flow-board-scroll[data-fade-start][data-fade-end] { mask-image: linear-gradient(90deg, transparent, black 40px, black calc(100% - 40px), transparent); }
+
 .commander-flow-board {
   position: relative;
   margin: 0 auto;

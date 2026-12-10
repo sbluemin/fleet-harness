@@ -972,7 +972,7 @@ export const commodoreKo: Record<keyof typeof commodoreEn, string> = {
   "commodore.board.launch.empty": "모델 › 공급자 연결에서 공급자에 로그인해 주세요",
   "commodore.board.schedule.due": "기한",
   "commodore.name": "사령관",
-  "commodore.mark.open": "{theater} 사령관 대화 열기",
+  "commodore.mark.open": "{theater} 대화 열기",
   "commodore.reason.started": "자율 운영 시작",
   "commodore.meta.autonomous": "자동 운영",
   "commodore.meta.running": "운용 {n}",

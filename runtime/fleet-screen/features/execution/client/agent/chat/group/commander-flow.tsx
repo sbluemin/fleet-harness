@@ -1360,10 +1360,37 @@ function N8nFlowBoard({
   const t = getGroupT(language);
   const incoming = React.useMemo(() => new Set(loop.edges.map((edge) => edge.to)), [loop.edges]);
   const outgoing = React.useMemo(() => new Set(loop.edges.map((edge) => edge.from)), [loop.edges]);
+  // 고정 픽셀 보드는 좁은 대화 열(1280 + 임무 도크)에서 가로로 넘친다. 가려진 쪽 가장자리를 흐려 이어지는 노드가 있음을 알린다.
+  const scrollRef = React.useRef<HTMLDivElement>(null);
+  const boardRef = React.useRef<HTMLDivElement>(null);
+  const [fades, setFades] = React.useState({ start: false, end: false });
+  React.useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const read = () => {
+      const start = scroller.scrollLeft > 1;
+      const end = scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1;
+      setFades((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
+    read();
+    scroller.addEventListener("scroll", read, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(read);
+    observer?.observe(scroller);
+    if (boardRef.current) observer?.observe(boardRef.current);
+    return () => {
+      scroller.removeEventListener("scroll", read);
+      observer?.disconnect();
+    };
+  }, []);
 
   return (
-    <div className="commander-flow-board-scroll">
-      <div className="commander-flow-board" style={{ width: `${loop.width}px`, height: `${loop.height}px` }}>
+    <div
+      ref={scrollRef}
+      className="commander-flow-board-scroll"
+      data-fade-start={fades.start || undefined}
+      data-fade-end={fades.end || undefined}
+    >
+      <div ref={boardRef} className="commander-flow-board" style={{ width: `${loop.width}px`, height: `${loop.height}px` }}>
         <svg className="commander-flow-svg" viewBox={`0 0 ${loop.width} ${loop.height}`} aria-hidden="true">
           {loop.edges.map((edge) => (
             <React.Fragment key={edge.id}>
