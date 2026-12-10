@@ -447,14 +447,43 @@ describe("BrowserTabPreviewCard", () => {
 
     const resizeBtn = mem1Card.querySelector(".browser-tab-preview-resize") as HTMLButtonElement;
     expect(resizeBtn).not.toBeNull();
+    // 우하단 사분면에서는 빈 공간 쪽인 좌상단(top-left) 손잡이가 활성화되고, 좌/상 방향키가 우하단을 고정한 채 크기를 키운다.
+    expect(resizeBtn.dataset.corner).toBe("top-left");
     const widthBeforeResize = Number.parseInt(mem1Card.style.width, 10);
     const heightBeforeResize = Number.parseInt(mem1Card.style.height, 10);
+    const leftBeforeResize = Number.parseInt(mem1Card.style.left, 10);
+    const topBeforeResize = Number.parseInt(mem1Card.style.top, 10);
     act(() => {
-      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+      resizeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
     });
     expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthBeforeResize + 16);
     expect(Number.parseInt(mem1Card.style.height, 10)).toBe(heightBeforeResize + 16);
+    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftBeforeResize - 16);
+    expect(Number.parseInt(mem1Card.style.top, 10)).toBe(topBeforeResize - 16);
+
+    // 좌상단 손잡이 포인터 드래그 역시 우하단 가장자리를 고정한 채 크기를 늘린다.
+    mem1Card.getBoundingClientRect = () => new DOMRect(
+      leftBeforeResize - 16,
+      topBeforeResize - 16,
+      widthBeforeResize + 16,
+      heightBeforeResize + 16,
+    );
+    Object.defineProperty(mem1Card, "offsetWidth", { value: widthBeforeResize + 16, configurable: true });
+    Object.defineProperty(mem1Card, "offsetHeight", { value: heightBeforeResize + 16, configurable: true });
+    act(() => {
+      resizeBtn.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: leftBeforeResize - 10, clientY: topBeforeResize - 10 }));
+    });
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: leftBeforeResize - 40, clientY: topBeforeResize - 30 }));
+    });
+    act(() => {
+      mem1Card.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: leftBeforeResize - 40, clientY: topBeforeResize - 30 }));
+    });
+    expect(Number.parseInt(mem1Card.style.width, 10)).toBe(widthBeforeResize + 46);
+    expect(Number.parseInt(mem1Card.style.height, 10)).toBe(heightBeforeResize + 36);
+    expect(Number.parseInt(mem1Card.style.left, 10)).toBe(leftBeforeResize - 46);
+    expect(Number.parseInt(mem1Card.style.top, 10)).toBe(topBeforeResize - 36);
 
     const maxBtn = mem1Card.querySelector(".browser-tab-preview-maximize") as HTMLButtonElement;
     act(() => {

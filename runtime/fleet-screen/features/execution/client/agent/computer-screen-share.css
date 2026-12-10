@@ -1,41 +1,10 @@
+/* 컴퓨터 유스 화면공유 카드 — 부유 틀·크기 조절·최대화·상태 칩은 foundation/share-card(SSOT)가 맡고, 여기서는 위치 변수·콘텐츠·사이드바 공통 배지만 유지한다. */
 .computer-screen-share {
   --computer-share-right: .75rem;
   --computer-share-bottom: .75rem;
-  position: absolute;
-  right: var(--computer-share-right);
-  bottom: var(--computer-share-bottom);
-  z-index: 5;
-  max-width: calc(100% - 1.5rem);
-  /* 폰 배치에서는 떠 있는 상단 막대의 몫(--m-chrome-top)만큼 덜 자란다 — 막대 밑으로 올라가지 않는다. 데스크톱은 그 몫이 0이다. */
-  max-height: calc(100% - 1.5rem - var(--m-chrome-top, 0px));
-  box-sizing: border-box;
-  overflow: hidden;
-  border: 1px solid var(--hairline);
-  border-radius: .75rem;
-  background: var(--surface-panel-raised);
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-  transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  --share-card-right: var(--computer-share-right);
+  --share-card-bottom: var(--computer-share-bottom);
 }
-.computer-screen-share:hover,
-.computer-screen-share.is-dragging {
-  border-color: var(--brass);
-  box-shadow: 0 0 0 1px var(--brass), 0 0 14px var(--brass-glow);
-}
-.computer-screen-share.is-dragging { cursor: grabbing; z-index: 6; }
-.computer-screen-share.is-maximized { cursor: default; border-radius: 0; z-index: 7; }
-.computer-screen-share-maximize,
-.computer-screen-share-resize { position: absolute; display: grid; place-items: center; width: 28px; height: 28px; padding: 5px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); color: var(--text-primary); background: var(--surface-panel-raised); opacity: 0; transition: opacity var(--duration-fast); }
-.computer-screen-share-maximize { top: 6px; right: 6px; cursor: pointer; }
-.computer-screen-share-resize { right: 0; bottom: 0; cursor: nwse-resize; touch-action: none; }
-.computer-screen-share:hover button,
-.computer-screen-share:focus-within button { opacity: 1; }
-.computer-screen-share button:focus-visible { box-shadow: var(--focus-face); }
-.computer-screen-share button svg { width: 100%; height: 100%; }
-.computer-screen-share-maximize:hover,
-.computer-screen-share-resize:hover { background: color-mix(in oklab, var(--brass) 20%, var(--surface-panel-raised)); color: var(--brass-ink); border-color: var(--brass); }
-@media (hover: none) { .computer-screen-share button { opacity: 1; } }
 
 /* OS 공유 표시처럼 조작 허용만 알리는 공통 배지. 캡션 면·정체성·활동 색상은 바꾸지 않는다. */
 .agent-control-badge { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 20px; margin-inline-end: 0; border-radius: var(--radius-pill); background: var(--agent-control-badge); color: var(--agent-control-badge-ink); }
@@ -44,7 +13,7 @@
 .agent-objective-marks .agent-control-badge { margin-inline-end: 0; }
 .agent-computer-operator { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
 .agent-computer-operator-apps { max-width: 140px; overflow: hidden; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; text-overflow: ellipsis; }
-.computer-use-stop-button { position: relative; z-index: 1; flex: none; max-width: 120px; padding: 1px 7px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; }
+.computer-use-stop-button { position: relative; z-index: 1; flex: none; max-width: 120px; padding: 1px 7px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; pointer-events: auto; transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast); }
 .computer-use-stop-button:hover:not(:disabled) { border-color: var(--brass); color: var(--brass-ink); }
 .computer-use-stop-button:focus-visible { box-shadow: var(--focus-face); }
 .computer-use-stop-button:disabled { opacity: .6; cursor: default; }
@@ -74,24 +43,23 @@
 @keyframes agent-use-enter { from { width: 0; margin-inline-end: 0; opacity: 0; transform: scale(.85); } to { width: 30px; margin-inline-end: 0; opacity: 1; transform: scale(1); } }
 @keyframes agent-use-leave { from { width: 30px; margin-inline-end: 0; opacity: 1; } to { width: 0; margin-inline-end: 0; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .agent-control-badge, .agent-control-badge.is-leaving, .agent-control-badge:not(.is-leaving)::before, .agent-control-badge svg { animation: none; } .agent-control-badge.is-leaving { opacity: 0; } }
+
 .computer-screen-share video { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-.computer-screen-share p { margin: 0; padding: .75rem; color: var(--text-secondary); font-size: var(--t-xs); }
-.computer-screen-share-retry { margin: 0 .75rem .75rem; padding: .35rem .6rem; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--surface-panel-raised); color: var(--text-primary); cursor: pointer; font: inherit; }
-.computer-screen-share-retry:hover { border-color: var(--brass); }
+.computer-screen-share p { margin: 0; padding: .75rem; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.45; }
+.computer-screen-share-retry { align-self: flex-start; margin: 0 .75rem .75rem; padding: .35rem .65rem; border: 1px solid var(--popover-rim); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-primary); cursor: pointer; font-family: var(--font-ui); font-size: var(--t-xs); font-weight: var(--weight-medium); transition: background var(--duration-fast), border-color var(--duration-fast); }
+.computer-screen-share-retry:hover { background: var(--wash-hover); border-color: var(--hairline-strong); }
 .computer-screen-share-retry:focus-visible { box-shadow: var(--focus-face); }
-/* 조작자 칩 자리 — 그리는 쪽(그룹채팅)이 칩을 준다. 끌기를 가로채지 않고 개별 중지 버튼만 클릭을 받는다. */
-.computer-screen-share-actor { position: absolute; left: 6px; top: 6px; z-index: 2; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: calc(100% - 44px); pointer-events: none; }
-.computer-screen-share-actor-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
-.computer-screen-share-apps { max-width: 160px; padding: 2px 7px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 88%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-xs); white-space: nowrap; text-overflow: ellipsis; }
-/* 영상이 없는 상태(실패·권한 안내)의 칩은 글을 가리지 않도록 본문 위 한 줄로 흐른다. 자리는 영상 위 칩과 같다. */
-.computer-screen-share.has-actor:not(.is-streaming) .computer-screen-share-actor { position: static; display: flex; max-width: none; padding: 6px 6px 0; }
+
+/* 공용 카드 머리 안의 조작자 줄·앱 태그·중지 버튼은 카드 톤에 맞춰 조용하고 정돈되게 둔다. */
+.computer-screen-share-actor { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; max-width: 100%; min-width: 0; }
+.computer-screen-share-actor-row { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 5px; max-width: 100%; min-width: 0; }
+.computer-screen-share-apps { max-width: 140px; padding: 1px 6px; overflow: hidden; border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-2xs); line-height: 1.35; white-space: nowrap; text-overflow: ellipsis; }
+.computer-screen-share-stop.computer-use-stop-button { height: 22px; padding: 0 7px; border-color: var(--popover-rim); background: transparent; color: var(--text-secondary); font-size: var(--t-2xs); line-height: 20px; }
+.computer-screen-share-stop.computer-use-stop-button:hover:not(:disabled) { border-color: var(--hairline-strong); background: var(--wash-hover); color: var(--text-primary); }
+
 /* 원격 정지 화면(결정 8cd1a62d) — 영상과 같은 자리·같은 맞춤이다. 첫 장 전에는 문구 없이 자리만 지킨다. */
 .computer-screen-share-still { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
 .computer-screen-share-still.is-empty { min-height: 144px; background: var(--surface-panel); }
 /* 최소화된 창(Windows) — 정지 화면이 없는 사유를 빈 자리 한가운데에 적는다. 한국어는 어절 단위로 줄바꿈한다. */
 .computer-screen-share .computer-screen-share-still.is-minimized { display: flex; align-items: center; justify-content: center; box-sizing: border-box; text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
-/* 지연 안내는 이미지 아래 띠로 겹친다 — 마지막 이미지는 그대로 보인다. 초수는 화면에만 있고 스크린리더에는 아래 알림이 한 번 읽힌다. */
-.computer-screen-share .computer-screen-share-stale { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: .45rem .75rem; border-top: 1px solid var(--warn); background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent); color: var(--warn-ink); }
 .computer-screen-share-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
-/* 호스트 카드: 이 창을 원격 기기가 받아 가는 동안만 왼쪽 아래에 선다. 조작자 칩(왼쪽 위)과 겹치지 않는다. */
-.computer-screen-share-remote { position: absolute; left: 6px; bottom: 6px; z-index: 2; max-width: calc(100% - 12px); padding: 2px 8px; overflow: hidden; border: 1px solid var(--warn); border-radius: var(--radius-pill); background: color-mix(in oklab, var(--surface-panel-raised) 88%, transparent); color: var(--warn-ink); font-size: var(--t-xs); white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
