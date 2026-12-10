@@ -2,15 +2,23 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
+import { useCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
+import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
-import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
-import { getT } from "./i18n/index.js";
+import type { Objective, ObjectiveCriterionProposal, ObjectiveMember } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { Translate } from "@fleet-console/i18n";
+import { dueShort } from "./date-picker.js";
+import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
+import { LaunchedText, launchedWords, pickedLaunch, useLaunchRows } from "./launch-control.js";
+import { LinkText } from "./link-text.js";
 import { MissionDockGraph } from "./mission-dock-graph.js";
 import { MissionDockSplit } from "../../execution/client/agent/chat/group/mission-dock.js";
+import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { openObjectivePopup } from "./objective-popup-state.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
-import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, finishedObjectivesFailed, finishedObjectivesLoaded, finishedObjectivesLoading, loadFinishedObjectives, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 /**
  * 대화 중심 화면의 「시작 전」 목표 — 지휘관 Objective 이 아직 없는 목표를 첫 메시지가 없는 대화처럼 가운데 칸에 세운다.
@@ -96,11 +104,86 @@ const theaterIdOf = (params: Readonly<Record<string, unknown>>): string | null =
 /** 지휘관 Objective 이 목록에 섰다 — 보관 describe 요약(완료로 보관된 지휘관)은 세지 않는다. */
 const commanderLive = (objectiveId: string): boolean => listedObjectiveSummaries().some((summary) => summary.id === objectiveId);
 
+function localTodayIso(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function FreshMemberLaunch({ member, rows, t }: {
+  readonly member: ObjectiveMember;
+  readonly rows: readonly ObjectiveLaunchVariantRow[];
+  readonly t: Translate<ObjectiveMessageKey>;
+}) {
+  const labels = { auto: t("objectives.commander.effortAuto"), fallback: t("objectives.launch.default") };
+  if (member.sessionName !== null && member.model) {
+    const running = launchedWords(rows, member.model, member.effort, labels);
+    return (
+      <span className="objectives-fresh-member-launch" title={running.title}>
+        <LaunchedText model={running.model} words={running.words} />
+      </span>
+    );
+  }
+  const picked = pickedLaunch(member);
+  if (!picked) {
+    return (
+      <span className="objectives-fresh-member-launch is-routing" title={t("objectives.members.assignedHint")}>
+        <span className="objectives-launch-model">{t("objectives.members.assigned")}</span>
+      </span>
+    );
+  }
+  const chosen = launchedWords(rows, picked.model, picked.effort, labels);
+  return (
+    <span className="objectives-fresh-member-launch" title={chosen.title}>
+      <LaunchedText model={chosen.model} words={chosen.words} />
+    </span>
+  );
+}
+
+function FreshProposalItem({ objective, proposal, t }: {
+  readonly objective: Objective;
+  readonly proposal: ObjectiveCriterionProposal;
+  readonly t: Translate<ObjectiveMessageKey>;
+}) {
+  const targetIndex = proposal.target ? objective.criteria.findIndex((criterion) => criterion.id === proposal.target) : -1;
+  const n = targetIndex >= 0 ? targetIndex + 1 : 0;
+  const target = targetIndex >= 0 ? objective.criteria[targetIndex] : undefined;
+  const label = proposal.kind === "add"
+    ? t("objectives.proposal.add")
+    : t(proposal.kind === "revise" ? "objectives.proposal.revise" : proposal.kind === "recheck" ? "objectives.proposal.recheck" : "objectives.proposal.retire", { n });
+  return (
+    <li className={`objectives-fresh-proposal is-${proposal.kind}`} aria-label={label}>
+      <span className="objectives-fresh-criterion-mark is-proposal" aria-hidden="true" />
+      <div className="objectives-fresh-criterion-body">
+        <span className="objectives-fresh-proposal-kind">{label}</span>
+        {proposal.kind === "revise" && target ? <del className="objectives-fresh-proposal-text is-old"><LinkText text={target.text} /></del> : null}
+        {proposal.kind === "retire" ? (
+          <>
+            <del className="objectives-fresh-proposal-text"><LinkText text={target?.text ?? ""} /></del>
+            {proposal.reason ? <span className="objectives-fresh-criterion-sub"><LinkText text={t("objectives.proposal.reason", { reason: proposal.reason })} /></span> : null}
+          </>
+        ) : proposal.kind === "recheck" ? (
+          <>
+            <span className="objectives-fresh-proposal-text"><LinkText text={target?.text ?? ""} /></span>
+            {proposal.reason ? <span className="objectives-fresh-criterion-sub"><LinkText text={t("objectives.proposal.reason", { reason: proposal.reason })} /></span> : null}
+            <span className="objectives-fresh-criterion-sub">{t("objectives.proposal.recheckHint")}</span>
+          </>
+        ) : (
+          <span className="objectives-fresh-proposal-text"><LinkText text={proposal.text ?? ""} /></span>
+        )}
+      </div>
+      <span className="objectives-fresh-criterion-state is-proposal">{t("objectives.proposal.state")}</span>
+    </li>
+  );
+}
+
 function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, composer }: { readonly objectiveId: string; readonly theaterId: string | null; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined }) {
   const t = getT(language);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
   const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => commanderLive(objectiveId));
+  const commandBoardEnabled = useCommandBoardEnabled();
+  const launchRows = useLaunchRows();
   const [loadState, setLoadState] = useState({ objectiveId, pending: true, failed: false });
   const [attempt, retry] = useState(0);
   const pending = loadState.objectiveId !== objectiveId || loadState.pending;
@@ -131,18 +214,121 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
     );
   }
   const met = objective.criteria.filter((criterion) => !!criterion.met).length;
+  const dueDate = objective.dueDate;
+  const overdue = !!dueDate && !objective.done && dueDate < localTodayIso();
+  const dueLabel = dueDate
+    ? t(overdue ? "objectives.mobile.overdueDate" : "objectives.mobile.dueDate", { date: dueShort(dueDate, language) })
+    : null;
+  const hasCriteriaSection = objective.criteria.length > 0 || objective.criteriaProposals.length > 0;
+  const hasMembersSection = !objective.done || objective.members.length > 0;
   return (
     <div className="objectives-fresh-conversation" style={accent}>
       <MissionDockSplit language={language} renderMissionGraph={(direction, controls) => <MissionDockGraph objective={objective} direction={direction} controls={controls} language={language} />}>
         <div className="objectives-fresh-start">
-          <span className="objectives-fresh-label">{objective.done ? t("objectives.graph.state.done") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}</span>
-          <h2 className="objectives-fresh-title">{objective.title}</h2>
-          {objective.note.trim()
-            ? <p className="objectives-fresh-brief">{objective.note}</p>
-            : <p className="objectives-fresh-brief is-empty">{t("objectives.fresh.noBrief")}</p>}
-          {objective.criteria.length > 0
-            ? <p className="objectives-fresh-meta">{t("objectives.criteria.title")} · {t("objectives.criteria.count", { met, total: objective.criteria.length })}</p>
-            : null}
+          <header className="objectives-fresh-header">
+            <div className="objectives-fresh-head-row">
+              <div className="objectives-fresh-badges">
+                <span className="objectives-fresh-label">
+                  {objective.done ? t("objectives.graph.state.done") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}
+                </span>
+                {dueLabel && dueDate ? (
+                  <span className={`objectives-fresh-due${overdue ? " is-overdue" : ""}`} title={dueDate}>
+                    {dueLabel}
+                  </span>
+                ) : null}
+              </div>
+              {commandBoardEnabled ? (
+                <button
+                  type="button"
+                  className="objectives-fresh-board-link"
+                  onClick={() => openCommandBoard()}
+                >
+                  <span aria-hidden="true">←</span>
+                  <span>{t("objectives.fresh.backToBoard")}</span>
+                </button>
+              ) : null}
+            </div>
+            <h2 className="objectives-fresh-title">{objective.title}</h2>
+          </header>
+
+          <section className="objectives-fresh-section objectives-fresh-brief-section" aria-label={t("objectives.objective.memo")}>
+            {objective.note.trim()
+              ? <p className="objectives-fresh-brief"><LinkText text={objective.note} /></p>
+              : <p className="objectives-fresh-brief is-empty">{t("objectives.fresh.noBrief")}</p>}
+          </section>
+
+          {hasCriteriaSection ? (
+            <section className="objectives-fresh-section" aria-label={t("objectives.criteria.title")}>
+              <div className="objectives-fresh-section-head">
+                <h3 className="objectives-fresh-section-title">{t("objectives.criteria.title")}</h3>
+                <div className="objectives-fresh-section-meta">
+                  {objective.criteria.length > 0 ? <span>{t("objectives.criteria.count", { met, total: objective.criteria.length })}</span> : null}
+                  {objective.criteriaProposals.length > 0 ? (
+                    <span className="is-pending">{t("objectives.criteria.pending", { count: objective.criteriaProposals.length })}</span>
+                  ) : null}
+                </div>
+              </div>
+              {objective.criteria.length > 0 ? (
+                <ul className="objectives-fresh-criteria">
+                  {objective.criteria.map((criterion, index) => (
+                    <li key={criterion.id} className={`objectives-fresh-criterion${criterion.met ? " is-met" : ""}`}>
+                      <span className="objectives-fresh-criterion-mark" aria-hidden="true" />
+                      <span className="objectives-fresh-criterion-num" aria-hidden="true">{index + 1}</span>
+                      <div className="objectives-fresh-criterion-body">
+                        <span className="objectives-fresh-criterion-text"><LinkText text={criterion.text} /></span>
+                        {criterion.met ? (
+                          <span className="objectives-fresh-criterion-sub is-evidence">
+                            <LinkText text={t("objectives.criteria.evidence", { evidence: criterion.met })} />
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className={`objectives-fresh-criterion-state${criterion.met ? " is-met" : ""}`}>
+                        {t(criterion.met ? "objectives.criteria.met" : "objectives.criteria.unchecked")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {objective.criteriaProposals.length > 0 ? (
+                <ul className="objectives-fresh-proposals">
+                  {objective.criteriaProposals.map((proposal) => (
+                    <FreshProposalItem key={proposal.id} objective={objective} proposal={proposal} t={t} />
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+          ) : null}
+
+          {hasMembersSection ? (
+            <section className="objectives-fresh-section" aria-label={t("objectives.members.title")}>
+              <div className="objectives-fresh-section-head">
+                <h3 className="objectives-fresh-section-title">{t("objectives.members.title")}</h3>
+                {objective.members.length > 0 ? (
+                  <span className="objectives-fresh-section-meta">{t("objectives.composer.members", { count: objective.members.length })}</span>
+                ) : null}
+              </div>
+              {objective.members.length > 0 ? (
+                <ul className="objectives-fresh-members">
+                  {objective.members.map((member) => (
+                    <li key={member.id} className="objectives-fresh-member">
+                      <ObjectiveAvatar objectiveId={member.id} role="member" state={memberMongleState(objective, member.id, "closed")} size={28} />
+                      <div className="objectives-fresh-member-main">
+                        <div className="objectives-fresh-member-top">
+                          <span className="objectives-fresh-member-role">{member.role}</span>
+                          <FreshMemberLaunch member={member} rows={launchRows} t={t} />
+                        </div>
+                        {member.brief?.trim() ? (
+                          <p className="objectives-fresh-member-brief"><LinkText text={member.brief} /></p>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="objectives-fresh-empty">{t("objectives.members.empty")}</p>
+              )}
+            </section>
+          ) : null}
         </div>
       </MissionDockSplit>
       {/* 입력창은 호스트의 그룹 입력창이다 — 시작 전에는 구상·개시, 완료한 목표는 지휘관에게 가는 말과 범위 넓히기 칩을 받는다(보드 동작 계약). */}
