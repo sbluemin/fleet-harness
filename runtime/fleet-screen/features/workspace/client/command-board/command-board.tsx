@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
@@ -1356,6 +1356,7 @@ export function CommandBoardStage() {
 
       {modal?.kind === "create" ? (
         <CreateObjectivePromptModal
+          layerRef={modalLayerRef}
           commodores={board.commodores}
           initialCommodoreId={modal.defaultCommodoreId ?? board.commodores[0]?.id ?? ""}
           onClose={() => setModal(null)}
@@ -1369,6 +1370,7 @@ export function CommandBoardStage() {
 
       {modal?.kind === "batch-done" ? (
         <BatchDonePromptModal
+          layerRef={modalLayerRef}
           items={doneVisible}
           commodoreMap={commodoreMap}
           onClose={() => setModal(null)}
@@ -1692,7 +1694,7 @@ function CommandBoardCard({
 }) {
   const t = useT();
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
-  const cardRef = useRef<HTMLElement | null>(null);
+  const openButtonRef = useRef<HTMLButtonElement | null>(null);
   const dispatching = pendingDispatch !== null;
   const pendingTargetCol = pendingDispatch?.targetColumn
     ? COMMAND_BOARD_COLUMNS.find((c) => c.id === pendingDispatch.targetColumn) ?? null
@@ -1709,10 +1711,6 @@ function CommandBoardCard({
 
   return (
     <article
-      ref={cardRef}
-      role="button"
-      tabIndex={0}
-      aria-pressed={selected}
       className={[
         "command-board-card",
         selected ? "is-selected" : "",
@@ -1727,63 +1725,43 @@ function CommandBoardCard({
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={(event) => {
-        if ((event.target as Element).closest("[data-stop-card]")) return;
-        onSelect(event.currentTarget);
-      }}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return;
-        if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onSelect(event.currentTarget);
-          return;
-        }
-        if (!onMoveTo || dispatching) return;
-        if (event.key === "]" || (event.key === "ArrowRight" && event.shiftKey)) {
-          const nextCol = resolveCommandBoardStepTarget(item.column, "next");
-          if (nextCol) {
-            event.preventDefault();
-            onMoveTo(nextCol);
-          }
-        } else if (event.key === "[" || (event.key === "ArrowLeft" && event.shiftKey)) {
-          const prevCol = resolveCommandBoardStepTarget(item.column, "prev");
-          if (prevCol) {
-            event.preventDefault();
-            onMoveTo(prevCol);
-          }
-        } else if (event.key === "m" || event.key === "M") {
-          event.preventDefault();
-          setMoveMenuOpen(true);
-        }
+        if ((event.target as Element).closest("button, [data-stop-card]")) return;
+        onSelect(openButtonRef.current ?? event.currentTarget);
       }}
     >
-      {/* 호버 · 키보드 포커스 시에만 드러나는 우측 상단 퀵 액션 */}
-      <div className="command-board-card-actions" data-stop-card="1">
-        {draggable ? (
-          <span className="command-board-card-grip" aria-hidden="true">
-            <GripGlyph />
-          </span>
-        ) : null}
-        {onMoveTo ? (
-          <MoveStatusMenu
-            from={item.column}
-            open={moveMenuOpen}
-            onOpenChange={setMoveMenuOpen}
-            onSelect={onMoveTo}
-            variant="card"
-            returnFocusTo={() => cardRef.current}
-          />
-        ) : null}
-        <CommanderRowGlyphs
-          commodoreId={item.commodoreId}
-          objectiveId={item.id}
-          title={item.title}
-          onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
-        />
-      </div>
-
-      {/* Row 1: 목표 제목을 최상단 히어로로 */}
-      <div className="command-board-card-title">{item.title}</div>
+      {/* Row 1: 목표 제목을 최상단 히어로 버튼으로 (중첩 버튼 없는 접근성 구조 + 키보드 이동 단축키 유지) */}
+      <button
+        ref={openButtonRef}
+        type="button"
+        aria-pressed={selected}
+        className="command-board-card-title"
+        onClick={(event) => {
+          event.stopPropagation();
+          onSelect(event.currentTarget);
+        }}
+        onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
+          if (!onMoveTo || dispatching) return;
+          if (event.key === "]" || (event.key === "ArrowRight" && event.shiftKey)) {
+            const nextCol = resolveCommandBoardStepTarget(item.column, "next");
+            if (nextCol) {
+              event.preventDefault();
+              onMoveTo(nextCol);
+            }
+          } else if (event.key === "[" || (event.key === "ArrowLeft" && event.shiftKey)) {
+            const prevCol = resolveCommandBoardStepTarget(item.column, "prev");
+            if (prevCol) {
+              event.preventDefault();
+              onMoveTo(prevCol);
+            }
+          } else if (event.key === "m" || event.key === "M") {
+            event.preventDefault();
+            setMoveMenuOpen(true);
+          }
+        }}
+      >
+        {item.title}
+      </button>
 
       {/* 검토 대기 항목만 시그널 배지로 사유 노출 */}
       {item.column === "review" && item.reviewNote ? (
@@ -1803,7 +1781,7 @@ function CommandBoardCard({
           </span>
         </div>
       ) : (
-        /* Row 2: 1줄 정돈 메타 + 우측 하단 단일 사령관 아바타 */
+        /* Row 2: 1줄 정돈 메타 + 우측 하단 단일 사령관 아바타 (호버·포커스 시 빠른 실행으로 교체) */
         <div className="command-board-card-meta">
           <div className="command-board-card-meta-left">
             {item.due ? (
@@ -1855,11 +1833,38 @@ function CommandBoardCard({
           </div>
 
           {!hideCommodore ? (
-            <span className="command-board-card-owner" title={commodore.name}>
-              {showOwnerName ? <span className="command-board-card-owner-name">{commodore.name}</span> : null}
-              <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
+            <span className="command-board-card-owner">
+              {showOwnerName ? <span className="command-board-card-owner-name" aria-hidden="true">{commodore.name}</span> : null}
+              <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
+                <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label={commodore.name} />
+              </span>
             </span>
           ) : null}
+
+          {/* 호버 · 키보드 포커스 시 제목을 가리지 않고 메타 우측에 드러나는 퀵 액션 */}
+          <div className="command-board-card-actions" data-stop-card="1">
+            {draggable ? (
+              <span className="command-board-card-grip" aria-hidden="true">
+                <GripGlyph />
+              </span>
+            ) : null}
+            {onMoveTo ? (
+              <MoveStatusMenu
+                from={item.column}
+                open={moveMenuOpen}
+                onOpenChange={setMoveMenuOpen}
+                onSelect={onMoveTo}
+                variant="card"
+                returnFocusTo={() => openButtonRef.current}
+              />
+            ) : null}
+            <CommanderRowGlyphs
+              commodoreId={item.commodoreId}
+              objectiveId={item.id}
+              title={item.title}
+              onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
+            />
+          </div>
         </div>
       )}
 
@@ -2390,11 +2395,13 @@ function PersonHoldMoveModal({
 }
 
 function CreateObjectivePromptModal({
+  layerRef,
   commodores,
   initialCommodoreId,
   onClose,
   onSent,
 }: {
+  readonly layerRef?: RefObject<HTMLDivElement | null>;
   readonly commodores: readonly CommandBoardCommodore[];
   readonly initialCommodoreId: string;
   readonly onClose: () => void;
@@ -2434,6 +2441,7 @@ function CreateObjectivePromptModal({
 
   return (
     <div
+      ref={layerRef}
       className="command-board-scrim"
       role="dialog"
       aria-modal="true"
@@ -2535,11 +2543,13 @@ function CreateObjectivePromptModal({
 }
 
 function BatchDonePromptModal({
+  layerRef,
   items,
   commodoreMap,
   onClose,
   onSent,
 }: {
+  readonly layerRef?: RefObject<HTMLDivElement | null>;
   readonly items: readonly CommandBoardCardItem[];
   readonly commodoreMap: ReadonlyMap<string, CommandBoardCommodore>;
   readonly onClose: () => void;
@@ -2572,6 +2582,7 @@ function BatchDonePromptModal({
 
   return (
     <div
+      ref={layerRef}
       className="command-board-scrim"
       role="dialog"
       aria-modal="true"
