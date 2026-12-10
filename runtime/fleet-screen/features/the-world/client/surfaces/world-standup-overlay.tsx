@@ -460,11 +460,6 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         <div className="the-world-standup-title-group">
           <WorldIcon name="bell" size={14} tone="amber" />
           <h3 className="the-world-standup-title">{t("theWorld.standup.title")}</h3>
-          {totalCount > 0 ? (
-            <span className="the-world-standup-progress-pill" data-standup-progress={`${clearedCount}/${totalCount}`}>
-              {t("theWorld.standup.progressCount", { done: clearedCount, total: totalCount })}
-            </span>
-          ) : null}
           {resolvedApprovalsCount > 0 ? (
             <span
               className="the-world-standup-progress-pill is-approval"
@@ -712,28 +707,30 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                 >
                   {focusedCleared ? t("theWorld.standup.clearedBadge") : focused.statusLabel}
                 </span>
-                {focused.modelDisplayLabel ? (
-                  <span
-                    className="the-world-standup-inline-metrics"
-                    title={focused.modelRawTitle ?? undefined}
+                {focusedAgendaChips.length > 0 ? (
+                  <div
+                    className="the-world-standup-agenda-bar"
+                    role="group"
+                    aria-label={t("theWorld.standup.agendaSummaryAria")}
                   >
-                    {focused.modelDisplayLabel}
-                  </span>
+                    {focusedAgendaChips.map((chip, index) => (
+                      <Fragment key={chip.key}>
+                        {index > 0 ? (
+                          <span className="the-world-standup-agenda-sep" aria-hidden="true">·</span>
+                        ) : null}
+                        <button
+                          type="button"
+                          className={chip.className}
+                          data-standup-agenda-chip={chip.key}
+                          onClick={() => scrollToStageTarget(chip.key)}
+                        >
+                          <WorldIcon name={chip.icon} size={11} tone={chip.iconTone} />
+                          <span>{chip.label}</span>
+                        </button>
+                      </Fragment>
+                    ))}
+                  </div>
                 ) : null}
-                <span className="the-world-standup-inline-metrics">
-                  {focused.pendingApprovalsCount > 0
-                    ? t("theWorld.standup.inlineMetricsWithApprovals", {
-                      done: focused.doneCount,
-                      inProgress: focused.inProgressCount,
-                      approvals: focused.pendingApprovalsCount,
-                      attention: focusedAttentionOnlyCount,
-                    })
-                    : t("theWorld.standup.inlineMetrics", {
-                      done: focused.doneCount,
-                      inProgress: focused.inProgressCount,
-                      attention: focused.attentionCount,
-                    })}
-                </span>
               </div>
               <button
                 type="button"
@@ -744,31 +741,6 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                 <span>{t("theWorld.standup.openChatBtn")}</span>
               </button>
             </div>
-
-            {focusedAgendaChips.length > 0 ? (
-              <div
-                className="the-world-standup-agenda-bar"
-                role="group"
-                aria-label={t("theWorld.standup.agendaSummaryAria")}
-              >
-                {focusedAgendaChips.map((chip, index) => (
-                  <Fragment key={chip.key}>
-                    {index > 0 ? (
-                      <span className="the-world-standup-agenda-sep" aria-hidden="true">·</span>
-                    ) : null}
-                    <button
-                      type="button"
-                      className={chip.className}
-                      data-standup-agenda-chip={chip.key}
-                      onClick={() => scrollToStageTarget(chip.key)}
-                    >
-                      <WorldIcon name={chip.icon} size={11} tone={chip.iconTone} />
-                      <span>{chip.label}</span>
-                    </button>
-                  </Fragment>
-                ))}
-              </div>
-            ) : null}
           </div>
 
           <div className={`the-world-standup-stage-wrap${stageOverflow.hasMoreBelow ? " has-overflow-below" : ""}`}>

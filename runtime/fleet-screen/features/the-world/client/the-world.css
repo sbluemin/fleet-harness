@@ -8370,7 +8370,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-gazette-columns {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-height: 0;
 }
@@ -13491,9 +13491,9 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, oklch(100% 0 none / 14%));
   background: linear-gradient(135deg, oklch(20% 0.025 82 / 55%), oklch(16% 0.018 252 / 78%));
@@ -13540,6 +13540,21 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-gazette-highlight-chip.is-mvp {
   border-color: color-mix(in oklab, var(--world-ink-amber) 54%, transparent);
   background: color-mix(in oklab, var(--world-ink-amber) 16%, oklch(15% 0.015 252));
+}
+
+button.the-world-gazette-highlight-chip.is-mvp {
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+}
+
+button.the-world-gazette-highlight-chip.is-mvp:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in oklab, var(--world-ink-amber) 76%, transparent);
+}
+
+button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
 }
 
 .the-world-gazette-highlight-actions {
@@ -14816,6 +14831,10 @@ html[data-window-drag="true"] .the-world-root :is(
   border-color: color-mix(in oklab, var(--world-ink-amber) 54%, oklch(100% 0 none / 18%));
 }
 
+.the-world-standup-pill.is-working {
+  border-color: color-mix(in oklab, var(--world-ink-teal) 54%, oklch(100% 0 none / 18%));
+}
+
 .the-world-standup-pill.is-cleared {
   border-color: color-mix(in oklab, var(--world-ink-teal) 46%, oklch(100% 0 none / 16%));
 }
@@ -15058,7 +15077,7 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 12px 6px;
+  padding: 6px 12px 5px;
   flex-shrink: 0;
 }
 
@@ -15222,7 +15241,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--world-read-divider);
   background: oklch(13% 0.02 258 / 65%);
   flex-shrink: 0;
@@ -15362,8 +15381,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-standup-stage-head-bar {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 8px 12px 6px;
+  gap: 4px;
+  padding: 5px 12px;
   flex-shrink: 0;
   border-bottom: 1px solid var(--world-read-divider);
 }

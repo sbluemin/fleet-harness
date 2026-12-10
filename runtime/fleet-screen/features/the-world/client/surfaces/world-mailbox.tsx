@@ -211,8 +211,8 @@ export const WorldMailbox = memo(function WorldMailbox({
   onOpenDialogue,
   onOpenWarRoom,
   onOpenGazette,
-  onOpenAttention,
-  onOpenApprovals,
+  onOpenAttention: _onOpenAttention,
+  onOpenApprovals: _onOpenApprovals,
   onOpenTrophyHall,
   onClose,
 }: WorldMailboxProps) {
@@ -330,26 +330,10 @@ export const WorldMailbox = memo(function WorldMailbox({
     [filter, newsItems, readKeySet],
   );
 
-  const decisionSummary = useMemo(
-    () => summarizeWorldDecisionCounts(questData),
-    [questData],
-  );
-  const pendingApprovalsCount = decisionSummary.approvalsCount;
-  const pendingAttentionCount = decisionSummary.attentionCount;
-  const pendingDecisionCount = decisionSummary.totalPendingDecisions;
-  const pendingBannerCopy = pendingApprovalsCount > 0 && pendingAttentionCount > 0
-    ? t("theWorld.mailbox.pendingRedirectBoth", {
-        approvals: pendingApprovalsCount,
-        attention: pendingAttentionCount,
-      })
-    : pendingAttentionCount > 0
-      ? t("theWorld.mailbox.pendingRedirectText", { count: pendingAttentionCount })
-      : t("theWorld.mailbox.pendingRedirectApprovalsOnly", { count: pendingApprovalsCount });
   const unreadNewsCount = unreadNewsKeys.length;
   const totalItemCount = newsItems.length;
-  const isEmpty = newsItems.length === 0 && pendingDecisionCount === 0;
-  const isNewsEmptyOnly = newsItems.length === 0 && pendingDecisionCount > 0;
-  const isUnreadFilterEmpty = !isEmpty && !isNewsEmptyOnly && filter === "unread" && unreadNewsCount === 0;
+  const isEmpty = newsItems.length === 0;
+  const isUnreadFilterEmpty = !isEmpty && filter === "unread" && unreadNewsCount === 0;
 
   if (!open) return null;
 
@@ -412,7 +396,7 @@ export const WorldMailbox = memo(function WorldMailbox({
               <div className="the-world-dialogue-name-row">
                 <h2 className="the-world-dialogue-name">{t("theWorld.mailbox.title")}</h2>
                 <div className="the-world-mailbox-badges">
-                  {(newsItems.length > 0 || pendingDecisionCount > 0) ? (
+                  {newsItems.length > 0 ? (
                     <span
                       className={`the-world-dialogue-badge${unreadNewsCount > 0 ? " is-unread" : " is-clear"}`}
                       data-mailbox-badge="unread-news"
@@ -586,63 +570,6 @@ export const WorldMailbox = memo(function WorldMailbox({
             </div>
           ) : (
             <>
-              {/* 승인 대기·확인 필요를 상단 HUD·아침 점호와 동일한 단일 기준으로 분리 표기하고 바로가기 제공 */}
-              {pendingDecisionCount > 0 ? (
-                <div
-                  className="the-world-mailbox-pending-strip"
-                  data-mailbox-pending-redirect="true"
-                  data-mailbox-approvals={pendingApprovalsCount}
-                  data-mailbox-attention={pendingAttentionCount}
-                >
-                  <div className="the-world-mailbox-pending-copy">
-                    <WorldIcon name="bell" size={13} tone="amber" />
-                    <span>{pendingBannerCopy}</span>
-                  </div>
-                  <div className="the-world-mailbox-pending-actions">
-                    {pendingApprovalsCount > 0 && (onOpenApprovals ?? (pendingAttentionCount === 0 ? onOpenAttention : undefined)) ? (
-                      <button
-                        type="button"
-                        className="the-world-btn is-attention"
-                        data-mailbox-action="approvals"
-                        onClick={() => {
-                          playDistrictSelect();
-                          onClose();
-                          (onOpenApprovals ?? onOpenAttention)?.();
-                        }}
-                      >
-                        <WorldIcon name="warning" size={12} tone="amber" />
-                        <span>{t("theWorld.mailbox.pendingApprovalsBtn")}</span>
-                      </button>
-                    ) : null}
-                    {pendingAttentionCount > 0 && onOpenAttention ? (
-                      <button
-                        type="button"
-                        className="the-world-btn is-attention"
-                        data-mailbox-action="attention"
-                        onClick={() => {
-                          playDistrictSelect();
-                          onClose();
-                          onOpenAttention();
-                        }}
-                      >
-                        <WorldIcon name="bell" size={12} tone="amber" />
-                        <span>{t("theWorld.mailbox.pendingRedirectBtn")}</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-
-              {isNewsEmptyOnly ? (
-                <div className="the-world-mailbox-empty">
-                  <div className="the-world-mailbox-empty-icon" aria-hidden="true">
-                    <WorldIcon name="mail" size={26} tone="teal" />
-                  </div>
-                  <p className="the-world-mailbox-empty-title">{t("theWorld.mailbox.emptyTitle")}</p>
-                  <p className="the-world-mailbox-empty-desc">{t("theWorld.mailbox.subtitle")}</p>
-                </div>
-              ) : null}
-
               {/* 도착 보고 & 완료 소식 */}
               {visibleNewsItems.length > 0 ? (
                 <section className="the-world-mailbox-section">
