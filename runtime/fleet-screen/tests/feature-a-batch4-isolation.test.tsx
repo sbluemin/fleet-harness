@@ -613,18 +613,27 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       );
     });
 
-    // Open filter popover & create modal
-    const filterBtn = host.querySelector<HTMLButtonElement>(".command-board-filter-trigger");
+    // Open archive drawer & filter popover; clicking "+ New objective" uses the always-on bottom composer without opening a modal
+    const triggerBtns = host.querySelectorAll<HTMLButtonElement>(".command-board-filter-trigger");
+    const filterBtn = triggerBtns[0] ?? null;
+    const archiveBtn = triggerBtns[1] ?? null;
     const createBtn = host.querySelector<HTMLButtonElement>(".command-board-primary-btn");
     expect(filterBtn).not.toBeNull();
+    expect(archiveBtn).not.toBeNull();
     expect(createBtn).not.toBeNull();
 
     act(() => {
-      filterBtn!.click();
       createBtn!.click();
     });
+    expect(host.querySelector(".command-board-scrim[role=\"dialog\"]")).toBeNull();
+    expect(host.querySelector("[data-command-board-composer=\"1\"]")).not.toBeNull();
+
+    act(() => {
+      archiveBtn!.click();
+      filterBtn!.click();
+    });
+    expect(host.querySelector(".command-board-archive-drawer[role=\"dialog\"]")).not.toBeNull();
     expect(host.querySelector(".command-board-popover")).not.toBeNull();
-    expect(host.querySelector(".command-board-scrim[role=\"dialog\"]")).not.toBeNull();
 
     // Server-switch / stop-overlay layer dismissal closes both floating layers while CommandBoard itself stays open
     expect(controller).not.toBeNull();
@@ -632,7 +641,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       controller!.dismissAllLayers();
     });
     expect(host.querySelector(".command-board-popover")).toBeNull();
-    expect(host.querySelector(".command-board-scrim[role=\"dialog\"]")).toBeNull();
+    expect(host.querySelector(".command-board-archive-drawer[role=\"dialog\"]")).toBeNull();
     expect(isCommandBoardOpen(storeA)).toBe(true);
   });
 

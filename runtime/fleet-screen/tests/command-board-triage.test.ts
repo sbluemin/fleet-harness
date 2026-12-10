@@ -1,16 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
 import { buildCardDispatchPayload } from "../features/workspace/client/command-board/command-board-card-sheet.js";
 import {
+  COMMAND_BOARD_MOVE_DELAY_MS,
   computeCommandBoardCounts,
+  createCommandBoardMoveScheduler,
   selectTriageItems,
   selectTriageOpenAsks,
   type CommandBoardCardItem,
   type CommandBoardColumnId,
   type CommandBoardOpenAsk,
+  type CommandBoardScheduledMove,
 } from "../features/workspace/client/command-board/command-board-data.js";
 
 function makeCard(
@@ -174,5 +177,58 @@ describe("command board unified triage contract", () => {
     const threeOthers = buildCardDispatchPayload("obj-self", `Compare ${M}, ${M}, and ${M}`, ["obj-1", "obj-2", { kind: "commodore", id: "comm-3" }]);
     expect(threeOthers.references).toEqual(["obj-self", "obj-1", "obj-2"]);
     expect(threeOthers.body.split(M).length - 1).toBe(threeOthers.references.length);
+  });
+});
+
+describe("command board delayed undoable move scheduler", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const makeMove = (cardId: string, to: CommandBoardColumnId): CommandBoardScheduledMove => ({
+    cardId,
+    commodoreId: "comm-a",
+    title: `Objective ${cardId}`,
+    from: "fresh",
+    to,
+    label: "Start work",
+    prompt: "Please start working on this objective now.",
+    scheduledAt: 1_000,
+  });
+
+  it("cancels pending dispatch with zero callback on undo, expires after 4s, replaces same-card timers, and cleans up on dispose", () => {
+    const scheduler = createCommandBoardMoveScheduler(COMMAND_BOARD_MOVE_DELAY_MS);
+    const expired: CommandBoardScheduledMove[] = [];
+
+    // 1) Undo before expiry must prevent expiry callback completely.
+    scheduler.schedule(makeMove("card-undo", "active"), (move) => expired.push(move));
+    expect(scheduler.snapshot().has("card-undo")).toBe(true);
+    vi.advanceTimersByTime(COMMAND_BOARD_MOVE_DELAY_MS - 500);
+    const cancelled = scheduler.cancel("card-undo");
+    expect(cancelled?.cardId).toBe("card-undo");
+    expect(scheduler.snapshot().has("card-undo")).toBe(false);
+    vi.advanceTimersByTime(COMMAND_BOARD_MOVE_DELAY_MS);
+    expect(expired).toEqual([]);
+
+    // 2) Re-moving the same card replaces its previous timer; moving another card runs independently.
+    scheduler.schedule(makeMove("card-a", "active"), (move) => expired.push(move));
+    vi.advanceTimersByTime(2_000);
+    scheduler.schedule(makeMove("card-a", "review"), (move) => expired.push(move));
+    scheduler.schedule(makeMove("card-b", "active"), (move) => expired.push(move));
+    expect(scheduler.snapshot().size).toBe(2);
+
+    vi.advanceTimersByTime(2_000);
+    // Original card-a timer would have fired by now, but replacement keeps it pending for another 2s.
+    expect(expired).toEqual([]);
+
+    vi.advanceTimersByTime(2_000);
+    expect(expired.map((move) => `${move.cardId}:${move.to}`)).toEqual(["card-a:review", "card-b:active"]);
+    expect(scheduler.snapshot().size).toBe(0);
+
+    // 3) Dispose clears timers on unmount without firing callbacks.
+    scheduler.schedule(makeMove("card-unmount", "active"), (move) => expired.push(move));
+    scheduler.dispose();
+    vi.advanceTimersByTime(COMMAND_BOARD_MOVE_DELAY_MS * 2);
+    expect(expired.length).toBe(2);
+    expect(scheduler.snapshot().size).toBe(0);
   });
 });

@@ -19,7 +19,7 @@ import { createComposerAttachments, type ComposerAttachmentLimits, type Composer
 import { isComposerAttachmentCandidate } from "../../execution/client/composer-primitives/attachments.js";
 import { useComposerAttachmentSnapshot } from "../../execution/client/composer-primitives/attachment-input.js";
 import { SyncedTextarea } from "../../execution/client/composer-primitives/input.js";
-import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { CONVERSATION_REFERENCE_MARK, referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { registerComposerDraft } from "./commodore-composer-bridge.js";
 import type { Translate } from "@fleet-console/i18n";
 import { SettingsRow } from "../../settings/client/preferences-context.js";
@@ -34,7 +34,7 @@ import { commanderByJudgment, commanderCoordinates, commanderValue, CommodoreCoo
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
 import { useCommodoreDecisionDock, type CommodoreDecisionDock } from "./commodore-person-inbox.js";
 import { CommodoreMentionGlyph } from "./commodore-glyphs.js";
-import { CommodoreReferenceInput, useCommodoreObjectiveIndex, useCommodoreReferenceHost, type CommodoreReference, type CommodoreReferenceInputHandle } from "./commodore-reference-input.js";
+import { CommodoreReferenceInput, MAX_COMMODORE_REFERENCES, useCommodoreObjectiveIndex, useCommodoreReferenceHost, type CommodoreReference, type CommodoreReferenceInputHandle } from "./commodore-reference-input.js";
 import { CommodoreTrail } from "./commodore-trail.js";
 import { clampTrailWidth, CommodoreTrailSeam, readTrailWidth, TRAIL_WIDTH_DEFAULT, writeTrailWidth } from "./commodore-trail-seam.js";
 import { clockTime, nextRoutineWord } from "./commodore-header.js";
@@ -757,6 +757,51 @@ export function fillCommodoreComposerDraft(
   }
 }
 
+/** 사령관 입력창 초안(또는 `draftKey` 버킷)에 초점을 옮긴다. 아직 마운트되지 않았으면 마운트 직후 초점을 예약한다. */
+export function focusCommodoreComposerDraft(storageKey: string, server?: ServerStore | null): void {
+  const bucket = resolveDraftsBucket(server);
+  const listeners = bucket.focusListeners.get(storageKey);
+  if (listeners && listeners.size > 0) {
+    for (const listener of listeners) listener();
+  } else {
+    bucket.pendingFocus.add(storageKey);
+  }
+}
+
+/**
+ * 사령관 입력창 초안(또는 `draftKey` 버킷)에 `@목표`/`@사령관` 참조 토큰을 프로그램적으로 꽂고 초점을 옮긴다.
+ * 이미 붙은 참조나 상한(`MAX_COMMODORE_REFERENCES`) 초과 시 중복·초과 삽입 없이 초점만 옮긴다.
+ */
+export function attachCommodoreComposerReference(
+  storageKey: string,
+  reference: CommodoreReference,
+  server?: ServerStore | null,
+): "attached" | "duplicate" | "limit" {
+  const bucket = resolveDraftsBucket(server);
+  let draft = bucket.drafts.get(storageKey);
+  if (!draft) { draft = createCommodoreDraft(); bucket.drafts.set(storageKey, draft); }
+  const current = draft.read();
+  const refKey = (item: CommodoreReference) => (item.kind === "commodore" ? `commodore:${item.id}` : item.id);
+  const targetKey = refKey(reference);
+  if (current.references.some((item) => refKey(item) === targetKey)) {
+    focusCommodoreComposerDraft(storageKey, server);
+    return "duplicate";
+  }
+  if (current.references.length >= MAX_COMMODORE_REFERENCES) {
+    focusCommodoreComposerDraft(storageKey, server);
+    return "limit";
+  }
+  const prefix = current.text.length === 0 ? "" : /\s$/.test(current.text) ? current.text : `${current.text} `;
+  draft.update({
+    text: `${prefix}${CONVERSATION_REFERENCE_MARK} `,
+    references: [...current.references, reference],
+    textRevision: current.textRevision + 1,
+    budgetNotice: null,
+  });
+  focusCommodoreComposerDraft(storageKey, server);
+  return "attached";
+}
+
 /** 사령관 입력창에 전송 전 작성 중인 초안(본문·첨부·인용)이 있는지 반환한다. */
 export function hasCommodoreComposerDraft(theaterId: string, server?: ServerStore | null): boolean {
   if (!theaterId) return false;
@@ -937,7 +982,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const usable = active && (phone ? phone.online : true);
   const surface = useConversationSurface();
   const handledFocus = useRef(0);
-  const focusRequest = surface?.params.focusComposer === true && (
+  const focusRequest = !draftKey && surface?.params.focusComposer === true && (
     (surface.surfaceId === "commodore" && surface.params.commodoreId === theaterId && !surface.params.readOnly)
     || (surface.surfaceId === "taskforce" && surface.params.taskforceId === theaterId)
   ) ? surface.nonce : 0;
@@ -1090,7 +1135,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         disabled={clear.busy || sending || (phone ? !usable : false)}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
-        ariaDescribedBy={active ? undefined : `objectives-commodore-composer-idle-${theaterId}`}
+        ariaDescribedBy={active ? undefined : `objectives-commodore-composer-idle-${storageKey}`}
         placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? t("commodore.composer.placeholder")}
         ariaLabel={ariaLabel ?? t("commodore.composer.aria")}
         onChange={(next) => { setValue(next); clear.disarm(); if (draft.read().budgetNotice) setBudgetNotice(null); if (draft.attachments.read().notice) draft.attachments.clearNotice(); }}
@@ -1128,7 +1173,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     {decisionShell && decisionDock ? <div className="commodore-decision-shell" role="region" aria-label={t("commodore.decision.region")}>{decisionDock.card}{decisionDock.line}</div> : null}
     {capsule}
     {clear.armed ? <p className="objectives-commodore-clear-confirm" role="status">{t("commodore.clear.enterConfirm")}</p> : null}
-    {active ? null : <p id={`objectives-commodore-composer-idle-${theaterId}`} className="objectives-commodore-hint objectives-commodore-composer-idle">{t("commodore.composer.idle")}</p>}
+    {active ? null : <p id={`objectives-commodore-composer-idle-${storageKey}`} className="objectives-commodore-hint objectives-commodore-composer-idle">{t("commodore.composer.idle")}</p>}
     </>
   );
 }

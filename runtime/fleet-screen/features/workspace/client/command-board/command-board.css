@@ -594,18 +594,20 @@
 .command-board-active-chip:focus-visible,
 .command-board-col-btn:focus-visible,
 .command-board-quick-add-btn:focus-visible,
-.command-board-quick-add-comm:focus-visible,
+.command-board-quick-add-comm-chip:focus-visible,
 .command-board-quick-add-submit:focus-visible,
 .command-board-link-btn:focus-visible,
 .command-board-card:has(.command-board-card-title:focus-visible),
+.command-board-card-attach-btn:focus-visible,
 .command-board-card-move-btn:focus-visible,
+.command-board-dispatch-undo:focus-visible,
 .command-board-triage-ask-reply:focus-visible,
 .command-board-dock-btn:focus-visible,
+.command-board-toast-btn:focus-visible,
 .command-board-preset-chip:focus-visible,
 .command-board-send-btn:focus-visible,
 .command-board-lane-toggle:focus-visible,
 .command-board-modal-btn:focus-visible,
-.command-board-comm-choice:focus-visible,
 .command-board-pill:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
@@ -630,6 +632,16 @@
   overflow: hidden;
 }
 
+.command-board-stage-viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 /* ── 트렐로 4열 칸반 캔버스 (열별 독립 수직 스크롤) ── */
 .command-board-canvas {
   flex: 1;
@@ -637,7 +649,7 @@
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: var(--space-3) var(--space-4) 64px;
+  padding: var(--space-3) var(--space-4);
   box-sizing: border-box;
 }
 
@@ -820,32 +832,57 @@
   background: var(--surface-panel);
 }
 
-.command-board-quick-add-foot {
+.command-board-quick-add-comms {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
 }
 
-.command-board-quick-add-comm {
+.command-board-quick-add-comms::-webkit-scrollbar {
+  display: none;
+}
+
+.command-board-quick-add-comm-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 140px;
-  height: 26px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: var(--radius-xs);
+  gap: 4px;
+  max-width: 132px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
   background: var(--control-rest);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
   cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
 }
 
-.command-board-quick-add-comm:hover {
+.command-board-quick-add-comm-chip:hover {
   background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-quick-add-comm-chip.is-active {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+  color: var(--cb-tone-ink, var(--text-primary));
+  font-weight: var(--weight-bold);
+}
+
+.command-board-quick-add-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 
 .command-board-quick-add-comm-name {
@@ -978,6 +1015,7 @@
   pointer-events: auto;
 }
 
+.command-board-card-attach-btn,
 .command-board-card-move-btn {
   display: inline-grid;
   place-items: center;
@@ -988,11 +1026,15 @@
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
   cursor: pointer;
   flex: none;
   transition: background var(--duration-fast), color var(--duration-fast);
 }
 
+.command-board-card-attach-btn:hover,
 .command-board-card-move-btn:hover,
 .command-board-card-move-btn[aria-expanded="true"] {
   background: var(--wash-hover);
@@ -1343,34 +1385,56 @@
   font-weight: var(--weight-medium);
 }
 
-/* ── 하단 플로팅 보기 독 (보드 · 사령관별 · 검토 대기함) ── */
+.command-board-dispatch-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-dispatch-undo {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in oklch, var(--aurora) 45%, var(--hairline));
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease;
+}
+
+.command-board-dispatch-undo:hover {
+  background: var(--wash-hover);
+}
+
+/* ── 하단 보기 전환 알약 (보드 · 사령관별 · 검토 대기함 — 하단 입력창 푸터 우측에 비겹침 배치) ── */
 .command-board-dock {
-  position: absolute;
-  bottom: var(--space-3);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 15;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
+  padding: 2px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-pill);
-  background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow);
+  background: var(--surface-panel);
 }
 
 .command-board-dock-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 var(--space-3);
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
@@ -1378,8 +1442,8 @@
 }
 
 .command-board-dock-btn svg {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   flex: none;
 }
 
@@ -1398,9 +1462,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
   background: var(--warn-glow);
   color: var(--warn-ink);
@@ -1409,32 +1473,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── 안 C 가드레일 드래그-투-지시 확인 바 ── */
-.command-board-move-bar {
-  position: absolute;
-  bottom: var(--space-3);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 25;
-  width: min(560px, calc(100% - 32px));
-  padding: var(--space-3);
-  border: 1px solid var(--aurora);
-  border-radius: var(--dialog-radius);
-  background: var(--popover-face);
-  box-shadow: var(--dialog-surface-shadow);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  box-sizing: border-box;
-}
-
-.command-board-move-bar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
+/* ── personHold 모달 헤더 메타 행 ── */
 .command-board-move-bar-who {
   display: inline-flex;
   align-items: center;
@@ -1459,27 +1498,6 @@
   font-size: var(--t-xs);
   white-space: nowrap;
   flex: none;
-}
-
-.command-board-move-bar-target-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.command-board-move-bar-target {
-  max-width: 100%;
-}
-
-.command-board-move-bar-desc {
-  margin: 0;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  line-height: 1.4;
-}
-
-.command-board-move-bar-error {
-  padding-top: 2px;
 }
 
 /* ── personHold 제자리 사람 차례 판단 모달 (A안) ── */
@@ -1580,26 +1598,6 @@
   background: none;
   padding: 0;
   box-shadow: none;
-}
-
-.command-board-move-bar-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.command-board-move-input {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-xs);
-  background: var(--control-field);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  outline: none;
 }
 
 .command-board-tray-who {
@@ -1744,7 +1742,7 @@
   min-height: 0;
   min-width: 0;
   overflow: auto;
-  padding: 0 var(--space-4) 68px;
+  padding: 0 var(--space-4) var(--space-4);
   box-sizing: border-box;
 }
 
@@ -1907,7 +1905,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-5) var(--space-4) 96px;
+  padding: var(--space-5) var(--space-4) var(--space-6);
 }
 
 .command-board-triage {
@@ -2253,40 +2251,6 @@
   color: var(--text-secondary);
 }
 
-.command-board-comm-choices {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.command-board-comm-choice {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.command-board-comm-choice:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.command-board-comm-choice[aria-pressed="true"] {
-  background: var(--wash-selected);
-  border-color: var(--hairline-strong);
-  color: var(--cb-tone-ink, var(--text-primary));
-}
-
 .command-board-modal-textarea {
   width: 100%;
   padding: var(--space-2);
@@ -2345,10 +2309,10 @@
   cursor: default;
 }
 
-/* ── 지시 전송 피드백 토스트 ── */
+/* ── 지시 전송·이동 지연 피드백 토스트 (stage-viewport 바닥 기준 12px 위 — 입력창과 비겹침) ── */
 .command-board-toast {
   position: absolute;
-  bottom: 58px;
+  bottom: var(--space-3);
   left: 50%;
   transform: translateX(-50%);
   z-index: 35;
@@ -2363,10 +2327,6 @@
   box-shadow: var(--popover-surface-shadow);
   font-size: var(--t-sm);
   color: var(--text-primary);
-}
-
-.command-board-toast.is-above-bar {
-  bottom: 164px;
 }
 
 .command-board-toast.is-warn {
@@ -2389,6 +2349,15 @@
 
 .command-board-toast-btn:hover {
   background: var(--wash-selected);
+}
+
+.command-board-toast-btn.is-undo {
+  background: var(--brass);
+  color: var(--text-on-brass);
+}
+
+.command-board-toast-btn.is-undo:hover {
+  opacity: 0.9;
 }
 
 .command-board-empty-stage {
@@ -2577,18 +2546,20 @@
   .command-board-active-chip:focus-visible,
   .command-board-col-btn:focus-visible,
   .command-board-quick-add-btn:focus-visible,
-  .command-board-quick-add-comm:focus-visible,
+  .command-board-quick-add-comm-chip:focus-visible,
   .command-board-quick-add-submit:focus-visible,
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
+  .command-board-card-attach-btn:focus-visible,
   .command-board-card-move-btn:focus-visible,
+  .command-board-dispatch-undo:focus-visible,
   .command-board-triage-ask-reply:focus-visible,
   .command-board-dock-btn:focus-visible,
+  .command-board-toast-btn:focus-visible,
   .command-board-preset-chip:focus-visible,
   .command-board-send-btn:focus-visible,
   .command-board-lane-toggle:focus-visible,
   .command-board-modal-btn:focus-visible,
-  .command-board-comm-choice:focus-visible,
   .command-board-pill:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;

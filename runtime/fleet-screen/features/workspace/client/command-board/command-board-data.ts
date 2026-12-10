@@ -121,6 +121,82 @@ export interface CommandBoardPendingDispatch {
   readonly sawCommodoreTurn: boolean;
 }
 
+/** 일반 카드 이동 후 실제 사령관 전달 전 되돌리기(Undo)를 허용하는 클라이언트 지연 시간(ms). */
+export const COMMAND_BOARD_MOVE_DELAY_MS = 4_000;
+
+export interface CommandBoardScheduledMove {
+  readonly cardId: string;
+  readonly commodoreId: string;
+  readonly title: string;
+  readonly from: CommandBoardColumnId;
+  readonly to: CommandBoardColumnId;
+  readonly label: string;
+  readonly prompt: string;
+  readonly scheduledAt: number;
+}
+
+export interface CommandBoardMoveScheduler {
+  readonly schedule: (
+    move: CommandBoardScheduledMove,
+    onExpire: (move: CommandBoardScheduledMove) => void,
+  ) => void;
+  readonly cancel: (cardId: string) => CommandBoardScheduledMove | null;
+  readonly dispose: () => void;
+  readonly snapshot: () => ReadonlyMap<string, CommandBoardScheduledMove>;
+}
+
+/**
+ * 카드별 이동 지연 타이머를 관리한다.
+ * - 같은 카드를 다시 옮기면 이전 타이머를 취소하고 최신 대상으로 교체한다.
+ * - 서로 다른 카드는 독립 타이머로 동시 이동한다.
+ * - 되돌리기(`cancel`)나 언마운트(`dispose`) 시 타이머를 즉시 해제해 네트워크 전달이 일어나지 않게 한다.
+ */
+export function createCommandBoardMoveScheduler(
+  delayMs: number = COMMAND_BOARD_MOVE_DELAY_MS,
+  onChange?: (moves: ReadonlyMap<string, CommandBoardScheduledMove>) => void,
+): CommandBoardMoveScheduler {
+  const entries = new Map<string, { readonly move: CommandBoardScheduledMove; readonly timer: ReturnType<typeof setTimeout> }>();
+  let currentSnapshot: ReadonlyMap<string, CommandBoardScheduledMove> = new Map();
+
+  const emit = () => {
+    const next = new Map<string, CommandBoardScheduledMove>();
+    for (const [id, entry] of entries) next.set(id, entry.move);
+    currentSnapshot = next;
+    onChange?.(currentSnapshot);
+  };
+
+  return {
+    schedule(move, onExpire) {
+      const existing = entries.get(move.cardId);
+      if (existing) clearTimeout(existing.timer);
+      const timer = setTimeout(() => {
+        const active = entries.get(move.cardId);
+        if (!active || active.timer !== timer) return;
+        entries.delete(move.cardId);
+        emit();
+        onExpire(move);
+      }, delayMs);
+      entries.set(move.cardId, { move, timer });
+      emit();
+    },
+    cancel(cardId) {
+      const existing = entries.get(cardId);
+      if (!existing) return null;
+      clearTimeout(existing.timer);
+      entries.delete(cardId);
+      emit();
+      return existing.move;
+    },
+    dispose() {
+      if (entries.size === 0) return;
+      for (const entry of entries.values()) clearTimeout(entry.timer);
+      entries.clear();
+      emit();
+    },
+    snapshot: () => currentSnapshot,
+  };
+}
+
 /** 목표 보드 상태·리비전 변화를 판별하는 스냅샷 키(고정 타이머 대신 실제 상태 갱신까지 대기 표시를 유지). */
 export function objectiveRevisionFingerprint(item: CommandBoardCardItem): string {
   const { objective } = item;

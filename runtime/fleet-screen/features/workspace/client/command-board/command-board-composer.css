@@ -1,0 +1,243 @@
+/* 보드 하단 상시 사령관 입력창 + 보기 전환 알약 통합 푸터.
+   색은 theme.css 토큰만 소비하며, 포커스는 --focus-face, 모션은 --duration-fast/--duration-base·--ease-spring을 따른다. */
+
+.command-board-footer {
+  position: relative;
+  z-index: 15;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: 1px solid var(--hairline-column);
+  background: var(--canvas-abyss);
+  box-sizing: border-box;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+.command-board-footer.is-card-dragging {
+  border-top-color: color-mix(in oklch, var(--aurora) 45%, var(--hairline-strong));
+}
+
+.command-board-footer.is-drop-active {
+  border-top-color: var(--aurora);
+  background: color-mix(in oklch, var(--aurora-glow) 36%, var(--canvas-abyss));
+}
+
+.command-board-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command-board-composer-rail-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.command-board-composer-rail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 1px 0;
+  scroll-behavior: smooth;
+}
+
+.command-board-composer-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.command-board-composer-rail-wrap.has-scroll-left:not(.has-scroll-right) .command-board-composer-rail {
+  mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 18px, var(--text-primary) 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 18px, var(--text-primary) 100%);
+}
+
+.command-board-composer-rail-wrap.has-scroll-right:not(.has-scroll-left) .command-board-composer-rail {
+  mask-image: linear-gradient(to right, var(--text-primary) 0, var(--text-primary) calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, var(--text-primary) 0, var(--text-primary) calc(100% - 18px), transparent 100%);
+}
+
+.command-board-composer-rail-wrap.has-scroll-left.has-scroll-right .command-board-composer-rail {
+  mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 18px, var(--text-primary) calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, var(--text-primary) 18px, var(--text-primary) calc(100% - 18px), transparent 100%);
+}
+
+.command-board-composer-scroll-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  flex: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+.command-board-composer-scroll-btn:hover {
+  background: var(--wash-hover);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+}
+
+.command-board-composer-scroll-btn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.command-board-composer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 164px;
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+}
+
+.command-board-composer-chip:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-composer-chip.is-active {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+  color: var(--cb-tone-ink, var(--text-primary));
+  font-weight: var(--weight-bold);
+}
+
+.command-board-composer-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-composer-drop-hint {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid color-mix(in oklch, var(--aurora) 45%, var(--hairline));
+  border-radius: var(--radius-pill);
+  background: var(--aurora-glow);
+  color: var(--aurora-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+  animation: command-board-composer-hint-in var(--duration-base) var(--ease-spring) both;
+}
+
+.command-board-footer-dock {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.command-board-composer-error {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--coral-ink);
+}
+
+.command-board-composer-capsule-host {
+  min-width: 0;
+  width: 100%;
+}
+
+.command-board-composer-capsule-host .objectives-commodore-composer {
+  width: 100%;
+  max-width: none;
+  box-sizing: border-box;
+}
+
+.command-board-footer.is-drop-active .command-board-composer-capsule-host .fc-composer-capsule {
+  border-color: var(--aurora);
+}
+
+.command-board-composer-chip:focus-visible,
+.command-board-composer-scroll-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+@container (max-width: 720px) {
+  .command-board-footer-bar {
+    flex-wrap: wrap;
+  }
+
+  .command-board-footer-dock {
+    margin-left: auto;
+  }
+}
+
+@keyframes command-board-composer-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-board-footer,
+  .command-board-composer-chip,
+  .command-board-composer-scroll-btn {
+    transition: none;
+  }
+
+  .command-board-composer-rail {
+    scroll-behavior: auto;
+  }
+
+  .command-board-composer-drop-hint {
+    animation-name: command-board-composer-fade-in;
+    animation-duration: var(--duration-fast);
+  }
+}
+
+@keyframes command-board-composer-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .command-board-composer-chip:focus-visible,
+  .command-board-composer-scroll-btn:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}

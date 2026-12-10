@@ -583,19 +583,14 @@ describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAll
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.mountNode.querySelector(".command-board-inspector-modal")).toBeNull();
 
-    // 3) QuickAdd + commodore picker: 1st Escape closes picker only, 2nd closes QuickAdd
+    // 3) QuickAdd uses inline commodore chips (no popover) and closes on single Escape
     const quickAddTrigger = host.mountNode.querySelector<HTMLButtonElement>(".command-board-quick-add-btn")!;
     act(() => { quickAddTrigger.click(); });
     expect(host.mountNode.querySelector(".command-board-quick-add-box")).not.toBeNull();
-    const pickerTrigger = host.mountNode.querySelector<HTMLButtonElement>(".command-board-quick-add-comm")!;
-    act(() => { pickerTrigger.click(); });
-    expect(host.mountNode.querySelector(".command-board-menu-popover.is-up")).not.toBeNull();
+    expect(host.mountNode.querySelector(".command-board-quick-add-comm-chip")).not.toBeNull();
+    expect(host.mountNode.querySelector(".command-board-menu-popover.is-up")).toBeNull();
 
     const quickAddTextarea = host.mountNode.querySelector<HTMLTextAreaElement>(".command-board-textarea")!;
-    pressEscape(quickAddTextarea);
-    expect(host.mountNode.querySelector(".command-board-menu-popover.is-up")).toBeNull();
-    expect(host.mountNode.querySelector(".command-board-quick-add-box")).not.toBeNull();
-
     pressEscape(quickAddTextarea);
     expect(host.mountNode.querySelector(".command-board-quick-add-box")).toBeNull();
 

@@ -15,7 +15,13 @@ vi.mock("./board.js", async () => ({
 }));
 
 const { ExtendAction } = await import("./commodore-person-inbox.js");
-const { CommodoreComposer, disposeCommodoreDraft, fillCommodoreComposerDraft } = await import("./commodore-inbox-section.js");
+const {
+  attachCommodoreComposerReference,
+  CommodoreComposer,
+  disposeCommodoreDraft,
+  fillCommodoreComposerDraft,
+  hasCommodoreComposerDraft,
+} = await import("./commodore-inbox-section.js");
 const { getT: getCommodoreT } = await import("./i18n/index.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -184,5 +190,21 @@ describe("CommodoreComposer draftKey isolation", () => {
     expect(menus).toHaveLength(2);
     expect(menus[0]?.id).toBe("commodore-composer-menu-comm-dk-1");
     expect(menus[1]?.id).toBe("commodore-composer-menu-card:obj-1");
+  });
+});
+
+describe("attachCommodoreComposerReference", () => {
+  const storageKey = "board:comm-ref-test";
+  afterEach(() => { disposeCommodoreDraft(storageKey); disposeCommodoreDraft("comm-ref-test"); });
+
+  it("isolates draftKey buckets, deduplicates references, and enforces the reference limit", () => {
+    expect(attachCommodoreComposerReference(storageKey, { id: "obj-1", title: "Alpha" })).toBe("attached");
+    expect(hasCommodoreComposerDraft(storageKey)).toBe(true);
+    expect(hasCommodoreComposerDraft("comm-ref-test")).toBe(false);
+
+    expect(attachCommodoreComposerReference(storageKey, { id: "obj-1", title: "Alpha" })).toBe("duplicate");
+    expect(attachCommodoreComposerReference(storageKey, { id: "obj-2", title: "Beta" })).toBe("attached");
+    expect(attachCommodoreComposerReference(storageKey, { id: "obj-3", title: "Gamma" })).toBe("attached");
+    expect(attachCommodoreComposerReference(storageKey, { id: "obj-4", title: "Delta" })).toBe("limit");
   });
 });
