@@ -20589,6 +20589,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   font-weight: var(--weight-medium);
 }
 
+.the-world-root .the-world-panel .the-world-scroll-hint-footer .the-world-fast-travel-fade,
+.the-world-root .the-world-war-room .the-world-scroll-hint-footer .the-world-fast-travel-fade {
+  margin: 0;
+}
+
 .the-world-root .the-world-panel.the-world-gazette-modal {
   max-height: min(706px, calc(100vh - 48px));
 }
@@ -20618,12 +20623,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   min-height: 0;
 }
 
-.the-world-root .the-world-gazette-modal .the-world-wr-ranking-wrap.is-scrollable-bottom .the-world-gazette-list {
-  padding-bottom: 18px;
-  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
-}
-
 .the-world-root .the-world-gazette-modal .the-world-gazette-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -20637,13 +20636,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
     overflow-y: auto;
   }
 
-  .the-world-root .the-world-gazette-modal .the-world-wr-ranking-wrap.is-scrollable-bottom .the-world-gazette-list {
-  padding-bottom: 18px;
-  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
-}
-
-.the-world-root .the-world-gazette-modal .the-world-gazette-list {
+  .the-world-root .the-world-gazette-modal .the-world-gazette-list {
     max-height: min(336px, 42vh);
   }
 }

@@ -953,15 +953,17 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         })}
                       </div>
                       {rankingHasMoreBelow ? (
-                        <button
-                          type="button"
-                          className="the-world-fast-travel-fade"
-                          onClick={() => {
-                            rankingListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
-                          }}
-                        >
-                          <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
-                        </button>
+                        <div className="the-world-scroll-hint-footer">
+                          <button
+                            type="button"
+                            className="the-world-fast-travel-fade"
+                            onClick={() => {
+                              rankingListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
+                            }}
+                          >
+                            <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
+                          </button>
+                        </div>
                       ) : null}
                     </div>
                   )
@@ -1154,15 +1156,17 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                       })}
                     </div>
                     {rankingHasMoreBelow ? (
-                      <button
-                        type="button"
-                        className="the-world-fast-travel-fade"
-                        onClick={() => {
-                          rankingListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
-                        }}
-                      >
-                        <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
-                      </button>
+                      <div className="the-world-scroll-hint-footer">
+                        <button
+                          type="button"
+                          className="the-world-fast-travel-fade"
+                          onClick={() => {
+                            rankingListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
+                          }}
+                        >
+                          <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
+                        </button>
+                      </div>
                     ) : null}
                   </div>
                 )}
