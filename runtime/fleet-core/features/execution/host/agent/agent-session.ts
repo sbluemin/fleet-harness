@@ -26,8 +26,8 @@ export interface InternalAgentSession extends AgentSession {
 }
 /** 모든 호스트가 싣는 내장 도구. */
 const AGENT_BUILTINS: readonly string[] = ["WebSearch", "WebFetch", "SendMessage", "ListAgents", "Read"];
-/** 작업 폴더를 직접 다루는 내장 도구 — `workspace` 정책을 연 호스트만 싣는다. */
-export const WORKSPACE_BUILTINS = ["Bash", "Glob", "Grep", "Skill"] as const;
+/** 작업 폴더를 직접 다루는 내장 도구 — `workspace` 정책을 연 호스트(상주 사령관)만 싣는다. 쓰기·편집은 도구 제한을 푼 사령관만 고른다. */
+export const WORKSPACE_BUILTINS = ["Bash", "Glob", "Grep", "Skill", "Write", "Edit", "NotebookEdit", "TaskStop", "Agent", "Task", "Workflow"] as const;
 export type WorkspaceBuiltin = (typeof WORKSPACE_BUILTINS)[number];
 
 /**

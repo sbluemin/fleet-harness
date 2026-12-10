@@ -32,6 +32,8 @@ describe("Console-owned plugin Agent", () => {
     const host = createPluginAgentHost({ baseUrl: () => "http://127.0.0.1:1/api/v1/ai-gateway", resolveExecutablePath: async () => "/installed/claude", createSdk: async (sdkOptions) => { root = sdkOptions.tempRoot!; executable = sdkOptions.executablePath; autoCompactWindow = sdkOptions.modelAutoCompactWindows?.["sonnet[1m]"]; childEnv = sdkOptions.env; roots.push(root); return engine; } });
     try {
     await expect(host.createSession({ ...options, callerSessionId: "commodore:forbidden" } as never)).rejects.toThrow("agent_caller_session_invalid");
+    // 쓰기 도구는 도구 제한을 푼 사령관(workspace 정책 호스트)만 받는다 — 플러그인 호스트는 거절한다.
+    for (const builtin of ["Write", "Agent"]) await expect(host.createSession({ ...options, tools: { builtins: [builtin] } } as never)).rejects.toThrow("agent_builtin_not_allowed");
     const session = await host.createSession({ ...options, compactAt: 150_000, tools: { builtins: ["WebFetch"], custom: [{ name: "draft", tools: [{ name: "read", description: "Read only this draft", inputSchema: { type: "object", properties: {}, additionalProperties: false }, execute: async () => ({ content: [{ type: "text", text: "draft" }] }) }] }] }, onEvent: event => events.push(event) });
     await session.send("one");
     expect(childEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
@@ -121,7 +123,7 @@ describe("Console-owned plugin Agent", () => {
             if (method === "session/new") {
               const profile = path.join(params.additionalDirectories.at(-1), ".agents", "agents", process.argv[1] + ".md");
               const text = fs.readFileSync(profile, "utf8");
-              if (!text.includes('tools: ["read_file","run_command"]') || !text.includes("inheritMcp: true")) process.exit(2);
+              if (!text.includes('tools: ["read_file","run_command","write_file","edit_file"]') || !text.includes("inheritMcp: true")) process.exit(2);
               fs.writeFileSync(process.argv[2], profile);
             }
             const result = method === "initialize" ? { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { additionalDirectories: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } }
@@ -131,7 +133,7 @@ describe("Console-owned plugin Agent", () => {
       } } },
     });
     try {
-      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, callerSessionId: "commodore:comm-agy", workspace: { additionalDirectories: [], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, tools: { builtins: ["Read", "Bash"] } });
+      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, callerSessionId: "commodore:comm-agy", workspace: { additionalDirectories: [], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, tools: { builtins: ["Read", "Bash", "Write", "Edit", "NotebookEdit", "Agent", "Task", "Workflow"] } });
       expect(spawnedEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-agy");
       const profilePath = await fs.readFile(profileReceipt, "utf8");
       expect(profilePath).toContain(path.join(".agents", "agents", "fleet-resident-"));

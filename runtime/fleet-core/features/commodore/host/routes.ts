@@ -402,6 +402,10 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       return view(commodoreId, store.setAutoMemoryEnabled(commodoreId, autoMemoryEnabled));
     }) },
+    { name: "commodore/unrestricted-tools", method: "POST", summary: "Lift or restore this Commodore's tool restriction. On, its next session opens with write tools; off (the default) keeps the restricted tool set. A running turn is not interrupted.", handler: json(commodoreRef.extend({ unrestrictedTools: z.boolean() }).strict(), ({ commodoreId, unrestrictedTools }) => {
+      read(commodoreId);
+      return view(commodoreId, store.setUnrestrictedTools(commodoreId, unrestrictedTools));
+    }) },
     { name: "commodore/description", method: "POST", summary: "Set a Commodore's standing description; changing the text raises its revision.", handler: json(commodoreRef.extend({ text: z.string().max(MAX_DESCRIPTION) }).strict(), ({ commodoreId, text }) => { read(commodoreId); return view(commodoreId, store.setDescription(commodoreId, text)); }) },
     { name: "commodore/coordinates", method: "POST", summary: "Set or clear a Theater's Commodore model and effort; cleared falls back to the experiment defaults. Applies from the next turn.", handler: json(commodoreRef.extend({ model: z.string().refine(isExperimentModelId).nullable(), effort: z.enum(COMMODORE_EFFORTS).nullable(), speed: z.enum(["standard", "fast", "ultrafast"]).optional(), fast: z.boolean().optional() }).strict(), async ({ commodoreId, model, effort, speed, fast, language }) => {
       read(commodoreId);
