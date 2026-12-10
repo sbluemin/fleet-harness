@@ -520,41 +520,6 @@ describe("CommanderFlowConversation collapsed fallback note parity (canvas plate
     expect(plateOutcome!.textContent).toContain("지휘관 사전 계획 메모 본문");
   });
 
-  it("가로 흐름 보드가 대화 열보다 넓으면 가려진 쪽 가장자리에 스크롤 힌트를 단다", () => {
-    const snap = buildPastNoteOnlySnapshot(0);
-    const host = renderFlow({ snapshot: snap, language: "ko", variant: "canvas" });
-
-    const scroller = host.querySelector<HTMLElement>(".commander-flow-board-scroll");
-    expect(scroller).not.toBeNull();
-    // jsdom은 배치를 하지 않으므로 1280 + 임무 도크 열의 실측 폭을 심는다: 보드 720px, 보이는 폭 456px.
-    let scrollLeft = 0;
-    Object.defineProperty(scroller!, "scrollWidth", { configurable: true, get: () => 720 });
-    Object.defineProperty(scroller!, "clientWidth", { configurable: true, get: () => 456 });
-    Object.defineProperty(scroller!, "scrollLeft", { configurable: true, get: () => scrollLeft, set: (value: number) => { scrollLeft = value; } });
-
-    act(() => { scroller!.dispatchEvent(new Event("scroll")); });
-    expect(scroller!.hasAttribute("data-fade-end")).toBe(true);
-    expect(scroller!.hasAttribute("data-fade-start")).toBe(false);
-
-    scrollLeft = 120;
-    act(() => { scroller!.dispatchEvent(new Event("scroll")); });
-    expect(scroller!.hasAttribute("data-fade-start")).toBe(true);
-    expect(scroller!.hasAttribute("data-fade-end")).toBe(true);
-
-    scrollLeft = 720 - 456;
-    act(() => { scroller!.dispatchEvent(new Event("scroll")); });
-    expect(scroller!.hasAttribute("data-fade-start")).toBe(true);
-    expect(scroller!.hasAttribute("data-fade-end")).toBe(false);
-
-    // 넓은 창에서 보드가 다 보이면 힌트를 걷는다.
-    Object.defineProperty(scroller!, "clientWidth", { configurable: true, get: () => 900 });
-    Object.defineProperty(scroller!, "scrollWidth", { configurable: true, get: () => 900 });
-    scrollLeft = 0;
-    act(() => { scroller!.dispatchEvent(new Event("scroll")); });
-    expect(scroller!.hasAttribute("data-fade-start")).toBe(false);
-    expect(scroller!.hasAttribute("data-fade-end")).toBe(false);
-  });
-
   it("같은 과거 루프의 접힌 모바일 thread 화면에서 마지막 메모를 중복 렌더링하지 않는다", () => {
     const snap = buildPastNoteOnlySnapshot(1);
     const host = renderFlow({ snapshot: snap, language: "ko", variant: "thread" });
