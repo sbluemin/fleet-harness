@@ -120,6 +120,8 @@ export interface CommodoreState {
   plugins?: string[] | undefined;
   /** 앞으로 생성되는 지휘관의 Claude Code 자동 메모리(없으면 켬). 생성 시 고정되어 새 구성원도 상속하며 기존 세션에는 소급하지 않는다. */
   autoMemoryEnabled?: boolean | undefined;
+  /** 사령관 세션의 도구 제한 해제(없으면 꺼짐 — 현행 정책). 켜면 다음 세션부터 쓰기 도구와 그에 맞는 지침으로 연다. */
+  unrestrictedTools?: boolean | undefined;
   /**
    * 이 사령관의 설치 중 목표 세션에 싣지 않을 id. 없거나 비어 있으면 고른 플러그인을 모두 함께 싣는다(현행).
    * `plugins` 목록의 형태와 내용은 바꾸지 않는 옆 필드다.

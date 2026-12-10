@@ -25,7 +25,8 @@ import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "./commodore-glyphs
 import { CommodoreSessionSettings } from "./commodore-session-settings.js";
 import { ProviderMark, useRoutingPoolData, type RoutingPoolData } from "./commodore-routing-pool.js";
 import { effortWord, qualifying, RankMark, roleGuide, RowIntelligence, rowLadder, rowScores, ScoreReadout, type RoleGuide } from "./commodore-intelligence.js";
-import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
+import { setCommodoreCommander, setCommodoreCoordinates, setCommodoreUnrestrictedTools, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
+import { SettingsRow, SettingsToggle } from "../../settings/client/preferences-context.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
 import { Select } from "../../settings/client/mobile-host.js";
@@ -488,16 +489,22 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
             </div>
             <div className="commodore-composer-panel-body" role="tabpanel"><div key={open}>
               {open === "commodore" ? (
-                <CoordinateList
-                  t={t}
-                  roster={agentRoster}
-                  value={commodoreValue(state)}
-                  fallback={defaults}
-                  labels={labels}
-                  ariaLabel={t("commodore.drawer.modelAria")}
-                  guide={commodoreGuide}
-                  onPick={(next) => act(() => setCommodoreCoordinates(commodoreId, commodoreCoordinates(state, defaults, next)))}
-                />
+                <>
+                  <CoordinateList
+                    t={t}
+                    roster={agentRoster}
+                    value={commodoreValue(state)}
+                    fallback={defaults}
+                    labels={labels}
+                    ariaLabel={t("commodore.drawer.modelAria")}
+                    guide={commodoreGuide}
+                    onPick={(next) => act(() => setCommodoreCoordinates(commodoreId, commodoreCoordinates(state, defaults, next)))}
+                  />
+                  <div className="commodore-composer-panel-split" role="separator" />
+                  <div className="commodore-composer-panel-advanced">
+                    <CommodoreUnrestrictedToolsToggle key={commodoreId} t={t} commodoreId={commodoreId} checked={state.unrestrictedTools === true} />
+                  </div>
+                </>
               ) : null}
               {open === "commander" ? (
                 <CoordinateList
@@ -532,6 +539,30 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
         ) : null}
       </PopupPortal>
     </>
+  );
+}
+
+function CommodoreUnrestrictedToolsToggle({ t, commodoreId, checked }: {
+  readonly t: T;
+  readonly commodoreId: string;
+  readonly checked: boolean;
+}) {
+  const ct = useConsoleT(false);
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const change = (next: boolean) => {
+    setSaving(true);
+    setFailed(false);
+    // 성공한 서버 상태만 그린다. 쓰기 실패 시 이전 선택은 그대로 남는다.
+    void setCommodoreUnrestrictedTools(commodoreId, next).catch(() => setFailed(true)).finally(() => setSaving(false));
+  };
+  return (
+    <div className="commodore-session-setting">
+      <SettingsRow label={t("commodore.settings.unrestrictedTools")} hint={t(checked ? "commodore.settings.unrestrictedToolsOnHint" : "commodore.settings.unrestrictedToolsOffHint")}>
+        <SettingsToggle checked={checked} busy={saving} ariaLabel={t("commodore.settings.unrestrictedToolsAria")} onChange={change} />
+      </SettingsRow>
+      {failed ? <p className="commodore-session-setting-status is-error" role="alert">{ct("sidebar.commodore.setting.saveFailed")}</p> : null}
+    </div>
   );
 }
 
