@@ -1,0 +1,1624 @@
+/* ── 트렐로형 가운데 카드 모달(카드 뒷면) + 모바일 하단 시트 ── */
+
+@keyframes cb-sheet-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes cb-sheet-backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes cb-sheet-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cb-sheet-modal-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
+@keyframes cb-sheet-mobile-in {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cb-sheet-mobile-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+
+@keyframes cb-sheet-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes cb-sheet-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.command-board-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(20px, 4.2vh, 48px) 24px 24px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.command-board-sheet-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--dialog-scrim) 100%, var(--canvas-abyss) 52%);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: cb-sheet-backdrop-in var(--duration-base) var(--ease-glide) both;
+}
+
+.command-board-sheet-backdrop.is-closing {
+  pointer-events: none;
+}
+
+.command-board-sheet-backdrop.is-closing::before {
+  animation: cb-sheet-backdrop-out var(--duration-fast) var(--ease-glide) both;
+}
+
+.command-board-sheet-panel {
+  position: relative;
+  z-index: 1;
+  width: min(1040px, 100%);
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--dialog-radius, var(--radius-lg));
+  background: var(--surface-panel);
+  box-shadow: var(--dialog-surface-shadow, var(--dialog-shadow));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  transform-origin: center top;
+  will-change: transform, opacity;
+  animation: cb-sheet-modal-in var(--duration-base) var(--ease-spring) both;
+}
+
+.command-board-sheet-backdrop.is-closing .command-board-sheet-panel {
+  animation: cb-sheet-modal-out var(--duration-fast) var(--ease-glide) both;
+}
+
+.command-board-sheet-backdrop.is-mobile {
+  padding: 0;
+  align-items: flex-end;
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-panel {
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transform-origin: center bottom;
+  animation: cb-sheet-mobile-in var(--duration-base) var(--ease-spring) both;
+}
+
+.command-board-sheet-backdrop.is-mobile.is-closing .command-board-sheet-panel {
+  animation: cb-sheet-mobile-out var(--duration-fast) var(--ease-glide) both;
+}
+
+@media (max-width: 720px) {
+  .command-board-sheet-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .command-board-sheet-panel {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    max-height: 100%;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    transform-origin: center bottom;
+    animation: cb-sheet-mobile-in var(--duration-base) var(--ease-spring) both;
+  }
+
+  .command-board-sheet-backdrop.is-closing .command-board-sheet-panel {
+    animation: cb-sheet-mobile-out var(--duration-fast) var(--ease-glide) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-board-sheet-backdrop::before {
+    animation-name: cb-sheet-fade-in;
+    animation-timing-function: linear;
+  }
+
+  .command-board-sheet-backdrop.is-closing::before {
+    animation-name: cb-sheet-fade-out;
+    animation-timing-function: linear;
+  }
+
+  .command-board-sheet-panel,
+  .command-board-sheet-backdrop.is-mobile .command-board-sheet-panel {
+    animation-name: cb-sheet-fade-in;
+    animation-timing-function: linear;
+    transform: none;
+  }
+
+  .command-board-sheet-backdrop.is-closing .command-board-sheet-panel,
+  .command-board-sheet-backdrop.is-mobile.is-closing .command-board-sheet-panel {
+    animation-name: cb-sheet-fade-out;
+    animation-timing-function: linear;
+    transform: none;
+  }
+}
+
+.command-board-sheet {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  color: var(--text-primary);
+}
+
+/* ── 상단 얇은 모달 바 (트렐로 카드 상단 바 문법) ── */
+.command-board-sheet-topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: 8px 14px 8px 22px;
+  border-bottom: 1px solid var(--hairline-column);
+  background: var(--surface-panel);
+  box-sizing: border-box;
+}
+
+.command-board-sheet-topbar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--t-xs);
+}
+
+.command-board-sheet-col-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.command-board-sheet-comm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--cb-tone-ink, var(--text-secondary));
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.command-board-sheet-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+
+/* ── 2단 본문 (왼쪽 상세 본문 + 오른쪽 활동 칸) ── */
+.command-board-sheet-columns {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(320px, 384px);
+  overflow: hidden;
+}
+
+.command-board-sheet-main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 26px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  box-sizing: border-box;
+}
+
+.command-board-sheet-activity {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 24px;
+  border-left: 1px solid var(--hairline-column);
+  background: color-mix(in oklab, var(--canvas-side) 58%, var(--surface-panel));
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  box-sizing: border-box;
+}
+
+@media (max-width: 900px) {
+  .command-board-sheet-columns {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .command-board-sheet-main,
+  .command-board-sheet-activity {
+    flex: 0 0 auto;
+    min-height: auto;
+    overflow-y: visible;
+  }
+
+  .command-board-sheet-activity {
+    border-left: 0;
+    border-top: 1px solid var(--hairline-column);
+  }
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-topbar {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding: 8px 12px 8px 16px;
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-head-actions {
+  flex-wrap: wrap;
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-columns {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-main {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow-y: visible;
+  padding: 18px 16px 20px;
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-sec-body {
+  padding-left: 0;
+}
+
+.command-board-sheet-backdrop.is-mobile .command-board-sheet-activity {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow-y: visible;
+  padding: 16px 16px 24px;
+  border-left: 0;
+  border-top: 1px solid var(--hairline-column);
+}
+
+@media (max-width: 720px) {
+  .command-board-sheet-topbar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+    padding: 8px 12px 8px 16px;
+  }
+
+  .command-board-sheet-head-actions {
+    flex-wrap: wrap;
+  }
+
+  .command-board-sheet-main {
+    padding: 18px 16px 20px;
+  }
+
+  .command-board-sheet-sec-body {
+    padding-left: 0;
+  }
+
+  .command-board-sheet-activity {
+    padding: 16px 16px 24px;
+  }
+}
+
+/* ── 목표 제목 헤더 (트렐로 상태 원 + 큰 제목) ── */
+.command-board-sheet-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.command-board-sheet-status-ring {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 4px;
+  border: 2px solid var(--hairline-strong);
+  border-radius: 50%;
+  color: var(--text-tertiary);
+  flex: none;
+  box-sizing: border-box;
+}
+
+.command-board-sheet-status-ring.is-running {
+  border-color: var(--aurora);
+  background: var(--aurora-glow);
+}
+
+.command-board-sheet-status-ring.is-review,
+.command-board-sheet-status-ring.is-person {
+  border-color: var(--warn);
+  background: var(--warn-glow);
+}
+
+.command-board-sheet-status-ring.is-done {
+  border-color: var(--positive);
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-status-ring svg {
+  width: 11px;
+  height: 11px;
+}
+
+.command-board-sheet-title {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xl);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+/* ── 사람 차례 요약 띠 ── */
+.command-board-sheet-hold-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--warn) 55%, var(--hairline));
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-xs);
+  background: var(--warn-glow);
+}
+
+.command-board-sheet-hold-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-hold-reason {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-hold-inline {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.command-board-sheet-hold-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--warn) 55%, var(--hairline));
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+}
+
+/* ── 섹션 공통 프레임 (트렐로 아이콘 + 제목 위계) ── */
+.command-board-sheet-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scroll-margin-top: var(--space-4);
+}
+
+.command-board-sheet-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-sec-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.command-board-sheet-sec-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--text-secondary);
+  flex: none;
+}
+
+.command-board-sheet-sec-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.command-board-sheet-sec-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  letter-spacing: -0.005em;
+}
+
+.command-board-sheet-sec-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-sec-meta {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-sheet-sec-body {
+  padding-left: 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.command-board-sheet-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.command-board-sheet-subhead {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-sub {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-empty {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+/* ── 절제된 상태 표시 칩 (필요한 신호에만 최소 사용) ── */
+.command-board-sheet-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+}
+
+.command-board-sheet-badge.is-positive,
+.command-board-sheet-badge.is-mission-done {
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-badge.is-warn,
+.command-board-sheet-badge.is-mission-awaiting,
+.command-board-sheet-badge.is-member-awaiting {
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+}
+
+.command-board-sheet-badge.is-mission-running,
+.command-board-sheet-badge.is-member-running {
+  background: var(--aurora-glow);
+  color: var(--aurora-ink);
+}
+
+.command-board-sheet-badge.is-member-failed {
+  background: var(--coral-glow);
+  color: var(--coral-ink);
+}
+
+.command-board-sheet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.command-board-sheet-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-btn.is-primary {
+  border-color: var(--brass);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
+
+.command-board-sheet-btn.is-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.command-board-sheet-btn:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
+}
+
+/* ── 체크리스트 진행 막대 (트렐로 체크리스트 문법) ── */
+.command-board-sheet-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.command-board-sheet-progress-pct {
+  min-width: 30px;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-sheet-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  overflow: hidden;
+}
+
+.command-board-sheet-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+  transition: width var(--duration-base) var(--ease-spring), background var(--duration-fast);
+}
+
+.command-board-sheet-progress-fill.is-complete {
+  background: var(--positive);
+}
+
+/* ── ① 브리핑 (설명) ── */
+.command-board-sheet-origin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+}
+
+.command-board-sheet-brief {
+  margin: 0;
+  font-size: var(--t-md);
+  color: var(--text-secondary);
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+
+/* ── ④ 구성원 (트렐로 담당자 아바타 줄) ── */
+.command-board-sheet-member-strip {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.command-board-sheet-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 10px 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
+  box-sizing: border-box;
+}
+
+.command-board-sheet-member-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.command-board-sheet-member-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.command-board-sheet-member-role {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.command-board-sheet-member-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-member-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  flex: none;
+}
+
+.command-board-sheet-member-state.is-running {
+  color: var(--aurora-ink);
+}
+
+.command-board-sheet-member-state.is-running .command-board-sheet-member-dot {
+  background: var(--aurora);
+}
+
+.command-board-sheet-member-state.is-awaiting {
+  color: var(--warn-ink);
+}
+
+.command-board-sheet-member-state.is-awaiting .command-board-sheet-member-dot {
+  background: var(--warn);
+}
+
+.command-board-sheet-member-state.is-failed {
+  color: var(--coral-ink);
+}
+
+.command-board-sheet-member-state.is-failed .command-board-sheet-member-dot {
+  background: var(--coral);
+}
+
+.command-board-sheet-member-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--t-2xs);
+  color: var(--text-secondary);
+}
+
+/* ── ② 달성 기준 (평면 체크리스트 행 + 인라인 제안) ── */
+.command-board-sheet-criteria-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.command-board-sheet-criterion {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 8px;
+  margin: 0 -8px;
+  border-radius: var(--radius-xs);
+  transition: background var(--duration-fast);
+}
+
+.command-board-sheet-criterion:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-criterion-num {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 1.5px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  box-sizing: border-box;
+}
+
+.command-board-sheet-criterion-num svg {
+  width: 11px;
+  height: 11px;
+}
+
+.command-board-sheet-criterion.is-met .command-board-sheet-criterion-num {
+  border-color: var(--positive);
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-criterion-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.command-board-sheet-criterion-text {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-criterion.is-met .command-board-sheet-criterion-text {
+  color: var(--text-secondary);
+}
+
+.command-board-sheet-criterion-ev {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--positive-ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-criterion-state {
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  padding-top: 2px;
+  flex: none;
+}
+
+.command-board-sheet-criterion.is-met .command-board-sheet-criterion-state {
+  color: var(--positive-ink);
+  font-weight: var(--weight-medium);
+}
+
+.command-board-sheet-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--warn) 55%, var(--hairline));
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+}
+
+.command-board-sheet-proposal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-proposal-kind {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.command-board-sheet-proposal-del {
+  font-size: var(--t-sm);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-proposal-text {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-proposal-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.command-board-sheet-note-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--control-field);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+/* ── ③ 임무 (평면 체크리스트 + 선행·기록) ── */
+.command-board-sheet-mission-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.command-board-sheet-mission {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 8px;
+  margin: 0 -8px;
+  border-radius: var(--radius-xs);
+  transition: background var(--duration-fast);
+}
+
+.command-board-sheet-mission + .command-board-sheet-mission {
+  border-top: 1px solid color-mix(in oklab, var(--hairline-column) 65%, transparent);
+}
+
+.command-board-sheet-mission:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-mission-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.command-board-sheet-mission-check {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--hairline-strong);
+  border-radius: 50%;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  box-sizing: border-box;
+}
+
+.command-board-sheet-mission-check.is-done {
+  border-color: var(--positive);
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-mission-check svg {
+  width: 10px;
+  height: 10px;
+}
+
+.command-board-sheet-mission-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-mission.is-done .command-board-sheet-mission-title {
+  color: var(--text-secondary);
+}
+
+.command-board-sheet-mission-state {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.command-board-sheet-mission-state.is-done {
+  color: var(--positive-ink);
+}
+
+.command-board-sheet-mission-state.is-running {
+  color: var(--aurora-ink);
+}
+
+.command-board-sheet-mission-state.is-awaiting {
+  color: var(--warn-ink);
+}
+
+.command-board-sheet-mission-body {
+  margin: 0;
+  padding-left: 28px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-mission-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-left: 28px;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-mission-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.command-board-sheet-mission-prereqs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.command-board-sheet-meta-label {
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-prereq-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+}
+
+.command-board-sheet-prereq-chip.is-done {
+  color: var(--positive-ink);
+  background: var(--positive-glow);
+}
+
+.command-board-sheet-records-wrap {
+  padding-left: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.command-board-sheet-records-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-record-summary {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-sheet-records-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.command-board-sheet-records-toggle:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-sheet-records-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+}
+
+.command-board-sheet-record-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.command-board-sheet-record-entry + .command-board-sheet-record-entry {
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.command-board-sheet-record-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.command-board-sheet-record-meta .is-redone {
+  color: var(--warn-ink);
+}
+
+.command-board-sheet-record-lead {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-record-line {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* ── ⑥ 증거 · 공유 폴더 (트렐로 첨부 목록 + 1층 인라인 미리보기) ── */
+.command-board-sheet-evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-board-sheet-shared-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.command-board-sheet-shared-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.command-board-sheet-shared-group-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: var(--radius-xs);
+  transition: background var(--duration-fast);
+}
+
+.command-board-sheet-file-row:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-sheet-file-row.is-selected {
+  background: var(--wash-selected);
+}
+
+.command-board-sheet-file-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-board-sheet-file-main.is-static {
+  cursor: default;
+}
+
+.command-board-sheet-file-thumb {
+  width: 56px;
+  height: 40px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  object-fit: cover;
+  flex: none;
+  background: var(--control-rest);
+}
+
+.command-board-sheet-file-ext {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 40px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--hairline);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  flex: none;
+  box-sizing: border-box;
+}
+
+.command-board-sheet-file-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.command-board-sheet-file-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-sheet-file-sub {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-sheet-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--canvas-abyss);
+}
+
+.command-board-sheet-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-preview-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.command-board-sheet-preview-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-preview-meta {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-preview-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.command-board-sheet-preview-note {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-preview-stage {
+  max-height: 320px;
+  overflow: auto;
+  border-radius: var(--radius-xs);
+}
+
+.command-board-sheet-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 300px;
+  margin: 0 auto;
+  border-radius: var(--radius-xs);
+  object-fit: contain;
+}
+
+/* ── 오른쪽 활동 칸: 상단 사령관 입력창 + ⑤ 상담·결정 흐름 ── */
+.command-board-sheet-activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-sheet-composer-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.command-board-sheet-composer-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.command-board-sheet-composer-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: var(--weight-bold);
+  color: var(--cb-tone-ink, var(--text-primary));
+}
+
+.command-board-sheet-composer-ref {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  font-size: var(--t-xs);
+  min-width: 0;
+}
+
+.command-board-sheet-composer-ref .fc-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.command-board-sheet-composer-ref .fc-mention-chip-at {
+  display: inline;
+  opacity: 0.7;
+  margin-right: 1px;
+}
+
+.command-board-sheet-composer-ref .fc-mention-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-board-sheet-composer-host {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.command-board-sheet-composer-host .objectives-commodore-composer {
+  width: 100%;
+  min-width: 0;
+}
+
+.command-board-sheet-activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline-column);
+}
+
+.command-board-sheet-activity .objectives-decisions {
+  padding: 0;
+}
+
+.command-board-sheet-consult-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.command-board-sheet-consult {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
+  border: 1px solid var(--hairline);
+}
+
+.command-board-sheet-consult.is-open {
+  border-color: color-mix(in oklab, var(--warn) 60%, var(--hairline));
+  border-left: 3px solid var(--warn);
+}
+
+.command-board-sheet-consult-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.command-board-sheet-consult-q {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet-consult-a {
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+/* ── 시트 내부에 마운트되는 objectives / handed 공용 카드 정합화(group-chat.css 미적재 콜드 스타트 포함) ── */
+.command-board-sheet .objectives-handed-followup,
+.command-board-sheet .group-card.is-decision {
+  margin-left: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-sizing: border-box;
+}
+
+.command-board-sheet .group-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.command-board-sheet .group-card-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet .group-chat-link {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.command-board-sheet .group-chat-link:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-sheet .group-card-handed {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--control-wash);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.command-board-sheet .group-card-handed-label {
+  margin-right: 6px;
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.command-board-sheet .group-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.command-board-sheet .group-card-foot > :first-child:is(span) {
+  flex: 1 1 180px;
+}
+
+.command-board-sheet .group-card-route {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.command-board-sheet .group-card-error {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--coral-ink);
+}
+
+.command-board-sheet .group-card-send {
+  flex: none;
+  padding: 5px var(--space-3);
+  border: 1px solid var(--brass);
+  border-radius: var(--radius-pill);
+  background: var(--brass);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-on-brass);
+  cursor: pointer;
+}
+
+.command-board-sheet .group-card-send.is-quiet {
+  border-color: var(--hairline-strong);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.command-board-sheet .group-card-send:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
+}
+
+/* ── 키보드 포커스 가시화 ── */
+.command-board-sheet-btn:focus-visible,
+.command-board-sheet-records-toggle:focus-visible,
+.command-board-sheet-file-main:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+@media (forced-colors: active) {
+  .command-board-sheet-btn:focus-visible,
+  .command-board-sheet-records-toggle:focus-visible,
+  .command-board-sheet-file-main:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}

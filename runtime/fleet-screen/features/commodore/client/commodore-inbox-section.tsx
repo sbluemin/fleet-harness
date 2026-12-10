@@ -867,6 +867,11 @@ interface CommodoreComposerProps {
   /** 대화의 최신 실패가 CLI 원인이면 그 원인 — 새로 바뀔 때 C1 상태 줄을 다시 읽는다. */
   readonly cliFailure?: "missing" | "signedout" | null;
   readonly sender?: (input: { readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[] }) => Promise<void>;
+  /**
+   * 초안 저장·포커스·수신함·메뉴 ID를 사령관 1:1 대화(`theaterId`)와 분리할 때 쓰는 선택 키(예: `card:<objectiveId>`, `board:<commodoreId>`).
+   * 지정하면 전역 `registerComposerDraft`를 덮어쓰지 않고, 아바타 톤·`@` 참조 후보는 그대로 `theaterId`를 따른다.
+   */
+  readonly draftKey?: string;
 }
 
 /** 터치 기기의 화면 키보드에서는 Enter 가 줄바꿈이다 — 보내기는 원으로 한다. 하드웨어 키보드(정밀 포인터)는 Enter 로 보낸다. */
@@ -875,7 +880,7 @@ const touchFirst = () => typeof window !== "undefined" && window.matchMedia?.("(
 export function CommodoreComposer(props: CommodoreComposerProps) {
   const activeServer = useOptionalActiveServerStore() ?? getActiveServer();
   // Theater·활성 서버가 바뀌면 /clear 확인·메뉴·조합 상태도 새 대화의 것이 된다. 초안만 서버별 외부 메모리에서 복원한다.
-  return <CommodoreComposerBody key={`${activeServer?.id ?? ""}:${props.theaterId}`} server={activeServer} {...props} />;
+  return <CommodoreComposerBody key={`${activeServer?.id ?? ""}:${props.draftKey ?? props.theaterId}`} server={activeServer} {...props} />;
 }
 
 /**
@@ -883,10 +888,11 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+  const storageKey = draftKey ?? theaterId;
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
   const ct = composerT(commodoreLanguage());
-  const draft = commodoreDraft(theaterId, attachmentPort, attachmentLimits, server);
+  const draft = commodoreDraft(storageKey, attachmentPort, attachmentLimits, server);
   const { text, references, sending, budgetNotice } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   // CLI 문은 사령관 1:1 대화만 세운다 — TaskForce·Inbox의 같은 캡슐은 이번 범위 밖이다.
   const cli = useCommodoreCliStatus(theaterId, cliGate, cliFailure, cliModel);
@@ -901,12 +907,15 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
   const composing = useRef(false);
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
   // 결정 한 줄의 「범위 넓히기」가 이 입력창의 글을 한마디로 가져간다 — 읽기·비우기·초점의 손잡이만 맡긴다.
-  useEffect(() => registerComposerDraft(theaterId, {
-    read: () => { const current = draft.read(); return { text: referencePlainText(current.text, current.references.map(({ id, title }) => ({ id, label: title }))), revision: current.textRevision, sending: current.sending }; },
-    clear: (revision) => { if (draft.read().textRevision === revision) draft.update({ text: "", references: [] }); },
-    focus: () => inputRef.current?.focus({ preventScroll: true }),
-    reserve: (on) => draft.update({ sending: on }),
-  }), [theaterId, draft]);
+  useEffect(() => {
+    if (draftKey !== undefined) return;
+    return registerComposerDraft(theaterId, {
+      read: () => { const current = draft.read(); return { text: referencePlainText(current.text, current.references.map(({ id, title }) => ({ id, label: title }))), revision: current.textRevision, sending: current.sending }; },
+      clear: (revision) => { if (draft.read().textRevision === revision) draft.update({ text: "", references: [] }); },
+      focus: () => inputRef.current?.focus({ preventScroll: true }),
+      reserve: (on) => draft.update({ sending: on }),
+    });
+  }, [draftKey, theaterId, draft]);
   const clear = useClearConfirmation(theaterId, onFail, onClear);
   const clearKey = useReleasedKey();
   const mounted = useRef(false);
@@ -923,7 +932,7 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
   const plusRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const menuId = `commodore-composer-menu-${theaterId}`;
+  const menuId = `commodore-composer-menu-${storageKey}`;
   // 폰은 연결이 끊기면 잠근다. 데스크톱은 /clear와 초안 편집을 위해 입력을 열어 둔다.
   const usable = active && (phone ? phone.online : true);
   const surface = useConversationSurface();
@@ -984,21 +993,21 @@ function CommodoreComposerBody({ server, t, theaterId, active, running = false, 
   const takeInbox = useRef<() => void>(() => undefined);
   takeInbox.current = () => {
     if (!usable || draft.read().sending || clear.busy) return;
-    const files = drainCommodoreInbox(theaterId, server);
+    const files = drainCommodoreInbox(storageKey, server);
     if (files.length === 0) return;
     addFiles(files);
     if (!phone) inputRef.current?.focus();
   };
-  useEffect(() => subscribeCommodoreInbox(theaterId, () => takeInbox.current(), server), [theaterId, server]);
-  useEffect(() => subscribeCommodoreDraftFocus(theaterId, () => {
+  useEffect(() => subscribeCommodoreInbox(storageKey, () => takeInbox.current(), server), [storageKey, server]);
+  useEffect(() => subscribeCommodoreDraftFocus(storageKey, () => {
     if (phone) return;
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
-  }, server), [theaterId, phone, server]);
+  }, server), [storageKey, phone, server]);
   useEffect(() => {
-    if (!consumePendingCommodoreDraftFocus(theaterId, server) || phone) return;
+    if (!consumePendingCommodoreDraftFocus(storageKey, server) || phone) return;
     const raf = window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
     return () => { window.cancelAnimationFrame(raf); };
-  }, [theaterId, phone, server]);
+  }, [storageKey, phone, server]);
   // 다른 표면이 인용을 붙이면 커서가 이 입력창으로 온다(폰은 화면 키보드를 올리지 않는다). 처음 서는 순간의 기존 칩은 초점을 가져가지 않는다.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {

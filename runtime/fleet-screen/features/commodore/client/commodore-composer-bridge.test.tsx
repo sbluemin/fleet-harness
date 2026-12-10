@@ -5,11 +5,18 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerComposerDraft, sendComposerText, type ComposerDraftHandle } from "./commodore-composer-bridge.js";
+import { bindScreenStorageForTest, createFakeScreenSlots } from "../../../core/client/src/runtime/fake-slots.js";
+import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
 
 const extendObjective = vi.hoisted(() => vi.fn<(objectiveId: string, language: "en" | "ko", context: string) => Promise<void>>());
-vi.mock("./board.js", () => ({ extendObjective }));
+vi.mock("./board.js", async () => ({
+  ...(await vi.importActual<typeof import("./board.js")>("./board.js")),
+  extendObjective,
+}));
 
 const { ExtendAction } = await import("./commodore-person-inbox.js");
+const { CommodoreComposer, disposeCommodoreDraft, fillCommodoreComposerDraft } = await import("./commodore-inbox-section.js");
+const { getT: getCommodoreT } = await import("./i18n/index.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -94,5 +101,88 @@ describe("ExtendAction", () => {
     await act(async () => { button.click(); });
     expect(extendObjective).toHaveBeenCalledExactlyOnceWith("o1", "ko", "Expand with this design");
     expect(state.text).toBe("");
+  });
+});
+
+// draftKey를 준 보조 입력창(카드 모달·보드 입력창)은 초안·메뉴 ID를 분리하고 전역 registerComposerDraft를 덮어쓰지 않는다.
+describe("CommodoreComposer draftKey isolation", () => {
+  let host: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let unbindStorage: (() => void) | null = null;
+  beforeEach(() => {
+    const { slots } = createFakeScreenSlots({ storageInitial: { "fleet-console.locale": "ko" } });
+    const storage = createScreenStorage({ backend: slots.shell.storage });
+    const unbind = bindScreenStorageForTest(storage);
+    unbindStorage = () => { unbind(); storage.dispose(); };
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    disposeCommodoreDraft("comm-dk-1");
+    disposeCommodoreDraft("card:obj-1");
+    host.remove();
+    unbindStorage?.();
+    unbindStorage = null;
+  });
+
+  it("isolates draft storage and menuId without overwriting the theaterId composer bridge", async () => {
+    const t = getCommodoreT("ko");
+    act(() => {
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(CommodoreComposer, {
+            t,
+            theaterId: "comm-dk-1",
+            active: true,
+            onFail: vi.fn(),
+            onClear: vi.fn(),
+            sender: vi.fn(async () => undefined),
+          }),
+          createElement(CommodoreComposer, {
+            t,
+            theaterId: "comm-dk-1",
+            draftKey: "card:obj-1",
+            active: true,
+            onFail: vi.fn(),
+            onClear: vi.fn(),
+            sender: vi.fn(async () => undefined),
+          }),
+        ),
+      );
+    });
+
+    act(() => {
+      fillCommodoreComposerDraft("comm-dk-1", "1:1 대화 초안");
+      fillCommodoreComposerDraft("card:obj-1", "카드 모달 초안");
+    });
+
+    const inputs = host.querySelectorAll<HTMLElement>(".objectives-commodore-composer-input");
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]?.textContent).toBe("1:1 대화 초안");
+    expect(inputs[1]?.textContent).toBe("카드 모달 초안");
+
+    // 전역 브리지는 draftKey 없는 기본 입력창만 가리키며, 보조 입력창의 초안은 건드리지 않는다.
+    const sendBridge = vi.fn(async () => undefined);
+    let outcome: "sent" | "empty" | "busy" | undefined;
+    await act(async () => {
+      outcome = await sendComposerText("comm-dk-1", sendBridge);
+    });
+    expect(outcome).toBe("sent");
+    expect(sendBridge).toHaveBeenCalledExactlyOnceWith("1:1 대화 초안");
+    expect(inputs[0]?.textContent).toBe("");
+    expect(inputs[1]?.textContent).toBe("카드 모달 초안");
+
+    // '+' 메뉴 ID도 각자 분리된다.
+    const plusButtons = host.querySelectorAll<HTMLButtonElement>(".fc-composer-plus");
+    act(() => { plusButtons[0]!.click(); });
+    act(() => { plusButtons[1]!.click(); });
+    const menus = host.querySelectorAll<HTMLElement>(".objectives-commodore-composer-menu");
+    expect(menus).toHaveLength(2);
+    expect(menus[0]?.id).toBe("commodore-composer-menu-comm-dk-1");
+    expect(menus[1]?.id).toBe("commodore-composer-menu-card:obj-1");
   });
 });
