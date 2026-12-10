@@ -1164,12 +1164,11 @@
 
 .command-board-card-quick-btn:hover,
 .command-board-card-quick-btn:focus-visible {
-  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 30%, transparent);
+  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 32%, transparent);
 }
 
 .command-board-card-quick-btn:focus-visible {
-  outline: 2px solid var(--cb-tone-ink, var(--text-primary));
-  outline-offset: 1px;
+  outline: none;
 }
 
 .command-board-card-quick-btn svg {
