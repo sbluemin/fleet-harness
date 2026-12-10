@@ -120,8 +120,20 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._~+/-]{20,}/i,
 ];
 
+const PEM_PRIVATE_KEY_BLOCK = /-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
+
 export function looksSecret(text: string): boolean {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** `looksSecret`가 탐지하는 토큰·키 패턴을 원문에서 `[redacted]`로 가린다. */
+export function maskMemorySecrets(text: string): string {
+  let masked = text.replace(PEM_PRIVATE_KEY_BLOCK, "[redacted]");
+  for (const pattern of SECRET_PATTERNS) {
+    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+    masked = masked.replace(new RegExp(pattern.source, flags), "[redacted]");
+  }
+  return masked;
 }
 
 /** 디스크 원문 바이트 기준 CAS 버전 다이제스트. */

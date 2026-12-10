@@ -12,6 +12,7 @@ import {
   hasMemoryBodyHeading,
   isSafeMemoryLocator,
   looksSecret,
+  maskMemorySecrets,
   MAX_MEMORY_BODY,
   MAX_MEMORY_DESCRIPTION,
   MAX_MEMORY_ENTRIES,
@@ -30,6 +31,7 @@ import {
   type MemoryProtection,
   type MemoryStoredRecord,
 } from "./memory.js";
+import { maskSensitiveInfo } from "./session.js";
 
 /**
  * 사령관 fleet-memory 정리 저장소 — 후보 선별·변경 추적·재시도 상태·가역 아카이브·CAS·중복 방지·로컬 실행/변경 기록의 단일 소유자.
@@ -47,6 +49,10 @@ export const MEMORY_CONSOLIDATION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const MEMORY_CONSOLIDATION_DIRTY_THRESHOLD = 5;
 export const MEMORY_CONSOLIDATION_RETRY_DELAY_MS = 60 * 60 * 1000;
 export const MEMORY_RECHECK_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT = 4_000;
+export const MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL = 1_000;
+export const MEMORY_CONSOLIDATION_MAX_FAILURE_SCHEMA_ISSUES = 20;
+const MAX_FAILURE_SCHEMA_ISSUE_LENGTH = 240;
 
 export const MEMORY_CONSOLIDATION_TRIGGERS = ["idle", "manual", "retry"] as const;
 export type MemoryConsolidationTrigger = (typeof MEMORY_CONSOLIDATION_TRIGGERS)[number];
@@ -215,6 +221,10 @@ export interface MemoryConsolidationRunRecord {
   readonly outcome: MemoryConsolidationRunOutcome;
   readonly counts: MemoryConsolidationRunCounts;
   readonly error?: string;
+  readonly errorDetail?: string;
+  readonly resultDetail?: string;
+  readonly rawOutput?: string;
+  readonly schemaIssues?: readonly string[];
 }
 
 export type MemoryConsolidationChangeKind = "update" | "merge" | "delete" | "verify" | "keep_unverified" | "restore";
@@ -295,7 +305,18 @@ export interface CommodoreMemoryConsolidation {
   /** 정리 계획을 보호·근거·CAS·중복·장애복구 검증을 거쳐 원자적 보관 후 적용한다. */
   applyPlan(plan: MemoryConsolidationPlan): MemoryConsolidationApplyResult;
   /** 정리 실행 실패 기록 — lastSuccessAt을 올리지 않고 1회 실패 시 +1시간 재시도 시각을 설정한다. */
-  recordRunFailure(commodoreId: string, input: { readonly runId: string; readonly trigger: MemoryConsolidationTrigger; readonly startedAt: number; readonly finishedAt?: number; readonly error: string; readonly counts?: Partial<MemoryConsolidationRunCounts> }): MemoryConsolidationRunRecord;
+  recordRunFailure(commodoreId: string, input: {
+    readonly runId: string;
+    readonly trigger: MemoryConsolidationTrigger;
+    readonly startedAt: number;
+    readonly finishedAt?: number;
+    readonly error: string;
+    readonly errorDetail?: string;
+    readonly resultDetail?: string;
+    readonly rawOutput?: string;
+    readonly schemaIssues?: readonly string[];
+    readonly counts?: Partial<MemoryConsolidationRunCounts>;
+  }): MemoryConsolidationRunRecord;
   /** 사람 메시지 등 우선 입력으로 양보/중단된 실행 기록 — lastSuccessAt·연속 실패 횟수를 바꾸지 않는다. */
   recordRunDeferred(commodoreId: string, input: { readonly runId: string; readonly trigger: MemoryConsolidationTrigger; readonly startedAt: number; readonly finishedAt?: number; readonly reason: string; readonly counts?: Partial<MemoryConsolidationRunCounts> }): MemoryConsolidationRunRecord;
   /** 보관된 원본 스냅샷을 복원한다. 이후 수정·충돌이 있으면 memory_conflict로 덮어쓰기를 중단한다. */
@@ -395,6 +416,22 @@ function emptyCounts(inspected = 0): MemoryConsolidationRunCounts {
     deduplicated: 0,
     errors: 0,
   };
+}
+
+function sanitizeFailureDiagnostic(text: string | undefined, maxLength: number): string | undefined {
+  if (text === undefined || !text.trim()) return undefined;
+  const masked = maskMemorySecrets(maskSensitiveInfo(text));
+  const clipped = masked.length > maxLength ? `${masked.slice(0, maxLength - 1)}…` : masked;
+  return looksSecret(clipped) ? "[redacted_secret]" : clipped;
+}
+
+function sanitizeSchemaIssues(issues: readonly string[] | undefined): readonly string[] | undefined {
+  if (!issues?.length) return undefined;
+  const sanitized = issues
+    .slice(0, MEMORY_CONSOLIDATION_MAX_FAILURE_SCHEMA_ISSUES)
+    .map((issue) => sanitizeFailureDiagnostic(issue, MAX_FAILURE_SCHEMA_ISSUE_LENGTH))
+    .filter((issue): issue is string => issue !== undefined);
+  return sanitized.length > 0 ? sanitized : undefined;
 }
 
 function refOf(branch: MemoryBranch, topic: string, slug: string): string {
@@ -1696,6 +1733,10 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const state = readState(commodoreId, true);
     const consecutiveFailures = state.consecutiveFailures + 1;
     const counts: MemoryConsolidationRunCounts = { ...emptyCounts(0), ...input.counts, errors: Math.max(1, input.counts?.errors ?? 1) };
+    const errorDetail = sanitizeFailureDiagnostic(input.errorDetail, MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL);
+    const resultDetail = sanitizeFailureDiagnostic(input.resultDetail, MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL);
+    const rawOutput = sanitizeFailureDiagnostic(input.rawOutput, MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT);
+    const schemaIssues = sanitizeSchemaIssues(input.schemaIssues);
     const runRecord: MemoryConsolidationRunRecord = {
       runId: input.runId,
       trigger: input.trigger,
@@ -1704,6 +1745,10 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       outcome: "error",
       counts,
       error: input.error.slice(0, 128),
+      ...(errorDetail ? { errorDetail } : {}),
+      ...(resultDetail ? { resultDetail } : {}),
+      ...(rawOutput ? { rawOutput } : {}),
+      ...(schemaIssues ? { schemaIssues } : {}),
     };
     appendContainedJsonl(maintRootFor(commodoreId), runsFileFor(commodoreId), runRecord);
     saveState(commodoreId, {

@@ -16,6 +16,9 @@ import {
   parseAndValidateConsolidationOutput,
 } from "../features/commodore/host/memory-consolidation.js";
 import {
+  MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT,
+} from "../features/commodore/host/memory-consolidation-store.js";
+import {
   CONSOLIDATION_INTERVAL_MS,
   CONSOLIDATION_MAX_CANDIDATES,
   CONSOLIDATION_RETRY_DELAY_MS,
@@ -679,6 +682,127 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(inspected.mock.calls.map(([,opts]) => opts?.newEvidenceRefs)).toEqual([undefined, [staleEntry.ref]]);
     expect(applied).toHaveBeenCalledTimes(1);
     expect(applied.mock.calls[0]![0].actions).toEqual([{ op: "verify", ref: staleEntry.ref, reason: "Updated objective confirms pnpm", evidenceIds: ["objective:obj-build"] }]);
+    await consolidator.dispose();
+  });
+
+  it("records masked/capped rawOutput, resultDetail, errorDetail, and zod schemaIssues in runs.jsonl on consolidation failures", async () => {
+    const dir = makeTempDir("fleet-commodore-fail-diag-");
+    let clock = 1_700_000_000_000;
+    const commDir = path.join(dir, "comm-fail");
+    fs.mkdirSync(commDir, { recursive: true });
+    const store = createCommodoreStore({
+      dirOf: () => commDir,
+      theatersOf: () => [{ path: dir }],
+      theaterIdsOf: () => ["t1"],
+      emit: () => {},
+      now: () => clock,
+    });
+    store.memory.save("c1", {
+      branch: "lessons",
+      topic: "ci",
+      slug: "diag-item",
+      title: "Diag item",
+      description: "Desc",
+      why: "Why",
+      how: "How",
+      sources: [{ objectiveId: "obj-1", title: "Obj 1" }],
+    });
+
+    const recordedLogs: Error[] = [];
+    let behavior: (opts: ConsoleIsolatedOptions) => Promise<void> = async () => {};
+    const consolidator = createCommodoreMemoryConsolidator({
+      store,
+      isolatedAgent: {
+        async createSession(opts) {
+          return {
+            async send() { await behavior(opts); },
+            cancel() {},
+            async dispose() {},
+          };
+        },
+      },
+      board: () => null,
+      canRun: () => true,
+      isIdle: () => true,
+      resolveCoordinates: async () => ({ model: "sonnet" }),
+      now: () => clock,
+      recordFailure: (_kind, error) => {
+        if (error instanceof Error) recordedLogs.push(error);
+      },
+    });
+
+    // 1) 스키마 실패: 오류 코드, 마스킹·길이 제한된 rawOutput, resultDetail, zod issue 경로 기록
+    const longPadding = "x".repeat(MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT + 500);
+    const badSchemaOutput = JSON.stringify({
+      summary: `token sk-1234567890abcdefghij ghp_1234567890abcdefghij /Users/alice/secret ${longPadding}`,
+      actions: [
+        { op: "update", ref: "lessons/ci/diag-item", patch: { title: "New", links: ["theater/a/b"] }, reason: "Try link" },
+      ],
+    });
+    behavior = async (opts) => {
+      opts.onEvent?.({ kind: "text", text: badSchemaOutput });
+      opts.onEvent?.({ kind: "result", isError: false, source: "message", detail: "completed with api_key=topsecret123" });
+    };
+    const manual1 = consolidator.requestManual("c1");
+    expect(manual1.status).toBe("started");
+    await vi.waitFor(() => expect(consolidator.isRunning("c1")).toBe(false));
+
+    // 2) 여러 낱말 오류(turn_failed로 접히는 경우): resultDetail·errorDetail·부분 rawOutput 보존
+    behavior = async (opts) => {
+      opts.onEvent?.({ kind: "text", text: "partial model output with Bearer supersecretvalue1234567890" });
+      opts.onEvent?.({ kind: "result", isError: true, source: "message", detail: "Antigravity does not accept turn or budget limits." });
+    };
+    clock += 1_000;
+    const manual2 = consolidator.requestManual("c1");
+    expect(manual2.status).toBe("started");
+    await vi.waitFor(() => expect(consolidator.isRunning("c1")).toBe(false));
+
+    // 3) JSON 파싱 실패: json_parse 상세와 원문 보존
+    behavior = async (opts) => {
+      opts.onEvent?.({ kind: "text", text: "I could not inspect files without tools." });
+      opts.onEvent?.({ kind: "result", isError: false, source: "message" });
+    };
+    clock += 1_000;
+    const manual3 = consolidator.requestManual("c1");
+    expect(manual3.status).toBe("started");
+    await vi.waitFor(() => expect(consolidator.isRunning("c1")).toBe(false));
+
+    const runs = store.memoryConsolidation.listRuns("c1");
+    expect(runs).toHaveLength(3);
+
+    const schemaRun = runs[0]!;
+    expect(schemaRun.outcome).toBe("error");
+    expect(schemaRun.error).toBe("invalid_consolidation_output");
+    expect(schemaRun.errorDetail).toContain("actions.0.patch");
+    expect(schemaRun.schemaIssues?.some((issue) => issue.startsWith("actions.0.patch:"))).toBe(true);
+    expect(schemaRun.resultDetail).toBe("completed with api_key=***");
+    expect(schemaRun.rawOutput).toBeDefined();
+    expect(schemaRun.rawOutput!.length).toBeLessThanOrEqual(MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT);
+    expect(schemaRun.rawOutput).not.toContain("sk-1234567890abcdefghij");
+    expect(schemaRun.rawOutput).not.toContain("ghp_1234567890abcdefghij");
+    expect(schemaRun.rawOutput).not.toContain("/Users/alice");
+    expect(schemaRun.rawOutput).toContain("sk-***");
+    expect(schemaRun.rawOutput).toContain("[redacted]");
+    expect(schemaRun.rawOutput).toContain("/$HOME");
+    expect(recordedLogs[0]?.message).toContain("invalid_consolidation_output");
+    expect(recordedLogs[0]?.message).toContain("actions.0.patch");
+
+    const turnFailRun = runs[1]!;
+    expect(turnFailRun.outcome).toBe("error");
+    expect(turnFailRun.error).toBe("turn_failed");
+    expect(turnFailRun.errorDetail).toBe("Antigravity does not accept turn or budget limits.");
+    expect(turnFailRun.resultDetail).toBe("Antigravity does not accept turn or budget limits.");
+    expect(turnFailRun.rawOutput).toContain("Bearer ***");
+    expect(turnFailRun.rawOutput).not.toContain("supersecretvalue1234567890");
+    expect(turnFailRun.schemaIssues).toBeUndefined();
+
+    const jsonFailRun = runs[2]!;
+    expect(jsonFailRun.outcome).toBe("error");
+    expect(jsonFailRun.error).toBe("invalid_consolidation_output");
+    expect(jsonFailRun.errorDetail).toMatch(/^json_parse:/);
+    expect(jsonFailRun.rawOutput).toBe("I could not inspect files without tools.");
+    expect(jsonFailRun.schemaIssues).toBeUndefined();
+
     await consolidator.dispose();
   });
 });

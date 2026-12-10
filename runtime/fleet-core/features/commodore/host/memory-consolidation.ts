@@ -8,7 +8,7 @@ import type { ConsoleIsolatedAgentHost } from "../../execution/host/agent/consol
 import type { InternalAgentSession } from "../../execution/host/agent/agent-session.js";
 import type { AgentEvent } from "../../execution/shared/agent.js";
 import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence } from "../../objectives/shared/commodore-board.js";
-import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_TITLE, looksSecret } from "./memory.js";
+import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_TITLE, looksSecret, maskMemorySecrets } from "./memory.js";
 import { searchCommodoreLedger, type MemorySearchTaskforce } from "./memory-search.js";
 import { MEMORY_CONSOLIDATION_PROMPT } from "./prompt.js";
 import { classifyFailure, maskSensitiveInfo, type CommodoreSessionCoordinates } from "./session.js";
@@ -171,6 +171,27 @@ export interface ValidatedConsolidationDecisions {
   readonly citedEvidence: readonly MemoryConsolidationCitedEvidence[];
 }
 
+/** 모델 출력 파싱·스키마 검증 실패 — 오류 코드는 유지하되 실패 상세와 zod issue 경로를 함께 보존한다. */
+export class ConsolidationOutputError extends Error {
+  readonly code = "invalid_consolidation_output";
+  readonly detail: string;
+  readonly schemaIssues?: readonly string[];
+
+  constructor(detail: string, schemaIssues?: readonly string[]) {
+    super("invalid_consolidation_output");
+    this.name = "ConsolidationOutputError";
+    this.detail = detail;
+    if (schemaIssues?.length) this.schemaIssues = schemaIssues;
+  }
+}
+
+function formatZodIssues(issues: readonly z.ZodIssue[]): string[] {
+  return issues.map((issue) => {
+    const issuePath = issue.path.length > 0 ? issue.path.map((segment) => String(segment)).join(".") : "(root)";
+    return `${issuePath}: ${issue.message}`;
+  });
+}
+
 /** 모델이 반환한 JSON 텍스트에서 JSON 본문을 추출한다(단일 코드 펜스 허용). */
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim();
@@ -204,10 +225,16 @@ export function parseAndValidateConsolidationOutput(
 ): ValidatedConsolidationDecisions {
   let json: unknown;
   try { json = extractJsonObject(rawText); }
-  catch { throw new Error("invalid_consolidation_output"); }
+  catch (error) {
+    const parseMessage = error instanceof Error ? error.message : String(error);
+    throw new ConsolidationOutputError(`json_parse: ${parseMessage}`);
+  }
 
   const parsed = rawOutputSchema.safeParse(json);
-  if (!parsed.success) throw new Error("invalid_consolidation_output");
+  if (!parsed.success) {
+    const issues = formatZodIssues(parsed.error.issues);
+    throw new ConsolidationOutputError(`schema: ${issues.slice(0, 5).join("; ")}`, issues);
+  }
 
   const candidateByRef = new Map(candidates.map((candidate) => [candidate.ref, candidate] as const));
   const evidenceById = new Map(evidence.map((item) => [item.model.id, item] as const));
@@ -685,12 +712,13 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
     return loaded;
   };
 
-  const logFailure = (commodoreId: string, runId: string, error: unknown) => {
+  const logFailure = (commodoreId: string, runId: string, error: unknown, detailOverride?: string) => {
     const log = deps.recordFailure;
     if (!log) return;
     try {
       const failure = classifyFailure(error);
-      const logged = new Error(maskSensitiveInfo(`commodore ${commodoreId} memory consolidation ${runId} · ${failure.code}${failure.detail ? ` · ${failure.detail}` : ""}`));
+      const detail = detailOverride ?? failure.detail;
+      const logged = new Error(maskMemorySecrets(maskSensitiveInfo(`commodore ${commodoreId} memory consolidation ${runId} · ${failure.code}${detail ? ` · ${detail}` : ""}`)));
       log("commodore_memory_consolidation_failed", logged);
     } catch { /* 진단 기록 실패가 실행 결과에 영향을 주지 않는다 */ }
   };
@@ -718,6 +746,8 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
     const execute = async (): Promise<MemoryConsolidationRunOutcome> => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       let timedOut = false;
+      let textBuffer = "";
+      let resultDetail: string | undefined;
       const safeDefer = (reason: string): MemoryConsolidationRunOutcome => {
         try {
           port.recordRunDeferred(commodoreId, { runId, trigger, startedAt, finishedAt: now(), reason });
@@ -758,8 +788,6 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
         const selected = candidates.filter(c => selectedRefs.has(c.entry.ref));
         const userMessage = buildConsolidationUserMessage(input);
 
-        let textBuffer = "";
-        let resultDetail: string | undefined;
         let resultIsError = false;
         let resultSeen = false;
         let sessionCancelled = false;
@@ -854,7 +882,9 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           return safeDefer("preempted");
         }
         const failure = classifyFailure(error);
-        logFailure(commodoreId, runId, error);
+        const errorDetail = error instanceof ConsolidationOutputError ? error.detail : failure.detail;
+        const schemaIssues = error instanceof ConsolidationOutputError ? error.schemaIssues : undefined;
+        logFailure(commodoreId, runId, error, errorDetail);
         try {
           port.recordRunFailure(commodoreId, {
             runId,
@@ -862,6 +892,10 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
             startedAt,
             finishedAt: now(),
             error: failure.code,
+            ...(errorDetail ? { errorDetail } : {}),
+            ...(resultDetail?.trim() ? { resultDetail } : {}),
+            ...(textBuffer.trim() ? { rawOutput: textBuffer } : {}),
+            ...(schemaIssues?.length ? { schemaIssues } : {}),
           });
         } catch { /* 실패 기록 오류로 호스트를 깨뜨리지 않는다 */ }
         return {
