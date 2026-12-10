@@ -2,7 +2,7 @@
 
 /* ── 좌측 사이드바 승인 진입점 (안 A: 평상시 중립 행 → 대기·긴급 시 상태 승격) ── */
 .approval-entry {
-  --approval-pulse: var(--aurora);
+  --approval-pulse: var(--warn);
   --approval-tempo: 1;
   --approval-state-bg: transparent;
   position: relative;
@@ -14,8 +14,8 @@
   outline: none;
   box-shadow: var(--focus-face);
 }
-.approval-entry.is-waiting { --approval-state-bg: var(--aurora-glow); }
-.approval-entry.is-urgent { --approval-pulse: var(--warn); --approval-tempo: 0.55; --approval-state-bg: var(--warn-glow); }
+.approval-entry.is-waiting { --approval-state-bg: var(--warn-glow); }
+.approval-entry.is-urgent { --approval-tempo: 0.55; --approval-state-bg: var(--warn-glow); }
 .approval-entry.is-low { --approval-pulse: var(--coral); --approval-tempo: 0.36; --approval-state-bg: var(--coral-glow); }
 
 /* 펼친 사이드바(280px+) 행 — 상태 틴트 위에 호버·열림은 중립 워시(--wash-*)만 겹쳐 얹는다. */
@@ -46,7 +46,7 @@
 }
 .approval-entry.is-expanded.is-waiting {
   padding: 7px var(--space-2);
-  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--aurora) 34%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in oklch, var(--warn) 34%, transparent);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
 }
@@ -81,7 +81,7 @@
   flex: none;
   color: var(--text-primary);
 }
-.approval-entry.is-waiting .approval-entry-icon { color: var(--aurora-ink); }
+.approval-entry.is-waiting .approval-entry-icon { color: var(--warn-ink); }
 .approval-entry.is-urgent .approval-entry-icon { color: var(--warn-ink); }
 .approval-entry.is-low .approval-entry-icon { color: var(--coral-ink); }
 .approval-shield {
@@ -121,7 +121,7 @@
 }
 .approval-entry-status {
   flex: none;
-  color: var(--aurora-ink);
+  color: var(--warn-ink);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -177,8 +177,8 @@
 }
 .approval-entry.is-compact.is-waiting {
   background: var(--approval-state-bg);
-  border-color: color-mix(in oklch, var(--aurora) 42%, var(--hairline));
-  color: var(--aurora-ink);
+  border-color: color-mix(in oklch, var(--warn) 42%, var(--hairline));
+  color: var(--warn-ink);
 }
 .approval-entry.is-compact.is-urgent {
   background: var(--approval-state-bg);
