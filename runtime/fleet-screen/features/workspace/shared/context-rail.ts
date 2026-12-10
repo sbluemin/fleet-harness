@@ -61,7 +61,6 @@ export type ContextRailScope =
 /**
  * 대화 우측 부유 엣지 스택에 함께 쌓이는 보조 칩(사령관 목표·루틴 등).
  * 컨텍스트 창 링 칩 아래 같은 세로 축에 서며, 호버 미리보기 말풍선과 좌향 플라이아웃을 공유한다.
- * 컨텍스트 창 끄기(`context-rail-toggle`)의 영향을 받지 않고 채팅 중에 남는다.
  */
 export interface ContextRailExtraItem {
   readonly id: string;

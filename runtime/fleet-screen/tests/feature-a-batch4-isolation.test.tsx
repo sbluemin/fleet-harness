@@ -77,7 +77,6 @@ import { getDepartureIds, getIdleArrivalIds } from "../features/execution/client
 import {
   getContextRailState,
   setContextFlyout,
-  setContextRailEnabled,
   toggleContextCard,
   toggleContextDetail,
   useContextRailState,
@@ -155,7 +154,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     notifyRailStoreActiveServerChanged();
   }
 
-  it("retains workspace:context-rail enabled/memory/details per server in server.storage while closing transient flyout on switch", () => {
+  it("retains workspace:context-rail memory/details per server in server.storage while closing transient flyout on switch", () => {
     const storeA = makeServer("srv-a");
     const storeB = makeServer("srv-b");
 
@@ -165,32 +164,28 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     const probe = mountProbe(() => useContextRailState());
 
     act(() => {
-      setContextRailEnabled(false);
       toggleContextCard("sess-a-focus", true);
       toggleContextCard("sess-a-other", false);
       toggleContextDetail("mcp:alpha");
       setContextFlyout("sess-a-flyout");
     });
 
-    expect(probe.current().enabled).toBe(false);
     expect(probe.current().memory).toEqual({
       collapsedFocus: ["sess-a-focus"],
       expandedOthers: ["sess-a-other"],
     });
     expect(probe.current().details.has("mcp:alpha")).toBe(true);
     expect(probe.current().flyout).toBe("sess-a-flyout");
-    expect(storeA.storage.get("fleet-console.contextRail.off")).toBe("1");
     expect(storeA.storage.get("fleet-console.contextRail.cards")).toContain("sess-a-focus");
 
     // Switch A -> B: B sees clean default state and zero A memory/details/flyout
     act(() => {
       switchTo(storeB);
     });
-    expect(probe.current().enabled).toBe(true);
     expect(probe.current().memory).toEqual({ collapsedFocus: [], expandedOthers: [] });
     expect(probe.current().details.size).toBe(0);
     expect(probe.current().flyout).toBeNull();
-    expect(storeB.storage.get("fleet-console.contextRail.off")).toBeNull();
+    expect(storeB.storage.get("fleet-console.contextRail.cards")).toBeNull();
 
     // Mutate distinct state on B
     act(() => {
@@ -201,11 +196,10 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(probe.current().memory.expandedOthers).toEqual(["sess-b-other"]);
     expect(probe.current().details.has("mcp:beta")).toBe(true);
 
-    // Switch B -> A: A's enabled/memory/details are preserved while transient flyout was closed on switch
+    // Switch B -> A: A's memory/details are preserved while transient flyout was closed on switch
     act(() => {
       switchTo(storeA);
     });
-    expect(probe.current().enabled).toBe(false);
     expect(probe.current().memory).toEqual({
       collapsedFocus: ["sess-a-focus"],
       expandedOthers: ["sess-a-other"],
@@ -215,14 +209,13 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(probe.current().flyout).toBeNull();
     expect(getContextRailState(storeB).flyout).toBeNull();
 
-    // Cold reload of Server A on the same ScreenStorage restores enabled & card memory from A's server.storage
+    // Cold reload of Server A on the same ScreenStorage restores card memory from A's server.storage
     storeA.dispose();
     testStorage!.storage.flush();
     const storeAReloaded = makeServer("srv-a");
     act(() => {
       switchTo(storeAReloaded);
     });
-    expect(probe.current().enabled).toBe(false);
     expect(probe.current().memory).toEqual({
       collapsedFocus: ["sess-a-focus"],
       expandedOthers: ["sess-a-other"],

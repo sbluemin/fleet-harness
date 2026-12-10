@@ -321,7 +321,7 @@ export function AgentChatComposer({
   const runConsoleCommand = React.useCallback((command: ChatConsoleCommand): string => {
     switch (command.target) {
       case "context":
-        // 컨텍스트 창은 대화 옆 레일이 그린다 — 이 세션의 카드를 펼친다(레일이 꺼져 있으면 켠다).
+        // 컨텍스트 창은 대화 옆 레일이 그린다 — 이 세션의 카드를 펼친다.
         revealContextCard(context.objectiveId);
         return t("terminal.chat.consoleContextOpened");
       // 메뉴가 열리는 것 자체가 답이다. 알림은 좌표 자리를 빌려 서므로, 여기서 말하면 방금 연

@@ -6,12 +6,12 @@ import { useViewMode } from "../../../../../core/client/src/integration/view-mod
 import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import type { ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
-import { ContextArc, ContextCard, RailGlyph, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
+import { ContextArc, ContextCard, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
 import { useContextRailProviders } from "./registry.js";
-import { setContextRailEnabled, useContextRailState } from "./store.js";
+import { useContextRailState } from "./store.js";
 
 /**
- * 모바일 화면의 컨텍스트 레일. 대화 머리에 지금 세션의 원호 칩 하나와 ▥ 단추가 서고, 칩을 누르면 아래 시트에 세션별 카드가 올라온다
+ * 모바일 화면의 컨텍스트 레일. 대화 머리에 지금 세션의 원호 칩 하나가 서고, 칩을 누르면 아래 시트에 세션별 카드가 올라온다
  * (데스크톱과 같은 카드). 어느 대화를 보는지는 화면이 `useMobileContextRailScope`로 알린다 — 모바일 셸은 데스크톱의 대화 칸이 아니다.
  */
 let scope: ContextRailScope | null = null;
@@ -73,33 +73,20 @@ function MobileChip({ sessions }: { readonly sessions: readonly ContextRailSessi
   const ordered = React.useMemo(() => [...sessions.filter((session) => session.focus), ...sessions.filter((session) => !session.focus)], [sessions]);
   const lead = ordered[0]!;
   const label = chipLabel(lead, t);
-  const toggleLabel = t(state.enabled ? "conversation.rail.hide" : "conversation.rail.show");
   return (
     <>
-      {state.enabled ? (
-        <button
-          type="button"
-          className={`context-rail-hchip is-mobile${lead.measure?.stale ? " is-stale" : ""}${toneOf(lead.measure)}`}
-          aria-expanded={open}
-          aria-label={label}
-          title={label}
-          onClick={() => setOpen(true)}
-        >
-          <ContextArc ratio={ratioOf(lead.measure)} size={14} />
-          <span>{lead.measure ? `${percentOf(lead.measure)}%` : "—"}</span>
-        </button>
-      ) : null}
       <button
         type="button"
-        className="context-rail-toggle is-mobile"
-        aria-pressed={state.enabled}
-        aria-label={toggleLabel}
-        title={toggleLabel}
-        onClick={() => { setOpen(false); setContextRailEnabled(!state.enabled); }}
+        className={`context-rail-hchip is-mobile${lead.measure?.stale ? " is-stale" : ""}${toneOf(lead.measure)}`}
+        aria-expanded={open}
+        aria-label={label}
+        title={label}
+        onClick={() => setOpen(true)}
       >
-        <RailGlyph />
+        <ContextArc ratio={ratioOf(lead.measure)} size={14} />
+        <span>{lead.measure ? `${percentOf(lead.measure)}%` : "—"}</span>
       </button>
-      {open && state.enabled ? (
+      {open ? (
         <MobileSheet title={t("conversation.rail.title")} onClose={() => setOpen(false)}>
           <div className="context-rail-sheet">
             {ordered.map((session) => <ContextCard key={session.id} session={session} open forced state={state} t={t} />)}

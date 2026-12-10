@@ -1,7 +1,6 @@
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { WorldDrawerRailToggleState } from "../../../../features/the-world/client/deps.js";
 import { useConsoleState } from "../hooks/use-store.js";
 import { useOptionalActiveServerStore } from "../runtime/screen-context.js";
 import { subscribeServerRouteSwitch } from "../runtime/server-route.js";
@@ -175,7 +174,7 @@ import {
 import { useCommandBoardCounts } from "../../../../features/workspace/client/command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard } from "../../../../features/workspace/client/command-board/command-board-store.js";
 import { ContextRailHost } from "../../../../features/workspace/client/conversation/context-rail/rail.js";
-import { contextRailExtraFlyoutId, setContextFlyout, useContextRailState } from "../../../../features/workspace/client/conversation/context-rail/store.js";
+import { contextRailExtraFlyoutId, setContextFlyout } from "../../../../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationDockHost } from "../../../../features/workspace/client/conversation/conversation-dock-height.js";
 import type { ContextRailScope } from "../../../../features/workspace/shared/context-rail.js";
 
@@ -1038,46 +1037,23 @@ function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string 
 
 const WORLD_DRAWER_NARROW_WIDTH_PX = 600;
 
-function DrawerRailToggleGlyph() {
-  return (
-    <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="11" rx="2" />
-      <path d="M10.2 2.5v11" />
-    </svg>
-  );
-}
-
 function WorldRealChatHost({
   role,
   railScope,
   railNav,
-  scopeKey,
-  initialRailExpanded = false,
   missionGraphCollapsed,
-  onRailToggleChange,
   onNarrowChange,
   children,
 }: {
   readonly role: string;
   readonly railScope: ContextRailScope;
   readonly railNav?: CommodoreContextRailNavigation | undefined;
-  readonly scopeKey: string;
-  readonly initialRailExpanded?: boolean | undefined;
   readonly missionGraphCollapsed?: boolean | undefined;
-  readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
   readonly onNarrowChange?: ((narrow: boolean) => void) | undefined;
   readonly children: ReactNode;
 }) {
-  const locale = activeLocale();
-  const worldT = getWorldT(locale);
-  const railState = useContextRailState();
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   const [isNarrow, setIsNarrow] = useState(true);
-  const [railExpanded, setRailExpanded] = useState(initialRailExpanded);
-
-  useEffect(() => {
-    setRailExpanded(initialRailExpanded);
-  }, [scopeKey, initialRailExpanded]);
 
   useEffect(() => {
     if (!hostEl) return undefined;
@@ -1097,30 +1073,8 @@ function WorldRealChatHost({
     onNarrowChange?.(isNarrow);
   }, [isNarrow, onNarrowChange]);
 
-  const showRail = !isNarrow || railExpanded || railState.flyout !== null;
-  const toggleLabel = worldT(showRail ? "theWorld.drawer.railToggleHide" : "theWorld.drawer.railToggleShow");
-  const toggleInHeader = Boolean(onRailToggleChange);
-
-  const handleToggleRail = useCallback(() => {
-    if (showRail) {
-      setContextFlyout(null);
-      setRailExpanded(false);
-    } else {
-      setRailExpanded(true);
-    }
-  }, [showRail]);
-
-  useEffect(() => {
-    if (!onRailToggleChange) return;
-    onRailToggleChange(isNarrow ? { expanded: showRail, label: toggleLabel, toggle: handleToggleRail } : null);
-  }, [onRailToggleChange, isNarrow, showRail, toggleLabel, handleToggleRail]);
-
-  useEffect(() => () => {
-    onRailToggleChange?.(null);
-  }, [onRailToggleChange]);
-
   const content = (
-    <ContextRailHost scope={railScope} slot={null}>
+    <ContextRailHost scope={railScope}>
       {children}
     </ContextRailHost>
   );
@@ -1129,25 +1083,8 @@ function WorldRealChatHost({
       ref={setHostEl}
       className="the-world-real-chat-host"
       data-role={role}
-      data-rail-collapsible={isNarrow ? "true" : "false"}
-      data-rail-collapsed={showRail ? "false" : "true"}
-      data-rail-toggle-in-header={toggleInHeader ? "true" : undefined}
       data-mission-graph-collapsed={missionGraphCollapsed === undefined ? undefined : (missionGraphCollapsed ? "true" : "false")}
     >
-      {isNarrow && !toggleInHeader ? (
-        <button
-          type="button"
-          className={`the-world-drawer-rail-toggle${showRail ? " is-expanded" : ""}`}
-          data-testid="world-drawer-rail-toggle"
-          data-context-rail-keep=""
-          aria-expanded={showRail}
-          aria-label={toggleLabel}
-          title={toggleLabel}
-          onClick={handleToggleRail}
-        >
-          <DrawerRailToggleGlyph />
-        </button>
-      ) : null}
       <ConversationDockHost.Provider value={hostEl}>
         {railNav ? (
           <CommodoreContextRailNavigationContext.Provider value={railNav}>
@@ -1162,14 +1099,12 @@ function WorldRealChatHost({
 function WorldCommodoreConversationHost({
   commodoreId,
   initialIntent = null,
-  onRailToggleChange,
   onOpenObjective,
   onOpenCommodore,
   onClose,
 }: {
   readonly commodoreId: string;
   readonly initialIntent?: WorldConversationInitialIntent | undefined;
-  readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
@@ -1266,9 +1201,6 @@ function WorldCommodoreConversationHost({
       role="commodore"
       railScope={railScope}
       railNav={railNav}
-      scopeKey={`commodore:${commodoreId}`}
-      initialRailExpanded={initialIntent === "goals"}
-      onRailToggleChange={onRailToggleChange}
     >
       <div className="world-commodore-chat-body">
         <CommodoreChatPane
@@ -1377,7 +1309,6 @@ function WorldObjectiveConversationHost({
   rootObjectiveId,
   initialFocusObjectiveId = null,
   initialLedgerObjectiveId = null,
-  onRailToggleChange,
   onOpenObjective,
   onOpenCommodore,
   onClose,
@@ -1386,7 +1317,6 @@ function WorldObjectiveConversationHost({
   readonly rootObjectiveId: string;
   readonly initialFocusObjectiveId?: string | null | undefined;
   readonly initialLedgerObjectiveId?: string | null | undefined;
-  readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
@@ -1540,9 +1470,7 @@ function WorldObjectiveConversationHost({
     <WorldRealChatHost
       role={actor.role === "commodore" ? "commander" : actor.role}
       railScope={railScope}
-      scopeKey={`objective:${rootObjectiveId}`}
       missionGraphCollapsed={renderGraph ? graphCollapsed : undefined}
-      onRailToggleChange={onRailToggleChange}
       onNarrowChange={setIsNarrowHost}
     >
       <div className="world-objective-flow-body">
@@ -1607,7 +1535,6 @@ export function renderActorConversation(props: {
   readonly actor: WorldActorSpec;
   readonly inspectedObjectiveId?: string | null | undefined;
   readonly initialIntent?: WorldConversationInitialIntent | undefined;
-  readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
   readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
   readonly onClose: () => void;
@@ -1619,7 +1546,6 @@ export function renderActorConversation(props: {
         key={props.inspectedObjectiveId}
         actor={props.actor}
         rootObjectiveId={props.inspectedObjectiveId}
-        onRailToggleChange={props.onRailToggleChange}
         onOpenObjective={props.onOpenObjective}
         onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}
@@ -1632,7 +1558,6 @@ export function renderActorConversation(props: {
         key={props.actor.commodoreId}
         commodoreId={props.actor.commodoreId}
         initialIntent={props.initialIntent}
-        onRailToggleChange={props.onRailToggleChange}
         onOpenObjective={props.onOpenObjective}
         onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}
@@ -1654,7 +1579,6 @@ export function renderActorConversation(props: {
         rootObjectiveId={rootObjectiveId}
         initialFocusObjectiveId={memberObjectiveId}
         initialLedgerObjectiveId={initialLedgerObjectiveId}
-        onRailToggleChange={props.onRailToggleChange}
         onOpenObjective={props.onOpenObjective}
         onOpenCommodore={props.onOpenCommodore}
         onClose={props.onClose}
@@ -1862,12 +1786,10 @@ export function useWorldTaskforceLive(taskforceId: string | null): WorldTaskforc
 
 function WorldTaskforceConversationHost({
   taskforceId,
-  onRailToggleChange,
   onOpenCommodore,
   onOpenObjective,
 }: {
   readonly taskforceId: string;
-  readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
   readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }) {
@@ -1893,7 +1815,7 @@ function WorldTaskforceConversationHost({
   );
 
   return (
-    <WorldRealChatHost role="taskforce" railScope={railScope} scopeKey={`taskforce:${taskforceId}`} onRailToggleChange={onRailToggleChange}>
+    <WorldRealChatHost role="taskforce" railScope={railScope}>
       <TaskforceBody
         key={taskforceId}
         id={taskforceId}
@@ -1906,7 +1828,6 @@ function WorldTaskforceConversationHost({
 
 export function renderTaskforceConversation(props: {
   readonly taskforceId: string;
-  readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
   readonly onOpenCommodore: (commodoreId: string) => void;
   readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
 }): ReactNode {
@@ -1914,7 +1835,6 @@ export function renderTaskforceConversation(props: {
     <WorldTaskforceConversationHost
       key={props.taskforceId}
       taskforceId={props.taskforceId}
-      onRailToggleChange={props.onRailToggleChange}
       onOpenCommodore={props.onOpenCommodore}
       onOpenObjective={props.onOpenObjective}
     />

@@ -662,9 +662,8 @@ html[data-window-drag="true"] .conversation-profile-popover {
   opacity: 0.42;
 }
 
-/* 머리 줄 오른쪽 끝 묶음(플러그인이 넘긴 동작·trail). 측정이 걷는 .right-rail-ico 밖이라 「⋯」로 걷히지 않는다. */
-.conversation-pill-tools-lead,
-.conversation-pill-tools-trail { display: inline-flex; flex: none; align-items: center; }
+/* 머리 줄 오른쪽 끝 묶음(플러그인이 넘긴 동작). 측정이 걷는 .right-rail-ico 밖이라 「⋯」로 걷히지 않는다. */
+.conversation-pill-tools-lead { display: inline-flex; flex: none; align-items: center; }
 
 /* 도구 줄의 캡션 버튼은 이 줄의 도구 말풍선(toolbar-tip.tsx)이 이름을 말한다 — 캡션 자리의 이름표까지 서면 모양이 다른 풍선이 겹친다. */
 .conversation-pill-tools .fleet-caption-tip { display: none; }

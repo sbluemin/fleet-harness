@@ -58,7 +58,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     sessions.push({ id: record.id, name: record.title, role: "member", measure: measureOf(contexts.get(record.id) ?? null), focus: scope.bodyObjectiveId === record.id, avatar: faceOf(record.id, "member") });
   }
   // 기록된 목표의 데스크톱 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
-  return <>{children(sessions, undefined, { pinned: groupStatus === "group", quota: desktop && board?.recordedObjective === true })}</>;
+  return <>{children(sessions, undefined, { quota: desktop && board?.recordedObjective === true })}</>;
 };
 
 /** 원장의 문맥 상태를 레일 카드의 측정으로 옮긴다. 한 턴도 측정되지 않았으면(내역이 비고 총량이 없다) 측정 전이다. */

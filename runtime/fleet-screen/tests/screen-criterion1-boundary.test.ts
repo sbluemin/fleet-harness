@@ -47,7 +47,7 @@ const PERMANENT_DOCUMENT_API_URL_ALLOW = new Set<string>();
 const REMAINING_DOCUMENT_API_URL_FILES = new Set<string>([]);
 
 /**
- * `createPortal(` 영구 허용 목록 — 단일 팝업 관문 1곳 + 팝업이 아닌 DOM 자리 꽂기 4곳뿐이다.
+ * `createPortal(` 영구 허용 목록 — 단일 팝업 관문 1곳 + 팝업이 아닌 DOM 자리 꽂기 3곳뿐이다.
  * 모든 팝업·모달·시트·툴팁은 `@fleet-console/ui/popup-layer`의 `<PopupPortal>`을 거쳐야 한다.
  */
 const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
@@ -57,8 +57,6 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "core/client/src/chrome/mobile/objective-body-pool.tsx",
   // 팝업 아님: 사령관 `contenteditable` 입력창의 토큰 노드에 인라인 `ReferenceMark` 아이콘을 꽂음.
   "features/commodore/client/commodore-reference-input.tsx",
-  // 팝업 아님: 컨텍스트 레일 토글 단추를 대화 상단 헤더 슬롯에 꽂음.
-  "features/workspace/client/conversation/context-rail/rail.tsx",
   // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.
   "features/workspace/client/conversation/conversation-shell.tsx",
 ]);

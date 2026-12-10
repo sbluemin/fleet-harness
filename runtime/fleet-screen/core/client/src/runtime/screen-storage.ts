@@ -26,7 +26,6 @@ export const LEGACY_SERVER_STORAGE_KEYS = [
   "fleet.mobile.commodore",
   "fleet-console.sidebar.commanderExpanded",
   "fleet-console.sidebar.commanderSections.collapsed",
-  "fleet-console.contextRail.off",
   "fleet-console.contextRail.cards",
   "fleet.theWorld.lastRecapBaseline.v1",
   "fleet.theWorld.villageBiomes.v1",

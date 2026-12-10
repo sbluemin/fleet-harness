@@ -8,12 +8,10 @@ import { useContextRailState } from "./store.js";
 
 /**
  * 대화 칸의 레일이 서지 않는 화면(Inbox 시트)을 위한 원호 칩. 레일의 머리 칩과 같은 표현이고, 누르면 같은 컨텍스트 카드가 위로 뜬다.
- * 입력창 안의 원호를 되살리는 것이 아니라 입력창 위 줄에 따로 선다. 레일을 끈 사람의 선택은 여기서도 따른다.
+ * 입력창 안의 원호를 되살리는 것이 아니라 입력창 위 줄에 따로 선다.
  */
 export function ContextRailInlineChip({ scope }: { readonly scope: ContextRailScope }): React.ReactNode {
   const providers = useContextRailProviders();
-  const { enabled } = useContextRailState();
-  if (!enabled) return null;
   return <>{providers.map((Provider, index) => (
     <Provider key={index} scope={scope}>
       {(sessions) => sessions.length > 0 ? <InlineChip sessions={sessions} /> : null}
