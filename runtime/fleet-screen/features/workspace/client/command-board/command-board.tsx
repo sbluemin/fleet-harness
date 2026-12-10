@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { usePopupDismiss, usePopupFocus } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -315,6 +315,7 @@ export function CommandBoardStage() {
   });
   usePopupDismiss({
     open: archiveOpen,
+    layerId: "command-board-archive",
     surfaceRef: archiveDrawerRef,
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
@@ -322,6 +323,14 @@ export function CommandBoardStage() {
       if (reason === "escape" && archiveEscapeRef.current?.()) return;
       closeArchiveDrawer(reason === "escape");
     },
+  });
+  usePopupFocus({
+    open: archiveOpen,
+    layerId: "command-board-archive",
+    containerRef: archiveDrawerRef,
+    autoFocus: false,
+    trapTab: true,
+    restoreFocus: false,
   });
 
   useEffect(() => {
