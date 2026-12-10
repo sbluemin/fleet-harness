@@ -173,9 +173,8 @@
 .mobile-tools-search-dock::before {
   content: "";
   position: absolute;
-  inset: auto 0 0 0;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) calc(-1 * var(--m-safe-right, 0px)) 0 calc(-1 * var(--m-safe-left, 0px));
   z-index: -1;
-  height: calc(var(--m-safe-bottom, 0px) + 94px);
   pointer-events: none;
   background: var(--m-fade-up, var(--m-bg));
 }
@@ -362,9 +361,8 @@
 .mobile-search-dock::before {
   content: "";
   position: absolute;
-  inset: auto 0 0 0;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) calc(-1 * var(--m-safe-right, 0px)) 0 calc(-1 * var(--m-safe-left, 0px));
   z-index: -1;
-  height: calc(var(--m-safe-bottom, 0px) + 96px);
   pointer-events: none;
   background: var(--m-fade-up, var(--m-bg));
 }

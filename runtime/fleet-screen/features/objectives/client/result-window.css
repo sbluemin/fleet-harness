@@ -98,7 +98,7 @@
 .objectives-result-window.is-mobile .objectives-rw-heading { color: var(--m-text); font-size: var(--m-fs-secondary); }
 .objectives-result-window.is-mobile .objectives-rw-objective { color: var(--m-text-muted); font-size: var(--m-fs-caption); }
 .objectives-result-window.is-mobile .objectives-rw-foot { position: relative; z-index: 1; display: flex; flex: none; flex-direction: column; background: transparent; }
-.objectives-result-window.is-mobile .objectives-rw-foot::before { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: -1; height: calc(var(--m-safe-bottom, 0px) + 92px); pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+.objectives-result-window.is-mobile .objectives-rw-foot::before { content: ""; position: absolute; inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0; z-index: -1; pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
 .objectives-result-window.is-mobile .objectives-rw-caption { margin: 0 calc(14px + var(--m-safe-right, 0px)) 0 calc(14px + var(--m-safe-left, 0px)); padding: 10px 14px; border: 1px solid var(--m-hairline-strong); border-radius: 18px; background: color-mix(in srgb, var(--m-surface) 92%, transparent); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .objectives-result-window.is-mobile .objectives-rw-caption { -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
