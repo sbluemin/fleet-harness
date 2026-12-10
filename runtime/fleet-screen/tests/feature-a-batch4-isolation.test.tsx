@@ -35,11 +35,19 @@ import { replaceCommodoreList } from "../features/commodore/client/commodore-lis
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import {
+  enterConversationFromCommandBoard,
   getCommandBoardState,
   isCommandBoardOpen,
   openCommandBoard,
+  setCommandBoardOnlyAttention,
+  setCommandBoardOnlyDue,
+  setCommandBoardOnlyOverdue,
+  setCommandBoardSearchOpen,
+  setCommandBoardSearchQuery,
+  setCommandBoardSelectedCardId,
   setCommandBoardViewMode,
   toggleCommandBoardCommodoreFilter,
+  toggleCommandBoardLaneCollapsed,
   useCommandBoardState,
 } from "../features/workspace/client/command-board/command-board-store.js";
 import {
@@ -476,16 +484,30 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
 
     const boardProbe = mountProbe(() => useCommandBoardState());
 
-    // Open a conversation surface on A first, then open Command Board + set device viewMode
+    // Open a conversation surface on A first, then open Command Board + set device viewMode & round-trip filters
     act(() => {
       openConversationSurface("commodore", { commodoreId: "c-alpha-1" }, storeA);
       expect(openCommandBoard({ commodoreId: "c-alpha-1" })).toBe(true);
       toggleCommandBoardCommodoreFilter("c-alpha-2");
+      setCommandBoardOnlyAttention(true);
+      setCommandBoardOnlyDue(true);
+      setCommandBoardOnlyOverdue(true);
+      setCommandBoardSearchOpen(true);
+      setCommandBoardSearchQuery("card-query");
+      toggleCommandBoardLaneCollapsed("c-alpha-1");
+      setCommandBoardSelectedCardId("obj-card-1");
       setCommandBoardViewMode("commodore");
     });
 
     expect(boardProbe.current().open).toBe(true);
     expect([...boardProbe.current().selectedCommodores]).toEqual(["c-alpha-1", "c-alpha-2"]);
+    expect(boardProbe.current().onlyAttention).toBe(true);
+    expect(boardProbe.current().onlyDue).toBe(true);
+    expect(boardProbe.current().onlyOverdue).toBe(true);
+    expect(boardProbe.current().searchOpen).toBe(true);
+    expect(boardProbe.current().searchQuery).toBe("card-query");
+    expect([...boardProbe.current().collapsedLanes]).toEqual(["c-alpha-1"]);
+    expect(boardProbe.current().selectedCardId).toBe("obj-card-1");
     expect(boardProbe.current().viewMode).toBe("commodore");
     expect(testStorage!.storage.device.get("fleet-console.commandBoard.viewMode")).toBe("commodore");
 
@@ -495,6 +517,10 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
     expect(boardProbe.current().open).toBe(false);
     expect(boardProbe.current().selectedCommodores.size).toBe(0);
+    expect(boardProbe.current().onlyDue).toBe(false);
+    expect(boardProbe.current().searchQuery).toBe("");
+    expect(boardProbe.current().collapsedLanes.size).toBe(0);
+    expect(boardProbe.current().selectedCardId).toBeNull();
     expect(boardProbe.current().viewMode).toBe("commodore");
 
     // Opening a conversation surface on B must NOT close A's retained Command Board
@@ -509,14 +535,43 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     });
     expect(boardProbe.current().open).toBe(true);
     expect([...boardProbe.current().selectedCommodores]).toEqual(["c-alpha-1", "c-alpha-2"]);
+    expect(boardProbe.current().onlyDue).toBe(true);
+    expect(boardProbe.current().searchQuery).toBe("card-query");
+    expect([...boardProbe.current().collapsedLanes]).toEqual(["c-alpha-1"]);
+    expect(boardProbe.current().selectedCardId).toBe("obj-card-1");
     expect(boardProbe.current().viewMode).toBe("commodore");
 
-    // Opening a brand-new conversation surface ON A still closes A's Command Board
+    // Leaving the board into a conversation records returnTarget, and returning via openCommandBoard() restores all state and clears returnTarget.
+    act(() => {
+      enterConversationFromCommandBoard(() => {
+        openConversationSurface("commodore", { commodoreId: "c-alpha-1" }, storeA);
+      });
+    });
+    expect(boardProbe.current().open).toBe(false);
+    expect(boardProbe.current().returnTarget).toMatchObject({ kind: "surface", surfaceId: "commodore" });
+    expect(getCommandBoardState(storeB).returnTarget).toBeNull();
+
+    // Opening another conversation surface from outside the board clears returnTarget.
     act(() => {
       openConversationSurface("commodore", { commodoreId: "c-alpha-2" }, storeA);
     });
-    expect(boardProbe.current().open).toBe(false);
+    expect(boardProbe.current().returnTarget).toBeNull();
     expect(getCommandBoardState(storeA).open).toBe(false);
+
+    // Reopening via openCommandBoard() keeps filters intact; clearCommodoreFilter opens the full unfiltered board.
+    act(() => {
+      expect(openCommandBoard()).toBe(true);
+    });
+    expect([...boardProbe.current().selectedCommodores]).toEqual(["c-alpha-1", "c-alpha-2"]);
+    expect(boardProbe.current().onlyDue).toBe(true);
+    expect(boardProbe.current().searchQuery).toBe("card-query");
+    expect([...boardProbe.current().collapsedLanes]).toEqual(["c-alpha-1"]);
+    expect(boardProbe.current().selectedCardId).toBe("obj-card-1");
+
+    act(() => {
+      expect(openCommandBoard({ clearCommodoreFilter: true })).toBe(true);
+    });
+    expect(boardProbe.current().selectedCommodores.size).toBe(0);
   });
 
   it("dismisses CommandBoard filter popover and create modal when PopupLayerController.dismissAllLayers() runs", () => {

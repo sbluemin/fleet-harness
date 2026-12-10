@@ -46,10 +46,22 @@ function writeSavedViewMode(mode: CommandBoardViewMode): void {
   }
 }
 
+export type CommandBoardReturnTarget =
+  | { readonly kind: "surface"; readonly surfaceId: string; readonly nonce: number }
+  | { readonly kind: "objective"; readonly objectiveId: string };
+
 export interface CommandBoardStoreState {
   readonly open: boolean;
   readonly viewMode: CommandBoardViewMode;
   readonly selectedCommodores: ReadonlySet<string>;
+  readonly onlyAttention: boolean;
+  readonly onlyDue: boolean;
+  readonly onlyOverdue: boolean;
+  readonly searchQuery: string;
+  readonly searchOpen: boolean;
+  readonly collapsedLanes: ReadonlySet<string>;
+  readonly selectedCardId: string | null;
+  readonly returnTarget: CommandBoardReturnTarget | null;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -68,32 +80,84 @@ interface CommandBoardBucket {
   readonly server: ServerStore | null;
   open: boolean;
   selectedCommodores: ReadonlySet<string>;
+  onlyAttention: boolean;
+  onlyDue: boolean;
+  onlyOverdue: boolean;
+  searchQuery: string;
+  searchOpen: boolean;
+  collapsedLanes: ReadonlySet<string>;
+  selectedCardId: string | null;
+  returnTarget: CommandBoardReturnTarget | null;
   lastSurfaceNonce: number;
   snapshot: CommandBoardStoreState;
 }
 
-function makeSnapshot(open: boolean, selectedCommodores: ReadonlySet<string>): CommandBoardStoreState {
+interface CommandBoardBucketPatch {
+  open?: boolean;
+  selectedCommodores?: ReadonlySet<string>;
+  onlyAttention?: boolean;
+  onlyDue?: boolean;
+  onlyOverdue?: boolean;
+  searchQuery?: string;
+  searchOpen?: boolean;
+  collapsedLanes?: ReadonlySet<string>;
+  selectedCardId?: string | null;
+  returnTarget?: CommandBoardReturnTarget | null;
+}
+
+function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "lastSurfaceNonce" | "snapshot">): CommandBoardStoreState {
   return {
-    open,
+    open: bucket.open,
     viewMode: deviceViewMode,
-    selectedCommodores,
+    selectedCommodores: bucket.selectedCommodores,
+    onlyAttention: bucket.onlyAttention,
+    onlyDue: bucket.onlyDue,
+    onlyOverdue: bucket.onlyOverdue,
+    searchQuery: bucket.searchQuery,
+    searchOpen: bucket.searchOpen,
+    collapsedLanes: bucket.collapsedLanes,
+    selectedCardId: bucket.selectedCardId,
+    returnTarget: bucket.returnTarget,
   };
 }
 
 function createBucket(server: ServerStore | null): CommandBoardBucket {
-  return {
-    server,
+  const base = {
     open: false,
     selectedCommodores: EMPTY_SET,
+    onlyAttention: false,
+    onlyDue: false,
+    onlyOverdue: false,
+    searchQuery: "",
+    searchOpen: false,
+    collapsedLanes: EMPTY_SET,
+    selectedCardId: null as string | null,
+    returnTarget: null as CommandBoardReturnTarget | null,
+  };
+  return {
+    server,
+    ...base,
     lastSurfaceNonce: getConversationSurface(server)?.nonce ?? 0,
-    snapshot: makeSnapshot(false, EMPTY_SET),
+    snapshot: makeSnapshot(base),
   };
 }
 
-function disposeBucket(bucket: CommandBoardBucket): void {
+function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.open = false;
   bucket.selectedCommodores = EMPTY_SET;
-  bucket.snapshot = makeSnapshot(false, EMPTY_SET);
+  bucket.onlyAttention = false;
+  bucket.onlyDue = false;
+  bucket.onlyOverdue = false;
+  bucket.searchQuery = "";
+  bucket.searchOpen = false;
+  bucket.collapsedLanes = EMPTY_SET;
+  bucket.selectedCardId = null;
+  bucket.returnTarget = null;
+  bucket.snapshot = makeSnapshot(bucket);
+}
+
+function disposeBucket(bucket: CommandBoardBucket): void {
+  resetBucketFields(bucket);
 }
 
 const commandBoardBucket = createServerBucket<CommandBoardBucket>({
@@ -121,13 +185,19 @@ function emit(): void {
 
 function updateBucket(
   bucket: CommandBoardBucket,
-  patch: { readonly open?: boolean; readonly selectedCommodores?: ReadonlySet<string> },
+  patch: CommandBoardBucketPatch,
 ): void {
-  const nextOpen = patch.open ?? bucket.open;
-  const nextSelected = patch.selectedCommodores ?? bucket.selectedCommodores;
-  bucket.open = nextOpen;
-  bucket.selectedCommodores = nextSelected;
-  bucket.snapshot = makeSnapshot(nextOpen, nextSelected);
+  if (patch.open !== undefined) bucket.open = patch.open;
+  if (patch.selectedCommodores !== undefined) bucket.selectedCommodores = patch.selectedCommodores;
+  if (patch.onlyAttention !== undefined) bucket.onlyAttention = patch.onlyAttention;
+  if (patch.onlyDue !== undefined) bucket.onlyDue = patch.onlyDue;
+  if (patch.onlyOverdue !== undefined) bucket.onlyOverdue = patch.onlyOverdue;
+  if (patch.searchQuery !== undefined) bucket.searchQuery = patch.searchQuery;
+  if (patch.searchOpen !== undefined) bucket.searchOpen = patch.searchOpen;
+  if (patch.collapsedLanes !== undefined) bucket.collapsedLanes = patch.collapsedLanes;
+  if (patch.selectedCardId !== undefined) bucket.selectedCardId = patch.selectedCardId;
+  if (patch.returnTarget !== undefined) bucket.returnTarget = patch.returnTarget;
+  bucket.snapshot = makeSnapshot(bucket);
   if (bucket.server === getActiveServer()) emit();
 }
 
@@ -141,9 +211,10 @@ commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial" || previousStore === nextStore) return;
   if (nextStore !== null) {
     const bucket = commandBoardBucket.peek(nextStore);
-    if (bucket && bucket.open && !isCommandBoardEnabledFor(nextStore)) {
+    if (bucket && (bucket.open || bucket.returnTarget !== null) && !isCommandBoardEnabledFor(nextStore)) {
       bucket.open = false;
-      bucket.snapshot = makeSnapshot(false, bucket.selectedCommodores);
+      bucket.returnTarget = null;
+      bucket.snapshot = makeSnapshot(bucket);
     }
   }
   emit();
@@ -151,27 +222,44 @@ commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
 
 // 사령관·TF·시작 전 목표 등 플러그인 대화가 같은 서버에서 새로 열리면 지휘판을 닫아 대화가 바로 보이게 한다.
 // 서버 전환으로 다른 서버의 보존 표면이 보이는 경우는 서버별 nonce 비교로 걸러, 돌아온 서버의 지휘판을 닫지 않는다.
+// 보드 출발 복귀 표식도 다른 표면으로 전환되거나 표면이 닫히면 함께 걷어 낸다.
 subscribeConversationSurface(() => {
   const { server, bucket } = commandBoardBucket.resolve();
   const current = getConversationSurface(server);
   const nextNonce = current?.nonce ?? 0;
   const openedNewSurface = current !== null && nextNonce !== bucket.lastSurfaceNonce;
   bucket.lastSurfaceNonce = nextNonce;
+  const patch: CommandBoardBucketPatch = {};
+  let changed = false;
   if (openedNewSurface && bucket.open) {
-    updateBucket(bucket, { open: false });
+    patch.open = false;
+    changed = true;
   }
+  if (bucket.returnTarget !== null) {
+    const matchesCurrentSurface = current !== null
+      && bucket.returnTarget.kind === "surface"
+      && bucket.returnTarget.surfaceId === current.surfaceId
+      && bucket.returnTarget.nonce === current.nonce;
+    if ((openedNewSurface && !matchesCurrentSurface) || (current === null && bucket.returnTarget.kind === "surface")) {
+      patch.returnTarget = null;
+      changed = true;
+    }
+  }
+  if (changed) updateBucket(bucket, patch);
 });
 
-// 독립 본문 스테이지(플러그인 등)가 열리면 지휘판을 닫아 본문 충돌을 막는다.
+// 독립 본문 스테이지(플러그인 등)가 열리면 지휘판과 복귀 표식을 닫아 본문 충돌을 막는다.
 onStageViewOpen(() => {
-  closeCommandBoard();
+  const bucket = resolveBucket();
+  if (!bucket.open && bucket.returnTarget === null) return;
+  updateBucket(bucket, { open: false, returnTarget: null });
 });
 
-// 실험이 꺼지면 열려 있던 해당 서버의 보드도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
+// 실험이 꺼지면 열려 있던 해당 서버의 보드와 복귀 표식도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
 subscribeCommandBoardEnabled(() => {
   const { server, bucket } = commandBoardBucket.resolve();
-  if (bucket.open && !isCommandBoardEnabledFor(server)) {
-    updateBucket(bucket, { open: false });
+  if ((bucket.open || bucket.returnTarget !== null) && !isCommandBoardEnabledFor(server)) {
+    updateBucket(bucket, { open: false, returnTarget: null });
   }
 });
 
@@ -206,8 +294,17 @@ export function useCommandBoardOpen(): boolean {
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => false);
 }
 
+export function useCommandBoardReturnTarget(): CommandBoardReturnTarget | null {
+  const bucket = commandBoardBucket.useActive();
+  const getSnapshot = useCallback(
+    () => bucket.returnTarget,
+    [bucket],
+  );
+  return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => null);
+}
+
 export function openCommandBoard(
-  options?: { readonly commodoreId?: string },
+  options?: { readonly commodoreId?: string; readonly clearCommodoreFilter?: boolean },
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
@@ -217,10 +314,16 @@ export function openCommandBoard(
   setContextFlyout(null, server);
   const commodoreId = options?.commodoreId;
   if (commodoreId) {
-    updateBucket(bucket, { open: true, selectedCommodores: new Set([commodoreId]) });
+    updateBucket(bucket, { open: true, selectedCommodores: new Set([commodoreId]), returnTarget: null });
     return true;
   }
-  if (!bucket.open) updateBucket(bucket, { open: true });
+  if (options?.clearCommodoreFilter) {
+    updateBucket(bucket, { open: true, selectedCommodores: EMPTY_SET, returnTarget: null });
+    return true;
+  }
+  if (!bucket.open || bucket.returnTarget !== null) {
+    updateBucket(bucket, { open: true, returnTarget: null });
+  }
   return true;
 }
 
@@ -251,7 +354,7 @@ export function setCommandBoardViewMode(viewMode: CommandBoardViewMode): void {
   deviceViewMode = viewMode;
   writeSavedViewMode(viewMode);
   const activeBucket = resolveBucket();
-  activeBucket.snapshot = makeSnapshot(activeBucket.open, activeBucket.selectedCommodores);
+  activeBucket.snapshot = makeSnapshot(activeBucket);
   emit();
 }
 
@@ -272,13 +375,100 @@ export function clearCommandBoardCommodoreFilter(targetServer?: ServerStore | nu
   updateBucket(bucket, { selectedCommodores: EMPTY_SET });
 }
 
+export function setCommandBoardOnlyAttention(onlyAttention: boolean, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.onlyAttention === onlyAttention) return;
+  updateBucket(bucket, { onlyAttention });
+}
+
+export function setCommandBoardOnlyDue(onlyDue: boolean, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.onlyDue === onlyDue) return;
+  updateBucket(bucket, { onlyDue });
+}
+
+export function setCommandBoardOnlyOverdue(onlyOverdue: boolean, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.onlyOverdue === onlyOverdue) return;
+  updateBucket(bucket, { onlyOverdue });
+}
+
+export function clearCommandBoardFilters(targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.selectedCommodores.size === 0 && !bucket.onlyAttention && !bucket.onlyDue && !bucket.onlyOverdue) return;
+  updateBucket(bucket, {
+    selectedCommodores: EMPTY_SET,
+    onlyAttention: false,
+    onlyDue: false,
+    onlyOverdue: false,
+  });
+}
+
+export function setCommandBoardSearchQuery(searchQuery: string, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.searchQuery === searchQuery) return;
+  updateBucket(bucket, { searchQuery });
+}
+
+export function setCommandBoardSearchOpen(searchOpen: boolean, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.searchOpen === searchOpen) return;
+  updateBucket(bucket, { searchOpen });
+}
+
+export function toggleCommandBoardLaneCollapsed(commodoreId: string, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  const next = new Set(bucket.collapsedLanes);
+  if (next.has(commodoreId)) next.delete(commodoreId);
+  else next.add(commodoreId);
+  updateBucket(bucket, { collapsedLanes: next });
+}
+
+export function setCommandBoardSelectedCardId(selectedCardId: string | null, targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.selectedCardId === selectedCardId) return;
+  updateBucket(bucket, { selectedCardId });
+}
+
+/**
+ * 보드에서 사령관·지휘관·시작 전 목표 대화로 진입할 때 출발 표식을 기록한다.
+ * 대화 상단에 '← 목표 보드' 칩이 표시되고, 보드로 복귀하거나 다른 경로로 대화를 전환하면 해제된다.
+ */
+export function enterConversationFromCommandBoard(
+  navigate: () => void,
+  objectiveId?: string | null,
+  targetServer?: ServerStore | null,
+): void {
+  const { server, bucket } = commandBoardBucket.resolve(targetServer);
+  const wasOpen = bucket.open;
+  const prevNonce = getConversationSurface(server)?.nonce ?? 0;
+  navigate();
+  if (!wasOpen || bucket.open) return;
+  const nextSurface = getConversationSurface(server);
+  if (nextSurface !== null && nextSurface.nonce !== prevNonce) {
+    updateBucket(bucket, {
+      returnTarget: { kind: "surface", surfaceId: nextSurface.surfaceId, nonce: nextSurface.nonce },
+    });
+    return;
+  }
+  if (nextSurface === null && objectiveId) {
+    updateBucket(bucket, {
+      returnTarget: { kind: "objective", objectiveId },
+    });
+  }
+}
+
+export function clearCommandBoardReturnOrigin(targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.returnTarget === null) return;
+  updateBucket(bucket, { returnTarget: null });
+}
+
 /** 테스트 격리용 초기화. */
 export function __resetCommandBoardStoreForTests(targetServer?: ServerStore | null): void {
   const { server, bucket } = commandBoardBucket.resolve(targetServer);
   deviceViewMode = "unified";
   bucket.lastSurfaceNonce = getConversationSurface(server)?.nonce ?? 0;
-  bucket.open = false;
-  bucket.selectedCommodores = EMPTY_SET;
-  bucket.snapshot = makeSnapshot(false, EMPTY_SET);
+  resetBucketFields(bucket);
   emit();
 }

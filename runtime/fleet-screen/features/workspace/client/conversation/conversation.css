@@ -335,6 +335,49 @@
   backdrop-filter: none;
 }
 
+/* 보드에서 진입한 대화 상단 '← 목표 보드' 복귀 칩 — pill 바로 앞에 서서 기존 보드 상태로 1클릭 복귀한다. */
+.conversation-board-return-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 32px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--surface-rim-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-strong);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: var(--conversation-pill-backdrop);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+:root[data-view-mode="desktop"]:not([data-theme="light"]) .conversation-board-return-chip {
+  --surface-glass-strong: var(--surface-capsule);
+  --surface-rim-strong: var(--surface-capsule-rim);
+}
+
+:root[data-theme="light"] .conversation-board-return-chip {
+  --surface-glass-strong: var(--surface-round-control);
+  --surface-rim-strong: color-mix(in srgb, var(--ink-pearl) 8%, var(--surface-round-control));
+  backdrop-filter: none;
+}
+
+.conversation-board-return-chip:hover {
+  box-shadow: inset 0 0 0 100vmax var(--wash-hover), var(--shadow-soft);
+  color: var(--text-primary);
+}
+
+.conversation-board-return-chip:focus-visible {
+  box-shadow: var(--focus-face), var(--shadow-soft);
+  outline: none;
+}
+
 .conversation-pill-title {
   min-width: 0;
   overflow: hidden;

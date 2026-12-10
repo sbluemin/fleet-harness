@@ -93,6 +93,7 @@ const objectiveIdOf = (params: Readonly<Record<string, unknown>>): string | null
 /** 살아 있는 목록에서, 없으면 읽어 둔 끝난 목표(보관)에서 — 완료 화면과 그 입력창의 보드 동작이 같은 레코드를 읽는다. */
 const findObjective = (objectiveId: string | null): Objective | null => (objectiveId === null ? null : findAnyObjective(objectiveId));
 const theaterIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.theaterId === "string" ? params.theaterId : null);
+const commodoreIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.commodoreId === "string" && params.commodoreId ? params.commodoreId : null);
 /** 지휘관 Objective 이 목록에 섰다 — 보관 describe 요약(완료로 보관된 지휘관)은 세지 않는다. */
 const commanderLive = (objectiveId: string): boolean => listedObjectiveSummaries().some((summary) => summary.id === objectiveId);
 
@@ -187,7 +188,7 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
   subscribe: (listener) => subscribeObjectiveOrFinished(listener),
   // 개시하면 이 목표 id 로 지휘관 Objective 이 선다 — 입력창과 작업대는 같은 목표 문맥을 유지한다.
   standInObjectiveId: (ctx) => objectiveIdOf(ctx.params),
-  commodoreId: (ctx) => findObjective(objectiveIdOf(ctx.params))?.commodoreId ?? null,
+  commodoreId: (ctx) => findObjective(objectiveIdOf(ctx.params))?.commodoreId ?? commodoreIdOf(ctx.params),
   render: (ctx) => {
     const objectiveId = objectiveIdOf(ctx.params);
     return objectiveId ? <FreshObjectiveBody objectiveId={objectiveId} theaterId={theaterIdOf(ctx.params)} language={ctx.language} onClose={ctx.close} composer={ctx.composer} /> : null;

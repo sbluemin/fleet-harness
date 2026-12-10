@@ -137,6 +137,8 @@ export const workspaceEn = {
   // ── command board (목표) ───────────────────────────────────────────────
   "commandBoard.title": "Objectives",
   "commandBoard.aria": "Objectives",
+  "commandBoard.returnToBoard": "Objectives",
+  "commandBoard.returnToBoardAria": "Back to Objectives",
   "commandBoard.summary": "{commodores} commodores · {objectives} total",
   "commandBoard.sidebarTooltip": "Objectives ({shortcut})",
   "commandBoard.sidebarReview": "Review {n}",
@@ -432,6 +434,8 @@ export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
   "workspace.plugin.objectiveRecordFailed": "Plugin 목표를 그리지 못했어요.",
   "commandBoard.title": "목표",
   "commandBoard.aria": "목표",
+  "commandBoard.returnToBoard": "목표 보드",
+  "commandBoard.returnToBoardAria": "목표 보드로 돌아가기",
   "commandBoard.summary": "사령관 {commodores} · {objectives}건",
   "commandBoard.sidebarTooltip": "목표 ({shortcut})",
   "commandBoard.sidebarReview": "검토 {n}",
