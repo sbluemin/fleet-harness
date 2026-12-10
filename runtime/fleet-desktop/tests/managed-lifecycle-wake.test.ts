@@ -701,11 +701,18 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
     };
 
     let shouldFailList = false;
+    let rejectDeferredFail: ((error: Error) => void) | null = null;
+    let recoveredAfterFail = false;
     const lifecycle = createManagedLifecycleBridge({
       registry,
       managedWsl: makeStubWslPort({
         list: () => {
-          if (shouldFailList) return Promise.reject(new Error("wsl_list_failed"));
+          if (shouldFailList) {
+            return new Promise((_resolve, reject) => {
+              rejectDeferredFail = reject;
+            });
+          }
+          if (recoveredAfterFail) return Promise.resolve([stoppedView]);
           listCallCount += 1;
           if (listCallCount === 1) return Promise.resolve([stoppedView]);
           if (listCallCount === 2) {
@@ -748,12 +755,20 @@ describe("managed lifecycle adjudication (shell.managedRun) and connections.wake
       expect(revisions.length).toBe(2);
       expect(revisions[1]!).toBeGreaterThan(revisions[0]!);
 
-      // List failure (4744d84e invariant) preserves cached state and emits nothing.
+      // List failure (4744d84e invariant) preserves cached state, emits nothing, and still drains queued sync waiters.
       const beforeFailCount = events.length;
       shouldFailList = true;
-      await lifecycle.syncManagedWsl();
-      expect(events.length).toBe(beforeFailCount);
-      expect(lifecycle.cachedDetails(targetId)?.lifecycle).toBe("failed");
+      const failingSync = lifecycle.syncManagedWsl();
+      const queuedAfterFail = lifecycle.syncManagedWsl();
+      shouldFailList = false;
+      recoveredAfterFail = true;
+      rejectDeferredFail!(new Error("wsl_list_failed"));
+      await failingSync;
+      // Failing pass itself must not have mutated state before the queued recovery pass finishes.
+      await queuedAfterFail;
+      expect(events.length).toBe(beforeFailCount + 1);
+      expect(lifecycle.cachedDetails(targetId)?.lifecycle).toBe("stopped");
+      expect(lifecycle.cachedDetails(targetId)?.failure).toBeNull();
     } finally {
       lifecycle.dispose();
     }
