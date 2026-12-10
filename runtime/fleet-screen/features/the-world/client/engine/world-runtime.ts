@@ -4806,6 +4806,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       skyLighting.setWeather(mode);
       meadow.setWeather(mode);
       director.setWeather(mode);
+      fishing.setFrozenWater(mode === "snow");
       setRainAmbience(mode === "rain");
       updateBgmEnvironment(skyLighting.nightFactor, mode);
     },

@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  CircleGeometry,
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
@@ -14,6 +15,7 @@ import {
   RingGeometry,
   Scene,
   SphereGeometry,
+  TorusGeometry,
   Vector3,
 } from "three";
 
@@ -80,6 +82,8 @@ export interface CompanionAnglerPose {
 
 export interface FishingController {
   isNearWater(px: number, pz: number): boolean;
+  /** 눈 날씨 결빙 시 얼음낚시 구멍 표시 여부를 동기화한다(맑음·비·벚꽃에서는 비표시). */
+  setFrozenWater(frozen: boolean): void;
   startCast(px: number, pz: number, playerYaw: number, groundY?: number, env?: FishingEnvContext): boolean;
   reelIn(isNight: boolean, commodoreNames?: readonly string[], env?: FishingEnvContext): FishingReelResult;
   cancel(): void;
@@ -300,6 +304,43 @@ export function createFishingController(scene: Scene): FishingController {
     rippleMeshes.push(mesh);
   }
 
+  // 4b. 결빙 시 찌 착수 지점 얼음낚시 구멍 (공유 지오메트리·머티리얼, 0-GC 풀링, 비결빙 시 숨김)
+  const iceHoleWaterGeo = new CircleGeometry(0.42, 20);
+  iceHoleWaterGeo.rotateX(-Math.PI * 0.5);
+  const iceHoleRimGeo = new RingGeometry(0.39, 0.62, 20);
+  iceHoleRimGeo.rotateX(-Math.PI * 0.5);
+  const iceHoleRidgeGeo = new TorusGeometry(0.45, 0.052, 7, 20);
+  iceHoleRidgeGeo.rotateX(Math.PI * 0.5);
+  const iceHoleWaterMat = new MeshStandardMaterial({
+    color: 0x123e57,
+    roughness: 0.16,
+    metalness: 0.12,
+  });
+  const iceHoleFrostMat = new MeshStandardMaterial({
+    color: 0xeaf4fc,
+    roughness: 0.74,
+    metalness: 0.04,
+  });
+  const createIceHoleGroup = (scale: number): Group => {
+    const hole = new Group();
+    hole.visible = false;
+    hole.scale.setScalar(scale);
+    const waterDisc = new Mesh(iceHoleWaterGeo, iceHoleWaterMat);
+    waterDisc.renderOrder = 3;
+    hole.add(waterDisc);
+    const rimMesh = new Mesh(iceHoleRimGeo, iceHoleFrostMat);
+    rimMesh.position.y = 0.008;
+    rimMesh.renderOrder = 4;
+    hole.add(rimMesh);
+    const ridgeMesh = new Mesh(iceHoleRidgeGeo, iceHoleFrostMat);
+    ridgeMesh.position.y = 0.015;
+    ridgeMesh.renderOrder = 4;
+    hole.add(ridgeMesh);
+    return hole;
+  };
+  const bobberIceHoleGroup = createIceHoleGroup(1.0);
+  root.add(bobberIceHoleGroup);
+
   // 5. 4종 풀링 3D 포획 모델 (물고기 · 유리병 편지 · 달빛 해파리 · 별조개, 0-GC)
   const catchRoot = new Group();
   catchRoot.visible = false;
@@ -509,6 +550,7 @@ export function createFishingController(scene: Scene): FishingController {
     readonly bobberGroup: Group;
     readonly rippleMesh: Mesh;
     readonly rippleMat: MeshBasicMaterial;
+    readonly iceHoleGroup: Group;
   }
 
   const companionSlots: CompanionAnglerSlot[] = [];
@@ -556,6 +598,9 @@ export function createFishingController(scene: Scene): FishingController {
     cRippleMesh.renderOrder = 6;
     slotGroup.add(cRippleMesh);
 
+    const cIceHoleGroup = createIceHoleGroup(0.76);
+    slotGroup.add(cIceHoleGroup);
+
     companionRoot.add(slotGroup);
     companionSlots.push({
       group: slotGroup,
@@ -567,6 +612,7 @@ export function createFishingController(scene: Scene): FishingController {
       bobberGroup: cBobber,
       rippleMesh: cRippleMesh,
       rippleMat: cRippleMat,
+      iceHoleGroup: cIceHoleGroup,
     });
   }
 
@@ -587,6 +633,16 @@ export function createFishingController(scene: Scene): FishingController {
   let bobberBaseY = -0.06;
   let activeCatchKind: "fish" | "bottle" | "jelly" | "shell" = "fish";
   let activeEnvContext: FishingEnvContext | undefined;
+  let frozenWaterOverride: boolean | null = null;
+
+  function isWaterFrozen(): boolean {
+    return frozenWaterOverride !== null ? frozenWaterOverride : activeEnvContext?.weather === "snow";
+  }
+
+  function setFrozenWater(frozen: boolean): void {
+    frozenWaterOverride = frozen;
+    bobberIceHoleGroup.visible = frozen && phase !== "idle";
+  }
 
   function isNearWater(px: number, pz: number): boolean {
     if (distanceToBrookEdge(px, pz) <= 4.4) return true;
@@ -647,6 +703,8 @@ export function createFishingController(scene: Scene): FishingController {
     bobberGroup.visible = true;
     lineObj.visible = true;
     rodGroup.visible = true;
+    bobberIceHoleGroup.position.set(bobberX, bobberBaseY + 0.034, bobberZ);
+    bobberIceHoleGroup.visible = isWaterFrozen();
     root.visible = true;
     return true;
   }
@@ -658,6 +716,7 @@ export function createFishingController(scene: Scene): FishingController {
     splashRippleTimer = 0;
     releaseCaptured = false;
     catchRoot.visible = false;
+    bobberIceHoleGroup.visible = false;
     root.visible = false;
   }
 
@@ -824,6 +883,12 @@ export function createFishingController(scene: Scene): FishingController {
     const tipY = tipWorldScratch.y;
     const tipZ = tipWorldScratch.z;
 
+    const frozen = isWaterFrozen();
+    bobberIceHoleGroup.visible = frozen;
+    if (frozen) {
+      bobberIceHoleGroup.position.set(bobberX, bobberBaseY + 0.034, bobberZ);
+    }
+
     // 2) 포획 모델 포물선 점프 연출
     if (phase === "caught") {
       const u = Math.min(1, phaseElapsed / 0.68);
@@ -908,17 +973,19 @@ export function createFishingController(scene: Scene): FishingController {
         isBite ? Math.cos(elapsed * 19) * 0.35 : Math.cos(elapsed * 1.9) * 0.08,
       );
 
-      // 수면 파문 링 3개 (착수 직후 0.95s 3중 스플래시 / 대기 잔잔한 파문 / 입질 황금 물보라!)
+      // 수면 파문 링 3개 (착수 직후 0.95s 3중 스플래시 / 대기 잔잔한 파문 / 입질 황금 물보라 · 결빙 시 얼음 구멍 안쪽으로 정리)
       const isSplash = splashRippleTimer > 0;
       const rippleSpeed = isBite ? 1.95 : isSplash ? 1.55 : 0.65;
       for (let i = 0; i < RIPPLE_COUNT; i += 1) {
         const mesh = rippleMeshes[i]!;
         const mat = rippleMats[i]!;
         const rT = (elapsed * rippleSpeed + i / RIPPLE_COUNT) % 1;
-        const maxScale = isBite ? 5.2 : isSplash ? 4.4 : 2.6;
-        const scale = 0.72 + rT * maxScale;
+        const maxScale = frozen
+          ? (isBite ? 1.35 : isSplash ? 1.15 : 0.72)
+          : (isBite ? 5.2 : isSplash ? 4.4 : 2.6);
+        const scale = (frozen ? 0.36 : 0.72) + rT * maxScale;
         mesh.visible = true;
-        mesh.position.set(curBobX, bobberBaseY + 0.04, curBobZ);
+        mesh.position.set(curBobX, bobberBaseY + (frozen ? 0.045 : 0.04), curBobZ);
         mesh.scale.set(scale, 1, scale);
         mat.color.setHex(isBite ? 0xfde047 : isSplash ? 0xffffff : 0xe0f2fe);
         mat.opacity = (1 - rT) * (isBite ? 0.85 : isSplash ? 0.76 : 0.42);
@@ -1018,9 +1085,15 @@ export function createFishingController(scene: Scene): FishingController {
       }
       slot.lineAttr.needsUpdate = true;
 
+      const frozen = isWaterFrozen();
+      slot.iceHoleGroup.visible = frozen;
+      if (frozen) {
+        slot.iceHoleGroup.position.set(targetX, -0.026, targetZ);
+      }
+
       const rT = (elapsedSec * 0.58 + i * 0.33) % 1;
-      const rScale = 0.55 + rT * 1.95;
-      slot.rippleMesh.position.set(targetX, -0.02, targetZ);
+      const rScale = frozen ? (0.30 + rT * 0.62) : (0.55 + rT * 1.95);
+      slot.rippleMesh.position.set(targetX, frozen ? -0.015 : -0.02, targetZ);
       slot.rippleMesh.scale.set(rScale, 1, rScale);
       slot.rippleMat.opacity = (1 - rT) * 0.38;
     }
@@ -1053,6 +1126,11 @@ export function createFishingController(scene: Scene): FishingController {
     bobberPinGeo.dispose();
     rippleGeo.dispose();
     for (const mat of rippleMats) mat.dispose();
+    iceHoleWaterGeo.dispose();
+    iceHoleRimGeo.dispose();
+    iceHoleRidgeGeo.dispose();
+    iceHoleWaterMat.dispose();
+    iceHoleFrostMat.dispose();
     fishBodyGeo.dispose();
     fishBodyMat.dispose();
     fishFinGeo.dispose();
@@ -1081,6 +1159,7 @@ export function createFishingController(scene: Scene): FishingController {
 
   return {
     isNearWater,
+    setFrozenWater,
     startCast,
     reelIn,
     cancel,
