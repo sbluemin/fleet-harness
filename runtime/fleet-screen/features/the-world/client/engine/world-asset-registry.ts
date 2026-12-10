@@ -497,22 +497,22 @@ function applyOrganicPropShader(
             float dimWeight = uNight * mix(0.42, 0.68, smoothstep(0.35, 0.95, vOrganicSway));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * moonTint, dimWeight * plantMask);
           }
-          // 눈 날씨 이끼 바위 상단 적설 및 들꽃·고사리·갈대 겨울 저채도·끝단 은은한 서리/적설 (uSnow=0 완전 불변)
+          // 눈 날씨 이끼 바위 상단 적설 및 들꽃·고사리·갈대 겨울 설경 커버리지 강화 (uSnow=0 완전 불변)
           if (uSnow > 0.005) {
-            vec3 snowCol = mix(vec3(0.90, 0.94, 0.98), vec3(0.72, 0.81, 0.93), uNight);
-            float rockCap = smoothstep(0.46, 0.82, wn.y) * (0.78 + 0.22 * nCoarse);
-            vec3 rockWinter = mix(diffuseColor.rgb, snowCol, rockCap * uSnow * 0.68);
+            vec3 snowCol = mix(vec3(0.92, 0.96, 0.99), vec3(0.74, 0.83, 0.94), uNight);
+            float rockCap = smoothstep(0.34, 0.76, wn.y) * (0.82 + 0.18 * nCoarse);
+            vec3 rockWinter = mix(diffuseColor.rgb, snowCol, rockCap * uSnow * 0.84);
 
             float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
             vec3 winterPlantTone = mix(
               diffuseColor.rgb,
-              vec3(pLuma) * mix(vec3(0.84, 0.90, 0.91), vec3(0.66, 0.76, 0.89), uNight),
-              0.56
+              vec3(pLuma) * mix(vec3(0.90, 0.94, 0.97), vec3(0.70, 0.79, 0.91), uNight),
+              0.78
             );
-            vec3 cooledPlant = mix(diffuseColor.rgb, winterPlantTone, uSnow * 0.88);
-            float topFrost = smoothstep(0.20, 0.80, wn.y) * (0.34 + 0.14 * nCoarse);
-            float tipFrost = smoothstep(0.44, 0.96, vOrganicSway) * (0.28 + 0.14 * nCoarse);
-            vec3 plantWinter = mix(cooledPlant, snowCol, clamp((topFrost + tipFrost) * uSnow, 0.0, 0.66));
+            vec3 cooledPlant = mix(diffuseColor.rgb, winterPlantTone, uSnow * 0.94);
+            float topFrost = smoothstep(0.08, 0.72, wn.y) * (0.44 + 0.14 * nCoarse);
+            float tipFrost = smoothstep(0.22, 0.92, vOrganicSway) * (0.34 + 0.14 * nCoarse);
+            vec3 plantWinter = mix(cooledPlant, snowCol, clamp((0.36 + topFrost + tipFrost) * uSnow, 0.0, 0.90));
 
             diffuseColor.rgb = mix(rockWinter, plantWinter, plantMask);
           }
@@ -663,15 +663,15 @@ function applyAquaticFloraShader(
           // 눈 날씨 겨울 식생 톤 보정 및 상단 적설 (uSnow=0 맑음·노을 완전 불변)
           if (uSnow > 0.005) {
             float wLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 winterTint = mix(vec3(0.74, 0.78, 0.74), vec3(0.56, 0.66, 0.79), uNight);
-            vec3 winterFlora = mix(diffuseColor.rgb, vec3(wLuma) * winterTint, ${isCanopySnow ? "0.74" : "0.68"});
+            vec3 winterTint = mix(vec3(0.86, 0.90, 0.94), vec3(0.62, 0.72, 0.85), uNight);
+            vec3 winterFlora = mix(diffuseColor.rgb, vec3(wLuma) * winterTint, ${isCanopySnow ? "0.86" : "0.78"});
             float frostMask = clamp(
-              smoothstep(${isCanopySnow ? "0.14" : "0.24"}, ${isCanopySnow ? "0.72" : "0.82"}, wn.y) * ${isCanopySnow ? "0.62" : "0.44"}
-              + (${isCanopySnow ? "0.20" : "0.14"} + 0.10 * nCoarse),
+              smoothstep(${isCanopySnow ? "0.06" : "0.14"}, ${isCanopySnow ? "0.66" : "0.76"}, wn.y) * ${isCanopySnow ? "0.66" : "0.54"}
+              + (${isCanopySnow ? "0.30" : "0.24"} + 0.10 * nCoarse),
               0.0,
-              ${isCanopySnow ? "0.82" : "0.58"}
+              ${isCanopySnow ? "0.92" : "0.82"}
             );
-            vec3 frostCol = mix(vec3(0.89, 0.94, 0.98), vec3(0.70, 0.80, 0.93), uNight);
+            vec3 frostCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.72, 0.82, 0.94), uNight);
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(winterFlora, frostCol, frostMask), uSnow);
           }
         }

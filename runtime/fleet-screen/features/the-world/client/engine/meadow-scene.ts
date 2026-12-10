@@ -4,6 +4,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  CircleGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
@@ -31,6 +32,7 @@ import {
   ShaderMaterial,
   SphereGeometry,
   SRGBColorSpace,
+  TorusGeometry,
   Vector3,
   Vector4,
 } from "three";
@@ -948,15 +950,15 @@ mat3 twNormalMat3(mat3 m) {
         #include <color_fragment>
         // 야간 자연 감광 (맑음·노을·비에서는 풍부한 정원 흙 질감 유지)
         diffuseColor.rgb *= mix(vec3(1.0), vec3(0.46, 0.54, 0.72), uNight * 0.62);
-        // 눈 날씨: 연석 안쪽 가장자리에 은은하게 쌓인 파우더 적설 + 중앙 서리 분진
+        // 눈 날씨: 연석 안쪽 흙 침대까지 뽀얀 파우더 적설 커버
         if (uSnow > 0.005) {
           float sGrain = sin(vSoilWorldPos.x * 5.2 + cos(vSoilWorldPos.z * 4.7) * 1.4) * 0.5 + 0.5;
-          float rimDrift = smoothstep(0.42, 0.94, vSoilRadial) * (0.76 + 0.24 * sGrain);
-          float crownDust = smoothstep(0.45, 0.92, vSoilNormalY) * (0.18 + 0.16 * sGrain);
+          float rimDrift = smoothstep(0.32, 0.90, vSoilRadial) * (0.78 + 0.22 * sGrain);
+          float crownDust = smoothstep(0.35, 0.88, vSoilNormalY) * (0.30 + 0.18 * sGrain);
           float soilLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 frostedEarth = mix(diffuseColor.rgb, vec3(soilLuma) * mix(vec3(0.86, 0.90, 0.96), vec3(0.66, 0.74, 0.88), uNight), uSnow * 0.45);
-          vec3 soilSnowCol = mix(vec3(0.89, 0.94, 0.98), vec3(0.66, 0.76, 0.89), uNight);
-          float snowMix = clamp((rimDrift * 0.78 + crownDust) * uSnow, 0.0, 0.84);
+          vec3 frostedEarth = mix(diffuseColor.rgb, vec3(soilLuma) * mix(vec3(0.90, 0.94, 0.98), vec3(0.68, 0.76, 0.89), uNight), uSnow * 0.72);
+          vec3 soilSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.68, 0.78, 0.91), uNight);
+          float snowMix = clamp((0.58 + rimDrift * 0.34 + crownDust * 0.28) * uSnow, 0.0, 0.94);
           diffuseColor.rgb = mix(frostedEarth, soilSnowCol, snowMix);
         }
         `,
@@ -1011,11 +1013,11 @@ mat3 twNormalMat3(mat3 m) {
         diffuseColor.rgb = mix(diffuseColor.rgb, flNight, uNight * 0.66);
         if (uSnow > 0.005) {
           float sl = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          vec3 frostSage = mix(diffuseColor.rgb, vec3(sl) * mix(vec3(0.88, 0.95, 1.00), vec3(0.70, 0.80, 0.93), uNight), 0.52);
-          diffuseColor.rgb = mix(diffuseColor.rgb, frostSage, uSnow * 0.85);
-          float leafFrost = smoothstep(0.22, 0.82, vFbLeafNormalY) * (0.72 + 0.28 * leafDapple) * uSnow;
-          vec3 leafSnowCol = mix(vec3(0.90, 0.95, 0.99), vec3(0.68, 0.78, 0.91), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, leafSnowCol, clamp(leafFrost * 0.64, 0.0, 0.74));
+          vec3 frostSage = mix(diffuseColor.rgb, vec3(sl) * mix(vec3(0.92, 0.96, 1.00), vec3(0.72, 0.82, 0.94), uNight), 0.82);
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostSage, uSnow * 0.92);
+          float leafFrost = (0.44 + smoothstep(0.02, 0.76, vFbLeafNormalY) * (0.46 + 0.16 * leafDapple)) * uSnow;
+          vec3 leafSnowCol = mix(vec3(0.92, 0.96, 0.99), vec3(0.70, 0.80, 0.93), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, leafSnowCol, clamp(leafFrost, 0.0, 0.92));
         }
         `,
       );
@@ -1063,13 +1065,13 @@ mat3 twNormalMat3(mat3 m) {
           float pLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 winterPetal = mix(
             diffuseColor.rgb,
-            vec3(pLuma) * mix(vec3(0.95, 0.96, 1.00), vec3(0.74, 0.83, 0.95), uNight),
-            0.54
+            vec3(pLuma) * mix(vec3(0.96, 0.97, 1.00), vec3(0.75, 0.84, 0.95), uNight),
+            0.78
           );
-          diffuseColor.rgb = mix(diffuseColor.rgb, winterPetal, uSnow * 0.88);
-          float pFrost = smoothstep(0.24, 0.82, vFbPetalNormalY) * uSnow;
-          vec3 pSnowCol = mix(vec3(0.91, 0.95, 0.99), vec3(0.70, 0.80, 0.92), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, pSnowCol, pFrost * 0.54);
+          diffuseColor.rgb = mix(diffuseColor.rgb, winterPetal, uSnow * 0.92);
+          float pFrost = (0.36 + smoothstep(0.08, 0.78, vFbPetalNormalY) * 0.54) * uSnow;
+          vec3 pSnowCol = mix(vec3(0.92, 0.96, 0.99), vec3(0.72, 0.82, 0.94), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, pSnowCol, clamp(pFrost, 0.0, 0.86));
         }
         `,
       );
@@ -1568,23 +1570,23 @@ mat3 twNormalMat3(mat3 m) {
           float sMicro = sin(vTerrainWorldPos.x * 0.92 + vTerrainWorldPos.z * 0.78) * 0.5 + 0.5;
           float snowPatch = clamp(sDrift1 * 0.54 + sDrift2 * 0.32 + sMicro * 0.14, 0.0, 1.0);
           float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
-          // 광장 돌바닥·시냇물 수변 경계는 유기적 노이즈로 부드럽게 페이드해 직선 회백 경계 제거
-          float plazaSoft = smoothstep(2.4, 6.2, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
-          float bankMask = smoothstep(-0.04, 0.29, vTerrainWorldPos.y + (sMicro - 0.5) * 0.11);
-          float dampEdge = smoothstep(-0.14, 0.08, vTerrainWorldPos.y) * (1.0 - smoothstep(0.06, 0.28, vTerrainWorldPos.y));
-          diffuseColor.rgb *= mix(1.0, 0.86 + sMicro * 0.08, dampEdge * 0.65);
-          float snowCovDay = clamp((mix(0.32, 0.62, snowPatch) + elevBoost) * mix(0.62, 1.0, plazaSoft) * bankMask, 0.0, 0.68);
-          float snowCovNight = clamp((mix(0.48, 0.78, snowPatch) + elevBoost) * mix(0.64, 1.0, plazaSoft) * bankMask, 0.0, 0.82);
+          // 광장 돌바닥·시냇물 수변 경계까지 포근한 겨울 눈이 이어지도록 커버리지 확장 (uSnow=0 완전 불변)
+          float plazaSoft = smoothstep(1.8, 5.0, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
+          float bankMask = smoothstep(-0.10, 0.14, vTerrainWorldPos.y + (sMicro - 0.5) * 0.09);
+          float dampEdge = smoothstep(-0.14, 0.06, vTerrainWorldPos.y) * (1.0 - smoothstep(0.05, 0.24, vTerrainWorldPos.y));
+          diffuseColor.rgb *= mix(1.0, 0.92 + sMicro * 0.06, dampEdge * 0.35);
+          float snowCovDay = clamp((mix(0.68, 0.90, snowPatch) + elevBoost) * mix(0.78, 1.0, plazaSoft) * bankMask, 0.0, 0.93);
+          float snowCovNight = clamp((mix(0.62, 0.88, snowPatch) + elevBoost) * mix(0.76, 1.0, plazaSoft) * bankMask, 0.0, 0.90);
           float snowCov = mix(snowCovDay, snowCovNight, uNight);
-          vec3 snowGroundDay = mix(vec3(0.82, 0.89, 0.94), vec3(0.92, 0.96, 0.99), snowPatch);
-          vec3 snowGroundNight = mix(vec3(0.56, 0.66, 0.80), vec3(0.72, 0.81, 0.93), snowPatch);
+          vec3 snowGroundDay = mix(vec3(0.88, 0.93, 0.97), vec3(0.95, 0.98, 1.00), snowPatch);
+          vec3 snowGroundNight = mix(vec3(0.58, 0.68, 0.82), vec3(0.74, 0.83, 0.94), snowPatch);
           vec3 snowTint = mix(snowGroundDay, snowGroundNight, uNight);
           // 짙은 여름 초록의 과채도를 먼저 가라앉힌 뒤 달빛·주간 설경 베일을 합성 (야간 청녹 침강 해소)
           float tLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 cooledBase = mix(
             diffuseColor.rgb,
-            vec3(tLuma) * mix(vec3(0.94, 0.97, 1.02), vec3(0.82, 0.88, 0.98), uNight),
-            uSnow * mix(0.42, 0.82, uNight)
+            vec3(tLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.82, 0.88, 0.98), uNight),
+            uSnow * mix(0.76, 0.86, uNight)
           );
           // 외곽 언덕 겨울 설선(snowline): 원경 수목 위로 서리 낀 침엽·청회 사면(y<34)에서 설선(y=26..56) 위 맑은 적설 봉우리로 점진 전이
           if (hillMask > 0.001) {
@@ -3209,7 +3211,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     metalness: 0.0,
     side: DoubleSide,
   });
-  grassMat.customProgramCacheKey = () => "the-world-grass-v3";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v4";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uGrassMaxH"] = grassMaxHeightUniform;
@@ -3217,7 +3219,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
     shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
-    shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
+    shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nuniform float uSnow;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
       .replace(
         "#include <beginnormal_vertex>",
         /* glsl */ `
@@ -3233,6 +3235,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       float bend = clamp(position.y / max(0.08, uGrassMaxH), 0.0, 1.0);
       vBladeH = bend;
       vGust = 0.0;
+      if (uSnow > 0.005) {
+        // 눈에 눌려 차분히 가라앉은 설원 풀 포기 실루엣 (맑음·비 uSnow=0 완전 불변)
+        transformed.y *= mix(1.0, 0.42, uSnow);
+      }
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         // 초원 전역을 대각선으로 훑고 지나가는 지브리풍 바람 파동(wind gust wave)
@@ -3241,10 +3247,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         vGust = gust;
         float flutter = sin(uWindTime * 2.2 + instPos.x * 0.34 + instPos.z * 0.28) * 0.12
                       + cos(uWindTime * 3.5 + instPos.x * 0.65) * 0.04;
-        float sway = flutter + gust * 0.16;
+        float snowCalm = mix(1.0, 0.25, uSnow);
+        float sway = (flutter + gust * 0.16) * snowCalm;
         transformed.x += sway * bend * bend;
-        transformed.z += (sway * 0.58 + gust * 0.06) * bend * bend;
-        transformed.y -= gust * 0.045 * bend * bend;
+        transformed.z += (sway * 0.58 + gust * 0.06 * snowCalm) * bend * bend;
+        transformed.y -= gust * 0.045 * snowCalm * bend * bend;
         if (uCustClearActive > 0.005) {
           vec2 subjXZ = uCustClearSeg.xy;
           vec2 camXZ = uCustClearSeg.zw;
@@ -3273,17 +3280,21 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float gLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
         vec3 midnightBlade = mix(vec3(0.16, 0.27, 0.42), vec3(0.24, 0.38, 0.56), vBladeH) * max(0.35, gLuma * 1.45);
         diffuseColor.rgb = mix(diffuseColor.rgb, midnightBlade, uNight * 0.72);
-        // 눈 날씨 풀잎 끝 은은한 서리 틴트 (지면 설경·야간 달빛 설원과 자연스럽게 조화)
+        // 눈 날씨 풀 포기 전체 눈 덮임 (연한 초록 기운 제거 · 지면 설경과 자연스럽게 일체화, uSnow=0 불변)
         if (uSnow > 0.005) {
-          float tipFrost = smoothstep(0.18, 1.0, vBladeH);
+          float tipFrost = smoothstep(0.08, 0.95, vBladeH);
           float sBladeLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           diffuseColor.rgb = mix(
             diffuseColor.rgb,
-            vec3(sBladeLuma) * mix(vec3(0.93, 0.97, 1.02), vec3(0.76, 0.84, 0.96), uNight),
-            uSnow * mix(0.36, 0.72, uNight)
+            vec3(sBladeLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.76, 0.85, 0.96), uNight),
+            uSnow * 0.92
           );
-          vec3 frostBlade = mix(vec3(0.86, 0.92, 0.97), vec3(0.62, 0.72, 0.86), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, frostBlade, (mix(0.22, 0.36, uNight) + tipFrost * 0.44) * uSnow);
+          vec3 frostBlade = mix(
+            mix(vec3(0.87, 0.92, 0.97), vec3(0.95, 0.98, 1.00), tipFrost),
+            mix(vec3(0.60, 0.70, 0.84), vec3(0.74, 0.83, 0.95), tipFrost),
+            uNight
+          );
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostBlade, mix(0.76, 0.95, tipFrost) * uSnow);
         }
         `,
       )
@@ -3374,21 +3385,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     roughness: 0.82,
     side: DoubleSide,
   });
-  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v2";
+  flowerMat.customProgramCacheKey = () => "the-world-wildflower-v3";
   flowerMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
+    shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
     shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
-    shader.vertexShader = `uniform float uWindTime;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nattribute float aPart;\nvarying float vPart;\n` + shader.vertexShader.replace(
+    shader.vertexShader = `uniform float uWindTime;\nuniform float uSnow;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nattribute float aPart;\nvarying float vPart;\n` + shader.vertexShader.replace(
       "#include <begin_vertex>",
       /* glsl */ `
       #include <begin_vertex>
       vPart = aPart;
+      if (uSnow > 0.005) {
+        transformed.y *= mix(1.0, 0.28, uSnow);
+      }
       #ifdef USE_INSTANCING
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float bend = clamp(position.y / 0.25, 0.0, 1.0);
-        float sway = sin(uWindTime * 2.1 + instPos.x * 0.42 + instPos.z * 0.33) * 0.09 * bend;
+        float sway = sin(uWindTime * 2.1 + instPos.x * 0.42 + instPos.z * 0.33) * 0.09 * bend * mix(1.0, 0.2, uSnow);
         transformed.x += sway;
         transformed.z += sway * 0.5;
         if (uCustClearActive > 0.005) {
@@ -3406,7 +3421,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       #endif
       `,
     );
-    shader.fragmentShader = `uniform float uNight;\nvarying float vPart;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nvarying float vPart;\n` + shader.fragmentShader
       .replace(
         "#include <normal_fragment_begin>",
         /* glsl */ `
@@ -3424,6 +3439,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           diffuseColor.rgb = vec3(0.95, 0.82, 0.34);
         }
         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.32, 0.42, 0.62), uNight * 0.76);
+        if (uSnow > 0.005) {
+          vec3 wfSnow = mix(vec3(0.91, 0.95, 0.99), vec3(0.66, 0.76, 0.89), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, wfSnow, uSnow * 0.92);
+        }
         `,
       );
   };
@@ -3931,6 +3950,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   let districtHitTargets: Object3D[] = [];
   const districtRaycastScratch: Intersection[] = [];
   let fishingSpotAnchors: FishingSpotAnchor[] = [];
+  let lilypadGroup: Group | null = null;
+  let iceHoleGroup: Group | null = null;
+
+  // 결빙 시 낚시터 앞 얼음낚시 구멍 공용 지오메트리·머티리얼 (리빌드 간 공유, dispose 시 1회 해제)
+  const dockIceHoleWaterGeo = markSharedGeometry(new CircleGeometry(0.54, 24));
+  dockIceHoleWaterGeo.rotateX(-Math.PI * 0.5);
+  const dockIceHoleRimGeo = markSharedGeometry(new RingGeometry(0.50, 0.74, 24));
+  dockIceHoleRimGeo.rotateX(-Math.PI * 0.5);
+  const dockIceHoleRidgeGeo = markSharedGeometry(new TorusGeometry(0.56, 0.062, 8, 24));
+  dockIceHoleRidgeGeo.rotateX(Math.PI * 0.5);
+  const matDockIceHoleWater = ownMat(new MeshStandardMaterial({
+    color: 0x15435d,
+    roughness: 0.16,
+    metalness: 0.12,
+  }));
+  const matDockIceHoleFrost = ownMat(new MeshStandardMaterial({
+    color: 0xeaf4fc,
+    roughness: 0.74,
+    metalness: 0.04,
+  }));
   let forestAudioAnchors: { readonly x: number; readonly z: number }[] = [];
   const streetlampAnchors: Vector3[] = [];
   const lampGroundAnchors: Vector3[] = [];
@@ -4202,7 +4241,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const horizonTrunkNightTint = new Color(0x273245);
   const horizonCanopyDayTint = new Color(0xdcece2);
   const horizonCanopyRainTint = new Color(0x9fb5be);
-  const horizonCanopySnowTint = new Color(0xc7dae8);
+  const horizonCanopySnowTint = new Color(0xf0f6fc);
   const horizonCanopyNightTint = new Color(0x476186);
 
   const horizonTrunkMat = ownMat(new MeshStandardMaterial({
@@ -4215,7 +4254,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     roughness: 0.92,
     metalness: 0.0,
   }));
-  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v2";
+  horizonCanopyMat.customProgramCacheKey = () => "the-world-horizon-canopy-v3";
   horizonCanopyMat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
@@ -4243,9 +4282,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         #include <color_fragment>
         diffuseColor.rgb *= mix(0.80, 1.08, smoothstep(-0.25, 0.85, vHorizonNormalY));
         if (uSnow > 0.005) {
-          float hSnowCap = smoothstep(0.24, 0.86, vHorizonNormalY) * uSnow;
-          vec3 hSnowCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.32, 0.45, 0.64), uNight);
-          diffuseColor.rgb = mix(diffuseColor.rgb, hSnowCol, hSnowCap * 0.48);
+          float hLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 frostedCanopy = mix(
+            diffuseColor.rgb,
+            vec3(hLuma) * mix(vec3(0.93, 0.97, 1.01), vec3(0.54, 0.66, 0.84), uNight),
+            0.84
+          );
+          diffuseColor.rgb = mix(diffuseColor.rgb, frostedCanopy, uSnow * 0.92);
+          float hSnowCap = (0.42 + smoothstep(-0.08, 0.68, vHorizonNormalY) * 0.54) * uSnow;
+          vec3 hSnowCol = mix(vec3(0.92, 0.96, 0.99), vec3(0.36, 0.49, 0.68), uNight);
+          diffuseColor.rgb = mix(diffuseColor.rgb, hSnowCol, clamp(hSnowCap, 0.0, 0.90));
         }
         `,
       )
@@ -6575,6 +6621,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       padCoords.push([jitterX, bp.centerZ + lat, hasFlower]);
     }
     const hasCustomLilypad = assetRegistry.hasCustomModel("lilypad");
+    const unitGeos = hasCustomLilypad ? null : getUnitGeometries();
     for (const [px, pz, hasFlower] of padCoords) {
       if (hasCustomLilypad) {
         queueInstancedSlot("lilypad", {
@@ -6584,10 +6631,17 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           rotationY: hash2(px, pz) * Math.PI * 2,
           scale: 0.88 + hash2(pz, px) * 0.38,
         });
-      } else {
-        b.addCylinder(matPad, [px, BROOK_WATER_Y + 0.015, pz], [0.72, 0.03, 0.72]);
+      } else if (lilypadGroup && unitGeos) {
+        const padMesh = new Mesh(unitGeos.cylinder, matPad);
+        padMesh.position.set(px, BROOK_WATER_Y + 0.015, pz);
+        padMesh.scale.set(0.72, 0.03, 0.72);
+        lilypadGroup.add(padMesh);
         if (hasFlower) {
-          b.addCone(matLotus, [px, BROOK_WATER_Y + 0.09, pz], [0.28, 0.16, 0.28], [Math.PI, 0, 0]);
+          const lotusMesh = new Mesh(unitGeos.cone, matLotus);
+          lotusMesh.position.set(px, BROOK_WATER_Y + 0.09, pz);
+          lotusMesh.scale.set(0.28, 0.16, 0.28);
+          lotusMesh.rotation.set(Math.PI, 0, 0);
+          lilypadGroup.add(lotusMesh);
         }
       }
     }
@@ -6787,6 +6841,25 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       addGrassClearZone(fx, fz, 1.65);
       colliders.push({ x: fx, z: fz + 0.05, r: 0.36 });
       fishingSpotAnchors.push({ x: fx, z: fz, yaw: signYaw });
+
+      // 눈 날씨 결빙 시 각 낚시터 앞 강면에 얼음낚시 구멍 배치 (해빙 시 iceHoleGroup.visible=false로 숨김)
+      if (iceHoleGroup) {
+        const holeZ = bp.centerZ + bankSide * Math.min(0.45, bp.halfWidth * 0.25);
+        const holeSpot = new Group();
+        holeSpot.position.set(fx, BROOK_WATER_Y + 0.018, holeZ);
+        const waterDisc = new Mesh(dockIceHoleWaterGeo, matDockIceHoleWater);
+        waterDisc.renderOrder = 3;
+        holeSpot.add(waterDisc);
+        const rimRing = new Mesh(dockIceHoleRimGeo, matDockIceHoleFrost);
+        rimRing.position.y = 0.008;
+        rimRing.renderOrder = 4;
+        holeSpot.add(rimRing);
+        const ridgeTorus = new Mesh(dockIceHoleRidgeGeo, matDockIceHoleFrost);
+        ridgeTorus.position.y = 0.016;
+        ridgeTorus.renderOrder = 4;
+        holeSpot.add(ridgeTorus);
+        iceHoleGroup.add(holeSpot);
+      }
     }
   }
 
@@ -9897,6 +9970,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const worldEpochGroup = new Group();
     worldEpochGroup.name = "meadow-world-epoch";
     dynamicWorldGroup.add(worldEpochGroup);
+    lilypadGroup = new Group();
+    lilypadGroup.name = "meadow-brook-lilypads";
+    lilypadGroup.visible = snowStrength <= 0.5;
+    worldEpochGroup.add(lilypadGroup);
+    iceHoleGroup = new Group();
+    iceHoleGroup.name = "meadow-brook-ice-holes";
+    iceHoleGroup.visible = snowStrength > 0.5;
+    worldEpochGroup.add(iceHoleGroup);
     districtHitGroup.clear();
     dynamicWorldGroup.add(districtHitGroup);
     lodInstancedMeshes.length = 0;
@@ -11436,7 +11517,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const chunkSize = lodCategory === "structure" ? 128 : lodCategory === "tree" ? 96 : 88;
       assetRegistry.mountInstancedSlot({
         slot,
-        container: worldEpochGroup,
+        container: slot === "lilypad" && lilypadGroup ? lilypadGroup : worldEpochGroup,
         transforms,
         targetHeight: INSTANCED_SLOT_TARGET_HEIGHTS[slot],
         preserveOrigin: PRESERVE_ORIGIN_SLOTS.has(slot),
@@ -12555,7 +12636,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       horizonCanopyMat.color
         .copy(horizonCanopyDayTint)
         .lerp(horizonCanopyRainTint, rainStrength * 0.65)
-        .lerp(horizonCanopySnowTint, snowStrength * 0.36)
+        .lerp(horizonCanopySnowTint, snowStrength * 0.72)
         .lerp(horizonCanopyNightTint, nightFactor * 0.78);
       horizonTrunkMat.color.copy(horizonTrunkDayTint).lerp(horizonTrunkNightTint, nightFactor * 0.78);
       matSmoke.color.copy(smokeDayTint).lerp(smokeNightTint, nightFactor * 0.78);
@@ -13184,31 +13265,37 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         pondRippleMat.opacity = 0.24 + nightFactor * 0.18;
       }
 
-      // 살아있는 생태계 3: 시냇물 오리 가족 (어미 + 노란 아기 오리 3마리 일렬 왕복 헤엄, 0-GC)
-      const duckT = elapsed * 0.135;
-      const duckLeadX = -1.5 + Math.sin(duckT) * 7.2;
-      const duckVelSign = Math.cos(duckT) >= 0 ? 1 : -1;
-      for (let i = 0; i < duckActors.length; i += 1) {
-        const d = duckActors[i]!;
-        const dxPos = duckLeadX - duckVelSign * d.lagDist;
-        const clampedX = Math.max(-10.5, Math.min(7.2, dxPos));
-        const bp = brookProfileInto(clampedX, brookScratchAnimA);
-        const bpAhead = brookProfileInto(clampedX + duckVelSign * 0.25, brookScratchAnimB);
-        const lateralWiggle = Math.sin(elapsed * 1.45 + d.bobPhase) * 0.16;
-        const dzPos = bp.centerZ + lateralWiggle;
-        const dzDelta = (bpAhead.centerZ - bp.centerZ);
-        const heading = Math.atan2(duckVelSign * 0.25, dzDelta);
-        const bobY = -0.05 + Math.sin(elapsed * 4.8 + d.bobPhase) * 0.024;
-        d.group.position.set(clampedX, bobY, dzPos);
-        d.group.rotation.set(
-          Math.sin(elapsed * 4.2 + d.bobPhase) * 0.05,
-          heading,
-          Math.cos(elapsed * 3.6 + d.bobPhase) * 0.06,
-        );
-        d.headPivot.rotation.x = Math.sin(elapsed * 3.2 + d.bobPhase) * 0.12;
-        const wakeT = (elapsed * 0.72 + i * 0.27) % 1;
-        const wakeSc = 0.62 + wakeT * 1.35;
-        d.wakeMesh.scale.set(wakeSc, 1, wakeSc);
+      // 살아있는 생태계 3: 시냇물 오리 가족·연잎·얼음 구멍 결빙 전환 (눈 날씨 결빙 시 오리·연잎 숨기고 얼음낚시 구멍 노출, 해빙 시 복원)
+      const isRiverFrozen = snowStrength > 0.5;
+      if (lilypadGroup) lilypadGroup.visible = !isRiverFrozen;
+      if (iceHoleGroup) iceHoleGroup.visible = isRiverFrozen;
+      duckFamilyGroup.visible = !isRiverFrozen;
+      if (!isRiverFrozen) {
+        const duckT = elapsed * 0.135;
+        const duckLeadX = -1.5 + Math.sin(duckT) * 7.2;
+        const duckVelSign = Math.cos(duckT) >= 0 ? 1 : -1;
+        for (let i = 0; i < duckActors.length; i += 1) {
+          const d = duckActors[i]!;
+          const dxPos = duckLeadX - duckVelSign * d.lagDist;
+          const clampedX = Math.max(-10.5, Math.min(7.2, dxPos));
+          const bp = brookProfileInto(clampedX, brookScratchAnimA);
+          const bpAhead = brookProfileInto(clampedX + duckVelSign * 0.25, brookScratchAnimB);
+          const lateralWiggle = Math.sin(elapsed * 1.45 + d.bobPhase) * 0.16;
+          const dzPos = bp.centerZ + lateralWiggle;
+          const dzDelta = (bpAhead.centerZ - bp.centerZ);
+          const heading = Math.atan2(duckVelSign * 0.25, dzDelta);
+          const bobY = -0.05 + Math.sin(elapsed * 4.8 + d.bobPhase) * 0.024;
+          d.group.position.set(clampedX, bobY, dzPos);
+          d.group.rotation.set(
+            Math.sin(elapsed * 4.2 + d.bobPhase) * 0.05,
+            heading,
+            Math.cos(elapsed * 3.6 + d.bobPhase) * 0.06,
+          );
+          d.headPivot.rotation.x = Math.sin(elapsed * 3.2 + d.bobPhase) * 0.12;
+          const wakeT = (elapsed * 0.72 + i * 0.27) % 1;
+          const wakeSc = 0.62 + wakeT * 1.35;
+          d.wakeMesh.scale.set(wakeSc, 1, wakeSc);
+        }
       }
 
       // 살아있는 생태계 4: 하늘 지브리 하얀 철새 떼 8마리 (eco 모드에서는 숨김)
@@ -13595,6 +13682,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       duckBeakGeo.dispose();
       duckWingGeo.dispose();
       duckEyeGeo.dispose();
+      dockIceHoleWaterGeo.dispose();
+      dockIceHoleRimGeo.dispose();
+      dockIceHoleRidgeGeo.dispose();
+      lilypadGroup = null;
+      iceHoleGroup = null;
       birdBodyGeo.dispose();
       birdWingGeo.dispose();
       biomeParticleInst.dispose();

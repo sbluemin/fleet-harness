@@ -25,18 +25,20 @@ export const BROOK_MAX_WARM_LIGHTS = 8;
 
 export const BROOK_VERTEX = /* glsl */ `
 uniform float uTime;
+uniform float uSnow;
 out vec3 vWorldPos;
 out vec3 vWaveNorm;
 
 void main() {
   vec3 lp = position;
-  float w1 = sin(lp.x * 0.62 - uTime * 1.85) * cos(lp.z * 0.58 + uTime * 1.45) * 0.011;
-  float w2 = sin((lp.x * 1.18 - lp.z * 0.88) - uTime * 2.45) * 0.005;
+  float liquidScale = 1.0 - smoothstep(0.15, 0.85, uSnow);
+  float w1 = sin(lp.x * 0.62 - uTime * 1.85) * cos(lp.z * 0.58 + uTime * 1.45) * 0.011 * liquidScale;
+  float w2 = sin((lp.x * 1.18 - lp.z * 0.88) - uTime * 2.45) * 0.005 * liquidScale;
   lp.y += w1 + w2;
   vWaveNorm = normalize(vec3(
-    -0.022 * cos(lp.x * 0.62 - uTime * 1.85),
+    -0.022 * cos(lp.x * 0.62 - uTime * 1.85) * liquidScale,
     1.0,
-    -0.022 * sin(lp.z * 0.58 + uTime * 1.45)
+    -0.022 * sin(lp.z * 0.58 + uTime * 1.45) * liquidScale
   ));
   vec4 wp = modelMatrix * vec4(lp, 1.0);
   vWorldPos = wp.xyz;
@@ -88,6 +90,29 @@ float voronoiEdge(vec2 x) {
       vec2 g = vec2(float(i), float(j));
       vec2 o = hash22(n + g);
       o = 0.5 + 0.38 * sin(uTime * 1.15 + 6.2831 * o);
+      vec2 r = g + o - f;
+      float d = dot(r, r);
+      if (d < md) {
+        md2 = md;
+        md = d;
+      } else if (d < md2) {
+        md2 = d;
+      }
+    }
+  }
+  return sqrt(md2) - sqrt(md);
+}
+
+// 결빙 강판 위 정적 얼음 균열·결정 결용 보로노이 경계 거리 (uTime 비의존)
+float voronoiIceEdge(vec2 x) {
+  vec2 n = floor(x);
+  vec2 f = fract(x);
+  float md = 8.0;
+  float md2 = 8.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 o = 0.16 + 0.68 * hash22(n + g);
       vec2 r = g + o - f;
       float d = dot(r, r);
       if (d < md) {
@@ -282,6 +307,70 @@ void main() {
   float bankAlpha = 1.0 - smoothstep(0.66, 1.16, effShore + shoreFeatherNoise);
   float channelFade = 1.0 - smoothstep(167.5, 171.8, abs(wx));
   float waterAlpha = mix(mix(0.85, 0.93, uNight), 0.96, 1.0 - shallowClarity * 0.55) * bankAlpha * channelFade;
+
+  // 눈 날씨(uSnow > 0) 강 전체 결빙 빙판 셰이더 (uSnow=0 맑음·비·벚꽃 완전 불변)
+  if (uSnow > 0.005) {
+    float iceT = smoothstep(0.06, 0.86, uSnow);
+    float iceMacro = vnoise(vWorldPos.xz * 0.42 + vec2(3.1, 7.4));
+    float iceFine = vnoise(vWorldPos.xz * 2.35 + vec2(8.2, 1.7));
+    float iceGrain = vnoise(vWorldPos.xz * 6.8 + vec2(2.5, 5.1));
+    float crackA = 1.0 - smoothstep(0.014, 0.062, voronoiIceEdge(vWorldPos.xz * 0.52 + vec2(1.4, -2.1)));
+    float crackB = 1.0 - smoothstep(0.010, 0.045, voronoiIceEdge(vWorldPos.xz * 1.18 + vec2(5.7, 3.3)));
+    float iceCrack = clamp(crackA * 0.78 + crackB * 0.42, 0.0, 1.0);
+
+    // 깊은 수심 중앙은 투명한 빙청·겨울 하늘빛 얼음, 강변으로 갈수록 뽀얀 서리 빙판과 눈결
+    float iceEdgeT = smoothstep(0.18, 0.94, effShore + (iceMacro - 0.5) * 0.14);
+    vec3 iceDayDeep = vec3(0.56, 0.78, 0.90);
+    vec3 iceDayShallow = vec3(0.82, 0.90, 0.96);
+    vec3 iceSunsetDeep = vec3(0.58, 0.56, 0.68);
+    vec3 iceSunsetShallow = vec3(0.76, 0.68, 0.73);
+    vec3 iceNightDeep = vec3(0.10, 0.19, 0.33);
+    vec3 iceNightShallow = vec3(0.20, 0.30, 0.44);
+
+    vec3 iceDeepCol = mix(mix(iceDayDeep, iceSunsetDeep, sunsetFactor * 0.82), iceNightDeep, nightWaterT);
+    vec3 iceShallowCol = mix(mix(iceDayShallow, iceSunsetShallow, sunsetFactor * 0.82), iceNightShallow, nightWaterT);
+    vec3 iceCol = mix(iceDeepCol, iceShallowCol, iceEdgeT);
+
+    // 빙판 내부 미세 기포/서리 얼룩과 정적 균열 하이라이트
+    vec3 frostDustCol = mix(mix(vec3(0.91, 0.96, 0.99), vec3(0.84, 0.76, 0.78), sunsetFactor * 0.72), vec3(0.32, 0.42, 0.58), nightWaterT);
+    float snowDriftOnIce = clamp(smoothstep(0.52, 0.94, effShore + (iceMacro - 0.5) * 0.34) * (0.68 + 0.32 * iceFine) + smoothstep(0.58, 0.90, iceMacro * 0.65 + iceFine * 0.35) * 0.38, 0.0, 0.90);
+    iceCol = mix(iceCol, frostDustCol, snowDriftOnIce * 0.78);
+    vec3 crackCol = mix(mix(vec3(0.95, 0.99, 1.0), vec3(0.96, 0.86, 0.82), sunsetFactor * 0.7), vec3(0.46, 0.60, 0.78), nightWaterT);
+    iceCol = mix(iceCol, crackCol, iceCrack * (1.0 - snowDriftOnIce * 0.65) * mix(0.54, 0.34, nightWaterT));
+
+    // 매끈한 빙판 정적 법선 프레넬 반사 + 겨울 햇살/달빛 반짝임
+    vec3 iceN = normalize(vec3((iceFine - 0.5) * 0.045, 1.0, (iceGrain - 0.5) * 0.045));
+    float iceFres = pow(1.0 - max(dot(iceN, V), 0.0), 2.8) * mix(0.38, 0.24, nightWaterT) * (1.0 - snowDriftOnIce * 0.55);
+    vec3 iceSkyRefl = mix(mix(vec3(0.86, 0.94, 0.99), vec3(0.94, 0.74, 0.62), sunsetFactor * 0.82), vec3(0.14, 0.24, 0.40), nightWaterT);
+    iceCol = mix(iceCol, iceSkyRefl, iceFres);
+
+    float iceSpec = pow(max(dot(iceN, H), 0.0), 42.0) * (1.0 - snowDriftOnIce * 0.65) * (1.0 - nightWaterT * 0.72);
+    float iceSparkle = smoothstep(0.76, 0.95, iceGrain * iceFine) * (0.16 + iceSpec * 0.9);
+    float iceMoonSpec = pow(max(dot(iceN, moonH), 0.0), 36.0) * nightWaterT * (1.0 - snowDriftOnIce * 0.5);
+    iceCol += mix(vec3(0.98, 0.99, 1.0), vec3(0.72, 0.84, 0.98), nightWaterT) * (iceSpec * 0.34 + iceSparkle * 0.22 + iceMoonSpec * 0.18);
+
+    // 야간 가로등·모닥불 따뜻한 불빛이 얼음판 위에도 은은하게 반사
+    if (warmReflGate > 0.01 && uWarmLightCount > 0) {
+      vec3 iceWarm = vec3(0.0);
+      for (int li = 0; li < ${BROOK_MAX_WARM_LIGHTS}; li++) {
+        if (li >= uWarmLightCount) break;
+        vec4 wl = uWarmLights[li];
+        vec2 dXZ = vWorldPos.xz - wl.xy;
+        float d2 = dot(dXZ, dXZ);
+        float invR = 1.0 / max(1.0, wl.z);
+        float atten = exp(-d2 * invR * invR * 2.2);
+        iceWarm += vec3(1.0, 0.82, 0.50) * atten * wl.w * (0.55 + 0.45 * (1.0 - snowDriftOnIce));
+      }
+      iceCol += min(iceWarm, vec3(0.28, 0.20, 0.10)) * warmReflGate;
+    }
+
+    // 목교 하부 은은한 음영 유지
+    iceCol *= mix(1.0, mix(0.84, 0.88, nightWaterT), bridgeUnderShade);
+
+    col = mix(col, iceCol, iceT);
+    waterAlpha = mix(waterAlpha, 0.96 * bankAlpha * channelFade, iceT);
+  }
+
   if (waterAlpha < 0.015) discard;
 
   fragColor = vec4(col, waterAlpha);
@@ -723,23 +812,25 @@ ${ROAD_RIBBON_MASK_BODY}
 
   float lampGate = smoothstep(0.22, 0.72, uNight);
 
-  // 눈 날씨 시골길 가장자리 은은한 서리/눈결 조화 (중앙 발길 통로는 은은한 흙빛 유지, 맑음·비 uSnow=0 완전 불변)
+  // 눈 날씨 시골길 전체를 포근한 설경으로 덮되, 중앙 발길 통로만 미세한 다져진 눈결 음영으로 길 흐름 유지 (맑음·비 uSnow=0 완전 불변)
   if (uSnow > 0.005) {
     float snowDrift = roadNoise(vWorldPos.xz * 0.32 + vec2(4.7, 2.3));
     float snowGrain = roadNoise(vWorldPos.xz * 2.8 + vec2(1.9, 6.4));
-    float edgeFrost = smoothstep(0.26, 0.86, vRoadEdge + (snowDrift - 0.5) * 0.28);
-    // 가로등·모닥불 온기가 닿는 자리는 서리가 살짝 녹아 따뜻한 대비 유지
-    float lampMelt = 1.0 - clamp(vLampWarm * lampGate * 0.48, 0.0, 0.48);
-    float frostAmt = mix(0.12 + snowGrain * 0.07, 0.64 + snowGrain * 0.14, edgeFrost) * uSnow * lampMelt;
-    // 중앙 흙길도 설경 속 진한 갈색 띠로 튀지 않도록 아주 미세하게 채도만 가라앉힘
+    float edgeFrost = smoothstep(0.22, 0.84, vRoadEdge + (snowDrift - 0.5) * 0.24);
+    float packedTrack = (1.0 - edgeFrost) * (0.76 + 0.24 * snowGrain);
+    // 가로등·모닥불 온기가 닿는 자리는 눈이 살짝 따뜻한 톤으로만 반응 (베이지 흙길로 노출되지 않게 억제)
+    float lampMelt = 1.0 - clamp(vLampWarm * lampGate * 0.14, 0.0, 0.14);
+    float frostAmt = mix(0.84 + snowGrain * 0.08, 0.97, edgeFrost) * uSnow * lampMelt;
     float roadLuma = dot(col, vec3(0.299, 0.587, 0.114));
     vec3 coolRoadTint = mix(vec3(0.95, 0.98, 1.02), vec3(0.76, 0.86, 1.02), smoothstep(0.32, 0.95, uNight));
-    col = mix(col, vec3(roadLuma) * coolRoadTint, uSnow * mix(0.20, 0.36, edgeFrost) * lampMelt);
-    vec3 frostDay = mix(vec3(0.76, 0.83, 0.90), vec3(0.88, 0.93, 0.98), snowDrift) * sunLift;
-    vec3 frostSunset = mix(vec3(0.68, 0.60, 0.62), vec3(0.78, 0.70, 0.72), snowDrift);
-    vec3 frostNight = mix(vec3(0.115, 0.155, 0.228), vec3(0.168, 0.218, 0.305), snowDrift);
+    col = mix(col, vec3(roadLuma) * coolRoadTint, uSnow * 0.82);
+    vec3 frostDayPacked = mix(vec3(0.78, 0.84, 0.91), vec3(0.86, 0.91, 0.96), snowDrift) * sunLift;
+    vec3 frostDayDrift = mix(vec3(0.88, 0.93, 0.98), vec3(0.95, 0.98, 1.00), snowDrift) * sunLift;
+    vec3 frostDay = mix(frostDayDrift, frostDayPacked, packedTrack * 0.42);
+    vec3 frostSunset = mix(vec3(0.74, 0.67, 0.70), vec3(0.84, 0.76, 0.79), snowDrift);
+    vec3 frostNight = mix(vec3(0.135, 0.180, 0.260), vec3(0.195, 0.248, 0.342), snowDrift);
     vec3 frostCol = mix(mix(frostDay, frostSunset, sunset * 0.62), frostNight, smoothstep(0.32, 0.95, uNight));
-    col = mix(col, frostCol, clamp(frostAmt, 0.0, 0.76));
+    col = mix(col, frostCol, clamp(frostAmt, 0.0, 0.97));
   }
 
   if (lampGate > 0.005 && vLampWarm > 0.005) {
