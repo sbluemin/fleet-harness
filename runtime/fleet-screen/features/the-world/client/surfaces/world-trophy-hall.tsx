@@ -1,8 +1,7 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-
-import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
 import type {
   WorldActorSpec,
   WorldDeliverableArtifactItem,
@@ -79,8 +78,68 @@ const ALL_SECTION_INITIAL_LIMITS: Readonly<Record<ProgressiveBucketKey, number>>
 const SINGLE_SECTION_INITIAL_LIMIT = 24;
 const ALL_SECTION_PAGE_STEP = 24;
 const SINGLE_SECTION_PAGE_STEP = 30;
-/** 사령관 필터 칩에 정적 3D 아바타를 표시할 최대 사령관 수(초과 시 가벼운 톤 도트로 폴백). */
-const MAX_FILTER_AVATAR_CHIPS = 16;
+
+interface TrophyHallSelectProps {
+  readonly value: string;
+  readonly options: readonly SelectOption[];
+  readonly ariaLabel: string;
+  readonly dataAttr: "commodore" | "theater";
+  readonly onChange: (value: string) => void;
+}
+
+function TrophyHallSelect({
+  value,
+  options,
+  ariaLabel,
+  dataAttr,
+  onChange,
+}: TrophyHallSelectProps) {
+  const select = useSelect({
+    value,
+    options,
+    compact: true,
+    onChange,
+  });
+  const currentLabel = options.find((opt) => opt.value === value)?.label ?? "";
+  return (
+    <div
+      {...select.rootProps}
+      className={`${select.rootProps.className} fc-select--compact the-world-th-select-wrap`.trim()}
+      data-trophy-commodore-filter={dataAttr === "commodore" ? "true" : undefined}
+      data-trophy-theater-filter={dataAttr === "theater" ? "true" : undefined}
+    >
+      <button
+        {...select.triggerProps}
+        type="button"
+        className="the-world-th-select-btn"
+        aria-label={ariaLabel}
+      >
+        <span className="the-world-th-select-text">{currentLabel}</span>
+        <ChevronGlyph direction="down" className="the-world-th-select-chevron" />
+      </button>
+      <PopupPortal open={select.isOpen} mode="modal">
+        <ul
+          {...select.listboxProps}
+          className={`${select.listboxProps.className} the-world-th-select-popup`}
+          aria-label={ariaLabel}
+        >
+          {options.map((option, index) => (
+            <li
+              key={option.value}
+              {...select.getOptionProps(index)}
+              className="fc-select__option"
+              data-commodore-id={dataAttr === "commodore" && option.value !== "all" ? option.value : undefined}
+              data-theater-id={dataAttr === "theater" && option.value !== "all" ? option.value : undefined}
+            >
+              <span>{option.label}</span>
+              <MenuCheckGlyph className="fc-select__check" size={14} />
+            </li>
+          ))}
+        </ul>
+      </PopupPortal>
+    </div>
+  );
+}
 
 const SHORT_DATE_FORMATTERS: Partial<Record<"en" | "ko", Intl.DateTimeFormat>> = {};
 
@@ -1539,7 +1598,28 @@ function WorldTrophyHallInner({
 
   const canAdoptApi = Boolean(deps.adoptObjectiveFollowup);
   const canDiscardApi = Boolean(deps.discardObjectiveFollowup);
-  const showFilterAvatars = commodoreOptions.length <= MAX_FILTER_AVATAR_CHIPS;
+
+  const commodoreSelectOptions = useMemo<readonly SelectOption[]>(
+    () => [
+      { value: "all", label: t("filterCommodoreAll") },
+      ...commodoreOptions.map((opt) => ({
+        value: opt.id,
+        label: `${opt.name} (${opt.count})`,
+      })),
+    ],
+    [commodoreOptions, t],
+  );
+
+  const theaterSelectOptions = useMemo<readonly SelectOption[]>(
+    () => [
+      { value: "all", label: t("filterTheaterAll") },
+      ...theaterOptions.map((opt) => ({
+        value: opt.id,
+        label: `${opt.label} (${opt.count})`,
+      })),
+    ],
+    [theaterOptions, t],
+  );
 
   if (!hasAnyUnfilteredContent && !trophyHall?.loading) {
     return (
@@ -1554,65 +1634,7 @@ function WorldTrophyHallInner({
 
   return (
     <div className="the-world-th-root" data-trophy-hall="true">
-      {/* 상단 KPI 요약 */}
-      <div className="the-world-th-kpi-grid">
-        <button
-          type="button"
-          className={`the-world-th-kpi-card${section === "all" ? " is-active" : ""}`}
-          aria-label={t("kpiJumpAria", { label: t("kpiObjectives") })}
-          onClick={() => setSection("all")}
-        >
-          <span className="the-world-th-kpi-head">
-            <WorldIcon name="trophy" size={12} tone="amber" />
-            <span>{t("kpiObjectives")}</span>
-          </span>
-          <span className="the-world-th-kpi-value">{filteredObjectives.length}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`the-world-th-kpi-card${section === "prs" ? " is-active" : ""}`}
-          aria-label={t("kpiJumpAria", { label: t("kpiPrs") })}
-          onClick={() => setSection("prs")}
-        >
-          <span className="the-world-th-kpi-head">
-            <WorldIcon name="flag" size={12} tone="plum" />
-            <span>{t("kpiPrs")}</span>
-          </span>
-          <span className="the-world-th-kpi-value">{filteredPrs.length}</span>
-          <span className="the-world-th-kpi-sub" data-trophy-pr-breakdown="true" title={prBreakdownText}>
-            {prBreakdownText}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`the-world-th-kpi-card${section === "evidences" ? " is-active" : ""}`}
-          aria-label={t("kpiJumpAria", { label: t("kpiEvidences") })}
-          onClick={() => setSection("evidences")}
-        >
-          <span className="the-world-th-kpi-head">
-            <WorldIcon name="camera" size={12} tone="cerulean" />
-            <span>{t("kpiEvidences")}</span>
-          </span>
-          <span className="the-world-th-kpi-value">{filteredEvidences.length}</span>
-        </button>
-
-        <button
-          type="button"
-          className={`the-world-th-kpi-card${section === "followups" ? " is-active" : ""}`}
-          aria-label={t("kpiJumpAria", { label: t("kpiFollowups") })}
-          onClick={() => setSection("followups")}
-        >
-          <span className="the-world-th-kpi-head">
-            <WorldIcon name="sparkle" size={12} tone="amber" />
-            <span>{t("kpiFollowups")}</span>
-          </span>
-          <span className="the-world-th-kpi-value">{filteredFollowups.length}</span>
-        </button>
-      </div>
-
-      {/* 섹션 전환 & 사령관 / 구역 / 키워드 필터 바 */}
+      {/* 검색 + 사령관·구역 드롭다운 필터 & 섹션 전환 + 1줄 요약 메타 */}
       <div className="the-world-th-toolbar">
         <div className="the-world-th-search-row">
           <div className="the-world-th-search-wrap">
@@ -1659,138 +1681,98 @@ function WorldTrophyHallInner({
               </button>
             ) : null}
           </div>
-        </div>
 
-        <div
-          className="the-world-th-section-tabs"
-          role="tablist"
-          aria-label={t("sectionTabsAria")}
-        >
-          {ALL_SECTIONS.map((sec) => {
-            const active = section === sec;
-            return (
-              <button
-                key={sec}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-trophy-section-tab={sec}
-                className={`the-world-th-section-chip${active ? " is-active" : ""}`}
-                onClick={() => {
-                  playDistrictSelect();
-                  setSection(sec);
-                }}
-              >
-                <span>{getSectionLabel(sec, t)}</span>
-                <span className="the-world-th-chip-count">{sectionCounts[sec]}</span>
-              </button>
-            );
-          })}
-        </div>
+          {commodoreOptions.length > 0 ? (
+            <TrophyHallSelect
+              value={selectedCommodoreId}
+              options={commodoreSelectOptions}
+              ariaLabel={t("filterCommodoreAria")}
+              dataAttr="commodore"
+              onChange={(val) => {
+                playDistrictSelect();
+                setSelectedCommodoreId(val);
+                setSelectedTheaterId("all");
+              }}
+            />
+          ) : null}
 
-        {commodoreOptions.length > 0 ? (
-          <div
-            className="the-world-th-filter-row"
-            data-trophy-commodore-filter="true"
-            role="group"
-            aria-label={t("filterCommodoreAria")}
-          >
-            <span className="the-world-th-filter-label">{t("filterCommodoreLabel")}</span>
+          {theaterOptions.length > 0 ? (
+            <TrophyHallSelect
+              value={effectiveTheaterId}
+              options={theaterSelectOptions}
+              ariaLabel={t("filterTheaterAria")}
+              dataAttr="theater"
+              onChange={(val) => {
+                playDistrictSelect();
+                setSelectedTheaterId(val);
+              }}
+            />
+          ) : null}
+
+          {(activeCommodoreOption || effectiveTheaterId !== "all") ? (
             <button
               type="button"
-              className={`the-world-th-filter-chip${selectedCommodoreId === "all" ? " is-active" : ""}`}
-              aria-pressed={selectedCommodoreId === "all"}
+              className="the-world-th-filter-clear"
               onClick={() => {
+                playDistrictSelect();
                 setSelectedCommodoreId("all");
                 setSelectedTheaterId("all");
               }}
             >
-              <span>{t("filterCommodoreAll")}</span>
+              <WorldIcon name="close" size={10} tone="warn" />
+              <span>
+                {activeCommodoreOption
+                  ? t("filterCommodoreClear", { name: activeCommodoreOption.name })
+                  : t("filterResetAll")}
+              </span>
             </button>
-            {commodoreOptions.map((opt) => {
-              const active = selectedCommodoreId === opt.id;
+          ) : null}
+        </div>
+
+        <div className="the-world-th-section-row">
+          <div
+            className="the-world-th-section-tabs"
+            role="tablist"
+            aria-label={t("sectionTabsAria")}
+          >
+            {ALL_SECTIONS.map((sec) => {
+              const active = section === sec;
               return (
                 <button
-                  key={opt.id}
+                  key={sec}
                   type="button"
-                  className={`the-world-th-filter-chip${active ? " is-active" : ""}`}
-                  aria-pressed={active}
-                  data-commodore-id={opt.id}
+                  role="tab"
+                  aria-selected={active}
+                  data-trophy-section-tab={sec}
+                  className={`the-world-th-section-chip${active ? " is-active" : ""}`}
                   onClick={() => {
-                    setSelectedCommodoreId(active ? "all" : opt.id);
-                    setSelectedTheaterId("all");
+                    playDistrictSelect();
+                    setSection(sec);
                   }}
                 >
-                  {opt.actor && showFilterAvatars ? (
-                    <MongleAvatar
-                      base={opt.actor.baseId}
-                      tone={opt.actor.tone}
-                      role={opt.actor.role}
-                      state={opt.actor.state}
-                      activity={null}
-                      size={16}
-                      label={opt.name}
-                      placement="transcript"
-                      decorative
-                    />
-                  ) : (
-                    <span className="the-world-tone-dot" data-tone={opt.tone} aria-hidden="true" />
-                  )}
-                  <span>{opt.name}</span>
-                  <span className="the-world-th-chip-count">{opt.count}</span>
+                  <span>{getSectionLabel(sec, t)}</span>
+                  <span className="the-world-th-chip-count">{sectionCounts[sec]}</span>
                 </button>
               );
             })}
-            {activeCommodoreOption ? (
-              <button
-                type="button"
-                className="the-world-th-filter-clear"
-                onClick={() => {
-                  setSelectedCommodoreId("all");
-                  setSelectedTheaterId("all");
-                }}
+          </div>
+
+          <div className="the-world-th-summary-meta">
+            <span className="the-world-th-summary-item">
+              <span>{t("kpiObjectives")}</span>
+              <span className="the-world-th-summary-num">{filteredObjectives.length}</span>
+            </span>
+            {filteredPrs.length > 0 ? (
+              <span
+                className="the-world-th-summary-item"
+                data-trophy-pr-breakdown="true"
+                title={prBreakdownText}
               >
-                <WorldIcon name="close" size={10} tone="warn" />
-                <span>{t("filterCommodoreClear", { name: activeCommodoreOption.name })}</span>
-              </button>
+                {prBreakdownText}
+              </span>
             ) : null}
           </div>
-        ) : null}
-
-        {theaterOptions.length > 0 ? (
-          <div
-            className="the-world-th-filter-row"
-            data-trophy-theater-filter="true"
-            role="group"
-            aria-label={t("filterTheaterAria")}
-          >
-            <span className="the-world-th-filter-label">{t("filterTheaterLabel")}</span>
-            <button
-              type="button"
-              className={`the-world-th-filter-chip${effectiveTheaterId === "all" ? " is-active" : ""}`}
-              aria-pressed={effectiveTheaterId === "all"}
-              onClick={() => setSelectedTheaterId("all")}
-            >
-              <span>{t("filterTheaterAll")}</span>
-            </button>
-            {theaterOptions.map((opt) => {
-              const active = effectiveTheaterId === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`the-world-th-filter-chip${active ? " is-active" : ""}`}
-                  aria-pressed={active}
-                  data-theater-id={opt.id}
-                  onClick={() => setSelectedTheaterId(active ? "all" : opt.id)}
-                >
-                  <span>{opt.label}</span>
-                  <span className="the-world-th-chip-count">{opt.count}</span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+        </div>
       </div>
 
       {trophyHall?.loading ? (

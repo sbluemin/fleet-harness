@@ -20620,6 +20620,112 @@ html[data-window-drag="true"] .the-world-root :is(
   color: var(--world-ink-moss);
 }
 
+.the-world-root .the-world-qb-urgent-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-glass-sub);
+}
+
+.the-world-root .the-world-qb-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-border-subtle);
+  background: var(--world-read-field);
+}
+
+.the-world-root .the-world-qb-search-wrap:focus-within {
+  border-color: var(--control-open-rim, var(--world-read-border));
+}
+
+.the-world-root .the-world-qb-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--world-hud-ink-strong);
+  font-size: var(--t-xs);
+  font-family: inherit;
+  outline: none;
+  box-shadow: none;
+}
+
+.the-world-root .the-world-qb-search-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.the-world-root .the-world-qb-search-input::placeholder {
+  color: var(--world-hud-ink-muted);
+}
+
+.the-world-root .the-world-qb-search-clear {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  cursor: pointer;
+}
+
+.the-world-root .the-world-qb-search-clear:hover {
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-qb-select-wrap {
+  display: inline-flex;
+  max-width: 180px;
+}
+
+.the-world-root .the-world-qb-select-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 28px;
+  width: 100%;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-field);
+  color: var(--world-hud-ink-strong);
+  font-size: var(--t-xs);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.the-world-root .the-world-qb-select-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-qb-select-chevron {
+  flex: none;
+  opacity: 0.72;
+}
+
+.the-world-qb-select-popup {
+  z-index: 1200;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
 .the-world-root .the-world-qb-sync-chip.is-review {
   border-color: color-mix(in oklab, var(--world-ink-amber) 50%, transparent);
   background: color-mix(in oklab, var(--world-ink-amber) 15%, var(--world-read-card));

@@ -1,4 +1,5 @@
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { PopupPortal, usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { ChevronGlyph, MenuCheckGlyph, useSelect, type SelectOption } from "@fleet-console/ui/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
@@ -20,11 +21,89 @@ import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js
 import { suspendTheWorld } from "../world-store.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
-import { WorldRoutineHubContent } from "./world-routine-board.js";
 import { WorldTrophyHall } from "./world-trophy-hall.js";
 
-type QuestBoardTab = WorldQuestBoardTab;
+type VisibleQuestBoardTab = Exclude<WorldQuestBoardTab, "routines">;
 type UrgentFilterType = "all" | "approvals" | "asks" | "reviews";
+
+function normalizeQuestBoardTab(
+  requested: WorldQuestBoardTab | null | undefined,
+  fallback: VisibleQuestBoardTab,
+): VisibleQuestBoardTab {
+  if (requested === "urgent" || requested === "active" || requested === "completed") {
+    return requested;
+  }
+  return fallback;
+}
+
+function matchesSearchTokens(fields: readonly (string | null | undefined)[], tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return true;
+  const hay = fields.filter(Boolean).join(" ").toLowerCase();
+  if (!hay) return false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!hay.includes(tokens[i]!)) return false;
+  }
+  return true;
+}
+
+interface QuestBoardSelectProps {
+  readonly value: string;
+  readonly options: readonly SelectOption[];
+  readonly ariaLabel: string;
+  readonly testId: string;
+  readonly optionTestIdPrefix: string;
+  readonly onChange: (value: string) => void;
+}
+
+function QuestBoardSelect({
+  value,
+  options,
+  ariaLabel,
+  testId,
+  optionTestIdPrefix,
+  onChange,
+}: QuestBoardSelectProps) {
+  const select = useSelect({
+    value,
+    options,
+    compact: true,
+    onChange,
+  });
+  const currentLabel = options.find((opt) => opt.value === value)?.label ?? "";
+  return (
+    <div {...select.rootProps} className={`${select.rootProps.className} fc-select--compact the-world-qb-select-wrap`.trim()}>
+      <button
+        {...select.triggerProps}
+        type="button"
+        className="the-world-qb-select-btn"
+        aria-label={ariaLabel}
+        data-testid={testId}
+      >
+        <span className="the-world-qb-select-text">{currentLabel}</span>
+        <ChevronGlyph direction="down" className="the-world-qb-select-chevron" />
+      </button>
+      <PopupPortal open={select.isOpen} mode="modal">
+        <ul
+          {...select.listboxProps}
+          className={`${select.listboxProps.className} the-world-qb-select-popup`}
+          aria-label={ariaLabel}
+        >
+          {options.map((option, index) => (
+            <li
+              key={option.value}
+              {...select.getOptionProps(index)}
+              className="fc-select__option"
+              data-testid={`${optionTestIdPrefix}-${option.value}`}
+            >
+              <span>{option.label}</span>
+              <MenuCheckGlyph className="fc-select__check" size={14} />
+            </li>
+          ))}
+        </ul>
+      </PopupPortal>
+    </div>
+  );
+}
 
 function resolveApprovalCommodoreName(
   approval: WorldQuestApprovalSummary,
@@ -65,19 +144,6 @@ export interface WorldQuestBoardModalProps {
  * 중앙 광장의 3D 길드 게시판 또는 우측 상단 HUD 버튼으로 열리며,
  * 사령관 질문(`renderCommodoreAsks` 인라인 즉시 응답) · 권한 승인 대기 · 진행/검토/완료 작전을 한곳에서 관리한다.
  */
-const EMPTY_CMD_BOARD = {
-  totalOpen: 0,
-  fresh: 0,
-  active: 0,
-  review: 0,
-  done: 0,
-  overdue: 0,
-} as const;
-
-function useFallbackCommandBoardCounts() {
-  return EMPTY_CMD_BOARD;
-}
-
 export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   data,
   actors,
@@ -89,7 +155,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenDialogue,
   onInspectObjective,
   onWarpToVillage,
-  onWarpToWindmill,
   onOpenWarRoom,
   onOpenMailbox,
   onOpenGazette,
@@ -100,9 +165,8 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   initialCommodoreId,
   initialSection,
 }: WorldQuestBoardModalProps) {
-  const t = getWorldT(deps.commodore.language());
-  const readCmdCounts = deps.useWorldCommandBoardCounts ?? useFallbackCommandBoardCounts;
-  const cmdBoardCounts = readCmdCounts();
+  const language = deps.commodore.language() === "en" ? "en" : "ko";
+  const t = getWorldT(language);
   const fallbackStandupCount = useMemo(() => {
     const commodoreIds = new Set<string>();
     for (const approval of data.pendingApprovals) {
@@ -133,16 +197,19 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     data.completedMissions.length,
     data.trophyHall?.totalCompletedCount ?? 0,
   );
-  const [tab, setTab] = useState<QuestBoardTab>(
-    () => initialTab ?? (data.totalUrgentCount > 0 ? "urgent" : "active"),
+  const defaultTab: VisibleQuestBoardTab = data.totalUrgentCount > 0 ? "urgent" : "active";
+  const [tab, setTab] = useState<VisibleQuestBoardTab>(
+    () => normalizeQuestBoardTab(initialTab, defaultTab),
   );
   useEffect(() => {
     if (initialTab) {
-      setTab(initialTab);
+      setTab(normalizeQuestBoardTab(initialTab, defaultTab));
     }
-  }, [initialTab, initialCommodoreId, initialSection]);
+  }, [initialTab, initialCommodoreId, initialSection, defaultTab]);
   const [urgentTypeFilter, setUrgentTypeFilter] = useState<UrgentFilterType>("all");
   const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
+  const [urgentSearchQuery, setUrgentSearchQuery] = useState("");
+  const urgentSearchInputRef = useRef<HTMLInputElement | null>(null);
   const hasExpiringApproval = tab === "urgent" && data.pendingApprovals.some((item) => item.expiresAt !== undefined);
   const approvalNow = useApprovalClock(hasExpiringApproval);
 
@@ -247,6 +314,12 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [urgentCommodoreId, urgentCommodores],
   );
 
+  const normalizedUrgentSearch = urgentSearchQuery.trim().toLowerCase();
+  const urgentSearchTokens = useMemo(
+    () => (normalizedUrgentSearch.length === 0 ? [] : normalizedUrgentSearch.split(/\s+/).filter(Boolean)),
+    [normalizedUrgentSearch],
+  );
+
   // 질문이 있는 사령관 목록(중복 제거) — 인라인 `renderCommodoreAsks` 렌더링용
   const askCommodores = useMemo(() => {
     const seen = new Set<string>();
@@ -257,11 +330,19 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       readonly actor: WorldActorSpec | null;
       readonly count: number;
     }[] = [];
-    for (const ask of data.asks) {
+    const matchedAsks = urgentSearchTokens.length === 0
+      ? data.asks
+      : data.asks.filter((ask) =>
+          matchesSearchTokens(
+            [ask.commodoreName, ask.reason, ask.firstQuestion],
+            urgentSearchTokens,
+          ),
+        );
+    for (const ask of matchedAsks) {
       if (seen.has(ask.commodoreId)) continue;
       seen.add(ask.commodoreId);
       const actor = actors.find((a) => a.id === ask.commodoreActorId) ?? null;
-      const count = data.asks.filter((item) => item.commodoreId === ask.commodoreId).length;
+      const count = matchedAsks.filter((item) => item.commodoreId === ask.commodoreId).length;
       list.push({
         commodoreId: ask.commodoreId,
         actorId: ask.commodoreActorId,
@@ -271,17 +352,34 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       });
     }
     return list;
-  }, [actors, data.asks]);
+  }, [actors, data.asks, urgentSearchTokens]);
 
   const scopedApprovals = useMemo(
-    () => (
-      effectiveUrgentCommodoreId
+    () => {
+      const byCommodore = effectiveUrgentCommodoreId
         ? data.pendingApprovals.filter((item) => resolveApprovalCommodoreId(item) === effectiveUrgentCommodoreId)
-        : data.pendingApprovals
-    ),
-    [data.pendingApprovals, effectiveUrgentCommodoreId],
+        : data.pendingApprovals;
+      if (urgentSearchTokens.length === 0) return byCommodore;
+      return byCommodore.filter((item) =>
+        matchesSearchTokens(
+          [
+            resolveApprovalCommodoreName(item, commodoreActorById),
+            item.subjectName,
+            item.proposerName,
+            item.targetName,
+            item.currentText,
+            item.proposedText,
+            item.type,
+            ...(item.tools ?? []),
+            ...(item.requestedBy ?? []),
+          ],
+          urgentSearchTokens,
+        ),
+      );
+    },
+    [commodoreActorById, data.pendingApprovals, effectiveUrgentCommodoreId, urgentSearchTokens],
   );
-  const scopedApprovalsCount = effectiveUrgentCommodoreId
+  const scopedApprovalsCount = effectiveUrgentCommodoreId || urgentSearchTokens.length > 0
     ? scopedApprovals.length
     : Math.max(data.pendingApprovalsCount, data.pendingApprovals.length);
 
@@ -299,25 +397,28 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   );
 
   const scopedReviewMissions = useMemo(
-    () => (
-      effectiveUrgentCommodoreId
+    () => {
+      const byCommodore = effectiveUrgentCommodoreId
         ? data.reviewMissions.filter((mission) => mission.commodoreId === effectiveUrgentCommodoreId)
-        : data.reviewMissions
-    ),
-    [data.reviewMissions, effectiveUrgentCommodoreId],
+        : data.reviewMissions;
+      if (urgentSearchTokens.length === 0) return byCommodore;
+      return byCommodore.filter((mission) =>
+        matchesSearchTokens([mission.title, mission.commodoreName], urgentSearchTokens),
+      );
+    },
+    [data.reviewMissions, effectiveUrgentCommodoreId, urgentSearchTokens],
   );
   const scopedUrgentTotal = scopedApprovalsCount + scopedAsksCount + scopedReviewMissions.length;
 
-  const urgentTypeChips: readonly {
-    readonly id: UrgentFilterType;
-    readonly label: string;
-    readonly count: number;
-  }[] = [
-    { id: "all", label: t("theWorld.questBoard.urgentFilterAll"), count: scopedUrgentTotal },
-    { id: "approvals", label: t("theWorld.questBoard.urgentFilterApprovals"), count: scopedApprovalsCount },
-    { id: "asks", label: t("theWorld.questBoard.urgentFilterAsks"), count: scopedAsksCount },
-    { id: "reviews", label: t("theWorld.questBoard.urgentFilterReviews"), count: scopedReviewMissions.length },
-  ];
+  const urgentTypeOptions: readonly SelectOption[] = useMemo(
+    () => [
+      { value: "all", label: `${t("theWorld.questBoard.urgentFilterAll")} (${scopedUrgentTotal})` },
+      { value: "approvals", label: `${t("theWorld.questBoard.urgentFilterApprovals")} (${scopedApprovalsCount})` },
+      { value: "asks", label: `${t("theWorld.questBoard.urgentFilterAsks")} (${scopedAsksCount})` },
+      { value: "reviews", label: `${t("theWorld.questBoard.urgentFilterReviews")} (${scopedReviewMissions.length})` },
+    ],
+    [scopedApprovalsCount, scopedAsksCount, scopedReviewMissions.length, scopedUrgentTotal, t],
+  );
 
   const allCommodoresCountForType = urgentTypeFilter === "approvals"
     ? Math.max(data.pendingApprovalsCount, data.pendingApprovals.length)
@@ -327,13 +428,36 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
         ? data.reviewMissions.length
         : data.totalUrgentCount;
 
+  const urgentCommodoreOptions: readonly SelectOption[] = useMemo(
+    () => [
+      {
+        value: "all",
+        label: `${t("theWorld.questBoard.urgentFilterAllCommodores")} (${allCommodoresCountForType})`,
+      },
+      ...urgentCommodores.map((entry) => {
+        const count = urgentTypeFilter === "approvals"
+          ? entry.approvals
+          : urgentTypeFilter === "asks"
+            ? entry.asks
+            : urgentTypeFilter === "reviews"
+              ? entry.reviews
+              : entry.total;
+        return {
+          value: entry.id,
+          label: `${entry.name} (${count})`,
+        };
+      }),
+    ],
+    [allCommodoresCountForType, t, urgentCommodores, urgentTypeFilter],
+  );
+
   const showApprovalsSection = (urgentTypeFilter === "all" || urgentTypeFilter === "approvals") && scopedApprovalsCount > 0;
   const showAsksSection = (urgentTypeFilter === "all" || urgentTypeFilter === "asks") && scopedAskCommodores.length > 0;
   const showReviewsSection = (urgentTypeFilter === "all" || urgentTypeFilter === "reviews") && scopedReviewMissions.length > 0;
   const hasVisibleUrgentItems = showApprovalsSection || showAsksSection || showReviewsSection;
 
   const tabs: readonly {
-    readonly id: QuestBoardTab;
+    readonly id: VisibleQuestBoardTab;
     readonly label: string;
     readonly icon: WorldIconName;
     readonly tone: WorldIconTone;
@@ -362,18 +486,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
       count: data.totalUrgentCount,
       urgent: data.totalUrgentCount > 0,
     },
-    ...(snapshot
-      ? [
-          {
-            id: "routines" as const,
-            label: t("theWorld.questBoard.tabRoutines"),
-            icon: "windmill" as const,
-            tone: "amber" as const,
-            count: (snapshot.routines ?? []).length,
-            urgent: (snapshot.routines ?? []).some((r) => r.needsAttention),
-          },
-        ]
-      : []),
   ];
 
   const renderMissionCard = (mission: WorldQuestMissionSummary, kind: "review" | "active" | "dormant" | "completed") => {
@@ -535,26 +647,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
           </div>
         </header>
 
-        <div className="the-world-qb-sync-bar">
-          <div className="the-world-qb-sync-stats">
-            <WorldIcon name="warRoom" size={13} tone="cerulean" />
-            <span className="the-world-qb-sync-label">{t("theWorld.questBoard.commandBoardSyncLabel")}</span>
-            <span className="the-world-qb-sync-chip">
-              {t("theWorld.questBoard.commandBoardOpen", { count: cmdBoardCounts.totalOpen })}
-            </span>
-            {cmdBoardCounts.review > 0 ? (
-              <span className="the-world-qb-sync-chip is-review">
-                {t("theWorld.questBoard.commandBoardReview", { count: cmdBoardCounts.review })}
-              </span>
-            ) : null}
-            {cmdBoardCounts.overdue > 0 ? (
-              <span className="the-world-qb-sync-chip is-overdue">
-                {t("theWorld.questBoard.commandBoardOverdue", { count: cmdBoardCounts.overdue })}
-              </span>
-            ) : null}
-          </div>
-        </div>
-
         <div className="the-world-panel-tabs" role="tablist" aria-label={t("theWorld.questBoard.tabsAria")}>
           {tabs.map((item) => {
             const active = tab === item.id;
@@ -633,100 +725,77 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
               </div>
             ) : (
               <>
-                <div className="the-world-qb-urgent-filters" data-testid="world-quest-urgent-filters">
-                  <div className="the-world-qb-filter-row" role="group" aria-label={t("theWorld.questBoard.urgentFilterTypeAria")}>
-                    <span className="the-world-qb-filter-row-label">
-                      {t("theWorld.questBoard.urgentFilterTypeLabel")}
-                    </span>
-                    <div className="the-world-qb-filter-chips">
-                      {urgentTypeChips.map((chip) => {
-                        const active = urgentTypeFilter === chip.id;
-                        return (
-                          <button
-                            key={chip.id}
-                            type="button"
-                            className={`the-world-qb-filter-chip${active ? " is-active" : ""}${chip.count === 0 ? " is-zero" : ""}`}
-                            aria-pressed={active}
-                            data-testid={`world-quest-filter-type-${chip.id}`}
-                            onMouseEnter={() => playDistrictHover()}
-                            onClick={() => {
-                              playDistrictSelect();
-                              setUrgentTypeFilter(chip.id);
-                            }}
-                          >
-                            <span>{chip.label}</span>
-                            <span className="the-world-qb-filter-count">{chip.count}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                <div className="the-world-qb-urgent-toolbar" data-testid="world-quest-urgent-filters">
+                  <div className="the-world-qb-search-wrap">
+                    <WorldIcon name="inspect" size={13} tone="cerulean" />
+                    <input
+                      ref={urgentSearchInputRef}
+                      type="text"
+                      role="searchbox"
+                      className="the-world-qb-search-input"
+                      data-testid="world-quest-urgent-search"
+                      value={urgentSearchQuery}
+                      onChange={(e) => setUrgentSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape" && urgentSearchQuery.length > 0) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setUrgentSearchQuery("");
+                          return;
+                        }
+                        e.stopPropagation();
+                      }}
+                      placeholder={
+                        language === "en"
+                          ? "Search approvals, asks, or reviews…"
+                          : "승인·질문·검토 키워드 검색…"
+                      }
+                      aria-label={
+                        language === "en"
+                          ? "Search urgent items"
+                          : "긴급 안건 키워드 검색"
+                      }
+                    />
+                    {urgentSearchQuery.length > 0 ? (
+                      <button
+                        type="button"
+                        className="the-world-qb-search-clear"
+                        data-testid="world-quest-urgent-search-clear"
+                        aria-label={language === "en" ? "Clear search" : "검색어 지우기"}
+                        onClick={() => {
+                          setUrgentSearchQuery("");
+                          urgentSearchInputRef.current?.focus();
+                        }}
+                      >
+                        <WorldIcon name="close" size={11} />
+                      </button>
+                    ) : null}
                   </div>
 
+                  <QuestBoardSelect
+                    value={urgentTypeFilter}
+                    options={urgentTypeOptions}
+                    ariaLabel={t("theWorld.questBoard.urgentFilterTypeAria")}
+                    testId="world-quest-filter-type"
+                    optionTestIdPrefix="world-quest-filter-type"
+                    onChange={(val) => {
+                      playDistrictSelect();
+                      setUrgentTypeFilter(val as UrgentFilterType);
+                    }}
+                  />
+
                   {urgentCommodores.length > 0 ? (
-                    <div className="the-world-qb-filter-row" role="group" aria-label={t("theWorld.questBoard.urgentFilterCommodoreAria")}>
-                      <span className="the-world-qb-filter-row-label">
-                        {t("theWorld.questBoard.urgentFilterCommodoreLabel")}
-                      </span>
-                      <div className="the-world-qb-filter-chips">
-                        <button
-                          type="button"
-                          className={`the-world-qb-filter-chip${effectiveUrgentCommodoreId === null ? " is-active" : ""}`}
-                          aria-pressed={effectiveUrgentCommodoreId === null}
-                          data-testid="world-quest-filter-commodore-all"
-                          onMouseEnter={() => playDistrictHover()}
-                          onClick={() => {
-                            playDistrictSelect();
-                            setUrgentCommodoreId(null);
-                          }}
-                        >
-                          <span>{t("theWorld.questBoard.urgentFilterAllCommodores")}</span>
-                          <span className="the-world-qb-filter-count">{allCommodoresCountForType}</span>
-                        </button>
-                        {urgentCommodores.map((entry) => {
-                          const active = effectiveUrgentCommodoreId === entry.id;
-                          const count = urgentTypeFilter === "approvals"
-                            ? entry.approvals
-                            : urgentTypeFilter === "asks"
-                              ? entry.asks
-                              : urgentTypeFilter === "reviews"
-                                ? entry.reviews
-                                : entry.total;
-                          return (
-                            <button
-                              key={entry.id}
-                              type="button"
-                              className={`the-world-qb-filter-chip${active ? " is-active" : ""}${count === 0 ? " is-zero" : ""}`}
-                              aria-pressed={active}
-                              data-testid={`world-quest-filter-commodore-${entry.id}`}
-                              onMouseEnter={() => playDistrictHover()}
-                              onClick={() => {
-                                playDistrictSelect();
-                                setUrgentCommodoreId(active ? null : entry.id);
-                              }}
-                            >
-                              {entry.actor ? (
-                                <MongleAvatar
-                                  base={entry.actor.baseId}
-                                  tone={entry.actor.tone}
-                                  role={entry.actor.role}
-                                  state={entry.actor.state}
-                                  activity={entry.actor.activity}
-                                  size={15}
-                                  label={entry.name}
-                                  hideBadge
-                                  placement="transcript"
-                                  decorative
-                                />
-                              ) : entry.tone ? (
-                                <span className="the-world-tone-dot" data-tone={entry.tone} aria-hidden="true" />
-                              ) : null}
-                              <span>{entry.name}</span>
-                              <span className="the-world-qb-filter-count">{count}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <QuestBoardSelect
+                      value={effectiveUrgentCommodoreId ?? "all"}
+                      options={urgentCommodoreOptions}
+                      ariaLabel={t("theWorld.questBoard.urgentFilterCommodoreAria")}
+                      testId="world-quest-filter-commodore"
+                      optionTestIdPrefix="world-quest-filter-commodore"
+                      onChange={(val) => {
+                        playDistrictSelect();
+                        setUrgentCommodoreId(val === "all" ? null : val);
+                      }}
+                    />
                   ) : null}
                 </div>
 
@@ -743,6 +812,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                           playDistrictSelect();
                           setUrgentTypeFilter("all");
                           setUrgentCommodoreId(null);
+                          setUrgentSearchQuery("");
                         }}
                       >
                         <span>{t("theWorld.questBoard.urgentFilterReset")}</span>
@@ -946,24 +1016,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 </>
               )}
             </>
-          ) : tab === "routines" && snapshot ? (
-            <WorldRoutineHubContent
-              snapshot={snapshot}
-              deps={deps}
-              locale={deps.commodore.language()}
-              onVisitVillage={
-                (onWarpToWindmill ?? onWarpToVillage)
-                  ? (village) => {
-                      onClose();
-                      (onWarpToWindmill ?? onWarpToVillage)?.(village);
-                    }
-                  : undefined
-              }
-              onOpenDialogue={(actorId) => {
-                onClose();
-                onOpenDialogue(actorId);
-              }}
-            />
           ) : (
             <WorldTrophyHall
               data={data}

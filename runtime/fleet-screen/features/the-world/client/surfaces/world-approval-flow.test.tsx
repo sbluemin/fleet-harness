@@ -338,21 +338,24 @@ describe("in-world permission approval flow", () => {
     expect(container.querySelector('[data-testid="world-quest-approval-item-appr-tori"]')?.textContent).toContain("새 꽃이 설명");
     expect(container.querySelector('[data-testid="world-quest-approval-item-appr-dori"]')?.textContent).toContain("도리 → 돌이");
 
+    const chooseFilterOption = async (triggerTestId: string, optionTestId: string) => {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-testid="${triggerTestId}"]`)!.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLElement>(`[data-testid="${optionTestId}"]`)!.click();
+      });
+    };
+
     // Type filter isolates reviews without scrolling past asks
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-type-reviews"]')!.click();
-    });
+    await chooseFilterOption("world-quest-filter-type", "world-quest-filter-type-reviews");
     expect(container.querySelector('[data-testid="world-quest-urgent-approvals"]')).toBeNull();
     expect(container.querySelector('[data-testid="world-quest-urgent-asks"]')).toBeNull();
     expect(container.querySelector('[data-testid="world-quest-urgent-reviews"]')).not.toBeNull();
 
     // Switch to approvals + commodore filter isolates single requester
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-type-approvals"]')!.click();
-    });
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-commodore-dori"]')!.click();
-    });
+    await chooseFilterOption("world-quest-filter-type", "world-quest-filter-type-approvals");
+    await chooseFilterOption("world-quest-filter-commodore", "world-quest-filter-commodore-dori");
     expect(container.querySelector('[data-testid="world-quest-approval-item-appr-tori"]')).toBeNull();
     expect(container.querySelector('[data-testid="world-quest-approval-item-appr-dori"]')).not.toBeNull();
 
@@ -364,9 +367,7 @@ describe("in-world permission approval flow", () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Reset commodore filter and inline approve the other request without closing the board
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-quest-filter-commodore-all"]')!.click();
-    });
+    await chooseFilterOption("world-quest-filter-commodore", "world-quest-filter-commodore-all");
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-quest-approval-allow-appr-tori"]')!.click();
     });
