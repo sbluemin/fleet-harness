@@ -1544,6 +1544,7 @@ export function CommandBoardStage() {
                     if (lastOpenedCardTriggerRef.current?.isConnected) lastOpenedCardTriggerRef.current.focus();
                   }}
                   onOpenObjective={() => handleOpenObjectiveChat(selectedCard.commodoreId, selectedCard.id)}
+                  onOpenCommodore={() => handleOpenCommodoreChat(selectedCard.commodoreId)}
                   onSelectObjective={(nextId) => {
                     if (!itemMap.has(nextId)) return false;
                     setCommandBoardSelectedCardId(nextId);

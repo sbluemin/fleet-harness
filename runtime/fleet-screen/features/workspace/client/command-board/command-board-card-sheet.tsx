@@ -18,6 +18,7 @@ import { useOptionalActiveServerStore } from "../../../../core/client/src/runtim
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
+import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
 import { NoteAttachments } from "../../../objectives/client/attachments.js";
 import { bandReason } from "../../../objectives/client/board-action-reasons.js";
@@ -159,6 +160,7 @@ export interface CommandBoardCardSheetProps {
   readonly headerAction?: ReactNode;
   readonly onClose: () => void;
   readonly onOpenObjective?: () => void;
+  readonly onOpenCommodore?: () => void;
   readonly onSelectObjective?: (objectiveId: string) => boolean;
   readonly onDispatch: (text: string) => Promise<void>;
 }
@@ -179,6 +181,7 @@ export function CommandBoardCardSheet({
   headerAction,
   onClose,
   onOpenObjective,
+  onOpenCommodore,
   onSelectObjective,
   onDispatch,
 }: CommandBoardCardSheetProps) {
@@ -332,6 +335,11 @@ export function CommandBoardCardSheet({
     if (onOpenObjective) onOpenObjective();
     else openCommanderConversation(item.commodoreId, item.id);
   }, [item.commodoreId, item.id, onOpenObjective]);
+
+  const handleOpenCommodore = useCallback(() => {
+    if (onOpenCommodore) onOpenCommodore();
+    else openCommodoreConversation(commodore.id);
+  }, [commodore.id, onOpenCommodore]);
 
   const handleOpenRelatedObjective = useCallback((targetId: string) => {
     if (onSelectObjective?.(targetId)) return;
@@ -906,6 +914,12 @@ export function CommandBoardCardSheet({
 
           <div className="command-board-sheet-head-actions">
             {headerAction}
+            {!phone || onOpenCommodore ? (
+              <button type="button" className="command-board-link-btn" onClick={handleOpenCommodore}>
+                <span>{t("commandBoard.card.openCommodoreChat")}</span>
+                <ExternalGlyph />
+              </button>
+            ) : null}
             <button type="button" className="command-board-link-btn" onClick={handleOpenChat}>
               <span>{item.column === "fresh" ? t("commandBoard.card.openStart") : t("commandBoard.card.openChat")}</span>
               <ExternalGlyph />
