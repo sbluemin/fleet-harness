@@ -1139,11 +1139,139 @@
   height: 12px;
 }
 
+/* 빠른 지시 — 플로팅 퀵액션 필 맨 앞의 아이콘 + 텍스트 라벨 버튼(아이콘 단독 금지) */
+.command-board-card-quick-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  margin-right: 2px;
+  padding: 0 7px 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 18%, transparent);
+  color: var(--cb-tone-ink, var(--text-primary));
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+
+.command-board-card-quick-btn:hover,
+.command-board-card-quick-btn:focus-visible {
+  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 32%, transparent);
+}
+
+.command-board-card-quick-btn:focus-visible {
+  outline: none;
+}
+
+.command-board-card-quick-btn svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
+/* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 버튼 왼쪽 정렬 + 카드 폭(100cqi) 안 수납, 호버·키보드 포커스에서만 보인다.
+   열 목록(overflow-x 숨김) 좌측 경계에 잘리지 않도록 왼쪽으로 뻗지 않고, 긴 사령관 이름은 말줄임 없이 줄바꿈해 문장 끝까지 보인다. */
+.command-board-card-quick-btn::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  left: 0;
+  right: auto;
+  width: max-content;
+  max-width: min(220px, 100cqi);
+  box-sizing: border-box;
+  bottom: calc(100% + 8px);
+  z-index: 6;
+  padding: 3px 7px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-primary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.command-board-card-quick-btn:focus-visible::after {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .command-board-card-quick-btn:hover::after {
+    opacity: 1;
+  }
+}
+
+/* 터치(호버 없음): 플로팅 필 대신 빠른 지시 버튼 하나만 카드 끝에 인라인으로 둔다(데스크톱 앞면 정보량은 그대로) */
+@media (hover: none) {
+  .command-board-card-actions.has-quick {
+    position: static;
+    display: inline-flex;
+    align-self: flex-end;
+    height: auto;
+    margin-top: var(--space-2);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .command-board-card-actions.has-quick > :not(.command-board-card-quick-btn) {
+    display: none;
+  }
+
+  .command-board-card-quick-btn {
+    height: 26px;
+    padding: 0 10px 0 8px;
+    font-size: var(--t-xs);
+  }
+
+  .command-board-card-quick-btn::after {
+    display: none;
+  }
+}
+
 .command-board-card .commander-row-glyphs {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 1px;
+}
+
+/* 좁은 카드(1280 4열 등)에서 빠른 지시 라벨이 더해진 필이 카드 폭을 넘지 않도록 글리프·여백만 조인다(라벨은 유지) */
+@container (max-width: 240px) {
+  .command-board-card-actions .commander-row-glyph {
+    width: 20px;
+    height: 20px;
+  }
+
+  .command-board-card-quick-btn {
+    gap: 3px;
+    padding: 0 6px 0 5px;
+  }
+
+  .command-board-card-quick-btn::after {
+    left: -28px;
+    max-width: 196px;
+  }
 }
 
 .command-board-card-title {
@@ -1846,6 +1974,205 @@
   margin: 0;
   font-size: var(--t-xs);
   color: var(--coral-ink);
+}
+
+/* ── 카드 안 하단 인라인 빠른 지시 트레이 (#2780 트레이 감각) ── */
+.command-board-quick-tray {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--control-field) 78%, var(--surface-panel));
+  cursor: default;
+  transform-origin: top center;
+  animation: command-board-quick-tray-in var(--duration-base) var(--ease-spring) both;
+}
+
+.command-board-quick-tray.is-closing {
+  pointer-events: none;
+  animation: command-board-quick-tray-out var(--duration-fast) ease forwards;
+}
+
+.command-board-card.is-quick-open {
+  z-index: 7;
+  border-color: var(--hairline-strong);
+  background: var(--surface-panel-raised);
+  cursor: default;
+}
+
+.command-board-card.is-quick-open:hover:not(.is-dragging) {
+  transform: none;
+}
+
+.command-board-quick-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command-board-quick-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--cb-tone-ink, var(--text-primary));
+}
+
+.command-board-quick-who-text {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.command-board-quick-close {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+
+.command-board-quick-close:hover,
+.command-board-quick-close:focus-visible {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-quick-close svg {
+  width: 12px;
+  height: 12px;
+}
+
+.command-board-quick-presets {
+  gap: 4px;
+}
+
+.command-board-quick-preset {
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+}
+
+/* 완결형: 누르면 바로 전송 — 사령관 톤 틴트 + ↗ 전송 화살표 */
+.command-board-quick-preset.is-instant {
+  border-color: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 45%, var(--hairline));
+  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 16%, var(--control-rest));
+  color: var(--cb-tone-ink, var(--text-primary));
+}
+
+.command-board-quick-preset.is-instant:hover:not(:disabled) {
+  border-color: var(--cb-tone-body, var(--brass));
+  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 28%, var(--control-rest));
+  color: var(--cb-tone-ink, var(--text-primary));
+}
+
+.command-board-quick-preset.is-instant svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
+/* 추가 입력형: 입력창에 채우고 이어 쓰기 — 실선 중립 버튼 칩 + 연필 아이콘(완결형의 톤 틴트·↗와 구분) */
+.command-board-quick-preset.is-compose {
+  border: 1px solid color-mix(in oklch, var(--hairline-strong) 82%, transparent);
+  background: var(--control-rest);
+  color: var(--text-primary);
+}
+
+.command-board-quick-preset.is-compose:hover:not(:disabled) {
+  border-color: var(--hairline-strong);
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-quick-preset.is-compose svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.command-board-quick-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 4px 4px 4px var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--control-field);
+}
+
+.command-board-quick-composer:focus-within {
+  border-color: var(--hairline-strong);
+}
+
+.command-board-quick-input {
+  field-sizing: content;
+  min-height: calc(1.45em + 2px);
+  max-height: calc(2 * 1.45em + 2px);
+  padding: 3px 0 0;
+  overflow-y: auto;
+}
+
+.command-board-quick-send {
+  width: 24px;
+  height: 24px;
+}
+
+.command-board-quick-send svg {
+  width: 12px;
+  height: 12px;
+}
+
+@keyframes command-board-quick-tray-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes command-board-quick-tray-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-board-quick-tray {
+    transform: none !important;
+    animation-name: command-board-fade-in !important;
+    animation-duration: var(--duration-fast) !important;
+    animation-timing-function: ease !important;
+    animation-fill-mode: both !important;
+  }
+
+  .command-board-quick-tray.is-closing {
+    animation-name: command-board-fade-out !important;
+    animation-fill-mode: forwards !important;
+  }
 }
 
 /* ── 사령관별 가로 스윔레인 (보기 2 · sticky 헤더 상단 누출 수정) ── */
