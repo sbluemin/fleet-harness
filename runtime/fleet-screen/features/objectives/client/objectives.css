@@ -1,5 +1,13 @@
 /* 목표·임무 팝업과 폰이 공유하는 목표 상세. 색은 토큰만 쓴다. */
 
+/* 반경 — 공용 어휘(theme.css)와 값이 다른 이 파일의 반경을 역할 이름으로 모은다. 값은 원래 리터럴 그대로다.
+   --radius-xs는 모바일에서 커지므로(6→8) 데스크톱 값이 같아도 여기서 빌리지 않는다. */
+:root {
+  --objectives-radius-mini: 4px; /* 첨부 수 꼬리표·15px 체크 상자 */
+  --objectives-radius-glyph: 6px;
+  --objectives-radius-add-row: 8px;
+}
+
 /* 탭 칸 — 사이드바 폭을 그대로 채운다(폭 상한이 없다). 첫 묶음은 탭 바 밑선이 갈라 주므로 머리선을 겹쳐 긋지 않는다. */
 .objectives-tab-body { padding-top: 4px; }
 .objectives-tab-body > .objectives-group:first-child { padding-top: 0; }
@@ -46,7 +54,7 @@
   background: transparent;
   border: 1px solid transparent;
   color: var(--text-tertiary);
-  border-radius: 6px;
+  border-radius: var(--objectives-radius-glyph);
   width: 22px;
   height: 22px;
   display: inline-grid;
@@ -134,7 +142,7 @@ button.objectives-row.objectives-acc-hd { color: var(--text-secondary); }
 .objectives-record-head { color: var(--text-primary); font-weight: var(--weight-medium); }
 .objectives-record-line { color: var(--text-secondary); }
 /* 빈 추가 행은 편집 전의 동작 면이다. 입력 중에는 면을 바꾸지 않고 기존 필드 포커스를 유지한다. */
-.objectives-row.objectives-mission-add { min-height: 40px; border-radius: 8px; }
+.objectives-row.objectives-mission-add { min-height: 40px; border-radius: var(--objectives-radius-add-row); }
 .objectives-row.objectives-mission-add:hover:not(:focus-within):has(input:placeholder-shown:not(:disabled):not([readonly])) { background: var(--wash-hover); }
 .objectives-row.objectives-mission-add::before { display: none; }
 .objectives-mission-add input { flex: 1; min-width: 0; background: transparent; border: 0; color: var(--text-primary); font: inherit; font-size: var(--t-sm); padding: 0; outline: none; }
@@ -385,7 +393,7 @@ html[data-window-drag="true"] .objectives-cal { -webkit-app-region: no-drag; }
 .objectives-att-open:hover, .objectives-att-open:focus-visible { border-color: var(--brass); outline: none; }
 .objectives-att-thumb.is-sending .objectives-att-open { cursor: progress; }
 .objectives-att-open img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.objectives-att-n { position: absolute; left: 4px; bottom: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; background: color-mix(in oklch, var(--ink-abyss) 72%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-2xs); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
+.objectives-att-n { position: absolute; left: 4px; bottom: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--objectives-radius-mini); background: color-mix(in oklch, var(--ink-abyss) 72%, transparent); color: var(--text-primary); font-family: var(--font-ui); font-size: var(--t-2xs); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; pointer-events: none; }
 .objectives-att-x { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--surface-rim-strong); border-radius: 50%; background: var(--surface-panel); color: var(--text-secondary); cursor: pointer; opacity: 0; transition: opacity var(--duration-fast); }
 .objectives-att-x svg { width: 10px; height: 10px; }
 .objectives-att-thumb:hover .objectives-att-x, .objectives-att-x:focus-visible { opacity: 1; }
@@ -525,7 +533,7 @@ del.objectives-proposal-text.is-old { color: var(--text-tertiary); }
 .objectives-handed-followup .objectives-followup-list { padding: 0; }
 .objectives-handed-followup .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
 /* 선택은 네모 체크상자 — 둥근 완료 체크와 모양을 구별한다. */
-.objectives-followup-sel { appearance: none; -webkit-appearance: none; margin: 2px 0 0; width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--text-tertiary); background: transparent; cursor: pointer; display: grid; place-items: center; flex: none; padding: 0; }
+.objectives-followup-sel { appearance: none; -webkit-appearance: none; margin: 2px 0 0; width: 15px; height: 15px; border-radius: var(--objectives-radius-mini); border: 1.5px solid var(--text-tertiary); background: transparent; cursor: pointer; display: grid; place-items: center; flex: none; padding: 0; }
 .objectives-followup-sel:checked { background: var(--aurora); border-color: var(--aurora); }
 .objectives-followup-sel:checked::after { content: ""; width: 7px; height: 4px; border: 1.8px solid var(--text-on-brass); border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
 .objectives-followup-sel:focus-visible { box-shadow: var(--focus-face); }

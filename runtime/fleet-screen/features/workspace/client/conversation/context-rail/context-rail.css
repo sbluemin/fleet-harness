@@ -1,6 +1,11 @@
 /* 컨텍스트 창 — 채팅 우측 위(머리 아래)에 뜨는 아바타 링. 폭으로 단계를 나누지 않고 본문을 밀지 않는다.
    범주 채움은 상태 채널이 아니다. 테마 토큰(--context-cat-*)이 종류를 말한다. */
 
+/* 칩 유리 흐림 — 칩은 더 월드 서랍·태스크포스 시트에도 서므로 .conversation-main이 아니라 :root에 둔다. 값은 원래 리터럴 그대로다. */
+:root {
+  --context-rail-chip-backdrop: blur(10px);
+}
+
 .conversation-main {
   --context-rail-chip-width: 58px;
   position: relative;
@@ -271,7 +276,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   border: 1px solid var(--hairline);
   border-radius: 14px;
   background: color-mix(in oklch, var(--surface-capsule) 86%, transparent);
-  backdrop-filter: blur(10px);
+  backdrop-filter: var(--context-rail-chip-backdrop);
   color: var(--text-primary);
   font: inherit;
   line-height: 1.2;
