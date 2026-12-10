@@ -395,6 +395,9 @@ export function AddHostDialog({
                 className="add-host-body add-host-field"
                 onSubmit={(event) => { event.preventDefault(); submitValue(link); }}
               >
+                {manage === null ? (
+                  <p className="add-host-lede">{t("chrome.hosts.addLede")}</p>
+                ) : null}
                 <label className="add-host-label" htmlFor={linkInputId}>
                   {t("settings.remote.hosts.addLabel")}
                 </label>

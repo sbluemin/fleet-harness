@@ -326,6 +326,7 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     expect(card.querySelector(".add-host-choices")).toBeNull();
     expect(card.querySelector(".add-host-back")).toBeNull();
     expect(card.querySelector(".add-host-title")?.textContent).toBe("콘솔 추가");
+    expect(card.querySelector(".add-host-lede")).toBeNull();
     expect(card.querySelector("textarea")).not.toBeNull();
     expect(card.querySelector(".add-host-managed-row")).toBeNull();
 
@@ -333,6 +334,28 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     const emptyAlert = card.querySelector<HTMLElement>('.add-host-error[role="alert"]');
     expect(emptyAlert).not.toBeNull();
     expect(emptyAlert?.textContent).toBe("");
+
+    act(() => { activeHandle!.unmount(); activeHandle = null; });
+    closeAddServerModal();
+
+    // 1b) Web runtime (manage === null) restores chrome.hosts.addLede on the link screen
+    const connWeb = createFakeServerConnection({ id: "srv-home", kind: "home", label: "Home", onRequest: bootOk });
+    const webBundle = createFakeScreenSlots({
+      connections: [connWeb],
+      home: connWeb,
+      withManage: false,
+      layout: "wide",
+      routeBase: "",
+      storageInitial: { "fleet-console.locale": "ko" },
+    });
+
+    act(() => { activeHandle = mountScreen(root, webBundle.slots); });
+    await flushUi();
+    act(() => { openAddServerModal(); });
+    await flushUi();
+
+    const webCard = document.body.querySelector<HTMLElement>(".add-host-card")!;
+    expect(webCard.querySelector(".add-host-lede")?.textContent).toContain("브라우저는 인증서를 대조할 수 없어서 Fleet Console 앱에서만 열려요.");
 
     act(() => { activeHandle!.unmount(); activeHandle = null; });
     closeAddServerModal();
