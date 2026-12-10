@@ -483,7 +483,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                     onOpenTrophyHall(null, null);
                   }}
                 >
-                  <WorldIcon name="trophy" size={12} tone="amber" />
+                  <WorldIcon name="trophy" size={12} tone="brass" />
                   <span>{t("theWorld.mailbox.openTrophyHallBtn")}</span>
                 </button>
               ) : null}
@@ -672,7 +672,7 @@ export const WorldMailbox = memo(function WorldMailbox({
                                   onOpenTrophyHall(item.commodoreId ?? null, null);
                                 }}
                               >
-                                <WorldIcon name="trophy" size={12} tone="amber" />
+                                <WorldIcon name="trophy" size={12} tone="brass" />
                                 <span>{t("theWorld.deliverables.openTrophyHallShort")}</span>
                               </button>
                             ) : null}

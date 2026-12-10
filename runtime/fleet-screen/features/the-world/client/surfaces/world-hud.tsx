@@ -672,7 +672,7 @@ export const WorldHud = memo(function WorldHud({
                 handleOpenMailbox();
               }}
             >
-              <WorldIcon name="mail" size={14} tone={store.mailboxOpen ? "amber" : "teal"} />
+              <WorldIcon name="mail" size={14} tone={store.mailboxOpen ? "brass" : "teal"} />
               <span>{t("theWorld.hud.mailboxShortLabel")}</span>
               {effectiveUnreadNewsMail > 0 ? (
                 <span className="the-world-hud-badge is-unread" data-mailbox-hud="unread">
@@ -698,7 +698,7 @@ export const WorldHud = memo(function WorldHud({
                 toggleOverviewMode();
               }}
             >
-              <WorldIcon name={store.overviewMode ? "sparkle" : "mapOverview"} size={14} tone={store.overviewMode ? "amber" : "moss"} />
+              <WorldIcon name={store.overviewMode ? "sparkle" : "mapOverview"} size={14} tone={store.overviewMode ? "brass" : "moss"} />
               <span>{t("theWorld.hud.overviewLabel")}</span>
             </button>
 
@@ -719,7 +719,7 @@ export const WorldHud = memo(function WorldHud({
                 setToolsMenuOpen(next);
               }}
             >
-              <WorldIcon name="settings" size={14} tone={toolsOpen || envOpen ? "amber" : "cerulean"} />
+              <WorldIcon name="settings" size={14} tone={toolsOpen || envOpen ? "brass" : "cerulean"} />
               <span>{t("theWorld.hud.toolsLabel")}</span>
               <span className="the-world-tools-caret" aria-hidden="true">{toolsOpen ? "▴" : "▾"}</span>
             </button>
@@ -740,7 +740,7 @@ export const WorldHud = memo(function WorldHud({
                 onToggleControlsGuide?.();
               }}
             >
-              <WorldIcon name="question" size={14} tone={controlsGuideOpen ? "amber" : "cerulean"} />
+              <WorldIcon name="question" size={14} tone={controlsGuideOpen ? "brass" : "cerulean"} />
               <kbd className="the-world-keycap">?</kbd>
             </button>
 
@@ -759,7 +759,7 @@ export const WorldHud = memo(function WorldHud({
                   setDebugPopoverOpen(next);
                 }}
               >
-                <WorldIcon name="tool" size={14} tone={debugOpen ? "amber" : "cerulean"} />
+                <WorldIcon name="tool" size={14} tone={debugOpen ? "brass" : "cerulean"} />
               </button>
             ) : null}
           </div>
@@ -777,7 +777,7 @@ export const WorldHud = memo(function WorldHud({
             <div className="the-world-crest" aria-hidden="true" />
             <header className="the-world-debug-head">
               <span className="the-world-debug-title">
-                <WorldIcon name="settings" size={13} tone="amber" />
+                <WorldIcon name="settings" size={13} tone="brass" />
                 <span>{t("theWorld.hud.toolsLabel")}</span>
               </span>
               <button

@@ -8,15 +8,16 @@
 
 .the-world-th-root,
 .the-world-th-preview-backdrop {
-  --th-glass: var(--world-read-glass, var(--surface-panel));
+  --th-glass: var(--world-read-glass, var(--dialog-face));
   --th-glass-strong: var(--world-read-glass-strong, var(--dialog-face));
-  --th-glass-sub: var(--world-read-glass-sub, var(--surface-panel));
-  --th-card: var(--world-read-card, var(--surface-panel-raised));
+  --th-glass-sub: var(--world-read-glass-sub, var(--control-rest));
+  --th-card: var(--world-read-card, var(--control-rest));
   --th-card-hover: var(--world-read-card-hover, var(--control-rest-hover));
   --th-field: var(--world-read-field, var(--control-field));
   --th-chip: var(--world-glass-chip, var(--world-read-chip, var(--control-rest)));
   --th-chip-hover: var(--world-glass-chip-hover, var(--world-read-chip-hover, var(--control-rest-hover)));
   --th-chip-shadow: var(--world-glass-chip-shadow, none);
+  --th-active-shadow: var(--world-glass-chip-active-shadow, var(--th-chip-shadow));
   --th-pill-meta: var(--world-glass-pill-meta, var(--world-read-chip, var(--control-rest)));
   --th-pill-meta-border: var(--world-glass-pill-meta-border, var(--world-read-border-subtle, var(--hairline)));
   --th-border: var(--world-read-border, var(--hairline-strong));
@@ -451,7 +452,7 @@
 
 .the-world-th-btn:hover:not(:disabled) {
   background: var(--th-chip-hover);
-  border-color: color-mix(in oklab, var(--warn) 48%, var(--th-border));
+  border-color: var(--th-active-border);
 }
 
 .the-world-th-btn:disabled {
@@ -462,27 +463,27 @@
 .the-world-th-btn.is-primary {
   background: var(--th-active);
   border-color: var(--th-active-border);
-  box-shadow: var(--th-chip-shadow);
+  box-shadow: var(--th-active-shadow);
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
 
 .the-world-th-btn.is-primary:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--warn) 24%, var(--th-card-hover));
-  border-color: color-mix(in oklab, var(--warn) 64%, var(--th-border));
+  background: var(--th-card-hover);
+  border-color: var(--th-active-border);
 }
 
 .the-world-th-btn.is-accent {
-  background: color-mix(in oklab, var(--warn) 18%, var(--th-card));
-  border-color: color-mix(in oklab, var(--warn) 52%, var(--th-border));
-  box-shadow: var(--th-chip-shadow);
+  background: var(--th-active);
+  border-color: var(--th-active-border);
+  box-shadow: var(--th-active-shadow);
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
 
 .the-world-th-btn.is-accent:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--warn) 24%, var(--th-card-hover));
-  border-color: color-mix(in oklab, var(--warn) 62%, var(--th-border));
+  background: var(--th-card-hover);
+  border-color: var(--th-active-border);
 }
 
 .the-world-th-btn.is-danger {

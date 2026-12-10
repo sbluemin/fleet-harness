@@ -10,9 +10,9 @@
 .the-world-root .the-world-drawer {
   --wdc-glass: var(--world-read-glass, var(--surface-capsule));
   --wdc-glass-strong: var(--world-read-glass-strong, var(--dialog-face));
-  --wdc-glass-sub: var(--world-read-glass-sub, var(--surface-panel));
-  --wdc-card: var(--world-read-card, var(--surface-panel));
-  --wdc-card-hover: var(--world-read-card-hover, var(--surface-panel-raised));
+  --wdc-glass-sub: var(--world-read-glass-sub, oklch(18% 0.022 258 / 60%));
+  --wdc-card: var(--world-read-card, oklch(19% 0.022 258 / 72%));
+  --wdc-card-hover: var(--world-read-card-hover, oklch(24% 0.022 258 / 82%));
   --wdc-field: var(--world-read-field, var(--control-field));
   --wdc-chip: var(--world-read-chip, var(--control-wash));
   --wdc-chip-hover: var(--world-read-chip-hover, var(--control-wash-hover));
@@ -53,15 +53,15 @@
   --wdc-glass-chip: oklch(100% 0 none / 80%);
   --wdc-glass-chip-hover: oklch(100% 0 none / 94%);
   --wdc-glass-pill: oklch(100% 0 none / 82%);
-  --wdc-glass-active-bg: color-mix(in oklch, var(--wdc-ink-strong) 10%, oklch(100% 0 none / 90%));
-  --wdc-glass-active-border: oklch(52% 0.014 250 / 42%);
+  --wdc-glass-active-bg: oklch(100% 0 none / 94%);
+  --wdc-glass-active-border: oklch(64% 0.014 248 / 46%);
   --wdc-border: oklch(66% 0.014 245 / 44%);
   --wdc-border-subtle: oklch(76% 0.012 245 / 38%);
   --wdc-highlight: oklch(100% 0 none / 92%);
   --wdc-shadow: 0 12px 30px -8px oklch(46% 0.018 235 / 12%);
   --wdc-hud-shadow: 0 6px 18px -6px oklch(46% 0.018 235 / 12%);
   --wdc-hud-sep: oklch(76% 0.012 245 / 34%);
-  --wdc-active: color-mix(in oklch, var(--wdc-ink-strong) 10%, oklch(100% 0 none / 90%));
+  --wdc-active: oklch(100% 0 none / 94%);
   --wdc-ink-strong: oklch(21% 0.018 250);
   --wdc-ink: oklch(39% 0.016 250);
   --wdc-ink-muted: oklch(50% 0.014 250);
@@ -99,8 +99,8 @@
   --wdc-glass-chip: oklch(98% 0.012 248 / 10%);
   --wdc-glass-chip-hover: oklch(98% 0.012 248 / 18%);
   --wdc-glass-pill: oklch(96% 0.014 248 / 12%);
-  --wdc-glass-active-bg: color-mix(in oklab, var(--world-night-warn, oklch(81% 0.02 84)) 20%, oklch(20% 0.024 258 / 72%));
-  --wdc-glass-active-border: color-mix(in oklab, var(--world-night-warn, oklch(81% 0.02 84)) 56%, oklch(88% 0.022 248 / 26%));
+  --wdc-glass-active-bg: oklch(98% 0.012 248 / 18%);
+  --wdc-glass-active-border: oklch(92% 0.018 248 / 38%);
   --wdc-ink-amber: var(--world-night-ink-amber, oklch(81% 0.02 74));
   --wdc-ink-teal: var(--world-night-ink-teal, oklch(79% 0.02 192));
   --wdc-ink-cerulean: var(--world-night-ink-cerulean, oklch(77% 0.02 236));
@@ -161,7 +161,7 @@
 
 .the-world-root .the-world-drawer-back-btn:hover {
   background: var(--wdc-card-hover);
-  border-color: color-mix(in oklab, var(--warn) 50%, var(--wdc-border));
+  border-color: var(--wdc-glass-active-border);
   color: var(--wdc-ink-strong);
 }
 
@@ -294,8 +294,8 @@
   --control-field: oklch(100% 0 none / 90%);
   --control-hover-fill: oklch(100% 0 none / 88%);
   --control-hover-rim: oklch(66% 0.014 245 / 44%);
-  --wash-hover: oklch(100% 0 none / 88%);
-  --wash-selected: oklch(100% 0 none / 92%);
+  --wash-hover: oklch(100% 0 none / 78%);
+  --wash-selected: oklch(100% 0 none / 94%);
   --focus-wash: oklch(100% 0 none / 82%);
   --focus-face: inset 0 0 0 100vmax oklch(100% 0 none / 80%);
   --popover-face: oklch(99.6% 0.002 240 / 92%);
@@ -1598,15 +1598,11 @@
   background: var(--world-read-card, oklch(100% 0 none / 87%));
 }
 
-/* V9: 낮 사용자 발화 버블을 맑은 화이트 크리스탈 유리 + 은은한 시맨틱 틴트로 정렬 */
+/* T1: 낮 사용자 발화 버블에서 비상태 노란(--warn) 테두리·배경을 제거하고 맑은 중립 화이트 크리스탈 유리로 정렬 */
 .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-human,
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .the-world-root[data-sky-phase="day"] .the-world-drawer .the-world-real-chat-host .group-chat-bubble.is-human.is-pending {
-  background: linear-gradient(
-    135deg,
-    color-mix(in oklab, var(--warn) 12%, oklch(100% 0 none / 94%)) 0%,
-    color-mix(in oklab, var(--warn) 7%, oklch(99.2% 0.003 240 / 92%)) 100%
-  );
-  border-color: color-mix(in oklab, var(--warn) 34%, var(--wdc-border));
+  background: oklch(100% 0 none / 94%);
+  border-color: var(--wdc-border);
   color: var(--wdc-ink-strong);
   box-shadow:
     inset 0 1px 0 var(--wdc-highlight),
@@ -1825,6 +1821,19 @@
   border-color: color-mix(in oklab, var(--launch-provider-tone, var(--wdc-ink)) 46%, var(--wdc-border));
   background: color-mix(in oklab, var(--launch-provider-tone, var(--wdc-ink)) 14%, oklch(100% 0 none / 90%));
   color: var(--launch-provider-tone, var(--wdc-ink));
+}
+
+/* V1: 노을 서랍 위험 쿼터 칩(84% 등)이 따뜻한 황혼 스모크 위에서 저대비 연분홍으로 묻히지 않도록 명도·배경 보강 */
+.the-world-root[data-sky-phase="sunset"] .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__ring:has(.quota-toolbar-summary__pct--critical) {
+  background: color-mix(in oklab, var(--coral) 18%, oklch(17% 0.024 30 / 82%));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--coral) 46%, oklch(94% 0.018 72 / 16%)),
+    inset 0 1px 0 oklch(98% 0.016 74 / 16%);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__pct--critical {
+  color: color-mix(in oklab, var(--coral-ink) 58%, var(--wdc-ink-strong));
+  font-weight: var(--weight-bold);
 }
 
 /* ── 8. 모션 축소 및 고대비 접근성 ────────────────────────────────────────── */
