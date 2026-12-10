@@ -148,8 +148,12 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   };
 
   // 문항이 하나인 질문은 배경(reason) 대신 실제 질문 문구를 한 줄에 보여 주어 빠른 선택지의 뜻을 바로 읽을 수 있게 한다.
+  // 카드를 펼쳤을 때는 카드 머리에 목표 제목이 이미 보이므로 하단 결정 바에서는 배경(reason)만 남겨 제목 중복을 없앤다.
   const singleAskText = current.kind === "ask" && current.ask?.questions.length === 1 ? current.ask.questions[0]!.text.trim() : "";
-  const title = singleAskText || (current.kind === "ask" && !current.objectiveId ? current.reason : `${current.title} · ${current.reason}`);
+  const title = singleAskText
+    || ((open || (current.kind === "ask" && !current.objectiveId)) && current.reason
+      ? current.reason
+      : `${current.title} · ${current.reason}`);
   const line = (
     <div className={`commodore-decision-line${open ? " is-open" : ""}`}>
       <span className="commodore-decision-nav">
