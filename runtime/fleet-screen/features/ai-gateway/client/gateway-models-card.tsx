@@ -1,7 +1,14 @@
 import * as React from "react";
 
+import { isLoginProvider, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { useStoreSnapshot } from "@fleet-console/ui/store";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { fetchAgentState } from "../../execution/client/agent/api.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
+import { hydrateAgentClis } from "../../execution/client/agent/store.js";
+import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
+import { disconnectQuotaProvider, logoutQuotaProvider } from "../../quota/client/provider-login.js";
+import { getQuotaApi, subscribeQuotaApi } from "../../quota/client/summary-store.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup, SettingsSegments } from "../../settings/client/preferences-context.js";
@@ -160,6 +167,7 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
   readonly busy: boolean;
 }): React.ReactElement {
   const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
+  const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
   const name = t(PROVIDER_LABEL[provider.id]);
   const kind = gatewayLoginKind(provider.id, status);
   return (
@@ -183,6 +191,8 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
             <span className="ai-gateway-login is-needed">{t("terminal.settings.aiGatewayNeedsLogin")}</span>
             <button type="button" className="ai-gateway-add-button" onClick={() => requestQuotaPanelOpen()}>{t("terminal.auth.signIn")}</button>
           </>
+        ) : kind === "in" && isLoginProvider(provider.id) && quotaApi !== null ? (
+          <OAuthSignOutControl provider={provider.id} />
         ) : (
           <span className={`ai-gateway-login${kind === "unknown" ? " is-unknown" : ""}`}>
             {kind === "unknown" ? t("terminal.settings.aiGatewayLoginChecking") : t("terminal.settings.aiGatewaySignedIn")}
@@ -190,6 +200,47 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
         )}
       </span>
     </div>
+  );
+}
+
+/** OAuth 공급자(Claude·Codex·xAI·Muse Code)의 연결 해제/로그아웃. Claude는 조회 동의만 거두고, 나머지는 Console 저장 자격을 로그아웃한다. */
+function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider }): React.ReactElement {
+  const activeServer = useOptionalActiveServerStore();
+  const activeServerRef = React.useRef(activeServer);
+  activeServerRef.current = activeServer;
+  const mountedRef = React.useRef(true);
+  React.useEffect(() => () => { mountedRef.current = false; }, []);
+  const locale = useTerminalLocale();
+  const mobile = useMobileSettingsHost() !== null;
+  const t = getT(locale, mobile);
+  const quotaT = getQuotaT(locale, mobile);
+  const [busy, setBusy] = React.useState(false);
+  const label = provider === "claude" ? quotaT("quota.disconnect.usage") : t("terminal.auth.signOut");
+  return (
+    <button
+      type="button"
+      className="ai-gateway-signout"
+      disabled={busy}
+      onClick={() => {
+        if (busy) return;
+        const origin = activeServer;
+        setBusy(true);
+        const action = provider === "claude"
+          ? disconnectQuotaProvider("claude")
+          : logoutQuotaProvider(provider);
+        void action.then((ok) => {
+          if (!ok || activeServerRef.current !== origin) return;
+          void loadSystemPromptSettings();
+          void fetchAgentState(undefined, origin).then((agentState) => {
+            if (activeServerRef.current === origin) hydrateAgentClis(agentState, origin);
+          }).catch(() => undefined);
+        }).finally(() => {
+          if (mountedRef.current) setBusy(false);
+        });
+      }}
+    >
+      {busy ? t("terminal.auth.working") : label}
+    </button>
   );
 }
 

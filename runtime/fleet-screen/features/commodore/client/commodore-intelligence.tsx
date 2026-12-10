@@ -103,10 +103,10 @@ export function ScoreBars({ t, guide, ladder, scores }: {
   );
 }
 
-/** 선택기 행 오른쪽 — 「MED부터」 배지와 막대, 점수가 하나도 없으면 「점수 없음」. */
+/** 선택기 행 오른쪽 — 「MED부터」 배지와 막대, 점수가 하나도 없으면 비워 둔다. */
 export function RowIntelligence({ t, guide, row }: { readonly t: T; readonly guide: RoleGuide; readonly row: ObjectiveLaunchVariantRow }) {
   const scores = rowScores(row);
-  if (!hasAnyScore(scores)) return <span className="commodore-intel-meta"><span className="commodore-intel-none">{t("commodore.intel.noScore")}</span></span>;
+  if (!hasAnyScore(scores)) return null;
   const ladder = rowLadder(row);
   const pick = qualifying(scores, ladder, guide.threshold);
   return (
