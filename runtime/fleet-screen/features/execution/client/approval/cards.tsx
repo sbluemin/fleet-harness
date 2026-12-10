@@ -82,7 +82,7 @@ export function ApprovalCardFrame({ titleId, glyph, title, from, life, children,
   readonly glyph: ReactNode;
   readonly title: ReactNode;
   readonly from?: string;
-  readonly life: ReactNode;
+  readonly life?: ReactNode;
   readonly children: ReactNode;
   readonly replaced?: boolean;
 }) {
@@ -95,7 +95,7 @@ export function ApprovalCardFrame({ titleId, glyph, title, from, life, children,
           <span className="approval-card-title" id={titleId}>{title}</span>
           {from ? <span className="approval-card-from">{from}</span> : null}
         </span>
-        {life}
+        {life ?? null}
       </div>
       {children}
       {replaced ? <p className="approval-replaced">{t("approval.replaced")}</p> : null}
@@ -111,13 +111,13 @@ export function ApprovalActions({ pending, error, primary, primaryLabel, seconda
   readonly secondaryLabel: string;
   readonly onPrimary: () => void;
   readonly onSecondary: () => void;
-  readonly effect: string;
+  readonly effect?: string;
 }) {
   const t = useT();
   return (
     <>
       <div className="approval-actions">
-        <p className="approval-effect">{effect}</p>
+        {effect ? <p className="approval-effect">{effect}</p> : null}
         <span className="approval-action-btns">
           <button type="button" className="approval-btn" disabled={pending} onClick={onSecondary}>{secondaryLabel}</button>
           <button type="button" className={`approval-btn${primary ? " is-primary" : ""}`} disabled={pending} onClick={onPrimary}>{primaryLabel}</button>
