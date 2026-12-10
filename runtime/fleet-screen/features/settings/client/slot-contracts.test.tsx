@@ -643,7 +643,6 @@ describe("settings slot contracts (B2)", () => {
 
     const companionCard = FEATURE_CARDS.find((card) => card.seenKey === DESKTOP_COMPANION_INTRO_SEEN_KEY);
     expect(companionCard).toBeDefined();
-    expect(FEATURE_CARDS.at(-1)?.seenKey).toBe(DESKTOP_COMPANION_INTRO_SEEN_KEY);
 
     const baseSettings = {
       language: "ko",

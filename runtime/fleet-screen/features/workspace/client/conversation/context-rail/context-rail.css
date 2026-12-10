@@ -394,6 +394,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-chip.is-extra[aria-pressed="true"]:hover,
 .context-rail-chip.is-extra[aria-pressed="true"]:focus-visible {
   border-color: var(--context-rail-accent);
+  background: color-mix(in oklch, var(--context-rail-accent) 12%, var(--surface-capsule));
   color: var(--context-rail-accent);
 }
 .context-rail-extra-badge {

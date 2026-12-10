@@ -476,7 +476,7 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
 });
 
 describe("commodore objective panel turn separation (Stage 1 retroactive + Stage 2 metadata)", () => {
-  it("separates wake and panel-input turns into objective timelines, emits decision-only main alerts, and preserves main mentions & multi-objective cross-links", () => {
+  it("separates wake and panel-input turns into objective timelines, emits decision-only main alerts, and preserves main mentions without cross-link noise", () => {
     const t = getT("ko");
     const objectives = [
       { id: "o1", title: "결제 재시도 정책 정리", done: null, removed: null, commenced: true, running: true, awaitingReview: true, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
@@ -502,7 +502,7 @@ describe("commodore objective panel turn separation (Stage 1 retroactive + Stage
       { seq: 12, at: 3_050, kind: "tool", name: "objective_review", ok: true, action: "hand_to_person", objectiveId: "o1", summary: "기준 2건 승인 여부를 골라 주세요" },
       { seq: 13, at: 3_100, kind: "text", text: "남은 기준 두 개는 네가 정해 줘야 해." },
       { seq: 14, at: 3_150, kind: "result", outcome: "ok" },
-      // 4) 다중 목표 동시 깨움(단일 threadObjectiveId 없음) — o1·o3 양쪽 표시 + 상호 링크
+      // 4) 다중 목표 동시 깨움(단일 threadObjectiveId 없음) — o1·o3 양쪽 표시, cross-link 문구 0건
       { seq: 15, at: 4_000, kind: "wake", reasons: ["status:2"], source: "wake" },
       { seq: 16, at: 4_010, kind: "wake-scope", woke: [{ id: "o1", codes: ["status"] }, { id: "o3", codes: ["status"] }], source: "wake" },
       { seq: 17, at: 4_100, kind: "text", text: "두 목표가 같은 설정 저장소를 써서 순서를 맞췄어.", source: "wake" },
@@ -551,12 +551,13 @@ describe("commodore objective panel turn separation (Stage 1 retroactive + Stage
     expect(o2.boardActions.map((entry) => entry.id)).toEqual(["c7"]);
     expect(computeObjectiveUnread(o2, 0, false)).toEqual({ decisionCount: 0, hasProgressUpdate: true });
 
-    // o1: review 결정 필요 보고 + 다중 깨움 상호 링크(o3) + 패널 입력(c19) 및 답(c21)
+    // o1: review 결정 필요 보고 + 다중 깨움 본문(cross-link 없음) + 패널 입력(c19) 및 답(c21)
     const o1 = split.byObjective.get("o1")!;
     expect(o1.items.some((item) => item.kind === "reply" && item.seq === 13 && item.needsDecision === true)).toBe(true);
-    expect(o1.items.some((item) => item.kind === "cross-link" && item.targetObjectiveId === "o3")).toBe(true);
+    expect(o1.items.some((item) => item.kind === "reply" && item.seq === 17)).toBe(true);
     expect(o1.items.some((item) => item.kind === "human" && item.seq === 19)).toBe(true);
     expect(o1.items.some((item) => item.kind === "reply" && item.seq === 21)).toBe(true);
+    expect(o1.items.filter((item) => (item as { kind: string }).kind === "cross-link")).toEqual([]);
     expect(o1.boardActions.map((entry) => entry.id)).toEqual(["c12"]);
     expect(computeObjectiveUnread(o1, 0, false)).toEqual({ decisionCount: 1, hasProgressUpdate: true });
 
@@ -574,9 +575,10 @@ describe("commodore objective panel turn separation (Stage 1 retroactive + Stage
     const seenAlert = readSplit.mainEntries.find((entry) => entry.kind === "objective-alert");
     expect(seenAlert && seenAlert.kind === "objective-alert" ? seenAlert.seen : false).toBe(true);
 
-    // o3: 다중 깨움 상호 링크(o1) 보유
+    // o3: 다중 깨움 본문 표시, cross-link 항목 0건
     const o3 = split.byObjective.get("o3")!;
-    expect(o3.items.some((item) => item.kind === "cross-link" && item.targetObjectiveId === "o1")).toBe(true);
+    expect(o3.items.some((item) => item.kind === "reply" && item.seq === 17)).toBe(true);
+    expect(o3.items.filter((item) => (item as { kind: string }).kind === "cross-link")).toEqual([]);
 
     // 라이브 귀속: 목표 패널/깨움 턴 스트리밍은 목표로, 혼합/메인 턴 스트리밍은 메인으로 귀속한다.
     const liveToObjective = resolveCommodoreLiveAttribution(
@@ -592,6 +594,101 @@ describe("commodore objective panel turn separation (Stage 1 retroactive + Stage
       { turnId: "t-live-2", source: "mixed" },
     );
     expect(liveToMain).toEqual({ target: "main", objectiveIds: [], streamingText: "메인 답...", streamingTool: null });
+  });
+
+  it("moves objective-bound asks out of main chat into the objective timeline and deduplicates overlapping decision alerts in chronological place", () => {
+    const t = getT("ko");
+    const objectives = [
+      { id: "o1", title: "결제 재시도 정책 정리", done: null, removed: null, commenced: true, running: true, awaitingReview: true, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
+      { id: "o2", title: "문서 역링크 점검", done: null, removed: null, commenced: true, running: true, awaitingReview: false, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
+    ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+    const transcript: CommodoreTranscriptEntry[] = [
+      // 1) 다중 목표 깨움: o1(review) + o2(stalled) -> o1·o2 결정 알림 후보
+      { seq: 1, at: 1_000, kind: "wake", reasons: ["review:1", "stalled:1"], source: "wake" },
+      { seq: 2, at: 1_010, kind: "wake-scope", woke: [{ id: "o1", codes: ["review"] }, { id: "o2", codes: ["stalled"] }], source: "wake" },
+      { seq: 3, at: 1_050, kind: "text", text: "결제 정책 검토와 문서 점검 정체를 확인해 주세요.", source: "wake" },
+      { seq: 4, at: 1_080, kind: "result", outcome: "ok", source: "wake" },
+      // 2) 메인 대화
+      { seq: 5, at: 2_000, kind: "message", text: "지금 상황 알려 줘" },
+      { seq: 6, at: 2_050, kind: "wake", reasons: ["message"], turnId: "t-human-1", source: "human" },
+      { seq: 7, at: 2_100, kind: "text", text: "정리 중이고 결제 정책은 확인이 필요해.", turnId: "t-human-1", source: "human" },
+      // 같은 사람 턴 안에서 o1에 매인 확인 질문(ask) 발생 -> 메인에서 빼고 o1 타임라인으로 이동, o1 중복 알림은 이 시점 1줄로 병합
+      {
+        seq: 8,
+        at: 2_150,
+        kind: "ask",
+        askId: "ask-o1",
+        objective: { id: "o1", title: "결제 재시도 정책 정리" },
+        reason: "재시도 상한을 확정해야 합니다",
+        questions: [{ text: "최대 재시도 횟수는?", options: ["3회", "5회"], multiSelect: false }],
+        turnId: "t-human-1",
+        source: "human",
+      },
+      // 목표 없는 사령관 일반 확인 질문 -> 메인 채팅에 그대로 유지
+      {
+        seq: 9,
+        at: 2_200,
+        kind: "ask",
+        askId: "ask-general",
+        reason: "전체 브리핑 주기를 정할까요?",
+        questions: [{ text: "알림 주기", options: ["매일", "매주"], multiSelect: false }],
+        turnId: "t-human-1",
+        source: "human",
+      },
+      { seq: 10, at: 2_250, kind: "result", outcome: "ok", turnId: "t-human-1", source: "human" },
+      // 3) o1 확인 질문에 답함 -> o1 타임라인으로 이동
+      {
+        seq: 11,
+        at: 3_000,
+        kind: "ask-answered",
+        askId: "ask-o1",
+        answers: [{ question: "최대 재시도 횟수는?", selected: ["3회"], text: "" }],
+      },
+      // 4) 후속 메인 메시지
+      { seq: 12, at: 4_000, kind: "message", text: "고마워, 계속 진행해 줘" },
+      { seq: 13, at: 4_050, kind: "wake", reasons: ["message"], turnId: "t-human-2", source: "human" },
+      { seq: 14, at: 4_100, kind: "text", text: "바로 이어갈게.", turnId: "t-human-2", source: "human" },
+      { seq: 15, at: 4_150, kind: "result", outcome: "ok", turnId: "t-human-2", source: "human" },
+    ];
+
+    const split = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId: "c1",
+      entries: transcript,
+      live: [],
+      objectives,
+      name: "도리",
+    });
+
+    // 메인 채팅 흐름:
+    // - at 1_000: o2만 남은 결정 알림 1줄(alert:1) — o1은 later alert:8로 병합되어 중복 0건
+    // - at 2_000 / 2_100: 사람 메시지와 사령관 답
+    // - at 2_150: o1의 ask는 메인에서 빠지고 실제 발생 자리(c7 뒤, c9 앞)에 1줄 알림(alert:8)만 표시
+    // - at 2_200: 목표 없는 일반 ask(c9)는 메인 유지
+    // - at 4_000 / 4_100: 후속 메인 대화
+    expect(split.mainEntries.map((entry) => `${entry.kind}:${entry.id}`)).toEqual([
+      "objective-alert:alert:1",
+      "message:c5",
+      "message:c7",
+      "objective-alert:alert:8",
+      "board-action:c9",
+      "message:c12",
+      "message:c14",
+    ]);
+
+    const mainAlerts = split.mainEntries.filter(
+      (entry): entry is Extract<(typeof split.mainEntries)[number], { kind: "objective-alert" }> => entry.kind === "objective-alert",
+    );
+    expect(mainAlerts.map((item) => ({ id: item.id, objectiveIds: item.objectiveIds, title: item.title, at: item.at }))).toEqual([
+      { id: "alert:1", objectiveIds: ["o2"], title: "문서 역링크 점검", at: 1_050 },
+      { id: "alert:8", objectiveIds: ["o1"], title: "결제 재시도 정책 정리", at: 2_150 },
+    ]);
+
+    // o1 타임라인에 이동된 확인 질문(needsDecision: true)과 답변(human)이 모두 들어간다.
+    const o1 = split.byObjective.get("o1")!;
+    expect(o1.items.some((item) => item.kind === "reply" && item.seq === 8 && item.needsDecision === true && item.text.includes("재시도 상한을 확정해야 합니다"))).toBe(true);
+    expect(o1.items.some((item) => item.kind === "human" && item.seq === 11 && item.text.includes("3회"))).toBe(true);
   });
 
   it("routes post-steer main-chat output back to main when a panel turn clears threadObjectiveId", () => {
