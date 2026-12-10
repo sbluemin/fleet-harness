@@ -344,14 +344,19 @@
   color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   transition: color var(--duration-slow) var(--ease-soft);
 }
-/* 좌측 행만 목록의 오른쪽 안여백까지 쓴다. 기본에는 늘어난 20px를 그대로 남겨
-   제목과 링의 자리를 보존하고, 가리킬 때만 그 여백에서 세 단추를 펼친다. */
+/* 좌측 행만 목록의 오른쪽 안여백까지 쓴다. 평시에는 호버 글리프 자리를 비워 두지 않고
+   제목 폭으로 회수하며, 가리키거나 초점이 닿을 때만 세 단추를 펼친다. */
 .side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--compact-objective:has(.commander-row-glyphs) {
   margin-inline-end: -10px;
   padding-inline-end: 0;
 }
 .side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
   reading-flow: flex-visual;
+  gap: 0;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside:has(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) > :not(.commander-row-glyphs):not(.side-bar-cluster-row-progress):not(.side-bar-cluster-row-progress-static),
+.side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside > :not(.commander-row-glyphs):not(.side-bar-cluster-row-progress):not(.side-bar-cluster-row-progress-static) + :not(.commander-row-glyphs):not(.side-bar-cluster-row-progress):not(.side-bar-cluster-row-progress-static) {
+  margin-inline-start: 6px;
 }
 .side-bar-commander-list .side-bar-cluster-row--compact-objective :is(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) {
   order: -1;
@@ -362,12 +367,13 @@
   display: inline-flex;
   justify-content: flex-end;
   gap: var(--action-gap);
-  inline-size: 14px; /* 앞의 aside 간격 6px와 합쳐 20px */
+  inline-size: 0;
+  margin-inline-start: 0;
   overflow: clip;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: inline-size var(--duration-base) var(--ease-soft), opacity var(--duration-base) var(--ease-soft), visibility 0s var(--duration-base);
+  transition: inline-size var(--duration-base) var(--ease-soft), margin-inline-start var(--duration-base) var(--ease-soft), opacity var(--duration-base) var(--ease-soft), visibility 0s var(--duration-base);
 }
 .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyph {
   flex: 0 0 var(--action-width);
@@ -378,6 +384,9 @@
   visibility: visible;
   pointer-events: auto;
   transition-delay: 0s;
+}
+.side-bar-commander-list .side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-aside:has(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) .commander-row-glyphs {
+  margin-inline-start: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
   .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs { transition: none; }
