@@ -1496,6 +1496,66 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .commodore-decision-detail, .commodore-decision-title-chev { transition: none; }
 }
+/* 데스크톱 입력창 위 줄 가운데의 결정 줄 · 꼬리표 상세(group-chat.css `.group-chat-decision`) ─────────
+   제목을 누르면 결정 줄이 상세 카드와 같은 면·테두리를 얻어 카드의 꼬리가 되고, 카드는 그 꼬리에서 위로 자라 열린다(맞닿는 두 모서리는
+   안으로 둥글게 이어진다). 카드는 결정 줄 한가운데를 축으로 서고, 폭은 결정 줄보다 양옆으로 이음 반경만큼 넓으며 600px(줄 폭이 그보다
+   좁으면 줄 폭)까지다. 카드 바닥이 꼬리에 붙은 채 위로 드러나도록 상세 칸은 아래에서부터 채운다. 접힌 결정 줄은 지금처럼 바탕이 없다. */
+.group-chat-decision > .commodore-decision-detail {
+  contain: inline-size;
+  box-sizing: border-box;
+  width: max(calc(100% + 2 * var(--radius-md)), min(600px, calc(100cqi - 2 * clamp(16px, 4cqi, 48px))));
+}
+.group-chat-decision > .commodore-decision-detail.is-open { margin-bottom: -1px; }
+.group-chat-decision .commodore-decision-detail-in { display: flex; flex-direction: column; justify-content: flex-end; padding-inline: 0; }
+.group-chat-decision .commodore-decision-card { flex: none; margin-bottom: 0; transition: opacity var(--duration-base) var(--ease-glide), transform var(--duration-slow) var(--ease-glide); }
+.group-chat-decision .commodore-decision-detail.is-open .commodore-decision-card { animation: commodore-decision-tag-in var(--duration-slow) var(--ease-glide) backwards; }
+.group-chat-decision .commodore-decision-detail:not(.is-open) .commodore-decision-card { opacity: 0; transform: translateY(8px); }
+@keyframes commodore-decision-tag-in { from { opacity: 0; transform: translateY(8px); } }
+.group-chat-decision > .commodore-decision-line {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  padding-inline: 10px;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  transition: background-color var(--duration-base) var(--ease-glide), box-shadow var(--duration-base) var(--ease-glide);
+}
+.group-chat-decision > .commodore-decision-line.is-open {
+  background-color: var(--surface-panel);
+  box-shadow: inset 1px 0 var(--hairline), inset -1px 0 var(--hairline), inset 0 -1px var(--hairline);
+}
+/* 꼬리와 카드 바닥이 만나는 두 안쪽 모서리 — 카드 바닥 테두리에서 꼬리 옆 테두리로 이어지는 사분원이다. 원 밖은 면 색으로 카드 바닥선을 덮는다. */
+.group-chat-decision > .commodore-decision-line::before,
+.group-chat-decision > .commodore-decision-line::after {
+  --join: var(--radius-md);
+  content: "";
+  position: absolute;
+  top: 0;
+  width: var(--join);
+  height: var(--join);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base) var(--ease-glide);
+}
+.group-chat-decision > .commodore-decision-line::before {
+  right: calc(100% - 1px);
+  background: radial-gradient(circle at 0 100%, transparent calc(var(--join) - 1.5px), var(--hairline) calc(var(--join) - 1px) var(--join), var(--surface-panel) calc(var(--join) + 0.5px));
+}
+.group-chat-decision > .commodore-decision-line::after {
+  left: calc(100% - 1px);
+  background: radial-gradient(circle at 100% 100%, transparent calc(var(--join) - 1.5px), var(--hairline) calc(var(--join) - 1px) var(--join), var(--surface-panel) calc(var(--join) + 0.5px));
+}
+.group-chat-decision > .commodore-decision-line.is-open::before,
+.group-chat-decision > .commodore-decision-line.is-open::after { opacity: 1; }
+/* 상세를 연 채 위로 읽어도 줄과 상세는 선다 — 상세를 펼쳐 둔 채 앞선 대화를 거슬러 읽을 수 있다. */
+:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .conversation-composer-top:has(.commodore-decision-detail.is-open) { transform: none; opacity: 1; }
+:root:not([data-view-mode="mobile"]) .group-chat[data-reading] .group-chat-dock > .conversation-composer-top:has(.commodore-decision-detail.is-open) * { pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .group-chat-decision .commodore-decision-card,
+  .group-chat-decision > .commodore-decision-line,
+  .group-chat-decision > .commodore-decision-line::before,
+  .group-chat-decision > .commodore-decision-line::after { transition: none; }
+  .group-chat-decision .commodore-decision-detail.is-open .commodore-decision-card { animation: none; }
+}
 
 /* ── 데스크톱 사령관 대화 · 입력창 위 줄 왼쪽 설정 칩 · 칩 앵커 팝오버 ─────────
    입력창 위 한 줄은 왼쪽 끝 설정 칩, 가운데 진행 줄, 오른쪽 끝 쿼터 링이다(group-chat.css `.has-start`). 입력 캡슐은 「+」 · 입력 · 보내기만 남는다.
@@ -1515,9 +1575,13 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 9px;
   border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary);
   font-family: var(--font-ui); font-size: var(--t-sm); line-height: 1.4; white-space: nowrap; cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide), padding-inline 240ms var(--ease-spring) 250ms;
 }
 .commodore-composer-chip.is-role { gap: 0; }
+/* 평상시(칩 줄에 마우스도 초점도 없을 때)는 칩이 아이콘만 남아 서로 붙는다 — 칩 안 여백과 접힌 낱말 칸의 앞 여백을 줄인다. 줄에 마우스를
+   올리거나 초점이 들면 낱말과 함께 지금 간격으로 펼쳐지고, 떠나면 낱말과 같은 박자(0.25초 뒤)로 다시 좁아진다. 슬라이드 알약은 칩 폭을 따라간다. */
+.commodore-composer-chips:not(:hover, :focus-within) .commodore-composer-chip { padding-inline: 5px; }
+.commodore-composer-chips:is(:hover, :focus-within) .commodore-composer-chip { transition-delay: 0s; }
 .commodore-composer-chip:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
 .commodore-composer-chips.is-open .commodore-composer-chip[aria-expanded="true"] { background: transparent; color: var(--text-primary); }
 .commodore-composer-chip:not(.commodore-composer-chips.is-open *)[aria-expanded="true"] { background: var(--wash-selected); color: var(--text-primary); }
@@ -1536,8 +1600,10 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   display: inline-grid; grid-template-columns: 0fr; opacity: 0;
   transition: grid-template-columns 240ms var(--ease-spring) 250ms, opacity var(--duration-fast) var(--ease-glide) 250ms;
 }
-.commodore-composer-chip-words > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; padding-left: 8px; white-space: nowrap; }
+.commodore-composer-chip-words > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; padding-left: 8px; white-space: nowrap; transition: padding-left 240ms var(--ease-spring) 250ms; }
 .commodore-composer-chips:is(:hover, :focus-within) .commodore-composer-chip-words { grid-template-columns: 1fr; opacity: 1; transition-delay: 0s; }
+.commodore-composer-chips:not(:hover, :focus-within) .commodore-composer-chip-words > span { padding-left: 0; }
+.commodore-composer-chips:is(:hover, :focus-within) .commodore-composer-chip-words > span { transition-delay: 0s; }
 .commodore-composer-chip .commodore-composer-chip-value { min-width: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--text-primary); }
 .commodore-composer-chip-value.is-off { color: var(--text-tertiary); text-decoration: line-through; }
 .commodore-composer-chip-count {
@@ -1918,7 +1984,7 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-conversation[data-settings-open="true"] .group-chat[data-reading] .group-chat-dock > .conversation-composer-top * { pointer-events: auto; }
 @media (prefers-reduced-motion: reduce) {
   /* 모델·강도 펼침은 칩 줄의 상태 선택자와 theme.css의 전역 transition-duration !important를 함께 이겨야 바로 바뀐다. */
-  .commodore-composer-chip-words { transition: none !important; }
+  .commodore-composer-chip-words, .commodore-composer-chip-words > span, .commodore-composer-chip { transition: none !important; }
   .commodore-composer-chip[data-tip]::after,
   .commodore-composer-chip-ind, .commodore-composer-chip-ind.is-placed,
   .commodore-settings-popover.is-placed, .commodore-settings-popover.is-placed .commodore-settings-popover-nub,

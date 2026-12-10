@@ -48,7 +48,10 @@ interface InboxItem {
   readonly ask?: CommodoreAsk;
 }
 
-/** 표면이 독 안에 세울 조각. 대기 항목이 있으면 `line`이 쿼터·진행 줄 자리를 차지하고, 제목을 누르면 `card`가 그 위에 펼쳐진다. */
+/**
+ * 표면이 독 안에 세울 조각. 대기 항목이 있으면 `line`이 진행 줄 자리를 차지하고, 제목을 누르면 `card`가 그 위에 펼쳐진다.
+ * 데스크톱 대화는 둘을 입력창 위 줄 가운데 칸에 함께 세워(설정 칩·쿼터 링은 양끝에 남는다) 펼친 내용이 결정 줄에서 꼬리표처럼 이어진다.
+ */
 export interface CommodoreDecisionDock {
   readonly line: ReactNode;
   /** 제목을 눌러 펼친 내용 — 입력창 위 독 흐름 안. */
@@ -148,7 +151,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const singleAskText = current.kind === "ask" && current.ask?.questions.length === 1 ? current.ask.questions[0]!.text.trim() : "";
   const title = singleAskText || (current.kind === "ask" && !current.objectiveId ? current.reason : `${current.title} · ${current.reason}`);
   const line = (
-    <div className="commodore-decision-line">
+    <div className={`commodore-decision-line${open ? " is-open" : ""}`}>
       <span className="commodore-decision-nav">
         <button type="button" disabled={items.length < 2} aria-label={t("commodore.decision.prev")} onClick={() => go(-1)}>‹</button>
         <span>{`${index + 1}/${items.length}`}</span>
