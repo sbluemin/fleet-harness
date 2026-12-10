@@ -872,6 +872,8 @@
   /* 얹히는 면은 종이 아래에서 한 칸 — 에이전트 말풍선 #f0f0f0. */
   --surface-panel-raised: var(--ink-deep);
   --surface-round-control: oklch(100% 0 0);
+  --surface-capsule: var(--surface-round-control);
+  --surface-capsule-rim: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-round-control));
   --surface-glass-strong: oklch(96.5% 0 0 / 82%);
   --surface-pillar: oklch(98.5% 0 0 / 90%);
   --surface-rim: oklch(38% 0 0 / 18%);
@@ -1313,6 +1315,8 @@
   --surface-panel: var(--m-bg);
   --surface-panel-raised: var(--m-surface);
   --surface-round-control: var(--m-surface);
+  --surface-capsule: var(--m-surface);
+  --surface-capsule-rim: var(--m-hairline-strong);
   --surface-glass-strong: var(--m-surface);
   --surface-pillar: var(--m-surface);
   --surface-rim: var(--m-hairline);
