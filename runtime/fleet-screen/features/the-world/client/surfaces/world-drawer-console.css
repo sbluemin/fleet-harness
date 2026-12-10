@@ -1289,11 +1289,6 @@
   background: var(--wdc-glass-sub);
 }
 
-.the-world-root .the-world-real-chat-host[data-rail-collapsible="true"] .mission-dock-switch,
-.the-world-root .the-world-real-chat-host .mission-dock-split[data-compact="true"] .mission-dock-switch {
-  display: none;
-}
-
 .the-world-root .the-world-real-chat-host .mission-dock-glyph-btn {
   color: var(--wdc-ink-muted);
 }

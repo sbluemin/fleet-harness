@@ -1579,7 +1579,7 @@ function WorldObjectiveConversationHost({
                       renderGraph(
                         direction,
                         <span className="the-world-mission-dock-controls">
-                          {!graphCollapsed && !isNarrowHost ? controls : null}
+                          {!graphCollapsed ? controls : null}
                           <button
                             type="button"
                             className="the-world-mission-dock-toggle"
