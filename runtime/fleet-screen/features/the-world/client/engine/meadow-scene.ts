@@ -315,9 +315,16 @@ export interface LiveWorkshopEmitter {
   readonly kind: LiveWorkshopFxKind;
 }
 
+export interface StreetlampPoleAnchor {
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+}
+
 export interface MeadowSceneHandle {
   readonly group: Group;
   readonly streetlampAnchors: readonly Vector3[];
+  readonly streetlampPoles: readonly StreetlampPoleAnchor[];
   readonly lampGroundAnchors: readonly Vector3[];
   readonly campfireGroundAnchors: readonly Vector3[];
   readonly windowGroundAnchors: readonly WindowGroundGlowAnchor[];
@@ -3972,6 +3979,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }));
   let forestAudioAnchors: { readonly x: number; readonly z: number }[] = [];
   const streetlampAnchors: Vector3[] = [];
+  const streetlampPoles: StreetlampPoleAnchor[] = [];
   const lampGroundAnchors: Vector3[] = [];
   const campfireGroundAnchors: Vector3[] = [];
   const windowGroundAnchors: WindowGroundGlowAnchor[] = [];
@@ -5529,6 +5537,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gy = getTerrainBaseHeight(lx, lz);
     if (gy < 0.05) return;
 
+    streetlampPoles.push({ x: lx, z: lz, yaw: armYaw });
     if (registerLight) {
       const worldBulbX = lx + Math.sin(armYaw) * 0.48;
       const worldBulbZ = lz + Math.cos(armYaw) * 0.48;
@@ -9489,6 +9498,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     cameraOccluders = [...staticCameraOccluders];
     cameraOccluderObjects = [...staticCameraOccluderObjects];
     streetlampAnchors.length = 0;
+    streetlampPoles.length = 0;
     for (let i = 0; i < staticStreetlampAnchors.length; i += 1) {
       streetlampAnchors.push(staticStreetlampAnchors[i]!);
     }
@@ -9993,6 +10003,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
     flowerbedPlacements.length = 0;
     streetlampAnchors.length = 0;
+    streetlampPoles.length = 0;
     lampGroundAnchors.length = 0;
     campfireGroundAnchors.length = 0;
     windowGroundAnchors.length = 0;
@@ -12301,6 +12312,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   return {
     group: root,
     streetlampAnchors,
+    streetlampPoles,
     lampGroundAnchors,
     campfireGroundAnchors,
     windowGroundAnchors,

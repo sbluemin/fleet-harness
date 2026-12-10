@@ -104,6 +104,7 @@ import {
   type SkyRingPositionOut,
   type WorkingVillageFxInput,
 } from "./living-workflow-fx.js";
+import { createChristmasDecorations } from "./christmas-decorations.js";
 import { acquireUnitGeometries, releaseUnitGeometries } from "./instanced-buckets.js";
 import { createMeadowScene, MAILBOX_POS, PARADE_BELL_POS, STARLIGHT_POND_POS } from "./meadow-scene.js";
 import {
@@ -882,6 +883,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     cameraPos: livingWorkflowCamScratch,
   };
   const villageAura = createVillageAuraController(scene, meadow.getGroundHeight);
+  const christmasDecor = createChristmasDecorations(scene, meadow.getGroundHeight);
   const fishing = createFishingController(scene);
 
   // 플레이어 + 모든 액터 발밑 배치 Soft AO 접촉 그림자 (단일 InstancedMesh 1 draw call, 점프 높이 반응)
@@ -1575,6 +1577,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     placedModels: meadow.getPlacedModelSamples(),
     activeMemoryAuras: livingWorkflowFx.getActiveMemoryAuraCount(),
     gitPulseFlags: meadow.getGitPulseFlagSummary(),
+    christmasDecorations: christmasDecor.getStats(),
     actorLod: {
       fullRigCount: lastActorLodFullCount,
       farProxyCount: lastActorLodProxyCount,
@@ -3114,6 +3117,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       camera.position,
       playerCtrl.player.flightAlt,
     );
+    christmasDecor.update(elapsed, skyLighting.nightFactor);
 
     const useBloom =
       currentGraphicsQuality !== "eco"
@@ -4521,6 +4525,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         })),
       );
       skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
+      christmasDecor.syncLayout(snapshot.villages, meadow.streetlampPoles);
       skyLighting.setWarmGlowAnchors(
         meadow.lampGroundAnchors,
         meadow.campfireGroundAnchors,
@@ -4805,6 +4810,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       currentWeather = mode;
       skyLighting.setWeather(mode);
       meadow.setWeather(mode);
+      christmasDecor.setWeather(mode);
+      markShadowDirty(2);
       director.setWeather(mode);
       fishing.setFrozenWater(mode === "snow");
       setRainAmbience(mode === "rain");
@@ -5937,6 +5944,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       livingWorkflowFx.setLandingPreview(null);
       livingWorkflowFx.dispose();
       villageAura.dispose();
+      christmasDecor.dispose();
       clearWorldPerfStats();
       director.dispose();
       playerCtrl.setCameraOccluders([]);
