@@ -21,10 +21,12 @@ import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, o
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
 import { openCommodoreConversation } from "../commodore-conversation.js";
+import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
+import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { ConfirmDialog } from "@fleet-console/ui/react";
@@ -497,10 +499,11 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
 export interface TaskforceBodyProps {
   readonly id: string;
   readonly language: "ko" | "en";
+  readonly chatWidth?: CommodoreChatWidth | undefined;
   readonly onOpenObjective?: ((commodoreId: string, objectiveId: string) => void) | undefined;
 }
 
-export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyProps) {
+export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: TaskforceBodyProps) {
   const t = taskforceT(language);
   const snapshot = useTaskforce(id); const { state, entries, judging } = snapshot;
   const commodores = useCommodoreList();
@@ -585,7 +588,7 @@ export function TaskforceBody({ id, language, onOpenObjective }: TaskforceBodyPr
       for (const imageId of attachmentIds) payloads.delete(imageId);
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div className="taskforce-conversation">{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) (onOpenObjective ?? openReferencedObjective)(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) (onOpenObjective ?? openReferencedObjective)(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
@@ -648,6 +651,11 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
   </div>;
 }
 
+function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
+  const chatWidth = useCommodoreChatWidth();
+  return <TaskforceBody id={id} language={language} chatWidth={chatWidth} />;
+}
+
 function CurrentStack() { const surface = useConversationSurface(); const id = typeof surface?.params.taskforceId === "string" ? surface.params.taskforceId : ""; const snapshot = useTaskforce(id); return <TaskforceStack members={snapshot.state?.members ?? []} judging={snapshot.judging} />; }
 const idOf = (params: Readonly<Record<string, unknown>>) => typeof params.taskforceId === "string" ? params.taskforceId : "";
 export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
@@ -657,7 +665,8 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   mark: () => <CurrentStack />,
   subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
-  render: (ctx) => <TaskforceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
+  actions: (ctx) => (idOf(ctx.params) ? <CommodoreChatWidthButton t={getCommodoreT(ctx.language)} /> : null),
+  render: (ctx) => <TaskforceSurfaceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
   // 플릿 브라우저의 주석·스크린샷은 이 TF의 공용 입력창에 붙는다 — 사령관 대화와 같은 수신함 길이다.
   sessionBrowser: (ctx) => {
     const taskforceId = idOf(ctx.params);

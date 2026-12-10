@@ -6,8 +6,8 @@ import { CaptionTipHost } from "../../workspace/client/components/caption-action
 import type { getT } from "./i18n/index.js";
 
 /**
- * 데스크톱 사령관 대화의 폭 — 대화 머리 pill 의 글리프 하나가 기본 → 적응형 → 760 을 돈다(승인 시안 2차).
- * 값은 기기별 표시 설정(`commodoreChatWidth`)이라 이 기기의 모든 사령관 대화가 함께 따른다. 설정 화면에는 서지 않는다.
+ * 데스크톱 사령관·태스크포스 대화의 폭 — 대화 머리 pill 의 글리프 하나가 기본 → 적응형 → 760 을 돈다(승인 시안 2차).
+ * 값은 기기별 표시 설정(`commodoreChatWidth`)이라 이 기기의 모든 사령관·태스크포스 대화가 함께 따른다. 설정 화면에는 서지 않는다.
  * 더 월드 서랍·컴패니언·폰은 이 글리프와 값을 쓰지 않는다 — 제 칸 폭이 곧 대화 폭이다.
  */
 

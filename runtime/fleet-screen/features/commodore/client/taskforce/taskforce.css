@@ -205,7 +205,7 @@
 :root[data-taskforce-bubble-color="on"][data-theme="light"][data-view-mode="mobile"]:not([data-mobile-scheme="light"]) .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-color: color-mix(in oklch, var(--speaker-name-ink) 25%, var(--speaker-name-face)); }
 :root[data-taskforce-bubble-color="on"][data-theme="light"][data-view-mode="mobile"][data-mobile-scheme="light"] .taskforce-conversation .group-chat-agent[data-speaker-tone] > .group-chat-agent-box > .group-chat-bubble.is-agent { border-color: var(--speaker-name-ink); }
 .taskforce-error { color: var(--coral); font-size: var(--t-sm); margin: 4px 0; }
-.taskforce-conversation { display: flex; flex: 1; height: 100%; min-width: 0; min-height: 0; container-type: inline-size; }
+.taskforce-conversation { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; min-height: 0; container: commodore-conv / inline-size; }
 .conversation-pill-surface-mark:has(> .taskforce-stack) { width: 20px; height: 20px; flex: none; }
 .conversation-pill-surface-mark > .taskforce-stack { width: 20px; height: 20px; }
 .conversation-panel-identity-mark:has(> .taskforce-stack) { width: 64px; height: 64px; background: transparent; }
