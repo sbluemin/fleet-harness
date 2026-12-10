@@ -13,7 +13,7 @@ import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/c
 import { loadBoard, objectivesApi, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
-import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
+import type { Objective, ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useClusterIndex } from "../objective-clusters.js";
@@ -82,6 +82,93 @@ export function resolveCommandBoardMove(from: CommandBoardColumnId, to: CommandB
   return MOVE_RULES[`${from}->${to}`] ?? null;
 }
 
+export interface CommandBoardMoveOption {
+  readonly to: CommandBoardColumnId;
+  readonly labelKey: CoreMessageKey;
+  readonly promptKey: CoreMessageKey;
+}
+
+/** 현재 열에서 사령관 지시로 옮길 수 있는 대상 열 목록을 보드 열 순서대로 돌려준다. */
+export function availableCommandBoardMoves(from: CommandBoardColumnId): readonly CommandBoardMoveOption[] {
+  const out: CommandBoardMoveOption[] = [];
+  for (const col of COMMAND_BOARD_COLUMNS) {
+    if (col.id === from) continue;
+    const rule = resolveCommandBoardMove(from, col.id);
+    if (rule?.allowed) out.push({ to: col.id, labelKey: rule.labelKey, promptKey: rule.promptKey });
+  }
+  return out;
+}
+
+/** 키보드 좌/우 한 칸 이동 시 인접 열을 계산한다(경계 밖이면 null). */
+export function resolveCommandBoardStepTarget(
+  from: CommandBoardColumnId,
+  direction: "prev" | "next",
+): CommandBoardColumnId | null {
+  const index = COMMAND_BOARD_COLUMNS.findIndex((col) => col.id === from);
+  if (index === -1) return null;
+  const nextIndex = direction === "next" ? index + 1 : index - 1;
+  return COMMAND_BOARD_COLUMNS[nextIndex]?.id ?? null;
+}
+
+export interface CommandBoardPendingDispatch {
+  readonly cardId: string;
+  readonly commodoreId: string;
+  readonly targetColumn: CommandBoardColumnId | null;
+  readonly baselineRevision: string;
+  readonly baselineLastResponseAt: number;
+  readonly sawCommodoreTurn: boolean;
+}
+
+/** 목표 보드 상태·리비전 변화를 판별하는 스냅샷 키(고정 타이머 대신 실제 상태 갱신까지 대기 표시를 유지). */
+export function objectiveRevisionFingerprint(item: CommandBoardCardItem): string {
+  const { objective } = item;
+  return [
+    item.column,
+    objective.boardUpdatedAt ?? item.updatedAt,
+    objective.actions?.length ?? 0,
+    objective.done?.at ?? 0,
+    objective.commander.started ? 1 : 0,
+    objective.awaitingReview ? 1 : 0,
+    item.personHolds.length,
+  ].join("|");
+}
+
+export function createPendingDispatch(
+  item: CommandBoardCardItem,
+  commodore: CommandBoardCommodore | null,
+  targetColumn: CommandBoardColumnId | null,
+): CommandBoardPendingDispatch {
+  const phase = commodore?.summary.run.phase;
+  return {
+    cardId: item.id,
+    commodoreId: item.commodoreId,
+    targetColumn,
+    baselineRevision: objectiveRevisionFingerprint(item),
+    baselineLastResponseAt: commodore?.summary.lastResponse?.at ?? 0,
+    sawCommodoreTurn: phase === "turn" || phase === "retrying",
+  };
+}
+
+/** 사령관 run.phase 또는 목표 리비전 변화를 보고 대기 상태를 갱신하거나 종료(null)한다. */
+export function reconcilePendingDispatch(
+  entry: CommandBoardPendingDispatch,
+  item: CommandBoardCardItem | undefined,
+  commodore: CommandBoardCommodore | undefined,
+): CommandBoardPendingDispatch | null {
+  if (!item) return null;
+  if (entry.targetColumn !== null && item.column === entry.targetColumn) return null;
+  if (objectiveRevisionFingerprint(item) !== entry.baselineRevision) return null;
+  const phase = commodore?.summary.run.phase;
+  if (phase === "turn" || phase === "retrying") {
+    return entry.sawCommodoreTurn ? entry : { ...entry, sawCommodoreTurn: true };
+  }
+  if (phase === "error") return null;
+  if (entry.sawCommodoreTurn) return null;
+  const lastResponseAt = commodore?.summary.lastResponse?.at ?? 0;
+  if (lastResponseAt > entry.baselineLastResponseAt) return null;
+  return entry;
+}
+
 export interface CommandBoardCommodore {
   readonly id: string;
   readonly name: string;
@@ -112,6 +199,7 @@ export interface CommandBoardCardItem {
   readonly hasSession: boolean;
   readonly needsAttention: boolean;
   readonly reviewNote: string | null;
+  readonly personHolds: readonly ObjectivePersonHold[];
   readonly activityLine: string | null;
   readonly mongleState: MongleState;
   readonly objective: Objective;
@@ -305,6 +393,7 @@ export function useCommandBoardData(hydrate = true): {
         hasSession: objective.hasSession === true || record !== null,
         needsAttention,
         reviewNote,
+        personHolds: holds,
         activityLine,
         mongleState,
         objective,

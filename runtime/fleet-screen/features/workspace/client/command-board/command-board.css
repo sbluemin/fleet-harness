@@ -598,6 +598,7 @@
 .command-board-quick-add-submit:focus-visible,
 .command-board-link-btn:focus-visible,
 .command-board-card:focus-visible,
+.command-board-card-move-btn:focus-visible,
 .command-board-dock-btn:focus-visible,
 .command-board-preset-chip:focus-visible,
 .command-board-send-btn:focus-visible,
@@ -931,6 +932,15 @@
   opacity: 0.42;
 }
 
+.command-board-card.is-move-pending {
+  border-color: var(--aurora);
+  background: color-mix(in oklch, var(--aurora-glow) 42%, var(--surface-panel));
+}
+
+.command-board-card.is-menu-open {
+  z-index: 6;
+}
+
 .command-board-card.is-done:not(.is-selected) {
   opacity: 0.8;
 }
@@ -955,9 +965,68 @@
 
 .command-board-card:hover .command-board-card-actions,
 .command-board-card:focus-visible .command-board-card-actions,
+.command-board-card.is-menu-open .command-board-card-actions,
 .command-board-card-actions:focus-within {
   opacity: 1;
   pointer-events: auto;
+}
+
+.command-board-card-move-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: none;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.command-board-card-move-btn:hover,
+.command-board-card-move-btn[aria-expanded="true"] {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-card-move-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.command-board-move-menu {
+  min-width: 210px;
+}
+
+.command-board-move-menu.is-left {
+  left: 0;
+  right: auto;
+}
+
+.command-board-move-menu-head {
+  padding: 4px var(--popover-row-inline) 2px;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.command-board-move-menu-item {
+  justify-content: flex-start;
+}
+
+.command-board-move-menu-col {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.command-board-move-menu-sub {
+  margin-left: auto;
+  padding-left: var(--space-2);
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
 }
 
 @media (hover: none) {
@@ -1308,11 +1377,125 @@
   flex: none;
 }
 
+.command-board-move-bar-target-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.command-board-move-bar-target {
+  max-width: 100%;
+}
+
 .command-board-move-bar-desc {
   margin: 0;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
   line-height: 1.4;
+}
+
+.command-board-move-bar-error {
+  padding-top: 2px;
+}
+
+/* ── personHold 제자리 사람 차례 판단 모달 (A안) ── */
+.command-board-hold-modal {
+  width: min(560px, 100%);
+  max-height: min(86vh, 720px);
+  border: 1px solid var(--warn);
+  border-radius: var(--dialog-radius);
+  background: var(--popover-face);
+  box-shadow: var(--dialog-surface-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.command-board-hold-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--hairline-column);
+}
+
+.command-board-hold-head-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.command-board-hold-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.command-board-hold-desc {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.command-board-hold-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.command-board-hold-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.command-board-hold-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-xs);
+}
+
+.command-board-hold-section-kind {
+  font-weight: var(--weight-bold);
+  color: var(--warn-ink);
+  white-space: nowrap;
+}
+
+.command-board-hold-section-reason {
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.command-board-hold-section .group-card-head,
+.command-board-hold-section .group-card-handed {
+  display: none;
+}
+
+.command-board-hold-section .objectives-handed-followup,
+.command-board-hold-section .group-card.is-decision {
+  margin: 0;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  box-shadow: none;
 }
 
 .command-board-move-bar-row {
@@ -1422,6 +1605,13 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.command-board-inspector-jumps-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .command-board-inspector-jumps .commander-row-glyphs {
@@ -1752,6 +1942,17 @@
   flex-direction: column;
   gap: var(--space-2);
   min-height: 36px;
+  padding: 2px;
+  border-radius: var(--radius-xs);
+  transition: box-shadow var(--duration-fast) ease;
+}
+
+.command-board-lane-cell.is-drop-valid {
+  box-shadow: inset 0 0 0 1.5px var(--aurora);
+}
+
+.command-board-lane-cell.is-drop-invalid {
+  box-shadow: inset 0 0 0 1.5px var(--coral);
 }
 
 .command-board-lane-dot {
@@ -2012,6 +2213,10 @@
   color: var(--text-primary);
 }
 
+.command-board-toast.is-above-bar {
+  bottom: 164px;
+}
+
 .command-board-toast.is-warn {
   border-color: var(--coral);
   color: var(--coral-ink);
@@ -2145,7 +2350,8 @@
 @media (prefers-reduced-motion: reduce) {
   .command-board-card,
   .command-board-card-actions,
-  .command-board-col {
+  .command-board-col,
+  .command-board-lane-cell {
     transition: none;
   }
 }
@@ -2164,6 +2370,7 @@
   .command-board-quick-add-submit:focus-visible,
   .command-board-link-btn:focus-visible,
   .command-board-card:focus-visible,
+  .command-board-card-move-btn:focus-visible,
   .command-board-dock-btn:focus-visible,
   .command-board-preset-chip:focus-visible,
   .command-board-send-btn:focus-visible,
