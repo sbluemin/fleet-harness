@@ -95,6 +95,14 @@ export type ObjectivePanelTimelineItem =
       readonly at: number;
       readonly targetObjectiveId: string;
       readonly targetTitle: string;
+    }
+  | {
+      readonly kind: "consult";
+      readonly id: string;
+      readonly at: number;
+      readonly role: "ask" | "reply";
+      readonly text: string;
+      readonly noAdvice?: true;
     };
 
 export interface ObjectivePanelTimeline {
@@ -152,6 +160,7 @@ interface ClassifiedTurn {
   readonly segment: TurnSegment;
   readonly source: CommodoreTurnSource;
   readonly threadObjectiveId?: string;
+  readonly steeredToMainAtSeq?: number;
   readonly objectiveIds: readonly string[];
   readonly needsDecision: boolean;
   readonly decisionObjectiveIds: readonly string[];
@@ -251,23 +260,16 @@ function classifyTurn(
   segment: TurnSegment,
   panelMessageBySeq: ReadonlyMap<number, string>,
 ): ClassifiedTurn {
-  let metaSource: CommodoreTurnSource | undefined;
-  let metaThreadObjectiveId: string | undefined;
-  let sawMixed = false;
-  let sawMidTurnMainSteer = false;
+  // 여는 메타는 wake(없으면 첫 메타 기록) 기준 — 중도 steer가 앞선 출력의 기원을 덮어쓰지 않게 한다.
+  let metaSource: CommodoreTurnSource | undefined = segment.wake?.source;
+  let metaThreadObjectiveId: string | undefined = segment.wake?.threadObjectiveId;
 
   for (const entry of segment.entries) {
-    if ("source" in entry && entry.source) {
-      if (entry.source === "mixed") sawMixed = true;
-      else if (metaSource === undefined) metaSource = entry.source;
+    if (metaSource === undefined && "source" in entry && entry.source) {
+      metaSource = entry.source;
     }
-    if ("threadObjectiveId" in entry && entry.threadObjectiveId && metaThreadObjectiveId === undefined) {
+    if (metaThreadObjectiveId === undefined && "threadObjectiveId" in entry && entry.threadObjectiveId) {
       metaThreadObjectiveId = entry.threadObjectiveId;
-    }
-    if (entry.kind === "delivered") {
-      for (const seq of entry.seqs) {
-        if (!panelMessageBySeq.has(seq)) sawMidTurnMainSteer = true;
-      }
     }
   }
 
@@ -278,19 +280,17 @@ function classifyTurn(
 
   // 2단계 메타 우선 → 1단계 소급 복원 폴백
   let source: CommodoreTurnSource;
-  if (sawMixed) {
-    source = "mixed";
-  } else if (metaSource !== undefined) {
+  if (metaSource !== undefined) {
     source = metaSource;
   } else if (segment.wake) {
-    if (hasHumanTrigger || sawMidTurnMainSteer) {
+    if (hasHumanTrigger) {
       source = hasNonHumanWakeReason ? "mixed" : "human";
     } else {
       source = "wake";
     }
   } else {
     // 페이지 경계 앞쪽 잘린 턴: 2단계 메타가 없으면 메인 유지(보수 분류)
-    source = metaThreadObjectiveId ? "human" : "human";
+    source = "human";
   }
 
   // 목표 패널 입력 턴 소급 판정: 2단계 threadObjectiveId가 없어도 직전 미소비 메시지가 모두 단일 패널 목표 것이면 그 목표로 귀속
@@ -302,6 +302,20 @@ function classifyTurn(
     && segment.leadingPendingPanelObjectiveIds.size === 1
   ) {
     threadObjectiveId = [...segment.leadingPendingPanelObjectiveIds][0];
+  }
+
+  // 중도 steer로 메인 메시지(또는 다른 목표 패널 메시지)가 주입된 첫 지점 — 이후 출력이 여는 스레드에 묶이지 않게 기록한다.
+  let steeredToMainAtSeq: number | undefined;
+  for (const entry of segment.entries) {
+    if (entry.kind !== "delivered") continue;
+    for (const seq of entry.seqs) {
+      const msgObjective = panelMessageBySeq.get(seq);
+      if (!msgObjective || (threadObjectiveId !== undefined && msgObjective !== threadObjectiveId)) {
+        steeredToMainAtSeq = entry.seq;
+        break;
+      }
+    }
+    if (steeredToMainAtSeq !== undefined) break;
   }
 
   // 귀속 목표 ID 수집
@@ -365,6 +379,7 @@ function classifyTurn(
     segment,
     source,
     ...(threadObjectiveId ? { threadObjectiveId } : {}),
+    ...(steeredToMainAtSeq !== undefined ? { steeredToMainAtSeq } : {}),
     objectiveIds,
     needsDecision,
     decisionObjectiveIds,
@@ -379,6 +394,30 @@ function isObjectivePanelTurn(turn: ClassifiedTurn): boolean {
   if (turn.threadObjectiveId) return true;
   if (turn.source === "wake" && turn.objectiveIds.length > 0) return true;
   return false;
+}
+
+/**
+ * 개별 출력 기록(`text`·`ask`)의 실제 귀속 목표 목록(`null`이면 메인 채팅).
+ * 중도 메인 `steer`로 `session.ts`가 `threadObjectiveId`를 비우거나 `source`를 `"mixed"`로 바꾼 뒤의 출력은
+ * 여는 턴의 스레드에 묶지 않고 기록 자체의 유효 귀속을 따른다.
+ */
+function resolveTurnEntryTargets(
+  turn: ClassifiedTurn,
+  entry: Extract<CommodoreTranscriptEntry, { kind: "text" | "ask" }>,
+): readonly string[] | null {
+  if (entry.source !== undefined) {
+    if (entry.source === "mixed") return null;
+    if (entry.source === "human") {
+      return entry.threadObjectiveId ? [entry.threadObjectiveId] : null;
+    }
+    if (entry.threadObjectiveId) return [entry.threadObjectiveId];
+    return turn.objectiveIds.length > 0 ? turn.objectiveIds : null;
+  }
+  if (turn.steeredToMainAtSeq !== undefined && entry.seq > turn.steeredToMainAtSeq) {
+    return null;
+  }
+  if (!isObjectivePanelTurn(turn)) return null;
+  return turn.threadObjectiveId ? [turn.threadObjectiveId] : turn.objectiveIds;
 }
 
 function summarizeDecisionTurn(t: T, turn: ClassifiedTurn): string {
@@ -456,6 +495,9 @@ export function resolveCommodoreLiveAttribution(
     if (liveMeta.threadObjectiveId) {
       return { target: "objectives", objectiveIds: [liveMeta.threadObjectiveId], streamingText, streamingTool };
     }
+    if (liveMeta.source === "human") {
+      return { target: "main", objectiveIds: [], streamingText, streamingTool };
+    }
   }
 
   // 3순위: 기록 끝의 열린 wake/wake-scope 소급 판정
@@ -464,6 +506,9 @@ export function resolveCommodoreLiveAttribution(
     const lastTurn = turns.at(-1);
     if (lastTurn && lastTurn.wake?.seq === boundary.seq) {
       const classified = classifyTurn(lastTurn, panelMessageBySeq);
+      if (classified.steeredToMainAtSeq !== undefined) {
+        return { target: "main", objectiveIds: [], streamingText, streamingTool };
+      }
       if (isObjectivePanelTurn(classified)) {
         const ids = classified.threadObjectiveId ? [classified.threadObjectiveId] : classified.objectiveIds;
         if (ids.length > 0) {
@@ -529,12 +574,11 @@ export function projectCommodoreObjectiveSplit(input: {
   // 각 askId가 목표 패널 턴에서 발생했으면, 해당 ask-answered도 그 목표로 함께 귀속한다.
   const askObjectiveMap = new Map<string, readonly string[]>();
   for (const turn of classifiedTurns) {
-    if (!isObjectivePanelTurn(turn)) continue;
-    const targets = turn.threadObjectiveId ? [turn.threadObjectiveId] : turn.objectiveIds;
     for (const entry of turn.segment.entries) {
-      if (entry.kind === "ask") {
-        askObjectiveMap.set(entry.askId, entry.objective?.id ? [entry.objective.id] : targets);
-      }
+      if (entry.kind !== "ask") continue;
+      const targets = resolveTurnEntryTargets(turn, entry);
+      if (!targets || targets.length === 0) continue;
+      askObjectiveMap.set(entry.askId, entry.objective?.id ? [entry.objective.id] : targets);
     }
   }
 
@@ -632,6 +676,66 @@ export function projectCommodoreObjectiveSplit(input: {
     }
 
     const turn = classifiedTurns[turnIdx]!;
+
+    // 중도 메인 steer의 delivered 기록은 메인 채팅 메시지 전달 표식 계산을 위해 메인에도 보존한다.
+    if (entry.kind === "delivered") {
+      if (entry.seqs.some((seq) => !panelMessageBySeq.has(seq))) {
+        mainTranscript.push(entry);
+      }
+      continue;
+    }
+
+    // 개별 text/ask는 중도 steer에 따른 유효 귀속을 우선 판정한다.
+    if (entry.kind === "text") {
+      const entryTargets = resolveTurnEntryTargets(turn, entry);
+      if (!entryTargets || entryTargets.length === 0) {
+        mainTranscript.push(entry);
+        continue;
+      }
+      if (entry.text.trim()) {
+        const entrySource = entry.source ?? turn.source;
+        for (const objectiveId of entryTargets) {
+          const bucket = bucketOf(objectiveId);
+          pushTimeIfNeeded(bucket, `t${entry.seq}`, entry.at);
+          const needsDecisionHere = entrySource === "wake" && turn.needsDecision && turn.decisionObjectiveIds.includes(objectiveId);
+          bucket.items.push({
+            kind: "reply",
+            id: `c${entry.seq}`,
+            seq: entry.seq,
+            at: entry.at,
+            text: entry.text,
+            needsDecision: needsDecisionHere,
+          });
+          bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+        }
+      }
+      continue;
+    }
+
+    if (entry.kind === "ask") {
+      const entryTargets = resolveTurnEntryTargets(turn, entry);
+      if (!entryTargets || entryTargets.length === 0) {
+        mainTranscript.push(entry);
+        continue;
+      }
+      const md = askMarkdown(t, entry, asks);
+      const askTargets = entry.objective?.id ? [entry.objective.id] : entryTargets;
+      for (const objectiveId of askTargets) {
+        const bucket = bucketOf(objectiveId);
+        pushTimeIfNeeded(bucket, `a${entry.seq}`, entry.at);
+        bucket.items.push({
+          kind: "reply",
+          id: `c${entry.seq}`,
+          seq: entry.seq,
+          at: entry.at,
+          text: md,
+          needsDecision: true,
+        });
+        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+      }
+      continue;
+    }
+
     if (!isObjectivePanelTurn(turn)) {
       mainTranscript.push(entry);
       continue;
@@ -644,8 +748,8 @@ export function projectCommodoreObjectiveSplit(input: {
       // 안 읽음 카운터 및 결정 필요 메인 1줄 알림 생성(빈/무응답 깨움은 안 읽음 점을 만들지 않음)
       if (turn.source === "wake") {
         const hasVisibleContent = turn.segment.entries.some(
-          (item) => (item.kind === "text" && item.text.trim().length > 0)
-            || item.kind === "ask"
+          (item) => (item.kind === "text" && item.text.trim().length > 0 && resolveTurnEntryTargets(turn, item) !== null)
+            || (item.kind === "ask" && resolveTurnEntryTargets(turn, item) !== null)
             || (item.kind === "tool" && item.ok !== false && item.action && item.action !== "consult_answer"),
         );
         if (hasVisibleContent) {
@@ -678,48 +782,12 @@ export function projectCommodoreObjectiveSplit(input: {
       continue;
     }
 
-    if (entry.kind === "text" && entry.text.trim()) {
-      for (const objectiveId of targetIds) {
-        const bucket = bucketOf(objectiveId);
-        pushTimeIfNeeded(bucket, `t${entry.seq}`, entry.at);
-        const needsDecisionHere = turn.source === "wake" && turn.needsDecision && turn.decisionObjectiveIds.includes(objectiveId);
-        bucket.items.push({
-          kind: "reply",
-          id: `c${entry.seq}`,
-          seq: entry.seq,
-          at: entry.at,
-          text: entry.text,
-          needsDecision: needsDecisionHere,
-        });
-        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
-      }
-      continue;
-    }
-
-    if (entry.kind === "ask") {
-      const md = askMarkdown(t, entry, asks);
-      const askTargets = entry.objective?.id ? [entry.objective.id] : targetIds;
-      for (const objectiveId of askTargets) {
-        const bucket = bucketOf(objectiveId);
-        pushTimeIfNeeded(bucket, `a${entry.seq}`, entry.at);
-        bucket.items.push({
-          kind: "reply",
-          id: `c${entry.seq}`,
-          seq: entry.seq,
-          at: entry.at,
-          text: md,
-          needsDecision: true,
-        });
-        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
-      }
-      continue;
-    }
-
     if (entry.kind === "result") {
       // 다중 목표 동시 깨움: 단일 threadObjectiveId가 없고 2개 이상 목표면 상호 링크 추가
       if (turn.source === "wake" && !turn.threadObjectiveId && targetIds.length >= 2) {
         const hasTurnContent = turn.segment.entries.some(
-          (item) => (item.kind === "text" && item.text.trim().length > 0) || item.kind === "ask",
+          (item) => (item.kind === "text" && item.text.trim().length > 0 && resolveTurnEntryTargets(turn, item) !== null)
+            || (item.kind === "ask" && resolveTurnEntryTargets(turn, item) !== null),
         );
         if (hasTurnContent) {
           for (const objectiveId of targetIds) {
@@ -820,8 +888,60 @@ export function projectCommodoreObjectiveSplit(input: {
 
   const mainWorking = liveAttribution.target === "main";
 
-  // 4) 목표별 최종 타임라인 구성 (보드의 consults가 clearedAt 이후면 포함하지 않고, boardActions는 타임라인에 누적)
-  void clearedAt;
+  // 4) 보드의 자문 기록(`objective.consults`)을 `clearedAt` 경계에 맞춰 각 목표 타임라인의 시각 자리에 합친다.
+  const seenConsultObjectives = new Set<string>();
+  for (const objective of [...objectives, ...(finished ?? [])]) {
+    if (seenConsultObjectives.has(objective.id)) continue;
+    seenConsultObjectives.add(objective.id);
+    const consultItems: Extract<ObjectivePanelTimelineItem, { kind: "consult" }>[] = [];
+    for (const consult of objective.consults ?? []) {
+      if (clearedAt === null || consult.at > clearedAt) {
+        consultItems.push({
+          kind: "consult",
+          id: `consult:${objective.id}:${consult.id}:ask`,
+          at: consult.at,
+          role: "ask",
+          text: consult.question,
+        });
+      }
+      if (!consult.reply) continue;
+      const { text, at } = consult.reply;
+      if (clearedAt !== null && at <= clearedAt) continue;
+      consultItems.push({
+        kind: "consult",
+        id: `consult:${objective.id}:${consult.id}:reply`,
+        at,
+        role: "reply",
+        text: text ?? "",
+        ...(text === null ? { noAdvice: true as const } : {}),
+      });
+    }
+    if (consultItems.length === 0) continue;
+    consultItems.sort((a, b) => a.at - b.at);
+    const bucket = bucketOf(objective.id);
+    const merged: ObjectivePanelTimelineItem[] = [];
+    let nextConsult = 0;
+    let lastTimeAt: number | null = null;
+    const appendConsult = (item: Extract<ObjectivePanelTimelineItem, { kind: "consult" }>) => {
+      if (lastTimeAt === null || Math.abs(item.at - lastTimeAt) >= PANEL_TIME_GAP_MS) {
+        merged.push({ kind: "time", id: `time:${item.id}`, at: item.at });
+        lastTimeAt = item.at;
+      }
+      merged.push(item);
+    };
+    for (const existing of bucket.items) {
+      while (nextConsult < consultItems.length && consultItems[nextConsult]!.at < existing.at) {
+        appendConsult(consultItems[nextConsult++]!);
+      }
+      if (existing.kind === "time") lastTimeAt = existing.at;
+      merged.push(existing);
+    }
+    while (nextConsult < consultItems.length) {
+      appendConsult(consultItems[nextConsult++]!);
+    }
+    bucket.items.splice(0, bucket.items.length, ...merged);
+  }
+
   const byObjective = new Map<string, ObjectivePanelTimeline>();
   for (const [objectiveId, bucket] of buckets) {
     byObjective.set(objectiveId, {

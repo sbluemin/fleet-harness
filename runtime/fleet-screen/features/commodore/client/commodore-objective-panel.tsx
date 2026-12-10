@@ -14,7 +14,7 @@ import { commanderObjectiveId } from "../../workspace/client/objective-clusters.
 import { openCommanderRowMenu } from "../../workspace/client/sidebar/commander-row-menu-store.js";
 import { SideBarClusterRow, type SideBarRowItem } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { useObjectiveTheater } from "./board.js";
-import { actionFailureWord } from "./commodore-chat.js";
+import { actionFailureWord, commodoreConsultationCutoff } from "./commodore-chat.js";
 import { revealCommodoreTurn } from "./commodore-conversation-nav.js";
 import {
   clearObjectiveHighlight,
@@ -33,7 +33,7 @@ import {
   type ObjectivePanelTimeline,
   type ObjectivePanelTimelineItem,
 } from "./commodore-objective-timeline.js";
-import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
+import { openReferencedObjective, useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { messageCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import "./commodore-objective-panel.css";
@@ -113,12 +113,13 @@ export function CommodoreObjectivePanel({
   const desktop = useViewMode().effective !== "mobile";
   const areaWidth = useConsoleAreaRect().width;
   const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
-  const { view, entries, live } = useCommodore(commodoreId);
+  const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const name = useCommodoreName(commodoreId, t);
   const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
   const panelState = useObjectivePanelState(commodoreId);
   const { sorted } = useCommanderRows(commodoreId, null);
+  const index = useCommodoreObjectiveIndex(commodoreId);
   const references = useCommodoreReferenceHost(t, commodoreId);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<PanelFilter>("all");
@@ -143,6 +144,7 @@ export function CommodoreObjectivePanel({
   const visible = desktop && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
   const turning = view?.run?.phase === "turn";
 
+  const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const split = useMemo(
     () => projectCommodoreObjectiveSplit({
       t,
@@ -151,11 +153,13 @@ export function CommodoreObjectivePanel({
       live,
       objectives: allGoals,
       asks: view?.state.asks,
+      finished: index.finished,
       name,
+      clearedAt: consultationCutoff,
       runTurn: view?.run?.turn,
       readWatermarks: panelState.readWatermarks,
     }),
-    [t, commodoreId, entries, live, allGoals, view?.state.asks, view?.run?.turn, name, panelState.readWatermarks],
+    [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, view?.run?.turn, name, consultationCutoff, panelState.readWatermarks],
   );
 
   // 드로어 모드 Escape 닫기
@@ -567,6 +571,21 @@ function ObjectiveExpandedBody({
                     <strong>{item.targetTitle}</strong>
                     {t("commodore.panel.crossLinkSuffix") ? <> <span>{t("commodore.panel.crossLinkSuffix")}</span></> : null}
                   </button>
+                );
+              case "consult":
+                return (
+                  <div key={item.id} className={`commodore-objective-panel-consult is-${item.role}`}>
+                    <span className="commodore-objective-panel-consult-label">
+                      {item.role === "ask" ? t("commodore.panel.consultAsk") : t("commodore.panel.consultReply")}
+                    </span>
+                    <div className="commodore-objective-panel-consult-body">
+                      {item.noAdvice ? (
+                        <p className="commodore-objective-panel-consult-muted">{t("commodore.panel.consultNoAdvice")}</p>
+                      ) : (
+                        <StreamedMarkdown text={item.text} streaming={false} language={language} />
+                      )}
+                    </div>
+                  </div>
                 );
               case "board-actions":
                 return null;

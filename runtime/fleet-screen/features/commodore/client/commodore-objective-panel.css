@@ -412,6 +412,40 @@
   font-weight: var(--weight-medium);
 }
 
+/* 목표별 지휘관↔사령관 자문 기록 */
+.commodore-objective-panel-consult {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel-raised, var(--surface-capsule));
+}
+.commodore-objective-panel-consult.is-ask {
+  border-left: 2px solid var(--aurora);
+}
+.commodore-objective-panel-consult-label {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-tertiary);
+}
+.commodore-objective-panel-consult-body {
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.commodore-objective-panel-consult-body p {
+  margin: 0 0 6px;
+}
+.commodore-objective-panel-consult-body p:last-child {
+  margin: 0;
+}
+.commodore-objective-panel-consult-muted {
+  color: var(--text-tertiary);
+}
+
 /* 라이브 타이핑 인디케이터 */
 .commodore-objective-panel-typing {
   display: inline-flex;

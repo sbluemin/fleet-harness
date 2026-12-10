@@ -593,4 +593,91 @@ describe("commodore objective panel turn separation (Stage 1 retroactive + Stage
     );
     expect(liveToMain).toEqual({ target: "main", objectiveIds: [], streamingText: "메인 답...", streamingTool: null });
   });
+
+  it("routes post-steer main-chat output back to main when a panel turn clears threadObjectiveId", () => {
+    const t = getT("ko");
+    const objectives = [
+      { id: "o1", title: "결제 재시도 정책 정리", done: null, removed: null, commenced: true, running: true, awaitingReview: false, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
+    ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+    const transcript: CommodoreTranscriptEntry[] = [
+      { seq: 1, at: 1_000, kind: "message", text: "패널에서 먼저 질문", threadObjectiveId: "o1" },
+      { seq: 2, at: 1_020, kind: "wake", reasons: ["message"], turnId: "t-steer-1", source: "human", threadObjectiveId: "o1" },
+      { seq: 3, at: 1_050, kind: "text", text: "패널 A 선행 답", turnId: "t-steer-1", source: "human", threadObjectiveId: "o1" },
+      { seq: 4, at: 1_080, kind: "message", text: "메인에서 중간 질문" },
+      { seq: 5, at: 1_090, kind: "delivered", seqs: [4] },
+      { seq: 6, at: 1_120, kind: "text", text: "메인 후속 답", turnId: "t-steer-1", source: "human" },
+      { seq: 7, at: 1_150, kind: "result", outcome: "ok", turnId: "t-steer-1", source: "human" },
+    ];
+
+    const split = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId: "c1",
+      entries: transcript,
+      live: [],
+      objectives,
+      name: "도리",
+    });
+
+    expect(split.mainEntries.map((entry) => `${entry.kind}:${entry.id}`)).toEqual([
+      "message:c4",
+      "message:c6",
+    ]);
+    const o1 = split.byObjective.get("o1")!;
+    expect(o1.items.filter((item) => item.kind === "human" || item.kind === "reply").map((item) => item.id)).toEqual([
+      "c1",
+      "c3",
+    ]);
+
+    const liveAfterSteer = resolveCommodoreLiveAttribution(
+      transcript.slice(0, 5),
+      [{ kind: "text-delta", text: "메인 스트리밍", turnId: "t-steer-1", source: "human" }],
+    );
+    expect(liveAfterSteer).toEqual({ target: "main", objectiveIds: [], streamingText: "메인 스트리밍", streamingTool: null });
+  });
+
+  it("projects objective consultations into each objective timeline while respecting clearedAt cutoff", () => {
+    const t = getT("ko");
+    const objectives = [
+      {
+        id: "o1",
+        title: "결제 재시도 정책 정리",
+        done: null,
+        removed: null,
+        commenced: true,
+        running: true,
+        awaitingReview: false,
+        awaitingHandoff: false,
+        stopped: false,
+        planning: false,
+        decisions: [],
+        actions: [],
+        consults: [
+          { id: "c-old", at: 500, question: "지우기 전 질문?", reply: { at: 600, text: "지우기 전 답" } },
+          { id: "c-live", at: 2_000, question: "재시도 한도를 3회로 할까요?", reply: { at: 2_100, text: "3회로 진행하세요." } },
+          { id: "c-no-advice", at: 2_500, question: "추가 확인 필요할까요?", reply: { at: 2_600, text: null } },
+        ],
+      },
+    ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+    const split = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId: "c1",
+      entries: [],
+      live: [],
+      objectives,
+      name: "도리",
+      clearedAt: 1_000,
+    });
+
+    expect(split.mainEntries).toEqual([]);
+    const o1 = split.byObjective.get("o1")!;
+    const consultItems = o1.items.filter((item) => item.kind === "consult");
+    expect(consultItems).toEqual([
+      { kind: "consult", id: "consult:o1:c-live:ask", at: 2_000, role: "ask", text: "재시도 한도를 3회로 할까요?" },
+      { kind: "consult", id: "consult:o1:c-live:reply", at: 2_100, role: "reply", text: "3회로 진행하세요." },
+      { kind: "consult", id: "consult:o1:c-no-advice:ask", at: 2_500, role: "ask", text: "추가 확인 필요할까요?" },
+      { kind: "consult", id: "consult:o1:c-no-advice:reply", at: 2_600, role: "reply", text: "", noAdvice: true },
+    ]);
+  });
 });
