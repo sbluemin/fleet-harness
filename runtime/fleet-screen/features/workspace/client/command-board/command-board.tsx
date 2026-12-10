@@ -282,7 +282,6 @@ export function CommandBoardStage() {
   const board = useCommandBoardData(true);
   const store = useCommandBoardState();
   const archive = useObjectiveArchive();
-  const activeServer = useOptionalActiveServerStore();
   const toneOf = useAvatarToneOf();
 
   const {
