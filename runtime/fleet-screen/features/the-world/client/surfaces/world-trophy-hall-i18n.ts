@@ -93,7 +93,7 @@ const KO_MESSAGES = {
   actionWarpVillage: "마을 이동",
   actionWarpVillageAria: "{name} 마을로 이동",
   actionDialogue: "대화",
-  actionDialogueAria: "{name} 사령관과 대화",
+  actionDialogueAria: "{name} 대화 열기",
   actionInspectObjective: "목표 보기",
   actionInspectObjectiveAria: "{title} 목표 상세 보기",
   actionOpenConsoleAria: "{title} 목표를 콘솔에서 열기",
