@@ -407,13 +407,13 @@ class AppGatewayTest {
         "/api/v1/x#y",
       )
       for (badPath in encodedBadPaths) {
-        assertFalse("isValidContractApiPath must reject $badPath", MultiplexedEventHub.isValidContractApiPath(badPath))
+        assertFalse("isValidContractApiPath must reject $badPath", ContractApiPathPolicy.isValidContractApiPath(badPath))
         assertEquals("Relay must reject $badPath", 404, GatewayTestClient.request(gw, "POST", "/s/${validTarget.id}$badPath", body = "{}").code)
       }
-      assertFalse(MultiplexedEventHub.isValidContractApiPath("/api/v1/has space"))
-      assertFalse(MultiplexedEventHub.isValidContractApiPath("/api/v1/has\ttab"))
-      assertFalse(MultiplexedEventHub.isValidContractApiPath("/api/v1/has\u007fdel"))
-      assertTrue(MultiplexedEventHub.isValidContractApiPath("/api/v1/items/hello%20world%3A1"))
+      assertFalse(ContractApiPathPolicy.isValidContractApiPath("/api/v1/has space"))
+      assertFalse(ContractApiPathPolicy.isValidContractApiPath("/api/v1/has\ttab"))
+      assertFalse(ContractApiPathPolicy.isValidContractApiPath("/api/v1/has\u007fdel"))
+      assertTrue(ContractApiPathPolicy.isValidContractApiPath("/api/v1/items/hello%20world%3A1"))
 
       val closedResp = GatewayTestClient.request(gw, "GET", "/s/${closedTarget.id}/api/v1/status")
       assertEquals(403, closedResp.code)
@@ -2055,30 +2055,20 @@ class AppGatewayTest {
       assertTrue(imgResp.headers.values("Content-Security-Policy").contains("sandbox"))
       assertEquals(listOf("nosniff"), imgResp.headers.values("X-Content-Type-Options"))
 
-      // EventSource on /app/v1/events with Sec-Fetch-Mode: cors + Sec-Fetch-Dest: empty succeeds (200 text/event-stream).
-      val sseSocket = GatewayTestClient.openSocket(gw)
-      try {
-        sseSocket.soTimeout = 3_000
-        val sseReq = "GET /app/v1/events HTTP/1.1\r\n" +
-          "Host: $authority\r\n" +
-          "Cookie: ${AppGateway.COOKIE_NAME}=${gw.secret}\r\n" +
-          "Accept: text/event-stream\r\n" +
-          "Sec-Fetch-Mode: cors\r\n" +
-          "Sec-Fetch-Dest: empty\r\n\r\n"
-        sseSocket.outputStream.write(sseReq.toByteArray(Charsets.ISO_8859_1))
-        sseSocket.outputStream.flush()
-        val sseResp = HttpCodec.readResponse(java.io.BufferedInputStream(sseSocket.inputStream), "GET")
-        assertEquals(200, sseResp.code)
-        assertTrue(sseResp.isEventStream)
-      } finally {
-        try { sseSocket.close() } catch (_: Exception) { }
-      }
+      // Removed multiplexed SSE route /app/v1/events returns 404 for normal requests.
+      val removedMuxResp = GatewayTestClient.request(
+        gw,
+        "GET",
+        "/app/v1/events",
+        extraHeaders = listOf(Header("Sec-Fetch-Mode", "cors"), Header("Sec-Fetch-Dest", "empty")),
+      )
+      assertEquals(404, removedMuxResp.code)
 
-      // WebSocket upgrade with Sec-Fetch-Mode: websocket passes the gate and completes 101.
+      // WebSocket upgrade for /api/v1/events/ws with Sec-Fetch-Mode: websocket passes the gate and completes 101.
       val wsSocket = GatewayTestClient.openSocket(gw)
       try {
         wsSocket.soTimeout = 3_000
-        val wsReq = "GET /s/${target.id}/api/v1/agent/ws?ticket=ok HTTP/1.1\r\n" +
+        val wsReq = "GET /s/${target.id}/api/v1/events/ws?ticket=ok HTTP/1.1\r\n" +
           "Host: $authority\r\n" +
           "Cookie: ${AppGateway.COOKIE_NAME}=${gw.secret}\r\n" +
           "Connection: Upgrade\r\n" +

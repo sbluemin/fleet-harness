@@ -63,22 +63,6 @@ export interface TransportError extends Error {
   readonly transport: "unreachable" | "pairing-needed";
 }
 
-/** One server-sent event stream as the runtime carries it. The shared part owns reconnection; this object never reconnects by itself. */
-export interface TransportEventStream {
-  /** Called once, when the stream is open. Set by the shared part right after `openEvents` returns; an open that happened before that is delivered then. */
-  onopen: (() => void) | null;
-  /**
-   * Called once, when the stream dropped or could not be opened; a failure that happened before this was set is delivered
-   * when it is set. The shared part then closes this object, asks the server why with one `GET /api/v1/contract`, and
-   * opens a new stream if the answer allows. A dropped stream that was already reported is not reported again.
-   */
-  onerror: (() => void) | null;
-  /** Listen to one named event. `data` is the event's data field, unparsed. */
-  on(event: string, listener: (data: string) => void): () => void;
-  /** Release the stream and whatever the runtime holds for it upstream. Idempotent. No callback fires after it. */
-  close(): void;
-}
-
 /**
  * A flag that outlives the document: whether the owner of the server ended this attachment (`closed`). Where a main
  * process or gateway relays, it sees the 401 that carries a reason itself, records `closed` on its own and refuses
@@ -114,8 +98,6 @@ export interface ConnectionTransport {
    * loss of session, and never concurrently.
    */
   readonly join: ((cause: JoinCause) => Promise<JoinOutcome>) | null;
-  /** Open one event stream on a contract path. Returns at once; opening and failure arrive through the returned object. */
-  openEvents(path: string): TransportEventStream;
   /**
    * Open one socket of the given kind. Ticket issue, the socket's address and the upgrade all happen inside this
    * function; `fields` is the ticket request's body as section 7.2 lists it. Resolves with the socket and the grant,

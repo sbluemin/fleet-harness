@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-history.js";
 import { DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { WebContentsView } from "electron";
 import { parkedNativeBounds } from "../src/shell-window.js";
 
@@ -341,7 +342,7 @@ describe("managed browser auth and on-demand frames", () => {
     // 집 콘솔은 http다. 가드 필터가 https만 보면 SSE에 뷰 출처가 붙지 않는다.
     const marked = created[0] as typeof created[0] & { filter: { urls: readonly string[] } | null; listener: ((details: { url: string; requestHeaders: Record<string, string>; webContentsId?: number }, callback: (response: { requestHeaders?: Record<string, string> }) => void) => void) | null };
     const headers: Record<string, string> = { [DESKTOP_BROWSER_VIEW_HEADER]: "spoofed" };
-    const delivered = deliverViewRequest(marked.filter, marked.listener, { url: `${ORIGIN}/api/v1/objectives/events`, requestHeaders: headers, webContentsId: 41 });
+    const delivered = deliverViewRequest(marked.filter, marked.listener, { url: `${ORIGIN}${EVENTS_TICKET_PATH}`, requestHeaders: headers, webContentsId: 41 });
     expect(delivered.called).toBe(true);
     expect(delivered.requestHeaders?.[DESKTOP_BROWSER_VIEW_HEADER]).toBe("view-1");
     expect(relays.some((relay) => relay.hello?.accessPath === "wsl" && relay.hello.hostLabel === "desk" && relay.hello.platform === "darwin")).toBe(true);
@@ -606,7 +607,7 @@ describe("http loopback view session guard", () => {
       "fleet_console_session_4310=own-session",
       "theme=light",
     ].join("; ");
-    const sse = `${ORIGIN}/api/v1/objectives/events`;
+    const sse = `${ORIGIN}${EVENTS_TICKET_PATH}`;
     const record: { filter: { urls: readonly string[] } | null; listener: ViewRequestListener | null } = { filter: null, listener: null };
     let atRegister: { cookie?: string; view?: string } | null = null;
     const fetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
@@ -668,7 +669,7 @@ describe("http loopback view session guard", () => {
   });
 
   it("clears the extra request guard and unmarks an ephemeral session as soon as its last view is dropped", async () => {
-    const sse = `${ORIGIN}/api/v1/objectives/events`;
+    const sse = `${ORIGIN}${EVENTS_TICKET_PATH}`;
     const record: { filter: { urls: readonly string[] } | null; listener: ViewRequestListener | null } = { filter: null, listener: null };
     const encoder = new TextEncoder();
     let sseController: ReadableStreamDefaultController<Uint8Array> | null = null;

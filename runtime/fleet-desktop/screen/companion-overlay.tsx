@@ -26,6 +26,18 @@ import {
   type CompanionWorkArea,
 } from "@fleet-console/screen/companion";
 
+import type {
+  BridgeSocketClosedEvent,
+  BridgeSocketMessageEvent,
+  BridgeSocketOpenResult,
+} from "../bridge/connections.js";
+import {
+  createBridgeSocketByteTransport,
+  DesktopSocketOpenError,
+  openBufferedBridgeSocket,
+  type BridgeSocketClientLike,
+} from "./slots/connection-transport.js";
+
 const MAX_NEARBY_ANCHORS = 32;
 
 export interface CompanionOverlayBootstrapData {
@@ -117,6 +129,15 @@ export interface CompanionOverlayBridgeApi {
     readonly setPreferences?: ((args: CompanionBehaviorPreferencesPatch) => Promise<unknown>) | undefined;
     readonly selectDisplay?: ((args: { readonly displayId: number }) => Promise<unknown>) | undefined;
   };
+  readonly connections?: {
+    readonly socketOpen: (args: {
+      readonly id: string;
+      readonly kind: "events";
+      readonly fields: Readonly<Record<string, string>>;
+    }) => Promise<BridgeSocketOpenResult>;
+    readonly socketAck: (args: { readonly socketId: string; readonly bytes: number }) => Promise<unknown>;
+    readonly socketClose: (args: { readonly socketId: string; readonly code?: number; readonly reason?: string }) => Promise<unknown>;
+  } | undefined;
   readonly on: {
     readonly companionStateChanged?: ((listener: (payload: CompanionStateChangedPayload) => void) => () => void) | undefined;
     readonly companionDisplayChanged?: ((listener: (payload: CompanionDisplayChangedPayload) => void) => () => void) | undefined;
@@ -130,6 +151,8 @@ export interface CompanionOverlayBridgeApi {
     readonly companionLayoutCommand?: ((listener: (payload: CompanionLayoutCommandPayload) => void) => () => void) | undefined;
     readonly companionPreferencesChanged?: ((listener: (payload: { readonly preferences: CompanionBehaviorPreferences; readonly batteryStillActive?: boolean }) => void) => () => void) | undefined;
     readonly companionPowerPaused?: ((listener: (payload: { readonly paused: boolean }) => void) => () => void) | undefined;
+    readonly connectionsSocketMessage?: ((listener: (payload: BridgeSocketMessageEvent) => void) => () => void) | undefined;
+    readonly connectionsSocketClosed?: ((listener: (payload: BridgeSocketClosedEvent) => void) => () => void) | undefined;
   };
 }
 
@@ -245,11 +268,44 @@ export function buildDesktopHomeRelayUrl(connectionId: string, contractPath: str
 }
 
 export function createDesktopHomeRelayTransport(
+  bridge?: Pick<CompanionOverlayBridgeApi, "connections" | "on">,
   fetchImpl: typeof globalThis.fetch = window.fetch.bind(window),
 ): CompanionHostTransport {
+  const socketClient: BridgeSocketClientLike | null =
+    bridge?.connections
+    && typeof bridge.connections.socketOpen === "function"
+    && typeof bridge.connections.socketAck === "function"
+    && typeof bridge.connections.socketClose === "function"
+    && typeof bridge.on.connectionsSocketMessage === "function"
+    && typeof bridge.on.connectionsSocketClosed === "function"
+      ? {
+          connections: {
+            socketOpen: (input) => bridge.connections!.socketOpen({
+              id: input.id,
+              kind: "events",
+              fields: input.fields,
+            }),
+            socketAck: bridge.connections.socketAck,
+            socketClose: bridge.connections.socketClose,
+          },
+          on: {
+            socketMessage: bridge.on.connectionsSocketMessage,
+            socketClosed: bridge.on.connectionsSocketClosed,
+          },
+        }
+      : null;
+  const socketTransport = socketClient ? createBridgeSocketByteTransport(socketClient) : null;
+
   return {
     request(connectionId, contractPath, init) {
       return fetchImpl(buildDesktopHomeRelayUrl(connectionId, contractPath), init);
+    },
+    async openEventsSocket(connectionId) {
+      if (!socketTransport) {
+        throw new DesktopSocketOpenError("unavailable", "companion_overlay_events_socket_unavailable");
+      }
+      const opened = await openBufferedBridgeSocket(socketTransport, connectionId, "events", {});
+      return opened.socket;
     },
   };
 }
@@ -272,7 +328,7 @@ export function mountCompanionOverlayDocument(
   options: MountCompanionOverlayDocumentOptions = {},
 ): CompanionOverlayDocumentHandle {
   const { bootstrap } = bridge;
-  const transport = options.transport ?? createDesktopHomeRelayTransport();
+  const transport = options.transport ?? createDesktopHomeRelayTransport(bridge);
   const initialTheme: "dark" | "light" = bootstrap.theme === "light" ? "light" : "dark";
   const initialLocale = typeof bootstrap.locale === "string" && bootstrap.locale.length > 0 ? bootstrap.locale : "ko";
   const initialVisible = typeof bootstrap.overlayVisible === "boolean"

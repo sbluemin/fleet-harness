@@ -24,7 +24,7 @@ export interface SlotValue<T> {
 
 export type ConnectionStatus = "connecting" | "open" | "reconnecting" | "unauthorized" | "incompatible" | "closed";
 
-export type SocketKind = "chat" | "remote-stream";
+export type SocketKind = "chat" | "remote-stream" | "events";
 
 export interface ServerConnection {
   /** Opaque, issued by the runtime. Carries no origin, fingerprint or credential. Stable for one server across app runs. At most 64 characters: it prefixes storage keys. */
@@ -54,8 +54,8 @@ export interface ServerConnection {
   readonly access: SlotValue<"full" | "monitoring" | null>;
   /** `path` is a contract path, "/api/v1/...". */
   request(path: string, init?: RequestInit): Promise<Response>;
-  /** Server-sent events. Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
-  events(path: string): ServerEventStream;
+  /** Unified console real-time event stream (backed by one shared `"events"` WebSocket). Reconnection belongs to the connection, across `closed`, `unauthorized` and `incompatible` as well. */
+  events(): ServerEventStream;
   /**
    * A socket for the given purpose. Ticket issue and credentials belong to the connection. `fields` and what comes back
    * in `grant` are listed per kind in section 7.2. Rejects with a `SocketOpenError`.

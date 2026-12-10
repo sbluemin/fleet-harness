@@ -35,8 +35,6 @@ const lastActivityBucket = createServerBucket<Map<string, ObjectiveActivity | "d
 // "채팅 뷰가 열려 있는 동안만 터미널 스냅샷을 막는" 클라이언트 인수 표시는 더 필요하지 않다 —
 // 축의 주인이 열려 있다 닫히는 패널이면 패널을 닫는 순간 축이 폴백으로 되돌아 다시 휴면이 된다.
 
-const AGENT_EVENTS_PATH = "/api/v1/agent/events";
-
 export function startAgentConnection(options: AgentConnectionOptions): () => void {
   setAgentState({ connection: "connecting" });
 
@@ -143,7 +141,7 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
     if (getActiveServer() !== targetStore || !isServerBootAuthorized(targetStore)) return;
     let stream: AgentEventStream;
     try {
-      stream = targetStore.events(AGENT_EVENTS_PATH);
+      stream = targetStore.events();
     } catch {
       return;
     }
@@ -226,7 +224,7 @@ export function startAgentConnection(options: AgentConnectionOptions): () => voi
   };
 
   // 정식 활성 서버 변화("initial" | "switch" | "reopened")를 직접 구독해 초기 연결과
-  // A→B→A 전환·재개방 뒤에도 이전 스트림을 닫고 새 활성 서버로 `/api/v1/agent/events`를 열어 스냅숏을 맞춘다.
+  // A→B→A 전환·재개방 뒤에도 이전 스트림을 닫고 새 활성 서버의 통합 이벤트 스트림을 구독해 스냅숏을 맞춘다.
   const unsubscribeActiveServer = subscribeActiveServer((store) => {
     syncToServer(store);
   });

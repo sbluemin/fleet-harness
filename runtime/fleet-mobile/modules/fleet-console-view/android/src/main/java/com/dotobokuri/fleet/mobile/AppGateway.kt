@@ -29,7 +29,7 @@ import javax.net.ssl.SSLSocket
 
 /**
  * Global (48) + per-target (16) relay connection quota (mobile-internal-spec v1 §3).
- * Used ONLY for upstream remote relays (`/s/<id>/api/v1/…` and multiplexed SSE channels);
+ * Used ONLY for upstream remote relays (`/s/<id>/api/v1/…`, including WebSockets);
  * static `/console/` and `/app/v1/` control requests never contend for this pool.
  */
 internal class RelayQuota(
@@ -123,8 +123,8 @@ internal class ScanCoordinator(
  * Routes:
  * 1. `/console` & `/console/…` — embedded static assets from [ConsoleAssets] (zero upstream traffic).
  * 2. `/s/<id>/api/v1/…` — prefix-stripped HTTP/WebSocket relay to pinned remote targets.
- * 3. `/app/v1/…` — local control API & multiplexed SSE hub (`GET /app/v1/events`, channels,
- *    `servers`, `attach`, `reopen`, `label`, async `scan`).
+ * 3. `/app/v1/…` — local control API (`servers`, `attach`, `reopen`, `label`, async `scan`,
+ *    `storage`, `preferences`, `locale`, `appearance`).
  * 4. Anything else — `404`.
  *
  * Device log format (spec v1.1 §3, tag `FleetGateway`, zero paths/queries/addresses/cookies/links/bodies):
@@ -132,7 +132,6 @@ internal class ScanCoordinator(
  * - `gw app <METHOD> <status> <ms>ms`
  * - `gw s <connectionId> <METHOD> <status> <ms>ms [<gatewayError>]`
  * - `gw ws <connectionId> open <status>` / `gw ws <connectionId> end <ms>ms`
- * - `gw ch <connectionId> open <status> [<gatewayError>]` / `gw ch <connectionId> end <status>`
  */
 internal class AppGateway(
   private val assets: ConsoleAssets,
@@ -147,7 +146,6 @@ internal class AppGateway(
   private val onScanReady: (String) -> Unit = {},
   private val relayQuota: RelayQuota = RelayQuota(),
   private val certTtlMs: Long = LocalTlsIdentity.DEFAULT_TTL_MS,
-  private val keepaliveIntervalMs: Long = MultiplexedEventHub.KEEPALIVE_INTERVAL_MS,
   private val identityFactory: () -> LoopbackIdentity = { LoopbackIdentity.create() },
   private val logSink: (String) -> Unit = ::defaultLogSink,
 ) : AutoCloseable {
@@ -170,18 +168,6 @@ internal class AppGateway(
   }
 
   val scanCoordinator = ScanCoordinator(onRequestOpen = onScanRequested, onRequestReady = onScanReady)
-  val eventHub = MultiplexedEventHub(
-    localOrigin = { origin },
-    targetLookup = { id -> targetStore.findById(id) },
-    remote = remote,
-    cookies = cookies,
-    relayQuota = relayQuota,
-    workers = workers,
-    onServerReclaimed = ::markServerClosed,
-    keepaliveIntervalMs = keepaliveIntervalMs,
-    logSink = logSink,
-    cookieLedger = cookieLedger,
-  )
 
   private var server: ServerSocket? = null
   private var acceptThread: Thread? = null
@@ -341,7 +327,6 @@ internal class AppGateway(
       cookieLedger.withOriginJoinLock(target.origin) {
         val removed = targetStore.removeById(id) ?: return@withOriginJoinLock false
         closeTargetSockets(id)
-        eventHub.closeTargetChannels(id)
         relayQuota.dropTarget(id)
         try {
           cookieLedger.clearAndAdvance(removed.origin, removed.port)
@@ -363,7 +348,6 @@ internal class AppGateway(
     val updated = targetStore.setClosed(id, true) ?: return
     if (closeSocketsNow) {
       closeTargetSockets(updated.id)
-      eventHub.closeTargetChannels(updated.id)
     }
     onServersChanged()
   }
@@ -612,7 +596,7 @@ internal class AppGateway(
     val safeId = sanitizeConnectionId(targetId)
     val upstreamTarget = withoutPrefix.substring(slashIdx)
     val websocket = request.isWebSocketUpgrade
-    if (!MultiplexedEventHub.isValidContractApiPath(upstreamTarget)) {
+    if (!ContractApiPathPolicy.isValidContractApiPath(upstreamTarget)) {
       writePlainError(output, 404, "Not Found")
       if (websocket) logWsOpen(safeId, 404) else logRelay(safeId, request.method, 404, startNs)
       return
@@ -774,8 +758,8 @@ internal class AppGateway(
     // Spec v1 §5.1: inspect 401 response body (<= 4 KiB); any non-empty string `reason` persists closed synchronously.
     if (!websocket && response.code == 401) {
       ResponseSocketPolicy.prepare(upstream, response)
-      val bodyBytes = MultiplexedEventHub.readBoundedBody(input, response.bodyKind, MultiplexedEventHub.MAX_401_INSPECT_BYTES)
-      val sessionEnded = MultiplexedEventHub.parseReasonField(bodyBytes) != null
+      val bodyBytes = ContractApiPathPolicy.readBoundedBody(input, response.bodyKind, ContractApiPathPolicy.MAX_401_INSPECT_BYTES)
+      val sessionEnded = ContractApiPathPolicy.parseReasonField(bodyBytes) != null
       val closedPersisted = if (sessionEnded) {
         // Persist closed BEFORE handing response back to document so an immediate retry is already blocked.
         targetStore.setClosed(targetId, true) != null
@@ -799,10 +783,9 @@ internal class AppGateway(
       localOutput.write(bodyBytes)
       localOutput.flush()
       if (closedPersisted) {
-        // Close all OTHER sockets/channels of this target and publish updated server state.
+        // Close all OTHER sockets of this target and publish updated server state.
         socketsByTarget[targetId]?.remove(client)
         closeTargetSockets(targetId)
-        eventHub.closeTargetChannels(targetId)
         onServersChanged()
       }
       return 401
@@ -851,74 +834,7 @@ internal class AppGateway(
   ) {
     localInFlight.incrementAndGet()
     try {
-      // 1. GET /app/v1/events (multiplexed SSE hub)
-      if (pathOnly == "/app/v1/events") {
-        if (request.method != "GET") {
-          writePlainError(output, 405, "Method Not Allowed")
-          logLocal("app", request.method, 405, startNs)
-          return
-        }
-        try {
-          eventHub.serveStream(client, input, output)
-        } finally {
-          logLocal("app", request.method, 200, startNs)
-        }
-        return
-      }
-
-      // 2. POST /app/v1/events/<stream>/channels
-      val openChannelMatch = REGEX_EVENT_CHANNELS.matchEntire(pathOnly)
-      if (openChannelMatch != null) {
-        if (request.method != "POST") {
-          writePlainError(output, 405, "Method Not Allowed")
-          logLocal("app", request.method, 405, startNs)
-          return
-        }
-        val body = readJsonControlBody(request, input) ?: run {
-          writePlainError(output, 400, "Bad Request")
-          logLocal("app", request.method, 400, startNs)
-          return
-        }
-        val serverId = body.opt("server") as? String ?: ""
-        val path = body.opt("path") as? String ?: ""
-        val streamId = openChannelMatch.groupValues[1]
-        when (val res = eventHub.openChannel(streamId, serverId, path)) {
-          is MultiplexedEventHub.OpenChannelResult.Opened -> {
-            writeJson(output, 200, "OK", JSONObject().put("channel", res.channelId))
-            logLocal("app", request.method, 200, startNs)
-          }
-          is MultiplexedEventHub.OpenChannelResult.Rejected -> {
-            if (res.gatewayError != null) {
-              writeGatewayError(output, res.httpStatus, reasonPhrase(res.httpStatus), res.gatewayError)
-            } else {
-              writePlainError(output, res.httpStatus, reasonPhrase(res.httpStatus))
-            }
-            logLocal("app", request.method, res.httpStatus, startNs)
-          }
-        }
-        return
-      }
-
-      // 3. DELETE /app/v1/events/<stream>/channels/<n>
-      val closeChannelMatch = REGEX_EVENT_CHANNEL_ITEM.matchEntire(pathOnly)
-      if (closeChannelMatch != null) {
-        if (request.method != "DELETE") {
-          writePlainError(output, 405, "Method Not Allowed")
-          logLocal("app", request.method, 405, startNs)
-          return
-        }
-        val existed = eventHub.closeChannel(closeChannelMatch.groupValues[1], closeChannelMatch.groupValues[2])
-        if (existed) {
-          writeNoContent(output)
-          logLocal("app", request.method, 204, startNs)
-        } else {
-          writePlainError(output, 404, "Not Found")
-          logLocal("app", request.method, 404, startNs)
-        }
-        return
-      }
-
-      // 4. POST /app/v1/servers (add / re-pair)
+      // 1. POST /app/v1/servers (add / re-pair)
       if (pathOnly == "/app/v1/servers") {
         if (request.method != "POST") {
           writePlainError(output, 405, "Method Not Allowed")
@@ -1144,7 +1060,6 @@ internal class AppGateway(
 
   override fun close() {
     if (!running.compareAndSet(true, false)) return
-    eventHub.close()
     try { server?.close() } catch (_: Exception) { }
     acceptThread?.interrupt()
     ArrayList(activeSockets).forEach { closeSocket(it, null) }
@@ -1275,8 +1190,6 @@ internal class AppGateway(
 
     private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9-]{1,64}$")
     private val SAFE_METHOD_REGEX = Regex("^[A-Z]{1,16}$")
-    private val REGEX_EVENT_CHANNELS = Regex("^/app/v1/events/([A-Za-z0-9-]{1,64})/channels$")
-    private val REGEX_EVENT_CHANNEL_ITEM = Regex("^/app/v1/events/([A-Za-z0-9-]{1,64})/channels/([0-9]{1,18})$")
     private val REGEX_SERVER_ITEM = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})$")
     private val REGEX_SERVER_LABEL = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})/label$")
     private val REGEX_SERVER_ATTACH = Regex("^/app/v1/servers/([A-Za-z0-9-]{1,64})/attach$")

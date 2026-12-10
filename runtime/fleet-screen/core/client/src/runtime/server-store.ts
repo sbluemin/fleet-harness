@@ -1,4 +1,5 @@
 import { judgeApiContract, type ApiContractCompatibility } from "@fleet-console/protocol/api/contract";
+import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_TICKET_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import { REQUIRED_API_MINOR } from "../../../../connection/index.js";
 import type {
@@ -17,9 +18,6 @@ import { createRequestGate, type RequestGate } from "./request-gate.js";
 
 /** 이 화면이 요구하는 최소 API minor 버전 (단일 출처: `@fleet-console/screen/connection`). */
 export { REQUIRED_API_MINOR };
-
-/** 연결 하나당 동시에 열 수 있는 `events()` 스트림 상한 (계약 7절 규칙 5, v0.22). */
-export const MAX_EVENT_STREAMS_PER_CONNECTION = 2;
 
 export const SERVER_IDENTITY_TONES = [
   "crimson",
@@ -109,23 +107,6 @@ export class MonitoringReadOnlyError extends Error {
 
 export function isMonitoringReadOnlyError(error: unknown): error is MonitoringReadOnlyError {
   return error instanceof MonitoringReadOnlyError;
-}
-
-export class EventStreamLimitError extends Error {
-  readonly connectionId: string;
-  readonly path: string;
-  readonly limit: number;
-  constructor(connectionId: string, path: string, limit: number) {
-    super(`Connection ${connectionId} exceeded max event streams (${limit}) opening ${path}`);
-    this.name = "EventStreamLimitError";
-    this.connectionId = connectionId;
-    this.path = path;
-    this.limit = limit;
-  }
-}
-
-export function isEventStreamLimitError(error: unknown): error is EventStreamLimitError {
-  return error instanceof EventStreamLimitError;
 }
 
 /** 런타임이 던진 `SocketOpenError`(계약 6절·7.2절, v0.24) 판별기. */
@@ -284,12 +265,11 @@ export interface ServerStore {
    */
   request(path: string, init?: RequestInit): Promise<Response>;
   /**
-   * 연결 객체에 묶인 SSE 스트림.
+   * 연결 객체에 묶인 통합 실시간 이벤트 스트림(연결당 단일 `"events"` WebSocket 공유).
    * - 멈춤 상태(`closed`/`unauthorized`/`incompatible`)를 넘어 살아남으며 `open` 복귀 시 연결 구현이 스스로 다시 연다.
    * - `dispose()`(서버 목록 이탈·언마운트)와 호출자 `close()`(서버 전환 등)에서만 닫힌다.
-   * - 연결당 동시 스트림은 `MAX_EVENT_STREAMS_PER_CONNECTION`(2)까지 허용한다(살아남는 스트림도 한도에 포함).
    */
-  events(path: string): ServerEventStream;
+  events(): ServerEventStream;
   /**
    * 연결 객체에 묶인 터미널·채팅 소켓.
    * - `closed`/`unauthorized`/`incompatible`이면 서버에 닿지 않고 `SocketOpenError(kind: "unavailable", code: status)`로 거부한다.
@@ -459,16 +439,13 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
       }
     },
 
-    events(path: string): ServerEventStream {
+    events(): ServerEventStream {
       if (disposed) {
         return createClosedEventStream();
       }
-      if (activeStreams.size >= MAX_EVENT_STREAMS_PER_CONNECTION) {
-        throw new EventStreamLimitError(connection.id, path, MAX_EVENT_STREAMS_PER_CONNECTION);
-      }
       const raw = requestGate
-        ? requestGate.scheduleEventOpen(connection.id, () => connection.events(path))
-        : connection.events(path);
+        ? requestGate.scheduleEventOpen(connection.id, () => connection.events())
+        : connection.events();
       let unsubscribeState: (() => void) | null = null;
       const release = (): void => {
         activeStreams.delete(tracked);
@@ -507,7 +484,11 @@ export function createServerStore(options: CreateServerStoreOptions): ServerStor
         if (isSocketOpenError(error) && error.kind === "refused" && error.code === "monitoring_read_only") {
           onMonitoringReadOnly?.({
             connectionId: connection.id,
-            path: kind === "remote-stream" ? REMOTE_STREAM_VIEWER_TICKET_PATH : "/api/v1/agent/ticket",
+            path: kind === "remote-stream"
+              ? REMOTE_STREAM_VIEWER_TICKET_PATH
+              : kind === "events"
+                ? EVENTS_TICKET_PATH
+                : "/api/v1/agent/ticket",
           });
         }
         throw error;

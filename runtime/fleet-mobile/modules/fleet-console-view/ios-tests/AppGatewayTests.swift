@@ -265,42 +265,18 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(store3.appPort(), gw3.port)
   }
 
-  // MARK: 2. 두 서버 동시 HTTP·묶음 스트림·WS + 느린 서버 비차단(수치 측정)
+  // MARK: 2. 두 서버 동시 HTTP·WS + 느린 서버 비차단(수치 측정)
 
-  func testDualServersConcurrentHttpMultiplexedSseAndWebSocketAndSlowServerIsolation() throws {
-    // Server A: 빠른 HTTP / SSE(한글 멀티바이트 청크 분할 + 다중 data 줄 + id) / WS 에코
+  func testDualServersConcurrentHttpAndWebSocketAndSlowServerIsolation() throws {
     let serverA = try ScriptableTlsServer { req, conn in
       if req.isWebSocketUpgrade {
         ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn)
-        return
-      }
-      if req.target == "/api/v1/events" {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
-        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in
-          // 한글 멀티바이트를 청크 중간에서 반으로 갈라 보낸다.
-          let ev1 = Array("id: 101\nevent: ping\ndata: 안녕\ndata: 세계\n\n".utf8)
-          let splitAt = 24
-          let c1 = HttpWire.httpChunk(Data(ev1[..<splitAt]))
-          let c2 = HttpWire.httpChunk(Data(ev1[splitAt...]))
-          conn.send(content: c1, completion: .contentProcessed { _ in
-            conn.send(content: c2, completion: .contentProcessed { _ in
-              for i in 1...5 {
-                let ev = Data("data: fast-\(i)\n\n".utf8)
-                conn.send(content: HttpWire.httpChunk(ev), completion: .contentProcessed { _ in })
-              }
-            })
-          })
-        })
         return
       }
       ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data("{\"server\":\"A\"}".utf8))
     }
     defer { serverA.stop() }
 
-    // Server B:
-    // - /api/v1/slow-head: 응답 머리를 1.5초 늦게 보냄
-    // - /api/v1/stall-mid: 이벤트 중간("data: partial")에서 멈춤
-    // - /api/v1/ws: WS 에코
     let serverB = try ScriptableTlsServer { req, conn in
       if req.isWebSocketUpgrade {
         ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn)
@@ -308,14 +284,8 @@ final class AppGatewayTests: XCTestCase {
       }
       if req.target == "/api/v1/slow-head" {
         Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(1500)) {
-          let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: slow-arrived\n\n"
-          conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+          ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data("{\"slow\":true}".utf8))
         }
-        return
-      }
-      if req.target == "/api/v1/stall-mid" {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: half-stalled"
-        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
         return
       }
       ScriptableTlsServer.sendSimple(conn, status: 200, contentType: "application/json", body: Data("{\"server\":\"B\"}".utf8))
@@ -341,108 +311,147 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(try wsA.echo("hello-A"), "hello-A")
     XCTAssertEqual(try wsB.echo("hello-B"), "hello-B")
 
-    // 3. 묶음 스트림: B에 느린 머리(1.5s) 채널 + 중간 멈춤 채널을 먼저 연 뒤 A 채널을 연다.
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-
-    let chSlow = try client.openChannel(streamId: streamId, serverId: recB.id, path: "/api/v1/slow-head")
-    let chStall = try client.openChannel(streamId: streamId, serverId: recB.id, path: "/api/v1/stall-mid")
+    // 3. B에 1.5초 느린 요청을 건 상태에서 A 요청·WS가 전혀 차단되지 않아야 한다.
+    let slowGroup = DispatchGroup()
+    var slowResp: ClientHttpResponse?
+    slowGroup.enter()
+    Self.runBlocking("slow-b") {
+      slowResp = try? client.http(method: "GET", path: "/s/\(recB.id)/api/v1/slow-head")
+      slowGroup.leave()
+    }
     let tFastStart = DispatchTime.now()
-    let chFast = try client.openChannel(streamId: streamId, serverId: recA.id, path: "/api/v1/events")
-
-    // A의 open + 한글 멀티바이트 이벤트 + fast-5까지 B의 1.5초 지연보다 훨씬 빠르게 도착해야 한다!
-    let reachedFast5 = mux.waitUntil(timeout: 3.0) { events in
-      events.contains { $0.event == "e" && ($0.json?["c"] as? String) == chFast && ($0.json?["d"] as? String) == "fast-5" }
-    }
+    let fastResp = try client.http(method: "GET", path: "/s/\(recA.id)/api/v1/info")
+    let fastEcho = try wsA.echo("fast-echo")
     let fastElapsedMs = Int((DispatchTime.now().uptimeNanoseconds - tFastStart.uptimeNanoseconds) / 1_000_000)
-    print("METRIC slow_server_isolation fast_5_events_ms=\(fastElapsedMs) slow_head_delay_ms=1500")
-    XCTAssertTrue(reachedFast5, "느린 서버 B가 빠른 서버 A의 묶음 이벤트를 막으면 안 된다")
-    XCTAssertLessThan(fastElapsedMs, 800, "빠른 서버 A 이벤트가 1.5초 느린 서버 B를 기다리면 안 된다 (실측 \(fastElapsedMs)ms)")
-
-    let snapshot = mux.events()
-    let openFast = snapshot.first { $0.event == "o" && ($0.json?["c"] as? String) == chFast }
-    XCTAssertEqual(openFast?.json?["status"] as? Int, 200)
-    let krEvent = snapshot.first { $0.event == "e" && ($0.json?["c"] as? String) == chFast && ($0.json?["e"] as? String) == "ping" }
-    XCTAssertEqual(krEvent?.json?["d"] as? String, "안녕\n세계")
-    XCTAssertEqual(krEvent?.json?["i"] as? String, "101")
-
-    // B의 느린 머리 채널도 1.5초 뒤 정상 도착하는지 확인
-    let slowArrived = mux.waitUntil(timeout: 3.0) { events in
-      events.contains { $0.event == "e" && ($0.json?["c"] as? String) == chSlow && ($0.json?["d"] as? String) == "slow-arrived" }
-    }
-    XCTAssertTrue(slowArrived)
-    _ = chStall
+    print("METRIC slow_server_isolation fast_ms=\(fastElapsedMs) slow_head_delay_ms=1500")
+    XCTAssertEqual(fastResp.status, 200)
+    XCTAssertEqual(fastEcho, "fast-echo")
+    XCTAssertLessThan(fastElapsedMs, 800, "빠른 서버 A가 1.5초 느린 서버 B를 기다리면 안 된다 (실측 \(fastElapsedMs)ms)")
+    XCTAssertEqual(slowGroup.wait(timeout: .now() + .seconds(4)), .success)
+    XCTAssertEqual(slowResp?.status, 200)
   }
 
-  // MARK: 3. 채널 닫기 및 스트림 끊김 -> 업스트림 소켓 즉시 종료
+  // MARK: 3. 티켓 발급 + /api/v1/events/ws 실시간 이벤트 프레임 중계 & 구 /app/v1/events 제거 확인
 
-  func testChannelDeleteAndStreamDisconnectCloseUpstreamSocketsImmediately() throws {
+  func testEventsWebSocketTicketAndRealtimeDelivery() throws {
     let lock = NSLock()
-    var closedPaths: [String] = []
-    let server = try ScriptableTlsServer(onDisconnect: { path in
-      lock.lock(); closedPaths.append(path); lock.unlock()
-    }) { req, conn in
-      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: alive\n\n"
-      conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+    var seenTicketOrigin: String?
+    var seenWsOrigin: String?
+    var seenWsCookie: String?
+    var seenWsTicket: String?
+
+    let server = try ScriptableTlsServer { req, conn in
+      if req.method == "POST" && req.target == "/api/v1/events/ticket" {
+        lock.lock()
+        seenTicketOrigin = req.headers.first("Origin")
+        lock.unlock()
+        ScriptableTlsServer.sendSimple(
+          conn,
+          status: 200,
+          contentType: "application/json",
+          body: Data(#"{"ticket":"ev-tk-ios-001","ttlMs":10000}"#.utf8)
+        )
+        return
+      }
+      if req.isWebSocketUpgrade && req.target.hasPrefix("/api/v1/events/ws?ticket=") {
+        let ticket = String(req.target.dropFirst("/api/v1/events/ws?ticket=".count))
+        lock.lock()
+        seenWsOrigin = req.headers.first("Origin")
+        seenWsCookie = req.headers.first("Cookie")
+        seenWsTicket = ticket
+        lock.unlock()
+        guard ticket == "ev-tk-ios-001" else {
+          ScriptableTlsServer.sendSimple(conn, status: 401, body: Data("unauthorized".utf8))
+          return
+        }
+        let key = req.headers.first("Sec-WebSocket-Key") ?? ""
+        let magic = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        let accept = Data(Insecure.SHA1.hash(data: Data((key + magic).utf8))).base64EncodedString()
+        let head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n"
+        let frames = [
+          #"{"event":"objective","data":{"op":"update","id":"obj-ios-1"}}"#,
+          #"{"event":"heartbeat","data":{}}"#,
+        ]
+        var wire = Data(head.utf8)
+        for frame in frames {
+          let payload = Data(frame.utf8)
+          wire.append(0x81) // FIN + text opcode
+          wire.append(UInt8(payload.count))
+          wire.append(payload)
+        }
+        conn.send(content: wire, completion: .contentProcessed { _ in })
+        return
+      }
+      ScriptableTlsServer.sendSimple(conn, status: 404, body: Data("not found".utf8))
     }
     defer { server.stop() }
 
     let (gw, store, jar, _) = try makeGateway()
     defer { gw.close() }
-    let rec = try registerServer(server, in: store, jar: jar, label: "S")
+    let rec = try registerServer(server, in: store, jar: jar, label: "EventsWs")
     let client = TestTlsClient(gateway: gw)
 
-    let mux = try client.openEventStream()
-    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let ch1 = try client.openChannel(streamId: streamId, serverId: rec.id, path: "/api/v1/ch1")
-    let ch2 = try client.openChannel(streamId: streamId, serverId: rec.id, path: "/api/v1/ch2")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == ch1 }
-        && evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == ch2 }
-    })
+    // 1. 제거된 /app/v1/events 묶음 SSE 경로는 404를 돌려준다.
+    let legacyMux = try client.http(method: "GET", path: "/app/v1/events")
+    XCTAssertEqual(legacyMux.status, 404)
 
-    // 1. DELETE /app/v1/events/<stream>/channels/<ch1> -> ch1 업스트림 소켓만 즉시 닫힘
-    let tDel = DispatchTime.now()
-    let delResp = try client.http(method: "DELETE", path: "/app/v1/events/\(streamId)/channels/\(ch1)")
-    XCTAssertEqual(delResp.status, 204)
-    XCTAssertTrue(waitCondition(timeout: 2.0) {
-      lock.lock(); defer { lock.unlock() }
-      return closedPaths.contains("/api/v1/ch1")
-    })
-    let delMs = Int((DispatchTime.now().uptimeNanoseconds - tDel.uptimeNanoseconds) / 1_000_000)
-    XCTAssertLessThan(delMs, 1_000)
-    lock.lock(); XCTAssertFalse(closedPaths.contains("/api/v1/ch2")); lock.unlock()
-    XCTAssertEqual(gw.quota.stats().activeTotal, 1)
+    // 2. POST /s/<id>/api/v1/events/ticket -> 200 + ticket
+    let ticketResp = try client.http(
+      method: "POST",
+      path: "/s/\(rec.id)/api/v1/events/ticket",
+      extraHeaders: [Header(name: "Origin", value: gw.origin)],
+      body: Data("{}".utf8)
+    )
+    XCTAssertEqual(ticketResp.status, 200)
+    let ticketObj = try XCTUnwrap(JSONSerialization.jsonObject(with: ticketResp.body) as? [String: Any])
+    let ticket = try XCTUnwrap(ticketObj["ticket"] as? String)
+    XCTAssertEqual(ticket, "ev-tk-ios-001")
 
-    // 2. 내려오는 스트림 자체를 닫음 -> 남은 ch2 업스트림 소켓 즉시 닫힘 + 용량 0 복귀
-    let tDrop = DispatchTime.now()
-    mux.close()
-    XCTAssertTrue(waitCondition(timeout: 2.0) {
-      lock.lock(); defer { lock.unlock() }
-      return closedPaths.contains("/api/v1/ch2") && gw.quota.stats().activeTotal == 0
-    })
-    let dropMs = Int((DispatchTime.now().uptimeNanoseconds - tDrop.uptimeNanoseconds) / 1_000_000)
-    print("METRIC channel_close delete_upstream_close_ms=\(delMs) stream_disconnect_upstream_close_ms=\(dropMs)")
-    XCTAssertLessThan(dropMs, 1_000)
+    // 3. GET /s/<id>/api/v1/events/ws?ticket=... -> 101 + 실시간 이벤트 프레임 & heartbeat 수신
+    let ws = try client.openWebSocket(path: "/s/\(rec.id)/api/v1/events/ws?ticket=\(ticket)")
+    defer { ws.close() }
+
+    func readTextFrame() throws -> String {
+      var header: [UInt8] = []
+      while header.count < 2 {
+        header.append(contentsOf: try ws.readChunk(maxLength: 2 - header.count))
+      }
+      XCTAssertEqual(header[0], 0x81)
+      let len = Int(header[1] & 0x7F)
+      var payload: [UInt8] = []
+      while payload.count < len {
+        payload.append(contentsOf: try ws.readChunk(maxLength: len - payload.count))
+      }
+      return String(decoding: payload, as: UTF8.self)
+    }
+
+    let frame1 = try readTextFrame()
+    let frame2 = try readTextFrame()
+    XCTAssertEqual(frame1, #"{"event":"objective","data":{"op":"update","id":"obj-ios-1"}}"#)
+    XCTAssertEqual(frame2, #"{"event":"heartbeat","data":{}}"#)
+
+    lock.lock()
+    XCTAssertEqual(seenTicketOrigin, rec.target.origin)
+    XCTAssertEqual(seenWsOrigin, rec.target.origin)
+    XCTAssertEqual(seenWsTicket, "ev-tk-ios-001")
+    XCTAssertTrue(seenWsCookie?.contains("fleet_console_session_\(server.port)=") == true)
+    lock.unlock()
   }
 
-  // MARK: 4. 한 대상 삭제 -> 그 대상의 소켓·채널·쿠키·c:<id>:만 정리(다른 대상 무영향)
+  // MARK: 4. 한 대상 삭제 -> 그 대상의 소켓·쿠키·c:<id>:만 정리(다른 대상 무영향)
 
-  func testDeletingOneTargetClosesOnlyItsSocketsChannelsCookiesAndDeviceStoragePrefix() throws {
+  func testDeletingOneTargetClosesOnlyItsSocketsCookiesAndDeviceStoragePrefix() throws {
     let lock = NSLock()
     var bDisconnected = false
     let serverA = try ScriptableTlsServer { req, conn in
       if req.isWebSocketUpgrade { ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn); return }
-      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: a-open\n\n"
-      conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("a".utf8))
     }
     let serverB = try ScriptableTlsServer(onDisconnect: { _ in
       lock.lock(); bDisconnected = true; lock.unlock()
     }) { req, conn in
       if req.isWebSocketUpgrade { ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn); return }
-      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: b-open\n\n"
-      conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("b".utf8))
     }
     defer { serverA.stop(); serverB.stop() }
 
@@ -461,32 +470,18 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(try wsA.echo("a1"), "a1")
     XCTAssertEqual(try wsB.echo("b1"), "b1")
 
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let chA = try client.openChannel(streamId: streamId, serverId: recA.id, path: "/api/v1/ev")
-    let chB = try client.openChannel(streamId: streamId, serverId: recB.id, path: "/api/v1/ev")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA }
-        && evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chB }
-    })
-
     // B 삭제
     let del = try client.http(method: "DELETE", path: "/app/v1/servers/\(recB.id)")
     XCTAssertEqual(del.status, 204)
 
-    // B 소켓·채널·쿠키·c:<idB>:는 정리되고 A는 계속 살아 있다.
+    // B 소켓·쿠키·c:<idB>:는 정리되고 A는 계속 살아 있다.
     XCTAssertTrue(waitCondition(timeout: 2.0) { lock.lock(); defer { lock.unlock() }; return bDisconnected })
-    XCTAssertTrue(mux.waitUntil(timeout: 2.0) { evs in
-      evs.contains { $0.event == "x" && ($0.json?["c"] as? String) == chB }
-    })
     XCTAssertNil(storage.get("c:\(recB.id):rail"))
     XCTAssertEqual(storage.get("c:\(recA.id):rail"), "keep-a")
     XCTAssertEqual(storage.get("fleet.device"), "keep")
     XCTAssertNil(try jar.readRemote(recB.target.origin, recB.target.port))
     XCTAssertNotNil(try jar.readRemote(recA.target.origin, recA.target.port))
     XCTAssertEqual(try wsA.echo("a-still-alive"), "a-still-alive")
-    XCTAssertFalse(mux.events().contains { $0.event == "x" && ($0.json?["c"] as? String) == chA })
   }
 
   // MARK: 5. 401 reclaimed -> 영속 closed 문 + reopen 해제
@@ -547,18 +542,7 @@ final class AppGatewayTests: XCTestCase {
     let blockedAttach = try client2.http(method: "POST", path: "/app/v1/servers/\(rec.id)/attach")
     XCTAssertEqual(blockedAttach.status, 200)
     XCTAssertEqual(blockedAttach.bodyString, #"{"ok":false,"reason":"closed"}"#)
-
-    let mux = try client2.openEventStream()
-    defer { mux.close() }
-    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let blockedChan = try client2.http(
-      method: "POST",
-      path: "/app/v1/events/\(streamId)/channels",
-      body: Data("{\"server\":\"\(rec.id)\",\"path\":\"/api/v1/ev\"}".utf8)
-    )
-    XCTAssertEqual(blockedChan.status, 403)
-    XCTAssertEqual(blockedChan.headers.first("X-Fleet-Gateway-Error"), "closed")
-    XCTAssertEqual(server.hitCount(), hitsBefore, "closed 대상은 중계·채널·attach 모두 서버에 닿으면 안 된다")
+    XCTAssertEqual(server.hitCount(), hitsBefore, "closed 대상은 중계·attach 모두 서버에 닿으면 안 된다")
 
     // 3. reopen -> closed 해제 + join 성공 -> 이후 중계 정상 통과
     lock.lock(); returnReclaimed = false; lock.unlock()
@@ -571,19 +555,6 @@ final class AppGatewayTests: XCTestCase {
 
     let after = try client2.http(method: "GET", path: "/s/\(rec.id)/api/v1/ping")
     XCTAssertEqual(after.status, 200)
-
-    // 4. 묶음 스트림 채널의 401 reclaimed도 closed를 세우고 event:x(status:401, reason:"reclaimed")를 보낸다.
-    lock.lock(); returnReclaimed = true; lock.unlock()
-    let ch = try client2.openChannel(streamId: streamId, serverId: rec.id, path: "/api/v1/ev")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains {
-        $0.event == "x"
-          && ($0.json?["c"] as? String) == ch
-          && ($0.json?["status"] as? Int) == 401
-          && ($0.json?["reason"] as? String) == "reclaimed"
-      }
-    })
-    XCTAssertEqual(store2.find(id: rec.id)?.closed, true)
   }
 
   // MARK: 6. 제어 경로: 동시 attach 단일 join, 204 join access=null + contract 404, add/rename/scan
@@ -732,16 +703,15 @@ final class AppGatewayTests: XCTestCase {
     _ = jar
   }
 
-  // MARK: 7. 용량 한도(대상별 16칸 busy, 전체 48칸·64채널 스레드 비고갈 증명)
+  // MARK: 7. 용량 한도(대상별 16칸 busy, 전체 48칸 스레드 비고갈 증명)
 
-  func testCapacityLimits16PerTarget48TotalAnd64ChannelsWithoutDeadlock() throws {
-    // 4대의 실제 로컬 TLS 시험 서버(열린 SSE 유지)
+  func testCapacityLimits16PerTarget48TotalWithoutDeadlock() throws {
+    // 4대의 실제 로컬 TLS 시험 서버(열린 WebSocket 유지)
     var servers: [ScriptableTlsServer] = []
     for i in 0..<4 {
       let s = try ScriptableTlsServer { req, conn in
-        if req.target.hasPrefix("/api/v1/hold") {
-          let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: s\(i)\n\n"
-          conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+        if req.isWebSocketUpgrade {
+          ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn)
           return
         }
         ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok-\(i)".utf8))
@@ -757,12 +727,11 @@ final class AppGatewayTests: XCTestCase {
     }
     let client = TestTlsClient(gateway: gw)
 
-    let mux = try client.openEventStream()
-    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-
-    // 1. 대상별 16칸 한도 확인(웹뷰 없이 게이트웨이 직접 접속): 16개 성공, 17번째 즉시 503 busy
+    // 1. 대상별 16칸 한도 확인: WebSocket 16개 성공, 17번째 즉시 503 busy
+    var heldSockets: [TestWebSocket] = []
+    defer { heldSockets.forEach { $0.close() } }
     for n in 0..<16 {
-      _ = try client.openChannel(streamId: streamId, serverId: recs[0].id, path: "/api/v1/hold/\(n)")
+      heldSockets.append(try client.openWebSocket(path: "/s/\(recs[0].id)/api/v1/ws/\(n)"))
     }
     let busyPerTarget = try client.http(method: "GET", path: "/s/\(recs[0].id)/api/v1/ping")
     XCTAssertEqual(busyPerTarget.status, 503)
@@ -775,12 +744,9 @@ final class AppGatewayTests: XCTestCase {
     // 2. 전체 48칸 한도까지 채운다(recs[1], recs[2]에 각 16칸 -> 16*3 = 48칸 전부 점유!)
     for idx in 1...2 {
       for n in 0..<16 {
-        _ = try client.openChannel(streamId: streamId, serverId: recs[idx].id, path: "/api/v1/hold/\(n)")
+        heldSockets.append(try client.openWebSocket(path: "/s/\(recs[idx].id)/api/v1/ws/\(n)"))
       }
     }
-    XCTAssertTrue(waitCondition(timeout: 5.0) {
-      mux.events().filter { $0.event == "o" }.count == 48
-    }, "전체 48칸 채널이 모두 스레드 고갈 없이 열려야 한다")
     XCTAssertEqual(gw.quota.stats().activeTotal, 48)
 
     // 49번째(네 번째 서버) -> 전체 48칸 초과로 503 busy
@@ -788,7 +754,7 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(busyGlobal.status, 503)
     XCTAssertEqual(busyGlobal.headers.first("X-Fleet-Gateway-Error"), "busy")
 
-    // 전체 48칸이 모두 열려 있어도 /console/과 /app/v1/은 100ms 이내 응답(한도 분리 + 비블로킹 증명)
+    // 전체 48칸이 모두 열려 있어도 /console/과 /app/v1/은 500ms 이내 응답(한도 분리 + 비블로킹 증명)
     let tCtrl = DispatchTime.now()
     XCTAssertEqual(try client.http(method: "GET", path: "/console/assets/app.js").status, 200)
     XCTAssertEqual(try client.http(method: "POST", path: "/app/v1/scan").status, 202)
@@ -796,16 +762,15 @@ final class AppGatewayTests: XCTestCase {
     print("METRIC capacity_48_full control_and_console_ms=\(ctrlMs) active_total=\(gw.quota.stats().activeTotal) peak_total=\(gw.quota.stats().peakTotal)")
     XCTAssertLessThan(ctrlMs, 500)
 
-    // 스트림 닫기 -> 48칸 전부 즉시 회수
-    mux.close()
+    // 소켓 닫기 -> 48칸 전부 즉시 회수
+    heldSockets.forEach { $0.close() }
+    heldSockets.removeAll()
     XCTAssertTrue(waitCondition(timeout: 3.0) { gw.quota.stats().activeTotal == 0 })
 
-    // 2-b. 직접 게이트웨이 접속(웹뷰 없이): 한 서버에 묶음 채널 2개 연 채 지연 HTTP 요청 20개를 동시에 보내
-    // 대상별 16칸(남은 14칸)에서 정확히 14개 통과, 6개 503 busy가 나는지 실측한다(규격 3절).
+    // 2-b. 한 서버에 WebSocket 2개 연 채 지연 HTTP 요청 20개를 동시에 보내 대상별 16칸(남은 14칸) 확인
     let slowDirectServer = try ScriptableTlsServer { req, conn in
-      if req.target.hasPrefix("/api/v1/ev") {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: ok\n\n"
-        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
+      if req.isWebSocketUpgrade {
+        ScriptableTlsServer.upgradeWebSocketEcho(req: req, conn: conn)
         return
       }
       Self.timerQueue.asyncAfter(deadline: .now() + .milliseconds(300)) {
@@ -814,12 +779,9 @@ final class AppGatewayTests: XCTestCase {
     }
     defer { slowDirectServer.stop() }
     let recDirect = try registerServer(slowDirectServer, in: store, jar: jar, label: "Direct16")
-    let muxDirect = try client.openEventStream()
-    defer { muxDirect.close() }
-    let sidDirect = try XCTUnwrap(muxDirect.waitForHello(timeout: 3.0))
-    _ = try client.openChannel(streamId: sidDirect, serverId: recDirect.id, path: "/api/v1/ev1")
-    _ = try client.openChannel(streamId: sidDirect, serverId: recDirect.id, path: "/api/v1/ev2")
-    XCTAssertTrue(waitCondition(timeout: 3.0) { muxDirect.events().filter { $0.event == "o" }.count == 2 })
+    let ws1 = try client.openWebSocket(path: "/s/\(recDirect.id)/api/v1/events/ws?ticket=t1")
+    let ws2 = try client.openWebSocket(path: "/s/\(recDirect.id)/api/v1/agent/ws?ticket=t2")
+    defer { ws1.close(); ws2.close() }
 
     let directGroup = DispatchGroup()
     let directLock = NSLock()
@@ -839,37 +801,14 @@ final class AppGatewayTests: XCTestCase {
     }
     XCTAssertEqual(directGroup.wait(timeout: .now() + .seconds(5)), .success)
     let okCount = statuses.filter { $0 == 200 }.count
-    print("METRIC direct_per_target_16_burst channels=2 sent=20 ok_200=\(okCount) busy_503=\(busyErrors)")
-    XCTAssertEqual(okCount, 14, "채널 2개 + 일반 요청 14개 = 대상별 16칸까지만 통과해야 한다")
+    print("METRIC direct_per_target_16_burst sockets=2 sent=20 ok_200=\(okCount) busy_503=\(busyErrors)")
+    XCTAssertEqual(okCount, 14, "소켓 2개 + 일반 요청 14개 = 대상별 16칸까지만 통과해야 한다")
     XCTAssertEqual(busyErrors, 6, "17~20번째 6건은 503 busy여야 한다")
-
-    // 3. 스트림당 64채널 상한 비블로킹 테스트(여유 용량 게이트웨이에서 64개 오픈 -> 65번째 busy)
-    let (gw64, store64, jar64, _) = try makeGateway(maxTotal: 64, maxPerTarget: 64)
-    defer { gw64.close() }
-    let rec64 = try registerServer(servers[0], in: store64, jar: jar64, label: "S64")
-    let c64 = TestTlsClient(gateway: gw64)
-    let mux64 = try c64.openEventStream()
-    let sid64 = try XCTUnwrap(mux64.waitForHello(timeout: 3.0))
-    for n in 0..<64 {
-      _ = try c64.openChannel(streamId: sid64, serverId: rec64.id, path: "/api/v1/hold/\(n)")
-    }
-    XCTAssertTrue(waitCondition(timeout: 6.0) {
-      mux64.events().filter { $0.event == "o" }.count == 64
-    }, "64채널 동시 오픈이 스레드 고갈 없이 완료돼야 한다")
-    let ch65 = try c64.http(
-      method: "POST",
-      path: "/app/v1/events/\(sid64)/channels",
-      body: Data("{\"server\":\"\(rec64.id)\",\"path\":\"/api/v1/hold/65\"}".utf8)
-    )
-    XCTAssertEqual(ch65.status, 503)
-    XCTAssertEqual(ch65.headers.first("X-Fleet-Gateway-Error"), "busy")
-    mux64.close()
-    XCTAssertTrue(waitCondition(timeout: 3.0) { gw64.quota.stats().activeTotal == 0 })
   }
 
   // MARK: 8. 2026-12-03 추가 조건: join 404 차단, 경로 위생(%2e/%2f/%5c/공백·제어문자), /close, 401 reason 무관 closed, reopen 실패 시 closed 유지, attach serverReason, WS 양방향 순서, O9, 저장 비차단
 
-  func testRelayAndChannelRejectJoinEncodedTraversalAndControlCharsWithZeroServerHits() throws {
+  func testRelayRejectsJoinEncodedTraversalAndControlCharsWithZeroServerHits() throws {
     let server = try ScriptableTlsServer { _, conn in
       ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("should-not-reach".utf8))
     }
@@ -880,11 +819,7 @@ final class AppGatewayTests: XCTestCase {
     let rec = try registerServer(server, in: store, jar: jar, label: "Guarded")
     let client = TestTlsClient(gateway: gw)
 
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    let streamId = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-
-    // 1. /api/v1/join 변형 전부 중계 & 채널 열기 양쪽에서 404(서버 도달 0건)
+    // 1. /api/v1/join 변형 전부 중계에서 404(서버 도달 0건)
     let blockedJoinPaths = [
       "/api/v1/join",
       "/api/v1/join/",
@@ -900,13 +835,9 @@ final class AppGatewayTests: XCTestCase {
     for path in blockedJoinPaths {
       let relayResp = try client.http(method: "POST", path: "/s/\(rec.id)\(path)", body: Data("{}".utf8))
       XCTAssertEqual(relayResp.status, 404, "중계에서 join 경로가 404여야 한다: \(path)")
-
-      let chBody = try JSONSerialization.data(withJSONObject: ["server": rec.id, "path": path])
-      let chResp = try client.http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: chBody)
-      XCTAssertEqual(chResp.status, 404, "채널 열기에서 join 경로가 404여야 한다: \(path)")
     }
 
-    // 2. 퍼센트 인코딩 탈출(%2e, %2f, %5c 대소문자 혼합), //, \ 모두 중계 & 채널 열기 양쪽에서 404
+    // 2. 퍼센트 인코딩 탈출(%2e, %2f, %5c 대소문자 혼합), //, \ 모두 중계에서 404
     let traversalPaths = [
       "/api/v1/%2e%2e/console/",
       "/api/v1/%2E%2e/console/",
@@ -923,13 +854,9 @@ final class AppGatewayTests: XCTestCase {
     for path in traversalPaths {
       let relayResp = try client.http(method: "GET", path: "/s/\(rec.id)\(path)")
       XCTAssertEqual(relayResp.status, 404, "중계에서 우회 경로가 404여야 한다: \(path)")
-
-      let chBody = try JSONSerialization.data(withJSONObject: ["server": rec.id, "path": path])
-      let chResp = try client.http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: chBody)
-      XCTAssertEqual(chResp.status, 404, "채널 열기에서 우회 경로가 404여야 한다: \(path)")
     }
 
-    // 3. 채널 열기 JSON path의 공백·제어 문자(0x00–0x20, 0x7f) 거절
+    // 3. 공백·제어 문자(0x00–0x20, 0x7f) 거절
     let controlPaths = [
       "/api/v1/ev bad",
       "/api/v1/ev\tbad",
@@ -940,10 +867,7 @@ final class AppGatewayTests: XCTestCase {
       "/api/v1/ev\u{007F}del",
     ]
     for path in controlPaths {
-      XCTAssertFalse(EventStreamMultiplexer.isSafeApiPath(path), "제어/공백 문자를 거절해야 한다")
-      let chBody = try JSONSerialization.data(withJSONObject: ["server": rec.id, "path": path])
-      let chResp = try client.http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: chBody)
-      XCTAssertEqual(chResp.status, 404, "채널 열기에서 공백·제어 문자가 거절돼야 한다")
+      XCTAssertFalse(AppGatewayRouter.isSafeRelayApiTarget(path), "제어/공백 문자를 거절해야 한다")
     }
 
     XCTAssertEqual(server.hitCount(), 0, "거절된 모든 경로는 서버에 단 한 번도 닿으면 안 된다")
@@ -1053,11 +977,6 @@ final class AppGatewayTests: XCTestCase {
     let wsA = try client2.openWebSocket(path: "/s/\(recA.id)/api/v1/ws")
     let wsB = try client2.openWebSocket(path: "/s/\(recB.id)/api/v1/ws")
     defer { wsA.close(); wsB.close() }
-    let mux = try client2.openEventStream()
-    defer { mux.close() }
-    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let chA = try client2.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ev")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA } })
 
     var serverChanges = 0
     gw2.onServersChanged = { serverChanges += 1 }
@@ -1071,9 +990,6 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(serverA.hitCount(), hitsBeforeClose, "/close는 서버로 아무것도 보내지 않는다")
     XCTAssertGreaterThanOrEqual(serverChanges, 1)
     XCTAssertTrue(waitCondition(timeout: 2.0) { lock.lock(); defer { lock.unlock() }; return bDisconnected })
-    XCTAssertTrue(mux.waitUntil(timeout: 2.0) { evs in
-      evs.contains { $0.event == "x" && ($0.json?["c"] as? String) == chA && ($0.json?["gw"] as? String) == "closed" }
-    })
     // B는 영향 없음
     XCTAssertEqual(try wsB.echo("still-open"), "still-open")
 
@@ -1148,12 +1064,7 @@ final class AppGatewayTests: XCTestCase {
   func testReasoned401ClosesOtherSocketsAndChannelsForSameTargetWhileDeliveringBodyAndPreservingOtherTargets() throws {
     let lock = NSLock()
     var wsADisconnected = false
-    var chADisconnected = false
-    let serverA = try ScriptableTlsServer(onDisconnect: { path in
-      lock.lock()
-      if path == "/api/v1/ev" { chADisconnected = true }
-      lock.unlock()
-    }) { req, conn in
+    let serverA = try ScriptableTlsServer { req, conn in
       if req.isWebSocketUpgrade {
         let key = req.headers.first("Sec-WebSocket-Key") ?? ""
         let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
@@ -1220,22 +1131,12 @@ final class AppGatewayTests: XCTestCase {
     let recB = try registerServer(serverB, in: store, jar: jar, label: "B")
     let client = TestTlsClient(gateway: gw)
 
-    // A와 B 모두 WebSocket 1개 + 묶음 스트림 채널 1개 열어 둔다.
+    // A와 B 모두 WebSocket 1개씩 열어 둔다.
     let wsA = try client.openWebSocket(path: "/s/\(recA.id)/api/v1/ws")
     let wsB = try client.openWebSocket(path: "/s/\(recB.id)/api/v1/ws")
     defer { wsA.close(); wsB.close() }
     XCTAssertEqual(try wsA.echo("a-before"), "a-before")
     XCTAssertEqual(try wsB.echo("b-before"), "b-before")
-
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let chA = try client.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ev")
-    let chB = try client.openChannel(streamId: sid, serverId: recB.id, path: "/api/v1/ev")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA }
-        && evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chB }
-    })
 
     // (가) 일반 요청이 401 reason을 받으면 그 응답은 본문 끝까지 문서에 닿는다.
     let r401 = try client.http(method: "GET", path: "/s/\(recA.id)/api/v1/action")
@@ -1244,46 +1145,14 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(r401.bodyString, #"{"reason":"reclaimed","detail":"must-reach-document-intact"}"#)
     XCTAssertEqual(store.find(id: recA.id)?.closed, true)
 
-    // (나) A의 기존 WebSocket과 채널은 즉시 closed로 닫힌다.
+    // (나) A의 기존 WebSocket은 즉시 closed로 닫힌다.
     XCTAssertTrue(waitCondition(timeout: 2.0) {
       lock.lock(); defer { lock.unlock() }
-      return wsADisconnected && chADisconnected
-    }, "401 reason 저장 시 같은 대상의 기존 WS·채널 업스트림 소켓이 닫혀야 한다")
-    XCTAssertTrue(mux.waitUntil(timeout: 2.0) { evs in
-      evs.contains { $0.event == "x" && ($0.json?["c"] as? String) == chA && ($0.json?["gw"] as? String) == "closed" }
-    })
+      return wsADisconnected
+    }, "401 reason 저장 시 같은 대상의 기존 WS 업스트림 소켓이 닫혀야 한다")
 
-    // (다) 다른 대상 B의 WebSocket과 채널은 그대로 살아 있다.
+    // (다) 다른 대상 B의 WebSocket은 그대로 살아 있다.
     XCTAssertEqual(try wsB.echo("b-after"), "b-after")
-    XCTAssertFalse(mux.events().contains { $0.event == "x" && ($0.json?["c"] as? String) == chB })
-
-    // 보너스: 채널 401 reason 경로도 자기 채널 x(401, reason)를 먼저 보낸 뒤 같은 대상의 다른 WS·채널을 닫는다.
-    XCTAssertEqual(try client.http(method: "POST", path: "/app/v1/servers/\(recA.id)/reopen").status, 200)
-    lock.lock(); wsADisconnected = false; chADisconnected = false; lock.unlock()
-    let wsA2 = try client.openWebSocket(path: "/s/\(recA.id)/api/v1/ws")
-    defer { wsA2.close() }
-    let chA2 = try client.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ev")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == chA2 }
-    })
-    let chTrigger = try client.openChannel(streamId: sid, serverId: recA.id, path: "/api/v1/ch-reclaim")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      let idxTrigger = evs.firstIndex {
-        $0.event == "x" && ($0.json?["c"] as? String) == chTrigger
-          && ($0.json?["status"] as? Int) == 401
-          && ($0.json?["reason"] as? String) == "channel_reclaimed"
-      }
-      let idxSibling = evs.firstIndex {
-        $0.event == "x" && ($0.json?["c"] as? String) == chA2 && ($0.json?["gw"] as? String) == "closed"
-      }
-      if let t = idxTrigger, let s = idxSibling { return t < s }
-      return false
-    }, "채널 401 reason은 자기 채널 x(401, reason)를 먼저 내보낸 뒤 형제 채널을 closed로 닫아야 한다")
-    XCTAssertTrue(waitCondition(timeout: 2.0) {
-      lock.lock(); defer { lock.unlock() }
-      return wsADisconnected && chADisconnected
-    })
-    XCTAssertEqual(try wsB.echo("b-still-ok"), "b-still-ok")
   }
 
   func testWebSocketBidirectionalHighVolumeOrderingAndO9DifferentOriginSameFingerprintAndNonBlockingStorage() throws {
@@ -1862,8 +1731,6 @@ final class AppGatewayTests: XCTestCase {
     let lock = NSLock()
     var slowRelayRelease: DispatchSemaphore?
     var slowRelayEntered: DispatchSemaphore?
-    var slowChannelRelease: DispatchSemaphore?
-    var slowChannelEntered: DispatchSemaphore?
     var slowAttachRelease: DispatchSemaphore?
     var slowAttachEntered: DispatchSemaphore?
     var joinCallCount = 0
@@ -1886,21 +1753,6 @@ final class AppGatewayTests: XCTestCase {
               "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-stale; HttpOnly; Secure; SameSite=Strict; Path=/",
             ]
           )
-        }
-        return
-      }
-      if req.target == "/api/v1/slow-channel" {
-        lock.lock()
-        let entered = slowChannelEntered
-        let release = slowChannelRelease
-        lock.unlock()
-        Self.runBlocking("gen-slow-ch") {
-          entered?.signal()
-          _ = release?.wait(timeout: .now() + .seconds(5))
-          let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
-            + "Set-Cookie: fleet_console_session_\(req.serverPort)=sess-stale-ch; HttpOnly; Secure; SameSite=Strict; Path=/\r\n"
-            + "Connection: close\r\n\r\ndata: late-ch\n\n"
-          conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
         }
         return
       }
@@ -1966,22 +1818,13 @@ final class AppGatewayTests: XCTestCase {
     let origin = rec.target.origin
     let client = TestTlsClient(gateway: gw)
 
-    // --- (가) 느린 중계 요청과 느린 채널이 떠난 뒤 다시 페어링이 성공하면, 뒤늦게 온 쿠키 삭제/옛 세션 Set-Cookie는 버리고 응답은 그대로 넘긴다. ---
+    // --- (가) 느린 중계 요청이 떠난 뒤 다시 페어링이 성공하면, 뒤늦게 온 쿠키 삭제/옛 세션 Set-Cookie는 버리고 응답은 그대로 넘긴다. ---
     let relayEntered = DispatchSemaphore(value: 0)
     let relayRelease = DispatchSemaphore(value: 0)
-    let chEntered = DispatchSemaphore(value: 0)
-    let chRelease = DispatchSemaphore(value: 0)
     lock.lock()
     slowRelayEntered = relayEntered
     slowRelayRelease = relayRelease
-    slowChannelEntered = chEntered
-    slowChannelRelease = chRelease
     lock.unlock()
-
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let lateChId = try client.openChannel(streamId: sid, serverId: rec.id, path: "/api/v1/slow-channel")
 
     let lateRelayGroup = DispatchGroup()
     var lateRelayResp: ClientHttpResponse?
@@ -1991,24 +1834,19 @@ final class AppGatewayTests: XCTestCase {
       lateRelayGroup.leave()
     }
     XCTAssertEqual(relayEntered.wait(timeout: .now() + .seconds(3)), .success)
-    XCTAssertEqual(chEntered.wait(timeout: .now() + .seconds(3)), .success)
 
-    // 두 요청이 떠난 뒤(세대 0), 다시 페어링 성공 -> 새 쿠키 저장 + 세대 1로 상승
+    // 요청이 떠난 뒤(세대 0), 다시 페어링 성공 -> 새 쿠키 저장 + 세대 1로 상승
     let genBefore = gw.cookieStore.generation(for: origin)
     let repairLink = try makeLink(port: server.port, fp: server.fingerprint, token: "tok_repair_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", label: "GenSrv")
     if case .ok = ctrl.addAccessLink(repairLink) {} else { XCTFail("re-pair should succeed") }
     let genAfter = gw.cookieStore.generation(for: origin)
     XCTAssertGreaterThan(genAfter, genBefore, "성공한 다시 페어링은 쿠키 세대를 올려야 한다")
 
-    // 이제 느린 중계와 느린 채널의 늦은 응답을 풀어 준다.
+    // 이제 느린 중계의 늦은 응답을 풀어 준다.
     relayRelease.signal()
-    chRelease.signal()
     XCTAssertEqual(lateRelayGroup.wait(timeout: .now() + .seconds(5)), .success)
     XCTAssertEqual(lateRelayResp?.status, 200)
     XCTAssertEqual(lateRelayResp?.bodyString, #"{"late":"relay-ok"}"#, "세대가 어긋나도 응답 자체는 그대로 문서에 넘겨야 한다")
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains { $0.event == "o" && ($0.json?["c"] as? String) == lateChId }
-    }, "세대가 어긋나도 채널 응답 자체는 통과해야 한다")
 
     // 새 페어링의 쿠키는 절대 덮이지 않았어야 한다.
     let cookiesAfterLate = Set((try jar.readRemote(origin, server.port) ?? "").components(separatedBy: "; "))
@@ -2504,60 +2342,6 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertNil(store.find(id: recForAdd.id))
   }
 
-  /// 사령관 01:50 덧붙임 (가): 업스트림의 이름 있는 `event: heartbeat` + `data: {}`가
-  /// 묶음 스트림의 해당 채널 `e` 사건(`e: "heartbeat"`, `d: "{}"`)으로 그대로 내려간다.
-  func testNamedHeartbeatEventForwardsOnChannelAsEventE() throws {
-    let server = try ScriptableTlsServer { req, conn in
-      if req.target == "/api/v1/agent/events" {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
-          + "event: heartbeat\ndata: {}\n\n"
-          + "event: status\ndata: {\"ok\":true}\n\n"
-        conn.send(content: Data(head.utf8), completion: .contentProcessed { _ in })
-        return
-      }
-      ScriptableTlsServer.sendSimple(conn, status: 200, body: Data("ok".utf8))
-    }
-    defer { server.stop() }
-
-    let (gw, store, jar, _) = try makeGateway()
-    defer { gw.close() }
-    let rec = try registerServer(server, in: store, jar: jar, label: "HbServer")
-    let client = TestTlsClient(gateway: gw)
-
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    let sid = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-    let ch = try client.openChannel(streamId: sid, serverId: rec.id, path: "/api/v1/agent/events")
-
-    XCTAssertTrue(mux.waitUntil(timeout: 3.0) { evs in
-      evs.contains { ev in
-        ev.event == "e"
-          && (ev.json?["c"] as? String) == ch
-          && (ev.json?["e"] as? String) == "heartbeat"
-          && (ev.json?["d"] as? String) == "{}"
-      }
-    }, "업스트림 event: heartbeat + data: {}가 채널 e 사건(e=heartbeat, d={})으로 내려와야 한다")
-  }
-
-  /// 사령관 01:50 덧붙임 (나): 묶음 스트림 자신의 keepalive(`:keepalive`)는 SSE 사건이 아니라 주석 줄로만 내려간다.
-  func testMultiplexedStreamKeepaliveArrivesOnlyAsSseCommentNeverAsEvent() throws {
-    let (gw, _, _, _) = try makeGateway()
-    defer { gw.close() }
-    gw.events?.keepaliveIntervalMs = 80
-    let client = TestTlsClient(gateway: gw)
-
-    let mux = try client.openEventStream()
-    defer { mux.close() }
-    _ = try XCTUnwrap(mux.waitForHello(timeout: 3.0))
-
-    let sawTwoKeepalives = waitCondition(timeout: 2.0) {
-      mux.rawBody().components(separatedBy: ":keepalive\n\n").count - 1 >= 2
-    }
-    XCTAssertTrue(sawTwoKeepalives, "묶음 스트림은 주석 줄(:keepalive)을 주기적으로 내려보내야 한다")
-    let allEvents = mux.events()
-    XCTAssertEqual(allEvents.map(\.event), ["hello"], "keepalive 주석은 어떤 SSE 사건(event:/data:)으로도 내려가면 안 된다: \(allEvents)")
-  }
-
   /// 요청 없이 TLS 연결만 유지하는 유휴 클라이언트들과 응답 없는 원격 서버가 동시에 있어도
   /// 새 연결 수락·정적 자산·다른 서버 중계·잊기 제어가 막히지 않고 즉시 완료된다.
   func testNewConnectionsSucceedImmediatelyDespiteSilentIdleClientsAndHungUpstreamServer() throws {
@@ -2723,11 +2507,10 @@ final class AppGatewayTests: XCTestCase {
     }
     XCTAssertEqual(server.hitCount(), hitsBeforeRefusals, "거절된 탐색 요청은 업스트림 서버에 닿으면 안 된다")
 
-    // /app/v1/… 제어·스트림 경로도 탐색·프레임 요청이면 실행되지 않고 403 navigation_refused.
+    // /app/v1/… 제어 경로도 탐색·프레임 요청이면 실행되지 않고 403 navigation_refused.
     for (method, path) in [
       ("DELETE", "/app/v1/servers/\(rec.id)"),
       ("POST", "/app/v1/servers"),
-      ("GET", "/app/v1/events"),
       ("POST", "/app/v1/scan"),
     ] {
       let navResp = try client.http(
@@ -2794,12 +2577,15 @@ final class AppGatewayTests: XCTestCase {
     XCTAssertEqual(relaySse.status, 200)
     XCTAssertTrue(relaySse.bodyString.contains("event: ping"))
 
-    let muxStream = try client.openEventStream(extraHeaders: [
-      Header(name: "Sec-Fetch-Mode", value: "cors"),
-      Header(name: "Sec-Fetch-Dest", value: "empty"),
-    ])
-    defer { muxStream.close() }
-    XCTAssertNotNil(muxStream.waitForHello(timeout: 3.0), "EventSource(/app/v1/events)는 정상 통과해야 한다")
+    let removedMux = try client.http(
+      method: "GET",
+      path: "/app/v1/events",
+      extraHeaders: [
+        Header(name: "Sec-Fetch-Mode", value: "cors"),
+        Header(name: "Sec-Fetch-Dest", value: "empty"),
+      ]
+    )
+    XCTAssertEqual(removedMux.status, 404, "제거된 /app/v1/events는 404를 반환해야 한다")
 
     let ws = try client.openWebSocket(
       path: "/s/\(rec.id)/api/v1/ws",
@@ -2889,7 +2675,7 @@ private final class ScriptableTlsServer {
       conn.start(queue: queue)
       Self.readRequest(conn: conn, serverPort: boundPort, buffer: Data()) { req in
         guard let req else { conn.cancel(); return }
-        if let onDisconnect, !req.isWebSocketUpgrade {
+        if let onDisconnect {
           let notified = Atomic(false)
           let notify = {
             if notified.compareAndSet(expected: false, new: true) { onDisconnect(req.target) }
@@ -2898,7 +2684,9 @@ private final class ScriptableTlsServer {
             if case .failed = st { notify() }
             else if case .cancelled = st { notify() }
           }
-          Self.watchDisconnect(conn: conn, notify: notify)
+          if !req.isWebSocketUpgrade {
+            Self.watchDisconnect(conn: conn, notify: notify)
+          }
         }
         handler(req, conn)
       }
@@ -3082,28 +2870,6 @@ private final class TestTlsClient {
     return ClientHttpResponse(status: response.code, headers: response.headers, body: Data(sink.bytes))
   }
 
-  func openChannel(streamId: String, serverId: String, path: String) throws -> String {
-    let body = try JSONSerialization.data(withJSONObject: ["server": serverId, "path": path])
-    let resp = try http(method: "POST", path: "/app/v1/events/\(streamId)/channels", body: body)
-    XCTAssertEqual(resp.status, 200, "openChannel failed: \(resp.status) \(resp.bodyString)")
-    let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: resp.body) as? [String: Any])
-    return try XCTUnwrap(obj["channel"] as? String)
-  }
-
-  func openEventStream(extraHeaders: [Header] = []) throws -> TestMuxStream {
-    let conn = try connect()
-    var headers = Headers()
-    headers.append(name: "Host", value: "\(gateway.host):\(gateway.port)")
-    headers.append(name: "Cookie", value: "\(AppGateway.cookieName)=\(gateway.secret)")
-    headers.append(name: "Accept", value: "text/event-stream")
-    for h in extraHeaders { headers.append(name: h.name, value: h.value) }
-    let reqData = HttpWire.head(startLine: "GET /app/v1/events HTTP/1.1", headers: headers)
-    let sent = DispatchSemaphore(value: 0)
-    conn.send(content: reqData, completion: .contentProcessed { _ in sent.signal() })
-    _ = sent.wait(timeout: .now() + .seconds(5))
-    return TestMuxStream(conn: conn, queue: queue)
-  }
-
   func openWebSocket(path: String, extraHeaders: [Header] = []) throws -> TestWebSocket {
     let conn = try connect()
     let key = Data("0123456789abcdef".utf8).base64EncodedString()
@@ -3151,101 +2917,6 @@ private final class TestWebSocket {
   func readChunk(maxLength: Int) throws -> [UInt8] {
     try stream.read(maxLength)
   }
-  func close() { conn.cancel() }
-}
-
-private struct ParsedMuxEvent {
-  let event: String
-  let data: String
-  var json: [String: Any]? {
-    (try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any]
-  }
-}
-
-private final class TestMuxStream {
-  private let conn: NWConnection
-  private let queue: DispatchQueue
-  private let lock = NSLock()
-  private var received: [ParsedMuxEvent] = []
-  private var rawBodyBuffer = ""
-  private var headBuffer = Data()
-  private var headParsed = false
-  private var chunkDecoder = ChunkedBodyDecoder()
-  private var sseParser = SseFrameParser()
-
-  init(conn: NWConnection, queue: DispatchQueue) {
-    self.conn = conn
-    self.queue = queue
-    pump()
-  }
-
-  private func pump() {
-    conn.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, isComplete, error in
-      guard let self else { return }
-      if let data, !data.isEmpty {
-        self.ingest(data)
-      }
-      if !isComplete && error == nil {
-        self.pump()
-      }
-    }
-  }
-
-  private func ingest(_ data: Data) {
-    var payload = data
-    if !headParsed {
-      headBuffer.append(payload)
-      guard let sep = headBuffer.range(of: Data("\r\n\r\n".utf8)) else { return }
-      headParsed = true
-      payload = Data(headBuffer[sep.upperBound...])
-      headBuffer.removeAll()
-    }
-    guard !payload.isEmpty else { return }
-    if let steps = try? chunkDecoder.feed(Array(payload)) {
-      for s in steps {
-        if case .payload(let bytes) = s {
-          let chunkText = String(decoding: bytes, as: UTF8.self)
-          let evs = sseParser.feed(bytes)
-          lock.lock()
-          rawBodyBuffer.append(chunkText)
-          for e in evs { received.append(ParsedMuxEvent(event: e.event, data: e.data)) }
-          lock.unlock()
-        }
-      }
-    }
-  }
-
-  func events() -> [ParsedMuxEvent] {
-    lock.lock(); defer { lock.unlock() }
-    return received
-  }
-
-  func rawBody() -> String {
-    lock.lock(); defer { lock.unlock() }
-    return rawBodyBuffer
-  }
-
-  func waitForHello(timeout: TimeInterval) -> String? {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-      if let hello = events().first(where: { $0.event == "hello" }),
-         let sid = hello.json?["stream"] as? String {
-        return sid
-      }
-      Thread.sleep(forTimeInterval: 0.01)
-    }
-    return nil
-  }
-
-  func waitUntil(timeout: TimeInterval, _ predicate: ([ParsedMuxEvent]) -> Bool) -> Bool {
-    let deadline = Date().addingTimeInterval(timeout)
-    while Date() < deadline {
-      if predicate(events()) { return true }
-      Thread.sleep(forTimeInterval: 0.02)
-    }
-    return predicate(events())
-  }
-
   func close() { conn.cancel() }
 }
 

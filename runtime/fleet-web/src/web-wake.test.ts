@@ -1,10 +1,11 @@
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
+import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { ConnectionStatus } from "@fleet-console/screen/slots";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const API_CONTRACT_PATH = "/api/v1/contract";
 
-import { createSlotValue, type EventSourceLike } from "./web-connection.js";
+import { createSlotValue, type BrowserWebSocketLike } from "./web-connection.js";
 import { createWebSlots } from "./web-slots.js";
 import {
   DEFAULT_MIN_HIDDEN_MS_FOR_OPEN_RESUME,
@@ -41,16 +42,26 @@ function createFakeEventTarget() {
   };
 }
 
-class FakeEventSource implements EventSourceLike {
+class FakeWebSocket implements BrowserWebSocketLike {
+  readonly url: string;
+  binaryType = "blob";
   onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+  onclose: ((event: { readonly code?: number; readonly reason?: string }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
   readyState = 0;
   closed = false;
 
-  addEventListener(): void {}
-  close(): void {
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  send(): void {}
+  close(code = 1000, reason = ""): void {
+    if (this.closed) return;
     this.closed = true;
-    this.readyState = 2;
+    this.readyState = 3;
+    this.onclose?.({ code, reason });
   }
   emitOpen(): void {
     this.readyState = 1;
@@ -218,7 +229,7 @@ describe("installWebConnectionWake", () => {
     let clock = 200_000;
     const winTarget = createFakeEventTarget();
     const docTarget = createFakeEventTarget();
-    const sources: FakeEventSource[] = [];
+    const sockets: FakeWebSocket[] = [];
     let contractRequests = 0;
 
     const handle = createWebSlots({
@@ -245,12 +256,18 @@ describe("installWebConnectionWake", () => {
               { status: 200, headers: { "content-type": "application/json" } },
             );
           }
+          if (url === EVENTS_TICKET_PATH) {
+            return new Response(
+              JSON.stringify({ ticket: `tk-${sockets.length + 1}`, ttlMs: 10_000, role: "events" }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
           return new Response(JSON.stringify({ ok: true }), { status: 200 });
         },
-        createEventSource: () => {
-          const source = new FakeEventSource();
-          sources.push(source);
-          return source;
+        createWebSocket: (url) => {
+          const ws = new FakeWebSocket(url);
+          sockets.push(ws);
+          return ws;
         },
       },
     });
@@ -261,17 +278,23 @@ describe("installWebConnectionWake", () => {
     expect(winTarget.listenerCount("online")).toBe(1);
     expect(docTarget.listenerCount("visibilitychange")).toBe(1);
 
-    const stream = handle.connection.events("/api/v1/objectives/events");
-    sources[0]?.emitOpen();
+    const stream = handle.connection.events();
+    await vi.waitFor(() => {
+      expect(sockets).toHaveLength(1);
+    });
+    sockets[0]?.emitOpen();
+    await flushMicrotasks();
     expect(stream.state.get()).toBe("open");
 
-    // `online` triggers wake("online") → contract check + stream recycle without delay.
+    // `online` triggers wake("online") → contract check + events WS recycle without delay.
     winTarget.dispatch("online");
+    await vi.waitFor(() => {
+      expect(contractRequests).toBe(2);
+      expect(sockets[0]?.closed).toBe(true);
+      expect(sockets).toHaveLength(2);
+    });
+    sockets[1]?.emitOpen();
     await flushMicrotasks();
-    expect(contractRequests).toBe(2);
-    expect(sources[0]?.closed).toBe(true);
-    expect(sources).toHaveLength(2);
-    sources[1]?.emitOpen();
     expect(stream.state.get()).toBe("open");
 
     handle.dispose();

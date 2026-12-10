@@ -696,7 +696,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(mountedApp?.getAttribute("data-connection-id")).toBe("srv-1");
     expect(mountedApp?.getAttribute("data-pathname")).toBe("/objectives");
     expect(appMock.renders.at(-1)).toEqual({ connectionId: "srv-1", hasManaged: true });
-    expect(conn.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(conn.openStreams.size).toBeGreaterThan(0);
     expect(bundle.shell.appearances.length).toBeGreaterThanOrEqual(1);
 
     // Mount-local monitoring_read_only notice (no window CustomEvent needed)
@@ -764,7 +764,7 @@ describe("mountScreen thin vertical slice", () => {
 
     // Beta가 활성인 동안 Alpha에 도착한 SSE 갱신은 Alpha 버킷에만 쌓이고 Beta 화면에는 비치지 않는다.
     act(() => {
-      connA.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+      connA.emitEvent("objective:changed", JSON.stringify({
         objectiveRecord: {
           id: "bg-alpha-obj",
           commodoreId: "c-a",
@@ -825,7 +825,7 @@ describe("mountScreen thin vertical slice", () => {
 
     mount(bundle.slots);
     await flushUi();
-    expect(conn.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(conn.openStreams.size).toBeGreaterThan(0);
 
     // 1) open -> closed -> reopenByUser() -> open => new objective:changed frame appears in screen state & DOM
     act(() => { conn.status.set("closed"); });
@@ -838,7 +838,7 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
 
     act(() => {
-      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+      conn.emitEvent("objective:changed", JSON.stringify({
         objectiveRecord: {
           id: "obj-after-reopen",
           commodoreId: "c1",
@@ -860,7 +860,7 @@ describe("mountScreen thin vertical slice", () => {
     await flushUi();
 
     act(() => {
-      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+      conn.emitEvent("objective:changed", JSON.stringify({
         objectiveRecord: {
           id: "obj-after-repair",
           commodoreId: "c1",
@@ -900,7 +900,7 @@ describe("mountScreen thin vertical slice", () => {
 
       mount(bundle.slots);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-      const stream = conn.openStreams.get("/api/v1/objectives/events");
+      const stream = [...conn.openStreams][0];
       expect(stream).not.toBeUndefined();
       expect(getState().connection).toBe("live");
 
@@ -1078,7 +1078,7 @@ describe("mountScreen thin vertical slice", () => {
     expect(requestedPaths).toContain("/api/v1/commodore/list");
     expect(requestedPaths).toContain("/api/v1/agent/state");
     expect(requestedPaths).toContain("/api/v1/agent/sessions");
-    expect(conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    expect(conn.openStreams.size).toBeGreaterThanOrEqual(2);
 
     // Web (pages === null): .console-layout-frame > .console-area > .console-shell renders with zero browser column DOM.
     const webLayoutFrame = root.querySelector<HTMLElement>(".console-layout-frame");

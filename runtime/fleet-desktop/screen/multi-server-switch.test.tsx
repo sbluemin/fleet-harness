@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
+import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import { flushSync } from "react-dom";
 import { act } from "react";
@@ -476,15 +477,26 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
         && getServerStatus(slotsHandle, "Legacy Remote") === "incompatible"
       ), 4_000, "all 3 servers settled");
 
-      // Attach a live background event stream on `home` (distinct from fleet-screen's own feature streams)
-      // to verify the Desktop connection slot keeps the left server's stream alive across switches.
+      // Attach a live background event listener on `home`'s shared events WebSocket
+      // to verify the Desktop connection slot keeps the left server's events socket alive across switches.
       const homeConn = slotsHandle.slots.connections.all.get().find((c) => c.id === "home")!;
       const bgEvents: string[] = [];
-      const bgStream = homeConn.events("/api/v1/bg-keepalive/events");
+      const bgStream = homeConn.events();
       const unsubBg = bgStream.on("ping", (data) => bgEvents.push(data));
-      await waitUntil(() => bgStream.state.get() === "open", 2_000, "home background SSE open");
-      const homeBgSse = harness.sseStreams.find((s) => s.connectionId === "home" && s.path === "/api/v1/bg-keepalive/events")!;
-      expect(homeBgSse).toBeDefined();
+      await waitUntil(() => bgStream.state.get() === "open", 2_000, "home shared events WS open");
+      const homeSocketOpenIdx = fake.calls.findIndex(
+        (c) =>
+          c.action === "connections.socketOpen"
+          && (c.args as { readonly id?: string; readonly kind?: string }).id === "home"
+          && (c.args as { readonly id?: string; readonly kind?: string }).kind === "events",
+      );
+      expect(homeSocketOpenIdx).toBeGreaterThanOrEqual(0);
+      const homeEventsSocketId = `sock-${
+        fake.calls
+          .slice(0, homeSocketOpenIdx + 1)
+          .filter((c) => c.action === "connections.socketOpen")
+          .length
+      }`;
 
       // Plant document-reload marker and perform 5 alternating switches (home <-> remote-a).
       const marker = "doc-marker-no-reload-criterion5";
@@ -521,16 +533,28 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       expect(window.location.href).toBe(hrefBefore);
       expect(document.getElementById("app")).toBe(rootBefore);
 
-      // While viewing `remote-a`, `home`'s pre-switch stream stays alive and delivers live events without reconnects.
-      expect(homeBgSse.isClosed()).toBe(false);
+      // While viewing `remote-a`, `home`'s pre-switch events WebSocket stays alive and delivers live events without reconnects.
+      expect(
+        fake.calls.some(
+          (c) =>
+            c.action === "connections.socketClose"
+            && (c.args as { readonly socketId?: string }).socketId === homeEventsSocketId,
+        ),
+      ).toBe(false);
       await act(async () => {
-        homeBgSse.push("event: ping\ndata: alive-while-away\n\n");
+        fake.emitSocketMessage(homeEventsSocketId, encodeConsoleEventFrame("ping", "alive-while-away"));
         await flush(20);
       });
-      expect(bgEvents).toEqual(["alive-while-away"]);
+      expect(bgEvents).toEqual(['"alive-while-away"']);
       expect(
-        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/bg-keepalive/events"),
+        fake.calls.filter(
+          (c) =>
+            c.action === "connections.socketOpen"
+            && (c.args as { readonly id?: string; readonly kind?: string }).id === "home"
+            && (c.args as { readonly id?: string; readonly kind?: string }).kind === "events",
+        ),
       ).toHaveLength(1);
+      expect(harness.sseStreams).toHaveLength(0);
 
       // Select incompatible `remote-b` from Settings -> Remote Access (it has no commodore row): shows incompatible card ONLY on `remote-b`, peers stay open.
       await openRemoteFromSettings(rootEl, "remote-b");
@@ -736,10 +760,11 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       await remoteHostRows(rootEl);
       expect(remoteOldRow()?.querySelector<HTMLInputElement>("input.remote-host-name")?.value).toBe("Upgraded Studio");
 
-      // 3. Open an SSE stream on `remote-old`, then forget `remote-old` -> cancels relay, drops section, removes `c:remote-old:*`, keeps `home` open.
-      const oldStream = oldConn.events("/api/v1/agent/events");
-      await waitUntil(() => oldStream.state.get() === "open", 2_000, "remote-old SSE open");
-      const oldSseHandle = harness.sseStreams.find((s) => s.connectionId === "remote-old" && s.path === "/api/v1/agent/events")!;
+      // 3. Open the shared events WebSocket on `remote-old`, then forget `remote-old` -> closes socket, drops section, removes `c:remote-old:*`, keeps `home` open.
+      const oldStream = oldConn.events();
+      await waitUntil(() => oldStream.state.get() === "open", 2_000, "remote-old events WS open");
+      const oldOpenCount = fake.calls.filter((c) => c.action === "connections.socketOpen").length;
+      const oldSocketId = `sock-${oldOpenCount}`;
       const homeConnBefore = slotsHandle.slots.connections.all.get().find((c) => c.id === "home")!;
 
       await act(async () => {
@@ -748,7 +773,13 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
       });
       expect(remoteOldRow()).toBeNull();
       await closeSettings();
-      expect(fake.canceledRelayIds).toContain(oldSseHandle.relayId);
+      expect(
+        fake.calls.some(
+          (c) =>
+            c.action === "connections.socketClose"
+            && (c.args as { readonly socketId?: string }).socketId === oldSocketId,
+        ),
+      ).toBe(true);
       expect(slotsHandle.slots.shell.storage!.get("c:remote-old:pane")).toBeNull();
       expect(slotsHandle.slots.shell.storage!.get("fleet-console.theme-hint")).toBe("dark");
       expect(slotsHandle.slots.connections.all.get().find((c) => c.id === "home")).toBe(homeConnBefore);
@@ -764,15 +795,9 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     }
   });
 
-  // Restored after screen-web hand-overs 13-14 (per-server `core:sse` retention and
-  // active-server resubscription; since hand-over 16 the server-bucket accessor replaces the
-  // removed transitional runtime):
-  // - `/api/v1/objectives/events` is owned per-server via `ServerStore.retain("core:sse")` and
-  //   stays open on departed servers across switches (1-stream-per-connection budget).
-  // - `/api/v1/agent/events` follows the active server via `subscribeActiveServer`
-  //   (`runtime/fleet-screen/core/client/src/runtime/server-bucket.ts`), opens on the target
-  //   server on A -> B, and is open again on A after B -> A.
-  it("keeps fleet-screen's per-server /api/v1/objectives/events open across switches and reopens /api/v1/agent/events across A -> B -> A", async () => {
+  // Single shared events WebSocket per server: both per-server objective records and
+  // active-server agent updates share one `kind: "events"` socket per server, never opening SSE.
+  it("keeps one shared events WebSocket per server across A -> B -> A switches without opening SSE", async () => {
     const records: BridgeConnectionRecord[] = [
       { id: "home", kind: "home", label: "This Mac", closed: false, requiresJoin: false },
       { id: "remote-a", kind: "remote", label: "Studio Remote", closed: false, requiresJoin: true },
@@ -793,64 +818,47 @@ describe("Desktop real mountScreen multi-server concurrent connections and zero-
     await act(async () => {
       screenHandle = mountScreen(rootEl, slotsHandle.slots);
     });
+    const eventSocketOpensFor = (id: string) =>
+      fake.calls.filter(
+        (c) =>
+          c.action === "connections.socketOpen"
+          && (c.args as { readonly id?: string; readonly kind?: string }).id === id
+          && (c.args as { readonly id?: string; readonly kind?: string }).kind === "events",
+      );
     try {
       await waitUntil(
         () =>
           getServerStatus(slotsHandle, "This Mac") === "open"
           && getServerStatus(slotsHandle, "Studio Remote") === "open"
-          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events" && !s.isClosed())
-          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
+          && eventSocketOpensFor("home").length === 1,
         4_000,
-        "home objectives & agent SSE opened by fleet-screen",
+        "home shared events WS opened by fleet-screen",
       );
-      const homeObjectivesSse = harness.sseStreams.find(
-        (s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events",
-      )!;
 
-      // Switch A -> B (`home` -> `remote-a`) through the remote commodore row: `home` keeps its per-server `/api/v1/objectives/events` open while `remote-a` opens both streams.
+      // Switch A -> B (`home` -> `remote-a`): `home` keeps its single events socket open while `remote-a` has 1.
       await waitUntil(() => rootEl.querySelector('[data-commodore-id="c-studio"] .side-bar-theater-activate') !== null, 4_000, "remote commodore row");
       await act(async () => {
         clickCommodoreRow(rootEl, "c-studio");
         await flush(30);
       });
       await waitUntil(
-        () =>
-          isServerActive(rootEl, "Studio Remote")
-          && harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events" && !s.isClosed())
-          && harness.sseStreams.some((s) => s.connectionId === "remote-a" && s.path === "/api/v1/agent/events" && !s.isClosed()),
+        () => isServerActive(rootEl, "Studio Remote") && eventSocketOpensFor("remote-a").length === 1,
         4_000,
-        "remote-a objectives & agent SSE opened after A -> B switch",
+        "remote-a shared events WS active after A -> B switch",
       );
-      const remoteObjectivesSse = harness.sseStreams.find(
-        (s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events",
-      )!;
-      expect(homeObjectivesSse.isClosed()).toBe(false);
-      expect(
-        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events"),
-      ).toHaveLength(1);
+      expect(eventSocketOpensFor("home")).toHaveLength(1);
+      expect(eventSocketOpensFor("remote-a")).toHaveLength(1);
 
-      // Switch B -> A (`remote-a` -> `home`) through the home commodore row: both servers retain their `/api/v1/objectives/events` stream without reconnect,
-      // and `home` reopens `/api/v1/agent/events`.
+      // Switch B -> A (`remote-a` -> `home`): both servers retain their single shared events socket with zero reconnects and zero SSE.
       await waitUntil(() => rootEl.querySelector('[data-commodore-id="c-home"] .side-bar-theater-activate') !== null, 4_000, "home commodore row");
       await act(async () => {
         clickCommodoreRow(rootEl, "c-home");
         await flush(30);
       });
-      await waitUntil(
-        () =>
-          isServerActive(rootEl, "This Mac")
-          && harness.sseStreams.some((s) => s.connectionId === "home" && s.path === "/api/v1/agent/events" && !s.isClosed()),
-        4_000,
-        "home agent SSE reopened after B -> A switch",
-      );
-      expect(homeObjectivesSse.isClosed()).toBe(false);
-      expect(remoteObjectivesSse.isClosed()).toBe(false);
-      expect(
-        harness.sseStreams.filter((s) => s.connectionId === "home" && s.path === "/api/v1/objectives/events"),
-      ).toHaveLength(1);
-      expect(
-        harness.sseStreams.filter((s) => s.connectionId === "remote-a" && s.path === "/api/v1/objectives/events"),
-      ).toHaveLength(1);
+      await waitUntil(() => isServerActive(rootEl, "This Mac"), 4_000, "home active again after B -> A switch");
+      expect(eventSocketOpensFor("home")).toHaveLength(1);
+      expect(eventSocketOpensFor("remote-a")).toHaveLength(1);
+      expect(harness.sseStreams).toHaveLength(0);
     } finally {
       await act(async () => {
         screenHandle.unmount();

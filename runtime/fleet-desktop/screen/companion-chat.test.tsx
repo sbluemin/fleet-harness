@@ -64,9 +64,8 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
     await expect(partial.bridge.companion.closeChat()).rejects.toThrow("bridge_rejected:unknown_action");
   });
 
-  it("routes HTTP and SSE directly over /s/<homeConnectionId>/api/v1/... with zero IPC and blocks invalid paths", async () => {
+  it("routes HTTP directly over /s/<homeConnectionId>/api/v1/... with zero IPC and blocks invalid paths", async () => {
     const requestedUrls: string[] = [];
-    const encoder = new TextEncoder();
 
     const mockFetch = vi.fn(async (input: RequestInfo | URL): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
@@ -82,18 +81,6 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
         return new Response("Bad Gateway", {
           status: 502,
           headers: { "X-Fleet-Relay-Error": "unreachable" },
-        });
-      }
-      if (url === "/s/home/api/v1/objectives/events") {
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            controller.enqueue(encoder.encode(": keepalive\n\nevent: commodore\n"));
-            controller.enqueue(encoder.encode('data: {"op":"live","commodoreId":"111"}\n\n'));
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
         });
       }
       return new Response("Not Found", { status: 404 });
@@ -116,22 +103,55 @@ describe("Desktop Companion chat entry (companion-chat.html)", () => {
       await expect(handle.transport.request("/etc/passwd")).rejects.toThrow("Invalid contract path");
       await expect(handle.transport.request("/api/v1/relay-fail")).rejects.toThrow("Companion home relay: unreachable");
       await expect(handle.transport.openSocket("chat", { objectiveId: "x" })).rejects.toThrow(
+        "companion_chat_events_only",
+      );
+      await expect(handle.transport.openSocket("events", {})).rejects.toThrow(
         "companion_chat_sockets_disabled",
       );
-
-      // Verify SSE frame parsing over /s/home/api/v1/objectives/events.
-      const received: string[] = [];
-      const sse = handle.transport.openEvents("/api/v1/objectives/events");
-      await new Promise<void>((resolve) => {
-        sse.on("commodore", (data) => {
-          received.push(data);
-          resolve();
-        });
-      });
-      expect(received).toEqual(['{"op":"live","commodoreId":"111"}']);
-      sse.close();
     } finally {
       handle.dispose();
+    }
+
+    // Verify receive-only `events` WebSocket relay when a socket byte transport is attached.
+    const socketHandlers: { onMessage: ((data: string | ArrayBuffer, byteLength: number) => void) | null } = {
+      onMessage: null,
+    };
+    const openedKinds: string[] = [];
+    const ackedBytes: number[] = [];
+    let closedCount = 0;
+    const wsHandle = createCompanionHomeRelayTransport("home", {
+      fetch: mockFetch,
+      targetWindow: null,
+      socketByteTransport: {
+        async open(connectionId, kind, fields, handlers) {
+          openedKinds.push(`${connectionId}:${kind}:${JSON.stringify(fields)}`);
+          socketHandlers.onMessage = handlers.onMessage;
+          return {
+            ok: true,
+            handle: {
+              grant: {},
+              send() {},
+              ack(bytes) { ackedBytes.push(bytes); },
+              close() { closedCount += 1; },
+              dispose() {},
+            },
+          };
+        },
+      },
+    });
+    try {
+      const opened = await wsHandle.transport.openSocket("events", {});
+      expect(openedKinds).toEqual(['home:events:{}']);
+      const received: string[] = [];
+      opened.socket.onmessage = (ev) => received.push(String(ev.data));
+      const frame = JSON.stringify({ event: "commodore", data: { op: "live", commodoreId: "111" } });
+      socketHandlers.onMessage?.(frame, frame.length);
+      expect(received).toEqual([frame]);
+      expect(ackedBytes.reduce((sum, n) => sum + n, 0)).toBe(frame.length);
+      opened.socket.close(1000, "done");
+      expect(closedCount).toBe(1);
+    } finally {
+      wsHandle.dispose();
     }
   });
 

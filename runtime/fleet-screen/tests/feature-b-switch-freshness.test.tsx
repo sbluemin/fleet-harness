@@ -198,7 +198,7 @@ function makeMutableServer(initial: MutableServerState): {
           if (state.echoLanguageOnFirstState && requestedLanguage && !persistedLanguageIds.has(found.commodoreId)) {
             persistedLanguageIds.add(found.commodoreId);
             // 실제 호스트(`routes.ts:150`)처럼 200 응답 직전에 `commodore` SSE로 `change: "language"` 메아리를 쏜다.
-            connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+            connection.emitEvent("commodore", JSON.stringify({
               op: "state",
               commodoreId: found.commodoreId,
               theaterIds: [found.theaterId],
@@ -1019,7 +1019,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     act(() => root.querySelector<HTMLButtonElement>(".commodore-plugins-nav")!.click());
     await flushUi(300);
     const beforeReconnect = serverB.connection.requests.length;
-    const streamB = serverB.connection.openStreams.get("/api/v1/objectives/events");
+    const streamB = [...serverB.connection.openStreams][0];
     expect(streamB).toBeDefined();
     act(() => {
       streamB!.state.set("connecting");
@@ -1085,7 +1085,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     // Non-list state change ("description") must NOT trigger commodore/list; list-affecting change ("alias") MUST refresh list.
     const beforeNonListEvent = serverB.connection.requests.length;
     act(() => {
-      serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+      serverB.connection.emitEvent("commodore", JSON.stringify({
         op: "state",
         commodoreId: BETA_COMMODORE_2_ID,
         theaterIds: [BETA_THEATER_2_ID],
@@ -1107,7 +1107,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     const beforeAliasEvent = serverB.connection.requests.length;
     serverB.state.commodores.find((c) => c.commodoreId === BETA_COMMODORE_2_ID)!.alias = "Beta Renamed Live";
     act(() => {
-      serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+      serverB.connection.emitEvent("commodore", JSON.stringify({
         op: "state",
         commodoreId: BETA_COMMODORE_2_ID,
         theaterIds: [BETA_THEATER_2_ID],
@@ -1161,7 +1161,7 @@ describe("Feature B switch freshness across real App (wide + mobile)", () => {
     serverB.state.commodores.find((c) => c.commodoreId === BETA_COMMODORE_2_ID)!.description = "After 3 in-flight events";
     for (const change of ["asks", "description", "alias"] as const) {
       act(() => {
-        serverB.connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+        serverB.connection.emitEvent("commodore", JSON.stringify({
           op: "state",
           commodoreId: BETA_COMMODORE_2_ID,
           theaterIds: [BETA_THEATER_2_ID],

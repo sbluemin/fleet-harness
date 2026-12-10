@@ -1,6 +1,7 @@
 // Shared ticket-then-socket helper for runtimes whose document opens sockets directly (web and Mobile).
 // Desktop does not use this module: its tickets and socket URLs never leave the main process.
 // Implements docs/arch-transition-contract.md section 7.2 and section 6.1 pre-handler buffering.
+import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_TICKET_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import type { OpenedSocket, SocketKind, SocketLike, SocketOpenError } from "../slots/index.js";
 import { createSocketOpenError } from "./create-connection.js";
@@ -260,10 +261,16 @@ export async function openTicketedSocket(
   kind: SocketKind,
   fields: Readonly<Record<string, string>>,
 ): Promise<OpenedSocket> {
-  const ticketPath = kind === "remote-stream" ? REMOTE_STREAM_VIEWER_TICKET_PATH : CHAT_TICKET_PATH;
+  const ticketPath = kind === "remote-stream"
+    ? REMOTE_STREAM_VIEWER_TICKET_PATH
+    : kind === "events"
+      ? EVENTS_TICKET_PATH
+      : CHAT_TICKET_PATH;
   const body: Readonly<Record<string, string>> = kind === "chat"
     ? { ...fields, channel: "chat" }
-    : { ...fields };
+    : kind === "events"
+      ? {}
+      : { ...fields };
 
   let response: Response;
   try {

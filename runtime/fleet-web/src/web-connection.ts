@@ -1,3 +1,4 @@
+import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   ConnectionHaltedError,
@@ -11,7 +12,6 @@ import {
   type JoinOutcome,
   type ManagedConnection,
   type RawSocket,
-  type TransportEventStream,
 } from "@fleet-console/screen/connection";
 import type { OpenedSocket, SlotValue, SocketKind } from "@fleet-console/screen/slots";
 
@@ -47,16 +47,6 @@ export function createSlotValue<T>(initial: T): MutableSlotValue<T> {
   };
 }
 
-/** Minimal browser `EventSource` surface for test injection. */
-export interface EventSourceLike {
-  onopen: ((event: unknown) => void) | null;
-  onerror: ((event: unknown) => void) | null;
-  addEventListener(type: string, listener: (event: { readonly data?: unknown }) => void): void;
-  removeEventListener?(type: string, listener: (event: { readonly data?: unknown }) => void): void;
-  close(): void;
-  readonly readyState: number;
-}
-
 export interface ClosedFlagStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -73,7 +63,6 @@ export interface CreateWebTransportOptions {
   readonly isLoopback?: boolean;
   readonly location?: WebConnectionLocation;
   readonly fetch?: typeof globalThis.fetch;
-  readonly createEventSource?: (url: string) => EventSourceLike;
   readonly createWebSocket?: (url: string) => BrowserWebSocketLike;
   readonly closedStorage?: ClosedFlagStore | null;
   /** Called when a same-origin `GET /api/v1/status` response returns a non-empty `name`. */
@@ -158,105 +147,6 @@ async function readClonedJson(response: Response): Promise<Record<string, unknow
   }
 }
 
-/**
- * Wraps a browser `EventSource` into a non-reconnecting `TransportEventStream`.
- * On error it closes the `EventSource` immediately so reconnection stays exclusively in `createConnection`.
- */
-function createWebEventStream(source: EventSourceLike): TransportEventStream {
-  const listenersByEvent = new Map<string, Set<(data: string) => void>>();
-  const attachedTypes = new Set<string>();
-  let onopenHandler: (() => void) | null = null;
-  let onerrorHandler: (() => void) | null = null;
-  let opened = false;
-  let openPending = false;
-  let errored = false;
-  let errorPending = false;
-  let closed = false;
-
-  const closeSource = (): void => {
-    try {
-      source.close();
-    } catch {
-      // Ignore EventSource teardown errors.
-    }
-  };
-
-  source.onopen = () => {
-    if (closed || opened) return;
-    opened = true;
-    if (onopenHandler !== null) onopenHandler();
-    else openPending = true;
-  };
-
-  source.onerror = () => {
-    if (closed || errored) return;
-    errored = true;
-    // Close immediately so the browser never auto-reconnects behind the shared connection state machine.
-    closeSource();
-    if (onerrorHandler !== null) onerrorHandler();
-    else errorPending = true;
-  };
-
-  return {
-    get onopen() {
-      return onopenHandler;
-    },
-    set onopen(handler) {
-      onopenHandler = handler;
-      if (handler !== null && openPending && !closed) {
-        openPending = false;
-        handler();
-      }
-    },
-    get onerror() {
-      return onerrorHandler;
-    },
-    set onerror(handler) {
-      onerrorHandler = handler;
-      if (handler !== null && errorPending && !closed) {
-        errorPending = false;
-        handler();
-      }
-    },
-    on(event: string, listener: (data: string) => void): () => void {
-      if (closed) return () => undefined;
-      let set = listenersByEvent.get(event);
-      if (!set) {
-        set = new Set();
-        listenersByEvent.set(event, set);
-      }
-      set.add(listener);
-      if (!attachedTypes.has(event)) {
-        attachedTypes.add(event);
-        source.addEventListener(event, (rawEvent) => {
-          if (closed) return;
-          const data = typeof rawEvent.data === "string" ? rawEvent.data : "";
-          const active = listenersByEvent.get(event);
-          if (!active) return;
-          for (const cb of [...active]) {
-            cb(data);
-          }
-        });
-      }
-      return () => {
-        set?.delete(listener);
-      };
-    },
-    close(): void {
-      if (closed) return;
-      closed = true;
-      openPending = false;
-      errorPending = false;
-      onopenHandler = null;
-      onerrorHandler = null;
-      source.onopen = null;
-      source.onerror = null;
-      listenersByEvent.clear();
-      closeSource();
-    },
-  };
-}
-
 function createWebClosedFlag(store: ClosedFlagStore | null): ClosedFlag {
   return {
     get(): boolean {
@@ -287,8 +177,6 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
   const loc = options.location ?? defaultLocation();
   const isLoopback = options.isLoopback ?? isLoopbackHostname(loc.hostname);
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const createEventSourceImpl = options.createEventSource
-    ?? ((url: string) => new globalThis.EventSource(url) as unknown as EventSourceLike);
   const createWebSocketImpl = options.createWebSocket
     ?? ((url: string) => new globalThis.WebSocket(url) as unknown as BrowserWebSocketLike);
   const closedStorage = options.closedStorage !== undefined ? options.closedStorage : defaultClosedStorage(isLoopback);
@@ -350,17 +238,16 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
       return { kind: "unreachable", retryAfterMs: null };
     };
 
-  function openEvents(path: string): TransportEventStream {
-    const normalized = assertContractPath(path);
-    return createWebEventStream(createEventSourceImpl(normalized));
-  }
-
   function openSocket(
     kind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-    const wsPath = kind === "remote-stream" ? REMOTE_STREAM_VIEWER_WS_PATH : AGENT_WS_PATH;
+    const wsPath = kind === "remote-stream"
+      ? REMOTE_STREAM_VIEWER_WS_PATH
+      : kind === "events"
+        ? EVENTS_WS_PATH
+        : AGENT_WS_PATH;
     return openTicketedSocket(
       {
         requestTicket: (ticketPath, body) =>
@@ -385,7 +272,6 @@ export function createWebTransport(options: CreateWebTransportOptions = {}): Con
   return {
     request,
     join,
-    openEvents,
     openSocket,
     mediaUrl,
     closedFlag: createWebClosedFlag(closedStorage),

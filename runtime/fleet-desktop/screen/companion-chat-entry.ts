@@ -5,9 +5,9 @@
  * Security & privilege boundaries:
  * - Uses ONLY host-projected allowed connection IDs (`bootstrap.connections` / `stateChanged.connections`,
  *   falling back to `bootstrap.homeConnectionId`) over same-origin `/s/<connectionId>/api/v1/...`
- *   in `DESKTOP_SCREEN_PARTITION` (`persist:fleet-desktop-screen`), including existing SSE
- *   `/api/v1/objectives/events`.
- * - Requires ZERO `connections.*` or `shell.*` IPC calls and writes NO persistent device/global settings.
+ *   in `DESKTOP_SCREEN_PARTITION` (`persist:fleet-desktop-screen`), plus receive-only `events`
+ *   WebSocket IPC (`connections.socketOpen` / `socketAck` / `socketClose` for `kind: "events"` only).
+ * - Requires ZERO `shell.*` or write/chat socket IPC calls and writes NO persistent device/global settings.
  * - Preload resolver NEVER falls back to an in-memory fake when `window.fleetDesktop` exists.
  * - Recovers initial selection from `bootstrap` even if the first target event fired before mount.
  */
@@ -19,7 +19,6 @@ import {
   type ConnectionTransport,
   type CreateConnectionOptions,
   type ManagedConnection,
-  type TransportEventStream,
 } from "@fleet-console/screen/connection";
 import {
   mountCompanionChat as defaultMountCompanionChat,
@@ -43,8 +42,19 @@ import type {
   ShellSlot,
 } from "@fleet-console/screen/slots";
 
-import { isValidConnectionId } from "../bridge/connections.js";
+import {
+  isValidConnectionId,
+  type BridgeSocketClosedEvent,
+  type BridgeSocketMessageEvent,
+  type BridgeSocketOpenResult,
+} from "../bridge/connections.js";
 import { bridgeRejectionError } from "../bridge/index.js";
+import {
+  createBridgeSocketByteTransport,
+  openBufferedBridgeSocket,
+  type BridgeSocketClientLike,
+  type SocketByteTransport,
+} from "./slots/connection-transport.js";
 import { createSlotValue } from "./slots/slot-value.js";
 
 export type CompanionChatPlatform = "darwin" | "win32" | "unknown";
@@ -110,11 +120,22 @@ export interface CompanionChatBridgeClient {
     }) => Promise<unknown>;
     readonly cycleAttention?: () => Promise<{ readonly ok: true }>;
   };
+  readonly connections?: {
+    readonly socketOpen: (args: {
+      readonly id: string;
+      readonly kind: "events";
+      readonly fields: Readonly<Record<string, string>>;
+    }) => Promise<BridgeSocketOpenResult>;
+    readonly socketAck: (args: { readonly socketId: string; readonly bytes: number }) => Promise<unknown>;
+    readonly socketClose: (args: { readonly socketId: string; readonly code?: number; readonly reason?: string }) => Promise<unknown>;
+  };
   readonly on: {
     companionChatTargetChanged(listener: (payload: CompanionChatTargetChangedEvent) => void): () => void;
     companionThemeChanged(listener: (payload: { readonly theme: CompanionChatTheme }) => void): () => void;
     companionLocaleChanged(listener: (payload: { readonly locale: string }) => void): () => void;
     readonly companionStateChanged?: (listener: (payload: CompanionChatStateChangedEvent) => void) => () => void;
+    readonly connectionsSocketMessage?: (listener: (payload: BridgeSocketMessageEvent) => void) => () => void;
+    readonly connectionsSocketClosed?: (listener: (payload: BridgeSocketClosedEvent) => void) => () => void;
   };
 }
 
@@ -499,6 +520,9 @@ export function resolveCompanionChatBridge(
   const rawCompanion = (typeof record.companion === "object" && record.companion !== null
     ? record.companion
     : {}) as Record<string, unknown>;
+  const rawConnections = (typeof record.connections === "object" && record.connections !== null
+    ? record.connections
+    : null) as Record<string, unknown> | null;
   const rawOn = (typeof record.on === "object" && record.on !== null
     ? record.on
     : {}) as Record<string, unknown>;
@@ -544,6 +568,30 @@ export function resolveCompanionChatBridge(
   const stateChangedFn = typeof rawOn.companionStateChanged === "function"
     ? (rawOn.companionStateChanged as (listener: (payload: CompanionChatStateChangedEvent) => void) => () => void)
     : undefined;
+  const socketMessageFn = typeof rawOn.connectionsSocketMessage === "function"
+    ? (rawOn.connectionsSocketMessage as (listener: (payload: BridgeSocketMessageEvent) => void) => () => void)
+    : undefined;
+  const socketClosedFn = typeof rawOn.connectionsSocketClosed === "function"
+    ? (rawOn.connectionsSocketClosed as (listener: (payload: BridgeSocketClosedEvent) => void) => () => void)
+    : undefined;
+
+  const connectionsApi =
+    rawConnections
+    && typeof rawConnections.socketOpen === "function"
+    && typeof rawConnections.socketAck === "function"
+    && typeof rawConnections.socketClose === "function"
+      ? {
+          socketOpen: (args: {
+            readonly id: string;
+            readonly kind: "events";
+            readonly fields: Readonly<Record<string, string>>;
+          }) => (rawConnections.socketOpen as (input: unknown) => Promise<BridgeSocketOpenResult>)(args),
+          socketAck: (args: { readonly socketId: string; readonly bytes: number }) =>
+            (rawConnections.socketAck as (input: unknown) => Promise<unknown>)(args),
+          socketClose: (args: { readonly socketId: string; readonly code?: number; readonly reason?: string }) =>
+            (rawConnections.socketClose as (input: unknown) => Promise<unknown>)(args),
+        }
+      : undefined;
 
   const subscribeTopic = <T,>(
     methodName: "companionChatTargetChanged" | "companionThemeChanged" | "companionLocaleChanged",
@@ -567,11 +615,14 @@ export function resolveCompanionChatBridge(
       ...(selectCommodoreFn ? { selectCommodore: (args) => selectCommodoreFn(args) } : {}),
       ...(cycleAttentionFn ? { cycleAttention: () => cycleAttentionFn() } : {}),
     },
+    ...(connectionsApi ? { connections: connectionsApi } : {}),
     on: {
       companionChatTargetChanged: subscribeTopic<CompanionChatTargetChangedEvent>("companionChatTargetChanged"),
       companionThemeChanged: subscribeTopic<{ readonly theme: CompanionChatTheme }>("companionThemeChanged"),
       companionLocaleChanged: subscribeTopic<{ readonly locale: string }>("companionLocaleChanged"),
       ...(stateChangedFn ? { companionStateChanged: (listener) => stateChangedFn(listener) } : {}),
+      ...(socketMessageFn ? { connectionsSocketMessage: (listener) => socketMessageFn(listener) } : {}),
+      ...(socketClosedFn ? { connectionsSocketClosed: (listener) => socketClosedFn(listener) } : {}),
     },
   };
 
@@ -585,6 +636,7 @@ export function resolveCompanionChatBridge(
 
 export interface CompanionHomeRelayOptions {
   readonly fetch?: typeof globalThis.fetch;
+  readonly socketByteTransport?: SocketByteTransport;
   readonly requiredMinor?: number;
   readonly reconnectBaseMs?: number;
   readonly reconnectMaxMs?: number;
@@ -593,19 +645,20 @@ export interface CompanionHomeRelayOptions {
 }
 
 /**
- * Direct same-origin `/s/<homeConnectionId>/api/v1/...` HTTP + SSE transport for the home server.
- * Performs ZERO IPC calls (`connections.*` / `shell.*` are not accessed or required).
+ * Direct same-origin `/s/<homeConnectionId>/api/v1/...` HTTP transport plus receive-only
+ * `events` WebSocket relay for Companion chat connections.
  */
 export function createCompanionHomeRelayTransport(
   homeConnectionId: string,
-  options: Pick<CompanionHomeRelayOptions, "fetch" | "targetWindow"> = {},
+  options: Pick<CompanionHomeRelayOptions, "fetch" | "socketByteTransport" | "targetWindow"> = {},
 ): { readonly transport: ConnectionTransport; readonly dispose: () => void } {
   if (!isValidConnectionId(homeConnectionId)) {
     throw new Error(`Invalid homeConnectionId: ${homeConnectionId}`);
   }
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const socketTransport = options.socketByteTransport ?? null;
   const activeAborts = new Set<() => void>();
-  const activeStreams = new Set<() => void>();
+  const activeSocketCloses = new Set<() => void>();
   let disposed = false;
 
   const closedFlag = {
@@ -658,185 +711,26 @@ export function createCompanionHomeRelayTransport(
     return response;
   };
 
-  const openEvents = (path: string): TransportEventStream => {
-    const url = buildHomeRelayUrl(homeConnectionId, path);
-    let closed = false;
-    let opened = false;
-    let openDelivered = false;
-    let errored = false;
-    let errorDelivered = false;
-
-    let onopenHandler: (() => void) | null = null;
-    let onerrorHandler: (() => void) | null = null;
-    const listenersByEvent = new Map<string, Set<(data: string) => void>>();
-
-    const controller = new AbortController();
-    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-
-    const emitOpen = (): void => {
-      if (closed || opened) return;
-      opened = true;
-      if (onopenHandler && !openDelivered) {
-        openDelivered = true;
-        onopenHandler();
-      }
-    };
-
-    const emitError = (): void => {
-      if (closed || errored) return;
-      errored = true;
-      if (onerrorHandler && !errorDelivered) {
-        errorDelivered = true;
-        onerrorHandler();
-      }
-    };
-
-    const close = (): void => {
-      if (closed) return;
-      closed = true;
-      activeStreams.delete(close);
-      listenersByEvent.clear();
-      onopenHandler = null;
-      onerrorHandler = null;
-      const readerToCancel = activeReader;
-      activeReader = null;
-      if (readerToCancel) {
-        void readerToCancel.cancel().catch(() => undefined);
-      }
-      if (!controller.signal.aborted) {
-        controller.abort();
-      }
-    };
-
-    activeStreams.add(close);
-
-    void (async () => {
-      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-      try {
-        const response = await fetchImpl(url, {
-          method: "GET",
-          headers: { Accept: "text/event-stream" },
-          signal: controller.signal,
-        });
-        if (closed) return;
-        const relayErr = parseRelayErrorHeader(response);
-        if (relayErr !== null || !response.ok || !response.body) {
-          emitError();
-          return;
-        }
-        emitOpen();
-
-        reader = response.body.getReader();
-        activeReader = reader;
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let eventName = "message";
-        let dataLines: string[] = [];
-
-        const flushFrame = (): void => {
-          if (dataLines.length === 0) {
-            eventName = "message";
-            return;
-          }
-          const payload = dataLines.join("\n");
-          const name = eventName || "message";
-          eventName = "message";
-          dataLines = [];
-          if (closed) return;
-          const set = listenersByEvent.get(name);
-          if (!set) return;
-          for (const listener of [...set]) {
-            if (closed) break;
-            listener(payload);
-          }
-        };
-
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (closed || controller.signal.aborted) break;
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/u);
-          buffer = lines.pop() ?? "";
-          for (const line of lines) {
-            if (line.length === 0) {
-              flushFrame();
-            } else if (!line.startsWith(":")) {
-              const colon = line.indexOf(":");
-              const field = colon === -1 ? line : line.slice(0, colon);
-              const rawVal = colon === -1 ? "" : line.slice(colon + 1);
-              const val = rawVal.startsWith(" ") ? rawVal.slice(1) : rawVal;
-              if (field === "event") eventName = val;
-              else if (field === "data") dataLines.push(val);
-            }
-          }
-        }
-        if (!closed && buffer.length === 0) {
-          flushFrame();
-        }
-        if (!closed) {
-          emitError();
-        }
-      } catch {
-        if (!closed) {
-          emitError();
-        }
-      } finally {
-        if (activeReader === reader) activeReader = null;
-        if (reader) {
-          try { await reader.cancel(); } catch { /* ignore */ }
-        }
-      }
-    })();
-
-    return {
-      get onopen() {
-        return onopenHandler;
-      },
-      set onopen(fn) {
-        onopenHandler = fn;
-        if (fn && !closed && opened && !openDelivered) {
-          openDelivered = true;
-          fn();
-        }
-      },
-      get onerror() {
-        return onerrorHandler;
-      },
-      set onerror(fn) {
-        onerrorHandler = fn;
-        if (fn && !closed && errored && !errorDelivered) {
-          errorDelivered = true;
-          fn();
-        }
-      },
-      on(event, listener) {
-        if (closed) return () => undefined;
-        let set = listenersByEvent.get(event);
-        if (!set) {
-          set = new Set();
-          listenersByEvent.set(event, set);
-        }
-        set.add(listener);
-        return () => {
-          set?.delete(listener);
-          if (set && set.size === 0) listenersByEvent.delete(event);
-        };
-      },
-      close,
-    };
+  const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
+    if (kind !== "events" || Object.keys(fields).length > 0) {
+      throw createSocketOpenError("refused", "companion_chat_events_only");
+    }
+    if (!socketTransport) {
+      throw createSocketOpenError("unavailable", "companion_chat_sockets_disabled");
+    }
+    return openBufferedBridgeSocket(socketTransport, homeConnectionId, "events", {}, {
+      isDisposed: () => disposed,
+      activeSocketCloses,
+    });
   };
-
-  const openSocket = (): Promise<never> =>
-    Promise.reject(createSocketOpenError("unavailable", "companion_chat_sockets_disabled"));
 
   const mediaUrl = (path: string): string => buildHomeRelayUrl(homeConnectionId, path);
 
   const cancelAll = (): void => {
     for (const abortFn of [...activeAborts]) abortFn();
     activeAborts.clear();
-    for (const closeStream of [...activeStreams]) closeStream();
-    activeStreams.clear();
+    for (const closeSock of [...activeSocketCloses]) closeSock();
+    activeSocketCloses.clear();
   };
 
   const win = options.targetWindow !== undefined
@@ -849,7 +743,6 @@ export function createCompanionHomeRelayTransport(
     transport: {
       request,
       join: null,
-      openEvents,
       openSocket,
       mediaUrl,
       closedFlag,
@@ -877,6 +770,7 @@ function createCompanionRelayConnection(
 
   const transportHandle = createCompanionHomeRelayTransport(descriptor.id, {
     ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.socketByteTransport ? { socketByteTransport: options.socketByteTransport } : {}),
     targetWindow: null,
   });
 
@@ -1171,8 +1065,36 @@ export function mountDesktopCompanionChat(
   const { bootstrap } = bridge;
   let currentHomeConnectionId = bootstrap.homeConnectionId;
   applyCompanionDocumentTheme(bootstrap.theme);
+  const socketClient: BridgeSocketClientLike | null =
+    bridge.connections
+    && typeof bridge.connections.socketOpen === "function"
+    && typeof bridge.connections.socketAck === "function"
+    && typeof bridge.connections.socketClose === "function"
+    && typeof bridge.on.connectionsSocketMessage === "function"
+    && typeof bridge.on.connectionsSocketClosed === "function"
+      ? {
+          connections: {
+            socketOpen: (input) => bridge.connections!.socketOpen({
+              id: input.id,
+              kind: "events",
+              fields: input.fields,
+            }),
+            socketAck: bridge.connections.socketAck,
+            socketClose: bridge.connections.socketClose,
+          },
+          on: {
+            socketMessage: bridge.on.connectionsSocketMessage,
+            socketClosed: bridge.on.connectionsSocketClosed,
+          },
+        }
+      : null;
+  const socketByteTransport =
+    options.socketByteTransport
+    ?? (socketClient ? createBridgeSocketByteTransport(socketClient) : undefined);
+
   const slotsHandle = createCompanionChatSlots(bootstrap, {
     ...options,
+    ...(socketByteTransport ? { socketByteTransport } : {}),
     openExternal: (url) => {
       void bridge.companion.openExternal?.({ url })?.catch(() => undefined);
     },

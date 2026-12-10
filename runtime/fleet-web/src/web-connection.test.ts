@@ -6,7 +6,6 @@ import {
   createWebTransport,
   type BrowserWebSocketLike,
   type ClosedFlagStore,
-  type EventSourceLike,
 } from "./web-connection.js";
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -21,48 +20,6 @@ const VALID_CONTRACT = {
   server: { id: "srv-web-1", version: "1.324.0" },
   capabilities: ["browser"],
 };
-
-class FakeEventSource implements EventSourceLike {
-  readonly url: string;
-  onopen: ((event: unknown) => void) | null = null;
-  onerror: ((event: unknown) => void) | null = null;
-  readyState = 0;
-  closeCalls = 0;
-  private readonly listeners = new Map<string, Set<(event: { readonly data?: unknown }) => void>>();
-
-  constructor(url: string) {
-    this.url = url;
-  }
-
-  addEventListener(type: string, listener: (event: { readonly data?: unknown }) => void): void {
-    let set = this.listeners.get(type);
-    if (!set) {
-      set = new Set();
-      this.listeners.set(type, set);
-    }
-    set.add(listener);
-  }
-
-  close(): void {
-    this.closeCalls += 1;
-    this.readyState = 2;
-  }
-
-  emitOpen(): void {
-    this.readyState = 1;
-    this.onopen?.({});
-  }
-
-  emitEvent(type: string, data: string): void {
-    const set = this.listeners.get(type);
-    if (!set) return;
-    for (const listener of [...set]) listener({ data });
-  }
-
-  emitError(): void {
-    this.onerror?.({});
-  }
-}
 
 class FakeWebSocket implements BrowserWebSocketLike {
   readonly url: string;
@@ -173,57 +130,6 @@ describe("createWebTransport and createWebConnection (web adapter)", () => {
     expect(joinBodies[0]).toEqual({ method: "POST", body: "{}" });
   });
 
-  it("wraps EventSource as a non-reconnecting TransportEventStream that closes immediately on error", () => {
-    const sources: FakeEventSource[] = [];
-    const transport = createWebTransport({
-      isLoopback: true,
-      createEventSource: (url) => {
-        const es = new FakeEventSource(url);
-        sources.push(es);
-        return es;
-      },
-      fetch: async () => jsonResponse({ ok: true }),
-    });
-
-    const stream = transport.openEvents("/api/v1/objectives/events");
-    expect(sources).toHaveLength(1);
-    expect(sources[0]?.url).toBe("/api/v1/objectives/events");
-
-    // Pre-setter open is delivered once `onopen` is assigned.
-    sources[0]?.emitOpen();
-    let opens = 0;
-    stream.onopen = () => { opens += 1; };
-    expect(opens).toBe(1);
-
-    const events: string[] = [];
-    stream.on("objective:changed", (data) => events.push(data));
-    sources[0]?.emitEvent("objective:changed", "{\"id\":\"1\"}");
-    expect(events).toEqual(["{\"id\":\"1\"}"]);
-
-    // On error, closes EventSource immediately and reports error at most once.
-    let errors = 0;
-    stream.onerror = () => { errors += 1; };
-    sources[0]?.emitError();
-    sources[0]?.emitError();
-    expect(sources[0]?.closeCalls).toBe(1);
-    expect(errors).toBe(1);
-
-    // After close(), no callbacks ever fire.
-    stream.close();
-    stream.close();
-    sources[0]?.emitEvent("objective:changed", "{\"id\":\"2\"}");
-    expect(events).toEqual(["{\"id\":\"1\"}"]);
-
-    // Pre-setter error (failed before `onerror` is assigned) is delivered once on assignment.
-    const stream2 = transport.openEvents("/api/v1/agent/events");
-    sources[1]?.emitError();
-    expect(sources[1]?.closeCalls).toBe(1);
-    let lateErrors = 0;
-    stream2.onerror = () => { lateErrors += 1; };
-    expect(lateErrors).toBe(1);
-    stream2.close();
-  });
-
   it("issues tickets, upgrades WebSocket with buffered pre-handler frames/close, and maps ticket refusals to SocketOpenError", async () => {
     const sockets: FakeWebSocket[] = [];
     const ticketCalls: Array<{ readonly path: string; readonly body: unknown }> = [];
@@ -299,6 +205,16 @@ describe("createWebTransport and createWebConnection (web adapter)", () => {
     sockets[2]?.emitOpen();
     const streamOpened = await streamPromise;
     expect(streamOpened.grant).toEqual({ role: "viewer" });
+
+    // Closed-enum "events" uses the unified events ticket & WS paths with an empty body.
+    nextTicket = () => jsonResponse({ ticket: "tk-events", ttlMs: 10_000, role: "events" });
+    const eventsPromise = transport.openSocket("events", {});
+    await flushTurns();
+    expect(sockets[3]?.url).toBe("wss://console.local:443/api/v1/events/ws?ticket=tk-events");
+    expect(ticketCalls[3]).toEqual({ path: "/api/v1/events/ticket", body: {} });
+    sockets[3]?.emitOpen();
+    const eventsOpened = await eventsPromise;
+    expect(eventsOpened.grant).toEqual({ role: "events" });
 
     // Ticket 401 maps to unreachable + "unauthorized" for createConnection's single retry.
     nextTicket = () => jsonResponse({ error: "unauthorized" }, 401);

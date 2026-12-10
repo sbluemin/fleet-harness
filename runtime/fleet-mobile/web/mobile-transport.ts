@@ -1,3 +1,4 @@
+import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createSocketOpenError,
@@ -8,11 +9,9 @@ import {
   type JoinCause,
   type JoinOutcome,
   type RawSocket,
-  type TransportEventStream,
 } from "@fleet-console/screen/connection";
 import type { OpenedSocket, ServerAddResult, ServerManagement, SocketKind } from "@fleet-console/screen/slots";
 import { type MobileBridgeWindow, readEventDetail } from "./bridge.js";
-import type { MultiplexedEventClient } from "./multiplexed-events.js";
 
 export { createSocketOpenError, createTransportError };
 
@@ -75,7 +74,6 @@ export interface MobileServerTransport extends ConnectionTransport {
 export interface CreateMobileServerTransportOptions {
   readonly serverId: string;
   readonly initiallyClosed: boolean;
-  readonly eventClient: MultiplexedEventClient;
   readonly fetch?: typeof globalThis.fetch;
   readonly locationHost?: () => string;
   readonly createWebSocket?: (url: string) => RawSocket;
@@ -96,7 +94,7 @@ export interface CreateMobileServerTransportOptions {
 export function createMobileServerTransport(
   options: CreateMobileServerTransportOptions,
 ): MobileServerTransport {
-  const { serverId, eventClient } = options;
+  const { serverId } = options;
   const fetchFn = options.fetch ?? globalThis.fetch.bind(globalThis);
   const encodedId = encodeURIComponent(serverId);
   const relayPrefix = relayPrefixFor(serverId);
@@ -217,9 +215,6 @@ export function createMobileServerTransport(
     return { kind: "unreachable", retryAfterMs };
   };
 
-  const openEvents = (path: string): TransportEventStream =>
-    eventClient.openChannel(serverId, path);
-
   const mediaUrl = (path: string): string => {
     const normalized = path.startsWith("/") ? path : `/${path}`;
     return `${relayPrefix}${normalized}`;
@@ -299,7 +294,11 @@ export function createMobileServerTransport(
     if (options.openSocket) {
       return options.openSocket(socketPrimitives, kind, fields);
     }
-    const wsPath = kind === "remote-stream" ? REMOTE_STREAM_VIEWER_WS_PATH : AGENT_WS_PATH;
+    const wsPath = kind === "remote-stream"
+      ? REMOTE_STREAM_VIEWER_WS_PATH
+      : kind === "events"
+        ? EVENTS_WS_PATH
+        : AGENT_WS_PATH;
     return openTicketedSocket(
       {
         requestTicket: (ticketPath, body) => socketPrimitives.requestTicket(ticketPath, body),
@@ -315,7 +314,6 @@ export function createMobileServerTransport(
     serverId,
     request,
     join,
-    openEvents,
     openSocket,
     mediaUrl,
     closedFlag,

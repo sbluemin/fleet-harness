@@ -37,7 +37,9 @@ import { createComputerUseRelayHub } from "../../../features/computer-use/host/d
 import { RemotePreviewHub, createRemotePreviewRouter, receivesRemotePreviewState, receivesRemotePreviewViewers, toRemotePreviewTarget } from "../../../features/computer-use/host/remote-preview.js";
 import { createComputerUseRemoteStreamAdapter } from "../../../features/computer-use/host/remote-stream-adapter.js";
 import { REMOTE_STREAM_PUBLISHER_WS_PATH, REMOTE_STREAM_VIEWER_TICKET_PATH, REMOTE_STREAM_VIEWER_WS_PATH, type RemoteStreamChannel } from "@fleet-console/protocol/foundation/remote-stream/contract";
+import { EVENTS_HEARTBEAT_INTERVAL_MS, EVENTS_TICKET_PATH, EVENTS_WS_MAX_BUFFERED_BYTES, EVENTS_WS_PATH, encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { RemoteStreamHub, createRemoteStreamTicketRegistry, createRemoteStreamTransport } from "../../../foundation/remote-stream/index.js";
+import { createEventsTicketRegistry, createEventsWsTransport, type EventsWsClientKind, type EventsWsSocket } from "../transport/events-ws.js";
 import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_FRAME_PATH, REMOTE_PREVIEW_STATE_EVENT, REMOTE_PREVIEW_STATE_PATH, REMOTE_PREVIEW_VIEWERS_EVENT } from "@fleet-console/protocol/features/computer-use/shared/remote-preview";
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
@@ -237,19 +239,17 @@ export function resolveBrowserAllowedUploadRoots(
 }
 
 /**
- * SSE 구독자는 이제 자기가 어느 리스너에서 왔는지를 들고 다닌다. 제어권 이벤트의 수신자가
- * 구독자마다 다르기 때문이다 — 보유자 정보는 루프백만, 회수 통지는 끊긴 세션 하나만 받는다.
- * 평면 Set으로 두면 원격 화면에 다른 기기의 이름이 실려 나간다.
+ * 통합 실시간 이벤트 구독자는 자기가 어느 리스너·전송(WS 또는 구 앱 호환 SSE)에서 왔는지를 들고 다닌다.
+ * 제어권·브라우저·원격 미리보기 이벤트의 수신자가 구독자마다 다르기 때문이다.
  */
-interface ObjectiveSseSubscriber {
-  readonly res: http.ServerResponse;
+interface ConsoleEventSubscriberBase {
   readonly audience: AccessAudience;
   /** 원격 구독자의 세션 공개 이름. 루프백 구독자는 null이다. */
   readonly sessionHandle: string | null;
   /** 원격 구독자의 세션 등급. 루프백 구독자는 null이다 — 원격 미리보기 상태는 full에게만 간다. */
   readonly access: AccessClass | null;
   /** 네이티브 Objective 뷰는 Desktop 창 안의 페이지지만 Desktop 셸 권한을 갖지 않는다. */
-  readonly client: "desktop" | "browser" | "objective-browser";
+  readonly client: EventsWsClientKind;
   /**
    * 접속 당시 full 원격 세션의 Electron 창이고, 출처가 이 콘솔과 같다.
    * 능력(`browser-remote-control`)은 셸 게시가 늦을 수 있어 매 프레임에 다시 본다.
@@ -257,8 +257,22 @@ interface ObjectiveSseSubscriber {
   readonly remoteDesktop: boolean;
 }
 
+interface ConsoleEventSseSubscriber extends ConsoleEventSubscriberBase {
+  readonly transport: "sse";
+  readonly res: http.ServerResponse;
+}
+
+interface ConsoleEventWsSubscriber extends ConsoleEventSubscriberBase {
+  readonly transport: "ws";
+  readonly ws: EventsWsSocket;
+}
+
+type ConsoleEventSubscriber = ConsoleEventSseSubscriber | ConsoleEventWsSubscriber;
+
+const WS_READY_STATE_OPEN = 1;
+
 /** 화면을 든 클라이언트의 종류 — Desktop 창은 Electron 표기를 단 UA 로 온다(클라이언트의 셸 표식과 같은 판정). */
-function clientKindOf(req: http.IncomingMessage): ObjectiveSseSubscriber["client"] {
+function clientKindOf(req: http.IncomingMessage): EventsWsClientKind {
   const agent = req.headers["user-agent"];
   return typeof agent === "string" && /\bElectron\//u.test(agent) ? "desktop" : "browser";
 }
@@ -504,6 +518,8 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
   { method: "GET", path: DESKTOP_BROWSER_VIEWER_EVENTS_PATH, summary: "Stream the Fleet Browser projection, including control, pointer, dialog, and prompt changes, to a Desktop shell that does not manage this Console.", category: "Console Execution", gate: "origin-write", transport: "sse" },
   { method: "GET", path: "/api/v1/browser/viewer/frame", summary: "Long-poll the latest JPEG of one open tab for a view-only Desktop shell.", category: "Console Execution", gate: "origin-write", transport: "http" },
   { method: "POST", path: "/api/v1/browser/viewer/unwatch", summary: "Stop view-only capture for one tab immediately.", category: "Console Execution", gate: "origin-write", transport: "http" },
+  { method: "POST", path: EVENTS_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the unified console real-time events stream.", category: "Observer", gate: "origin-strict", transport: "http" },
+  { method: "GET", path: EVENTS_WS_PATH, summary: "Open the unified console real-time events WebSocket carrying objective, commodore, approval, settings, browser, and agent session events.", category: "Observer", gate: "one-use-ticket", transport: "websocket" },
   { method: "POST", path: REMOTE_STREAM_VIEWER_TICKET_PATH, summary: "Issue a short-lived one-use WebSocket ticket for the shared remote stream viewer transport.", category: "Desktop", gate: "origin-strict", transport: "http" },
   { method: "GET", path: REMOTE_STREAM_VIEWER_WS_PATH, summary: "Open the shared binary WebSocket remote stream transport for authorized viewers.", category: "Desktop", gate: "one-use-ticket", transport: "websocket" },
   { method: "GET", path: REMOTE_STREAM_PUBLISHER_WS_PATH, summary: "Open the loopback binary WebSocket remote stream publisher transport for the managing Desktop.", category: "Desktop", gate: "lock-token", transport: "websocket" },
@@ -665,6 +681,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         try { endSessionStreams(handle, notice); } catch (error) { recordFailure("session_stream_end_failed", error); }
         try { forgetShellOwner(handle); } catch (error) { recordFailure("session_shell_forget_failed", error); }
         try { remotePreview.forgetSession(handle); } catch (error) { recordFailure("remote_preview_forget_failed", error); }
+        try { eventsTickets.invalidateForSession(handle); } catch (error) { recordFailure("events_ticket_invalidate_failed", error); }
         try { remoteStreamTickets.invalidateForSession(handle); } catch (error) { recordFailure("remote_stream_ticket_invalidate_failed", error); }
         try { remoteStreamHub.forgetSession(handle); } catch (error) { recordFailure("remote_stream_forget_failed", error); }
         // 원격 세션이 끝나면 그 세션이 선언한 시청 맞춤만 걷고 다른 원격 세션의 맞춤은 유지한다.
@@ -691,7 +708,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const featureCleanupCallbacks = new Set<() => void | Promise<void>>();
   const pluginEventListeners = new Map<string, Set<(payload: unknown) => void>>();
   const experimentListeners = new Set<(settings: ConsoleExperimentSettings) => void>();
-  const objectiveRecordSseSubscribers = new Set<ObjectiveSseSubscriber>();
+  const consoleEventSubscribers = new Set<ConsoleEventSubscriber>();
+  const eventsTickets = createEventsTicketRegistry();
   const remoteStreamTickets = createRemoteStreamTicketRegistry();
   const remoteStreamHub = new RemoteStreamHub({ onFailure: recordFailure });
   let lastBroadcastPreviewViewers = 0;
@@ -702,8 +720,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const count = currentRemotePreviewViewers();
     if (count === lastBroadcastPreviewViewers) return;
     lastBroadcastPreviewViewers = count;
-    const data = encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count });
-    for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, data);
+    broadcastConsoleEvent(REMOTE_PREVIEW_VIEWERS_EVENT, { count }, receivesRemotePreviewViewers);
   }
   /**
    * 원격 미리보기(결정 8cd1a62d) — 호스트 Desktop이 올린 정지 화면 최신 1장을 메모리에만 들고 원격 full 화면에 나눠 준다.
@@ -770,9 +787,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 브라우저로 나가는 것은 플러그인이 명시적으로 올린 채널뿐이다. 모든 in-process
     // 이벤트를 흘리면 서버 내부 채널이 그대로 브라우저 계약이 되고, 그중 하나는
     // 언젠가 민감한 필드를 싣는다.
-    if (!pluginSseChannels.has(channel) || objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData(channel, payload);
-    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+    if (!pluginSseChannels.has(channel) || consoleEventSubscribers.size === 0) return;
+    broadcastConsoleEvent(channel, payload);
   }
   const deletionCoordinator = createDeferredDeletionCoordinator({
     objectiveRecords,
@@ -1155,10 +1171,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const BROWSER_AVAILABILITY_EVENT = "browser:availability";
   browserService.onAvailability((notice) => {
     broadcastBrowserViewer();
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    for (const subscriber of objectiveRecordSseSubscribers) {
+    if (consoleEventSubscribers.size === 0) return;
+    for (const subscriber of [...consoleEventSubscribers]) {
       if (subscriber.client === "objective-browser") continue;
-      writeObjectiveSse(subscriber, encodeSseData(BROWSER_AVAILABILITY_EVENT, { available: notice.available, reason: notice.reason, executionHost: notice.executionHost, surfaceMode: surfaceModeOf(subscriber) }));
+      writeConsoleEvent(subscriber, BROWSER_AVAILABILITY_EVENT, { available: notice.available, reason: notice.reason, executionHost: notice.executionHost, surfaceMode: surfaceModeOf(subscriber) });
     }
   });
   // 스크린샷은 Console 호스트에 놓인다 — 뷰를 그리는 Desktop 은 원격일 수 있어도 도구를 부르는 에이전트는
@@ -1516,22 +1532,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       // 브로커 순찰이 거둔다. 런치 주입은 다음 자식 런치부터 이 값을 따른다(computer-use/host/mcp.ts).
       scheduleObjectiveUseBroadcast();
       // 외부 PUT /api/v1/settings/global 포함 모든 실험 변경을 열린 화면(숨긴 데스크톱 메인 포함)에 즉시 알린다.
-      if (objectiveRecordSseSubscribers.size > 0) {
-        const frame = encodeSseData("settings:experiments", { experiments: next });
-        for (const subscriber of objectiveRecordSseSubscribers) {
-          if (subscriber.res.destroyed) continue;
-          writeObjectiveSse(subscriber, frame);
-        }
-      }
+      broadcastConsoleEvent("settings:experiments", { experiments: next });
     },
     onLanguageChanged: (nextLanguage) => {
-      if (objectiveRecordSseSubscribers.size > 0) {
-        const frame = encodeSseData("settings:language", { language: nextLanguage });
-        for (const subscriber of objectiveRecordSseSubscribers) {
-          if (subscriber.res.destroyed) continue;
-          writeObjectiveSse(subscriber, frame);
-        }
-      }
+      broadcastConsoleEvent("settings:language", { language: nextLanguage });
     },
     onRemoteAccessChanged: (change) => reconcileRemoteAccess(change),
   });
@@ -1738,41 +1742,40 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
       const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
       const remoteDesktop = remoteSession?.access === "full" && client === "desktop" && (isExactConsoleOrigin(req) || isSameOriginConsoleRead(req));
-      const subscriber: ObjectiveSseSubscriber = { res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop };
+      const subscriber: ConsoleEventSseSubscriber = { transport: "sse", res, audience, sessionHandle, access: remoteSession?.access ?? null, client, remoteDesktop };
       res.writeHead(200, withSecurityHeaders({
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
       }));
-      objectiveRecordSseSubscribers.add(subscriber);
+      consoleEventSubscribers.add(subscriber);
       startSseKeepaliveLifecycle(res, () => {
-        if (objectiveRecordSseSubscribers.delete(subscriber)) browserService.reconcile();
-      }, (data) => writeObjectiveSse(subscriber, data));
-      writeObjectiveSse(subscriber, ":connected\n\n");
+        if (consoleEventSubscribers.delete(subscriber)) browserService.reconcile();
+      }, (data) => writeRawObjectiveSse(subscriber, data));
+      writeRawObjectiveSse(subscriber, ":connected\n\n");
       // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청은 이벤트로 다시 오지 않는다 — 지금 스냅샷을 실어 보낸다.
       // 재연결도 이 자리를 지나므로 끊긴 사이의 변경은 여기서 한 번에 맞춰진다.
-      writeObjectiveSse(subscriber, encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot()));
-      writeObjectiveSse(subscriber, encodeSseData(APPROVAL_CHANNEL, approvals.snapshot()));
-      // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 화면의 한 번뿐인 물음과 게시가 어느 순서로
-      // 오든 창은 돌아갈 곳을 안다. 빈 답은 보내지 않는다: "아직 모른다"를 "집이 없다"로 굳히지 않기 위해서다.
+      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot());
+      writeConsoleEvent(subscriber, APPROVAL_CHANNEL, approvals.snapshot());
+      // 셸이 이미 게시한 집이 있으면 붙는 순간 실어 보낸다 — 구 앱 SSE 호환 전용.
       const publishedShell = shellOwner === null ? undefined : desktopShellsByOwner.get(shellOwner);
-      if (publishedShell !== undefined) writeObjectiveSse(subscriber, encodeSseData(DESKTOP_SHELL_EVENT, publishedShell));
+      if (publishedShell !== undefined) writeConsoleEvent(subscriber, DESKTOP_SHELL_EVENT, publishedShell);
       const publishedShellUpdate = shellOwner === null ? undefined : desktopShellUpdatesByOwner.get(shellOwner);
-      if (publishedShellUpdate !== undefined) writeObjectiveSse(subscriber, encodeSseData(DESKTOP_SHELL_UPDATE_EVENT, publishedShellUpdate));
+      if (publishedShellUpdate !== undefined) writeConsoleEvent(subscriber, DESKTOP_SHELL_UPDATE_EVENT, publishedShellUpdate);
       // 다른 화면이 붙어도 엔진 호스트와 탭은 그대로다. 가용성만 다시 알린다.
-      if (!objectiveRecordSseSubscribers.has(subscriber)) return;
+      if (!consoleEventSubscribers.has(subscriber)) return;
       browserService.reconcile();
       // 붙기 전에 일어난 브라우저 변화는 이벤트로 다시 오지 않는다. 스트림이 끊겼다 다시 붙는 길도 이 자리를 지나므로,
       // 그 사이 에이전트가 연 탭이나 바뀐 주소가 화면에 영영 낡은 채로 남지 않는다.
       if (subscriber.client === "desktop" && subscriber.audience === "local") {
-        writeObjectiveSse(subscriber, encodeSseData(COMPUTER_CAPTURE_STATE_EVENT, computerCaptureSnapshot()));
+        writeConsoleEvent(subscriber, COMPUTER_CAPTURE_STATE_EVENT, computerCaptureSnapshot());
       }
-      if (receivesRemotePreviewViewers(subscriber)) writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_VIEWERS_EVENT, { count: currentRemotePreviewViewers() }));
+      if (receivesRemotePreviewViewers(subscriber)) writeConsoleEvent(subscriber, REMOTE_PREVIEW_VIEWERS_EVENT, { count: currentRemotePreviewViewers() });
       if (receivesRemotePreviewState(subscriber)) {
         syncRemotePreview();
-        writeObjectiveSse(subscriber, encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state()));
+        writeConsoleEvent(subscriber, REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
       }
       if (subscriber.client !== "objective-browser") {
-        for (const browsing of browserService.status().objectiveRecords) writeObjectiveSse(subscriber, encodeSseData(BROWSER_STATE_EVENT, { ...browserService.state(browsing), surfaceMode: surfaceModeOf(subscriber) }));
+        for (const browsing of browserService.status().objectiveRecords) writeConsoleEvent(subscriber, BROWSER_STATE_EVENT, { ...browserService.state(browsing), surfaceMode: surfaceModeOf(subscriber) });
       }
     },
   });
@@ -1911,11 +1914,113 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     writeJson,
   });
-  // 등록 순서는 "/" 채팅 WS보다 앞서야 고정 원격 스트림 경로가 채팅 업그레이드에 가려지지 않는다.
+  const eventsWsTransport = createEventsWsTransport({
+    tickets: eventsTickets,
+    resolveTicketPrincipal: (req) => {
+      const listener = listenerForRequest(req);
+      if (listener === null) return { ok: false, status: 403, error: "forbidden" };
+      if (!isExactConsoleOrigin(req)) return { ok: false, status: 403, error: "forbidden" };
+      // 자기 Console을 여는 네이티브 뷰도 일반 Chrome UA를 쓴다. 현재 호스트가 소유한 뷰만 별도로 세어
+      // 그 페이지가 자기 엔진을 shared로 닫지 않게 한다.
+      const viewId = req.headers[DESKTOP_BROWSER_VIEW_HEADER];
+      const objectiveRecordView = typeof viewId === "string" && Boolean(desktopEngine.viewOwner(viewId));
+      const client = objectiveRecordView ? "objective-browser" : clientKindOf(req);
+      if (listener.audience === "remote") {
+        const session = access.resolveSession(readSessionCookie(req.headers, listener.port), listener.audience);
+        if (session === null) return { ok: false, status: 401, error: "unauthorized" };
+        return {
+          ok: true,
+          context: {
+            audience: "remote",
+            sessionHandle: session.handle,
+            access: session.access,
+            client,
+            remoteDesktop: session.access === "full" && client === "desktop",
+          },
+        };
+      }
+      return {
+        ok: true,
+        context: {
+          audience: "local",
+          sessionHandle: null,
+          access: null,
+          client,
+          remoteDesktop: false,
+        },
+      };
+    },
+    resolveUpgradeBinding: (req) => {
+      const listener = listenerForRequest(req);
+      if (listener === null || !isExactConsoleOrigin(req)) return null;
+      if (listener.audience === "remote") {
+        const handle = remoteRequestSessions.get(req);
+        if (handle === undefined) return null;
+        return { audience: "remote", sessionHandle: handle };
+      }
+      return { audience: "local", sessionHandle: null };
+    },
+    requestLifetime,
+    onConnected: (ws, context) => {
+      const subscriber: ConsoleEventWsSubscriber = {
+        transport: "ws",
+        ws,
+        audience: context.audience,
+        sessionHandle: context.sessionHandle,
+        access: context.access,
+        client: context.client,
+        remoteDesktop: context.remoteDesktop,
+      };
+      consoleEventSubscribers.add(subscriber);
+      const heartbeat = setInterval(() => {
+        if (!consoleEventSubscribers.has(subscriber)) return;
+        writeConsoleEvent(subscriber, "heartbeat", {});
+      }, EVENTS_HEARTBEAT_INTERVAL_MS);
+      heartbeat.unref();
+      let cleanedUp = false;
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        clearInterval(heartbeat);
+        if (consoleEventSubscribers.delete(subscriber)) browserService.reconcile();
+      };
+      ws.on("close", cleanup);
+      ws.on("error", cleanup);
+      ws.on("message", () => {});
+      // 붙기 전에 시작된 콘솔·컴퓨터 사용과 허용 요청 스냅샷을 즉시 보낸다.
+      writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, context.audience === "local" ? localObjectiveUseSnapshot(undefined, surfaceModeOf(subscriber) === "native") : objectiveRecordUseSnapshot());
+      writeConsoleEvent(subscriber, APPROVAL_CHANNEL, approvals.snapshot());
+      if (!consoleEventSubscribers.has(subscriber)) return;
+      browserService.reconcile();
+      if (subscriber.client === "desktop" && subscriber.audience === "local") {
+        writeConsoleEvent(subscriber, COMPUTER_CAPTURE_STATE_EVENT, computerCaptureSnapshot());
+      }
+      if (receivesRemotePreviewViewers(subscriber)) writeConsoleEvent(subscriber, REMOTE_PREVIEW_VIEWERS_EVENT, { count: currentRemotePreviewViewers() });
+      if (receivesRemotePreviewState(subscriber)) {
+        syncRemotePreview();
+        writeConsoleEvent(subscriber, REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
+      }
+      if (subscriber.client !== "objective-browser") {
+        for (const browsing of browserService.status().objectiveRecords) {
+          writeConsoleEvent(subscriber, BROWSER_STATE_EVENT, { ...browserService.state(browsing), surfaceMode: surfaceModeOf(subscriber) });
+        }
+      }
+    },
+    writeJson,
+  });
+  // 등록 순서는 "/" 채팅 WS보다 앞서야 고정 이벤트·원격 스트림 경로가 채팅 업그레이드에 가려지지 않는다.
+  routeRegistry.register(EVENTS_TICKET_PATH, eventsWsTransport.handleTicketRoute);
+  upgradeRegistry.register(EVENTS_WS_PATH, eventsWsTransport.handleUpgrade);
   routeRegistry.register(REMOTE_STREAM_VIEWER_TICKET_PATH, remoteStreamTransport.handleTicketRoute);
   upgradeRegistry.register(REMOTE_STREAM_VIEWER_WS_PATH, remoteStreamTransport.handleViewerUpgrade);
   upgradeRegistry.register(REMOTE_STREAM_PUBLISHER_WS_PATH, remoteStreamTransport.handlePublisherUpgrade);
   featureCleanupCallbacks.add(() => {
+    eventsWsTransport.close();
+    for (const subscriber of [...consoleEventSubscribers]) {
+      if (subscriber.transport !== "ws") continue;
+      consoleEventSubscribers.delete(subscriber);
+      try { subscriber.ws.terminate(); } catch { /* ignore */ }
+    }
     remoteStreamTransport.close();
     browserRemoteStreamAdapter.dispose();
     computerUseRemoteStreamAdapter.dispose();
@@ -2040,8 +2145,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     if (session !== null) {
       // monitoring 자격은 보기만 한다. 살아 있는 monitoring 세션의 쓰기는 403 monitoring_read_only로
       // 거절해 릴레이가 세션 만료(401)로 오인해 재조인하지 않게 한다.
-      // 적법한 브라우저 보기 전용 스트림 티켓(POST)과 뷰어 WS 업그레이드만 정확 경로로 예외 허용한다.
-      return session.access !== "monitoring" || isReadOnlyRequest(req) || isMonitoringRemoteStreamRequest(req, pathname)
+      // 적법한 통합 이벤트 티켓/WS 및 브라우저 보기 전용 스트림 티켓/WS만 정확 경로로 예외 허용한다.
+      return session.access !== "monitoring" || isReadOnlyRequest(req) || isMonitoringAllowedSocketRequest(req, pathname)
         ? { admitted: true, sessionHandle: session.handle }
         : { admitted: false, status: 403, error: "monitoring_read_only" };
     }
@@ -2061,16 +2166,18 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   /**
-   * `monitoring` 세션의 브라우저 보기 전용 원격 스트림 예외. 정확 경로의 뷰어 티켓 POST와
-   * 뷰어 WS 업그레이드만 허용하며 다른 POST·채팅 WS·관리 발행 WS로 확장하지 않는다.
+   * `monitoring` 세션의 읽기 전용 WebSocket 예외. 정확 경로의 통합 이벤트 티켓/WS와
+   * 브라우저 보기 전용 원격 스트림 티켓/WS만 허용하며 다른 POST·채팅 WS·관리 발행 WS로 확장하지 않는다.
    */
-  function isMonitoringRemoteStreamRequest(req: http.IncomingMessage, pathname: string): boolean {
+  function isMonitoringAllowedSocketRequest(req: http.IncomingMessage, pathname: string): boolean {
     const isWsUpgrade = String(req.headers.upgrade ?? "").toLowerCase() === "websocket";
-    if (req.method === "POST" && !isWsUpgrade && isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_TICKET_PATH)) {
-      return true;
+    if (req.method === "POST" && !isWsUpgrade) {
+      return isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_TICKET_PATH)
+        || isExactRawPath(req.url, pathname, EVENTS_TICKET_PATH);
     }
-    if (req.method === "GET" && isWsUpgrade && isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_WS_PATH)) {
-      return true;
+    if (req.method === "GET" && isWsUpgrade) {
+      return isExactRawPath(req.url, pathname, REMOTE_STREAM_VIEWER_WS_PATH)
+        || isExactRawPath(req.url, pathname, EVENTS_WS_PATH);
     }
     return false;
   }
@@ -2641,40 +2748,83 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function broadcastObjectiveUse(): void {
-    if (objectiveRecordSseSubscribers.size === 0) { lastObjectiveUseSnapshot.clear(); return; }
+    if (consoleEventSubscribers.size === 0) { lastObjectiveUseSnapshot.clear(); return; }
     const summary = objectiveRecordUseSnapshot();
     for (const audience of ["local", "native", "remote"] as const) {
-      const subscribers = [...objectiveRecordSseSubscribers].filter((s) => (s.audience === "local" && surfaceModeOf(s) === "native" ? "native" : s.audience) === audience);
+      const subscribers = [...consoleEventSubscribers].filter((s) => (s.audience === "local" && surfaceModeOf(s) === "native" ? "native" : s.audience) === audience);
       if (!subscribers.length) { lastObjectiveUseSnapshot.delete(audience); continue; }
-      const data = encodeSseData(OBJECTIVE_USE_STATE_EVENT, audience === "remote" ? summary : localObjectiveUseSnapshot(summary, audience === "native"));
-      if (data === lastObjectiveUseSnapshot.get(audience)) continue;
-      lastObjectiveUseSnapshot.set(audience, data);
-      for (const subscriber of subscribers) writeObjectiveSse(subscriber, data);
+      const payload = audience === "remote" ? summary : localObjectiveUseSnapshot(summary, audience === "native");
+      const key = JSON.stringify(payload);
+      if (key === lastObjectiveUseSnapshot.get(audience)) continue;
+      lastObjectiveUseSnapshot.set(audience, key);
+      const encoded: { sse?: string; ws?: string } = {};
+      for (const subscriber of subscribers) writeConsoleEvent(subscriber, OBJECTIVE_USE_STATE_EVENT, payload, encoded);
     }
   }
 
-  function writeObjectiveSse(subscriber: ObjectiveSseSubscriber, data: string): void {
-    // sweep 사이에도 만료된 세션에 프레임을 보내지 않는다. 초기 상태·heartbeat도 같은 문을 탄다.
-    // resolveSession은 idle 수명을 늘리므로 쓰지 않는다. prune이 이 구독을 제거했는지 다시 본다.
+  function writeRawObjectiveSse(subscriber: ConsoleEventSseSubscriber, data: string): void {
     if (subscriber.audience === "remote") access.prune();
-    if (!objectiveRecordSseSubscribers.has(subscriber)) return;
+    if (!consoleEventSubscribers.has(subscriber)) return;
+    if (subscriber.res.destroyed || subscriber.res.writableEnded) return;
     subscriber.res.write(data);
   }
 
+  function writeConsoleEvent(
+    subscriber: ConsoleEventSubscriber,
+    event: string,
+    payload: unknown,
+    encoded?: { sse?: string; ws?: string },
+  ): void {
+    // sweep 사이에도 만료된 세션에 프레임을 보내지 않는다. 초기 상태·heartbeat도 같은 문을 탄다.
+    // resolveSession은 idle 수명을 늘리므로 쓰지 않는다. prune이 이 구독을 제거했는지 다시 본다.
+    if (subscriber.audience === "remote") access.prune();
+    if (!consoleEventSubscribers.has(subscriber)) return;
+    if (subscriber.transport === "sse") {
+      if (subscriber.res.destroyed || subscriber.res.writableEnded) return;
+      const frame = encoded?.sse ?? (encoded ? (encoded.sse = encodeSseData(event, payload)) : encodeSseData(event, payload));
+      subscriber.res.write(frame);
+      return;
+    }
+    if (subscriber.ws.readyState !== WS_READY_STATE_OPEN) return;
+    if (subscriber.ws.bufferedAmount > EVENTS_WS_MAX_BUFFERED_BYTES) {
+      consoleEventSubscribers.delete(subscriber);
+      try { subscriber.ws.terminate(); } catch { /* ignore */ }
+      browserService.reconcile();
+      return;
+    }
+    const frame = encoded?.ws ?? (encoded ? (encoded.ws = encodeConsoleEventFrame(event, payload)) : encodeConsoleEventFrame(event, payload));
+    try {
+      subscriber.ws.send(frame);
+    } catch {
+      consoleEventSubscribers.delete(subscriber);
+      try { subscriber.ws.terminate(); } catch { /* ignore */ }
+      browserService.reconcile();
+    }
+  }
+
+  function broadcastConsoleEvent(
+    event: string,
+    payload: unknown,
+    filter?: (subscriber: ConsoleEventSubscriber) => boolean,
+  ): void {
+    if (consoleEventSubscribers.size === 0) return;
+    const encoded: { sse?: string; ws?: string } = {};
+    for (const subscriber of [...consoleEventSubscribers]) {
+      if (filter && !filter(subscriber)) continue;
+      writeConsoleEvent(subscriber, event, payload, encoded);
+    }
+  }
+
   function broadcastObjectiveRemoved(objectiveId: string): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData(OBJECTIVE_REMOVED_SSE_EVENT, { objectiveId });
-    for (const subscriber of objectiveRecordSseSubscribers) writeObjectiveSse(subscriber, data);
+    if (consoleEventSubscribers.size === 0) return;
+    broadcastConsoleEvent(OBJECTIVE_REMOVED_SSE_EVENT, { objectiveId });
     scheduleObjectiveUseBroadcast();
   }
   function broadcastObjectiveChanged(node: ObjectiveRecord): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
+    if (consoleEventSubscribers.size === 0) return;
     const sensitiveFields = CORE_AGENT_SENSITIVE_FIELDS;
     const sanitized = createSanitizedOpDto(node, { sensitiveFields });
-    const data = encodeSseData("objective:changed", { objectiveRecord: sanitized });
-    for (const subscriber of objectiveRecordSseSubscribers) {
-      writeObjectiveSse(subscriber, data);
-    }
+    broadcastConsoleEvent("objective:changed", { objectiveRecord: sanitized });
     // sessions·live 목록이 바뀌면 objective-use 스냅샷도 바뀐다 — 제목만 바뀐 patch 는 스킵이 흡수한다.
     scheduleObjectiveUseBroadcast();
   }
@@ -2686,11 +2836,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
 
 
   function broadcastUpdateAvailable(): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData("update:available", {});
-    for (const subscriber of objectiveRecordSseSubscribers) {
-      writeObjectiveSse(subscriber, data);
-    }
+    broadcastConsoleEvent("update:available", {});
   }
 
   function toPublicCaptureTarget(entry: ComputerCaptureEntry) {
@@ -2767,8 +2913,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     const sending = readExperimentSettings({ load: consoleSettingsStore.readSnapshot }).computerUseRemotePreview;
     computerUseRemoteStreamAdapter.sync(targets, sending);
     if (!remotePreview.update(targets, sending)) return;
-    const data = encodeSseData(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state());
-    for (const subscriber of objectiveRecordSseSubscribers) if (receivesRemotePreviewState(subscriber)) writeObjectiveSse(subscriber, data);
+    broadcastConsoleEvent(REMOTE_PREVIEW_STATE_EVENT, remotePreview.state(), receivesRemotePreviewState);
   }
 
   function broadcastComputerCapture(): void {
@@ -2781,11 +2926,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     // 미리보기가 받는 상태 그대로. "unavailable"이 「관측한 창을 식별하지 못했습니다」 문구의 유일한 근거다.
     const hasUnavailable = (snapshot.unavailabilities?.length ?? 0) > 0 || Boolean(snapshot.unavailableObjectiveId) || Boolean(snapshot.unavailableCommodoreId);
     logComputerCapture({ captureReason: "preview_state", preview: snapshot.targets.length > 0 ? "target" : hasUnavailable ? "unavailable" : "none", enabled: computerUse.status().enabled, ...(snapshot.unavailableReason ? { unavailableReason: snapshot.unavailableReason } : {}) });
-    const data = encodeSseData(COMPUTER_CAPTURE_STATE_EVENT, snapshot);
     // 원격 콘솔에서 Computer Use를 시작해도 호스트 창 미리보기는 로컬 Desktop에만 보낸다.
-    for (const subscriber of objectiveRecordSseSubscribers) {
-      if (subscriber.client === "desktop" && subscriber.audience === "local") writeObjectiveSse(subscriber, data);
-    }
+    broadcastConsoleEvent(COMPUTER_CAPTURE_STATE_EVENT, snapshot, (subscriber) => subscriber.client === "desktop" && subscriber.audience === "local");
   }
 
   let computerCaptureVerification: Promise<void> | null = null;
@@ -2882,14 +3024,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     timer.unref();
   }
 
-  /** 집 주소는 게시한 창에만 돌아간다 — 다른 사람의 화면에서는 그 사람의 기계를 가리키기 때문이다. */
+  /** 집 주소는 게시한 창에만 돌아간다 — 구 앱 SSE 호환 전용. */
   function broadcastDesktopShellChanged(owner: string | "local", snapshot: DesktopShellSnapshot): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData(DESKTOP_SHELL_EVENT, snapshot.homeOrigin === null ? emptyDesktopShell() : snapshot);
-    for (const subscriber of objectiveRecordSseSubscribers) {
-      const subscriberOwner = subscriber.audience === "local" ? "local" : subscriber.sessionHandle;
-      if (subscriberOwner === owner) writeObjectiveSse(subscriber, data);
-    }
+    broadcastConsoleEvent(
+      DESKTOP_SHELL_EVENT,
+      snapshot.homeOrigin === null ? emptyDesktopShell() : snapshot,
+      (subscriber) => subscriber.transport === "sse" && (subscriber.audience === "local" ? "local" : subscriber.sessionHandle) === owner,
+    );
   }
 
   /**
@@ -2908,11 +3049,16 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 이 인자의 존재 이유다 — 둘을 하나로 두면 안내를 건너뛰는 자리가 정리까지 함께 건너뛴다.
    */
   function endSessionStreams(handle: string, reason: ControlReclaimedReason | null): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
+    if (consoleEventSubscribers.size === 0) return;
     const data = reason === null ? null : encodeSseData(CONTROL_RECLAIMED_EVENT, controlReclaimedSnapshot(reason));
-    for (const subscriber of [...objectiveRecordSseSubscribers]) {
+    for (const subscriber of [...consoleEventSubscribers]) {
       if (subscriber.sessionHandle !== handle) continue;
-      objectiveRecordSseSubscribers.delete(subscriber);
+      consoleEventSubscribers.delete(subscriber);
+      if (subscriber.transport === "ws") {
+        // 계약 7.1: WebSocket은 close 프레임 없이 끊고(1006) 사유는 HTTP 계약 프로브로 읽는다.
+        try { subscriber.ws.terminate(); } catch (error) { recordFailure("session_stream_close_failed", error); }
+        continue;
+      }
       try {
         // 명시적 회수 안내만 이미 무효인 세션에 보낸다. 만료는 프레임 없이 끝난다.
         if (data !== null) subscriber.res.write(data);
@@ -2942,7 +3088,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     return { available, reason: available ? null : "desktop_required", host: executionHost.managed ? "manager" : null, executionHost };
   }
 
-  function surfaceModeOf(subscriber: ObjectiveSseSubscriber): BrowserSurfaceModeKind {
+  function surfaceModeOf(subscriber: ConsoleEventSubscriber): BrowserSurfaceModeKind {
     return browserSurfaceMode({
       loopback: subscriber.audience === "local",
       desktopShell: subscriber.client === "desktop",
@@ -3053,10 +3199,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function broadcastBrowserState(state: ReturnType<BrowserService["state"]>): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    for (const subscriber of objectiveRecordSseSubscribers) {
+    if (consoleEventSubscribers.size === 0) return;
+    for (const subscriber of [...consoleEventSubscribers]) {
       if (subscriber.client === "objective-browser") continue;
-      writeObjectiveSse(subscriber, encodeSseData(BROWSER_STATE_EVENT, { ...state, surfaceMode: surfaceModeOf(subscriber) }));
+      writeConsoleEvent(subscriber, BROWSER_STATE_EVENT, { ...state, surfaceMode: surfaceModeOf(subscriber) });
     }
   }
 
@@ -3117,12 +3263,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
 
   function broadcastDesktopShellUpdate(owner: string | "local", snapshot: DesktopShellUpdateSnapshot): void {
-    if (objectiveRecordSseSubscribers.size === 0) return;
-    const data = encodeSseData(DESKTOP_SHELL_UPDATE_EVENT, snapshot);
-    for (const subscriber of objectiveRecordSseSubscribers) {
-      const subscriberOwner = subscriber.audience === "local" ? "local" : subscriber.sessionHandle;
-      if (subscriberOwner === owner) writeObjectiveSse(subscriber, data);
-    }
+    broadcastConsoleEvent(
+      DESKTOP_SHELL_UPDATE_EVENT,
+      snapshot,
+      (subscriber) => subscriber.transport === "sse" && (subscriber.audience === "local" ? "local" : subscriber.sessionHandle) === owner,
+    );
   }
 
   /**
@@ -3316,6 +3461,14 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       readGatewaySettings = execution.readGatewaySettings;
       stopForArchive = execution.stopForArchive;
       purgeCoreObjective = execution.purgeObjective;
+      // 통합 이벤트 WebSocket 구독자에게 에이전트 관측 이벤트를 직접 방송한다(구 앱은 `/api/v1/agent/events` SSE 어댑터를 계속 쓴다).
+      executionCleanupCallbacks.add(execution.subscribeSessionEvents((event) => {
+        if (event.type === "session:updated") {
+          broadcastConsoleEvent("session:updated", { session: event.session }, (subscriber) => subscriber.transport === "ws");
+        } else if (event.type === "session:attention") {
+          broadcastConsoleEvent("session:attention", { session: event.session, reason: event.reason }, (subscriber) => subscriber.transport === "ws");
+        }
+      }));
       // 사령관·지휘관만 받는 Gateway 후보 도구 — 사령관은 세션 묶음으로, 지휘관은 예약 HTTP 서버로 받는다.
       const gatewayModelsTool = createGatewayModelsTool(execution.readGatewayEnabledModels);
       const deletedOwnerKeys = new Map<string, { objectives: Set<string>; avatars: Set<string> }>();

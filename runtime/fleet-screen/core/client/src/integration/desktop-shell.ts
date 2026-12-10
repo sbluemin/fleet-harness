@@ -40,11 +40,6 @@ export function useDesktopHomeOrigin(_reloadToken = 0): DesktopShellHome {
   return useDesktopShellHome();
 }
 
-/** 옛 SSE `desktop:shell` 이벤트 수신 호환(새 화면에서는 자리만 읽으므로 무시). */
-export function applyDesktopShellSnapshot(_value: unknown): void {
-  // no-op: 화면은 slots.shell.appVersion과 connections.home으로 판단한다.
-}
-
 let transparentOverlayDesired = false;
 
 /** 재연결 뒤에도 투명 타이틀바 오버레이 희망 상태를 자리에 다시 맞춘다. */

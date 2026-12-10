@@ -39,9 +39,10 @@ export const MAX_SOCKET_CLOSE_REASON_BYTES = 123;
 const SAFE_OPAQUE_TOKEN_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u;
 
-/** 계약 7.2절 소켓 티켓 허용 필드 목록. `remote-stream` 티켓은 빈 객체 `{}`만 허용하며 대상 선택은 WS `subscribe`에서만 수행한다. */
+/** 계약 7.2절 소켓 티켓 허용 필드 목록. `remote-stream`·`events` 티켓은 빈 객체 `{}`만 허용한다. */
 const CHAT_SOCKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
 const REMOTE_STREAM_SOCKET_ALLOWED_FIELDS = new Set<string>();
+const EVENTS_SOCKET_ALLOWED_FIELDS = new Set<string>();
 
 /**
  * 계약 6.1절 `ServerAddResult` 실패 사유 허용 목록(12개 코드).
@@ -169,7 +170,7 @@ export interface BridgeConnectionsWakeEvent {
   readonly id?: string;
 }
 
-export type BridgeSocketKind = "chat" | "remote-stream";
+export type BridgeSocketKind = "chat" | "remote-stream" | "events";
 
 export interface BridgeSocketOpenInput {
   readonly id: string;
@@ -283,9 +284,13 @@ function validateCancelRelayArgs(raw: unknown): { readonly relayId: string } | n
 function validateSocketOpenArgs(raw: unknown): BridgeSocketOpenInput | null {
   if (!isPlainRecord(raw) || !isValidConnectionId(raw.id)) return null;
   const { kind, fields } = raw;
-  if (kind !== "chat" && kind !== "remote-stream") return null;
+  if (kind !== "chat" && kind !== "remote-stream" && kind !== "events") return null;
   if (!isPlainRecord(fields)) return null;
-  const allowed = kind === "chat" ? CHAT_SOCKET_ALLOWED_FIELDS : REMOTE_STREAM_SOCKET_ALLOWED_FIELDS;
+  const allowed = kind === "chat"
+    ? CHAT_SOCKET_ALLOWED_FIELDS
+    : kind === "events"
+      ? EVENTS_SOCKET_ALLOWED_FIELDS
+      : REMOTE_STREAM_SOCKET_ALLOWED_FIELDS;
   const entries = Object.entries(fields);
   if (entries.length > allowed.size) return null;
   const validatedFields: Record<string, string> = {};
@@ -424,6 +429,7 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     name: "connections.socketOpen",
     budget: { capacity: 20, refillPerSecond: 5 },
     detachedAllowed: false,
+    allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateSocketOpenArgs,
   }),
   socketSend: defineConnectionsAction<"connections.socketSend", BridgeSocketSendInput, { readonly ok: boolean }>({
@@ -436,12 +442,14 @@ export const CONNECTIONS_BRIDGE_ACTIONS = {
     name: "connections.socketAck",
     budget: { capacity: 240, refillPerSecond: 120 },
     detachedAllowed: false,
+    allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateSocketAckArgs,
   }),
   socketClose: defineConnectionsAction<"connections.socketClose", BridgeSocketCloseInput, { readonly ok: true }>({
     name: "connections.socketClose",
     budget: { capacity: 30, refillPerSecond: 10 },
     detachedAllowed: false,
+    allowedRoles: ["main", "companion-overlay", "companion-chat"],
     validate: validateSocketCloseArgs,
   }),
 } as const;
@@ -466,10 +474,14 @@ export const CONNECTIONS_BRIDGE_EVENTS = {
     "connections.socketMessage",
     "connectionsSocketMessage",
     BridgeSocketMessageEvent
-  >("connections.socketMessage", "connectionsSocketMessage", { audience: "main" }),
+  >("connections.socketMessage", "connectionsSocketMessage", {
+    audience: ["main", "companion-overlay", "companion-chat"],
+  }),
   "connections.socketClosed": defineConnectionsEvent<
     "connections.socketClosed",
     "connectionsSocketClosed",
     BridgeSocketClosedEvent
-  >("connections.socketClosed", "connectionsSocketClosed", { audience: "main" }),
+  >("connections.socketClosed", "connectionsSocketClosed", {
+    audience: ["main", "companion-overlay", "companion-chat"],
+  }),
 } as const;

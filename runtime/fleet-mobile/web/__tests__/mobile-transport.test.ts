@@ -14,7 +14,6 @@ import {
   createMobileServerManagement,
   createMobileServerTransport,
 } from "../mobile-transport.js";
-import { createMultiplexedEventClient } from "../multiplexed-events.js";
 import { createMobileServerRuntime } from "../server-runtime.js";
 
 function createFakeWindow(initialServers?: unknown): {
@@ -61,11 +60,9 @@ describe("createMobileServerTransport", () => {
       return nextHandler(url, init);
     };
 
-    const eventClient = createMultiplexedEventClient({ fetch: fakeFetch });
     const transport = createMobileServerTransport({
       serverId: "srv-1",
       initiallyClosed: false,
-      eventClient,
       fetch: fakeFetch,
       locationHost: () => "127.10.20.30:40000",
     });
@@ -146,8 +143,6 @@ describe("createMobileServerTransport", () => {
     expect(transport.socketPrimitives.webSocketUrl("/api/v1/agent/ws?ticket=t")).toBe(
       "wss://127.10.20.30:40000/s/srv-1/api/v1/agent/ws?ticket=t",
     );
-
-    eventClient.dispose();
   });
 
   it("routes join strictly by cause alone (never by local closed state) and maps every JoinOutcome including 204 access:null", async () => {
@@ -159,13 +154,10 @@ describe("createMobileServerTransport", () => {
       return new Response(JSON.stringify(nextBody), { status: 200 });
     };
 
-    const eventClient = createMultiplexedEventClient({ fetch: fakeFetch });
-
     // Start with initiallyClosed = true to prove `open` and `session-lost` STILL route to `/attach`, not `/reopen`!
     const closedTransport = createMobileServerTransport({
       serverId: "srv-c",
       initiallyClosed: true,
-      eventClient,
       fetch: fakeFetch,
     });
 
@@ -208,8 +200,6 @@ describe("createMobileServerTransport", () => {
 
     nextBody = { ok: false, reason: "unreachable" };
     expect(await closedTransport.join("open")).toEqual({ kind: "unreachable", retryAfterMs: null });
-
-    eventClient.dispose();
   });
 
   it("sends POST /close only on closedFlag.set(true), never on set(false), and maps gateway ticket refusals", async () => {
@@ -228,11 +218,9 @@ describe("createMobileServerTransport", () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     };
 
-    const eventClient = createMultiplexedEventClient({ fetch: fakeFetch });
     const transport = createMobileServerTransport({
       serverId: "srv-flag",
       initiallyClosed: false,
-      eventClient,
       fetch: fakeFetch,
       locationHost: () => "127.0.0.1:44444",
     });
@@ -271,8 +259,6 @@ describe("createMobileServerTransport", () => {
     }
     expect((busyErr as SocketOpenError).kind).toBe("unreachable");
     expect((busyErr as SocketOpenError).code).toBe("busy");
-
-    eventClient.dispose();
   });
 
   it("wires openSocket through shared openTicketedSocket with relay URL, grant filtering, pre-handler buffering, and error mapping", async () => {
@@ -314,11 +300,9 @@ describe("createMobileServerTransport", () => {
       return sock;
     };
 
-    const eventClient = createMultiplexedEventClient({ fetch: fakeFetch });
     const transport = createMobileServerTransport({
       serverId: "srv-ws",
       initiallyClosed: false,
-      eventClient,
       fetch: fakeFetch,
       locationHost: () => "127.10.20.30:40000",
       createWebSocket: createFakeSocket,
@@ -368,6 +352,20 @@ describe("createMobileServerTransport", () => {
     const streamOpened = await streamPromise;
     expect(streamOpened.grant).toEqual({ role: "viewer" });
 
+    // 2c. Events socket uses dedicated /api/v1/events/ticket & /api/v1/events/ws path
+    nextTicketResponse = () =>
+      new Response(JSON.stringify({ ticket: "tk-events", ttlMs: 10_000 }), { status: 200 });
+    const eventsPromise = transport.openSocket("events", {});
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ticketCalls[3]).toEqual({
+      url: "/s/srv-ws/api/v1/events/ticket",
+      body: {},
+    });
+    expect(openedUrls[3]).toBe("wss://127.10.20.30:40000/s/srv-ws/api/v1/events/ws?ticket=tk-events");
+    createdSockets[3]!.emitOpen();
+    const eventsOpened = await eventsPromise;
+    expect(eventsOpened.grant).toEqual({});
+
     // 3. Server 401 -> unreachable/unauthorized; server 403 -> refused; gateway pin_mismatch -> unreachable/unauthorized
     nextTicketResponse = () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
     await expect(transport.openSocket("chat", {})).rejects.toMatchObject({
@@ -390,8 +388,6 @@ describe("createMobileServerTransport", () => {
       kind: "unreachable",
       code: "unauthorized",
     });
-
-    eventClient.dispose();
   });
 });
 
@@ -607,7 +603,6 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     const transport: ConnectionTransport = createMobileServerTransport({
       serverId: "srv-type",
       initiallyClosed: false,
-      eventClient: entry.serverRuntime.eventClient,
     });
 
     expect(realSlots.shell.routeBase).toBe(fakeSlots.shell.routeBase);
@@ -617,7 +612,6 @@ describe("createMobileServerManagement & createMobileServerRuntime", () => {
     expect(realSlots.updates).toBeNull();
     expect(typeof transport.request).toBe("function");
     expect(typeof transport.join).toBe("function");
-    expect(typeof transport.openEvents).toBe("function");
     expect(typeof transport.openSocket).toBe("function");
     expect(typeof transport.mediaUrl).toBe("function");
 

@@ -31,11 +31,6 @@ import {
   createMobileServerTransport,
   extractAddRetryAfterMs,
 } from "./mobile-transport.js";
-import {
-  type EventSourceLike,
-  type MultiplexedEventClient,
-  createMultiplexedEventClient,
-} from "./multiplexed-events.js";
 import { type MutableSlotValue, createSlotValue, readonlySlotValue } from "./slot-value.js";
 
 export const ONLINE_WAKE_DEDUPE_MS = 1_000;
@@ -68,7 +63,6 @@ interface InternalServerRecord {
 export interface CreateMobileServerRuntimeOptions {
   readonly win?: MobileBridgeWindow;
   readonly fetch?: typeof globalThis.fetch;
-  readonly createEventSource?: (url: string) => EventSourceLike;
   readonly locationHost?: () => string;
   readonly createWebSocket?: (url: string) => RawSocket;
   readonly storage?: MobileDeviceStorage;
@@ -91,8 +85,6 @@ export interface MobileServerRuntime {
   readonly preferred: string | null;
   /** Stable per-server records in native storage order. */
   readonly records: SlotValue<readonly MobileServerRecord[]>;
-  /** Shared multiplexed SSE client backing all servers. */
-  readonly eventClient: MultiplexedEventClient;
   /** Control-path `ServerManagement` client (`add`, `forget`, `rename`, `scanAccessLink`). */
   readonly manage: ServerManagement;
   /** Ready-to-wire `ConnectionSlot` backed by `@fleet-console/screen/connection`. */
@@ -110,7 +102,7 @@ function sameMark(a: ServerMark | null, b: ServerMark | null): boolean {
 
 /**
  * Coordinates the native server list (`__fleetMobileServers` + `fleet-mobile-servers`),
- * lifecycle wakes (`fleet-mobile-lifecycle` + `window` `"online"`), multiplexed SSE client,
+ * lifecycle wakes (`fleet-mobile-lifecycle` + `window` `"online"`),
  * per-server `ConnectionTransport` instances, and `ServerManagement`.
  */
 export function createMobileServerRuntime(
@@ -122,11 +114,6 @@ export function createMobileServerRuntime(
   const locationHost =
     options.locationHost ??
     (() => win?.location?.host ?? (typeof location !== "undefined" ? location.host : ""));
-
-  const eventClient = createMultiplexedEventClient({
-    fetch: fetchFn,
-    ...(options.createEventSource ? { createEventSource: options.createEventSource } : {}),
-  });
 
   const byId = new Map<string, InternalServerRecord>();
   const recordsSlot = createSlotValue<readonly MobileServerRecord[]>([]);
@@ -189,7 +176,6 @@ export function createMobileServerRuntime(
     const transport = createMobileServerTransport({
       serverId: entry.id,
       initiallyClosed: entry.state === "closed",
-      eventClient,
       fetch: fetchFn,
       locationHost,
       ...(options.createWebSocket ? { createWebSocket: options.createWebSocket } : {}),
@@ -393,7 +379,6 @@ export function createMobileServerRuntime(
   return {
     preferred,
     records: readonlySlotValue(recordsSlot),
-    eventClient,
     manage: management.manage,
     connectionSlot,
     onLinkResult(listener: (result: NativeLinkResult) => void): () => void {
@@ -421,7 +406,6 @@ export function createMobileServerRuntime(
       byId.clear();
       recordsSlot.set(Object.freeze([]));
       connectionsSlot.set(Object.freeze([]));
-      eventClient.dispose();
     },
   };
 }

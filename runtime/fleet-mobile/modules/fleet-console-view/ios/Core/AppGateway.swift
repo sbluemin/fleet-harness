@@ -164,9 +164,6 @@ public enum AppGatewayRoute: Equatable {
   case staticAsset(path: String)
   case consoleNotFound
   case relay(targetId: String, upstreamTarget: String)
-  case appEventsStream
-  case appEventsOpenChannel(streamId: String)
-  case appEventsCloseChannel(streamId: String, channelId: String)
   case appAddServer
   case appDeleteServer(id: String)
   case appRenameServer(id: String)
@@ -237,19 +234,9 @@ public enum AppGatewayRouter {
       return .relay(targetId: targetId, upstreamTarget: strippedPath + querySuffix)
     }
 
-    // 2. 앱 제어 및 묶음 스트림 경로: /app/v1/<...>
+    // 2. 앱 제어 경로: /app/v1/<...>
     if pathOnly.hasPrefix("/app/v1/") {
       let parts = pathOnly.dropFirst("/app/v1/".count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-      if parts == ["events"] {
-        return .appEventsStream
-      }
-      if parts.count == 3, parts[0] == "events", parts[2] == "channels", TargetStore.isValidId(parts[1]) {
-        return .appEventsOpenChannel(streamId: parts[1])
-      }
-      if parts.count == 4, parts[0] == "events", parts[2] == "channels",
-         TargetStore.isValidId(parts[1]), TargetStore.isValidId(parts[3]) {
-        return .appEventsCloseChannel(streamId: parts[1], channelId: parts[3])
-      }
       if parts == ["servers"] {
         return .appAddServer
       }
@@ -403,15 +390,6 @@ public final class RelayQuota: @unchecked Sendable {
   }
 }
 
-/// AppGateway가 /app/v1/events 묶음 스트림을 위임하는 인터페이스(단계 4에서 연결).
-protocol AppEventStreamServing: AnyObject {
-  func openStream(client: AsyncByteStream, onClose: @escaping () -> Void)
-  func openChannel(streamId: String, body: Data, completion: @escaping (Data, Int) -> Void)
-  func closeChannel(streamId: String, channelId: String, completion: @escaping (Data, Int) -> Void)
-  func closeTargetChannels(targetId: String, gwError: String)
-  func closeAll()
-}
-
 /// AppGateway가 /app/v1/servers 및 /app/v1/scan 제어 호출을 위임하는 인터페이스(단계 5에서 연결).
 protocol AppControlServing: AnyObject {
   func handleAddServer(body: Data, completion: @escaping (Data, Int) -> Void)
@@ -471,7 +449,6 @@ public final class AppGateway: @unchecked Sendable {
   private var allClients: [ObjectIdentifier: NWConnection] = [:]
   private var targetCancelHooks: [String: [UUID: () -> Void]] = [:]
 
-  var eventMultiplexer: AppEventStreamServing?
   var controlHandler: AppControlServing?
   /// 대상의 목록·이름·state(ready/unpaired/closed)가 바뀌었을 때 호출(window.__fleetMobileServers 재발행).
   public var onServersChanged: (() -> Void)?
@@ -493,7 +470,6 @@ public final class AppGateway: @unchecked Sendable {
     self.quota = RelayQuota(maxTotal: maxTotalRelays, maxPerTarget: maxPerTargetRelays)
     self.localTls = try LocalTlsIdentity.create(TargetStore.appHost)
     self.secret = Self.randomSecret()
-    self.eventMultiplexer = EventStreamMultiplexer(gateway: self)
     if let deviceStorage {
       self.controlHandler = AppControlHandler(
         gateway: self,
@@ -504,7 +480,6 @@ public final class AppGateway: @unchecked Sendable {
   }
 
   public var control: AppControlHandler? { controlHandler as? AppControlHandler }
-  public var events: EventStreamMultiplexer? { eventMultiplexer as? EventStreamMultiplexer }
 
   public var origin: String { "https://\(host):\(port)" }
   public var consoleUrl: String { "\(origin)/console/" }
@@ -556,7 +531,6 @@ public final class AppGateway: @unchecked Sendable {
     guard running.compareAndSet(expected: true, new: false) else { return }
     listener?.cancel()
     listener = nil
-    eventMultiplexer?.closeAll()
 
     stateLock.lock()
     let clients = Array(allClients.values)
@@ -605,9 +579,8 @@ public final class AppGateway: @unchecked Sendable {
     }
   }
 
-  /// 대상 하나의 중계 소켓과 묶음 스트림 채널만 닫는다(다른 대상 무영향).
+  /// 대상 하나의 중계 소켓만 닫는다(다른 대상 무영향).
   public func closeTargetConnections(id: String, gwError: String = "unknown_server", clearUnpaired: Bool = true) {
-    eventMultiplexer?.closeTargetChannels(targetId: id, gwError: gwError)
     stateLock.lock()
     let hooks = Array((targetCancelHooks.removeValue(forKey: id) ?? [:]).values)
     if clearUnpaired {
@@ -840,56 +813,6 @@ public final class AppGateway: @unchecked Sendable {
 
     case .relay(let targetId, let upstreamTarget):
       handleRelay(request: request, targetId: targetId, upstreamTarget: upstreamTarget, client: client, startedNs: startedNs, releaseClient: releaseClient)
-
-    case .appEventsStream:
-      guard request.method == "GET" else {
-        let ms = Self.elapsedMs(since: startedNs)
-        FleetLog.gwApp(method: request.method, status: 405, ms: ms)
-        finishClient(client, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), release: releaseClient)
-        return
-      }
-      guard let mux = eventMultiplexer else {
-        let ms = Self.elapsedMs(since: startedNs)
-        FleetLog.gwApp(method: request.method, status: 404, ms: ms)
-        finishClient(client, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), release: releaseClient)
-        return
-      }
-      // 스트림이 열리면 수명 관리를 멀티플렉서에 넘긴다(닫힐 때 releaseClient 호출).
-      let ms = Self.elapsedMs(since: startedNs)
-      FleetLog.gwApp(method: "GET", status: 200, ms: ms)
-      mux.openStream(client: client, onClose: releaseClient)
-
-    case .appEventsOpenChannel(let streamId):
-      guard request.method == "POST" else {
-        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
-        return
-      }
-      guard let mux = eventMultiplexer else {
-        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
-        return
-      }
-      readControlBody(request: request, client: client, startedNs: startedNs, releaseClient: releaseClient) { body in
-        mux.openChannel(streamId: streamId, body: body) { responseData, status in
-          self.ioQueue.async {
-            self.finishApp(method: "POST", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
-          }
-        }
-      }
-
-    case .appEventsCloseChannel(let streamId, let channelId):
-      guard request.method == "DELETE" else {
-        finishApp(method: request.method, status: 405, data: HttpWire.plainResponse(status: 405, reason: "Method Not Allowed", text: "Method Not Allowed\n"), client: client, startedNs: startedNs, release: releaseClient)
-        return
-      }
-      guard let mux = eventMultiplexer else {
-        finishApp(method: request.method, status: 404, data: HttpWire.plainResponse(status: 404, reason: "Not Found", text: "Not Found\n"), client: client, startedNs: startedNs, release: releaseClient)
-        return
-      }
-      mux.closeChannel(streamId: streamId, channelId: channelId) { responseData, status in
-        self.ioQueue.async {
-          self.finishApp(method: "DELETE", status: status, data: responseData, client: client, startedNs: startedNs, release: releaseClient)
-        }
-      }
 
     case .appAddServer:
       guard request.method == "POST" else {

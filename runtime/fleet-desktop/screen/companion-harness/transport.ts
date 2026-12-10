@@ -28,7 +28,9 @@ import {
   APPROVAL_CHANNEL,
   APPROVAL_LIST_ROUTE,
 } from "@fleet-console/protocol/foundation/approval/contract";
+import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import type { CompanionHostTransport } from "@fleet-console/screen/companion";
+import type { SocketLike } from "@fleet-console/screen/slots";
 
 import type { HarnessRoster } from "./roster";
 
@@ -52,7 +54,6 @@ export interface HarnessTransportController {
   closeStreams(): void;
 }
 
-const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
 const OBJECTIVES_STATE_API_PATH = "/api/v1/objectives/state";
 const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
 const APPROVALS_LIST_API_PATH = `/api/v1/${APPROVAL_LIST_ROUTE}`;
@@ -159,8 +160,7 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
   let roster: HarnessRoster = initialRoster;
   const states = new Map<string, HarnessCommodoreStateKind>();
   const asksByCommodore = new Map<string, readonly CommodoreAsk[]>();
-  const sseControllers = new Set<ReadableStreamDefaultController<Uint8Array>>();
-  const encoder = new TextEncoder();
+  const eventSockets = new Set<SocketLike & { deliver(frame: string): void; forceClose(): void }>();
   let askSeq = 0;
 
   const initRosterState = (next: HarnessRoster): void => {
@@ -175,13 +175,13 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
 
   initRosterState(initialRoster);
 
-  const pushSseEvent = (eventName: string, payload: unknown): void => {
-    const frame = encoder.encode(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
-    for (const controller of [...sseControllers]) {
+  const pushEvent = (eventName: string, payload: unknown): void => {
+    const frame = encodeConsoleEventFrame(eventName, payload);
+    for (const sock of [...eventSockets]) {
       try {
-        controller.enqueue(frame);
+        sock.deliver(frame);
       } catch {
-        sseControllers.delete(controller);
+        eventSockets.delete(sock);
       }
     }
   };
@@ -316,42 +316,40 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         });
       }
 
-      if (path === OBJECTIVES_EVENTS_PATH) {
-        let activeController: ReadableStreamDefaultController<Uint8Array> | null = null;
-        const stream = new ReadableStream<Uint8Array>({
-          start(controller) {
-            activeController = controller;
-            sseControllers.add(controller);
-            controller.enqueue(encoder.encode(": harness-connected\n\n"));
-            if (init?.signal) {
-              const onAbort = (): void => {
-                sseControllers.delete(controller);
-                try {
-                  controller.close();
-                } catch {
-                  // stream already closed
-                }
-              };
-              if (init.signal.aborted) {
-                onAbort();
-              } else {
-                init.signal.addEventListener("abort", onAbort, { once: true });
-              }
-            }
-          },
-          cancel() {
-            if (activeController) {
-              sseControllers.delete(activeController);
-            }
-          },
-        });
-        return new Response(stream, {
-          status: 200,
-          headers: { "Content-Type": "text/event-stream" },
-        });
-      }
-
       return jsonResponse({ error: `Unhandled harness contract path: ${path}` }, 404);
+    },
+
+    async openEventsSocket() {
+      let state: 0 | 1 | 2 | 3 = 1;
+      const sock: SocketLike & { deliver(frame: string): void; forceClose(): void } = {
+        get readyState() {
+          return state;
+        },
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        send() {
+          // read-only events harness socket
+        },
+        close(code = 1000, reason = "") {
+          if (state === 3) return;
+          state = 3;
+          eventSockets.delete(sock);
+          sock.onclose?.({ code, reason });
+        },
+        deliver(frame: string) {
+          if (state !== 1) return;
+          sock.onmessage?.({ data: frame });
+        },
+        forceClose() {
+          if (state === 3) return;
+          state = 3;
+          eventSockets.delete(sock);
+          sock.onclose?.({ code: 1006, reason: "" });
+        },
+      };
+      eventSockets.add(sock);
+      return sock;
     },
   };
 
@@ -374,13 +372,13 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
       states.set(commodoreId, kind);
       asksByCommodore.set(commodoreId, nextAsks);
 
-      pushSseEvent(COMMODORE_CHANNEL, {
+      pushEvent(COMMODORE_CHANNEL, {
         op: "run",
         commodoreId,
         theaterIds: [],
         run: buildRunStatus(kind),
       });
-      pushSseEvent(COMMODORE_CHANNEL, {
+      pushEvent(COMMODORE_CHANNEL, {
         op: "state",
         commodoreId,
         theaterIds: [],
@@ -388,20 +386,20 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
         state: buildCommodoreState(entry.label, nextAsks),
       });
       if (kind === "approval" || kind === "both") {
-        pushSseEvent(OBJECTIVE_CHANNEL, {
+        pushEvent(OBJECTIVE_CHANNEL, {
           op: "update",
           commodoreId,
           objectiveId: `harness-obj-${commodoreId}`,
           objective: buildApprovalObjective(commodoreId),
         });
       } else {
-        pushSseEvent(OBJECTIVE_CHANNEL, {
+        pushEvent(OBJECTIVE_CHANNEL, {
           op: "remove",
           commodoreId,
           objectiveId: `harness-obj-${commodoreId}`,
         });
       }
-      pushSseEvent(APPROVAL_CHANNEL, buildApprovalSnapshot());
+      pushEvent(APPROVAL_CHANNEL, buildApprovalSnapshot());
     },
 
     setRoster(nextRoster) {
@@ -412,36 +410,31 @@ export function createHarnessTransport(initialRoster: HarnessRoster): HarnessTra
       for (const entry of roster.commodores) {
         states.set(entry.commodoreId, "idle");
         asksByCommodore.set(entry.commodoreId, []);
-        pushSseEvent(COMMODORE_CHANNEL, {
+        pushEvent(COMMODORE_CHANNEL, {
           op: "run",
           commodoreId: entry.commodoreId,
           theaterIds: [],
           run: buildRunStatus("idle"),
         });
-        pushSseEvent(COMMODORE_CHANNEL, {
+        pushEvent(COMMODORE_CHANNEL, {
           op: "state",
           commodoreId: entry.commodoreId,
           theaterIds: [],
           change: "asks",
           state: buildCommodoreState(entry.label, []),
         });
-        pushSseEvent(OBJECTIVE_CHANNEL, {
+        pushEvent(OBJECTIVE_CHANNEL, {
           op: "remove",
           commodoreId: entry.commodoreId,
           objectiveId: `harness-obj-${entry.commodoreId}`,
         });
       }
-      pushSseEvent(APPROVAL_CHANNEL, { requests: [] });
+      pushEvent(APPROVAL_CHANNEL, { requests: [] });
     },
 
     closeStreams() {
-      for (const controller of [...sseControllers]) {
-        sseControllers.delete(controller);
-        try {
-          controller.close();
-        } catch {
-          // ignore
-        }
+      for (const sock of [...eventSockets]) {
+        sock.forceClose();
       }
     },
   };

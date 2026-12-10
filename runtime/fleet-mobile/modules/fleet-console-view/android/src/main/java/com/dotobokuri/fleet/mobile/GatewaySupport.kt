@@ -1,8 +1,10 @@
 package com.dotobokuri.fleet.mobile
 
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
+import org.json.JSONObject
 import java.math.BigInteger
 import java.net.Socket
 import java.net.URI
@@ -427,5 +429,146 @@ internal object HttpCodec {
       bytes += value.toByte()
     }
     throw IllegalArgumentException("line_too_large")
+  }
+}
+
+internal object ContractApiPathPolicy {
+  const val MAX_401_INSPECT_BYTES = 4 * 1024
+  private val ENCODED_TRAVERSAL_REGEX = Regex("%(?:2e|2f|5c)", RegexOption.IGNORE_CASE)
+
+  fun isValidContractApiPath(rawPath: String): Boolean {
+    if (rawPath.any { it.code <= 0x20 || it.code == 0x7f }) return false
+    if (rawPath.contains('#')) return false
+    val pathOnly = rawPath.substringBefore('?')
+    if (!pathOnly.startsWith("/api/v1/")) return false
+    if (pathOnly.contains("..") || pathOnly.contains("//") || pathOnly.contains('\\')) return false
+    if (pathOnly.split('/').any { it == "." || it == ".." }) return false
+    if (ENCODED_TRAVERSAL_REGEX.containsMatchIn(pathOnly)) return false
+    if (isJoinPath(pathOnly)) return false
+    return true
+  }
+
+  /** Join reaches the server ONLY via `/app/v1/servers`, `attach`, and `reopen` — never via relay. */
+  private fun isJoinPath(pathOnly: String): Boolean {
+    val decoded = decodePercentAscii(pathOnly)
+    return pathOnly.equals("/api/v1/join", ignoreCase = true) ||
+      pathOnly.startsWith("/api/v1/join/", ignoreCase = true) ||
+      decoded.equals("/api/v1/join", ignoreCase = true) ||
+      decoded.startsWith("/api/v1/join/", ignoreCase = true)
+  }
+
+  private fun decodePercentAscii(input: String): String {
+    if (!input.contains('%')) return input
+    val sb = StringBuilder(input.length)
+    var i = 0
+    while (i < input.length) {
+      if (input[i] == '%' && i + 2 < input.length) {
+        val hex = input.substring(i + 1, i + 3).toIntOrNull(16)
+        if (hex != null && hex in 0x20..0x7e) {
+          sb.append(hex.toChar())
+          i += 3
+          continue
+        }
+      }
+      sb.append(input[i])
+      i += 1
+    }
+    return sb.toString()
+  }
+
+  internal fun parseReasonField(bodyBytes: ByteArray): String? = try {
+    val text = bodyBytes.toString(Charsets.UTF_8).trim()
+    if (text.isEmpty()) null
+    else (JSONObject(text).opt("reason") as? String)?.trim()?.takeIf(String::isNotEmpty)
+  } catch (_: Exception) {
+    null
+  }
+
+  internal fun readBoundedBody(input: InputStream, kind: BodyKind, limit: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    try {
+      val stream: InputStream = when (kind) {
+        BodyKind.NONE -> return ByteArray(0)
+        BodyKind.CHUNKED -> ChunkedDecodingInputStream(input)
+        is BodyKind.FIXED -> FixedLengthInputStream(input, kind.length)
+        BodyKind.UNTIL_CLOSE -> input
+      }
+      val buf = ByteArray(1024)
+      while (out.size() < limit) {
+        val n = stream.read(buf, 0, minOf(buf.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+      }
+    } catch (_: Exception) {
+    }
+    return out.toByteArray()
+  }
+}
+
+/** Decodes HTTP/1.1 `Transfer-Encoding: chunked` on the fly without buffering whole streams. */
+internal class ChunkedDecodingInputStream(private val input: InputStream) : InputStream() {
+  private var remainingInChunk = 0L
+  private var eof = false
+
+  override fun read(): Int {
+    val one = ByteArray(1)
+    val n = read(one, 0, 1)
+    return if (n < 0) -1 else one[0].toInt() and 0xff
+  }
+
+  override fun read(b: ByteArray, off: Int, len: Int): Int {
+    if (eof) return -1
+    if (len == 0) return 0
+    while (remainingInChunk == 0L) {
+      val sizeLine = readCrLfLine()
+      val size = sizeLine.substringBefore(';').trim().toLongOrNull(16)
+        ?: throw IllegalArgumentException("bad_chunk_size")
+      if (size < 0L) throw IllegalArgumentException("bad_chunk_size")
+      if (size == 0L) {
+        while (readCrLfLine().isNotEmpty()) { /* consume trailers */ }
+        eof = true
+        return -1
+      }
+      remainingInChunk = size
+    }
+    val toRead = minOf(len.toLong(), remainingInChunk).toInt()
+    val count = input.read(b, off, toRead)
+    if (count < 0) throw EOFException()
+    remainingInChunk -= count
+    if (remainingInChunk == 0L) {
+      if (readCrLfLine().isNotEmpty()) throw IllegalArgumentException("bad_chunk_end")
+    }
+    return count
+  }
+
+  private fun readCrLfLine(): String {
+    val bytes = ByteArrayOutputStream()
+    while (bytes.size() <= 8192) {
+      val v = input.read()
+      if (v < 0) throw EOFException()
+      if (v == '\r'.code) {
+        if (input.read() != '\n'.code) throw IllegalArgumentException("bad_line_ending")
+        return bytes.toByteArray().toString(Charsets.ISO_8859_1)
+      }
+      if (v == '\n'.code) throw IllegalArgumentException("bad_line_ending")
+      bytes.write(v)
+    }
+    throw IllegalArgumentException("line_too_large")
+  }
+}
+
+internal class FixedLengthInputStream(private val input: InputStream, private var remaining: Long) : InputStream() {
+  override fun read(): Int {
+    if (remaining <= 0L) return -1
+    val v = input.read()
+    if (v >= 0) remaining -= 1
+    return v
+  }
+
+  override fun read(b: ByteArray, off: Int, len: Int): Int {
+    if (remaining <= 0L) return -1
+    val count = input.read(b, off, minOf(len.toLong(), remaining).toInt())
+    if (count > 0) remaining -= count
+    return count
   }
 }

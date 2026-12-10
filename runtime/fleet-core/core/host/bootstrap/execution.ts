@@ -136,6 +136,7 @@ export async function startConsoleExecution(
     actions: agent.actions,
     listSessions: agent.listSessions,
     subscribeSessionChanged: agent.subscribeSessionChanged,
+    subscribeSessionEvents: agent.subscribeSessionEvents,
     stopForArchive: async (objectiveRecord: import("@fleet-console/protocol/features/objectives/shared/records/types").ObjectiveRecord, _preserveState = true) => {
       chatTransport.invalidateTicketsForSession(objectiveRecord.id);
       await agent.stopForArchive(objectiveRecord.id);

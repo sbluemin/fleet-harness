@@ -1,3 +1,4 @@
+import { EVENTS_WS_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import { REMOTE_STREAM_VIEWER_WS_PATH } from "@fleet-console/protocol/foundation/remote-stream/contract";
 import {
   createConnection,
@@ -10,7 +11,6 @@ import {
   type JoinOutcome,
   type ManagedConnection,
   type RawSocket,
-  type TransportEventStream,
 } from "@fleet-console/screen/connection";
 import { SCREEN_BUNDLED_FONTS } from "@fleet-console/screen/fonts";
 import type {
@@ -28,7 +28,6 @@ import type {
 import {
   createSlotValue,
   type BrowserWebSocketLike,
-  type EventSourceLike,
   type MutableSlotValue,
   type WebConnectionLocation,
 } from "../src/web-connection.js";
@@ -88,7 +87,6 @@ export interface CreateMultiServerTransportOptions {
   readonly initiallyClosed?: boolean;
   readonly location?: WebConnectionLocation;
   readonly fetch?: typeof globalThis.fetch;
-  readonly createEventSource?: (url: string) => EventSourceLike;
   readonly createWebSocket?: (url: string) => BrowserWebSocketLike;
   readonly onStatusName?: (name: string) => void;
 }
@@ -102,7 +100,6 @@ export interface CreateMultiServerSlotsOptions {
   readonly popupContainer?: HTMLElement | null;
   readonly location?: WebConnectionLocation;
   readonly fetch?: typeof globalThis.fetch;
-  readonly createEventSource?: (url: string) => EventSourceLike;
   readonly createWebSocket?: (url: string) => BrowserWebSocketLike;
   readonly storage?: Pick<Storage, "length" | "key" | "removeItem"> | null;
   readonly wake?: Omit<InstallWebConnectionWakeOptions, "window" | "document">;
@@ -166,101 +163,6 @@ async function readClonedJson(response: Response): Promise<Record<string, unknow
   }
 }
 
-function createNonReconnectingEventStream(source: EventSourceLike): TransportEventStream {
-  const listenersByEvent = new Map<string, Set<(data: string) => void>>();
-  const attachedTypes = new Set<string>();
-  let onopenHandler: (() => void) | null = null;
-  let onerrorHandler: (() => void) | null = null;
-  let opened = false;
-  let openPending = false;
-  let errored = false;
-  let errorPending = false;
-  let closed = false;
-
-  const closeSource = (): void => {
-    try {
-      source.close();
-    } catch {
-      // EventSource 종료 오류 무시
-    }
-  };
-
-  source.onopen = () => {
-    if (closed || opened) return;
-    opened = true;
-    if (onopenHandler !== null) onopenHandler();
-    else openPending = true;
-  };
-
-  source.onerror = () => {
-    if (closed || errored) return;
-    errored = true;
-    // 브라우저 자동 재연결을 막고 재접속 판단을 공용 createConnection에 위임한다.
-    closeSource();
-    if (onerrorHandler !== null) onerrorHandler();
-    else errorPending = true;
-  };
-
-  return {
-    get onopen() {
-      return onopenHandler;
-    },
-    set onopen(handler) {
-      onopenHandler = handler;
-      if (handler !== null && openPending && !closed) {
-        openPending = false;
-        handler();
-      }
-    },
-    get onerror() {
-      return onerrorHandler;
-    },
-    set onerror(handler) {
-      onerrorHandler = handler;
-      if (handler !== null && errorPending && !closed) {
-        errorPending = false;
-        handler();
-      }
-    },
-    on(event: string, listener: (data: string) => void): () => void {
-      if (closed) return () => undefined;
-      let set = listenersByEvent.get(event);
-      if (!set) {
-        set = new Set();
-        listenersByEvent.set(event, set);
-      }
-      set.add(listener);
-      if (!attachedTypes.has(event)) {
-        attachedTypes.add(event);
-        source.addEventListener(event, (rawEvent) => {
-          if (closed) return;
-          const data = typeof rawEvent.data === "string" ? rawEvent.data : "";
-          const active = listenersByEvent.get(event);
-          if (!active) return;
-          for (const cb of [...active]) {
-            cb(data);
-          }
-        });
-      }
-      return () => {
-        set?.delete(listener);
-      };
-    },
-    close(): void {
-      if (closed) return;
-      closed = true;
-      openPending = false;
-      errorPending = false;
-      onopenHandler = null;
-      onerrorHandler = null;
-      source.onopen = null;
-      source.onerror = null;
-      listenersByEvent.clear();
-      closeSource();
-    },
-  };
-}
-
 function parseJoinOutcome(body: Record<string, unknown> | null): JoinOutcome {
   if (!body) return { kind: "unreachable", retryAfterMs: null };
   if (body.kind === "joined") {
@@ -290,8 +192,6 @@ export function createMultiServerTransport(
   const prefix = relayPrefixForServer(serverId);
   const loc = options.location ?? defaultLocation();
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const createEventSourceImpl = options.createEventSource
-    ?? ((url: string) => new globalThis.EventSource(url) as unknown as EventSourceLike);
   const createWebSocketImpl = options.createWebSocket
     ?? ((url: string) => new globalThis.WebSocket(url) as unknown as RawSocket);
 
@@ -342,17 +242,16 @@ export function createMultiServerTransport(
       return parseJoinOutcome(body);
     };
 
-  function openEvents(path: string): TransportEventStream {
-    const normalized = assertContractPath(path);
-    return createNonReconnectingEventStream(createEventSourceImpl(`${prefix}${normalized}`));
-  }
-
   function openSocket(
     socketKind: SocketKind,
     fields: Readonly<Record<string, string>>,
   ): Promise<OpenedSocket> {
     const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
-    const wsPath = socketKind === "remote-stream" ? REMOTE_STREAM_VIEWER_WS_PATH : AGENT_WS_PATH;
+    const wsPath = socketKind === "remote-stream"
+      ? REMOTE_STREAM_VIEWER_WS_PATH
+      : socketKind === "events"
+        ? EVENTS_WS_PATH
+        : AGENT_WS_PATH;
     return openTicketedSocket(
       {
         requestTicket: (ticketPath, body) =>
@@ -378,7 +277,6 @@ export function createMultiServerTransport(
   return {
     request,
     join,
-    openEvents,
     openSocket,
     mediaUrl,
     closedFlag,
@@ -523,7 +421,6 @@ export function createMultiServerSlots(
       initiallyClosed: descriptor.closed === true,
       ...(options.location !== undefined ? { location: options.location } : {}),
       fetch: fetchImpl,
-      ...(options.createEventSource !== undefined ? { createEventSource: options.createEventSource } : {}),
       ...(options.createWebSocket !== undefined ? { createWebSocket: options.createWebSocket } : {}),
       onStatusName(name) {
         if (!labelFixed) {

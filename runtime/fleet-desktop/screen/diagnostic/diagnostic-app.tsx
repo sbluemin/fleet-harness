@@ -591,7 +591,7 @@ function DiagnosticApp({
       recordResult("conn-events", "error", { reason: "no_connection" });
       return;
     }
-    const stream = activeConnection.events("/api/v1/events");
+    const stream = activeConnection.events();
     streamRef.current = stream;
     setStreamActive(true);
     setStreamState(stream.state.get());

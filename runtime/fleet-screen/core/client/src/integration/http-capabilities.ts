@@ -27,7 +27,7 @@ export function createClientCapabilities(
     api: {
       fetch: (path, init) => requestOnActive(resolveApiPath(path), init).then(assertSafeResponse),
       subscribe: (path, onMessage) => {
-        const resolvedPath = resolveApiPath(path);
+        resolveApiPath(path);
         let disposed = false;
         let currentStream: ServerEventStream | null = null;
         let currentOff: (() => void) | null = null;
@@ -45,7 +45,7 @@ export function createClientCapabilities(
           const active = servers.active();
           const status = active?.connection.status.get();
           if (!active || (status !== "open" && status !== "reconnecting")) return;
-          const stream = active.events(resolvedPath);
+          const stream = active.events();
           currentStream = stream;
           currentOff = stream.on("message", (data) => {
             if (disposed || currentStream !== stream || servers.active() !== active) return;

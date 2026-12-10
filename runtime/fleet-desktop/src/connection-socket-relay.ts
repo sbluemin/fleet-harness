@@ -6,6 +6,10 @@ import WebSocket, { type RawData } from "ws";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
 import {
+  EVENTS_TICKET_PATH,
+  EVENTS_WS_PATH,
+} from "@fleet-console/protocol/foundation/events/contract";
+import {
   REMOTE_STREAM_MAX_PACKET_BYTES,
   REMOTE_STREAM_PUBLISHER_WS_PATH,
   REMOTE_STREAM_VIEWER_TICKET_PATH,
@@ -17,8 +21,10 @@ import {
   connectPinnedTlsSocket,
   executePinnedHttpRequest,
   readIncomingBodyCapped,
+  type HomeRelayLifecycleEvent,
+  type ManagedRelayLifecycleEvent,
 } from "./connection-relay.js";
-import type { ConnectionRegistry } from "./connection-registry.js";
+import { HOME_CONNECTION_ID, type ConnectionRegistry } from "./connection-registry.js";
 import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.js";
 
 /**
@@ -37,7 +43,7 @@ import { isLoopbackConsoleOrigin, isRemoteConsoleOrigin } from "./console-links.
  *   제거한 `grant`만 받는다.
  */
 
-export type SocketRelayKind = "chat" | "remote-stream";
+export type SocketRelayKind = "chat" | "remote-stream" | "events";
 
 export interface SocketOpenRequest {
   readonly id: string;
@@ -86,10 +92,14 @@ export interface ConnectionSocketRelayDeps {
    * 코어의 `clientKindOf(req)` 판별을 유지하되, 메인 전용 보고 에이전트 문자열은 거부한다.
    */
   readonly userAgent?: string;
-  /** 전체 동시 개방 소켓 상한(기본값 64). */
+  /** 전체 동시 개방 소켓 상한(기본값 128). */
   readonly maxOpenSockets?: number;
   readonly ticketTimeoutMs?: number;
   readonly upgradeTimeoutMs?: number;
+  /** 집 서버(`home`) `events` WebSocket 개방·예기치 않은 단절을 메인에 알린다. */
+  readonly onHomeRelayEvent?: (event: HomeRelayLifecycleEvent) => void;
+  /** 관리 루프백 연결(예: WSL) `events` WebSocket 개방·예기치 않은 단절을 메인에 알린다. */
+  readonly onManagedRelayEvent?: (event: ManagedRelayLifecycleEvent) => void;
   readonly log?: (message: string) => void;
 }
 
@@ -113,7 +123,7 @@ const CHAT_TICKET_ALLOWED_FIELDS = new Set(["objectiveId"]);
 const DEFAULT_INITIAL_CREDIT_BYTES = 1024 * 1024;
 const DEFAULT_MAX_OUTGOING_FRAME_BYTES = 256 * 1024;
 const DEFAULT_MAX_INCOMING_MESSAGE_BYTES = 4 * 1024 * 1024;
-const DEFAULT_MAX_OPEN_SOCKETS = 64;
+const DEFAULT_MAX_OPEN_SOCKETS = 128;
 const DEFAULT_TICKET_TIMEOUT_MS = 10_000;
 const DEFAULT_UPGRADE_TIMEOUT_MS = 10_000;
 const MAX_TICKET_RESPONSE_BYTES = 64 * 1024;
@@ -178,9 +188,8 @@ function filterTicketFields(
     filtered.channel = "chat";
     return filtered;
   }
-  if (kind === "remote-stream") {
-    // 공통 뷰어 티켓(`/api/v1/remote-stream/ticket`)은 빈 객체 `{}`만 허용한다.
-    // 채널·대상 선택은 업그레이드 이후 wire `subscribe`에서만 수행한다.
+  if (kind === "remote-stream" || kind === "events") {
+    // `remote-stream`·`events` 티켓은 빈 객체 `{}`만 허용한다.
     return Object.keys(rawFields).length === 0 ? {} : null;
   }
   return null;
@@ -396,7 +405,7 @@ class RelayedWebSocketSession {
   private readonly maxOutgoingFrameBytes: number;
   private readonly emitMessage: (event: SocketMessagePush) => void;
   private readonly emitClosed: (event: SocketClosedPush) => void;
-  private readonly onFinalized: () => void;
+  private readonly onFinalized: (unexpectedClose: boolean) => void;
 
   private availableCreditBytes: number;
   private readonly pendingDelivery: PendingIncomingMessage[] = [];
@@ -415,7 +424,7 @@ class RelayedWebSocketSession {
     readonly maxOutgoingFrameBytes: number;
     readonly emitMessage: (event: SocketMessagePush) => void;
     readonly emitClosed: (event: SocketClosedPush) => void;
-    readonly onFinalized: () => void;
+    readonly onFinalized: (unexpectedClose: boolean) => void;
   }) {
     this.socketId = params.socketId;
     this.connectionId = params.connectionId;
@@ -532,7 +541,7 @@ class RelayedWebSocketSession {
     }
     // 명시적 닫기는 남은 대기 프레임을 버리고 즉시 정리한다.
     this.pendingDelivery.length = 0;
-    this.finishClosed(finalCode, finalReason, false);
+    this.finishClosed(finalCode, finalReason, false, false);
   }
 
   forceDestroy(code = 1001, reason = "connection_closed"): void {
@@ -551,7 +560,7 @@ class RelayedWebSocketSession {
     } catch {
       // ignore
     }
-    this.finishClosed(code, reason, false);
+    this.finishClosed(code, reason, false, false);
   }
 
   private enqueueMessage(data: string | Uint8Array, byteLength: number): void {
@@ -587,7 +596,7 @@ class RelayedWebSocketSession {
     if (!this.disposed && this.pendingDelivery.length === 0 && this.pendingClose !== null) {
       const closeInfo = this.pendingClose;
       this.pendingClose = null;
-      this.finishClosed(closeInfo.code, closeInfo.reason, closeInfo.hadError);
+      this.finishClosed(closeInfo.code, closeInfo.reason, closeInfo.hadError, true);
     }
   }
 
@@ -599,15 +608,15 @@ class RelayedWebSocketSession {
     if (this.started && this.pendingDelivery.length === 0) {
       const closeInfo = this.pendingClose;
       this.pendingClose = null;
-      this.finishClosed(closeInfo.code, closeInfo.reason, closeInfo.hadError);
+      this.finishClosed(closeInfo.code, closeInfo.reason, closeInfo.hadError, true);
     }
   }
 
-  private finishClosed(code: number, reason: string, hadError: boolean): void {
+  private finishClosed(code: number, reason: string, hadError: boolean, unexpectedClose: boolean): void {
     if (this.closedEmitted) return;
     this.closedEmitted = true;
     this.disposed = true;
-    this.onFinalized();
+    this.onFinalized(unexpectedClose);
     this.emitClosed({
       socketId: this.socketId,
       code,
@@ -654,6 +663,11 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
     }
 
     const isRemote = connection.requiresJoin;
+    const isHomeEvents = input.kind === "events" && connection.id === HOME_CONNECTION_ID;
+    const managedLoopbackKey =
+      input.kind === "events" && connection.id !== HOME_CONNECTION_ID && !isRemote && connection.managedKey !== null
+        ? connection.managedKey
+        : null;
     if (isRemote) {
       if (!isRemoteConsoleOrigin(connection.origin) || !connection.fingerprint) {
         return { ok: false, kind: "unreachable", code: "unauthorized" };
@@ -686,10 +700,14 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
 
     const ticketPath = input.kind === "remote-stream"
       ? REMOTE_STREAM_VIEWER_TICKET_PATH
-      : CHAT_TICKET_PATH;
+      : input.kind === "events"
+        ? EVENTS_TICKET_PATH
+        : CHAT_TICKET_PATH;
     const wsPath = input.kind === "remote-stream"
       ? REMOTE_STREAM_VIEWER_WS_PATH
-      : CHAT_WS_PATH;
+      : input.kind === "events"
+        ? EVENTS_WS_PATH
+        : CHAT_WS_PATH;
     const effectiveMaxIncomingBytes = input.kind === "remote-stream"
       ? Math.max(maxIncomingMessageBytes, REMOTE_STREAM_MAX_PACKET_BYTES)
       : maxIncomingMessageBytes;
@@ -712,6 +730,18 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       if (error instanceof RelayPinMismatchError) {
         deps.log?.(`socket-relay ticket pin mismatch id=${connection.id}`);
         return { ok: false, kind: "unreachable", code: "unauthorized" };
+      }
+      if (!disposed) {
+        if (isHomeEvents) {
+          deps.onHomeRelayEvent?.({ kind: "disconnected", origin: connection.origin });
+        } else if (managedLoopbackKey !== null) {
+          deps.onManagedRelayEvent?.({
+            kind: "disconnected",
+            connectionId: connection.id,
+            managedKey: managedLoopbackKey,
+            origin: connection.origin,
+          });
+        }
       }
       return { ok: false, kind: "unreachable", code: null };
     }
@@ -786,6 +816,18 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       if (msg === "unauthorized") {
         return { ok: false, kind: "unreachable", code: "unauthorized" };
       }
+      if (!disposed) {
+        if (isHomeEvents) {
+          deps.onHomeRelayEvent?.({ kind: "disconnected", origin: freshConn.origin });
+        } else if (managedLoopbackKey !== null) {
+          deps.onManagedRelayEvent?.({
+            kind: "disconnected",
+            connectionId: connection.id,
+            managedKey: managedLoopbackKey,
+            origin: freshConn.origin,
+          });
+        }
+      }
       return { ok: false, kind: "unreachable", code: null };
     }
 
@@ -798,6 +840,7 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       return { ok: false, kind: "unreachable", code: "busy" };
     }
 
+    const targetOrigin = freshConn.origin;
     const socketId = `sock-${++nextSocketSeq}-${crypto.randomBytes(8).toString("hex")}`;
     const session = new RelayedWebSocketSession({
       socketId,
@@ -808,13 +851,36 @@ export function createConnectionSocketRelay(deps: ConnectionSocketRelayDeps): Co
       maxOutgoingFrameBytes,
       emitMessage: (ev) => deps.emitMessage(ownerSender, ev),
       emitClosed: (ev) => deps.emitClosed(ownerSender, ev),
-      onFinalized: () => {
+      onFinalized: (unexpectedClose) => {
         if (sessions.get(socketId) === session) {
           sessions.delete(socketId);
+        }
+        if (unexpectedClose && !disposed) {
+          if (isHomeEvents) {
+            deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
+          } else if (managedLoopbackKey !== null) {
+            deps.onManagedRelayEvent?.({
+              kind: "disconnected",
+              connectionId: connection.id,
+              managedKey: managedLoopbackKey,
+              origin: targetOrigin,
+            });
+          }
         }
       },
     });
     sessions.set(socketId, session);
+
+    if (isHomeEvents && !disposed) {
+      deps.onHomeRelayEvent?.({ kind: "event-stream-opened", origin: targetOrigin });
+    } else if (managedLoopbackKey !== null && !disposed) {
+      deps.onManagedRelayEvent?.({
+        kind: "event-stream-opened",
+        connectionId: connection.id,
+        managedKey: managedLoopbackKey,
+        origin: targetOrigin,
+      });
+    }
 
     // socketOpen 응답이 먼저 나간 직후 상류 읽기(및 101 직후 도착한 초기 프레임)를 시작한다.
     queueMicrotask(() => {

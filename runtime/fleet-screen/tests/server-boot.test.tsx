@@ -258,7 +258,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
         await preloadObjectiveRecordsDesktop();
         await vi.advanceTimersByTimeAsync(500);
       });
-      const alphaObjectivesStream = connA.openStreams.get("/api/v1/objectives/events");
+      const [alphaObjectivesStream] = [...connA.openStreams];
       expect(alphaObjectivesStream).not.toBeUndefined();
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
@@ -274,9 +274,9 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(connB.openStreams.size).toBe(0);
       expect(connB.sockets).toEqual([]);
       expect(connB.reopenCalls).toBe(0);
-      // Inactive Server A drops secondary agent SSE on switch and keeps only its 1 core:sse stream alive
+      // Inactive Server A drops secondary agent handle on switch and keeps only its 1 core:sse handle alive
       expect(connA.openStreams.size).toBe(1);
-      expect(connA.openStreams.get("/api/v1/objectives/events")).toBe(alphaObjectivesStream);
+      expect(connA.openStreams.has(alphaObjectivesStream!)).toBe(true);
       // Zero data from Server A leaked into active state or DOM
       expect(getState().objectiveRecords).toEqual([]);
       expect(root.textContent).not.toContain("Alpha Secret Task");
@@ -291,7 +291,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(openAlphaBtn).not.toBeNull();
       act(() => { openAlphaBtn!.click(); });
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-      expect(connA.openStreams.get("/api/v1/objectives/events")).toBe(alphaObjectivesStream);
+      expect(connA.openStreams.has(alphaObjectivesStream!)).toBe(true);
       expect(connA.openStreams.size).toBeLessThanOrEqual(2);
       expect(getState().objectiveRecords.map((r) => r.id)).toContain("obj-alpha-only");
     } finally {
@@ -406,9 +406,8 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       const storeB = getActiveServer()!;
       expect(storeB.id).toBe("srv-late-b");
 
-      // 1) core:sse stayed open on departed Alpha while /api/v1/agent/events switched away to Beta
-      expect(connA.openStreams.has("/api/v1/agent/events")).toBe(false);
-      expect(connA.openStreams.has("/api/v1/objectives/events")).toBe(true);
+      // 1) core:sse stayed open on departed Alpha while agent handle switched away to Beta (1 handle remaining on Alpha)
+      expect(connA.openStreams.size).toBe(1);
 
       // 2) Now complete Alpha's late boot responses and originating-server request
       resolveAlphaRecords(new Response(JSON.stringify({
@@ -937,26 +936,26 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     });
 
     // Initially open on A
-    expect(connA.openStreams.has("/api/v1/agent/events")).toBe(true);
-    connA.emitEvent("/api/v1/agent/events", "message", "a-1");
+    expect(connA.openStreams.size).toBe(1);
+    connA.emitEvent("message", "a-1");
     expect(received).toEqual(["a-1"]);
 
     // Switch A -> B: A's stream closes, B's stream opens
     bindActiveServerForTest(storeB);
-    expect(connA.openStreams.has("/api/v1/agent/events")).toBe(false);
-    expect(connB.openStreams.has("/api/v1/agent/events")).toBe(true);
-    connB.emitEvent("/api/v1/agent/events", "message", "b-1");
+    expect(connA.openStreams.size).toBe(0);
+    expect(connB.openStreams.size).toBe(1);
+    connB.emitEvent("message", "b-1");
     expect(received).toEqual(["a-1", "b-1"]);
 
     // Switch B -> closed C: B's stream closes, C opens 0 streams
     bindActiveServerForTest(storeC);
-    expect(connB.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(connB.openStreams.size).toBe(0);
     expect(connC.openStreams.size).toBe(0);
 
     // Closed C transitions to open -> "reopened" fires and C opens stream
     connC.status.set("open");
-    expect(connC.openStreams.has("/api/v1/agent/events")).toBe(true);
-    connC.emitEvent("/api/v1/agent/events", "message", "c-1");
+    expect(connC.openStreams.size).toBe(1);
+    connC.emitEvent("message", "c-1");
     expect(received).toEqual(["a-1", "b-1", "c-1"]);
 
     // Transient open -> reconnecting -> open on C does NOT churn the stream
@@ -964,16 +963,16 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
     connC.status.set("open");
     expect(events).toEqual(["srv-sub-b:switch", "srv-sub-c:switch", "srv-sub-c:reopened"]);
 
-    // Return C -> A: C closes, A REOPENS /api/v1/agent/events and delivers live frames!
+    // Return C -> A: C closes, A REOPENS unified events handle and delivers live frames!
     bindActiveServerForTest(storeA);
-    expect(connC.openStreams.has("/api/v1/agent/events")).toBe(false);
-    expect(connA.openStreams.has("/api/v1/agent/events")).toBe(true);
-    connA.emitEvent("/api/v1/agent/events", "message", "a-2");
+    expect(connC.openStreams.size).toBe(0);
+    expect(connA.openStreams.size).toBe(1);
+    connA.emitEvent("message", "a-2");
     expect(received).toEqual(["a-1", "b-1", "c-1", "a-2"]);
 
     // Direct storeA.events on active A also works and cleans up on close
-    const direct = storeA.events("/api/v1/custom/events");
-    expect(connA.openStreams.has("/api/v1/custom/events")).toBe(true);
+    const direct = storeA.events();
+    expect(connA.openStreams.size).toBe(2);
     direct.close();
     stopApiSub();
     offSub();

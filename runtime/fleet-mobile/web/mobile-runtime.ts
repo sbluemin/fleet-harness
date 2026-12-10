@@ -7,7 +7,6 @@ import { createMobileShellSlots, type MobileShellSlotsBundle } from "./shell-slo
 export * from "./bridge.js";
 export * from "./device-storage.js";
 export * from "./mobile-transport.js";
-export * from "./multiplexed-events.js";
 export * from "./server-runtime.js";
 export * from "./shell-slot.js";
 export * from "./slot-value.js";

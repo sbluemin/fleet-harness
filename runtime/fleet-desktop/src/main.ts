@@ -92,7 +92,11 @@ import {
 } from "./app-scheme.js";
 import { createConnectionJoinExecutor, createExternalAccessLinkCoordinator, createHomeSelfOriginChecker, MAX_PENDING_EXTERNAL_LINKS, type RemoteApprovalPrompt } from "./connection-join.js";
 import { createConnectionRegistry, createSafeStorageCookieCipher, HOME_CONNECTION_ID } from "./connection-registry.js";
-import { createConnectionRelay } from "./connection-relay.js";
+import {
+  createConnectionRelay,
+  type HomeRelayLifecycleEvent,
+  type ManagedRelayLifecycleEvent,
+} from "./connection-relay.js";
 import {
   createConnectionSocketRelay,
   openManagedPublisherWebSocket,
@@ -998,25 +1002,27 @@ async function boot(): Promise<void> {
     const ownScreenSession = session.fromPartition(DESKTOP_SCREEN_PARTITION);
     const ownScreenUserAgent = `FleetDesktop Electron/${process.versions.electron}`;
     let ownScreenHomeRepublisher: HomeShellRepublisher | null = null;
+    const handleHomeRelayEvent = (event: HomeRelayLifecycleEvent): void => {
+      if (event.kind === "disconnected") {
+        ownScreenHomeRepublisher?.onHomeRelayDisconnected(event.origin);
+      } else {
+        void ownScreenHomeRepublisher?.onHomeEventStreamOpened(event.origin);
+      }
+    };
+    const handleManagedRelayEvent = (event: ManagedRelayLifecycleEvent): void => {
+      const key = wslConnectionKey(event.managedKey);
+      if (event.kind === "disconnected") {
+        ownScreenHomeRepublisher?.onManagedWslRelayDisconnected(key, event.origin);
+      } else {
+        void ownScreenHomeRepublisher?.onManagedWslEventStreamOpened(key, event.origin);
+      }
+    };
     const ownScreenRelay = createConnectionRelay({
       registry: ownScreenRegistry,
       userAgent: ownScreenUserAgent,
       resolveProxy: (url) => ownScreenSession.resolveProxy(url),
-      onHomeRelayEvent: (event) => {
-        if (event.kind === "disconnected") {
-          ownScreenHomeRepublisher?.onHomeRelayDisconnected(event.origin);
-        } else {
-          void ownScreenHomeRepublisher?.onHomeEventStreamOpened(event.origin);
-        }
-      },
-      onManagedRelayEvent: (event) => {
-        const key = wslConnectionKey(event.managedKey);
-        if (event.kind === "disconnected") {
-          ownScreenHomeRepublisher?.onManagedWslRelayDisconnected(key, event.origin);
-        } else {
-          void ownScreenHomeRepublisher?.onManagedWslEventStreamOpened(key, event.origin);
-        }
-      },
+      onHomeRelayEvent: handleHomeRelayEvent,
+      onManagedRelayEvent: handleManagedRelayEvent,
       onHomeCompanionAppearanceInvalidated: (kind) => {
         companionControllerRef?.invalidateAppearance(kind);
       },
@@ -1078,6 +1084,8 @@ async function boot(): Promise<void> {
     const ownScreenSocketRelay = createConnectionSocketRelay({
       registry: ownScreenRegistry,
       userAgent: ownScreenUserAgent,
+      onHomeRelayEvent: handleHomeRelayEvent,
+      onManagedRelayEvent: handleManagedRelayEvent,
       emitMessage: (ownerSender, event) => {
         screenBridge?.emit(
           "connections.socketMessage",
@@ -1955,8 +1963,8 @@ async function boot(): Promise<void> {
         register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
         unregister: (accelerator) => globalShortcut.unregister(accelerator),
       },
-      createOverlayWindow: (workArea) =>
-        createSecureCompanionOverlayWindow(BrowserWindow, {
+      createOverlayWindow: (workArea) => {
+        const win = createSecureCompanionOverlayWindow(BrowserWindow, {
           bounds: { x: workArea.x, y: workArea.y, width: workArea.width, height: workArea.height },
           iconPath: desktopResources.iconPath,
           platform: process.platform,
@@ -1965,9 +1973,21 @@ async function boot(): Promise<void> {
           onPermissionDenied: (permission, phase) => {
             logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
           },
-        }) as unknown as CompanionOverlayWindowLike,
-      createChatWindow: (bounds, chatTheme) =>
-        createSecureCompanionChatWindow(BrowserWindow, {
+        });
+        const wc = win.webContents;
+        wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);
+        });
+        wc.on("render-process-gone", () => {
+          ownScreenSocketRelay.closeForSender(wc);
+        });
+        wc.once("destroyed", () => {
+          ownScreenSocketRelay.closeForSender(wc);
+        });
+        return win as unknown as CompanionOverlayWindowLike;
+      },
+      createChatWindow: (bounds, chatTheme) => {
+        const win = createSecureCompanionChatWindow(BrowserWindow, {
           bounds,
           minWidth: Math.min(bounds.width, COMPANION_CHAT_MIN_WIDTH),
           minHeight: Math.min(bounds.height, COMPANION_CHAT_MIN_HEIGHT),
@@ -1979,7 +1999,19 @@ async function boot(): Promise<void> {
           onPermissionDenied: (permission, phase) => {
             logger.info(`companion chat permission ${phase} denied permission=${permission}`);
           },
-        }) as unknown as CompanionChatWindowLike,
+        });
+        const wc = win.webContents;
+        wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);
+        });
+        wc.on("render-process-gone", () => {
+          ownScreenSocketRelay.closeForSender(wc);
+        });
+        wc.once("destroyed", () => {
+          ownScreenSocketRelay.closeForSender(wc);
+        });
+        return win as unknown as CompanionChatWindowLike;
+      },
       hideMainWindow: () => window?.hide(),
       showMainWindow: async (commodoreId, objectiveId, connectionId, screen) => {
         const payload: CompanionFocusTarget | null = (connectionId || commodoreId || objectiveId || screen)
@@ -2001,6 +2033,9 @@ async function boot(): Promise<void> {
       },
       getMainWindowBounds: () => (window && !window.isDestroyed() ? window.base.getBounds() : null),
       getBridge: () => screenBridge,
+      onCloseSenderSockets: (contents) => {
+        ownScreenSocketRelay.closeForSender(contents);
+      },
       onStateChanged: () => {
         refreshNativeUpdateActions?.();
       },

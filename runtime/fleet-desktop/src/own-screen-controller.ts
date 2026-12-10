@@ -679,6 +679,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
     },
 
     "connections.socketOpen": async ({ id, kind, fields }, caller) => {
+      if (caller.role !== "main" && (kind !== "events" || Object.keys(fields).length > 0)) {
+        return { ok: false, kind: "refused", code: "forbidden" };
+      }
       if (!deps.connections) {
         return { ok: false, kind: "unreachable", code: "unavailable" };
       }

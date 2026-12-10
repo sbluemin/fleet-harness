@@ -1175,31 +1175,6 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         fallbackFilename: downloadFallbackFilename,
       });
 
-      const rawContentType = upstream.headers["content-type"];
-      const contentType = (
-        Array.isArray(rawContentType)
-          ? (rawContentType[0] ?? "")
-          : typeof rawContentType === "string"
-            ? rawContentType
-            : ""
-      ).trim().toLowerCase();
-      const isEventStream =
-        upstream.status >= 200 &&
-        upstream.status < 300 &&
-        contentType.startsWith("text/event-stream");
-      const isHomeEventStream = connection.id === HOME_CONNECTION_ID && isEventStream;
-      const isManagedLoopbackEventStream = managedLoopbackKey !== null && isEventStream;
-      if (isHomeEventStream && !disposed) {
-        deps.onHomeRelayEvent?.({ kind: "event-stream-opened", origin: targetOrigin });
-      } else if (isManagedLoopbackEventStream && !disposed) {
-        deps.onManagedRelayEvent?.({
-          kind: "event-stream-opened",
-          connectionId: connection.id,
-          managedKey: managedLoopbackKey,
-          origin: targetOrigin,
-        });
-      }
-
       // 401 응답에 사유(reason)가 실려 있으면 값이 무엇이든 메인이 직접 영속 closed를 기록한다.
       if (isRemote && upstream.status === 401 && method !== "HEAD") {
         const body401 = await readIncomingBodyCapped(upstream.stream, MAX_401_INSPECT_BYTES);
@@ -1226,30 +1201,15 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
         });
       }
 
-      // 응답 본문 스트리밍(SSE 무버퍼 + 큰 내려받기 역압 + 소비자 취소 시 상류 소켓 즉시 파괴).
+      // 응답 본문 스트리밍(큰 내려받기 역압 + 소비자 취소 시 상류 소켓 즉시 파괴).
       const upstreamStream = upstream.stream;
       let streamClosed = false;
-      let clientCancelled = false;
-      const notifyHomeStreamDisconnected = (): void => {
-        if (disposed || clientCancelled || controller.signal.aborted) return;
-        if (isHomeEventStream) {
-          deps.onHomeRelayEvent?.({ kind: "disconnected", origin: targetOrigin });
-        } else if (isManagedLoopbackEventStream) {
-          deps.onManagedRelayEvent?.({
-            kind: "disconnected",
-            connectionId: connection.id,
-            managedKey: managedLoopbackKey,
-            origin: targetOrigin,
-          });
-        }
-      };
       const bodyStream = new ReadableStream<Uint8Array>({
         start(streamController) {
           const finishClose = (): void => {
             if (streamClosed) return;
             streamClosed = true;
             cleanupTracking();
-            notifyHomeStreamDisconnected();
             try {
               streamController.close();
             } catch {
@@ -1260,7 +1220,6 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
             if (streamClosed) return;
             streamClosed = true;
             cleanupTracking();
-            notifyHomeStreamDisconnected();
             try {
               streamController.error(err);
             } catch {
@@ -1298,7 +1257,6 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
           }
         },
         cancel() {
-          clientCancelled = true;
           streamClosed = true;
           upstream.abort();
           cleanupTracking();

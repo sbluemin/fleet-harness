@@ -316,12 +316,12 @@ describe("multi-server switch freshness single core path (real App)", () => {
         makeCommodore("cmd-b1", "Beta One", "th-b1"),
         makeCommodore("cmd-b2", "Beta Two", "th-b2"),
       ];
-      serverB.conn.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+      serverB.conn.emitEvent("commodore", JSON.stringify({
         op: "state",
         commodoreId: "cmd-b2",
         theaterIds: ["th-b2"],
       }));
-      serverB.conn.emitEvent("/api/v1/objectives/events", "objective:removed", JSON.stringify({
+      serverB.conn.emitEvent("objective:removed", JSON.stringify({
         objectiveId: "obj-b-delete",
       }));
 
@@ -440,7 +440,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);
 
       // 1) Active reconnect on A: exactly 1
-      const streamA = serverA.conn.openStreams.get("/api/v1/objectives/events")!;
+      const streamA = [...serverA.conn.openStreams][0]!;
       act(() => {
         streamA.state.set("connecting");
         streamA.state.set("open");
@@ -459,7 +459,7 @@ describe("multi-server switch freshness single core path (real App)", () => {
       onGlobalReconnect.mockClear();
 
       serverB.data.archiveTotal = 4;
-      const streamB = serverB.conn.openStreams.get("/api/v1/objectives/events")!;
+      const streamB = [...serverB.conn.openStreams][0]!;
       act(() => {
         streamB.state.set("connecting");
         streamB.state.set("open");
