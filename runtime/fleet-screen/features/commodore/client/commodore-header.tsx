@@ -92,7 +92,7 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
   const state = commodoreMongleState(view, board.objectives, personDecision);
   const glyph = <CommodoreAvatar commodoreId={commodoreId} state={state} size={18} label={name} decorative className="objectives-commodore-mark-glyph" figure />;
   // 숫자 배지와 말풍선은 대기함과 같은 합계다 — 질문 수와 살아있는 넘김 건수.
-  const decisionWords = total > 0 ? t("commodore.inbox.waiting", { n: total }) : null;
+  const decisionWords = formatCommodoreDecisionWords(t, holdCount, asks);
   return (
     <button
       type="button"
@@ -109,6 +109,21 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
       {total > 0 ? <span className="objectives-commodore-mark-badge" aria-hidden="true">{total}</span> : null}
     </button>
   );
+}
+
+/** 사령관 행 툴팁·aria-label의 대기 항목 문구 — 목표 행과 같은 용어(검토 대기 · 열린 질문)로 0보다 큰 항목만 적는다. */
+export function formatCommodoreDecisionWords(
+  t: ReturnType<typeof getT>,
+  holdCount: number,
+  asks: number,
+): string | null {
+  const total = holdCount + asks;
+  if (total <= 0) return null;
+  const base = t("commodore.inbox.waiting", { n: total });
+  const parts: string[] = [];
+  if (holdCount > 0) parts.push(t("commodore.inbox.waiting.review", { n: holdCount }));
+  if (asks > 0) parts.push(t("commodore.inbox.waiting.asks", { n: asks }));
+  return parts.length > 0 ? `${base} (${parts.join(" · ")})` : base;
 }
 
 type CommodoreView = ReturnType<typeof useCommodore>["view"];

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { SidebarCountBadge } from "../../../../core/client/src/chrome/sidebar-count-badge.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
 import { loadCommodore, useCommodore } from "../../../commodore/client/commodore-state.js";
@@ -95,7 +96,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
           </svg>
         ) : null}
         <ShieldCheckGlyph />
-        {pending > 0 ? <span className="approval-compact-count num">{pending}</span> : null}
+        <SidebarCountBadge count={pending} compact tone={low ? "danger" : "warn"} className="approval-compact-count" />
       </button>
     );
   }
@@ -130,7 +131,7 @@ export function ApprovalSidebarEntry({ compact }: { readonly compact: boolean })
       <span className="approval-entry-main">
         <span className="approval-entry-icon" aria-hidden="true"><ShieldCheckGlyph /></span>
         <span className="approval-entry-label">{t("approval.title")}</span>
-        {pending > 0 ? <span className="approval-count num">{pending}</span> : null}
+        <SidebarCountBadge count={pending} tone={low ? "danger" : "warn"} className="approval-count" />
       </span>
       {hasUrgent && left !== undefined ? (
         <>
