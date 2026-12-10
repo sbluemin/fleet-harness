@@ -163,7 +163,7 @@ export function commodoreDisplayName(name: string, localized: string): string {
  * 스냅숏 하나를 한 번 고쳐 대화·진행 줄·구성원 탭이 같은 이름을 쓰게 한다. 플러그인 대화(SDK `ctx.chat.Conversation`)의 줄도
  * 같은 모양이라(노트 줄은 발화자가 없다) 같은 고침을 지난다.
  */
-type LocalizableEntry = GroupTimelineEntry | { readonly kind: "note" } | { readonly kind: "objective-alert" };
+type LocalizableEntry = GroupTimelineEntry | { readonly kind: "note" };
 type LocalizableSnapshot = Omit<GroupTimelineSnapshot, "entries"> & { readonly entries: readonly LocalizableEntry[] };
 
 export function useLocalizedSnapshot<S extends LocalizableSnapshot>(snapshot: S, language: ConsoleLocale | undefined): S {

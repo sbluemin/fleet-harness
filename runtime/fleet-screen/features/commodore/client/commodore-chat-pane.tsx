@@ -4,7 +4,6 @@ import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/sh
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
-import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 
@@ -20,11 +19,6 @@ import {
   commodoreConversationTarget,
   errorWord,
 } from "./commodore-chat.js";
-import {
-  OBJECTIVE_PANEL_DRAWER_PX,
-  openObjectiveInPanel,
-  useObjectivePanelState,
-} from "./commodore-objective-panel-store.js";
 import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreMongleState } from "./commodore-header.js";
@@ -87,7 +81,7 @@ export interface CommodoreChatPaneProps {
   readonly composerSettings?: boolean | undefined;
   /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 더 월드 서랍·컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
   readonly chatWidth?: CommodoreChatWidth | undefined;
-  /** 메인 Console 데스크톱 사령관 대화에서 깨움·목표 패널 입력 턴을 오른쪽 목표 패널로 분리한다. */
+  /** 메인 Console 데스크톱 사령관 대화에서 자문·목표 보드 동작을 오른쪽 목표 패널로 분리한다. */
   readonly separateObjectives?: boolean | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
@@ -185,17 +179,7 @@ export function CommodoreChatPane({
   }, [autoLoad, commodoreId]);
 
   const desktop = useViewMode().effective !== "mobile";
-  const areaWidth = useConsoleAreaRect().width;
-  const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
-  const panelState = useObjectivePanelState(commodoreId);
   const splitActive = separateObjectives && desktop && !readOnly;
-  const handleOpenAlert = useCallback((objectiveId: string, maxSeq: number) => {
-    openObjectiveInPanel(commodoreId, objectiveId, {
-      isDrawerViewport,
-      highlight: true,
-      readSeq: maxSeq,
-    });
-  }, [commodoreId, isDrawerViewport]);
 
   const run = view?.run;
   const turning = run?.phase === "turn";
@@ -216,16 +200,13 @@ export function CommodoreChatPane({
           finished: index.finished,
           name: title,
           clearedAt: consultationCutoff,
-          runTurn: run?.turn,
-          readWatermarks: panelState.readWatermarks,
-          onOpenAlert: handleOpenAlert,
         })
       : null),
-    [splitActive, t, commodoreId, entries, live, board.objectives, view?.state.asks, index.finished, title, consultationCutoff, run?.turn, panelState.readWatermarks, handleOpenAlert],
+    [splitActive, t, commodoreId, entries, live, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
   );
   const confirmed = useMemo(
     () => (splitProjection
-      ? splitProjection.mainEntries
+      ? splitProjection.confirmedMainEntries
       : commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff)),
     [splitProjection, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
   );
@@ -236,13 +217,12 @@ export function CommodoreChatPane({
     [splitProjection, t, entries, live, confirmed, title, commodoreId],
   );
   const speaker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name: title, commodoreId }), [title, commodoreId]);
-  const mainTurning = turning && (splitProjection ? splitProjection.mainWorking : true);
   const participants = useMemo<readonly ConversationParticipant[]>(
-    () => commodoreParticipants(speaker, mainTurning, confirmed),
-    [speaker, mainTurning, confirmed],
+    () => commodoreParticipants(speaker, turning, confirmed),
+    [speaker, turning, confirmed],
   );
-  const working = useMemo<readonly ConversationSpeaker[]>(() => (mainTurning ? [speaker] : []), [speaker, mainTurning]);
-  const activity = useCommodoreMongleActivity(mainTurning ? commodoreId : null);
+  const working = useMemo<readonly ConversationSpeaker[]>(() => (turning ? [speaker] : []), [speaker, turning]);
+  const activity = useCommodoreMongleActivity(turning ? commodoreId : null);
   const references = useCommodoreReferenceHost(t, commodoreId);
   const dockRef = useRef<HTMLElement | null>(null);
   useConversationDockHeight(dockRef);

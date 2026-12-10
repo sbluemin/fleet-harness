@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { getConsoleAreaRect } from "@fleet-console/ui/console-area";
@@ -21,16 +21,21 @@ import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-ca
 import "./objective-panel-intro.css";
 
 type PreviewGoalId = "o1" | "o2" | "o3";
-type PreviewGoalStatus = "review" | "running" | "done";
+type PreviewGoalStatus = "running" | "done";
 
 interface PreviewGoalSpec {
   readonly id: PreviewGoalId;
   readonly status: PreviewGoalStatus;
   readonly progress: string;
   readonly time: string;
-  readonly needsReview: boolean;
   readonly title: string;
-  readonly update: string;
+  readonly consultAsk: string;
+  readonly consultReply: string;
+}
+
+interface PreviewMainMention {
+  readonly goalTitle: string;
+  readonly text: string;
 }
 
 interface ObjectivePanelIntroCopy {
@@ -43,132 +48,126 @@ interface ObjectivePanelIntroCopy {
   readonly bodyPost: string;
   readonly link: string;
   readonly commodoreName: string;
+  readonly commanderLabel: string;
   readonly humanPrompt: string;
   readonly commodoreReply: string;
-  readonly decisionBadge: string;
-  readonly viewInGoal: string;
   readonly composerHint: string;
   readonly railContext: string;
   readonly railGoals: string;
   readonly railGoalsAria: (open: boolean) => string;
   readonly railRoutines: string;
   readonly searchPlaceholder: string;
-  readonly needsReviewBadge: string;
   readonly completedDivider: string;
   readonly inlinePlaceholder: string;
   readonly inlineSendAria: string;
-  readonly alertAria: string;
+  readonly mainMentionNote: (text: string) => string;
   readonly goals: readonly PreviewGoalSpec[];
 }
 
 const copyKo: ObjectivePanelIntroCopy = {
   eyebrow: "새 기능",
-  title: "목표 패널: 대화는 깔끔하게, 목표 진행은 오른쪽 한곳에서",
+  title: "목표 패널: 대화는 메인에, 자문과 목표 흐름은 오른쪽에",
   bodyPre: "사령관 대화의 카드레일 ",
   bodyEm1: "‘목표’ 카드로 오른쪽 패널을 열고 닫을",
-  bodyMid: " 수 있어요. 메인 대화는 사령관과의 이야기에만 집중하고, 목표별 진행·결정은 ",
-  bodyEm2: "오른쪽 한곳에서 펼쳐 보고 바로 답",
+  bodyMid: " 수 있어요. 사령관의 답변과 결정 요청은 메인 대화에 그대로 남고, 목표별 자문·진행 흐름은 ",
+  bodyEm2: "오른쪽 패널에서 화자별로 살펴보고 바로 전달",
   bodyPost: "하세요.",
   link: "목표 패널 열어 보기",
   commodoreName: "도리",
+  commanderLabel: "지휘관",
   humanPrompt: "이번 주 배포 일정 점검해 줘",
-  commodoreReply: "세 목표 모두 순조롭게 돌고 있어요. 확인이 필요한 항목만 알려 드릴게요.",
-  decisionBadge: "결정 필요",
-  viewInGoal: "목표에서 보기",
+  commodoreReply: "세 목표 모두 순조롭게 돌고 있어요. 변경 사항이 생기면 메인 대화로 바로 알려 드릴게요.",
   composerHint: "사령관에게 말하기",
   railContext: "컨텍스트",
   railGoals: "목표",
   railGoalsAria: (open) => (open ? "목표 패널 닫기" : "목표 패널 열기"),
   railRoutines: "루틴",
   searchPlaceholder: "목표 검색",
-  needsReviewBadge: "확인 필요",
   completedDivider: "완료 · 1",
   inlinePlaceholder: "사령관에게 말하기",
   inlineSendAria: "보내기",
-  alertAria: "결제 재시도 정책 정리 목표에서 보기",
+  mainMentionNote: (text) => `메인 대화에서 언급 · “${text}”`,
   goals: [
     {
       id: "o1",
-      status: "review",
+      status: "running",
       progress: "2/3",
       time: "14:18",
-      needsReview: true,
       title: "결제 재시도 정책 정리",
-      update: "최대 재시도 횟수를 3회와 5회 중 어느 쪽으로 정할까요?",
+      consultAsk: "최대 재시도 횟수를 3회와 5회 중 어느 쪽으로 맞출까요?",
+      consultReply: "결제 타임아웃 기준에 맞춰 3회로 정리해 주세요.",
     },
     {
       id: "o2",
       status: "running",
       progress: "3/4",
       time: "14:05",
-      needsReview: false,
       title: "문서 역링크 점검",
-      update: "깨진 링크 6건을 고쳤고 남은 2개 문서를 확인하는 중이에요.",
+      consultAsk: "깨진 링크 6건을 고쳤는데 보관 문서도 같이 손볼까요?",
+      consultReply: "보관 문서는 그대로 두고 활성 문서 2건만 마무리해 주세요.",
     },
     {
       id: "o3",
       status: "done",
       progress: "✓",
       time: "13:40",
-      needsReview: false,
       title: "다국어 누락 정리",
-      update: "한·영 문구 14건을 모두 맞춰 마쳤어요.",
+      consultAsk: "한·영 문구 14건 정리 결과를 최종 점검할까요?",
+      consultReply: "검토 완료됐어요. 그대로 마무리하면 돼요.",
     },
   ],
 };
 
 const copyEn: ObjectivePanelIntroCopy = {
   eyebrow: "New",
-  title: "Goals panel: Keep chat clean, track every goal side by side",
+  title: "Goals panel: Keep chat in main, track consults and goal flow on the right",
   bodyPre: "Toggle the panel right from the ",
   bodyEm1: "Goals card on the context rail",
-  bodyMid: ". Keep the main conversation focused on talking with your Commodore, while you ",
-  bodyEm2: "expand each goal’s updates and reply inline",
-  bodyPost: " on the right.",
+  bodyMid: ". Commodore replies and decisions stay in the main conversation, while each goal’s consultations and progress ",
+  bodyEm2: "stay organized on the right with quick goal-tagged messaging",
+  bodyPost: ".",
   link: "Open Goals panel",
   commodoreName: "Dori",
+  commanderLabel: "Commander",
   humanPrompt: "Check this week’s release plan",
-  commodoreReply: "All three goals are moving smoothly. I’ll flag anything that needs your call.",
-  decisionBadge: "Decision needed",
-  viewInGoal: "View in goal",
+  commodoreReply: "All three goals are moving smoothly. I’ll keep updates and decisions right here in main chat.",
   composerHint: "Message Commodore",
   railContext: "Context",
   railGoals: "Goals",
   railGoalsAria: (open) => (open ? "Close Goals panel" : "Open Goals panel"),
   railRoutines: "Routines",
   searchPlaceholder: "Search goals",
-  needsReviewBadge: "Needs review",
   completedDivider: "Completed · 1",
   inlinePlaceholder: "Message Commodore",
   inlineSendAria: "Send",
-  alertAria: "View Payment retry policy in Goals panel",
+  mainMentionNote: (text) => `Mentioned in main chat · “${text}”`,
   goals: [
     {
       id: "o1",
-      status: "review",
+      status: "running",
       progress: "2/3",
       time: "14:18",
-      needsReview: true,
       title: "Payment retry policy",
-      update: "Should we cap automatic retries at 3 or 5 attempts?",
+      consultAsk: "Should we cap automatic retries at 3 or 5 attempts?",
+      consultReply: "Go with 3 attempts to stay within checkout timeout limits.",
     },
     {
       id: "o2",
       status: "running",
       progress: "3/4",
       time: "14:05",
-      needsReview: false,
       title: "Docs backlink check",
-      update: "Fixed 6 broken links and checking the last 2 pages now.",
+      consultAsk: "Fixed 6 broken links — should we touch archived pages too?",
+      consultReply: "Leave archived pages as-is and finish the last 2 active docs.",
     },
     {
       id: "o3",
       status: "done",
       progress: "✓",
       time: "13:40",
-      needsReview: false,
       title: "Fix missing translations",
-      update: "Completed all 14 bilingual copy updates.",
+      consultAsk: "Ready for final check on the 14 bilingual updates?",
+      consultReply: "Looks good — wrap it up as planned.",
     },
   ],
 };
@@ -178,18 +177,7 @@ function panelIntroCopy(locale: ConsoleLocale): ObjectivePanelIntroCopy {
 }
 
 function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    if (typeof matchMedia === "undefined") return;
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
+  return typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function SearchGlyph(): React.JSX.Element {
@@ -219,7 +207,7 @@ function RoutineGlyph(): React.JSX.Element {
   );
 }
 
-/** 사령관 목표 패널 소개 카드 본문 — 메인 대화·카드레일 ‘목표’ 토글·오른쪽 아코디언 패널을 축소 미리보기로 체험한다. */
+/** 사령관 목표 패널 소개 카드 본문 — 메인 대화·카드레일 ‘목표’ 토글·오른쪽 아코디언 패널의 자문 화자 분리와 메인 전달을 체험한다. */
 export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
   const locale = useConsoleLocale();
   const copy = panelIntroCopy(locale);
@@ -229,47 +217,23 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
 
   const [panelOpen, setPanelOpen] = useState(true);
   const [expandedId, setExpandedId] = useState<PreviewGoalId | null>("o1");
-  const [unreadDecision, setUnreadDecision] = useState(true);
   const [unreadProgress, setUnreadProgress] = useState(true);
-  const [highlightedId, setHighlightedId] = useState<PreviewGoalId | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<PreviewGoalId, string>>>({});
-  const [replies, setReplies] = useState<Partial<Record<PreviewGoalId, readonly string[]>>>({});
-
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
-  }, []);
-
-  const flashHighlight = useCallback((id: PreviewGoalId): void => {
-    setHighlightedId(id);
-    if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
-    highlightTimerRef.current = setTimeout(() => {
-      highlightTimerRef.current = null;
-      setHighlightedId(null);
-    }, 1100);
-  }, []);
-
-  const openGoalFromAlert = useCallback((): void => {
-    setPanelOpen(true);
-    setExpandedId("o1");
-    setUnreadDecision(false);
-    flashHighlight("o1");
-  }, [flashHighlight]);
+  const [sentMentions, setSentMentions] = useState<readonly PreviewMainMention[]>([]);
+  const [goalRefs, setGoalRefs] = useState<Partial<Record<PreviewGoalId, readonly string[]>>>({});
 
   const toggleRow = useCallback((id: PreviewGoalId): void => {
     setExpandedId((current) => (current === id ? null : id));
-    if (id === "o1") setUnreadDecision(false);
     if (id === "o2") setUnreadProgress(false);
   }, []);
 
-  const submitReply = useCallback((id: PreviewGoalId): void => {
-    const text = (drafts[id] ?? "").trim();
+  const submitToMain = useCallback((goal: PreviewGoalSpec): void => {
+    const text = (drafts[goal.id] ?? "").trim();
     if (!text) return;
-    setReplies((prev) => ({ ...prev, [id]: [...(prev[id] ?? []), text] }));
-    setDrafts((prev) => ({ ...prev, [id]: "" }));
-    if (id === "o1") setUnreadDecision(false);
-    if (id === "o2") setUnreadProgress(false);
+    setSentMentions((prev) => [...prev.slice(-1), { goalTitle: goal.title, text }]);
+    setGoalRefs((prev) => ({ ...prev, [goal.id]: [...(prev[goal.id] ?? []).slice(-1), text] }));
+    setDrafts((prev) => ({ ...prev, [goal.id]: "" }));
+    if (goal.id === "o2") setUnreadProgress(false);
   }, [drafts]);
 
   const openGoals = copy.goals.filter((goal) => goal.status !== "done");
@@ -277,10 +241,8 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
 
   const renderGoalRow = (goal: PreviewGoalSpec): React.JSX.Element => {
     const isExpanded = expandedId === goal.id;
-    const isHighlighted = highlightedId === goal.id;
-    const showDecisionBadge = goal.id === "o1" && unreadDecision;
     const showProgressDot = goal.id === "o2" && unreadProgress;
-    const goalReplies = replies[goal.id] ?? [];
+    const refs = goalRefs[goal.id] ?? [];
 
     return (
       <div
@@ -288,7 +250,6 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
         className={[
           "opi-goal-item",
           isExpanded ? "is-open" : "",
-          isHighlighted ? "is-highlight" : "",
         ].filter(Boolean).join(" ")}
       >
         <button
@@ -300,9 +261,7 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
           <span className={`opi-status-dot is-${goal.status}`} aria-hidden="true" />
           <span className="opi-row-title">{goal.title}</span>
           <span className="opi-row-progress">{goal.progress}</span>
-          {showDecisionBadge ? (
-            <span className="opi-unread-badge" aria-hidden="true">1</span>
-          ) : showProgressDot ? (
+          {showProgressDot ? (
             <span className="opi-unread-dot" aria-hidden="true" />
           ) : null}
         </button>
@@ -314,15 +273,23 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
               <span>{goal.time}</span>
               <span className="opi-time-line" aria-hidden="true" />
             </div>
-            <div className="opi-update-block">
-              {goal.needsReview ? (
-                <span className="opi-need-badge">{copy.needsReviewBadge}</span>
-              ) : null}
-              <div className="opi-agent-bubble">{goal.update}</div>
+            <div className="opi-consult is-ask">
+              <div className="opi-consult-head">
+                <MongleAvatar base={4} role="commander" state="idle" size={14} label={copy.commanderLabel} decorative />
+                <span className="opi-consult-speaker">{copy.commanderLabel}</span>
+              </div>
+              <div className="opi-consult-bubble">{goal.consultAsk}</div>
             </div>
-            {goalReplies.map((replyText, idx) => (
-              <div key={`${goal.id}-r-${idx}`} className="opi-mini-human-row">
-                <span className="opi-mini-human-bubble">{replyText}</span>
+            <div className="opi-consult is-reply">
+              <div className="opi-consult-head">
+                <span className="opi-consult-speaker">{copy.commodoreName}</span>
+                <MongleAvatar base={16} role="commodore" state="idle" size={14} label={copy.commodoreName} decorative />
+              </div>
+              <div className="opi-consult-bubble">{goal.consultReply}</div>
+            </div>
+            {refs.map((refText, idx) => (
+              <div key={`${goal.id}-ref-${idx}`} className="opi-mainref">
+                {copy.mainMentionNote(refText)}
               </div>
             ))}
             {goal.status !== "done" ? (
@@ -330,7 +297,7 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
                 className="opi-inline-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  submitReply(goal.id);
+                  submitToMain(goal);
                 }}
               >
                 <input
@@ -377,16 +344,13 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
                     <span className="opi-msg-human-bubble">{copy.humanPrompt}</span>
                   </div>
                   <div className="opi-msg-agent">{copy.commodoreReply}</div>
-                  <button
-                    type="button"
-                    className={`opi-alert${!unreadDecision ? " is-seen" : ""}`}
-                    aria-label={copy.alertAria}
-                    onClick={openGoalFromAlert}
-                  >
-                    <span className="opi-alert-badge">{copy.decisionBadge}</span>
-                    <span className="opi-alert-title">{copy.goals[0]!.title}</span>
-                    <span className="opi-alert-action">{copy.viewInGoal} ›</span>
-                  </button>
+                  {sentMentions.map((item, idx) => (
+                    <div key={`sent-${idx}`} className="opi-msg-human">
+                      <span className="opi-msg-human-bubble">
+                        <span className="opi-msg-mention">@{item.goalTitle}</span> {item.text}
+                      </span>
+                    </div>
+                  ))}
                 </div>
                 <div className="opi-chat-composer" aria-hidden="true">
                   <span>{copy.composerHint}</span>
@@ -407,9 +371,7 @@ export function ObjectivePanelIntroCard({ titleId }: FeatureCardContentProps): R
                 >
                   <span className="opi-rail-icon"><GoalsGlyph /></span>
                   <span className="opi-rail-label">{copy.railGoals}</span>
-                  {unreadDecision ? (
-                    <span className="opi-rail-badge" aria-hidden="true">1</span>
-                  ) : unreadProgress ? (
+                  {unreadProgress ? (
                     <span className="opi-rail-dot" aria-hidden="true" />
                   ) : null}
                 </button>
