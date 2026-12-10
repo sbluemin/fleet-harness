@@ -108,66 +108,9 @@
   word-break: keep-all;
 }
 
-/* 메인 채팅 안의 1줄 결정 필요 알림 */
-
-.opi-alert {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 7px;
-  border: 1px solid color-mix(in oklch, var(--warn-ink) 38%, var(--hairline));
-  border-radius: var(--radius-xs);
-  background: color-mix(in oklch, var(--warn-glow) 55%, var(--surface-panel));
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-2xs);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
-}
-
-.opi-alert:hover {
-  background: var(--wash-hover);
-}
-
-.opi-alert:focus-visible {
-  background: var(--focus-face);
-  outline: none;
-}
-
-.opi-alert.is-seen {
-  border-color: var(--hairline);
-  background: var(--surface-panel);
-  opacity: 0.84;
-}
-
-.opi-alert-badge {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--warn-glow) 90%, transparent);
-  color: var(--warn-ink);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  white-space: nowrap;
-}
-
-.opi-alert-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-primary);
+.opi-msg-mention {
   font-weight: var(--weight-medium);
-}
-
-.opi-alert-action {
-  flex: none;
-  color: var(--text-tertiary);
-  white-space: nowrap;
+  color: var(--text-secondary);
 }
 
 .opi-chat-composer {
@@ -261,22 +204,6 @@
   line-height: 1.1;
 }
 
-.opi-rail-badge {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 3px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-ink);
-  color: var(--canvas-abyss);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 13px;
-  text-align: center;
-}
-
 .opi-rail-dot {
   position: absolute;
   top: 4px;
@@ -339,11 +266,6 @@
   flex-direction: column;
   gap: 4px;
   border-radius: var(--radius-xs);
-  transition: box-shadow 180ms ease;
-}
-
-.opi-goal-item.is-highlight {
-  box-shadow: 0 0 0 1.5px var(--context-rail-accent);
 }
 
 .opi-row-btn {
@@ -386,10 +308,6 @@
   border-radius: var(--radius-pill);
 }
 
-.opi-status-dot.is-review {
-  background: var(--warn-ink);
-}
-
 .opi-status-dot.is-running {
   background: var(--aurora);
 }
@@ -412,20 +330,6 @@
   flex: none;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
-}
-
-.opi-unread-badge {
-  flex: none;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--warn-ink);
-  color: var(--canvas-abyss);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 14px;
-  text-align: center;
 }
 
 .opi-unread-dot {
@@ -463,40 +367,57 @@
   background: var(--hairline);
 }
 
-.opi-update-block {
+.opi-consult {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 3px;
 }
 
-.opi-need-badge {
-  padding: 1px 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--warn-glow) 85%, transparent);
-  color: var(--warn-ink);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
+.opi-consult.is-ask {
+  align-items: flex-start;
+  padding-right: 10px;
 }
 
-.opi-agent-bubble {
+.opi-consult.is-reply {
+  align-items: flex-end;
+  padding-left: 10px;
+}
+
+.opi-consult-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.opi-consult-speaker {
   color: var(--text-secondary);
   font-size: var(--t-2xs);
-  line-height: 1.4;
+  font-weight: var(--weight-medium);
+}
+
+.opi-consult-bubble {
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-size: var(--t-2xs);
+  line-height: 1.38;
   word-break: keep-all;
 }
 
-.opi-mini-human-row {
-  display: flex;
-  justify-content: flex-end;
+.opi-consult.is-reply .opi-consult-bubble {
+  border-color: var(--hairline-strong);
+  background: var(--surface-capsule);
 }
 
-.opi-mini-human-bubble {
-  max-width: 88%;
+.opi-mainref {
   padding: 3px 6px;
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
-  background: var(--wash-selected);
-  color: var(--text-primary);
+  background: var(--control-rest);
+  color: var(--text-tertiary);
   font-size: var(--t-2xs);
   line-height: 1.35;
 }
@@ -565,10 +486,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .opi-chat-rail-wrap,
-  .opi-alert,
   .opi-rail-chip.is-goals,
   .opi-panel,
-  .opi-goal-item,
   .opi-row-btn {
     animation: none;
     transition: none;
@@ -576,10 +495,8 @@
 }
 
 .opi-stage.is-reduced .opi-chat-rail-wrap,
-.opi-stage.is-reduced .opi-alert,
 .opi-stage.is-reduced .opi-rail-chip.is-goals,
 .opi-stage.is-reduced .opi-panel,
-.opi-stage.is-reduced .opi-goal-item,
 .opi-stage.is-reduced .opi-row-btn {
   animation: none;
   transition: none;

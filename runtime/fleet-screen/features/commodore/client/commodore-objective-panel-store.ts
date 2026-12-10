@@ -7,18 +7,13 @@ import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import { subscribeCommodorePruned } from "./commodore-state.js";
 
 /**
- * 사령관별 목표 패널 UI 상태 — 열림 여부(사용자 토글), 좁은 창 드로어 열림, 펼친 목표 행, 하이라이트,
- * 그리고 목표별 읽음 기준선(`readWatermark`, 마지막으로 읽은 transcript `seq`)을 세션 수명 동안 보관한다.
+ * 사령관별 목표 패널 UI 상태 — 열림 여부(사용자 토글), 좁은 창 드로어 열림, 펼친 목표 행,
+ * 그리고 목표별 읽음 기준선(`readWatermark`, 마지막으로 읽은 패널 활동 시각 `ms`)을 세션 수명 동안 보관한다.
  * 서버 전환·사령관 삭제 시 자동으로 비워져 다른 사령관/서버의 상태가 누출되지 않는다.
  */
 
 export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = 1140;
 export const OBJECTIVE_PANEL_DRAWER_PX = 900;
-
-export interface ObjectivePanelHighlight {
-  readonly objectiveId: string;
-  readonly nonce: number;
-}
 
 export interface CommodoreObjectivePanelSnapshot {
   /** 사용자가 명시적으로 토글한 열림 여부. `null`이면 진행 중 지휘관 세션 유무에 따른 기본값을 쓴다. */
@@ -27,9 +22,7 @@ export interface CommodoreObjectivePanelSnapshot {
   readonly drawerOpen: boolean;
   /** 현재 인라인 아코디언으로 펼쳐진 목표 id. */
   readonly expandedObjectiveId: string | null;
-  /** 메인 알림·상호 링크 점프 직후 잠깐 강조할 목표. */
-  readonly highlight: ObjectivePanelHighlight | null;
-  /** 목표 id → 읽음 처리된 최대 `seq`. */
+  /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms). */
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
 
@@ -39,13 +32,11 @@ const EMPTY_SNAPSHOT: CommodoreObjectivePanelSnapshot = {
   userOpen: null,
   drawerOpen: false,
   expandedObjectiveId: null,
-  highlight: null,
   readWatermarks: EMPTY_WATERMARKS,
 };
 
 const snapshots = new Map<string, CommodoreObjectivePanelSnapshot>();
 const listeners = new Set<() => void>();
-let highlightNonce = 0;
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
@@ -175,42 +166,15 @@ export function setExpandedObjective(commodoreId: string, objectiveId: string | 
   ));
 }
 
-export function markObjectiveRead(commodoreId: string, objectiveId: string, maxSeq: number): void {
-  if (maxSeq <= 0) return;
+export function markObjectiveRead(commodoreId: string, objectiveId: string, activityAt: number): void {
+  if (activityAt <= 0) return;
   updateSnapshot(commodoreId, (current) => {
     const existing = current.readWatermarks.get(objectiveId) ?? 0;
-    if (existing >= maxSeq) return current;
+    if (existing >= activityAt) return current;
     const next = new Map(current.readWatermarks);
-    next.set(objectiveId, maxSeq);
+    next.set(objectiveId, activityAt);
     return { ...current, readWatermarks: next };
   });
-}
-
-/** 메인 알림·상호 링크 클릭 시 패널을 열고 목표를 펼쳐 하이라이트·읽음 처리한다. */
-export function openObjectiveInPanel(
-  commodoreId: string,
-  objectiveId: string,
-  options: { readonly isDrawerViewport?: boolean; readonly highlight?: boolean; readonly readSeq?: number } = {},
-): void {
-  const { isDrawerViewport = false, highlight = true, readSeq = 0 } = options;
-  updateSnapshot(commodoreId, (current) => {
-    const nextWatermarks = readSeq > (current.readWatermarks.get(objectiveId) ?? 0)
-      ? new Map(current.readWatermarks).set(objectiveId, readSeq)
-      : current.readWatermarks;
-    return {
-      ...current,
-      ...(isDrawerViewport ? { drawerOpen: true } : { userOpen: true }),
-      expandedObjectiveId: objectiveId,
-      highlight: highlight ? { objectiveId, nonce: ++highlightNonce } : current.highlight,
-      readWatermarks: nextWatermarks,
-    };
-  });
-}
-
-export function clearObjectiveHighlight(commodoreId: string, nonce: number): void {
-  updateSnapshot(commodoreId, (current) => (
-    current.highlight?.nonce === nonce ? { ...current, highlight: null } : current
-  ));
 }
 
 /** 테스트 격리용 초기화. */
