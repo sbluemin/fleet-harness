@@ -173,6 +173,8 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const jumpPopoverRef = useRef<HTMLDivElement | null>(null);
   const jumpSearchInputRef = useRef<HTMLInputElement | null>(null);
   const nameTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const approvalSurfaceRef = useRef<HTMLElement | null>(null);
+  const approvalTriggerRef = useRef<HTMLButtonElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
 
   const handleCloseDrawer = () => {
@@ -259,6 +261,15 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       }
       setJumpPickerOpen(false);
     },
+  });
+
+  usePopupDismiss({
+    open: approvalPanelOpen,
+    surfaceRef: approvalSurfaceRef,
+    anchorRefs: [approvalTriggerRef],
+    dismissOnOutsidePointer: true,
+    outsidePolicy: "topmost",
+    onDismiss: () => setApprovalPanelOpen(false),
   });
 
   const handleToggleJumpPicker = useCallback(() => {
@@ -557,7 +568,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     <aside
       ref={drawerRef}
       style={drawerResize.drawerStyle}
-      className={`the-world-drawer is-chat-mode${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}`}
+      className={`the-world-drawer is-chat-mode${drawerResize.hasCustomWidth ? " has-custom-width" : ""}${drawerResize.isResizing ? " is-resizing" : ""}${jumpPickerOpen ? " is-jump-picker-open" : ""}${approvalPanelOpen ? " is-approval-open" : ""}`}
       data-tone={actor.tone}
       data-visible-chat-draft={isCommodore && !inspectedObjectiveId && hasSavedChatDraft ? "true" : undefined}
       role="dialog"
@@ -634,11 +645,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
               )}
               {statusKind === "approval" && actorPendingApprovals.length > 0 ? (
                 <button
+                  ref={approvalTriggerRef}
                   type="button"
                   className={`the-world-rpg-status is-approval is-actionable${approvalPanelOpen ? " is-open" : ""}`}
                   data-testid="world-drawer-header-status"
                   aria-expanded={approvalPanelOpen}
-                  aria-controls="world-drawer-approval-sheet"
+                  aria-controls="world-drawer-approval-surface"
+                  aria-haspopup="dialog"
                   aria-label={t("theWorld.drawer.approvalBadgeAria", { count: actorPendingApprovals.length })}
                   title={t("theWorld.drawer.approvalBadgeAria", { count: actorPendingApprovals.length })}
                   onClick={() => {
@@ -887,6 +900,105 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             </div>
           </div>
         ) : null}
+        {/* 사령관 드로어 헤더 '승인 대기 ▾' 클릭 시 해당 사령관으로 필터된 공용 approval-surface 카드 재사용 */}
+        {approvalPanelOpen && actorPendingApprovals.length > 0 ? (
+          <section
+            ref={approvalSurfaceRef}
+            id="world-drawer-approval-surface"
+            className="approval-surface the-world-drawer-approval-surface"
+            data-testid="world-drawer-approval-surface"
+            role="dialog"
+            aria-modal="false"
+            aria-label={t("theWorld.approval.drawerTitle")}
+          >
+            <header className="approval-surface-head">
+              <h2>{t("theWorld.approval.drawerTitle")}</h2>
+              <p className="approval-surface-sub">{actorPendingApprovals.length}</p>
+              {onOpenAllApprovals && (pendingApprovals?.length ?? 0) > actorPendingApprovals.length ? (
+                <button
+                  type="button"
+                  className="the-world-approval-link-btn"
+                  data-testid="world-drawer-approval-view-all"
+                  aria-label={t("theWorld.approval.viewAllAria", { count: pendingApprovals?.length ?? 0 })}
+                  onClick={() => {
+                    playDistrictSelect();
+                    setApprovalPanelOpen(false);
+                    onOpenAllApprovals();
+                  }}
+                >
+                  {t("theWorld.approval.viewAll")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="approval-close"
+                data-testid="world-drawer-approval-close"
+                aria-label={t("theWorld.drawer.approvalCloseAria")}
+                onClick={() => setApprovalPanelOpen(false)}
+              >
+                ✕
+              </button>
+            </header>
+            <div className="approval-surface-scroll">
+              <div className="approval-stack">
+                {actorPendingApprovals.map((approval) => {
+                  const jumpObjectiveId = approval.objectiveId && approval.objectiveId !== inspectedObjectiveId
+                    ? approval.objectiveId
+                    : null;
+                  const jumpCommodoreId = !jumpObjectiveId
+                    ? (approval.targetId && approval.targetId !== actor.commodoreId
+                        ? approval.targetId
+                        : approval.proposerId && approval.proposerId !== actor.commodoreId
+                          ? approval.proposerId
+                          : null)
+                    : null;
+                  const moveAction = jumpObjectiveId || jumpCommodoreId ? (
+                    <button
+                      type="button"
+                      className="approval-btn"
+                      data-testid={`world-drawer-approval-focus-${approval.id}`}
+                      aria-label={t("theWorld.approval.focusActorAria")}
+                      onClick={() => {
+                        playDistrictSelect();
+                        setApprovalPanelOpen(false);
+                        if (jumpObjectiveId) handleOpenObjectiveInDrawer(jumpObjectiveId);
+                        else if (jumpCommodoreId) handleOpenCommodoreInDrawer(jumpCommodoreId);
+                      }}
+                    >
+                      {t("theWorld.approval.focusActor")}
+                    </button>
+                  ) : undefined;
+                  const sharedCard = deps.renderApprovalCard?.({
+                    approvalId: approval.id,
+                    actions: moveAction,
+                  });
+                  if (sharedCard !== undefined) {
+                    return (
+                      <div key={approval.id} data-testid={`world-drawer-approval-item-${approval.id}`}>
+                        {sharedCard}
+                      </div>
+                    );
+                  }
+                  return (
+                    <article
+                      key={approval.id}
+                      className="approval-card"
+                      data-testid={`world-drawer-approval-item-${approval.id}`}
+                    >
+                      <WorldApprovalItem
+                        approval={approval}
+                        deps={deps}
+                        now={approvalNow}
+                        allowTestId={`world-drawer-approval-allow-${approval.id}`}
+                        denyTestId={`world-drawer-approval-deny-${approval.id}`}
+                      />
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        ) : null}
       </header>
 
       {/* 사령관 빠른 전환 스트립 (드로어 닫지 않고 탭 유지 + 카메라 자동 글라이드) */}
@@ -928,67 +1040,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
             );
           })}
         </nav>
-      ) : null}
-
-      {/* 사령관 드로어 헤더 '승인 대기' 배지 클릭 시 대화 맥락을 유지한 채 바로 결재하는 인라인 패널 */}
-      {approvalPanelOpen && actorPendingApprovals.length > 0 ? (
-        <section
-          id="world-drawer-approval-sheet"
-          className="the-world-drawer-approval-sheet"
-          data-testid="world-drawer-approval-sheet"
-          aria-label={t("theWorld.approval.drawerTitle")}
-        >
-          <div className="the-world-drawer-approval-sheet-head">
-            <div className="the-world-drawer-approval-sheet-title">
-              <WorldIcon name="bell" size={13} tone="amber" />
-              <span>{t("theWorld.approval.drawerTitle")}</span>
-              <span className="the-world-approval-counter">{actorPendingApprovals.length}</span>
-            </div>
-            <div className="the-world-drawer-approval-sheet-actions">
-              {onOpenAllApprovals && (pendingApprovals?.length ?? 0) > actorPendingApprovals.length ? (
-                <button
-                  type="button"
-                  className="the-world-approval-link-btn"
-                  data-testid="world-drawer-approval-view-all"
-                  aria-label={t("theWorld.approval.viewAllAria", { count: pendingApprovals?.length ?? 0 })}
-                  onClick={() => {
-                    playDistrictSelect();
-                    setApprovalPanelOpen(false);
-                    onOpenAllApprovals();
-                  }}
-                >
-                  {t("theWorld.approval.viewAll")}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="the-world-btn is-icon-only the-world-drawer-approval-sheet-close"
-                data-testid="world-drawer-approval-close"
-                aria-label={t("theWorld.drawer.approvalCloseAria")}
-                onClick={() => setApprovalPanelOpen(false)}
-              >
-                <WorldIcon name="close" size={12} />
-              </button>
-            </div>
-          </div>
-          <div className="the-world-drawer-approval-sheet-list">
-            {actorPendingApprovals.map((approval) => (
-              <article
-                key={approval.id}
-                className="the-world-approval-drawer-item"
-                data-testid={`world-drawer-approval-item-${approval.id}`}
-              >
-                <WorldApprovalItem
-                  approval={approval}
-                  deps={deps}
-                  now={approvalNow}
-                  allowTestId={`world-drawer-approval-allow-${approval.id}`}
-                  denyTestId={`world-drawer-approval-deny-${approval.id}`}
-                />
-              </article>
-            ))}
-          </div>
-        </section>
       ) : null}
 
       {/* 사령관 드로어 내 목표 인월드 드릴다운 복귀 바 */}

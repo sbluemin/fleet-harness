@@ -86,6 +86,7 @@ import { MemberLedger } from "../../../../features/execution/client/agent/chat/g
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
+import { ApprovalCard } from "../../../../features/execution/client/approval/panel.js";
 import {
   answerApproval,
   approvalItems,
@@ -1758,6 +1759,26 @@ export function subscribeSessionWorkSteps(listener: () => void): () => void {
 
 export function answerApprovalInWorld(id: string, decision: WorldApprovalDecision): Promise<void> {
   return answerApproval(id, decision);
+}
+
+function WorldSharedApprovalCard({
+  approvalId,
+  actions,
+}: {
+  readonly approvalId: string;
+  readonly actions?: ReactNode | undefined;
+}) {
+  const items = useSyncExternalStore(subscribeApprovals, approvalItems, approvalItems);
+  const item = items.find((candidate) => candidate.id === approvalId) ?? null;
+  if (!item) return null;
+  return <ApprovalCard item={item} actions={actions} />;
+}
+
+export function renderApprovalCardInWorld(props: {
+  readonly approvalId: string;
+  readonly actions?: ReactNode | undefined;
+}): ReactNode {
+  return <WorldSharedApprovalCard approvalId={props.approvalId} actions={props.actions} />;
 }
 
 export function renderApprovalDiff(props: {

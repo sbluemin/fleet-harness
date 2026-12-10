@@ -248,7 +248,6 @@
   background: var(--world-read-card, var(--surface-glass));
 }
 
-.the-world-drawer-approval-sheet .the-world-approval-diff-wrap,
 .the-world-quest-board .the-world-approval-diff-wrap,
 .the-world-standup-dock .the-world-approval-diff-wrap {
   max-height: none;
@@ -256,8 +255,7 @@
 }
 
 .the-world-approval-card .approval-diff,
-.the-world-drawer-approval-sheet .approval-diff,
-.the-world-quest-board .approval-diff,
+.the-world-approval-diff-wrap .approval-diff,
 .the-world-standup-dock .approval-diff {
   border-radius: inherit;
   box-shadow: none;
@@ -267,8 +265,7 @@
 }
 
 .the-world-approval-card .approval-diff-line,
-.the-world-drawer-approval-sheet .approval-diff-line,
-.the-world-quest-board .approval-diff-line,
+.the-world-approval-diff-wrap .approval-diff-line,
 .the-world-standup-dock .approval-diff-line {
   display: grid;
   grid-template-columns: 48px 1fr;
@@ -277,33 +274,28 @@
 }
 
 .the-world-approval-card .approval-diff-line:not(.is-after),
-.the-world-drawer-approval-sheet .approval-diff-line:not(.is-after),
-.the-world-quest-board .approval-diff-line:not(.is-after),
+.the-world-approval-diff-wrap .approval-diff-line:not(.is-after),
 .the-world-standup-dock .approval-diff-line:not(.is-after),
 .the-world-approval-card .approval-diff-line.is-before,
-.the-world-drawer-approval-sheet .approval-diff-line.is-before,
-.the-world-quest-board .approval-diff-line.is-before,
+.the-world-approval-diff-wrap .approval-diff-line.is-before,
 .the-world-standup-dock .approval-diff-line.is-before {
   background: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 6%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line.is-after,
-.the-world-drawer-approval-sheet .approval-diff-line.is-after,
-.the-world-quest-board .approval-diff-line.is-after,
+.the-world-approval-diff-wrap .approval-diff-line.is-after,
 .the-world-standup-dock .approval-diff-line.is-after {
   background: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 7%, transparent);
 }
 
 .the-world-approval-card .approval-diff-line + .approval-diff-line,
-.the-world-drawer-approval-sheet .approval-diff-line + .approval-diff-line,
-.the-world-quest-board .approval-diff-line + .approval-diff-line,
+.the-world-approval-diff-wrap .approval-diff-line + .approval-diff-line,
 .the-world-standup-dock .approval-diff-line + .approval-diff-line {
   border-top: 1px solid var(--world-read-border-subtle, var(--world-hud-border, var(--surface-rim)));
 }
 
 .the-world-approval-card .approval-diff-tag,
-.the-world-drawer-approval-sheet .approval-diff-tag,
-.the-world-quest-board .approval-diff-tag,
+.the-world-approval-diff-wrap .approval-diff-tag,
 .the-world-standup-dock .approval-diff-tag {
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
@@ -313,26 +305,22 @@
 }
 
 .the-world-approval-card .approval-diff-line:not(.is-after) .approval-diff-tag,
-.the-world-drawer-approval-sheet .approval-diff-line:not(.is-after) .approval-diff-tag,
-.the-world-quest-board .approval-diff-line:not(.is-after) .approval-diff-tag,
+.the-world-approval-diff-wrap .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-standup-dock .approval-diff-line:not(.is-after) .approval-diff-tag,
 .the-world-approval-card .approval-diff-line.is-before .approval-diff-tag,
-.the-world-drawer-approval-sheet .approval-diff-line.is-before .approval-diff-tag,
-.the-world-quest-board .approval-diff-line.is-before .approval-diff-tag,
+.the-world-approval-diff-wrap .approval-diff-line.is-before .approval-diff-tag,
 .the-world-standup-dock .approval-diff-line.is-before .approval-diff-tag {
   color: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 72%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-tag,
-.the-world-drawer-approval-sheet .approval-diff-line.is-after .approval-diff-tag,
-.the-world-quest-board .approval-diff-line.is-after .approval-diff-tag,
+.the-world-approval-diff-wrap .approval-diff-line.is-after .approval-diff-tag,
 .the-world-standup-dock .approval-diff-line.is-after .approval-diff-tag {
   color: color-mix(in oklab, var(--world-ink-moss, var(--positive)) 68%, var(--world-hud-ink-strong, var(--text-primary)));
 }
 
 .the-world-approval-card .approval-diff-body,
-.the-world-drawer-approval-sheet .approval-diff-body,
-.the-world-quest-board .approval-diff-body,
+.the-world-approval-diff-wrap .approval-diff-body,
 .the-world-standup-dock .approval-diff-body {
   color: var(--world-hud-ink, var(--text-primary));
   overflow-wrap: anywhere;
@@ -340,15 +328,13 @@
 }
 
 .the-world-approval-card .approval-diff-line.is-after .approval-diff-body,
-.the-world-drawer-approval-sheet .approval-diff-line.is-after .approval-diff-body,
-.the-world-quest-board .approval-diff-line.is-after .approval-diff-body,
+.the-world-approval-diff-wrap .approval-diff-line.is-after .approval-diff-body,
 .the-world-standup-dock .approval-diff-line.is-after .approval-diff-body {
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
 .the-world-approval-card .approval-none,
-.the-world-drawer-approval-sheet .approval-none,
-.the-world-quest-board .approval-none,
+.the-world-approval-diff-wrap .approval-none,
 .the-world-standup-dock .approval-none {
   color: var(--world-hud-ink-muted, var(--text-secondary));
   font-style: italic;
@@ -356,8 +342,7 @@
 
 /* 단어별 둥근 박스를 제거해 연속 문단 줄 리듬을 살리고, 낮·노을·밤 전 시간대 WCAG AA 대비를 보장한다. */
 .the-world-approval-card .approval-diff del,
-.the-world-drawer-approval-sheet .approval-diff del,
-.the-world-quest-board .approval-diff del,
+.the-world-approval-diff-wrap .approval-diff del,
 .the-world-standup-dock .approval-diff del {
   padding: 0;
   border-radius: 0;
@@ -369,8 +354,7 @@
 }
 
 .the-world-approval-card .approval-diff ins,
-.the-world-drawer-approval-sheet .approval-diff ins,
-.the-world-quest-board .approval-diff ins,
+.the-world-approval-diff-wrap .approval-diff ins,
 .the-world-standup-dock .approval-diff ins {
   padding: 0;
   border-radius: 0;
@@ -386,8 +370,7 @@
 
 /* LifeRing 2D 위젯 스카이 페이즈 가독성 보강 */
 .the-world-approval-card .approval-life,
-.the-world-drawer-approval-sheet .approval-life,
-.the-world-quest-board .approval-life,
+.the-world-approval-diff-wrap .approval-life,
 .the-world-standup-dock .approval-life {
   --p: 1;
   position: relative;
@@ -398,8 +381,7 @@
 }
 
 .the-world-approval-card .approval-life svg,
-.the-world-drawer-approval-sheet .approval-life svg,
-.the-world-quest-board .approval-life svg,
+.the-world-approval-diff-wrap .approval-life svg,
 .the-world-standup-dock .approval-life svg {
   width: 15px;
   height: 15px;
@@ -408,15 +390,13 @@
 }
 
 .the-world-approval-card .approval-life .track,
-.the-world-drawer-approval-sheet .approval-life .track,
-.the-world-quest-board .approval-life .track,
+.the-world-approval-diff-wrap .approval-life .track,
 .the-world-standup-dock .approval-life .track {
   stroke: var(--world-hud-border, var(--surface-rim));
 }
 
 .the-world-approval-card .approval-life .arc,
-.the-world-drawer-approval-sheet .approval-life .arc,
-.the-world-quest-board .approval-life .arc,
+.the-world-approval-diff-wrap .approval-life .arc,
 .the-world-standup-dock .approval-life .arc {
   stroke: var(--world-hud-attention-ink, var(--mongle-amber));
   stroke-dasharray: 37.7;
@@ -424,8 +404,7 @@
 }
 
 .the-world-approval-card .approval-life.is-low .arc,
-.the-world-drawer-approval-sheet .approval-life.is-low .arc,
-.the-world-quest-board .approval-life.is-low .arc,
+.the-world-approval-diff-wrap .approval-life.is-low .arc,
 .the-world-standup-dock .approval-life.is-low .arc {
   stroke: var(--coral);
 }
@@ -520,18 +499,6 @@
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-size: var(--t-2xs);
   line-height: 1.4;
-}
-
-/* ── 사령관·지휘관 서랍 인라인 승인 항목 카드 ── */
-
-.the-world-approval-drawer-item {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 12px 13px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border-subtle, var(--surface-rim));
-  background: var(--world-read-card, var(--surface-glass));
 }
 
 .the-world-approval-nav {
@@ -735,57 +702,57 @@
   transform: rotate(180deg);
 }
 
-.the-world-drawer-approval-sheet {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: min(46%, 340px);
-  padding: 10px 14px 12px;
-  border-bottom: 1px solid var(--world-read-border-subtle, var(--hairline));
-  background: var(--world-read-glass-sub, var(--surface-panel));
-  box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
-  overflow: hidden;
-}
-
-.the-world-drawer-approval-sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.the-world-drawer-approval-sheet-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+/* 퀘스트 게시판 내 공용 ApprovalCard 글래스 정렬 (approval-surface 카드 문법 일치) */
+.the-world-root .the-world-quest-board .approval-card {
+  background: oklch(100% 0 none / 7%);
+  box-shadow: inset 0 1px 0 oklch(100% 0 none / 12%), inset 0 0 0 0.5px var(--hairline);
   color: var(--world-hud-ink-strong, var(--text-primary));
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
 }
 
-.the-world-drawer-approval-sheet-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+.the-world-root .the-world-quest-board .approval-card .approval-diff {
+  background: oklch(100% 0 none / 5%);
 }
 
-.the-world-drawer-approval-sheet-close {
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0;
+.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card {
+  background: oklch(100% 0 none / 82%);
+  box-shadow: inset 0 1px 0 oklch(100% 0 none / 94%), inset 0 0 0 0.5px var(--hairline);
 }
 
-.the-world-drawer-approval-sheet-list {
-  display: flex;
-  flex-direction: column;
+.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-diff {
+  background: oklch(100% 0 none / 88%);
+}
+
+.the-world-root[data-sky-phase="day"] .the-world-quest-board .approval-card .approval-glyph {
+  background: oklch(100% 0 none / 88%);
+}
+
+/* 사령관 드로어 헤더 '승인 대기 ▾' 공용 approval-surface 배치 */
+.the-world-drawer.is-approval-open {
+  overflow: visible;
+}
+
+.the-world-drawer.is-approval-open .the-world-drawer-head {
+  z-index: 12;
+}
+
+.the-world-drawer .approval-surface.the-world-drawer-approval-surface {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 10px;
+  right: 10px;
+  width: auto;
+  max-height: min(460px, calc(100vh - 140px));
+  z-index: 20;
+}
+
+.the-world-drawer .approval-surface.the-world-drawer-approval-surface .approval-surface-head {
   gap: 8px;
-  overflow-y: auto;
-  min-height: 0;
-  padding-right: 2px;
+}
+
+.the-world-drawer .approval-surface.the-world-drawer-approval-surface .the-world-approval-link-btn {
+  margin-left: auto;
+}
+
+.the-world-drawer .approval-surface.the-world-drawer-approval-surface .the-world-approval-link-btn + .approval-close {
+  margin-left: 0;
 }

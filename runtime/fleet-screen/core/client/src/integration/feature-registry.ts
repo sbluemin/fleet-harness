@@ -162,6 +162,7 @@ function createFeatureRegistry(plugins: readonly ClientFeatureDescriptor[]): Fea
         getSessionWorkStep: bridge.getSessionWorkStep,
         subscribeSessionWorkSteps: bridge.subscribeSessionWorkSteps,
         answerApproval: bridge.answerApprovalInWorld,
+        renderApprovalCard: bridge.renderApprovalCardInWorld,
         renderApprovalDiff: bridge.renderApprovalDiff,
         renderApprovalLifeRing: bridge.renderApprovalLifeRing,
         useWorldTaskforces: bridge.useWorldTaskforces,
