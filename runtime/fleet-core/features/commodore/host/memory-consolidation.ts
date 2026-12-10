@@ -831,13 +831,13 @@ const CONSOLIDATION_OUTPUT_CONTRACT = [
   "Return one JSON object (raw JSON or a single ```json``` block; no extra commentary needed):",
   '{"summary":"optional short summary","actions":[...]}',
   "Action shapes (each ref at most once; omit unchanged refs; reason is required, evidenceIds is optional):",
-  '- {"op":"merge","targetRef":"<ref>","sourceRefs":["<ref>"],"patch":{"title?":"...","description?":"...","why?":"...","how?":"..."},"reason":"...","evidenceIds":["<id>"]}',
-  '- {"op":"update","ref":"<ref>","patch":{"title?":"...","description?":"...","why?":"...","how?":"..."},"reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"merge","targetRef":"<ref>","sourceRefs":["<ref>"],"patch":{"title":"...","description":"...","why":"...","how":"..."},"reason":"...","evidenceIds":["<id>"]}',
+  '- {"op":"update","ref":"<ref>","patch":{"title":"...","description":"...","why":"...","how":"..."},"reason":"...","evidenceIds":["<id>"]}',
   '- {"op":"delete","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
   '- {"op":"verify","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
   '- {"op":"keep_unverified","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
   '- {"op":"keep","ref":"<ref>","reason":"..."}',
-  "Rules: patch may only include title, description, why, how (never sources or links); no secrets or ## headings; omit evidenceIds when none apply.",
+  "Rules: include only changed fields in patch; patch may only use title, description, why, how (never sources or links); no secrets or ## headings; omit evidenceIds when none apply.",
 ].join("\n");
 
 export function buildConsolidationUserMessage(input: MemoryConsolidationModelInput): string {

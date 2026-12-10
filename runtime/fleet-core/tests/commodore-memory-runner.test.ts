@@ -181,18 +181,46 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       candidates: [],
       evidence: [],
     });
-    expect(promptMessage).toContain('"op":"merge"');
-    expect(promptMessage).toContain('"targetRef"');
-    expect(promptMessage).toContain('"sourceRefs"');
-    expect(promptMessage).toContain('"patch"');
-    expect(promptMessage).toContain('"reason"');
-    expect(promptMessage).toContain('"evidenceIds"');
+    const contractHeader = promptMessage.slice(0, promptMessage.lastIndexOf("\n"));
+    expect(contractHeader).toContain('"op":"merge"');
+    expect(contractHeader).toContain('"targetRef"');
+    expect(contractHeader).toContain('"sourceRefs"');
+    expect(contractHeader).toContain('"patch":{"title":"...","description":"...","why":"...","how":"..."}');
+    expect(contractHeader).toContain("include only changed fields in patch");
+    expect(contractHeader).toContain('"reason"');
+    expect(contractHeader).toContain('"evidenceIds"');
+    // 계약 예시에 "?"가 붙은 JSON 키가 들어가면 strict patchSchema가 거절한다.
+    expect(contractHeader).not.toMatch(/"[^"]+\?"\s*:/);
     const serializedPromptInput = JSON.parse(promptMessage.slice(promptMessage.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
     expect(serializedPromptInput).toMatchObject({
       scope: "all",
       batch: { index: 1, total: 2 },
       index: "# fleet-memory\n\n## person\n",
     });
+
+    // 계약 헤더의 merge/update 예시 줄에서 <ref>/<id> 자리표시자만 치환해도 그대로 파서를 통과한다.
+    const contractMergeLine = contractHeader.split("\n").find((line) => line.startsWith('- {"op":"merge"'))!.slice(2);
+    const contractUpdateLine = contractHeader.split("\n").find((line) => line.startsWith('- {"op":"update"'))!.slice(2);
+    const literalContractOutput = JSON.stringify({
+      summary: "Contract literal examples",
+      actions: [
+        JSON.parse(contractMergeLine.replace('"<ref>"', '"lessons/ci/dup-a"').replace('"<ref>"', '"lessons/ci/dup-b"').replace('"<id>"', '"objective:obj-1"')),
+        JSON.parse(contractUpdateLine.replace('"<ref>"', '"theater/repo/stale-one"').replace('"<id>"', '"objective:obj-2"')),
+      ],
+    });
+    const parsedLiteralContract = parseAndValidateConsolidationOutput(
+      literalContractOutput,
+      [
+        { ref: "lessons/ci/dup-a", stale: false },
+        { ref: "lessons/ci/dup-b", stale: false },
+        { ref: "theater/repo/stale-one", stale: true },
+      ],
+      [
+        { locator: "obj-1", model: { id: "objective:obj-1", kind: "objective" as const, at: "2026-12-01T00:00:00.000Z", objectiveId: "obj-1", relatedRefs: ["lessons/ci/dup-a", "lessons/ci/dup-b"], excerpt: "CI" } },
+        { locator: "obj-2", model: { id: "objective:obj-2", kind: "objective" as const, at: "2026-12-02T00:00:00.000Z", objectiveId: "obj-2", relatedRefs: ["theater/repo/stale-one"], excerpt: "Layout" } },
+      ],
+    );
+    expect(parsedLiteralContract.actions.map((a) => a.op)).toEqual(["merge", "update"]);
     const candidates = [
       { ref: "lessons/ci/dup-a", stale: false },
       { ref: "lessons/ci/dup-b", stale: false },
