@@ -5,6 +5,48 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.340.0] - 2026-12-10
+
+### fleet-console
+
+#### Added
+- Instruct a Command Board card's Commodore right from the card with Quick send: send a ready-made preset in one click or type a short message, and stay on the board.
+- Add a dedicated right-hand goals panel in desktop Commodore conversations that separates automated progress updates and goal-scoped replies from the main human conversation while keeping decision-needed alerts in main chat.
+- Commodores in The World now wear Santa hats during snowy weather and return to their usual hats or default appearance when the snow clears.
+- Decorate The World's central plaza, commodore villages, and streetlamps with snow-only Christmas trees, glowing night string lights, door wreaths, snowmen, and gift boxes.
+
+#### Changed
+- Command Board objective cards now open in a centered two-column modal with smooth open and close animations, checklist progress bars, and an always-visible Commodore composer at the top of the activity column.
+- Size Commodore and Taskforce AI reply bubbles to their content and allow longer replies to fill more of the chat column, while keeping the scrollbar at the right edge and moving the right edge rail alongside the centered chat column across all chat width modes.
+- Refresh the Command Board surface and card front layout with clearer title hierarchy, compact metadata badges, always-readable Commodore labels, non-overlapping hover quick actions, and smooth motion across card hover, drag-and-drop, column counts, menus, archive, decision packets, and toasts.
+- Simplify conversation width to Default (wide) and Narrow, automatically holding Narrow while commander sessions are running without overwriting your saved width preference.
+- Always show usage percentages beside connected provider quota rings in the right context rail, and let you drag rings to reorder providers.
+- Blanket The World's dirt paths, grass tufts, flowerbeds, and distant hills in snow during snowy weather, and freeze the brook with ice-fishing holes while hiding ducks and lily pads until thawed.
+- Redesigned the Add Console dialog with a path picker when local managed consoles are available, a multi-line access link input that preserves your draft across accidental closes, and clearer cause-specific error messages.
+- Always keep the context rail visible across Console, Mobile, and The World drawers without toggle or collapse buttons.
+- Sweep all Commodore memories across every branch during consolidation without branch protection exclusions, deleting obsolete entries and merging duplicates directly without keeping archive snapshots.
+- Promoted Commodore avatars (Tori, Bori, Dori) once again shape how a Commodore replies, and switching to or from a promoted avatar applies in a fresh session starting on the next turn.
+- A Commodore's description is now loaded directly into its session prompt, and editing the description applies in a fresh session starting on the next turn.
+
+#### Fixed
+- Kept the browser preview card's status pill visible while the card is open so it no longer flickers between agent actions.
+- Match decision-request and action strips above the composer to the white composer surface in the light theme, and remove redundant header, wait-time, and routing boilerplate from expanded decision cards.
+- Fix Commodore memory consolidation failing on Antigravity models and rejecting valid JSON responses, and record redacted failure details in consolidation logs.
+- Non-promoted Commodores once again reply in a warm, friendly tone (polite haeyoche in Korean).
+- Pressing `Shift+Enter` in The World chat input now inserts a line break instead of sending immediately, and multiline messages stay broken into lines in the chat history.
+
+### fleet-desktop
+
+#### Changed
+- Show the active console in the app menu header and emblem badge, and add menu actions to manage the current console, return to this computer, or add a console or WSL console directly.
+- Redesigned the managed console details dialog with inline confirmation, live progress with elapsed time, build-tool prechecks with command copy, and unified status across the dialog, sidebar, and restart banner.
+- Redesigned the Windows WSL console addition flow with step progress, distribution list refresh, WSL 1 and root user notices, and the option to start a newly registered WSL console from the same dialog.
+
+### fleet-mobile
+
+#### Fixed
+- Keep scrolled lists, chat messages, and settings items from showing through behind the bottom tabs, message composer bar, search bar, and Android navigation bar across light and dark themes.
+
 ## [1.339.0] - 2026-12-10
 
 ### fleet-console
