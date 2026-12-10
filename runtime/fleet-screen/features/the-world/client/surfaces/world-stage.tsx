@@ -935,10 +935,89 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     setRoutineBoardCommodoreId(null);
   }, []);
 
-  const handleOpenTaskforceFromRoundtable = useCallback((taskforceId: string) => {
-    closeRoundtable();
-    openRoundtableMeeting(taskforceId);
+  const LANDING_DRAWER_BEAT_MS = 180;
+  const pendingDiveArrivalRef = useRef<{
+    readonly token: number;
+    readonly onImpact: () => void;
+    readonly onOpenDrawer: () => void;
+  } | null>(null);
+  const diveArrivalTokenRef = useRef(0);
+  const diveDrawerTimerRef = useRef<number | null>(null);
+  const clearPendingDiveArrival = useCallback(() => {
+    diveArrivalTokenRef.current += 1;
+    pendingDiveArrivalRef.current = null;
+    if (diveDrawerTimerRef.current !== null) {
+      window.clearTimeout(diveDrawerTimerRef.current);
+      diveDrawerTimerRef.current = null;
+    }
   }, []);
+
+  /**
+   * 사령관·지휘관 이동과 동일한 포물선 점프 착지 동선으로 원탁(단체방) 회의에 진입한다.
+   *
+   * - 거리 `> 3.5m`(또는 비행 중·`reducedMotion` 꺼짐): 기존 드로어·모달을 닫고 원탁 시점 지점으로
+   *   포물선 점프한 뒤 착지 임팩트 → `LANDING_DRAWER_BEAT_MS`(180ms) 후 원탁 드로어와 회의를 연다.
+   * - 거리 `≤ 3.5m`(이미 원탁 앞에 있어 다른 단체방으로 전환하는 경우 포함) 또는 `reducedMotion`:
+   *   재점프 없이 즉시 원탁 드로어를 열어 입력 포커스(#3071)를 유지한다.
+   */
+  const approachRoundtableAndArrive = useCallback((taskforceId: string): boolean => {
+    if (!taskforceId) return false;
+    preferredInteractRef.current = null;
+    clearPendingDiveArrival();
+    const snap = getWorldStoreSnapshot();
+    selectDistrict(null);
+    closeStandup();
+    closeDistrictContextMenu();
+    closeSkyQuickMenu();
+    closeQuestBoard();
+    closeWarRoom();
+    setStampBookOpen(false);
+    closeMailbox();
+    closeGazette();
+    closeAdmiralCustomizer();
+    closeRoundtable();
+    setRoutineBoardOpen(false);
+    setRoutineBoardCommodoreId(null);
+    setApprovalDrawerOpen(false);
+    setControlsGuideOpen(false);
+    setPondViewOpen(false);
+    if (snap.overviewMode) {
+      runtimeRef.current?.setLandingPreview(null);
+      setOverviewMode(false);
+    }
+    if (snap.photoMode) setPhotoMode(false);
+    if (snap.cinemaMode) setCinemaMode(false);
+    if (snap.sittingAtCampfire) setSittingAtCampfire(false);
+
+    const rt = runtimeRef.current;
+    if (rt) {
+      const startedDive = rt.approachRoundtable();
+      if (startedDive) {
+        closeActorInteraction();
+        playWarp();
+        const token = diveArrivalTokenRef.current + 1;
+        diveArrivalTokenRef.current = token;
+        pendingDiveArrivalRef.current = {
+          token,
+          onImpact: () => {
+            playDistrictSelect();
+          },
+          onOpenDrawer: () => {
+            openRoundtableMeeting(taskforceId);
+          },
+        };
+        return true;
+      }
+    }
+
+    playDistrictSelect();
+    openRoundtableMeeting(taskforceId);
+    return false;
+  }, [clearPendingDiveArrival]);
+
+  const handleOpenTaskforceFromRoundtable = useCallback((taskforceId: string) => {
+    approachRoundtableAndArrive(taskforceId);
+  }, [approachRoundtableAndArrive]);
 
   const handleCreateTaskforceFromRoundtable = useCallback(() => {
     closeRoundtable();
@@ -957,28 +1036,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }
           : {}),
         onCreated: (createdId) => {
-          openRoundtableMeeting(createdId);
+          approachRoundtableAndArrive(createdId);
         },
       });
     }
-  }, [deps, snapshot.villages]);
-
-  const LANDING_DRAWER_BEAT_MS = 180;
-  const pendingDiveArrivalRef = useRef<{
-    readonly token: number;
-    readonly onImpact: () => void;
-    readonly onOpenDrawer: () => void;
-  } | null>(null);
-  const diveArrivalTokenRef = useRef(0);
-  const diveDrawerTimerRef = useRef<number | null>(null);
-  const clearPendingDiveArrival = useCallback(() => {
-    diveArrivalTokenRef.current += 1;
-    pendingDiveArrivalRef.current = null;
-    if (diveDrawerTimerRef.current !== null) {
-      window.clearTimeout(diveDrawerTimerRef.current);
-      diveDrawerTimerRef.current = null;
-    }
-  }, []);
+  }, [approachRoundtableAndArrive, deps, snapshot.villages]);
 
   /**
    * 좌측 사이드바 사령관 클릭과 동일한 포물선 점프 착지 동선 공통 헬퍼.
@@ -3069,8 +3131,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (getWorldStoreSnapshot().sittingAtCampfire) setSittingAtCampfire(false);
 
     if (req.kind === "taskforce" && req.taskforceId) {
-      playDistrictSelect();
-      openRoundtableMeeting(req.taskforceId);
+      approachRoundtableAndArrive(req.taskforceId);
       return;
     }
 
@@ -3154,7 +3215,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       triggerArrivalReaction();
       openArrivalDrawer();
     }
-  }, [clearPendingDiveArrival, deps, store.lifecycle, store.sidebarFocusRequest]);
+  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, store.lifecycle, store.sidebarFocusRequest]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
@@ -4060,10 +4121,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           }
         : {}),
       onCreated: (createdId) => {
-        openRoundtableMeeting(createdId);
+        approachRoundtableAndArrive(createdId);
       },
     });
-  }, [deps, snapshot.villages]);
+  }, [approachRoundtableAndArrive, deps, snapshot.villages]);
 
   const handleOpenCoOwnerRoundtableFromWarRoom = useCallback((sharedTheater: WorldUniqueTheaterEntry) => {
     closeWarRoom();
