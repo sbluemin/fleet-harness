@@ -200,6 +200,22 @@ export function AddHostDialog({
     }
   }, [failures, error]);
 
+  // `field-sizing: content` 미지원 브라우저(Safari·Firefox 등)에서는 입력 길이에 맞춰 높이를 보정한다.
+  // CSS min-height(3줄)~max-height(8줄)가 상하한을 지킨다.
+  useLayoutEffect(() => {
+    if (step !== "link") return;
+    const el = inputRef.current;
+    if (!el) return;
+    if (typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("field-sizing", "content")) {
+      return;
+    }
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      const borderY = Math.max(0, el.offsetHeight - el.clientHeight);
+      el.style.height = `${el.scrollHeight + borderY}px`;
+    }
+  }, [link, step]);
+
   const updateLink = (next: string) => {
     const sanitized = stripLineBreaks(next);
     draftAccessLink = sanitized;

@@ -1035,7 +1035,8 @@
 .add-host-field textarea {
   width: 100%;
   min-width: 0;
-  min-height: 64px;
+  min-height: calc(3 * 1.5em + 2 * var(--space-2) + 2px);
+  max-height: calc(8 * 1.5em + 2 * var(--space-2) + 2px);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--surface-rim-strong);
   border-radius: var(--radius-xs);
@@ -1044,6 +1045,8 @@
   font-family: var(--font-code);
   font-size: var(--font-code-size);
   line-height: 1.5;
+  field-sizing: content;
+  overflow-y: auto;
   resize: none;
   word-break: break-all;
   transition:

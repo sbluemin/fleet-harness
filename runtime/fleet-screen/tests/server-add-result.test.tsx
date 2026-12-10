@@ -461,10 +461,14 @@ describe("AddHostDialog path choice, link errors, reserved alert slot, and draft
     await flushUi();
     expect(getAlert().textContent).toBe(screenKo["screen.addError.linkTruncated"]);
 
-    // 3) Unreachable console
+    // 3) Unreachable console + auto-grow textarea fallback for long links (L-F11)
     nextResult = { ok: false, reason: "unreachable" };
-    const longLink = "fleet://join?code=" + "a1B2c3D4".repeat(12);
-    act(() => { setTextareaValue(getTextarea(), longLink); });
+    const longLink = "fleet://join?code=" + "a1B2c3D4".repeat(31);
+    const textarea = getTextarea();
+    expect(textarea.rows).toBe(3);
+    Object.defineProperty(textarea, "scrollHeight", { configurable: true, value: 114 });
+    act(() => { setTextareaValue(textarea, longLink); });
+    expect(textarea.style.height).toBe("114px");
     await act(async () => { submitEnter(); });
     await flushUi();
     expect(getAlert().textContent).toBe(screenKo["screen.addError.unreachable"]);
