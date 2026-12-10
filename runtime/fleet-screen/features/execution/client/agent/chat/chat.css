@@ -3913,11 +3913,8 @@
 [data-mobile-surface] .agent-chat-member-foot::before {
   content: "";
   position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0;
   z-index: -1;
-  height: calc(var(--m-safe-bottom, 0px) + 92px);
   pointer-events: none;
   background: var(--m-fade-up, var(--m-bg));
 }
@@ -3933,11 +3930,8 @@
 [data-mobile-surface] .agent-chat-composer::before {
   content: "";
   position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0;
   z-index: -1;
-  height: calc(var(--m-safe-bottom, 0px) + 92px);
   pointer-events: none;
   background: var(--m-fade-up, var(--m-bg));
 }

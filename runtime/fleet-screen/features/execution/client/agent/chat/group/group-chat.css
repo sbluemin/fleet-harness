@@ -1413,7 +1413,9 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 진행 줄과 입력창은 대화 위에 떠 있는 독이다 — 면 대신 아래(바탕색)에서 위(투명)로 옅어지는 페이드가 경계를 대신한다. 진행 줄이 말하는 동안에는
    알약 면으로 받쳐 지나가는 말풍선 위에서도 도구·작업 상태가 또렷이 읽힌다. */
 :root[data-view-mode="mobile"] .group-chat-dock { position: relative; z-index: 1; display: flex; flex: none; flex-direction: column; padding-bottom: var(--m-safe-bottom, 0px); background: transparent; }
-:root[data-view-mode="mobile"] .group-chat-dock::before { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: -1; height: calc(var(--m-safe-bottom, 0px) + 92px); pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-dock::before { content: ""; position: absolute; inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0; z-index: -1; pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-dock:has(> .group-chat-working.is-empty)::before,
+:root[data-view-mode="mobile"] .group-chat[data-reading] .group-chat-dock:not(:focus-within):has(> :is(.group-chat-working, .conversation-composer-top:not(.has-decision)))::before { top: calc(36px - var(--m-bottom-fade-tail, 28px)); }
 :root[data-view-mode="mobile"] .group-composer-wrap { padding: 4px 16px 10px; }
 /* 원장 틀 — 폰 배치에서 머리 카드(「…의 원장 · 읽기 전용」 · 「대화로 돌아가기」)는 상단 막대 바로 아래에 떠 있는 카드다. 원장 본문(그 Objective 의
    채팅 면은 틀 전체를 채운다)은 막대와 카드 뒤로 흐르고, 본문 안의 막대 몫(--m-chrome-top)을 「막대 + 간격 + 카드 높이」로 바꿔 첫 줄이 카드에
@@ -1510,7 +1512,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-relay-box { padding-right: 20px; }
 :root[data-view-mode="mobile"] .group-relay-bubble.group-chat-bubble { max-width: 100%; padding: 12px 16px; }
 :root[data-view-mode="mobile"] .group-relay-foot { position: relative; z-index: 1; padding: 12px 16px calc(12px + var(--m-safe-bottom, 0px)); background: transparent; }
-:root[data-view-mode="mobile"] .group-relay-foot::before { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: -1; height: calc(var(--m-safe-bottom, 0px) + 92px); pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-relay-foot::before { content: ""; position: absolute; inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0; z-index: -1; pointer-events: none; background: var(--m-fade-up, var(--m-bg)); }
 :root[data-view-mode="mobile"] .group-relay-close { height: 48px; padding: 0 24px; border: 1px solid var(--m-hairline-strong); background-color: var(--m-surface); box-shadow: var(--m-shadow); color: var(--m-text); font-size: var(--m-fs-list); }
 :root[data-view-mode="mobile"] .group-relay-close:is(:hover, :active) { background-image: linear-gradient(var(--m-selected), var(--m-selected)); }
 :root[data-view-mode="mobile"] .group-relay-pill { gap: 8px; max-width: 100%; }

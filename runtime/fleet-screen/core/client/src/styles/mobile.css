@@ -18,11 +18,45 @@
   background: var(--m-bg);
 }
 
-/* 탭은 레이아웃 행이 아니다. 뒤로 흐르는 스크롤과 입력 독에만 마지막 줄을 꺼낼 여백을 준다. */
+/* Keep the system navigation bar inset opaque across all mobile screens (including
+   screens without primary tabs or bottom docks) while staying below sheets/drawers. */
+.mobile-frame::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 2;
+  height: var(--m-system-bottom);
+  pointer-events: none;
+  background: var(--m-bg);
+}
+
+/* 탭은 레이아웃 행이 아니다. 뒤로 흐르는 스크롤과 입력 독에만 마지막 줄을 꺼낼 여백을 준다.
+   아이콘 줄과 시스템 내비 바 구간은 바탕색 100%로 덮어 띠 잘림과 아이콘 뒤 겹침을 막고,
+   독이 없는 화면(홈 등)에서만 탭 위로 짧은 페이드 꼬리를 올린다. */
 .mobile-primary-nav {
-  position: absolute; inset: auto var(--m-safe-right) var(--m-system-bottom) var(--m-safe-left); z-index: 2;
-  display: flex; justify-content: space-around; align-items: center; height: 54px;
-  background: linear-gradient(to top, var(--m-bg), transparent); pointer-events: none;
+  position: absolute; inset: auto 0 0 0; z-index: 2;
+  display: flex; justify-content: space-around; align-items: center;
+  box-sizing: border-box;
+  height: calc(54px + var(--m-system-bottom));
+  padding: 0 var(--m-safe-right) var(--m-system-bottom) var(--m-safe-left);
+  background: var(--m-bg); pointer-events: none;
+}
+.mobile-primary-nav::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100% 0;
+  height: var(--m-bottom-fade-tail, 28px);
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    var(--m-bg) 0,
+    color-mix(in srgb, var(--m-bg) 72%, transparent) 32%,
+    color-mix(in srgb, var(--m-bg) 26%, transparent) 68%,
+    transparent 100%
+  );
+}
+.mobile-shell:has(.group-chat-dock, .mobile-tools-search-dock, .objectives-cm-dock, .agent-chat-composer, .agent-chat-member-foot, .group-relay-foot) > .mobile-primary-nav::before {
+  display: none;
 }
 .mobile-primary-nav button { display: grid; place-items: center; width: 64px; height: 44px; padding: 0; color: var(--m-text-nav); background: none; border: 0; border-radius: var(--radius-pill); pointer-events: auto; }
 .mobile-primary-nav button[aria-current="page"] { color: var(--m-text); background: var(--m-surface); }
@@ -30,7 +64,7 @@
 .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-primary-nav { display: none; }
 .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
 @media (orientation: landscape) and (max-height: 520px) {
-  .mobile-primary-nav { height: 44px; }
+  .mobile-primary-nav { height: calc(44px + var(--m-system-bottom)); }
   .mobile-shell:has(> .mobile-primary-nav) > .mobile-shell-content { --m-nav-space: 44px; }
   .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
 }
@@ -81,12 +115,13 @@
   --m-toast-bottom: calc(150px + var(--m-safe-bottom, 0px));
 }
 
-/* 떠 있는 줄의 가장자리 페이드 — 상태바~헤더 알약, 입력창~홈 막대까지 점진적으로 옅어지는 그라데이션이다.
-   두꺼운 단색 띠(100%)를 치지 않으면서도 진한 말풍선 위 상태바 시계·아이콘이 읽히고, 본문은 그 뒤로 흐른다.
+/* 떠 있는 줄의 가장자리 페이드 — 위쪽은 상태바~헤더 알약까지 점진적으로 옅어지고,
+   아래쪽 독(::before)은 독 상단 위 --m-bottom-fade-tail 구간에서 짧게 흐린 뒤 독과 하단 탭·시스템 내비 바까지 바탕색 100%로 이어진다.
    :root에 두어 document.body 포털 화면에서도 같은 값이다. */
 :root[data-view-mode="mobile"] {
   --m-fade-down: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 80%, transparent) 0, color-mix(in srgb, var(--m-bg) 52%, transparent) 30px, color-mix(in srgb, var(--m-bg) 20%, transparent) 58px, transparent 84px);
-  --m-fade-up: linear-gradient(to top, color-mix(in srgb, var(--m-bg) 88%, transparent) 0, color-mix(in srgb, var(--m-bg) 76%, transparent) var(--m-safe-bottom, 0px), color-mix(in srgb, var(--m-bg) 44%, transparent) calc(var(--m-safe-bottom, 0px) + 34px), color-mix(in srgb, var(--m-bg) 14%, transparent) calc(var(--m-safe-bottom, 0px) + 64px), transparent calc(var(--m-safe-bottom, 0px) + 92px));
+  --m-bottom-fade-tail: 28px;
+  --m-fade-up: linear-gradient(to bottom, transparent 0, color-mix(in srgb, var(--m-bg) 26%, transparent) 12px, color-mix(in srgb, var(--m-bg) 72%, transparent) 26px, var(--m-bg) 40px);
   --m-fade-top: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) var(--m-safe-top, 0px), color-mix(in srgb, var(--m-bg) 52%, transparent) calc(var(--m-safe-top, 0px) + 30px), color-mix(in srgb, var(--m-bg) 20%, transparent) calc(var(--m-safe-top, 0px) + 58px), transparent calc(var(--m-safe-top, 0px) + 84px));
 }
 .m-edge-top { background: var(--m-fade-down, var(--m-bg)); }
@@ -1606,13 +1641,6 @@ html[data-view-mode="mobile"] .app-toast-action {
 .mobile-console-spinner.is-small { width: 12px; height: 12px; border-width: 1.5px; }
 @keyframes mobile-console-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .mobile-console-spinner { animation: none; } }
-/* 홈 아래 떠 있는 줄 — 왼쪽 바로가기 단추와 검색 입력(누르면 검색 화면). 목록은 그 높이만큼 아래를 비운다. */
-.mobile-home .mobile-conv-scroll { padding-bottom: calc(88px + var(--m-safe-bottom, 0px)); }
-.mobile-home-dock { position: absolute; right: 0; bottom: 0; left: 0; z-index: 1; display: flex; align-items: center; gap: 10px; padding: 18px 14px calc(14px + var(--m-safe-bottom, 0px)); pointer-events: none; background: transparent; }
-.mobile-home-dock::before { content: ""; position: absolute; right: 0; bottom: 0; left: 0; z-index: -1; height: calc(var(--m-safe-bottom, 0px) + 92px); pointer-events: none; background: var(--m-fade-up); }
-.mobile-home-dock > * { pointer-events: auto; }
-.mobile-home-search { position: relative; font: inherit; text-align: left; --pr-r: var(--radius-pill); }
-.mobile-home-search span { flex: 1; min-width: 0; color: var(--m-text-faint); font-size: var(--m-fs-list); }
 /* 사령관 화면 「지휘관 세션」 탭 — 세션 행은 홈의 대화 행 문법 그대로다. */
 .mobile-commodore-sessions { padding-bottom: 24px; }
 .mobile-commodore-sessions-foot { display: flex; justify-content: center; padding: 18px 20px 8px; }

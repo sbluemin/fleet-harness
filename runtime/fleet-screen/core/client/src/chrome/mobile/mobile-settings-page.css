@@ -245,8 +245,17 @@
   inset: auto 0 0 0;
   z-index: 3;
   padding: 16px 14px calc(12px + var(--m-safe-bottom, 0px));
-  background: var(--m-fade-up, linear-gradient(to top, var(--m-bg) 62%, transparent));
+  background: transparent;
   pointer-events: none;
+}
+
+.mobile-settings-search-dock::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--m-bottom-fade-tail, 28px)) 0 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--m-fade-up, var(--m-bg));
 }
 
 .mobile-settings-search-pill {
