@@ -9,11 +9,9 @@ import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRunti
 import type { createHostCapabilities } from "../../integration/feature-capabilities.js";
 
 import { useT } from "../../i18n/index.js";
-import { useObjectiveArchive } from "../../integration/objective-archive.js";
 import { selectNestedBody, focusObjective } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
-import { openConsoleArchive } from "../../../../../features/settings/client/settings-door.js";
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardEnabled, useCommandBoardSettingKnown } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
@@ -212,21 +210,11 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
 function MobileCommandBoardScreen({ commodoreId }: { readonly commodoreId: string | null }) {
   const t = useT();
   const state = useConsoleState();
-  const archive = useObjectiveArchive();
   useClaimMobileBar({
     variant: "centered",
     title: t("commandBoard.title"),
     leading: "back",
     onBack: () => setMobileDestination({ kind: "home" }),
-    actions: [{
-      id: "archive",
-      icon: <MobileIcon name="archive" />,
-      label: archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty"),
-      run: () => {
-        setMobileReturnDestination(commodoreId ? { kind: "command-board", commodoreId } : { kind: "command-board" });
-        openConsoleArchive();
-      },
-    }],
   });
   return (
     <MobileCommandBoard
