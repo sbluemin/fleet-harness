@@ -10,6 +10,11 @@ import {
   commodoreConversationEntries,
   failureWord,
 } from "../client/commodore-chat.js";
+import {
+  computeObjectiveUnread,
+  projectCommodoreObjectiveSplit,
+  resolveCommodoreLiveAttribution,
+} from "../client/commodore-objective-timeline.js";
 import { getT } from "../client/i18n/index.js";
 import { buildDispatchTimeline } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
 
@@ -467,5 +472,125 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     const newRead = toolDetailsOf(commodoreChatEntries(t, "c1", buildReads(true), [], undefined, index));
     expect(newRead).toEqual(oldRead);
     expect(newRead.map((item) => item.detail)).toEqual([t("commodore.readAction.list"), t("commodore.readAction.read"), t("commodore.readAction.evidence"), "search"]);
+  });
+});
+
+describe("commodore objective panel turn separation (Stage 1 retroactive + Stage 2 metadata)", () => {
+  it("separates wake and panel-input turns into objective timelines, emits decision-only main alerts, and preserves main mentions & multi-objective cross-links", () => {
+    const t = getT("ko");
+    const objectives = [
+      { id: "o1", title: "결제 재시도 정책 정리", done: null, removed: null, commenced: true, running: true, awaitingReview: true, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
+      { id: "o2", title: "문서 역링크 점검", done: null, removed: null, commenced: true, running: true, awaitingReview: false, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
+      { id: "o3", title: "설정 화면 다국어 누락", done: null, removed: null, commenced: true, running: true, awaitingReview: false, awaitingHandoff: false, stopped: false, planning: false, decisions: [], actions: [], consults: [] },
+    ] as unknown as Parameters<typeof commodoreConversationEntries>[4];
+
+    const transcript: CommodoreTranscriptEntry[] = [
+      // 1) 사람 메인 대화 + [@목표] 언급 (메인 유지 + o2에 참조 1줄)
+      { seq: 1, at: 1_000, kind: "message", text: "\uFFFC 남은 고아 문서는 다음 주로 미뤄도 돼", references: [{ id: "o2", title: "문서 역링크 점검" }] },
+      { seq: 2, at: 1_050, kind: "wake", reasons: ["message"] },
+      { seq: 3, at: 1_100, kind: "text", text: "알겠어, 지휘관에게 그렇게 넘길게." },
+      { seq: 4, at: 1_150, kind: "result", outcome: "ok" },
+      // 2) 1단계 소급 단순 진행 깨움(settled:1) — 메인 알림 없음, o2 타임라인 + 안 읽음 점만
+      { seq: 5, at: 2_000, kind: "wake", reasons: ["settled:1"] },
+      { seq: 6, at: 2_010, kind: "wake-scope", woke: [{ id: "o2", codes: ["settled"] }] },
+      { seq: 7, at: 2_050, kind: "tool", name: "objective_run", ok: true, action: "commence", objectiveId: "o2", title: "문서 역링크 점검" },
+      { seq: 8, at: 2_100, kind: "text", text: "첫 미션이 끝났어. 깨진 링크 6건을 고쳤어." },
+      { seq: 9, at: 2_150, kind: "result", outcome: "ok" },
+      // 3) 1단계 소급 결정 필요 깨움(review:2 + hand_to_person) — 메인 1줄 알림 + o1 확인 필요 배지
+      { seq: 10, at: 3_000, kind: "wake", reasons: ["review:2"] },
+      { seq: 11, at: 3_010, kind: "wake-scope", woke: [{ id: "o1", codes: ["review"] }] },
+      { seq: 12, at: 3_050, kind: "tool", name: "objective_review", ok: true, action: "hand_to_person", objectiveId: "o1", summary: "기준 2건 승인 여부를 골라 주세요" },
+      { seq: 13, at: 3_100, kind: "text", text: "남은 기준 두 개는 네가 정해 줘야 해." },
+      { seq: 14, at: 3_150, kind: "result", outcome: "ok" },
+      // 4) 다중 목표 동시 깨움(단일 threadObjectiveId 없음) — o1·o3 양쪽 표시 + 상호 링크
+      { seq: 15, at: 4_000, kind: "wake", reasons: ["status:2"], source: "wake" },
+      { seq: 16, at: 4_010, kind: "wake-scope", woke: [{ id: "o1", codes: ["status"] }, { id: "o3", codes: ["status"] }], source: "wake" },
+      { seq: 17, at: 4_100, kind: "text", text: "두 목표가 같은 설정 저장소를 써서 순서를 맞췄어.", source: "wake" },
+      { seq: 18, at: 4_150, kind: "result", outcome: "ok", source: "wake" },
+      // 5) 2단계 목표 패널 입력 턴(threadObjectiveId: o1) — 메인에서 제외, o1 타임라인 귀속
+      { seq: 19, at: 5_000, kind: "message", text: "최대 재시도는 3회로 가자", threadObjectiveId: "o1" },
+      { seq: 20, at: 5_050, kind: "wake", reasons: ["message"], turnId: "t-panel-1", source: "human", threadObjectiveId: "o1" },
+      { seq: 21, at: 5_100, kind: "text", text: "최대 3회로 지휘관에게 넘겼어.", turnId: "t-panel-1", source: "human", threadObjectiveId: "o1" },
+      { seq: 22, at: 5_150, kind: "result", outcome: "ok", turnId: "t-panel-1", source: "human", threadObjectiveId: "o1" },
+      // 6) 혼합 턴(source: mixed) — 메인에 유지
+      { seq: 23, at: 6_000, kind: "message", text: "전체 진행 요약해 줘" },
+      { seq: 24, at: 6_050, kind: "wake", reasons: ["message", "settled:1"], turnId: "t-mix-1", source: "mixed" },
+      { seq: 25, at: 6_100, kind: "text", text: "세 목표 모두 순조롭게 돌고 있어.", turnId: "t-mix-1", source: "mixed" },
+      { seq: 26, at: 6_150, kind: "result", outcome: "ok", turnId: "t-mix-1", source: "mixed" },
+    ];
+
+    const split = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId: "c1",
+      entries: transcript,
+      live: [],
+      objectives,
+      name: "도리",
+    });
+
+    // 메인에는 사람 메시지 2건(c1, c23), 사람/혼합 답 2건(c3, c25), 결정 필요 1줄 알림 1건(alert:10)만 남는다.
+    expect(split.mainEntries.map((entry) => `${entry.kind}:${entry.id}`)).toEqual([
+      "message:c1",
+      "message:c3",
+      "objective-alert:alert:10",
+      "message:c23",
+      "message:c25",
+    ]);
+    // 메인 알림은 review:2 1건만 생성되며 원시 코드('review:2')가 노출되지 않는다.
+    const alert = split.mainEntries.find((entry) => entry.kind === "objective-alert");
+    expect(alert && alert.kind === "objective-alert" ? { title: alert.title, summary: alert.summary, seen: alert.seen } : null).toEqual({
+      title: "결제 재시도 정책 정리",
+      summary: "기준 2건 승인 여부를 골라 주세요",
+      seen: false,
+    });
+
+    // o2: 메인 언급 참조 1줄 + settled 진행 보고 + DispatchFlow용 boardAction
+    const o2 = split.byObjective.get("o2")!;
+    expect(o2.items.some((item) => item.kind === "main-ref" && item.seq === 1)).toBe(true);
+    expect(o2.items.some((item) => item.kind === "reply" && item.seq === 8 && item.needsDecision === false)).toBe(true);
+    expect(o2.boardActions.map((entry) => entry.id)).toEqual(["c7"]);
+    expect(computeObjectiveUnread(o2, 0, false)).toEqual({ decisionCount: 0, hasProgressUpdate: true });
+
+    // o1: review 결정 필요 보고 + 다중 깨움 상호 링크(o3) + 패널 입력(c19) 및 답(c21)
+    const o1 = split.byObjective.get("o1")!;
+    expect(o1.items.some((item) => item.kind === "reply" && item.seq === 13 && item.needsDecision === true)).toBe(true);
+    expect(o1.items.some((item) => item.kind === "cross-link" && item.targetObjectiveId === "o3")).toBe(true);
+    expect(o1.items.some((item) => item.kind === "human" && item.seq === 19)).toBe(true);
+    expect(o1.items.some((item) => item.kind === "reply" && item.seq === 21)).toBe(true);
+    expect(o1.boardActions.map((entry) => entry.id)).toEqual(["c12"]);
+    expect(computeObjectiveUnread(o1, 0, false)).toEqual({ decisionCount: 1, hasProgressUpdate: true });
+
+    // o1 읽음 기준선을 올리면 안 읽음 배지와 메인 알림 seen이 함께 해제된다.
+    const readSplit = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId: "c1",
+      entries: transcript,
+      live: [],
+      objectives,
+      name: "도리",
+      readWatermarks: new Map([["o1", o1.maxSeq]]),
+    });
+    expect(computeObjectiveUnread(readSplit.byObjective.get("o1"), o1.maxSeq, false)).toEqual({ decisionCount: 0, hasProgressUpdate: false });
+    const seenAlert = readSplit.mainEntries.find((entry) => entry.kind === "objective-alert");
+    expect(seenAlert && seenAlert.kind === "objective-alert" ? seenAlert.seen : false).toBe(true);
+
+    // o3: 다중 깨움 상호 링크(o1) 보유
+    const o3 = split.byObjective.get("o3")!;
+    expect(o3.items.some((item) => item.kind === "cross-link" && item.targetObjectiveId === "o1")).toBe(true);
+
+    // 라이브 귀속: 목표 패널/깨움 턴 스트리밍은 목표로, 혼합/메인 턴 스트리밍은 메인으로 귀속한다.
+    const liveToObjective = resolveCommodoreLiveAttribution(
+      [{ seq: 30, at: 7_000, kind: "wake", reasons: ["message"], turnId: "t-live-1", source: "human", threadObjectiveId: "o1" }],
+      [{ kind: "text-delta", text: "진행 중...", turnId: "t-live-1", source: "human", threadObjectiveId: "o1" }],
+      { turnId: "t-live-1", source: "human", threadObjectiveId: "o1" },
+    );
+    expect(liveToObjective).toEqual({ target: "objectives", objectiveIds: ["o1"], streamingText: "진행 중...", streamingTool: null });
+
+    const liveToMain = resolveCommodoreLiveAttribution(
+      [{ seq: 31, at: 7_100, kind: "wake", reasons: ["message"], turnId: "t-live-2", source: "mixed" }],
+      [{ kind: "text-delta", text: "메인 답...", turnId: "t-live-2", source: "mixed" }],
+      { turnId: "t-live-2", source: "mixed" },
+    );
+    expect(liveToMain).toEqual({ target: "main", objectiveIds: [], streamingText: "메인 답...", streamingTool: null });
   });
 });

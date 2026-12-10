@@ -50,6 +50,10 @@ export interface ConversationSurfaceDescriptor {
   /** `avatar`(와 머리의 다른 값)가 읽는 플러그인 상태가 바뀌면 깨운다 — 호스트가 머리 pill·오른쪽 패널 머리를 다시 그린다. */
   readonly subscribe?: (listener: () => void) => () => void;
   readonly render: (ctx: ConversationSurfaceContext) => ReactNode;
+  /** 대화 칸 오른쪽에 붙는 표면 소유 보조 패널(예: 사령관 목표 패널). 호스트가 채팅 → 카드레일 → 패널 순으로 배치한다. */
+  readonly sidePanel?: (ctx: ConversationSurfaceContext) => ReactNode;
+  /** 보조 패널이 현재 열림 상태인가(좁은 창 사이드바 자동 축소 판정에 사용). */
+  readonly sidePanelOpen?: (ctx: ConversationSurfaceContext) => boolean;
   /**
    * 머리 pill 바로 오른쪽 단추 묶음(Objective 대화의 pill 단추 묶음과 같은 자리·같은 캡슐)에 설 이 대화의 동작. 호스트가 자리와 면을
    * 진다 — 그 줄은 Desktop 에서 창을 끄는 자리라, 본문이 맨 위 줄에 단추를 띄우면 pill 밖에서는 눌리지 않는다. 없거나 null 이면 묶음이 서지 않는다.

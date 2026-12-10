@@ -390,6 +390,31 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-chip.is-extra[aria-pressed="true"] {
   color: var(--text-primary);
 }
+.context-rail-chip.is-extra[aria-pressed="true"],
+.context-rail-chip.is-extra[aria-pressed="true"]:hover,
+.context-rail-chip.is-extra[aria-pressed="true"]:focus-visible {
+  border-color: var(--context-rail-accent);
+  color: var(--context-rail-accent);
+}
+.context-rail-extra-badge {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--conversation-surface, var(--canvas-abyss));
+  background: var(--warn);
+  color: var(--ink-abyss);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
 .context-rail-extra-icon {
   display: grid;
   place-items: center;

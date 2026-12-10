@@ -18,6 +18,12 @@ import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
 import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "./commodore-chat-width.js";
+import { CommodoreObjectivePanel } from "./commodore-objective-panel.js";
+import {
+  hasActiveCommanderSession,
+  isObjectivePanelDockedOpen,
+  subscribeObjectivePanel,
+} from "./commodore-objective-panel-store.js";
 import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
@@ -506,7 +512,10 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
-  const chatWidth = useCommodoreChatWidth();
+  const board = useObjectiveTheater(commodoreId);
+  const storedChatWidth = useCommodoreChatWidth();
+  const hasActiveSession = !readOnly && hasActiveCommanderSession(board.objectives);
+  const chatWidth = readOnly ? undefined : (hasActiveSession ? "narrow" : storedChatWidth);
   const mapScreen = mapMode === "map" && view ? (
     <CommodoreMapScreen
       t={t}
@@ -539,7 +548,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       inlineWorking={!readOnly}
       composerTopEntries={!readOnly}
       composerSettings={!readOnly}
-      chatWidth={readOnly ? undefined : chatWidth}
+      chatWidth={chatWidth}
+      separateObjectives={!readOnly}
       ledgerOpen={ledgerOpen}
       onLedgerOpenChange={setLedgerOpen}
       failure={failure}
@@ -558,6 +568,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
 /** 머리 pill 안의 기록 비우기와 대화 폭 글리프 — 사령관 원장은 구성원 턴 접기 없이 서며, 실패는 가운데 본문의 실패 줄이 말한다. */
 export function CommodoreConversationActions({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
   const t = getT(language);
+  const board = useObjectiveTheater(commodoreId);
+  const locked = hasActiveCommanderSession(board.objectives);
   return (
     <>
       <CommodoreClearButton
@@ -567,7 +579,7 @@ export function CommodoreConversationActions({ commodoreId, language }: { readon
         onFail={(error) => setConversationFailure(commodoreId, actionFailureWord(t, error))}
         onClear={() => setConversationFailure(commodoreId, null)}
       />
-      <CommodoreChatWidthButton t={t} />
+      <CommodoreChatWidthButton t={t} locked={locked} />
     </>
   );
 }
@@ -633,9 +645,10 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   subscribe: (listener) => {
     const offCommodore = subscribeCommodore(listener);
     const offBoard = subscribeObjective(listener);
-    // 지도 모드 전환도 머리·프로필 다시 그리기가 알아야 한다 — subtitle·actions와 같은 경로.
+    // 지도 모드 전환과 목표 패널 토글도 머리·스테이지 다시 그리기가 알아야 한다.
     const offMapMode = subscribeCommodoreMapMode(listener);
-    return () => { offCommodore(); offBoard(); offMapMode(); };
+    const offObjectivePanel = subscribeObjectivePanel(listener);
+    return () => { offCommodore(); offBoard(); offMapMode(); offObjectivePanel(); };
   },
   // 사령관 세션은 이 scope 로 Session 브라우저를 얻는다(Console 사령관 feature의 tools.browser). 호스트가 지구본·카드·칸을 그린다.
   sessionBrowser: (ctx) => {
@@ -660,6 +673,16 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   render: (ctx) => {
     const params = readParams(ctx.params);
     return params ? <CommodoreConversationBody commodoreId={params.commodoreId} theaterId={params.theaterId} readOnly={params.readOnly} startMap={params.map} language={ctx.language} onBack={ctx.close} /> : null;
+  },
+  sidePanel: (ctx) => {
+    const params = readParams(ctx.params);
+    if (!params || params.readOnly || readCommodoreMapMode(params.commodoreId) === "map") return null;
+    return <CommodoreObjectivePanel commodoreId={params.commodoreId} theaterId={params.theaterId} language={ctx.language} />;
+  },
+  sidePanelOpen: (ctx) => {
+    const params = readParams(ctx.params);
+    if (!params || params.readOnly || readCommodoreMapMode(params.commodoreId) === "map") return false;
+    return isObjectivePanelDockedOpen(params.commodoreId, hasActiveCommanderSession(readTheater(params.commodoreId).objectives));
   },
   // 소유 사령관의 도구 문맥과 대화 탐색 목록을 함께 쓴다.
   commodoreId: (ctx) => {

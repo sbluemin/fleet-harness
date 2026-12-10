@@ -151,6 +151,8 @@ export function estimateVirtualItemHeight(item: GroupConversationItem, options: 
         case "note":
         case "session-error":
           return 28 + timeExtra;
+        case "objective-alert":
+          return 40 + timeExtra;
         case "decision-answer":
           return 88 + entry.answers.length * 44 + timeExtra;
       }

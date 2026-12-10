@@ -72,6 +72,12 @@ export interface ContextRailExtraItem {
   readonly value: string;
   /** 진행 중·활성 등 은은한 상태 점. */
   readonly dot?: boolean;
+  /** 확인 필요 등 강조 숫자 배지(0 초과일 때 점 대신 숫자 배지로 표시). */
+  readonly badge?: number;
+  /** 직접 패널 토글 칩으로 동작할 때의 활성 상태(`aria-pressed`). */
+  readonly pressed?: boolean;
+  /** 직접 클릭 핸들러 — 제공하면 좌향 플라이아웃 대신 이 동작을 실행한다. */
+  readonly onPress?: () => void;
   /** 첫 보조 칩 앞에서 보이는 세션 묶음과 가로선으로 나눈다. */
   readonly separateFromSessions?: boolean;
   /** 호버·키보드 포커스 시 왼쪽에 뜨는 미리보기 말풍선. */

@@ -1,0 +1,856 @@
+import type { Translate } from "@fleet-console/i18n";
+import { referencePlainText } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type {
+  CommodoreAsk,
+  CommodoreLiveEvent,
+  CommodoreRunTurn,
+  CommodoreTranscriptEntry,
+  CommodoreTurnSource,
+} from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { AgentConversationEntry } from "../../execution/shared/chat-renderer.js";
+import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
+import {
+  answeredText,
+  askMarkdown,
+  commodoreBoardActionFromTool,
+  commodoreConversationEntries,
+  commodoreConversationLiveEntries,
+  isCreatedCommodoreTool,
+  objectiveTarget,
+  plainFirstLine,
+  type CommodoreObjectiveIndex,
+} from "./commodore-chat.js";
+import type { CommodoreMessageKey } from "./i18n/index.js";
+
+type T = Translate<CommodoreMessageKey>;
+
+/** 메인 채팅에 1줄 '결정 필요' 알림을 남기는 깨움/범위 코드. */
+export const DECISION_WAKE_CODES: ReadonlySet<string> = new Set([
+  "review",
+  "criteria",
+  "stalled",
+  "resume-failed",
+  "member-failed",
+  "followup-failed",
+]);
+
+/** 1단계 소급 복원에서 사람 기원으로 판정하는 이유 코드. */
+const HUMAN_TRIGGER_CODES: ReadonlySet<string> = new Set([
+  "message",
+  "answered",
+  "returned",
+  "retry",
+]);
+
+/** 1단계 소급 복원에서 세션 수명주기 보조 토큰(독립 깨움 사유로 보지 않음). */
+const LIFECYCLE_TOKENS: ReadonlySet<string> = new Set([
+  "rotated",
+  "restart",
+  "started",
+]);
+
+function reasonBaseCode(token: string): string {
+  const idx = token.indexOf(":");
+  return idx >= 0 ? token.slice(0, idx) : token;
+}
+
+export type ObjectivePanelTimelineItem =
+  | {
+      readonly kind: "time";
+      readonly id: string;
+      readonly at: number;
+    }
+  | {
+      readonly kind: "reply";
+      readonly id: string;
+      readonly seq: number;
+      readonly at: number;
+      readonly text: string;
+      readonly needsDecision: boolean;
+    }
+  | {
+      readonly kind: "human";
+      readonly id: string;
+      readonly seq: number;
+      readonly at: number;
+      readonly text: string;
+    }
+  | {
+      readonly kind: "board-actions";
+      readonly id: string;
+      readonly at: number;
+      readonly entries: readonly Extract<AgentConversationEntry, { kind: "board-action" }>[];
+    }
+  | {
+      readonly kind: "main-ref";
+      readonly id: string;
+      readonly seq: number;
+      readonly at: number;
+      readonly excerpt: string;
+    }
+  | {
+      readonly kind: "cross-link";
+      readonly id: string;
+      readonly at: number;
+      readonly targetObjectiveId: string;
+      readonly targetTitle: string;
+    };
+
+export interface ObjectivePanelTimeline {
+  readonly objectiveId: string;
+  readonly items: readonly ObjectivePanelTimelineItem[];
+  /** 이 목표에 귀속된 보드 행위 엔트리(누적 DispatchFlowBlock 투영용). */
+  readonly boardActions: readonly Extract<AgentConversationEntry, { kind: "board-action" }>[];
+  /** 이 목표의 결정 필요 턴별 최대 seq 목록(안 읽음 숫자 배지 계산). */
+  readonly decisionTurnSeqs: readonly number[];
+  /** 이 목표의 일반 진행 턴별 최대 seq 목록(안 읽음 점 계산). */
+  readonly updateTurnSeqs: readonly number[];
+  /** 이 목표에 속한 모든 타임라인 항목 중 최대 seq(읽음 처리 기준선). */
+  readonly maxSeq: number;
+}
+
+export interface MainDecisionAlertSpec {
+  readonly id: string;
+  readonly at: number;
+  readonly maxSeq: number;
+  readonly primaryObjectiveId: string;
+  readonly objectiveIds: readonly string[];
+  readonly title: string;
+  readonly summary: string;
+}
+
+export interface LiveAttribution {
+  readonly target: "main" | "objectives";
+  readonly objectiveIds: readonly string[];
+  readonly streamingText: string;
+  readonly streamingTool: string | null;
+}
+
+export interface CommodoreObjectiveSplitProjection {
+  /** 정화된 메인 채팅 엔트리(사람↔사령관 + 1줄 결정 필요 알림 + 목표 무관 보드 행위·노트). */
+  readonly mainEntries: readonly AgentConversationEntry[];
+  /** 메인에 배치된 1줄 결정 필요 알림 메타 목록. */
+  readonly alerts: readonly MainDecisionAlertSpec[];
+  /** 목표 id → 해당 목표 펼침 본문 타임라인 및 안 읽음 메타. */
+  readonly byObjective: ReadonlyMap<string, ObjectivePanelTimeline>;
+  /** 라이브 스트리밍 귀속(메인 또는 특정 목표들). */
+  readonly live: LiveAttribution;
+  /** 메인 채팅이 현재 턴의 작업 중 표시를 띄워야 하는가. */
+  readonly mainWorking: boolean;
+}
+
+interface TurnSegment {
+  readonly wake?: Extract<CommodoreTranscriptEntry, { kind: "wake" }>;
+  readonly wakeScope?: Extract<CommodoreTranscriptEntry, { kind: "wake-scope" }>;
+  readonly entries: CommodoreTranscriptEntry[];
+  readonly leadingPendingPanelObjectiveIds: Set<string>;
+  readonly leadingPendingMainMessage: boolean;
+}
+
+interface ClassifiedTurn {
+  readonly segment: TurnSegment;
+  readonly source: CommodoreTurnSource;
+  readonly threadObjectiveId?: string;
+  readonly objectiveIds: readonly string[];
+  readonly needsDecision: boolean;
+  readonly decisionObjectiveIds: readonly string[];
+  readonly maxSeq: number;
+  readonly at: number;
+}
+
+function segmentTranscript(entries: readonly CommodoreTranscriptEntry[]): {
+  readonly turns: readonly TurnSegment[];
+  readonly turnIndexBySeq: ReadonlyMap<number, number>;
+  readonly panelMessageBySeq: ReadonlyMap<number, string>;
+} {
+  const turns: TurnSegment[] = [];
+  const turnIndexBySeq = new Map<number, number>();
+  const panelMessageBySeq = new Map<number, string>();
+  const pendingPanelObjectives = new Set<string>();
+  let pendingMainMessage = false;
+  let current: TurnSegment | null = null;
+
+  const openLeadingTurn = () => {
+    current = {
+      entries: [],
+      leadingPendingPanelObjectiveIds: new Set(pendingPanelObjectives),
+      leadingPendingMainMessage: pendingMainMessage,
+    };
+    pendingPanelObjectives.clear();
+    pendingMainMessage = false;
+    turns.push(current);
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      if (entry.threadObjectiveId) {
+        panelMessageBySeq.set(entry.seq, entry.threadObjectiveId);
+        if (current === null) pendingPanelObjectives.add(entry.threadObjectiveId);
+      } else if (current === null) {
+        pendingMainMessage = true;
+      }
+      if (current !== null) {
+        current.entries.push(entry);
+        turnIndexBySeq.set(entry.seq, turns.length - 1);
+      }
+      continue;
+    }
+
+    if (entry.kind === "wake") {
+      current = {
+        wake: entry,
+        entries: [entry],
+        leadingPendingPanelObjectiveIds: new Set(pendingPanelObjectives),
+        leadingPendingMainMessage: pendingMainMessage,
+      };
+      pendingPanelObjectives.clear();
+      pendingMainMessage = false;
+      turns.push(current);
+      turnIndexBySeq.set(entry.seq, turns.length - 1);
+      continue;
+    }
+
+    if (entry.kind === "wake-scope") {
+      if (current === null) openLeadingTurn();
+      const target = current!;
+      turns[turns.length - 1] = { ...target, wakeScope: entry };
+      current = turns[turns.length - 1]!;
+      current.entries.push(entry);
+      turnIndexBySeq.set(entry.seq, turns.length - 1);
+      continue;
+    }
+
+    if (entry.kind === "session") {
+      current = null;
+      continue;
+    }
+
+    if (
+      entry.kind === "text"
+      || entry.kind === "thinking"
+      || entry.kind === "tool"
+      || entry.kind === "ask"
+      || entry.kind === "result"
+      || entry.kind === "delivered"
+    ) {
+      if (current === null) openLeadingTurn();
+      current!.entries.push(entry);
+      turnIndexBySeq.set(entry.seq, turns.length - 1);
+      if (entry.kind === "result") {
+        current = null;
+      }
+      continue;
+    }
+  }
+
+  return { turns, turnIndexBySeq, panelMessageBySeq };
+}
+
+function classifyTurn(
+  segment: TurnSegment,
+  panelMessageBySeq: ReadonlyMap<number, string>,
+): ClassifiedTurn {
+  let metaSource: CommodoreTurnSource | undefined;
+  let metaThreadObjectiveId: string | undefined;
+  let sawMixed = false;
+  let sawMidTurnMainSteer = false;
+
+  for (const entry of segment.entries) {
+    if ("source" in entry && entry.source) {
+      if (entry.source === "mixed") sawMixed = true;
+      else if (metaSource === undefined) metaSource = entry.source;
+    }
+    if ("threadObjectiveId" in entry && entry.threadObjectiveId && metaThreadObjectiveId === undefined) {
+      metaThreadObjectiveId = entry.threadObjectiveId;
+    }
+    if (entry.kind === "delivered") {
+      for (const seq of entry.seqs) {
+        if (!panelMessageBySeq.has(seq)) sawMidTurnMainSteer = true;
+      }
+    }
+  }
+
+  const reasons = segment.wake?.reasons ?? [];
+  const reasonCodes = reasons.map(reasonBaseCode);
+  const hasHumanTrigger = reasonCodes.some((code) => HUMAN_TRIGGER_CODES.has(code));
+  const hasNonHumanWakeReason = reasonCodes.some((code) => !HUMAN_TRIGGER_CODES.has(code) && !LIFECYCLE_TOKENS.has(code));
+
+  // 2단계 메타 우선 → 1단계 소급 복원 폴백
+  let source: CommodoreTurnSource;
+  if (sawMixed) {
+    source = "mixed";
+  } else if (metaSource !== undefined) {
+    source = metaSource;
+  } else if (segment.wake) {
+    if (hasHumanTrigger || sawMidTurnMainSteer) {
+      source = hasNonHumanWakeReason ? "mixed" : "human";
+    } else {
+      source = "wake";
+    }
+  } else {
+    // 페이지 경계 앞쪽 잘린 턴: 2단계 메타가 없으면 메인 유지(보수 분류)
+    source = metaThreadObjectiveId ? "human" : "human";
+  }
+
+  // 목표 패널 입력 턴 소급 판정: 2단계 threadObjectiveId가 없어도 직전 미소비 메시지가 모두 단일 패널 목표 것이면 그 목표로 귀속
+  let threadObjectiveId = metaThreadObjectiveId;
+  if (
+    threadObjectiveId === undefined
+    && source === "human"
+    && !segment.leadingPendingMainMessage
+    && segment.leadingPendingPanelObjectiveIds.size === 1
+  ) {
+    threadObjectiveId = [...segment.leadingPendingPanelObjectiveIds][0];
+  }
+
+  // 귀속 목표 ID 수집
+  const objectiveIdSet = new Set<string>();
+  const addId = (id: string | undefined) => {
+    if (id && !id.startsWith("commodore:")) objectiveIdSet.add(id);
+  };
+
+  if (threadObjectiveId) addId(threadObjectiveId);
+  if (segment.wakeScope) {
+    for (const woke of segment.wakeScope.woke) addId(woke.id);
+  }
+  for (const entry of segment.entries) {
+    if (entry.kind === "tool" && entry.ok !== false && !isCreatedCommodoreTool(entry)) {
+      addId(entry.objectiveId);
+    } else if (entry.kind === "ask") {
+      addId(entry.objective?.id);
+    }
+  }
+
+  // 결정 필요 판정: ask, hand_to_person, 또는 깨움/범위 코드가 DECISION_WAKE_CODES
+  const decisionObjSet = new Set<string>();
+  let needsDecision = false;
+
+  if (reasonCodes.some((code) => DECISION_WAKE_CODES.has(code))) {
+    needsDecision = true;
+  }
+  if (segment.wakeScope) {
+    for (const woke of segment.wakeScope.woke) {
+      if (woke.codes.some((code) => DECISION_WAKE_CODES.has(reasonBaseCode(code)))) {
+        needsDecision = true;
+        addId(woke.id);
+        decisionObjSet.add(woke.id);
+      }
+    }
+  }
+  for (const entry of segment.entries) {
+    if (entry.kind === "ask") {
+      needsDecision = true;
+      if (entry.objective?.id) decisionObjSet.add(entry.objective.id);
+    } else if (entry.kind === "tool" && entry.ok !== false && entry.action === "hand_to_person") {
+      needsDecision = true;
+      if (entry.objectiveId && !entry.objectiveId.startsWith("commodore:")) {
+        decisionObjSet.add(entry.objectiveId);
+      }
+    }
+  }
+
+  const objectiveIds = [...objectiveIdSet];
+  const decisionObjectiveIds = decisionObjSet.size > 0
+    ? [...decisionObjSet]
+    : objectiveIds;
+
+  const maxSeq = segment.entries.reduce((max, entry) => Math.max(max, entry.seq), segment.wake?.seq ?? 0);
+  const lastContent = [...segment.entries].reverse().find(
+    (entry) => entry.kind === "text" || entry.kind === "ask" || entry.kind === "tool" || entry.kind === "wake",
+  );
+  const at = lastContent?.at ?? segment.wake?.at ?? segment.entries[0]?.at ?? 0;
+
+  return {
+    segment,
+    source,
+    ...(threadObjectiveId ? { threadObjectiveId } : {}),
+    objectiveIds,
+    needsDecision,
+    decisionObjectiveIds,
+    maxSeq,
+    at,
+  };
+}
+
+/** 턴이 메인 채팅에서 빠져 목표 패널로 귀속되는가. */
+function isObjectivePanelTurn(turn: ClassifiedTurn): boolean {
+  if (turn.source === "mixed") return false;
+  if (turn.threadObjectiveId) return true;
+  if (turn.source === "wake" && turn.objectiveIds.length > 0) return true;
+  return false;
+}
+
+function summarizeDecisionTurn(t: T, turn: ClassifiedTurn): string {
+  for (const entry of turn.segment.entries) {
+    if (entry.kind === "ask" && entry.reason.trim()) {
+      return plainFirstLine(entry.reason);
+    }
+  }
+  for (const entry of turn.segment.entries) {
+    if (entry.kind === "tool" && entry.ok !== false && entry.action === "hand_to_person" && entry.summary?.trim()) {
+      return plainFirstLine(entry.summary);
+    }
+  }
+  for (const entry of turn.segment.entries) {
+    if (entry.kind === "text" && entry.text.trim()) {
+      const line = plainFirstLine(entry.text);
+      if (line) return line;
+    }
+  }
+  return t("commodore.panel.decisionFallback");
+}
+
+function resolveObjectiveTitle(t: T, index: CommodoreObjectiveIndex, objectiveId: string): string {
+  const resolved = objectiveTarget(t, index, objectiveId, undefined);
+  return resolved.label || objectiveId;
+}
+
+/** 라이브 스트리밍 사건과 진행 중 턴(`run.turn`)을 메인 채팅 또는 목표 패널로 귀속한다. */
+export function resolveCommodoreLiveAttribution(
+  entries: readonly CommodoreTranscriptEntry[],
+  live: readonly CommodoreLiveEvent[],
+  runTurn?: CommodoreRunTurn,
+): LiveAttribution {
+  const boundary = entries.findLast(
+    (entry) => entry.kind === "wake" || entry.kind === "result" || entry.kind === "session" || entry.kind === "error",
+  );
+  const activeTurnOpen = boundary?.kind === "wake" || runTurn !== undefined;
+  const streamingText = activeTurnOpen
+    ? live.filter((event) => event.kind === "text-delta").map((event) => event.text).join("")
+    : "";
+  const lastToolStart = activeTurnOpen
+    ? [...live].reverse().find((event): event is Extract<CommodoreLiveEvent, { kind: "tool-start" }> => event.kind === "tool-start")
+    : undefined;
+  const streamingTool = lastToolStart?.name ?? null;
+
+  if (!activeTurnOpen) {
+    return { target: "main", objectiveIds: [], streamingText: "", streamingTool: null };
+  }
+
+  // 1순위: 라이브 실행 턴 메타(`view.run.turn`)
+  if (runTurn) {
+    if (runTurn.source === "mixed") {
+      return { target: "main", objectiveIds: [], streamingText, streamingTool };
+    }
+    if (runTurn.threadObjectiveId) {
+      return { target: "objectives", objectiveIds: [runTurn.threadObjectiveId], streamingText, streamingTool };
+    }
+    if (runTurn.source === "wake") {
+      const ids = (runTurn.objectiveIds ?? []).filter((id) => id && !id.startsWith("commodore:"));
+      if (ids.length > 0) {
+        return { target: "objectives", objectiveIds: ids, streamingText, streamingTool };
+      }
+    }
+    if (runTurn.source === "human") {
+      return { target: "main", objectiveIds: [], streamingText, streamingTool };
+    }
+  }
+
+  // 2순위: 라이브 사건 자체의 메타
+  const liveMeta = [...live].reverse().find((event) => event.source !== undefined || event.threadObjectiveId !== undefined);
+  if (liveMeta) {
+    if (liveMeta.source === "mixed") {
+      return { target: "main", objectiveIds: [], streamingText, streamingTool };
+    }
+    if (liveMeta.threadObjectiveId) {
+      return { target: "objectives", objectiveIds: [liveMeta.threadObjectiveId], streamingText, streamingTool };
+    }
+  }
+
+  // 3순위: 기록 끝의 열린 wake/wake-scope 소급 판정
+  if (boundary?.kind === "wake") {
+    const { turns, panelMessageBySeq } = segmentTranscript(entries);
+    const lastTurn = turns.at(-1);
+    if (lastTurn && lastTurn.wake?.seq === boundary.seq) {
+      const classified = classifyTurn(lastTurn, panelMessageBySeq);
+      if (isObjectivePanelTurn(classified)) {
+        const ids = classified.threadObjectiveId ? [classified.threadObjectiveId] : classified.objectiveIds;
+        if (ids.length > 0) {
+          return { target: "objectives", objectiveIds: ids, streamingText, streamingTool };
+        }
+      }
+    }
+  }
+
+  return { target: "main", objectiveIds: [], streamingText, streamingTool };
+}
+
+interface MutableObjectiveBucket {
+  readonly items: ObjectivePanelTimelineItem[];
+  readonly boardActions: Extract<AgentConversationEntry, { kind: "board-action" }>[];
+  readonly decisionTurnSeqs: number[];
+  readonly updateTurnSeqs: number[];
+  maxSeq: number;
+  lastTimeAt: number | null;
+}
+
+const PANEL_TIME_GAP_MS = 2 * 60_000;
+
+/**
+ * 사령관 기록을 정화된 메인 채팅(사람↔사령관 + 1줄 결정 필요 알림)과 목표별 타임라인으로 분리한다.
+ * - 원장(`commodoreChatEntries`), 읽기 전용 기록, 컴패니언, 더 월드 서랍, 모바일 경로에는 영향을 주지 않는다.
+ * - 2단계 메타(`turnId`·`source`·`threadObjectiveId`)와 1단계 소급 복원을 모두 지원한다.
+ */
+export function projectCommodoreObjectiveSplit(input: {
+  readonly t: T;
+  readonly commodoreId: string;
+  readonly entries: readonly CommodoreTranscriptEntry[];
+  readonly live: readonly CommodoreLiveEvent[];
+  readonly objectives: readonly Objective[];
+  readonly asks?: readonly CommodoreAsk[] | undefined;
+  readonly finished?: readonly Objective[] | null | undefined;
+  readonly name?: string | undefined;
+  readonly clearedAt?: number | null | undefined;
+  readonly runTurn?: CommodoreRunTurn | undefined;
+  readonly readWatermarks?: ReadonlyMap<string, number> | undefined;
+  readonly onOpenAlert?: ((objectiveId: string, maxSeq: number) => void) | undefined;
+}): CommodoreObjectiveSplitProjection {
+  const {
+    t,
+    commodoreId,
+    entries,
+    live,
+    objectives,
+    asks,
+    finished = null,
+    name = t("commodore.name"),
+    clearedAt = null,
+    runTurn,
+    readWatermarks,
+    onOpenAlert,
+  } = input;
+
+  const index: CommodoreObjectiveIndex = { live: objectives, finished };
+  const commodore: ConversationSpeaker = { kind: "commodore", commodoreId, name };
+  const { turns, turnIndexBySeq, panelMessageBySeq } = segmentTranscript(entries);
+  const classifiedTurns = turns.map((segment) => classifyTurn(segment, panelMessageBySeq));
+
+  // 각 askId가 목표 패널 턴에서 발생했으면, 해당 ask-answered도 그 목표로 함께 귀속한다.
+  const askObjectiveMap = new Map<string, readonly string[]>();
+  for (const turn of classifiedTurns) {
+    if (!isObjectivePanelTurn(turn)) continue;
+    const targets = turn.threadObjectiveId ? [turn.threadObjectiveId] : turn.objectiveIds;
+    for (const entry of turn.segment.entries) {
+      if (entry.kind === "ask") {
+        askObjectiveMap.set(entry.askId, entry.objective?.id ? [entry.objective.id] : targets);
+      }
+    }
+  }
+
+  const buckets = new Map<string, MutableObjectiveBucket>();
+  const bucketOf = (objectiveId: string): MutableObjectiveBucket => {
+    let bucket = buckets.get(objectiveId);
+    if (!bucket) {
+      bucket = { items: [], boardActions: [], decisionTurnSeqs: [], updateTurnSeqs: [], maxSeq: 0, lastTimeAt: null };
+      buckets.set(objectiveId, bucket);
+    }
+    return bucket;
+  };
+  const pushTimeIfNeeded = (bucket: MutableObjectiveBucket, id: string, at: number) => {
+    if (bucket.lastTimeAt === null || Math.abs(at - bucket.lastTimeAt) >= PANEL_TIME_GAP_MS) {
+      bucket.items.push({ kind: "time", id: `time:${id}`, at });
+      bucket.lastTimeAt = at;
+    }
+  };
+
+  // 메인에 남길 원본 transcript 항목을 추리고, 결정 필요 알림 삽입 지점을 기록한다.
+  const mainTranscript: CommodoreTranscriptEntry[] = [];
+  const alerts: MainDecisionAlertSpec[] = [];
+  const emittedAlertTurn = new Set<number>();
+
+  // 1) 모든 원본 항목을 순회하며 목표별 타임라인 구축 + 메인 항목 필터링
+  for (const entry of entries) {
+    if (entry.kind === "message") {
+      if (entry.threadObjectiveId) {
+        const bucket = bucketOf(entry.threadObjectiveId);
+        pushTimeIfNeeded(bucket, `m${entry.seq}`, entry.at);
+        bucket.items.push({ kind: "human", id: `c${entry.seq}`, seq: entry.seq, at: entry.at, text: entry.text });
+        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+        continue;
+      }
+      // 메인 대화 유지 + [@목표] 언급 참조 1줄을 해당 목표 타임라인에 추가
+      mainTranscript.push(entry);
+      const refIds = new Set<string>();
+      if (entry.objective?.id && !entry.objective.id.startsWith("commodore:")) refIds.add(entry.objective.id);
+      for (const ref of entry.references ?? []) {
+        if (ref.kind !== "commodore" && !ref.id.startsWith("commodore:")) refIds.add(ref.id);
+      }
+      if (refIds.size > 0) {
+        const plainRefs = [
+          ...(entry.objective ? [{ id: entry.objective.id, label: entry.objective.title }] : []),
+          ...(entry.references ?? []).map((ref) => ({ id: ref.kind === "commodore" ? `commodore:${ref.id}` : ref.id, label: ref.title })),
+        ];
+        const cleanText = referencePlainText(entry.text, plainRefs).replace(/\s+/g, " ").trim();
+        const excerpt = cleanText.length > 72 ? `${cleanText.slice(0, 71)}…` : cleanText;
+        for (const refId of refIds) {
+          const bucket = bucketOf(refId);
+          bucket.items.push({ kind: "main-ref", id: `ref:${entry.seq}:${refId}`, seq: entry.seq, at: entry.at, excerpt });
+        }
+      }
+      continue;
+    }
+
+    if (entry.kind === "ask-answered") {
+      const targetIds = askObjectiveMap.get(entry.askId);
+      if (targetIds && targetIds.length > 0) {
+        const text = answeredText(entry);
+        for (const objectiveId of targetIds) {
+          const bucket = bucketOf(objectiveId);
+          pushTimeIfNeeded(bucket, `aa${entry.seq}`, entry.at);
+          bucket.items.push({ kind: "human", id: `c${entry.seq}`, seq: entry.seq, at: entry.at, text });
+          bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+        }
+        continue;
+      }
+      mainTranscript.push(entry);
+      continue;
+    }
+
+    // 목표 대상 보드 쓰기 도구는 턴 기원과 무관하게 해당 목표의 DispatchFlowBlock으로 모으고,
+    // 목표와 무관한 보드 행위(새 사령관 생성 등)만 메인에 남긴다.
+    if (entry.kind === "tool") {
+      if (entry.action && entry.ok !== false && entry.action !== "consult_answer" && entry.objectiveId && !isCreatedCommodoreTool(entry) && !entry.objectiveId.startsWith("commodore:")) {
+        const boardAction = commodoreBoardActionFromTool(t, commodoreId, index, commodore, entry);
+        if (boardAction) {
+          const bucket = bucketOf(entry.objectiveId);
+          bucket.boardActions.push(boardAction);
+          bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+        }
+        continue;
+      }
+      // 목표 무관 보드 행위는 메인 유지
+      mainTranscript.push(entry);
+      continue;
+    }
+
+    const turnIdx = turnIndexBySeq.get(entry.seq);
+    if (turnIdx === undefined) {
+      // 세션, 오류, 건너뜀, 동료 사령관 연락 등은 메인 유지
+      mainTranscript.push(entry);
+      continue;
+    }
+
+    const turn = classifiedTurns[turnIdx]!;
+    if (!isObjectivePanelTurn(turn)) {
+      mainTranscript.push(entry);
+      continue;
+    }
+
+    // 목표 패널 귀속 턴: 메인에서는 빼고 각 목표 타임라인으로 배치
+    const targetIds = turn.threadObjectiveId ? [turn.threadObjectiveId] : turn.objectiveIds;
+
+    if (entry.kind === "wake") {
+      // 안 읽음 카운터 및 결정 필요 메인 1줄 알림 생성(빈/무응답 깨움은 안 읽음 점을 만들지 않음)
+      if (turn.source === "wake") {
+        const hasVisibleContent = turn.segment.entries.some(
+          (item) => (item.kind === "text" && item.text.trim().length > 0)
+            || item.kind === "ask"
+            || (item.kind === "tool" && item.ok !== false && item.action && item.action !== "consult_answer"),
+        );
+        if (hasVisibleContent) {
+          for (const objectiveId of targetIds) {
+            const bucket = bucketOf(objectiveId);
+            const isDecisionHere = turn.needsDecision && turn.decisionObjectiveIds.includes(objectiveId);
+            if (isDecisionHere) bucket.decisionTurnSeqs.push(turn.maxSeq);
+            else bucket.updateTurnSeqs.push(turn.maxSeq);
+            bucket.maxSeq = Math.max(bucket.maxSeq, turn.maxSeq);
+          }
+        }
+        if (turn.needsDecision && hasVisibleContent && !emittedAlertTurn.has(turnIdx) && turn.decisionObjectiveIds.length > 0) {
+          emittedAlertTurn.add(turnIdx);
+          const primaryId = turn.decisionObjectiveIds[0]!;
+          const primaryTitle = resolveObjectiveTitle(t, index, primaryId);
+          const title = turn.decisionObjectiveIds.length > 1
+            ? t("commodore.panel.otherObjectives", { title: primaryTitle, n: turn.decisionObjectiveIds.length - 1 })
+            : primaryTitle;
+          alerts.push({
+            id: `alert:${entry.seq}`,
+            at: turn.at,
+            maxSeq: turn.maxSeq,
+            primaryObjectiveId: primaryId,
+            objectiveIds: turn.decisionObjectiveIds,
+            title,
+            summary: summarizeDecisionTurn(t, turn),
+          });
+        }
+      }
+      continue;
+    }
+
+    if (entry.kind === "text" && entry.text.trim()) {
+      for (const objectiveId of targetIds) {
+        const bucket = bucketOf(objectiveId);
+        pushTimeIfNeeded(bucket, `t${entry.seq}`, entry.at);
+        const needsDecisionHere = turn.source === "wake" && turn.needsDecision && turn.decisionObjectiveIds.includes(objectiveId);
+        bucket.items.push({
+          kind: "reply",
+          id: `c${entry.seq}`,
+          seq: entry.seq,
+          at: entry.at,
+          text: entry.text,
+          needsDecision: needsDecisionHere,
+        });
+        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+      }
+      continue;
+    }
+
+    if (entry.kind === "ask") {
+      const md = askMarkdown(t, entry, asks);
+      const askTargets = entry.objective?.id ? [entry.objective.id] : targetIds;
+      for (const objectiveId of askTargets) {
+        const bucket = bucketOf(objectiveId);
+        pushTimeIfNeeded(bucket, `a${entry.seq}`, entry.at);
+        bucket.items.push({
+          kind: "reply",
+          id: `c${entry.seq}`,
+          seq: entry.seq,
+          at: entry.at,
+          text: md,
+          needsDecision: true,
+        });
+        bucket.maxSeq = Math.max(bucket.maxSeq, entry.seq);
+      }
+      continue;
+    }
+
+    if (entry.kind === "result") {
+      // 다중 목표 동시 깨움: 단일 threadObjectiveId가 없고 2개 이상 목표면 상호 링크 추가
+      if (turn.source === "wake" && !turn.threadObjectiveId && targetIds.length >= 2) {
+        const hasTurnContent = turn.segment.entries.some(
+          (item) => (item.kind === "text" && item.text.trim().length > 0) || item.kind === "ask",
+        );
+        if (hasTurnContent) {
+          for (const objectiveId of targetIds) {
+            const bucket = bucketOf(objectiveId);
+            for (const otherId of targetIds) {
+              if (otherId === objectiveId) continue;
+              bucket.items.push({
+                kind: "cross-link",
+                id: `xlink:${entry.seq}:${objectiveId}:${otherId}`,
+                at: entry.at,
+                targetObjectiveId: otherId,
+                targetTitle: resolveObjectiveTitle(t, index, otherId),
+              });
+            }
+          }
+        }
+      }
+      // 턴 실패/취소 노트는 메인에 유지
+      if (entry.outcome === "error" || entry.outcome === "cancelled") {
+        mainTranscript.push(entry);
+      }
+      continue;
+    }
+  }
+
+  // 아직 result가 오지 않은(진행 중이거나 잘린) 다중 목표 깨움 턴도 상호 링크 보장
+  for (const turn of classifiedTurns) {
+    if (turn.source !== "wake" || turn.threadObjectiveId || turn.objectiveIds.length < 2) continue;
+    const hasResult = turn.segment.entries.some((entry) => entry.kind === "result");
+    if (hasResult) continue;
+    const hasTurnContent = turn.segment.entries.some(
+      (item) => (item.kind === "text" && item.text.trim().length > 0) || item.kind === "ask",
+    );
+    if (!hasTurnContent) continue;
+    for (const objectiveId of turn.objectiveIds) {
+      const bucket = bucketOf(objectiveId);
+      for (const otherId of turn.objectiveIds) {
+        if (otherId === objectiveId) continue;
+        bucket.items.push({
+          kind: "cross-link",
+          id: `xlink:open:${turn.maxSeq}:${objectiveId}:${otherId}`,
+          at: turn.at,
+          targetObjectiveId: otherId,
+          targetTitle: resolveObjectiveTitle(t, index, otherId),
+        });
+      }
+    }
+  }
+
+  // 2) 메인 채팅 투영 (자문은 목표에 속하므로 메인 채팅 분리 모드에서는 제외)
+  const confirmedMain = commodoreConversationEntries(
+    t,
+    commodoreId,
+    mainTranscript,
+    [],
+    objectives,
+    asks,
+    finished,
+    name,
+    Number.POSITIVE_INFINITY,
+  );
+
+  // 결정 필요 1줄 알림을 시각 순서대로 메인 엔트리에 끼워 넣는다.
+  const alertEntries: Extract<AgentConversationEntry, { kind: "objective-alert" }>[] = alerts.map((alert) => {
+    const seen = alert.objectiveIds.every((id) => (readWatermarks?.get(id) ?? 0) >= alert.maxSeq);
+    return {
+      kind: "objective-alert",
+      id: alert.id,
+      at: alert.at,
+      objectiveId: alert.primaryObjectiveId,
+      objectiveIds: alert.objectiveIds,
+      badge: t("commodore.panel.decisionBadge"),
+      title: alert.title,
+      summary: alert.summary,
+      actionLabel: t("commodore.panel.viewInObjective"),
+      seen,
+      ...(onOpenAlert ? { onOpen: () => onOpenAlert(alert.primaryObjectiveId, alert.maxSeq) } : {}),
+    };
+  });
+
+  const mergedMain: AgentConversationEntry[] = [];
+  let nextAlert = 0;
+  for (const entry of confirmedMain) {
+    while (nextAlert < alertEntries.length && entry.at !== null && (alertEntries[nextAlert]!.at ?? 0) <= entry.at) {
+      mergedMain.push(alertEntries[nextAlert++]!);
+    }
+    mergedMain.push(entry);
+  }
+  while (nextAlert < alertEntries.length) {
+    mergedMain.push(alertEntries[nextAlert++]!);
+  }
+
+  // 3) 라이브 스트리밍 귀속
+  const liveAttribution = resolveCommodoreLiveAttribution(entries, live, runTurn);
+  const mainEntries = liveAttribution.target === "main"
+    ? commodoreConversationLiveEntries(t, entries, live, mergedMain, name, commodoreId)
+    : mergedMain;
+
+  const mainWorking = liveAttribution.target === "main";
+
+  // 4) 목표별 최종 타임라인 구성 (보드의 consults가 clearedAt 이후면 포함하지 않고, boardActions는 타임라인에 누적)
+  void clearedAt;
+  const byObjective = new Map<string, ObjectivePanelTimeline>();
+  for (const [objectiveId, bucket] of buckets) {
+    byObjective.set(objectiveId, {
+      objectiveId,
+      items: bucket.items,
+      boardActions: bucket.boardActions,
+      decisionTurnSeqs: bucket.decisionTurnSeqs,
+      updateTurnSeqs: bucket.updateTurnSeqs,
+      maxSeq: bucket.maxSeq,
+    });
+  }
+
+  return {
+    mainEntries,
+    alerts,
+    byObjective,
+    live: liveAttribution,
+    mainWorking,
+  };
+}
+
+/** 목표별 안 읽음 상태 계산 — 확인 필요(숫자 배지) vs 진행(점). */
+export function computeObjectiveUnread(
+  timeline: ObjectivePanelTimeline | undefined,
+  readWatermark: number,
+  isDone: boolean,
+): { readonly decisionCount: number; readonly hasProgressUpdate: boolean } {
+  if (!timeline) return { decisionCount: 0, hasProgressUpdate: false };
+  const decisionCount = timeline.decisionTurnSeqs.filter((seq) => seq > readWatermark).length;
+  const hasProgressUpdate = !isDone && timeline.updateTurnSeqs.some((seq) => seq > readWatermark);
+  return { decisionCount, hasProgressUpdate };
+}

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
+import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
@@ -18,6 +19,14 @@ import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
+import {
+  hasActiveCommanderSession,
+  isObjectivePanelVisible,
+  OBJECTIVE_PANEL_DRAWER_PX,
+  toggleObjectivePanel,
+  useObjectivePanelState,
+} from "./commodore-objective-panel-store.js";
+import { computeObjectiveUnread, projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { commodoreName, commodoreTasksList, loadCommodore, readCommodore, subscribeCommodore, useCommodore, useCommodoreName } from "./commodore-state.js";
 import { TASKFORCE_SURFACE_ID, taskforceRailCards } from "./taskforce/taskforce.js";
 import { useTaskforce } from "./taskforce/state.js";
@@ -65,15 +74,44 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const commodoreId = scope.kind === "surface" && scope.surfaceId === COMMODORE_SURFACE_ID && scope.params.readOnly !== true && typeof scope.params.commodoreId === "string"
     ? scope.params.commodoreId
     : null;
-  const { view } = useCommodore(commodoreId);
+  const { view, entries, live } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const name = useCommodoreName(commodoreId ?? "", t);
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
   const tasks = commodoreTasksList();
   const commandBoardEnabled = useCommandBoardEnabled();
   const desktop = useViewMode().effective !== "mobile";
+  const areaWidth = useConsoleAreaRect().width;
+  const panelState = useObjectivePanelState(commodoreId);
   // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
   const allGoals = useMemo(() => board.objectives.filter((objective) => objective.removed === null), [board.objectives]);
+  const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
+    ? (scope.params.onOpenObjective as (ownerCommodoreId: string, objectiveId: string) => void)
+    : null;
+  const usesObjectivePanel = desktop && nav === null && onOpenObjective === null;
+  const splitUnread = useMemo(() => {
+    if (!usesObjectivePanel || commodoreId === null) return { decisionCount: 0, hasProgressUpdate: false };
+    const split = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId,
+      entries,
+      live,
+      objectives: allGoals,
+      asks: view?.state.asks,
+      name,
+      runTurn: view?.run?.turn,
+      readWatermarks: panelState.readWatermarks,
+    });
+    let decisionCount = 0;
+    let hasProgressUpdate = false;
+    const doneById = new Map(allGoals.map((goal) => [goal.id, goal.done !== null] as const));
+    for (const [objectiveId, timeline] of split.byObjective) {
+      const unread = computeObjectiveUnread(timeline, panelState.readWatermarks.get(objectiveId) ?? 0, doneById.get(objectiveId) === true);
+      decisionCount += unread.decisionCount;
+      if (unread.hasProgressUpdate) hasProgressUpdate = true;
+    }
+    return { decisionCount, hasProgressUpdate };
+  }, [usesObjectivePanel, commodoreId, t, entries, live, allGoals, view?.state.asks, view?.run?.turn, name, panelState.readWatermarks]);
   if (commodoreId === null) return null;
 
   const measure = measureOf(view?.run?.context);
@@ -104,13 +142,28 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     : t("commodore.tasks.routines");
   const routinesBubbleDetail = nextRoutine ?? t("commodore.edge.routinesEmpty");
 
-  const onOpenObjective = scope.kind === "surface" && typeof scope.params.onOpenObjective === "function"
-    ? (scope.params.onOpenObjective as (ownerCommodoreId: string, objectiveId: string) => void)
-    : null;
   const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
   const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
+  const hasActiveSession = hasActiveCommanderSession(allGoals);
+  const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
+  const panelOpen = usesObjectivePanel && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
   const extras: ContextRailExtraItem[] = [];
-  if (tasks !== null) {
+  if (usesObjectivePanel) {
+    extras.push({
+      id: "goals",
+      label: panelOpen ? t("commodore.panel.closeToggle") : t("commodore.panel.openToggle"),
+      icon: <GoalsChipGlyph />,
+      value: t("commodore.tasks.goals"),
+      badge: splitUnread.decisionCount > 0 ? splitUnread.decisionCount : undefined,
+      dot: splitUnread.decisionCount === 0 && (splitUnread.hasProgressUpdate || activeGoals.length > 0),
+      pressed: panelOpen,
+      onPress: () => toggleObjectivePanel(commodoreId, hasActiveSession, isDrawerViewport),
+      bubbleTitle: goalsBubbleTitle,
+      bubbleDetail: goalsBubbleDetail,
+      panelTitle: t("commodore.tasks.goals"),
+      render: () => null,
+    });
+  } else if (tasks !== null) {
     extras.push({
       id: "goals",
       label: t("commodore.edge.goalsAria", { summary: goalsBubbleTitle }),

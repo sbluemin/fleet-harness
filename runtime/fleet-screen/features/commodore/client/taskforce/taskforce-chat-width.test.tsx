@@ -120,15 +120,7 @@ describe("taskforce chat width", () => {
     // 기록 비우기 버튼은 TF 머리 pill에 붙지 않는다.
     expect(mountNode!.querySelector(".objectives-commodore-clear-wrap")).toBeNull();
 
-    // 글리프를 누르면 full -> adaptive -> narrow 로 순환하며 기기 설정과 TF 본문 data-chat-width가 함께 바뀐다.
-    await act(async () => {
-      widthBtn!.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(getSettings().commodoreChatWidth).toBe("adaptive");
-    expect(conv!.getAttribute("data-chat-width")).toBe("adaptive");
-    expect(widthBtn!.getAttribute("data-width")).toBe("adaptive");
-
+    // 글리프를 누르면 full -> narrow -> full 2단으로 순환하며 기기 설정과 TF 본문 data-chat-width가 함께 바뀐다(adaptive 제거).
     await act(async () => {
       widthBtn!.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -136,6 +128,14 @@ describe("taskforce chat width", () => {
     expect(getSettings().commodoreChatWidth).toBe("narrow");
     expect(conv!.getAttribute("data-chat-width")).toBe("narrow");
     expect(widthBtn!.getAttribute("data-width")).toBe("narrow");
+
+    await act(async () => {
+      widthBtn!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(getSettings().commodoreChatWidth).toBe("full");
+    expect(conv!.getAttribute("data-chat-width")).toBe("full");
+    expect(widthBtn!.getAttribute("data-width")).toBe("full");
   });
 
   it("omits data-chat-width when TaskforceBody is rendered directly (e.g. The World drawer or mobile)", async () => {

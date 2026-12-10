@@ -74,9 +74,15 @@ function settleLive(live: readonly CommodoreLiveEvent[], entry: CommodoreTranscr
   return [];
 }
 
+function sameLiveTurnMeta(a: CommodoreLiveEvent, b: CommodoreLiveEvent): boolean {
+  return a.turnId === b.turnId && a.source === b.source && a.threadObjectiveId === b.threadObjectiveId;
+}
+
 function appendLive(live: readonly CommodoreLiveEvent[], event: CommodoreLiveEvent): readonly CommodoreLiveEvent[] {
   const last = live.at(-1);
-  if (event.kind === "text-delta" && last?.kind === "text-delta") return [...live.slice(0, -1), { kind: "text-delta", text: (last.text + event.text).slice(0, MAX_LIVE_TEXT) }];
+  if (event.kind === "text-delta" && last?.kind === "text-delta" && sameLiveTurnMeta(last, event)) {
+    return [...live.slice(0, -1), { ...last, text: (last.text + event.text).slice(0, MAX_LIVE_TEXT) }];
+  }
   return [...live, event];
 }
 const TRANSCRIPT_PAGE = 200;
@@ -1169,15 +1175,27 @@ export function discardCommodoreAttachment(id: string): Promise<void> {
   return discardComposerAttachment(id, (path, init) => installed!.api.fetch(path, init));
 }
 
-/** `references` — 본문 속 지휘관 참조의 목표 id(본문의 표식 글자 순서). 서버가 짝·Theater·실재를 검증한다. */
-export async function messageCommodore(commodoreId: string, text: string, attachmentIds?: readonly string[], references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[]): Promise<void> {
+/** `references` — 본문 속 지휘관 참조의 목표 id(본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·Theater·실재를 검증한다. */
+export async function messageCommodore(
+  commodoreId: string,
+  text: string,
+  attachmentIds?: readonly string[],
+  references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
+  options?: { readonly threadObjectiveId?: string },
+): Promise<void> {
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
   const result = await post<{ readonly entry?: CommodoreTranscriptEntry }>(
     client,
     "/commodore/message",
-    withBucketLanguage(bucket, { commodoreId, text, ...(attachmentIds?.length ? { attachmentIds } : {}), ...(references?.length ? { references } : {}) }),
+    withBucketLanguage(bucket, {
+      commodoreId,
+      text,
+      ...(attachmentIds?.length ? { attachmentIds } : {}),
+      ...(references?.length ? { references } : {}),
+      ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
+    }),
   );
   if (bucket.disposed) return;
   const entry = result?.entry;

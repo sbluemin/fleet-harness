@@ -1790,6 +1790,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
     case "plugin-notice": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
     case "session-error": return <NoteLine entry={{ kind: "note", id: entry.id, at: entry.at, tone: "warn", text: `${entry.speaker.name} · ${entry.code}` }} language={language} />;
     case "note": return <NoteLine entry={entry} language={language} />;
+    case "objective-alert": return <ObjectiveAlertLine entry={entry} language={language} />;
   }
 }, (before, after) => {
   if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenLedger !== after.onOpenLedger || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft || before.rowKey !== after.rowKey || before.onStickyStateChange !== after.onStickyStateChange) return false;
@@ -1819,6 +1820,32 @@ function NoteLine({ entry, language }: {
       <span className="group-chat-note-text">{entry.text}</span>
       {time ? <span className="group-chat-line-time">{time}</span> : null}
     </div>
+  );
+}
+
+/** 사령관 메인 채팅의 결정 필요 1줄 알림 — 클릭 시 오른쪽 목표 패널의 해당 목표로 이동해 펼친다. */
+function ObjectiveAlertLine({ entry, language }: {
+  readonly entry: Extract<AgentConversationEntry, { kind: "objective-alert" }>;
+  readonly language: ConsoleLocale | undefined;
+}) {
+  const time = timeOf(entry.at, language);
+  return (
+    <button
+      type="button"
+      className={`group-chat-objective-alert${entry.seen ? " is-seen" : ""}`}
+      data-entry-id={entry.id}
+      data-objective-alert={entry.objectiveId}
+      onClick={entry.onOpen}
+    >
+      <span className="group-chat-objective-alert-badge">{entry.badge}</span>
+      <span className="group-chat-objective-alert-title">{entry.title}</span>
+      <span className="group-chat-objective-alert-summary">{entry.summary}</span>
+      {time ? <span className="group-chat-objective-alert-time">{time}</span> : null}
+      <span className="group-chat-objective-alert-go">
+        <span>{entry.actionLabel}</span>
+        <ChevronGlyph direction="right" />
+      </span>
+    </button>
   );
 }
 
