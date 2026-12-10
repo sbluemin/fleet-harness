@@ -2021,6 +2021,7 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
         distros: async () => [],
         inspect: async () => { throw new Error("wsl_unavailable"); },
         add: () => { throw new Error("wsl_unavailable"); },
+        checkTools: async () => [],
         takeOver: async () => { throw new Error("wsl_unavailable"); },
         update: async () => { throw new Error("wsl_unavailable"); },
         remove: async () => false,

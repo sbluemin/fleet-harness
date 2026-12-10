@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { createConsoleHealthClient, observeConsoleLockFile, requestConsoleStop, type ConsoleLockFilePayload } from "@fleet-console/lifecycle";
 import { DESKTOP_DEVELOPMENT_ENV, DESKTOP_OWNER_ID_ENV, DESKTOP_OWNER_KIND_ENV, DESKTOP_PROTOCOL_VERSION, DESKTOP_PROTOCOL_VERSION_ENV, DESKTOP_RESOURCE_ROOT_ENV, DESKTOP_RESOURCE_ROOT_MARKER, formatDesktopResourceRootMarker, resolveCanonicalStableConsolePaths } from "@fleet-console/protocol/desktop";
-import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleManagementRelation } from "@fleet-console/protocol/lifecycle/management";
+import { classifyConsoleManagement, type ConsoleManagedLifecycle, type ConsoleManagedPhase, type ConsoleManagementRelation } from "@fleet-console/protocol/lifecycle/management";
 
 import type { ManagedBrowserConnection } from "./browser-connection.js";
 import type { ManagedLookupEntry } from "./managed-connections.js";
@@ -43,6 +43,8 @@ export interface WslConsoleRecord {
   readonly uid: number;
   readonly home: string;
   readonly arch: "x64" | "arm64";
+  /** Cached missing build tools while the managed runtime is not yet installed; omitted once runtime is ready or unknown. */
+  readonly missingTools?: readonly string[];
 }
 
 /** `unverified`: a start was refused because this look could not tell whether a Console holds the slot; another try may judge it. */
@@ -56,6 +58,12 @@ export interface WslConsoleView {
   readonly version: string | null;
   readonly management: ConsoleManagementRelation;
   readonly lifecycle: ConsoleManagedLifecycle | null;
+  /** Active transition phase; stays "restarting" across the full restart span. */
+  readonly phase: ConsoleManagedPhase | null;
+  /** Epoch ms when the current transition phase began, or null when idle. */
+  readonly phaseStartedAt: number | null;
+  /** Cached missing build tools while runtime is not yet installed; [] means checked and ready; null means unknown or runtime installed. */
+  readonly missingTools: readonly string[] | null;
   readonly identityProven: boolean;
   /** The runtime is being installed before the first start. */
   readonly installing: boolean;
@@ -144,7 +152,7 @@ const fields = (output: string): Map<string, string> => new Map(output.split(/\r
 
 export class WslConsoleManager {
   private records: WslConsoleRecord[] = [];
-  private readonly busy = new Map<string, "installing" | "starting" | "stopping" | "updating">();
+  private readonly busy = new Map<string, { readonly phase: ConsoleManagedPhase; readonly startedAt: number }>();
   private targetCache: { until: number; value: Promise<ConsoleTarget>; resolved: ConsoleTarget | null } | null = null;
   private readonly installedVersions = new Map<string, InstalledVersions>();
   private readonly versionReads = new Map<string, Promise<void>>();
@@ -223,17 +231,26 @@ export class WslConsoleManager {
     return Promise.all(this.records.map(async (record) => {
       // A stopped distribution runs nothing, and reading its files would start it.
       const seen = running.has(record.distro) ? await this.observe(record).catch(() => unknown()) : STOPPED;
-      const phase = this.busy.get(record.id);
+      const activeBusy = this.busy.get(record.id) ?? null;
+      const phase = activeBusy?.phase ?? null;
+      const phaseStartedAt = activeBusy?.startedAt ?? null;
       if (seen.lifecycle !== "running") this.invalidateVersions(record.id);
-      else if (!this.runningFailures.has(record.id)) this.failures.delete(record.id);
+      else {
+        if (!this.runningFailures.has(record.id)) this.failures.delete(record.id);
+        if (seen.management === "this-desktop" && seen.identityProven && record.missingTools !== undefined) {
+          this.setMissingTools(record.id, undefined, false);
+        }
+      }
       const eligible = !phase && !this.quitting && seen.management === "this-desktop" && seen.identityProven && seen.lifecycle === "running";
       // Neither release lookup nor the first installed-version read delays the directory or its periodic observation.
       if (eligible) this.refreshVersions(record);
       const update = eligible ? this.cachedUpdate(record) : null;
       const failure = this.failures.get(record.id) ?? null;
       const lifecycle = phase === "stopping" ? "stopping" : phase ? "starting" : failure && seen.lifecycle === "stopped" ? "failed" : seen.lifecycle;
+      const currentRecord = this.records.find((entry) => entry.id === record.id) ?? record;
       return {
         key: record.id, distro: record.distro, origin: seen.identityProven ? seen.origin : null, version: seen.version, management: seen.management, lifecycle,
+        phase, phaseStartedAt, missingTools: currentRecord.missingTools ?? null,
         identityProven: seen.identityProven, installing: phase === "installing", failure: phase ? null : failure,
         takeover: !phase && seen.management === "cli" && seen.identityProven,
         update, updating: phase === "updating",
@@ -262,9 +279,13 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
       this.options.log.error(`wsl inspect ${distro} unusable: code=${result.code} user=${user} uid=${read.get("uid")} home=${home} machine=${read.get("machine")} ${result.stderr.slice(-300)}`);
       throw new Error("wsl_distro_unusable");
     }
-    const record: WslConsoleRecord = { id: randomUUID(), distro, user, uid, home, arch };
+    const missingTools = BUILD_TOOLS.filter((tool) => read.has(`missing_${tool.replace(/[^a-z0-9]/gu, "_")}`));
+    const baseRecord: WslConsoleRecord = { id: randomUUID(), distro, user, uid, home, arch };
+    const runtime = await this.runtime(baseRecord);
+    const runtimeReady = runtime.node && runtime.console;
+    // Build tools are only needed to install the Console package; Node-only repair unpacks a prebuilt archive.
+    const record: WslConsoleRecord = runtime.console ? baseRecord : { ...baseRecord, missingTools };
     this.inspections.set(distro, record);
-    const runtime = await this.runtime(record);
     // Consoles already in the standard slots of this distribution, by who manages them.
     const ranked: WslInspection["existing"][] = [];
     for (const slot of (read.get("slots") ?? "").split(" ").filter((entry) => /^\/tmp\/fleet-console-\d+-stable$/u.test(entry))) {
@@ -274,9 +295,9 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     const order: readonly WslInspection["existing"][] = ["other-desktop", "this-desktop", "cli", "unknown", "stale", "none"];
     const existing = order.find((kind) => ranked.includes(kind)) ?? "none";
     return {
-      distro, user, version: listed.version, runtime: runtime.node && runtime.console ? "ready" : "missing",
+      distro, user, version: listed.version, runtime: runtimeReady ? "ready" : "missing",
       runtimeDirectory: this.layout(record).runtime,
-      missingTools: BUILD_TOOLS.filter((tool) => read.has(`missing_${tool.replace(/[^a-z0-9]/gu, "_")}`)), existing, ownFleet: read.has("own_fleet"),
+      missingTools, existing, ownFleet: read.has("own_fleet"),
     };
   }
 
@@ -304,22 +325,45 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     return true;
   }
 
+  /** Explicit user-initiated build-tool re-check. May wake a stopped distribution, on the same basis as `inspect()`. */
+  async checkTools(key: string): Promise<readonly string[]> {
+    const record = this.record(key);
+    if (this.quitting) throw new Error("wsl_console_quitting");
+    if (this.busy.has(record.id)) throw new Error("wsl_console_busy");
+    const present = await this.runtime(record);
+    if (!present.ok) throw new Error("wsl_check_tools_failed");
+    if (present.console) {
+      this.setMissingTools(record.id, undefined, false);
+      if (this.failures.get(record.id) === "build-tools") this.failures.delete(record.id);
+      this.options.onChange?.();
+      return [];
+    }
+    this.setMissingTools(record.id, present.missingTools, false);
+    if (present.missingTools.length === 0 && this.failures.get(record.id) === "build-tools") {
+      this.failures.delete(record.id);
+    }
+    this.options.onChange?.();
+    return present.missingTools;
+  }
+
   async start(key: string): Promise<string> {
     const record = this.record(key);
-    return this.exclusive(record, "starting", async () => {
-      const before = await this.observe(record);
-      if (before.management === "this-desktop" && before.lifecycle === "running" && before.origin) return before.origin;
-      // Another owner's Console holds the slot, or this look could not tell whether one does. Either way it is neither
-      // stopped nor started beside; only the reason differs, since a look that judged nothing may judge on the next try.
-      if (before.lifecycle !== "stopped") throw this.fail(record, before.unverified ? "unverified" : "other-owner");
-      await this.ensureRuntime(record);
-      return this.launch(record);
-    });
+    return this.exclusive(record, "starting", () => this.startLocked(record));
+  }
+
+  private async startLocked(record: WslConsoleRecord): Promise<string> {
+    const before = await this.observe(record);
+    if (before.management === "this-desktop" && before.lifecycle === "running" && before.origin) return before.origin;
+    // Another owner's Console holds the slot, or this look could not tell whether one does. Either way it is neither
+    // stopped nor started beside; only the reason differs, since a look that judged nothing may judge on the next try.
+    if (before.lifecycle !== "stopped") throw this.fail(record, before.unverified ? "unverified" : "other-owner");
+    await this.ensureRuntime(record);
+    return this.launch(record);
   }
 
   private async launch(record: WslConsoleRecord): Promise<string> {
     if (this.quitting) throw new Error("wsl_console_quitting");
-    if (this.busy.get(record.id) === "installing") { this.busy.set(record.id, "starting"); this.options.onChange?.(); }
+    if (this.busy.get(record.id)?.phase === "installing") this.setPhase(record.id, "starting");
     const launched = await this.options.host.sh(record.distro, record.user, this.launchScript(record), 60_000);
     if (launched.code !== 0 || !launched.stdout.includes("launched")) { this.options.log.error(`wsl start ${record.distro}: ${launched.stderr.slice(-400)}`); throw this.fail(record, "start"); }
     const deadline = Date.now() + (this.options.startTimeoutMs ?? 60_000);
@@ -334,18 +378,23 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
 
   async stop(key: string): Promise<void> {
     const record = this.record(key);
-    await this.exclusive(record, "stopping", async () => {
-      const seen = await this.observe(record);
-      if (seen.lifecycle === "stopped") return;
-      // Only a Console this Desktop manages and has just proved is asked to stop.
-      if (seen.management !== "this-desktop" || !seen.identityProven || !seen.lock) throw this.fail(record, "other-owner");
-      await this.requestStop(record, seen.lock);
-    });
+    await this.exclusive(record, "stopping", () => this.stopLocked(record));
+  }
+
+  private async stopLocked(record: WslConsoleRecord): Promise<void> {
+    const seen = await this.observe(record);
+    if (seen.lifecycle === "stopped") return;
+    // Only a Console this Desktop manages and has just proved is asked to stop.
+    if (seen.management !== "this-desktop" || !seen.identityProven || !seen.lock) throw this.fail(record, "other-owner");
+    await this.requestStop(record, seen.lock);
   }
 
   async restart(key: string): Promise<string> {
-    await this.stop(key);
-    return this.start(key);
+    const record = this.record(key);
+    return this.exclusive(record, "restarting", async () => {
+      await this.stopLocked(record);
+      return this.startLocked(record);
+    });
   }
 
   private async target() {
@@ -627,7 +676,7 @@ echo installed
     this.watching = setInterval(() => {
       if (this.records.length === 0 || this.busy.size > 0) return;
       void this.list().then((views) => {
-        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.management, view.origin, view.update, view.updating, view.failure]));
+        const seen = JSON.stringify(views.map((view) => [view.key, view.lifecycle, view.phase, view.management, view.origin, view.update, view.updating, view.failure, view.missingTools]));
         if (seen !== this.lastSeen) { this.lastSeen = seen; this.options.onChange?.(); }
       }).catch(() => undefined);
     }, intervalMs);
@@ -645,10 +694,34 @@ echo installed
     return record;
   }
 
-  private async exclusive<T>(record: WslConsoleRecord, phase: "starting" | "stopping" | "updating", run: () => Promise<T>): Promise<T> {
+  private setPhase(key: string, phase: ConsoleManagedPhase): void {
+    const current = this.busy.get(key);
+    if (current?.phase === phase) return;
+    this.busy.set(key, { phase, startedAt: Date.now() });
+    this.options.onChange?.();
+  }
+
+  private setMissingTools(key: string, missingTools: readonly string[] | undefined, notify = true): void {
+    const idx = this.records.findIndex((entry) => entry.id === key);
+    if (idx < 0) return;
+    const current = this.records[idx]!;
+    const prev = current.missingTools;
+    const same = prev === undefined && missingTools === undefined
+      ? true
+      : prev !== undefined && missingTools !== undefined
+        && prev.length === missingTools.length
+        && prev.every((tool, i) => tool === missingTools[i]);
+    if (same) return;
+    const { missingTools: _omitted, ...rest } = current;
+    const updated: WslConsoleRecord = missingTools === undefined ? rest : { ...rest, missingTools: [...missingTools] };
+    this.records = this.records.map((entry, i) => (i === idx ? updated : entry));
+    this.save(notify);
+  }
+
+  private async exclusive<T>(record: WslConsoleRecord, phase: ConsoleManagedPhase, run: () => Promise<T>): Promise<T> {
     if (this.quitting && phase !== "stopping") throw new Error("wsl_console_quitting");
     if (this.busy.has(record.id)) throw new Error("wsl_console_busy");
-    this.busy.set(record.id, phase);
+    this.busy.set(record.id, { phase, startedAt: Date.now() });
     this.invalidateVersions(record.id);
     this.runningFailures.delete(record.id);
     this.failures.delete(record.id);
@@ -726,17 +799,27 @@ echo installed
     throw this.fail(record, "stop");
   }
 
-  private async runtime(record: WslConsoleRecord): Promise<{ readonly node: boolean; readonly console: boolean; readonly nodeVersion: string; readonly consoleVersion: string; readonly missingTools: readonly string[] }> {
-    const { node, cli, pkg } = this.layout(record);
+  private async runtime(record: WslConsoleRecord): Promise<{ readonly ok: boolean; readonly node: boolean; readonly console: boolean; readonly nodeVersion: string; readonly consoleVersion: string; readonly missingTools: readonly string[]; readonly hasRollback: boolean }> {
+    const { runtime, node, cli, pkg } = this.layout(record);
     const result = await this.options.host.sh(record.distro, record.user, `
 echo node=$("${node}" -v 2>/dev/null)
 [ -f "${cli}" ] && echo console=1
 echo console_version=$("${node}" -p 'require(process.argv[1]).version' "${pkg}/package.json" 2>/dev/null)
 for tool in ${BUILD_TOOLS.join(" ")}; do command -v "$tool" >/dev/null 2>&1 || echo "tool=$tool"; done
+[ -d "${runtime}/.update-rollback" ] && echo rollback=1
+:
 `, 20_000);
     const read = fields(result.stdout);
     const nodeVersion = (read.get("node") ?? "").replace(/^v/u, "");
-    return { node: /^\d+\.\d+\.\d+/u.test(nodeVersion), console: read.has("console"), nodeVersion, consoleVersion: read.get("console_version") ?? "", missingTools: result.stdout.split(/\r?\n/u).filter((line) => line.startsWith("tool=")).map((line) => line.slice(5).trim()) };
+    return {
+      ok: result.code === 0,
+      node: /^\d+\.\d+\.\d+/u.test(nodeVersion),
+      console: read.has("console"),
+      nodeVersion,
+      consoleVersion: read.get("console_version") ?? "",
+      missingTools: result.stdout.split(/\r?\n/u).filter((line) => line.startsWith("tool=")).map((line) => line.slice(5).trim()),
+      hasRollback: read.has("rollback"),
+    };
   }
 
   /** Trust settings for every Node this manager runs: the Console itself and the npm commands that install it. */
@@ -802,15 +885,27 @@ ${WSL_NODE_UNTAR_SOURCE}FLEET_UNTAR
 
   /** Installs what is missing of the managed runtime. Files are downloaded and verified on Windows, then handed in. */
   private async ensureRuntime(record: WslConsoleRecord): Promise<void> {
+    // Check runtime and build tools before cleanup/install so a missing build-tools environment fails fast.
+    const initial = await this.runtime(record);
+    if (!initial.console && initial.missingTools.length > 0 && !initial.hasRollback) {
+      this.setMissingTools(record.id, initial.missingTools, false);
+      throw this.fail(record, "build-tools");
+    }
     await this.recover(record, { cleanup: true });
-    const present = await this.runtime(record);
+    const present = initial.hasRollback ? await this.runtime(record) : initial;
     // A Console installed before the marker was written is repaired in place, with no reinstall.
     if (present.console) await this.restoreMarker(record);
-    if (present.node && present.console) return;
+    if (present.node && present.console) {
+      this.setMissingTools(record.id, undefined, false);
+      return;
+    }
     // Desktop does not run sudo: the person installs the build tools, then starts again.
-    if (!present.console && present.missingTools.length > 0) throw this.fail(record, "build-tools");
-    this.busy.set(record.id, "installing");
-    this.options.onChange?.();
+    if (!present.console && present.missingTools.length > 0) {
+      this.setMissingTools(record.id, present.missingTools, false);
+      throw this.fail(record, "build-tools");
+    }
+    if (!present.console) this.setMissingTools(record.id, [], false);
+    if (this.busy.get(record.id)?.phase === "starting") this.setPhase(record.id, "installing");
     const { runtime } = this.layout(record);
     if (!present.node) {
       const manifest = this.options.nodeManifest();
@@ -836,6 +931,7 @@ cd "${home}" && mkdir -p "${runtime}/.installer/home" "${runtime}/.installer/tmp
 `, INSTALL_TIMEOUT_MS);
       if (installed.code !== 0 || !installed.stdout.includes("installed")) { this.options.log.error(`wsl console install ${record.distro}: ${installed.stderr.slice(-600)}`); throw this.fail(record, "install"); }
     }
+    this.setMissingTools(record.id, undefined, false);
   }
 
   /**
@@ -874,12 +970,12 @@ echo launched
 `;
   }
 
-  private save(): void {
+  private save(notify = true): void {
     fs.mkdirSync(path.dirname(this.options.registryFile), { recursive: true });
     const staging = `${this.options.registryFile}.${process.pid}.tmp`;
     fs.writeFileSync(staging, `${JSON.stringify({ v: 1, consoles: this.records }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(staging, this.options.registryFile);
-    this.options.onChange?.();
+    if (notify) this.options.onChange?.();
   }
 }
 
@@ -918,6 +1014,8 @@ export function isWslConnectionKey(key: string): boolean {
 function isRecord(value: unknown): value is WslConsoleRecord {
   if (value === null || typeof value !== "object") return false;
   const record = value as Record<string, unknown>;
+  const toolsOk = record.missingTools === undefined
+    || (Array.isArray(record.missingTools) && record.missingTools.every((item) => typeof item === "string"));
   return typeof record.id === "string" && typeof record.distro === "string" && typeof record.user === "string" && Number.isSafeInteger(record.uid)
-    && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64");
+    && typeof record.home === "string" && LINUX_PATH.test(record.home) && (record.arch === "x64" || record.arch === "arm64") && toolsOk;
 }

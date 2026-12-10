@@ -2,12 +2,15 @@ import {
   consoleLifecycleActions,
   type ConsoleLifecycleAction,
   type ConsoleManagedLifecycle,
+  type ConsoleManagedPhase,
   type ConsoleManagementRelation,
 } from "@fleet-console/protocol/lifecycle/management";
 
 import type {
+  BridgeManagedCheckToolsResult,
   BridgeManagedConsoleDetails,
   BridgeManagedPermissionKind,
+  BridgeManagedUnmanage,
   BridgeManagedWslAddResult,
   BridgeManagedWslInspectResult,
   BridgeManagedWslListResult,
@@ -64,6 +67,9 @@ export interface ManagedWslTargetSnapshot {
   readonly label: string;
   readonly origin: string | null;
   readonly version?: string | null;
+  readonly phase?: ConsoleManagedPhase | null;
+  readonly phaseStartedAt?: number | null;
+  readonly missingTools?: readonly string[] | null;
   readonly state: ManagedProofState;
   readonly detail?: ConsoleManagedDetail;
 }
@@ -75,6 +81,7 @@ export interface ManagedWslPort {
   readonly wsl2Unavailable?: () => Promise<boolean>;
   readonly inspect: (distro: string) => Promise<BridgeWslInspection>;
   readonly add: (distro: string) => Promise<string | void> | string | void;
+  readonly checkTools: (key: string) => Promise<readonly string[]>;
   readonly takeOver: (key: string) => Promise<unknown>;
   readonly update: (key: string) => Promise<unknown>;
   readonly remove: (key: string) => Promise<boolean>;
@@ -87,6 +94,7 @@ export interface WslConsoleManagerLike {
   wsl2Unavailable?(): Promise<boolean>;
   inspect(distro: string): Promise<WslInspection>;
   add(distro: string): Pick<WslConsoleRecord, "id">;
+  checkTools(key: string): Promise<readonly string[]>;
   start(key: string): Promise<string>;
   restart(key: string): Promise<string>;
   stop(key: string): Promise<void>;
@@ -106,6 +114,9 @@ export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): Manage
       label: view.distro,
       origin: view.origin,
       version: view.version,
+      phase: view.phase,
+      phaseStartedAt: view.phaseStartedAt,
+      missingTools: view.missingTools,
       state: {
         management: view.management,
         lifecycle: view.lifecycle,
@@ -134,6 +145,7 @@ export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): Manage
       };
     },
     add: (distro) => wslConsoles.add(distro).id,
+    checkTools: (key) => wslConsoles.checkTools(key),
     takeOver: (key) => wslConsoles.takeOver(key),
     update: (key) => wslConsoles.update(key),
     remove: (key) => wslConsoles.remove(key),
@@ -177,6 +189,8 @@ export interface ManagedLifecycleBridge {
   run(target: string, action: ConsoleLifecycleAction): Promise<ManagedRunResult>;
   /** `shell.managedGetDetails` 처리기. 관리 대상이 아니면 null. */
   getDetails(target: string): Promise<BridgeManagedConsoleDetails | null>;
+  /** `shell.managedCheckTools` 처리기. */
+  checkTools(target: string): Promise<BridgeManagedCheckToolsResult>;
   cachedDetails(target: string): BridgeManagedConsoleDetails | undefined;
   /** `shell.managedRequestPermission` 처리기. 관리 증명이 있는 대상만 OS 권한 안내를 연다. */
   requestPermission(target: string, kind: BridgeManagedPermissionKind): { readonly ok: boolean };
@@ -212,13 +226,33 @@ function isWslUnusableError(error: unknown): boolean {
   return /unusable|not_found|wsl_unavailable|distro_unavailable|unsupported/iu.test(error.message);
 }
 
+function detailsPayloadKey(details: BridgeManagedConsoleDetails | null | undefined): string | null {
+  if (!details) return null;
+  return JSON.stringify({ ...details, revision: 0 });
+}
+
 export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): ManagedLifecycleBridge {
   const { registry } = deps;
   const inFlight = new Set<string>();
   const lastWslRunningOrigin = new Map<string, string | null>();
   const lastDetailsByTarget = new Map<string, BridgeManagedConsoleDetails>();
+  const revisionByTarget = new Map<string, number>();
+  let homeRestartStartedAt: number | null = null;
   let lastManagedTargetsJson = JSON.stringify(registry.managedTargetIds());
   let disposed = false;
+
+  // Serialized sync queue: at most one `managedWsl.list()` runs at a time, and any request that
+  // arrives mid-flight coalesces into a single follow-up pass whose completion its caller awaits.
+  let syncRunning = false;
+  let queuedSyncPromise: Promise<void> | null = null;
+  let resolveQueuedSync: (() => void) | null = null;
+  let queuedForceTargets = new Set<string>();
+
+  const nextRevision = (target: string): number => {
+    const next = (revisionByTarget.get(target) ?? 0) + 1;
+    revisionByTarget.set(target, next);
+    return next;
+  };
 
   const emitTargetsIfChanged = (): void => {
     const targets = registry.managedTargetIds();
@@ -228,12 +262,25 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     deps.emitManagedTargetsChanged?.(targets);
   };
 
-  const emitDetailsIfChanged = (target: string, details: BridgeManagedConsoleDetails | null): void => {
-    if (disposed) return;
-    if (JSON.stringify(lastDetailsByTarget.get(target)) === JSON.stringify(details)) return;
-    if (details === null) lastDetailsByTarget.delete(target);
-    else lastDetailsByTarget.set(target, details);
-    deps.emitManagedDetailsChanged?.({ target, details });
+  const emitDetailsIfChanged = (
+    target: string,
+    details: BridgeManagedConsoleDetails | null,
+    force = false,
+  ): BridgeManagedConsoleDetails | null => {
+    if (disposed) return details;
+    const prev = lastDetailsByTarget.get(target);
+    if (!force && detailsPayloadKey(prev) === detailsPayloadKey(details)) {
+      return prev ?? null;
+    }
+    if (details === null) {
+      lastDetailsByTarget.delete(target);
+      deps.emitManagedDetailsChanged?.({ target, details: null });
+      return null;
+    }
+    const stamped: BridgeManagedConsoleDetails = { ...details, revision: nextRevision(target) };
+    lastDetailsByTarget.set(target, stamped);
+    deps.emitManagedDetailsChanged?.({ target, details: stamped });
+    return stamped;
   };
 
   const emitWakeSafe = (event: ManagedWakeEvent): void => {
@@ -245,7 +292,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     const conn = registry.get(HOME_CONNECTION_ID);
     if (!conn || conn.managedKey !== HOME_CONNECTION_ID || !deps.managedHome) return null;
     const state = await deps.managedHome.state();
-    const actions = consoleLifecycleActions({ ...state, home: true });
+    const restarting = homeRestartStartedAt !== null;
+    const lifecycle = restarting ? "starting" : state.lifecycle;
+    const phase: ConsoleManagedPhase | null = restarting ? "restarting" : null;
+    const phaseStartedAt = restarting ? homeRestartStartedAt : null;
+    const actions = restarting ? [] : consoleLifecycleActions({ ...state, home: true });
     const permissions = deps.managedHome.permissions?.();
     return {
       target: conn.id,
@@ -254,7 +305,12 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       version: deps.managedHome.version?.() ?? null,
       management: state.management,
       path: "loopback",
-      lifecycle: state.lifecycle,
+      lifecycle,
+      phase,
+      phaseStartedAt,
+      revision: revisionByTarget.get(conn.id) ?? 0,
+      missingTools: null,
+      unmanage: null,
       actions,
       installing: false,
       updating: false,
@@ -267,13 +323,29 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     };
   };
 
-  const isWslRemovable = (view: ManagedWslTargetSnapshot): boolean => {
+  const resolveWslPhase = (view: ManagedWslTargetSnapshot): ConsoleManagedPhase | null => {
+    if (view.phase !== undefined) return view.phase;
     const detail = view.detail ?? {};
-    if (detail.installing || detail.updating) return false;
-    return view.state.management !== "this-desktop"
-      || view.state.lifecycle === "stopped"
-      || view.state.lifecycle === "failed";
+    if (detail.updating === true) return "updating";
+    if (detail.installing === true) return "installing";
+    return null;
   };
+
+  const computeWslUnmanage = (view: ManagedWslTargetSnapshot): Exclude<BridgeManagedUnmanage, null> => {
+    const detail = view.detail ?? {};
+    const phase = resolveWslPhase(view);
+    if (phase !== null || detail.installing === true || detail.updating === true) return "stop-first";
+    if (
+      view.state.management === "this-desktop"
+      && view.state.lifecycle !== "stopped"
+      && view.state.lifecycle !== "failed"
+    ) {
+      return "stop-first";
+    }
+    return "allowed";
+  };
+
+  const isWslRemovable = (view: ManagedWslTargetSnapshot): boolean => computeWslUnmanage(view) === "allowed";
 
   const buildWslDetails = (
     targetId: string,
@@ -281,8 +353,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     view: ManagedWslTargetSnapshot,
   ): BridgeManagedConsoleDetails => {
     const detail = view.detail ?? {};
-    const actions = consoleLifecycleActions({ ...view.state, home: false });
-    const removable = isWslRemovable(view);
+    const phase = resolveWslPhase(view);
+    const phaseStartedAt = phase !== null ? (view.phaseStartedAt ?? null) : null;
+    const actions = phase !== null ? [] : consoleLifecycleActions({ ...view.state, home: false });
+    const unmanage = computeWslUnmanage(view);
+    const removable = unmanage === "allowed";
     return {
       target: targetId,
       label,
@@ -291,9 +366,14 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       management: view.state.management,
       path: "wsl",
       lifecycle: view.state.lifecycle,
+      phase,
+      phaseStartedAt,
+      revision: revisionByTarget.get(targetId) ?? 0,
+      missingTools: view.missingTools ?? null,
+      unmanage,
       actions,
-      installing: detail.installing === true,
-      updating: detail.updating === true,
+      installing: phase === "installing" || detail.installing === true,
+      updating: phase === "updating" || detail.updating === true,
       takeover: detail.takeover === true,
       removable,
       failure: detail.failure ?? null,
@@ -344,30 +424,37 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     emitWakeSafe({ reason: "online", id: targetId });
   };
 
-  const syncManagedWsl = async (): Promise<void> => {
+  const runSyncManagedWslPass = async (forceTargets: ReadonlySet<string>): Promise<void> => {
     if (disposed || !deps.managedWsl) return;
     let views: readonly ManagedWslTargetSnapshot[];
     try {
       views = await deps.managedWsl.list();
     } catch (error: unknown) {
+      // Preserve 4744d84e invariant: a failed list never mutates cached state or registry.
       deps.log?.(`managed-lifecycle-bridge wsl list failed: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
     if (disposed) return;
 
     const previousManagedIds = new Set(registry.managedTargetIds().filter((id) => id !== HOME_CONNECTION_ID));
-    const previousDetailsJson = new Map<string, string | undefined>();
+    const previousPayloadKeys = new Map<string, string | null>();
     for (const id of previousManagedIds) {
-      const prev = lastDetailsByTarget.get(id);
-      previousDetailsJson.set(id, prev ? JSON.stringify(prev) : undefined);
+      previousPayloadKeys.set(id, detailsPayloadKey(lastDetailsByTarget.get(id)));
     }
+    const stampedInPass = new Set<string>();
 
     // `registry.syncManagedTargets`가 구독자를 동기 호출할 때 구 `lifecycle: "stopped"` 캐시로
     // 관리 WSL 연결이 누락되지 않도록 이미 등록된 대상의 상세 캐시를 먼저 최신 상태로 맞춘다.
     for (const view of views) {
       const existing = registry.findByManagedKey(view.key);
       if (existing) {
-        lastDetailsByTarget.set(existing.id, buildWslDetails(existing.id, view.label || existing.label, view));
+        const draft = buildWslDetails(existing.id, view.label || existing.label, view);
+        const changed = previousPayloadKeys.get(existing.id) !== detailsPayloadKey(draft) || forceTargets.has(existing.id);
+        if (changed) {
+          const stamped: BridgeManagedConsoleDetails = { ...draft, revision: nextRevision(existing.id) };
+          lastDetailsByTarget.set(existing.id, stamped);
+          stampedInPass.add(existing.id);
+        }
       }
     }
 
@@ -389,11 +476,23 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       const registered = registry.findByManagedKey(view.key);
       if (registered) {
         activeTargetIds.add(registered.id);
-        const nextDetails = buildWslDetails(registered.id, registered.label, view);
-        const nextJson = JSON.stringify(nextDetails);
-        lastDetailsByTarget.set(registered.id, nextDetails);
-        if (!disposed && previousDetailsJson.get(registered.id) !== nextJson) {
-          deps.emitManagedDetailsChanged?.({ target: registered.id, details: nextDetails });
+        const draft = buildWslDetails(registered.id, registered.label, view);
+        if (stampedInPass.has(registered.id)) {
+          const current = lastDetailsByTarget.get(registered.id)!;
+          const finalDetails = current.label === draft.label ? current : { ...draft, revision: current.revision };
+          lastDetailsByTarget.set(registered.id, finalDetails);
+          if (!disposed) {
+            deps.emitManagedDetailsChanged?.({ target: registered.id, details: finalDetails });
+          }
+        } else {
+          const changed = previousPayloadKeys.get(registered.id) !== detailsPayloadKey(draft) || forceTargets.has(registered.id);
+          if (changed) {
+            const stamped: BridgeManagedConsoleDetails = { ...draft, revision: nextRevision(registered.id) };
+            lastDetailsByTarget.set(registered.id, stamped);
+            if (!disposed) {
+              deps.emitManagedDetailsChanged?.({ target: registered.id, details: stamped });
+            }
+          }
         }
       }
       const isProvenRunning =
@@ -425,6 +524,63 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
   };
 
+  const syncManagedWslInternal = (forceTarget?: string): Promise<void> => {
+    if (disposed || !deps.managedWsl) return Promise.resolve();
+    if (forceTarget) queuedForceTargets.add(forceTarget);
+
+    if (syncRunning) {
+      if (!queuedSyncPromise) {
+        queuedSyncPromise = new Promise<void>((resolve) => {
+          resolveQueuedSync = resolve;
+        });
+      }
+      return queuedSyncPromise;
+    }
+
+    syncRunning = true;
+    const firstPassForce = queuedForceTargets;
+    queuedForceTargets = new Set<string>();
+
+    let resolveFirstPass!: () => void;
+    const firstPassPromise = new Promise<void>((resolve) => {
+      resolveFirstPass = resolve;
+    });
+
+    void (async () => {
+      try {
+        try {
+          await runSyncManagedWslPass(firstPassForce);
+        } finally {
+          resolveFirstPass();
+        }
+        while (queuedSyncPromise !== null && !disposed) {
+          const finishQueued = resolveQueuedSync;
+          queuedSyncPromise = null;
+          resolveQueuedSync = null;
+          const nextForce = queuedForceTargets;
+          queuedForceTargets = new Set<string>();
+          try {
+            await runSyncManagedWslPass(nextForce);
+          } finally {
+            finishQueued?.();
+          }
+        }
+      } finally {
+        syncRunning = false;
+        if (resolveQueuedSync) {
+          const finish = resolveQueuedSync;
+          queuedSyncPromise = null;
+          resolveQueuedSync = null;
+          finish();
+        }
+      }
+    })();
+
+    return firstPassPromise;
+  };
+
+  const syncManagedWsl = (): Promise<void> => syncManagedWslInternal();
+
   const resolveManagedWslConnection = (target: string) => {
     const connection = registry.get(target);
     if (!connection || connection.managedKey === null || connection.requiresJoin || connection.managedKey === HOME_CONNECTION_ID) {
@@ -448,6 +604,9 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
 
     inFlight.add(connection.id);
+    let didRunWslAction = false;
+    let wslSynced = false;
+    let didStartHomeRestart = false;
     try {
       // 2. 집 Console 판정: 호출 시점의 감독자 증명(`managedState`)으로 허용 동작을 다시 판정한다.
       if (connection.managedKey === HOME_CONNECTION_ID) {
@@ -461,7 +620,14 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
         if (!consoleLifecycleActions({ ...state, home: true }).includes(action)) {
           return { ok: false, reason: "action_not_allowed" };
         }
+        if (action === "restart") {
+          homeRestartStartedAt = Date.now();
+          didStartHomeRestart = true;
+          await refreshHomeDetails();
+        }
         const origin = await deps.managedHome.run(action);
+        homeRestartStartedAt = null;
+        didStartHomeRestart = false;
         notifyHomeRecovered(origin, "lifecycle");
         return { ok: true };
       }
@@ -475,9 +641,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       if (!view || !consoleLifecycleActions({ ...view.state, home: false }).includes(action)) {
         return { ok: false, reason: "action_not_allowed" };
       }
+      didRunWslAction = true;
       const origin = await deps.managedWsl.run(connection.managedKey, action);
       lastWslRunningOrigin.set(connection.managedKey, origin);
       await syncManagedWsl();
+      wslSynced = true;
       if ((action === "start" || action === "restart") && origin !== null) {
         emitWakeSafe({ reason: "online", id: connection.id });
       }
@@ -488,6 +656,13 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       // 내부 경로·포트·프로세스 메시지가 문서로 새지 않게 고정 오류 코드만 돌려준다.
       return { ok: false, reason: "managed_run_failed" };
     } finally {
+      if (didStartHomeRestart) {
+        homeRestartStartedAt = null;
+        await refreshHomeDetails();
+      }
+      if (didRunWslAction && !wslSynced) {
+        await syncManagedWsl();
+      }
       inFlight.delete(connection.id);
     }
   };
@@ -498,27 +673,54 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     if (!connection || connection.managedKey === null || connection.requiresJoin) {
       return null;
     }
+    const cached = lastDetailsByTarget.get(connection.id);
     if (connection.managedKey === HOME_CONNECTION_ID) {
+      if (cached) {
+        void refreshHomeDetails();
+        return cached;
+      }
       try {
         const details = await buildHomeDetails();
-        if (details) emitDetailsIfChanged(HOME_CONNECTION_ID, details);
-        return details;
+        if (details) return emitDetailsIfChanged(HOME_CONNECTION_ID, details);
+        return null;
       } catch (error: unknown) {
         deps.log?.(`managed-lifecycle-bridge getDetails(home) failed: ${error instanceof Error ? error.message : String(error)}`);
         return null;
       }
     }
     if (!deps.managedWsl) return null;
+    if (cached) {
+      void syncManagedWsl();
+      return cached;
+    }
+    await syncManagedWsl();
+    return lastDetailsByTarget.get(connection.id) ?? null;
+  };
+
+  const checkTools = async (target: string): Promise<BridgeManagedCheckToolsResult> => {
+    if (disposed) return { ok: false };
+    const connection = resolveManagedWslConnection(target);
+    if (!connection || !deps.managedWsl?.checkTools) {
+      return { ok: false };
+    }
+    if (inFlight.has(connection.id)) {
+      return { ok: false };
+    }
+    inFlight.add(connection.id);
+    let succeeded = false;
     try {
-      const views = await deps.managedWsl.list();
-      const view = views.find((entry) => entry.key === connection.managedKey);
-      if (!view) return null;
-      const details = buildWslDetails(connection.id, connection.label, view);
-      emitDetailsIfChanged(connection.id, details);
-      return details;
+      const missingTools = await deps.managedWsl.checkTools(connection.managedKey!);
+      succeeded = true;
+      await syncManagedWslInternal(connection.id);
+      return { ok: true, missingTools };
     } catch (error: unknown) {
-      deps.log?.(`managed-lifecycle-bridge getDetails(${connection.id}) failed: ${error instanceof Error ? error.message : String(error)}`);
-      return lastDetailsByTarget.get(connection.id) ?? null;
+      deps.log?.(`managed-lifecycle-bridge checkTools failed target=${connection.id}: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false };
+    } finally {
+      if (!succeeded) {
+        await syncManagedWsl();
+      }
+      inFlight.delete(connection.id);
     }
   };
 
@@ -593,20 +795,25 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
     if (inFlight.has(connection.id)) return { ok: false, reason: "busy" };
     inFlight.add(connection.id);
+    let didRun = false;
+    let synced = false;
     try {
       const views = await deps.managedWsl.list();
       const view = views.find((entry) => entry.key === connection.managedKey);
       if (!view || view.detail?.takeover !== true) {
         return { ok: false, reason: "not_allowed" };
       }
+      didRun = true;
       await deps.managedWsl.takeOver(connection.managedKey!);
       await syncManagedWsl();
+      synced = true;
       emitWakeSafe({ reason: "online", id: connection.id });
       return { ok: true };
     } catch (error: unknown) {
       deps.log?.(`managed-lifecycle-bridge takeOver failed target=${connection.id}: ${error instanceof Error ? error.message : String(error)}`);
       return { ok: false, reason: "managed_takeover_failed" };
     } finally {
+      if (didRun && !synced) await syncManagedWsl();
       inFlight.delete(connection.id);
     }
   };
@@ -619,20 +826,25 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
     }
     if (inFlight.has(connection.id)) return { ok: false, reason: "busy" };
     inFlight.add(connection.id);
+    let didRun = false;
+    let synced = false;
     try {
       const views = await deps.managedWsl.list();
       const view = views.find((entry) => entry.key === connection.managedKey);
       if (!view || !view.detail?.update) {
         return { ok: false, reason: "no_update" };
       }
+      didRun = true;
       await deps.managedWsl.update(connection.managedKey!);
       await syncManagedWsl();
+      synced = true;
       emitWakeSafe({ reason: "online", id: connection.id });
       return { ok: true };
     } catch (error: unknown) {
       deps.log?.(`managed-lifecycle-bridge update failed target=${connection.id}: ${error instanceof Error ? error.message : String(error)}`);
       return { ok: false, reason: "managed_update_failed" };
     } finally {
+      if (didRun && !synced) await syncManagedWsl();
       inFlight.delete(connection.id);
     }
   };
@@ -682,6 +894,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   return {
     run,
     getDetails,
+    checkTools,
     cachedDetails: (target) => lastDetailsByTarget.get(target),
     requestPermission,
     wslList,

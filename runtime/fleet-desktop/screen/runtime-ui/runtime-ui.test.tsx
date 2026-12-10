@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
@@ -14,6 +15,8 @@ import {
   POPUP_LAYER_DOC_CLASS,
   POPUP_LAYER_ROOT_ID,
 } from "../slots/popups.js";
+import { BUILD_TOOLS_INSTALL_COMMAND } from "./CommandCopy.js";
+import { ManagedDetailsDialog } from "./ManagedDetailsDialog.js";
 import { RuntimeUiHost } from "./RuntimeUiHost.js";
 
 function flushAsync(ms = 16): Promise<void> {
@@ -68,6 +71,32 @@ function assertNoAddressOrFingerprint(container: HTMLElement): void {
     expect(text).not.toMatch(pattern);
     expect(html).not.toMatch(pattern);
   }
+}
+
+function makeDetails(overrides: Partial<BridgeManagedConsoleDetails> = {}): BridgeManagedConsoleDetails {
+  return {
+    target: "wsl-ubuntu",
+    label: "Ubuntu WSL",
+    home: false,
+    version: "1.338.0",
+    management: "this-desktop",
+    path: "wsl",
+    lifecycle: "running",
+    phase: null,
+    phaseStartedAt: null,
+    revision: 1,
+    missingTools: null,
+    unmanage: "stop-first",
+    actions: ["restart", "stop"],
+    installing: false,
+    updating: false,
+    takeover: false,
+    removable: false,
+    failure: null,
+    unverified: false,
+    update: null,
+    ...overrides,
+  };
 }
 
 describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
@@ -426,40 +455,24 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       });
 
       const detailsResult: BridgeManagedConsoleDetails = scenario === "running"
-        ? {
+        ? makeDetails({
             target: "wsl-ubuntu-24.04",
             label: "Ubuntu-24.04",
-            home: false,
             version: "1.339.0",
-            management: "this-desktop",
-            path: "wsl",
             lifecycle: "running",
+            unmanage: "stop-first",
             actions: ["restart", "stop"],
-            installing: false,
-            updating: false,
-            takeover: false,
-            removable: false,
-            failure: null,
-            unverified: false,
-            update: null,
-          }
-        : {
+          })
+        : makeDetails({
             target: "wsl-ubuntu-24.04",
             label: "Ubuntu-24.04",
-            home: false,
             version: null,
-            management: "this-desktop",
-            path: "wsl",
             lifecycle: "failed",
-            actions: ["start"],
-            installing: false,
-            updating: false,
-            takeover: false,
+            unmanage: "allowed",
             removable: true,
+            actions: ["start"],
             failure: "download",
-            unverified: false,
-            update: null,
-          };
+          });
 
       const managedRunMock = vi.fn(async () => (scenario === "running" ? { ok: true } : { ok: false, reason: "managed_run_failed" }));
       const managedGetDetailsMock = vi.fn(async () => ({ details: detailsResult }));
@@ -534,7 +547,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
     await runCase("failure");
   });
 
-  it("renders ManagedDetailsDialog in a cross-document popup layer with live updates, nested ConfirmDialog Escape isolation, OS permissions, logs folder, bilingual locale, and zero addresses", async () => {
+  it("renders ManagedDetailsDialog in a cross-document popup layer with inline confirmation (no ConfirmDialog/second scrim), OS permissions, logs folder placement, bilingual locale, and zero addresses", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
     const fake = createMemoryDesktopBridge({
@@ -554,21 +567,12 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       },
     });
 
-    const initialDetails: BridgeManagedConsoleDetails = {
-      target: "wsl-ubuntu",
-      label: "Ubuntu WSL",
-      home: false,
+    const initialDetails = makeDetails({
       version: "1.320.0",
-      management: "cli",
-      path: "wsl",
-      lifecycle: "stopped",
-      actions: ["start", "restart", "stop"],
-      installing: false,
-      updating: false,
-      takeover: true,
-      removable: true,
-      failure: "build-tools",
-      unverified: false,
+      lifecycle: "running",
+      revision: 1,
+      unmanage: "stop-first",
+      actions: ["restart", "stop"],
       update: {
         node: { installed: "22.14.0", target: "22.16.0" },
         console: { installed: "1.320.0", target: "1.325.0" },
@@ -577,7 +581,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
         screenRecording: "denied",
         accessibility: "not-determined",
       },
-    };
+    });
     fake.setManagedDetails("wsl-ubuntu", initialDetails);
 
     const popupFixture = createPopupIframeFixture();
@@ -617,9 +621,15 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(dialog).not.toBeNull();
       expect(document.querySelector("[data-testid='rtui-managed-details-dialog']")).toBeNull();
       expect(dialog.ownerDocument).toBe(popupDoc);
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-path-tag']")?.textContent).toBe("WSL");
       expect(popupDoc.querySelector("[data-testid='rtui-managed-version']")?.textContent).toBe("v1.320.0");
-      expect(popupDoc.querySelector("[data-testid='rtui-managed-failure']")?.textContent).toContain("build tools");
-      expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("22.16.0");
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("v22.14.0 → v22.16.0");
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")?.textContent).toContain("v1.320.0 → v1.325.0");
+      // Running state disables unmanage with reason, and places logs button in footer.
+      const unmanageBtn = popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement;
+      expect(unmanageBtn.disabled).toBe(true);
+      expect(popupDoc.querySelector("[data-testid='rtui-unmanage-why']")?.textContent).toBe("Stop first to stop managing");
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-footer'] [data-testid='rtui-action-open-logs']")).not.toBeNull();
       assertNoAddressOrFingerprint(dialog);
 
       // Bilingual locale switch via shell.setLocale("ko") updates open dialog immediately.
@@ -630,6 +640,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(dialog.getAttribute("data-locale")).toBe("ko");
       expect(popupDoc.querySelector("[data-testid='rtui-action-open-logs']")?.textContent).toBe("로그 폴더 열기");
       expect(popupDoc.querySelector("[data-testid='rtui-action-update']")?.textContent).toBe("런타임 업데이트");
+      expect(popupDoc.querySelector("[data-testid='rtui-unmanage-why']")?.textContent).toBe("중지한 뒤 해제할 수 있어요");
 
       // Switch back to English and test OS permissions + logs folder.
       await act(async () => {
@@ -652,40 +663,22 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       )).toBe(true);
       expect(fake.openedLogsTargets).toEqual(["wsl-ubuntu"]);
 
-      // Direct Start calls shell.managedRun without confirmation.
-      await act(async () => {
-        (popupDoc.querySelector("[data-testid='rtui-action-start']") as HTMLButtonElement).click();
-        await flushAsync();
-      });
-      expect(fake.calls.some(
-        (c) => c.action === "shell.managedRun"
-          && (c.args as { target: string; action: string }).target === "wsl-ubuntu"
-          && (c.args as { action: string }).action === "start",
-      )).toBe(true);
-
-      // Restore full action set via live managedDetailsChanged push and open nested ConfirmDialog.
-      await act(async () => {
-        fake.emitManagedDetails("wsl-ubuntu", {
-          ...initialDetails,
-          lifecycle: "running",
-          actions: ["restart", "stop"],
-          failure: null,
-        });
-        await flushAsync();
-      });
-      expect(popupDoc.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("running");
-
-      // Open Restart ConfirmDialog -> Escape closes ONLY ConfirmDialog, keeping ManagedDetailsDialog open!
+      // Open Restart inline confirmation -> NO ConfirmDialog / NO second scrim, Escape closes ONLY inline confirmation.
       await act(async () => {
         (popupDoc.querySelector("[data-testid='rtui-action-restart']") as HTMLButtonElement).click();
         await flushAsync();
       });
-      expect(popupDoc.querySelector(".fc-confirm")).not.toBeNull();
+      expect(popupDoc.querySelector("[data-testid='rtui-inline-confirm']")).not.toBeNull();
+      expect(popupDoc.querySelector(".fc-confirm")).toBeNull();
+      expect(popupDoc.querySelector(".fc-confirm-scrim")).toBeNull();
+      expect(popupDoc.querySelectorAll(".rtui-scrim")).toHaveLength(1);
+      expect(popupDoc.activeElement).toBe(popupDoc.querySelector("[data-testid='rtui-confirm-cancel']"));
+
       await act(async () => {
         popupDoc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
         await flushAsync();
       });
-      expect(popupDoc.querySelector(".fc-confirm")).toBeNull();
+      expect(popupDoc.querySelector("[data-testid='rtui-inline-confirm']")).toBeNull();
       expect(popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']")).not.toBeNull();
 
       // Confirm Update -> calls shell.managedUpdate and clears update card via live push.
@@ -693,24 +686,12 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
         (popupDoc.querySelector("[data-testid='rtui-action-update']") as HTMLButtonElement).click();
         await flushAsync();
       });
-      const confirmBtn = popupDoc.querySelector(".fc-confirm__button--action") as HTMLButtonElement;
       await act(async () => {
-        confirmBtn.click();
+        (popupDoc.querySelector("[data-testid='rtui-confirm-ok']") as HTMLButtonElement).click();
         await flushAsync();
       });
       expect(fake.calls.some((c) => c.action === "shell.managedUpdate")).toBe(true);
       expect(popupDoc.querySelector("[data-testid='rtui-managed-update-section']")).toBeNull();
-
-      // Confirm Takeover -> calls shell.managedTakeOver.
-      await act(async () => {
-        (popupDoc.querySelector("[data-testid='rtui-action-takeover']") as HTMLButtonElement).click();
-        await flushAsync();
-      });
-      await act(async () => {
-        (popupDoc.querySelector(".fc-confirm__button--action") as HTMLButtonElement).click();
-        await flushAsync();
-      });
-      expect(fake.calls.some((c) => c.action === "shell.managedTakeOver")).toBe(true);
 
       // Confirm Stop -> calls shell.managedRun(stop) and enables Stop managing (unmanage).
       await act(async () => {
@@ -718,23 +699,52 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
         await flushAsync();
       });
       await act(async () => {
-        (popupDoc.querySelector(".fc-confirm__button--danger") as HTMLButtonElement).click();
+        (popupDoc.querySelector("[data-testid='rtui-confirm-ok']") as HTMLButtonElement).click();
         await flushAsync();
       });
       expect(fake.calls.some(
         (c) => c.action === "shell.managedRun" && (c.args as { action: string }).action === "stop",
       )).toBe(true);
 
-      // Confirm Stop managing -> calls shell.managedRemove and closes dialog cleanly.
+      // Push stopped state with unmanage allowed and confirm Stop managing -> shows inline done card instead of closing or showing gone.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "stopped",
+          version: null,
+          revision: 10,
+          unmanage: "allowed",
+          removable: true,
+          actions: ["start"],
+        }));
+        await flushAsync();
+      });
+      expect((popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement).disabled).toBe(false);
       await act(async () => {
         (popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement).click();
         await flushAsync();
       });
+      // While inline confirm is open, unmanage button in footer stays disabled.
+      expect((popupDoc.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement).disabled).toBe(true);
       await act(async () => {
-        (popupDoc.querySelector(".fc-confirm__button--danger") as HTMLButtonElement).click();
+        (popupDoc.querySelector("[data-testid='rtui-confirm-ok']") as HTMLButtonElement).click();
         await flushAsync();
       });
       expect(fake.calls.some((c) => c.action === "shell.managedRemove")).toBe(true);
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-unmanaged']")).not.toBeNull();
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-gone']")).toBeNull();
+
+      // Even if a null details event arrives after unmanage, done card stays until user clicks Close.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", null);
+        await flushAsync();
+      });
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-unmanaged']")).not.toBeNull();
+      expect(popupDoc.querySelector("[data-testid='rtui-managed-gone']")).toBeNull();
+
+      await act(async () => {
+        (popupDoc.querySelector("[data-testid='rtui-action-close-done']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
       expect(popupDoc.querySelector("[data-testid='rtui-managed-details-dialog']")).toBeNull();
       const lastPopupState = [...fake.calls].reverse().find((c) => c.action === "popups.setState");
       expect(lastPopupState?.args).toEqual({ holdCount: 0, showCount: 0 });
@@ -764,7 +774,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       },
     });
 
-    fake.setManagedDetails("home", {
+    fake.setManagedDetails("home", makeDetails({
       target: "home",
       label: "이 컴퓨터",
       home: true,
@@ -772,20 +782,15 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       management: "this-desktop",
       path: "loopback",
       lifecycle: "running",
-      actions: ["restart"],
-      installing: false,
-      updating: false,
-      takeover: false,
+      revision: 1,
+      unmanage: null,
       removable: false,
-      failure: null,
-      unverified: false,
-      update: null,
-    });
+      actions: ["restart"],
+    }));
 
     const slotsHandle = createDesktopScreenSlots(fake.bridge, {
       connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
     });
-
     const hostEl = document.createElement("div");
     document.body.appendChild(hostEl);
     const root: Root = createRoot(hostEl);
@@ -820,6 +825,249 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(dialog.querySelector("[data-testid='rtui-managed-permissions']")).toBeNull();
       expect([...dialog.querySelectorAll("[data-testid='rtui-managed-actions'] button")].map((el) => el.getAttribute("data-testid"))).toEqual(["rtui-action-restart"]);
     } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      slotsHandle.dispose();
+      hostEl.remove();
+    }
+  });
+
+  it("renders ManagedDetailsDialog states (missing tools, failures, takeover, busy phases, home console), enforces single cause card, ignores stale revisions, ticks elapsed time, copies command, and rechecks tools", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const writeText = vi.fn(async (_text: string) => undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        platform: "win32",
+        locale: "ko",
+        managed: {
+          targets: ["home", "wsl-ubuntu"],
+          canAddManaged: true,
+          canRequestPermission: false,
+          canCaptureWindow: true,
+        },
+      },
+    });
+    const slotsHandle = createDesktopScreenSlots(fake.bridge, {
+      connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
+    });
+    const hostEl = document.createElement("div");
+    document.body.appendChild(hostEl);
+    const root: Root = createRoot(hostEl);
+
+    try {
+      // 1) Stopped with missing build tools -> warn card, command copy, [다시 확인] primary, [시작] disabled.
+      fake.setManagedDetails("wsl-ubuntu", makeDetails({
+        lifecycle: "stopped",
+        version: null,
+        revision: 2,
+        missingTools: ["make", "g++"],
+        unmanage: "allowed",
+        removable: true,
+        actions: ["start"],
+      }));
+
+      await act(async () => {
+        root.render(
+          <RuntimeUiHost
+            bridge={fake.bridge}
+            popups={slotsHandle.slots.popups}
+            controller={slotsHandle.runtimeUi}
+            screenRoot={hostEl}
+          />,
+        );
+      });
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openDetails!("wsl-ubuntu");
+        await flushAsync();
+      });
+
+      const popupRoot = slotsHandle.slots.popups.root.get()!;
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-tools-needed']")?.textContent).toContain("make, g++");
+      const startBtnBlocked = popupRoot.querySelector("[data-testid='rtui-action-start']") as HTMLButtonElement;
+      expect(startBtnBlocked.disabled).toBe(true);
+      expect(startBtnBlocked.title).toBe("빌드 도구를 설치한 뒤 시작할 수 있어요");
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-footer'] [data-testid='rtui-action-open-logs']")).not.toBeNull();
+
+      // CommandCopy writes to clipboard and switches label to "복사됨".
+      const copyBtn = popupRoot.querySelector("[data-testid='rtui-build-tools-cmd-copy']") as HTMLButtonElement;
+      await act(async () => {
+        copyBtn.click();
+        await flushAsync();
+      });
+      expect(writeText).toHaveBeenCalledWith(BUILD_TOOLS_INSTALL_COMMAND);
+      expect(copyBtn.textContent).toBe("복사됨");
+
+      // [다시 확인] calls shell.managedCheckTools and transitions to clean stopped state with [시작] enabled.
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-action-recheck']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(fake.calls.some((c) => c.action === "shell.managedCheckTools")).toBe(true);
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-tools-needed']")).toBeNull();
+      const startBtnReady = popupRoot.querySelector("[data-testid='rtui-action-start']") as HTMLButtonElement;
+      expect(startBtnReady.disabled).toBe(false);
+      expect(startBtnReady.textContent).toBe("시작");
+
+      // 2) Failed (build-tools) -> fail card with command copy + logs inside card (NOT in footer), NO duplicate generic error.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "failed",
+          version: null,
+          revision: 5,
+          failure: "build-tools",
+          missingTools: ["make", "g++"],
+          unmanage: "allowed",
+          removable: true,
+          actions: ["start"],
+        }));
+        await flushAsync();
+      });
+      expect(popupRoot.querySelectorAll("[role='alert']")).toHaveLength(1);
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-failure'] [data-testid='rtui-action-open-logs']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-footer'] [data-testid='rtui-action-open-logs']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-action-error']")).toBeNull();
+
+      // 3) Stale revision (<= 5) MUST be ignored!
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "running",
+          revision: 4,
+          failure: null,
+          actions: ["restart", "stop"],
+        }));
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("시작하지 못했어요");
+
+      // 4) Failed (download) -> fail card with [다시 시작] and logs inside card; even if start returns ok:false, no duplicate generic error box.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "failed",
+          version: null,
+          revision: 6,
+          failure: "download",
+          unmanage: "allowed",
+          removable: true,
+          actions: ["start"],
+        }));
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-action-start']")?.textContent).toBe("다시 시작");
+      const origRun = fake.bridge.shell.managedRun;
+      (fake.bridge.shell as { managedRun: typeof origRun }).managedRun = async () => ({ ok: false });
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-action-start']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelectorAll("[role='alert']")).toHaveLength(1);
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-action-error']")).toBeNull();
+      (fake.bridge.shell as { managedRun: typeof origRun }).managedRun = origRun;
+
+      // 5) Takeover (cli) -> warn card + [Desktop 관리로 전환] primary button.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "running",
+          management: "cli",
+          takeover: true,
+          revision: 7,
+          failure: null,
+          actions: [],
+          unmanage: "stop-first",
+        }));
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-takeover-callout']")?.textContent).toContain("터미널에서 켠 콘솔이에요");
+      expect(popupRoot.querySelector("[data-testid='rtui-action-takeover']")?.textContent).toBe("Desktop 관리로 전환");
+      expect(popupRoot.querySelector("[data-testid='rtui-action-restart']")).toBeNull();
+
+      // 6) Busy phases + elapsed timer ticking every second (fake timers).
+      vi.useFakeTimers();
+      const baseNow = new Date("2026-12-11T00:00:10.000Z").getTime();
+      vi.setSystemTime(baseNow);
+
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "stopped",
+          phase: "installing",
+          phaseStartedAt: baseNow - 5_000,
+          revision: 8,
+          failure: null,
+          takeover: false,
+          actions: [],
+          unmanage: "stop-first",
+        }));
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("설치 중");
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-actions']")).toBeNull();
+      // During busy phase, unmanage is disabled WITHOUT stop-first explanation text.
+      expect((popupRoot.querySelector("[data-testid='rtui-action-unmanage']") as HTMLButtonElement).disabled).toBe(true);
+      expect(popupRoot.querySelector("[data-testid='rtui-unmanage-why']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-progress-elapsed']")?.textContent).toBe("경과 0:05");
+
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-progress-elapsed']")?.textContent).toBe("경과 0:06");
+
+      // Restarting phase -> single progress row with '재시작 중'.
+      await act(async () => {
+        fake.emitManagedDetails("wsl-ubuntu", makeDetails({
+          lifecycle: "running",
+          phase: "restarting",
+          phaseStartedAt: baseNow,
+          revision: 9,
+          actions: [],
+          unmanage: "stop-first",
+        }));
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-lifecycle']")?.textContent).toBe("재시작 중");
+      expect(popupRoot.querySelectorAll("[data-testid='rtui-managed-progress'] li")).toHaveLength(1);
+      vi.useRealTimers();
+
+      // 7) Home console (unmanage: null, loopback on win32 -> Windows tag, no unmanage button).
+      fake.setManagedDetails("home", makeDetails({
+        target: "home",
+        label: "이 컴퓨터",
+        home: true,
+        path: "loopback",
+        lifecycle: "running",
+        revision: 1,
+        unmanage: null,
+        removable: false,
+        actions: ["restart"],
+      }));
+      await act(async () => {
+        slotsHandle.runtimeUi.close();
+        root.render(
+          <PopupLayerProvider slot={slotsHandle.slots.popups} screenRoot={hostEl}>
+            <ManagedDetailsDialog
+              bridge={fake.bridge}
+              target="home"
+              locale="ko"
+              onClose={() => undefined}
+            />
+          </PopupLayerProvider>,
+        );
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-managed-path-tag']")?.textContent).toBe("Windows");
+      expect(popupRoot.querySelector("[data-testid='rtui-action-unmanage']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-action-restart']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-action-stop']")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: originalClipboard,
+      });
       await act(async () => {
         root.unmount();
       });

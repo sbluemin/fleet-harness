@@ -167,6 +167,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.managedWslInspect": () => ({ ok: false, error: "failed" }),
     "shell.managedWslAdd": () => ({ ok: false, error: "failed" }),
     "shell.managedGetDetails": () => ({ details: null }),
+    "shell.managedCheckTools": () => ({ ok: false }),
     "shell.managedTakeOver": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedUpdate": () => ({ ok: false, reason: "not_managed" }),
     "shell.managedRemove": () => ({ ok: false, reason: "not_managed" }),

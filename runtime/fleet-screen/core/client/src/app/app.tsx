@@ -305,8 +305,14 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
   const objectiveRecordsViewVisible = pathname.startsWith("/objectives");
   const mobileLayout = useViewMode().effective === "mobile";
   const desktopObjectiveRecordsVisible = !mobileLayout && objectiveRecordsViewVisible;
-  const { lifecycle } = useManagedServer(activeServer);
-  const linkDown = (lifecycle == null || lifecycle === "running") && state.connection !== "live" && state.connectionLostAt !== null && !updateProgress.watching;
+  const activeServerManaged = useManagedServer(activeServer);
+  const activeServerLabel = useOptionalSlotValue(activeServer?.connection.label ?? null, null);
+  const connectionDropped = state.connection !== "live" && state.connectionLostAt !== null && !updateProgress.watching;
+  const managedRestartingBanner = activeServerManaged.isManaged
+    && activeServerManaged.displayState === "restarting"
+    && connectionDropped;
+  const restartingConsoleLabel = activeServerLabel?.trim() || state.consoleName.trim() || t("chrome.consoles.thisComputer");
+  const linkDown = (activeServerManaged.displayState == null || activeServerManaged.displayState === "running") && connectionDropped;
   const mobileLinkLostAt = mobileLayout && linkDown ? state.connectionLostAt : null;
   const mobileLinkBandHeld = useHeldFor(mobileLinkLostAt, MOBILE_QUIET_MS);
   const mobileLinkBandTapped = useTappedSince(mobileLinkLostAt, activeServerKey);
@@ -729,7 +735,11 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
       {/* 업데이트 중에는 링크 상실이 고장이 아니라 진행이다. 같은 순간에 두 가지 이야기를
           내보내면 사용자는 더 무서운 쪽을 믿는다 — 커튼이 떠 있는 동안 배너는 침묵한다. */}
       {/* 모바일은 자동 재연결이 메우는 짧은 끊김을 말하지 않는다(`MOBILE_QUIET_MS`) — 사람이 탭하면 바로 말한다. */}
-      {linkDown && mobileLayout ? (
+      {managedRestartingBanner ? (
+        <div className="console-link-banner console-link-banner--info" role="status" aria-live="polite">
+          <span>{t("chrome.link.restartingManaged", { label: restartingConsoleLabel })}</span>
+        </div>
+      ) : linkDown && mobileLayout ? (
         mobileLinkBandDue ? <MobileConnectionBand failed={state.connection === "offline"}>{stopOverlayOpen ? null : <ReconnectButton />}</MobileConnectionBand> : null
       ) : linkDown ? (
         <div className="console-link-banner" role="status" aria-live="polite">

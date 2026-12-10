@@ -11,6 +11,7 @@ import {
 import type { ManagedServerState, MountScreen } from "../slots/index.js";
 import { mountScreen } from "../index.js";
 import { mountScreenForTest } from "../core/client/src/app/mount-screen.js";
+import { setConnectionState } from "../core/client/src/integration/store.js";
 import { ACTIVE_CONNECTION_STORAGE_KEY } from "../core/client/src/runtime/screen-storage.js";
 import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/objective-records.js";
 import {
@@ -1534,5 +1535,121 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-wsl-console"]')).toBeNull();
+  });
+
+  it("unifies managed sidebar labels with manage popup, limits transitioning actions to Manage, and shows info restart banner", async () => {
+    const home = makeFakeServer({
+      id: "home",
+      machineId: "home",
+      kind: "home",
+      label: "이 컴퓨터",
+      status: "open",
+      commodores: [{ id: HOME_COMMODORE_ID, name: "Home Commodore", theaterId: HOME_THEATER_ID, objectiveId: HOME_OBJECTIVE_ID }],
+    });
+    const wsl = makeFakeServer({
+      id: WSL_CONNECTION_ID,
+      machineId: WSL_CONNECTION_ID,
+      kind: "remote",
+      label: "fleet-ux-probe",
+      status: "closed",
+      commodores: [],
+    });
+
+    const bundle = createFakeScreenSlots({
+      connections: [home.connection, wsl.connection],
+      home: home.connection,
+      layout: "wide",
+      withWindow: true,
+      withManage: true,
+      withManaged: true,
+      popupRoot: document.body,
+      routeBase: "",
+      storageInitial: {
+        "fleet-console.locale": "ko",
+      },
+    });
+    bundle.managed!.targets.set(["home", WSL_CONNECTION_ID]);
+    setManagedStates(bundle.managed!, [
+      ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+      [WSL_CONNECTION_ID, { lifecycle: "stopped", phase: null, actions: ["start"] }],
+    ]);
+
+    let testMount!: ReturnType<typeof mountScreenForTest>;
+    act(() => {
+      testMount = mountScreenForTest(root, bundle.slots);
+      activeHandle = testMount;
+    });
+    await flushUi(500);
+
+    const cases: ReadonlyArray<{
+      readonly state: ManagedServerState;
+      readonly expectedLabel: string;
+      readonly expectStartButton: boolean;
+    }> = [
+      { state: { lifecycle: "stopped", phase: null, actions: ["start"] }, expectedLabel: "중지됨", expectStartButton: true },
+      { state: { lifecycle: "failed", phase: null, actions: ["start"] }, expectedLabel: "시작하지 못했어요", expectStartButton: true },
+      { state: { lifecycle: "starting", phase: "starting", actions: [] }, expectedLabel: "시작 중", expectStartButton: false },
+      { state: { lifecycle: "stopping", phase: "stopping", actions: [] }, expectedLabel: "종료 중", expectStartButton: false },
+      { state: { lifecycle: "starting", phase: "installing", actions: [] }, expectedLabel: "설치 중", expectStartButton: false },
+      { state: { lifecycle: "starting", phase: "restarting", actions: [] }, expectedLabel: "재시작 중", expectStartButton: false },
+      { state: { lifecycle: "starting", phase: "updating", actions: [] }, expectedLabel: "런타임 업데이트 중", expectStartButton: false },
+    ];
+
+    for (const entry of cases) {
+      act(() => {
+        setManagedStates(bundle.managed!, [
+          ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+          [WSL_CONNECTION_ID, entry.state],
+        ]);
+      });
+      await flushUi(100);
+
+      const notice = root.querySelector<HTMLLIElement>(`.unified-machine-notice[data-server-id="${WSL_CONNECTION_ID}"]`);
+      expect(notice, `sidebar notice for ${entry.expectedLabel}`).not.toBeNull();
+      expect(notice!.querySelector("p")?.textContent).toBe(`fleet-ux-probe WSL · ${entry.expectedLabel}`);
+      expect(notice!.querySelector('[data-action="managed-details"]')).not.toBeNull();
+      expect(notice!.querySelector('[data-action="managed-start"]') !== null).toBe(entry.expectStartButton);
+    }
+
+    // Active managed console disconnected during restarting -> info banner instead of red disconnected banner.
+    act(() => {
+      wsl.connection.status.set("open");
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", phase: null, actions: ["restart", "stop"] }],
+      ]);
+    });
+    await flushUi(200);
+    act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
+    await flushUi(300);
+
+    act(() => {
+      setConnectionState("offline");
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "starting", phase: "restarting", actions: [] }],
+      ]);
+    });
+    await flushUi(100);
+
+    const infoBanner = root.querySelector<HTMLElement>(".console-link-banner.console-link-banner--info");
+    expect(infoBanner).not.toBeNull();
+    expect(infoBanner!.textContent).toContain("fleet-ux-probe를 재시작하는 중이에요. 다시 켜지면 이어서 연결해요.");
+    expect(infoBanner!.querySelector("button")).toBeNull();
+
+    // Outside restarting (ordinary disconnect while running) -> standard disconnected banner with reconnect button.
+    act(() => {
+      setManagedStates(bundle.managed!, [
+        ["home", { lifecycle: "running", phase: null, actions: ["restart"] }],
+        [WSL_CONNECTION_ID, { lifecycle: "running", phase: null, actions: ["restart", "stop"] }],
+      ]);
+    });
+    await flushUi(100);
+
+    expect(root.querySelector(".console-link-banner--info")).toBeNull();
+    const offlineBanner = root.querySelector<HTMLElement>(".console-link-banner");
+    expect(offlineBanner).not.toBeNull();
+    expect(offlineBanner!.textContent).toContain("연결 끊김");
+    expect(offlineBanner!.querySelector("button")).not.toBeNull();
   });
 });

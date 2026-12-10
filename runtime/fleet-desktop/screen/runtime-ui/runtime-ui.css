@@ -3,244 +3,597 @@
  * Uses `@fleet-console/screen/theme.css` tokens, zero inline styles, and explicit
  * `pointer-events: auto` so dialogs receive input inside the child-window popup layer. */
 
+/* ── Shared dialog surface (aligns with Console `.add-host-*` geometry & tokens) ── */
 .rtui-scrim {
   position: fixed;
   inset: 0;
-  z-index: 900;
+  z-index: calc(var(--z-overlay) + 1);
   display: grid;
   place-items: center;
-  padding: 20px;
-  background: var(--scrim, rgb(0 0 0 / 52%));
+  padding: var(--space-6);
+  background: var(--dialog-scrim);
+  backdrop-filter: var(--dialog-scrim-backdrop);
+  -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
   pointer-events: auto;
 }
 
+.rtui-scrim--add {
+  place-items: start center;
+  padding: max(24px, 12vh) var(--space-4) var(--space-6);
+  overflow: auto;
+}
+
 .rtui-dialog {
-  width: min(480px, calc(100vw - 32px));
-  max-height: calc(100vh - 40px);
+  position: relative;
+  z-index: 1;
+  width: min(520px, calc(94 * var(--console-vw)));
+  max-height: calc(100vh - var(--space-10));
   overflow: auto;
   display: grid;
-  gap: var(--space-4, 16px);
-  padding: var(--space-5, 20px);
-  border-radius: 14px;
-  border: 1px solid var(--surface-rim, var(--hairline));
-  background: var(--dialog-face, var(--ink-deep));
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border: 0;
+  border-radius: var(--dialog-radius);
+  background: var(--dialog-face);
   color: var(--text-primary);
-  box-shadow: 0 20px 56px rgb(0 0 0 / 38%);
-  font-family: var(--font-sans, "Manrope Variable", "Pretendard Variable", system-ui, sans-serif);
+  box-shadow: var(--dialog-surface-shadow);
+  font-family: var(--font-ui);
+  animation: fleet-pop var(--duration-slow) var(--ease-spring) both;
   pointer-events: auto;
+}
+
+.rtui-dialog--managed,
+.rtui-dialog--add {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+
+.rtui-dialog--add {
+  max-height: calc(100vh - max(24px, 12vh) - var(--space-6));
 }
 
 .rtui-dialog:focus {
   outline: none;
 }
 
+/* ── Shared header, title, close & icon button ── */
 .rtui-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-3, 12px);
+  gap: var(--space-3);
 }
 
 .rtui-title-group {
   display: grid;
-  gap: var(--space-1, 4px);
+  gap: var(--space-1);
   min-width: 0;
 }
 
-.rtui-title {
+.rtui-title,
+.rtui-add-title {
   margin: 0;
-  font-size: var(--t-lg, 16px);
-  font-weight: var(--weight-bold, 650);
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
-  line-height: 1.35;
+  line-height: 1.2;
 }
 
-.rtui-subtitle {
-  margin: 0;
-  font-size: var(--t-sm, 12.5px);
-  color: var(--text-tertiary);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.rtui-lifecycle {
-  font-weight: var(--weight-medium, 550);
-}
-
-.rtui-lifecycle.is-running {
-  color: var(--positive);
-}
-
-.rtui-lifecycle.is-starting,
-.rtui-lifecycle.is-stopping,
-.rtui-lifecycle.is-installing,
-.rtui-lifecycle.is-updating {
-  color: var(--aurora-ink, var(--aurora));
-}
-
-.rtui-lifecycle.is-failed {
-  color: var(--coral-ink, var(--coral));
-}
-
-.rtui-close {
+.rtui-close,
+.rtui-add-icon-btn {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   display: grid;
   place-items: center;
+  padding: 0;
   border: 0;
-  border-radius: 7px;
-  background: transparent;
+  border-radius: var(--radius-xs);
+  background: none;
   color: var(--text-secondary);
-  font-size: 18px;
+  font-size: var(--t-lg);
   line-height: 1;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
 }
 
-.rtui-close:hover {
+.rtui-add-icon-btn {
+  border-radius: 50%;
+}
+
+.rtui-close svg,
+.rtui-add-icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rtui-close:hover:not(:disabled),
+.rtui-add-icon-btn:hover:not(:disabled) {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.rtui-close:focus-visible {
+.rtui-close:focus-visible,
+.rtui-add-icon-btn:focus-visible {
   box-shadow: var(--focus-face);
   outline: none;
 }
 
-.rtui-lede {
-  margin: 0;
-  font-size: var(--t-md, 13.5px);
-  color: var(--text-secondary);
-  line-height: 1.5;
+.rtui-close:disabled,
+.rtui-add-icon-btn:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
 }
 
-.rtui-note {
+/* ── Shared body, text, callout, progress, buttons & spinner ── */
+.rtui-body,
+.rtui-add-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5) var(--space-5);
+}
+
+.rtui-lede {
   margin: 0;
-  font-size: var(--t-sm, 12.5px);
+  font-size: var(--t-md);
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.rtui-lede--sm,
+.rtui-note,
+.rtui-add-note-sm {
+  margin: 0;
+  font-size: var(--t-sm);
   color: var(--text-tertiary);
   line-height: 1.5;
 }
 
-.rtui-error {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 9px;
-  border: 1px solid color-mix(in oklch, var(--coral, #e06c75) 35%, transparent);
-  background: var(--coral-glow, rgb(224 108 117 / 12%));
-  color: var(--coral-ink, var(--coral));
-  font-size: var(--t-sm, 12.5px);
+.rtui-callout,
+.rtui-add-callout {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--t-md);
   line-height: 1.5;
 }
 
-.rtui-wsl-list {
+.rtui-callout-title,
+.rtui-add-callout-title {
+  font-weight: var(--weight-medium);
+}
+
+.rtui-callout p,
+.rtui-add-callout p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.rtui-callout--warn,
+.rtui-add-callout.is-warn {
+  background: var(--warn-glow);
+}
+
+.rtui-callout--warn .rtui-callout-title,
+.rtui-add-callout.is-warn .rtui-add-callout-title {
+  color: var(--warn-ink);
+}
+
+.rtui-callout--fail {
+  background: var(--coral-glow);
+}
+
+.rtui-callout--fail .rtui-callout-title {
+  color: var(--coral-ink);
+}
+
+.rtui-callout--info,
+.rtui-add-callout.is-info {
+  background: var(--aurora-glow);
+}
+
+.rtui-callout--info .rtui-callout-title,
+.rtui-add-callout.is-info .rtui-add-callout-title {
+  color: var(--aurora-ink);
+}
+
+.rtui-callout--done,
+.rtui-add-callout.is-done {
+  background: var(--positive-glow);
+}
+
+.rtui-callout--done .rtui-callout-title,
+.rtui-add-callout.is-done .rtui-add-callout-title {
+  color: var(--positive-ink);
+}
+
+.rtui-callout-links {
+  display: flex;
+  gap: var(--space-1);
+  flex-wrap: wrap;
+  margin-left: calc(var(--space-2) * -1);
+}
+
+.rtui-cmd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--ink-abyss);
+}
+
+.rtui-cmd code {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-code);
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.rtui-progress,
+.rtui-add-progress {
   display: grid;
-  gap: var(--space-1, 6px);
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.rtui-wsl-row {
+.rtui-progress li,
+.rtui-add-progress li {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3, 12px);
-  width: 100%;
-  padding: var(--space-2, 9px) var(--space-3, 12px);
-  border: 0;
-  border-radius: 8px;
-  background: var(--wash-hover);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--t-md, 13.5px);
-  text-align: left;
-  cursor: pointer;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--t-md);
+  color: var(--text-tertiary);
 }
 
-.rtui-wsl-row:hover:not(:disabled) {
+.rtui-progress li.is-on,
+.rtui-add-progress li.is-on {
+  color: var(--text-primary);
+}
+
+.rtui-progress li.is-ok,
+.rtui-add-progress li.is-ok {
+  color: var(--text-secondary);
+}
+
+.rtui-progress-elapsed,
+.rtui-add-elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+}
+
+.rtui-progress-mark,
+.rtui-add-mk {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.rtui-progress-mark svg,
+.rtui-add-mk svg {
+  width: 14px;
+  height: 14px;
+  color: var(--positive-ink);
+}
+
+.rtui-progress-dot,
+.rtui-add-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--hairline-strong);
+}
+
+.rtui-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rtui-btn,
+.rtui-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-spring);
+  white-space: nowrap;
+}
+
+.rtui-btn:hover:not(:disabled),
+.rtui-add-btn:hover:not(:disabled) {
   background: var(--control-rest-hover);
 }
 
-.rtui-wsl-row.is-picked {
-  box-shadow: inset 0 0 0 1px var(--text-secondary);
+.rtui-btn:active:not(:disabled),
+.rtui-add-btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
-.rtui-wsl-row:disabled {
-  color: var(--text-tertiary);
-  cursor: default;
-  opacity: 0.68;
-}
-
-.rtui-wsl-row:focus-visible {
+.rtui-btn:focus-visible,
+.rtui-add-btn:focus-visible {
   box-shadow: var(--focus-face);
   outline: none;
 }
 
-.rtui-wsl-row b {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: var(--weight-medium, 550);
+.rtui-btn:disabled,
+.rtui-add-btn:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
 }
 
-.rtui-wsl-row small {
+.rtui-btn--primary,
+.rtui-add-btn--primary {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
+
+.rtui-btn--primary:hover:not(:disabled),
+.rtui-add-btn--primary:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--brass) 86%, var(--text-primary));
+}
+
+.rtui-btn--primary:focus-visible,
+.rtui-add-btn--primary:focus-visible {
+  box-shadow: 0 0 0 2px var(--dialog-face), 0 0 0 3.5px var(--text-secondary);
+}
+
+.rtui-btn--danger {
+  background: var(--danger-fill);
+  color: var(--text-on-coral);
+  font-weight: var(--weight-bold);
+}
+
+.rtui-btn--danger:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--danger-fill) 88%, var(--text-primary));
+}
+
+.rtui-btn--quiet,
+.rtui-add-btn--quiet {
+  background: none;
+  color: var(--text-secondary);
+}
+
+.rtui-btn--quiet:hover:not(:disabled),
+.rtui-add-btn--quiet:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.rtui-btn--danger-text {
+  background: none;
+  color: var(--coral-ink);
+}
+
+.rtui-btn--danger-text:hover:not(:disabled) {
+  background: var(--coral-glow);
+}
+
+.rtui-btn--sm {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--t-sm);
+}
+
+.rtui-spin,
+.rtui-add-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  animation: rtui-spin 0.8s linear infinite;
   flex: none;
-  color: var(--text-tertiary);
-  font-size: var(--t-sm, 12px);
 }
 
-.rtui-step {
-  display: grid;
-  gap: var(--space-3, 12px);
-  padding-top: var(--space-3, 12px);
-  border-top: 1px solid var(--surface-rim, var(--hairline));
+@keyframes rtui-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.rtui-dl {
+/* ── ManagedDetailsDialog-specific layout ── */
+.rtui-mhead {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: var(--space-2, 6px) var(--space-3, 14px);
+  gap: 6px;
+  padding: var(--space-5) var(--space-5) 0;
+}
+
+.rtui-mhead-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rtui-mhead-title {
   margin: 0;
-  font-size: var(--t-md, 13.5px);
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--t-xl);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.rtui-ptag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--surface-rim);
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 18px;
+}
+
+.rtui-big-state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rtui-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.rtui-state-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+  flex: none;
+}
+
+.rtui-state.is-running {
+  color: var(--positive-ink);
+}
+
+.rtui-state.is-running .rtui-state-dot {
+  background: var(--positive);
+}
+
+.rtui-state.is-busy {
+  color: var(--aurora-ink);
+}
+
+.rtui-state.is-busy .rtui-state-dot {
+  background: var(--aurora);
+}
+
+.rtui-state.is-failed {
+  color: var(--coral-ink);
+}
+
+.rtui-state.is-failed .rtui-state-dot {
+  background: var(--coral);
+}
+
+.rtui-ver {
+  color: var(--text-tertiary);
+  font-size: var(--t-md);
+}
+
+.rtui-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px var(--space-4);
+  margin: 0;
+  font-size: var(--t-md);
   line-height: 1.5;
 }
 
-.rtui-dl dt {
+.rtui-meta dt {
   color: var(--text-tertiary);
 }
 
-.rtui-dl dd {
+.rtui-meta dd {
   margin: 0;
   color: var(--text-primary);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.rtui-dl small {
+.rtui-meta dd small {
   display: block;
   margin-top: 2px;
   color: var(--text-tertiary);
-  font-size: var(--t-sm, 12px);
+  font-size: var(--t-sm);
 }
 
-.rtui-dl small.rtui-warn {
-  color: var(--warn-ink, var(--warn));
+.rtui-inline-confirm {
+  display: grid;
+  gap: 10px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
 }
 
+.rtui-inline-confirm p {
+  margin: 0;
+  font-size: var(--t-md);
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.rtui-inline-confirm .rtui-actions {
+  justify-content: flex-end;
+}
+
+.rtui-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-top: 0.5px solid var(--popover-rim);
+}
+
+.rtui-more .rtui-btn {
+  min-height: 30px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+
+.rtui-more-spacer {
+  flex: 1;
+}
+
+.rtui-more-why {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  padding-right: 6px;
+}
+
+/* macOS OS permissions section (preserved, re-tokenized) */
 .rtui-section {
   display: grid;
-  gap: var(--space-2, 8px);
-  padding-top: var(--space-3, 12px);
-  border-top: 1px solid var(--surface-rim, var(--hairline));
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 0.5px solid var(--popover-rim);
 }
 
 .rtui-section-title {
   margin: 0;
-  font-size: var(--t-sm, 12.5px);
-  font-weight: var(--weight-bold, 650);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
   color: var(--text-secondary);
 }
 
@@ -248,9 +601,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3, 12px);
-  padding: 8px 10px;
-  border-radius: 8px;
+  gap: var(--space-3);
+  padding: var(--space-2) 10px;
+  border-radius: var(--radius-xs);
   background: var(--wash-hover);
 }
 
@@ -261,250 +614,45 @@
 }
 
 .rtui-perm-name {
-  font-size: var(--t-md, 13.5px);
-  font-weight: var(--weight-medium, 550);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
 }
 
 .rtui-perm-status {
-  font-size: var(--t-sm, 12px);
+  font-size: var(--t-sm);
   color: var(--text-tertiary);
 }
 
 .rtui-perm-status.is-granted {
-  color: var(--positive);
+  color: var(--positive-ink);
 }
 
-.rtui-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2, 8px);
-}
-
-.rtui-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2, 8px);
-  padding-top: var(--space-3, 12px);
-  border-top: 1px solid var(--surface-rim, var(--hairline));
-}
-
-.rtui-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--surface-rim, var(--hairline));
-  background: var(--dialog-cancel-face, var(--wash-hover));
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--t-sm, 13px);
-  font-weight: var(--weight-medium, 550);
-  cursor: pointer;
-}
-
-.rtui-btn:hover:not(:disabled) {
-  background: var(--control-rest-hover);
-}
-
-.rtui-btn:focus-visible {
-  box-shadow: var(--focus-face);
-  outline: none;
-}
-
-.rtui-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.rtui-btn--primary {
-  border-color: transparent;
-  background: var(--brass, var(--text-primary));
-  color: var(--text-on-brass, var(--ink-abyss));
-  font-weight: var(--weight-bold, 650);
-}
-
-.rtui-btn--primary:hover:not(:disabled) {
-  opacity: 0.92;
-  background: var(--brass, var(--text-primary));
-}
-
-.rtui-btn--quiet {
-  margin-left: auto;
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-tertiary);
-}
-
-.rtui-btn--quiet:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-/* Fallback ConfirmDialog styles when `fleet-screen` `components.css` is not yet loaded. */
-.fc-confirm-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 950;
-  display: grid;
-  place-items: center;
-  padding: 20px;
-  background: var(--scrim, rgb(0 0 0 / 55%));
-  pointer-events: auto;
-}
-
-.fc-confirm {
-  width: min(380px, calc(100vw - 32px));
-  padding: 20px;
-  border-radius: 14px;
-  border: 1px solid var(--surface-rim, var(--hairline));
-  background: var(--dialog-face, var(--ink-deep));
-  color: var(--text-primary);
-  box-shadow: 0 20px 56px rgb(0 0 0 / 45%);
-  pointer-events: auto;
-}
-
-.fc-confirm__question {
+/* ── AddManagedDialog-specific selectors (revamp 3, pure Console tokens) ── */
+.rtui-error {
   margin: 0;
-  font-size: var(--t-md, 14px);
-  font-weight: var(--weight-bold, 600);
+  padding: 10px var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklch, var(--coral) 35%, transparent);
+  background: var(--coral-glow);
+  color: var(--coral-ink);
+  font-size: var(--t-sm);
   line-height: 1.5;
-}
-
-.fc-confirm__error {
-  margin: 10px 0 0;
-  color: var(--coral-ink, var(--coral));
-  font-size: var(--t-sm, 12.5px);
-}
-
-.fc-confirm__actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 20px;
-}
-
-.fc-confirm__button {
-  flex: 1;
-  min-height: 36px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  font: inherit;
-  font-size: var(--t-sm, 13px);
-  font-weight: var(--weight-medium, 550);
-  cursor: pointer;
-}
-
-.fc-confirm__button--cancel {
-  background: var(--dialog-cancel-face, var(--wash-hover));
-  color: var(--text-primary);
-}
-
-.fc-confirm__button--action {
-  background: var(--brass, var(--text-primary));
-  color: var(--text-on-brass, var(--ink-abyss));
-  font-weight: var(--weight-bold, 650);
-}
-
-.fc-confirm__button--danger {
-  background: var(--danger-fill, #b9382c);
-  color: var(--text-on-coral, #fff);
-  font-weight: var(--weight-bold, 650);
-}
-
-/* ── Add WSL console card (aligns with screen's AddHostDialog geometry & tokens) ── */
-.rtui-scrim--add {
-  place-items: start center;
-  padding: max(24px, 12vh) 16px 24px;
-  overflow: auto;
-  background: var(--dialog-scrim, oklch(6% 0 0 / 26%));
-  backdrop-filter: var(--dialog-scrim-backdrop, blur(12px) saturate(1.08));
-  -webkit-backdrop-filter: var(--dialog-scrim-backdrop, blur(12px) saturate(1.08));
-}
-
-.rtui-dialog--add {
-  width: min(520px, calc(100vw - 32px));
-  max-height: calc(100vh - max(24px, 12vh) - 24px);
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--dialog-radius, 12px);
-  background: var(--dialog-face, var(--ink-deep));
-  box-shadow: var(--dialog-surface-shadow, 0 20px 56px rgb(0 0 0 / 38%));
-  font-family: var(--font-ui, var(--font-sans, "Manrope Variable", "Pretendard Variable", system-ui, sans-serif));
 }
 
 .rtui-add-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2, 8px);
-  padding: var(--space-5, 20px) var(--space-5, 20px) 0;
-}
-
-.rtui-add-title {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  font-size: var(--t-xl, 22px);
-  font-weight: var(--weight-medium, 600);
-  line-height: 1.2;
-  color: var(--text-primary);
-}
-
-.rtui-add-icon-btn {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background var(--duration-fast, 140ms) var(--ease-glide, ease), color var(--duration-fast, 140ms) var(--ease-glide, ease);
-}
-
-.rtui-add-icon-btn:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.rtui-add-icon-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.rtui-add-icon-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.rtui-add-icon-btn svg {
-  width: 16px;
-  height: 16px;
-}
-
-.rtui-add-body {
-  display: grid;
-  gap: var(--space-4, 16px);
-  padding: var(--space-3, 12px) var(--space-5, 20px) var(--space-5, 20px);
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-5) 0;
 }
 
 .rtui-add-foot {
   display: flex;
   align-items: center;
-  gap: var(--space-2, 8px);
-  padding: var(--space-3, 12px) var(--space-5, 20px);
-  border-top: 0.5px solid var(--popover-rim, var(--hairline));
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-top: 0.5px solid var(--popover-rim);
 }
 
 .rtui-add-grow {
@@ -518,7 +666,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--t-sm, 12px);
+  font-size: var(--t-sm);
   color: var(--text-tertiary);
 }
 
@@ -532,7 +680,7 @@
   content: "";
   width: 14px;
   height: 1px;
-  background: var(--hairline-strong, var(--hairline));
+  background: var(--hairline-strong);
 }
 
 .rtui-add-step-num {
@@ -541,9 +689,9 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  box-shadow: inset 0 0 0 1px var(--hairline-strong, var(--hairline));
-  font-size: var(--t-2xs, 10px);
-  font-weight: var(--weight-bold, 700);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
 }
 
 .rtui-add-steps li.is-cur {
@@ -552,7 +700,7 @@
 
 .rtui-add-steps li.is-cur .rtui-add-step-num {
   background: var(--text-primary);
-  color: var(--ink-abyss, #111);
+  color: var(--text-on-brass);
   box-shadow: none;
 }
 
@@ -561,7 +709,7 @@
 }
 
 .rtui-add-steps li.is-done .rtui-add-step-num {
-  background: var(--wash-selected, var(--wash-hover));
+  background: var(--wash-selected);
   box-shadow: none;
 }
 
@@ -569,9 +717,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: -8px;
-  font-size: var(--t-sm, 12px);
+  gap: var(--space-2);
+  margin-bottom: calc(var(--space-2) * -1);
+  font-size: var(--t-sm);
   color: var(--text-tertiary);
 }
 
@@ -588,17 +736,17 @@
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px 12px;
-  padding: 10px 12px;
+  gap: var(--space-1) var(--space-3);
+  padding: 10px var(--space-3);
   border: 0;
-  border-radius: var(--radius-md, 10px);
-  background: var(--control-rest, var(--wash-hover));
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
   color: var(--text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
   box-shadow: inset 0 0 0 1px transparent;
-  transition: background var(--duration-fast, 140ms), box-shadow var(--duration-fast, 140ms);
+  transition: background var(--duration-fast) var(--ease-glide), box-shadow var(--duration-fast) var(--ease-glide);
 }
 
 .rtui-add-distro:hover:not(:disabled) {
@@ -612,12 +760,12 @@
 
 .rtui-add-distro.is-picked,
 .rtui-add-distro[aria-checked="true"] {
-  background: var(--wash-selected, var(--wash-hover));
-  box-shadow: inset 0 0 0 1px var(--hairline-strong, var(--text-secondary));
+  background: var(--wash-selected);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
 }
 
 .rtui-add-distro:disabled {
-  opacity: 0.6;
+  opacity: var(--control-disabled-opacity);
   cursor: default;
 }
 
@@ -641,14 +789,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--t-base, 14px);
-  font-weight: var(--weight-medium, 600);
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
 }
 
 .rtui-add-distro-main small {
   display: block;
   color: var(--text-secondary);
-  font-size: var(--t-sm, 12px);
+  font-size: var(--t-sm);
   line-height: 1.45;
 }
 
@@ -656,7 +804,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--t-sm, 12px);
+  font-size: var(--t-sm);
   color: var(--text-tertiary);
   white-space: nowrap;
 }
@@ -669,7 +817,7 @@
 }
 
 .rtui-add-state.is-run {
-  color: var(--positive);
+  color: var(--positive-ink);
 }
 
 .rtui-add-state.is-run i {
@@ -677,46 +825,39 @@
 }
 
 .rtui-add-state.is-busy {
-  color: var(--aurora-ink, var(--aurora));
+  color: var(--aurora-ink);
 }
 
 .rtui-add-inline-note {
   grid-column: 2 / -1;
   margin-top: 2px;
-  font-size: var(--t-sm, 12px);
-  color: var(--warn-ink, var(--warn));
-}
-
-.rtui-add-note-sm {
-  margin: 0;
-  font-size: var(--t-sm, 12px);
-  color: var(--text-tertiary);
-  line-height: 1.5;
+  font-size: var(--t-sm);
+  color: var(--warn-ink);
 }
 
 .rtui-add-plan {
   display: grid;
-  gap: var(--space-3, 12px);
+  gap: var(--space-3);
 }
 
 .rtui-add-facts {
   display: grid;
   margin: 0;
-  border-radius: var(--radius-md, 10px);
-  background: var(--control-rest, var(--wash-hover));
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
 }
 
 .rtui-add-facts > div {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
-  gap: 12px;
-  padding: 10px 12px;
-  font-size: var(--t-md, 13px);
+  gap: var(--space-3);
+  padding: 10px var(--space-3);
+  font-size: var(--t-md);
   line-height: 1.5;
 }
 
 .rtui-add-facts > div + div {
-  border-top: 0.5px solid var(--popover-rim, var(--hairline));
+  border-top: 0.5px solid var(--popover-rim);
 }
 
 .rtui-add-facts dt {
@@ -734,195 +875,38 @@
   display: block;
   margin-top: 2px;
   color: var(--text-secondary);
-  font-size: var(--t-sm, 12px);
+  font-size: var(--t-sm);
 }
 
 .rtui-add-facts dd small.rtui-add-warn {
-  color: var(--warn-ink, var(--warn));
+  color: var(--warn-ink);
 }
 
 .rtui-add-path {
   display: block;
   margin-top: 3px;
-  font-family: var(--font-code, ui-monospace, Menlo, monospace);
-  font-size: 11.5px;
+  font-family: var(--font-code);
+  font-size: var(--t-xs);
   color: var(--text-tertiary);
   overflow-wrap: anywhere;
 }
 
-.rtui-add-callout {
-  display: grid;
-  gap: 6px;
-  padding: 12px;
-  border-radius: var(--radius-md, 10px);
-  font-size: var(--t-md, 13px);
-  line-height: 1.5;
-}
-
-.rtui-add-callout-title {
-  font-weight: var(--weight-medium, 600);
-}
-
-.rtui-add-callout p {
-  margin: 0;
-  color: var(--text-secondary);
-}
-
-.rtui-add-callout.is-info {
-  background: var(--aurora-glow, rgb(120 180 220 / 12%));
-}
-
-.rtui-add-callout.is-info .rtui-add-callout-title {
-  color: var(--aurora-ink, var(--aurora));
-}
-
-.rtui-add-callout.is-done {
-  background: var(--positive-glow, rgb(110 200 150 / 12%));
-}
-
-.rtui-add-callout.is-done .rtui-add-callout-title {
-  color: var(--positive);
-}
-
-.rtui-add-callout.is-warn {
-  background: var(--warn-glow, rgb(220 180 90 / 12%));
-}
-
-.rtui-add-callout.is-warn .rtui-add-callout-title {
-  color: var(--warn-ink, var(--warn));
-}
-
 .rtui-add-progress-wrap {
   display: grid;
-  gap: var(--space-4, 16px);
-}
-
-.rtui-add-progress {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rtui-add-progress li {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--t-md, 13px);
-  color: var(--text-tertiary);
-}
-
-.rtui-add-progress li.is-on {
-  color: var(--text-primary);
-}
-
-.rtui-add-progress li.is-ok {
-  color: var(--text-secondary);
-}
-
-.rtui-add-mk {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-
-.rtui-add-mk svg {
-  width: 14px;
-  height: 14px;
-  color: var(--positive);
-}
-
-.rtui-add-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--hairline-strong, var(--hairline));
-}
-
-.rtui-add-elapsed {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  font-size: var(--t-sm, 12px);
-}
-
-.rtui-add-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs, 6px);
-  background: var(--control-rest, var(--wash-hover));
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--t-md, 13px);
-  font-weight: var(--weight-medium, 600);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.rtui-add-btn:hover:not(:disabled) {
-  background: var(--control-rest-hover);
-}
-
-.rtui-add-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
-.rtui-add-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.rtui-add-btn--primary {
-  background: var(--brass, var(--text-primary));
-  color: var(--text-on-brass, var(--ink-abyss));
-  font-weight: var(--weight-bold, 700);
-}
-
-.rtui-add-btn--primary:hover:not(:disabled) {
-  opacity: 0.92;
-  background: var(--brass, var(--text-primary));
-}
-
-.rtui-add-btn--quiet {
-  background: none;
-  color: var(--text-secondary);
-}
-
-.rtui-add-btn--quiet:hover:not(:disabled) {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-
-.rtui-add-spin {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 1.5px solid currentColor;
-  border-right-color: transparent;
-  animation: rtui-spin 0.8s linear infinite;
-  flex: none;
-}
-
-@keyframes rtui-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  gap: var(--space-4);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .rtui-dialog,
+  .rtui-spin,
   .rtui-add-spin {
     animation: none;
   }
+
+  .rtui-close,
   .rtui-add-icon-btn,
+  .rtui-btn,
+  .rtui-add-btn,
   .rtui-add-distro {
     transition: none;
   }

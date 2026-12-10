@@ -1,5 +1,10 @@
 import { useCallback } from "react";
-import type { ConsoleLifecycleAction } from "@fleet-console/protocol/lifecycle/management";
+import {
+  managedDisplayState,
+  type ConsoleLifecycleAction,
+  type ConsoleManagedDisplayState,
+  type ConsoleManagedPhase,
+} from "@fleet-console/protocol/lifecycle/management";
 import type { ManagedServerState } from "../../../../slots/index.js";
 import { useOptionalScreenSlots, useOptionalSlotValue } from "./screen-context.js";
 import type { ServerStore } from "./server-store.js";
@@ -8,12 +13,24 @@ import { serverStatusMessageKey } from "./server-navigation.js";
 const EMPTY_STATES: ReadonlyMap<string, ManagedServerState> = new Map();
 const EMPTY_TARGETS: readonly string[] = [];
 const EMPTY_ACTIONS: readonly ConsoleLifecycleAction[] = [];
-const LIFECYCLE_LABEL = {
-  stopped: "screen.servers.stopped",
+
+const DISPLAY_STATE_LABEL = {
+  stopped: "chrome.consoles.lifecycle.stopped",
   starting: "chrome.consoles.lifecycle.starting",
-  stopping: "chrome.hosts.stopping",
+  stopping: "chrome.consoles.lifecycle.stopping",
   failed: "chrome.consoles.lifecycle.failed",
-} as const;
+  installing: "chrome.consoles.lifecycle.installing",
+  restarting: "chrome.consoles.lifecycle.restarting",
+  updating: "chrome.consoles.lifecycle.updating",
+} as const satisfies Record<Exclude<ConsoleManagedDisplayState, "running">, string>;
+
+export function isManagedTransitioningState(state: ConsoleManagedDisplayState | null): boolean {
+  return state === "starting"
+    || state === "stopping"
+    || state === "installing"
+    || state === "restarting"
+    || state === "updating";
+}
 
 /** 관리 상태와 허용 명령은 전송 연결의 재시도 여부와 별개다. */
 export function useManagedServer(store: ServerStore | null) {
@@ -25,9 +42,16 @@ export function useManagedServer(store: ServerStore | null) {
   const isManaged = !!store && managesTarget(store.id);
   const state = isManaged ? states.get(store.id) : null;
   const lifecycle = state?.lifecycle;
-  const label = lifecycle && lifecycle !== "running" ? LIFECYCLE_LABEL[lifecycle] : null;
+  const phase: ConsoleManagedPhase | null = state?.phase ?? null;
+  const displayState = state ? managedDisplayState({ lifecycle: state.lifecycle, phase }) : null;
+  const label = displayState && displayState !== "running" ? DISPLAY_STATE_LABEL[displayState] : null;
   return {
-    isManaged, managesTarget, lifecycle, label,
+    isManaged,
+    managesTarget,
+    lifecycle,
+    phase,
+    displayState,
+    label,
     statusLabel: label ?? serverStatusMessageKey(status),
     actions: state?.actions ?? EMPTY_ACTIONS,
     canCreate: !isManaged || (!label && status === "open"),

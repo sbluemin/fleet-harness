@@ -7,6 +7,8 @@
  * `bridge/chrome.ts`와 동일해 메인 분배기가 어떤 도메인 표든 그대로 받는다.
  */
 
+import type { ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
+
 export interface BridgeRateBudget {
   /** 토큰 버킷 최대 용량(순간 버스트 허용 수). */
   readonly capacity: number;
@@ -163,6 +165,11 @@ export type BridgeManagedWslAddResult =
   | { readonly ok: false; readonly error: "unusable" | "failed" };
 
 export type BridgeManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
+export type BridgeManagedPhase = ConsoleManagedPhase;
+export type BridgeManagedUnmanage = "allowed" | "stop-first" | null;
+export type BridgeManagedCheckToolsResult =
+  | { readonly ok: true; readonly missingTools: readonly string[] }
+  | { readonly ok: false };
 export type BridgeManagedRelation = "this-desktop" | "other-desktop" | "cli" | "unknown";
 export type BridgeManagedPath = "loopback" | "wsl";
 export type BridgeManagedFailure =
@@ -191,6 +198,11 @@ export interface BridgeManagedConsoleDetails {
   readonly management: BridgeManagedRelation;
   readonly path: BridgeManagedPath;
   readonly lifecycle: BridgeManagedLifecycle | null;
+  readonly phase: ConsoleManagedPhase | null;
+  readonly phaseStartedAt: number | null;
+  readonly revision: number;
+  readonly missingTools: readonly string[] | null;
+  readonly unmanage: BridgeManagedUnmanage;
   readonly actions: readonly BridgeManagedLifecycleAction[];
   readonly installing: boolean;
   readonly updating: boolean;
@@ -561,6 +573,16 @@ export const SHELL_BRIDGE_ACTIONS = {
   >({
     name: "shell.managedGetDetails",
     budget: { capacity: 15, refillPerSecond: 5 },
+    detachedAllowed: false,
+    validate: validateManagedTargetArgs,
+  }),
+  managedCheckTools: defineShellAction<
+    "shell.managedCheckTools",
+    { readonly target: string },
+    BridgeManagedCheckToolsResult
+  >({
+    name: "shell.managedCheckTools",
+    budget: { capacity: 6, refillPerSecond: 1 },
     detachedAllowed: false,
     validate: validateManagedTargetArgs,
   }),

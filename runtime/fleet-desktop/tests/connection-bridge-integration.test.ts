@@ -434,6 +434,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
         distros: async () => [],
         inspect: async () => { throw new Error("wsl_unavailable"); },
         add: () => { throw new Error("wsl_unavailable"); },
+        checkTools: async () => [],
         takeOver: async () => { throw new Error("wsl_unavailable"); },
         update: async () => { throw new Error("wsl_unavailable"); },
         remove: async () => false,
@@ -764,6 +765,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "popups.completeToastMouse",
       "popups.setSlots",
       "popups.setState",
+      "shell.managedCheckTools",
       "shell.managedClearCapture",
       "shell.managedGetDetails",
       "shell.managedOpenLogsFolder",
@@ -1187,6 +1189,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.titleBarSetBackdropTransparent", { transparent: true });
     await callAction("shell.managedRun", { target: "home", action: "restart" });
     await callAction("shell.managedGetDetails", { target: "home" });
+    await callAction("shell.managedCheckTools", { target: "home" });
     await callAction("shell.managedRequestPermission", { target: "home", kind: "screen-recording" });
     await callAction("shell.managedPrepareCapture", { target: "home", windowId: "win-1" });
     await callAction("shell.managedClearCapture", {});

@@ -745,4 +745,194 @@ describe("WSL console manager", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  /** Restart keeps phase "restarting" and its initial phaseStartedAt across stop -> start without dropping phase mid-way. */
+  it("keeps phase restarting and its initial phaseStartedAt across the entire restart span", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-restart-"));
+    const slot = path.join(root, "slot");
+    fs.mkdirSync(slot, { mode: 0o700 });
+    const lockFile = path.join(slot, "console.lock");
+    const registryFile = path.join(root, "wsl-consoles.json");
+    fs.writeFileSync(registryFile, JSON.stringify({ v: 1, consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: "/home/me", arch: "x64" }] }));
+
+    const publish = (): void => fs.writeFileSync(
+      lockFile,
+      JSON.stringify({ pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(), token: "secret", version: "1.339.0", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 } }),
+      { mode: 0o600 },
+    );
+    publish();
+
+    let releaseStop!: () => void;
+    let releaseLaunch!: () => void;
+    const stopEntered = new Promise<void>((resolve) => {
+      vi.stubGlobal("fetch", vi.fn(async (_url: string | URL, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          resolve();
+          await new Promise<void>((r) => { releaseStop = r; });
+          fs.rmSync(lockFile, { force: true });
+          return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 });
+        }
+        return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
+      }));
+    });
+    let launchEnteredResolve!: () => void;
+    const launchEntered = new Promise<void>((resolve) => { launchEnteredResolve = resolve; });
+
+    const host: WslHost = {
+      ...listing(() => [{ name: "Ubuntu", running: true, version: 2 }]),
+      windowsPath: () => lockFile,
+      pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+      sh: vi.fn(async (_distro, _user, script) => {
+        if (script.includes("nohup setsid")) {
+          launchEnteredResolve();
+          await new Promise<void>((r) => { releaseLaunch = r; });
+          publish();
+          return { code: 0, stdout: "launched\n", stderr: "" };
+        }
+        return { code: 0, stdout: "node=v22.0.0\nconsole=1\nconsole_version=1.339.0\n", stderr: "" };
+      }),
+    };
+
+    const manager = new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
+      packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }), consoleTarball: async () => "",
+      log: { info: () => undefined, error: () => undefined }, stopTimeoutMs: 5_000, startTimeoutMs: 5_000,
+    });
+
+    try {
+      const restarting = manager.restart("one");
+
+      await stopEntered;
+      const [duringStop] = await manager.list();
+      expect(duringStop?.phase).toBe("restarting");
+      expect(typeof duringStop?.phaseStartedAt).toBe("number");
+      const startedAt = duringStop!.phaseStartedAt!;
+
+      releaseStop();
+      await launchEntered;
+      const [duringLaunch] = await manager.list();
+      expect(duringLaunch?.phase).toBe("restarting");
+      expect(duringLaunch?.phaseStartedAt).toBe(startedAt);
+
+      releaseLaunch();
+      await expect(restarting).resolves.toBe("http://127.0.0.1:4310");
+
+      const [afterRestart] = await manager.list();
+      expect(afterRestart?.lifecycle).toBe("running");
+      expect(afterRestart?.phase).toBeNull();
+      expect(afterRestart?.phaseStartedAt).toBeNull();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * Build-tool pre-check: inspect/add caches missingTools without waking stopped distros, start fails fast on missing
+   * build tools before cleanup/install, and explicit checkTools updates missingTools and clears build-tools failure.
+   */
+  it("caches missingTools without waking stopped distros, fails start fast before cleanup/install, and clears build-tools via checkTools", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-tools-"));
+    const lockFile = path.join(root, "console.lock");
+    const registryFile = path.join(root, "wsl-consoles.json");
+    let distroRunning = false;
+    let toolsInstalled = false;
+    let nodeInstalled = false;
+    let consoleInstalled = false;
+    const scripts: string[] = [];
+
+    const host: WslHost = {
+      ...listing(() => [{ name: "Ubuntu", running: distroRunning, version: 1 }]),
+      windowsPath: vi.fn(() => lockFile),
+      pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+      sh: vi.fn(async (_distro, _user, script) => {
+        scripts.push(script);
+        if (script.includes("echo user=")) {
+          const missing = toolsInstalled ? "" : "missing_make=1\nmissing_g__=1\n";
+          return { code: 0, stdout: `user=me\nuid=1000\nhome=/home/me\nmachine=aarch64\n${missing}slots=\n`, stderr: "" };
+        }
+        if (script.includes("echo node=")) {
+          const rt = `${nodeInstalled ? "node=v22.0.0\n" : "node=\n"}${consoleInstalled ? "console=1\nconsole_version=1.339.0\n" : "console_version=\n"}`;
+          const missing = toolsInstalled ? "" : "tool=make\ntool=g++\n";
+          return { code: 0, stdout: `${rt}${missing}`, stderr: "" };
+        }
+        return { code: 0, stdout: "", stderr: "" };
+      }),
+    };
+
+    const makeManager = () => new WslConsoleManager({
+      host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
+      packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "22.0.0", source: "", targets: {} }),
+      consoleTarball: vi.fn(async () => { throw new Error("should_not_download"); }),
+      log: { info: () => undefined, error: () => undefined },
+    });
+
+    try {
+      const manager = makeManager();
+      const inspected = await manager.inspect("Ubuntu");
+      expect(inspected.runtime).toBe("missing");
+      expect(inspected.missingTools).toEqual(["make", "g++"]);
+
+      const record = manager.add("Ubuntu");
+      expect(record.missingTools).toEqual(["make", "g++"]);
+
+      // Reload from disk while distro is stopped: cached missingTools is preserved and stopped distro is never woken.
+      scripts.length = 0;
+      vi.mocked(host.windowsPath).mockClear();
+      const reloaded = makeManager();
+      const [stoppedView] = await reloaded.list();
+      expect(stoppedView).toMatchObject({
+        key: record.id,
+        lifecycle: "stopped",
+        missingTools: ["make", "g++"],
+      });
+      expect(scripts).toEqual([]);
+      expect(host.windowsPath).not.toHaveBeenCalled();
+
+      // Start fails fast on missing build tools BEFORE cleanup (.update-rollback), download, or install.
+      await expect(reloaded.start(record.id)).rejects.toThrow("wsl_console_build_tools");
+      expect(scripts.some((s) => s.includes(".update-rollback") && s.includes("rm -rf"))).toBe(false);
+      expect(scripts.some((s) => s.includes("npm install"))).toBe(false);
+      expect(host.pipe).not.toHaveBeenCalled();
+      const [failedView] = await reloaded.list();
+      expect(failedView).toMatchObject({
+        lifecycle: "failed",
+        failure: "build-tools",
+        missingTools: ["make", "g++"],
+      });
+
+      // Explicit checkTools after installing build tools updates missingTools to [] and clears build-tools failure -> stopped.
+      toolsInstalled = true;
+      await expect(reloaded.checkTools(record.id)).resolves.toEqual([]);
+      const [recheckedView] = await reloaded.list();
+      expect(recheckedView).toMatchObject({
+        lifecycle: "stopped",
+        failure: null,
+        missingTools: [],
+      });
+
+      // Once the Console package is present, build tools are not required even if Node still needs repair.
+      toolsInstalled = false;
+      consoleInstalled = true;
+      nodeInstalled = false;
+      await expect(reloaded.checkTools(record.id)).resolves.toEqual([]);
+      const [consoleOnlyView] = await reloaded.list();
+      expect(consoleOnlyView?.missingTools).toBeNull();
+
+      // Inspecting a distro with Console installed but Node missing does not cache missingTools on the record.
+      const inspectedNodeRepair = await reloaded.inspect("Ubuntu");
+      expect(inspectedNodeRepair.runtime).toBe("missing");
+      const nodeRepairManager = makeManager();
+      await nodeRepairManager.inspect("Ubuntu");
+      const addedNodeRepair = nodeRepairManager.add("Ubuntu");
+      expect(addedNodeRepair.missingTools).toBeUndefined();
+
+      // Once both Node and Console are installed, missingTools remains null.
+      nodeInstalled = true;
+      await expect(reloaded.checkTools(record.id)).resolves.toEqual([]);
+      const [readyView] = await reloaded.list();
+      expect(readyView?.missingTools).toBeNull();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

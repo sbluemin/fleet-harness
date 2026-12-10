@@ -27,6 +27,7 @@ const STANDALONE_CSS_SOURCES = [
   new URL("foundation/markdown/styles.css", CONSOLE_ROOT),
   new URL("foundation/font-picker/styles.css", CONSOLE_ROOT),
   new URL("foundation/share-card/floating-share-card.css", CONSOLE_ROOT),
+  new URL("../fleet-desktop/screen/runtime-ui/runtime-ui.css", CONSOLE_ROOT),
 ] as const;
 const CSS_THEME_SOURCES = [
   new URL("core/client/src/styles/theme.css", CONSOLE_ROOT),

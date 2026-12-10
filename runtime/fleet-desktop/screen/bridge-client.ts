@@ -37,12 +37,15 @@ import {
   type BridgeExternalAddResult,
   type BridgeInsets,
   type BridgeJoinOutcome,
+  type BridgeManagedCheckToolsResult,
   type BridgeManagedConsoleDetails,
   type BridgeManagedDetailsChangedEvent,
   type BridgeManagedFailure,
   type BridgeManagedLifecycle,
   type BridgeManagedPath,
+  type BridgeManagedPhase,
   type BridgeManagedRelation,
+  type BridgeManagedUnmanage,
   type BridgeOpenExternalResult,
   type BridgeOsPermissionStatus,
   type BridgePageBounds,
@@ -114,12 +117,15 @@ export {
   type BridgeExternalAddResult,
   type BridgeInsets,
   type BridgeJoinOutcome,
+  type BridgeManagedCheckToolsResult,
   type BridgeManagedConsoleDetails,
   type BridgeManagedDetailsChangedEvent,
   type BridgeManagedFailure,
   type BridgeManagedLifecycle,
   type BridgeManagedPath,
+  type BridgeManagedPhase,
   type BridgeManagedRelation,
+  type BridgeManagedUnmanage,
   type BridgeOpenExternalResult,
   type BridgeOsPermissionStatus,
   type BridgePageBounds,
@@ -245,6 +251,7 @@ export interface DesktopBridgeClient {
       | { readonly ok: false; readonly error: "unusable" | "failed" }
     >;
     managedGetDetails(input: { readonly target: string }): Promise<{ readonly details: BridgeManagedConsoleDetails | null }>;
+    managedCheckTools(input: { readonly target: string }): Promise<BridgeManagedCheckToolsResult>;
     managedTakeOver(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedUpdate(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
     managedRemove(input: { readonly target: string }): Promise<{ readonly ok: boolean; readonly reason?: string }>;
@@ -418,6 +425,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "managedWslInspect",
     "managedWslAdd",
     "managedGetDetails",
+    "managedCheckTools",
     "managedTakeOver",
     "managedUpdate",
     "managedRemove",
@@ -1058,6 +1066,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
       management: "this-desktop",
       path: "loopback",
       lifecycle: "running",
+      phase: null,
+      phaseStartedAt: null,
+      revision: 1,
+      missingTools: null,
+      unmanage: null,
       actions: ["restart"],
       installing: false,
       updating: false,
@@ -1395,10 +1408,23 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         const existing = managedDetailsMap.get(input.target);
         if (existing) {
           const next: BridgeManagedConsoleDetails = input.action === "stop"
-            ? { ...existing, lifecycle: "stopped", actions: ["start"], removable: !existing.home }
+            ? {
+                ...existing,
+                lifecycle: "stopped",
+                phase: null,
+                phaseStartedAt: null,
+                revision: existing.revision + 1,
+                unmanage: existing.home ? null : "allowed",
+                actions: ["start"],
+                removable: !existing.home,
+              }
             : {
                 ...existing,
                 lifecycle: "running",
+                phase: null,
+                phaseStartedAt: null,
+                revision: existing.revision + 1,
+                unmanage: existing.home ? null : "stop-first",
                 actions: existing.home ? ["restart"] : ["restart", "stop"],
                 removable: false,
                 failure: null,
@@ -1497,6 +1523,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           management: "this-desktop",
           path: "wsl",
           lifecycle: "stopped",
+          phase: null,
+          phaseStartedAt: null,
+          revision: 1,
+          missingTools: null,
+          unmanage: "allowed",
           actions: ["start"],
           installing: false,
           updating: false,
@@ -1517,6 +1548,26 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         }
         return { details: managedDetailsMap.get(input.target) ?? null };
       },
+      async managedCheckTools(input) {
+        record("shell.managedCheckTools", input);
+        if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
+          throw createBridgeRejectionError("invalid_args");
+        }
+        const existing = managedDetailsMap.get(input.target);
+        if (!existing || existing.home) return { ok: false };
+        const missingTools: readonly string[] = [];
+        const clearBuildToolsFailure = existing.failure === "build-tools";
+        const next: BridgeManagedConsoleDetails = {
+          ...existing,
+          lifecycle: clearBuildToolsFailure && existing.lifecycle === "failed" ? "stopped" : existing.lifecycle,
+          failure: clearBuildToolsFailure ? null : existing.failure,
+          missingTools,
+          revision: existing.revision + 1,
+        };
+        managedDetailsMap.set(input.target, next);
+        managedDetailsChanged.emit({ target: input.target, details: next });
+        return { ok: true, missingTools };
+      },
       async managedTakeOver(input) {
         record("shell.managedTakeOver", input);
         if (typeof input?.target !== "string" || input.target.length === 0 || input.target.length > MAX_CONNECTION_ID_LENGTH) {
@@ -1528,6 +1579,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           ...existing,
           management: "this-desktop",
           lifecycle: "running",
+          phase: null,
+          phaseStartedAt: null,
+          revision: existing.revision + 1,
+          unmanage: existing.home ? null : "stop-first",
           actions: ["restart", "stop"],
           takeover: false,
           removable: false,
@@ -1547,6 +1602,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           ...existing,
           version: existing.update.console.target,
           lifecycle: "running",
+          phase: null,
+          phaseStartedAt: null,
+          revision: existing.revision + 1,
           updating: false,
           update: null,
         };

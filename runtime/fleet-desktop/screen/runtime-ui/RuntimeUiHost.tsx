@@ -13,9 +13,8 @@ import { ManagedDetailsDialog } from "./ManagedDetailsDialog.js";
 import "./runtime-ui.css";
 import type { RuntimeUiController } from "./types.js";
 
-const RUNTIME_UI_PREFERRED_SIZE = { width: 480, height: 520 } as const;
-const RUNTIME_UI_ADD_PREFERRED_SIZE = { width: 520, height: 520 } as const;
-/** Breathing margin around 480px dialogs so a split 600px Console area escalates onto `primary` over the page view. */
+const RUNTIME_UI_PREFERRED_SIZE = { width: 520, height: 520 } as const;
+/** Breathing margin around 520px dialogs so a split 600px Console area escalates onto `primary` over the page view. */
 const RUNTIME_UI_CONSOLE_MARGIN_PX = 80;
 
 function createInlineConsoleAreaSlot(rootElement: HTMLElement): PopupLayerSlot {
@@ -97,10 +96,7 @@ export function RuntimeUiHost({
     if (dialogKey === null) {
       return { placement: "popup-layer" as const, slot: popups };
     }
-    const preferredSize = dialogKey === "add-managed"
-      ? RUNTIME_UI_ADD_PREFERRED_SIZE
-      : RUNTIME_UI_PREFERRED_SIZE;
-    return decideRuntimeUiOpenPlacement(screenRoot, popups, preferredSize);
+    return decideRuntimeUiOpenPlacement(screenRoot, popups, RUNTIME_UI_PREFERRED_SIZE);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dialogKey, popups]);
 

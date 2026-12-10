@@ -207,6 +207,10 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "managedGetDetails", args });
           return { details: null };
         },
+        async managedCheckTools(args) {
+          realCalls.push({ method: "managedCheckTools", args });
+          return { ok: false };
+        },
         async managedTakeOver(args) {
           realCalls.push({ method: "managedTakeOver", args });
           return { ok: false, reason: "not_managed" };

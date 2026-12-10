@@ -198,6 +198,7 @@ export interface OwnScreenConnectionsPorts {
     | "run"
     | "cachedDetails"
     | "getDetails"
+    | "checkTools"
     | "requestPermission"
     | "wslList"
     | "wslInspect"
@@ -587,6 +588,13 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return { details: await deps.connections.managedLifecycle.getDetails(target) };
     },
 
+    "shell.managedCheckTools": async ({ target }) => {
+      if (!deps.connections) {
+        return { ok: false };
+      }
+      return deps.connections.managedLifecycle.checkTools(target);
+    },
+
     "shell.managedTakeOver": async ({ target }) => {
       if (!deps.connections) {
         return { ok: false, reason: "not_managed" };
@@ -951,7 +959,9 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
           targets: registry ? registry.managedTargetIds() : [],
           states: registry?.managedTargetIds().flatMap(target => {
             const details = deps.connections?.managedLifecycle.cachedDetails(target);
-            return details ? [{ target, lifecycle: details.lifecycle, actions: details.actions }] : [];
+            return details
+              ? [{ target, lifecycle: details.lifecycle, phase: details.phase, actions: details.actions }]
+              : [];
           }) ?? [],
           canAddManaged: platform === "win32",
           canRequestPermission: platform === "darwin",

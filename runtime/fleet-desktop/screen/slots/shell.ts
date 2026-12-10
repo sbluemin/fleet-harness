@@ -182,11 +182,20 @@ export function createShellSlot(
       : null);
 
   const states = createSlotValue<ReadonlyMap<string, ManagedServerState>>(new Map(
-    (bootstrap.managed.states ?? []).map(({ target, lifecycle, actions }) => [target, { lifecycle, actions }]),
+    (bootstrap.managed.states ?? []).map(({ target, lifecycle, phase, actions }) => [
+      target,
+      { lifecycle, phase: phase ?? null, actions },
+    ]),
   ));
+  const lastRevisionByTarget = new Map<string, number>();
   const unsubManagedDetails = bridge.on.managedDetailsChanged(({ target, details }) => {
+    if (details) {
+      const prevRev = lastRevisionByTarget.get(target);
+      if (prevRev !== undefined && details.revision <= prevRev) return;
+      lastRevisionByTarget.set(target, details.revision);
+    }
     const next = new Map(states.get());
-    if (details) next.set(target, { lifecycle: details.lifecycle, actions: details.actions });
+    if (details) next.set(target, { lifecycle: details.lifecycle, phase: details.phase, actions: details.actions });
     else next.delete(target);
     states.set(next);
   });
