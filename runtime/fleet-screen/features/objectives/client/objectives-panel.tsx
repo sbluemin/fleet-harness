@@ -55,6 +55,25 @@ function recordTime(at: number | null, language: "en" | "ko", earlier: string): 
 }
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
+const MISSION_REF_RE = /(?:임무\s*#?|(?:^|(?<=[\s(\[,·:;]))(?:[Mm]ission\s*#?|M|#))(\d+)(?![0-9A-Za-z_])/g;
+/** 근거 문구에 언급된 실제 임무 번호(1..missions.length)만 중복 없이 뽑는다. */
+function referencedMissions(text: string, missions: readonly ObjectiveMission[]): readonly { readonly n: number; readonly mission: ObjectiveMission }[] {
+  if (!missions.length) return [];
+  const found: { readonly n: number; readonly mission: ObjectiveMission }[] = [];
+  const seen = new Set<string>();
+  for (const match of text.matchAll(MISSION_REF_RE)) {
+    const index = match.index ?? 0;
+    if (match[0].startsWith("#") && /\bPR\s*$/i.test(text.slice(0, index))) continue;
+    const n = Number.parseInt(match[1] ?? "", 10);
+    if (!Number.isInteger(n) || n < 1 || n > missions.length) continue;
+    const mission = missions[n - 1]!;
+    if (seen.has(mission.id)) continue;
+    seen.add(mission.id);
+    found.push({ n, mission });
+  }
+  return found;
+}
+
 /**
  * 임무 기록 — 구상 입력 줄과 같은 문법이다: 상자·배경 없이 임무 글자와 같은 선에서 펼쳐지고, 한 건은 흐린 모노 한 줄(시각·종류)
  * 아래 결론과 나머지 줄. 오래된 것부터 읽는다. 「새 기록」은 펼친 순간 이미 읽은 기록의 id 로 가른다(펼치면 읽음이 되어도 표시는 남는다; 상한에서 밀려나도 위치가 아니라 id 라 어긋나지 않는다).
@@ -1322,7 +1341,33 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
                   <WrapText key={criterion.text} className="objectives-criterion-text" label={t("objectives.criteria.itemAria", { n: index + 1 })} editLabel={t("objectives.link.edit")} value={criterion.text} readOnly={!touchable} maxLength={300}
                     onCommit={(value) => { if (!value) return false; if (value !== criterion.text) void call("/criterion/patch", { objectiveId: objective.id, criterionId: criterion.id, patch: { text: value } }); return true; }} />
                   <ExtensionChip n={round} t={t} />
-                  {evidence ? <span className="objectives-criterion-sub is-evidence">{t("objectives.criteria.evidence", { evidence })}</span>
+                  {evidence ? (() => {
+                    const refs = referencedMissions(evidence, objective.missions);
+                    return (
+                      <span className="objectives-criterion-sub is-evidence">
+                        <LinkText text={t("objectives.criteria.evidence", { evidence })} />
+                        {refs.length > 0 ? (
+                          <span className="objectives-criterion-links">
+                            {refs.map(({ n, mission }) => {
+                              const count = objective.results.filter((result) => result.sourceMissionId === mission.id).length;
+                              return (
+                                <Fragment key={mission.id}>
+                                  <button type="button" className="objectives-context-chip" title={missionTitle(mission)} onClick={() => showMission(mission.id)}>
+                                    {t("objectives.decisions.mission", { n })}
+                                  </button>
+                                  {count > 0 ? (
+                                    <button type="button" className="objectives-context-chip" onClick={(event) => showResults(mission.id, event.currentTarget)}>
+                                      {t("objectives.results.evidence", { count })}
+                                    </button>
+                                  ) : null}
+                                </Fragment>
+                              );
+                            })}
+                          </span>
+                        ) : null}
+                      </span>
+                    );
+                  })()
                     : criterion.by === "commander" ? <span className="objectives-criterion-sub">{((did) => (did ? t("objectives.criteria.proposedBy", { did }) : t("objectives.criteria.proposed")))(actorDid(t, criterionApproval(objective, criterion), "approved"))}</span>
                     : mergedFrom.get(criterion.id) ? <span className="objectives-criterion-sub">{t("objectives.merged.fromCriterion", { title: mergedFrom.get(criterion.id)! })}</span> : null}
                 </div>
@@ -1425,7 +1470,7 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
           tools={<span className="objectives-criteria-count" aria-hidden="true">{decisionsHeading}</span>}
         />
         <div id="objectives-sec-decisions">
-          <DecisionList objective={objective} t={t} language={language} flash={decisionFlash} memberMark={memberMarkOf} />
+          <DecisionList objective={objective} t={t} language={language} flash={decisionFlash} memberMark={memberMarkOf} onSelectMission={showMission} onOpenResults={showResults} />
         </div>
       </div>
   ) : null;
