@@ -618,6 +618,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let workArea = resolveActiveWorkArea(false);
 
   let overlayWindow: CompanionOverlayWindowLike | null = null;
+  let overlayContents: BridgeWebContents | null = null;
   let detachOverlayBridge: (() => void) | null = null;
   let overlayLoaded = false;
   let overlayPassthrough = true;
@@ -637,6 +638,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
   let lastCursorMovedAtMs = 0;
 
   let chatWindow: CompanionChatWindowLike | null = null;
+  let chatContents: BridgeWebContents | null = null;
   let detachChatBridge: (() => void) | null = null;
   let chatLoaded = false;
   let chatOpen = false;
@@ -1103,12 +1105,14 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
   const destroyChatWindow = (): void => {
     const target = chatWindow;
+    const contents = chatContents;
     chatWindow = null;
+    chatContents = null;
     chatLoaded = false;
     detachChatBridge?.();
     detachChatBridge = null;
-    if (target) {
-      deps.onCloseSenderSockets?.(target.webContents);
+    if (contents) {
+      deps.onCloseSenderSockets?.(contents);
     }
     if (target && !target.isDestroyed()) {
       try {
@@ -1124,14 +1128,16 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     stopOverlayPointerSync();
     stopFullScreenMonitor(false);
     const target = overlayWindow;
+    const contents = overlayContents;
     overlayWindow = null;
+    overlayContents = null;
     overlayLoaded = false;
     overlayVisible = false;
     overlayPassthrough = true;
     detachOverlayBridge?.();
     detachOverlayBridge = null;
-    if (target) {
-      deps.onCloseSenderSockets?.(target.webContents);
+    if (contents) {
+      deps.onCloseSenderSockets?.(contents);
     }
     if (target && !target.isDestroyed()) {
       try {
@@ -1182,7 +1188,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     }
 
     const created = deps.createOverlayWindow(workArea);
+    const createdContents = created.webContents;
     overlayWindow = created;
+    overlayContents = createdContents;
     overlayLoaded = false;
     overlayPassthrough = true;
     // 부트스트랩 경합 방지: loadURL 직전부터 overlayVisible=true를 권위 상태로 세우고
@@ -1235,12 +1243,13 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         closeChatInternal(false);
         destroyChatWindow();
         overlayWindow = null;
+        overlayContents = null;
         overlayLoaded = false;
         overlayVisible = false;
         overlayPassthrough = true;
         detachOverlayBridge?.();
         detachOverlayBridge = null;
-        deps.onCloseSenderSockets?.(created.webContents);
+        deps.onCloseSenderSockets?.(createdContents);
         emitStateChanged();
       }
     });
@@ -1318,7 +1327,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
 
     if (!chatWindow || chatWindow.isDestroyed()) {
       const created = deps.createChatWindow(bounds, theme);
+      const createdContents = created.webContents;
       chatWindow = created;
+      chatContents = createdContents;
       chatLoaded = false;
 
       const bridge = deps.getBridge();
@@ -1369,10 +1380,11 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
       created.once("closed", () => {
         if (chatWindow === created) {
           chatWindow = null;
+          chatContents = null;
           chatLoaded = false;
           detachChatBridge?.();
           detachChatBridge = null;
-          deps.onCloseSenderSockets?.(created.webContents);
+          deps.onCloseSenderSockets?.(createdContents);
           if (!quitting && !disposed && chatOpen) {
             resetChatSelection();
             emitChatTargetChanged();

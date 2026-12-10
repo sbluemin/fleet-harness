@@ -1974,14 +1974,15 @@ async function boot(): Promise<void> {
             logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
           },
         });
-        win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
-          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(win.webContents);
+        const wc = win.webContents;
+        wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);
         });
-        win.webContents.on("render-process-gone", () => {
-          ownScreenSocketRelay.closeForSender(win.webContents);
+        wc.on("render-process-gone", () => {
+          ownScreenSocketRelay.closeForSender(wc);
         });
-        win.webContents.once("destroyed", () => {
-          ownScreenSocketRelay.closeForSender(win.webContents);
+        wc.once("destroyed", () => {
+          ownScreenSocketRelay.closeForSender(wc);
         });
         return win as unknown as CompanionOverlayWindowLike;
       },
@@ -1999,14 +2000,15 @@ async function boot(): Promise<void> {
             logger.info(`companion chat permission ${phase} denied permission=${permission}`);
           },
         });
-        win.webContents.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
-          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(win.webContents);
+        const wc = win.webContents;
+        wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
+          if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);
         });
-        win.webContents.on("render-process-gone", () => {
-          ownScreenSocketRelay.closeForSender(win.webContents);
+        wc.on("render-process-gone", () => {
+          ownScreenSocketRelay.closeForSender(wc);
         });
-        win.webContents.once("destroyed", () => {
-          ownScreenSocketRelay.closeForSender(win.webContents);
+        wc.once("destroyed", () => {
+          ownScreenSocketRelay.closeForSender(wc);
         });
         return win as unknown as CompanionChatWindowLike;
       },
