@@ -356,11 +356,10 @@ function DescriptionRow({ item }: { readonly item: ApprovalItem }) {
       glyph={<DescriptionGlyph />}
       title={t("approval.descTitle")}
       from={nameOf(t, names, text(item.payload.proposerId), targetId)}
-      life={<span className="approval-card-life"><LifeRing /><span>{t("approval.until")}</span></span>}
       replaced={item.payload.replaced === true}
     >
       <ApprovalDiff now={current} after={proposed} nowLabel={t("approval.nowLabel")} afterLabel={t("approval.afterLabel")} none={t("approval.none")} />
-      <ApprovalActions pending={pending} error={error} primary secondaryLabel={t("approval.reject")} primaryLabel={t("approval.approve")} onSecondary={answer("reject")} onPrimary={answer("approve")} effect={t("approval.descEffect")} />
+      <ApprovalActions pending={pending} error={error} primary secondaryLabel={t("approval.reject")} primaryLabel={t("approval.approve")} onSecondary={answer("reject")} onPrimary={answer("approve")} />
     </ApprovalCardFrame>
   );
 }

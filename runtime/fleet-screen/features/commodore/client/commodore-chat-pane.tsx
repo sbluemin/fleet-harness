@@ -19,7 +19,7 @@ import {
   errorWord,
 } from "./commodore-chat.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
-import { commodoreMongleState, commodoreSummary } from "./commodore-header.js";
+import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
@@ -174,7 +174,6 @@ export function CommodoreChatPane({
 
   const run = view?.run;
   const turning = run?.phase === "turn";
-  const { meta, routine } = commodoreSummary(t, view, board.objectives);
   const Conversation = conversationOverride ?? commodoreConversationRenderer();
   const Ledger = ledgerOverride ?? commodoreLedgerRenderer();
   const speakerSection = useCommodoreSpeakerSection(commodoreId);
@@ -295,7 +294,6 @@ export function CommodoreChatPane({
   const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, onEnded: fail });
   const dock = readOnly ? null : decision;
   const mongleState = commodoreMongleState(view, board.objectives, decision !== null);
-  const composerPlaceholder = [...meta.map((part) => part.text), routine].filter(Boolean).join(" · ");
 
   const renderComposer = () => (
     <footer ref={dockRef} className="objectives-commodore-foot">
@@ -308,7 +306,6 @@ export function CommodoreChatPane({
             theaterId={commodoreId}
             active={view?.boardReady === true && view.enabled}
             running={turning}
-            {...(composerPlaceholder ? { placeholder: composerPlaceholder } : {})}
             onFail={fail}
             onClear={clearFailure}
             cliGate
