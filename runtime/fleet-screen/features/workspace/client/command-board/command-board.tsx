@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
@@ -6,7 +6,7 @@ import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.j
 import { SettingsSectionEscape } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import { ArchiveContent, type ArchiveContentDeps } from "../archive/archive-sheet.js";
+import type { ArchiveContentDeps } from "../archive/archive-sheet.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore } from "../../../commodore/client/commodore-state.js";
@@ -44,6 +44,10 @@ import {
   useCommandBoardState,
 } from "./command-board-store.js";
 import "./command-board.css";
+
+const LazyArchiveContent = lazy(() =>
+  import("../archive/archive-sheet.js").then((mod) => ({ default: mod.ArchiveContent })),
+);
 
 export const CommandBoardGlyph = ({ size = 15 }: { readonly size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -345,7 +349,7 @@ export function CommandBoardStage() {
     commodores: board.commodores.map((comm) => ({
       commodoreId: comm.id,
       label: comm.name,
-      theaters: comm.summary.theaters,
+      theaters: comm.summary?.theaters ?? [],
     })),
   }), [board.commodores]);
 
@@ -1462,14 +1466,16 @@ export function CommandBoardStage() {
                 </header>
                 <div className="command-board-archive-content">
                   <SettingsSectionEscape.Provider value={archiveEscapeRef}>
-                    <ArchiveContent
-                      key={activeServer?.id}
-                      deps={archiveDeps}
-                      onClose={() => {
-                        closeArchiveDrawer(false);
-                        closeCommandBoard();
-                      }}
-                    />
+                    <Suspense fallback={null}>
+                      <LazyArchiveContent
+                        key={activeServer?.id}
+                        deps={archiveDeps}
+                        onClose={() => {
+                          closeArchiveDrawer(false);
+                          closeCommandBoard();
+                        }}
+                      />
+                    </Suspense>
                   </SettingsSectionEscape.Provider>
                 </div>
               </aside>
