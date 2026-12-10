@@ -939,18 +939,21 @@ export function DecisionPacket({
         </header>
 
         {/* ① 사령관 넘김 · 대기 사유 */}
-        <section className="objectives-packet-sec objectives-packet-reason-sec" data-packet-section="reason">
+        <section
+          className={`objectives-packet-sec objectives-packet-reason-sec${activeHolds.length > 0 ? (reviewHold ? " is-review" : "") : fallbackBadgeKey === "objectives.packet.kind.review" ? " is-review" : ""}`}
+          data-packet-section="reason"
+        >
           <div className="objectives-packet-sec-head">
             <h5 className="objectives-packet-sec-title">{t("objectives.packet.sec.reason")}</h5>
             <div className="objectives-packet-badges">
               {activeHolds.length > 0 ? (
                 activeHolds.map((hold) => (
-                  <span key={hold.target} className="objectives-packet-badge is-warn">
+                  <span key={hold.target} className={`objectives-packet-badge ${hold.target === "review" ? "is-review" : "is-warn"}`}>
                     {t(holdKindKey(hold.target))}
                   </span>
                 ))
               ) : (
-                <span className={`objectives-packet-badge${entry.due?.overdue && entry.column !== "review" ? " is-overdue" : " is-warn"}`}>
+                <span className={`objectives-packet-badge${fallbackBadgeKey === "objectives.packet.kind.review" ? " is-review" : entry.due?.overdue && entry.column !== "review" ? " is-overdue" : " is-warn"}`}>
                   {t(fallbackBadgeKey)}
                 </span>
               )}
@@ -962,7 +965,7 @@ export function DecisionPacket({
               {activeHolds.map((hold) => (
                 <div key={hold.target} className="objectives-packet-hold-row">
                   <div className="objectives-packet-hold-row-meta">
-                    <span className="objectives-packet-hold-target">{t(holdKindKey(hold.target))}</span>
+                    <span className={`objectives-packet-hold-target${hold.target === "review" ? " is-review" : ""}`}>{t(holdKindKey(hold.target))}</span>
                     <span className="objectives-packet-age">{formatRelativeAge(hold.at, language)}</span>
                   </div>
                   {hold.reason ? (
@@ -1316,7 +1319,7 @@ export function DecisionPacket({
             <div className="objectives-packet-action-block">
               {activeHolds.length > 1 ? (
                 <div className="objectives-packet-subhead">
-                  <span className="objectives-packet-badge is-warn">{t("objectives.packet.kind.review")}</span>
+                  <span className="objectives-packet-badge is-review">{t("objectives.packet.kind.review")}</span>
                 </div>
               ) : null}
               <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} phone={phone} />

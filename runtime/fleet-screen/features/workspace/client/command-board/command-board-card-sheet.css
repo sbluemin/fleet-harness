@@ -390,7 +390,11 @@
   background: var(--aurora-glow);
 }
 
-.command-board-sheet-status-ring.is-review,
+.command-board-sheet-status-ring.is-review {
+  border-color: var(--apex);
+  background: var(--apex-glow);
+}
+
 .command-board-sheet-status-ring.is-person {
   border-color: var(--warn);
   background: var(--warn-glow);
@@ -429,6 +433,12 @@
   border-left: 3px solid var(--warn);
   border-radius: var(--radius-xs);
   background: var(--warn-glow);
+}
+
+.command-board-sheet-hold-banner.is-review {
+  border-color: color-mix(in oklab, var(--apex) 55%, var(--hairline));
+  border-left-color: var(--apex);
+  background: var(--apex-glow);
 }
 
 .command-board-sheet-hold-head {

@@ -1145,7 +1145,7 @@ export function CommandBoardCardSheet({
 
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 */}
           {activeHolds.length > 0 ? (
-            <div className="command-board-sheet-hold-banner" role="region" aria-label={t("commandBoard.sheet.personTurn")}>
+            <div className={`command-board-sheet-hold-banner${reviewHold ? " is-review" : ""}`} role="region" aria-label={t("commandBoard.sheet.personTurn")}>
               <div className="command-board-sheet-hold-head">
                 <span className="command-board-sheet-badge is-warn">{t("commandBoard.sheet.personTurn")}</span>
                 {activeHolds[0]?.reason ? (

@@ -1083,6 +1083,11 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   background: var(--warn-glow);
 }
 
+.objectives-packet-reason-sec.is-review {
+  border-color: var(--apex);
+  background: var(--apex-glow);
+}
+
 .objectives-packet-action-sec {
   padding: var(--space-3);
   border: 1px solid var(--hairline-strong);
@@ -1134,15 +1139,29 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   flex: none;
 }
 
-.objectives-packet-badge.is-warn,
+.objectives-packet-badge.is-warn {
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+}
+
 .objectives-packet-badge.is-mission-awaiting {
   background: var(--warn-glow);
   color: var(--warn-ink);
 }
 
+.objectives-packet-badge.is-review {
+  background: var(--apex-glow);
+  color: var(--apex-ink);
+}
+
 .objectives-packet-reason-sec .objectives-packet-badge.is-warn {
   background: var(--surface-panel);
   color: var(--warn-ink);
+}
+
+.objectives-packet-reason-sec .objectives-packet-badge.is-review {
+  background: var(--surface-panel);
+  color: var(--apex-ink);
 }
 
 .objectives-packet-badge.is-positive,
@@ -1188,6 +1207,10 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   color: var(--warn-ink);
+}
+
+.objectives-packet-hold-target.is-review {
+  color: var(--apex-ink);
 }
 
 .objectives-packet-hold-text {
