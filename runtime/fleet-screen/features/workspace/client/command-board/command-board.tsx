@@ -2891,8 +2891,9 @@ function CommandBoardCard({
         </div>
       ) : null}
 
-      {/* 카드 안 하단 인라인 빠른 지시 트레이 — 팝오버 없이 프리셋·한 줄 지시를 공용 지시 경로로 보낸다 */}
-      {onQuickDispatch && quickMotion.mounted ? (
+      {/* 카드 안 하단 인라인 빠른 지시 트레이 — 팝오버 없이 프리셋·한 줄 지시를 공용 지시 경로로 보낸다.
+          전송 성공으로 닫히는 중(전달 중 카드)에는 투명한 높이가 남지 않도록 닫힘 모션 없이 바로 뺀다. */}
+      {onQuickDispatch && quickMotion.mounted && !(dispatching && quickMotion.closing) ? (
         <CommandBoardQuickTray
           item={item}
           commodore={commodore}

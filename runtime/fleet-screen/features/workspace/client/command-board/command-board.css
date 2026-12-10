@@ -1178,11 +1178,17 @@
   flex: none;
 }
 
-/* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 필 위쪽 오른쪽 정렬, 호버·키보드 포커스에서만 보인다 */
+/* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 버튼 왼쪽 정렬 + 카드 폭(100cqi) 안 수납, 호버·키보드 포커스에서만 보인다.
+   열 목록(overflow-x 숨김) 좌측 경계에 잘리지 않도록 오른쪽 정렬로 왼쪽으로 뻗지 않고, 아주 긴 이름만 말줄임한다. */
 .command-board-card-quick-btn::after {
   content: attr(data-tooltip);
   position: absolute;
-  right: 0;
+  left: 0;
+  right: auto;
+  max-width: min(240px, calc(100cqi - 8px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
   bottom: calc(100% + 8px);
   z-index: 6;
   padding: 3px 7px;
@@ -1259,6 +1265,11 @@
   .command-board-card-quick-btn {
     gap: 3px;
     padding: 0 6px 0 5px;
+  }
+
+  .command-board-card-quick-btn::after {
+    left: -24px;
+    max-width: calc(100cqi - 8px);
   }
 }
 
