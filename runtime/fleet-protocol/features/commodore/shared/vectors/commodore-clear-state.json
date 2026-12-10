@@ -23,7 +23,7 @@
         "updatedAt": 1791460800000
       }
     ],
-    "transcriptClearedThrough": 24,
+    "transcriptClearedThrough": 25,
     "transcriptClearedAt": 1791460878006,
     "asks": [
       {
@@ -42,7 +42,7 @@
       }
     ],
     "run": {
-      "session": 1,
+      "session": 2,
       "costUsd": 0,
       "actions": 0
     }

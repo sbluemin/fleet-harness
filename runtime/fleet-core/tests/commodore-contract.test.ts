@@ -33,6 +33,7 @@ import { effectiveCommodorePlugins, objectiveSessionPlugins, MAX_PLUGIN_README_B
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
+import { commodoreSystemPrompt, type CommodoreVoice } from "../features/commodore/host/prompt.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { createTaskforceStore } from "../features/commodore/host/taskforce/store.js";
 import { createCommodoreStore as createHostStore, type CommodoreStoreOptions } from "../features/commodore/host/store.js";
@@ -2326,12 +2327,12 @@ describe("commodore session", () => {
     const outcome = await session.turn({ reasons: ["description changed (rev 1)"] });
     expect(outcome).toMatchObject({ outcome: "ok", actions: 1, usage: { costUsd: 0.25 } });
 
-    // 세션 — 베이스 프롬프트뿐이고 지시 본문은 프롬프트에도 깨움 턴에도 없으며, 정보 도구와 프롬프트 안내도 노출하지 않는다.
+    // 세션 — 설명 본문이 시스템 프롬프트의 `# Description` 절로 실리고 깨움 턴에는 실리지 않으며, 정보 도구와 프롬프트 안내도 노출하지 않는다.
     const options = stub.created[0]!;
     expect(options).toMatchObject({ model: "opus[1m]", effort: "high", continuation: "conversation" });
     expect(options.systemPrompt).toContain("owner UUID t1");
     expect(options.systemPrompt).toContain("read in English,");
-    expect(options.systemPrompt).not.toContain("Fix remote first.");
+    expect(options.systemPrompt).toContain("# Description\n```markdown\nFix remote first.\n```");
     expect(options.systemPrompt).not.toMatch(/\bintel\b/i);
     expect(options.tools).toMatchObject({ builtins: ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"], browser: { scopeId: "commodore:t1" }, computerUse: { resident: true, commodoreId: "t1" } });
     // 컴퓨터 사용은 사령관 기본 승인 — 사람 허용 칸 없이 항상 허용이고, 켜고 끄는 것은 호스트의 실험 스위치 하나다.
@@ -2816,7 +2817,11 @@ describe("commodore supervisor", () => {
       expect(sessions[0]!.sent[1]).not.toContain("Old active instruction.");
       h.store.setDescription("t1", "A later autonomous wake still runs.");
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
-      expect(sessions[0]!.sent).toHaveLength(3);
+      // 설명 변경은 다음 턴을 새 세션으로 연다.
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessions[1]!.options.systemPrompt).toContain("A later autonomous wake still runs.");
+      expect(sessions[1]!.sent).toHaveLength(1);
       expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
       // 자연 종료를 먼저 관찰했으면 중지가 늦게 와도 성공 결말을 덮거나 재시도하지 않는다.
       hold = true;
@@ -2837,7 +2842,7 @@ describe("commodore supervisor", () => {
       expect((await h.route("commodore/clear", { commodoreId: "t1", confirm: true }, hooks)).status).toBe(401);
       h.setAuthorized(true);
       expect((await h.route("commodore/clear", { commodoreId: "t1", confirm: true }, hooks)).status).toBe(200);
-      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessions[1]!.disposed).toBe(true);
       expect(h.store.read("t1")).toEqual({ ...before, transcriptClearedThrough: expect.any(Number), transcriptClearedAt: expect.any(Number) });
       const clearedAt = h.store.read("t1")!.transcriptClearedAt!;
       expect(fs.existsSync(file)).toBe(false);
@@ -2845,8 +2850,8 @@ describe("commodore supervisor", () => {
       expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
       expect(supervisor.status("t1")?.context).toBeUndefined();
       // 폐기된 SDK의 늦은 스트림 콜백도 기록 파일을 되살릴 수 없다.
-      sessions[0]!.options.onEvent?.({ kind: "text", text: "Late old response" });
-      sessions[0]!.options.onEvent?.({ kind: "result", isError: false, source: "message" });
+      sessions[1]!.options.onEvent?.({ kind: "text", text: "Late old response" });
+      sessions[1]!.options.onEvent?.({ kind: "result", isError: false, source: "message" });
       expect(fs.existsSync(file)).toBe(false);
       // 경계 영속 뒤 파일 삭제 전에 내려간 경우도 새 저장소는 옛 줄을 감춘다.
       fs.writeFileSync(file, oldRaw);
@@ -2858,9 +2863,9 @@ describe("commodore supervisor", () => {
       hold = false;
       h.store.transcriptAppend("t1", { kind: "message", text: "A fresh instruction." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
-      expect(sessions).toHaveLength(2);
-      expect(sessions[1]!.sent[0]).toContain("A fresh instruction.");
-      expect(sessions[1]!.sent[0]).not.toMatch(/Old active|Old queued|replacement session|recent actions/);
+      expect(sessions).toHaveLength(3);
+      expect(sessions[2]!.sent[0]).toContain("A fresh instruction.");
+      expect(sessions[2]!.sent[0]).not.toMatch(/Old active|Old queued|replacement session|recent actions/);
       expect(h.store.transcriptRead("t1").entries.every((entry) => entry.seq > h.store.read("t1")!.transcriptClearedThrough!)).toBe(true);
       expect(h.events.some((event) => event.op === "state" && event.change === "clear")).toBe(true);
       // 다른 창의 끄기가 runner를 목록에서 내린 직후에도, Clear는 그 세션의 마지막 기록까지 기다린다.
@@ -3662,62 +3667,66 @@ describe("commodore supervisor", () => {
       expect(supervisor.status("t1")!.nextWakeAt).toBeUndefined();
       expect(h.store.read("t1")!.run).toMatchObject({ session: 1, costUsd: 0.01 });
 
-      // 지시·메시지 — 몇 초 안의 이유는 한 턴으로, 메시지는 본문째.
+      // 지시·메시지 — 몇 초 안의 이유는 한 턴으로, 메시지는 본문째. 설명 변경은 새 세션의 시스템 프롬프트에 실린다.
       h.store.setDescription("t1", "Ship remote first.");
       h.store.transcriptAppend("t1", { kind: "message", text: "Keep objectives small." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(tokens().at(-1)).toEqual(["description", "message"]);
-      const note = sessions[0]!.sent.at(-1)!;
+      expect(tokens().at(-1)).toEqual(["description", "message", "rotated"]);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      const currentSession = sessions[1]!;
+      expect(currentSession.options.systemPrompt).toContain("# Description\n```markdown\nShip remote first.\n```");
+      const note = currentSession.sent.at(-1)!;
       expect(note).toContain("description changed: rev 1; the person sent you a message");
       expect(note).toContain("> Keep objectives small.");
       expect(note).not.toContain("Ship remote first.");
 
       // 보드 — 기준 제안과 단계 이동은 그룹이 일하는 동안 깨우지 않는다. 결정 요청은 더 이상 대기 이유가 아니다.
       const settleWait = SETTLE_MS + SETTLE_CHECK_MS + COALESCE_MS + 10;
-      const turnsBeforeBoard = sessions[0]!.sent.length;
+      const turnsBeforeBoard = currentSession.sent.length;
       commanderActivity.set("o1", "running");
       const requestSource = { kind: "taskforce", taskforceId: randomUUID(), seq: 7 };
       objectives.push({ id: "o1", theaterId: "t1", title: "Remote pairing", requestSource, createdAt: Date.now(), done: null, removed: null, commenced: false, planning: true, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [{ id: "c1" }], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }] } as unknown as Objective);
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(settleWait);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard);
       Object.assign(objectives[0]!, { boardUpdatedAt: Date.now() });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard);
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(settleWait * 2);
       expect(tokens().at(-1)).toEqual(["settled:1"]);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 1);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
       // 결정 이후 보드가 앞으로 가면 새 대기 항목은 여전히 그룹이 쉴 때 싣는다.
       commanderActivity.set("o1", "running");
       Object.assign(objectives[0]!, { criteriaProposals: [{ id: "c2" }], boardUpdatedAt: Date.now() });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(settleWait);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 1);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 1);
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(tokens().at(-1)).toEqual(["settled:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain(`1 objective group went idle: "Remote pairing".\n\nBoard at wake:\n- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: planning · missions 0/1 done\n  waits on you: criteria proposal\n  group: idle 0 min · commander idle · no members`);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 2);
+      expect(currentSession.sent.at(-1)).toContain(`1 objective group went idle: "Remote pairing".\n\nBoard at wake:\n- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: planning · missions 0/1 done\n  waits on you: criteria proposal\n  group: idle 0 min · commander idle · no members`);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 2);
       // 지휘관이 다시 일하는 동안의 개시는 objective_busy 로 거절된다 — 그 일이 끝나 대기 중이 되면 보드가 그대로여도 다시 깨운다.
-      const board = sessions[0]!.options.tools!.custom!.find((group) => group.tools.some((tool) => tool.name === "console_objectives_detail"))!.tools.find((tool) => tool.name === "console_objectives_detail")!;
+      const board = currentSession.options.tools!.custom!.find((group) => group.tools.some((tool) => tool.name === "console_objectives_detail"))!.tools.find((tool) => tool.name === "console_objectives_detail")!;
       commanderActivity.set("o1", "running");
       expect(await board.execute({ action: "commence", objectiveId: "o1" }, { cwd: theaterRoot })).toMatchObject({ isError: true });
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(tokens().at(-1)).toEqual(["settled:1"]);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 3);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 3);
       // 구성원 실패는 보드 시계를 옮기지 않아도 새 실패로 다시 깨운다.
       Object.assign(objectives[0]!, { members: [{ id: "w0", role: "implementer", sessionName: null, failure: { error: "rate_limit", consecutiveFailures: 1 } }] });
       await vi.advanceTimersByTimeAsync(SETTLE_CHECK_MS + COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["settled:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain("waits on you: criteria proposal, failed member turn");
+      expect(currentSession.sent.at(-1)).toContain("waits on you: criteria proposal, failed member turn");
       // 사령관 자신의 쓰기(개시)는 깨우지 않는다.
       Object.assign(objectives[0]!, { planning: false, criteriaProposals: [], members: [], boardUpdatedAt: Date.now() });
       await board.execute({ action: "commence", objectiveId: "o1" }, { cwd: theaterRoot });
       await vi.advanceTimersByTimeAsync(settleWait);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 4);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 4);
 
       // 다른 목표의 단계 이동은 깨우지 않고 다음 턴 요약에 실린다. 사람에게 넘긴 항목만 기다리며 멈춘 그룹도 깨우지 않는다.
       commanderActivity.set("o2", "running");
@@ -3729,17 +3738,17 @@ describe("commodore supervisor", () => {
       Object.assign(objectives[0]!, { awaitingReview: true, personHolds: [hold], boardUpdatedAt: Date.now() });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(settleWait);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 4);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 4);
       // 사람이 돌려주면 바로 깨우고, 그 목표의 요약과 깨우지 않은 이동이 함께 간다. 이후 같은 대기가 계속되면 또 깨우지 않는다.
       hold.settled = { at: Date.now(), by: { kind: "person" }, outcome: "returned" };
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["returned:1"]);
-      const returned = sessions[0]!.sent.at(-1)!;
+      const returned = currentSession.sent.at(-1)!;
       expect(returned).toContain(`- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: awaiting review · missions 0/1 done\n  waits on you: awaiting review\n  group: idle 0 min · commander idle · no members\n  since your last turn: in progress → awaiting review`);
       expect(returned).toContain('Other objectives moved since your last turn:\n- o2 "Lineup": new → lineup ready; lineup ready → in progress\n  requestSource: null');
       await vi.advanceTimersByTimeAsync(settleWait);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 5);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 5);
 
       // 사람이 만든 목표는 live로 나타나면 한 번 깨운다 — 일하는 이가 없어 settles로 이어질 수 없기 때문이다.
       // 단계 이동은 다음 턴 요약에 실리고, 개시 대기는 그룹이 대기 중이 되면 깨운다.
@@ -3749,25 +3758,25 @@ describe("commodore supervisor", () => {
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["status:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain('"Person\'s own" new → not started');
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 6);
+      expect(currentSession.sent.at(-1)).toContain('"Person\'s own" new → not started');
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 6);
       human.planning = true;
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 6);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 6);
       human.planning = false;
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
       human.missions.push({ id: "m1", text: "x", done: false });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o3" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 6);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 6);
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(tokens().at(-1)).toEqual(["settled:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain('"Person\'s own"');
+      expect(currentSession.sent.at(-1)).toContain('"Person\'s own"');
       const entries = h.store.transcriptRead("t1").entries;
       expect(entries.at(-1)).toMatchObject({ kind: "result" });
       expect(entries.slice(-4, -2)).toMatchObject([{ kind: "wake", reasons: ["settled:1"] }, { kind: "wake-scope", woke: [{ id: "o3", codes: ["settled"] }] }]);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 7);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 7);
       // 사령관이 만든 목표와 사령관이 고른 후속은 제가 한 일이라 나타나도 깨우지 않고, 선 대기는 같이 깨운다.
       // 끝난 채로 나타난 목표도 moves에만 싣는다.
       const made = { id: "o4", theaterId: "t1", title: "Made by Commodore", createdAt: Date.now(), done: null, removed: null, commenced: false, planning: false, members: [], awaitingReview: false, awaitingHandoff: false, criteriaProposals: [], followups: [], followupBatches: [], personHolds: [], missions: [{ id: "m1", text: "x", done: false }], addedBy: { kind: "commodore", commodoreId: "t1" } } as unknown as Objective;
@@ -3778,10 +3787,10 @@ describe("commodore supervisor", () => {
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o5" });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o6" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 7);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 7);
       await vi.advanceTimersByTimeAsync(settleWait);
       expect(tokens().at(-1)).toEqual(["settled:2"]);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 8);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 8);
       const secondEntries = h.store.transcriptRead("t1").entries;
       expect(secondEntries.slice(-4, -2)).toMatchObject([{ kind: "wake", reasons: ["settled:2"] }, { kind: "wake-scope", woke: [{ id: "o4", codes: ["settled"] }, { id: "o5", codes: ["settled"] }] }]);
       Object.assign(made, { done: { at: Date.now(), by: "human" } });
@@ -3789,7 +3798,7 @@ describe("commodore supervisor", () => {
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o4" });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o5" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions[0]!.sent).toHaveLength(turnsBeforeBoard + 8);
+      expect(currentSession.sent).toHaveLength(turnsBeforeBoard + 8);
       Object.assign(objectives[0]!, { awaitingReview: false, personHolds: [] });
       (objectives[1] as unknown as { missions: { done: boolean }[] }).missions[0]!.done = true;
       commanderActivity.delete("o2");
@@ -3801,16 +3810,16 @@ describe("commodore supervisor", () => {
       commanderActivity.set("o1", "running");
       Object.assign(objectives[0]!, { criteriaProposals: [{ id: "c3" }], boardUpdatedAt: Date.now() });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
-      const beforeBlocked = sessions[0]!.sent.length;
+      const beforeBlocked = currentSession.sent.length;
       await vi.advanceTimersByTimeAsync(BLOCK_MS + settleWait);
-      expect(sessions[0]!.sent).toHaveLength(beforeBlocked);
+      expect(currentSession.sent).toHaveLength(beforeBlocked);
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(BLOCK_MS - 5_000);
-      expect(sessions[0]!.sent).toHaveLength(beforeBlocked);
+      expect(currentSession.sent).toHaveLength(beforeBlocked);
       await vi.advanceTimersByTimeAsync(5_000 + 2 * SETTLE_CHECK_MS + COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["criteria:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain(`- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: in progress · missions 0/1 done\n  waits on you: criteria proposal\n  group: commander idle · members: implementer running`);
-      expect(sessions[0]!.sent).toHaveLength(beforeBlocked + 1);
+      expect(currentSession.sent.at(-1)).toContain(`- o1 "Remote pairing"\n  requestSource: ${JSON.stringify(requestSource)}\n  status: in progress · missions 0/1 done\n  waits on you: criteria proposal\n  group: commander idle · members: implementer running`);
+      expect(currentSession.sent).toHaveLength(beforeBlocked + 1);
       // 마지막 제안이 승인된 뒤 다음 점검 전에 새 제안이 서도 새 항목이다 — 지휘관이 계속 쉬면 다시 한 번 깨운다.
       Object.assign(objectives[0]!, { criteriaProposals: [], boardUpdatedAt: Date.now() });
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
@@ -3818,12 +3827,12 @@ describe("commodore supervisor", () => {
       for (const listener of boardListeners) listener({ op: "upsert", commodoreId: "t1", objectiveId: "o1" });
       await vi.advanceTimersByTimeAsync(65_000 + COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["criteria:1"]);
-      expect(sessions[0]!.sent).toHaveLength(beforeBlocked + 2);
+      expect(currentSession.sent).toHaveLength(beforeBlocked + 2);
       commanderActivity.delete("w1");
       await vi.advanceTimersByTimeAsync(settleWait * 2);
       // 구성원이 끝나 그룹이 대기 중이 되면 보드가 그대로여도 새 사건으로 깨운다.
       expect(tokens().at(-1)).toEqual(["settled:1"]);
-      expect(sessions[0]!.sent).toHaveLength(beforeBlocked + 3);
+      expect(currentSession.sent).toHaveLength(beforeBlocked + 3);
       Object.assign(objectives[0]!, { criteriaProposals: [], boardUpdatedAt: Date.now() });
 
       // 정체 — 구성원이 일하는 동안 지휘관이 15분 쉬면 한 번 깨우고 지휘관에게 사실을 보낸다. 15분 안에 움직인 지휘관은 정체가 아니다.
@@ -3833,23 +3842,23 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
-      const beforeRest = sessions[0]!.sent.length;
+      const beforeRest = currentSession.sent.length;
       await vi.advanceTimersByTimeAsync(COMMANDER_REST_MS - STALL_CHECK_MS);
-      expect(sessions[0]!.sent).toHaveLength(beforeRest);
+      expect(currentSession.sent).toHaveLength(beforeRest);
       expect(restNotices).toEqual([]);
       await vi.advanceTimersByTimeAsync(STALL_CHECK_MS + COALESCE_MS + 10);
       expect(tokens().at(-1)).toEqual(["stalled:1"]);
-      expect(sessions[0]!.sent.at(-1)).toContain("1 stalled objective: Remote pairing");
+      expect(currentSession.sent.at(-1)).toContain("1 stalled objective: Remote pairing");
       expect(supervisor.status("t1")).toMatchObject({ stalled: ["o1"] });
       expect(restNotices).toEqual(["o1"]);
       // 통지 때문에 생긴 지휘관 턴은 같은 에피소드다 — 15분을 다시 쉬어도 깨우지 않고 통지도 없다.
-      const sentAfterFirstStall = sessions[0]!.sent.length;
+      const sentAfterFirstStall = currentSession.sent.length;
       const tokensAfterFirstStall = tokens().length;
       commanderActivity.set("o1", "running");
       await vi.advanceTimersByTimeAsync(STALL_CHECK_MS);
       commanderActivity.delete("o1");
       await vi.advanceTimersByTimeAsync(COMMANDER_REST_MS + STALL_CHECK_MS + COALESCE_MS + 10);
-      expect(sessions[0]!.sent).toHaveLength(sentAfterFirstStall);
+      expect(currentSession.sent).toHaveLength(sentAfterFirstStall);
       expect(tokens()).toHaveLength(tokensAfterFirstStall);
       expect(restNotices).toEqual(["o1"]);
       expect(supervisor.status("t1")).toMatchObject({ stalled: ["o1"] });
@@ -3868,41 +3877,42 @@ describe("commodore supervisor", () => {
       fail = null;
       await supervisor.retry("t1");
       expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
-      // 두 번째 연속 일시 오류는 같은 세션에 다시 보내지 않는다 — 사람의 「지금 다시 시도」가 새 세션으로 연다.
-      expect(tokens().at(-1)).toEqual(["description", "retry", "rotated"]);
+      // 설명 변경으로 첫 시도가 교대(rotated)된 뒤, 두 번째 연속 일시 오류도 같은 세션에 다시 보내지 않고 사람의 「지금 다시 시도」가 새 세션으로 연다.
+      expect(tokens().at(-1)).toEqual(["description", "rotated", "retry"]);
       await expect(supervisor.retry("t1")).rejects.toThrow("commodore_not_retrying");
 
       // 압축 — 문맥이 길어져도 세션을 바꾸지 않는다. 세션은 창(폴백 Sonnet 1M)에 500k 상한의 압축 지점을 받아 같은 세션에서
       // 대화를 요약해 이어 가고, 그 사실이 기록에 남는다. 미터는 턴 합계가 아니라 마지막 호출의 대화 크기와 그 지점을 읽는다.
+      const sessionsBeforeCompact = sessions.length;
       expect(sessions.at(-1)!.options.compactAt).toBe(500_000);
       inputTokens = 510_000;
-      h.store.setDescription("t1", "Compact trigger 1.");
+      h.store.transcriptAppend("t1", { kind: "message", text: "Compact trigger 1." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(supervisor.status("t1")).toMatchObject({ context: { window: 1_000_000, inputTokens: 510_000, compactAt: 500_000 } });
       compaction = { preTokens: 510_000, postTokens: 12_000 };
       inputTokens = 14_000;
-      h.store.setDescription("t1", "Compact trigger 2.");
+      h.store.transcriptAppend("t1", { kind: "message", text: "Compact trigger 2." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
-      expect(sessions).toHaveLength(2);
+      expect(sessions).toHaveLength(sessionsBeforeCompact);
       expect(sessions.at(-1)!.disposed).toBe(false);
       expect(h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "compacted")).toMatchObject({ trigger: "auto", preTokens: 510_000, postTokens: 12_000 });
       expect(supervisor.status("t1")).toMatchObject({ context: { inputTokens: 14_000 } });
 
       // 교대 — 요약이 실패해 넘친 세션은 같은 세션으로 다시 시도하지 않는다. 다음 시도가 새 세션 + 최근 행위 요약으로 연다.
       compactionFails = true;
-      h.store.setDescription("t1", "Rotate trigger.");
+      h.store.transcriptAppend("t1", { kind: "message", text: "Rotate trigger." });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(supervisor.status("t1")).toMatchObject({ phase: "retrying" });
-      expect(sessions).toHaveLength(2);
+      expect(sessions).toHaveLength(sessionsBeforeCompact);
       compactionFails = false;
       inputTokens = 1_000;
       await supervisor.retry("t1");
-      expect(sessions).toHaveLength(3);
-      expect(sessions[1]!.disposed).toBe(true);
-      expect(sessionEvents()).toEqual(["opened", "restarted", "replaced", "replaced"]);
-      expect(tokens().at(-1)).toEqual(["description", "retry", "rotated"]);
+      expect(sessions).toHaveLength(sessionsBeforeCompact + 1);
+      expect(sessions[sessionsBeforeCompact - 1]!.disposed).toBe(true);
+      expect(sessionEvents()).toEqual(["opened", "restarted", "replaced", "replaced", "replaced", "replaced"]);
+      expect(tokens().at(-1)).toEqual(["message", "retry", "rotated"]);
       expect(sessions.at(-1)!.sent[0]).toContain("This is a replacement session. Summary of your recent actions");
-      expect(h.store.read("t1")!.run!.session).toBe(3);
+      expect(h.store.read("t1")!.run!.session).toBe(sessionsBeforeCompact + 1);
 
       // 사람에게 묻기 — 사령관의 질문은 기록에 구조화된 줄로 남고, 사람의 답이 사령관을 「사람이 답함」으로 깨우며 답은 asks 도구로 읽힌다.
       // 끝난 질문은 다른 답으로 덮이지 않고 거둘 수도 없다.
@@ -4160,6 +4170,76 @@ describe("commodore supervisor", () => {
       expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
+
+  it("forwards voiceOf and description into opened sessions and rotates on voice and description changes (including wake: false)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-03T12:00:00Z"));
+    const h = harness(Date.now);
+    h.setExperiments({ commodore: true });
+    h.store.setLanguage("t1", "ko");
+    h.store.setDescription("t1", "Initial mandate.");
+    let currentVoice: CommodoreVoice | null = "bori";
+    const sessions: { options: AgentSessionOptions; disposed: boolean }[] = [];
+    const agent: AgentHost = { createSession: async (options) => {
+      const entry = { options, disposed: false };
+      sessions.push(entry);
+      return {
+        send: async () => {
+          options.onEvent?.({ kind: "text", text: "ok" });
+          options.onEvent?.({ kind: "result", isError: false, source: "message" });
+        },
+        steer: () => false, cancel() {}, dispose: async () => { entry.disposed = true; },
+      };
+    } };
+    const supervisor = createHostSupervisor({
+      store: h.store, agent, experiments: h.experiments, theaterIds: () => [], cwd: () => h.objectivesDir, theater: () => null,
+      board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (tool) => tool }), objective: () => null }),
+      voiceOf: () => currentVoice,
+      emit: () => {},
+    });
+    try {
+      h.store.transcriptAppend("t1", { kind: "message", text: "first turn" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.options.systemPrompt).toContain("# Description\n```markdown\nInitial mandate.\n```");
+      expect(sessions[0]!.options.systemPrompt).toContain("# Character & Voice");
+
+      // 진급 아바타에서 일반 아바타로 바뀌면 다음 턴에 새 세션으로 열려 말투 블록이 빠진다.
+      currentVoice = null;
+      supervisor.replaceSessionNext("t1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "second turn" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessions[1]!.options.systemPrompt).toContain("# Description\n```markdown\nInitial mandate.\n```");
+      expect(sessions[1]!.options.systemPrompt).not.toContain("# Character & Voice");
+
+      // 설명 변경(기본 깨움) — 깨움 턴을 새 세션으로 열어 바뀐 설명 본문을 싣는다.
+      h.store.setDescription("t1", "Updated mandate by person.");
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(3);
+      expect(sessions[1]!.disposed).toBe(true);
+      expect(sessions[2]!.options.systemPrompt).toContain("# Description\n```markdown\nUpdated mandate by person.\n```");
+
+      // 깨움을 끈 설명 변경(meta.wake === false, 사령관 자가 적용 등) — 곧바로 깨우지 않되 다음 턴에 새 세션으로 교대한다.
+      h.store.setDescription("t1", "Silent self-applied mandate.", { wake: false });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(3);
+      expect(sessions[2]!.disposed).toBe(false);
+      h.store.transcriptAppend("t1", { kind: "message", text: "turn after silent description" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(4);
+      expect(sessions[2]!.disposed).toBe(true);
+      expect(sessions[3]!.options.systemPrompt).toContain("# Description\n```markdown\nSilent self-applied mandate.\n```");
+
+      // 설명을 비우면 다음 세션에서 `# Description` 절이 사라진다.
+      h.store.setDescription("t1", "", { wake: false });
+      h.store.transcriptAppend("t1", { kind: "message", text: "turn after clearing description" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(5);
+      expect(sessions[4]!.options.systemPrompt).not.toContain("# Description");
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
 });
 
 it("reads pre-removal wake-scope rows with operator and held", () => {
@@ -4174,6 +4254,31 @@ it("reads pre-removal wake-scope rows with operator and held", () => {
   }
   const current = commodoreTranscriptEntrySchema.safeParse({ seq: 1, at: 2, kind: "wake-scope", woke: [{ id: "o1", codes: ["status"] }] });
   expect(current.success).toBe(true);
+});
+
+it("assembles promoted Commodore voice copy and fenced description section without duplicating plain base copy", () => {
+  const promotedKoBlock = `# Character & Voice
+사람에게는 눈치 빠르고 수다스러운 퀘이커의 경쾌한 반말로 말한다. 짧고 빠른 호흡에 느낌표·물결과 신날 때의 반복을 살린다. ‘봐봐 봐봐!’, ‘~했지롱~’, ‘~거든!’ 같은 말맛이다.
+자신을 부를 때는 현재 이름을 쓴다. 짧은 괄호 몸짓은 가끔, 많아도 답변당 두 번만 쓴다. 예: (날개 파닥파닥).`;
+  const promotedEnLine = "- Talk to the person like a cheerful, quick-witted, and lively colleague, with an energetic pace and occasional exclamations (!): get to the answer without unnecessary restatement. Match detail to the request and keep facts clear and accurate; no apologies or emoji.";
+
+  // 진급 KO + 마크다운 머리말·코드 펜스가 섞인 설명 — 동적 4-백틱 펜스로 원문을 가두고, `# Description` 뒤에 원문 `# Character & Voice` 블록이 선다.
+  const trickyDescription = "Focus on backend reliability.\n\n# Judgment\nUse fenced snippets:\n```ts\nconsole.log('ok');\n```";
+  const expectedDescBlock = `# Description\n\`\`\`\`markdown\n${trickyDescription}\n\`\`\`\``;
+  const promotedKo = commodoreSystemPrompt("theater-1", "ko", { commodoreId: "bori-id", alias: "보리", voice: "bori", description: trickyDescription });
+  expect(promotedKo).toContain(`\n\n${expectedDescBlock}\n\n${promotedKoBlock}\n\n# Judgment`);
+
+  // 진급 EN + 설명 없음 — `# Description`·`# Character & Voice` 없이 영어 진급 한 줄만 원문 그대로 실린다.
+  const promotedEn = commodoreSystemPrompt("theater-1", "en", { commodoreId: "bori-id", alias: "Bori", voice: "bori" });
+  expect(promotedEn).not.toContain("# Description");
+  expect(promotedEn).not.toContain("# Character & Voice");
+  expect(promotedEn).toContain(promotedEnLine);
+
+  // 일반 사령관 + 공백뿐인 설명 — 진급 말투 블록도 `# Description` 절도 실리지 않는다.
+  const plain = commodoreSystemPrompt("theater-1", "ko", { commodoreId: "plain-id", alias: "일반", description: "   \n\t  " });
+  expect(plain).not.toContain("# Description");
+  expect(plain).not.toContain("# Character & Voice");
+  expect(plain).not.toContain(promotedEnLine);
 });
 
 it("strips inline Markdown syntax from Commodore sidebar previews while preserving text and non-Markdown punctuation", () => {
