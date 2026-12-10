@@ -52,6 +52,47 @@
   border: 1px solid var(--th-border-subtle);
 }
 
+.the-world-th-toolbar.is-single-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.the-world-th-toolbar.is-single-row .the-world-th-section-tabs {
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.the-world-th-toolbar.is-single-row .the-world-th-section-chip {
+  height: 26px;
+  padding: 0 8px;
+  gap: 4px;
+}
+
+.the-world-th-toolbar.is-single-row .the-world-th-search-wrap {
+  flex: 1 1 130px;
+  min-width: 110px;
+  min-height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+}
+
+.the-world-th-toolbar.is-single-row .the-world-th-search-input {
+  padding: 3px 0;
+}
+
+.the-world-th-toolbar.is-single-row .the-world-th-select-wrap {
+  max-width: 124px;
+}
+
+.the-world-th-toolbar.is-single-row .the-world-th-select-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+}
+
 .the-world-th-search-row {
   display: flex;
   flex-wrap: wrap;
@@ -232,9 +273,9 @@
 }
 
 .the-world-th-section-chip.is-active {
-  background: var(--th-active);
-  border-color: var(--th-active-border);
-  box-shadow: var(--th-chip-shadow);
+  background: var(--world-modal-pill-active-bg, var(--th-active));
+  border-color: var(--world-modal-pill-active-border, var(--th-active-border));
+  box-shadow: var(--world-modal-pill-active-shadow, var(--th-chip-shadow));
   color: var(--th-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -355,7 +396,6 @@
   border: 1px solid var(--th-border-subtle);
   color: var(--th-ink-strong);
   min-width: 0;
-  contain: layout style;
 }
 
 .the-world-th-card-top {
@@ -499,6 +539,60 @@
 .the-world-th-btn.is-icon-only {
   width: 26px;
   padding: 0;
+}
+
+.the-world-th-btn.is-more-trigger {
+  width: 26px;
+  padding: 0;
+  font-size: var(--t-sm);
+  letter-spacing: 0.04em;
+}
+
+.the-world-th-more-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.the-world-th-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 132px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--th-border);
+  background: var(--th-glass-strong);
+  backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  box-shadow: var(--th-shadow);
+}
+
+.the-world-th-more-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--th-ink-strong);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.the-world-th-more-item:hover {
+  background: var(--th-chip-hover);
 }
 
 /* ── 배지 체계 ──────────────────────────────────────────────────── */

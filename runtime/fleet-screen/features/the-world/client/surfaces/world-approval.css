@@ -670,9 +670,9 @@
 }
 
 .the-world-qb-filter-chip.is-active {
-  border-color: var(--world-glass-chip-active-border, color-mix(in oklab, var(--warn) 54%, var(--world-read-border, var(--surface-rim))));
-  background: var(--world-glass-chip-active-bg, color-mix(in oklab, var(--warn) 18%, var(--world-read-card, var(--surface-glass))));
-  box-shadow: var(--world-glass-chip-shadow, none);
+  border-color: var(--world-modal-pill-active-border, var(--world-glass-chip-active-border, var(--world-read-border, var(--surface-rim))));
+  background: var(--world-modal-pill-active-bg, var(--world-glass-chip-active-bg, var(--world-read-card, var(--surface-glass))));
+  box-shadow: var(--world-modal-pill-active-shadow, var(--world-glass-chip-shadow, none));
   color: var(--world-hud-ink-strong, var(--text-primary));
   font-weight: var(--weight-bold);
 }
@@ -698,8 +698,8 @@
 }
 
 .the-world-qb-filter-chip.is-active .the-world-qb-filter-count {
-  background: color-mix(in oklab, var(--warn) 22%, transparent);
-  color: var(--warn-ink);
+  background: color-mix(in oklab, var(--world-hud-ink-strong, var(--text-primary)) 10%, transparent);
+  color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
 .the-world-qb-approval-item,

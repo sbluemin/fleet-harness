@@ -214,17 +214,14 @@ export const WorldWarRoom = memo(function WorldWarRoom({
   const {
     rankedVillages,
     theaterSummary,
-    topActivityLevel,
   } = useMemo(() => {
     const summary = aggregateWorldTheaters(snapshot.villages);
-    let maxActivityLevel = 0;
     const ranked: RankedVillage[] = snapshot.villages.map((village) => {
       let villageEntries = 0;
       for (const d of village.districts) {
         villageEntries += d.totalEntries;
       }
       const activityRank = computeVillageActivityRank(village, questData);
-      if (activityRank.level > maxActivityLevel) maxActivityLevel = activityRank.level;
       return {
         village,
         activityRank,
@@ -244,7 +241,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
     return {
       rankedVillages: ranked,
       theaterSummary: summary,
-      topActivityLevel: maxActivityLevel,
     };
   }, [actorByCommodoreId, pendingApprovalCountByCommodoreId, questData, snapshot.villages, sortMode]);
 
@@ -363,7 +359,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
       >
         <div className="the-world-crest" aria-hidden="true" />
 
-        <header className="the-world-panel-head">
+        <header className="the-world-panel-head is-inline-tabs-head">
           <div className="the-world-dialogue-speaker">
             <span className="the-world-qb-emblem" aria-hidden="true">
               <WorldIcon
@@ -372,15 +368,47 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                 tone={topTab === "memory" ? "teal" : "amber"}
               />
             </span>
-            <div>
-              <h2 className="the-world-dialogue-name">
-                {topTab === "memory" ? t("theWorld.memory.title") : t("theWorld.warRoom.title")}
-              </h2>
-              <p className="the-world-dialogue-role">
-                {topTab === "memory" ? t("theWorld.memory.subtitle") : t("theWorld.warRoom.subtitle")}
-              </p>
-            </div>
+            <h2 className="the-world-dialogue-name">
+              {topTab === "memory" ? t("theWorld.memory.title") : t("theWorld.warRoom.title")}
+            </h2>
           </div>
+
+          {deps ? (
+            <div
+              className="the-world-panel-tabs is-inline-head"
+              role="tablist"
+              aria-label={t("theWorld.warRoom.topTabsAria")}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={topTab === "overview"}
+                data-testid="world-war-room-tab-overview"
+                className={`the-world-panel-tab${topTab === "overview" ? " is-active" : ""}`}
+                onClick={() => {
+                  playDistrictHover();
+                  setTopTab("overview");
+                }}
+              >
+                <WorldIcon name="warRoom" size={13} tone={topTab === "overview" ? "inherit" : "amber"} />
+                <span>{t("theWorld.warRoom.topTabOverview")}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={topTab === "memory"}
+                data-testid="world-war-room-tab-memory"
+                className={`the-world-panel-tab${topTab === "memory" ? " is-active" : ""}`}
+                onClick={() => {
+                  playDistrictHover();
+                  setTopTab("memory");
+                }}
+              >
+                <WorldIcon name="memory" size={13} tone={topTab === "memory" ? "inherit" : "teal"} />
+                <span>{t("theWorld.warRoom.topTabMemory")}</span>
+              </button>
+            </div>
+          ) : null}
 
           <div className="the-world-wr-head-actions">
             {topTab === "overview" ? (
@@ -393,7 +421,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                   onRallyAll();
                 }}
               >
-                <WorldIcon name="rally" size={14} tone="amber" />
+                <WorldIcon name="rally" size={13} tone="amber" />
                 <span>{t("theWorld.warRoom.rallyBtn")}</span>
               </button>
             ) : null}
@@ -407,52 +435,6 @@ export const WorldWarRoom = memo(function WorldWarRoom({
             </button>
           </div>
         </header>
-
-        {deps ? (
-          <div className="the-world-panel-tabs" role="tablist" aria-label={t("theWorld.warRoom.topTabsAria")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={topTab === "overview"}
-              data-testid="world-war-room-tab-overview"
-              className={`the-world-panel-tab${topTab === "overview" ? " is-active" : ""}`}
-              onClick={() => {
-                playDistrictHover();
-                setTopTab("overview");
-              }}
-            >
-              <WorldIcon name="warRoom" size={14} tone={topTab === "overview" ? "inherit" : "amber"} />
-              <span>{t("theWorld.warRoom.topTabOverview")}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={topTab === "memory"}
-              data-testid="world-war-room-tab-memory"
-              className={`the-world-panel-tab${topTab === "memory" ? " is-active" : ""}`}
-              onClick={() => {
-                playDistrictHover();
-                setTopTab("memory");
-              }}
-            >
-              <WorldIcon name="memory" size={14} tone={topTab === "memory" ? "inherit" : "teal"} />
-              <span>{t("theWorld.warRoom.topTabMemory")}</span>
-            </button>
-            {topTab === "overview" ? (
-              <div className="the-world-wr-tab-meta" aria-label={t("theWorld.warRoom.kpiEntries")}>
-                <span>
-                  {t("theWorld.warRoom.kpiEntries")}{" "}
-                  <strong>{theaterSummary.uniqueTotalEntries.toLocaleString()}</strong>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span>
-                  {t("theWorld.warRoom.kpiTopActivity")}{" "}
-                  <strong>{topActivityLevel > 0 ? `Lv.${topActivityLevel}` : "—"}</strong>
-                </span>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
 
         <div className="the-world-panel-body the-world-wr-body">
           {topTab === "memory" && deps ? (
@@ -477,8 +459,8 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                     : t("theWorld.warRoom.rankingHeading")
                 }
               >
-                {/* 1차 툴바: 보기 전환(좌) + 검색(우) */}
-                <div className="the-world-wr-section-head">
+                {/* 통합 1행 툴바: 보기 전환 + 상태/범위 필터 + 검색 + 정렬 */}
+                <div className="the-world-wr-unified-toolbar">
                   {theaterSummary.uniqueDistrictCount > 0 ? (
                     <div
                       className="the-world-wr-view-tabs"
@@ -496,7 +478,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         }}
                       >
                         <span>{t("theWorld.warRoom.viewByCommodore")}</span>
-                        <span className="the-world-wr-view-count">({snapshot.villages.length})</span>
+                        <span className="the-world-wr-view-count">{snapshot.villages.length}</span>
                       </button>
                       <button
                         type="button"
@@ -511,97 +493,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         <span>{t("theWorld.warRoom.viewByDistrict", { count: theaterSummary.uniqueDistrictCount })}</span>
                       </button>
                     </div>
-                  ) : (
-                    <h3 className="the-world-qb-section-title">
-                      <WorldIcon name="trophy" size={13} tone="amber" />
-                      <span>{t("theWorld.warRoom.rankingHeading")}</span>
-                    </h3>
-                  )}
+                  ) : null}
 
                   {viewMode === "villages" && rankedVillages.length > 0 ? (
-                    <div className="the-world-wr-atlas-search the-world-wr-commodore-search">
-                      <WorldIcon name="inspect" size={11} tone="cerulean" />
-                      <input
-                        ref={commodoreSearchInputRef}
-                        type="text"
-                        className="the-world-wr-atlas-search-input"
-                        data-testid="world-war-room-commodore-search"
-                        value={commodoreQuery}
-                        onChange={(e) => setCommodoreQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === "Escape" && commodoreQuery.trim().length > 0) {
-                            e.preventDefault();
-                            setCommodoreQuery("");
-                          }
-                        }}
-                        placeholder={t("theWorld.warRoom.commodoreSearchPlaceholder")}
-                        aria-label={t("theWorld.warRoom.commodoreSearchAria")}
-                      />
-                      {normalizedCommodoreQuery.length > 0 ? (
-                        <span className="the-world-wr-atlas-search-count" aria-live="polite">
-                          {filteredRankedVillages.length}
-                        </span>
-                      ) : null}
-                      {commodoreQuery.length > 0 ? (
-                        <button
-                          type="button"
-                          className="the-world-fast-travel-search-clear"
-                          aria-label={t("theWorld.warRoom.commodoreSearchClearAria")}
-                          onClick={() => {
-                            setCommodoreQuery("");
-                            commodoreSearchInputRef.current?.focus();
-                          }}
-                        >
-                          <WorldIcon name="close" size={10} />
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : viewMode === "districts" ? (
-                    <div className="the-world-wr-atlas-search">
-                      <WorldIcon name="inspect" size={11} tone="cerulean" />
-                      <input
-                        ref={atlasSearchInputRef}
-                        type="text"
-                        className="the-world-wr-atlas-search-input"
-                        data-testid="world-war-room-atlas-search"
-                        value={atlasQuery}
-                        onChange={(e) => setAtlasQuery(e.target.value)}
-                        onKeyDown={(e) => {
-                          e.stopPropagation();
-                          if (e.key === "Escape" && atlasQuery.trim().length > 0) {
-                            e.preventDefault();
-                            setAtlasQuery("");
-                          }
-                        }}
-                        placeholder={t("theWorld.warRoom.districtAtlasSearchPlaceholder")}
-                        aria-label={t("theWorld.warRoom.districtAtlasSearchAria")}
-                      />
-                      {normalizedAtlasQuery.length > 0 ? (
-                        <span className="the-world-wr-atlas-search-count" aria-live="polite">
-                          {visibleAtlasTheaters.length}
-                        </span>
-                      ) : null}
-                      {atlasQuery.length > 0 ? (
-                        <button
-                          type="button"
-                          className="the-world-fast-travel-search-clear"
-                          aria-label={t("theWorld.warRoom.districtAtlasSearchClearAria")}
-                          onClick={() => {
-                            setAtlasQuery("");
-                            atlasSearchInputRef.current?.focus();
-                          }}
-                        >
-                          <WorldIcon name="close" size={10} />
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* 2차 툴바: 상태/범위 필터(좌) + 정렬 전환(우) */}
-                {viewMode === "villages" && rankedVillages.length > 0 ? (
-                  <div className="the-world-wr-commodore-toolbar">
                     <div
                       className="the-world-wr-filter-strip"
                       role="group"
@@ -659,37 +553,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         {t("theWorld.warRoom.commodoreFilterWorking", { count: commodoreFilterCounts.working })}
                       </button>
                     </div>
-
-                    {rankedVillages.length > 1 ? (
-                      <div className="the-world-wr-sort-inline" role="group" aria-label={t("theWorld.warRoom.sortAria")}>
-                        <button
-                          type="button"
-                          className={`the-world-wr-sort-link${sortMode === "activity" ? " is-active" : ""}`}
-                          aria-pressed={sortMode === "activity"}
-                          onClick={() => {
-                            playDistrictHover();
-                            setSortMode("activity");
-                          }}
-                        >
-                          {t("theWorld.warRoom.sortActivity")}
-                        </button>
-                        <span className="the-world-wr-sort-sep" aria-hidden="true">·</span>
-                        <button
-                          type="button"
-                          className={`the-world-wr-sort-link${sortMode === "tier" ? " is-active" : ""}`}
-                          aria-pressed={sortMode === "tier"}
-                          onClick={() => {
-                            playDistrictHover();
-                            setSortMode("tier");
-                          }}
-                        >
-                          {t("theWorld.warRoom.sortTier")}
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : viewMode === "districts" ? (
-                  <div className="the-world-wr-commodore-toolbar">
+                  ) : viewMode === "districts" ? (
                     <div
                       className="the-world-wr-filter-strip"
                       role="group"
@@ -735,8 +599,118 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                         {t("theWorld.warRoom.districtAtlasDirtyOnly", { count: theaterSummary.dirtyTheaterCount })}
                       </button>
                     </div>
+                  ) : null}
+
+                  <div className="the-world-wr-toolbar-right">
+                    {viewMode === "villages" && rankedVillages.length > 0 ? (
+                      <div className="the-world-wr-atlas-search the-world-wr-commodore-search">
+                        <WorldIcon name="inspect" size={11} tone="cerulean" />
+                        <input
+                          ref={commodoreSearchInputRef}
+                          type="text"
+                          className="the-world-wr-atlas-search-input"
+                          data-testid="world-war-room-commodore-search"
+                          value={commodoreQuery}
+                          onChange={(e) => setCommodoreQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Escape" && commodoreQuery.trim().length > 0) {
+                              e.preventDefault();
+                              setCommodoreQuery("");
+                            }
+                          }}
+                          placeholder={t("theWorld.warRoom.commodoreSearchPlaceholder")}
+                          aria-label={t("theWorld.warRoom.commodoreSearchAria")}
+                        />
+                        {normalizedCommodoreQuery.length > 0 ? (
+                          <span className="the-world-wr-atlas-search-count" aria-live="polite">
+                            {filteredRankedVillages.length}
+                          </span>
+                        ) : null}
+                        {commodoreQuery.length > 0 ? (
+                          <button
+                            type="button"
+                            className="the-world-fast-travel-search-clear"
+                            aria-label={t("theWorld.warRoom.commodoreSearchClearAria")}
+                            onClick={() => {
+                              setCommodoreQuery("");
+                              commodoreSearchInputRef.current?.focus();
+                            }}
+                          >
+                            <WorldIcon name="close" size={10} />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : viewMode === "districts" ? (
+                      <div className="the-world-wr-atlas-search">
+                        <WorldIcon name="inspect" size={11} tone="cerulean" />
+                        <input
+                          ref={atlasSearchInputRef}
+                          type="text"
+                          className="the-world-wr-atlas-search-input"
+                          data-testid="world-war-room-atlas-search"
+                          value={atlasQuery}
+                          onChange={(e) => setAtlasQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Escape" && atlasQuery.trim().length > 0) {
+                              e.preventDefault();
+                              setAtlasQuery("");
+                            }
+                          }}
+                          placeholder={t("theWorld.warRoom.districtAtlasSearchPlaceholder")}
+                          aria-label={t("theWorld.warRoom.districtAtlasSearchAria")}
+                        />
+                        {normalizedAtlasQuery.length > 0 ? (
+                          <span className="the-world-wr-atlas-search-count" aria-live="polite">
+                            {visibleAtlasTheaters.length}
+                          </span>
+                        ) : null}
+                        {atlasQuery.length > 0 ? (
+                          <button
+                            type="button"
+                            className="the-world-fast-travel-search-clear"
+                            aria-label={t("theWorld.warRoom.districtAtlasSearchClearAria")}
+                            onClick={() => {
+                              setAtlasQuery("");
+                              atlasSearchInputRef.current?.focus();
+                            }}
+                          >
+                            <WorldIcon name="close" size={10} />
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {viewMode === "villages" && rankedVillages.length > 1 ? (
+                      <div className="the-world-wr-sort-inline" role="group" aria-label={t("theWorld.warRoom.sortAria")}>
+                        <button
+                          type="button"
+                          className={`the-world-wr-sort-link${sortMode === "activity" ? " is-active" : ""}`}
+                          aria-pressed={sortMode === "activity"}
+                          onClick={() => {
+                            playDistrictHover();
+                            setSortMode("activity");
+                          }}
+                        >
+                          {t("theWorld.warRoom.sortActivity")}
+                        </button>
+                        <span className="the-world-wr-sort-sep" aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          className={`the-world-wr-sort-link${sortMode === "tier" ? " is-active" : ""}`}
+                          aria-pressed={sortMode === "tier"}
+                          onClick={() => {
+                            playDistrictHover();
+                            setSortMode("tier");
+                          }}
+                        >
+                          {t("theWorld.warRoom.sortTier")}
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
+                </div>
 
                 {/* 목록 본문 */}
                 {viewMode === "districts" ? (

@@ -796,8 +796,8 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
       data-testid="world-memory-archive"
       aria-label={t("theWorld.memory.aria")}
     >
-      {/* 상단 모드 전환 + 요약 통계 + 새로고침 */}
-      <div className="the-world-memory-topbar">
+      {/* 통합 1행 툴바: 모드 전환 + 검색/공유구역 + 사령관/분류 필터 + 새로고침 */}
+      <div className="the-world-memory-unified-bar">
         <div
           className="the-world-memory-mode-tabs"
           role="tablist"
@@ -814,7 +814,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
               setMode("search");
             }}
           >
-            <WorldIcon name="inspect" size={12} tone={mode === "search" ? "teal" : "inherit"} />
+            <WorldIcon name="inspect" size={12} tone={mode === "search" ? "inherit" : "teal"} />
             <span>{t("theWorld.memory.modeSearch")}</span>
           </button>
           <button
@@ -828,7 +828,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
               setMode("compare");
             }}
           >
-            <WorldIcon name="compass" size={12} tone={mode === "compare" ? "teal" : "inherit"} />
+            <WorldIcon name="compass" size={12} tone={mode === "compare" ? "inherit" : "teal"} />
             <span>{t("theWorld.memory.modeCompare")}</span>
             {sharedTheaters.length > 0 ? (
               <span className="the-world-memory-count-badge">{sharedTheaters.length}</span>
@@ -836,63 +836,8 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
           </button>
         </div>
 
-        <div className="the-world-memory-topbar-right">
-          <span className="the-world-memory-summary-text">
-            {t("theWorld.memory.summaryEntries", { count: allItems.length })}
-            {" · "}
-            {t("theWorld.memory.summaryCommodores", { loaded: loadedCount, total: commodores.length })}
-          </span>
-          {deps.refreshCommodoreMemories ? (
-            <button
-              type="button"
-              className="the-world-memory-refresh-btn"
-              aria-label={t("theWorld.memory.refreshAria")}
-              disabled={refreshing || commodoreIds.length === 0}
-              onClick={() => void handleRefresh()}
-            >
-              <WorldIcon name="retry" size={12} tone="cerulean" />
-              <span>{refreshing ? t("theWorld.memory.refreshingBtn") : t("theWorld.memory.refreshBtn")}</span>
-            </button>
-          ) : null}
-        </div>
-      </div>
-
-      {/* 기억 정리 피드백 배너: 요청 중/결과가 있을 때만 표시 (사람 원칙) */}
-      {consolidateFeedback && feedbackView ? (
-        <div
-          className={`the-world-memory-feedback is-${feedbackView.tone}`}
-          data-testid="world-memory-consolidate-feedback"
-          data-status={consolidateFeedback.status}
-          data-commodore-id={consolidateFeedback.commodoreId}
-          role="status"
-          aria-live="polite"
-        >
-          <div className="the-world-memory-feedback-copy">
-            <span className="the-world-memory-feedback-title">{feedbackView.title}</span>
-            <span className="the-world-memory-feedback-body">{feedbackView.body}</span>
-          </div>
-          <button
-            type="button"
-            className="the-world-memory-feedback-dismiss"
-            aria-label={t("theWorld.memory.feedbackDismissAria")}
-            onClick={() => setConsolidateFeedback(null)}
-          >
-            <WorldIcon name="close" size={12} />
-          </button>
-        </div>
-      ) : null}
-
-      {failedCount > 0 ? (
-        <div className="the-world-memory-failed-note">
-          <WorldIcon name="warning" size={12} tone="warn" />
-          <span>{t("theWorld.memory.failedNote", { count: failedCount })}</span>
-        </div>
-      ) : null}
-
-      {mode === "search" ? (
-        <>
-          {/* 검색 + 사령관 필터 + 1클릭 정리 */}
-          <div className="the-world-memory-controls">
+        {mode === "search" ? (
+          <>
             <div className="the-world-memory-search-wrap">
               <WorldIcon name="inspect" size={13} tone="cerulean" />
               <input
@@ -944,6 +889,20 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
               onChange={(next) => setSelectedCommodoreId(next)}
             />
 
+            <MemorySelect
+              ariaLabel={t("theWorld.memory.filterBranchAria")}
+              testId="world-memory-branch-select"
+              value={selectedBranch}
+              options={(["all", ...MEMORY_BRANCHES] as const).map((branch) => ({
+                value: branch,
+                label: `${t(BRANCH_LABEL_KEYS[branch])} (${branchCounts[branch]})`,
+              }))}
+              onChange={(next) => {
+                playDistrictHover();
+                setSelectedBranch(next as MemoryBranchFilter);
+              }}
+            />
+
             {deps.consolidateCommodoreMemory && toolbarConsolidateTarget ? (
               <button
                 type="button"
@@ -962,67 +921,121 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
                 </span>
               </button>
             ) : null}
-          </div>
+          </>
+        ) : sharedTheaters.length > 0 ? (
+          <>
+            <MemorySelect
+              className="the-world-memory-compare-select"
+              testId="world-memory-compare-theater"
+              ariaLabel={t("theWorld.memory.compareTheaterAria")}
+              value={selectedSharedTheater?.theaterId ?? ""}
+              options={sharedTheaters.map((st) => ({
+                value: st.theaterId,
+                label: t("theWorld.memory.compareTheaterOption", {
+                  label: st.label,
+                  count: st.owners.length,
+                }),
+              }))}
+              onChange={(next) => setSelectedSharedTheaterId(next)}
+            />
+            <button
+              type="button"
+              className={`the-world-memory-branch-btn${showAllCompareEntries ? " is-active" : ""}`}
+              aria-pressed={showAllCompareEntries}
+              onClick={() => {
+                playDistrictHover();
+                setShowAllCompareEntries((prev) => !prev);
+              }}
+            >
+              <span>
+                {showAllCompareEntries
+                  ? t("theWorld.memory.compareMatchedOnlyToggle")
+                  : t("theWorld.memory.compareShowAllToggle")}
+              </span>
+            </button>
+          </>
+        ) : null}
 
-          {/* 브랜치 필터 */}
-          <div
-            className="the-world-memory-branches"
-            role="group"
-            aria-label={t("theWorld.memory.filterBranchAria")}
+        {deps.refreshCommodoreMemories ? (
+          <button
+            type="button"
+            className="the-world-memory-refresh-btn"
+            aria-label={t("theWorld.memory.refreshAria")}
+            title={refreshing ? t("theWorld.memory.refreshingBtn") : t("theWorld.memory.refreshBtn")}
+            disabled={refreshing || commodoreIds.length === 0}
+            onClick={() => void handleRefresh()}
           >
-            {(["all", ...MEMORY_BRANCHES] as const).map((branch) => {
-              const active = selectedBranch === branch;
-              return (
-                <button
-                  key={branch}
-                  type="button"
-                  className={`the-world-memory-branch-btn${active ? " is-active" : ""}`}
-                  aria-pressed={active}
-                  onClick={() => {
-                    playDistrictHover();
-                    setSelectedBranch(branch);
-                  }}
-                >
-                  <span>{t(BRANCH_LABEL_KEYS[branch])}</span>
-                  <span className="the-world-memory-count-badge">{branchCounts[branch]}</span>
-                </button>
-              );
-            })}
-          </div>
+            <WorldIcon name="retry" size={12} tone="cerulean" />
+            <span>{refreshing ? t("theWorld.memory.refreshingBtn") : t("theWorld.memory.refreshBtn")}</span>
+          </button>
+        ) : null}
+      </div>
 
-          {/* 기억 목록 */}
-          <div className="the-world-memory-list">
-            {isInitialLoading ? (
-              <div className="the-world-memory-empty">
-                <WorldIcon name="memory" size={18} tone="teal" />
-                <span>{t("theWorld.memory.loading")}</span>
-              </div>
-            ) : filteredItems.length === 0 ? (
-              <div className="the-world-memory-empty">
-                <WorldIcon name="memory" size={18} tone="cerulean" />
-                <span>
-                  {allItems.length === 0
-                    ? t("theWorld.memory.emptyAll")
-                    : t("theWorld.memory.emptyFiltered")}
-                </span>
-              </div>
-            ) : (
-              filteredItems.map((item, idx) =>
-                renderEntryCard(
-                  item.commodoreId,
-                  item.commodoreName,
-                  item.commodoreTone,
-                  item.entry,
-                  {
-                    showCommodoreChip: true,
-                    showConsolidateAction: true,
-                    allowAvatar: idx < MEMORY_CARD_AVATAR_CAP,
-                  },
-                ),
-              )
-            )}
+      {/* 기억 정리 피드백 배너: 요청 중/결과가 있을 때만 표시 (사람 원칙) */}
+      {consolidateFeedback && feedbackView ? (
+        <div
+          className={`the-world-memory-feedback is-${feedbackView.tone}`}
+          data-testid="world-memory-consolidate-feedback"
+          data-status={consolidateFeedback.status}
+          data-commodore-id={consolidateFeedback.commodoreId}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="the-world-memory-feedback-copy">
+            <span className="the-world-memory-feedback-title">{feedbackView.title}</span>
+            <span className="the-world-memory-feedback-body">{feedbackView.body}</span>
           </div>
-        </>
+          <button
+            type="button"
+            className="the-world-memory-feedback-dismiss"
+            aria-label={t("theWorld.memory.feedbackDismissAria")}
+            onClick={() => setConsolidateFeedback(null)}
+          >
+            <WorldIcon name="close" size={12} />
+          </button>
+        </div>
+      ) : null}
+
+      {failedCount > 0 ? (
+        <div className="the-world-memory-failed-note">
+          <WorldIcon name="warning" size={12} tone="warn" />
+          <span>{t("theWorld.memory.failedNote", { count: failedCount })}</span>
+        </div>
+      ) : null}
+
+      {mode === "search" ? (
+        /* 기억 목록 */
+        <div className="the-world-memory-list">
+          {isInitialLoading ? (
+            <div className="the-world-memory-empty">
+              <WorldIcon name="memory" size={18} tone="teal" />
+              <span>{t("theWorld.memory.loading")}</span>
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="the-world-memory-empty">
+              <WorldIcon name="memory" size={18} tone="cerulean" />
+              <span>
+                {allItems.length === 0
+                  ? t("theWorld.memory.emptyAll")
+                  : t("theWorld.memory.emptyFiltered")}
+              </span>
+            </div>
+          ) : (
+            filteredItems.map((item, idx) =>
+              renderEntryCard(
+                item.commodoreId,
+                item.commodoreName,
+                item.commodoreTone,
+                item.entry,
+                {
+                  showCommodoreChip: true,
+                  showConsolidateAction: true,
+                  allowAvatar: idx < MEMORY_CARD_AVATAR_CAP,
+                },
+              ),
+            )
+          )}
+        </div>
       ) : (
         /* 공유 구역 비교 뷰 */
         <div className="the-world-memory-compare">
@@ -1033,39 +1046,6 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
             </div>
           ) : (
             <>
-              <div className="the-world-memory-compare-bar">
-                <MemorySelect
-                  className="the-world-memory-compare-select"
-                  testId="world-memory-compare-theater"
-                  ariaLabel={t("theWorld.memory.compareTheaterAria")}
-                  value={selectedSharedTheater?.theaterId ?? ""}
-                  options={sharedTheaters.map((st) => ({
-                    value: st.theaterId,
-                    label: t("theWorld.memory.compareTheaterOption", {
-                      label: st.label,
-                      count: st.owners.length,
-                    }),
-                  }))}
-                  onChange={(next) => setSelectedSharedTheaterId(next)}
-                />
-
-                <button
-                  type="button"
-                  className={`the-world-memory-branch-btn${showAllCompareEntries ? " is-active" : ""}`}
-                  aria-pressed={showAllCompareEntries}
-                  onClick={() => {
-                    playDistrictHover();
-                    setShowAllCompareEntries((prev) => !prev);
-                  }}
-                >
-                  <span>
-                    {showAllCompareEntries
-                      ? t("theWorld.memory.compareMatchedOnlyToggle")
-                      : t("theWorld.memory.compareShowAllToggle")}
-                  </span>
-                </button>
-              </div>
-
               {selectedSharedTheater ? (
                 <>
                   {compareColumns.length >= 2 ? (

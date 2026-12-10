@@ -160,30 +160,12 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
   onOpenGazette,
   onOpenAttention,
   onOpenApprovals,
-  standupAgendaCount,
   initialTab,
   initialCommodoreId,
   initialSection,
 }: WorldQuestBoardModalProps) {
   const language = deps.commodore.language() === "en" ? "en" : "ko";
   const t = getWorldT(language);
-  const fallbackStandupCount = useMemo(() => {
-    const commodoreIds = new Set<string>();
-    for (const approval of data.pendingApprovals) {
-      const ownerId = resolveApprovalCommodoreId(approval);
-      if (ownerId) commodoreIds.add(ownerId);
-    }
-    for (const ask of data.asks) {
-      if (ask.commodoreId) commodoreIds.add(ask.commodoreId);
-    }
-    for (const mission of data.reviewMissions) {
-      if (mission.commodoreId) commodoreIds.add(mission.commodoreId);
-    }
-    return commodoreIds.size;
-  }, [data.asks, data.pendingApprovals, data.reviewMissions]);
-  const effectiveStandupCount = standupAgendaCount !== undefined
-    ? Math.max(0, standupAgendaCount)
-    : fallbackStandupCount;
   const dormantMissions = useMemo(
     () => data.dormantMissions ?? data.activeMissions.filter((m) => m.status === "dormant"),
     [data.activeMissions, data.dormantMissions],
@@ -581,63 +563,53 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
         className="the-world-panel the-world-quest-board"
         role="dialog"
         aria-modal="true"
-        aria-label={t("theWorld.questBoard.aria")}
+        aria-label={tab === "completed" ? t("theWorld.hud.trophyHallLabel") : t("theWorld.questBoard.aria")}
         onPointerDown={(e) => e.stopPropagation()}
       >
         <div className="the-world-crest" aria-hidden="true" />
 
-        <header className="the-world-panel-head">
+        <header className="the-world-panel-head is-inline-tabs-head">
           <div className="the-world-dialogue-speaker">
             <div className="the-world-qb-emblem" aria-hidden="true">
-              <WorldIcon name="questBoard" size={22} tone="amber" />
+              <WorldIcon name={tab === "completed" ? "trophy" : "questBoard"} size={18} tone="amber" />
             </div>
             <div className="the-world-dialogue-meta">
               <div className="the-world-dialogue-name-row">
-                <h2 className="the-world-dialogue-name">{t("theWorld.questBoard.title")}</h2>
-                {data.totalUrgentCount > 0 ? (
-                  <span className="the-world-dialogue-badge is-attention">
-                    {t("theWorld.noticeBoard.urgentBadge", { count: data.totalUrgentCount })}
-                  </span>
-                ) : null}
+                <h2 className="the-world-dialogue-name">
+                  {tab === "completed" ? t("theWorld.hud.trophyHallLabel") : t("theWorld.questBoard.title")}
+                </h2>
               </div>
-              <div className="the-world-dialogue-sub">{t("theWorld.questBoard.subtitleOps")}</div>
             </div>
           </div>
 
+          <div
+            className="the-world-panel-tabs is-inline-head"
+            role="tablist"
+            aria-label={t("theWorld.questBoard.tabsAria")}
+          >
+            {tabs.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`world-quest-tab-${item.id}`}
+                  className={`the-world-panel-tab${active ? " is-active" : ""}`}
+                  onClick={() => setTab(item.id)}
+                >
+                  <WorldIcon name={item.icon} size={13} tone={active ? "inherit" : item.tone} />
+                  <span>{item.label}</span>
+                  <span className={`the-world-qb-tab-count${item.urgent ? " is-urgent" : ""}`}>
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <div className="the-world-dialogue-controls">
-            {effectiveStandupCount > 0 && onOpenAttention ? (
-              <button
-                type="button"
-                className="the-world-btn is-attention"
-                aria-label={t("theWorld.questBoard.openStandupAria", { count: effectiveStandupCount })}
-                onMouseEnter={() => playDistrictHover()}
-                onClick={() => {
-                  playDistrictSelect();
-                  onClose();
-                  onOpenAttention();
-                }}
-              >
-                <WorldIcon name="bell" size={13} tone="amber" />
-                <span>{t("theWorld.questBoard.openStandupBtn")}</span>
-                <span className="the-world-hud-badge">{effectiveStandupCount}</span>
-              </button>
-            ) : null}
-            {onOpenGazette ? (
-              <button
-                type="button"
-                className="the-world-btn"
-                aria-label={t("theWorld.questBoard.openGazetteAria")}
-                onMouseEnter={() => playDistrictHover()}
-                onClick={() => {
-                  playDistrictSelect();
-                  onClose();
-                  onOpenGazette();
-                }}
-              >
-                <WorldIcon name="gazette" size={13} tone="amber" />
-                <span>{t("theWorld.questBoard.openGazetteBtn")}</span>
-              </button>
-            ) : null}
             <button
               type="button"
               className="the-world-chat-icon-btn"
@@ -648,29 +620,6 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
             </button>
           </div>
         </header>
-
-        <div className="the-world-panel-tabs" role="tablist" aria-label={t("theWorld.questBoard.tabsAria")}>
-          {tabs.map((item) => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`world-quest-tab-${item.id}`}
-                className={`the-world-panel-tab${active ? " is-active" : ""}`}
-                onClick={() => setTab(item.id)}
-              >
-                <WorldIcon name={item.icon} size={14} tone={active ? "inherit" : item.tone} />
-                <span>{item.label}</span>
-                <span className={`the-world-qb-tab-count${item.urgent ? " is-urgent" : ""}`}>
-                  {item.count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
 
         <div className="the-world-panel-body the-world-qb-body">
           {tab === "urgent" ? (
