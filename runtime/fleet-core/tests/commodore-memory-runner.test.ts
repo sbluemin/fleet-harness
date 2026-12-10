@@ -12,11 +12,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCommodoreFeature } from "../features/commodore/host/index.js";
 import {
   buildConsolidationUserMessage,
+  CONSOLIDATION_MAX_REASON,
   createCommodoreMemoryConsolidator,
   evaluateConsolidationGate,
   mergeValidatedBatchDecisions,
   parseAndValidateConsolidationOutput,
 } from "../features/commodore/host/memory-consolidation.js";
+import {
+  MAX_MEMORY_BODY,
+  MAX_MEMORY_DESCRIPTION,
+  MAX_MEMORY_TITLE,
+} from "../features/commodore/host/memory.js";
 import {
   MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT,
 } from "../features/commodore/host/memory-consolidation-store.js";
@@ -186,6 +192,11 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(contractHeader).toContain('"targetRef"');
     expect(contractHeader).toContain('"sourceRefs"');
     expect(contractHeader).toContain('"patch":{"title":"...","description":"...","why":"...","how":"..."}');
+    expect(contractHeader).toContain(`title <= ${MAX_MEMORY_TITLE} characters`);
+    expect(contractHeader).toContain(`description <= ${MAX_MEMORY_DESCRIPTION} characters`);
+    expect(contractHeader).toContain(`why <= ${MAX_MEMORY_BODY} characters`);
+    expect(contractHeader).toContain(`how <= ${MAX_MEMORY_BODY} characters`);
+    expect(contractHeader).toContain(`reason <= ${CONSOLIDATION_MAX_REASON} characters`);
     expect(contractHeader).toContain("include only changed fields in patch");
     expect(contractHeader).toContain('"reason"');
     expect(contractHeader).toContain('"evidenceIds"');
@@ -315,23 +326,33 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       evidenceIds: ["objective:obj-2"],
     });
 
-    // reason 누락은 계약 위반으로 거절한다.
-    expect(() => parseAndValidateConsolidationOutput(
+    // summary가 한도를 넘어도 실패하지 않고 잘라서 사용하며, 개별 action 위반(reason 누락·patch.links·description 초과)은 해당 action만 held로 기록한다.
+    const partialBad = parseAndValidateConsolidationOutput(
       JSON.stringify({
-        actions: [{ op: "delete", ref: "lessons/ci/dup-a" }],
+        summary: "S".repeat(1_500),
+        actions: [
+          { op: "delete", ref: "lessons/ci/dup-a" },
+          { op: "update", ref: "lessons/ci/dup-b", patch: { title: "Ok", links: ["person/style/tone"] }, reason: "Try link edit" },
+          { op: "delete", ref: "person/delegation/old-overnight", reason: "Expired one-off" },
+        ],
       }),
       candidates,
       evidence,
-    )).toThrow("invalid_consolidation_output");
+    );
+    expect(partialBad.summary.length).toBe(1_000);
+    expect(partialBad.heldActions).toHaveLength(2);
+    expect(partialBad.heldActions[0]!.reason).toContain("actions.0.reason:");
+    expect(partialBad.heldActions[1]!.reason).toContain("actions.1.patch:");
+    expect(partialBad.actions).toContainEqual({
+      op: "delete",
+      ref: "person/delegation/old-overnight",
+      reason: "Expired one-off",
+      evidenceIds: [],
+    });
 
-    // patch에 sources/links를 넣으면 strict 스키마가 거절한다.
+    // actions 배열이 없거나 배열이 아니면 전체 실패한다.
     expect(() => parseAndValidateConsolidationOutput(
-      JSON.stringify({
-        summary: "Bad patch",
-        actions: [
-          { op: "update", ref: "lessons/ci/dup-a", patch: { title: "Ok", links: ["person/style/tone"] }, reason: "Try link edit", evidenceIds: ["objective:obj-1"] },
-        ],
-      }),
+      JSON.stringify({ summary: "Missing actions" }),
       candidates,
       evidence,
     )).toThrow("invalid_consolidation_output");
@@ -927,13 +948,11 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       },
     });
 
-    // 1) 스키마 실패: 오류 코드, 마스킹·길이 제한된 rawOutput, resultDetail, zod issue 경로 기록
+    // 1) 최상위 actions 배열 누락/오류: 오류 코드, 마스킹·길이 제한된 rawOutput, resultDetail, zod issue 경로 기록
     const longPadding = "x".repeat(MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT + 500);
     const badSchemaOutput = JSON.stringify({
       summary: `token sk-1234567890abcdefghij ghp_1234567890abcdefghij /Users/alice/secret ${longPadding}`,
-      actions: [
-        { op: "update", ref: "lessons/ci/diag-item", patch: { title: "New", links: ["theater/a/b"] }, reason: "Try link" },
-      ],
+      actions: "not-an-array",
     });
     behavior = async (opts) => {
       opts.onEvent?.({ kind: "text", text: badSchemaOutput });
@@ -969,8 +988,8 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     const schemaRun = runs[0]!;
     expect(schemaRun.outcome).toBe("error");
     expect(schemaRun.error).toBe("invalid_consolidation_output");
-    expect(schemaRun.errorDetail).toContain("actions.0.patch");
-    expect(schemaRun.schemaIssues?.some((issue) => issue.startsWith("actions.0.patch:"))).toBe(true);
+    expect(schemaRun.errorDetail).toContain("actions:");
+    expect(schemaRun.schemaIssues?.some((issue) => issue.startsWith("actions:"))).toBe(true);
     expect(schemaRun.resultDetail).toBe("completed with api_key=***");
     expect(schemaRun.rawOutput).toBeDefined();
     expect(schemaRun.rawOutput!.length).toBeLessThanOrEqual(MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT);
@@ -981,7 +1000,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(schemaRun.rawOutput).toContain("[redacted]");
     expect(schemaRun.rawOutput).toContain("/$HOME");
     expect(recordedLogs[0]?.message).toContain("invalid_consolidation_output");
-    expect(recordedLogs[0]?.message).toContain("actions.0.patch");
+    expect(recordedLogs[0]?.message).toContain("actions:");
 
     const turnFailRun = runs[1]!;
     expect(turnFailRun.outcome).toBe("error");
@@ -998,6 +1017,104 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(jsonFailRun.errorDetail).toMatch(/^json_parse:/);
     expect(jsonFailRun.rawOutput).toBe("I could not inspect files without tools.");
     expect(jsonFailRun.schemaIssues).toBeUndefined();
+
+    await consolidator.dispose();
+  });
+
+  it("holds only schema-invalid actions (such as overlong patch.description) while applying valid delete and merge actions", async () => {
+    const dir = makeTempDir("fleet-commodore-per-action-hold-");
+    const clock = 1_700_000_000_000;
+    const commDir = path.join(dir, "comm-hold");
+    fs.mkdirSync(commDir, { recursive: true });
+    const store = createCommodoreStore({
+      dirOf: () => commDir,
+      theatersOf: () => [{ path: dir }],
+      theaterIdsOf: () => ["t1"],
+      emit: () => {},
+      now: () => clock,
+    });
+
+    const overlongTarget = store.memory.save("c1", {
+      branch: "lessons", topic: "ci", slug: "keep-original",
+      title: "Keep original", description: "Original short description", why: "Why", how: "How",
+    });
+    const toDelete = store.memory.save("c1", {
+      branch: "person", topic: "delegation", slug: "overnight-old",
+      title: "Overnight delegation", description: "One-off overnight task", why: "Past date", how: "Done",
+    });
+    const mergeTarget = store.memory.save("c1", {
+      branch: "lessons", topic: "dup", slug: "dup-a",
+      title: "Dup A", description: "First copy", why: "Same fact", how: "Apply A",
+    });
+    const mergeSource = store.memory.save("c1", {
+      branch: "lessons", topic: "dup", slug: "dup-b",
+      title: "Dup B", description: "Second copy", why: "Same fact", how: "Apply B",
+    });
+
+    let idle = false;
+    const consolidator = createCommodoreMemoryConsolidator({
+      store,
+      isolatedAgent: {
+        async createSession(opts) {
+          return {
+            async send() {
+              opts.onEvent?.({
+                kind: "text",
+                text: JSON.stringify({
+                  summary: "Long summary ".repeat(120),
+                  actions: [
+                    {
+                      op: "update",
+                      ref: overlongTarget.ref,
+                      patch: { description: "D".repeat(MAX_MEMORY_DESCRIPTION + 25) },
+                      reason: "Overlong description should be held only",
+                    },
+                    {
+                      op: "delete",
+                      ref: toDelete.ref,
+                      reason: "One-off overnight delegation already passed",
+                    },
+                    {
+                      op: "merge",
+                      targetRef: mergeTarget.ref,
+                      sourceRefs: [mergeSource.ref],
+                      patch: { title: "Merged Dup", description: "Combined copy" },
+                      reason: "Duplicate entries",
+                    },
+                  ],
+                }),
+              });
+              opts.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+            cancel() {},
+            async dispose() {},
+          };
+        },
+      },
+      board: () => null,
+      canRun: () => true,
+      isIdle: () => idle,
+      resolveCoordinates: async () => ({ model: "sonnet" }),
+      now: () => clock,
+    });
+
+    const queued = consolidator.requestManual("c1");
+    expect(queued.status).toBe("queued");
+    idle = true;
+    const outcome = await consolidator.onIdle("c1");
+    expect(outcome).toMatchObject({ status: "applied", trigger: "manual" });
+
+    const run = store.memoryConsolidation.listRuns("c1").at(-1)!;
+    expect(run.outcome).toBe("ok");
+    expect(run.counts).toMatchObject({ held: 1, deleted: 1, merged: 1, updated: 0, errors: 0 });
+    expect(run.heldReasons).toHaveLength(1);
+    expect(run.heldReasons![0]).toContain("actions.0.patch.description:");
+
+    // 보류된 항목은 원문 유지, 유효한 delete·merge는 그대로 적용.
+    expect(store.memory.read("c1", overlongTarget.ref).description).toBe("Original short description");
+    expect(() => store.memory.read("c1", toDelete.ref)).toThrow("unknown_memory");
+    expect(() => store.memory.read("c1", mergeSource.ref)).toThrow("unknown_memory");
+    expect(store.memory.read("c1", mergeTarget.ref).title).toBe("Merged Dup");
 
     await consolidator.dispose();
   });
@@ -1212,11 +1329,13 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       {
         summary: "batch 1",
         actions: [{ op: "keep", ref: "lessons/ops/lessons-1", reason: "first" }],
+        heldActions: [],
         citedEvidence: [{ id: "objective:obj-cross", kind: "objective", locator: "obj-cross", refs: ["lessons/ops/lessons-1"] }],
       },
       {
         summary: "batch 2",
         actions: [{ op: "delete", ref: "lessons/ops/lessons-1", reason: "dup", evidenceIds: ["objective:obj-cross"] }],
+        heldActions: [],
         citedEvidence: [{ id: "objective:obj-cross", kind: "objective", locator: "obj-cross", refs: ["lessons/ops/lessons-1"] }],
       },
     ]);

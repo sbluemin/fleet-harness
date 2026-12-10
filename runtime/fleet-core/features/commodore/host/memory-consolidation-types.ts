@@ -14,7 +14,7 @@ export {
   MEMORY_CONSOLIDATION_MAX_CANDIDATES as CONSOLIDATION_MAX_CANDIDATES,
 } from "./memory-consolidation-store.js";
 export type {
-  MemoryConsolidationTrigger, MemoryConsolidationAction, MemoryConsolidationPatch, MemoryConsolidationInspection,
+  MemoryConsolidationTrigger, MemoryConsolidationAction, MemoryConsolidationHeldAction, MemoryConsolidationPatch, MemoryConsolidationInspection,
   MemoryConsolidationInspectMode as MemoryConsolidationMode, MemoryConsolidationPlan as MemoryConsolidationApplyPlanInput,
   MemoryConsolidationCandidate as MemoryConsolidationInspectedCandidate, MemoryEvidenceItem as MemoryConsolidationCitedEvidence,
 } from "./memory-consolidation-store.js";

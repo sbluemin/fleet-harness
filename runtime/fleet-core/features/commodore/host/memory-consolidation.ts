@@ -32,6 +32,7 @@ import {
   type MemoryConsolidationAction,
   type MemoryConsolidationApplyPlanInput,
   type MemoryConsolidationCitedEvidence,
+  type MemoryConsolidationHeldAction,
   type MemoryConsolidationInspectedCandidate,
   type MemoryConsolidationInspection,
   type MemoryConsolidationMode,
@@ -46,7 +47,8 @@ import {
 } from "./memory-consolidation-types.js";
 
 const BODY_HEADING = /^## /m;
-const MAX_REASON = 300;
+export const CONSOLIDATION_MAX_REASON = 300;
+const MAX_REASON = CONSOLIDATION_MAX_REASON;
 const MAX_SUMMARY = 1_000;
 const MAX_EVIDENCE_IDS_PER_ACTION = 8;
 const BATCH_META_RESERVE_BYTES = 48;
@@ -187,14 +189,14 @@ const rawActionSchema = z.discriminatedUnion("op", [
   }),
 ]);
 
-const rawOutputSchema = z.object({
-  summary: z.string().trim().max(MAX_SUMMARY).optional(),
-  actions: z.array(rawActionSchema).max(CONSOLIDATION_MAX_CANDIDATES * 2),
+const rawEnvelopeSchema = z.object({
+  actions: z.array(z.unknown()),
 });
 
 export interface ValidatedConsolidationDecisions {
   readonly summary: string;
   readonly actions: readonly MemoryConsolidationAction[];
+  readonly heldActions: readonly MemoryConsolidationHeldAction[];
   readonly citedEvidence: readonly MemoryConsolidationCitedEvidence[];
 }
 
@@ -212,11 +214,35 @@ export class ConsolidationOutputError extends Error {
   }
 }
 
-function formatZodIssues(issues: readonly z.ZodIssue[]): string[] {
+function formatZodIssues(issues: readonly z.ZodIssue[], prefix: readonly PropertyKey[] = []): string[] {
   return issues.map((issue) => {
-    const issuePath = issue.path.length > 0 ? issue.path.map((segment) => String(segment)).join(".") : "(root)";
+    const fullPath = [...prefix, ...issue.path];
+    const issuePath = fullPath.length > 0 ? fullPath.map((segment) => String(segment)).join(".") : "(root)";
     return `${issuePath}: ${issue.message}`;
   });
+}
+
+function extractRawActionMeta(rawAction: unknown): {
+  readonly op?: string;
+  readonly ref?: string;
+  readonly sourceRefs?: readonly string[];
+  readonly refs: readonly string[];
+} {
+  if (!isJsonRecord(rawAction)) return { refs: [] };
+  const op = typeof rawAction.op === "string" && rawAction.op.trim() ? rawAction.op.trim() : undefined;
+  const targetRef = typeof rawAction.targetRef === "string" && rawAction.targetRef.trim() ? rawAction.targetRef.trim() : undefined;
+  const singleRef = typeof rawAction.ref === "string" && rawAction.ref.trim() ? rawAction.ref.trim() : undefined;
+  const ref = targetRef ?? singleRef;
+  const sourceRefs = Array.isArray(rawAction.sourceRefs)
+    ? rawAction.sourceRefs.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim())
+    : undefined;
+  const refs = [...new Set([...(ref ? [ref] : []), ...(sourceRefs ?? [])])];
+  return {
+    ...(op ? { op } : {}),
+    ...(ref ? { ref } : {}),
+    ...(sourceRefs?.length ? { sourceRefs } : {}),
+    refs,
+  };
 }
 
 function isJsonRecord(value: unknown): value is Record<string, unknown> {
@@ -304,8 +330,11 @@ function isPatchSafe(patch: MemoryConsolidationPatch, requireNonEmpty: boolean):
 }
 
 /**
- * 모델 JSON 출력을 엄격 검증해 `applyPlan`에 넘길 안전한 결정 목록으로 정제한다.
+ * 모델 JSON 출력을 검증해 `applyPlan`에 넘길 안전한 결정 목록으로 정제한다.
  *
+ * - 최상위 JSON 파싱 실패나 `actions` 배열 누락만 전체 실패(`ConsolidationOutputError`)로 처리한다.
+ * - 개별 action의 스키마 위반은 전체 답을 버리지 않고 보류(`heldActions`)로 기록하며 나머지 action은 그대로 진행한다.
+ * - `summary`가 길이 상한을 넘으면 실패시키지 않고 잘라서 사용한다.
  * - 입력 후보 집합 밖의 ref나 배치 내 중복 사용 ref(merge 양쪽 포함)는 거절한다.
  * - 근거 ID가 없더라도 merge·update·delete·verify를 보류하거나 강등하지 않고, 유효한 관련 근거 ID만 인용 기록으로 남긴다.
  * - 누락된 stale 후보도 명시적 `keep_unverified`로 보태 7일 보류를 남긴다.
@@ -315,23 +344,27 @@ export function parseAndValidateConsolidationOutput(
   candidates: readonly { readonly ref: string; readonly stale: boolean }[],
   evidence: readonly GatheredEvidence[],
 ): ValidatedConsolidationDecisions {
-  let json: unknown;
+  let json: Record<string, unknown>;
   try { json = extractJsonObject(rawText); }
   catch (error) {
     const parseMessage = error instanceof Error ? error.message : String(error);
     throw new ConsolidationOutputError(`json_parse: ${parseMessage}`);
   }
 
-  const parsed = rawOutputSchema.safeParse(json);
-  if (!parsed.success) {
-    const issues = formatZodIssues(parsed.error.issues);
+  const envelope = rawEnvelopeSchema.safeParse(json);
+  if (!envelope.success) {
+    const issues = formatZodIssues(envelope.error.issues);
     throw new ConsolidationOutputError(`schema: ${issues.slice(0, 5).join("; ")}`, issues);
   }
+
+  const rawSummary = typeof json.summary === "string" ? json.summary.trim() : "";
+  const summary = rawSummary.slice(0, MAX_SUMMARY) || "Memory consolidation reviewed";
 
   const candidateByRef = new Map(candidates.map((candidate) => [candidate.ref, candidate] as const));
   const evidenceById = new Map(evidence.map((item) => [item.model.id, item] as const));
   const usedRefs = new Set<string>();
   const actions: MemoryConsolidationAction[] = [];
+  const heldActions: MemoryConsolidationHeldAction[] = [];
   const citedRefsByEvidenceId = new Map<string, Set<string>>();
 
   const collectRelevantEvidence = (ids: readonly string[] | undefined, actionRefs: readonly string[]): string[] => {
@@ -366,7 +399,26 @@ export function parseAndValidateConsolidationOutput(
     }
   };
 
-  for (const action of parsed.data.actions) {
+  const rawActions = envelope.data.actions.slice(0, CONSOLIDATION_MAX_CANDIDATES * 2);
+  for (let index = 0; index < rawActions.length; index += 1) {
+    const rawAction = rawActions[index];
+    const parsedAction = rawActionSchema.safeParse(rawAction);
+    if (!parsedAction.success) {
+      const issues = formatZodIssues(parsedAction.error.issues, ["actions", index]);
+      const meta = extractRawActionMeta(rawAction);
+      for (const ref of meta.refs) {
+        if (candidateByRef.has(ref)) usedRefs.add(ref);
+      }
+      heldActions.push({
+        index,
+        ...(meta.op ? { op: meta.op } : {}),
+        ...(meta.ref ? { ref: meta.ref } : {}),
+        ...(meta.sourceRefs?.length ? { sourceRefs: meta.sourceRefs } : {}),
+        reason: issues.slice(0, 5).join("; "),
+      });
+      continue;
+    }
+    const action = parsedAction.data;
     if (action.op === "merge") {
       const sources = [...new Set(action.sourceRefs)];
       if (sources.length !== action.sourceRefs.length || sources.includes(action.targetRef)) continue;
@@ -472,8 +524,9 @@ export function parseAndValidateConsolidationOutput(
   }
 
   return {
-    summary: parsed.data.summary?.trim() || "Memory consolidation reviewed",
+    summary,
     actions,
+    heldActions,
     citedEvidence,
   };
 }
@@ -788,6 +841,7 @@ export function mergeValidatedBatchDecisions(
 ): ValidatedConsolidationDecisions {
   const usedRefs = new Set<string>();
   const actions: MemoryConsolidationAction[] = [];
+  const heldActions: MemoryConsolidationHeldAction[] = [];
   const evidenceById = new Map<string, { kind: MemoryConsolidationCitedEvidence["kind"]; locator: string; refs: Set<string> }>();
   const summaries: string[] = [];
 
@@ -802,6 +856,9 @@ export function mergeValidatedBatchDecisions(
         batchAcceptedRefs.add(ref);
       }
       actions.push(action);
+    }
+    for (const held of batch.heldActions) {
+      heldActions.push({ ...held, index: heldActions.length });
     }
     for (const item of batch.citedEvidence) {
       const accepted = item.refs.filter((ref) => batchAcceptedRefs.has(ref));
@@ -823,6 +880,7 @@ export function mergeValidatedBatchDecisions(
   return {
     summary: summaries.join(" | ").slice(0, MAX_SUMMARY) || "Memory consolidation reviewed",
     actions,
+    heldActions,
     citedEvidence,
   };
 }
@@ -837,6 +895,7 @@ const CONSOLIDATION_OUTPUT_CONTRACT = [
   '- {"op":"verify","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
   '- {"op":"keep_unverified","ref":"<ref>","reason":"...","evidenceIds":["<id>"]}',
   '- {"op":"keep","ref":"<ref>","reason":"..."}',
+  `Field length limits: title <= ${MAX_MEMORY_TITLE} characters, description <= ${MAX_MEMORY_DESCRIPTION} characters, why <= ${MAX_MEMORY_BODY} characters, how <= ${MAX_MEMORY_BODY} characters, reason <= ${MAX_REASON} characters.`,
   "Rules: include only changed fields in patch; patch may only use title, description, why, how (never sources or links); no secrets or ## headings; omit evidenceIds when none apply.",
 ].join("\n");
 
@@ -1171,6 +1230,7 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           evaluatedAt,
           candidates: selectedCandidates.map((candidate) => ({ ref: candidate.entry.ref, version: candidate.inspected.version })),
           actions: merged.actions,
+          ...(merged.heldActions.length ? { heldActions: merged.heldActions } : {}),
           citedEvidence: merged.citedEvidence,
         };
         const applied = port.applyPlan(plan);

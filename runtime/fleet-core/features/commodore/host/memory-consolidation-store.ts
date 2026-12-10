@@ -141,6 +141,14 @@ export interface MemoryConsolidationCandidateRef {
   readonly version: string;
 }
 
+export interface MemoryConsolidationHeldAction {
+  readonly index: number;
+  readonly op?: string;
+  readonly ref?: string;
+  readonly sourceRefs?: readonly string[];
+  readonly reason: string;
+}
+
 export interface MemoryConsolidationPlan {
   readonly runId: string;
   readonly commodoreId: string;
@@ -149,6 +157,7 @@ export interface MemoryConsolidationPlan {
   readonly evaluatedAt: number;
   readonly candidates: readonly MemoryConsolidationCandidateRef[];
   readonly actions: readonly MemoryConsolidationAction[];
+  readonly heldActions?: readonly MemoryConsolidationHeldAction[];
   readonly citedEvidence: readonly MemoryEvidenceItem[];
 }
 
@@ -227,6 +236,7 @@ export interface MemoryConsolidationRunRecord {
   readonly resultDetail?: string;
   readonly rawOutput?: string;
   readonly schemaIssues?: readonly string[];
+  readonly heldReasons?: readonly string[];
 }
 
 export type MemoryConsolidationChangeKind = "update" | "merge" | "delete" | "verify" | "keep_unverified";
@@ -973,6 +983,24 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const actionResults: MemoryConsolidationActionResult[] = [];
     const mutatedInThisRun = new Set<string>();
     const processedRefs = new Set<string>();
+    const rawHeldReasons: string[] = [];
+
+    const isKnownOp = (op: string | undefined): op is MemoryConsolidationAction["op"] =>
+      op === "merge" || op === "update" || op === "delete" || op === "verify" || op === "keep_unverified" || op === "keep";
+
+    for (const held of plan.heldActions ?? []) {
+      const sanitizedReason = sanitizeFailureDiagnostic(held.reason, MAX_FAILURE_SCHEMA_ISSUE_LENGTH) ?? "invalid_action";
+      counts.held += 1;
+      rawHeldReasons.push(sanitizedReason);
+      actionResults.push({
+        opKey: `${plan.runId}:held:${held.index}`,
+        op: isKnownOp(held.op) ? held.op : "keep",
+        ref: held.ref ?? "",
+        ...(held.sourceRefs?.length ? { sourceRefs: held.sourceRefs } : {}),
+        status: "held",
+        error: sanitizedReason,
+      });
+    }
 
     const incrementForOp = (op: MemoryConsolidationAction["op"]) => {
       if (op === "update") counts.updated += 1;
@@ -1448,6 +1476,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         ? "partial"
         : "error";
 
+    const heldReasons = sanitizeSchemaIssues(rawHeldReasons);
     const runRecord: MemoryConsolidationRunRecord = {
       runId: plan.runId,
       trigger: plan.trigger,
@@ -1455,6 +1484,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       finishedAt,
       outcome,
       counts,
+      ...(heldReasons ? { heldReasons } : {}),
     };
     appendContainedJsonl(maintRootFor(commodoreId), runsFileFor(commodoreId), runRecord);
 
