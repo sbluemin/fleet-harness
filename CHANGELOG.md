@@ -5,6 +5,58 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.339.0] - 2026-12-10
+
+### fleet-console
+
+#### Added
+- Add Decision Packet continuous review mode in the Command Board review inbox, bundling hand-off reasons, mission/criteria/evidence summaries, retrospective and consultation context, inline approval and follow-up actions, and open Commodore question links with automatic advance to the next waiting item.
+
+#### Changed
+- Keep Objectives board filters, search, collapsed lanes, selected card, and scroll position when jumping into a conversation, and return in one click with a top return chip or open the Commodore chat directly from a card detail sheet.
+- Give objective titles more horizontal room in the sidebar by shortening due dates to month/day and not reserving empty hover-action space while idle.
+- You can now move objectives across columns on the objectives board via swimlane drag, the card "Move status" menu, or keyboard shortcuts, with target confirmation, live pending status, and an in-place decision screen before routing cards waiting on your turn.
+- Opening a Command Board card now displays a unified single-layer detail sheet with brief, criteria, missions, members, consultations and decisions, evidence and shared files, retrospective, and follow-ups, letting you approve criteria or adopt follow-ups in place.
+- Promoted Commodore avatars (Tori, Bori, Dori) now set only a Commodore's look; how it talks in replies comes from its description instead.
+- Jump straight to a referenced mission or its sealed evidence from criteria evidence and decision cards in an objective's details.
+- Open the mission graph dock in horizontal layout by default when no direction is saved, laying unplaced missions horizontally and focusing a mission on click while keeping the vertical/horizontal toggle.
+- Show the full preflight overview on not-started objectives, including briefing, due date, full criteria, member roster with launch settings, mission flow, and a link back to the Objectives board.
+- Desktop conversations move the Commodore model, Commander model, and Theater settings and the per-provider quota rings out of the row above the input into the right-hand rail, with the settings as compact icons and the quota rings listed below the last rail card.
+- Pending decisions and Objective review actions now sit on the input as one piece across the conversation width, push the conversation up when opened, and scroll on their own.
+- Unified the floating Browser and Computer Use preview cards with a calmer minimal layout, subtler status pills shown only when needed, and a resize handle placed on the inner open-space corner.
+- Unify attention badges across the sidebar Objectives row, board dock, and review inbox, and surface open Commodore questions with direct chat links and column labels in the inbox.
+- Streamlined The World HUD, tools menu, tactical map, and Starlight Flight overlays while keeping active work indicators, minimap, and the bottom-left chat bar intact.
+- Streamlined The World's large modals by removing duplicate summary chrome, unifying Routine Control under the Tools menu, showing the active tab title for Memory Archive, and reducing plaza nametag clutter during Morning Standup.
+- Moving to a Taskforce roundtable in The World now reuses the same parabolic jump animation and post-landing drawer timing as Commodore navigation.
+- Pending approvals in the sidebar's Approvals entry now show in the same yellow attention color as The World, so requests waiting on you stand out from ongoing work.
+- Collapse disconnected providers by default in the quota popover, and move provider disconnect and sign-out controls to Models > Provider Connections.
+- Hide repetitive unrated placeholders in the Commodore model picker, and keep recommended effort labels readable in World sunset and night drawers when the Console uses the light theme.
+- Focus the message composer automatically when opening or switching to a Commodore, Commander, or Taskforce drawer in The World so you can start typing immediately.
+
+#### Fixed
+- Opening "View all in Objectives" from the Commodore right rail no longer overwrites the board with a single-Commodore filter, and opening a not-yet-started objective no longer highlights the Commodore header as selected while restoring the Commodore switcher chip.
+- Incomplete objective details now visibly show section labels for Retrospective, Follow-up Objectives, and Previous Rounds, and let you select and adopt follow-up candidates directly while waiting on your turn.
+- The evidence window now shows a mission's full completion record timeline instead of only the latest summary, and avoids covering the close button of an open objective detail modal behind it.
+- Recording or updating a decision from a mission consultation now automatically links the decision to that mission when it still exists.
+- Prevented 3D village signs, tactical map panels, and Starlight Flight landmark pins from clipping under the sidebar or overlapping HUD controls on narrower windows.
+- In Cmd+K quick navigation, a Commodore row now says Working while one of its Commanders is working, instead of Waiting; idle Commodore rows no longer show a status.
+- The objectives board now fits all four columns without clipping at standard desktop widths, aligns swimlane headers with their columns, and keeps card titles, briefing icons, and quick actions clear on hover and keyboard navigation.
+- While a decision is waiting in a Commodore conversation, scrolling up to read earlier replies keeps the decision line in view, and replies no longer slide under the open decision details.
+- Shorten the expanded decision bar on desktop to a compact pager and collapse control, and show a bottom fade while more content scrolls below so multi-question options are no longer visually cut off by a repeated title bar.
+- The objectives board now scrolls within each column, so objectives beyond the window height no longer get cut off and stay unreachable.
+- Usage limits no longer show a burn-pace warning caption when a window is warned only for high usage rather than fast burn pace.
+- Objectives the board shows as In progress no longer appear as Idle in the sidebar while their commander rests between turns; their status chip now reads Active, matching the board.
+- TaskForce previews in the sidebar and phone conversation list now show plain text instead of raw Markdown symbols such as backticks.
+- Unified The World's color signals so pending approvals use one consistent yellow channel across the sidebar, HUD, drawers, and War Room, made daytime HUD hover feedback and chat bubbles easier to read, and aligned drawer popovers and modal tabs with the glass surface hierarchy.
+
+### fleet-mobile
+
+#### Fixed
+- Keep the bottom tabs visible after you close the keyboard in Commodore and commander chats.
+- Make the + and send buttons work on the first tap while the keyboard is open, instead of only closing the keyboard.
+- The Usage screen now fits the phone width, so usage percentages, the last-updated time, and the Refresh arrow are no longer cut off at the right edge.
+- Show what the Commodore is doing in the progress pill above the message box again, instead of an empty bubble with only its avatar.
+
 ## [1.338.0] - 2026-12-10
 
 ### fleet-console
