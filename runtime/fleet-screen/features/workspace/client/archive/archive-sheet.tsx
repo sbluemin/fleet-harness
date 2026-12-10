@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type AnimationEvent as ReactAnimationEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { isDomElement } from "@fleet-console/ui/popup-layer";
 
 import { ApiError, previewObjectivePurge, previewObjectiveBatch, purgeArchivedObjectiveRecords, restoreArchivedObjectiveRecords, restoreObjectiveCluster, undoObjectivePurge } from "../../../execution/client/objective-records.js";
@@ -22,11 +22,42 @@ import { MongleAvatar } from "../components/mongle-avatar.js";
 
 const RETENTION_DAY_MS = 24 * 60 * 60 * 1000;
 const RETENTION_HOUR_MS = 60 * 60 * 1000;
+const EXIT_MOTION_FALLBACK_MS = 180;
 const RETENTION_PRESETS = ["off", "1", "3", "7", "30", "90", "custom"] as const;
 const RETENTION_PRESET_NUMBERS = new Set([1, 3, 7, 30, 90]);
 const RETENTION_QUICK_EXAMPLES = [2, 14, 60, 180] as const;
 type RetentionMode = typeof RETENTION_PRESETS[number];
 type AgeFilter = "all" | "expiring" | "old30";
+
+/** 닫힘 애니메이션이 끝난 뒤 DOM을 언마운트한다(onAnimationEnd + 안전 타이머). */
+function usePresence(present: boolean, exitMs = EXIT_MOTION_FALLBACK_MS): {
+  readonly mounted: boolean;
+  readonly closing: boolean;
+  readonly onAnimationEnd: (event: ReactAnimationEvent<HTMLElement>) => void;
+} {
+  const [mounted, setMounted] = useState(present);
+
+  useLayoutEffect(() => {
+    if (present) setMounted(true);
+  }, [present]);
+
+  useEffect(() => {
+    if (present || !mounted) return;
+    const timer = window.setTimeout(() => setMounted(false), exitMs);
+    return () => window.clearTimeout(timer);
+  }, [present, mounted, exitMs]);
+
+  const onAnimationEnd = useCallback((event: ReactAnimationEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (!present) setMounted(false);
+  }, [present]);
+
+  return {
+    mounted: present || mounted,
+    closing: !present && mounted,
+    onAnimationEnd,
+  };
+}
 
 const retentionModeOf = (days: ArchiveRetentionDays): RetentionMode => {
   if (days === null) return "off";
@@ -92,6 +123,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   const [uncertainSave, setUncertainSave] = useState(false);
   const uncertain = uncertainSave || settings.error !== null;
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const panelElRef = useRef<HTMLDivElement>(null);
   const customInputRef = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
   const titleId = useId();
@@ -111,13 +143,17 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
   }, [open]);
 
   // 패널이 닫히며(적용·취소·Esc) 그 안의 초점이 사라지면 「변경」 단추로 돌려보낸다.
+  // 닫힘 모션 동안 DOM이 잠깐 남아 있으므로 패널 내부에 남은 초점도 즉시 되돌린다.
   // 시트의 레이아웃 효과가 BODY 초점을 줄로 옮기기 전에 자식인 여기서 먼저 잡는다.
   useLayoutEffect(() => {
     if (open) { restoreFocus.current = true; return; }
     if (!restoreFocus.current) return;
     restoreFocus.current = false;
     const doc = toggleRef.current?.ownerDocument;
-    if (doc && (doc.activeElement === doc.body || !doc.activeElement?.isConnected)) toggleRef.current?.focus();
+    const active = doc?.activeElement;
+    if (doc && (active === doc.body || !active?.isConnected || (active !== null && panelElRef.current?.contains(active)))) {
+      toggleRef.current?.focus();
+    }
   }, [open]);
 
   const parsed = parseRetentionDraft(mode, customText);
@@ -135,6 +171,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
     ? archivedAts.filter((at) => Number.isFinite(at) && at <= now && now - at >= draftDays * RETENTION_DAY_MS).length
     : 0;
   const unavailable = settings.state === null;
+  const panelPresence = usePresence(open && !unavailable);
   const impactUnknown = !archiveLoaded && parsed.valid && draftDays !== null;
   const needsConfirm = archiveLoaded && parsed.valid && draftDays !== null && !unchanged && expired > 0;
   const applyBlocked = saving || unavailable || !parsed.valid || unchanged || impactUnknown || (needsConfirm && !confirmImmediate);
@@ -200,7 +237,14 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
     {result ? <p className={`archive-retention-result${result === "failed" ? " is-failed" : ""}`} role={result === "failed" ? "alert" : "status"}>
       {t(result === "failed" ? "archive.retention.failed" : "archive.retention.saved")}
     </p> : null}
-    {open && !unavailable ? <div id={panelId} className="archive-retention-panel">
+    {panelPresence.mounted ? <div
+      ref={panelElRef}
+      id={panelId}
+      className={`archive-retention-panel${panelPresence.closing ? " is-closing" : ""}`}
+      data-motion-state={panelPresence.closing ? "closing" : "open"}
+      aria-hidden={panelPresence.closing || undefined}
+      onAnimationEnd={panelPresence.onAnimationEnd}
+    >
       <div className="archive-retention-panel-head">
         <strong className="archive-retention-label">{t("archive.retention.label")} · {t("archive.retention.scopeAll")}</strong>
         <span className="archive-retention-current">{t("archive.retention.current", { value: currentValueText })}</span>
@@ -595,6 +639,16 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
 
   const hasFilter = query.trim().length > 0 || commodoreId !== null || ageFilter !== "all";
   const countDisplay = hasFilter ? `${matchingCount} / ${total}` : String(total);
+  const selectionOpen = selectedIds.length > 0;
+  const selectionPresence = usePresence(selectionOpen);
+  const selectionSummaryText = [t("archive.selected", { count: selectedIds.length }), ...selectedOwners.map((owner) => `${owner.label} ${owner.count}`)].join(" · ");
+  const lastSelectionRef = useRef({ summary: selectionSummaryText, count: selectedIds.length });
+  if (selectionOpen) {
+    lastSelectionRef.current = { summary: selectionSummaryText, count: selectedIds.length };
+  }
+  const shownSelection = selectionOpen
+    ? { summary: selectionSummaryText, count: selectedIds.length }
+    : lastSelectionRef.current;
 
   return (
     <div ref={panelRef} className="archive-sheet" tabIndex={-1} onKeyDownCapture={handleKeyDown}>
@@ -734,15 +788,20 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
           </section>)}
         </section> : null}
       </div>
-      {selectedIds.length > 0 ? <footer className="archive-sheet-selection">
-        <span className="archive-sheet-selection-summary">{[t("archive.selected", { count: selectedIds.length }), ...selectedOwners.map((owner) => `${owner.label} ${owner.count}`)].join(" · ")}</span>
-        <button type="button" className="archive-sheet-restore" aria-disabled={busy || undefined} onClick={() => { void restore(selectedIds); }}>{t("archive.restoreAll")}</button>
-        <ArchivePurgeButton targetId="batch" title={t("archive.selected", { count: selectedIds.length })} currentRevision={archive.revision}
+      {selectionPresence.mounted ? <footer
+        className={`archive-sheet-selection${selectionPresence.closing ? " is-closing" : ""}`}
+        data-motion-state={selectionPresence.closing ? "closing" : "open"}
+        aria-hidden={selectionPresence.closing || undefined}
+        onAnimationEnd={selectionPresence.onAnimationEnd}
+      >
+        <span className="archive-sheet-selection-summary">{shownSelection.summary}</span>
+        <button type="button" className="archive-sheet-restore" aria-disabled={busy || selectionPresence.closing || undefined} onClick={() => { if (!selectionPresence.closing && selectedIds.length > 0) void restore(selectedIds); }}>{t("archive.restoreAll")}</button>
+        <ArchivePurgeButton targetId="batch" title={t("archive.selected", { count: shownSelection.count })} currentRevision={archive.revision}
           preview={() => previewObjectiveBatch(selectedIds, undefined, activeServer ?? getActiveServer())}
           purge={(confirmation) => purgeArchivedObjectiveRecords(confirmation, undefined, activeServer ?? getActiveServer())}
-          armed={armed === "batch"} onArm={() => setArmed("batch")} onDisarm={() => setArmed(null)} armedLabel={t("archive.purgeBatchArmed", { count: selectedIds.length })} disabled={busy}
-          onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { void purged(selectedIds[0]!, result); }} />
-        <button type="button" className="archive-sheet-deselect" onClick={clearSelection}>{t("archive.deselect")}</button>
+          armed={armed === "batch"} onArm={() => setArmed("batch")} onDisarm={() => setArmed(null)} armedLabel={t("archive.purgeBatchArmed", { count: shownSelection.count })} disabled={busy || selectionPresence.closing}
+          onStart={() => setNotice(null)} onRefused={(message) => { setNotice(message); void refreshObjectiveArchive(); }} onPurged={(result) => { if (selectedIds[0]) void purged(selectedIds[0], result); }} />
+        <button type="button" className="archive-sheet-deselect" onClick={() => { if (!selectionPresence.closing) clearSelection(); }}>{t("archive.deselect")}</button>
       </footer> : null}
     </div>
   );

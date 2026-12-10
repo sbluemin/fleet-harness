@@ -840,11 +840,73 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 .commander-missions-dialog-empty { margin: 0; padding: 8px 4px; color: var(--text-tertiary); font-size: var(--t-sm); text-align: center; }
 
 /* ── 사람 차례 결정 패킷(Decision Packet) 연속 검토 모드 ── */
+@keyframes objectives-packet-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes objectives-packet-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+}
+
+@keyframes objectives-packet-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes objectives-packet-notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes objectives-packet-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes objectives-packet-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
 .objectives-packet {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+  transform-origin: top center;
+  animation: objectives-packet-in var(--duration-base) var(--ease-spring) both;
+}
+
+.objectives-packet.is-closing,
+.command-board-packet-stage.is-closing .objectives-packet {
+  animation: objectives-packet-out var(--duration-fast) var(--ease-glide) forwards;
+  pointer-events: none;
 }
 
 .objectives-packet-bar {
@@ -932,6 +994,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   color: var(--positive-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
+  animation: objectives-packet-notice-in var(--duration-base) var(--ease-spring) both;
 }
 
 .objectives-packet-notice-dot {
@@ -952,6 +1015,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   border-radius: var(--radius-md);
   background: var(--surface-panel);
   min-width: 0;
+  animation: objectives-packet-step-in var(--duration-base) var(--ease-spring) both;
 }
 
 .objectives-packet-head {
@@ -1436,6 +1500,7 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
   white-space: nowrap;
   flex: none;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 
 .objectives-packet-link-btn.is-start {
@@ -1721,4 +1786,33 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 .objectives-packet .group-card-send:disabled {
   opacity: var(--control-disabled-opacity);
   cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .objectives-packet {
+    animation-name: objectives-packet-fade-in !important;
+    animation-duration: var(--duration-fast) !important;
+    animation-timing-function: ease !important;
+    animation-fill-mode: both !important;
+    transform: none !important;
+  }
+
+  .objectives-packet.is-closing,
+  .command-board-packet-stage.is-closing .objectives-packet {
+    animation-name: objectives-packet-fade-out !important;
+    animation-duration: var(--duration-fast) !important;
+    animation-timing-function: ease !important;
+    animation-fill-mode: forwards !important;
+    transform: none !important;
+  }
+
+  .objectives-packet-card,
+  .objectives-packet-ask-card,
+  .objectives-packet-notice {
+    animation-name: objectives-packet-fade-in !important;
+    animation-duration: var(--duration-fast) !important;
+    animation-timing-function: ease !important;
+    animation-fill-mode: both !important;
+    transform: none !important;
+  }
 }

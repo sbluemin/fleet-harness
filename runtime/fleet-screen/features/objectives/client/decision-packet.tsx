@@ -103,6 +103,8 @@ export interface DecisionPacketProps {
   readonly onBackToBoard?: () => void;
   /** 패킷 활성 항목이 자동 전환·이전/다음 이동 등으로 바뀔 때 호출(초기 마운트 제외 — 상위 스크롤 최상단 복원용). */
   readonly onStepChange?: (stepKey: string | null) => void;
+  /** 닫힘 모션 진행 중 여부(상위 스테이지가 언마운트 전에 닫힘 키프레임을 재생할 때 사용). */
+  readonly closing?: boolean;
 }
 
 type PacketStep =
@@ -385,6 +387,7 @@ export function DecisionPacket({
   onBackToList,
   onBackToBoard,
   onStepChange,
+  closing = false,
 }: DecisionPacketProps) {
   const t = useMemo(() => getT(language, phone), [language, phone]);
   const now = useNow();
@@ -659,7 +662,11 @@ export function DecisionPacket({
   // 모두 처리 완료 상태
   if (!currentStep) {
     return (
-      <section className="objectives-packet objectives-packet-done" aria-label={t("objectives.packet.aria")}>
+      <section
+        className={`objectives-packet objectives-packet-done${closing ? " is-closing" : ""}`}
+        data-motion-state={closing ? "closing" : "open"}
+        aria-label={t("objectives.packet.aria")}
+      >
         <div className="objectives-packet-done-icon" aria-hidden="true">
           <CheckGlyph />
         </div>
@@ -727,7 +734,12 @@ export function DecisionPacket({
     const showReason = Boolean(reasonText && reasonText !== summary);
     const linkedObjective = ask.objectiveId ? findAnyObjective(ask.objectiveId) : null;
     return (
-      <section className="objectives-packet" data-decision-packet-step={currentStep.key} aria-label={t("objectives.packet.aria")}>
+      <section
+        className={`objectives-packet${closing ? " is-closing" : ""}`}
+        data-motion-state={closing ? "closing" : "open"}
+        data-decision-packet-step={currentStep.key}
+        aria-label={t("objectives.packet.aria")}
+      >
         {renderQueueBar(
           <button
             type="button"
@@ -746,7 +758,7 @@ export function DecisionPacket({
           </div>
         ) : null}
 
-        <div className="objectives-packet-ask-card">
+        <div key={currentStep.key} className="objectives-packet-ask-card">
           <div className="objectives-packet-meta-row">
             <span className="objectives-packet-badge is-warn">{t("objectives.packet.kind.ask")}</span>
             <span className="objectives-packet-comm">
@@ -872,7 +884,12 @@ export function DecisionPacket({
   const hasInlineAction = Boolean(criteriaHold || reviewHold || followupHold || hasDirectCriteriaAction || hasDirectReviewAction);
 
   return (
-    <section className="objectives-packet" data-decision-packet-step={currentStep.key} aria-label={t("objectives.packet.aria")}>
+    <section
+      className={`objectives-packet${closing ? " is-closing" : ""}`}
+      data-motion-state={closing ? "closing" : "open"}
+      data-decision-packet-step={currentStep.key}
+      aria-label={t("objectives.packet.aria")}
+    >
       {renderQueueBar(
         <>
           <button
@@ -900,7 +917,7 @@ export function DecisionPacket({
         </div>
       ) : null}
 
-      <article className="objectives-packet-card" data-decision-packet-objective={entry.id}>
+      <article key={currentStep.key} className="objectives-packet-card" data-decision-packet-objective={entry.id}>
         {/* 목표 머리말 */}
         <header className="objectives-packet-head">
           <div className="objectives-packet-meta-row">

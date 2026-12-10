@@ -10731,7 +10731,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
+  transition: border-color var(--duration-fast) var(--ease-spring), background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-retention-toggle:hover:not([aria-disabled]) { background: var(--wash-hover); }
 .archive-retention-toggle.is-open { background: var(--wash-selected); }
@@ -10752,6 +10752,55 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   margin-left: 2px;
 }
 
+@keyframes archive-retention-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+@keyframes archive-retention-panel-out {
+  from {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.98) translateY(-4px);
+  }
+}
+@keyframes archive-selection-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes archive-selection-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes archive-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes archive-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
 .archive-retention-panel {
   display: flex;
   flex-direction: column;
@@ -10763,6 +10812,12 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   background: var(--ink-deep);
   max-height: 46dvh;
   overflow-y: auto;
+  transform-origin: top center;
+  animation: archive-retention-panel-in var(--duration-base) var(--ease-spring) both;
+}
+.archive-retention-panel.is-closing {
+  animation: archive-retention-panel-out var(--duration-fast) var(--ease-glide) forwards;
+  pointer-events: none;
 }
 .archive-retention-panel-head {
   display: flex;
@@ -10799,6 +10854,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-retention-chip:hover:not(:disabled) {
   color: var(--text-primary);
@@ -10873,6 +10929,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-size: var(--t-2xs);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-retention-quick-chip:hover:not(:disabled) {
   color: var(--text-primary);
@@ -10952,6 +11009,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-size: var(--t-xs);
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring), opacity var(--duration-fast) ease;
 }
 .archive-retention-apply {
   background: var(--text-primary);
@@ -11001,7 +11059,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   border-radius: 9px;
   background: var(--ink-deep);
   min-width: 0;
-  transition: border-color 0.12s;
+  transition: border-color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-search-box:focus-within { border-color: var(--text-primary); }
 .archive-sheet-search-icon {
@@ -11032,6 +11090,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   border-radius: 4px;
   font-size: var(--t-xs);
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-search-clear:hover { color: var(--text-primary); background: var(--wash-hover); }
 .archive-sheet-search-kbd {
@@ -11061,6 +11120,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-age-pill:hover { color: var(--text-primary); background: var(--wash-hover); }
 .archive-sheet-age-pill[aria-pressed="true"] {
@@ -11100,7 +11160,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.1s, border-color 0.1s, color 0.1s;
+  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-tab.is-all { padding-left: 11px; }
 .archive-sheet-tab:hover:not([aria-disabled="true"]) {
@@ -11268,7 +11328,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   min-width: 0;
-  transition: background 0.1s, border-color 0.1s;
+  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-item:hover,
 .archive-sheet-item:focus-within { background: var(--wash-hover); }
@@ -11302,7 +11362,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   line-height: 1;
   opacity: 0.45;
   cursor: pointer;
-  transition: opacity 0.1s, background 0.1s, border-color 0.1s;
+  transition: opacity var(--duration-fast) var(--ease-spring), background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-item:is(:hover, :focus-within, .is-selected) .archive-sheet-check { opacity: 1; }
 .archive-sheet-check[aria-checked="true"] {
@@ -11392,7 +11452,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   color: var(--text-tertiary);
   font-size: var(--t-xs);
   opacity: 0.56;
-  transition: opacity 0.12s;
+  transition: opacity var(--duration-fast) var(--ease-spring);
   flex-shrink: 0;
 }
 .archive-sheet-item:is(:hover, :focus-within, .is-selected, .is-restored, .is-pending) .archive-sheet-actions,
@@ -11409,6 +11469,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-size: var(--t-xs);
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), border-color var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-restore {
   border-color: var(--surface-rim);
@@ -11484,6 +11545,11 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   background: var(--ink-deep);
   color: var(--text-secondary);
   font-size: var(--t-sm);
+  animation: archive-selection-in var(--duration-base) var(--ease-spring) both;
+}
+.archive-sheet-selection.is-closing {
+  animation: archive-selection-out var(--duration-fast) var(--ease-glide) forwards;
+  pointer-events: none;
 }
 .archive-sheet-selection-summary {
   color: var(--text-primary);
@@ -11510,6 +11576,7 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   color: var(--text-tertiary);
   font-size: var(--t-xs);
   cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) var(--ease-spring);
 }
 .archive-sheet-deselect:hover { color: var(--text-primary); background: var(--wash-hover); }
 
@@ -11538,6 +11605,24 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   .archive-sheet-actions { grid-column: 2; justify-content: flex-start; opacity: 1; margin-top: 2px; }
   .archive-sheet-selection-summary { flex-basis: 100%; }
   .archive-retention-bar-right { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .archive-retention-panel,
+  .archive-sheet-selection {
+    animation-name: archive-fade-in !important;
+    animation-duration: var(--duration-fast) !important;
+    animation-timing-function: ease !important;
+    animation-fill-mode: both !important;
+    transform: none !important;
+  }
+  .archive-retention-panel.is-closing,
+  .archive-sheet-selection.is-closing {
+    animation-name: archive-fade-out !important;
+    animation-duration: var(--duration-fast) !important;
+    animation-timing-function: ease !important;
+    animation-fill-mode: forwards !important;
+    transform: none !important;
+  }
 }
 .objective-search-archived { color: var(--text-tertiary); font-size: var(--t-xs); }
 
