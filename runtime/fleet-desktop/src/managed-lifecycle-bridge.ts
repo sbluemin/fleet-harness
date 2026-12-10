@@ -6,6 +6,7 @@ import {
 } from "@fleet-console/protocol/lifecycle/management";
 
 import type {
+  BridgeManagedCheckToolsResult,
   BridgeManagedConsoleDetails,
   BridgeManagedPermissionKind,
   BridgeManagedWslAddResult,
@@ -177,6 +178,8 @@ export interface ManagedLifecycleBridge {
   run(target: string, action: ConsoleLifecycleAction): Promise<ManagedRunResult>;
   /** `shell.managedGetDetails` 처리기. 관리 대상이 아니면 null. */
   getDetails(target: string): Promise<BridgeManagedConsoleDetails | null>;
+  /** `shell.managedCheckTools` 처리기. */
+  checkTools(target: string): Promise<BridgeManagedCheckToolsResult>;
   cachedDetails(target: string): BridgeManagedConsoleDetails | undefined;
   /** `shell.managedRequestPermission` 처리기. 관리 증명이 있는 대상만 OS 권한 안내를 연다. */
   requestPermission(target: string, kind: BridgeManagedPermissionKind): { readonly ok: boolean };
@@ -255,6 +258,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       management: state.management,
       path: "loopback",
       lifecycle: state.lifecycle,
+      phase: null,
+      phaseStartedAt: null,
+      revision: 0,
+      missingTools: null,
+      unmanage: null,
       actions,
       installing: false,
       updating: false,
@@ -291,6 +299,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       management: view.state.management,
       path: "wsl",
       lifecycle: view.state.lifecycle,
+      phase: null,
+      phaseStartedAt: null,
+      revision: 0,
+      missingTools: null,
+      unmanage: removable ? "allowed" : "stop-first",
       actions,
       installing: detail.installing === true,
       updating: detail.updating === true,
@@ -682,6 +695,7 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
   return {
     run,
     getDetails,
+    checkTools: async () => ({ ok: false }),
     cachedDetails: (target) => lastDetailsByTarget.get(target),
     requestPermission,
     wslList,

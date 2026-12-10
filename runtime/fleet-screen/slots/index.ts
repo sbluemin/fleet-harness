@@ -1,7 +1,7 @@
 // Slot definitions: what the shared screen asks its runtime to provide.
 // The shapes in this file are fixed by docs/arch-transition-contract.md, section 6. Change them only through a contract revision.
 import type { ApiContractInfo } from "@fleet-console/protocol/api/contract";
-import type { ConsoleLifecycleAction, ConsoleManagedLifecycle } from "@fleet-console/protocol/lifecycle/management";
+import type { ConsoleLifecycleAction, ConsoleManagedLifecycle, ConsoleManagedPhase } from "@fleet-console/protocol/lifecycle/management";
 
 export interface ScreenSlots {
   readonly connections: ConnectionSlot;
@@ -309,6 +309,7 @@ export interface BackNavigation {
 
 export interface ManagedServerState {
   readonly lifecycle: ConsoleManagedLifecycle | null;
+  readonly phase?: ConsoleManagedPhase | null;
   readonly actions: readonly ConsoleLifecycleAction[];
 }
 

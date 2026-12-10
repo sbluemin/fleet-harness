@@ -32,6 +32,21 @@ export const CONSOLE_ACCESS_PATHS: readonly ConsoleAccessPath[] = ["loopback", "
 export type ConsoleManagedLifecycle = "running" | "stopped" | "starting" | "stopping" | "failed";
 export const CONSOLE_MANAGED_LIFECYCLES: readonly ConsoleManagedLifecycle[] = ["running", "stopped", "starting", "stopping", "failed"];
 
+/** Progress phase between lifecycles. Takes precedence over lifecycle when determining display state. */
+export type ConsoleManagedPhase = "installing" | "starting" | "stopping" | "restarting" | "updating";
+export const CONSOLE_MANAGED_PHASES: readonly ConsoleManagedPhase[] = ["installing", "starting", "stopping", "restarting", "updating"];
+
+/** Single display state shown by both the management dialog header and the sidebar card. */
+export type ConsoleManagedDisplayState = ConsoleManagedLifecycle | ConsoleManagedPhase;
+
+/** Single display-state rule shared by the management dialog header and the sidebar card. */
+export function managedDisplayState(input: {
+  readonly lifecycle: ConsoleManagedLifecycle | null;
+  readonly phase?: ConsoleManagedPhase | null;
+}): ConsoleManagedDisplayState | null {
+  return input.phase ?? input.lifecycle;
+}
+
 /** The lifecycle actions a managing Desktop may take for the person. */
 export type ConsoleLifecycleAction = "start" | "stop" | "restart";
 export const CONSOLE_LIFECYCLE_ACTIONS: readonly ConsoleLifecycleAction[] = ["start", "stop", "restart"];
