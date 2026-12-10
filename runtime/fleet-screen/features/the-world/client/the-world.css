@@ -4738,6 +4738,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -4757,6 +4758,7 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 auto;
   min-width: 0;
 }
 
@@ -4772,7 +4774,6 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 100%;
   padding: 2px 6px 2px 4px;
   margin: -2px 0 -2px -4px;
   border: 1px solid transparent;
