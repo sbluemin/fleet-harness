@@ -1,0 +1,573 @@
+/* 사령관 목표 패널 온보딩 카드 무대 및 축소 인터랙티브 미리보기.
+   셀렉터는 .opi- 로 한정하고, 색·활자·무게·반경은 모두 Console 테마 토큰만 사용한다. */
+
+.opi-stage {
+  position: relative;
+  margin: 14px 16px 0;
+  aspect-ratio: 640 / 300;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--canvas-abyss);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  user-select: none;
+}
+
+.opi-shell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 좌측 메인 채팅 + 카드레일 영역 */
+
+.opi-main-area {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 8px;
+}
+
+.opi-chat-rail-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  max-width: 344px;
+  min-width: 0;
+  transition: max-width 180ms ease;
+}
+
+.opi-stage:not(.is-panel-open) .opi-chat-rail-wrap {
+  max-width: 448px;
+}
+
+.opi-chat {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.opi-chat-head {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px 0 4px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel-raised);
+}
+
+.opi-chat-name {
+  color: var(--text-primary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.opi-chat-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 2px;
+  overflow: hidden;
+}
+
+.opi-msg-human {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.opi-msg-human-bubble {
+  max-width: 88%;
+  padding: 5px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  font-size: var(--t-2xs);
+  line-height: 1.38;
+}
+
+.opi-msg-agent {
+  padding: 1px 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  line-height: 1.44;
+  word-break: keep-all;
+}
+
+/* 메인 채팅 안의 1줄 결정 필요 알림 */
+
+.opi-alert {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid color-mix(in oklch, var(--warn-ink) 38%, var(--hairline));
+  border-radius: var(--radius-xs);
+  background: color-mix(in oklch, var(--warn-glow) 55%, var(--surface-panel));
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+
+.opi-alert:hover {
+  border-color: var(--warn-ink);
+  background: color-mix(in oklch, var(--warn-glow) 80%, var(--surface-panel));
+}
+
+.opi-alert.is-seen {
+  border-color: var(--hairline);
+  background: var(--surface-panel);
+  opacity: 0.84;
+}
+
+.opi-alert-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--warn-glow) 90%, transparent);
+  color: var(--warn-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+.opi-alert-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.opi-alert-action {
+  flex: none;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.opi-chat-composer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--control-field);
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+}
+
+/* 가운데 컨텍스트 카드레일 */
+
+.opi-rail {
+  flex: none;
+  width: 42px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 0;
+}
+
+.opi-rail-chip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 42px;
+  height: 42px;
+  padding: 3px 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-capsule);
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+}
+
+.opi-rail-chip.is-static {
+  opacity: 0.72;
+}
+
+.opi-rail-chip.is-goals {
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.opi-rail-chip.is-goals:hover {
+  border-color: var(--context-rail-accent);
+  color: var(--context-rail-accent);
+}
+
+.opi-rail-chip.is-goals[aria-pressed="true"] {
+  border-color: var(--context-rail-accent);
+  background: color-mix(in oklch, var(--context-rail-accent) 12%, var(--surface-capsule));
+  color: var(--context-rail-accent);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--context-rail-accent) 18%, transparent);
+}
+
+.opi-rail-icon {
+  display: inline-grid;
+  place-items: center;
+}
+
+.opi-ring-icon {
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--hairline-strong);
+  border-top-color: var(--text-secondary);
+}
+
+.opi-rail-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.1;
+}
+
+.opi-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-ink);
+  color: var(--canvas-abyss);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 13px;
+  text-align: center;
+}
+
+.opi-rail-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--context-rail-accent);
+}
+
+/* 우측 목표 패널 */
+
+@keyframes opi-panel-in {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.opi-panel {
+  flex: none;
+  width: 228px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border-left: 1px solid var(--hairline-column);
+  background: color-mix(in oklch, var(--canvas-side) 76%, var(--canvas-abyss));
+  animation: opi-panel-in 160ms ease-out;
+}
+
+.opi-panel-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--control-field);
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+}
+
+.opi-panel-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.opi-panel-list::-webkit-scrollbar {
+  display: none;
+}
+
+.opi-goal-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-radius: var(--radius-xs);
+  transition: box-shadow 180ms ease;
+}
+
+.opi-goal-item.is-highlight {
+  box-shadow: 0 0 0 1.5px var(--context-rail-accent);
+}
+
+.opi-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.opi-row-btn:hover {
+  background: var(--wash-hover);
+}
+
+.opi-goal-item.is-open .opi-row-btn {
+  border-color: var(--hairline);
+  background: var(--wash-selected);
+}
+
+.opi-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+}
+
+.opi-status-dot.is-review {
+  background: var(--warn-ink);
+}
+
+.opi-status-dot.is-running {
+  background: var(--aurora);
+}
+
+.opi-status-dot.is-done {
+  background: var(--positive-ink);
+}
+
+.opi-row-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.opi-row-progress {
+  flex: none;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.opi-unread-badge {
+  flex: none;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-ink);
+  color: var(--canvas-abyss);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  line-height: 14px;
+  text-align: center;
+}
+
+.opi-unread-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--context-rail-accent);
+}
+
+/* 펼친 목표 인라인 아코디언 본문 */
+
+.opi-accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 7px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.opi-time-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.opi-time-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+}
+
+.opi-update-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.opi-need-badge {
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--warn-glow) 85%, transparent);
+  color: var(--warn-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+}
+
+.opi-agent-bubble {
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  line-height: 1.4;
+  word-break: keep-all;
+}
+
+.opi-mini-human-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.opi-mini-human-bubble {
+  max-width: 88%;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-size: var(--t-2xs);
+  line-height: 1.35;
+}
+
+.opi-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+}
+
+.opi-inline-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--control-field);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  outline: none;
+}
+
+.opi-inline-input:focus {
+  border-color: var(--context-rail-accent);
+}
+
+.opi-inline-send {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--brass-ink);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.opi-inline-send:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.opi-divider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+}
+
+.opi-divider::before,
+.opi-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--hairline);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opi-chat-rail-wrap,
+  .opi-alert,
+  .opi-rail-chip.is-goals,
+  .opi-panel,
+  .opi-goal-item,
+  .opi-row-btn {
+    animation: none;
+    transition: none;
+  }
+}
+
+.opi-stage.is-reduced .opi-chat-rail-wrap,
+.opi-stage.is-reduced .opi-alert,
+.opi-stage.is-reduced .opi-rail-chip.is-goals,
+.opi-stage.is-reduced .opi-panel,
+.opi-stage.is-reduced .opi-goal-item,
+.opi-stage.is-reduced .opi-row-btn {
+  animation: none;
+  transition: none;
+}
