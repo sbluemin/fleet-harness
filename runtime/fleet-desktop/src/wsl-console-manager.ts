@@ -208,7 +208,10 @@ export class WslConsoleManager {
 
   async list(): Promise<readonly WslConsoleView[]> {
     if (this.records.length === 0) return [];
-    const running = new Set((await this.options.host.distros()).filter((distro) => distro.running).map((distro) => distro.name));
+    // An empty list is an answer; a list wsl.exe could not give is not, and must not read as every distribution stopped.
+    const listed = await this.options.host.listDistros();
+    if (listed === null) throw new Error("wsl_list_failed");
+    const running = new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
     return Promise.all(this.records.map(async (record) => {
       // A stopped distribution runs nothing, and reading its files would start it.
       const seen = running.has(record.distro) ? await this.observe(record).catch(() => unknown()) : STOPPED;
