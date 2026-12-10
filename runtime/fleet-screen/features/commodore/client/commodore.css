@@ -690,42 +690,42 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   padding-right: max(84px, clamp(var(--space-4), 4cqi, 48px));
 }
 
-/* 대화 폭(대화 머리 글리프) — 메인 Console 사령관 대화만 data-chat-width를 단다(더 월드 서랍·컴패니언·폰은 받지 않는다).
+/* 대화 폭(대화 머리 글리프) — 메인 Console 사령관·태스크포스 대화만 data-chat-width를 단다(더 월드 서랍·컴패니언·폰은 받지 않는다).
    말풍선 열과 독(입력창 위 줄·캡슐)이 한 상자째 같은 폭으로 가운데에 모이고, 상태 사이를 같은 곡선으로 흐른다.
    적응형은 대화 영역의 55%를 쓰되 960px(영역이 더 좁으면 영역 전체)보다 좁아지지 않고 1440px보다 넓어지지 않는다. */
 :root {
   --commodore-chat-width-adaptive: clamp(min(100%, 960px), 55%, 1440px);
   --commodore-chat-width-narrow: 760px;
 }
-:root:not([data-view-mode="mobile"]) .objectives-commodore-conversation[data-chat-width] .group-chat {
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat {
   inline-size: var(--commodore-chat-width, 100%); max-inline-size: 100%; margin-inline: auto;
   transition: inline-size 380ms var(--ease-spring);
 }
-.objectives-commodore-conversation[data-chat-width="full"] { --commodore-chat-width: 100%; }
-.objectives-commodore-conversation[data-chat-width="adaptive"] { --commodore-chat-width: var(--commodore-chat-width-adaptive); }
-.objectives-commodore-conversation[data-chat-width="narrow"] { --commodore-chat-width: var(--commodore-chat-width-narrow); }
+:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="full"] { --commodore-chat-width: 100%; }
+:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="adaptive"] { --commodore-chat-width: var(--commodore-chat-width-adaptive); }
+:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"] { --commodore-chat-width: var(--commodore-chat-width-narrow); }
 /* 우측 부유 엣지 스택(.context-rail-overlay)도 모인 대화 열의 오른쪽 바깥 여백을 같은 곡선으로 따라 들어온다.
    여백이 모자라면 기본 자리(오른쪽 12px)에 멈춰 좁은 창에서 말풍선과 겹치지 않으며, 신경망(data-map-with-rail)이나
-   data-chat-width 가 없는 화면(TF·더 월드 서랍·컴패니언·모바일)에는 영향을 주지 않는다. */
-:root:not([data-view-mode="mobile"]) .conversation-main:has(.objectives-commodore-conversation[data-chat-width]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+   data-chat-width 가 없는 화면(더 월드 서랍·컴패니언·모바일)에는 영향을 주지 않는다. */
+:root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
   right: max(
     calc(var(--space-3) - var(--context-rail-pad, 4px)),
     calc((100% - var(--commodore-rail-chat-width, 100%)) / 2 - var(--context-rail-chip-width, 58px) - var(--space-3) - var(--context-rail-pad, 4px))
   );
   transition: right 380ms var(--ease-spring);
 }
-:root:not([data-view-mode="mobile"]) .conversation-main:has(.objectives-commodore-conversation[data-chat-width="adaptive"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+:root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="adaptive"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
   --commodore-rail-chat-width: var(--commodore-chat-width-adaptive);
 }
-:root:not([data-view-mode="mobile"]) .conversation-main:has(.objectives-commodore-conversation[data-chat-width="narrow"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+:root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
   --commodore-rail-chat-width: var(--commodore-chat-width-narrow);
 }
 /* 모인 대화가 오른쪽 엣지 스택(84px)에 닿지 않을 만큼 영역이 넓으면 말풍선 열의 좌우 여백을 같게 되돌린다. */
 @container commodore-conv (min-width: 930px) {
-  :root:not([data-view-mode="mobile"]) .objectives-commodore-conversation[data-chat-width="narrow"] .group-chat-log { padding-right: clamp(var(--space-4), 4cqi, 48px); }
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"] .group-chat-log { padding-right: clamp(var(--space-4), 4cqi, 48px); }
 }
 @container commodore-conv (min-width: 1130px) {
-  :root:not([data-view-mode="mobile"]) .objectives-commodore-conversation[data-chat-width="adaptive"] .group-chat-log { padding-right: clamp(var(--space-4), 4cqi, 48px); }
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="adaptive"] .group-chat-log { padding-right: clamp(var(--space-4), 4cqi, 48px); }
 }
 /* 폭 글리프 — 바깥 틀은 가운데 칸, 안의 기둥은 대화가 쓰는 폭이다. 적응형은 기둥 둘레에 점선이 선다. */
 .commodore-chat-width-frame { fill: none; stroke: currentColor; stroke-width: 1.4; }
