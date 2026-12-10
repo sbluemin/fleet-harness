@@ -58,11 +58,13 @@ export interface CommodoreDecisionDock {
   readonly card: ReactNode;
 }
 
-export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, phone = false, leave, onEnded }: {
+export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, phone = false, compactOpen = !phone, leave, onEnded }: {
   readonly theaterId: string;
   readonly contextTheaterId?: string;
   readonly language: "en" | "ko";
   readonly phone?: boolean;
+  /** 펼친 상태에서 결정 줄을 「‹ n/n › · 접기」로 줄일지 여부. 데스크톱은 줄이고, 폰은 기존 배치를 유지한다. */
+  readonly compactOpen?: boolean;
   readonly leave?: (run: () => void) => void;
   readonly onEnded?: (error: unknown) => void;
 }): CommodoreDecisionDock | null {
@@ -148,22 +150,33 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   };
 
   // 문항이 하나인 질문은 배경(reason) 대신 실제 질문 문구를 한 줄에 보여 주어 빠른 선택지의 뜻을 바로 읽을 수 있게 한다.
-  // 카드를 펼쳤을 때는 카드 머리에 목표 제목이 이미 보이므로 하단 결정 바에서는 배경(reason)만 남겨 제목 중복을 없앤다.
+  // 데스크톱에서 카드를 펼쳤을 때는 카드 머리에 이미 내용이 보이므로 하단 결정 줄을 「‹ n/n › · 접기」로 줄이고, 생략한 종류·제목은 접근성 이름으로 남긴다.
   const singleAskText = current.kind === "ask" && current.ask?.questions.length === 1 ? current.ask.questions[0]!.text.trim() : "";
   const title = singleAskText
     || ((open || (current.kind === "ask" && !current.objectiveId)) && current.reason
       ? current.reason
       : `${current.title} · ${current.reason}`);
+  const compact = open && compactOpen;
+  const collapseLabel = t("commodore.decision.collapse");
+  const kindLabel = t(KIND_KEY[current.kind]);
   const line = (
-    <div className={`commodore-decision-line${open ? " is-open" : ""}`}>
+    <div className={`commodore-decision-line${open ? " is-open" : ""}${compact ? " is-compact" : ""}`}>
       <span className="commodore-decision-nav">
         <button type="button" disabled={items.length < 2} aria-label={t("commodore.decision.prev")} onClick={() => go(-1)}>‹</button>
         <span>{`${index + 1}/${items.length}`}</span>
         <button type="button" disabled={items.length < 2} aria-label={t("commodore.decision.next")} onClick={() => go(1)}>›</button>
       </span>
-      <span className={`commodore-decision-kind is-${current.kind}`}>{t(KIND_KEY[current.kind])}</span>
-      <button type="button" className="commodore-decision-title" aria-expanded={open} onClick={() => setDetail((value) => !value)}>
-        <span className="commodore-decision-title-text">{title}</span>
+      {compact
+        ? <span className="commodore-decision-sep" aria-hidden="true">·</span>
+        : <span className={`commodore-decision-kind is-${current.kind}`}>{kindLabel}</span>}
+      <button
+        type="button"
+        className={`commodore-decision-title${compact ? " is-compact" : ""}`}
+        aria-expanded={open}
+        aria-label={compact ? `${collapseLabel} — ${kindLabel} · ${title}` : undefined}
+        onClick={() => setDetail((value) => !value)}
+      >
+        <span className="commodore-decision-title-text">{compact ? collapseLabel : title}</span>
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
       {!open ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} phone={phone} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
@@ -264,19 +277,30 @@ function DecisionCard({ item, theaterId, contextTheaterId, language, phone, leav
 }) {
   const t = getT(language);
   const ref = useRef<HTMLDivElement | null>(null);
+  const [fadeBottom, setFadeBottom] = useState(false);
+  const syncFade = useCallback(() => {
+    const card = ref.current;
+    if (!card) return;
+    const next = card.scrollHeight - card.clientHeight > 1 && card.scrollTop + card.clientHeight < card.scrollHeight - 1;
+    setFadeBottom((current) => current === next ? current : next);
+  }, []);
   useLayoutEffect(() => {
     const card = ref.current;
-    const host = card?.closest<HTMLElement>(HOST_SELECTOR);
-    if (!card || !host) return;
-    const measure = () => card.style.setProperty("--decision-cap", `${Math.round(host.clientHeight * CARD_CAP_RATIO)}px`);
+    if (!card) return;
+    const host = card.closest<HTMLElement>(HOST_SELECTOR);
+    const measure = () => {
+      if (host) card.style.setProperty("--decision-cap", `${Math.round(host.clientHeight * CARD_CAP_RATIO)}px`);
+      syncFade();
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
-    observer.observe(host);
+    if (host) observer.observe(host);
+    observer.observe(card);
     return () => observer.disconnect();
-  }, []);
+  }, [item.id, syncFade]);
   return (
-    <div ref={ref} className="commodore-decision-card">
+    <div ref={ref} className="commodore-decision-card" data-fade-bottom={fadeBottom ? "" : undefined} onScroll={syncFade}>
       <div className="commodore-decision-card-head">
         {item.objectiveId ? <span className="commodore-person-inbox-avatar">{renderObjectiveAvatar(theaterId, item.objectiveId, 18)}</span> : null}
         <span className="commodore-decision-card-title">{item.title}</span>
