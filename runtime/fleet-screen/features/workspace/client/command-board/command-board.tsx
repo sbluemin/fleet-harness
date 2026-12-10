@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { usePopupDismiss, usePopupFocus } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { openConsoleArchive } from "../../../settings/client/settings-door.js";
+import { SettingsSectionEscape } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
+import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import type { ArchiveContentDeps } from "../archive/archive-sheet.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { messageCommodore } from "../../../commodore/client/commodore-state.js";
@@ -36,11 +38,16 @@ import {
 } from "./command-board-data.js";
 import {
   clearCommandBoardCommodoreFilter,
+  closeCommandBoard,
   setCommandBoardViewMode,
   toggleCommandBoardCommodoreFilter,
   useCommandBoardState,
 } from "./command-board-store.js";
 import "./command-board.css";
+
+const LazyArchiveContent = lazy(() =>
+  import("../archive/archive-sheet.js").then((mod) => ({ default: mod.ArchiveContent })),
+);
 
 export const CommandBoardGlyph = ({ size = 15 }: { readonly size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -95,6 +102,14 @@ const DotsGlyph = () => (
 const CloseGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
     <path d="M4 4l8 8M12 4l-8 8" />
+  </svg>
+);
+
+const ArchiveGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="3" width="12" height="3" rx="0.8" />
+    <path d="M3.2 6v6.2a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V6" />
+    <path d="M6.5 9h3" />
   </svg>
 );
 
@@ -181,6 +196,7 @@ export function CommandBoardStage() {
   const board = useCommandBoardData(true);
   const store = useCommandBoardState();
   const archive = useObjectiveArchive();
+  const activeServer = useOptionalActiveServerStore();
   const toneOf = useAvatarToneOf();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -191,6 +207,7 @@ export function CommandBoardStage() {
   const [onlyDue, setOnlyDue] = useState(false);
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [doneMenuOpen, setDoneMenuOpen] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
 
   const [collapsedLanes, setCollapsedLanes] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -223,6 +240,27 @@ export function CommandBoardStage() {
   const inspectorModalRef = useRef<HTMLDivElement | null>(null);
   const moveInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpenedCardTriggerRef = useRef<HTMLElement | null>(null);
+  const archiveDrawerRef = useRef<HTMLDivElement | null>(null);
+  const archiveCloseRef = useRef<HTMLButtonElement | null>(null);
+  const archiveEscapeRef = useRef<(() => boolean) | null>(null);
+  const lastArchiveTriggerRef = useRef<HTMLElement | null>(null);
+
+  const closeArchiveDrawer = useCallback((restoreFocus = false) => {
+    setArchiveOpen(false);
+    if (restoreFocus && lastArchiveTriggerRef.current?.isConnected) {
+      lastArchiveTriggerRef.current.focus();
+    }
+  }, []);
+
+  const openArchiveDrawer = useCallback((trigger: HTMLElement | null = null) => {
+    lastArchiveTriggerRef.current = trigger;
+    setDoneMenuOpen(false);
+    setFilterOpen(false);
+    setSelectedCardId(null);
+    setPendingMove(null);
+    setPersonHoldMove(null);
+    setArchiveOpen(true);
+  }, []);
 
   // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   usePopupDismiss({
@@ -275,6 +313,31 @@ export function CommandBoardStage() {
     dismissOnEscape: true,
     onDismiss: () => setPersonHoldMove(null),
   });
+  usePopupDismiss({
+    open: archiveOpen,
+    layerId: "command-board-archive",
+    surfaceRef: archiveDrawerRef,
+    dismissOnOutsidePointer: false,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      if (reason === "escape" && archiveEscapeRef.current?.()) return;
+      closeArchiveDrawer(reason === "escape");
+    },
+  });
+  usePopupFocus({
+    open: archiveOpen,
+    layerId: "command-board-archive",
+    containerRef: archiveDrawerRef,
+    autoFocus: false,
+    trapTab: true,
+    restoreFocus: false,
+  });
+
+  useEffect(() => {
+    if (!archiveOpen) return;
+    const raf = requestAnimationFrame(() => archiveCloseRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [archiveOpen]);
 
   const showToast = useCallback((next: ToastNotice) => {
     setToast(next);
@@ -291,6 +354,13 @@ export function CommandBoardStage() {
 
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
   const itemMap = useMemo(() => new Map(board.items.map((item) => [item.id, item])), [board.items]);
+  const archiveDeps = useMemo<ArchiveContentDeps>(() => ({
+    commodores: board.commodores.map((comm) => ({
+      commodoreId: comm.id,
+      label: comm.name,
+      theaters: comm.summary?.theaters ?? [],
+    })),
+  }), [board.commodores]);
 
   // 바깥 클릭으로 필터 팝오버 · 완료 열 메뉴 닫기
   useEffect(() => {
@@ -327,7 +397,7 @@ export function CommandBoardStage() {
       if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const active = document.activeElement;
         if (active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable)) return;
-        if (modal !== null || pendingMove !== null || personHoldMove !== null || selectedCardId !== null) return;
+        if (modal !== null || pendingMove !== null || personHoldMove !== null || selectedCardId !== null || archiveOpen) return;
         event.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -335,7 +405,7 @@ export function CommandBoardStage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCardId]);
+  }, [archiveOpen, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCardId]);
 
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
     const q = searchQuery.trim().toLowerCase();
@@ -847,6 +917,17 @@ export function CommandBoardStage() {
 
             <button
               type="button"
+              className={`command-board-filter-trigger${archiveOpen ? " is-active" : ""}`}
+              aria-haspopup="dialog"
+              aria-expanded={archiveOpen}
+              onClick={(event) => openArchiveDrawer(event.currentTarget)}
+            >
+              <ArchiveGlyph />
+              <span>{archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}</span>
+            </button>
+
+            <button
+              type="button"
               className="command-board-primary-btn"
               onClick={() => setModal({ kind: "create", defaultCommodoreId: defaultCreateCommodoreId() })}
             >
@@ -984,8 +1065,7 @@ export function CommandBoardStage() {
                                       role="menuitem"
                                       className="command-board-menu-item"
                                       onClick={() => {
-                                        setDoneMenuOpen(false);
-                                        openConsoleArchive();
+                                        openArchiveDrawer(doneMenuAnchorRef.current?.querySelector("button") ?? null);
                                       }}
                                     >
                                       {archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}
@@ -1360,6 +1440,54 @@ export function CommandBoardStage() {
                   )}
                 />
               </div>
+            </div>
+          ) : null}
+
+          {/* 보드 위 보관함 슬라이드오버 (기존 ArchiveContent 재사용) */}
+          {archiveOpen ? (
+            <div
+              className="command-board-archive-scrim"
+              onClick={(event) => {
+                if (event.target === event.currentTarget) closeArchiveDrawer(false);
+              }}
+            >
+              <aside
+                ref={archiveDrawerRef}
+                className="command-board-archive-drawer"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="command-board-archive-title"
+              >
+                <header className="command-board-archive-head">
+                  <h2 id="command-board-archive-title" className="command-board-archive-title">
+                    {t("archive.title")}
+                  </h2>
+                  <button
+                    ref={archiveCloseRef}
+                    type="button"
+                    className="command-board-icon-btn is-compact"
+                    aria-label={t("common.close")}
+                    title={t("common.close")}
+                    onClick={() => closeArchiveDrawer(false)}
+                  >
+                    <CloseGlyph />
+                  </button>
+                </header>
+                <div className="command-board-archive-content">
+                  <SettingsSectionEscape.Provider value={archiveEscapeRef}>
+                    <Suspense fallback={null}>
+                      <LazyArchiveContent
+                        key={activeServer?.id}
+                        deps={archiveDeps}
+                        onClose={() => {
+                          closeArchiveDrawer(false);
+                          closeCommandBoard();
+                        }}
+                      />
+                    </Suspense>
+                  </SettingsSectionEscape.Provider>
+                </div>
+              </aside>
             </div>
           ) : null}
         </>
