@@ -455,40 +455,24 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       });
 
       const detailsResult: BridgeManagedConsoleDetails = scenario === "running"
-        ? {
+        ? makeDetails({
             target: "wsl-ubuntu-24.04",
             label: "Ubuntu-24.04",
-            home: false,
             version: "1.339.0",
-            management: "this-desktop",
-            path: "wsl",
             lifecycle: "running",
+            unmanage: "stop-first",
             actions: ["restart", "stop"],
-            installing: false,
-            updating: false,
-            takeover: false,
-            removable: false,
-            failure: null,
-            unverified: false,
-            update: null,
-          }
-        : {
+          })
+        : makeDetails({
             target: "wsl-ubuntu-24.04",
             label: "Ubuntu-24.04",
-            home: false,
             version: null,
-            management: "this-desktop",
-            path: "wsl",
             lifecycle: "failed",
-            actions: ["start"],
-            installing: false,
-            updating: false,
-            takeover: false,
+            unmanage: "allowed",
             removable: true,
+            actions: ["start"],
             failure: "download",
-            unverified: false,
-            update: null,
-          };
+          });
 
       const managedRunMock = vi.fn(async () => (scenario === "running" ? { ok: true } : { ok: false, reason: "managed_run_failed" }));
       const managedGetDetailsMock = vi.fn(async () => ({ details: detailsResult }));
