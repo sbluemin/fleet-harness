@@ -387,6 +387,7 @@ export interface WorldRuntimeHandle {
     active: boolean,
   ): void;
   rallyForRoundtable(participants: readonly RoundtableActorPresentationState[]): void;
+  approachRoundtable(): boolean;
   focusRoundtablePavilion(): void;
   releaseRoundtableFocus(): void;
   triggerRoundtableSpeak(actorId: string, mentionedActorIds: readonly string[]): void;
@@ -1742,6 +1743,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let prevNearFishingWater = false;
   let pondViewOpen = false;
   let districtFocusActive = false;
+  // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(원탁 구도에서 정자 오른쪽 화면 가장자리 밖)으로 제독 배치
+  const ROUNDTABLE_VIEWER_X = WORLD_ROUNDTABLE_POS.x - 4.2;
+  const ROUNDTABLE_VIEWER_Z = WORLD_ROUNDTABLE_POS.z - 2.6;
   let roundtableFocusActive = false;
   let roundtableFocusBlend = 0;
   const roundtableCamPosScratch = new Vector3();
@@ -2615,7 +2619,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.focusActorPos = focusedMotion ? focusActorPosScratch : null;
     playerUpdateScratch.focusFraming = focusFraming;
     // 좌측 드로어 오른쪽 가시 영역 [edge, cssWidth]의 가로 중심 NDC = edge / cssWidth.
-    const drawerEdgePx = focusFraming === "drawer" || roundtableFocusActive || roundtableFocusBlend > 0
+    const drawerEdgePx = focusFraming === "drawer" || (!playerCtrl.player.diving && (roundtableFocusActive || roundtableFocusBlend > 0))
       ? Math.max(0, Math.min(cssWidth, config.getDrawerEdgePx?.() ?? 0))
       : 0;
     const drawerScreenCenterNdc = cssWidth > 0 ? drawerEdgePx / cssWidth : 0;
@@ -2637,7 +2641,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
 
     // 합동 작전 원탁 회의 카메라 프레이밍: 좌측 원탁 드로어에 가리지 않도록 타깃을 왼쪽으로 보정해 정자를 드로어 오른쪽 가시 영역 가운데에 배치
     const reduceMotionNow = config.isReducedMotion();
-    if (roundtableFocusActive) {
+    if (playerCtrl.player.diving) {
+      // 점프(유성 다이브) 비행 중에는 원탁 부감 오버라이드가 3인칭 점프 추적 카메라를 덮어쓰지 않는다.
+      if (!roundtableFocusActive) {
+        roundtableFocusBlend = 0;
+      }
+    } else if (roundtableFocusActive) {
       roundtableFocusBlend = reduceMotionNow
         ? 1
         : roundtableFocusBlend + (1 - roundtableFocusBlend) * (1 - Math.exp(-dt * 6.5));
@@ -2650,6 +2659,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
     if (
       roundtableFocusBlend > 0
+      && !playerCtrl.player.diving
       && !customizerOpen
       && !cinemaActiveNow
       && !pondViewOpen
@@ -5029,6 +5039,47 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     rallyForRoundtable(participants) {
       director.rallyForRoundtable(participants);
     },
+    approachRoundtable() {
+      const fromSkyFlight =
+        playerCtrl.isOverviewMode()
+        || playerCtrl.player.flying
+        || playerCtrl.player.flightAlt > 1.5
+        || (playerCtrl.player.diving && lastDiveFromSky);
+      if (playerCtrl.isSittingAtCampfire()) {
+        playerCtrl.setCampfireSit(false);
+      }
+      cancelFishingInternal();
+      const startedDive = playerCtrl.teleportTo(
+        ROUNDTABLE_VIEWER_X,
+        ROUNDTABLE_VIEWER_Z,
+        meadow.getGroundHeight,
+        meadow.resolveMovement,
+        {
+          lookAtX: WORLD_ROUNDTABLE_POS.x,
+          lookAtZ: WORLD_ROUNDTABLE_POS.z,
+          exactLanding: true,
+          reducedMotion: config.isReducedMotion(),
+        },
+      );
+      if (startedDive) {
+        roundtableFocusActive = false;
+      }
+      lastDiveFromSky = startedDive ? fromSkyFlight : false;
+      if (startedDive && landingPreviewActive) {
+        livingWorkflowFx.setLandingPreview(null);
+        landingPreviewActive = false;
+      }
+      director.spawnBurst(
+        playerCtrl.player.x,
+        meadow.getGroundHeight(playerCtrl.player.x, playerCtrl.player.z) + 1.0,
+        playerCtrl.player.z,
+        0x38bdf8,
+        14,
+      );
+      prevPlayerX = playerCtrl.player.x;
+      prevPlayerZ = playerCtrl.player.z;
+      return startedDive;
+    },
     focusRoundtablePavilion() {
       if (playerCtrl.isOverviewMode()) {
         playerCtrl.setOverviewMode(false);
@@ -5037,16 +5088,26 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         playerCtrl.setCampfireSit(false);
       }
       cancelFishingInternal();
-      // 카메라-원탁 시선을 절대 가리지 않도록 파빌리온 서쪽 외곽(원탁 구도에서 정자 오른쪽 화면 가장자리 밖)으로 제독 배치
-      const viewerX = WORLD_ROUNDTABLE_POS.x - 4.2;
-      const viewerZ = WORLD_ROUNDTABLE_POS.z - 2.6;
-      playerCtrl.teleportTo(viewerX, viewerZ, meadow.getGroundHeight, meadow.resolveMovement, {
-        lookAtX: WORLD_ROUNDTABLE_POS.x,
-        lookAtZ: WORLD_ROUNDTABLE_POS.z,
-        exactLanding: true,
-      });
-      prevPlayerX = playerCtrl.player.x;
-      prevPlayerZ = playerCtrl.player.z;
+      const distToViewer = Math.hypot(
+        playerCtrl.player.x - ROUNDTABLE_VIEWER_X,
+        playerCtrl.player.z - ROUNDTABLE_VIEWER_Z,
+      );
+      if (distToViewer > 0.75 || playerCtrl.player.flying || playerCtrl.player.flightAlt > 0.5) {
+        playerCtrl.teleportTo(
+          ROUNDTABLE_VIEWER_X,
+          ROUNDTABLE_VIEWER_Z,
+          meadow.getGroundHeight,
+          meadow.resolveMovement,
+          {
+            lookAtX: WORLD_ROUNDTABLE_POS.x,
+            lookAtZ: WORLD_ROUNDTABLE_POS.z,
+            exactLanding: true,
+            reducedMotion: config.isReducedMotion(),
+          },
+        );
+        prevPlayerX = playerCtrl.player.x;
+        prevPlayerZ = playerCtrl.player.z;
+      }
       roundtableFocusActive = true;
     },
     releaseRoundtableFocus() {
