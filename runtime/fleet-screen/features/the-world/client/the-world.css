@@ -554,7 +554,13 @@ html[data-window-drag="true"] .the-world-root :is(
   clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 
-/* T8: 드로어 모델·좌표 선택 포털을 불투명 박스 대신 고대비 반투명 글래스 계층으로 정렬 (밤) */
+:root[data-the-world-open="true"] .commodore-settings-popover-nub {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+}
+
+/* T8: 드로어 모델·좌표 선택 포털을 뒤 서랍 흐림이 투과되는 반투명 월드 글래스 계층으로 정렬 (밤) */
 :root[data-the-world-open="true"] :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
@@ -562,7 +568,7 @@ html[data-window-drag="true"] .the-world-root :is(
   .fc-coord-menu,
   .fc-coord-submenu
 ) {
-  --popover-face: oklch(18% 0.024 258 / 84%);
+  --popover-face: oklch(17% 0.024 258 / 58%);
 }
 
 /* T8: 밤 쿼터 호버 카드가 어두운 서랍 위에서 이중 암전되지 않도록 명도 L +6% 부유감 부여 */
@@ -16948,7 +16954,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --gauge-fill-warn: var(--warn);
 }
 
-/* T8: 드로어 모델·좌표 선택 포털을 고대비 화이트 크리스탈 글래스 계층으로 정렬 (낮) */
+/* T8: 드로어 모델·좌표 선택 포털을 뒤 서랍 흐림이 투과되는 화이트 크리스탈 글래스 계층으로 정렬 (낮) */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
@@ -16956,7 +16962,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .fc-coord-menu,
   .fc-coord-submenu
 ) {
-  --popover-face: oklch(99.6% 0.002 240 / 88%);
+  --popover-face: oklch(99.6% 0.002 240 / 74%);
 }
 
 /* T8: 낮 승인 팝오버 내부 카드·diff에서 글래스 위 회색 박스를 제거하고 밝은 유리 카드로 정렬 */
@@ -17123,7 +17129,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --gauge-fill-warn: color-mix(in oklab, var(--warn) 48%, var(--ink-mid));
 }
 
-/* T8: 드로어 모델·좌표 선택 포털을 고대비 스모크 글래스 계층으로 정렬 (노을) */
+/* T8: 드로어 모델·좌표 선택 포털을 뒤 서랍 흐림이 투과되는 스모크 글래스 계층으로 정렬 (노을) */
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
@@ -17131,7 +17137,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .fc-coord-menu,
   .fc-coord-submenu
 ) {
-  --popover-face: oklch(23% 0.026 36 / 84%);
+  --popover-face: oklch(22% 0.026 36 / 58%);
 }
 
 /* T8: 노을 쿼터 호버 카드가 어두운 서랍 위에서 이중 암전되지 않도록 명도 L +6% 부유감 부여 */
