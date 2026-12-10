@@ -355,7 +355,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
   // 통합 목록의 줄은 기한이 날짜 자리에 서므로 제목 끝에 다시 적지 않는다.
   const progress = row.progress && row.progress.total > 0 ? row.progress : null;
   const headMeta = meta.flatMap((part) => (
-    part.key === "due" && row.due ? [{ ...part, text: t("sidebar.row.dueShort", { date: formatDueShort(row.due.date) }) }]
+    part.key === "due" && row.due ? [{ ...part, text: formatDueShort(row.due.date) }]
       : !part.hideLead && part.key.startsWith("note-") && part.tone === "warn" ? [part]
         : []
   ));

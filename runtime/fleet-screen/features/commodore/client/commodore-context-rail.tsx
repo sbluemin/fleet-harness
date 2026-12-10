@@ -48,7 +48,7 @@ const CommandBoardLinkGlyph = () => (
 /** 더 월드 등 임베드 호스트가 우측 엣지 카드의 목표·지휘 보드 탐색을 자체 경로로 가로챌 때 쓰는 선택적 컨텍스트. */
 export interface CommodoreContextRailNavigation {
   readonly onOpenObjective?: (objectiveId: string) => void;
-  readonly onOpenCommandBoard?: (commodoreId: string) => void;
+  readonly onOpenCommandBoard?: (commodoreId?: string) => void;
 }
 
 export const CommodoreContextRailNavigationContext = createContext<CommodoreContextRailNavigation | null>(null);
@@ -154,8 +154,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
           className="commodore-edge-board-link"
           onClick={() => {
             close();
-            if (nav?.onOpenCommandBoard) nav.onOpenCommandBoard(commodoreId);
-            else openCommandBoard({ commodoreId });
+            if (nav?.onOpenCommandBoard) nav.onOpenCommandBoard();
+            else openCommandBoard({ clearCommodoreFilter: true });
           }}
         >
           <span className="commodore-edge-board-link-main">

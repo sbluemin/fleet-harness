@@ -1227,7 +1227,7 @@ function WorldCommodoreConversationHost({
   const railNav = useMemo<CommodoreContextRailNavigation>(() => ({
     onOpenObjective,
     onOpenCommandBoard: (targetCommodoreId) => {
-      openCommandBoard({ commodoreId: targetCommodoreId });
+      openCommandBoard(targetCommodoreId ? { commodoreId: targetCommodoreId } : { clearCommodoreFilter: true });
       suspendTheWorld();
     },
   }), [onOpenObjective]);

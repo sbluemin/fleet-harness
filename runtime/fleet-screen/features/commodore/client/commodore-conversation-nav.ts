@@ -162,12 +162,16 @@ export function subscribeCommodoreConversationActive(listener: () => void): () =
 
 /**
  * 가운데 칸이 이 사령관을 가리키는가. 사령관 대화뿐 아니라 그 사령관의 지휘관 대화도 사이드바 줄을 강조한다.
- * 표면이 서 있으면 그 표면의 사령관만 본다. 없으면 열린 Objective 의 소유 사령관을 본다.
+ * 표면이 서 있으면 사령관 대화 표면(`COMMODORE_SURFACE_ID`)일 때만 그 표면의 사령관을 보고,
+ * 시작 전 목표 등 다른 표면에서는 false다. 없으면 열린 Objective 의 소유 사령관을 본다.
  */
 export function isCommodoreConversationSelected(commodoreId: string): boolean {
   const owner = commodoreId;
   const surface = getConversationSurface();
-  if (surface) return readCommodoreConversationParams(surface.params)?.commodoreId === owner;
+  if (surface) {
+    return surface.surfaceId === COMMODORE_SURFACE_ID
+      && readCommodoreConversationParams(surface.params)?.commodoreId === owner;
+  }
   const subject = getConversationSubject() ?? getState().objectiveRecords.find((record) => record.id === getState().activeObjectiveId);
   return subject?.commodoreId === owner;
 }

@@ -17,6 +17,7 @@ import { clearConversationStage, closeConversationSurface, getConversationSurfac
 import { closeTheaterInbox, readTheaterInboxState } from "../features/workspace/client/theater-inbox/store.js";
 import { getViewedTheaterId } from "../core/client/src/integration/viewed-theater.js";
 import { replaceCommodoreList, setZoneCommodore } from "../features/commodore/client/commodore-list.js";
+import { isCommodoreConversationSelected } from "../features/commodore/client/commodore-conversation-nav.js";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { __setViewportNarrowForTests } from "../core/client/src/integration/view-mode-store.js";
 import { getMobileDestination, registerMobileDestinationEntries, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
@@ -104,6 +105,10 @@ it("reads an unregistered objective theater as the owning commodore's registered
   ]);
   openConversationSurface("objective-fresh", { objectiveId: "stored", theaterId: "9c56bd5e5148", commodoreId: "owner-a" });
   expect(getViewedTheaterId()).toBe("shared");
+  // 시작 전 목표 표면은 params.commodoreId를 실어도 사령관 대화로 오인하지 않는다.
+  expect(isCommodoreConversationSelected("owner-a")).toBe(false);
+  openConversationSurface("commodore", { commodoreId: "owner-a" });
+  expect(isCommodoreConversationSelected("owner-a")).toBe(true);
   openConversationSurface("objective-fresh", { objectiveId: "stored-b", theaterId: "9c56bd5e5148", commodoreId: "owner-b" });
   expect(getViewedTheaterId()).toBe("shared");
   openConversationSurface("objective-fresh", { objectiveId: "ambiguous", theaterId: "9c56bd5e5148", commodoreId: "owner-c" });
@@ -118,6 +123,7 @@ it("reads an unregistered objective theater as the owning commodore's registered
   const stored = { id: "stored-record", commodoreId: "owner-a", theaterId: "9c56bd5e5148", title: "Stored", ts: { createdAt: 1, updatedAt: 1 } };
   setState({ objectiveRecords: [stored], activeObjectiveId: stored.id });
   expect(getViewedTheaterId()).toBe("shared");
+  expect(isCommodoreConversationSelected("owner-a")).toBe(true);
 });
 
 // 기존 이동 검사는 삭제 뒤 늦게 실행되는 기본 선택이 다른 수신자를 활성화하는 경계를 지나지 않는다.

@@ -74,7 +74,12 @@ import { setContextFlyout, useContextRailState } from "./context-rail/store.js";
 import type { ContextRailScope } from "../../shared/context-rail.js";
 import { setSideBarConversationCompact, useSideBarState } from "../sidebar/objective-records-side-bar-store.js";
 import { CommandBoardStage } from "../command-board/command-board.js";
-import { useCommandBoardOpen } from "../command-board/command-board-store.js";
+import {
+  clearCommandBoardReturnOrigin,
+  openCommandBoard,
+  useCommandBoardOpen,
+  useCommandBoardReturnTarget,
+} from "../command-board/command-board-store.js";
 import { onStageViewOpen, useActiveStageViewId } from "./stage-view-store.js";
 import { ConversationDockHost } from "./conversation-dock-height.js";
 import "./conversation.css";
@@ -693,8 +698,17 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   useEffect(() => onStageViewOpen(() => { theWorld.suspend(); }), [theWorld]);
   useDesktopTransparentTitleBarOverlay(worldActive && insets.right === 0 && browserSurface?.mode !== "pane");
   const commandBoardOpen = useCommandBoardOpen();
+  const commandBoardReturnTarget = useCommandBoardReturnTarget();
   const hasCommodores = useCommodoreList().length > 0;
   useConversationSidebarCompact(stageElement, viewport, insets.right);
+  // 보드에서 지휘관 대화로 들어온 뒤 사이드바 등 다른 경로로 다른 목표로 전환하면 복귀 표식을 즉시 걷는다.
+  useEffect(() => {
+    if (commandBoardReturnTarget?.kind !== "objective") return;
+    if (surfaceDescriptor !== null) return;
+    if (stageSubject !== null && stageSubject.id !== commandBoardReturnTarget.objectiveId) {
+      clearCommandBoardReturnOrigin();
+    }
+  }, [commandBoardReturnTarget, stageSubject, surfaceDescriptor]);
   const tools = (lead: ReactNode = null, trail: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} trail={trail} tail={tail} band={band} />;
 
   const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
@@ -757,6 +771,9 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           language={language}
           theme={state.activeTheme}
           suppressContextRail={worldActive}
+          showBoardReturn={commandBoardReturnTarget?.kind === "surface"
+            && commandBoardReturnTarget.surfaceId === surface.surfaceId
+            && commandBoardReturnTarget.nonce === surface.nonce}
           tools={tools}
         />
       ) : subject ? (
@@ -769,6 +786,8 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
           onClose={onClose}
           browserSurfaceOpen={browserOpen}
           suppressContextRail={worldActive}
+          showBoardReturn={commandBoardReturnTarget?.kind === "objective"
+            && commandBoardReturnTarget.objectiveId === subject.id}
           tools={tools}
         />
       ) : pendingJump !== null ? (
@@ -1276,17 +1295,37 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
   );
 }
 
+/** 보드에서 진입한 대화의 머리 줄에 세우는 '← 목표 보드' 1클릭 복귀 칩. */
+function ConversationBoardReturnChip() {
+  const t = useT();
+  const aria = t("commandBoard.returnToBoardAria");
+  return (
+    <button
+      type="button"
+      className="conversation-board-return-chip"
+      aria-label={aria}
+      title={aria}
+      onClick={() => { openCommandBoard(); }}
+    >
+      <span aria-hidden="true">←</span>
+      <span>{t("commandBoard.returnToBoard")}</span>
+    </button>
+  );
+}
+
 /**
  * 가운데 칸의 플러그인 대화 — 머리 pill 은 호스트가, 본문은 플러그인이 그린다.
  * 머리 pill 클릭은 아바타·이름 편집이 가능한 표면에서 정체성 프로필 팝오버를 연다.
  */
-function ConversationSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, tools }: {
+function ConversationSurfaceColumn({ descriptor, selection, language, theme, suppressContextRail = false, showBoardReturn = false, tools }: {
   readonly descriptor: ResolvedConversationSurface;
   readonly selection: ConversationSurfaceSelection;
   readonly language: "en" | "ko";
   readonly theme: ConversationSurfaceContext["theme"];
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
+  /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
+  readonly showBoardReturn?: boolean;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 서며, tail 은 알림 종 바로 오른쪽에 선다. */
   readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1330,13 +1369,37 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   }, [profileAvailable]);
   const profileFooter = profileOpen && descriptor.profileFooter ? descriptor.profileFooter(context, closeProfile) : null;
   const pill = useConversationPillHost(descriptor.pillOwner?.(context) ?? { kind: "surface", id: descriptor.id });
+  // 시작 전 목표처럼 Objective 를 대신하는 표면도 진행 중 지휘관 대화와 동일하게 상단 pill 에 「사령관 ⇄」 전환 칩을 세운다.
+  const surfaceStandInId = (() => {
+    if (!descriptor.standInObjectiveId) return null;
+    try {
+      return descriptor.standInObjectiveId(context);
+    } catch {
+      return null;
+    }
+  })();
+  const chipCommodoreId = (() => {
+    if (surfaceStandInId === null || !descriptor.commodoreId) return null;
+    try {
+      return descriptor.commodoreId(context);
+    } catch {
+      return null;
+    }
+  })();
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
   const railScope = useMemo<ContextRailScope>(() => ({ kind: "surface", surfaceId: descriptor.id, params: selection.params }), [descriptor.id, selection.params]);
   return (
     <div className="conversation-column">
       <div className="conversation-pill-row" ref={pillRowRef}>
-        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={profileAvailable ? t("conversation.pill.profileAria", { title }) : title} controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}>
+        {showBoardReturn ? <ConversationBoardReturnChip /> : null}
+        <ConversationPill
+          takeover={pill.takeover}
+          onPress={handlePillPress}
+          label={profileAvailable ? t("conversation.pill.profileAria", { title }) : title}
+          lead={chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />}
+          controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}
+        >
             {avatar
               ? <KeyedAvatar avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={20} label={avatar.label} decorative className="conversation-pill-mark" />
               : descriptor.mark ? <span className="conversation-pill-surface-mark" aria-hidden="true">{descriptor.mark()}</span> : null}
@@ -1364,7 +1427,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   );
 }
 
-function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, tools }: {
+function ConversationColumn({ state, objectiveRecord, language, objectiveRecordKinds, onClose, browserSurfaceOpen, suppressContextRail = false, showBoardReturn = false, tools }: {
   readonly state: ConsoleState;
   readonly objectiveRecord: ObjectiveRecord;
   readonly language: "en" | "ko";
@@ -1374,6 +1437,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   readonly browserSurfaceOpen: boolean;
   /** 더 월드 등 상위 전면 오버레이가 자체 컨텍스트 레일을 띄우는 동안 배경 레일을 숨긴다. */
   readonly suppressContextRail?: boolean;
+  /** 보드에서 이 대화로 진입했을 때만 상단 '← 목표 보드' 복귀 칩을 표시한다. */
+  readonly showBoardReturn?: boolean;
   /** 머리 줄 도구모음. 지구본(lead)을 넘기면 맨 위 줄 오른쪽 끝에 서고, trail 은 칩 옆 묶음의 「⋯」 뒤에 선다. */
   readonly tools: (lead?: ReactNode, trail?: ReactNode, tail?: ReactNode) => ReactNode;
 }) {
@@ -1530,6 +1595,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   return (
     <div className="conversation-column">
       <div className="conversation-pill-row" ref={pillRowRef}>
+        {showBoardReturn ? <ConversationBoardReturnChip /> : null}
         <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
           lead={chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />}>
             <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
