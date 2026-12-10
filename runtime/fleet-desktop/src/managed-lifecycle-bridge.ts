@@ -72,6 +72,7 @@ export interface ManagedWslPort {
   readonly list: () => Promise<readonly ManagedWslTargetSnapshot[]>;
   readonly run: (key: string, action: ConsoleLifecycleAction) => Promise<string | null>;
   readonly distros: () => Promise<readonly BridgeWslDistro[]>;
+  readonly wsl2Unavailable?: () => Promise<boolean>;
   readonly inspect: (distro: string) => Promise<BridgeWslInspection>;
   readonly add: (distro: string) => Promise<string | void> | string | void;
   readonly takeOver: (key: string) => Promise<unknown>;
@@ -83,6 +84,7 @@ export interface ManagedWslPort {
 export interface WslConsoleManagerLike {
   list(): Promise<readonly WslConsoleView[]>;
   distros(): Promise<readonly BridgeWslDistro[]>;
+  wsl2Unavailable?(): Promise<boolean>;
   inspect(distro: string): Promise<WslInspection>;
   add(distro: string): Pick<WslConsoleRecord, "id">;
   start(key: string): Promise<string>;
@@ -118,6 +120,7 @@ export function createManagedWslPort(wslConsoles: WslConsoleManagerLike): Manage
           ? wslConsoles.restart(key)
           : wslConsoles.stop(key).then(() => null),
     distros: () => wslConsoles.distros(),
+    ...(wslConsoles.wsl2Unavailable ? { wsl2Unavailable: () => wslConsoles.wsl2Unavailable!() } : {}),
     inspect: async (distro) => {
       const seen = await wslConsoles.inspect(distro);
       return {
@@ -535,7 +538,11 @@ export function createManagedLifecycleBridge(deps: ManagedLifecycleBridgeDeps): 
       return { ok: false, error: "failed" };
     }
     try {
-      return { ok: true, distros: await deps.managedWsl.distros() };
+      const [distros, wsl2Unavailable] = await Promise.all([
+        deps.managedWsl.distros(),
+        deps.managedWsl.wsl2Unavailable ? deps.managedWsl.wsl2Unavailable().catch(() => false) : Promise.resolve(false),
+      ]);
+      return wsl2Unavailable ? { ok: true, distros, wsl2Unavailable: true } : { ok: true, distros };
     } catch (error: unknown) {
       deps.log?.(`managed-lifecycle-bridge wslList failed: ${error instanceof Error ? error.message : String(error)}`);
       return { ok: false, error: "failed" };

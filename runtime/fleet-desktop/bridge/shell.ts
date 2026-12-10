@@ -151,7 +151,7 @@ export interface BridgeWslInspection {
 }
 
 export type BridgeManagedWslListResult =
-  | { readonly ok: true; readonly distros: readonly BridgeWslDistro[] }
+  | { readonly ok: true; readonly distros: readonly BridgeWslDistro[]; readonly wsl2Unavailable?: boolean }
   | { readonly ok: false; readonly error: "failed" };
 
 export type BridgeManagedWslInspectResult =

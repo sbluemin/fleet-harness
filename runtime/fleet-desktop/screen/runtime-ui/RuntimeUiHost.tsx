@@ -91,8 +91,9 @@ export function RuntimeUiHost({
       : state.dialog.kind;
 
   // Evaluate placement strictly at dialog open time (keyed only by `dialogKey`, never on resize while open).
+  // `add-managed` always mounts in the window-wide popup layer so its card aligns with screen's AddHostDialog.
   const openDecision = useMemo(() => {
-    if (dialogKey === null) {
+    if (dialogKey === null || dialogKey === "add-managed") {
       return { placement: "popup-layer" as const, slot: popups };
     }
     return decideRuntimeUiOpenPlacement(screenRoot, popups);
@@ -107,6 +108,7 @@ export function RuntimeUiHost({
           locale={state.locale}
           placement={openDecision.placement}
           onClose={() => controller.close()}
+          {...(state.dialog.onBack ? { onBack: state.dialog.onBack } : {})}
           {...(onManagedAdded ? { onAdded: onManagedAdded } : {})}
         />
       ) : null}

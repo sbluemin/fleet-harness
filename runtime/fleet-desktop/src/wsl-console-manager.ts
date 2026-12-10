@@ -169,6 +169,12 @@ export class WslConsoleManager {
     return listed.map((distro) => ({ ...distro, managed: managed.has(distro.name) }));
   }
 
+  /** True only when `wsl.exe --status` definitively reports that WSL 2 cannot be used on this PC. Starts no distro. */
+  async wsl2Unavailable(): Promise<boolean> {
+    if (!this.options.host.wsl2Unavailable) return false;
+    return this.options.host.wsl2Unavailable().catch(() => false);
+  }
+
   /** The origins of managed Consoles that proved themselves just now; the window may be sent to these. */
   async origins(): Promise<readonly string[]> {
     return (await this.list()).filter((view) => view.origin !== null && view.identityProven).map((view) => view.origin!);

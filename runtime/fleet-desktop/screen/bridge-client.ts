@@ -233,7 +233,7 @@ export interface DesktopBridgeClient {
     >;
     managedClearCapture(): Promise<{ readonly ok: true }>;
     managedWslList(): Promise<
-      | { readonly ok: true; readonly distros: readonly BridgeWslDistro[] }
+      | { readonly ok: true; readonly distros: readonly BridgeWslDistro[]; readonly wsl2Unavailable?: boolean }
       | { readonly ok: false; readonly error: "failed" }
     >;
     managedWslInspect(input: { readonly distro: string }): Promise<
@@ -803,6 +803,7 @@ export interface MemoryDesktopBridgeController {
   emitManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
   setManagedDetails(target: string, details: BridgeManagedConsoleDetails | null): void;
   setWslDistros(distros: readonly BridgeWslDistro[]): void;
+  setWsl2Unavailable(unavailable: boolean): void;
   setNextWslListError(error: "failed" | null): void;
   setWslInspection(distro: string, result: { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }): void;
   setNextWslAddError(error: "unusable" | "failed" | null): void;
@@ -1039,6 +1040,7 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         { name: "Debian", version: 2, running: false, managed: false },
       ]
     : [];
+  let wsl2Unavailable = false;
   const wslInspections = new Map<
     string,
     { readonly ok: true; readonly inspection: BridgeWslInspection } | { readonly ok: false; readonly error: "unusable" | "failed" }
@@ -1445,7 +1447,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           nextWslListError = null;
           return { ok: false, error };
         }
-        return { ok: true, distros: [...wslDistros] };
+        return wsl2Unavailable
+          ? { ok: true, distros: [...wslDistros], wsl2Unavailable: true }
+          : { ok: true, distros: [...wslDistros] };
       },
       async managedWslInspect(input) {
         record("shell.managedWslInspect", input);
@@ -1925,6 +1929,9 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
     },
     setWslDistros(distros) {
       wslDistros = [...distros];
+    },
+    setWsl2Unavailable(unavailable) {
+      wsl2Unavailable = unavailable;
     },
     setNextWslListError(error) {
       nextWslListError = error;

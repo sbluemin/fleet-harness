@@ -22,8 +22,12 @@ export type {
 
 export type RuntimeUiLocale = "en" | "ko";
 
+export interface OpenAddManagedOptions {
+  readonly onBack?: () => void;
+}
+
 export type RuntimeUiDialog =
-  | { readonly kind: "add-managed" }
+  | { readonly kind: "add-managed"; readonly onBack?: () => void }
   | { readonly kind: "managed-details"; readonly target: string };
 
 export interface RuntimeUiState {
@@ -34,7 +38,7 @@ export interface RuntimeUiState {
 export interface RuntimeUiController {
   getState(): RuntimeUiState;
   subscribe(listener: () => void): () => void;
-  openAddManaged(): void;
+  openAddManaged(options?: OpenAddManagedOptions): void;
   openDetails(target: string): void;
   close(): void;
   setLocale(locale: string): void;

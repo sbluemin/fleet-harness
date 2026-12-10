@@ -216,7 +216,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(dialog.textContent).toContain("fleet");
       assertNoAddressOrFingerprint(dialog);
 
-      // Failed add shows alert and keeps dialog open; subsequent add succeeds and closes dialog.
+      // Failed add shows alert and keeps dialog open; subsequent add succeeds and keeps card open with missing-tools warning (no Start button).
       winFake.setNextWslAddError("unusable");
       const addBtn = popupRoot.querySelector("[data-testid='rtui-wsl-add-btn']") as HTMLButtonElement;
       await act(async () => {
@@ -226,14 +226,168 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(popupRoot.querySelector("[data-testid='rtui-wsl-error']")?.textContent).toContain("cannot be used");
 
       await act(async () => {
-        addBtn.click();
+        (popupRoot.querySelector("[data-testid='rtui-wsl-add-btn']") as HTMLButtonElement).click();
         await flushAsync();
       });
       expect(addedTargets).toEqual(["wsl-ubuntu-24.04"]);
+      expect(popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-added-missing-tools']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-start-btn']")).toBeNull();
+
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-wsl-done-close-btn']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
       expect(popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']")).toBeNull();
       // Hold released back to 0 on close.
       const lastPopupState = [...winFake.calls].reverse().find((c) => c.action === "popups.setState");
       expect(lastPopupState?.args).toEqual({ holdCount: 0, showCount: 0 });
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      slotsHandle.dispose();
+      hostEl.remove();
+    }
+  });
+
+  it("supports onBack on pick step only, read-only refresh keeping selection, ko labels/root/WSL2-unavailable notice, and Option A in-card Start", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const winFake = createMemoryDesktopBridge({
+      bootstrap: {
+        platform: "win32",
+        locale: "ko",
+        managed: {
+          targets: ["home"],
+          canAddManaged: true,
+          canRequestPermission: false,
+          canCaptureWindow: true,
+        },
+      },
+    });
+    winFake.setWslDistros([
+      { name: "Ubuntu-26.04", version: 1, running: false, managed: false },
+    ]);
+    winFake.setWsl2Unavailable(false);
+    winFake.setWslInspection("Ubuntu-26.04", {
+      ok: true,
+      inspection: {
+        distro: "Ubuntu-26.04",
+        user: "root",
+        runtime: "missing",
+        runtimeDirectory: "/root/.fleet/desktop/runtime",
+        missingTools: [],
+        existing: "none",
+        ownFleet: false,
+      },
+    });
+
+    const slotsHandle = createDesktopScreenSlots(winFake.bridge, {
+      connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
+    });
+    const hostEl = document.createElement("div");
+    document.body.appendChild(hostEl);
+    const root: Root = createRoot(hostEl);
+
+    try {
+      await act(async () => {
+        root.render(
+          <RuntimeUiHost
+            bridge={winFake.bridge}
+            popups={slotsHandle.slots.popups}
+            controller={slotsHandle.runtimeUi}
+            screenRoot={hostEl}
+          />,
+        );
+      });
+      const popupRoot = slotsHandle.slots.popups.root.get()!;
+
+      // 1) Direct open (no onBack) -> no back button.
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openAddManaged!();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-back-btn']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-distro-Ubuntu-26.04']")?.textContent).toContain("중지됨");
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-wsl2-unavailable']")).toBeNull();
+
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-close-btn']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+
+      // 2) Open with onBack -> back button appears on pick step, closes card and calls onBack.
+      const onBack = vi.fn();
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openAddManaged!({ onBack });
+        await flushAsync();
+      });
+      const backBtn = popupRoot.querySelector("[data-testid='rtui-back-btn']") as HTMLButtonElement;
+      expect(backBtn).not.toBeNull();
+      await act(async () => {
+        backBtn.click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-add-managed-dialog']")).toBeNull();
+      expect(onBack).toHaveBeenCalledTimes(1);
+
+      // 3) Reopen with onBack, select distro, refresh keeps selection without waking, and WSL2-unavailable appears when detected.
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openAddManaged!({ onBack });
+        await flushAsync();
+      });
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-wsl-distro-Ubuntu-26.04']") as HTMLButtonElement).click();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-distro-Ubuntu-26.04']")?.getAttribute("aria-checked")).toBe("true");
+
+      winFake.setWslDistros([
+        { name: "Ubuntu-26.04", version: 1, running: false, managed: false },
+        { name: "fleet-ux-probe", version: 1, running: false, managed: false },
+      ]);
+      winFake.setWsl2Unavailable(true);
+      const listCallsBefore = winFake.calls.filter((c) => c.action === "shell.managedWslList").length;
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-wsl-refresh-btn']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(winFake.calls.filter((c) => c.action === "shell.managedWslList").length).toBe(listCallsBefore + 1);
+      expect(winFake.calls.filter((c) => c.action === "shell.managedWslInspect")).toHaveLength(0);
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-distro-Ubuntu-26.04']")?.getAttribute("aria-checked")).toBe("true");
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-distro-fleet-ux-probe']")).not.toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-wsl2-unavailable']")?.textContent)
+        .toBe("이 PC에서는 WSL 2를 쓸 수 없어 WSL 1 배포판만 보여요.");
+
+      // 4) Inspect -> moves to plan step, back button hidden, root warning & monospace runtime path shown.
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-wsl-inspect-btn']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-back-btn']")).toBeNull();
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-root-warning']")?.textContent).toBe("root 권한으로 실행돼요.");
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-runtime-path']")?.textContent).toBe("/root/.fleet/desktop/runtime");
+
+      // 5) Add succeeds -> same card offers primary [시작] -> clicking [시작] calls managedRun(start) -> transitions to running.
+      await act(async () => {
+        (popupRoot.querySelector("[data-testid='rtui-wsl-add-btn']") as HTMLButtonElement).click();
+        await flushAsync();
+      });
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-added-ready']")?.textContent).toContain("추가됐어요. 지금 시작할 수 있어요");
+      const startBtn = popupRoot.querySelector("[data-testid='rtui-wsl-start-btn']") as HTMLButtonElement;
+      expect(startBtn).not.toBeNull();
+      expect(startBtn.textContent).toBe("시작");
+
+      await act(async () => {
+        startBtn.click();
+        await flushAsync();
+      });
+      expect(winFake.calls.some(
+        (c) => c.action === "shell.managedRun"
+          && (c.args as { target: string; action: string }).target === "wsl-ubuntu-26.04"
+          && (c.args as { action: string }).action === "start",
+      )).toBe(true);
+      expect(popupRoot.querySelector("[data-testid='rtui-wsl-running']")?.textContent).toContain("콘솔이 실행 중이에요");
     } finally {
       await act(async () => {
         root.unmount();

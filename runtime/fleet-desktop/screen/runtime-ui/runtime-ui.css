@@ -416,3 +416,514 @@
   color: var(--text-on-coral, #fff);
   font-weight: var(--weight-bold, 650);
 }
+
+/* ── Add WSL console card (aligns with screen's AddHostDialog geometry & tokens) ── */
+.rtui-scrim--add {
+  place-items: start center;
+  padding: max(24px, 12vh) 16px 24px;
+  overflow: auto;
+  background: var(--dialog-scrim, oklch(6% 0 0 / 26%));
+  backdrop-filter: var(--dialog-scrim-backdrop, blur(12px) saturate(1.08));
+  -webkit-backdrop-filter: var(--dialog-scrim-backdrop, blur(12px) saturate(1.08));
+}
+
+.rtui-dialog--add {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - max(24px, 12vh) - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dialog-radius, 12px);
+  background: var(--dialog-face, var(--ink-deep));
+  box-shadow: var(--dialog-surface-shadow, 0 20px 56px rgb(0 0 0 / 38%));
+  font-family: var(--font-ui, var(--font-sans, "Manrope Variable", "Pretendard Variable", system-ui, sans-serif));
+}
+
+.rtui-add-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-5, 20px) var(--space-5, 20px) 0;
+}
+
+.rtui-add-title {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--t-xl, 22px);
+  font-weight: var(--weight-medium, 600);
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.rtui-add-icon-btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-fast, 140ms) var(--ease-glide, ease), color var(--duration-fast, 140ms) var(--ease-glide, ease);
+}
+
+.rtui-add-icon-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.rtui-add-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.rtui-add-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.rtui-add-icon-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.rtui-add-body {
+  display: grid;
+  gap: var(--space-4, 16px);
+  padding: var(--space-3, 12px) var(--space-5, 20px) var(--space-5, 20px);
+}
+
+.rtui-add-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: var(--space-3, 12px) var(--space-5, 20px);
+  border-top: 0.5px solid var(--popover-rim, var(--hairline));
+}
+
+.rtui-add-grow {
+  flex: 1;
+}
+
+.rtui-add-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--t-sm, 12px);
+  color: var(--text-tertiary);
+}
+
+.rtui-add-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rtui-add-steps li + li::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: var(--hairline-strong, var(--hairline));
+}
+
+.rtui-add-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1px var(--hairline-strong, var(--hairline));
+  font-size: var(--t-2xs, 10px);
+  font-weight: var(--weight-bold, 700);
+}
+
+.rtui-add-steps li.is-cur {
+  color: var(--text-primary);
+}
+
+.rtui-add-steps li.is-cur .rtui-add-step-num {
+  background: var(--text-primary);
+  color: var(--ink-abyss, #111);
+  box-shadow: none;
+}
+
+.rtui-add-steps li.is-done {
+  color: var(--text-secondary);
+}
+
+.rtui-add-steps li.is-done .rtui-add-step-num {
+  background: var(--wash-selected, var(--wash-hover));
+  box-shadow: none;
+}
+
+.rtui-add-listhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: -8px;
+  font-size: var(--t-sm, 12px);
+  color: var(--text-tertiary);
+}
+
+.rtui-add-choices {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rtui-add-distro {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-md, 10px);
+  background: var(--control-rest, var(--wash-hover));
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background var(--duration-fast, 140ms), box-shadow var(--duration-fast, 140ms);
+}
+
+.rtui-add-distro:hover:not(:disabled) {
+  background: var(--control-rest-hover);
+}
+
+.rtui-add-distro:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.rtui-add-distro.is-picked,
+.rtui-add-distro[aria-checked="true"] {
+  background: var(--wash-selected, var(--wash-hover));
+  box-shadow: inset 0 0 0 1px var(--hairline-strong, var(--text-secondary));
+}
+
+.rtui-add-distro:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.rtui-add-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--text-tertiary);
+}
+
+.rtui-add-distro[aria-checked="true"] .rtui-add-radio {
+  box-shadow: inset 0 0 0 5px var(--text-primary);
+}
+
+.rtui-add-distro-main {
+  min-width: 0;
+}
+
+.rtui-add-distro-main b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--t-base, 14px);
+  font-weight: var(--weight-medium, 600);
+}
+
+.rtui-add-distro-main small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--t-sm, 12px);
+  line-height: 1.45;
+}
+
+.rtui-add-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--t-sm, 12px);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.rtui-add-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.rtui-add-state.is-run {
+  color: var(--positive);
+}
+
+.rtui-add-state.is-run i {
+  background: var(--positive);
+}
+
+.rtui-add-state.is-busy {
+  color: var(--aurora-ink, var(--aurora));
+}
+
+.rtui-add-inline-note {
+  grid-column: 2 / -1;
+  margin-top: 2px;
+  font-size: var(--t-sm, 12px);
+  color: var(--warn-ink, var(--warn));
+}
+
+.rtui-add-note-sm {
+  margin: 0;
+  font-size: var(--t-sm, 12px);
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+.rtui-add-plan {
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.rtui-add-facts {
+  display: grid;
+  margin: 0;
+  border-radius: var(--radius-md, 10px);
+  background: var(--control-rest, var(--wash-hover));
+}
+
+.rtui-add-facts > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  font-size: var(--t-md, 13px);
+  line-height: 1.5;
+}
+
+.rtui-add-facts > div + div {
+  border-top: 0.5px solid var(--popover-rim, var(--hairline));
+}
+
+.rtui-add-facts dt {
+  color: var(--text-tertiary);
+}
+
+.rtui-add-facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rtui-add-facts dd small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm, 12px);
+}
+
+.rtui-add-facts dd small.rtui-add-warn {
+  color: var(--warn-ink, var(--warn));
+}
+
+.rtui-add-path {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--font-code, ui-monospace, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.rtui-add-callout {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--radius-md, 10px);
+  font-size: var(--t-md, 13px);
+  line-height: 1.5;
+}
+
+.rtui-add-callout-title {
+  font-weight: var(--weight-medium, 600);
+}
+
+.rtui-add-callout p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.rtui-add-callout.is-info {
+  background: var(--aurora-glow, rgb(120 180 220 / 12%));
+}
+
+.rtui-add-callout.is-info .rtui-add-callout-title {
+  color: var(--aurora-ink, var(--aurora));
+}
+
+.rtui-add-callout.is-done {
+  background: var(--positive-glow, rgb(110 200 150 / 12%));
+}
+
+.rtui-add-callout.is-done .rtui-add-callout-title {
+  color: var(--positive);
+}
+
+.rtui-add-callout.is-warn {
+  background: var(--warn-glow, rgb(220 180 90 / 12%));
+}
+
+.rtui-add-callout.is-warn .rtui-add-callout-title {
+  color: var(--warn-ink, var(--warn));
+}
+
+.rtui-add-progress-wrap {
+  display: grid;
+  gap: var(--space-4, 16px);
+}
+
+.rtui-add-progress {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rtui-add-progress li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--t-md, 13px);
+  color: var(--text-tertiary);
+}
+
+.rtui-add-progress li.is-on {
+  color: var(--text-primary);
+}
+
+.rtui-add-progress li.is-ok {
+  color: var(--text-secondary);
+}
+
+.rtui-add-mk {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.rtui-add-mk svg {
+  width: 14px;
+  height: 14px;
+  color: var(--positive);
+}
+
+.rtui-add-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hairline-strong, var(--hairline));
+}
+
+.rtui-add-elapsed {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm, 12px);
+}
+
+.rtui-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs, 6px);
+  background: var(--control-rest, var(--wash-hover));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--t-md, 13px);
+  font-weight: var(--weight-medium, 600);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rtui-add-btn:hover:not(:disabled) {
+  background: var(--control-rest-hover);
+}
+
+.rtui-add-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.rtui-add-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rtui-add-btn--primary {
+  background: var(--brass, var(--text-primary));
+  color: var(--text-on-brass, var(--ink-abyss));
+  font-weight: var(--weight-bold, 700);
+}
+
+.rtui-add-btn--primary:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--brass, var(--text-primary));
+}
+
+.rtui-add-btn--quiet {
+  background: none;
+  color: var(--text-secondary);
+}
+
+.rtui-add-btn--quiet:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.rtui-add-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  animation: rtui-spin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes rtui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rtui-add-spin {
+    animation: none;
+  }
+  .rtui-add-icon-btn,
+  .rtui-add-distro {
+    transition: none;
+  }
+}
