@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
-import { ChevronGlyph } from "../../../../../foundation/ui/react.js";
+import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
+import { useViewMode } from "../../../../../core/client/src/integration/view-mode-store.js";
+import { useComposerTopEntries } from "../composer-top-entries-context.js";
 import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextRailScope, ContextRailSession } from "../../../shared/context-rail.js";
 import { useContextRailProviders } from "./registry.js";
 import { BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
@@ -43,8 +45,8 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
       {children}
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
-          {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0)
-            ? <ContextRail sessions={sessions} extras={extras} pinned={options?.pinned === true} control={options?.control} slot={slot} hidden={hidden === true} />
+          {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0 || options?.settings != null || options?.quota === true)
+            ? <ContextRail sessions={sessions} extras={extras} pinned={options?.pinned === true} control={options?.control} settings={options?.settings} quota={options?.quota === true} slot={slot} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -52,11 +54,13 @@ export function ContextRailHost({ scope, slot, hidden, children }: {
   );
 }
 
-function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
+function ContextRail({ sessions, extras, pinned, control, settings, quota, slot, hidden }: {
   readonly sessions: readonly ContextRailSession[];
   readonly extras: readonly ContextRailExtraItem[];
   readonly pinned: boolean;
   readonly control?: React.ReactNode;
+  readonly settings?: React.ReactNode;
+  readonly quota: boolean;
   readonly slot: HTMLElement | null;
   readonly hidden: boolean;
 }) {
@@ -70,6 +74,12 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
   const [flyTop, setFlyTop] = React.useState(0);
   const [bubbleTop, setBubbleTop] = React.useState(0);
   const [fade, setFade] = React.useState({ top: false, bottom: false });
+  // 레일 맨 아래 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만 선다. 위 묶음과 따로 스크롤한다.
+  const topEntries = useComposerTopEntries();
+  const desktop = useViewMode().effective !== "mobile";
+  const showQuota = quota && desktop && topEntries.length > 0;
+  const quotaRef = React.useRef<HTMLDivElement | null>(null);
+  const [quotaFade, setQuotaFade] = React.useState({ top: false, bottom: false });
   const overId = React.useRef<string | null>(null);
   const focusId = React.useRef<string | null>(null);
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
@@ -136,10 +146,15 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
   const placeFloating = React.useCallback((scrollIntoView: boolean) => {
     const stack = stackRef.current;
     if (!stack) return;
-    const overflow = stack.scrollHeight - stack.clientHeight > 1;
-    const top = overflow && stack.scrollTop > 1;
-    const bottom = overflow && stack.scrollTop + stack.clientHeight < stack.scrollHeight - 1;
+    const edges = (box: HTMLElement) => {
+      const overflow = box.scrollHeight - box.clientHeight > 1;
+      return { top: overflow && box.scrollTop > 1, bottom: overflow && box.scrollTop + box.clientHeight < box.scrollHeight - 1 };
+    };
+    const { top, bottom } = edges(stack);
     setFade((current) => current.top === top && current.bottom === bottom ? current : { top, bottom });
+    const quotaBox = quotaRef.current;
+    const quotaEdges = quotaBox ? edges(quotaBox) : { top: false, bottom: false };
+    setQuotaFade((current) => current.top === quotaEdges.top && current.bottom === quotaEdges.bottom ? current : quotaEdges);
     const id = state.flyout ?? bubbleId;
     const node = id === null ? null : chipRefs.current.get(id) ?? null;
     if (state.flyout !== null && node && scrollIntoView && broughtIntoView.current !== state.flyout) {
@@ -167,8 +182,9 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
     if (!stack || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => placeFloating(false));
     observer.observe(stack);
+    if (quotaRef.current) observer.observe(quotaRef.current);
     return () => observer.disconnect();
-  }, [placeFloating]);
+  }, [placeFloating, showQuota]);
 
   const toggleLabel = t(state.enabled ? "conversation.rail.hide" : "conversation.rail.show");
   const toggle = !pinned && ordered.length > 0 ? (
@@ -191,13 +207,18 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
       {showOverlay ? (
         <div
           ref={overlayRef}
-          className="context-rail-overlay"
+          className={`context-rail-overlay${showQuota ? " has-quota" : ""}`}
           role="group"
           aria-label={t("conversation.rail.title")}
-          {...(fade.top ? { "data-fade-top": "" } : {})}
-          {...(fade.bottom ? { "data-fade-bottom": "" } : {})}
         >
-          <div ref={stackRef} className="context-rail-stack" onScroll={() => placeFloating(false)}>
+          {/* 넘침 페이드는 스크롤 상자 내용의 알파만 줄인다(mask) — 바탕색 띠를 덧칠하지 않아 더 월드 유리 위에서도 띠가 드러나지 않는다. */}
+          <div
+            ref={stackRef}
+            className="context-rail-stack"
+            onScroll={() => placeFloating(false)}
+            {...(fade.top ? { "data-fade-top": "" } : {})}
+            {...(fade.bottom ? { "data-fade-bottom": "" } : {})}
+          >
             {showSessions ? ordered.map((session) => (
               <div
                 key={session.id}
@@ -218,7 +239,13 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
               </div>
             )) : null}
             {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
-            {showSessions && extras[0]?.separateFromSessions ? <hr className="context-rail-divider" /> : null}
+            {settings != null ? (
+              <>
+                {showSessions || control != null ? <hr className="context-rail-divider is-group" /> : null}
+                <div className="context-rail-chip-slot is-settings">{settings}</div>
+              </>
+            ) : null}
+            {(showSessions && extras[0]?.separateFromSessions) || (settings != null && extras.length > 0) ? <hr className={`context-rail-divider${settings != null ? " is-group" : ""}`} /> : null}
             {extras.map((item) => {
               const key = contextRailExtraFlyoutId(item.id);
               return (
@@ -240,7 +267,7 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
                 </div>
               );
             })}
-            {showSessions || extras.length > 0 || control != null ? <hr className="context-rail-divider is-browser" /> : null}
+            {showSessions || extras.length > 0 || control != null || settings != null ? <hr className="context-rail-divider is-browser" /> : null}
             <div
               className="context-rail-chip-slot"
               ref={(node) => {
@@ -256,6 +283,24 @@ function ContextRail({ sessions, extras, pinned, control, slot, hidden }: {
               />
             </div>
           </div>
+          {showQuota ? (
+            // 쿼터 링 열 — 브라우저 칩 아래, 레일 맨 아래에 늘 붙는다. 제 높이까지 자라되 위 묶음 몫(--context-rail-top-min)은 남기고, 넘치면 제 안에서 스크롤한다.
+            <div className="context-rail-quota">
+              <hr className="context-rail-divider is-quota" />
+              <div
+                ref={quotaRef}
+                className="context-rail-quota-scroll"
+                onScroll={() => placeFloating(false)}
+                {...(quotaFade.top ? { "data-fade-top": "" } : {})}
+                {...(quotaFade.bottom ? { "data-fade-bottom": "" } : {})}
+              >
+                {topEntries.map((entry) => {
+                  const Render = entry.render;
+                  return <FeatureErrorBoundary key={entry.id} fallback={null}><Render popoverAnchorRef={quotaRef} layout="desktop" placement="rail" /></FeatureErrorBoundary>;
+                })}
+              </div>
+            </div>
+          ) : null}
           {bubbleSession ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{bubbleSession.name}</strong>

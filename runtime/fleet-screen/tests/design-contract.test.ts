@@ -528,6 +528,24 @@ describe("Console core design contract", () => {
     for (const [selector, body] of dockRules) expect(body, selector.trim()).not.toMatch(/background(?:-image)?\s*:/);
   });
 
+  it("keeps the context rail and the composer shell free of bands", () => {
+    // 우측 레일(위 묶음·바닥 쿼터 링 열)과 그 넘침 페이드는 바탕을 덧칠하지 않는다 — 페이드는 스크롤 상자 내용의 알파(mask)다.
+    // 더 월드 유리 서랍 위에서 단색·그라데이션 바탕은 색 띠로 드러난다(#3026·#3041과 같은 이유).
+    // 입력 셸의 위 칸(데스크톱 결정 칸·목표 동작 줄)은 캡슐과 한 몸이라 캡슐 자신의 면 하나만 쓴다 — 그 밖의 바탕이나 그라데이션을 깔지 않는다.
+    const read = (path: string) => fs.readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+    const rules = (css: string) => [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(^[^{}\n@][^{}]*)\{([^}]*)\}/gm)].map(([, selector = "", body = ""]) => [selector.trim(), body] as const);
+    const rail = [read("../features/workspace/client/conversation/context-rail/context-rail.css"), read("../features/the-world/client/surfaces/world-drawer-console.css")].join("\n");
+    const railBoxes = rules(rail).filter(([selector]) => /\.context-rail-(?:overlay|stack|quota|quota-scroll)\b(?![-\w])(?:\[[^\]]*\]|::?[\w-]+|\.[\w-]+)*\s*(?:,|$)/.test(selector));
+    expect(railBoxes.length).toBeGreaterThan(0);
+    for (const [selector, body] of railBoxes) expect(body, selector).not.toMatch(/(?:^|[;\s])background(?:-image)?\s*:\s*(?!none\b)/);
+    expect(rail).toMatch(/:is\(\.context-rail-stack, \.context-rail-quota-scroll\)\[data-fade-top\] \{[^}]*mask-image: linear-gradient/);
+
+    const shell = [read("../features/commodore/client/commodore.css"), read("../features/execution/client/agent/chat/group/group-chat.css")].join("\n");
+    const shellRules = rules(shell).filter(([selector]) => /^\.(?:commodore-decision-shell|group-composer-top\.is-shell)(?:\s*\{|$)/.test(selector));
+    expect(shellRules).toHaveLength(2);
+    for (const [selector, body] of shellRules) expect(body.match(/background(?:-image)?\s*:\s*([^;]+);/)?.[1], selector).toBe("var(--surface-capsule)");
+  });
+
   it("keeps selected controls stronger than hover and preserves forced-color form state", () => {
     const components = source("styles/components.css");
     const layout = source("styles/layout.css");

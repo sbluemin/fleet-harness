@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { useCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
@@ -11,6 +12,8 @@ import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/fe
 import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
+import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
+import { reportCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
 import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
@@ -68,6 +71,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
   const tasks = commodoreTasksList();
   const commandBoardEnabled = useCommandBoardEnabled();
+  const desktop = useViewMode().effective !== "mobile";
   // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
   const allGoals = useMemo(() => board.objectives.filter((objective) => objective.removed === null), [board.objectives]);
   if (commodoreId === null) return null;
@@ -191,7 +195,24 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     focus: true,
     avatar: <CommodoreAvatar commodoreId={commodoreId} state={railMongleState(view)} size={26} label="" decorative />,
     ...(footnote ? { footnote } : {}),
-  }], extras, { pinned: true, control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" /> })}</>;
+  }], extras, {
+    pinned: true,
+    control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />,
+    // 데스크톱은 입력창 위 줄 대신 레일이 이 사령관의 설정 묶음과 공급자별 쿼터 링(맨 아래)을 싣는다. 폰은 지금 자리를 쓴다.
+    ...(desktop && view ? {
+      settings: (
+        <CommodoreComposerSettings
+          t={t}
+          commodoreId={commodoreId}
+          view={view}
+          rail
+          onFail={(error) => reportCommodoreSettingsOutcome(commodoreId, error)}
+          onClear={() => reportCommodoreSettingsOutcome(commodoreId, null)}
+        />
+      ),
+    } : {}),
+    quota: desktop,
+  })}</>;
 };
 
 /**
@@ -200,6 +221,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
  */
 const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
+  const desktop = useViewMode().effective !== "mobile";
   const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
   const { state } = useTaskforce(taskforceId ?? "");
   const members = state?.members;
@@ -225,7 +247,8 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
   const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
     ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
     : undefined;
-  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }))}</>;
+  // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 레일 맨 아래에 선다(데스크톱).
+  return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }), { pinned: false, quota: desktop })}</>;
 };
 
 let commodoreRevision = 0;

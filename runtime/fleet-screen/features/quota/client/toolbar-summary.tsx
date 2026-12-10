@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
@@ -269,8 +269,8 @@ export function requestQuotaPanelOpen(): void {
   }, 0);
 }
 
-/** 요약이 서는 자리. `top`은 입력창 위 한 줄, `capsule`은 입력 캡슐 안이다. */
-export type QuotaSummaryPlacement = "top" | "capsule";
+/** 요약이 서는 자리. `top`은 입력창 위 한 줄, `capsule`은 입력 캡슐 안, `rail`은 데스크톱 컨텍스트 레일 맨 아래의 세로 열이다. */
+export type QuotaSummaryPlacement = "top" | "capsule" | "rail";
 
 export interface QuotaToolbarSummaryProps {
   /** 생략하면 데스크톱으로 다룬다. */
@@ -283,7 +283,9 @@ export interface QuotaToolbarSummaryProps {
 export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top" }: QuotaToolbarSummaryProps) {
   const mobile = layout === "mobile";
   const inCapsule = placement === "capsule";
-  const placementClass = inCapsule ? " quota-toolbar-summary--capsule" : "";
+  // 레일 자리는 링 모양 그대로 세로로 서고, 공급자 사이에 짧은 디바이더를 둔다. 상세 카드·팝업은 레일 왼쪽으로 열린다.
+  const inRail = placement === "rail";
+  const placementClass = inCapsule ? " quota-toolbar-summary--capsule" : inRail ? " quota-toolbar-summary--rail" : "";
   const { toolbarProviders: shown, providerOrder, loaded } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const snapshot = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
   const [open, setOpen] = useState(false);
@@ -512,7 +514,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
             if (hoveredId !== null || cardState !== null) hideHover(false);
           }}
         >
-          {presentations.map(({ reading, ring }) => {
+          {presentations.map(({ reading, ring }, index) => {
             const ariaLabel = readingAriaLabel(reading, snapshot.data, mobile, t);
             const hovered = hoveredId === reading.id;
             const ringClassName = [
@@ -523,8 +525,9 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
               hovered ? "is-hovered" : "",
             ].filter(Boolean).join(" ");
             return (
+              <Fragment key={reading.id}>
+              {inRail && index > 0 ? <hr className="quota-toolbar-summary__divider" aria-hidden="true" /> : null}
               <button
-                key={reading.id}
                 type="button"
                 data-provider={reading.id}
                 className={ringClassName}
@@ -558,9 +561,10 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
                   </span>
                 </span>
               </button>
+              </Fragment>
             );
           })}
-          {!inCapsule ? (
+          {placement === "top" ? (
             // 좁은 컴포저(컨테이너 폭 <= 600px)에서는 미연결 공급자를 제외하고 가장 압박이 큰 공급자 1개 요약 칩(없으면 막대 글리프)으로 축약한다.
             peakEntry !== null && peakEntry.ring.percent !== null ? (
               <button
@@ -639,6 +643,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           locale={locale}
           mobile={mobile}
           t={t}
+          side={inRail}
         />
       ) : null}
       {open ? (
@@ -647,6 +652,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           anchorRef={summaryRef}
           placementAnchorRef={popoverAnchorRef}
           inCapsule={inCapsule}
+          inRail={inRail}
           locale={locale}
           mobile={mobile}
           spotlightProvider={spotlightProvider}
@@ -680,6 +686,7 @@ function QuotaHoverCard({
   locale,
   mobile,
   t,
+  side = false,
 }: {
   readonly id: string;
   readonly anchor: HTMLButtonElement;
@@ -690,10 +697,12 @@ function QuotaHoverCard({
   readonly locale: ConsoleLocale;
   readonly mobile: boolean;
   readonly t: T;
+  /** 레일 자리 — 카드가 링 위가 아니라 레일 왼쪽, 링 높이에 뜬다. */
+  readonly side?: boolean;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [entered, setEntered] = useState(false);
-  const [placement, setPlacement] = useState<"above" | "below">("above");
+  const [placement, setPlacement] = useState<"above" | "below" | "left">(side ? "left" : "above");
   const [now, setNow] = useState(Date.now());
   const ring = ringPresentationOf(reading, data);
   const provider = ring.provider;
@@ -715,6 +724,17 @@ function QuotaHoverCard({
     const rect = anchor.getBoundingClientRect();
     const width = element.offsetWidth;
     const height = element.offsetHeight;
+    if (side) {
+      // 레일 열의 왼쪽 끝(링이 아니라 열)에서 띄워 열린 카드가 이웃 링을 가리지 않는다. 세로는 링 가운데에 맞추고 영역 안에 가둔다.
+      const column = anchor.closest(".context-rail-quota") ?? anchor;
+      const left = column.getBoundingClientRect().left - HOVER_GAP - width;
+      const top = Math.max(area.top + VIEWPORT_MARGIN, Math.min(rect.top + rect.height / 2 - height / 2, area.bottom - height - VIEWPORT_MARGIN));
+      element.style.setProperty("--quota-hover-x", `${Math.round(Math.max(area.left + VIEWPORT_MARGIN, left) - origin.x)}px`);
+      element.style.setProperty("--quota-hover-y", `${Math.round(top - origin.y)}px`);
+      element.style.setProperty("--quota-hover-arrow-y", `${Math.round(Math.max(HOVER_ARROW_INSET, Math.min(rect.top + rect.height / 2 - top, height - HOVER_ARROW_INSET)))}px`);
+      setPlacement("left");
+      return;
+    }
     const center = rect.left + rect.width / 2;
     const winLeft = Math.max(area.left + VIEWPORT_MARGIN, Math.min(center - width / 2, area.right - width - VIEWPORT_MARGIN));
     const aboveTop = rect.top - HOVER_GAP - height;
@@ -727,7 +747,7 @@ function QuotaHoverCard({
     element.style.setProperty("--quota-hover-y", `${Math.round(winTop - origin.y)}px`);
     element.style.setProperty("--quota-hover-arrow-x", `${Math.round(arrowX)}px`);
     setPlacement(below ? "below" : "above");
-  }, [anchor, reading.id, data, visible]);
+  }, [anchor, reading.id, data, visible, side]);
 
   // 첫 등장은 (0,0)에서 날아오지 않도록 위치를 잡은 다음 프레임에 부드럽게 떠오른다.
   useEffect(() => {
@@ -909,6 +929,17 @@ export function placePopover(
   return { left, width, maxHeight: Math.max(0, Math.min(POPOVER_MAX_HEIGHT, edge - VIEWPORT_MARGIN)), bottom: viewport.height - edge };
 }
 
+/** 레일 자리 — 링 열 왼쪽에 띄우고 아래 끝을 열의 아래 끝에 맞춘다. 높이는 뷰포트 위쪽 여백까지 쓴다. */
+function placeRailPopover(
+  anchor: { readonly left: number; readonly width: number; readonly top: number; readonly bottom: number },
+  viewport: { readonly width: number; readonly height: number },
+): PopoverPlacement {
+  const width = Math.max(0, Math.min(POPOVER_WIDTH, anchor.left - POPOVER_GAP * 2 - VIEWPORT_MARGIN));
+  const left = Math.max(VIEWPORT_MARGIN, anchor.left - POPOVER_GAP * 2 - width);
+  const edge = Math.max(VIEWPORT_MARGIN, Math.min(anchor.bottom, viewport.height - VIEWPORT_MARGIN));
+  return { left, width, maxHeight: Math.max(0, Math.min(POPOVER_MAX_HEIGHT, edge - VIEWPORT_MARGIN)), bottom: viewport.height - edge };
+}
+
 function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readonly left: number; readonly width: number; readonly height: number; readonly top: number; readonly bottom: number } {
   const rect = anchor.getBoundingClientRect();
   if (!inCapsule) return rect;
@@ -921,11 +952,13 @@ function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readon
  * 자리는 호스트가 준 요약 줄의 화면 좌표로 잡고, 창 크기나 닻 상자가 바뀌면 다시 잡는다.
  * Console 어디든(팝업과 요약 자신은 빼고) 누르면 닫히고, Esc로 닫으면 포커스가 버튼으로 돌아간다.
  */
-function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mobile, spotlightProvider, onClose }: {
+function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = false, locale, mobile, spotlightProvider, onClose }: {
   readonly id: string;
   readonly anchorRef: RefObject<HTMLElement | null>;
   readonly placementAnchorRef: RefObject<HTMLElement | null>;
   readonly inCapsule: boolean;
+  /** 레일 자리 — 레일 링 열의 왼쪽으로, 열 아래 끝에 맞춰 위로 연다. */
+  readonly inRail?: boolean;
   readonly locale: ConsoleLocale;
   readonly mobile: boolean;
   readonly spotlightProvider: ProviderId | null;
@@ -944,7 +977,9 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
       bottom: rect.bottom - area.top,
       width: rect.width,
     };
-    const placed = placePopover(localAnchor, { width: area.width, height: area.height }, "end");
+    const placed = inRail
+      ? placeRailPopover(localAnchor, { width: area.width, height: area.height })
+      : placePopover(localAnchor, { width: area.width, height: area.height }, "end");
     return {
       key: `${rect.left},${rect.top},${rect.width},${rect.height},${area.left},${area.top},${area.width},${area.height},${origin.x},${origin.y}`,
       placement: { ...placed, left: placed.left + area.left - origin.x },
@@ -978,7 +1013,7 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, locale, mo
     };
     track();
     return () => win.cancelAnimationFrame(frame);
-  }, [anchorRef, placementAnchorRef, inCapsule]);
+  }, [anchorRef, placementAnchorRef, inCapsule, inRail]);
 
   const placed = placement !== null;
   useEffect(() => {

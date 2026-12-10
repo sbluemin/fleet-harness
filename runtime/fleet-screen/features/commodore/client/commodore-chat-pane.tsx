@@ -5,6 +5,7 @@ import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commod
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
+import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 
 import { useObjectiveTheater } from "./board.js";
 import { useCommodoreMongleActivity } from "./commodore-avatar.js";
@@ -25,6 +26,7 @@ import { CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox
 import { readCommodoreList } from "./commodore-list.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
 import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
+import { subscribeCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import {
   commodoreConversationRenderer,
@@ -293,6 +295,16 @@ export function CommodoreChatPane({
 
   const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, onEnded: fail });
   const dock = readOnly ? null : decision;
+  // 데스크톱 대화 — 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
+  // 폰은 지금 배치(입력창 위 줄의 설정 칩, 독 흐름의 결정 줄)를 그대로 쓴다.
+  const desktop = useViewMode().effective !== "mobile";
+  const decisionShell = desktop && Conversation !== undefined && Conversation !== null;
+  // 레일의 설정 묶음이 저장에 실패하면 이 대화의 실패 줄이 말한다.
+  useEffect(() => subscribeCommodoreSettingsOutcome((id, error) => {
+    if (id !== commodoreId) return;
+    if (error === null) clearFailure();
+    else fail(error);
+  }), [commodoreId, fail, clearFailure]);
   const mongleState = commodoreMongleState(view, board.objectives, decision !== null);
 
   const renderComposer = () => (
@@ -304,6 +316,7 @@ export function CommodoreChatPane({
           <CommodoreComposer
             t={t}
             theaterId={commodoreId}
+            {...(decisionShell ? { decisionDock: dock, decisionShell: true } : {})}
             active={view?.boardReady === true && view.enabled}
             running={turning}
             onFail={fail}
@@ -316,7 +329,7 @@ export function CommodoreChatPane({
     </footer>
   );
 
-  const settingsChips = composerSettings && !readOnly && view
+  const settingsChips = composerSettings && !desktop && !readOnly && view
     ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
     : null;
 
@@ -415,6 +428,7 @@ export function CommodoreChatPane({
                   openUIOpen={openUIOpen}
                   cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
                   decision={dock}
+                  decisionInComposer={decisionShell}
                   composer={renderComposer()}
                   inlineWorking={inlineWorking}
                   composerTopEntries={composerTopEntries}
