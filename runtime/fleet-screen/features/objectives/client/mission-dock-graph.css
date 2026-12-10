@@ -267,17 +267,16 @@
   z-index: 6;
 }
 
+.objectives-mission-dock-node.is-active {
+  box-shadow: inset 0 0 0 100vmax var(--wash-selected), var(--shadow-soft);
+  opacity: 1;
+  z-index: 6;
+}
+
 .objectives-mission-dock-node:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
   z-index: 7;
-}
-
-.objectives-mission-dock-node.is-active {
-  border-color: var(--flow-accent);
-  box-shadow: 0 0 0 2px var(--flow-accent-glow), var(--shadow-soft);
-  opacity: 1;
-  z-index: 6;
 }
 
 .objectives-mission-dock-node[data-exiting="true"] {
