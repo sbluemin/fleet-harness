@@ -836,7 +836,8 @@ describe("WSL console manager", () => {
     const registryFile = path.join(root, "wsl-consoles.json");
     let distroRunning = false;
     let toolsInstalled = false;
-    let runtimeInstalled = false;
+    let nodeInstalled = false;
+    let consoleInstalled = false;
     const scripts: string[] = [];
 
     const host: WslHost = {
@@ -850,7 +851,7 @@ describe("WSL console manager", () => {
           return { code: 0, stdout: `user=me\nuid=1000\nhome=/home/me\nmachine=aarch64\n${missing}slots=\n`, stderr: "" };
         }
         if (script.includes("echo node=")) {
-          const rt = runtimeInstalled ? "node=v22.0.0\nconsole=1\nconsole_version=1.339.0\n" : "node=\nconsole_version=\n";
+          const rt = `${nodeInstalled ? "node=v22.0.0\n" : "node=\n"}${consoleInstalled ? "console=1\nconsole_version=1.339.0\n" : "console_version=\n"}`;
           const missing = toolsInstalled ? "" : "tool=make\ntool=g++\n";
           return { code: 0, stdout: `${rt}${missing}`, stderr: "" };
         }
@@ -909,8 +910,24 @@ describe("WSL console manager", () => {
         missingTools: [],
       });
 
-      // Once runtime is confirmed installed, missingTools clears to null.
-      runtimeInstalled = true;
+      // Once the Console package is present, build tools are not required even if Node still needs repair.
+      toolsInstalled = false;
+      consoleInstalled = true;
+      nodeInstalled = false;
+      await expect(reloaded.checkTools(record.id)).resolves.toEqual([]);
+      const [consoleOnlyView] = await reloaded.list();
+      expect(consoleOnlyView?.missingTools).toBeNull();
+
+      // Inspecting a distro with Console installed but Node missing does not cache missingTools on the record.
+      const inspectedNodeRepair = await reloaded.inspect("Ubuntu");
+      expect(inspectedNodeRepair.runtime).toBe("missing");
+      const nodeRepairManager = makeManager();
+      await nodeRepairManager.inspect("Ubuntu");
+      const addedNodeRepair = nodeRepairManager.add("Ubuntu");
+      expect(addedNodeRepair.missingTools).toBeUndefined();
+
+      // Once both Node and Console are installed, missingTools remains null.
+      nodeInstalled = true;
       await expect(reloaded.checkTools(record.id)).resolves.toEqual([]);
       const [readyView] = await reloaded.list();
       expect(readyView?.missingTools).toBeNull();

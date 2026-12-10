@@ -283,7 +283,8 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     const baseRecord: WslConsoleRecord = { id: randomUUID(), distro, user, uid, home, arch };
     const runtime = await this.runtime(baseRecord);
     const runtimeReady = runtime.node && runtime.console;
-    const record: WslConsoleRecord = runtimeReady ? baseRecord : { ...baseRecord, missingTools };
+    // Build tools are only needed to install the Console package; Node-only repair unpacks a prebuilt archive.
+    const record: WslConsoleRecord = runtime.console ? baseRecord : { ...baseRecord, missingTools };
     this.inspections.set(distro, record);
     // Consoles already in the standard slots of this distribution, by who manages them.
     const ranked: WslInspection["existing"][] = [];
@@ -331,7 +332,7 @@ echo slots=$(ls -d /tmp/fleet-console-*-stable 2>/dev/null | tr '\\n' ' ')
     if (this.busy.has(record.id)) throw new Error("wsl_console_busy");
     const present = await this.runtime(record);
     if (!present.ok) throw new Error("wsl_check_tools_failed");
-    if (present.node && present.console) {
+    if (present.console) {
       this.setMissingTools(record.id, undefined, false);
       if (this.failures.get(record.id) === "build-tools") this.failures.delete(record.id);
       this.options.onChange?.();
