@@ -886,6 +886,18 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .conversation-composer-top.is-unified > .conversation-composer-top-content,
 .conversation-composer-top-end > .conversation-composer-top-content,
 .group-composer-top.is-unified .conversation-composer-top-content { height: 36px; overflow-y: hidden; scrollbar-width: none; }
+/* 결정 대기 중인 데스크톱 대화 — 가운데 칸에 진행 줄 대신 결정 묶음(결정 줄과 그 위로 펼친 상세)이 선다(GroupConversation `decision`).
+   칸 폭은 결정 줄이 정한다: 짧으면 내용 폭만큼 줄 한가운데에 서고, 길면 설정 칩과 쿼터 링 사이를 다 쓰고 제목부터 줄인다. 펼친 상세는
+   칸 폭에 보태지 않고 결정 줄 한가운데를 축으로 그 위에 선다(모양은 commodore.css). 묶음이 위로 자라도 양끝 칸은 줄 바닥, 결정 줄과
+   같은 36px 높이에 남는다. 대화 칸이 좁아 설정·결정 줄·쿼터가 한 줄에 들지 않으면 결정 묶음이 그 위 한 줄을 다 쓴다. */
+.group-chat-decision { display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 100%; }
+.conversation-composer-top.has-start > :is(.conversation-composer-top-start, .conversation-composer-top-end) { align-self: end; min-height: 36px; }
+.conversation-composer-top.has-decision:not(.has-start) > .group-chat-decision { margin-inline: auto; }
+@container group-chat (max-width: 720px) {
+  .conversation-composer-top.has-start.has-decision { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .conversation-composer-top.has-start.has-decision > .conversation-composer-top-center { grid-column: 1 / -1; grid-row: 1; justify-self: stretch; justify-content: center; }
+  .conversation-composer-top.has-start.has-decision > :is(.conversation-composer-top-start, .conversation-composer-top-end) { grid-row: 2; }
+}
 
 /* 제안 줄 — 입력창 바로 위 한 줄. 보드가 고른 지금 할 일이 칩으로 선다(받는 이 칩과 같은 알약 문법). 할 일이 없으면 서지 않는다. */
 .group-composer-suggest {

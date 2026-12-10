@@ -11,6 +11,7 @@ import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.j
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { captureElementScrollSnapshot, getServerScrollMemory, restoreElementScrollSnapshot, type ScrollSnapshot } from "../../../../../../core/client/src/runtime/scroll-memory.js";
 import { ComposerTopEntries } from "../composer-top-entries.js";
+import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
@@ -102,9 +103,9 @@ export interface GroupConversationProps {
   readonly composer?: React.ReactNode;
   /** 쓰기 가능한 사령관·그룹 대화에서만 진행 줄을 입력창 위 한 줄로 세운다. */
   readonly inlineWorking?: boolean;
-  /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. 결정 대기 중에도 남는다(진행 줄은 서지 않는다). */
+  /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
   readonly composerTopEntries?: boolean;
-  /** 입력창 위 줄 왼쪽 끝에 세울 표면 소유 내용(사령관 설정 칩). 있으면 진행 줄이 그 줄 가운데로 간다. 결정 대기 중에도 남는다. */
+  /** 입력창 위 줄 왼쪽 끝에 세울 표면 소유 내용(사령관 설정 칩). 있으면 진행 줄이 그 줄 가운데로 간다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
   readonly composerLead?: React.ReactNode;
   /** 기록된 목표는 같은 진행 노드를 입력창의 제안·요약 줄 안에 세운다. 주지 않으면 기존 독 흐름이다. */
   readonly renderComposerWithWorking?: (working: React.ReactNode) => React.ReactNode;
@@ -124,7 +125,12 @@ export interface GroupConversationProps {
   readonly fold?: boolean;
   /** 대화 칸 위에 떠 있는 것(공유 화면 미리보기). 이 칸(`.group-chat`)이 배치의 부모다. */
   readonly overlay?: React.ReactNode;
-  /** 독 안의 결정 한 줄 — 대기 결정이 있으면 한 줄이 입력창 위 요약 줄 자리에 서고, 펼친 내용은 그 위에 선다. 독이 그만큼 자라 대화가 따라간다. */
+  /**
+   * 독 안의 결정 한 줄 — 대기 결정이 있으면 한 줄이 입력창 위 줄에 서고, 펼친 내용은 그 위에 선다. 독이 그만큼 자라 대화가 따라간다.
+   * 데스크톱에서 입력창 위 줄(설정 | 진행 | 요약)이 서는 대화는 결정 줄이 진행 줄 대신 그 줄 가운데 칸을 쓰고, 펼친 내용은 결정 줄에서
+   * 꼬리표처럼 이어져 그 위로 열린다 — 설정과 요약은 제자리에 남아 결정 줄이 따로 한 줄을 더 쓰지 않는다. 폰과 그 줄이 없는 대화는
+   * 지금처럼 결정 줄이 독의 한 줄로 서고, 펼친 내용은 그 위 독 흐름에 선다.
+   */
   readonly decision?: { readonly line: React.ReactNode; readonly card: React.ReactNode } | null;
   /** 컴퓨터를 지금 조작하는 참여자 — 진행 줄의 그 사람 뒤에 「· 컴퓨터 사용」 꼬리가 붙는다. */
   readonly computerActor?: string | null;
@@ -1082,6 +1088,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const renderedComposer = composer;
   const inlineWorking = Boolean(renderComposerWithWorking || (inlineWorkingRow && renderedComposer));
   const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} commodoreActivity={commodoreActivity} />;
+  // 데스크톱 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
+  // 설정 칩·쿼터 링이 다시 그려지지 않는다. 폰은 이 줄에 설정·요약이 없어 지금처럼 결정 줄이 독의 한 줄이다.
+  const dockLayout = useViewMode().effective;
+  const decisionInTop = decision !== null && !renderComposerWithWorking && inlineWorking && dockLayout !== "mobile";
 
   const renderItemAt = (index: number): React.ReactNode => {
     const item = items[index]!;
@@ -1359,10 +1369,14 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           exitFindExpanded(logRef.current);
         }}
       >
-        {decision?.card}
-        {decision?.line}
+        {decision && !decisionInTop ? decision.card : null}
+        {decision && !decisionInTop ? decision.line : null}
         {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
-          {decision ? <ComposerTopEntries start={composerLead} omitEntries={!(inlineWorking && composerTopEntries)} /> : inlineWorking ? <ComposerTopEntries leading={workingLine} start={composerLead} omitEntries={!composerTopEntries} /> : workingLine}
+          {decision && !decisionInTop
+            ? <ComposerTopEntries start={composerLead} omitEntries={!(inlineWorking && composerTopEntries)} />
+            : inlineWorking
+              ? <ComposerTopEntries leading={decision ? <div className="group-chat-decision">{decision.card}{decision.line}</div> : workingLine} start={composerLead} omitEntries={!composerTopEntries} decision={decision !== null} />
+              : workingLine}
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
           {renderedComposer ? <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>{renderedComposer}</div> : null}
         </>}
