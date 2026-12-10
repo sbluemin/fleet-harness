@@ -438,7 +438,8 @@
 .approval-diff-body { color: var(--text-secondary); overflow-wrap: anywhere; }
 .approval-diff-line.is-after .approval-diff-body { color: var(--text-primary); }
 .approval-diff del { color: var(--text-tertiary); text-decoration-color: var(--coral); text-decoration-thickness: 1.5px; }
-.approval-diff ins { text-decoration: underline; text-decoration-color: var(--positive); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+/* 더한 낱말은 밑줄 대신 연한 초록 면으로 짚는다 — 여러 줄 문장에 굵은 밑줄이 깔리면 읽기가 피곤하다. */
+.approval-diff ins { text-decoration: none; background: color-mix(in oklch, var(--positive) 14%, transparent); border-radius: var(--radius-xs); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .approval-none { color: var(--text-tertiary); }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .approval-action-btns { display: inline-flex; gap: 8px; margin-left: auto; flex: none; }
