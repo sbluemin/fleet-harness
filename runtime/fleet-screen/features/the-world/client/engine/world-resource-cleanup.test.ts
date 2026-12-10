@@ -824,11 +824,11 @@ describe("the-world engine resource cleanup", () => {
         ],
       },
     ];
-    // Include one anchor inside the brook channel (x=0, z=brookProfile(0).centerZ) to confirm exclusion
+    // Include one pole inside the brook channel (x=0, z=brookProfile(0).centerZ) to confirm exclusion
     const brookCenterZ = brookProfile(0).centerZ;
     decor.syncLayout(villages, [
-      new Vector3(0, 0.68, brookCenterZ),
-      new Vector3(-16, 0.68, -16),
+      { x: 0, z: brookCenterZ, yaw: 0 },
+      { x: -16, z: -16, yaw: 0.4 },
     ]);
 
     expect(decor.group.visible).toBe(false);

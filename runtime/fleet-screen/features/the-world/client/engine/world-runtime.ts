@@ -4525,7 +4525,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
         })),
       );
       skyLighting.setStreetlampAnchors(meadow.streetlampAnchors);
-      christmasDecor.syncLayout(snapshot.villages, meadow.streetlampAnchors);
+      christmasDecor.syncLayout(snapshot.villages, meadow.streetlampPoles);
       skyLighting.setWarmGlowAnchors(
         meadow.lampGroundAnchors,
         meadow.campfireGroundAnchors,

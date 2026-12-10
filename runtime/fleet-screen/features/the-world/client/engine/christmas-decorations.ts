@@ -4,7 +4,6 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Scene,
-  type Vector3,
 } from "three";
 
 import {
@@ -23,6 +22,7 @@ import {
   type InstancedBucketBuilder,
 } from "./instanced-buckets.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
+import type { StreetlampPoleAnchor } from "./meadow-scene.js";
 
 /**
  * 「더 월드」 크리스마스 시즌 장식 3D 모듈 (눈 날씨 전용 · 단일 InstancedBucketBuilder 배칭).
@@ -48,7 +48,7 @@ export interface ChristmasDecorationsHandle {
   readonly group: Group;
   syncLayout(
     villages: readonly WorldVillageSpec[],
-    streetlampAnchors: readonly Vector3[],
+    streetlampPoles: readonly StreetlampPoleAnchor[],
   ): void;
   setWeather(mode: WorldWeatherMode): void;
   update(elapsed: number, nightFactor: number): void;
@@ -110,14 +110,6 @@ const SCARF_PALETTE = [
   0xd98a26,
   0x9d42a8,
 ] as const;
-
-/** 중앙 광장 대표 가로등 4기 고정 좌표 (`meadow-scene.ts`와 일치). */
-const PLAZA_STREETLAMP_POLES: readonly (readonly [number, number, number])[] = [
-  [-6.2, -5.8, 0.4],
-  [5.8, -6.4, -0.4],
-  [8.6, 5.2, -0.8],
-  [-9.2, 5.8, 0.8],
-];
 
 /** 중앙 광장 기존 고정 구조물·화단·덤불 회피 목록 (광장 장식 비간섭 보장). */
 const PLAZA_OBSTACLES: readonly { readonly x: number; readonly z: number; readonly r: number }[] = [
@@ -283,7 +275,7 @@ export function createChristmasDecorations(
 
   function syncLayout(
     villages: readonly WorldVillageSpec[],
-    streetlampAnchors: readonly Vector3[],
+    streetlampPoles: readonly StreetlampPoleAnchor[],
   ): void {
     if (disposed) return;
 
@@ -297,9 +289,9 @@ export function createChristmasDecorations(
           + "]",
       )
       .join("|");
-    const lampSig = `${streetlampAnchors.length}:${streetlampAnchors
+    const lampSig = `${streetlampPoles.length}:${streetlampPoles
       .slice(0, 12)
-      .map((a) => `${a.x.toFixed(1)},${a.z.toFixed(1)}`)
+      .map((p) => `${p.x.toFixed(1)},${p.z.toFixed(1)},${p.yaw.toFixed(2)}`)
       .join(";")}`;
     const sig = `${villageSig}||${lampSig}`;
     if (sig === lastLayoutSig && compiledGroup) return;
@@ -923,12 +915,6 @@ export function createChristmasDecorations(
       }
     }
 
-    // 1f. 광장 가로등 4기 나선형 전구 + 리본 장식
-    for (let i = 0; i < PLAZA_STREETLAMP_POLES.length; i += 1) {
-      const [lx, lz, yaw] = PLAZA_STREETLAMP_POLES[i]!;
-      addStreetlampFestiveLights(lx, lz, yaw, 200 + i * 7, true);
-    }
-
     // ─── 2. 사령관 마을들 (Commodore Villages) ──────────────────────────────────────
     for (let vi = 0; vi < villages.length; vi += 1) {
       const v = villages[vi]!;
@@ -1064,27 +1050,21 @@ export function createChristmasDecorations(
       }
     }
 
-    // ─── 3. 오솔길·마을 가로등 전구 + 길가 눈사람·선물 ──────────────────────────────
+    // ─── 3. 광장·오솔길·마을 가로등 기둥 전구 + 길가 눈사람·선물 ──────────────────────
     let roadsideDecorCount = 0;
-    for (let li = 0; li < streetlampAnchors.length; li += 1) {
-      const anchor = streetlampAnchors[li]!;
-      if (!isSafeLandSpot(anchor.x, anchor.z, 1.8)) continue;
-      const gy = getGroundHeight(anchor.x, anchor.z);
-      // 시계탑·모닥불 랜드마크 앵커(y가 gy+1.0 이상)는 제외하고 실제 가로등(gy+0.18 근방)만 장식
-      if (Math.abs(anchor.y - gy) > 0.55) continue;
-      // 이미 정밀 좌표로 장식한 중앙 광장 가로등 4기 중복 제외
-      if (PLAZA_STREETLAMP_POLES.some(([px, pz]) => Math.hypot(anchor.x - px, anchor.z - pz) < 1.5)) {
-        continue;
-      }
+    for (let li = 0; li < streetlampPoles.length; li += 1) {
+      const pole = streetlampPoles[li]!;
+      if (!isSafeLandSpot(pole.x, pole.z, 1.8)) continue;
 
       const seed = 700 + li * 11;
-      addStreetlampFestiveLights(anchor.x, anchor.z, hash2(anchor.x, anchor.z) * Math.PI * 2, seed, false);
+      const isPlazaPole = Math.hypot(pole.x, pole.z) <= 13.5;
+      addStreetlampFestiveLights(pole.x, pole.z, pole.yaw, seed, isPlazaPole);
 
       // 일부 오솔길 가로등 발치에 길가 눈사람·선물 소품을 흩뿌려 이동 경로에도 크리스마스 분위기 연출
-      if (roadsideDecorCount < 16 && Math.hypot(anchor.x, anchor.z) > 15.5) {
-        const offsetAng = hash2(anchor.x * 1.7, anchor.z * 1.3) * Math.PI * 2;
-        const rx = anchor.x + Math.cos(offsetAng) * 1.15;
-        const rz = anchor.z + Math.sin(offsetAng) * 1.15;
+      if (roadsideDecorCount < 16 && Math.hypot(pole.x, pole.z) > 15.5) {
+        const offsetAng = hash2(pole.x * 1.7, pole.z * 1.3) * Math.PI * 2;
+        const rx = pole.x + Math.cos(offsetAng) * 1.15;
+        const rz = pole.z + Math.sin(offsetAng) * 1.15;
         const clearOfVillages = !villages.some((v) => Math.hypot(rx - v.x, rz - v.z) < v.radius + 1.0);
         if (
           clearOfVillages
