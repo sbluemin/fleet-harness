@@ -1119,14 +1119,14 @@
 
 @media (hover: hover) {
   .command-board-card:hover .command-board-card-owner {
-    max-width: calc(100% - 110px);
+    max-width: calc(100% - 126px);
   }
 }
 
 .command-board-card:has(.command-board-card-title:focus-visible) .command-board-card-owner,
 .command-board-card.is-menu-open .command-board-card-owner,
 .command-board-card:has(.command-board-card-actions:focus-within) .command-board-card-owner {
-  max-width: calc(100% - 110px);
+  max-width: calc(100% - 126px);
 }
 
 @media (hover: none) {
