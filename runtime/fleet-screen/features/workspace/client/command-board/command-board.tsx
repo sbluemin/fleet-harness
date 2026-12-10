@@ -1,12 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
-import { usePopupDismiss, usePopupFocus } from "@fleet-console/ui/popup-layer";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
-import { SettingsSectionEscape } from "../../../settings/client/settings-door.js";
+import { getSettingsModalSnapshot, openConsoleArchive } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
-import type { ArchiveContentDeps } from "../archive/archive-sheet.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
@@ -51,7 +50,6 @@ import {
 } from "./command-board-data.js";
 import {
   clearCommandBoardFilters,
-  closeCommandBoard,
   enterConversationFromCommandBoard,
   setCommandBoardOnlyAttention,
   setCommandBoardOnlyDue,
@@ -65,10 +63,6 @@ import {
   useCommandBoardState,
 } from "./command-board-store.js";
 import "./command-board.css";
-
-const LazyArchiveContent = lazy(() =>
-  import("../archive/archive-sheet.js").then((mod) => ({ default: mod.ArchiveContent })),
-);
 
 export const CommandBoardGlyph = ({ size = 15 }: { readonly size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -527,7 +521,6 @@ export function CommandBoardStage() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterCommodoreQuery, setFilterCommodoreQuery] = useState("");
   const [doneMenuOpen, setDoneMenuOpen] = useState(false);
-  const [archiveOpen, setArchiveOpen] = useState(false);
 
   const [triageMode, setTriageMode] = useState<"list" | "packet">("list");
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
@@ -560,7 +553,6 @@ export function CommandBoardStage() {
 
   const filterMotion = usePresenceMotion(filterOpen);
   const doneMenuMotion = usePresenceMotion(doneMenuOpen);
-  const archiveMotion = usePresenceMotion(archiveOpen);
   const packetMotion = usePresenceMotion(store.viewMode === "triage" && triageMode === "packet", PACKET_EXIT_MOTION_MS);
   const toastMotion = usePresenceMotion(toast !== null);
   const activeToast = toast ?? renderedToast;
@@ -576,27 +568,11 @@ export function CommandBoardStage() {
   const inspectorModalRef = useRef<HTMLDivElement | null>(null);
   const moveInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpenedCardTriggerRef = useRef<HTMLElement | null>(null);
-  const archiveDrawerRef = useRef<HTMLDivElement | null>(null);
-  const archiveCloseRef = useRef<HTMLButtonElement | null>(null);
-  const archiveEscapeRef = useRef<(() => boolean) | null>(null);
-  const lastArchiveTriggerRef = useRef<HTMLElement | null>(null);
 
-  const closeArchiveDrawer = useCallback((restoreFocus = false) => {
-    setArchiveOpen(false);
-    if (restoreFocus && lastArchiveTriggerRef.current?.isConnected) {
-      lastArchiveTriggerRef.current.focus();
-    }
-  }, []);
-
-  const openArchiveDrawer = useCallback((trigger: HTMLElement | null = null) => {
-    lastArchiveTriggerRef.current = trigger;
+  const openArchive = useCallback(() => {
     setDoneMenuOpen(false);
     setFilterOpen(false);
-    setCommandBoardSelectedCardId(null);
-    setPendingMove(null);
-    setPersonHoldMove(null);
-    setQuickInstructCardId(null);
-    setArchiveOpen(true);
+    openConsoleArchive();
   }, []);
 
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
@@ -670,31 +646,6 @@ export function CommandBoardStage() {
     dismissOnEscape: true,
     onDismiss: () => setPersonHoldMove(null),
   });
-  usePopupDismiss({
-    open: archiveOpen,
-    layerId: "command-board-archive",
-    surfaceRef: archiveDrawerRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: (reason) => {
-      if (reason === "escape" && archiveEscapeRef.current?.()) return;
-      closeArchiveDrawer(reason === "escape");
-    },
-  });
-  usePopupFocus({
-    open: archiveOpen,
-    layerId: "command-board-archive",
-    containerRef: archiveDrawerRef,
-    autoFocus: false,
-    trapTab: true,
-    restoreFocus: false,
-  });
-
-  useEffect(() => {
-    if (!archiveOpen) return;
-    const raf = requestAnimationFrame(() => archiveCloseRef.current?.focus());
-    return () => cancelAnimationFrame(raf);
-  }, [archiveOpen]);
 
   const triggerCardSettle = useCallback((cardId: string) => {
     const existing = settleTimersRef.current.get(cardId);
@@ -763,13 +714,6 @@ export function CommandBoardStage() {
     if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
   }, []);
 
-  const archiveDeps = useMemo<ArchiveContentDeps>(() => ({
-    commodores: board.commodores.map((comm) => ({
-      commodoreId: comm.id,
-      label: comm.name,
-      theaters: comm.summary?.theaters ?? [],
-    })),
-  }), [board.commodores]);
   // 바깥 클릭으로 필터 팝오버 · 완료 열 메뉴 닫기
   useEffect(() => {
     if (!filterOpen && !doneMenuOpen) return;
@@ -805,7 +749,7 @@ export function CommandBoardStage() {
       if (event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         const active = document.activeElement;
         if (active instanceof HTMLElement && (active.matches("input, textarea, select") || active.isContentEditable)) return;
-        if (modal !== null || pendingMove !== null || personHoldMove !== null || selectedCard !== null || archiveOpen) return;
+        if (modal !== null || pendingMove !== null || personHoldMove !== null || selectedCard !== null || getSettingsModalSnapshot().open) return;
         event.preventDefault();
         setCommandBoardSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -813,7 +757,7 @@ export function CommandBoardStage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [archiveOpen, modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
+  }, [modal, pendingMove, personHoldMove, quickAddOpen, searchOpen, searchQuery, selectedCard]);
 
   const filterItems = useCallback((ignoreCommodoreFilter: boolean): readonly CommandBoardCardItem[] => {
     const q = searchQuery.trim().toLowerCase();
@@ -886,7 +830,6 @@ export function CommandBoardStage() {
   }, []);
   const openDecisionPacketFor = useCallback((objectiveId: string | null = null) => {
     setCommandBoardSelectedCardId(null);
-    setArchiveOpen(false);
     setPendingMove(null);
     setMoveBarError(null);
     setPersonHoldMove(null);
@@ -1477,10 +1420,9 @@ export function CommandBoardStage() {
 
             <button
               type="button"
-              className={`command-board-filter-trigger${archiveOpen ? " is-active" : ""}`}
+              className="command-board-filter-trigger"
               aria-haspopup="dialog"
-              aria-expanded={archiveOpen}
-              onClick={(event) => openArchiveDrawer(event.currentTarget)}
+              onClick={openArchive}
             >
               <ArchiveGlyph />
               <span>{archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}</span>
@@ -1633,9 +1575,7 @@ export function CommandBoardStage() {
                                       type="button"
                                       role="menuitem"
                                       className="command-board-menu-item"
-                                      onClick={() => {
-                                        openArchiveDrawer(doneMenuAnchorRef.current?.querySelector("button") ?? null);
-                                      }}
+                                      onClick={openArchive}
                                     >
                                       {archive.total > 0 ? t("commandBoard.done.openArchive", { n: archive.total }) : t("commandBoard.done.openArchiveEmpty")}
                                     </button>
@@ -2185,59 +2125,6 @@ export function CommandBoardStage() {
                   )}
                 />
               </div>
-            </div>
-          ) : null}
-
-          {/* 보드 위 보관함 슬라이드오버 (기존 ArchiveContent 재사용) */}
-          {archiveMotion.mounted ? (
-            <div
-              className={`command-board-archive-scrim${archiveMotion.closing ? " is-closing" : ""}`}
-              data-motion-state={archiveMotion.motionState}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) closeArchiveDrawer(false);
-              }}
-            >
-              <aside
-                ref={archiveDrawerRef}
-                className={`command-board-archive-drawer${archiveMotion.closing ? " is-closing" : ""}`}
-                data-motion-state={archiveMotion.motionState}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="command-board-archive-title"
-                onAnimationEnd={(event) => {
-                  if (archiveMotion.closing && event.target === event.currentTarget) archiveMotion.finishClosing();
-                }}
-              >
-                <header className="command-board-archive-head">
-                  <h2 id="command-board-archive-title" className="command-board-archive-title">
-                    {t("archive.title")}
-                  </h2>
-                  <button
-                    ref={archiveCloseRef}
-                    type="button"
-                    className="command-board-icon-btn is-compact"
-                    aria-label={t("common.close")}
-                    title={t("common.close")}
-                    onClick={() => closeArchiveDrawer(false)}
-                  >
-                    <CloseGlyph />
-                  </button>
-                </header>
-                <div className="command-board-archive-content">
-                  <SettingsSectionEscape.Provider value={archiveEscapeRef}>
-                    <Suspense fallback={null}>
-                      <LazyArchiveContent
-                        key={activeServer?.id}
-                        deps={archiveDeps}
-                        onClose={() => {
-                          closeArchiveDrawer(false);
-                          closeCommandBoard();
-                        }}
-                      />
-                    </Suspense>
-                  </SettingsSectionEscape.Provider>
-                </div>
-              </aside>
             </div>
           ) : null}
         </>
