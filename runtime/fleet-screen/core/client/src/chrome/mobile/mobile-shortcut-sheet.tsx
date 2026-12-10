@@ -9,11 +9,14 @@ import { useMobileAttentionRows } from "./mobile-attention.js";
 import { featuredDestinationBinding, isChipDestination, mobileHomeCommodoreId, renderEntryIcon, useMobileDestinationBindings, useMobileDestinationTrailing } from "./mobile-destinations.js";
 import { MobileIcon, type MobileIconName } from "./mobile-icons.js";
 import { MobileSheet } from "./mobile-sheet.js";
+import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { KeyedAvatar, useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
+import { openCommodoreMobile } from "../../../../../features/commodore/client/commodore-state.js";
 import { openMobileSettings } from "./mobile-settings-page.js";
-import { runAfterSheetRelease, openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileReturnDestination } from "./mobile-store.js";
+import { runAfterSheetRelease, openMobilePluginDestination, pushMobileSheet, setMobileDestination, setMobileListTheater, setMobileReturnDestination } from "./mobile-store.js";
 import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
-import { commodoreSectionLabel, readMobileCommodoreId, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
-import { openMobileHomeCommodore } from "./mobile-consoles.js";
+import { commodoreSectionLabel, readMobileCommodoreId, selectMobileCommodore, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 
 export function openMobileDrawer(): void {
   pushMobileSheet({ kind: "drawer" });
@@ -42,12 +45,21 @@ interface ShortcutRow {
   readonly run: () => void;
 }
 
+function openDrawerCommodore(commodore: ConsoleCommodoreSummary): void {
+  setMobileReturnDestination(null);
+  selectMobileCommodore(commodore.commodoreId);
+  const home = commodore.theaters.find((theater) => theater.status === "available")?.theaterId ?? null;
+  setMobileListTheater(home ? { commodoreId: commodore.commodoreId, theaterId: home } : null);
+  openCommodoreMobile("log", commodore.commodoreId);
+}
+
 /** 왼쪽 탐색 서랍은 실제 사령관 명부와 현재 사용 가능한 목적지를 쓴다. 시트 호스트가 초점과 뒤로를 소유한다. */
 export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void }) {
   const t = useT();
   const locale = useConsoleLocale();
   const attention = useMobileAttentionRows();
   const commodores = useCommodoreList();
+  useAvatarClaims();
   const bindings = useRailEntries();
   const shown = useMobileDestinationBindings(bindings, mobileHomeCommodoreId());
   const trailing = useMobileDestinationTrailing(bindings, mobileHomeCommodoreId());
@@ -76,7 +88,7 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
         <button type="button" onClick={() => runAfterSheetRelease(() => setMobileDestination({ kind: "plugins" }))}><MobileIcon name="grid" />{t("mobile.list.more")}</button>
       </div>
       {commodores.length > 0 && <section className="mobile-drawer-section"><h2>{t("mobile.search.kind.commodore")}</h2>
-        {commodores.map((item) => <button type="button" className="mobile-drawer-commodore" key={item.commodoreId} onClick={() => runAfterSheetRelease(() => openMobileHomeCommodore(item))}><MobileIcon name="chat" size={18} /><span>{commodoreSectionLabel(item, t("sidebar.commodore.fallback"))}</span></button>)}
+        {commodores.map((item) => <button type="button" className="mobile-drawer-commodore" key={item.commodoreId} onClick={() => runAfterSheetRelease(() => openDrawerCommodore(item))}><KeyedAvatar avatarKey={commodoreAvatarKey(item.commodoreId)} role="commodore" state="idle" size={26} label="" decorative /><span>{commodoreSectionLabel(item, t("sidebar.commodore.fallback"))}</span></button>)}
       </section>}
       <h2>{t("mobile.list.shortcutsAria")}</h2>
       {rows.map((row) => (
