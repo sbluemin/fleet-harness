@@ -330,7 +330,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    // 도구 제한 해제는 세션을 여는 순간의 값이다 — 바뀌면 감독자가 다음 턴부터 새 세션으로 교대한다.
+    // 도구 제한 해제는 세션을 여는 순간의 값이다 — 도구 목록과 지침을 함께 고르고, 바뀌면 감독자가 다음 턴부터 새 세션으로 교대한다.
     const unrestrictedTools = options.store.read(options.commodoreId)?.unrestrictedTools === true;
     const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
@@ -368,7 +368,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       sessionName: `commodore-${(options.store.read(options.commodoreId)?.alias ?? "commodore").normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "-").slice(0, 20) || "theater"}-${options.commodoreId.slice(0, 12)}`,
       callerSessionId: `commodore:${options.commodoreId}`,
       ...(options.coordinates.effort ? { effort: options.coordinates.effort } : {}),
-      systemPrompt: commodoreSystemPrompt(options.theaterLabel, options.language, { commodoreId: options.commodoreId, alias: options.store.read(options.commodoreId)?.alias }),
+      systemPrompt: commodoreSystemPrompt(options.theaterLabel, options.language, { commodoreId: options.commodoreId, alias: options.store.read(options.commodoreId)?.alias }, unrestrictedTools),
       // 사령관은 fleet-memory를 쓴다. SDK 자동 메모리는 지휘관 설정과 무관하게 항상 끈다.
       autoMemoryEnabled: false,
       continuation: "conversation",
