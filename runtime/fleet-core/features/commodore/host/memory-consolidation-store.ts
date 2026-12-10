@@ -42,9 +42,15 @@ import { maskSensitiveInfo } from "./session.js";
  */
 
 export const MEMORY_CONSOLIDATION_MAX_CANDIDATES = MAX_MEMORY_ENTRIES;
-export const MEMORY_CONSOLIDATION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
-export const MEMORY_CONSOLIDATION_DIRTY_THRESHOLD = 5;
-export const MEMORY_CONSOLIDATION_RETRY_DELAY_MS = 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_MIN_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_BURST_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
+export const MEMORY_CONSOLIDATION_DIRTY_THRESHOLD = 10;
+export const MEMORY_CONSOLIDATION_STALE_THRESHOLD = 10;
+export const MEMORY_CONSOLIDATION_BURST_DIRTY_THRESHOLD = 20;
+export const MEMORY_CONSOLIDATION_BURST_ADDED_THRESHOLD = 15;
+export const MEMORY_CONSOLIDATION_PRESSURE_ENTRIES = 160;
+export const MEMORY_CONSOLIDATION_PRESSURE_THRESHOLD = 5;
+export const MEMORY_CONSOLIDATION_RETRY_DELAY_MS = 6 * 60 * 60 * 1000;
 export const MEMORY_RECHECK_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 export const MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT = 4_000;
 export const MEMORY_CONSOLIDATION_MAX_FAILURE_DETAIL = 1_000;
@@ -182,6 +188,7 @@ export interface MemoryConsolidationInspection {
   readonly baselineAt: number;
   readonly pendingChangedRefs: readonly string[];
   readonly pendingChangedCount: number;
+  readonly pendingAddedCount: number;
   readonly staleRecheckCount: number;
   readonly candidates: readonly MemoryConsolidationCandidate[];
   readonly totalEligibleCount: number;
@@ -297,6 +304,7 @@ export interface CommodoreMemoryConsolidationOptions {
 interface PendingNormalChange {
   readonly firstChangedAt: number;
   readonly lastChangedAt: number;
+  readonly firstChange?: "save" | "update" | "delete";
   readonly lastChange: "save" | "update" | "delete";
 }
 
@@ -616,8 +624,13 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const state = readState(commodoreId, true);
     const existing = state.pendingChanges[normalized];
     const nextPending: PendingNormalChange = existing
-      ? { firstChangedAt: existing.firstChangedAt, lastChangedAt: at, lastChange: change }
-      : { firstChangedAt: at, lastChangedAt: at, lastChange: change };
+      ? {
+          firstChangedAt: existing.firstChangedAt,
+          lastChangedAt: at,
+          firstChange: existing.firstChange ?? existing.lastChange,
+          lastChange: change,
+        }
+      : { firstChangedAt: at, lastChangedAt: at, firstChange: change, lastChange: change };
     const nextRecheck = { ...state.recheckStates };
     delete nextRecheck[normalized];
     saveState(commodoreId, {
@@ -639,6 +652,9 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const state = reconcileInflightOps(commodoreId, readState(commodoreId, true)).state;
     const records = options.memory.inspectAll(commodoreId);
     const pendingChangedRefs = Object.keys(state.pendingChanges).sort();
+    const pendingAddedCount = Object.values(state.pendingChanges).filter(
+      (meta) => (meta.firstChange ?? meta.lastChange) === "save" && meta.lastChange !== "delete",
+    ).length;
 
     let staleRecheckCount = 0;
 
@@ -737,6 +753,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       baselineAt: state.baselineAt,
       pendingChangedRefs,
       pendingChangedCount: pendingChangedRefs.length,
+      pendingAddedCount,
       staleRecheckCount,
       candidates: scored.slice(0, maxCandidates).map((item) => item.candidate),
       totalEligibleCount: scored.length,

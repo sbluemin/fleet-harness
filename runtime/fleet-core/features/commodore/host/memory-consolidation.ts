@@ -14,6 +14,9 @@ import { MEMORY_CONSOLIDATION_PROMPT } from "./prompt.js";
 import { classifyFailure, maskSensitiveInfo, type CommodoreSessionCoordinates } from "./session.js";
 import type { CommodoreStore } from "./store.js";
 import {
+  CONSOLIDATION_BURST_ADDED_REFS,
+  CONSOLIDATION_BURST_CHANGED_REFS,
+  CONSOLIDATION_BURST_INTERVAL_MS,
   CONSOLIDATION_INTERVAL_MS,
   CONSOLIDATION_MAX_CANDIDATES,
   CONSOLIDATION_MAX_EVIDENCE_EXCERPT,
@@ -21,6 +24,9 @@ import {
   CONSOLIDATION_MAX_INPUT_BYTES,
   CONSOLIDATION_MAX_LEDGER_SEARCHES,
   CONSOLIDATION_MIN_CHANGED_REFS,
+  CONSOLIDATION_MIN_STALE_REFS,
+  CONSOLIDATION_PRESSURE_ENTRIES,
+  CONSOLIDATION_PRESSURE_THRESHOLD,
   CONSOLIDATION_RETRY_DELAY_MS,
   CONSOLIDATION_TIMEOUT_MS,
   type MemoryConsolidationAction,
@@ -53,12 +59,15 @@ export type ConsolidationGateDecision =
     };
 
 /**
- * 저장소 점검 결과와 현재 시각으로 정리 실행 자격을 판정한다.
+ * 저장소 점검 결과와 현재 시각으로 전체 훑기 정리 실행 자격을 판정한다.
  *
- * - 수동 요청은 24시간·5건·재시도 백오프를 무시하되 후보가 없으면 모델을 부르지 않는다.
+ * - 수동 요청은 주기·임계치·재시도 백오프를 무시하되 후보가 없으면 모델을 부르지 않는다.
  * - 초기 빈 상태(`lastSuccessAt === null && baselineAt === null`)는 자동 소급 실행을 막기 위해 fail-closed다.
- * - 첫 실패(`consecutiveFailures === 1`)는 1시간 뒤 다음 유휴 기회에 1회만 재시도한다.
- * - 재시도까지 실패(`consecutiveFailures >= 2`)하면 1시간 재시도를 반복하지 않고 다음 24시간 주기(또는 수동 요청)까지 차단한다.
+ * - 전체 훑기(약 180KB+ 입력) 비용을 고려해 기본 최소 주기는 7일(변경 10건 이상 또는 재확인 필요 stale 10건 이상)이다.
+ * - 기억 급증·다량 변경(고유 변경 20건 이상, 직전 정리 이후 신규 추가 15건 이상)이나 상한 압박(160개 이상 + 변경/stale 5건 이상)일 때만
+ *   최소 3일(72시간) 경과 후 조기 실행한다.
+ * - 첫 실패(`consecutiveFailures === 1`)는 6시간 뒤 다음 유휴 기회에 1회만 재시도한다.
+ * - 재시도까지 실패(`consecutiveFailures >= 2`)하면 새 일반 변경이 생기고 기본 7일 주기가 지난 뒤 조건을 충족할 때까지 차단한다.
  */
 export function evaluateConsolidationGate(
   inspection: MemoryConsolidationInspection,
@@ -79,23 +88,38 @@ export function evaluateConsolidationGate(
     return { eligible: true, trigger: "retry" };
   }
 
+  const pendingAddedCount = inspection.pendingAddedCount ?? 0;
+  const hasCapacityPressure = inspection.totalEligibleCount >= CONSOLIDATION_PRESSURE_ENTRIES
+    && (
+      inspection.pendingChangedCount >= CONSOLIDATION_PRESSURE_THRESHOLD
+      || inspection.staleRecheckCount >= CONSOLIDATION_PRESSURE_THRESHOLD
+    );
+  const meetsBurstThreshold = inspection.pendingChangedCount >= CONSOLIDATION_BURST_CHANGED_REFS
+    || pendingAddedCount >= CONSOLIDATION_BURST_ADDED_REFS
+    || hasCapacityPressure;
+  const meetsNormalThreshold = inspection.pendingChangedCount >= CONSOLIDATION_MIN_CHANGED_REFS
+    || pendingAddedCount >= CONSOLIDATION_MIN_CHANGED_REFS
+    || inspection.staleRecheckCount >= CONSOLIDATION_MIN_STALE_REFS
+    || hasCapacityPressure;
+
   if (inspection.consecutiveFailures >= 2) {
     if (!inspection.lastNormalChangeAt || !inspection.lastFailureAt || inspection.lastNormalChangeAt <= inspection.lastFailureAt) {
       return { eligible: false, reason: "retry_exhausted" };
     }
     if (now - inspection.lastFailureAt < CONSOLIDATION_INTERVAL_MS) return { eligible: false, reason: "retry_wait" };
+    if (!meetsNormalThreshold) return { eligible: false, reason: "below_threshold" };
   } else {
     const anchor = inspection.lastSuccessAt ?? inspection.baselineAt;
     if (anchor === null || !Number.isFinite(anchor)) return { eligible: false, reason: "no_baseline" };
-    if (now - anchor < CONSOLIDATION_INTERVAL_MS) return { eligible: false, reason: "interval_not_elapsed" };
+    const elapsed = now - anchor;
+    if (elapsed < CONSOLIDATION_BURST_INTERVAL_MS) return { eligible: false, reason: "interval_not_elapsed" };
+    if (elapsed < CONSOLIDATION_INTERVAL_MS) {
+      if (!meetsBurstThreshold) return { eligible: false, reason: "interval_not_elapsed" };
+    } else if (!meetsNormalThreshold) {
+      return { eligible: false, reason: "below_threshold" };
+    }
   }
 
-  if (
-    inspection.pendingChangedCount < CONSOLIDATION_MIN_CHANGED_REFS
-    && inspection.staleRecheckCount === 0
-  ) {
-    return { eligible: false, reason: "below_threshold" };
-  }
   if (inspection.candidates.length === 0) return { eligible: false, reason: "no_candidates" };
   return { eligible: true, trigger: "idle" };
 }

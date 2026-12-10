@@ -469,7 +469,9 @@ describe("commodore memory consolidation without protection exclusions", () => {
       branch: "lessons", topic: "공통", slug: "item-human",
       title: "Item Human", description: "d", why: "w", how: "h",
     });
-    expect(h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" }).pendingChangedCount).toBe(4);
+    const pendingCheck = h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
+    expect(pendingCheck.pendingChangedCount).toBe(4);
+    expect(pendingCheck.pendingAddedCount).toBe(4);
 
     // 2) 30일 초과 재확인 + 미확인 7일 쿨다운 + 새 근거 재노출.
     clock += MEMORY_STALE_MS + 10_000;

@@ -21,8 +21,16 @@ import {
   MEMORY_CONSOLIDATION_MAX_FAILURE_RAW_OUTPUT,
 } from "../features/commodore/host/memory-consolidation-store.js";
 import {
+  CONSOLIDATION_BURST_ADDED_REFS,
+  CONSOLIDATION_BURST_CHANGED_REFS,
+  CONSOLIDATION_BURST_INTERVAL_MS,
   CONSOLIDATION_INTERVAL_MS,
+  CONSOLIDATION_MAX_CANDIDATES,
   CONSOLIDATION_MAX_INPUT_BYTES,
+  CONSOLIDATION_MIN_CHANGED_REFS,
+  CONSOLIDATION_MIN_STALE_REFS,
+  CONSOLIDATION_PRESSURE_ENTRIES,
+  CONSOLIDATION_PRESSURE_THRESHOLD,
   CONSOLIDATION_RETRY_DELAY_MS,
   type MemoryConsolidationInspectedCandidate,
   type MemoryConsolidationInspection,
@@ -67,6 +75,7 @@ function makeInspection(overrides: Partial<MemoryConsolidationInspection> = {}):
     consecutiveFailures: 0,
     nextRetryAt: null,
     pendingChangedCount: 0,
+    pendingAddedCount: 0,
     staleRecheckCount: 0,
     candidates: [],
     ...overrides,
@@ -88,7 +97,7 @@ function streamMessages(messages: readonly ClaudeGatewayMessage[]) {
 }
 
 describe("commodore fleet-memory consolidation execution policy", () => {
-  it("enforces initial baseline, 24h/5-change/stale boundaries, and single 1h failure retry cap", () => {
+  it("enforces full-sweep 7d normal / 3d burst / growth / capacity pressure boundaries and single 6h failure retry cap", () => {
     const t0 = 10_000_000;
     const candidate: MemoryConsolidationInspectedCandidate = {
       waitingSince: t0,
@@ -103,37 +112,61 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       stale: false,
     };
 
-    // 24시간 - 1ms 미충족, 정확히 24시간 충족.
-    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 5, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS - 1))
+    // 초기 baseline 없으면 자동 실행 차단(fail-closed).
+    expect(evaluateConsolidationGate(makeInspection({ baselineAt: Number.NaN, lastSuccessAt: null, pendingChangedCount: 30, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
+      .toEqual({ eligible: false, reason: "no_baseline" });
+
+    // 3일 최소 하한 미만이면 다량 변경·증가가 있어도 차단.
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_BURST_CHANGED_REFS, pendingAddedCount: CONSOLIDATION_BURST_ADDED_REFS, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_BURST_INTERVAL_MS - 1))
       .toEqual({ eligible: false, reason: "interval_not_elapsed" });
-    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 4, staleRecheckCount: 0, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
-      .toEqual({ eligible: false, reason: "below_threshold" });
-    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 5, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
+
+    // 3일~7일 구간: 일반 임계치(변경 10건)는 7일까지 대기, 급증(변경 20건 / 신규 증가 15건 / 160개 이상+5건)만 조기 실행.
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_BURST_INTERVAL_MS))
+      .toEqual({ eligible: false, reason: "interval_not_elapsed" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_BURST_CHANGED_REFS, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_BURST_INTERVAL_MS))
       .toEqual({ eligible: true, trigger: "idle" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_BURST_ADDED_REFS, pendingAddedCount: CONSOLIDATION_BURST_ADDED_REFS, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_BURST_INTERVAL_MS))
+      .toEqual({ eligible: true, trigger: "idle" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, totalEligibleCount: CONSOLIDATION_PRESSURE_ENTRIES, pendingChangedCount: CONSOLIDATION_PRESSURE_THRESHOLD, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_BURST_INTERVAL_MS))
+      .toEqual({ eligible: true, trigger: "idle" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, totalEligibleCount: CONSOLIDATION_PRESSURE_ENTRIES - 1, pendingChangedCount: CONSOLIDATION_PRESSURE_THRESHOLD, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_BURST_INTERVAL_MS))
+      .toEqual({ eligible: false, reason: "interval_not_elapsed" });
+
+    // 기본 7일 주기: 변경 10건 미만 + stale 10건 미만(예: stale 1건만)은 전체 정리를 돌리지 않음.
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS - 1, staleRecheckCount: CONSOLIDATION_MIN_STALE_REFS - 1, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
+      .toEqual({ eligible: false, reason: "below_threshold" });
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 0, staleRecheckCount: 1, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
+      .toEqual({ eligible: false, reason: "below_threshold" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
+      .toEqual({ eligible: true, trigger: "idle" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 0, staleRecheckCount: CONSOLIDATION_MIN_STALE_REFS, candidates: [candidate] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
       .toEqual({ eligible: true, trigger: "idle" });
 
     // 후보가 없으면 자동·수동 모두 모델을 호출하지 않는다.
-    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: 5, candidates: [] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS, candidates: [] }), "auto", t0 + CONSOLIDATION_INTERVAL_MS))
       .toEqual({ eligible: false, reason: "no_candidates" });
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, candidates: [] }), "manual", t0))
       .toEqual({ eligible: false, reason: "no_candidates" });
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, candidates: [candidate] }), "manual", t0))
       .toEqual({ eligible: true, trigger: "manual" });
 
-    // 1차 실패: 1시간 - 1ms 대기, 정확히 1시간 뒤 1회 재시도 허용.
+    // 1차 실패: 6시간 - 1ms 대기, 정확히 6시간 뒤 1회 재시도 허용.
     const failedAt = t0 + CONSOLIDATION_INTERVAL_MS;
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: failedAt, consecutiveFailures: 1, nextRetryAt: failedAt + CONSOLIDATION_RETRY_DELAY_MS, candidates: [candidate] }), "auto", failedAt + CONSOLIDATION_RETRY_DELAY_MS - 1))
       .toEqual({ eligible: false, reason: "retry_wait" });
     expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: failedAt, consecutiveFailures: 1, nextRetryAt: failedAt + CONSOLIDATION_RETRY_DELAY_MS, candidates: [candidate] }), "auto", failedAt + CONSOLIDATION_RETRY_DELAY_MS))
       .toEqual({ eligible: true, trigger: "retry" });
 
-    // 2차 연속 실패(1회 재시도 소진): 1시간 뒤 다시 시도하지 않고 다음 24시간 주기까지 차단한다.
+    // 2차 연속 실패(1회 재시도 소진): 새 변경 없이는 7일 지나도 차단, 새 변경이 있어도 7일 대기 후 일반 임계치 충족 시 재개.
     const retryFailedAt = failedAt + CONSOLIDATION_RETRY_DELAY_MS;
-    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: 5, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_RETRY_DELAY_MS))
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_RETRY_DELAY_MS))
       .toEqual({ eligible: false, reason: "retry_exhausted" });
-    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: 5, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_INTERVAL_MS))
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_INTERVAL_MS))
       .toEqual({ eligible: false, reason: "retry_exhausted" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, lastNormalChangeAt: retryFailedAt + 1_000, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: CONSOLIDATION_BURST_CHANGED_REFS, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_BURST_INTERVAL_MS))
+      .toEqual({ eligible: false, reason: "retry_wait" });
+    expect(evaluateConsolidationGate(makeInspection({ lastSuccessAt: t0, lastFailureAt: retryFailedAt, lastNormalChangeAt: retryFailedAt + 1_000, consecutiveFailures: 2, nextRetryAt: null, pendingChangedCount: CONSOLIDATION_MIN_CHANGED_REFS, candidates: [candidate] }), "auto", retryFailedAt + CONSOLIDATION_INTERVAL_MS))
+      .toEqual({ eligible: true, trigger: "idle" });
   });
 
   it("validates consolidation JSON contract: accepts exact contract examples with optional wrappers/extra metadata, allows actions without evidenceIds, enforces once-per-batch refs, and blocks sources/links patches", () => {
@@ -624,11 +657,10 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(appliedPlans).toHaveLength(1);
     expect(recordedDeferred.at(-1)?.[1]).toMatchObject({ reason: "preempted", trigger: "manual" });
 
-    // 4) 실패 후 1시간 재시도 1회만 허용, 재시도도 실패하면 추가 1시간 재시도 차단
+    // 4) 실패 후 6시간 재시도 1회만 허용, 재시도도 실패하면 추가 재시도 차단
     nextIsolatedBehavior = async () => { throw new Error("upstream_error"); };
-    for (const entry of saved.slice(0, 5)) {
+    for (const entry of saved.slice(0, CONSOLIDATION_MIN_CHANGED_REFS)) {
       store.memory.update(commodoreId, entry.ref, { description: "Second check" });
-
     }
     clock += CONSOLIDATION_INTERVAL_MS;
     store.transcriptAppend(commodoreId, { kind: "message", text: "trigger failure" });
@@ -636,15 +668,16 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(recordedFailures).toHaveLength(1);
     expect(recordedFailures[0]![1].trigger).toBe("idle");
 
-    // 30분 뒤 일반 턴 -> 아직 1시간 안 지나 재시도 없음
-    clock += 30 * 60_000;
+    // 재시도 대기 시간 절반 경과 -> 아직 재시도 없음
+    const halfRetryDelay = Math.floor(CONSOLIDATION_RETRY_DELAY_MS / 2);
+    clock += halfRetryDelay;
     store.transcriptAppend(commodoreId, { kind: "message", text: "too early for retry" });
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 50);
     expect(recordedFailures).toHaveLength(1);
 
-    // 1시간 도달 뒤 일반 턴 -> 1회 재시도 실행 후 실패
-    clock += 30 * 60_000;
-    store.transcriptAppend(commodoreId, { kind: "message", text: "retry at 1h" });
+    // 6시간 도달 뒤 일반 턴 -> 1회 재시도 실행 후 실패
+    clock += CONSOLIDATION_RETRY_DELAY_MS - halfRetryDelay;
+    store.transcriptAppend(commodoreId, { kind: "message", text: "retry at 6h" });
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 50);
     expect(recordedFailures).toHaveLength(2);
     expect(recordedFailures[1]![1].trigger).toBe("retry");
@@ -765,7 +798,19 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     clock = lastSuccessAt;
     store.memoryConsolidation.applyPlan({ runId: "first-review", commodoreId: "c1", trigger: "manual", startedAt: clock, evaluatedAt: clock,
       candidates: [{ref: staleEntry.ref, version: confirmed.version}], actions: [{op: "keep_unverified", ref: staleEntry.ref, reason: "Missing evidence"}], citedEvidence: [] });
-    clock += CONSOLIDATION_INTERVAL_MS;
+    // 7일 쿨다운 안에 있는 3일차 시점에서 신규 기억 증가(15건)로 조기 유휴 정리가 열릴 때, 새 보드 근거가 staleEntry를 재노출한다.
+    for (let i = 1; i <= CONSOLIDATION_BURST_ADDED_REFS; i += 1) {
+      store.memory.save("c1", {
+        branch: "lessons",
+        topic: "recent",
+        slug: `fresh-${i}`,
+        title: `Fresh lesson ${i}`,
+        description: `Recent note ${i}`,
+        why: "Accumulated during active work",
+        how: "Review on next full sweep",
+      });
+    }
+    clock += CONSOLIDATION_BURST_INTERVAL_MS;
     const inspected = vi.spyOn(store.memoryConsolidation, "inspectCandidates");
     const applied = vi.spyOn(store.memoryConsolidation, "applyPlan");
     const consolidator = createCommodoreMemoryConsolidator({
@@ -801,10 +846,10 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     });
 
     const outcome = await consolidator.onIdle("c1");
-    expect(outcome).toMatchObject({ status: "applied", trigger: "idle", candidateCount: 1 });
+    expect(outcome).toMatchObject({ status: "applied", trigger: "idle", candidateCount: 1 + CONSOLIDATION_BURST_ADDED_REFS });
     expect(inspected.mock.calls.map(([,opts]) => opts?.newEvidenceRefs)).toEqual([undefined, [staleEntry.ref]]);
     expect(applied).toHaveBeenCalledTimes(1);
-    expect(applied.mock.calls[0]![0].actions).toEqual([{ op: "verify", ref: staleEntry.ref, reason: "Updated objective confirms pnpm", evidenceIds: ["objective:obj-build"] }]);
+    expect(applied.mock.calls[0]![0].actions).toContainEqual({ op: "verify", ref: staleEntry.ref, reason: "Updated objective confirms pnpm", evidenceIds: ["objective:obj-build"] });
     await consolidator.dispose();
   });
 
