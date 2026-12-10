@@ -14,6 +14,7 @@ import {
   buildConsolidationUserMessage,
   createCommodoreMemoryConsolidator,
   evaluateConsolidationGate,
+  mergeValidatedBatchDecisions,
   parseAndValidateConsolidationOutput,
 } from "../features/commodore/host/memory-consolidation.js";
 import {
@@ -21,10 +22,11 @@ import {
 } from "../features/commodore/host/memory-consolidation-store.js";
 import {
   CONSOLIDATION_INTERVAL_MS,
-  CONSOLIDATION_MAX_CANDIDATES,
+  CONSOLIDATION_MAX_INPUT_BYTES,
   CONSOLIDATION_RETRY_DELAY_MS,
   type MemoryConsolidationInspectedCandidate,
   type MemoryConsolidationInspection,
+  type MemoryConsolidationModelInput,
 } from "../features/commodore/host/memory-consolidation-types.js";
 import { MEMORY_CONSOLIDATION_PROMPT } from "../features/commodore/host/prompt.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
@@ -139,7 +141,10 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       runId: "run-contract",
       trigger: "manual",
       now: "2026-12-01T00:00:00.000Z",
+      scope: "all",
+      batch: { index: 1, total: 2 },
       maxCandidates: CONSOLIDATION_MAX_CANDIDATES,
+      index: "# fleet-memory\n\n## person\n",
       candidates: [],
       evidence: [],
     });
@@ -149,6 +154,12 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(promptMessage).toContain('"patch"');
     expect(promptMessage).toContain('"reason"');
     expect(promptMessage).toContain('"evidenceIds"');
+    const serializedPromptInput = JSON.parse(promptMessage.slice(promptMessage.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
+    expect(serializedPromptInput).toMatchObject({
+      scope: "all",
+      batch: { index: 1, total: 2 },
+      index: "# fleet-memory\n\n## person\n",
+    });
     const candidates = [
       { ref: "lessons/ci/dup-a", stale: false },
       { ref: "lessons/ci/dup-b", stale: false },
@@ -421,7 +432,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     await agyHost.dispose();
   });
 
-  it("runs after a normal idle turn with <=10 candidates, skips quiet TF turns, deduplicates concurrent triggers, preempts on person message, caps failure retries, and supports chat tool + route manual trigger", async () => {
+  it("runs full sweep after a normal idle turn including person entries, skips quiet TF turns, deduplicates concurrent triggers, preempts on person message, caps failure retries, and supports chat tool + route manual trigger", async () => {
     vi.useFakeTimers();
     try {
     const dir = makeTempDir("fleet-commodore-consolidate-");
@@ -441,7 +452,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       now: () => clock,
     });
 
-    // person 1개 + lessons 12개 생성 -> person 항목도 후보에 포함되고, 상한(10개)까지만 모델에 전달된다.
+    // person 1개 + lessons 12개 생성 -> 전체 13개(목차+본문, person 포함)가 한 번에 전달된다.
     const personEntry = store.memory.save(commodoreId, {
       branch: "person",
       topic: "style",
@@ -564,7 +575,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(residentTurns).toBe(2);
     expect(isolatedCalls).toHaveLength(0);
 
-    // 일반 턴 완료 -> 유휴 정리 1회 실행, 최대 10항목, MEMORY_CONSOLIDATION_PROMPT 사용, person 제외
+    // 일반 턴 완료 -> 유휴 정리 1회 실행, 전체 13항목(목차+본문, person 포함), MEMORY_CONSOLIDATION_PROMPT 사용
     store.transcriptAppend(commodoreId, { kind: "message", text: "hi at 24h" });
     await vi.advanceTimersByTimeAsync(COALESCE_MS + 50);
     expect(residentTurns).toBe(3);
@@ -573,9 +584,14 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(isolatedCalls[0]!.options.autoMemoryEnabled).toBe(false);
     expect(isolatedCalls[0]!.options.tools).toEqual({ builtins: [], custom: [] });
     expect(isolatedCalls[0]!.disposed).toBe(true);
+    const firstInputJson = JSON.parse(isolatedCalls[0]!.input.slice(isolatedCalls[0]!.input.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
+    expect(firstInputJson.scope).toBe("all");
+    expect(firstInputJson.index).toContain("# fleet-memory");
+    expect(firstInputJson.index).toContain(personEntry.slug);
+    expect(firstInputJson.candidates).toHaveLength(13);
     expect(appliedPlans).toHaveLength(1);
     expect(appliedPlans[0]![0].trigger).toBe("idle");
-    expect(appliedPlans[0]![0].candidates).toHaveLength(CONSOLIDATION_MAX_CANDIDATES);
+    expect(appliedPlans[0]![0].candidates).toHaveLength(13);
     expect(appliedPlans[0]![0].candidates.map((c) => c.ref)).toContain(personEntry.ref);
     expect(appliedPlans[0]![0].candidates).toContainEqual({ ref: "lessons/ci/rule-1", version: originalVersion });
     expect(appliedPlans[0]![0].actions).toContainEqual({ op: "verify", ref: "lessons/ci/rule-1", reason: "Confirmed by obj-1", evidenceIds: ["objective:obj-1"] });
@@ -911,5 +927,266 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(jsonFailRun.schemaIssues).toBeUndefined();
 
     await consolidator.dispose();
+  });
+
+  it("fits a 95-entry ~180KB memory store into one full-sweep turn and splits by branch (or sub-chunks) when exceeding the input cap", async () => {
+    const dir = makeTempDir("fleet-commodore-full-sweep-");
+    const clock = 1_700_000_000_000;
+    const commDir = path.join(dir, "comm-full");
+    fs.mkdirSync(commDir, { recursive: true });
+    const store = createCommodoreStore({
+      dirOf: () => commDir,
+      theatersOf: () => [{ path: dir }],
+      theaterIdsOf: () => ["t1"],
+      emit: () => {},
+      now: () => clock,
+    });
+
+    // 보리 실측 규모(~95개, 디스크 ~185KB: 목차 ~30KB + 본문 ~155KB, person 45 / lessons 40 / theater 10) 합성
+    const padWhy = "지난 위임과 검토 과정에서 확인된 배경과 판단 맥락을 정리한 본문이다. ".repeat(7).trim();
+    const padHow = "작업 착수 전 현재 상태를 확인하고 불필요하거나 중복된 지침을 정리한다. ".repeat(7).trim();
+    const branchCounts = [
+      { branch: "person" as const, count: 45 },
+      { branch: "lessons" as const, count: 40 },
+      { branch: "theater" as const, count: 10 },
+    ];
+    for (const { branch, count } of branchCounts) {
+      for (let i = 1; i <= count; i += 1) {
+        store.memory.save("c1", {
+          branch,
+          topic: `topic-${String(Math.ceil(i / 5)).padStart(2, "0")}`,
+          slug: `entry-${String(i).padStart(2, "0")}`,
+          title: `${branch} memory entry ${i}`,
+          description: `기억 요약 설명 ${branch} #${i} — 전체 훑기 입력 상한과 목차 크기를 검증하기 위한 합성 항목이다.`,
+          why: padWhy,
+          how: padHow,
+          sources: i <= 24 ? [{ objectiveId: "obj-shared", title: "Shared objective" }] : [],
+        });
+      }
+    }
+
+    const diskIndexBytes = Buffer.byteLength(store.memory.index("c1"), "utf8");
+    const diskBodyBytes = store.memory.inspectAll("c1").reduce((sum, rec) => sum + Buffer.byteLength(rec.raw, "utf8"), 0);
+    expect(diskIndexBytes + diskBodyBytes).toBeGreaterThan(170 * 1024);
+
+    // 1) 기본 상한(CONSOLIDATION_MAX_INPUT_BYTES)에서는 95개 전체(목차+본문)가 단일 세션 1턴에 들어간다.
+    const singlePassPayloads: { raw: string; parsed: MemoryConsolidationModelInput }[] = [];
+    const singleConsolidator = createCommodoreMemoryConsolidator({
+      store,
+      isolatedAgent: {
+        async createSession(opts) {
+          return {
+            async send(input) {
+              const raw = typeof input === "string" ? input : JSON.stringify(input);
+              const parsed = JSON.parse(raw.slice(raw.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
+              singlePassPayloads.push({ raw, parsed });
+              // 기존 20개 액션 상한을 넘는 22개 액션 반환 검증(계약 예시 형태의 delete/merge/update/keep 포함)
+              const personRef = parsed.candidates.find((c) => c.branch === "person")!.ref;
+              const lessonsRefs = parsed.candidates.filter((c) => c.branch === "lessons").map((c) => c.ref);
+              const verifyActions = [
+                { op: "delete" as const, ref: personRef, reason: "One-off overnight delegation already passed" },
+                { op: "merge" as const, targetRef: lessonsRefs[0]!, sourceRefs: [lessonsRefs[1]!], patch: { title: "Merged lessons entry" }, reason: "Duplicate lesson" },
+                { op: "update" as const, ref: lessonsRefs[2]!, patch: { description: "Clarified wording" }, reason: "Outdated summary" },
+                ...lessonsRefs.slice(3, 23).map((ref) => ({ op: "keep" as const, ref, reason: "still relevant" })),
+              ];
+              opts.onEvent?.({ kind: "text", text: JSON.stringify({ summary: "Full sweep of 95 entries completed", actions: verifyActions }) });
+              opts.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+            cancel() {},
+            async dispose() {},
+          };
+        },
+      },
+      board: () => ({
+        tools: () => [],
+        watch: () => ({ recount: () => new Map(), scope: () => null, empty: () => true, brief: () => null, attribute: (t) => t, dispose: () => {} }),
+        objective: () => ({ id: "obj-shared", commodoreId: "c1", title: "Shared objective" }),
+        memoryEvidence: () => [{
+          objectiveId: "obj-shared",
+          title: "Shared objective",
+          status: "done",
+          updatedAt: clock,
+          summary: "Shared board evidence across branches",
+        }],
+      }),
+      canRun: () => true,
+      isIdle: () => true,
+      resolveCoordinates: async () => ({ model: "sonnet" }),
+      now: () => clock,
+    });
+
+    const singleStart = singleConsolidator.requestManual("c1");
+    expect(singleStart.status).toBe("started");
+    await vi.waitFor(() => expect(singleConsolidator.isRunning("c1")).toBe(false));
+
+    expect(singlePassPayloads).toHaveLength(1);
+    expect(Buffer.byteLength(singlePassPayloads[0]!.raw, "utf8")).toBeLessThanOrEqual(CONSOLIDATION_MAX_INPUT_BYTES);
+    expect(singlePassPayloads[0]!.raw).toContain('"op":"merge"');
+    expect(singlePassPayloads[0]!.parsed.scope).toBe("all");
+    expect(singlePassPayloads[0]!.parsed.batch).toBeUndefined();
+    expect(singlePassPayloads[0]!.parsed.index).toContain("# fleet-memory");
+    expect(singlePassPayloads[0]!.parsed.candidates).toHaveLength(95);
+    expect(singlePassPayloads[0]!.parsed.candidates.some((c) => c.branch === "person")).toBe(true);
+    expect(store.memoryConsolidation.listRuns("c1").at(-1)).toMatchObject({ outcome: "ok", counts: { deleted: 1, merged: 1, updated: 1 } });
+    await singleConsolidator.dispose();
+
+    // 2) 상한을 초과하면 갈래별(person -> theater -> lessons -> crew)로 나눠 모든 기억을 빠짐없이 돌고,
+    //    공유 근거 ID 중복 제거·각 ref 1회 검증·단일 applyPlan 적용이 보장된다.
+    const splitDir = makeTempDir("fleet-commodore-branch-split-");
+    const splitCommDir = path.join(splitDir, "comm-split");
+    fs.mkdirSync(splitCommDir, { recursive: true });
+    const splitStore = createCommodoreStore({
+      dirOf: () => splitCommDir,
+      theatersOf: () => [{ path: splitDir }],
+      theaterIdsOf: () => ["t1"],
+      emit: () => {},
+      now: () => clock,
+    });
+
+    for (const branch of ["person", "theater", "lessons", "crew"] as const) {
+      for (let i = 1; i <= 3; i += 1) {
+        splitStore.memory.save("c1", {
+          branch,
+          topic: "ops",
+          slug: `${branch}-${i}`,
+          title: `${branch} item ${i}`,
+          description: `Description for ${branch} item ${i}`,
+          why: `Detailed rationale for ${branch} item ${i} `.repeat(15).trim(),
+          how: `Detailed application steps for ${branch} item ${i} `.repeat(15).trim(),
+          sources: [{ objectiveId: "obj-cross", title: "Cross branch objective" }],
+        });
+      }
+    }
+
+    const splitPayloads: { raw: string; parsed: MemoryConsolidationModelInput }[] = [];
+    const splitApplied = vi.spyOn(splitStore.memoryConsolidation, "applyPlan");
+    // 1개 갈래(3개 항목 + 전체 목차 + 계약 문구)는 들어가고, 4개 갈래 전체(12개 항목)는 넘는 상한
+    const branchSplitBudget = 8 * 1024;
+    const splitConsolidator = createCommodoreMemoryConsolidator({
+      store: splitStore,
+      maxInputBytes: branchSplitBudget,
+      isolatedAgent: {
+        async createSession(opts) {
+          return {
+            async send(input) {
+              const raw = typeof input === "string" ? input : JSON.stringify(input);
+              const parsed = JSON.parse(raw.slice(raw.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
+              splitPayloads.push({ raw, parsed });
+              const firstRef = parsed.candidates[0]!.ref;
+              // lessons와 theater 모두 같은 근거(objective:obj-cross)를 인용하고, 다른 갈래 ref 침범 시도도 섞는다.
+              const actions = parsed.scope === "person"
+                ? [{ op: "keep", ref: firstRef, reason: "kept person" }, { op: "delete", ref: "theater/ops/theater-1", reason: "out of batch", evidenceIds: ["objective:obj-cross"] }]
+                : [{ op: "verify", ref: firstRef, reason: `Verified ${parsed.scope}`, evidenceIds: ["objective:obj-cross"] }];
+              opts.onEvent?.({ kind: "text", text: JSON.stringify({ summary: `Reviewed ${parsed.scope}`, actions }) });
+              opts.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+            cancel() {},
+            async dispose() {},
+          };
+        },
+      },
+      board: () => ({
+        tools: () => [],
+        watch: () => ({ recount: () => new Map(), scope: () => null, empty: () => true, brief: () => null, attribute: (t) => t, dispose: () => {} }),
+        objective: () => ({ id: "obj-cross", commodoreId: "c1", title: "Cross branch objective" }),
+        memoryEvidence: () => [{
+          objectiveId: "obj-cross",
+          title: "Cross branch objective",
+          status: "done",
+          updatedAt: clock,
+          summary: "Confirmed across branches",
+        }],
+      }),
+      canRun: () => true,
+      isIdle: () => true,
+      resolveCoordinates: async () => ({ model: "sonnet" }),
+      now: () => clock,
+    });
+
+    expect(splitConsolidator.requestManual("c1").status).toBe("started");
+    await vi.waitFor(() => expect(splitConsolidator.isRunning("c1")).toBe(false));
+
+    expect(splitPayloads.map((p) => p.parsed.scope)).toEqual(["person", "theater", "lessons", "crew"]);
+    expect(splitPayloads.map((p) => p.parsed.batch)).toEqual([
+      { index: 1, total: 4 },
+      { index: 2, total: 4 },
+      { index: 3, total: 4 },
+      { index: 4, total: 4 },
+    ]);
+    for (const payload of splitPayloads) {
+      expect(Buffer.byteLength(payload.raw, "utf8")).toBeLessThanOrEqual(branchSplitBudget);
+      expect(payload.raw).toContain('"op":"merge"');
+      expect(payload.parsed.index).toContain("# fleet-memory");
+    }
+    const visitedRefs = splitPayloads.flatMap((p) => p.parsed.candidates.map((c) => c.ref));
+    expect(visitedRefs).toHaveLength(12);
+    expect(new Set(visitedRefs).size).toBe(12);
+
+    // 단일 applyPlan으로 합쳐져 적용되며, 공유 근거 ID는 중복 없이 1건으로 병합되고 각 ref는 정확히 1회만 등장한다.
+    expect(splitApplied).toHaveBeenCalledTimes(1);
+    const plan = splitApplied.mock.calls[0]![0];
+    expect(plan.candidates).toHaveLength(12);
+    expect(plan.citedEvidence).toHaveLength(1);
+    expect(plan.citedEvidence[0]!.id).toBe("objective:obj-cross");
+    expect([...plan.citedEvidence[0]!.refs].sort()).toEqual(["crew/ops/crew-1", "lessons/ops/lessons-1", "theater/ops/theater-1"]);
+    const actionRefs = plan.actions.flatMap((a) => (a.op === "merge" ? [a.targetRef, ...a.sourceRefs] : [a.ref]));
+    expect(actionRefs).toHaveLength(12);
+    expect(new Set(actionRefs).size).toBe(12);
+    expect(splitStore.memoryConsolidation.listRuns("c1").at(-1)?.outcome).toBe("ok");
+
+    // 3) mergeValidatedBatchDecisions도 배치 간 중복 ref를 한 번만 허용한다.
+    const mergedDup = mergeValidatedBatchDecisions([
+      {
+        summary: "batch 1",
+        actions: [{ op: "keep", ref: "lessons/ops/lessons-1", reason: "first" }],
+        citedEvidence: [{ id: "objective:obj-cross", kind: "objective", locator: "obj-cross", refs: ["lessons/ops/lessons-1"] }],
+      },
+      {
+        summary: "batch 2",
+        actions: [{ op: "delete", ref: "lessons/ops/lessons-1", reason: "dup", evidenceIds: ["objective:obj-cross"] }],
+        citedEvidence: [{ id: "objective:obj-cross", kind: "objective", locator: "obj-cross", refs: ["lessons/ops/lessons-1"] }],
+      },
+    ]);
+    expect(mergedDup.actions).toEqual([{ op: "keep", ref: "lessons/ops/lessons-1", reason: "first" }]);
+
+    // 4) 단일 갈래도 상한을 넘으면 갈래 내 청크로 나눠 모든 항목을 빠짐없이 돈다.
+    const chunkPayloads: { raw: string; parsed: MemoryConsolidationModelInput }[] = [];
+    const chunkBudget = 3 * 1024;
+    const chunkConsolidator = createCommodoreMemoryConsolidator({
+      store: splitStore,
+      maxInputBytes: chunkBudget,
+      isolatedAgent: {
+        async createSession(opts) {
+          return {
+            async send(input) {
+              const raw = typeof input === "string" ? input : JSON.stringify(input);
+              const parsed = JSON.parse(raw.slice(raw.lastIndexOf("\n") + 1)) as MemoryConsolidationModelInput;
+              chunkPayloads.push({ raw, parsed });
+              opts.onEvent?.({ kind: "text", text: JSON.stringify({ summary: "chunk ok", actions: [] }) });
+              opts.onEvent?.({ kind: "result", isError: false, source: "message" });
+            },
+            cancel() {},
+            async dispose() {},
+          };
+        },
+      },
+      board: () => null,
+      canRun: () => true,
+      isIdle: () => true,
+      resolveCoordinates: async () => ({ model: "sonnet" }),
+      now: () => clock,
+    });
+    expect(chunkConsolidator.requestManual("c1").status).toBe("started");
+    await vi.waitFor(() => expect(chunkConsolidator.isRunning("c1")).toBe(false));
+    expect(chunkPayloads.length).toBeGreaterThan(4);
+    for (const payload of chunkPayloads) {
+      expect(Buffer.byteLength(payload.raw, "utf8")).toBeLessThanOrEqual(chunkBudget);
+    }
+    const chunkVisitedRefs = chunkPayloads.flatMap((p) => p.parsed.candidates.map((c) => c.ref));
+    expect(chunkVisitedRefs).toHaveLength(12);
+    expect(new Set(chunkVisitedRefs).size).toBe(12);
+
+    await splitConsolidator.dispose();
+    await chunkConsolidator.dispose();
   });
 });

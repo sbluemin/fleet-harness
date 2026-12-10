@@ -12,10 +12,11 @@ export type {
   MemoryConsolidationInspectMode as MemoryConsolidationMode, MemoryConsolidationPlan as MemoryConsolidationApplyPlanInput,
   MemoryConsolidationCandidate as MemoryConsolidationInspectedCandidate, MemoryEvidenceItem as MemoryConsolidationCitedEvidence,
 } from "./memory-consolidation-store.js";
-export const CONSOLIDATION_MAX_EVIDENCE_ITEMS = 16;
+export const CONSOLIDATION_MAX_EVIDENCE_ITEMS = 24;
 export const CONSOLIDATION_MAX_EVIDENCE_EXCERPT = 400;
-export const CONSOLIDATION_MAX_INPUT_BYTES = 24 * 1024;
-export const CONSOLIDATION_TIMEOUT_MS = 120_000;
+export const CONSOLIDATION_MAX_LEDGER_SEARCHES = 10;
+export const CONSOLIDATION_MAX_INPUT_BYTES = 320 * 1024;
+export const CONSOLIDATION_TIMEOUT_MS = 300_000;
 export type MemoryConsolidationStorePort = Pick<CommodoreMemoryConsolidation, "inspectCandidates" | "applyPlan" | "recordRunFailure" | "recordRunDeferred">;
 
 export interface MemoryConsolidationModelCandidate {
@@ -45,11 +46,18 @@ export interface MemoryConsolidationModelEvidence {
   readonly relatedRefs: readonly string[];
   readonly excerpt: string;
 }
+export interface MemoryConsolidationModelBatchMeta {
+  readonly index: number;
+  readonly total: number;
+}
 export interface MemoryConsolidationModelInput {
   readonly runId: string;
   readonly trigger: import("./memory-consolidation-store.js").MemoryConsolidationTrigger;
   readonly now: string;
+  readonly scope: "all" | MemoryBranch;
+  readonly batch?: MemoryConsolidationModelBatchMeta;
   readonly maxCandidates: number;
+  readonly index: string;
   readonly candidates: readonly MemoryConsolidationModelCandidate[];
   readonly evidence: readonly MemoryConsolidationModelEvidence[];
 }

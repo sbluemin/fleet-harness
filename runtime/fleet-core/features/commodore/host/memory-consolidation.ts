@@ -3,12 +3,12 @@ import { Buffer } from "node:buffer";
 
 import { z } from "zod";
 
-import { MEMORY_STALE_MS, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
+import { MEMORY_BRANCHES, MEMORY_STALE_MS, type MemoryBranch, type MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { ConsoleIsolatedAgentHost } from "../../execution/host/agent/console-resident.js";
 import type { InternalAgentSession } from "../../execution/host/agent/agent-session.js";
 import type { AgentEvent } from "../../execution/shared/agent.js";
 import type { CommodoreBoardAdapter, CommodoreBoardMemoryEvidence } from "../../objectives/shared/commodore-board.js";
-import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_TITLE, looksSecret, maskMemorySecrets } from "./memory.js";
+import { MAX_MEMORY_BODY, MAX_MEMORY_DESCRIPTION, MAX_MEMORY_TITLE, looksSecret, maskMemorySecrets, renderMemoryIndex } from "./memory.js";
 import { searchCommodoreLedger, type MemorySearchTaskforce } from "./memory-search.js";
 import { MEMORY_CONSOLIDATION_PROMPT } from "./prompt.js";
 import { classifyFailure, maskSensitiveInfo, type CommodoreSessionCoordinates } from "./session.js";
@@ -19,6 +19,7 @@ import {
   CONSOLIDATION_MAX_EVIDENCE_EXCERPT,
   CONSOLIDATION_MAX_EVIDENCE_ITEMS,
   CONSOLIDATION_MAX_INPUT_BYTES,
+  CONSOLIDATION_MAX_LEDGER_SEARCHES,
   CONSOLIDATION_MIN_CHANGED_REFS,
   CONSOLIDATION_RETRY_DELAY_MS,
   CONSOLIDATION_TIMEOUT_MS,
@@ -40,8 +41,9 @@ import {
 
 const BODY_HEADING = /^## /m;
 const MAX_REASON = 300;
-const MAX_SUMMARY = 300;
+const MAX_SUMMARY = 1_000;
 const MAX_EVIDENCE_IDS_PER_ACTION = 8;
+const BATCH_META_RESERVE_BYTES = 48;
 
 export type ConsolidationGateDecision =
   | { readonly eligible: true; readonly trigger: MemoryConsolidationTrigger }
@@ -411,8 +413,15 @@ export function parseAndValidateConsolidationOutput(
     }
 
     if (action.op === "keep_unverified") {
+      const evidenceIds = collectRelevantEvidence(action.evidenceIds, [action.ref]);
       usedRefs.add(action.ref);
-      actions.push({ op: "keep_unverified", ref: action.ref, reason: action.reason });
+      recordCitation(evidenceIds, [action.ref]);
+      actions.push({
+        op: "keep_unverified",
+        ref: action.ref,
+        reason: action.reason,
+        ...(evidenceIds.length ? { evidenceIds } : {}),
+      });
       continue;
     }
 
@@ -498,7 +507,7 @@ function gatherConsolidationEvidence(
   if (board?.memoryEvidence) {
     let records: readonly CommodoreBoardMemoryEvidence[] = [];
     try {
-      records = board.memoryEvidence(commodoreId, [...objectiveToRefs.keys()], { recentLimit: 3 });
+      records = board.memoryEvidence(commodoreId, [...objectiveToRefs.keys()], { recentLimit: 5 });
     } catch {
       records = [];
     }
@@ -536,15 +545,25 @@ function gatherConsolidationEvidence(
     store: deps.store,
     ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
   };
+  // 전체 훑기에서는 모든 항목을 동기 검색하지 않고 stale·dirty 우선, 상한(CONSOLIDATION_MAX_LEDGER_SEARCHES) 안에서만 원장을 조회한다.
+  const isStaleRecheck = (candidate: LoadedCandidate) =>
+    candidate.inspected.stale || candidate.inspected.reasons.includes("stale_recheck");
+  const isDirty = (candidate: LoadedCandidate) => candidate.inspected.reasons.includes("dirty");
   const prioritized = [
-    ...candidates.filter((candidate) => candidate.inspected.stale || !refsWithEvidence.has(candidate.entry.ref)),
-    ...candidates.filter((candidate) => !candidate.inspected.stale && refsWithEvidence.has(candidate.entry.ref)),
+    ...candidates.filter((candidate) => isStaleRecheck(candidate)),
+    ...candidates.filter((candidate) => !isStaleRecheck(candidate) && isDirty(candidate)),
+    ...candidates.filter((candidate) => !isStaleRecheck(candidate) && !isDirty(candidate) && !refsWithEvidence.has(candidate.entry.ref)),
   ];
 
+  const seenQueries = new Set<string>();
+  let ledgerSearches = 0;
+
   for (const candidate of prioritized) {
-    if (gathered.length >= CONSOLIDATION_MAX_EVIDENCE_ITEMS) break;
+    if (gathered.length >= CONSOLIDATION_MAX_EVIDENCE_ITEMS || ledgerSearches >= CONSOLIDATION_MAX_LEDGER_SEARCHES) break;
     const query = candidate.entry.sources[0]?.objectiveId ?? candidateSearchKeywords(candidate)[0];
-    if (!query) continue;
+    if (!query || seenQueries.has(query)) continue;
+    seenQueries.add(query);
+    ledgerSearches += 1;
     let searched: {
       readonly results?: readonly {
         readonly source: { readonly kind: "own" | "taskforce"; readonly id: string; readonly name: string };
@@ -598,31 +617,190 @@ function gatherConsolidationEvidence(
   return gathered;
 }
 
-/** 모델 입력이 바이트 상한을 넘지 않게 발췌 길이와 근거 수를 제한한다. */
-function buildBoundedModelInput(
-  base: Omit<MemoryConsolidationModelInput, "evidence">,
+interface PlannedConsolidationBatch {
+  readonly input: MemoryConsolidationModelInput;
+  readonly candidates: readonly LoadedCandidate[];
+  readonly kept: readonly GatheredEvidence[];
+}
+
+function packSingleBatch(
+  base: Omit<MemoryConsolidationModelInput, "candidates" | "evidence">,
+  candidates: readonly LoadedCandidate[],
   gathered: readonly GatheredEvidence[],
-): { readonly input: MemoryConsolidationModelInput; readonly kept: readonly GatheredEvidence[] } {
-  const included: MemoryConsolidationModelCandidate[] = [];
+  maxInputBytes: number,
+): PlannedConsolidationBatch | null {
+  const modelCandidates = candidates.map((candidate) => candidate.model);
+  const refSet = new Set(modelCandidates.map((candidate) => candidate.ref));
+  const relevantEvidence = gathered.filter((item) => item.model.relatedRefs.some((ref) => refSet.has(ref)));
+  const pack = (kept: readonly GatheredEvidence[]): MemoryConsolidationModelInput => ({
+    ...base,
+    candidates: modelCandidates,
+    evidence: kept.map((item) => item.model),
+  });
+  const fits = (kept: readonly GatheredEvidence[]) =>
+    Buffer.byteLength(buildConsolidationUserMessage(pack(kept)), "utf8") <= maxInputBytes;
+
+  if (!fits([])) return null;
+
   const kept: GatheredEvidence[] = [];
-  const pack = () => ({ ...base, candidates: included, evidence: kept.map(e => e.model) });
-  const fits = () => Buffer.byteLength(buildConsolidationUserMessage(pack()), "utf8") <= CONSOLIDATION_MAX_INPUT_BYTES;
-  // 항목을 자르지 않는다. 먼저 지금 후보와 그 근거가 함께 들어갈 자리를 확보한다.
-  for (const candidate of base.candidates) {
-    included.push(candidate);
-    const evidence = gathered.find(item => item.model.relatedRefs.includes(candidate.ref) && !kept.includes(item));
-    if (evidence) kept.push(evidence);
-    if (fits()) continue;
-    if (evidence) kept.pop();
-    included.pop();
+  for (const candidate of modelCandidates) {
+    const first = relevantEvidence.find((item) => item.model.relatedRefs.includes(candidate.ref) && !kept.includes(item));
+    if (!first) continue;
+    kept.push(first);
+    if (!fits(kept)) kept.pop();
   }
-  const refs = new Set(included.map(c => c.ref));
-  for (const evidence of gathered) {
-    if (kept.includes(evidence) || !evidence.model.relatedRefs.some(ref => refs.has(ref))) continue;
-    kept.push(evidence);
-    if (!fits()) kept.pop();
+  for (const item of relevantEvidence) {
+    if (kept.includes(item)) continue;
+    kept.push(item);
+    if (!fits(kept)) kept.pop();
   }
-  return { input: pack(), kept };
+  return { input: pack(kept), candidates, kept };
+}
+
+function chunkBranchBatches(
+  base: Omit<MemoryConsolidationModelInput, "scope" | "batch" | "index" | "candidates" | "evidence">,
+  branch: MemoryBranch,
+  branchCandidates: readonly LoadedCandidate[],
+  branchIndex: string,
+  gathered: readonly GatheredEvidence[],
+  maxInputBytes: number,
+): PlannedConsolidationBatch[] {
+  const batches: PlannedConsolidationBatch[] = [];
+  let offset = 0;
+  while (offset < branchCandidates.length) {
+    const chunk: LoadedCandidate[] = [];
+    let bestIndex = "";
+    while (offset < branchCandidates.length) {
+      const nextChunk = [...chunk, branchCandidates[offset]!];
+      const chunkIndex = renderMemoryIndex(nextChunk.map((item) => item.entry));
+      const candidateIndexes = [branchIndex, chunkIndex, ""];
+      let fittedIndex: string | null = null;
+      for (const indexText of candidateIndexes) {
+        const probe: MemoryConsolidationModelInput = {
+          ...base,
+          scope: branch,
+          index: indexText,
+          candidates: nextChunk.map((item) => item.model),
+          evidence: [],
+        };
+        if (Buffer.byteLength(buildConsolidationUserMessage(probe), "utf8") <= maxInputBytes) {
+          fittedIndex = indexText;
+          break;
+        }
+      }
+      if (fittedIndex === null) break;
+      chunk.push(branchCandidates[offset]!);
+      bestIndex = fittedIndex;
+      offset += 1;
+    }
+    if (!chunk.length) {
+      offset += 1;
+      continue;
+    }
+    const packed = packSingleBatch({ ...base, scope: branch, index: bestIndex }, chunk, gathered, maxInputBytes);
+    if (packed) batches.push(packed);
+  }
+  return batches;
+}
+
+/**
+ * 전체 기억(목차+본문)을 단일 배치로 담고, 바이트 상한을 넘으면 갈래별(필요 시 갈래 내 청크)로 나눠 모든 기억을 빠짐없이 구성한다.
+ */
+function buildBoundedModelInput(
+  base: Omit<MemoryConsolidationModelInput, "scope" | "batch" | "candidates" | "evidence">,
+  candidates: readonly LoadedCandidate[],
+  gathered: readonly GatheredEvidence[],
+  maxInputBytes = CONSOLIDATION_MAX_INPUT_BYTES,
+): readonly PlannedConsolidationBatch[] {
+  if (!candidates.length) return [];
+
+  const fullSweep = packSingleBatch({ ...base, scope: "all" }, candidates, gathered, maxInputBytes);
+  if (fullSweep) return [fullSweep];
+
+  const splitBudget = Math.max(0, maxInputBytes - BATCH_META_RESERVE_BYTES);
+  const rawBatches: PlannedConsolidationBatch[] = [];
+  for (const branch of MEMORY_BRANCHES) {
+    const branchCandidates = candidates.filter((candidate) => candidate.entry.branch === branch);
+    if (!branchCandidates.length) continue;
+
+    const withFullIndex = packSingleBatch({ ...base, scope: branch }, branchCandidates, gathered, splitBudget);
+    if (withFullIndex) {
+      rawBatches.push(withFullIndex);
+      continue;
+    }
+
+    const branchIndex = renderMemoryIndex(branchCandidates.map((candidate) => candidate.entry));
+    const withBranchIndex = packSingleBatch({ ...base, scope: branch, index: branchIndex }, branchCandidates, gathered, splitBudget);
+    if (withBranchIndex) {
+      rawBatches.push(withBranchIndex);
+      continue;
+    }
+
+    rawBatches.push(...chunkBranchBatches(
+      { runId: base.runId, trigger: base.trigger, now: base.now, maxCandidates: base.maxCandidates },
+      branch,
+      branchCandidates,
+      branchIndex,
+      gathered,
+      splitBudget,
+    ));
+  }
+
+  if (rawBatches.length <= 1) return rawBatches;
+  const total = rawBatches.length;
+  return rawBatches.map((item, idx) => ({
+    ...item,
+    input: { ...item.input, batch: { index: idx + 1, total } },
+  }));
+}
+
+/**
+ * 갈래별·청크별 검증 결과를 단일 실행 계획으로 합친다.
+ * - 실행 전체에서 각 ref가 최대 한 번만 등장하도록 보장한다.
+ * - 여러 배치에서 인용된 동일 근거 ID는 refs를 합쳐 중복 없이 정리한다.
+ */
+export function mergeValidatedBatchDecisions(
+  batches: readonly ValidatedConsolidationDecisions[],
+): ValidatedConsolidationDecisions {
+  const usedRefs = new Set<string>();
+  const actions: MemoryConsolidationAction[] = [];
+  const evidenceById = new Map<string, { kind: MemoryConsolidationCitedEvidence["kind"]; locator: string; refs: Set<string> }>();
+  const summaries: string[] = [];
+
+  for (const batch of batches) {
+    if (batch.summary.trim()) summaries.push(batch.summary.trim());
+    const batchAcceptedRefs = new Set<string>();
+    for (const action of batch.actions) {
+      const refs = action.op === "merge" ? [action.targetRef, ...action.sourceRefs] : [action.ref];
+      if (refs.some((ref) => usedRefs.has(ref))) continue;
+      for (const ref of refs) {
+        usedRefs.add(ref);
+        batchAcceptedRefs.add(ref);
+      }
+      actions.push(action);
+    }
+    for (const item of batch.citedEvidence) {
+      const accepted = item.refs.filter((ref) => batchAcceptedRefs.has(ref));
+      if (!accepted.length) continue;
+      let entry = evidenceById.get(item.id);
+      if (!entry) {
+        entry = { kind: item.kind, locator: item.locator, refs: new Set<string>() };
+        evidenceById.set(item.id, entry);
+      }
+      for (const ref of accepted) entry.refs.add(ref);
+    }
+  }
+
+  const citedEvidence: MemoryConsolidationCitedEvidence[] = [];
+  for (const [id, entry] of evidenceById) {
+    citedEvidence.push({ id, kind: entry.kind, locator: entry.locator, refs: [...entry.refs] });
+  }
+
+  return {
+    summary: summaries.join(" | ").slice(0, MAX_SUMMARY) || "Memory consolidation reviewed",
+    actions,
+    citedEvidence,
+  };
 }
 
 const CONSOLIDATION_OUTPUT_CONTRACT = [
@@ -652,6 +830,7 @@ export interface CommodoreMemoryConsolidatorDeps {
   readonly resolveCoordinates: (commodoreId: string) => Promise<Pick<CommodoreSessionCoordinates, "model" | "effort"> | null>;
   readonly now?: () => number;
   readonly timeoutMs?: number;
+  readonly maxInputBytes?: number;
   readonly recordFailure?: (kind: string, error: unknown) => void;
 }
 
@@ -680,6 +859,7 @@ interface ActiveConsolidationRun {
 export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolidatorDeps): CommodoreMemoryConsolidator {
   const now = deps.now ?? Date.now;
   const timeoutMs = deps.timeoutMs ?? CONSOLIDATION_TIMEOUT_MS;
+  const maxInputBytes = deps.maxInputBytes ?? CONSOLIDATION_MAX_INPUT_BYTES;
   const active = new Map<string, ActiveConsolidationRun>();
   const manualQueued = new Set<string>();
   let disposed = false;
@@ -705,13 +885,17 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
     const cutoff = Math.max(initial.lastSuccessAt ?? 0, initial.lastFailureAt ?? 0);
     if (cutoff <= 0) return initial;
 
-    const already = new Set(initial.candidates.map((candidate) => candidate.ref));
+    const alreadyStaleRecheck = new Set(
+      initial.candidates
+        .filter((candidate) => candidate.reasons.includes("stale_recheck"))
+        .map((candidate) => candidate.ref),
+    );
     let entries: readonly MemoryEntry[];
     try { entries = deps.store.memory.list(commodoreId); }
     catch { return initial; }
 
     const staleWithSources = entries.filter((entry) =>
-      !already.has(entry.ref)
+      !alreadyStaleRecheck.has(entry.ref)
       && entry.sources.length > 0
       && at - entry.verified > MEMORY_STALE_MS,
     );
@@ -739,7 +923,7 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
     });
   };
 
-  /** 저장소가 선별한 후보를 `memory.inspect`로 적재하되 중복·버전 불일치·상한 초과를 거른다. */
+  /** 저장소가 점검한 전체 기억 후보를 `memory.inspect`로 적재하고 CAS 버전·중복만 확인한다. */
   const loadCandidates = (commodoreId: string, inspected: readonly MemoryConsolidationInspectedCandidate[]): LoadedCandidate[] => {
     const loaded: LoadedCandidate[] = [];
     const seen = new Set<string>();
@@ -814,8 +998,11 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
     const execute = async (): Promise<MemoryConsolidationRunOutcome> => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       let timedOut = false;
-      let textBuffer = "";
-      let resultDetail: string | undefined;
+      const lastOutput: { textBuffer: string; resultDetail: string | undefined } = { textBuffer: "", resultDetail: undefined };
+      const resetLastOutput = () => {
+        lastOutput.textBuffer = "";
+        lastOutput.resultDetail = undefined;
+      };
       const safeDefer = (reason: string): MemoryConsolidationRunOutcome => {
         try {
           port.recordRunDeferred(commodoreId, { runId, trigger, startedAt, finishedAt: now(), reason });
@@ -836,90 +1023,115 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           return safeDefer("preempted");
         }
 
+        const index = deps.store.memory.index(commodoreId) || renderMemoryIndex(candidates.map((candidate) => candidate.entry));
         const gathered = gatherConsolidationEvidence(commodoreId, candidates, {
           store: deps.store,
           board: deps.board,
           ...(deps.taskforce ? { taskforce: deps.taskforce } : {}),
         });
-        const { input, kept } = buildBoundedModelInput(
+        const batches = buildBoundedModelInput(
           {
             runId,
             trigger,
             now: new Date(startedAt).toISOString(),
             maxCandidates: CONSOLIDATION_MAX_CANDIDATES,
-            candidates: candidates.map((candidate) => candidate.model),
+            index,
           },
+          candidates,
           gathered,
+          maxInputBytes,
         );
-        if (!input.candidates.length) return safeDefer("input_budget");
-        const selectedRefs = new Set(input.candidates.map(item => item.ref));
-        const selected = candidates.filter(c => selectedRefs.has(c.entry.ref));
-        const userMessage = buildConsolidationUserMessage(input);
+        if (!batches.length) return safeDefer("input_budget");
 
-        let resultIsError = false;
-        let resultSeen = false;
-        let sessionCancelled = false;
+        const selectedCandidates: LoadedCandidate[] = [];
+        const batchDecisions: ValidatedConsolidationDecisions[] = [];
 
-        const onEvent = (event: AgentEvent) => {
-          if (event.kind === "text") {
-            textBuffer += event.text;
-          } else if (event.kind === "result") {
-            resultSeen = true;
-            resultIsError = event.isError;
-            if (event.detail !== undefined) resultDetail = event.detail;
-          } else if (event.kind === "cancelled") {
-            sessionCancelled = true;
+        for (const batch of batches) {
+          if (controller.signal.aborted || disposed || !deps.canRun(commodoreId) || !deps.isIdle(commodoreId)) {
+            return safeDefer("preempted");
           }
-        };
 
-        const session = await isolatedAgent.createSession({
-          model: coordinates.model,
-          ...(coordinates.effort ? { effort: coordinates.effort } : {}),
-          sessionName: `commodore-memory-${commodoreId.slice(0, 12)}`,
-          systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
-          continuation: "oneshot",
-          settlement: "result-required",
-          timeoutMs,
-          // 도구 없는 단발(oneshot) 세션은 도구 반복이 없고 Antigravity가 turn.limits(maxTurns)를 거절하므로 limits를 넘기지 않는다.
-          // 사령관과 정리 전용 세션 모두 SDK 자동 메모리는 항상 끈다.
-          autoMemoryEnabled: false,
-          tools: { builtins: [], custom: [] },
-          onEvent,
-        });
-        runState.session = session;
+          const userMessage = buildConsolidationUserMessage(batch.input);
+          resetLastOutput();
+          let resultIsError = false;
+          let resultSeen = false;
+          let sessionCancelled = false;
 
-        if (controller.signal.aborted || disposed || !deps.canRun(commodoreId) || !deps.isIdle(commodoreId)) {
-          session.cancel("close");
-          return safeDefer("preempted");
+          const onEvent = (event: AgentEvent) => {
+            if (event.kind === "text") {
+              lastOutput.textBuffer += event.text;
+            } else if (event.kind === "result") {
+              resultSeen = true;
+              resultIsError = event.isError;
+              if (event.detail !== undefined) lastOutput.resultDetail = event.detail;
+            } else if (event.kind === "cancelled") {
+              sessionCancelled = true;
+            }
+          };
+
+          const session = await isolatedAgent.createSession({
+            model: coordinates.model,
+            ...(coordinates.effort ? { effort: coordinates.effort } : {}),
+            sessionName: `commodore-memory-${commodoreId.slice(0, 12)}`,
+            systemPrompt: MEMORY_CONSOLIDATION_PROMPT,
+            continuation: "oneshot",
+            settlement: "result-required",
+            timeoutMs,
+            // 도구 없는 단발(oneshot) 세션은 도구 반복이 없고 Antigravity가 turn.limits(maxTurns)를 거절하므로 limits를 넘기지 않는다.
+            // 사령관과 정리 전용 세션 모두 SDK 자동 메모리는 항상 끈다.
+            autoMemoryEnabled: false,
+            tools: { builtins: [], custom: [] },
+            onEvent,
+          });
+          runState.session = session;
+
+          try {
+            if (controller.signal.aborted || disposed || !deps.canRun(commodoreId) || !deps.isIdle(commodoreId)) {
+              session.cancel("close");
+              return safeDefer("preempted");
+            }
+
+            timer = setTimeout(() => {
+              timedOut = true;
+              session.cancel("close");
+            }, timeoutMs);
+            timer.unref?.();
+
+            await session.send(userMessage);
+
+            if (timedOut) {
+              throw new Error("consolidation_timeout");
+            }
+            if (controller.signal.aborted || sessionCancelled || disposed || !deps.canRun(commodoreId) || !deps.isIdle(commodoreId)) {
+              return safeDefer("preempted");
+            }
+            if (resultIsError) {
+              throw new Error(lastOutput.resultDetail || "consolidation_turn_failed");
+            }
+            const rawOutput = lastOutput.textBuffer.trim() || lastOutput.resultDetail?.trim() || "";
+            if (!resultSeen || !rawOutput) {
+              throw new Error("no_result");
+            }
+
+            const validated = parseAndValidateConsolidationOutput(
+              rawOutput,
+              batch.candidates.map((candidate) => ({ ref: candidate.entry.ref, stale: candidate.inspected.stale })),
+              batch.kept,
+            );
+            batchDecisions.push(validated);
+            selectedCandidates.push(...batch.candidates);
+          } finally {
+            if (timer) {
+              clearTimeout(timer);
+              timer = null;
+            }
+            if (runState.session === session) runState.session = null;
+            try { await session.dispose(); }
+            catch { /* 세션 정리 오류는 무시한다 */ }
+          }
         }
 
-        timer = setTimeout(() => {
-          timedOut = true;
-          session.cancel("close");
-        }, timeoutMs);
-        timer.unref?.();
-
-        await session.send(userMessage);
-
-        if (timedOut) {
-          throw new Error("consolidation_timeout");
-        }
-        if (controller.signal.aborted || sessionCancelled || disposed || !deps.canRun(commodoreId) || !deps.isIdle(commodoreId)) {
-          return safeDefer("preempted");
-        }
-        if (resultIsError) {
-          throw new Error(resultDetail || "consolidation_turn_failed");
-        }
-        const rawOutput = textBuffer.trim() || resultDetail?.trim() || "";
-        if (!resultSeen || !rawOutput) {
-          throw new Error("no_result");
-        }
-
-        const validated = parseAndValidateConsolidationOutput(
-          rawOutput,
-          selected.map((candidate) => ({ ref: candidate.entry.ref, stale: candidate.inspected.stale })),
-          kept,
-        );
+        const merged = mergeValidatedBatchDecisions(batchDecisions);
 
         // 적용 직전에 유휴·취소 상태를 마지막으로 재확인한다 — 사람·보드·TF가 끼어들었으면 쓰지 않는다.
         if (controller.signal.aborted || disposed || !deps.canRun(commodoreId) || !deps.isIdle(commodoreId)) {
@@ -933,17 +1145,17 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
           trigger,
           startedAt,
           evaluatedAt,
-          candidates: selected.map((candidate) => ({ ref: candidate.entry.ref, version: candidate.inspected.version })),
-          actions: validated.actions,
-          citedEvidence: validated.citedEvidence,
+          candidates: selectedCandidates.map((candidate) => ({ ref: candidate.entry.ref, version: candidate.inspected.version })),
+          actions: merged.actions,
+          citedEvidence: merged.citedEvidence,
         };
         const applied = port.applyPlan(plan);
         return {
           status: applied.outcome === "error" ? "failed" : "applied",
           trigger,
           runId,
-          candidateCount: candidates.length,
-          actionCount: validated.actions.length,
+          candidateCount: selectedCandidates.length,
+          actionCount: merged.actions.length,
         };
       } catch (error) {
         if (controller.signal.aborted && !timedOut) {
@@ -961,8 +1173,8 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
             finishedAt: now(),
             error: failure.code,
             ...(errorDetail ? { errorDetail } : {}),
-            ...(resultDetail?.trim() ? { resultDetail } : {}),
-            ...(textBuffer.trim() ? { rawOutput: textBuffer } : {}),
+            ...(lastOutput.resultDetail?.trim() ? { resultDetail: lastOutput.resultDetail } : {}),
+            ...(lastOutput.textBuffer.trim() ? { rawOutput: lastOutput.textBuffer } : {}),
             ...(schemaIssues?.length ? { schemaIssues } : {}),
           });
         } catch { /* 실패 기록 오류로 호스트를 깨뜨리지 않는다 */ }

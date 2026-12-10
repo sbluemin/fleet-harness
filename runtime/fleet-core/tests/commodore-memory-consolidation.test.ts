@@ -217,14 +217,15 @@ describe("commodore memory consolidation without protection exclusions", () => {
     const ordinary = await h.saveMemory({ branch: "lessons", topic: "ci", slug: "runner", title: "Runner", description: "Isolated runner", why: "Green build", how: "Use a clean checkout" });
     const person = h.store.memory.save("c1", { branch: "person", topic: "maps", slug: "colors", title: "Colors", description: "Color choice", why: "Standing preference", how: "Use blue" });
     const original = h.store.memory.inspect("c1", person.ref);
-
     const viewed = await h.callMemory({ action: "view", ref: person.ref });
     expect(viewed.isError).toBe(false);
     expect(viewed.structuredContent).not.toHaveProperty("protected");
     expect(viewed.structuredContent).not.toHaveProperty("protectionReason");
 
-    expect(h.store.memoryConsolidation.inspectCandidates("c1", { mode: "manual" }).candidates.map((c) => c.ref).sort())
-      .toEqual([ordinary.entry.ref, person.ref].sort());
+    const manualInspection = h.store.memoryConsolidation.inspectCandidates("c1", { mode: "manual" });
+    expect(manualInspection.candidates.map((c) => c.ref).sort()).toEqual([ordinary.entry.ref, person.ref].sort());
+    const autoInspection = h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
+    expect(autoInspection.candidates.map((c) => c.ref).sort()).toEqual([ordinary.entry.ref, person.ref].sort());
 
     const updated = h.store.memoryConsolidation.applyPlan({
       runId: "person-update",

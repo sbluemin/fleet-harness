@@ -14,6 +14,7 @@ import {
   maskMemorySecrets,
   MAX_MEMORY_BODY,
   MAX_MEMORY_DESCRIPTION,
+  MAX_MEMORY_ENTRIES,
   MAX_MEMORY_LINKS,
   MAX_MEMORY_SOURCES,
   MAX_MEMORY_TITLE,
@@ -40,7 +41,7 @@ import { maskSensitiveInfo } from "./session.js";
  * - `changes.jsonl`: 변경별 ref·사유·호스트 발급 근거 좌표·전후 버전.
  */
 
-export const MEMORY_CONSOLIDATION_MAX_CANDIDATES = 10;
+export const MEMORY_CONSOLIDATION_MAX_CANDIDATES = MAX_MEMORY_ENTRIES;
 export const MEMORY_CONSOLIDATION_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const MEMORY_CONSOLIDATION_DIRTY_THRESHOLD = 5;
 export const MEMORY_CONSOLIDATION_RETRY_DELAY_MS = 60 * 60 * 1000;
@@ -54,7 +55,7 @@ export const MEMORY_CONSOLIDATION_TRIGGERS = ["idle", "manual", "retry"] as cons
 export type MemoryConsolidationTrigger = (typeof MEMORY_CONSOLIDATION_TRIGGERS)[number];
 
 export type MemoryConsolidationInspectMode = "auto" | "manual";
-export type MemoryCandidateReason = "stale_recheck" | "dirty" | "topic_peer" | "manual_review";
+export type MemoryCandidateReason = "stale_recheck" | "dirty" | "topic_peer" | "manual_review" | "full_sweep";
 export type MemoryEvidenceKind = "file" | "objective" | "conversation" | "taskforce" | "memory" | "other";
 
 export interface MemoryEvidenceItem {
@@ -344,7 +345,7 @@ const evidenceItemSchema = z.object({
   id: z.string().trim().min(1).max(MAX_ID_LENGTH),
   kind: z.enum(["file", "objective", "conversation", "taskforce", "memory", "other"]),
   locator: z.string().min(1).max(300),
-  refs: z.array(z.string().min(5).max(160)).min(1).max(64),
+  refs: z.array(z.string().min(5).max(160)).min(1).max(MAX_MEMORY_ENTRIES),
 }).strict();
 
 function emptyCounts(inspected = 0): MemoryConsolidationRunCounts {
@@ -641,7 +642,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
 
     let staleRecheckCount = 0;
 
-    // dirty/stale이 속한 (branch, topic)을 수집해 동일 주제 peer도 함께 노출한다.
+    // dirty/stale이 속한 (branch, topic)을 수집해 우선순위 표식에 반영한다.
     const touchedTopics = new Set<string>();
     for (const dirtyRef of pendingChangedRefs) {
       try {
@@ -700,13 +701,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         priority = Math.min(priority, 3);
         waitingSince = record.entry.updated;
       }
-      if (reasons.length === 0 && mode === "manual") {
-        reasons.push("manual_review");
+      if (reasons.length === 0) {
+        reasons.push(mode === "manual" ? "manual_review" : "full_sweep");
         priority = 4;
         waitingSince = Math.min(record.entry.verified, record.entry.updated);
       }
-
-      if (reasons.length === 0) continue;
 
       scored.push({
         priority,
