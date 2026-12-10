@@ -543,7 +543,7 @@ export const DispatchFlowBlock = React.memo(function DispatchFlowBlock({
 });
 
 /**
- * 지휘관 자문(consult)·동료 사령관 연락(peer)·사람 확인 질문/답변(ask) 카드.
+ * 지휘관 자문(consult)·사람 확인 질문/답변(ask) 카드.
  * 자문은 목표 흐름과 같은 1줄 리본으로 기본 접어 두고, 클릭 또는 reveal 점프 시 질문·답변을 한 카드로 펼친다.
  * 전달 실패가 있을 때만 오류 누락을 막기 위해 자동으로 펼친다.
  */
@@ -585,7 +585,6 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
     setAppliedRevealKey(null);
   }
   const rootEntryId = revealedHere ? revealedEntryId : exchange.entryIds[0]!;
-  const time = formatTime(exchange.at, language);
 
   if (exchange.kind === "consult") {
     const isPending = !exchange.replyEntry;
@@ -740,51 +739,6 @@ export const DispatchExchangeCard = React.memo(function DispatchExchangeCard({
             </div>
           ) : null}
         </div>
-      </div>
-    );
-  }
-
-  if (exchange.kind === "peer") {
-    return (
-      <div
-        className={`dispatch-exchange${exchange.failureText ? " has-error" : ""}`}
-        data-entry-id={rootEntryId}
-        data-entry-ids={exchange.entryIds.join(" ")}
-      >
-        <div className="dispatch-exchange-head">
-          <span className="dispatch-exchange-pair">
-            <SpeakerMark speaker={exchange.sender} size="sm" />
-            <span>{exchange.sender.name}</span>
-            <span className="dispatch-exchange-sep" aria-hidden="true">→</span>
-            <SpeakerMark speaker={exchange.recipient} size="sm" />
-            <span>{exchange.recipient.name}</span>
-          </span>
-          <div className="dispatch-flow-node-actions">
-            {time ? <span className="dispatch-alert-meta">{time}</span> : null}
-            {onOpenRelay ? (
-              <button
-                type="button"
-                className="dispatch-flow-open"
-                aria-haspopup="dialog"
-                onClick={(event) => onOpenRelay(exchange.sourceEntry.id, event.currentTarget)}
-              >
-                <span>{t("group.dispatch.peerOpen")}</span>
-                <span aria-hidden="true">↗</span>
-              </button>
-            ) : null}
-          </div>
-        </div>
-        {exchange.text ? (
-          <div className="dispatch-exchange-body">
-            <p className="dispatch-exchange-text">{conciseExcerpt(exchange.text, 240)}</p>
-          </div>
-        ) : null}
-        {exchange.failureText ? (
-          <div className="dispatch-alert" role="alert">
-            <div className="dispatch-alert-title">✕ {t("group.delegation.failed")}</div>
-            <div className="dispatch-alert-body">{exchange.failureText}</div>
-          </div>
-        ) : null}
       </div>
     );
   }

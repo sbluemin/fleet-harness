@@ -269,6 +269,8 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
       { seq: 10, at: 62_000, kind: "ask", askId: "ask-b", reason: "두 번째 질문", objective: { id: "obj-2", title: "원격 페어링 TLS 만료 경고 보완" }, questions: [{ text: "B 질문?", options: ["예"], multiSelect: false }] },
       { seq: 11, at: 63_000, kind: "ask-answered", askId: "ask-a", answers: [{ question: "A 질문?", selected: ["예"], text: "A에 대한 답" }] },
       { seq: 12, at: 65_000, kind: "error", code: "rate_limited", retryAt: 95_000 },
+      { seq: 15, at: 66_000, kind: "sent", messageId: "m-sent-1", to: { id: "c2", alias: "두리" }, text: "배포 상태 확인 부탁해", ok: false, error: "peer_offline" },
+      { seq: 16, at: 67_000, kind: "received", messageId: "m-recv-1", from: { id: "c2", alias: "두리" }, text: "방금 복구했어!" },
     ];
 
     const entries = commodoreConversationEntries(t, "c1", transcript, [], boardObjectives, undefined, null, "보리");
@@ -340,6 +342,15 @@ describe("commodore consultation cutoff and dispatch timeline contract", () => {
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c10" && item.exchange.answerEntry === null)).toBe(true);
     expect(exchanges.some((item) => item.exchange.kind === "ask" && item.exchange.entryIds.join(",") === "c11" && item.exchange.askEntry === null && item.exchange.answerText?.includes("A에 대한 답"))).toBe(true);
     expect(timeline.some((item) => item.kind === "alert-note" && item.entry.id === "c12")).toBe(true);
+    // 동료 사령관 전언(sent / received)은 exchange 카드로 가로채지 않고 원본 delegation entry로 통과해 RelayLine으로 그린다.
+    const peerEntries = timeline.filter((item) => item.kind === "entry" && item.entry.kind === "delegation");
+    expect(peerEntries.map((item) => item.kind === "entry" && item.entry.kind === "delegation"
+      ? { id: item.id, via: item.entry.via, received: item.entry.received, ok: item.entry.ok }
+      : null)).toEqual([
+      { id: "c15", via: "sent", received: false, ok: false },
+      { id: "c16", via: undefined, received: true, ok: true },
+    ]);
+    expect(exchanges.some((item) => item.exchange.entryIds.includes("c15") || item.exchange.entryIds.includes("c16"))).toBe(false);
 
     // 목표당 단일 누적 카드 + 자율 기상(wake) 대화 본류 비노출 + 스트리밍 중 급접힘 방지:
     // 같은 목표(obj-1)가 두 턴에 걸쳐 진행되면 1턴의 중복 카드는 사라지고 2턴의 단일 카드에 단계가 append 되며,
