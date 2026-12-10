@@ -269,7 +269,11 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
 
   useEffect(() => {
     const timers = subtleNoteTimersRef.current;
-    return () => {
+    const visibleBucketTabs = bucketTabs.filter(
+    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
+  );
+
+  return () => {
       for (const id of timers.values()) {
         window.clearTimeout(id);
       }
@@ -647,6 +651,10 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
     { id: "paused", label: t("theWorld.routines.bucketPaused"), count: counts.paused },
   ];
 
+  const visibleBucketTabs = bucketTabs.filter(
+    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
+  );
+
   return (
     <div className="the-world-rh-root" data-testid="world-routine-hub">
       {/* 검색 + 필터 바 + 새 루틴 버튼 (4종 KPI 숫자는 하단 버킷 칩으로 통합 유지) */}
@@ -757,9 +765,13 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
           role="tablist"
           aria-label={t("theWorld.routines.filterTimelineAria")}
         >
-          {bucketTabs.map((item) => {
+          {visibleBucketTabs.map((item) => {
             const active = bucket === item.id;
-            return (
+            const visibleBucketTabs = bucketTabs.filter(
+    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
+  );
+
+  return (
               <button
                 key={item.id}
                 type="button"
@@ -951,7 +963,11 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                   <div className="the-world-rh-days">
                     {WEEKDAY_INDICES.map((day) => {
                       const on = customDays.includes(day);
-                      return (
+                      const visibleBucketTabs = bucketTabs.filter(
+    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
+  );
+
+  return (
                         <button
                           key={day}
                           type="button"
@@ -1070,14 +1086,22 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                   const isArmedDelete = armedDeleteId === item.id;
                   const isMenuOpen = openMenuRoutineId === item.id;
                   const cardNote = subtleNoteByKey[`routine:${item.id}`];
-                  const nextRunClock = item.enabled
+                  const nextRunClock = item.enabled && item.nextRunAt !== null
                     ? formatClockTime(item.nextRunAt, locale, item.timeZone)
                     : null;
                   const fullScheduleSummary = formatRoutineScheduleSummary(item.schedule, locale, item.timeZone);
-                  const schedulePillLabel =
-                    item.schedule.kind === "once" && nextRunClock && fullScheduleSummary.includes(nextRunClock)
-                      ? (locale === "en" ? "Once" : "1회")
-                      : fullScheduleSummary;
+                  const schedulePillLabel = (() => {
+                    if (item.schedule.kind === "once" && nextRunClock && fullScheduleSummary.includes(nextRunClock)) {
+                      return locale === "en" ? "Once" : "1회";
+                    }
+                    if (item.schedule.kind === "daily" && nextRunClock) {
+                      const days = [...item.schedule.days].sort((a, b) => a - b);
+                      if (days.length === 7) return locale === "en" ? "Daily" : "매일";
+                      if (days.join(",") === "1,2,3,4,5") return locale === "en" ? "Weekdays" : "평일";
+                      return days.map((d) => dayLabel(d)).join("·");
+                    }
+                    return fullScheduleSummary;
+                  })();
 
                   const stateBadge = item.isRunning
                     ? { label: t("theWorld.routines.stateRunning"), cls: "is-running" }
@@ -1085,7 +1109,7 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                       ? { label: t("theWorld.routines.stateAttention"), cls: "is-attention" }
                       : !item.enabled
                         ? { label: t("theWorld.routines.statePaused"), cls: "is-paused" }
-                        : { label: t("theWorld.routines.stateScheduled"), cls: "is-scheduled" };
+                        : null;
 
                   const outcomeText = item.lastOutcome === "error"
                     ? `${t("theWorld.routines.outcomeError")}${item.lastError ? ` · ${item.lastError}` : ""}`
@@ -1095,7 +1119,11 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                         ? t("theWorld.routines.outcomeOk")
                         : null;
 
-                  return (
+                  const visibleBucketTabs = bucketTabs.filter(
+    (item) => item.id === "all" || item.count > 0 || bucket === item.id,
+  );
+
+  return (
                     <article
                       key={`${item.commodoreId}:${item.id}`}
                       className={`the-world-rh-card${item.isRunning ? " is-running" : ""}${item.needsAttention ? " is-attention" : ""}${!item.enabled ? " is-paused" : ""}${isMenuOpen ? " is-menu-open" : ""}`}
@@ -1136,9 +1164,11 @@ export const WorldRoutineHubContent = memo(function WorldRoutineHubContent({
                           <span className="the-world-rh-schedule-pill">
                             {schedulePillLabel}
                           </span>
-                          <span className={`the-world-rh-state-pill ${stateBadge.cls}`}>
-                            {stateBadge.label}
-                          </span>
+                          {stateBadge ? (
+                            <span className={`the-world-rh-state-pill ${stateBadge.cls}`}>
+                              {stateBadge.label}
+                            </span>
+                          ) : null}
                         </div>
                       </div>
 

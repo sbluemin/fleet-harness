@@ -7586,7 +7586,22 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-guide-scroll-wrap.is-scrollable-bottom .the-world-guide-body {
-  padding-bottom: 34px;
+  padding-bottom: 18px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 22px), transparent 100%);
+}
+
+.the-world-scroll-hint-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0 4px;
+  border-top: 1px solid var(--world-read-divider);
+}
+
+.the-world-root .the-world-scroll-hint-footer .the-world-fast-travel-fade {
+  margin: 0;
 }
 
 .the-world-guide-body {
@@ -11920,7 +11935,10 @@ html[data-window-drag="true"] .the-world-root :is(
 /* ── Round 1 커머셜 UX: 최초 진입 온보딩 힌트 · 접이식 바이옴 · 선물 포커스 ── */
 
 .the-world-help-btn {
-  padding: 0 8px;
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  justify-content: center;
 }
 
 .the-world-onboarding-hint {
@@ -12048,11 +12066,10 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-ink-cerulean) 18%, oklch(20% 0.02 258 / 88%));
-  border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 42%, oklch(100% 0 none / 12%));
-  color: oklch(92% 0.01 255);
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--world-hud-ink-muted);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -20416,6 +20433,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-panel {
+  --world-modal-pill-active-bg: oklch(100% 0 none / 14%);
+  --world-modal-pill-active-border: oklch(100% 0 none / 24%);
+  --world-modal-pill-active-shadow: inset 0 1px 0 oklch(100% 0 none / 18%), 0 1px 3px oklch(0% 0 none / 18%);
   background: var(--world-read-glass-strong);
   backdrop-filter: var(--world-glass-blur-sheet);
   -webkit-backdrop-filter: var(--world-glass-blur-sheet);
@@ -20509,6 +20529,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-panel-tab,
 .the-world-root .the-world-stamp-tab {
+  border-radius: var(--radius-pill);
   border-color: transparent;
   background: transparent;
   color: var(--world-hud-ink-muted);
@@ -20522,10 +20543,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-panel-tab.is-active,
 .the-world-root .the-world-stamp-tab.is-active {
-  background: var(--world-glass-chip-active-bg);
-  border-color: var(--world-glass-chip-active-border);
+  background: var(--world-modal-pill-active-bg, var(--world-glass-chip-active-bg));
+  border-color: var(--world-modal-pill-active-border, var(--world-glass-chip-active-border));
   color: var(--world-hud-ink-strong);
-  box-shadow: inset 0 1px 0 var(--world-read-highlight);
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--world-read-highlight));
 }
 
 .the-world-root .the-world-panel .markdown-body blockquote {
@@ -20541,15 +20562,24 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink);
 }
 
-/* 스크롤 힌트('아래로 스크롤 ▾'): 행 절단 없는 은은한 글래스 푸터 + 부드러운 경계 */
+/* 스크롤 힌트('아래로 스크롤 ▾'): 하단 페이드+패딩으로 마지막 행과 힌트 알약을 분리 */
 .the-world-root .the-world-panel .the-world-wr-ranking,
 .the-world-root .the-world-panel .the-world-gazette-list {
-  padding-bottom: 12px;
-  scroll-padding-bottom: 12px;
+  padding-bottom: 40px;
+  scroll-padding-bottom: 40px;
+}
+
+.the-world-root .the-world-panel .the-world-wr-ranking-wrap.is-scrollable-bottom .the-world-wr-ranking,
+.the-world-root .the-world-panel .the-world-wr-ranking-wrap.is-scrollable-bottom .the-world-gazette-list,
+.the-world-root .the-world-panel .the-world-guide-scroll-wrap.is-scrollable-bottom .the-world-guide-body {
+  padding-bottom: 40px;
+  scroll-padding-bottom: 40px;
+  mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 34px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 34px), transparent 100%);
 }
 
 .the-world-root .the-world-panel .the-world-fast-travel-fade {
-  margin: 6px auto 0;
+  margin: 8px auto 2px;
   width: auto;
   min-width: 112px;
   height: 24px;
@@ -20560,6 +20590,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   box-shadow: inset 0 1px 0 var(--world-read-highlight), 0 2px 8px oklch(14% 0.018 240 / 10%);
   color: var(--world-hud-ink);
   font-weight: var(--weight-medium);
+}
+
+.the-world-root .the-world-panel .the-world-scroll-hint-footer .the-world-fast-travel-fade,
+.the-world-root .the-world-war-room .the-world-scroll-hint-footer .the-world-fast-travel-fade {
+  margin: 0;
 }
 
 .the-world-root .the-world-panel.the-world-gazette-modal {
@@ -20595,8 +20630,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
-  padding-bottom: 14px;
-  scroll-padding-bottom: 14px;
+  padding-bottom: 40px;
+  scroll-padding-bottom: 40px;
 }
 
 @media (max-height: 620px), (max-width: 780px) {
@@ -21088,10 +21123,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-guide-menu-tag {
-  background: color-mix(in oklab, var(--world-ink-teal) 14%, var(--world-read-card));
-  border-color: color-mix(in oklab, var(--world-ink-teal) 46%, var(--world-read-border));
-  color: var(--world-ink-teal);
-  font-weight: var(--weight-bold);
+  background: transparent;
+  border-color: transparent;
+  color: var(--world-hud-ink-muted);
+  font-weight: var(--weight-medium);
 }
 
 /* (f) 항해 수첩 (스탬프북) */
@@ -22383,10 +22418,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-rh-bucket-btn.is-active {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 16%, var(--world-read-card));
+  border-color: var(--world-modal-pill-active-border, var(--world-read-border));
+  background: var(--world-modal-pill-active-bg, var(--world-read-card));
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--world-read-highlight));
   color: var(--world-hud-ink-strong);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
 }
 
 .the-world-root .the-world-rh-bucket-btn.is-pulse::before {
@@ -22997,8 +23033,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-memory-mode-btn.is-active {
-  border-color: var(--world-glass-chip-active-border);
-  background: var(--world-glass-chip-active-bg);
+  border-color: var(--world-modal-pill-active-border, var(--world-glass-chip-active-border));
+  background: var(--world-modal-pill-active-bg, var(--world-glass-chip-active-bg));
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--world-read-highlight));
   color: var(--world-hud-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -23322,8 +23359,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-memory-branch-btn.is-active {
-  border-color: var(--world-glass-chip-active-border);
-  background: var(--world-glass-chip-active-bg);
+  border-color: var(--world-modal-pill-active-border, var(--world-glass-chip-active-border));
+  background: var(--world-modal-pill-active-bg, var(--world-glass-chip-active-bg));
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--world-read-highlight));
   color: var(--world-hud-ink-strong);
   font-weight: var(--weight-bold);
 }
@@ -23345,7 +23383,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 410px;
+  max-height: min(520px, calc(100vh - 210px));
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -23490,8 +23528,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   gap: 4px;
   height: 25px;
-  padding: 0 9px;
-  border-radius: var(--radius-xs);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-card);
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
@@ -23509,10 +23547,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-memory-action-btn.is-quote {
-  border-color: var(--world-glass-chip-active-border);
-  background: var(--world-glass-chip-active-bg);
+  border-color: var(--world-read-border);
+  background: var(--world-read-card);
+  box-shadow: inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-medium);
 }
 
 .the-world-root .the-world-memory-action-btn.is-quote:hover:not(:disabled) {
@@ -24234,9 +24273,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-war-room .the-world-panel-tab.is-active {
-  background: var(--wr-surface-active);
-  border-color: var(--wr-hairline-strong);
-  box-shadow: inset 0 1px 0 var(--wr-sheen-top);
+  background: var(--world-modal-pill-active-bg, var(--wr-surface-active));
+  border-color: var(--world-modal-pill-active-border, var(--wr-hairline-strong));
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--wr-sheen-top));
   color: var(--world-hud-ink-strong);
 }
 
@@ -24401,11 +24440,12 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-war-room .the-world-wr-view-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
-  padding: 0 2px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--wr-hairline);
+  border-radius: var(--radius-pill);
+  background: var(--wr-surface-whisper);
+  flex-shrink: 0;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-view-tab {
@@ -24413,43 +24453,36 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 2px 3px;
-  border: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--world-hud-ink-muted);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
+  font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-soft);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-root .the-world-war-room .the-world-wr-view-tab:hover {
+  background: var(--wr-surface-hover);
   color: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-war-room .the-world-wr-view-tab.is-active {
+  background: var(--world-modal-pill-active-bg, var(--wr-surface-active));
+  border-color: var(--world-modal-pill-active-border, var(--wr-hairline-strong));
+  box-shadow: var(--world-modal-pill-active-shadow, inset 0 1px 0 var(--wr-sheen-top));
   color: var(--world-hud-ink-strong);
   font-weight: var(--weight-bold);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-view-tab.is-active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-ink-amber) 76%, var(--world-hud-ink-strong));
 }
 
 .the-world-root .the-world-war-room .the-world-wr-view-tab:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
-  border-radius: var(--radius-xs);
 }
 
 .the-world-root .the-world-war-room .the-world-wr-view-count {
@@ -25448,11 +25481,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 4px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--world-hud-ink-muted);
+  padding: 5px 8px;
+  border: 1px solid var(--world-read-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--world-read-glass-sub);
+  color: var(--world-hud-ink);
   cursor: pointer;
   transition:
     background var(--duration-fast) var(--ease-soft),
@@ -25462,7 +25495,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-tools-disclosure-trigger:hover {
   background: var(--world-read-card-hover);
-  border-color: var(--world-read-border-subtle);
+  border-color: var(--world-read-border);
   color: var(--world-hud-ink-strong);
 }
 
@@ -25488,7 +25521,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-tools-disclosure-trigger.is-subtle {
-  opacity: 0.82;
+  opacity: 0.88;
 }
 
 .the-world-root .the-world-tools-disclosure-trigger.is-subtle:hover,
@@ -25497,8 +25530,17 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-tools-disclosure-caret {
-  font-size: var(--t-2xs);
-  opacity: 0.78;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  opacity: 0.86;
+}
+
+.the-world-root .the-world-tools-disclosure-caret svg {
+  width: 12px;
+  height: 12px;
 }
 
 .the-world-root .the-world-tools-danger-body {
@@ -25607,4 +25649,108 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+
+/* ============================================================================
+ * M2 · T2(모달 몫): 대형 모달 2단 크롬(인라인 헤더 탭 + 통합 1행 툴바) & 맑은 유리 알약 통일
+ * ============================================================================ */
+
+.the-world-root[data-sky-phase="day"] .the-world-panel {
+  --world-modal-pill-active-bg: oklch(100% 0 none / 92%);
+  --world-modal-pill-active-border: oklch(24% 0.014 235 / 18%);
+  --world-modal-pill-active-shadow: inset 0 1px 0 oklch(100% 0 none / 92%), 0 1px 4px oklch(24% 0.014 235 / 10%);
+}
+
+.the-world-root[data-sky-phase="sunset"] .the-world-panel {
+  --world-modal-pill-active-bg: oklch(100% 0 none / 15%);
+  --world-modal-pill-active-border: oklch(100% 0 none / 24%);
+  --world-modal-pill-active-shadow: inset 0 1px 0 oklch(100% 0.012 72 / 18%), 0 1px 3px oklch(0% 0 none / 18%);
+}
+
+.the-world-root .the-world-panel.the-world-quest-board,
+.the-world-root .the-world-panel.the-world-war-room {
+  width: min(820px, calc(100 * var(--console-vw) - 32px));
+}
+
+.the-world-root .the-world-panel-head.is-inline-tabs-head {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px var(--space-4);
+}
+
+.the-world-root .the-world-panel-head.is-inline-tabs-head .the-world-qb-emblem {
+  width: 32px;
+  height: 32px;
+}
+
+.the-world-root .the-world-panel-head.is-inline-tabs-head .the-world-dialogue-speaker {
+  flex-shrink: 0;
+}
+
+.the-world-root .the-world-panel-tabs.is-inline-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  gap: 4px;
+  background: transparent;
+  border-bottom: 0;
+}
+
+.the-world-root .the-world-panel-tabs.is-inline-head .the-world-panel-tab {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--t-xs);
+}
+
+.the-world-root .the-world-war-room .the-world-wr-unified-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-toolbar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: 1 1 160px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.the-world-root .the-world-war-room .the-world-wr-unified-toolbar .the-world-wr-atlas-search {
+  height: 26px;
+  width: min(176px, 100%);
+  flex: 1 1 130px;
+  min-width: 112px;
+  padding: 0 9px;
+}
+
+.the-world-root .the-world-memory-unified-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.the-world-root .the-world-memory-unified-bar .the-world-memory-search-wrap {
+  flex: 1 1 140px;
+  min-width: 112px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+}
+
+.the-world-root .the-world-memory-unified-bar .the-world-memory-select {
+  height: 28px;
+  border-radius: var(--radius-pill);
+  max-width: 144px;
+}
+
+.the-world-root .the-world-memory-unified-bar .the-world-memory-refresh-btn {
+  height: 28px;
+  border-radius: var(--radius-pill);
+  margin-left: auto;
 }

@@ -450,6 +450,8 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   return (
     <section
       className={`the-world-standup-dock${allCleared ? " is-all-clear" : ""}${focusedCelebrated ? " is-celebrated" : ""}`}
+      data-standup-approval-items={resolvedApprovalsCount > 0 ? resolvedApprovalsCount : undefined}
+      data-standup-attention-items={resolvedAttentionItemsCount > 0 ? resolvedAttentionItemsCount : undefined}
       role="region"
       aria-label={t("theWorld.standup.dockAria")}
       onPointerDown={(e) => e.stopPropagation()}
@@ -460,22 +462,6 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         <div className="the-world-standup-title-group">
           <WorldIcon name="bell" size={14} tone="amber" />
           <h3 className="the-world-standup-title">{t("theWorld.standup.title")}</h3>
-          {resolvedApprovalsCount > 0 ? (
-            <span
-              className="the-world-standup-progress-pill is-approval"
-              data-standup-approval-items={resolvedApprovalsCount}
-            >
-              {t("theWorld.standup.approvalItemsPill", { count: resolvedApprovalsCount })}
-            </span>
-          ) : null}
-          {resolvedAttentionItemsCount > 0 ? (
-            <span
-              className="the-world-standup-progress-pill is-attention"
-              data-standup-attention-items={resolvedAttentionItemsCount}
-            >
-              {t("theWorld.standup.attentionItemsPill", { count: resolvedAttentionItemsCount })}
-            </span>
-          ) : null}
           {showFilterToggle ? (
             <div
               className="the-world-standup-filter-group"
@@ -686,22 +672,6 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
           <div className="the-world-standup-stage-head-bar">
             <div className="the-world-standup-stage-head">
               <div className="the-world-standup-actor-meta">
-                {focused.baseId !== undefined ? (
-                  <MongleAvatar
-                    base={focused.baseId}
-                    tone={focused.tone}
-                    role="commodore"
-                    state={focused.avatarState ?? "idle"}
-                    activity={focused.avatarActivity ?? null}
-                    size={18}
-                    label={focused.name}
-                    placement="live"
-                    decorative
-                  />
-                ) : (
-                  <span className="the-world-tone-dot" data-tone={focused.tone} />
-                )}
-                <strong className="the-world-standup-actor-name">{focused.name}</strong>
                 <span
                   className={`the-world-standup-status-pill is-${focused.status}${focusedApprovalOnly ? " is-approval" : ""}${focusedCleared ? " is-cleared" : ""}`}
                 >

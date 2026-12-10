@@ -98,6 +98,7 @@ const KO_MESSAGES = {
   actionInspectObjectiveAria: "{title} 목표 상세 보기",
   actionOpenConsoleAria: "{title} 목표를 콘솔에서 열기",
   actionOpenConsoleTitle: "콘솔에서 열기",
+  actionMoreAria: "{title} 추가 작업 메뉴",
 
   // PR card
   prStateMerged: "머지됨",
@@ -235,6 +236,7 @@ const EN_MESSAGES: Readonly<Record<TrophyMessageKey, string>> = {
   actionInspectObjectiveAria: "Inspect objective {title}",
   actionOpenConsoleAria: "Open objective {title} in Console",
   actionOpenConsoleTitle: "Open in Console",
+  actionMoreAria: "More actions for {title}",
 
   // PR card
   prStateMerged: "Merged",

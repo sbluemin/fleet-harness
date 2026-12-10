@@ -1,5 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { ChevronGlyph } from "@fleet-console/ui/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
 import {
@@ -727,7 +728,7 @@ export const WorldHud = memo(function WorldHud({
             {/* 독립 도움말(?) 조작 가이드 버튼 */}
             <button
               type="button"
-              className={`the-world-btn the-world-help-btn${controlsGuideOpen ? " is-active" : ""}`}
+              className={`the-world-btn is-icon-only the-world-help-btn${controlsGuideOpen ? " is-active" : ""}`}
               data-hud-entry="guide"
               aria-label={t("theWorld.hud.guideAria")}
               aria-pressed={controlsGuideOpen}
@@ -741,7 +742,6 @@ export const WorldHud = memo(function WorldHud({
               }}
             >
               <WorldIcon name="question" size={14} tone={controlsGuideOpen ? "brass" : "cerulean"} />
-              <kbd className="the-world-keycap">?</kbd>
             </button>
 
             {debugPanelVisible ? (
@@ -988,7 +988,7 @@ export const WorldHud = memo(function WorldHud({
                 >
                   <span className="the-world-tools-group-title">{t("theWorld.tools.groupExtras")}</span>
                   <span className="the-world-tools-disclosure-caret" aria-hidden="true">
-                    {extrasOpen ? "▴" : "▾"}
+                    <ChevronGlyph direction={extrasOpen ? "up" : "down"} />
                   </span>
                 </button>
                 {extrasOpen ? (
@@ -1126,7 +1126,7 @@ export const WorldHud = memo(function WorldHud({
                 >
                   <span className="the-world-tools-group-title">{t("theWorld.tools.dangerSection")}</span>
                   <span className="the-world-tools-disclosure-caret" aria-hidden="true">
-                    {dangerOpen ? "▴" : "▾"}
+                    <ChevronGlyph direction={dangerOpen ? "up" : "down"} />
                   </span>
                 </button>
                 {dangerOpen ? (

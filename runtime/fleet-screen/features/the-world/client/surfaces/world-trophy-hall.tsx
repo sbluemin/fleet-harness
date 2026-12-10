@@ -19,13 +19,11 @@ import { suspendTheWorld } from "../world-store.js";
 import { WorldIcon } from "./world-icons.js";
 import {
   classifyPrDisplayState,
-  formatPrBreakdown,
   getPrDisplayStateLabel,
   getPrErrorReasonLabel,
   getSectionLabel,
   getTrophyHallT,
   type TrophyTranslate,
-  type WorldPrBreakdownCounts,
 } from "./world-trophy-hall-i18n.js";
 import "./world-trophy-hall.css";
 
@@ -323,6 +321,17 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
   const retro = item.retrospective;
   const retroCount = retro ? retro.wentWell.length + retro.fellShort.length : 0;
   const dateText = formatShortDate(item.doneAt ?? item.activityAt, language);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+
+  usePopupDismiss({
+    open: moreOpen,
+    surfaceRef: moreRef,
+    outsidePolicy: "topmost",
+    onDismiss: () => setMoreOpen(false),
+  });
+
+  const canWarp = Boolean((village && onWarpToVillage) || item.commodoreActorId);
 
   return (
     <article className="the-world-th-card">
@@ -346,32 +355,6 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
         </div>
 
         <div className="the-world-th-actions">
-          {village && onWarpToVillage ? (
-            <button
-              type="button"
-              className="the-world-th-btn"
-              aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
-              onMouseEnter={() => playDistrictHover()}
-              onClick={() => {
-                playDistrictSelect();
-                onClose();
-                onWarpToVillage(village);
-              }}
-            >
-              <WorldIcon name="approach" size={12} tone="cerulean" />
-              <span>{t("actionWarpVillage")}</span>
-            </button>
-          ) : item.commodoreActorId ? (
-            <button
-              type="button"
-              className="the-world-th-btn"
-              aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
-              onClick={() => onVisitCommodore(item.commodoreActorId!, item.objectiveId)}
-            >
-              <WorldIcon name="approach" size={12} tone="cerulean" />
-              <span>{t("actionWarpVillage")}</span>
-            </button>
-          ) : null}
           {item.commodoreActorId ? (
             <button
               type="button"
@@ -401,15 +384,60 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
               <span>{t("actionInspectObjective")}</span>
             </button>
           ) : null}
-          <button
-            type="button"
-            className="the-world-th-btn is-icon-only"
-            aria-label={t("actionOpenConsoleAria", { title: item.title })}
-            title={t("actionOpenConsoleTitle")}
-            onClick={() => onOpenInConsole(item.commodoreId, item.objectiveId)}
-          >
-            <WorldIcon name="portalExit" size={12} tone="cerulean" />
-          </button>
+          <div ref={moreRef} className="the-world-th-more-wrap">
+            <button
+              type="button"
+              className="the-world-th-btn is-more-trigger"
+              data-testid="world-trophy-more-btn"
+              aria-label={t("actionMoreAria", { title: item.title })}
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              onClick={() => {
+                playDistrictHover();
+                setMoreOpen((prev) => !prev);
+              }}
+            >
+              <span aria-hidden="true">⋯</span>
+            </button>
+            {moreOpen ? (
+              <div className="the-world-th-more-menu" role="menu">
+                {canWarp ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="the-world-th-more-item"
+                    aria-label={t("actionWarpVillageAria", { name: item.commodoreName })}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      playDistrictSelect();
+                      if (village && onWarpToVillage) {
+                        onClose();
+                        onWarpToVillage(village);
+                      } else if (item.commodoreActorId) {
+                        onVisitCommodore(item.commodoreActorId, item.objectiveId);
+                      }
+                    }}
+                  >
+                    <WorldIcon name="approach" size={12} tone="cerulean" />
+                    <span>{t("actionWarpVillage")}</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="the-world-th-more-item"
+                  aria-label={t("actionOpenConsoleAria", { title: item.title })}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onOpenInConsole(item.commodoreId, item.objectiveId);
+                  }}
+                >
+                  <WorldIcon name="portalExit" size={12} tone="cerulean" />
+                  <span>{t("actionOpenConsoleTitle")}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -1424,24 +1452,6 @@ function WorldTrophyHallInner({
     return retainedSettled.length === 0 ? filteredFollowups : [...retainedSettled, ...filteredFollowups];
   }, [settledFollowups, filteredFollowups, selectedCommodoreId, effectiveTheaterId, searchTokens]);
 
-  const prBreakdown = useMemo<WorldPrBreakdownCounts>(() => {
-    let merged = 0;
-    let open = 0;
-    let closed = 0;
-    let unverified = 0;
-    let error = 0;
-    for (const pr of filteredPrs) {
-      const displayState = classifyPrDisplayState(pr);
-      if (displayState === "merged") merged += 1;
-      else if (displayState === "open") open += 1;
-      else if (displayState === "closed") closed += 1;
-      else if (displayState === "unchecked" || displayState === "unavailable") unverified += 1;
-      else error += 1;
-    }
-    return { merged, open, closed, unverified, error };
-  }, [filteredPrs]);
-  const prBreakdownText = useMemo(() => formatPrBreakdown(prBreakdown, t), [prBreakdown, t]);
-
   const hasAnyUnfilteredContent =
     allObjectives.length > 0
     || allPrs.length > 0
@@ -1634,145 +1644,125 @@ function WorldTrophyHallInner({
 
   return (
     <div className="the-world-th-root" data-trophy-hall="true">
-      {/* 검색 + 사령관·구역 드롭다운 필터 & 섹션 전환 + 1줄 요약 메타 */}
-      <div className="the-world-th-toolbar">
-        <div className="the-world-th-search-row">
-          <div className="the-world-th-search-wrap">
-            <WorldIcon name="inspect" size={13} tone="cerulean" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              role="searchbox"
-              className="the-world-th-search-input"
-              data-trophy-search-input="true"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  if (searchQuery.length > 0) {
-                    setSearchQuery("");
-                  } else {
-                    e.currentTarget.blur();
-                  }
-                }
-              }}
-              placeholder={t("searchPlaceholder")}
-              aria-label={t("searchAria")}
-            />
-            {normalizedSearch.length > 0 ? (
-              <span className="the-world-th-search-count" data-trophy-search-count="true">
-                {t("searchResultCount", { count: sectionCounts[section] })}
-              </span>
-            ) : null}
-            {searchQuery.length > 0 ? (
+      {/* 검색 + 사령관·구역 드롭다운 필터 & 섹션 전환 통합 1행 */}
+      <div className="the-world-th-toolbar is-single-row">
+        <div
+          className="the-world-th-section-tabs"
+          role="tablist"
+          aria-label={t("sectionTabsAria")}
+        >
+          {ALL_SECTIONS.map((sec) => {
+            const active = section === sec;
+            return (
               <button
+                key={sec}
                 type="button"
-                className="the-world-th-search-clear"
-                data-trophy-search-clear="true"
-                aria-label={t("searchClearAria")}
+                role="tab"
+                aria-selected={active}
+                data-trophy-section-tab={sec}
+                className={`the-world-th-section-chip${active ? " is-active" : ""}`}
                 onClick={() => {
-                  setSearchQuery("");
-                  searchInputRef.current?.focus();
+                  playDistrictSelect();
+                  setSection(sec);
                 }}
               >
-                <WorldIcon name="close" size={11} />
+                <span>{getSectionLabel(sec, t)}</span>
+                <span className="the-world-th-chip-count">{sectionCounts[sec]}</span>
               </button>
-            ) : null}
-          </div>
+            );
+          })}
+        </div>
 
-          {commodoreOptions.length > 0 ? (
-            <TrophyHallSelect
-              value={selectedCommodoreId}
-              options={commodoreSelectOptions}
-              ariaLabel={t("filterCommodoreAria")}
-              dataAttr="commodore"
-              onChange={(val) => {
-                playDistrictSelect();
-                setSelectedCommodoreId(val);
-                setSelectedTheaterId("all");
-              }}
-            />
+        <div className="the-world-th-search-wrap">
+          <WorldIcon name="inspect" size={13} tone="cerulean" />
+          <input
+            ref={searchInputRef}
+            type="text"
+            role="searchbox"
+            className="the-world-th-search-input"
+            data-trophy-search-input="true"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                if (searchQuery.length > 0) {
+                  setSearchQuery("");
+                } else {
+                  e.currentTarget.blur();
+                }
+              }
+            }}
+            placeholder={t("searchPlaceholder")}
+            aria-label={t("searchAria")}
+          />
+          {normalizedSearch.length > 0 ? (
+            <span className="the-world-th-search-count" data-trophy-search-count="true">
+              {t("searchResultCount", { count: sectionCounts[section] })}
+            </span>
           ) : null}
-
-          {theaterOptions.length > 0 ? (
-            <TrophyHallSelect
-              value={effectiveTheaterId}
-              options={theaterSelectOptions}
-              ariaLabel={t("filterTheaterAria")}
-              dataAttr="theater"
-              onChange={(val) => {
-                playDistrictSelect();
-                setSelectedTheaterId(val);
-              }}
-            />
-          ) : null}
-
-          {(activeCommodoreOption || effectiveTheaterId !== "all") ? (
+          {searchQuery.length > 0 ? (
             <button
               type="button"
-              className="the-world-th-filter-clear"
+              className="the-world-th-search-clear"
+              data-trophy-search-clear="true"
+              aria-label={t("searchClearAria")}
               onClick={() => {
-                playDistrictSelect();
-                setSelectedCommodoreId("all");
-                setSelectedTheaterId("all");
+                setSearchQuery("");
+                searchInputRef.current?.focus();
               }}
             >
-              <WorldIcon name="close" size={10} tone="warn" />
-              <span>
-                {activeCommodoreOption
-                  ? t("filterCommodoreClear", { name: activeCommodoreOption.name })
-                  : t("filterResetAll")}
-              </span>
+              <WorldIcon name="close" size={11} />
             </button>
           ) : null}
         </div>
 
-        <div className="the-world-th-section-row">
-          <div
-            className="the-world-th-section-tabs"
-            role="tablist"
-            aria-label={t("sectionTabsAria")}
-          >
-            {ALL_SECTIONS.map((sec) => {
-              const active = section === sec;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  data-trophy-section-tab={sec}
-                  className={`the-world-th-section-chip${active ? " is-active" : ""}`}
-                  onClick={() => {
-                    playDistrictSelect();
-                    setSection(sec);
-                  }}
-                >
-                  <span>{getSectionLabel(sec, t)}</span>
-                  <span className="the-world-th-chip-count">{sectionCounts[sec]}</span>
-                </button>
-              );
-            })}
-          </div>
+        {commodoreOptions.length > 0 ? (
+          <TrophyHallSelect
+            value={selectedCommodoreId}
+            options={commodoreSelectOptions}
+            ariaLabel={t("filterCommodoreAria")}
+            dataAttr="commodore"
+            onChange={(val) => {
+              playDistrictSelect();
+              setSelectedCommodoreId(val);
+              setSelectedTheaterId("all");
+            }}
+          />
+        ) : null}
 
-          <div className="the-world-th-summary-meta">
-            <span className="the-world-th-summary-item">
-              <span>{t("kpiObjectives")}</span>
-              <span className="the-world-th-summary-num">{filteredObjectives.length}</span>
+        {theaterOptions.length > 0 ? (
+          <TrophyHallSelect
+            value={effectiveTheaterId}
+            options={theaterSelectOptions}
+            ariaLabel={t("filterTheaterAria")}
+            dataAttr="theater"
+            onChange={(val) => {
+              playDistrictSelect();
+              setSelectedTheaterId(val);
+            }}
+          />
+        ) : null}
+
+        {(activeCommodoreOption || effectiveTheaterId !== "all") ? (
+          <button
+            type="button"
+            className="the-world-th-filter-clear"
+            onClick={() => {
+              playDistrictSelect();
+              setSelectedCommodoreId("all");
+              setSelectedTheaterId("all");
+            }}
+          >
+            <WorldIcon name="close" size={10} tone="warn" />
+            <span>
+              {activeCommodoreOption
+                ? t("filterCommodoreClear", { name: activeCommodoreOption.name })
+                : t("filterResetAll")}
             </span>
-            {filteredPrs.length > 0 ? (
-              <span
-                className="the-world-th-summary-item"
-                data-trophy-pr-breakdown="true"
-                title={prBreakdownText}
-              >
-                {prBreakdownText}
-              </span>
-            ) : null}
-          </div>
-        </div>
+          </button>
+        ) : null}
       </div>
 
       {trophyHall?.loading ? (

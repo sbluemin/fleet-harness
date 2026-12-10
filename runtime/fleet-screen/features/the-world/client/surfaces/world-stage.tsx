@@ -5410,7 +5410,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             >
               <WorldIcon name="sparkle" size={14} tone="amber" />
               <span>{t("theWorld.flight.banner")}</span>
-              <kbd className="the-world-keycap">Esc</kbd>
             </button>
           ) : null}
           {store.overviewMode && !anyModalOpen && !store.photoMode && !store.cinemaMode ? (

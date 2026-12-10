@@ -216,6 +216,16 @@ describe("WorldInlineMarkdown security & rendering contract", () => {
     expect(renderedLink?.textContent).toBe("PR #2890");
     expect(renderedLink?.getAttribute("href")).toBe("https://github.com/sbluemin/fleet-harness/pull/2890");
 
+    // Keyboard Enter on an unread mailbox card marks that item read (replacing per-card read buttons)
+    const firstUnreadCard = mountNode!.querySelector<HTMLElement>(".the-world-mailbox-item.is-unread");
+    expect(firstUnreadCard).not.toBeNull();
+    expect(firstUnreadCard!.tabIndex).toBe(0);
+    act(() => {
+      firstUnreadCard!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(firstUnreadCard!.classList.contains("is-unread")).toBe(false);
+    expect(mountNode!.querySelector('[data-mailbox-badge="unread-news"]')?.textContent).toBe("1 unread news");
+
     const markAllBtn = mountNode!.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
     expect(markAllBtn).not.toBeNull();
     act(() => {

@@ -14,7 +14,6 @@ import {
 import {
   buildGazetteArticles,
   buildGazetteMarkdownBrief,
-  type WorldGazetteArticleKind,
 } from "../../shared/world-gazette-articles.js";
 import { aggregateWorldTheaters } from "../../shared/world-theater-aggregation.js";
 import type {
@@ -57,16 +56,6 @@ export interface WorldGazetteProps {
   readonly onStatusBanner?: ((msg: string) => void) | undefined;
   readonly onClose: () => void;
 }
-
-const ARTICLE_ICON_META: Readonly<Record<WorldGazetteArticleKind, { readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
-  ask: { icon: "bell", tone: "amber" },
-  completed: { icon: "trophy", tone: "amber" },
-  review: { icon: "inspect", tone: "cerulean" },
-  report: { icon: "chat", tone: "teal" },
-  active: { icon: "questMap", tone: "cerulean" },
-  mvp: { icon: "crown", tone: "amber" },
-  activity: { icon: "sparkle", tone: "teal" },
-};
 
 const WEATHER_META: Readonly<Record<WorldWeatherMode, { readonly key: TheWorldMessageKey; readonly icon: WorldIconName; readonly tone: WorldIconTone }>> = {
   clear: { key: "theWorld.weather.clear", icon: "sun", tone: "amber" },
@@ -549,14 +538,18 @@ export const WorldGazette = memo(function WorldGazette({
                     <span>{t("theWorld.gazette.openFollowupChip", { count: questData?.trophyHall?.totalOpenFollowupCount ?? 0 })}</span>
                   </span>
                 ) : null}
-                <span className="the-world-gazette-highlight-chip">
-                  <WorldIcon name="trophy" size={11} tone="amber" />
-                  <span>{t("theWorld.gazette.highlightStamps", { count: highlightStats.stampsCount, total: 8 })}</span>
-                </span>
-                <span className="the-world-gazette-highlight-chip">
-                  <WorldIcon name="sparkle" size={11} tone="teal" />
-                  <span>{t("theWorld.gazette.highlightFish", { species: highlightStats.caughtSpecies, total: highlightStats.totalCatches })}</span>
-                </span>
+                {highlightStats.stampsCount > 0 ? (
+                  <span className="the-world-gazette-highlight-chip">
+                    <WorldIcon name="trophy" size={11} tone="amber" />
+                    <span>{t("theWorld.gazette.highlightStamps", { count: highlightStats.stampsCount, total: 8 })}</span>
+                  </span>
+                ) : null}
+                {highlightStats.caughtSpecies > 0 || highlightStats.totalCatches > 0 ? (
+                  <span className="the-world-gazette-highlight-chip">
+                    <WorldIcon name="sparkle" size={11} tone="teal" />
+                    <span>{t("theWorld.gazette.highlightFish", { species: highlightStats.caughtSpecies, total: highlightStats.totalCatches })}</span>
+                  </span>
+                ) : null}
                 {effectiveFocusSessions > 0 ? (
                   <span className="the-world-gazette-highlight-chip">
                     <WorldIcon name="clock" size={11} tone="teal" />
@@ -630,7 +623,6 @@ export const WorldGazette = memo(function WorldGazette({
                     onScroll={updateArticlesScrollHint}
                   >
                     {articles.map((article, articleIndex) => {
-                    const iconMeta = ARTICLE_ICON_META[article.kind];
                     const articleActor =
                       articleIndex < GAZETTE_ARTICLE_AVATAR_CAP
                         ? (
@@ -779,21 +771,22 @@ export const WorldGazette = memo(function WorldGazette({
                             </div>
                           ) : null}
                         </div>
-                        <WorldIcon name={iconMeta.icon} size={13} tone={iconMeta.tone} />
                       </div>
                     );
                   })}
                   </div>
                   {articlesHasMoreBelow ? (
-                    <button
-                      type="button"
-                      className="the-world-fast-travel-fade"
-                      onClick={() => {
-                        articlesListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
-                      }}
-                    >
-                      <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
-                    </button>
+                    <div className="the-world-scroll-hint-footer">
+                      <button
+                        type="button"
+                        className="the-world-fast-travel-fade"
+                        onClick={() => {
+                          articlesListRef.current?.scrollBy({ top: 180, behavior: "smooth" });
+                        }}
+                      >
+                        <span>{t("theWorld.fastTravel.moreBelow")} ▾</span>
+                      </button>
+                    </div>
                   ) : null}
                 </div>
               )}
