@@ -1916,7 +1916,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   color-scheme: dark;
   --conversation-side: transparent;
   --world-sidebar-glass: linear-gradient(180deg, oklch(15% 0.024 256 / 54%), oklch(12% 0.022 258 / 48%));
-  --world-sidebar-glass-blur: blur(18px) saturate(160%);
+  --world-sidebar-glass-blur: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
   --world-sidebar-glass-rim: oklch(90% 0.022 246 / 22%);
   --world-sidebar-glass-highlight: oklch(98% 0.016 244 / 16%);
   --world-sidebar-glass-shadow: 4px 0 24px oklch(4% 0.022 258 / 24%);
@@ -2019,7 +2019,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: light;
   --world-sidebar-glass: linear-gradient(180deg, oklch(99.6% 0.002 240 / 76%), oklch(99% 0.003 240 / 70%));
-  --world-sidebar-glass-blur: blur(22px) saturate(165%);
+  --world-sidebar-glass-blur: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
   --world-sidebar-glass-rim: oklch(74% 0.012 245 / 34%);
   --world-sidebar-glass-highlight: oklch(100% 0 none / 92%);
   --world-sidebar-glass-shadow: 4px 0 22px oklch(46% 0.018 235 / 12%);
@@ -2113,7 +2113,7 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] {
   color-scheme: dark;
   --world-sidebar-glass: linear-gradient(180deg, oklch(21% 0.026 38 / 58%), oklch(16% 0.026 34 / 52%));
-  --world-sidebar-glass-blur: blur(18px) saturate(160%);
+  --world-sidebar-glass-blur: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
   --world-sidebar-glass-rim: oklch(95% 0.026 72 / 26%);
   --world-sidebar-glass-highlight: oklch(99% 0.022 76 / 20%);
   --world-sidebar-glass-shadow: 4px 0 24px oklch(12% 0.024 26 / 24%);
@@ -2258,14 +2258,14 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   z-index: -1;
   border-radius: inherit;
   background: var(--popover-face);
-  backdrop-filter: blur(14px) saturate(165%);
-  -webkit-backdrop-filter: blur(14px) saturate(165%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   pointer-events: none;
 }
 
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .command-band-system-menu {
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   color: var(--text-primary);
   text-shadow: none;
 }
@@ -2315,8 +2315,8 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   background: var(--world-sidebar-badge-bg);
   border-color: var(--world-sidebar-badge-border);
   color: var(--world-sidebar-badge-ink);
-  backdrop-filter: blur(8px) saturate(160%);
-  -webkit-backdrop-filter: blur(8px) saturate(160%);
+  backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
+  -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   box-shadow: inset 0 1px 0 var(--world-sidebar-glass-highlight), 0 2px 6px oklch(4% 0.02 258 / 24%);
   font-weight: var(--weight-bold);
 }

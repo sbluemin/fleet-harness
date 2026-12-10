@@ -12,6 +12,16 @@
   -webkit-backdrop-filter: none !important;
 }
 
+/* T4: 더 월드 글래스 흐림 3단(칩·크롬·시트) 및 4단계 반경 어휘(xs·md·sheet·pill) — 낮·노을·밤 공통 기하 */
+:root[data-the-world-open="true"],
+.the-world-root {
+  --world-glass-blur-chip: blur(12px) saturate(150%);
+  --world-glass-blur-chrome: blur(18px) saturate(165%);
+  --world-glass-blur-sheet: blur(22px) saturate(160%);
+  --world-radius-sheet: var(--radius-lg, 16px);
+  --popover-radius: var(--radius-md);
+}
+
 /* ── 커스텀 게임 UI 벡터 아이콘 & 톤 시맨틱 ──────────────────────── */
 
 .the-world-icon {
@@ -520,34 +530,51 @@ html[data-window-drag="true"] .the-world-root :is(
   .fc-coord-submenu,
   .quota-popover,
   .quota-hover-card,
-  .objective-search-card,
   .theater-menu,
-  .commodore-create-dialog,
   .commodore-create-machine-popup,
-  .commodore-palette,
-  .settings-modal,
-  .keyboard-shortcuts-dialog,
   .toolbar-tip,
   .objectives-cal,
   .objectives-graph-popup,
   .conversation-profile-popover,
   .avatar-editor-popover
 ) {
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
+}
+
+:root[data-the-world-open="true"] :is(
+  .objective-search-card,
+  .commodore-create-dialog,
+  .commodore-palette,
+  .settings-modal,
+  .keyboard-shortcuts-dialog
+) {
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
+}
+
+/* T4: 월드 문맥 대형 팝오버·시트 반경을 --world-radius-sheet(16px)로 정렬 */
+:root[data-the-world-open="true"] :is(
+  .approval-surface,
+  .commodore-settings-popover,
+  .fc-model-picker__popup,
+  .quota-popover,
+  .quota-hover-card
+) {
+  border-radius: var(--world-radius-sheet);
 }
 
 /* 반투명 글래스 팝오버에서 회전 마름모 꼬리의 안쪽 절반을 잘라 이중 합성 이음선을 없앤다. */
 :root[data-the-world-open="true"] .approval-surface.is-anchored.is-side .approval-nib {
   clip-path: polygon(0 0, 100% 100%, 0 100%);
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
 }
 
 :root[data-the-world-open="true"] .quota-hover-card .quota-hover-card__arrow {
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
 }
 
 :root[data-the-world-open="true"] .quota-hover-card[data-placement="below"] .quota-hover-card__arrow {
@@ -556,8 +583,8 @@ html[data-window-drag="true"] .the-world-root :is(
 
 :root[data-the-world-open="true"] .commodore-settings-popover-nub {
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
-  backdrop-filter: blur(16px) saturate(165%);
-  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
 }
 
 /* T8: 드로어 모델·좌표 선택 포털을 뒤 서랍 흐림이 투과되는 반투명 월드 글래스 계층으로 정렬 (밤) */
@@ -571,9 +598,10 @@ html[data-window-drag="true"] .the-world-root :is(
   --popover-face: oklch(17% 0.024 258 / 58%);
 }
 
-/* T8: 밤 쿼터 호버 카드가 어두운 서랍 위에서 이중 암전되지 않도록 명도 L +6% 부유감 부여 */
+/* T8·T4: 밤 쿼터 호버 카드 부유감(L +6%) 및 월드 문맥 4px 그리드 패딩(12px) 정렬 */
 :root[data-the-world-open="true"] .quota-hover-card {
   --popover-face: oklch(21% 0.024 258 / 78%);
+  padding: var(--space-3);
 }
 
 /* T8: 승인 팝오버 내부 카드·diff를 글래스 위 회색 대신 반투명 유리 계층으로 정렬 (밤·노을 공통) */
@@ -1061,9 +1089,9 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: 252px;
   margin-bottom: 7px;
   padding: 6px 11px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(98% 0.012 85 / 93%);
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid oklch(84% 0.028 80 / 78%);
   color: oklch(22% 0.024 258);
   box-shadow:
@@ -1141,7 +1169,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 2px 9px;
   border-radius: var(--radius-pill);
   background: oklch(14% 0.02 255 / 88%);
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid color-mix(in oklab, var(--world-ink-teal) 52%, oklch(100% 0 none / 16%));
   color: oklch(96% 0.008 190);
   font-family: var(--font-ui);
@@ -1207,7 +1235,7 @@ html[data-window-drag="true"] .the-world-root :is(
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: color-mix(in oklab, var(--world-ink-amber) 24%, oklch(16% 0.014 255));
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 65%, transparent);
   color: var(--world-ink-amber);
@@ -1310,7 +1338,7 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: min(460px, calc(100% - var(--world-sidebar-inset, 0px) - 32px));
   border-radius: var(--radius-md);
   background: oklch(13% 0.014 255 / 90%);
-  backdrop-filter: blur(14px);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid oklch(100% 0 none / 14%);
   box-shadow: var(--shadow-floating);
   overflow: hidden;
@@ -1514,10 +1542,11 @@ html[data-window-drag="true"] .the-world-root :is(
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px;
+  padding: var(--space-1);
   border-radius: var(--radius-md);
   background: oklch(12% 0.014 255 / 74%);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid oklch(100% 0 none / 13%);
   box-shadow: var(--shadow-soft);
   pointer-events: auto;
@@ -1614,9 +1643,9 @@ html[data-window-drag="true"] .the-world-root :is(
   width: min(332px, calc(100 * var(--console-vw) - 24px));
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(13% 0.014 255 / 86%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid oklch(100% 0 none / 15%);
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 8%);
   color: oklch(94% 0.006 255);
@@ -1825,7 +1854,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 3px var(--space-2) 3px var(--space-1);
   border-radius: var(--radius-pill);
   background: oklch(12% 0.014 255 / 88%);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid oklch(100% 0 none / 16%);
   color: oklch(97% 0.004 255);
   box-shadow: var(--shadow-soft);
@@ -1855,7 +1884,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border: 1px solid oklch(100% 0 none / 15%);
   border-radius: var(--radius-pill);
   background: oklch(13% 0.014 255 / 86%);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chrome);
   color: oklch(95% 0.005 255);
   box-shadow: var(--shadow-soft);
   font-family: var(--font-ui);
@@ -1950,7 +1979,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 2px var(--space-2);
   border-radius: var(--radius-pill);
   background: oklch(11% 0.014 255 / 72%);
-  backdrop-filter: blur(8px);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid oklch(100% 0 none / 12%);
   color: oklch(78% 0.01 255);
   font-size: var(--t-xs);
@@ -2585,7 +2614,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat-ambient-lines .the-world-chat-bubble,
 .the-world-chat-feed .the-world-chat-bubble {
-  backdrop-filter: blur(10px) saturate(125%);
+  backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: 0 3px 12px oklch(0% 0 none / 18%), inset 0 1px 0 oklch(100% 0 none / 14%);
   text-shadow: 0 1px 2px oklch(0% 0 none / 48%);
 }
@@ -2729,7 +2758,7 @@ html[data-window-drag="true"] .the-world-root :is(
   height: min(360px, calc(100dvh - 110px));
   display: flex;
   flex-direction: row;
-  border-radius: 16px;
+  border-radius: var(--world-radius-sheet);
   border: 1px solid oklch(100% 0 none / 15%);
   overflow: visible;
   pointer-events: auto;
@@ -2738,18 +2767,18 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat.is-backdrop-ghost {
   background: oklch(10% 0.014 255 / 48%);
-  backdrop-filter: blur(6px);
+  backdrop-filter: var(--world-glass-blur-chip);
 }
 
 .the-world-chat.is-backdrop-soft {
   background: oklch(12% 0.016 258 / 80%);
-  backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(100% 0 none / 11%);
 }
 
 .the-world-chat.is-backdrop-solid {
   background: oklch(12% 0.016 258 / 92%);
-  backdrop-filter: blur(18px);
+  backdrop-filter: var(--world-glass-blur-sheet);
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 12%);
 }
 
@@ -3173,7 +3202,7 @@ html[data-window-drag="true"] .the-world-root :is(
   min-width: 0;
   max-width: 100%;
   padding: 8px 12px;
-  border-radius: 4px 15px 15px 15px;
+  border-radius: var(--radius-xs) var(--world-radius-sheet) var(--world-radius-sheet) var(--world-radius-sheet);
   border: 1px solid oklch(100% 0 none / 13%);
   background: oklch(22% 0.016 258 / 86%);
   color: oklch(96% 0.004 255);
@@ -3186,7 +3215,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat-row.is-grouped .the-world-chat-bubble.is-other {
-  border-radius: 12px 15px 15px 12px;
+  border-radius: var(--radius-md) var(--world-radius-sheet) var(--world-radius-sheet) var(--radius-md);
 }
 
 .the-world-chat-row.is-ambient-row .the-world-chat-bubble {
@@ -3233,7 +3262,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat-bubble.is-mine {
-  border-radius: 15px 4px 15px 15px;
+  border-radius: var(--world-radius-sheet) var(--radius-xs) var(--world-radius-sheet) var(--world-radius-sheet);
   background: linear-gradient(
     135deg,
     color-mix(in oklab, var(--world-ink-teal) 32%, oklch(22% 0.02 225 / 92%)) 0%,
@@ -3244,11 +3273,11 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-chat-row.is-grouped .the-world-chat-bubble.is-mine {
-  border-radius: 15px 12px 12px 15px;
+  border-radius: var(--world-radius-sheet) var(--radius-md) var(--radius-md) var(--world-radius-sheet);
 }
 
 .the-world-chat-bubble.is-ask {
-  border-radius: 4px 15px 15px 15px;
+  border-radius: var(--radius-xs) var(--world-radius-sheet) var(--world-radius-sheet) var(--world-radius-sheet);
   border-color: color-mix(in oklab, var(--world-ink-amber) 62%, transparent);
   background: color-mix(in oklab, var(--world-ink-amber) 18%, oklch(16% 0.016 65 / 90%));
   color: oklch(97% 0.012 85);
@@ -3370,7 +3399,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
   .the-world-chat-md.markdown-body code:not(pre code) {
     padding: 1px 5px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     border: 1px solid oklch(100% 0 none / 13%);
     background: oklch(11% 0.016 258 / 72%);
     color: color-mix(in oklab, var(--world-ink-amber) 34%, oklch(96% 0.006 85));
@@ -3579,7 +3608,7 @@ html[data-window-drag="true"] .the-world-root :is(
   max-height: min(292px, calc(100dvh - 180px));
   border-radius: var(--radius-md);
   background: oklch(13% 0.014 255 / 95%);
-  backdrop-filter: blur(18px);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid oklch(100% 0 none / 15%);
   box-shadow: var(--shadow-floating);
   overflow: hidden;
@@ -4114,7 +4143,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   border-radius: var(--radius-md);
   background: oklch(14% 0.014 255 / 95%);
-  backdrop-filter: blur(16px);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid oklch(100% 0 none / 16%);
   box-shadow: var(--shadow-floating);
   color: oklch(94% 0.006 255);
@@ -4284,7 +4313,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-chat-check-box {
   width: 15px;
   height: 15px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   border: 1px solid oklch(100% 0 none / 26%);
   background: oklch(18% 0.014 255 / 78%);
   display: inline-flex;
@@ -4376,9 +4405,9 @@ html[data-window-drag="true"] .the-world-root :is(
   max-height: min(676px, calc(100vh - 114px));
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 94%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid oklch(100% 0 none / 18%);
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   overflow: hidden;
@@ -4462,7 +4491,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(22% 0.022 258 / 92%);
   border: 1px solid oklch(100% 0 none / 16%);
   box-shadow: inset 0 1px 0 oklch(100% 0 none / 7%);
@@ -4551,9 +4580,9 @@ html[data-window-drag="true"] .the-world-root :is(
   max-width: var(--world-drawer-max-width);
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 94%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--drawer-tone) 38%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   overflow: hidden;
@@ -4682,7 +4711,7 @@ html[data-window-drag="true"] .the-world-root :is(
   height: 3px;
   width: 100%;
   flex-shrink: 0;
-  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
+  border-radius: calc(var(--world-radius-sheet) - 1px) calc(var(--world-radius-sheet) - 1px) 0 0;
   background: linear-gradient(90deg, var(--drawer-tone) 0%, color-mix(in oklab, var(--drawer-tone) 24%, transparent) 100%);
 }
 
@@ -4896,8 +4925,8 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-md);
   border: 1px solid oklch(100% 0 none / 18%);
   background: oklch(16% 0.022 258 / 97%);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 12%);
   color: oklch(96% 0.006 85);
   animation: the-world-drawer-jump-in var(--duration-fast) var(--ease-soft) both;
@@ -5177,7 +5206,7 @@ html[data-window-drag="true"] .the-world-root :is(
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-3);
-  border-radius: 0 0 calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px);
+  border-radius: 0 0 calc(var(--world-radius-sheet) - 1px) calc(var(--world-radius-sheet) - 1px);
   background: oklch(14% 0.02 258 / 44%);
   user-select: text;
 }
@@ -5543,10 +5572,10 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: 5px;
   padding: 4px 9px 4px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   background: var(--world-sky-pin-bg, oklch(16% 0.026 254 / 78%));
-  backdrop-filter: blur(12px) saturate(130%);
-  -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid var(--world-sky-pin-border, oklch(86% 0.028 230 / 28%));
   border-top: 2px solid var(--world-sky-pin-accent, color-mix(in oklab, var(--world-ink-amber) 56%, oklch(90% 0.02 220 / 40%)));
   color: var(--world-sky-pin-ink, oklch(97% 0.008 90));
@@ -5596,7 +5625,7 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-actor-anchor.is-distant .the-world-sky-pin {
   padding: 2px 7px 2px 6px;
   gap: 4px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 
 .the-world-actor-anchor.is-distant .the-world-sky-pin-tier {
@@ -5653,7 +5682,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-sky-pin-tier {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--world-sky-pin-tier-bg, oklch(100% 0 none / 14%));
   border: 1px solid var(--world-sky-pin-tier-border, oklch(100% 0 none / 14%));
   color: var(--world-sky-pin-tier-ink, oklch(94% 0.012 90));
@@ -5672,7 +5701,7 @@ html[data-window-drag="true"] .the-world-root :is(
   transform: translateX(-50%);
   background: var(--world-sky-pin-stem-bg, linear-gradient(to bottom, oklch(95% 0.018 88 / 78%), oklch(95% 0.018 88 / 0%)));
   box-shadow: var(--world-sky-pin-stem-shadow, 0 0 3px oklch(10% 0.02 255 / 45%));
-  border-radius: 1px;
+  border-radius: var(--radius-pill);
   pointer-events: none;
 }
 
@@ -5697,9 +5726,9 @@ html[data-window-drag="true"] .the-world-root :is(
   max-height: min(680px, calc(100vh - 88px));
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(13% 0.014 255 / 86%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--district-tone) 34%, oklch(100% 0 none / 15%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 8%);
   color: oklch(94% 0.006 255);
@@ -6256,7 +6285,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 5px var(--space-3);
   border-radius: var(--radius-pill);
   background: oklch(12% 0.014 255 / 86%);
-  backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 56%, oklch(100% 0 none / 16%));
   box-shadow: 0 0 20px color-mix(in oklab, var(--world-ink-amber) 18%, transparent), var(--shadow-floating);
   color: oklch(97% 0.005 255);
@@ -6647,9 +6676,9 @@ html[data-window-drag="true"] .the-world-root :is(
   width: 244px;
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(13% 0.014 255 / 88%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--quick-tone) 38%, oklch(100% 0 none / 15%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 8%);
   color: oklch(95% 0.005 255);
@@ -6748,9 +6777,9 @@ html[data-window-drag="true"] .the-world-root :is(
   align-items: center;
   gap: var(--space-3);
   padding: 14px 16px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(13% 0.014 255 / 84%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, oklch(100% 0 none / 16%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 9%);
   color: oklch(95% 0.005 255);
@@ -7154,9 +7183,9 @@ html[data-window-drag="true"] .the-world-root :is(
   max-height: calc(100vh - 88px);
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(13% 0.014 255 / 84%);
-  backdrop-filter: blur(22px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid color-mix(in oklab, var(--drawer-tone) 38%, oklch(100% 0 none / 16%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 8%);
   overflow: hidden;
@@ -7437,7 +7466,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px 12px;
   border-radius: var(--radius-pill);
   background: var(--world-hud-glass, oklch(12% 0.014 255 / 72%));
-  backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, var(--world-hud-border, oklch(100% 0 none / 16%)));
   box-shadow: var(--world-hud-shadow, var(--shadow-floating));
   color: var(--world-hud-ink-strong, oklch(96% 0.005 255));
@@ -7726,7 +7755,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px 8px 6px 12px;
   border-radius: var(--radius-pill);
   background: oklch(12% 0.014 255 / 82%);
-  backdrop-filter: blur(20px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, oklch(100% 0 none / 16%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 8%);
   color: oklch(95% 0.005 255);
@@ -7881,10 +7910,10 @@ html[data-window-drag="true"] .the-world-root :is(
   display: flex;
   flex-direction: column;
   padding: 6px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 30%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -8860,7 +8889,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 4px 6px 4px 6px;
   border-radius: var(--radius-pill);
   background: oklch(16% 0.022 258 / 93%);
-  backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 48%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   color: oklch(97% 0.006 85);
@@ -8963,9 +8992,9 @@ html[data-window-drag="true"] .the-world-root :is(
   max-height: min(420px, calc(100vh - 140px));
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 95%);
-  backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   color: oklch(97% 0.006 85);
@@ -9193,9 +9222,9 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 7px;
   padding: 10px 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 94%);
-  backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid oklch(100% 0 none / 18%);
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   color: oklch(97% 0.006 85);
@@ -9303,9 +9332,9 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 95%);
-  backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 40%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 18%);
   color: oklch(97% 0.006 85);
@@ -9499,9 +9528,9 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 7px;
   max-width: calc(100% - 28px);
   padding: 8px 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 92%);
-  backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid oklch(100% 0 none / 18%);
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   pointer-events: auto;
@@ -9808,7 +9837,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px;
   border-radius: 50%;
   background: oklch(16% 0.022 258 / 95%);
-  backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1.5px solid color-mix(in oklab, var(--world-ink-amber) 62%, oklch(100% 0 none / 22%));
   box-shadow: var(--shadow-floating), 0 0 24px color-mix(in oklab, var(--world-ink-amber) 24%, transparent), inset 0 1px 0 oklch(98% 0.01 85 / 18%);
   color: oklch(98% 0.006 85);
@@ -9848,7 +9877,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 6px;
   border-radius: 50%;
   background: oklch(17% 0.022 258 / 94%);
-  backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid oklch(100% 0 none / 20%);
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(98% 0.01 85 / 14%);
   color: oklch(97% 0.006 85);
@@ -9911,7 +9940,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(22% 0.022 258 / 92%);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, oklch(100% 0 none / 16%));
   box-shadow: inset 0 1px 0 oklch(98% 0.01 85 / 12%);
@@ -9968,7 +9997,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 8px;
   padding: 12px 14px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(21% 0.022 258 / 90%);
   border: 1px solid oklch(100% 0 none / 15%);
 }
@@ -10090,7 +10119,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 6px;
   padding: 11px 11px 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(20% 0.022 258 / 86%);
   border: 1px solid oklch(100% 0 none / 14%);
   transition: border-color var(--duration-fast) var(--ease-soft), transform var(--duration-fast) var(--ease-soft);
@@ -10236,7 +10265,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 0 11px;
   border-radius: var(--radius-pill);
   background: oklch(17% 0.022 258 / 94%);
-  backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 62%, oklch(100% 0 none / 22%));
   box-shadow: var(--shadow-soft), 0 0 14px color-mix(in oklab, var(--world-ink-amber) 28%, transparent);
   color: oklch(98% 0.006 85);
@@ -10371,7 +10400,7 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 6px;
   padding: 11px 11px 12px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(20% 0.022 258 / 88%);
   border: 1px solid oklch(100% 0 none / 14%);
   transition: border-color var(--duration-fast) var(--ease-soft), transform var(--duration-fast) var(--ease-soft);
@@ -10515,7 +10544,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 7px 10px 7px 14px;
   border-radius: var(--radius-pill);
   background: oklch(16% 0.022 258 / 94%);
-  backdrop-filter: blur(18px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 46%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.01 85 / 16%);
   color: oklch(97% 0.006 85);
@@ -10571,9 +10600,9 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 8px;
   padding: 13px 15px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(16% 0.022 258 / 96%);
-  backdrop-filter: blur(22px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-sheet);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 62%, oklch(100% 0 none / 20%));
   box-shadow: var(--shadow-floating), 0 0 24px color-mix(in oklab, var(--world-ink-amber) 24%, transparent), inset 0 1px 0 oklch(98% 0.012 85 / 18%);
   color: oklch(97% 0.006 85);
@@ -10635,23 +10664,23 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-tools-groups {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  gap: var(--space-2);
+  padding: var(--space-3);
 }
 
 .the-world-tools-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .the-world-tools-group + .the-world-tools-group {
-  padding-top: 8px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--world-read-divider);
 }
 
 .the-world-tools-group-title {
-  padding: 0 3px;
+  padding: 0 var(--space-1);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
@@ -10662,8 +10691,8 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-tools-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding: 10px;
+  gap: var(--space-2);
+  padding: var(--space-3);
 }
 
 .the-world-tools-group .the-world-tools-grid {
@@ -10673,9 +10702,9 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-tools-item {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-height: 34px;
-  padding: 6px 9px;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-md);
   background: oklch(18% 0.02 258 / 86%);
   border: 1px solid oklch(100% 0 none / 12%);
@@ -10762,7 +10791,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 0 9px;
   border-radius: var(--radius-pill);
   background: oklch(13% 0.016 258 / 78%);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid oklch(100% 0 none / 14%);
   color: oklch(88% 0.01 255);
   font-family: var(--font-ui);
@@ -11185,7 +11214,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 5px 14px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--world-ink-amber) 18%, oklch(14% 0.02 258 / 90%));
-  backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 66%, transparent);
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(98% 0.02 85 / 22%);
   color: oklch(98% 0.02 85);
@@ -11856,7 +11885,7 @@ html[data-window-drag="true"] .the-world-root :is(
   padding: 4px 10px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--world-ink-amber) 18%, oklch(14% 0.02 258 / 88%));
-  backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 68%, transparent);
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(98% 0.015 85 / 24%);
   color: oklch(98% 0.014 85);
@@ -11909,7 +11938,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 40%, oklch(100% 0 none / 16%));
   background: oklch(13% 0.018 258 / 88%);
-  backdrop-filter: blur(14px) saturate(130%);
+  backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(100% 0 none / 10%);
   color: oklch(94% 0.006 255);
   font-family: var(--font-ui);
@@ -12090,9 +12119,9 @@ html[data-window-drag="true"] .the-world-root :is(
   flex-direction: column;
   gap: 10px;
   padding: 13px 15px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   background: oklch(14% 0.02 258 / 92%);
-  backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-teal) 54%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(98% 0.012 85 / 16%);
   color: oklch(97% 0.006 85);
@@ -12383,7 +12412,7 @@ html[data-window-drag="true"] .the-world-root :is(
   height: 136px;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 42%, oklch(20% 0.022 165 / 80%), oklch(13% 0.018 250 / 90%));
-  backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1.5px solid color-mix(in oklab, var(--world-ink-amber) 48%, oklch(100% 0 none / 18%));
   box-shadow: var(--shadow-soft), inset 0 0 0 2px oklch(100% 0 none / 7%);
 }
@@ -12740,7 +12769,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, oklch(100% 0 none / 16%));
   background: oklch(15% 0.018 252 / 86%);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chip);
   color: oklch(96% 0.008 85);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
@@ -12790,7 +12819,7 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 44%, oklch(100% 0 none / 18%));
   background: oklch(14% 0.018 252 / 92%);
-  backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chip);
   color: oklch(97% 0.008 85);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
@@ -12803,11 +12832,11 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-minimap.is-expanded {
   width: 448px;
   max-width: calc(100vw - 32px);
-  border-radius: var(--radius-xl);
+  border-radius: var(--world-radius-sheet);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, oklch(100% 0 none / 16%));
   background: oklch(14% 0.018 252 / 90%);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   box-shadow: var(--shadow-soft);
   overflow: hidden;
 }
@@ -13050,11 +13079,11 @@ html[data-window-drag="true"] .the-world-root :is(
   z-index: 4;
   width: 264px;
   max-width: calc(100vw - 48px);
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, oklch(100% 0 none / 18%));
   background: oklch(14% 0.018 252 / 96%);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   box-shadow: var(--shadow-floating);
   overflow: hidden;
 }
@@ -13760,7 +13789,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   padding: 3px 4px 3px 3px;
   border-radius: var(--radius-pill);
   background: oklch(14% 0.018 255 / 92%);
-  backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
   border: 1px solid color-mix(in oklab, var(--world-ink-teal) 48%, oklch(100% 0 none / 16%));
   box-shadow: var(--shadow-floating);
   pointer-events: auto;
@@ -13843,7 +13872,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   padding: 10px 11px;
   border-radius: var(--radius-md);
   background: oklch(14% 0.018 255 / 90%);
-  backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 42%, oklch(100% 0 none / 15%));
   box-shadow: var(--shadow-floating);
   color: oklch(97% 0.006 85);
@@ -13949,7 +13978,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   padding: 5px 8px 6px 11px;
   border-radius: var(--radius-pill);
   background: oklch(13% 0.016 255 / 90%);
-  backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-teal) 44%, oklch(100% 0 none / 16%));
   box-shadow: var(--shadow-floating), inset 0 1px 0 oklch(100% 0 none / 10%);
   color: oklch(96% 0.006 85);
@@ -14572,7 +14601,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 52%, oklch(100% 0 none / 16%));
   background: oklch(13% 0.018 258 / 88%);
-  backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--shadow-soft), inset 0 1px 0 oklch(100% 0 none / 10%);
   color: oklch(96% 0.006 85);
   pointer-events: auto;
@@ -14771,8 +14800,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   background: oklch(16% 0.022 258 / 88%);
   color: oklch(95% 0.006 85);
   box-shadow: 0 6px 16px -8px oklch(0% 0 none / 56%), inset 0 1px 0 oklch(100% 0 none / 10%);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -14844,8 +14873,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   background: oklch(15% 0.022 258 / 96%);
   color: oklch(97% 0.006 85);
   box-shadow: 0 12px 28px -10px oklch(0% 0 none / 62%), inset 0 1px 0 oklch(100% 0 none / 12%);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   font-family: var(--font-ui);
   text-align: left;
   cursor: pointer;
@@ -15015,13 +15044,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   max-height: min(560px, 64vh);
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-lg);
+  border-radius: var(--world-radius-sheet);
   border: 1px solid oklch(100% 0 none / 20%);
   background: oklch(16% 0.022 258 / 95%);
   color: oklch(97% 0.006 85);
   box-shadow: var(--dialog-surface-shadow);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   overflow: hidden;
   font-family: var(--font-ui);
 }
@@ -15900,11 +15929,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-hud-top .the-world-bar {
   max-width: 100%;
   gap: 2px;
-  padding: 3px 4px;
+  padding: var(--space-1);
   border-radius: var(--radius-pill);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid var(--world-hud-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   transition: background var(--duration-base) var(--ease-soft), border-color var(--duration-base) var(--ease-soft);
@@ -15921,12 +15950,12 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-hud-top .the-world-bar-sep,
 .the-world-quick-bar .the-world-bar-sep {
   background: var(--world-hud-sep);
-  margin: 0 3px;
+  margin: 0 var(--space-1);
 }
 
 .the-world-hud-top .the-world-btn {
   height: 26px;
-  padding: 0 9px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   color: var(--world-hud-ink);
   font-weight: var(--weight-medium);
@@ -16016,10 +16045,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 하단 이모트 바·앰비언트 채팅 비활성 시 경량 톤으로 가라앉힘 */
 .the-world-quick-bar .the-world-bar {
   border-radius: var(--radius-pill);
-  padding: 3px 4px;
+  padding: var(--space-1);
   background: var(--world-hud-recessed-bg);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid var(--world-hud-recessed-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   opacity: var(--world-hud-recessed-opacity);
@@ -16035,8 +16064,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-quick-bar .the-world-quick-btn {
   height: 26px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   color: var(--world-hud-ink);
+  font-weight: var(--weight-medium);
 }
 
 .the-world-quick-bar .the-world-quick-btn:hover {
@@ -16047,8 +16078,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-chat-shell:not(.is-active) .the-world-chat-ambient-trigger,
 .the-world-chat-shell:not(.is-active) .the-world-chat-collapse-btn {
   background: var(--world-hud-recessed-bg);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: var(--world-hud-recessed-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink);
@@ -16077,8 +16108,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-fishing-hud,
 .the-world-cinema-pill {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: color-mix(in oklab, var(--world-ink-amber) 38%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -17195,8 +17226,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 1-1. 미니맵 (외곽 링·바탕·닫기 버튼·축소 필·툴팁) */
 .the-world-root .the-world-minimap-dial {
   background: var(--world-minimap-bg);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
 }
@@ -17451,8 +17482,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-minimap-icon-btn {
   border-color: var(--world-hud-border);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink);
 }
@@ -17475,8 +17506,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-minimap-collapse-btn {
   border-color: var(--world-hud-border);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink);
 }
@@ -17489,8 +17520,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-minimap-pill {
   border-color: var(--world-hud-border);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -17508,8 +17539,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-minimap-tooltip {
   border-color: var(--world-hud-border);
   background: var(--world-read-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -17527,8 +17558,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-onboarding-hint {
   border-color: var(--world-hud-border);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -17545,8 +17576,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-focus-timer {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: color-mix(in oklab, var(--world-ink-teal) 36%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -17589,8 +17620,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-field-review-chip {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -17622,8 +17653,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-radial-petal,
 .the-world-root .the-world-radial-footnote {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: var(--world-hud-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -17667,8 +17698,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-quick-menu {
   background: var(--world-read-glass);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: color-mix(in oklab, var(--quick-tone) 34%, var(--world-read-border));
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -17699,8 +17730,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-emote-center,
 .the-world-root .the-world-emote-petal {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: var(--world-hud-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -17735,8 +17766,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-roundtable-sign,
 .the-world-root .the-world-notice-sign {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: var(--world-hud-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -17789,8 +17820,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-standup-pill {
   border-color: var(--world-read-border);
   background: var(--world-read-glass);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -17825,8 +17856,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-standup-card {
   border-color: var(--world-read-border);
   background: var(--world-read-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -17915,8 +17946,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-sky-cmd-popover,
 .the-world-root .the-world-pond-card {
   background: var(--world-read-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: var(--world-read-border);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -17930,8 +17961,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-chat-ambient-lines .the-world-chat-bubble,
 .the-world-root .the-world-chat-feed .the-world-chat-bubble {
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   text-shadow: var(--world-read-text-shadow);
 }
@@ -17969,22 +18000,22 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-chat.is-backdrop-ghost {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
 }
 
 .the-world-root .the-world-chat.is-backdrop-soft {
   background: var(--world-read-glass);
-  backdrop-filter: blur(20px) saturate(145%);
-  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
 }
 
 .the-world-root .the-world-chat.is-backdrop-solid {
   background: var(--world-read-glass-strong);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
 }
 
@@ -18240,8 +18271,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-chat-quick-chip {
   border-color: var(--world-hud-border);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(14px) saturate(140%);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   color: var(--world-hud-ink);
 }
 
@@ -18281,8 +18312,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-chat-mention-popover,
 .the-world-root .the-world-chat-settings {
   background: var(--world-read-glass-strong);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   border-color: var(--world-read-border);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -18476,8 +18507,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 2-2. 도구 ▾ · 빠른 이동 [G] · 날씨·시간 팝오버 (색·질감만, 크기·배치 미변경) */
 .the-world-root .the-world-debug-popover {
   background: var(--world-read-glass);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   border-color: var(--world-read-border);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -18570,9 +18601,32 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-ink-amber);
 }
 
-.the-world-root .the-world-tools-meta {
+/* T4: 도구 메뉴 내 배지 3종(주의 카운트·중립 메타·단축키)을 단일 알약 배지 문법으로 통합 */
+.the-world-root .the-world-tools-item :is(.the-world-hud-badge, .the-world-tools-meta, .the-world-keycap) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
-  color: var(--world-ink-amber);
+  color: var(--world-hud-ink-muted);
+  box-shadow: none;
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.the-world-root .the-world-tools-item .the-world-hud-badge {
+  border-color: color-mix(in oklab, var(--warn) 48%, var(--world-read-border-subtle));
+  background: color-mix(in oklab, var(--warn) 18%, var(--world-read-chip));
+  color: var(--warn-ink);
+  font-weight: var(--weight-bold);
 }
 
 .the-world-root .the-world-tools-reset-trigger {
@@ -18653,8 +18707,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-standup-dock {
   border-color: var(--world-read-border);
   background: var(--world-read-glass);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -18862,8 +18916,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 2-4. 포토 스튜디오 바 */
 .the-world-root .the-world-photo-studio-bar {
   background: var(--world-read-glass);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   border-color: var(--world-read-border);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -18926,8 +18980,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-district-card,
 .the-world-root .the-world-customizer-sheet {
   background: var(--world-read-glass-strong);
-  backdrop-filter: blur(18px) saturate(175%);
-  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   border-color: color-mix(in oklab, var(--drawer-tone, var(--district-tone, var(--world-ink-cerulean))) 32%, var(--world-read-border));
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -19205,6 +19259,12 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   background: var(--world-read-card-hover);
   border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-read-border));
   color: var(--world-hud-ink-strong);
+}
+
+/* T4: 월드 서랍 채팅 말풍선 반경을 4단계 어휘(--world-radius-sheet: 16px)로 정렬 */
+:root[data-theme="light"] .the-world-root .the-world-real-chat-host .group-chat-bubble,
+.the-world-root .the-world-real-chat-host .group-chat-bubble {
+  border-radius: var(--world-radius-sheet);
 }
 
 :root[data-theme="light"] .the-world-root .the-world-real-chat-host .group-chat-bubble.is-agent,
@@ -19522,8 +19582,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-work-chip,
 .the-world-root .the-world-toast {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: color-mix(in oklab, var(--world-ink-amber) 44%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -19592,7 +19652,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 8px;
   padding: 10px 11px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--world-ink-cerulean) 8%, var(--world-read-chip));
   border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 26%, var(--world-read-border-subtle));
 }
@@ -19765,7 +19825,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 100%;
   height: 32px;
   padding: 0 12px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-hud-border));
   background: color-mix(in oklab, var(--world-ink-amber) 18%, var(--world-hud-glass-active));
   color: var(--world-hud-ink-strong);
@@ -19788,7 +19848,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   gap: 4px;
   padding: 3px;
   margin: 0 10px 6px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--world-hud-recessed-bg);
   border: 1px solid var(--world-hud-recessed-border);
 }
@@ -19800,7 +19860,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   gap: 5px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
   color: var(--world-hud-ink-muted);
@@ -19853,7 +19913,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 26px;
   height: 26px;
   flex: 0 0 auto;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
   color: var(--world-hud-ink-strong);
@@ -19986,8 +20046,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 3D 공유 구역 연결선 활성 시 상단 최소 해제 칩 (낮·노을·밤 적응형 글래스) */
 .the-world-root .the-world-shared-arc-hud {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: color-mix(in oklab, var(--world-ink-cerulean) 46%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -20011,8 +20071,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* ── 2-6. 구역 인스펙터 카드(.the-world-district-card) & 구역 호버 툴팁 ── */
 .the-world-root .the-world-district-tooltip {
   background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(145%);
-  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: var(--world-hud-border);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -20284,8 +20344,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-panel {
   background: var(--world-read-glass-strong);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   border-color: var(--world-read-border);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -21164,8 +21224,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-ring-guide-arrow,
 .the-world-root .the-world-ring-combo-pill {
   background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-hud-glass));
-  backdrop-filter: blur(16px) saturate(145%);
-  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-hud-border));
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
@@ -21274,8 +21334,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   padding: 2px 8px;
   border: 1px solid var(--world-hud-border);
   background: var(--world-hud-glass);
-  backdrop-filter: blur(14px) saturate(145%);
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: 0 2px 8px oklch(12% 0.02 240 / 12%), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
 }
@@ -21296,8 +21356,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-recap-card,
 .the-world-root .the-world-opflag-hud {
   background: var(--world-read-glass-strong);
-  backdrop-filter: blur(18px) saturate(145%);
-  -webkit-backdrop-filter: blur(18px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
   border-color: var(--world-read-border);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
   color: var(--world-hud-ink-strong);
@@ -21659,7 +21719,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 7px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
   color: var(--world-hud-ink-strong);
@@ -21709,7 +21769,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 6px;
   padding: 8px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-glass-sub);
 }
@@ -21785,7 +21845,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 7px;
   padding: 10px 11px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
@@ -21877,7 +21937,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: flex-start;
   gap: 8px;
   padding: 7px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-glass-sub);
 }
@@ -22003,7 +22063,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 3px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-glass-sub);
 }
@@ -22062,7 +22122,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 100%;
   height: 34px;
   padding: 0 11px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 38%, var(--world-read-border-subtle));
   background: color-mix(in oklab, var(--world-ink-cerulean) 10%, var(--world-read-card));
   color: var(--world-hud-ink-strong);
@@ -22093,7 +22153,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 7px;
   padding: 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklab, var(--world-ink-cerulean) 38%, var(--world-read-border-subtle));
   background: var(--world-read-card);
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
@@ -22138,7 +22198,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   resize: vertical;
   min-height: 46px;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-field);
   color: var(--world-hud-ink-strong);
@@ -22317,7 +22377,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   min-width: 0;
   height: 28px;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-field);
 }
@@ -22348,7 +22408,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 18px;
   height: 18px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--world-hud-ink-muted);
   cursor: pointer;
@@ -22377,7 +22437,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   height: 28px;
   width: 100%;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-field);
   color: var(--world-hud-ink-strong);
@@ -22413,7 +22473,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   justify-content: space-between;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
   font-size: var(--t-xs);
@@ -22447,7 +22507,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 10px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, var(--world-read-border));
   background: color-mix(in oklab, var(--world-ink-amber) 5%, var(--world-read-card));
 }
@@ -22490,7 +22550,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-field);
   color: var(--world-hud-ink-strong);
@@ -22541,7 +22601,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
 }
@@ -22581,7 +22641,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 7px;
   padding: 10px 12px;
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
   transition: border-color 140ms ease, background-color 140ms ease;
@@ -22793,8 +22853,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-radius: var(--popover-radius);
   border: 1px solid var(--popover-rim);
   background: var(--popover-face);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   box-shadow: var(--popover-surface-shadow);
 }
 
@@ -22918,7 +22978,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   gap: 4px;
   height: 26px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-chip);
   color: var(--world-hud-ink-muted);
@@ -22942,7 +23002,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-card);
   font-size: var(--t-xs);
@@ -22996,7 +23056,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 22px;
   height: 22px;
   flex-shrink: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
   color: var(--world-hud-ink-muted);
@@ -23031,7 +23091,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   min-width: 0;
   height: 30px;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
 }
@@ -23061,7 +23121,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 18px;
   height: 18px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--world-hud-ink-muted);
   cursor: pointer;
@@ -23086,7 +23146,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   height: 30px;
   max-width: 100%;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
   color: var(--world-hud-ink-strong);
@@ -23130,11 +23190,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border);
   background: var(--world-read-glass-strong);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chrome);
+  -webkit-backdrop-filter: var(--world-glass-blur-chrome);
   box-shadow: var(--shadow-floating);
 }
 
@@ -23150,7 +23210,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 100%;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--world-hud-ink-strong);
   font-size: var(--t-xs);
@@ -23173,7 +23233,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   gap: 5px;
   height: 30px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid color-mix(in oklab, var(--world-ink-teal) 45%, var(--world-read-border));
   background: color-mix(in oklab, var(--world-ink-teal) 14%, var(--world-read-card));
   color: var(--world-hud-ink-strong);
@@ -23252,7 +23312,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 6px;
   padding: 10px 11px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-card);
 }
@@ -23440,7 +23500,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   justify-content: center;
   gap: 8px;
   padding: 28px 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px dashed var(--world-read-border-subtle);
   color: var(--world-hud-ink-muted);
   font-size: var(--t-xs);
@@ -23518,7 +23578,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-direction: column;
   gap: 8px;
   padding: 9px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: color-mix(in oklab, var(--world-read-card) 86%, transparent);
   min-width: 0;
@@ -23838,8 +23898,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-radius: var(--radius-pill);
   border: 1px solid color-mix(in oklab, var(--world-ink-amber) 36%, var(--world-hud-border));
   background: var(--world-hud-glass);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: var(--world-glass-blur-chip);
+  -webkit-backdrop-filter: var(--world-glass-blur-chip);
   box-shadow: var(--world-hud-shadow), inset 0 1px 0 var(--world-hud-border-highlight);
   color: var(--world-hud-ink-strong);
   font-family: inherit;
@@ -25173,9 +25233,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   box-shadow: inset 0 1px 0 var(--world-read-highlight);
 }
 
-/* V5: 하단 이모트 바·채팅 도크 고대비 잉크 및 상단 HUD 배지 균형 */
+/* V5·T4: 하단 이모트 바는 상단 HUD 버튼과 동일 잉크(--world-hud-ink)·패딩(0 8px) 공유 */
 .the-world-root .the-world-quick-bar .the-world-quick-btn {
-  color: var(--world-hud-ink-strong);
+  padding: 0 var(--space-2);
+  color: var(--world-hud-ink);
   font-weight: var(--weight-medium);
 }
 
@@ -25203,10 +25264,10 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   flex-shrink: 0;
 }
 
-/* V7: 함대 일보 KPI 비율·사령관별 한 줄 현황 2행 메타 배치(이름 말줄임 해소) */
+/* V7·T4: 함대 일보 KPI 4px 그리드 패딩(8px 12px) 및 사령관별 한 줄 현황 2행 메타 배치 */
 .the-world-root .the-world-gazette-kpi {
-  padding: 10px 13px;
-  gap: 4px;
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1);
 }
 
 .the-world-root .the-world-gazette-row-sub {

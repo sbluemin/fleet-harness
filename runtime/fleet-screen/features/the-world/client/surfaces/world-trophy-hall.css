@@ -861,10 +861,10 @@
   flex-direction: column;
   width: min(920px, 92vw);
   max-height: 84vh;
-  border-radius: var(--radius-xl);
+  border-radius: var(--world-radius-sheet, var(--radius-lg));
   background: var(--th-glass-strong);
-  backdrop-filter: blur(22px) saturate(145%);
-  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
   border: 1px solid var(--th-border);
   box-shadow: var(--th-shadow);
   color: var(--th-ink-strong);
