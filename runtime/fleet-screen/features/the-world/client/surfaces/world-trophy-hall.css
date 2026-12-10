@@ -558,41 +558,46 @@
   top: calc(100% + 4px);
   right: 0;
   z-index: 40;
-  min-width: 132px;
-  padding: 4px;
+  width: var(--popover-width);
+  min-width: var(--popover-min-width);
+  padding: var(--popover-pad);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--th-border);
-  background: var(--th-glass-strong);
-  backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
-  -webkit-backdrop-filter: var(--world-glass-blur-sheet, blur(22px) saturate(160%));
-  box-shadow: var(--th-shadow);
+  gap: var(--popover-list-gap);
+  border-radius: var(--popover-radius);
+  border: 1px solid var(--popover-rim);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
 }
 
 .the-world-th-more-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--popover-row-gap);
   width: 100%;
-  height: 28px;
-  padding: 0 9px;
+  min-height: var(--popover-row);
+  padding: 0 var(--popover-row-inline);
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--popover-row-radius);
   background: transparent;
-  color: var(--th-ink-strong);
+  color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-xs);
+  font-size: var(--popover-font-size);
+  line-height: var(--popover-line-height);
   font-weight: var(--weight-medium);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-th-more-item:hover {
-  background: var(--th-chip-hover);
+  background: var(--wash-hover);
+}
+
+.the-world-th-more-item:focus-visible {
+  outline: none;
+  background: var(--focus-face);
 }
 
 /* ── 배지 체계 ──────────────────────────────────────────────────── */

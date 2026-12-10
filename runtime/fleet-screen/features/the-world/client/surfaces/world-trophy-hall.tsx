@@ -324,26 +324,12 @@ const TrophyObjectiveCard = memo(function TrophyObjectiveCard({
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
-    if (!moreOpen) return;
-    const handlePointerDown = (event: PointerEvent) => {
-      if (moreRef.current && !moreRef.current.contains(event.target as Node)) {
-        setMoreOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        setMoreOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [moreOpen]);
+  usePopupDismiss({
+    open: moreOpen,
+    surfaceRef: moreRef,
+    outsidePolicy: "topmost",
+    onDismiss: () => setMoreOpen(false),
+  });
 
   const canWarp = Boolean((village && onWarpToVillage) || item.commodoreActorId);
 

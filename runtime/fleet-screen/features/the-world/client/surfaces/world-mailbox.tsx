@@ -563,8 +563,18 @@ export const WorldMailbox = memo(function WorldMailbox({
                           className={`the-world-mailbox-item${unread ? " is-unread" : ""}`}
                           data-mailbox-item-key={item.key}
                           data-mailbox-unread={unread ? "true" : "false"}
+                          tabIndex={unread ? 0 : undefined}
+                          aria-label={unread ? t("theWorld.mailbox.markReadAria", { title: item.title }) : undefined}
                           onClick={() => {
                             if (unread) {
+                              playDistrictHover();
+                              markMailboxRead([item.key]);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (!unread || e.target !== e.currentTarget) return;
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
                               playDistrictHover();
                               markMailboxRead([item.key]);
                             }
