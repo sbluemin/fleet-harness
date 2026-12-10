@@ -3052,7 +3052,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-5) var(--space-4) 72px;
+  padding: var(--space-5) var(--space-4) 96px;
 }
 
 .command-board-triage {
@@ -3063,11 +3063,65 @@
   gap: var(--space-3);
 }
 
+.command-board-triage.is-packet {
+  max-width: 780px;
+}
+
 .command-board-triage-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-3);
+}
+
+.command-board-triage-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.command-board-triage-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+  gap: 2px;
+}
+
+.command-board-triage-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.command-board-triage-switch-btn:hover:not(.is-active) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-triage-switch-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.command-board-triage-switch-btn.is-active {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
 }
 
 .command-board-triage-title {
@@ -3257,6 +3311,38 @@
 
 .command-board-card-col-badge.is-overdue .command-board-card-col-dot {
   background: var(--coral);
+}
+
+.command-board-triage-card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.command-board-triage-packet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+
+.command-board-triage-packet-btn:hover {
+  background: var(--wash-hover);
+}
+
+.command-board-triage-packet-btn:focus-visible {
+  box-shadow: var(--focus-face);
 }
 
 /* ── 모달 (새 목표 지시 · 완료 일괄 정리 · 카드 상세 팝업) ── */

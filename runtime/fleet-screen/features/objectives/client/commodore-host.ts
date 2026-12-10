@@ -42,6 +42,7 @@ export function commodoreAliasOf(commodoreId: string): string | null {
 }
 
 export const openAsks = (commodoreId: string | null) => commodoreId ? host?.read(commodoreId).asks ?? EMPTY.asks : EMPTY.asks;
+export const loadCommodoreHost = (commodoreId: string) => host?.load(commodoreId);
 export const commodoreLanguage = () => host?.language();
 export const isCommodoreConversationActive = () => host?.conversationActive() ?? false;
 export const subscribeCommodoreConversationActive = (listener: () => void) => { conversationListeners.add(listener); return () => { conversationListeners.delete(listener); }; };

@@ -838,3 +838,887 @@ a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: va
 .commander-missions-dialog .objectives-tab-body { padding-top: 0; }
 .commander-missions-dialog .objectives-tab-body > .objectives-group:first-child { padding-top: 0; }
 .commander-missions-dialog-empty { margin: 0; padding: 8px 4px; color: var(--text-tertiary); font-size: var(--t-sm); text-align: center; }
+
+/* ── 사람 차례 결정 패킷(Decision Packet) 연속 검토 모드 ── */
+.objectives-packet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.objectives-packet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.objectives-packet-bar-left,
+.objectives-packet-bar-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.objectives-packet-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.objectives-packet-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.objectives-packet-nav-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.objectives-packet-nav-btn:focus-visible {
+  background: var(--wash-hover);
+  box-shadow: var(--focus-face);
+}
+
+.objectives-packet-nav-btn:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
+}
+
+.objectives-packet-progress {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.objectives-packet-queue-meta {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.objectives-packet-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in oklch, var(--positive) 40%, var(--hairline));
+  border-radius: var(--radius-xs);
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.objectives-packet-notice-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--positive);
+  flex: none;
+}
+
+.objectives-packet-card,
+.objectives-packet-ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+  min-width: 0;
+}
+
+.objectives-packet-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.objectives-packet-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.objectives-packet-comm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+.objectives-packet-age {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.objectives-packet-title {
+  margin: 0;
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-brief {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.objectives-packet-reason-sec {
+  padding: var(--space-3);
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--warn-glow);
+}
+
+.objectives-packet-action-sec {
+  padding: var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel-raised);
+}
+
+.objectives-packet-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.objectives-packet-sec-title {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+.objectives-packet-sec-tools,
+.objectives-packet-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.objectives-packet-sec-meta {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.objectives-packet-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+}
+
+.objectives-packet-badge.is-warn,
+.objectives-packet-badge.is-mission-awaiting {
+  background: var(--warn-glow);
+  color: var(--warn-ink);
+}
+
+.objectives-packet-reason-sec .objectives-packet-badge.is-warn {
+  background: var(--surface-panel);
+  color: var(--warn-ink);
+}
+
+.objectives-packet-badge.is-positive,
+.objectives-packet-badge.is-mission-done {
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.objectives-packet-badge.is-mission-running {
+  background: var(--aurora-glow);
+  color: var(--aurora-ink);
+}
+
+.objectives-packet-badge.is-overdue {
+  background: var(--coral-glow);
+  color: var(--coral-ink);
+}
+
+.objectives-packet-hold-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.objectives-packet-hold-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.objectives-packet-hold-row + .objectives-packet-hold-row {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+.objectives-packet-hold-row-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.objectives-packet-hold-target {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  color: var(--warn-ink);
+}
+
+.objectives-packet-hold-text {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-linked-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
+}
+
+.objectives-packet-linked-ask-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  font-size: var(--t-xs);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objectives-packet-context-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-3);
+}
+
+.objectives-packet-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.objectives-packet-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.objectives-packet-empty {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
+
+.objectives-packet-mission-list,
+.objectives-packet-criteria-list,
+.objectives-packet-consult-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.objectives-packet-mission,
+.objectives-packet-criterion {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+}
+
+.objectives-packet-criterion.is-met {
+  border-color: color-mix(in oklch, var(--positive) 35%, var(--hairline));
+}
+
+.objectives-packet-check,
+.objectives-packet-criterion-num {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.objectives-packet-check.is-done,
+.objectives-packet-criterion.is-met .objectives-packet-criterion-num {
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.objectives-packet-check svg {
+  width: 10px;
+  height: 10px;
+}
+
+.objectives-packet-mission-main,
+.objectives-packet-criterion-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.objectives-packet-mission-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.objectives-packet-mission-title,
+.objectives-packet-criterion-text {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-mission.is-done .objectives-packet-mission-title {
+  color: var(--text-secondary);
+}
+
+.objectives-packet-mission-rec {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objectives-packet-criterion-ev {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--positive-ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.objectives-packet-evidence-row,
+.objectives-packet-evidence-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  text-align: left;
+  font-family: var(--font-ui);
+}
+
+.objectives-packet-evidence-btn {
+  cursor: pointer;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+
+.objectives-packet-evidence-btn:hover {
+  background: var(--wash-hover);
+  border-color: var(--hairline-strong);
+}
+
+.objectives-packet-evidence-btn:focus-visible {
+  background: var(--wash-hover);
+  box-shadow: var(--focus-face);
+}
+
+.objectives-packet-evidence-btn svg {
+  width: 12px;
+  height: 12px;
+  color: var(--text-tertiary);
+  flex: none;
+}
+
+.objectives-packet-evidence-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.objectives-packet-evidence-name {
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objectives-packet-evidence-sub {
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.objectives-packet-consult {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-2) 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+}
+
+.objectives-packet-consult.is-open {
+  border-color: var(--warn);
+}
+
+.objectives-packet-consult-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.objectives-packet-consult-q {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-consult-a {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-action-block + .objectives-packet-action-block {
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--hairline);
+}
+
+.objectives-packet-action-hint {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.objectives-packet-fallback-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.objectives-packet-fallback-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.objectives-packet-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.objectives-packet-link-btn.is-start {
+  align-self: flex-start;
+  padding-left: 2px;
+}
+
+.objectives-packet-link-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.objectives-packet-link-btn:focus-visible {
+  background: var(--wash-hover);
+  box-shadow: var(--focus-face);
+}
+
+.objectives-packet-link-btn svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+}
+
+.objectives-packet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), opacity var(--duration-fast);
+}
+
+.objectives-packet-btn:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.objectives-packet-btn:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.objectives-packet-btn.is-primary {
+  border-color: var(--brass);
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
+
+.objectives-packet-btn.is-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+/* 사령관 확인 질문 단계 카드 (답변 폼 복제 없이 1줄 요약 + 딥링크) */
+.objectives-packet-ask-card {
+  border-color: var(--warn);
+}
+
+.objectives-packet-ask-heading {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.objectives-packet-ask-summary {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel-raised);
+  border: 1px solid var(--hairline);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-ask-reason {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet-ask-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--hairline);
+}
+
+/* 모두 처리 완료 상태 */
+.objectives-packet-done {
+  align-items: center;
+  text-align: center;
+  padding: var(--space-6) var(--space-4);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-panel);
+}
+
+.objectives-packet-done-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  background: var(--positive-glow);
+  color: var(--positive-ink);
+}
+
+.objectives-packet-done-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.objectives-packet-done-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.objectives-packet-done-desc {
+  margin: 0;
+  max-width: 420px;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.objectives-packet-done-count {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--positive-ink);
+}
+
+.objectives-packet-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+/* 패킷 내부에 마운트되는 공용 handed-inbox / handed-followup 정합화(group-chat.css 미적재 콜드 스타트 포함) */
+.objectives-packet .objectives-handed-followup.is-inline {
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.objectives-packet .commodore-person-inbox-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+}
+
+.objectives-packet .commodore-person-inbox-proposal {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: var(--space-2) 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-panel);
+}
+
+.objectives-packet .commodore-person-inbox-proposal p {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet .commodore-person-inbox-proposal del {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.objectives-packet .commodore-person-inbox-kindline,
+.objectives-packet .commodore-person-inbox-sub {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.objectives-packet .commodore-person-inbox-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.objectives-packet .commodore-person-inbox-note {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-xs);
+  background: var(--control-field);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+  resize: vertical;
+  outline: none;
+}
+
+.objectives-packet .group-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+.objectives-packet .group-card-foot > :first-child:is(span) {
+  flex: 1 1 180px;
+}
+
+.objectives-packet .group-card-route {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+
+.objectives-packet .group-card-error {
+  margin: 0;
+  font-size: var(--t-xs);
+  color: var(--coral-ink);
+}
+
+.objectives-packet .group-card-send {
+  flex: none;
+  padding: 5px var(--space-3);
+  border: 1px solid var(--brass);
+  border-radius: var(--radius-pill);
+  background: var(--brass);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-on-brass);
+  cursor: pointer;
+}
+
+.objectives-packet .group-card-send.is-quiet {
+  border-color: var(--hairline-strong);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.objectives-packet .group-card-send.is-quiet:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+
+.objectives-packet .group-card-send:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: default;
+}
