@@ -17,11 +17,13 @@ import { getT } from "./i18n/index.js";
 import { LinkText } from "./link-text.js";
 import { applyObjectiveResponse, findAnyObjective, objectivesApi, post, returnPersonHold, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
-export function HandedFollowupCard({ objectiveId, language, phone, open }: {
+export function HandedFollowupCard({ objectiveId, language, phone, open, inline = false }: {
   readonly objectiveId: string;
   readonly language: ConsoleLocale;
   readonly phone: boolean;
-  readonly open: () => void;
+  readonly open?: () => void;
+  /** 목표 상세·카드 시트 안 인라인 마운트 — 중복 헤더와 대화 카드 여백을 걷는다. */
+  readonly inline?: boolean;
 }) {
   const read = () => findAnyObjective(objectiveId);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, read, read);
@@ -58,11 +60,13 @@ export function HandedFollowupCard({ objectiveId, language, phone, open }: {
     });
   };
   return (
-    <section className="group-card is-decision objectives-handed-followup" aria-label={`${objective.title} — ${t("objectives.followup.title")}`}>
-      <div className="group-card-head">
-        <span className="group-card-who">{`${objective.title} · ${t("objectives.followup.title")}`}</span>
-        <button type="button" className="group-chat-link" onClick={open}>{t("objectives.composer.reveal")}</button>
-      </div>
+    <section className={`group-card is-decision objectives-handed-followup${inline ? " is-inline" : ""}`} aria-label={`${objective.title} — ${t("objectives.followup.title")}`}>
+      {inline ? null : (
+        <div className="group-card-head">
+          <span className="group-card-who">{`${objective.title} · ${t("objectives.followup.title")}`}</span>
+          {open ? <button type="button" className="group-chat-link" onClick={open}>{t("objectives.composer.reveal")}</button> : null}
+        </div>
+      )}
       <div className="group-card-handed"><span className="group-card-handed-label">{t("objectives.decision.handed")}</span><LinkText text={hold.reason} /></div>
       <FollowupCandidateList
         candidates={candidates}
