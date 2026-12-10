@@ -198,14 +198,16 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     data.trophyHall?.totalCompletedCount ?? 0,
   );
   const defaultTab: VisibleQuestBoardTab = data.totalUrgentCount > 0 ? "urgent" : "active";
+  const defaultTabRef = useRef(defaultTab);
+  defaultTabRef.current = defaultTab;
   const [tab, setTab] = useState<VisibleQuestBoardTab>(
     () => normalizeQuestBoardTab(initialTab, defaultTab),
   );
   useEffect(() => {
     if (initialTab) {
-      setTab(normalizeQuestBoardTab(initialTab, defaultTab));
+      setTab(normalizeQuestBoardTab(initialTab, defaultTabRef.current));
     }
-  }, [initialTab, initialCommodoreId, initialSection, defaultTab]);
+  }, [initialTab, initialCommodoreId, initialSection]);
   const [urgentTypeFilter, setUrgentTypeFilter] = useState<UrgentFilterType>("all");
   const [urgentCommodoreId, setUrgentCommodoreId] = useState<string | null>(null);
   const [urgentSearchQuery, setUrgentSearchQuery] = useState("");

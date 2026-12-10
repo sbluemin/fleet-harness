@@ -22817,31 +22817,32 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   bottom: calc(100% + 4px);
   right: 0;
   z-index: 30;
-  min-width: 132px;
+  min-width: 148px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 4px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-read-border);
+  gap: var(--popover-list-gap);
+  padding: var(--popover-pad);
+  border-radius: var(--popover-radius);
+  border: 1px solid var(--popover-rim);
   background: var(--popover-face);
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
-  box-shadow: var(--shadow-floating);
+  box-shadow: var(--popover-surface-shadow);
 }
 
 .the-world-root .the-world-rh-more-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--popover-row-gap);
   width: 100%;
-  height: 28px;
-  padding: 0 9px;
+  min-height: var(--popover-row);
+  padding: 0 var(--popover-row-inline);
   border: none;
-  border-radius: var(--radius-xs);
+  border-radius: var(--popover-row-radius);
   background: transparent;
   color: var(--world-hud-ink-strong);
-  font-size: var(--t-2xs);
+  font-size: var(--popover-font-size);
+  line-height: var(--popover-line-height);
   font-weight: var(--weight-medium);
   text-align: left;
   cursor: pointer;
@@ -22850,7 +22851,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-rh-more-item:hover:not(:disabled) {
-  background: var(--world-read-card-hover);
+  background: var(--wash-hover);
 }
 
 .the-world-root .the-world-rh-more-item.is-danger {
