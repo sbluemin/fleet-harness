@@ -189,6 +189,13 @@ const SendArrowGlyph = () => (
   </svg>
 );
 
+const PencilGlyph = () => (
+  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8.2 1.8 10.2 3.8 4.2 9.8 1.8 10.2 2.2 7.8 8.2 1.8Z" />
+    <path d="M7.2 2.8 9.2 4.8" />
+  </svg>
+);
+
 const MoveGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M3 8h9.5M9.2 4.5 12.7 8l-3.5 3.5" />
@@ -3080,7 +3087,7 @@ function CommandBoardQuickTray({
               }}
             >
               <span>{t(preset.labelKey)}</span>
-              {instant ? <SendArrowGlyph /> : <span className="command-board-quick-preset-more" aria-hidden="true">…</span>}
+              {instant ? <SendArrowGlyph /> : <PencilGlyph />}
             </button>
           );
         })}

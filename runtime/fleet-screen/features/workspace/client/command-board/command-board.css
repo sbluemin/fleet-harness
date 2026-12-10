@@ -1179,15 +1179,14 @@
 }
 
 /* 사령관 아바타 말풍선과 같은 패턴의 툴팁 — 버튼 왼쪽 정렬 + 카드 폭(100cqi) 안 수납, 호버·키보드 포커스에서만 보인다.
-   열 목록(overflow-x 숨김) 좌측 경계에 잘리지 않도록 오른쪽 정렬로 왼쪽으로 뻗지 않고, 아주 긴 이름만 말줄임한다. */
+   열 목록(overflow-x 숨김) 좌측 경계에 잘리지 않도록 왼쪽으로 뻗지 않고, 긴 사령관 이름은 말줄임 없이 줄바꿈해 문장 끝까지 보인다. */
 .command-board-card-quick-btn::after {
   content: attr(data-tooltip);
   position: absolute;
   left: 0;
   right: auto;
-  max-width: min(240px, calc(100cqi - 8px));
-  overflow: hidden;
-  text-overflow: ellipsis;
+  width: max-content;
+  max-width: min(220px, 100cqi);
   box-sizing: border-box;
   bottom: calc(100% + 8px);
   z-index: 6;
@@ -1199,8 +1198,11 @@
   color: var(--text-primary);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  line-height: 1.3;
-  white-space: nowrap;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--duration-fast) ease;
@@ -1268,8 +1270,8 @@
   }
 
   .command-board-card-quick-btn::after {
-    left: -24px;
-    max-width: calc(100cqi - 8px);
+    left: -28px;
+    max-width: 196px;
   }
 }
 
@@ -2085,14 +2087,24 @@
   flex: none;
 }
 
-/* 추가 입력형: 입력창에 채우고 이어 쓰기 — 점선 보조 톤 + … 표시 */
+/* 추가 입력형: 입력창에 채우고 이어 쓰기 — 실선 중립 버튼 칩 + 연필 아이콘(완결형의 톤 틴트·↗와 구분) */
 .command-board-quick-preset.is-compose {
-  border-style: dashed;
-  background: transparent;
+  border: 1px solid color-mix(in oklch, var(--hairline-strong) 82%, transparent);
+  background: var(--control-rest);
+  color: var(--text-primary);
 }
 
-.command-board-quick-preset-more {
-  color: var(--text-tertiary);
+.command-board-quick-preset.is-compose:hover:not(:disabled) {
+  border-color: var(--hairline-strong);
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-quick-preset.is-compose svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--text-secondary);
 }
 
 .command-board-quick-composer {
