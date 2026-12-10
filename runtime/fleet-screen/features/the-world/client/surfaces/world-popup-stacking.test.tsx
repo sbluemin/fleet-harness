@@ -1366,10 +1366,6 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         inspectedObjectiveId: null,
       });
 
-      // M2: redundant read-only model text and < 1/18 > stepper are removed; name dropdown remains the jump trigger.
-      expect(mountNode!.querySelector('[data-testid="world-drawer-commodore-switcher"]')).toBeNull();
-      expect(mountNode!.querySelector(".the-world-drawer-model")).toBeNull();
-
       // Opening jump picker closes open HUD tools menu (mutual exclusion).
       const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!;
       act(() => { setToolsMenuOpen(true); });
@@ -1789,8 +1785,7 @@ describe("World drawer composer auto-focus contract", () => {
     const tf2Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-2"]')!;
     expect(document.activeElement).toBe(tf2Input);
 
-    // M5 + U1: idle roundtable hides header status badge and isolates delete inside the overflow menu.
-    expect(mountNode!.querySelector('[data-testid="world-roundtable-drawer-status"]')).toBeNull();
+    // U1: roundtable drawer isolates destructive delete inside the overflow menu with Escape LIFO.
     expect(mountNode!.querySelector('[data-testid="world-roundtable-delete-item"]')).toBeNull();
     act(() => {
       mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();

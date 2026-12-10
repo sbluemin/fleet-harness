@@ -1260,7 +1260,7 @@
 
 .the-world-root .the-world-roundtable-more-item.is-danger:hover,
 .the-world-root .the-world-roundtable-more-item.is-danger:focus-visible {
-  background: color-mix(in oklab, var(--wdc-ink-crimson) 14%, transparent);
+  background: var(--wdc-chip-hover);
   color: var(--wdc-ink-crimson);
   outline: none;
 }

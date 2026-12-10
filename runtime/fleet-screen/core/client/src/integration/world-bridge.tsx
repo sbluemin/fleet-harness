@@ -1106,6 +1106,7 @@ function WorldRealChatHost({
           type="button"
           className={`the-world-drawer-rail-toggle${showRail ? " is-expanded" : ""}`}
           data-testid="world-drawer-rail-toggle"
+          data-context-rail-keep=""
           aria-expanded={showRail}
           aria-label={toggleLabel}
           title={toggleLabel}
