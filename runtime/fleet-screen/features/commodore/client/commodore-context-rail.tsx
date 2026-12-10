@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
@@ -23,8 +22,8 @@ import { CommodoreRoutines } from "./commodore-routines.js";
 import {
   hasActiveCommanderSession,
   isObjectivePanelVisible,
-  OBJECTIVE_PANEL_DRAWER_PX,
   toggleObjectivePanel,
+  useObjectivePanelDrawerMode,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
 import { hasObjectiveUnread, projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
@@ -84,7 +83,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const tasks = commodoreTasksList();
   const commandBoardEnabled = useCommandBoardEnabled();
   const desktop = useViewMode().effective !== "mobile";
-  const areaWidth = useConsoleAreaRect().width;
+  const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
   const panelState = useObjectivePanelState(commodoreId);
   // 일반 보드에는 보관되지 않은 목표가 있다. finishedObjectives는 보관함용이다.
   const allGoals = useMemo(() => board.objectives.filter((objective) => objective.removed === null), [board.objectives]);
@@ -147,7 +146,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const hideCommandBoard = scope.kind === "surface" && scope.params.hideCommandBoard === true;
   const alwaysRenderTasksList = scope.kind === "surface" && scope.params.alwaysRenderTasksList === true;
   const hasActiveSession = hasActiveCommanderSession(allGoals);
-  const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
   const panelOpen = usesObjectivePanel && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
   const extras: ContextRailExtraItem[] = [];
   if (usesObjectivePanel) {

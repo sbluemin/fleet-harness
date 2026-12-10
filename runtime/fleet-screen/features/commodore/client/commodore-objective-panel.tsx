@@ -1,17 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
-import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
-import {
-  COLUMN_SPLIT_DIVIDER_PX,
-  type ColumnSplitWidthSpec,
-} from "../../../core/client/src/chrome/pane/column-split-width.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
-import {
-  DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
-  OBJECTIVE_PANEL_WIDTH_KEY,
-} from "../../../core/client/src/runtime/screen-storage.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { ChatReferenceContext } from "../../execution/client/agent/chat/chat-reference.js";
@@ -37,8 +28,14 @@ import {
   hasActiveCommanderSession,
   isObjectivePanelVisible,
   markObjectiveRead,
-  OBJECTIVE_PANEL_DRAWER_PX,
+  OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
+  OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_MAX_WIDTH_PX,
+  OBJECTIVE_PANEL_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_SPLIT_CHROME_PX,
+  OBJECTIVE_PANEL_WIDTH_SPEC,
   setExpandedObjective,
+  useObjectivePanelDrawerMode,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
 import {
@@ -55,22 +52,13 @@ import "./commodore-objective-panel.css";
 
 type PanelFilter = "all" | "active";
 
-/** 목표 패널 최소 폭(CSS px). */
-export const OBJECTIVE_PANEL_MIN_WIDTH_PX = 320;
-/** 목표 패널 최대 폭(CSS px). 넓은 창에서도 대화 열을 과도하게 침범하지 않는 상한. */
-export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 640;
-/** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, `CONVERSATION_MIN_WIDTH`와 일치). */
-export const OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX = 480;
-/** 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
-export const OBJECTIVE_PANEL_SPLIT_CHROME_PX = COLUMN_SPLIT_DIVIDER_PX + 24;
-
-export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
-  storageKey: OBJECTIVE_PANEL_WIDTH_KEY,
-  defaultWidthPx: DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
-  minWidthPx: OBJECTIVE_PANEL_MIN_WIDTH_PX,
-  maxWidthPx: OBJECTIVE_PANEL_MAX_WIDTH_PX,
-  leadingMinWidthPx: OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
-  chromeWidthPx: OBJECTIVE_PANEL_SPLIT_CHROME_PX,
+export {
+  OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
+  OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_MAX_WIDTH_PX,
+  OBJECTIVE_PANEL_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_SPLIT_CHROME_PX,
+  OBJECTIVE_PANEL_WIDTH_SPEC,
 };
 
 const ACCORDION_CLOSE_MS = 220;
@@ -140,7 +128,7 @@ function mergeTimelineWithFlows(
  * - 상단에는 검색·필터 바만 두고(탭·접기 글리프 없음), 목록 행은 좌측 사이드바의 `SideBarClusterRow(compactObjective)`를 그대로 재사용한다.
  * - 행 클릭 시 인라인 아코디언으로 펼쳐 시각 구분선·지휘관↔사령관 자문 대화(OpenUI 지원)·`DispatchFlowBlock`·메인 언급 참조·인라인 입력창을 표시한다.
  * - 하단 인라인 입력창은 해당 목표를 언급한 메시지로 메인 채팅에 전달한다(사령관 응답은 메인 채팅에만 노출).
- * - `<900px`에서는 어두운 스크림과 함께 우측 슬라이드 드로어로 전환되며 바깥 클릭·Escape로 닫힌다.
+ * - `<900px`이거나 사이드 작업대·사이드바 등으로 대화 스테이지가 도킹 최소 폭(`828px`)보다 좁아지면 어두운 스크림과 함께 우측 슬라이드 드로어로 전환되며 바깥 클릭·Escape로 닫힌다.
  */
 export function CommodoreObjectivePanel({
   commodoreId,
@@ -153,8 +141,7 @@ export function CommodoreObjectivePanel({
 }) {
   const t = getT(language);
   const desktop = useViewMode().effective !== "mobile";
-  const areaWidth = useConsoleAreaRect().width;
-  const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
+  const { isDrawer: isDrawerViewport, stageWidth } = useObjectivePanelDrawerMode();
   const widthStorage = useOptionalScreenStorage()?.device ?? null;
   const splitRef = useRef<HTMLDivElement | null>(null);
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
@@ -189,6 +176,7 @@ export function CommodoreObjectivePanel({
   const widthSplit = useColumnSplitWidth({
     spec: OBJECTIVE_PANEL_WIDTH_SPEC,
     widthStorage,
+    containerWidth: stageWidth > 0 ? stageWidth : undefined,
     active: visible && !isDrawerViewport,
     splitRef,
   });
