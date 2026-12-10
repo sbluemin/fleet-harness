@@ -5,6 +5,7 @@ import { memo, useMemo, useRef } from "react";
 import type { WorldActorSpec, WorldTaskforceSummary } from "../../shared/world-types.js";
 import { getWorldT } from "../i18n/index.js";
 import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar.js";
+import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldIcon } from "./world-icons.js";
 
 export interface WorldRoundtablePopoverProps {
@@ -127,23 +128,21 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
                   >
                     <div className="the-world-roundtable-item-top">
                       <span className="the-world-roundtable-item-name">{tf.name}</span>
-                      <div className="the-world-roundtable-item-badges">
-                        {isActive ? (
-                          <span className="the-world-roundtable-badge is-active">
-                            {t("theWorld.roundtable.activeBadge")}
-                          </span>
-                        ) : null}
-                        {isJudging ? (
-                          <span className="the-world-roundtable-badge is-judging">
-                            <span className="the-world-work-chip-dot" aria-hidden="true" />
-                            <span>{t("theWorld.roundtable.judgingBadge", { count: tf.judgingCount })}</span>
-                          </span>
-                        ) : (
-                          <span className="the-world-roundtable-badge">
-                            {t("theWorld.roundtable.memberCount", { count: tf.memberCommodoreIds.length })}
-                          </span>
-                        )}
-                      </div>
+                      {isActive || isJudging ? (
+                        <div className="the-world-roundtable-item-badges">
+                          {isActive ? (
+                            <span className="the-world-roundtable-badge is-active">
+                              {t("theWorld.roundtable.activeBadge")}
+                            </span>
+                          ) : null}
+                          {isJudging ? (
+                            <span className="the-world-roundtable-badge is-judging">
+                              <span className="the-world-work-chip-dot" aria-hidden="true" />
+                              <span>{t("theWorld.roundtable.judgingBadge", { count: tf.judgingCount })}</span>
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
 
                     {members.length > 0 ? (
@@ -167,7 +166,7 @@ export const WorldRoundtablePopover = memo(function WorldRoundtablePopover({
                     ) : null}
 
                     {tf.previewText ? (
-                      <p className="the-world-roundtable-preview">{tf.previewText}</p>
+                      <p className="the-world-roundtable-preview">{stripInlineMarkdown(tf.previewText)}</p>
                     ) : null}
                   </button>
                 );

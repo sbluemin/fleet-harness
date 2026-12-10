@@ -34,6 +34,7 @@ import { resolveVillageAuraState, type VillageAuraWorkState } from "../village-a
 import { resolvePlayerCurrentZone } from "../world-projection.js";
 import { setCurrentZone } from "../world-store.js";
 import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons.js";
+import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import "./world-live-ticker.css";
 
 /**
@@ -320,12 +321,12 @@ function parseSpeech(raw: string): {
   const match = /^\[([a-z][a-z0-9_-]+)\]\s*(.*)$/i.exec(trimmed);
   if (match) {
     const badge = SPEECH_BADGES[match[1]!.toLowerCase()] ?? null;
-    const body = match[2]!.trimStart();
+    const body = stripInlineMarkdown(match[2]!.trimStart());
     if (badge) return { badge, text: body };
     // 미등록 내부 활동 [tag] 접두어는 원문 그대로 노출하지 않고 본문만 안전하게 표시한다.
     if (body.length > 0) return { badge: null, text: body };
   }
-  return { badge: null, text: raw };
+  return { badge: null, text: stripInlineMarkdown(raw) };
 }
 
 interface AppliedAnchorState {

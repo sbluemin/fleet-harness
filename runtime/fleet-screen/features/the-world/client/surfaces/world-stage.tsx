@@ -182,6 +182,7 @@ import {
   type RoundtableChoreographyHook,
 } from "../roundtable/roundtable-choreography-hook.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
+import { stripInlineMarkdown } from "./world-inline-markdown.js";
 import { WorldRoundtablePopover } from "./world-roundtable-popover.js";
 import { WorldEmoteWheel, type WorldAdmiralEmoteKind } from "./world-emote-wheel.js";
 import { WorldGazette } from "./world-gazette.js";
@@ -4806,7 +4807,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     const participantActorIds = roundtableParticipants.map((p) => p.actorId);
     const clipSpeech = (raw: string): string => {
-      const compact = raw.replace(/\s+/g, " ").trim();
+      const compact = stripInlineMarkdown(raw);
       return compact.length > 88 ? `${compact.slice(0, 85)}…` : compact;
     };
 

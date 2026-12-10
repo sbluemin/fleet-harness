@@ -1,5 +1,5 @@
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { memo, useRef } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import type { WorldTaskforceLiveSnapshot } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
@@ -9,6 +9,23 @@ import { useWorldStore } from "../world-store.js";
 import { useWorldDrawerComposerFocus } from "./world-drawer-composer-focus.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
 import { WorldIcon } from "./world-icons.js";
+
+function MoreGlyph() {
+  return (
+    <svg
+      className="the-world-icon"
+      width={14}
+      height={14}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <circle cx="5.5" cy="12" r="1.75" />
+      <circle cx="12" cy="12" r="1.75" />
+      <circle cx="18.5" cy="12" r="1.75" />
+    </svg>
+  );
+}
 
 function TrashGlyph() {
   return (
@@ -63,7 +80,23 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   const t = getWorldT(deps.commodore.language());
   const store = useWorldStore();
   const drawerRef = useRef<HTMLElement | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const drawerResize = useWorldDrawerResize(drawerRef);
+
+  useEffect(() => {
+    setMoreMenuOpen(false);
+  }, [taskforceId]);
+
+  usePopupDismiss({
+    open: moreMenuOpen,
+    surfaceRef: moreMenuRef,
+    anchorRefs: [moreBtnRef],
+    dismissOnOutsidePointer: true,
+    outsidePolicy: "topmost",
+    onDismiss: () => setMoreMenuOpen(false),
+  });
 
   usePopupDismiss({
     open: true,
@@ -72,6 +105,10 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason === "escape") {
+        if (moreMenuOpen) {
+          setMoreMenuOpen(false);
+          return;
+        }
         const target = event?.target instanceof HTMLElement ? event.target : null;
         if (
           target
@@ -95,6 +132,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   useWorldDrawerComposerFocus({
     drawerRef,
     enabled: !isUnavailable,
+    blocked: moreMenuOpen,
     focusKey: `${taskforceId}:${store.drawerFocusSeq}`,
   });
   const isJudging = (live?.judgingCommodoreIds.length ?? 0) > 0;
@@ -160,7 +198,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
           <div className="the-world-drawer-identity-meta">
             <div className="the-world-drawer-title-row">
               <span className="the-world-drawer-name" title={title}>{title}</span>
-              {!isRemoved ? (
+              {!isRemoved && statusKind !== "idle" ? (
                 <span
                   className={`the-world-rpg-status is-${statusKind}`}
                   data-testid="world-roundtable-drawer-status"
@@ -194,15 +232,45 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
             </button>
           ) : null}
           {onDeleteTaskforce && !isRemoved ? (
-            <button
-              type="button"
-              className="the-world-btn is-icon-only the-world-roundtable-delete-btn"
-              aria-label={t("theWorld.roundtable.drawer.deleteAria", { name: title })}
-              title={t("theWorld.roundtable.drawer.deleteTitle")}
-              onClick={onDeleteTaskforce}
-            >
-              <TrashGlyph />
-            </button>
+            <div className="the-world-roundtable-more-wrap">
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className={`the-world-btn is-icon-only the-world-roundtable-more-btn${moreMenuOpen ? " is-active" : ""}`}
+                data-testid="world-roundtable-more-btn"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                aria-label={t("theWorld.roundtable.drawer.moreAria", { name: title })}
+                title={t("theWorld.roundtable.drawer.moreTitle")}
+                onClick={() => setMoreMenuOpen((prev) => !prev)}
+              >
+                <MoreGlyph />
+              </button>
+              {moreMenuOpen ? (
+                <div
+                  ref={moreMenuRef}
+                  className="the-world-roundtable-more-menu"
+                  role="menu"
+                  data-testid="world-roundtable-more-menu"
+                  aria-label={t("theWorld.roundtable.drawer.moreAria", { name: title })}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="the-world-roundtable-more-item is-danger"
+                    data-testid="world-roundtable-delete-item"
+                    aria-label={t("theWorld.roundtable.drawer.deleteAria", { name: title })}
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onDeleteTaskforce();
+                    }}
+                  >
+                    <TrashGlyph />
+                    <span>{t("theWorld.roundtable.drawer.deleteTitle")}</span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
           ) : null}
           <button
             type="button"

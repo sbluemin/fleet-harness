@@ -167,7 +167,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   const drawerRef = useRef<HTMLElement | null>(null);
   const jumpPopoverRef = useRef<HTMLDivElement | null>(null);
   const jumpSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const jumpTriggerRef = useRef<HTMLButtonElement | null>(null);
   const nameTriggerRef = useRef<HTMLButtonElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
 
@@ -244,7 +243,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
   usePopupDismiss({
     open: jumpPickerOpen,
     surfaceRef: jumpPopoverRef,
-    anchorRefs: [jumpTriggerRef, nameTriggerRef],
+    anchorRefs: [nameTriggerRef],
     dismissOnOutsidePointer: true,
     outsidePolicy: "topmost",
     onDismiss: (reason) => {
@@ -647,7 +646,7 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                   <span>{statusLabel}</span>
                   <span className="the-world-rpg-status-caret" aria-hidden="true">▾</span>
                 </button>
-              ) : (
+              ) : statusKind !== "idle" ? (
                 <span
                   className={`the-world-rpg-status is-${statusKind}`}
                   data-testid="world-drawer-header-status"
@@ -655,69 +654,12 @@ export const WorldPanelModal = memo(function WorldPanelModal({
                   <span className="the-world-rpg-status-dot" aria-hidden="true" />
                   <span>{statusLabel}</span>
                 </span>
-              )}
+              ) : null}
             </div>
-            {actor.modelLabel ? (
-              <span className="the-world-drawer-model" title={actor.modelTitle ?? actor.modelLabel}>
-                {actor.modelLabel}
-              </span>
-            ) : null}
           </div>
         </div>
 
         <div className="the-world-drawer-controls">
-          {showQuickSwitch ? (
-            <div
-              className="the-world-drawer-switcher"
-              role="group"
-              aria-label={t("theWorld.drawer.switchStripAria")}
-              data-testid="world-drawer-commodore-switcher"
-            >
-              <button
-                type="button"
-                className="the-world-drawer-switch-btn"
-                data-testid="world-drawer-prev-commodore"
-                aria-label={t("theWorld.drawer.prevCommodoreAria")}
-                title={t("theWorld.drawer.prevCommodoreAria")}
-                onClick={() => handleStepCommodore(-1)}
-              >
-                <span aria-hidden="true">‹</span>
-              </button>
-              {currentCommodoreIndex >= 0 ? (
-                <button
-                  ref={jumpTriggerRef}
-                  type="button"
-                  className={`the-world-drawer-jump-count-btn${jumpPickerOpen ? " is-open" : ""}`}
-                  data-testid="world-drawer-jump-trigger"
-                  aria-expanded={jumpPickerOpen}
-                  aria-haspopup="dialog"
-                  aria-label={t("theWorld.drawer.jumpTriggerAria", {
-                    current: currentCommodoreIndex + 1,
-                    total: commodoreActors.length,
-                  })}
-                  title={t("theWorld.drawer.jumpTriggerAria", {
-                    current: currentCommodoreIndex + 1,
-                    total: commodoreActors.length,
-                  })}
-                  onClick={handleToggleJumpPicker}
-                >
-                  <span className="the-world-drawer-jump-count">
-                    {currentCommodoreIndex + 1}/{commodoreActors.length}
-                  </span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="the-world-drawer-switch-btn"
-                data-testid="world-drawer-next-commodore"
-                aria-label={t("theWorld.drawer.nextCommodoreAria")}
-                title={t("theWorld.drawer.nextCommodoreAria")}
-                onClick={() => handleStepCommodore(1)}
-              >
-                <span aria-hidden="true">›</span>
-              </button>
-            </div>
-          ) : null}
           {isCommodore ? (
             <button
               type="button"

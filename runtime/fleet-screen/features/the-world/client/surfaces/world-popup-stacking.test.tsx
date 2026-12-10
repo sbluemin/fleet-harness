@@ -1366,8 +1366,12 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
         inspectedObjectiveId: null,
       });
 
+      // M2: redundant read-only model text and < 1/18 > stepper are removed; name dropdown remains the jump trigger.
+      expect(mountNode!.querySelector('[data-testid="world-drawer-commodore-switcher"]')).toBeNull();
+      expect(mountNode!.querySelector(".the-world-drawer-model")).toBeNull();
+
       // Opening jump picker closes open HUD tools menu (mutual exclusion).
-      const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!;
+      const trigger = mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!;
       act(() => { setToolsMenuOpen(true); });
       expect(getWorldStoreSnapshot().toolsMenuOpen).toBe(true);
       act(() => { trigger.click(); });
@@ -1432,7 +1436,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       expect(mountNode!.querySelector<HTMLElement>(".the-world-drawer")?.dataset.visibleChatDraft).toBe("true");
       const switchedCountBefore = switched.length;
       act(() => {
-        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-jump-trigger"]')!.click();
+        mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-drawer-name-jump-trigger"]')!.click();
       });
       flushRaf();
       act(() => {
@@ -1626,6 +1630,8 @@ describe("World drawer composer auto-focus contract", () => {
       ),
     };
 
+    const deletedTaskforces: string[] = [];
+
     function DrawerFocusHarness({
       externalModalOpen = false,
       tfLoaded = false,
@@ -1678,6 +1684,7 @@ describe("World drawer composer auto-focus contract", () => {
                 deps={deps}
                 onSelectCommodore={() => undefined}
                 onOpenObjective={() => undefined}
+                onDeleteTaskforce={() => deletedTaskforces.push(store.activeRoundtableTaskforceId!)}
                 onClose={() => closeActorInteraction()}
               />
             ) : null}
@@ -1781,6 +1788,25 @@ describe("World drawer composer auto-focus contract", () => {
     flushRaf();
     const tf2Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-2"]')!;
     expect(document.activeElement).toBe(tf2Input);
+
+    // M5 + U1: idle roundtable hides header status badge and isolates delete inside the overflow menu.
+    expect(mountNode!.querySelector('[data-testid="world-roundtable-drawer-status"]')).toBeNull();
+    expect(mountNode!.querySelector('[data-testid="world-roundtable-delete-item"]')).toBeNull();
+    act(() => {
+      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();
+    });
+    expect(mountNode!.querySelector('[data-testid="world-roundtable-more-menu"]')).not.toBeNull();
+    // Escape closes the overflow menu first while keeping the drawer open.
+    pressKey(mountNode!.querySelector<HTMLElement>('[data-testid="world-roundtable-more-menu"]')!, "Escape");
+    expect(mountNode!.querySelector('[data-testid="world-roundtable-more-menu"]')).toBeNull();
+    expect(mountNode!.querySelector(".the-world-roundtable-drawer")).not.toBeNull();
+    act(() => {
+      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-more-btn"]')!.click();
+    });
+    act(() => {
+      mountNode!.querySelector<HTMLButtonElement>('[data-testid="world-roundtable-delete-item"]')!.click();
+    });
+    expect(deletedTaskforces).toEqual(["tf-2"]);
 
     act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfRemoved={true} />)); });
     act(() => { openRoundtableMeeting("tf-removed"); });
