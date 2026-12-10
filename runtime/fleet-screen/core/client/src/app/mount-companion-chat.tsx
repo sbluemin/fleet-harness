@@ -792,7 +792,7 @@ interface CompanionSseHub {
 }
 
 /**
- * Lightweight SSE consumer bound strictly to the home server's existing `/api/v1/objectives/events`
+ * Lightweight realtime event consumer bound strictly to the home server's unified `events()`
  * stream. Delivers `commodore` channel frames and theater-change list refreshes directly to
  * `installCommodoreList` / `installCommodoreState` without polling unrelated main-window resources.
  */
@@ -851,7 +851,7 @@ function createCompanionSseHub(
     const connStatus = store.connection.status.get();
     if (connStatus !== "open" && connStatus !== "reconnecting") return;
 
-    const stream = store.events("/api/v1/objectives/events");
+    const stream = store.events();
     activeStream = stream;
     for (const channel of channelListeners.keys()) {
       attachChannel(channel);
@@ -5866,7 +5866,7 @@ function createWriteFreeStorageBackend(source: DeviceStorage | null): DeviceStor
  * Independent Desktop Companion chat mount (`@fleet-console/screen/companion-chat`).
  *
  * Reuses the existing Commodore conversation path (`commodore-state`, `commodore-list`,
- * `AgentConversation`, `CommodoreComposer`, `/api/v1/objectives/events` SSE) directly against the
+ * `AgentConversation`, `CommodoreComposer`, unified `events()` WebSocket) directly against the
  * home server connection without requiring the main Fleet Console window or settings writes.
  */
 export function mountCompanionChat(
@@ -5973,7 +5973,7 @@ export function mountCompanionChat(
         return;
       }
       if (stream) return;
-      const nextStream = store.connection.events("/api/v1/objectives/events");
+      const nextStream = store.connection.events();
       stream = nextStream;
 
       const onJson = (channel: string, handler: (payload: unknown) => void): void => {

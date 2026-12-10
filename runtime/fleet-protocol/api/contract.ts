@@ -1,9 +1,13 @@
 // Versioned API contract. See docs/arch-transition-contract.md, section 5.
 // Within a major the contract only grows; removing a path or field, or changing its meaning, raises the major.
 
-/** Version 2 requires the chat-only WebSocket. Discovery stays at the same URL across majors. */
+/**
+ * Version 2.0 requires the chat-only WebSocket.
+ * Version 2.1 adds the unified console events WebSocket (`/api/v1/events/ticket`, `/api/v1/events/ws`).
+ * Discovery stays at the same URL across majors.
+ */
 export const API_CONTRACT_MAJOR = 2;
-export const API_CONTRACT_MINOR = 0;
+export const API_CONTRACT_MINOR = 1;
 
 /** Path of the endpoint that answers `ApiContractInfo`. */
 export const API_CONTRACT_PATH = "/api/v1/contract";

@@ -474,9 +474,9 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     expect(getServerAttentionSnapshot(storeOpen).working).toBe(1);
 
     // SSE frames update approvals, use requests, and unread counts without extra HTTP calls
-    connOpen.emitEvent("/api/v1/objectives/events", APPROVAL_CHANNEL, JSON.stringify({ requests: [{ id: "a1" }, { id: "a2" }] }));
-    connOpen.emitEvent("/api/v1/objectives/events", "objective-use:state", JSON.stringify({ requests: [{ objectiveId: "o1" }] }));
-    connOpen.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "transcript", commodoreId: "comm-1", entry: { from: "commodore" } }));
+    connOpen.emitEvent(APPROVAL_CHANNEL, JSON.stringify({ requests: [{ id: "a1" }, { id: "a2" }] }));
+    connOpen.emitEvent("objective-use:state", JSON.stringify({ requests: [{ objectiveId: "o1" }] }));
+    connOpen.emitEvent("commodore", JSON.stringify({ op: "transcript", commodoreId: "comm-1", entry: { from: "commodore" } }));
     expect(getServerAttentionSnapshot(storeOpen)).toMatchObject({
       pendingApprovals: 2,
       pendingUseRequests: 1,
@@ -485,9 +485,9 @@ describe("client store classification table and per-server core isolation (M1-ë‚
     markServerAttentionRead(storeOpen, "commodore:comm-1");
     expect(getServerAttentionSnapshot(storeOpen).unread).toBe(0);
     // Removed commodore evicts its unread key without waiting for server activation
-    connOpen.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "transcript", commodoreId: "comm-gone", entry: { from: "commodore" } }));
+    connOpen.emitEvent("commodore", JSON.stringify({ op: "transcript", commodoreId: "comm-gone", entry: { from: "commodore" } }));
     expect(getServerAttentionSnapshot(storeOpen).unread).toBe(1);
-    connOpen.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "removed", commodoreId: "comm-gone" }));
+    connOpen.emitEvent("commodore", JSON.stringify({ op: "removed", commodoreId: "comm-gone" }));
     expect(getServerAttentionSnapshot(storeOpen).unread).toBe(0);
 
     // Legacy 404 server pins rosterStatus = "unsupported" and does not retry
@@ -536,7 +536,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
       // After 500ms quiet period, a commodore run SSE event triggers an immediate (0ms) leading-edge refresh.
       await vi.advanceTimersByTimeAsync(500);
       currentRun = "working";
-      conn.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "run", commodoreId: "comm-1", run: { phase: "running" } }));
+      conn.emitEvent("commodore", JSON.stringify({ op: "run", commodoreId: "comm-1", run: { phase: "running" } }));
       await vi.advanceTimersByTimeAsync(0);
       expect(rosterCount()).toBe(2);
       expect(getServerAttentionSnapshot(store).roster?.commodores[0]?.run).toBe("working");
@@ -546,7 +546,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
       currentRun = "quiet";
       for (const offsetMs of [50, 50, 50, 50, 50]) {
         await vi.advanceTimersByTimeAsync(offsetMs);
-        conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({ objectiveRecord: { id: "obj-1" } }));
+        conn.emitEvent("objective:changed", JSON.stringify({ objectiveRecord: { id: "obj-1" } }));
       }
       expect(rosterCount()).toBe(2);
 
@@ -559,7 +559,7 @@ describe("client store classification table and per-server core isolation (M1-ë‚
       // Another quiet 500ms later, turn start fires immediately (0ms) again.
       await vi.advanceTimersByTimeAsync(500);
       currentRun = "working";
-      conn.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({ op: "run", commodoreId: "comm-1", run: { phase: "running" } }));
+      conn.emitEvent("commodore", JSON.stringify({ op: "run", commodoreId: "comm-1", run: { phase: "running" } }));
       await vi.advanceTimersByTimeAsync(0);
       expect(rosterCount()).toBe(4);
       expect(getServerAttentionSnapshot(store).roster?.commodores[0]?.run).toBe("working");

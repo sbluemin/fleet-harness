@@ -924,7 +924,10 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     });
 
     const overlayApi = createScreenPreloadApi(makeIpc(overlayBootstrap)) as unknown as Record<string, Record<string, unknown>>;
-    expect(Object.keys(overlayApi).sort()).toEqual(["bootstrap", "companion", "on"]);
+    expect(Object.keys(overlayApi).sort()).toEqual(["bootstrap", "companion", "connections", "on"]);
+    expect(Object.keys(overlayApi.connections!).sort()).toEqual(["socketAck", "socketClose", "socketOpen"]);
+    expect("socketSend" in overlayApi.connections!).toBe(false);
+    expect("add" in overlayApi.connections!).toBe(false);
     expect(Object.keys(overlayApi.companion!).sort()).toEqual([
       "closeChat",
       "cycleAttention",
@@ -954,10 +957,15 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionStateChanged",
       "companionSummonRequested",
       "companionThemeChanged",
+      "connectionsSocketClosed",
+      "connectionsSocketMessage",
     ]);
 
     const chatApi = createScreenPreloadApi(makeIpc(chatBootstrap)) as unknown as Record<string, Record<string, unknown>>;
-    expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "on"]);
+    expect(Object.keys(chatApi).sort()).toEqual(["bootstrap", "companion", "connections", "on"]);
+    expect(Object.keys(chatApi.connections!).sort()).toEqual(["socketAck", "socketClose", "socketOpen"]);
+    expect("socketSend" in chatApi.connections!).toBe(false);
+    expect("add" in chatApi.connections!).toBe(false);
     expect(Object.keys(chatApi.companion!).sort()).toEqual([
       "closeChat",
       "cycleAttention",
@@ -974,6 +982,8 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
       "companionLocaleChanged",
       "companionStateChanged",
       "companionThemeChanged",
+      "connectionsSocketClosed",
+      "connectionsSocketMessage",
     ]);
 
     // Server-side screen-bridge enforces cross-role rejection even if renderer fabricates an IPC call.
@@ -1016,6 +1026,12 @@ describe("companion least-privilege preload, cross-role bridge rejection, and se
     await expect(ipc.invokeCall(chatDoc, COMPANION_BRIDGE_ACTIONS.openExternal.name, { url: "file:///etc/passwd" }))
       .rejects.toThrow("bridge_rejected:invalid_args");
     await expect(ipc.invokeCall(chatDoc, "connections.add", { accessLink: "fleet://join?code=abc" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(overlayDoc, "connections.socketSend", { socketId: "sock-1", data: "hi" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(chatDoc, "connections.socketSend", { socketId: "sock-1", data: "hi" }))
+      .rejects.toThrow("bridge_rejected:unauthorized_frame");
+    await expect(ipc.invokeCall(detachedDoc, "connections.socketOpen", { id: "home", kind: "events", fields: {} }))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");
     await expect(ipc.invokeCall(detachedDoc, COMPANION_BRIDGE_ACTIONS.getState.name, {}))
       .rejects.toThrow("bridge_rejected:unauthorized_frame");

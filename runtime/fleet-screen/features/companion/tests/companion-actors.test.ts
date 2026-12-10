@@ -60,6 +60,65 @@ import {
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { OBJECTIVE_CHANNEL, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { APPROVAL_CHANNEL, APPROVAL_LIST_ROUTE } from "@fleet-console/protocol/foundation/approval/contract";
+import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+import type { SocketLike } from "../../../slots/index.js";
+
+function createFakeCompanionEventsSocket(): {
+  readonly socket: SocketLike;
+  readonly push: (chunk: string) => void;
+  readonly close: () => void;
+} {
+  let readyState: 0 | 1 | 2 | 3 = 1;
+  let onmessage: SocketLike["onmessage"] = null;
+  let onclose: SocketLike["onclose"] = null;
+  let onerror: SocketLike["onerror"] = null;
+  const pending: string[] = [];
+  const emitFrame = (frame: string): void => {
+    if (readyState !== 1) return;
+    if (onmessage) onmessage({ data: frame });
+    else pending.push(frame);
+  };
+  const socket: SocketLike = {
+    get readyState() { return readyState; },
+    get onmessage() { return onmessage; },
+    set onmessage(handler) {
+      onmessage = handler;
+      if (handler && pending.length > 0) {
+        for (const frame of pending.splice(0)) handler({ data: frame });
+      }
+    },
+    get onclose() { return onclose; },
+    set onclose(handler) { onclose = handler; },
+    get onerror() { return onerror; },
+    set onerror(handler) { onerror = handler; },
+    send() {},
+    close() {
+      if (readyState === 3) return;
+      readyState = 3;
+      onclose?.({ code: 1000, reason: "" });
+    },
+  };
+  return {
+    socket,
+    push(chunk: string) {
+      for (const block of chunk.split(/\r?\n\r?\n/u)) {
+        let ev = "message";
+        const dataLines: string[] = [];
+        for (const line of block.split(/\r?\n/u)) {
+          if (line.startsWith("event:")) ev = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length === 0) continue;
+        emitFrame(encodeConsoleEventFrame(ev, JSON.parse(dataLines.join("\n"))));
+      }
+    },
+    close() {
+      if (readyState === 3) return;
+      readyState = 3;
+      onclose?.({ code: 1006, reason: "" });
+    },
+  };
+}
 
 import { createChoreographyDirector } from "../../the-world/client/engine/choreography-director.js";
 import { buildWorldActorRigSignature } from "../../the-world/shared/world-actor-identity.js";
@@ -392,6 +451,11 @@ describe("desktop companion 3D actors", () => {
 
     const transport: CompanionHostTransport = {
       request: requestMock as CompanionHostTransport["request"],
+      openEventsSocket: vi.fn(async () => {
+        const fake = createFakeCompanionEventsSocket();
+        sseControllers.push({ push: fake.push, close: fake.close });
+        return fake.socket;
+      }),
     };
 
     const updates: Array<readonly CompanionActorSpec[]> = [];
@@ -587,22 +651,14 @@ describe("desktop companion 3D actors", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
-        if (contractPath === "/api/v1/objectives/events") {
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              sse.push = (chunk: string) => controller.enqueue(encoder.encode(chunk));
-              sse.close = () => {
-                try { controller.close(); } catch { /* ignore */ }
-              };
-            },
-          });
-          return new Response(stream, {
-            status: 200,
-            headers: { "Content-Type": "text/event-stream" },
-          });
-        }
         return new Response("not found", { status: 404 });
       }) as CompanionHostTransport["request"],
+      openEventsSocket: vi.fn(async () => {
+        const fake = createFakeCompanionEventsSocket();
+        sse.push = fake.push;
+        sse.close = fake.close;
+        return fake.socket;
+      }),
     };
 
     const source = createCompanionCommodoreSource({
@@ -1315,19 +1371,14 @@ describe("desktop companion 3D actors", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
-        if (contractPath === "/api/v1/objectives/events") {
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              sseHandle.push = (chunk: string) => controller.enqueue(encoder.encode(chunk));
-              sseHandle.close = () => {
-                try { controller.close(); } catch { /* ignore */ }
-              };
-            },
-          });
-          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-        }
         return new Response("not found", { status: 404 });
       }) as CompanionHostTransport["request"],
+      openEventsSocket: vi.fn(async () => {
+        const fake = createFakeCompanionEventsSocket();
+        sseHandle.push = fake.push;
+        sseHandle.close = fake.close;
+        return fake.socket;
+      }),
     };
 
     const clock = createFakeClock();
@@ -1587,6 +1638,9 @@ describe("desktop companion 3D actors", () => {
             headers: { "Content-Type": "application/json" },
           });
         },
+        async openEventsSocket() {
+          return createFakeCompanionEventsSocket().socket;
+        },
       };
 
       let mounted!: ReturnType<typeof mountCompanionOverlay>;
@@ -1790,6 +1844,9 @@ describe("desktop companion 3D actors", () => {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });
+        },
+        async openEventsSocket() {
+          return createFakeCompanionEventsSocket().socket;
         },
       };
 
@@ -2051,20 +2108,12 @@ describe("desktop companion 3D actors", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
-        if (contractPath === "/api/v1/objectives/events") {
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              sseByConn.set(connectionId, {
-                push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
-                close: () => {
-                  try { controller.close(); } catch { /* ignore */ }
-                },
-              });
-            },
-          });
-          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-        }
         return new Response("ok", { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+      async openEventsSocket(connectionId) {
+        const fake = createFakeCompanionEventsSocket();
+        sseByConn.set(connectionId, { push: fake.push, close: fake.close });
+        return fake.socket;
       },
     };
 
@@ -2887,15 +2936,12 @@ describe("desktop companion 3D actors", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
-        if (contractPath === "/api/v1/objectives/events") {
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              pushSse = (chunk: string) => controller.enqueue(encoder.encode(chunk));
-            },
-          });
-          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-        }
         return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      },
+      async openEventsSocket() {
+        const fake = createFakeCompanionEventsSocket();
+        pushSse = fake.push;
+        return fake.socket;
       },
     };
 

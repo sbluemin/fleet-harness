@@ -3,11 +3,11 @@
  * (`@fleet-console/screen/connection`).
  *
  * Responsibilities on the Desktop side:
- * - Same-origin `/s/<connectionId><path>` HTTP/SSE relay with explicit `connections.cancelRelay`
+ * - Same-origin `/s/<connectionId><path>` HTTP relay with explicit `connections.cancelRelay`
  * - Distinguishing real server HTTP answers (including 401) from main-process relay refusals
  *   via `X-Fleet-Relay-Error` (stripped by main on all upstream server responses)
- * - Single-shot `TransportEventStream` over streaming `fetch` (never reconnects by itself)
- * - Bridge-relayed `openSocket` with pre-resolve + pre-attach FIFO buffering and credit acks
+ * - Bridge-relayed `openSocket` (`"chat" | "remote-stream" | "events"`) with pre-resolve +
+ *   pre-attach FIFO buffering and credit acks
  * - Synchronous `ClosedFlag` mirrored from bootstrap; only `set(true)` is sent to main
  *   (main clears `closed` atomically when a `"reopen"` join succeeds)
  * - Forwarding OS `resume` / `online` wake events to `ManagedConnection.wake`
@@ -22,10 +22,11 @@ import type {
   JoinOutcome,
   ManagedConnection,
   TransportError,
-  TransportEventStream,
 } from "@fleet-console/screen/connection";
 import type {
   BridgeConnectionRecord,
+  BridgeSocketClosedEvent,
+  BridgeSocketMessageEvent,
   BridgeSocketOpenFailure,
   BridgeSocketOpenResult,
   DesktopBridgeClient,
@@ -104,7 +105,24 @@ function retryDelayMs(attempt: number, baseMs = 20, capMs = 200): number {
  *   socket with error if retries are exhausted (0 silent loss).
  * - `close`: retries rejected `connections.socketClose` unless main already closed the socket.
  */
-export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): SocketByteTransport {
+export interface BridgeSocketClientLike {
+  readonly connections: {
+    readonly socketOpen: (input: {
+      readonly id: string;
+      readonly kind: SocketKind;
+      readonly fields: Readonly<Record<string, string>>;
+    }) => Promise<BridgeSocketOpenResult>;
+    readonly socketSend?: (input: { readonly socketId: string; readonly data: string | Uint8Array }) => Promise<{ readonly ok: boolean }>;
+    readonly socketAck: (input: { readonly socketId: string; readonly bytes: number }) => Promise<unknown>;
+    readonly socketClose: (input: { readonly socketId: string; readonly code?: number; readonly reason?: string }) => Promise<unknown>;
+  };
+  readonly on: {
+    readonly socketMessage: (listener: (ev: BridgeSocketMessageEvent) => void) => () => void;
+    readonly socketClosed: (listener: (ev: BridgeSocketClosedEvent) => void) => () => void;
+  };
+}
+
+export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient | BridgeSocketClientLike): SocketByteTransport {
   return {
     async open(connectionId, kind, fields, handlers) {
       // Subscribe before `socketOpen` resolves so frames or close arriving on IPC
@@ -308,7 +326,13 @@ export function createBridgeSocketByteTransport(bridge: DesktopBridgeClient): So
         if (sendRetryTimer !== null) return;
         const head = sendQueue[0]!;
         sendInFlight = true;
-        void bridge.connections.socketSend({ socketId: idForCalls, data: head }).then(
+        const socketSend = bridge.connections.socketSend;
+        if (!socketSend) {
+          sendInFlight = false;
+          if (!closeRequested) failSendAndClose();
+          return;
+        }
+        void socketSend({ socketId: idForCalls, data: head }).then(
           (res) => {
             sendInFlight = false;
             if (disposed || remoteClosed) return;
@@ -644,6 +668,70 @@ function createBufferedSocketForTransport(): {
 }
 
 /**
+ * Opens a Desktop bridge-relayed socket (`"events"`, `"chat"`, or `"remote-stream"`)
+ * wrapped with Contract pre-attach FIFO frame/close buffering and credit acks.
+ */
+export async function openBufferedBridgeSocket(
+  socketTransport: SocketByteTransport,
+  connectionId: string,
+  kind: SocketKind,
+  fields: Readonly<Record<string, string>>,
+  options: {
+    readonly isDisposed?: () => boolean;
+    readonly activeSocketCloses?: Set<() => void>;
+  } = {},
+): Promise<OpenedSocket> {
+  if (options.isDisposed?.()) {
+    throw new DesktopSocketOpenError("unavailable", "transport_disposed");
+  }
+  let closeSocket: (() => void) | null = null;
+  let closedBeforeBind = false;
+  const buffered = createBufferedSocketForTransport();
+  const opened = await socketTransport.open(connectionId, kind, fields, {
+    onMessage(data, byteLength) {
+      buffered.pushMessage(data, byteLength);
+    },
+    onClose(code, reason, hadError) {
+      closedBeforeBind = true;
+      if (closeSocket) options.activeSocketCloses?.delete(closeSocket);
+      buffered.pushClose(code, reason, hadError);
+    },
+  });
+
+  if (!opened.ok) {
+    throw new DesktopSocketOpenError(opened.kind, opened.code, opened.message);
+  }
+  if (options.isDisposed?.()) {
+    opened.handle.close(1001, "transport_disposed");
+    opened.handle.dispose();
+    throw new DesktopSocketOpenError("unavailable", "transport_disposed");
+  }
+
+  closeSocket = (): void => {
+    if (closeSocket) options.activeSocketCloses?.delete(closeSocket);
+    buffered.socket.close(1001, "transport_disposed");
+    opened.handle.dispose();
+  };
+  const rawDispose = opened.handle.dispose;
+  const trackedHandle: SocketByteTransportHandle = {
+    ...opened.handle,
+    dispose() {
+      if (closeSocket) options.activeSocketCloses?.delete(closeSocket);
+      rawDispose();
+    },
+  };
+  if (!closedBeforeBind) {
+    options.activeSocketCloses?.add(closeSocket);
+  }
+  buffered.bindHandle(trackedHandle);
+
+  return {
+    socket: buffered.socket,
+    grant: opened.handle.grant,
+  };
+}
+
+/**
  * Creates a Desktop `ConnectionTransport` for one registered server connection.
  * Ready to inject directly into `@fleet-console/screen/connection`'s `createConnection(transport, options)`.
  */
@@ -658,7 +746,6 @@ export function createDesktopConnectionTransport(
   const socketTransport = options.socketByteTransport ?? createBridgeSocketByteTransport(bridge);
 
   const activeRequestCancels = new Set<() => void>();
-  const activeStreamCloses = new Set<() => void>();
   const activeSocketCloses = new Set<() => void>();
   let transportDisposed = false;
 
@@ -804,260 +891,14 @@ export function createDesktopConnectionTransport(
     return response;
   };
 
-  /**
-   * Single-shot streaming fetch SSE transport: never reconnects by itself.
-   * Buffers early `onopen` / `onerror` until assigned; cancels upstream relay on every exit path.
-   */
-  const openEvents = (path: string): TransportEventStream => {
-    assertContractPath(path);
-
-    let closed = false;
-    let opened = false;
-    let openDelivered = false;
-    let errored = false;
-    let errorDelivered = false;
-
-    let onopenHandler: (() => void) | null = null;
-    let onerrorHandler: (() => void) | null = null;
-    const listenersByEvent = new Map<string, Set<(data: string) => void>>();
-
-    const relayId = nextRelayId("sse");
-    const controller = new AbortController();
-    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-    let relayCanceled = false;
-
-    const cancelRelayOnce = (): void => {
-      if (relayCanceled) return;
-      relayCanceled = true;
-      cancelRelayWithRetry(relayId);
-    };
-
-    const emitOpen = (): void => {
-      if (closed || opened) return;
-      opened = true;
-      if (onopenHandler && !openDelivered) {
-        openDelivered = true;
-        onopenHandler();
-      }
-    };
-
-    const emitError = (): void => {
-      if (closed || errored) return;
-      errored = true;
-      if (onerrorHandler && !errorDelivered) {
-        errorDelivered = true;
-        onerrorHandler();
-      }
-    };
-
-    const close = (): void => {
-      if (closed) return;
-      closed = true;
-      activeStreamCloses.delete(close);
-      listenersByEvent.clear();
-      onopenHandler = null;
-      onerrorHandler = null;
-      cancelRelayOnce();
-      const readerToCancel = activeReader;
-      activeReader = null;
-      if (readerToCancel) {
-        void readerToCancel.cancel().catch(() => {});
-      }
-      if (!controller.signal.aborted) {
-        controller.abort();
-      }
-    };
-
-    activeStreamCloses.add(close);
-
-    void (async () => {
-      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-      try {
-        const response = await fetchImpl(relayPath(record.id, path), {
-          method: "GET",
-          headers: {
-            Accept: "text/event-stream",
-            [RELAY_REQUEST_ID_HEADER]: relayId,
-          },
-          signal: controller.signal,
-        });
-
-        if (closed) {
-          cancelRelayOnce();
-          return;
-        }
-
-        const relayErr = parseRelayErrorHeader(response);
-        if (relayErr !== null || !response.ok || !response.body) {
-          cancelRelayOnce();
-          emitError();
-          return;
-        }
-
-        emitOpen();
-
-        reader = response.body.getReader();
-        activeReader = reader;
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let eventName = "message";
-        let dataLines: string[] = [];
-
-        const flushFrame = (): void => {
-          if (dataLines.length === 0) {
-            eventName = "message";
-            return;
-          }
-          const payload = dataLines.join("\n");
-          const name = eventName || "message";
-          eventName = "message";
-          dataLines = [];
-          if (closed) return;
-          const set = listenersByEvent.get(name);
-          if (!set) return;
-          for (const listener of [...set]) {
-            if (closed) break;
-            listener(payload);
-          }
-        };
-
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (closed || controller.signal.aborted) break;
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/u);
-          buffer = lines.pop() ?? "";
-          for (const line of lines) {
-            if (line.length === 0) {
-              flushFrame();
-            } else if (line.startsWith(":")) {
-              // SSE comment / keep-alive.
-            } else {
-              const colon = line.indexOf(":");
-              const field = colon === -1 ? line : line.slice(0, colon);
-              const rawVal = colon === -1 ? "" : line.slice(colon + 1);
-              const val = rawVal.startsWith(" ") ? rawVal.slice(1) : rawVal;
-              if (field === "event") eventName = val;
-              else if (field === "data") dataLines.push(val);
-            }
-          }
-        }
-        if (!closed && buffer.length === 0) {
-          flushFrame();
-        }
-        // Stream ended unexpectedly (EOF) without caller calling close(): report error once, never self-reconnect.
-        if (!closed) {
-          emitError();
-        }
-      } catch {
-        if (!closed) {
-          emitError();
-        }
-      } finally {
-        if (activeReader === reader) activeReader = null;
-        if (reader) {
-          try { await reader.cancel(); } catch { /* ignore */ }
-        }
-        cancelRelayOnce();
-      }
-    })();
-
-    return {
-      get onopen() {
-        return onopenHandler;
-      },
-      set onopen(fn) {
-        onopenHandler = fn;
-        if (fn && !closed && opened && !openDelivered) {
-          openDelivered = true;
-          fn();
-        }
-      },
-      get onerror() {
-        return onerrorHandler;
-      },
-      set onerror(fn) {
-        onerrorHandler = fn;
-        if (fn && !closed && errored && !errorDelivered) {
-          errorDelivered = true;
-          fn();
-        }
-      },
-      on(event, listener) {
-        if (closed) return () => {};
-        let set = listenersByEvent.get(event);
-        if (!set) {
-          set = new Set();
-          listenersByEvent.set(event, set);
-        }
-        set.add(listener);
-        let active = true;
-        return () => {
-          if (!active) return;
-          active = false;
-          set?.delete(listener);
-          if (set && set.size === 0) {
-            listenersByEvent.delete(event);
-          }
-        };
-      },
-      close,
-    };
-  };
-
   const openSocket: ConnectionTransport["openSocket"] = async (kind, fields) => {
-    if (kind !== "chat" && kind !== "remote-stream") {
+    if (kind !== "chat" && kind !== "remote-stream" && kind !== "events") {
       throw new DesktopSocketOpenError("refused", "unsupported_socket_kind");
     }
-    if (transportDisposed) {
-      throw new DesktopSocketOpenError("unavailable", "transport_disposed");
-    }
-    let closeSocket: (() => void) | null = null;
-    let closedBeforeBind = false;
-    const buffered = createBufferedSocketForTransport();
-    const opened = await socketTransport.open(record.id, kind, fields, {
-      onMessage(data, byteLength) {
-        buffered.pushMessage(data, byteLength);
-      },
-      onClose(code, reason, hadError) {
-        closedBeforeBind = true;
-        if (closeSocket) activeSocketCloses.delete(closeSocket);
-        buffered.pushClose(code, reason, hadError);
-      },
+    return openBufferedBridgeSocket(socketTransport, record.id, kind, fields, {
+      isDisposed: () => transportDisposed,
+      activeSocketCloses,
     });
-
-    if (!opened.ok) {
-      throw new DesktopSocketOpenError(opened.kind, opened.code, opened.message);
-    }
-    if (transportDisposed) {
-      opened.handle.close(1001, "transport_disposed");
-      opened.handle.dispose();
-      throw new DesktopSocketOpenError("unavailable", "transport_disposed");
-    }
-
-    closeSocket = (): void => {
-      if (closeSocket) activeSocketCloses.delete(closeSocket);
-      buffered.socket.close(1001, "transport_disposed");
-      opened.handle.dispose();
-    };
-    const rawDispose = opened.handle.dispose;
-    const trackedHandle: SocketByteTransportHandle = {
-      ...opened.handle,
-      dispose() {
-        if (closeSocket) activeSocketCloses.delete(closeSocket);
-        rawDispose();
-      },
-    };
-    if (!closedBeforeBind) {
-      activeSocketCloses.add(closeSocket);
-    }
-    buffered.bindHandle(trackedHandle);
-
-    return {
-      socket: buffered.socket,
-      grant: opened.handle.grant,
-    };
   };
 
   const mediaUrl = (path: string): string => {
@@ -1068,8 +909,6 @@ export function createDesktopConnectionTransport(
   const cancelAllActive = (): void => {
     for (const cancelReq of [...activeRequestCancels]) cancelReq();
     activeRequestCancels.clear();
-    for (const closeStream of [...activeStreamCloses]) closeStream();
-    activeStreamCloses.clear();
     for (const closeSock of [...activeSocketCloses]) closeSock();
     activeSocketCloses.clear();
   };
@@ -1086,7 +925,6 @@ export function createDesktopConnectionTransport(
     transport: {
       request,
       join,
-      openEvents,
       openSocket,
       mediaUrl,
       closedFlag,

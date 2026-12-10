@@ -6,8 +6,7 @@ import { isServerBootAuthorized } from "../runtime/server-boot.js";
 import { isConnectionStoppedError, type ServerStore } from "../runtime/server-store.js";
 import { fetchObserverStatus, fetchObjectiveRecords } from "./api.js";
 import { markBootSnapshotsHydrated } from "./boot-schedule.js";
-import { applyDesktopShellSnapshot, reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
-import { applyDesktopShellUpdateSnapshot } from "./desktop-shell-update.js";
+import { reconcileDesktopTitleBarOverlay } from "./desktop-shell.js";
 import {
   applyServerObserverStatus,
   applyServerObjectiveRemoved,
@@ -19,13 +18,13 @@ import {
 import type { ObjectiveRecord } from "./types.js";
 
 /**
- * `/api/v1/objectives/events` 스트림 소비자(`core:sse`, 서버별 `ServerStore.retain` 분리).
+ * 통합 실시간 이벤트 WebSocket 소비자(`core:sse`, 서버별 `ServerStore.retain` 분리).
  *
  * - 각 서버가 자신의 `ServerSseController`를 `ServerStore.retain("core:sse", ...)`에 보관한다.
- * - 스트림은 `store.events("/api/v1/objectives/events")`로 직접 열어, 활성 서버 전환 시 닫지 않고
- *   백그라운드에서 유지하며(연결당 1스트림 예산), 오직 `ServerStore.dispose()`(목록 이탈·언마운트)나
+ * - 스트림은 `store.events()`로 열어 연결당 단일 `"events"` WebSocket을 공유하며, 활성 서버 전환 시 닫지 않고
+ *   백그라운드에서 유지하고 오직 `ServerStore.dispose()`(목록 이탈·언마운트)나
  *   명시적 `disconnectObjectiveRecordsSse()`에서만 닫는다.
- * - SSE 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getActiveServer()`)을 거치지 않고
+ * - 프레임 배달과 재연결 스냅숏·상태 기록은 전역 묶음(`getActiveServer()`)을 거치지 않고
  *   항상 `store` 버킷(`getBucket(store)`)에 명시적으로 기록하며, 활성 화면 구독자 알림만 `store.ts`의
  *   `emitBucket`과 전역 리스너 계층에서 분리 처리한다.
  */
@@ -151,7 +150,7 @@ function createServerSseController(store: ServerStore): ServerSseController {
 
       closeActiveStream(controller);
       const generation = ++controller.connectionGeneration;
-      const stream = store.events("/api/v1/objectives/events");
+      const stream = store.events();
       controller.activeStream = stream;
       liveControllers.add(controller);
       const isCurrent = () => generation === controller.connectionGeneration && controller.activeStream === stream;
@@ -213,16 +212,6 @@ function createServerSseController(store: ServerStore): ServerSseController {
 
       listen("update:available", () => {
         if (isActive()) controller.refreshObserverStatus();
-      });
-
-      listen("desktop:shell", (raw) => {
-        if (!isActive()) return;
-        try { applyDesktopShellSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
-      });
-
-      listen("desktop:shell-update", (raw) => {
-        if (!isActive()) return;
-        try { applyDesktopShellUpdateSnapshot(JSON.parse(raw)); } catch { /* ignore */ }
       });
 
       const scheduleDropState = (target: "connecting" | "offline"): void => {
@@ -619,7 +608,7 @@ export function subscribeServerConsoleActiveOpen(store: ServerStore, listener: R
 }
 
 /**
- * 특정 서버의 `/api/v1/objectives/events` 스트림이 열려 있음을 보장한다(중복 열기 없음).
+ * 특정 서버의 통합 실시간 이벤트 스트림이 열려 있음을 보장한다(중복 열기 없음).
  * 미개봉·정지 서버(`!isServerBootAuthorized`)에서는 0건 실행한다.
  */
 export function ensureServerSseConnected(store: ServerStore): void {

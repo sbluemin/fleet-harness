@@ -19,7 +19,6 @@ import {
   BROWSER_COLUMN_WIDTH_KEY,
   ConnectionClosedError,
   ConnectionUnavailableError,
-  EventStreamLimitError,
   MonitoringReadOnlyError,
   ScreenStorageNotBoundError,
   createLayoutPolicyStore,
@@ -58,7 +57,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
       expect(closedSockErr.code).toBe("closed");
     }
     // Decision (connection-lifetime.md): event streams survive stopped statuses in "connecting" and auto-resume on "open".
-    const stream = store.events("/api/v1/objectives/events");
+    const stream = store.events();
     expect(stream.state.get()).toBe("connecting");
     expect(conn.requests).toHaveLength(0);
     expect(conn.sockets).toHaveLength(0);
@@ -75,12 +74,14 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     conn.status.set("open");
     expect(stream.state.get()).toBe("open");
     expect(statusLog).toEqual(["connecting", "open"]);
-    const agentStream = store.events("/api/v1/agent/events");
+    const agentStream = store.events();
     expect(agentStream.state.get()).toBe("open");
-    // Contract v0.22: at most 2 open event streams per connection (surviving streams count); closing one frees its slot
-    expect(() => store.events("/api/v1/extra/events")).toThrow(EventStreamLimitError);
+    // Multiple handles share the connection's single unified `"events"` WebSocket with no 2-stream SSE cap.
+    const extraStream = store.events();
+    expect(extraStream.state.get()).toBe("open");
+    extraStream.close();
     agentStream.close();
-    const reopenedAgent = store.events("/api/v1/agent/events");
+    const reopenedAgent = store.events();
     expect(reopenedAgent.state.get()).toBe("open");
     const openedSock = await store.socket("chat", { objectiveId: "obj-1" });
     expect(openedSock.socket.readyState).toBe(1);
@@ -102,7 +103,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
     stream.on("objective:changed", (data) => received.push(data));
     conn.status.set("open");
     expect(stream.state.get()).toBe("open");
-    conn.emitEvent("/api/v1/objectives/events", "objective:changed", '{"ok":true}');
+    conn.emitEvent("objective:changed", '{"ok":true}');
     expect(received).toEqual(['{"ok":true}']);
 
     // dispose() DOES close surviving streams
@@ -241,7 +242,7 @@ describe("fleet-screen Commit 1 runtime contracts", () => {
 
     bindActiveServerForTest(storeA);
     const inFlight = requestServer("/api/v1/objectives/records");
-    const streamA = storeA.events("/api/v1/objectives/events");
+    const streamA = storeA.events();
     expect(streamA.state.get()).toBe("open");
 
     // Switch active server before Server A responds: A's stream stays owned by A, B receives only B's requests

@@ -21,5 +21,4 @@ export type {
   JoinOutcome,
   ManagedConnection,
   TransportError,
-  TransportEventStream,
 } from "./transport.js";

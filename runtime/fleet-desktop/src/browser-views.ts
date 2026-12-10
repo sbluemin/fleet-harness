@@ -22,6 +22,7 @@ import {
   type ViewerCaptureProfile,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop";
+import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 
 import { browserJsonHeaders } from "./browser-connection.js";
 import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
@@ -922,7 +923,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
   };
 
-  /** 일반 Chrome UA는 유지한다. 현재 Console의 SSE에만 네이티브 뷰 출처를 붙이고 다른 사이트로는 보내지 않는다. */
+  /** 일반 Chrome UA는 유지한다. 현재 Console의 이벤트 WS 티켓 요청에만 네이티브 뷰 출처를 붙이고 다른 사이트로는 보내지 않는다. */
   const markSession = (browserSession: Session): void => {
     if (!origin || markedSessions.has(browserSession)) return;
     markedSessions.add(browserSession);
@@ -932,7 +933,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       for (const name of Object.keys(headers)) if (name.toLowerCase() === DESKTOP_BROWSER_VIEW_HEADER) delete headers[name];
       const entry = [...live.values()].find((candidate) => candidate.view.webContents.id === details.webContentsId);
       const url = new URL(details.url);
-      if (entry && url.origin === origin && url.pathname === "/api/v1/objectives/events") headers[DESKTOP_BROWSER_VIEW_HEADER] = entry.spec.id;
+      if (entry && url.origin === origin && url.pathname === EVENTS_TICKET_PATH) headers[DESKTOP_BROWSER_VIEW_HEADER] = entry.spec.id;
     });
   };
 

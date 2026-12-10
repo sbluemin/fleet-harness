@@ -98,9 +98,9 @@ describe("objectives SSE over ServerConnection.events", () => {
         geometry: null,
         ts: { createdAt: 1, updatedAt: 1 },
       };
-      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({ objectiveRecord }));
+      conn.emitEvent("objective:changed", JSON.stringify({ objectiveRecord }));
       expect(actual.getState().objectiveRecords).toMatchObject([{ id: objectiveRecord.id, title: "External launch" }]);
-      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({ objectiveRecord: { ...objectiveRecord, title: "Renamed" } }));
+      conn.emitEvent("objective:changed", JSON.stringify({ objectiveRecord: { ...objectiveRecord, title: "Renamed" } }));
       expect(actual.getState().objectiveRecords).toMatchObject([{ id: objectiveRecord.id, title: "Renamed" }]);
       expect(actual.getState().objectiveRecords).toHaveLength(1);
       expect(actual.getState().activeObjectiveId).toBeNull();
@@ -114,7 +114,7 @@ describe("objectives SSE over ServerConnection.events", () => {
     mocks.fetchObserverStatus.mockResolvedValue(status);
 
     connectObjectiveRecordsSse();
-    conn.emitEvent("/api/v1/objectives/events", "update:available", "{}");
+    conn.emitEvent("update:available", "{}");
 
     await vi.waitFor(() => expect(mocks.applyServerObserverStatus).toHaveBeenCalledWith(store, status));
     expect(mocks.fetchObserverStatus).toHaveBeenCalledWith(null, undefined, store);
@@ -148,19 +148,19 @@ describe("objectives SSE over ServerConnection.events", () => {
     expect(actual.getState().connection).toBe("live");
     mocks.setServerConnectionState.mockClear();
 
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({
+    conn.emitEvent("control:changed", JSON.stringify({
       holder: { handle: "remote-a", device: "Kitchen iPad", openedAt: 42 },
     }));
-    conn.emitEvent("/api/v1/objectives/events", "control:changed", JSON.stringify({ holder: null }));
-    conn.emitEvent("/api/v1/objectives/events", "control:reclaimed", JSON.stringify({ reason: "reclaimed" }));
-    conn.emitEvent("/api/v1/objectives/events", "control:reclaimed", JSON.stringify({ reason: "superseded" }));
+    conn.emitEvent("control:changed", JSON.stringify({ holder: null }));
+    conn.emitEvent("control:reclaimed", JSON.stringify({ reason: "reclaimed" }));
+    conn.emitEvent("control:reclaimed", JSON.stringify({ reason: "superseded" }));
 
     expect(conn.openStreams.size).toBe(1);
     expect(actual.getState().connection).toBe("live");
     expect(mocks.setServerConnectionState).not.toHaveBeenCalledWith(store, "offline");
 
     // Stream remains live and delivers subsequent events normally.
-    conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+    conn.emitEvent("objective:changed", JSON.stringify({
       objectiveRecord: {
         id: "after-legacy-control-frames",
         commodoreId: "c-1",
@@ -178,7 +178,7 @@ describe("objectives SSE over ServerConnection.events", () => {
 
     conn.status.set("closed");
     expect(conn.openStreams.size).toBe(1);
-    expect(conn.openStreams.get("/api/v1/objectives/events")?.state.get()).toBe("connecting");
+    expect([...conn.openStreams][0]?.state.get()).toBe("connecting");
     expect(mocks.setServerConnectionState).toHaveBeenCalledWith(store, "offline");
 
     // Returning to open revives the surviving stream and refreshes snapshots
@@ -199,7 +199,7 @@ describe("objectives SSE over ServerConnection.events", () => {
 
     connectObjectiveRecordsSse();
     expect(actual.getState().connection).toBe("live");
-    const stream = conn.openStreams.get("/api/v1/objectives/events")!;
+    const stream = [...conn.openStreams][0]!;
 
     // A 401 with a reason: the status may arrive before the stream reports "connecting". Force that order:
     // the stream reports a drop and then "connecting" again after the connection is already closed.
@@ -232,7 +232,7 @@ describe("objectives SSE over ServerConnection.events", () => {
     expect(actual.getState().connection).toBe("live");
     mocks.setServerConnectionState.mockClear();
 
-    const stream = conn.openStreams.get("/api/v1/objectives/events")!;
+    const stream = [...conn.openStreams][0]!;
     stream.state.set("connecting");
     await vi.advanceTimersByTimeAsync(200);
     stream.state.set("open");
@@ -253,7 +253,7 @@ describe("objectives SSE over ServerConnection.events", () => {
     const stop = subscribeConsoleReconnect(onReconnect);
 
     connectObjectiveRecordsSse();
-    const stream = conn.openStreams.get("/api/v1/objectives/events")!;
+    const stream = [...conn.openStreams][0]!;
     expect(onReconnect).not.toHaveBeenCalled();
 
     stream.state.set("connecting");
@@ -295,7 +295,7 @@ describe("objectives SSE over ServerConnection.events", () => {
       listenerB.mockClear();
 
       // Emit frames on inactive server A
-      conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+      conn.emitEvent("objective:changed", JSON.stringify({
         objectiveRecord: {
           id: "bg-obj-a",
           commodoreId: "c-a",
@@ -304,7 +304,7 @@ describe("objectives SSE over ServerConnection.events", () => {
           ts: { createdAt: 1, updatedAt: 1 },
         },
       }));
-      conn.emitEvent("/api/v1/objectives/events", "attention:ping", JSON.stringify({ count: 3 }));
+      conn.emitEvent("attention:ping", JSON.stringify({ count: 3 }));
 
       expect(readServerState(store).objectiveRecords.map((r) => r.id)).toEqual(["bg-obj-a"]);
       expect(listenerA).toHaveBeenCalled();
@@ -321,7 +321,7 @@ describe("objectives SSE over ServerConnection.events", () => {
       unbindB();
       const unbindNull = bindActiveServerForTest(null);
       try {
-        conn.emitEvent("/api/v1/objectives/events", "objective:changed", JSON.stringify({
+        conn.emitEvent("objective:changed", JSON.stringify({
           objectiveRecord: {
             id: "bg-obj-a-2",
             commodoreId: "c-a",
@@ -440,7 +440,7 @@ describe("objectives SSE over ServerConnection.events", () => {
       // 5) Background reconnect on inactive B -> return switch to B (open): 0 during bg reconnect, 0 before paint, 1 after paint
       onGlobalReconnect.mockClear();
       mocks.hydrateServerObjectiveRecords.mockClear();
-      const streamB = connB.openStreams.get("/api/v1/objectives/events")!;
+      const streamB = [...connB.openStreams][0]!;
       streamB.state.set("connecting");
       streamB.state.set("open");
       expect(onGlobalReconnect).toHaveBeenCalledTimes(0);

@@ -15,6 +15,7 @@ import {
   type CompanionChatBootstrapData,
   type CompanionOverlayBootstrapData,
 } from "../bridge/companion.js";
+import { CONNECTIONS_BRIDGE_ACTIONS, CONNECTIONS_BRIDGE_EVENTS } from "../bridge/connections.js";
 import {
   BRIDGE_BOOTSTRAP_CHANNEL,
   BRIDGE_CALL_CHANNEL,
@@ -90,6 +91,8 @@ const COMPANION_OVERLAY_TOPICS: ReadonlyArray<{ readonly topic: string; readonly
   { topic: COMPANION_BRIDGE_EVENTS["companion.layoutCommand"].topic, method: COMPANION_BRIDGE_EVENTS["companion.layoutCommand"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.preferencesChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].topic, method: COMPANION_BRIDGE_EVENTS["companion.powerPaused"].subscribeMethod },
+  { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].subscribeMethod },
+  { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].subscribeMethod },
 ];
 
 const COMPANION_CHAT_TOPICS: ReadonlyArray<{ readonly topic: string; readonly method: string }> = [
@@ -97,6 +100,8 @@ const COMPANION_CHAT_TOPICS: ReadonlyArray<{ readonly topic: string; readonly me
   { topic: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.chatTargetChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.themeChanged"].subscribeMethod },
   { topic: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].topic, method: COMPANION_BRIDGE_EVENTS["companion.localeChanged"].subscribeMethod },
+  { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketMessage"].subscribeMethod },
+  { topic: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].topic, method: CONNECTIONS_BRIDGE_EVENTS["connections.socketClosed"].subscribeMethod },
 ];
 
 function createEventRouter(
@@ -177,7 +182,8 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
     return Object.freeze(detachedApi) as unknown as DesktopPreloadApi;
   }
 
-  // 컴패니언 오버레이 문서(`companion-overlay.html`)에는 오버레이 허용 companion 동작·구독만 노출한다.
+  // 컴패니언 오버레이 문서(`companion-overlay.html`)에는 오버레이 허용 companion 동작·구독과
+  // 이벤트 소켓 수신 전용(`socketOpen`/`socketAck`/`socketClose`)만 노출한다.
   if (isCompanionOverlayBootstrap(bootstrap)) {
     const companionObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
     for (const [methodName, spec] of Object.entries(COMPANION_BRIDGE_ACTIONS)) {
@@ -185,15 +191,23 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
       const fixedActionName = spec.name;
       companionObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
     }
+    const connectionsObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
+    for (const [methodName, spec] of Object.entries(CONNECTIONS_BRIDGE_ACTIONS)) {
+      if (!spec.allowedRoles?.includes("companion-overlay")) continue;
+      const fixedActionName = spec.name;
+      connectionsObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
+    }
     const overlayApi = {
       bootstrap,
       companion: Object.freeze(companionObj),
+      connections: Object.freeze(connectionsObj),
       on: createEventRouter(ipc, COMPANION_OVERLAY_TOPICS),
     };
     return Object.freeze(overlayApi) as unknown as DesktopPreloadApi;
   }
 
-  // 컴패니언 대화 창 문서(`companion-chat.html`)에는 대화 창 허용 companion 동작·구독만 노출한다.
+  // 컴패니언 대화 창 문서(`companion-chat.html`)에는 대화 창 허용 companion 동작·구독과
+  // 이벤트 소켓 수신 전용(`socketOpen`/`socketAck`/`socketClose`)만 노출한다.
   if (isCompanionChatBootstrap(bootstrap)) {
     const companionObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
     for (const [methodName, spec] of Object.entries(COMPANION_BRIDGE_ACTIONS)) {
@@ -201,9 +215,16 @@ export function createScreenPreloadApi(ipc: PreloadIpcClient): DesktopPreloadApi
       const fixedActionName = spec.name;
       companionObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
     }
+    const connectionsObj: Record<string, (args?: unknown) => Promise<unknown>> = {};
+    for (const [methodName, spec] of Object.entries(CONNECTIONS_BRIDGE_ACTIONS)) {
+      if (!spec.allowedRoles?.includes("companion-chat")) continue;
+      const fixedActionName = spec.name;
+      connectionsObj[methodName] = (args?: unknown) => ipc.invoke(BRIDGE_CALL_CHANNEL, fixedActionName, args);
+    }
     const chatApi = {
       bootstrap,
       companion: Object.freeze(companionObj),
+      connections: Object.freeze(connectionsObj),
       on: createEventRouter(ipc, COMPANION_CHAT_TOPICS),
     };
     return Object.freeze(chatApi) as unknown as DesktopPreloadApi;

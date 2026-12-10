@@ -156,19 +156,17 @@ export function createFakeSocket(): FakeSocketLike {
 }
 
 export interface FakeServerEventStream extends ServerEventStream {
-  readonly path: string;
   readonly state: FakeSlotValue<"connecting" | "open" | "closed">;
   readonly closed: boolean;
   emit(event: string, data: string): void;
 }
 
-export function createFakeServerEventStream(path: string, initialState: "connecting" | "open" | "closed" = "open"): FakeServerEventStream {
+export function createFakeServerEventStream(initialState: "connecting" | "open" | "closed" = "open"): FakeServerEventStream {
   const state = createFakeSlotValue<"connecting" | "open" | "closed">(initialState);
   const listeners = new Map<string, Set<(data: string) => void>>();
   let closed = initialState === "closed";
 
   return {
-    path,
     state,
     get closed() { return closed; },
     on(event: string, listener: (data: string) => void): () => void {
@@ -232,9 +230,9 @@ export interface FakeServerConnection extends ServerConnection {
     readonly socket: FakeSocketLike;
     readonly grant: OpenedSocket["grant"];
   }>;
-  readonly openStreams: ReadonlyMap<string, FakeServerEventStream>;
+  readonly openStreams: ReadonlySet<FakeServerEventStream>;
   readonly reopenCalls: number;
-  emitEvent(path: string, event: string, data: string): void;
+  emitEvent(event: string, data: string): void;
   closeAllStreams(): void;
 }
 
@@ -264,18 +262,18 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
     readonly socket: FakeSocketLike;
     readonly grant: OpenedSocket["grant"];
   }> = [];
-  const openStreams = new Map<string, FakeServerEventStream>();
+  const openStreams = new Set<FakeServerEventStream>();
   let reopenCalls = 0;
 
   // 결정(connection-lifetime.md): 이벤트 스트림은 멈춤 상태를 넘어 살아남고(connecting), open 복귀 시 스스로 다시 연다.
   status.subscribe(() => {
     const current = status.get();
     if (current === "closed" || current === "unauthorized" || current === "incompatible") {
-      for (const stream of openStreams.values()) {
+      for (const stream of openStreams) {
         if (stream.state.get() !== "closed") stream.state.set("connecting");
       }
     } else if (current === "open") {
-      for (const stream of openStreams.values()) {
+      for (const stream of openStreams) {
         if (stream.state.get() !== "closed") stream.state.set("open");
       }
     }
@@ -308,16 +306,16 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
       });
     },
 
-    events(path: string): ServerEventStream {
+    events(): ServerEventStream {
       const initialState = status.get() === "open" ? "open" : "connecting";
-      const stream = createFakeServerEventStream(path, initialState);
-      openStreams.set(path, stream);
+      const stream = createFakeServerEventStream(initialState);
+      openStreams.add(stream);
       const originalClose = stream.close.bind(stream);
       return {
         on: (event, listener) => stream.on(event, listener),
         state: stream.state,
         close() {
-          if (openStreams.get(path) === stream) openStreams.delete(path);
+          openStreams.delete(stream);
           originalClose();
         },
       };
@@ -358,12 +356,14 @@ export function createFakeServerConnection(options: FakeServerConnectionOptions 
       }
     },
 
-    emitEvent(path: string, event: string, data: string): void {
-      openStreams.get(path)?.emit(event, data);
+    emitEvent(event: string, data: string): void {
+      for (const stream of [...openStreams]) {
+        stream.emit(event, data);
+      }
     },
 
     closeAllStreams(): void {
-      for (const stream of openStreams.values()) stream.close();
+      for (const stream of [...openStreams]) stream.close();
       openStreams.clear();
     },
   };

@@ -694,7 +694,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     const created = { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha Created While Inactive" };
     serverA.state.objectives = [renamed, created];
     serverA.state.records = [renamed];
-    const streamA = serverA.connection.openStreams.get("/api/v1/objectives/events");
+    const streamA = [...serverA.connection.openStreams][0];
     expect(streamA).toBeDefined();
     act(() => {
       streamA!.emit("objective:changed", JSON.stringify({
@@ -760,7 +760,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
       { id: ALPHA_OBJECTIVE_ID, title: "Alpha Record v2" },
       { id: ALPHA_OBJECTIVE_NEW_ID, title: "Alpha Record Created Inactive" },
     ];
-    const streamA = serverA.connection.openStreams.get("/api/v1/objectives/events");
+    const streamA = [...serverA.connection.openStreams][0];
     expect(streamA).toBeDefined();
     act(() => {
       streamA!.emit("objective:changed", JSON.stringify({
@@ -840,7 +840,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     // Mutate Server A model roster while inactive and emit SSE broadcast
     serverA.state.modelRosterLabel = "Alpha Model v2";
     act(() => {
-      serverA.connection.openStreams.get("/api/v1/objectives/events")?.emit(MODEL_ROSTER_CHANGED_CHANNEL, "{}");
+      serverA.connection.emitEvent(MODEL_ROSTER_CHANGED_CHANNEL, "{}");
     });
 
     // Switch B -> A while the objective view remains mounted without remounting
@@ -1007,7 +1007,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     // Mutate Server A approvals while inactive (resolve appr-a1, add appr-a2 + emit SSE)
     serverA.state.approvals = [{ id: "appr-a2", type: "computer.use", createdAt: 200, payload: { summary: "v2" } }];
     act(() => {
-      serverA.connection.openStreams.get("/api/v1/objectives/events")?.emit(APPROVAL_CHANNEL, JSON.stringify({
+      serverA.connection.emitEvent(APPROVAL_CHANNEL, JSON.stringify({
         requests: [{ id: "appr-a2", type: "computer.use", status: "pending", createdAt: 200, payload: { summary: "v2" } }],
       }));
     });

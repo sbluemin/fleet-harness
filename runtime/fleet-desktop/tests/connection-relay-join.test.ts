@@ -11,8 +11,14 @@ import {
   DESKTOP_SCREEN_PERMISSION_REPORT_AGENT,
 } from "@fleet-console/protocol/desktop";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import {
+  EVENTS_TICKET_PATH,
+  EVENTS_WS_PATH,
+  encodeConsoleEventFrame,
+} from "@fleet-console/protocol/foundation/events/contract";
 import { encodeAccessLink } from "@fleet-console/protocol/remote";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer, type WebSocket as WsSocket } from "ws";
 
 import { DESKTOP_APP_ORIGIN, createDesktopAppProtocolHandler } from "../src/app-scheme.js";
 import { shellPublishHeaders, type ManagedBrowserConnection } from "../src/browser-connection.js";
@@ -41,6 +47,7 @@ import {
   type HomeRelayLifecycleEvent,
   type ManagedRelayLifecycleEvent,
 } from "../src/connection-relay.js";
+import { createConnectionSocketRelay } from "../src/connection-socket-relay.js";
 import { wslConnectionKey } from "../src/wsl-console-manager.js";
 import type { CompanionAppearanceInvalidationKind } from "../bridge/companion.js";
 import { toBridgeConnectionRecords } from "../src/own-screen-controller.js";
@@ -126,6 +133,7 @@ afterEach(async () => {
 });
 
 interface TestServerHandle {
+  readonly server: http.Server | https.Server;
   readonly origin: string;
   readonly port: number;
   readonly fingerprint: string | null;
@@ -149,6 +157,7 @@ async function startHttpsTestServer(
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("no_addr");
   const handle: TestServerHandle = {
+    server,
     origin: `https://127.0.0.1:${addr.port}`,
     port: addr.port,
     fingerprint,
@@ -176,6 +185,7 @@ async function startHttpTestServer(
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("no_addr");
   const handle: TestServerHandle = {
+    server,
     origin: `http://127.0.0.1:${addr.port}`,
     port: addr.port,
     fingerprint: null,
@@ -2689,24 +2699,30 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     expect(published).toEqual([originA, originA, originB, originB, originB, originB, originB]);
   });
 
-  it("republishes when relayed home SSE disconnects from upstream and reopens, but ignores client cancelRelay", async () => {
-    const activeResponses = new Set<http.ServerResponse>();
-    const sseServer = await startHttpTestServer((req, res) => {
-      if (req.url === "/api/v1/events") {
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        });
-        res.write("event: ready\ndata: ok\n\n");
-        activeResponses.add(res);
-        req.once("close", () => {
-          activeResponses.delete(res);
-        });
+  it("republishes when relayed home events WebSocket disconnects from upstream and reopens, but ignores client socketClose", async () => {
+    const activeSockets = new Set<WsSocket>();
+    const wss = new WebSocketServer({ noServer: true });
+    cleanups.push(() => { wss.close(); });
+    const eventsServer = await startHttpTestServer((req, res) => {
+      if (req.url === EVENTS_TICKET_PATH && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "tk-home-events", ttlMs: 10_000 }));
         return;
       }
       res.writeHead(404);
       res.end();
+    });
+    eventsServer.server.on("upgrade", (req, socket, head) => {
+      const url = new URL(req.url ?? "/", eventsServer.origin);
+      if (url.pathname !== EVENTS_WS_PATH) {
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        activeSockets.add(ws);
+        ws.once("close", () => { activeSockets.delete(ws); });
+        ws.send(encodeConsoleEventFrame("ready", "ok"));
+      });
     });
 
     const events: HomeRelayLifecycleEvent[] = [];
@@ -2727,77 +2743,58 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     cleanups.push(() => republisher.dispose());
 
     const registry = createConnectionRegistry();
-    registry.registerHome({ origin: sseServer.origin });
-    const relay = createConnectionRelay({
+    registry.registerHome({ origin: eventsServer.origin });
+    const socketRelay = createConnectionSocketRelay({
       registry,
+      emitMessage: () => {},
+      emitClosed: () => {},
       onHomeRelayEvent: (event) => {
         events.push(event);
         if (event.kind === "disconnected") republisher.onHomeRelayDisconnected(event.origin);
         else void republisher.onHomeEventStreamOpened(event.origin);
       },
     });
-    cleanups.push(() => relay.dispose());
-    const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
+    cleanups.push(() => socketRelay.dispose());
+
+    const sender = { id: "main-doc" };
 
     // Initial boot publish.
-    await republisher.noteActiveOrigin(sseServer.origin);
-    expect(published).toEqual([sseServer.origin]);
+    await republisher.noteActiveOrigin(eventsServer.origin);
+    expect(published).toEqual([eventsServer.origin]);
 
-    // First SSE open after clean boot: event fires, republisher does not duplicate.
-    const res1 = await appHandler(
-      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
-        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-1" },
-      }),
-    );
-    expect(res1.status).toBe(200);
-    const reader1 = res1.body!.getReader();
-    await reader1.read();
-    expect(events).toEqual([{ kind: "event-stream-opened", origin: sseServer.origin }]);
-    expect(published).toEqual([sseServer.origin]);
+    // First events WS open after clean boot: event fires, republisher does not duplicate.
+    const open1 = await socketRelay.socketOpen({ id: HOME_CONNECTION_ID, kind: "events", fields: {} }, sender);
+    expect(open1.ok).toBe(true);
+    expect(events).toEqual([{ kind: "event-stream-opened", origin: eventsServer.origin }]);
+    expect(published).toEqual([eventsServer.origin]);
 
-    // Client-initiated cancelRelay must NOT emit a false upstream "disconnected" event.
-    expect(relay.cancelRelay("home-sse-1")).toBe(true);
-    await reader1.cancel().catch(() => {});
+    // Client-initiated socketClose must NOT emit a false upstream "disconnected" event.
+    if (!open1.ok) throw new Error("expected open1");
+    socketRelay.socketClose(open1.socketId, 1000, "client_close", sender);
     await new Promise((r) => setTimeout(r, 30));
     expect(events.filter((e) => e.kind === "disconnected")).toHaveLength(0);
 
-    // Second SSE opens cleanly; now the upstream Console drops the stream (simulating kill/restart).
-    const res2 = await appHandler(
-      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
-        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-2" },
-      }),
-    );
-    expect(res2.status).toBe(200);
-    const reader2 = res2.body!.getReader();
-    await reader2.read();
-    expect(published).toEqual([sseServer.origin]);
+    // Second events WS opens cleanly; now the upstream Console drops the socket (simulating kill/restart).
+    const open2 = await socketRelay.socketOpen({ id: HOME_CONNECTION_ID, kind: "events", fields: {} }, sender);
+    expect(open2.ok).toBe(true);
+    expect(published).toEqual([eventsServer.origin]);
 
-    for (const serverRes of [...activeResponses]) {
-      serverRes.end();
-    }
-    while (!(await reader2.read()).done) {
-      // drain until EOF
+    for (const serverWs of [...activeSockets]) {
+      serverWs.terminate();
     }
     await vi.waitFor(() => {
       expect(events.some((e) => e.kind === "disconnected")).toBe(true);
       expect(reconciles).toBeGreaterThanOrEqual(1);
     }, { timeout: 2_000 });
 
-    // Reopening SSE after upstream disconnect triggers idempotent publishShellHome!
-    const res3 = await appHandler(
-      new Request(`${DESKTOP_APP_ORIGIN}/s/home/api/v1/events`, {
-        headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "home-sse-3" },
-      }),
-    );
-    expect(res3.status).toBe(200);
-    const reader3 = res3.body!.getReader();
-    await reader3.read();
+    // Reopening events WS after upstream disconnect triggers idempotent publishShellHome!
+    const open3 = await socketRelay.socketOpen({ id: HOME_CONNECTION_ID, kind: "events", fields: {} }, sender);
+    expect(open3.ok).toBe(true);
     await vi.waitFor(() => {
-      expect(published).toEqual([sseServer.origin, sseServer.origin]);
+      expect(published).toEqual([eventsServer.origin, eventsServer.origin]);
     }, { timeout: 2_000 });
 
-    relay.cancelRelay("home-sse-3");
-    await reader3.cancel().catch(() => {});
+    if (open3.ok) socketRelay.socketClose(open3.socketId, 1000, "done", sender);
   });
 
   it("publishes desktop shell proof to managed WSL Consoles (accessPath=wsl) so relayed Desktop viewers receive native browserPreviews and preview-frame, and republishes across home origin change and WSL relay reconnect", async () => {
@@ -2807,7 +2804,13 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     const previewJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
     let wslToken = "wsl-token-v1";
     let wslManagingShellProven = false;
-    const wslActiveSse = new Set<http.ServerResponse>();
+    const wslActiveWs = new Set<WsSocket>();
+    const wslWss = new WebSocketServer({ noServer: true });
+    const remoteWss = new WebSocketServer({ noServer: true });
+    cleanups.push(() => {
+      wslWss.close();
+      remoteWss.close();
+    });
     const wslShellPuts: Array<{
       readonly homeOrigin: string | null;
       readonly authorization: string | undefined;
@@ -2826,7 +2829,6 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       action: "navigating",
     };
 
-    const encodeSse = (event: string, payload: unknown): string => `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
     const wslExecutionHost = {
       managed: true,
       connected: true,
@@ -2837,21 +2839,21 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     } as const;
     const broadcastWslState = (): void => {
       const surfaceMode = wslManagingShellProven ? "native" : "viewer";
-      const availabilityFrame = encodeSse("browser:availability", {
+      const availabilityFrame = encodeConsoleEventFrame("browser:availability", {
         available: true,
         reason: null,
         executionHost: wslExecutionHost,
         surfaceMode,
       });
-      const useFrame = encodeSse("objective-use:state", {
+      const useFrame = encodeConsoleEventFrame("objective-use:state", {
         browser: ["obj-wsl-1"],
         browserCommodores: ["cmd-1"],
         ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
       });
-      for (const sseRes of wslActiveSse) {
-        if (sseRes.destroyed || sseRes.writableEnded) continue;
-        sseRes.write(availabilityFrame);
-        sseRes.write(useFrame);
+      for (const ws of wslActiveWs) {
+        if (ws.readyState !== ws.OPEN) continue;
+        ws.send(availabilityFrame);
+        ws.send(useFrame);
       }
     };
 
@@ -2904,28 +2906,9 @@ describe("own-screen home shell republisher (main-process signals)", () => {
         });
         return;
       }
-      if (url.pathname === "/api/v1/objectives/events" && req.method === "GET") {
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        });
-        const surfaceMode = wslManagingShellProven ? "native" : "viewer";
-        res.write(encodeSse("browser:availability", {
-          available: true,
-          reason: null,
-          executionHost: wslExecutionHost,
-          surfaceMode,
-        }));
-        res.write(encodeSse("objective-use:state", {
-          browser: ["obj-wsl-1"],
-          browserCommodores: ["cmd-1"],
-          ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
-        }));
-        wslActiveSse.add(res);
-        req.once("close", () => {
-          wslActiveSse.delete(res);
-        });
+      if (url.pathname === EVENTS_TICKET_PATH && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "tk-wsl-events", ttlMs: 10_000 }));
         return;
       }
       if (url.pathname === "/api/v1/browser" && req.method === "GET") {
@@ -2960,15 +2943,47 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       res.writeHead(404);
       res.end();
     });
+    wslServer.server.on("upgrade", (req, socket, head) => {
+      const url = new URL(req.url ?? "/", wslServer.origin);
+      if (url.pathname !== EVENTS_WS_PATH) {
+        socket.destroy();
+        return;
+      }
+      wslWss.handleUpgrade(req, socket, head, (ws) => {
+        wslActiveWs.add(ws);
+        ws.once("close", () => { wslActiveWs.delete(ws); });
+        const surfaceMode = wslManagingShellProven ? "native" : "viewer";
+        ws.send(encodeConsoleEventFrame("browser:availability", {
+          available: true,
+          reason: null,
+          executionHost: wslExecutionHost,
+          surfaceMode,
+        }));
+        ws.send(encodeConsoleEventFrame("objective-use:state", {
+          browser: ["obj-wsl-1"],
+          browserCommodores: ["cmd-1"],
+          ...(wslManagingShellProven ? { browserPreviews: [samplePreview] } : {}),
+        }));
+      });
+    });
     const remoteServer = await startHttpsTestServer(CERT_A, KEY_A, FP_A, (req, res) => {
-      if (req.url === "/api/v1/objectives/events") {
-        res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
-        res.write("event: ready\ndata: ok\n\n");
-        res.end();
+      if (req.url === EVENTS_TICKET_PATH && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ticket: "tk-remote-events", ttlMs: 10_000 }));
         return;
       }
       res.writeHead(404);
       res.end();
+    });
+    remoteServer.server.on("upgrade", (req, socket, head) => {
+      const url = new URL(req.url ?? "/", remoteServer.origin);
+      if (url.pathname !== EVENTS_WS_PATH) {
+        socket.destroy();
+        return;
+      }
+      remoteWss.handleUpgrade(req, socket, head, (ws) => {
+        ws.send(encodeConsoleEventFrame("ready", "ok"));
+      });
     });
 
     const registry = createConnectionRegistry();
@@ -3024,21 +3039,37 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     });
     cleanups.push(() => republisher.dispose());
 
+    const handleHomeRelayEvent = (event: HomeRelayLifecycleEvent): void => {
+      if (event.kind === "disconnected") republisher.onHomeRelayDisconnected(event.origin);
+      else void republisher.onHomeEventStreamOpened(event.origin);
+    };
+    const handleManagedRelayEvent = (event: ManagedRelayLifecycleEvent): void => {
+      managedEvents.push(event);
+      const key = wslConnectionKey(event.managedKey);
+      if (event.kind === "disconnected") republisher.onManagedWslRelayDisconnected(key, event.origin);
+      else void republisher.onManagedWslEventStreamOpened(key, event.origin);
+    };
+
     const relay = createConnectionRelay({
       registry,
       userAgent: "FleetDesktop Electron/35.0.0",
-      onHomeRelayEvent: (event) => {
-        if (event.kind === "disconnected") republisher.onHomeRelayDisconnected(event.origin);
-        else void republisher.onHomeEventStreamOpened(event.origin);
-      },
-      onManagedRelayEvent: (event) => {
-        managedEvents.push(event);
-        const key = wslConnectionKey(event.managedKey);
-        if (event.kind === "disconnected") republisher.onManagedWslRelayDisconnected(key, event.origin);
-        else void republisher.onManagedWslEventStreamOpened(key, event.origin);
-      },
+      onHomeRelayEvent: handleHomeRelayEvent,
+      onManagedRelayEvent: handleManagedRelayEvent,
     });
     cleanups.push(() => relay.dispose());
+    const wsChunks: string[] = [];
+    const socketRelay = createConnectionSocketRelay({
+      registry,
+      userAgent: "FleetDesktop Electron/35.0.0",
+      emitMessage: (_sender, ev) => {
+        if (typeof ev.data === "string") wsChunks.push(ev.data);
+      },
+      emitClosed: () => {},
+      onHomeRelayEvent: handleHomeRelayEvent,
+      onManagedRelayEvent: handleManagedRelayEvent,
+    });
+    cleanups.push(() => socketRelay.dispose());
+    const sender = { id: "main-wsl-doc" };
     const appHandler = createDesktopAppProtocolHandler({ screenDistDir: makeTempDir(), relayHandler: relay.handler });
 
     // A. Before home boots (activeOrigin=null), relayed viewer sees WSL as viewer-only and preview-frame is 403.
@@ -3049,23 +3080,9 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     const preFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
     expect(preFrame.status).toBe(403);
 
-    // Open relayed Desktop viewer SSE stream and observe WSL BEFORE home activeOrigin is ready -> deferred without burning backoff.
-    const sseRes1 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objectives/events`, {
-      headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "wsl-sse-1" },
-    }));
-    expect(sseRes1.status).toBe(200);
-    const reader1 = sseRes1.body!.getReader();
-    const decoder = new TextDecoder();
-    const sseChunks: string[] = [];
-    const pump1 = (async () => {
-      try {
-        for (;;) {
-          const next = await reader1.read();
-          if (next.done) break;
-          sseChunks.push(decoder.decode(next.value, { stream: true }));
-        }
-      } catch { /* closed on cancel */ }
-    })();
+    // Open relayed Desktop viewer events WebSocket and observe WSL BEFORE home activeOrigin is ready -> deferred without burning backoff.
+    const wsOpen1 = await socketRelay.socketOpen({ id: wslRegistered.id, kind: "events", fields: {} }, sender);
+    expect(wsOpen1.ok).toBe(true);
     await republisher.observeManagedWsl([currentWslConnection()]);
     expect(wslShellPuts).toHaveLength(0);
 
@@ -3080,9 +3097,9 @@ describe("own-screen home shell republisher (main-process signals)", () => {
       accepted: true,
     });
 
-    // Already-open relayed Desktop viewer SSE immediately receives native availability + browserPreviews!
+    // Already-open relayed Desktop viewer events WebSocket immediately receives native availability + browserPreviews!
     await vi.waitFor(() => {
-      const joined = sseChunks.join("");
+      const joined = wsChunks.join("");
       expect(joined).toContain(`"surfaceMode":"native"`);
       expect(joined).toContain(`"accessPath":"wsl"`);
       expect(joined).toContain(`"browserPreviews"`);
@@ -3116,47 +3133,33 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     expect(wslShellPuts).toHaveLength(3);
     expect(wslShellPuts[2]?.homeOrigin).toBe(homeServerB.origin);
 
-    // E. Client cancelRelay does NOT emit a false disconnect; remote HTTPS never emits onManagedRelayEvent.
-    expect(relay.cancelRelay("wsl-sse-1")).toBe(true);
-    await reader1.cancel().catch(() => {});
-    await pump1;
+    // E. Client socketClose does NOT emit a false disconnect; remote HTTPS never emits onManagedRelayEvent.
+    if (!wsOpen1.ok) throw new Error("expected wsOpen1");
+    socketRelay.socketClose(wsOpen1.socketId, 1000, "client_close", sender);
     await new Promise((r) => setTimeout(r, 30));
     expect(managedEvents.filter((e) => e.kind === "disconnected")).toHaveLength(0);
 
-    const remoteRes = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${remoteRegistered.id}/api/v1/objectives/events`, {
-      headers: { Accept: "text/event-stream" },
-    }));
-    expect(remoteRes.status).toBe(200);
-    await remoteRes.text();
+    const remoteWs = await socketRelay.socketOpen({ id: remoteRegistered.id, kind: "events", fields: {} }, sender);
+    expect(remoteWs.ok).toBe(true);
+    if (remoteWs.ok) socketRelay.socketClose(remoteWs.socketId, 1000, "done", sender);
     expect(managedEvents.some((e) => e.connectionId === remoteRegistered.id)).toBe(false);
 
-    // F. Upstream WSL SSE drop + in-place restart (new token, proof reset) -> reopen republishes with new token and restores preview-frame!
-    const sseRes2 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objectives/events`, {
-      headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "wsl-sse-2" },
-    }));
-    expect(sseRes2.status).toBe(200);
-    const reader2 = sseRes2.body!.getReader();
-    await reader2.read();
+    // F. Upstream WSL events WS drop + in-place restart (new token, proof reset) -> reopen republishes with new token and restores preview-frame!
+    const wsOpen2 = await socketRelay.socketOpen({ id: wslRegistered.id, kind: "events", fields: {} }, sender);
+    expect(wsOpen2.ok).toBe(true);
 
     wslToken = "wsl-token-v2";
     wslManagingShellProven = false;
-    for (const serverRes of [...wslActiveSse]) {
-      serverRes.end();
-    }
-    while (!(await reader2.read()).done) {
-      // drain until EOF
+    for (const serverWs of [...wslActiveWs]) {
+      serverWs.terminate();
     }
     await vi.waitFor(() => {
       expect(managedEvents.some((e) => e.kind === "disconnected" && e.managedKey === wslManagedKey)).toBe(true);
       expect(reconciles).toBeGreaterThanOrEqual(1);
     }, { timeout: 2_000 });
 
-    const sseRes3 = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/objectives/events`, {
-      headers: { Accept: "text/event-stream", [RELAY_REQUEST_ID_HEADER]: "wsl-sse-3" },
-    }));
-    expect(sseRes3.status).toBe(200);
-    const reader3 = sseRes3.body!.getReader();
-    await reader3.read();
+    const wsOpen3 = await socketRelay.socketOpen({ id: wslRegistered.id, kind: "events", fields: {} }, sender);
+    expect(wsOpen3.ok).toBe(true);
 
     await vi.waitFor(() => {
       expect(wslShellPuts).toHaveLength(4);
@@ -3172,9 +3175,7 @@ describe("own-screen home shell republisher (main-process signals)", () => {
     const recoveredFrame = await appHandler(new Request(`${DESKTOP_APP_ORIGIN}/s/${wslRegistered.id}/api/v1/browser/objectives/commodore%3Acmd-1/preview-frame`));
     expect(recoveredFrame.status).toBe(200);
     expect(Buffer.from(await recoveredFrame.arrayBuffer())).toEqual(previewJpeg);
-
-    relay.cancelRelay("wsl-sse-3");
-    await reader3.cancel().catch(() => {});
+    if (wsOpen3.ok) socketRelay.socketClose(wsOpen3.socketId, 1000, "done", sender);
   });
 });
 

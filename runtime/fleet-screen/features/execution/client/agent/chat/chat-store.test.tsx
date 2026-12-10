@@ -44,7 +44,7 @@ let fakeConnection!: FakeServerConnection;
 let fakeServer!: ServerStore;
 let unbindServer: (() => void) | null = null;
 let monitoringNotices: Array<{ readonly connectionId: string; readonly path: string }> = [];
-let nextSocketHandler: ((kind: "chat" | "remote-stream", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>) | null = null;
+let nextSocketHandler: ((kind: "chat" | "remote-stream" | "events", fields: Readonly<Record<string, string>>) => FakeOpenedSocket | Promise<FakeOpenedSocket>) | null = null;
 
 function Probe({ objectiveId, live }: { readonly objectiveId: string; readonly live: boolean }) {
   latest = useAgentChatStream(objectiveId, live);

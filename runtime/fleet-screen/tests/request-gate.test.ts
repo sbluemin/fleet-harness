@@ -8,8 +8,6 @@ import {
 import { createScreenStorage } from "../core/client/src/runtime/screen-storage.js";
 import {
   ConnectionClosedError,
-  EventStreamLimitError,
-  MAX_EVENT_STREAMS_PER_CONNECTION,
   createServerStore,
   createServerStoreRegistry,
   isConnectionClosedError,
@@ -104,16 +102,13 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     const cHead = storeC.request("/api/v1/ping", { method: "HEAD" });
 
     const receivedB: string[] = [];
-    const streamB = storeB.events("/api/v1/objectives/events");
+    const streamB = storeB.events();
     streamB.on("snapshot", (data) => receivedB.push(data));
-    const streamB2 = storeB.events("/api/v1/agent/events");
-    // Stream cap per connection (2) applies even while deferred!
-    expect(() => storeB.events("/api/v1/third")).toThrow(EventStreamLimitError);
-    expect(MAX_EVENT_STREAMS_PER_CONNECTION).toBe(2);
+    const streamB2 = storeB.events();
     // Closing a deferred stream before first-paint ends cancels opening it altogether.
     streamB2.close();
 
-    const streamC = storeC.events("/api/v1/objectives/events");
+    const streamC = storeC.events();
 
     // During active in-flight: 0 background requests and 0 background events opened.
     expect(connA.requests.map((r) => r.path)).toEqual(["/api/v1/boot-1"]);
@@ -157,10 +152,10 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     expect(connB.requests.map((r) => r.path)).toEqual(["/api/v1/summary"]);
     expect(connC.requests.map((r) => r.path)).toEqual(["/api/v1/ping"]);
     // streamB opened & forwards events/state; cancelled streamB2 never opened!
-    expect([...connB.openStreams.keys()]).toEqual(["/api/v1/objectives/events"]);
-    expect([...connC.openStreams.keys()]).toEqual(["/api/v1/objectives/events"]);
+    expect(connB.openStreams.size).toBe(1);
+    expect(connC.openStreams.size).toBe(1);
     expect(streamB.state.get()).toBe("open");
-    connB.emitEvent("/api/v1/objectives/events", "snapshot", "payload-1");
+    connB.emitEvent("snapshot", "payload-1");
     expect(receivedB).toEqual(["payload-1"]);
 
     streamB.close();
@@ -315,8 +310,8 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     const b2 = storeB.request("/b2");
     const b3 = storeB.request("/b3");
     const c1 = storeC.request("/c1");
-    const streamB = storeB.events("/api/v1/objectives/events");
-    const streamC = storeC.events("/api/v1/objectives/events");
+    const streamB = storeB.events();
+    const streamC = storeC.events();
 
     expect(order).toEqual(["srv-a:/a1"]);
     expect(connB.openStreams.size).toBe(0);
@@ -326,7 +321,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     registry.select("srv-b");
     expect(registry.requestGate.isFirstPaintActive()).toBe(true);
     expect(order).toEqual(["srv-a:/a1", "srv-b:/b1", "srv-b:/b2", "srv-b:/b3"]);
-    expect(connB.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(connB.openStreams.size).toBe(1);
     // C and newly queued A requests stay held during B's fresh first-paint window.
     const a2 = storeA.request("/a2");
     expect(connC.requests).toHaveLength(0);
@@ -344,7 +339,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     expect(connC.requests).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1);
 
-    expect(connC.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(connC.openStreams.size).toBe(1);
     expect(order).toContain("srv-c:/c1");
     expect(order).toContain("srv-a:/a2");
     pending.get("srv-c:/c1")!.resolve(okJson({ ok: 1 }));
@@ -374,7 +369,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
 
     const aHang = registry.get("srv-a")!.request("/api/v1/hang");
     const bGet = registry.get("srv-b")!.request("/api/v1/summary");
-    const bStream = registry.get("srv-b")!.events("/api/v1/objectives/events");
+    const bStream = registry.get("srv-b")!.events();
 
     await vi.advanceTimersByTimeAsync(REQUEST_GATE_FIRST_PAINT_MAX_MS - 1);
     expect(registry.requestGate.isFirstPaintActive()).toBe(true);
@@ -385,7 +380,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
     expect(registry.requestGate.isFirstPaintActive()).toBe(false);
     await bGet;
     expect(connB.requests.map((r) => r.path)).toEqual(["/api/v1/summary"]);
-    expect(connB.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(connB.openStreams.size).toBe(1);
 
     hanging.resolve(okJson({ ok: true }));
     await aHang;
@@ -466,7 +461,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
 
     // 3) Server C removed from connections.all while requests & deferred stream queued -> cleaned up without touching connection.
     const cQueued = storeC.request("/api/v1/forgotten");
-    const cStream = storeC.events("/api/v1/objectives/events");
+    const cStream = storeC.events();
     bundle.connections.all.set([connA, connB]);
 
     let forgottenErr: unknown = null;
@@ -496,9 +491,9 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
         },
       });
       const origEvents = conn.events.bind(conn);
-      conn.events = (path: string) => {
-        dispatchLog.push({ t: Date.now(), kind: "sse", label: path });
-        return origEvents(path);
+      conn.events = () => {
+        dispatchLog.push({ t: Date.now(), kind: "events", label: "events" });
+        return origEvents();
       };
 
       const storage = createScreenStorage({ backend: createFakeDeviceStorage(), coalesceMs: 0 });
@@ -511,7 +506,7 @@ describe("RequestGate & ServerStoreRegistry request ordering (M1-가)", () => {
         : createServerStore({ connection: conn, screenStorage: storage });
 
       const startTime = Date.now();
-      const s1 = store.events("/api/v1/objectives/events");
+      const s1 = store.events();
       const reqs = [
         store.request("/api/v1/settings/global"),
         store.request("/api/v1/objectives/records"),

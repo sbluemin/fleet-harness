@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
+import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectionHaltedError } from "@fleet-console/screen/connection";
@@ -160,11 +161,12 @@ describe("ConnectionSlot", () => {
       await expect(conn.request("/api/v1/contract")).rejects.toBeInstanceOf(ConnectionHaltedError);
       expect(fetchMock).toHaveBeenCalledTimes(0);
 
-      // events() on a halted connection stays "connecting" and opens no relay stream until the connection is open
+      // events() on a halted connection stays "connecting" and opens no events socket until the connection is open
       // (shared connection: event streams survive halted states). A caller close while halted stays closed.
-      const stream = conn.events("/api/v1/events");
+      const stream = conn.events();
       expect(stream.state.get()).toBe("connecting");
       expect(fetchMock).toHaveBeenCalledTimes(0);
+      expect(fake.calls.filter((c) => c.action === "connections.socketOpen")).toHaveLength(0);
       stream.close();
       expect(stream.state.get()).toBe("closed");
       expect(fetchMock).toHaveBeenCalledTimes(0);
@@ -289,76 +291,79 @@ describe("ConnectionSlot", () => {
     expect(fake.canceledRelayIds).toContain(reqRelayId);
     expect(homeConn.status.get()).toBe("open");
 
-    // 3) ServerEventStream.close() while connecting cancels relayId.
-    const connectingStream = homeConn.events("/api/v1/events/connecting");
-    const connectingRelayId = relayIdsSeen[1]!;
-    expect(connectingStream.state.get()).toBe("connecting");
-    connectingStream.close();
-    expect(connectingStream.state.get()).toBe("closed");
-    expect(fake.canceledRelayIds).toContain(connectingRelayId);
+    const lastClosedSocketIds = (): string[] =>
+      fake.calls
+        .filter((c) => c.action === "connections.socketClose")
+        .map((c) => (c.args as { readonly socketId?: string }).socketId ?? "");
+    const openedEventSocketIds = (): string[] =>
+      fake.calls
+        .filter((c) => c.action === "connections.socketOpen" && (c.args as { readonly kind?: string }).kind === "events")
+        .map((_, idx) => `sock-${idx + 1}`);
 
-    // 4) ServerEventStream.close() while open receives event then cancels relayId.
+    // 3) ServerEventStream.close() while open receives WS event frames then closes the events socket.
     const received: string[] = [];
-    const openStream = homeConn.events("/api/v1/events/open");
+    const openStream = homeConn.events();
     openStream.on("ping", (data) => received.push(data));
-    const openRelayId = relayIdsSeen[2]!;
     await flushMicrotasks();
     expect(openStream.state.get()).toBe("open");
-    expect(received).toEqual(["hello"]);
+    const openSockId = openedEventSocketIds().at(-1)!;
+    fake.emitSocketMessage(openSockId, encodeConsoleEventFrame("ping", "hello"));
+    expect(received).toEqual(['"hello"']);
     openStream.close();
     expect(openStream.state.get()).toBe("closed");
-    expect(fake.canceledRelayIds).toContain(openRelayId);
+    expect(lastClosedSocketIds()).toContain(openSockId);
 
-    // 5) Stream EOF cancels abandoned relayId before reconnect, and close() during backoff stops retry.
-    const eofStream = homeConn.events("/api/v1/events/eof");
-    const eofRelayId = relayIdsSeen[3]!;
+    // 4) Remote unexpected WS close transitions to reconnecting and close() during backoff stops retry.
+    const eofStream = homeConn.events();
     await flushMicrotasks();
+    const eofSockId = openedEventSocketIds().at(-1)!;
+    fake.emitSocketClosed(eofSockId, 1006, "");
     await flushMicrotasks();
-    expect(fake.canceledRelayIds).toContain(eofRelayId);
+    expect(eofStream.state.get()).toBe("connecting");
     eofStream.close();
 
-    // 6) Connection entering a halted status ("closed" via reasoned 401) cancels its active stream's relay. The stream
+    // 5) Connection entering a halted status ("closed" via reasoned 401) closes its active events socket. The stream
     //    itself survives as "connecting" until the connection is open again; closing it here keeps it closed after reopen.
-    const terminalStream = remoteConn.events("/api/v1/events/open");
-    const terminalRelayId = relayIdsSeen[4]!;
+    const terminalStream = remoteConn.events();
     await flushMicrotasks();
+    const terminalSockId = openedEventSocketIds().at(-1)!;
     await remoteConn.request("/api/v1/reclaim");
     expect(remoteConn.status.get()).toBe("closed");
     expect(terminalStream.state.get()).toBe("connecting");
-    expect(fake.canceledRelayIds).toContain(terminalRelayId);
+    expect(lastClosedSocketIds()).toContain(terminalSockId);
     terminalStream.close();
     expect(terminalStream.state.get()).toBe("closed");
 
-    // Reopen remoteConn so forget can cancel both active stream and in-flight request.
+    // Reopen remoteConn so forget can cancel both active events socket and in-flight request.
     remoteConn.reopen();
     await flushMicrotasks();
     expect(remoteConn.status.get()).toBe("open");
 
-    // 7) Connection removed via forget cancels both active stream and in-flight request.
-    const forgetStream = remoteConn.events("/api/v1/events/open");
-    const forgetStreamRelayId = relayIdsSeen[5]!;
+    // 6) Connection removed via forget closes both active events socket and in-flight request.
+    const forgetStream = remoteConn.events();
     const forgetReqPromise = remoteConn.request("/api/v1/inflight");
-    const forgetReqRelayId = relayIdsSeen[6]!;
+    const forgetReqRelayId = relayIdsSeen.at(-1)!;
     await flushMicrotasks();
+    const forgetSockId = openedEventSocketIds().at(-1)!;
     await slot.manage!.forget("remote-1");
     await expect(forgetReqPromise).rejects.toThrow();
     expect(forgetStream.state.get()).toBe("closed");
-    expect(fake.canceledRelayIds).toContain(forgetStreamRelayId);
+    expect(lastClosedSocketIds()).toContain(forgetSockId);
     expect(fake.canceledRelayIds).toContain(forgetReqRelayId);
 
-    // 8) pagehide cancels all active streams and in-flight requests.
-    const pageHideStream = homeConn.events("/api/v1/events/open");
-    const pageHideStreamRelayId = relayIdsSeen[7]!;
+    // 7) pagehide closes active events sockets and cancels in-flight requests.
+    const pageHideStream = homeConn.events();
     const pageHideReqPromise = homeConn.request("/api/v1/pagehide");
-    const pageHideReqRelayId = relayIdsSeen[8]!;
+    const pageHideReqRelayId = relayIdsSeen.at(-1)!;
     await flushMicrotasks();
+    const pageHideSockId = openedEventSocketIds().at(-1)!;
     targetWin.dispatchEvent(new Event("pagehide"));
     await expect(pageHideReqPromise).rejects.toThrow();
-    expect(pageHideStream.state.get()).toBe("closed");
-    expect(fake.canceledRelayIds).toContain(pageHideStreamRelayId);
+    expect(lastClosedSocketIds()).toContain(pageHideSockId);
     expect(fake.canceledRelayIds).toContain(pageHideReqRelayId);
+    pageHideStream.close();
 
-    // 9) dispose() on a fresh slot cancels any remaining active streams.
+    // 8) dispose() on a fresh slot closes any remaining active events sockets.
     dispose();
     const { slot: slot2, dispose: dispose2 } = createConnectionSlot(fake.bridge, {
       fetch: fetchMock,
@@ -366,12 +371,12 @@ describe("ConnectionSlot", () => {
       targetWindow: targetWin,
     });
     await flushMicrotasks();
-    const disposeStream = slot2.home!.events("/api/v1/events/open");
-    const disposeRelayId = relayIdsSeen.at(-1)!;
+    const disposeStream = slot2.home!.events();
     await flushMicrotasks();
+    const disposeSockId = openedEventSocketIds().at(-1)!;
     dispose2();
     expect(disposeStream.state.get()).toBe("closed");
-    expect(fake.canceledRelayIds).toContain(disposeRelayId);
+    expect(lastClosedSocketIds()).toContain(disposeSockId);
   });
 
   it("buffers early socket frames (incl. pre-resolve IPC race) and close in FIFO order before handlers attach, and surfaces SocketOpenError", async () => {
@@ -1137,26 +1142,26 @@ describe("Conformance against @fleet-console/screen/testing reference doubles", 
     const { slot, dispose } = createConnectionSlot(fake.bridge, { fetch: fetchMock, reconnectBaseMs: 60_000 });
     try {
       const home = slot.home!;
-      const stream = home.events("/api/v1/events");
+      const stream = home.events();
       await flushMicrotasks();
-      // Initial contract probe failed -> status === "reconnecting" -> no futile /s/<id> SSE request is issued.
+      // Initial contract probe failed -> status === "reconnecting" -> no futile events socketOpen is issued.
       expect(home.status.get()).toBe("reconnecting");
       expect(stream.state.get()).toBe("connecting");
-      expect(sseFetchCount).toBe(0);
+      expect(fake.calls.filter((c) => c.action === "connections.socketOpen")).toHaveLength(0);
 
-      // Once server becomes reachable and main emits wake("online"), status -> "open" and the stream opens immediately.
+      // Once server becomes reachable and main emits wake("online"), status -> "open" and the events socket opens immediately.
       serverReachable = true;
       fake.emitConnectionsWake({ reason: "online", id: "home" });
       await flushMicrotasks();
       expect(home.status.get()).toBe("open");
-      expect(sseFetchCount).toBe(1);
+      expect(fake.calls.filter((c) => c.action === "connections.socketOpen")).toHaveLength(1);
       expect(stream.state.get()).toBe("open");
       stream.close();
 
       // Caller sets ONLY onclose (never onmessage) after an early frame + close arrived -> microtask fallback delivers onclose.
       const opened = await home.socket("chat", {});
-      fake.emitSocketMessage("sock-1", "unread-early");
-      fake.emitSocketClosed("sock-1", 1000, "peer_done");
+      fake.emitSocketMessage("sock-2", "unread-early");
+      fake.emitSocketClosed("sock-2", 1000, "peer_done");
       const closedEvents: Array<{ code: number; reason: string }> = [];
       opened.socket.onclose = (ev) => closedEvents.push(ev);
       expect(closedEvents).toHaveLength(0);

@@ -92,11 +92,6 @@ export function useDesktopShellUpdate(reloadToken = 0): DesktopShellUpdate {
   return state;
 }
 
-/** 옛 SSE `desktop:shell-update` 이벤트 수신 호환(새 화면은 `slots.updates`만 읽는다). */
-export function applyDesktopShellUpdateSnapshot(_value: unknown): void {
-  // no-op: updates 자리에서 직접 구독한다.
-}
-
 export async function requestDesktopShellUpdate(command: DesktopShellUpdateCommand): Promise<boolean> {
   const updates = getScreenSlots()?.updates ?? null;
   if (!updates) return false;

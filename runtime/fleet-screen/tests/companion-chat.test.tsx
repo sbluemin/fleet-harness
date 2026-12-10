@@ -183,7 +183,7 @@ function createCompanionFixture(options?: { readonly asksA?: CommodoreAsk[] }): 
     sentMessages,
     requestedPaths,
     emitCommodoreEvent(event) {
-      connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify(event));
+      connection.emitEvent("commodore", JSON.stringify(event));
     },
   };
 }
@@ -265,7 +265,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     });
     await flushUi(80);
 
-    expect(fixture.connection.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(fixture.connection.openStreams.size).toBeGreaterThan(0);
     expect(root.querySelector("[data-companion-chat-title]")?.textContent).toBe("Alpha Commodore");
     expect(root.textContent).toContain("Alpha reporting in.");
 
@@ -987,7 +987,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
 
     // Settle the Ask over SSE -> remaining commenced objective (commander.started=false) keeps header in live state (D2).
     act(() => {
-      connection.emitEvent("/api/v1/objectives/events", "commodore", JSON.stringify({
+      connection.emitEvent("commodore", JSON.stringify({
         op: "state",
         commodoreId: COMMODORE_A,
         theaterIds: [THEATER_A],
@@ -1636,7 +1636,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     remoteHasProposal = true;
     act(() => {
       remoteConn.emitEvent(
-        "/api/v1/objectives/events",
         "commodore",
         JSON.stringify({
           op: "state",
@@ -1645,7 +1644,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
         }),
       );
       remoteConn.emitEvent(
-        "/api/v1/objectives/events",
         "objectives:objective",
         JSON.stringify({ objective: remoteProposalObj }),
       );
@@ -1653,7 +1651,7 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     await flushUi(80);
 
     // Background Remote SSE stays active while Home is selected; header actions contain only Close (no queue/taskforce/stop buttons).
-    expect(remoteConn.openStreams.has("/api/v1/objectives/events")).toBe(true);
+    expect(remoteConn.openStreams.size).toBeGreaterThan(0);
     expect(Array.from(root.querySelectorAll<HTMLButtonElement>(".companion-chat-actions button")).map((b) => b.dataset.companionChatClose)).toEqual(["true"]);
 
     // D2: Switcher search filters by server label and displays ask + objective badges + full server tooltip.
@@ -1684,7 +1682,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     remoteHasProposal = false;
     act(() => {
       remoteConn.emitEvent(
-        "/api/v1/objectives/events",
         "objectives:objective",
         JSON.stringify({ objective: { ...remoteProposalObj, criteriaProposals: [], done: { at: Date.now() } } }),
       );

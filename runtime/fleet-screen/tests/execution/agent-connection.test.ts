@@ -88,9 +88,9 @@ describe("startAgentConnection stream lifecycle", () => {
     });
     cleanups.push(dispose);
 
-    // 1) Initial open opens one SSE stream and resyncs snapshots -> live + ready.
+    // 1) Initial open opens one event stream handle and resyncs snapshots -> live + ready.
     expect(connA.openStreams.size).toBe(1);
-    const stream = connA.openStreams.get("/api/v1/agent/events");
+    const [stream] = [...connA.openStreams];
     expect(stream).toBeDefined();
     await vi.waitFor(() => {
       expect(getAgentState().connection).toBe("live");
@@ -100,7 +100,7 @@ describe("startAgentConnection stream lifecycle", () => {
     expect(stateCalls).toBe(1);
     expect(sessionCalls).toBe(1);
 
-    // 2) Named SSE events update sessions/runtime and drop idle_prompt attention.
+    // 2) Named console events update sessions/runtime and drop idle_prompt attention.
     const liveSession = {
       sessionId: "op-1",
       cwdLabel: "repo",
@@ -108,13 +108,13 @@ describe("startAgentConnection stream lifecycle", () => {
       turnState: "running",
       createdAt: 100,
     };
-    connA.emitEvent("/api/v1/agent/events", "session:updated", JSON.stringify({ session: liveSession }));
+    connA.emitEvent("session:updated", JSON.stringify({ session: liveSession }));
     expect(states.get("op-1")).toMatchObject({ lifecycle: "live", activity: "running" });
 
-    connA.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({ session: liveSession, reason: "idle_prompt" }));
+    connA.emitEvent("session:attention", JSON.stringify({ session: liveSession, reason: "idle_prompt" }));
     expect(states.get("op-1")).toMatchObject({ lifecycle: "live", activity: "running" });
 
-    connA.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({ session: liveSession, reason: "permission_prompt" }));
+    connA.emitEvent("session:attention", JSON.stringify({ session: liveSession, reason: "permission_prompt" }));
     expect(states.get("op-1")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
 
     // 3) Stream drop -> connecting + degraded; stream reconnect -> resyncs snapshots over the SAME stream -> live + ready.
@@ -200,9 +200,9 @@ describe("startAgentConnection stream lifecycle", () => {
     const serverB = makeAgentServer("srv-b", "remote", "open", "op-beta");
     const serverClosed = makeAgentServer("srv-closed", "remote", "closed", "op-closed");
 
-    // Simulate background /api/v1/objectives/events already occupying slot 1 of the 2-stream budget on A & B.
-    const objStreamA = serverA.store.events("/api/v1/objectives/events");
-    const objStreamB = serverB.store.events("/api/v1/objectives/events");
+    // Simulate background objective consumer already holding one handle on A & B.
+    const objStreamA = serverA.store.events();
+    const objStreamB = serverB.store.events();
     cleanups.push(() => { objStreamA.close(); objStreamB.close(); });
 
     let unbind = bindActiveServerForTest(serverA.store);
@@ -218,60 +218,53 @@ describe("startAgentConnection stream lifecycle", () => {
     });
     cleanups.push(dispose);
 
-    // 1. On Server A: 2 streams open (objectives/events + agent/events), snapshots synced.
-    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    // 1. On Server A: 2 stream handles open (objectives + agent sharing one WS), snapshots synced.
     expect(serverA.conn.openStreams.size).toBe(2);
-    expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverB.conn.openStreams.size).toBe(1);
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
     expect(getAgentState().sessions["op-alpha"]).toBeDefined();
 
-    // 2. Switch A -> B via bindTransitionalServer (subscribeTransitionalServer "switch"):
-    //    A closes agent/events (1 stream left), B opens agent/events (2 streams total) and resyncs.
+    // 2. Switch A -> B: A closes its agent handle (1 left), B opens agent handle (2 total) and resyncs.
     unbind();
     unbind = bindActiveServerForTest(serverB.store);
 
-    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverA.conn.openStreams.size).toBe(1);
-    expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
     expect(serverB.conn.openStreams.size).toBe(2);
     await vi.waitFor(() => expect(serverB.sessionCalls).toBe(1));
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 
-    serverB.conn.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({
+    serverB.conn.emitEvent("session:attention", JSON.stringify({
       session: { sessionId: "op-beta", cwdLabel: "srv-b", status: "live", turnState: "running", createdAt: 200 },
       reason: "permission_prompt",
     }));
     expect(states.get("op-beta")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
 
-    // 3. Switch B -> A: B closes agent/events (1 stream left), A REOPENS agent/events (2 streams total) and receives live events again!
+    // 3. Switch B -> A: B closes agent handle (1 left), A REOPENS agent handle (2 total) and receives live events again!
     unbind();
     unbind = bindActiveServerForTest(serverA.store);
 
-    expect(serverB.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
     expect(serverB.conn.openStreams.size).toBe(1);
-    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
     expect(serverA.conn.openStreams.size).toBe(2);
     await vi.waitFor(() => expect(serverA.sessionCalls).toBe(2));
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 
-    serverA.conn.emitEvent("/api/v1/agent/events", "session:attention", JSON.stringify({
+    serverA.conn.emitEvent("session:attention", JSON.stringify({
       session: { sessionId: "op-alpha", cwdLabel: "srv-a", status: "live", turnState: "running", createdAt: 300 },
       reason: "permission_prompt",
     }));
     expect(states.get("op-alpha")).toMatchObject({ lifecycle: "live", activity: "awaiting" });
 
-    // 4. Switch A -> Closed Server C: 0 SSE opens and 0 HTTP calls while closed; opens automatically on "reopened" when status becomes open.
+    // 4. Switch A -> Closed Server C: 0 handles and 0 HTTP calls while closed; opens automatically when status becomes open.
     unbind();
     unbind = bindActiveServerForTest(serverClosed.store);
 
-    expect(serverA.conn.openStreams.has("/api/v1/agent/events")).toBe(false);
+    expect(serverA.conn.openStreams.size).toBe(1);
     expect(serverClosed.conn.openStreams.size).toBe(0);
     expect(serverClosed.stateCalls).toBe(0);
     expect(serverClosed.sessionCalls).toBe(0);
 
     serverClosed.conn.status.set("open");
-    expect(serverClosed.conn.openStreams.has("/api/v1/agent/events")).toBe(true);
+    expect(serverClosed.conn.openStreams.size).toBe(1);
     await vi.waitFor(() => expect(serverClosed.sessionCalls).toBe(1));
     await vi.waitFor(() => expect(getAgentState().connection).toBe("live"));
 

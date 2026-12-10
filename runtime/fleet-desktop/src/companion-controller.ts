@@ -188,6 +188,7 @@ export interface CompanionControllerDeps {
   } | null>;
   readonly globalShortcut?: CompanionGlobalShortcutAdapter;
   readonly getBridge: () => ScreenBridge | null;
+  readonly onCloseSenderSockets?: (contents: BridgeWebContents) => void;
   readonly onStateChanged?: () => void;
   readonly pointerPollIntervalMs?: number;
   readonly now?: () => number;
@@ -1106,6 +1107,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     chatLoaded = false;
     detachChatBridge?.();
     detachChatBridge = null;
+    if (target) {
+      deps.onCloseSenderSockets?.(target.webContents);
+    }
     if (target && !target.isDestroyed()) {
       try {
         target.destroy();
@@ -1126,6 +1130,9 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
     overlayPassthrough = true;
     detachOverlayBridge?.();
     detachOverlayBridge = null;
+    if (target) {
+      deps.onCloseSenderSockets?.(target.webContents);
+    }
     if (target && !target.isDestroyed()) {
       try {
         target.setIgnoreMouseEvents(true, { forward: true });
@@ -1233,6 +1240,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
         overlayPassthrough = true;
         detachOverlayBridge?.();
         detachOverlayBridge = null;
+        deps.onCloseSenderSockets?.(created.webContents);
         emitStateChanged();
       }
     });
@@ -1364,6 +1372,7 @@ export function createCompanionController(deps: CompanionControllerDeps): Compan
           chatLoaded = false;
           detachChatBridge?.();
           detachChatBridge = null;
+          deps.onCloseSenderSockets?.(created.webContents);
           if (!quitting && !disposed && chatOpen) {
             resetChatSelection();
             emitChatTargetChanged();

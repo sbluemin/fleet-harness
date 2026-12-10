@@ -327,12 +327,16 @@ describe("world and companion shared commodore projection", () => {
             headers: { "Content-Type": "application/json" },
           });
         }
-        if (contractPath === "/api/v1/objectives/events") {
-          const stream = new ReadableStream<Uint8Array>({ start() {} });
-          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-        }
         return new Response("not found", { status: 404 });
       }) as CompanionHostTransport["request"],
+      openEventsSocket: vi.fn(async () => ({
+        readyState: 1 as const,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        send() {},
+        close() {},
+      })),
     };
 
     const fuzzEvents: number[] = [];
@@ -452,12 +456,16 @@ describe("world and companion shared commodore projection", () => {
           }
           return jsonResponse({ avatarFuzz: currentFuzz });
         }
-        if (contractPath === "/api/v1/objectives/events") {
-          const stream = new ReadableStream<Uint8Array>({ start() {} });
-          return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
-        }
         return new Response("not found", { status: 404 });
       }) as CompanionHostTransport["request"],
+      openEventsSocket: vi.fn(async () => ({
+        readyState: 1 as const,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        send() {},
+        close() {},
+      })),
     };
 
     const fuzzEvents: number[] = [];

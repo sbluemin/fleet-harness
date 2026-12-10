@@ -31,6 +31,9 @@ import {
   type ApprovalRequestView,
   type ApprovalSnapshot,
 } from "@fleet-console/protocol/foundation/approval/contract";
+import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
+
+import type { SocketLike } from "../../../slots/index.js";
 
 import {
   areWorldCommodoreGiftsEqual,
@@ -53,14 +56,13 @@ import {
  * 데스크톱 컴패니언 오버레이용 실제 사령관·아바타·승인 데이터 소스.
  *
  * - 호스트가 주입한 `CompanionHostTransport` 포트로 계약 경로(`/api/v1/commodore/list`,
- *   `/api/v1/avatars`, `/api/v1/approvals/list`, SSE `/api/v1/objectives/events`)만 소비한다.
+ *   `/api/v1/avatars`, `/api/v1/approvals/list`)와 통합 실시간 이벤트 WebSocket(`"events"`)만 소비한다.
  * - 다중 연결(`connections`: Home + Remote + WSL)을 구독·집계하며, `connections` 생략 시
  *   `homeConnectionId` 1건으로 하위호환 폴백한다.
- * - P2: 목록 갱신 시 SSE로 이미 동기화된 사령관의 중복 `2×N` POST 폭발을 차단하고
+ * - P2: 목록 갱신 시 이벤트로 이미 동기화된 사령관의 중복 `2×N` POST 폭발을 차단하고
  *   미조회 대상만 동시성 제한·디바운스로 증분 조회한다.
  */
 
-const OBJECTIVES_EVENTS_PATH = "/api/v1/objectives/events";
 const OBJECTIVES_STATE_API_PATH = "/api/v1/objectives/state";
 const COMMODORE_STATE_API_PATH = "/api/v1/commodore/state";
 const APPROVALS_LIST_API_PATH = `/api/v1/${APPROVAL_LIST_ROUTE}`;
@@ -144,7 +146,9 @@ interface ConnectionBucket {
   listRefreshAgain: boolean;
   listRefreshForceAgain: boolean;
   listRefreshDebounceTimer: ReturnType<typeof setTimeout> | null;
-  sseController: AbortController | null;
+  eventsSocket: SocketLike | null;
+  eventsOpenSeq: number;
+  eventsConnecting: boolean;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   reconnectAttempt: number;
 }
@@ -414,7 +418,9 @@ function createConnectionBucket(descriptor: CompanionConnectionDescriptor): Conn
     listRefreshAgain: false,
     listRefreshForceAgain: false,
     listRefreshDebounceTimer: null,
-    sseController: null,
+    eventsSocket: null,
+    eventsOpenSeq: 0,
+    eventsConnecting: false,
     reconnectTimer: null,
     reconnectAttempt: 0,
   };
@@ -473,14 +479,20 @@ export function createCompanionCommodoreSource(
     }
   };
 
-  const stopBucketSse = (bucket: ConnectionBucket): void => {
+  const stopBucketEvents = (bucket: ConnectionBucket): void => {
+    bucket.eventsOpenSeq += 1;
+    bucket.eventsConnecting = false;
     if (bucket.reconnectTimer !== null) {
       cancelTimer(bucket.reconnectTimer);
       bucket.reconnectTimer = null;
     }
-    if (bucket.sseController) {
-      bucket.sseController.abort();
-      bucket.sseController = null;
+    if (bucket.eventsSocket) {
+      const active = bucket.eventsSocket;
+      bucket.eventsSocket = null;
+      active.onmessage = null;
+      active.onclose = null;
+      active.onerror = null;
+      try { active.close(1000, "companion_stopped"); } catch { /* ignore */ }
     }
   };
 
@@ -489,7 +501,7 @@ export function createCompanionCommodoreSource(
     bucket.avatarFetchSeq += 1;
     bucket.settingsFetchSeq += 1;
     clearBucketTimers(bucket);
-    stopBucketSse(bucket);
+    stopBucketEvents(bucket);
     bucket.commodores = [];
     bucket.avatarBook = null;
     bucket.openAsksByCommodoreId.clear();
@@ -1048,7 +1060,7 @@ export function createCompanionCommodoreSource(
     }
   };
 
-  const scheduleSseReconnect = (bucket: ConnectionBucket, gen: number): void => {
+  const scheduleEventsReconnect = (bucket: ConnectionBucket, gen: number): void => {
     if (!isBucketActive(bucket, gen) || !visible) return;
     if (bucket.reconnectTimer !== null) {
       cancelTimer(bucket.reconnectTimer);
@@ -1060,7 +1072,7 @@ export function createCompanionCommodoreSource(
       bucket.reconnectTimer = null;
       if (!isBucketActive(bucket, gen) || !visible) return;
       bucket.approvalsStreamed = false;
-      startSse(bucket, gen);
+      startEventsSocket(bucket, gen);
       void fetchCommodoreListNow(bucket, gen, true);
       void fetchApprovals(bucket, gen, true);
       if (Date.now() - bucket.avatarLoadedAt > AVATAR_STALE_MS) {
@@ -1072,126 +1084,91 @@ export function createCompanionCommodoreSource(
     }, delay);
   };
 
-  const startSse = (bucket: ConnectionBucket, gen: number): void => {
-    stopBucketSse(bucket);
+  const dispatchConsoleEvent = (bucket: ConnectionBucket, gen: number, name: string, payload: string): void => {
     if (!isBucketActive(bucket, gen)) return;
-    const controller = new AbortController();
-    bucket.sseController = controller;
+    if (name === COMMODORE_CHANNEL) {
+      const parsed = parseCommodoreEvent(payload);
+      if (parsed) {
+        handleCommodoreEvent(bucket, parsed, gen);
+      }
+    } else if (name === OBJECTIVE_CHANNEL) {
+      const parsed = parseObjectiveEvent(payload);
+      if (parsed) handleObjectiveEvent(bucket, parsed, gen);
+    } else if (name === APPROVAL_CHANNEL) {
+      handleApprovalSnapshotPayload(bucket, payload, gen);
+    } else if (name === APPROVAL_NOTICE_CHANNEL) {
+      void fetchApprovals(bucket, gen, true);
+    } else if (
+      name === "theater:registered"
+      || name === "theater:forgotten"
+      || name === "theater:restored"
+      || name === "theater:updated"
+    ) {
+      scheduleDebouncedListRefresh(bucket, gen);
+    } else if (name === "objective:archived" || name === OBJECTIVE_PURGED_EVENT) {
+      const objectiveId = parseObjectiveIdPayload(payload);
+      if (objectiveId) handleObjectiveRemovedById(bucket, objectiveId, gen);
+    } else if (name === "objective:restored") {
+      if (bucket.commodores.length > 0) {
+        void hydrateObjectivesForCommodores(bucket, gen, bucket.commodores, true);
+      }
+    }
+  };
 
-    void (async () => {
-      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-      const onAbort = (): void => {
-        if (reader) {
-          void reader.cancel().catch(() => {});
-        }
-      };
-      controller.signal.addEventListener("abort", onAbort, { once: true });
-      try {
-        const response = await transport.request(bucket.descriptor.id, OBJECTIVES_EVENTS_PATH, {
-          method: "GET",
-          headers: { Accept: "text/event-stream" },
-          signal: controller.signal,
-        });
-        if (!isBucketActive(bucket, gen) || controller.signal.aborted) return;
-        if (!response.ok || response.headers.get(RELAY_ERROR_HEADER) || !response.body) {
-          if (bucket.sseController === controller) bucket.sseController = null;
-          scheduleSseReconnect(bucket, gen);
+  const startEventsSocket = (bucket: ConnectionBucket, gen: number): void => {
+    stopBucketEvents(bucket);
+    if (!isBucketActive(bucket, gen) || !visible) return;
+    const openSeq = ++bucket.eventsOpenSeq;
+    bucket.eventsConnecting = true;
+
+    void transport.openEventsSocket(bucket.descriptor.id).then(
+      (socket) => {
+        if (!isBucketActive(bucket, gen) || !visible || bucket.eventsOpenSeq !== openSeq) {
+          try { socket.close(1000, "companion_stopped"); } catch { /* ignore */ }
           return;
         }
-
+        bucket.eventsConnecting = false;
+        bucket.eventsSocket = socket;
         bucket.reconnectAttempt = 0;
-        reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let eventName = "message";
-        let dataLines: string[] = [];
 
-        const flushFrame = (): void => {
-          if (dataLines.length === 0) {
-            eventName = "message";
-            return;
-          }
-          const payload = dataLines.join("\n");
-          const name = eventName || "message";
-          eventName = "message";
-          dataLines = [];
-          if (!isBucketActive(bucket, gen) || controller.signal.aborted) return;
-          if (name === COMMODORE_CHANNEL) {
-            const parsed = parseCommodoreEvent(payload);
-            if (parsed) {
-              handleCommodoreEvent(bucket, parsed, gen);
-            }
-          } else if (name === OBJECTIVE_CHANNEL) {
-            const parsed = parseObjectiveEvent(payload);
-            if (parsed) handleObjectiveEvent(bucket, parsed, gen);
-          } else if (name === APPROVAL_CHANNEL) {
-            handleApprovalSnapshotPayload(bucket, payload, gen);
-          } else if (name === APPROVAL_NOTICE_CHANNEL) {
-            void fetchApprovals(bucket, gen, true);
-          } else if (
-            name === "theater:registered"
-            || name === "theater:forgotten"
-            || name === "theater:restored"
-            || name === "theater:updated"
-          ) {
-            scheduleDebouncedListRefresh(bucket, gen);
-          } else if (name === "objective:archived" || name === OBJECTIVE_PURGED_EVENT) {
-            const objectiveId = parseObjectiveIdPayload(payload);
-            if (objectiveId) handleObjectiveRemovedById(bucket, objectiveId, gen);
-          } else if (name === "objective:restored") {
-            if (bucket.commodores.length > 0) {
-              void hydrateObjectivesForCommodores(bucket, gen, bucket.commodores, true);
-            }
+        socket.onmessage = (event) => {
+          if (!isBucketActive(bucket, gen) || bucket.eventsSocket !== socket || typeof event.data !== "string") return;
+          const frame = parseConsoleEventFrame(event.data);
+          if (!frame) return;
+          dispatchConsoleEvent(bucket, gen, frame.event, frame.data);
+        };
+
+        const handleClose = (): void => {
+          if (bucket.eventsSocket !== socket) return;
+          bucket.eventsSocket = null;
+          socket.onmessage = null;
+          socket.onclose = null;
+          socket.onerror = null;
+          if (isBucketActive(bucket, gen) && visible && bucket.eventsOpenSeq === openSeq) {
+            scheduleEventsReconnect(bucket, gen);
           }
         };
 
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (!isBucketActive(bucket, gen) || controller.signal.aborted) break;
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/u);
-          buffer = lines.pop() ?? "";
-          for (let i = 0; i < lines.length; i += 1) {
-            const line = lines[i]!;
-            if (line.length === 0) {
-              flushFrame();
-            } else if (!line.startsWith(":")) {
-              const colon = line.indexOf(":");
-              const field = colon === -1 ? line : line.slice(0, colon);
-              const rawVal = colon === -1 ? "" : line.slice(colon + 1);
-              const val = rawVal.startsWith(" ") ? rawVal.slice(1) : rawVal;
-              if (field === "event") eventName = val;
-              else if (field === "data") dataLines.push(val);
-            }
-          }
+        socket.onclose = handleClose;
+        socket.onerror = () => {
+          if (socket.readyState >= 2) handleClose();
+        };
+      },
+      () => {
+        if (!isBucketActive(bucket, gen) || bucket.eventsOpenSeq !== openSeq) return;
+        bucket.eventsConnecting = false;
+        if (visible) {
+          scheduleEventsReconnect(bucket, gen);
         }
-        if (isBucketActive(bucket, gen) && !controller.signal.aborted) {
-          if (bucket.sseController === controller) bucket.sseController = null;
-          scheduleSseReconnect(bucket, gen);
-        }
-      } catch {
-        if (isBucketActive(bucket, gen) && !controller.signal.aborted) {
-          if (bucket.sseController === controller) bucket.sseController = null;
-          scheduleSseReconnect(bucket, gen);
-        }
-      } finally {
-        controller.signal.removeEventListener("abort", onAbort);
-        if (bucket.sseController === controller) {
-          bucket.sseController = null;
-        }
-        if (reader) {
-          try { await reader.cancel(); } catch { /* ignore */ }
-        }
-      }
-    })();
+      },
+    );
   };
 
   const bootBucket = (bucket: ConnectionBucket): void => {
     bucket.generation += 1;
     const gen = bucket.generation;
     clearBucketTimers(bucket);
-    stopBucketSse(bucket);
+    stopBucketEvents(bucket);
     bucket.listRefreshInFlight = null;
     bucket.listRefreshAgain = false;
     bucket.listRefreshForceAgain = false;
@@ -1225,7 +1202,7 @@ export function createCompanionCommodoreSource(
       void fetchGlobalSettings(bucket, gen);
     }
     if (visible) {
-      startSse(bucket, gen);
+      startEventsSocket(bucket, gen);
     }
   };
 
@@ -1316,7 +1293,7 @@ export function createCompanionCommodoreSource(
       if (!visible) {
         for (const bucket of buckets.values()) {
           clearBucketTimers(bucket);
-          stopBucketSse(bucket);
+          stopBucketEvents(bucket);
         }
         return;
       }
@@ -1331,8 +1308,8 @@ export function createCompanionCommodoreSource(
         if (isHomeBucket(bucket) && Date.now() - bucket.settingsLoadedAt > AVATAR_STALE_MS) {
           void fetchGlobalSettings(bucket, gen);
         }
-        if (!bucket.sseController || bucket.sseController.signal.aborted) {
-          startSse(bucket, gen);
+        if (!bucket.eventsSocket && !bucket.eventsConnecting) {
+          startEventsSocket(bucket, gen);
         }
       }
     },

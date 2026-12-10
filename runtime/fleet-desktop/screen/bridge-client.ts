@@ -1257,10 +1257,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         if (
           typeof input?.id !== "string"
           || input.id.length === 0
-          || (input.kind !== "chat" && input.kind !== "remote-stream")
+          || (input.kind !== "chat" && input.kind !== "remote-stream" && input.kind !== "events")
           || !input.fields
           || typeof input.fields !== "object"
-          || (input.kind === "remote-stream" && Object.keys(input.fields).length > 0)
+          || ((input.kind === "remote-stream" || input.kind === "events") && Object.keys(input.fields).length > 0)
         ) {
           throw createBridgeRejectionError("invalid_args");
         }
@@ -1280,7 +1280,11 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
           return { ok: false, kind: "refused", code: "monitoring_read_only" };
         }
         const socketId = `sock-${nextSocketSeq++}`;
-        const grant: Record<string, string | number> = input.kind === "remote-stream" ? { role: "viewer" } : { role: "control" };
+        const grant: Record<string, string | number> = input.kind === "remote-stream"
+          ? { role: "viewer" }
+          : input.kind === "events"
+            ? {}
+            : { role: "control" };
         return { ok: true, socketId, grant };
       },
       async socketSend(input) {

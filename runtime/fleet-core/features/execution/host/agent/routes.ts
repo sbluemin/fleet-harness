@@ -36,7 +36,7 @@ import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOri
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { resolveConsoleAiGatewayBaseUrl } from "../../../ai-gateway/host/gateway-url.js";
 import { createWorkspaceContextTracker } from "./workspace-context.js";
-import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentSessionInfo, type AgentLabelSource } from "./types.js";
+import { type CapturedAgentSession, type AgentProviderTitleMarker, type AgentSessionAttentionEvent, type AgentSessionInfo, type AgentSessionUpdatedEvent, type AgentLabelSource } from "./types.js";
 import type { CommodoreSystemPromptService } from "../../../settings/host/agent-options.js";
 type SessionCreateBody = { readonly commodoreId?: unknown; readonly cliId?: unknown; readonly theaterId?: unknown; readonly objectiveId?: unknown; readonly model?: unknown; readonly effort?: unknown; readonly prompt?: unknown; readonly attachmentIds?: unknown; readonly geometry?: unknown };
 type ObjectiveRenamedEvent = {
@@ -143,7 +143,7 @@ export async function registerAgentRoutes(
     { method: "DELETE", path: "/attachments/:attachmentId", summary: "Discard an unsent new session image attachment.", category: "Console Execution", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/attachments/:attachmentId/preview", summary: "Read a sent image attachment for the chat ledger.", category: "Console Execution", gate: "origin-write", transport: "http" },
   ]);
-  return { launchKinds: api.launchKinds, actions: api.actions, listSessions: api.listSessions, subscribeSessionChanged: api.subscribeSessionChanged, stopForArchive: api.stopForArchive, purgeObjective: api.purgeObjective, reclaimAttachmentLeftovers: api.reclaimAttachmentLeftovers, attachmentsForPlugin: api.attachmentsForPlugin };
+  return { launchKinds: api.launchKinds, actions: api.actions, listSessions: api.listSessions, subscribeSessionChanged: api.subscribeSessionChanged, subscribeSessionEvents: api.subscribeSessionEvents, stopForArchive: api.stopForArchive, purgeObjective: api.purgeObjective, reclaimAttachmentLeftovers: api.reclaimAttachmentLeftovers, attachmentsForPlugin: api.attachmentsForPlugin };
 }
 
 type AgentRouteArgs = Parameters<ConsoleRuntimeContext["registerRouter"]>[1] extends (arg: infer T) => unknown ? T : never;
@@ -1803,7 +1803,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     }
   }
 
-  return { cleanup, handle, launchKinds: buildLaunchKinds, actions, listSessions: () => observability.listSessions(), subscribeSessionChanged: (notify: (id: string) => void) => observability.subscribeAll((event) => { if ((event.type === "session:updated" || event.type === "session:attention") && "session" in event) notify(event.session.sessionId); }), stopForArchive, purgeObjective, reclaimAttachmentLeftovers: launchAttachments.reclaimLeftovers, attachmentsForPlugin: launchAttachments.forPlugin };
+  return { cleanup, handle, launchKinds: buildLaunchKinds, actions, listSessions: () => observability.listSessions(), subscribeSessionChanged: (notify: (id: string) => void) => observability.subscribeAll((event) => { if ((event.type === "session:updated" || event.type === "session:attention") && "session" in event) notify(event.session.sessionId); }), subscribeSessionEvents: (listener: (event: AgentSessionUpdatedEvent | AgentSessionAttentionEvent) => void) => observability.subscribeAll(listener), stopForArchive, purgeObjective, reclaimAttachmentLeftovers: launchAttachments.reclaimLeftovers, attachmentsForPlugin: launchAttachments.forPlugin };
 
   /**
    * 세션 범위 채팅 문의 공통 관문 — 메서드(405) → Host·터미널 인증(401) → 세션 레코드(404) 순서다.

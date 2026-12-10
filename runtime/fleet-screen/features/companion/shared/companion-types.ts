@@ -1,5 +1,7 @@
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
+import type { SocketLike } from "../../../slots/index.js";
+
 import type {
   ActorCommandReactionEvent,
   ActorCommandReactionKind,
@@ -281,6 +283,8 @@ export interface CompanionHostTransport {
     contractPath: string,
     init?: RequestInit,
   ) => Promise<Response>;
+  /** 호스트가 소유한 연결 소켓 릴레이로 통합 실시간 이벤트 WebSocket(`"events"`)을 연다. */
+  readonly openEventsSocket: (connectionId: string) => Promise<SocketLike>;
 }
 
 export interface CompanionOverlayHostCallbacks {

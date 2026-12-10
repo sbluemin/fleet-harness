@@ -8,6 +8,7 @@ import {
   judgeApiContract,
   type ApiContractInfo,
 } from "@fleet-console/protocol/api/contract";
+import { parseConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 
 import type {
   ConnectionStatus,
@@ -26,11 +27,10 @@ import type {
   JoinOutcome,
   ManagedConnection,
   TransportError,
-  TransportEventStream,
 } from "./transport.js";
 
 /** Lowest API contract minor this screen build requires (contract section 5). */
-export const REQUIRED_API_MINOR = 0;
+export const REQUIRED_API_MINOR = 1;
 
 const DEFAULT_RECONNECT_BASE_MS = 1_000;
 const DEFAULT_RECONNECT_MAX_MS = 15_000;
@@ -224,17 +224,16 @@ function bindTransport(transport: ConnectionTransport) {
       }
       return transport.join(cause);
     },
-    openEvents: (path: string): TransportEventStream => transport.openEvents(path),
     openSocket: (kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket> =>
       transport.openSocket(kind, fields),
     mediaUrl: (path: string): string => transport.mediaUrl(path),
   };
 }
 
-interface TrackedEventStream {
-  readonly close: () => void;
-  readonly suspend: () => void;
-  readonly reopenNow: () => void;
+interface EventSubscriber {
+  readonly state: MutableSlotValue<"connecting" | "open" | "closed">;
+  readonly listenersByEvent: Map<string, Set<(data: string) => void>>;
+  closed: boolean;
 }
 
 interface QueuedJoinEntry<TResult> {
@@ -428,8 +427,24 @@ export const createConnection: CreateConnection = (
   // Preserves `"open"` or `"reopen"` across temporary `unreachable` retries until a join succeeds.
   let pendingReconnectJoinCause: JoinCause = "session-lost";
 
-  const activeStreams = new Set<TrackedEventStream>();
+  const eventSubscribers = new Set<EventSubscriber>();
   const activeSockets = new Set<SocketLike>();
+
+  // Shared single `"events"` WebSocket hub for all `connection.events()` handles on this server connection.
+  let eventsSocket: SocketLike | null = null;
+  let eventsOpening = false;
+  let eventsOpenAttempt = 0;
+  let eventsRetryTimer: unknown = null;
+  let hasEventsRetryTimer = false;
+  let eventsRetryDelayMs = baseMs;
+  let eventsAuthRetried = false;
+  let eventsHeartbeatSeen = false;
+  let eventsFrameSeq = 0;
+  let eventsLastFrameWallAt = 0;
+  let eventsFreshnessTimer: unknown = null;
+  let hasEventsFreshnessTimer = false;
+  let eventsFreshnessDueWallAt = 0;
+  let eventsFreshnessArmedSeq = 0;
 
   function clearReconnectTimer(): void {
     if (!hasReconnectTimer) return;
@@ -507,16 +522,71 @@ export const createConnection: CreateConnection = (
     }
   }
 
+  function clearEventsRetry(): void {
+    if (!hasEventsRetryTimer) return;
+    hasEventsRetryTimer = false;
+    const handle = eventsRetryTimer;
+    eventsRetryTimer = null;
+    timers.clearTimeout(handle);
+  }
+
+  function clearEventsFreshness(): void {
+    if (!hasEventsFreshnessTimer) return;
+    hasEventsFreshnessTimer = false;
+    const handle = eventsFreshnessTimer;
+    eventsFreshnessTimer = null;
+    timers.clearTimeout(handle);
+  }
+
+  function setEventSubscribersState(next: "connecting" | "open"): void {
+    for (const subscriber of [...eventSubscribers]) {
+      if (!subscriber.closed) {
+        subscriber.state.set(next);
+      }
+    }
+  }
+
+  function closeEventsUpstream(): void {
+    eventsOpenAttempt += 1;
+    eventsOpening = false;
+    clearEventsFreshness();
+    eventsHeartbeatSeen = false;
+    if (eventsSocket === null) return;
+    const active = eventsSocket;
+    eventsSocket = null;
+    active.onmessage = null;
+    active.onclose = null;
+    active.onerror = null;
+    closeSocketQuietly(active);
+  }
+
+  function suspendEventsHub(): void {
+    clearEventsRetry();
+    closeEventsUpstream();
+    eventsRetryDelayMs = baseMs;
+    eventsAuthRetried = false;
+    setEventSubscribersState("connecting");
+  }
+
+  function disposeEventsHub(): void {
+    clearEventsRetry();
+    closeEventsUpstream();
+    for (const subscriber of [...eventSubscribers]) {
+      subscriber.closed = true;
+      subscriber.listenersByEvent.clear();
+      subscriber.state.set("closed");
+    }
+    eventSubscribers.clear();
+  }
+
   /**
    * Pause transports on halted states (`closed`, `unauthorized`, `incompatible`).
-   * Event streams release only their upstream transport and survive until the connection returns to `open`;
-   * sockets close so callers re-open them on `open` (connection-lifetime decision).
+   * Event stream handles release only their upstream `"events"` WebSocket and survive until the connection returns to `open`;
+   * other sockets close so callers re-open them on `open` (connection-lifetime decision).
    */
   function suspendTransports(): void {
     clearReconnectTimer();
-    for (const stream of [...activeStreams]) {
-      stream.suspend();
-    }
+    suspendEventsHub();
     for (const sock of [...activeSockets]) {
       closeSocketQuietly(sock);
     }
@@ -526,10 +596,7 @@ export const createConnection: CreateConnection = (
   /** Permanently tear down every stream, socket and timer on `dispose()`. */
   function disposeAllTransports(): void {
     clearReconnectTimer();
-    for (const stream of [...activeStreams]) {
-      stream.close();
-    }
-    activeStreams.clear();
+    disposeEventsHub();
     for (const sock of [...activeSockets]) {
       closeSocketQuietly(sock);
     }
@@ -982,241 +1049,197 @@ export const createConnection: CreateConnection = (
     };
   }
 
-  function events(path: string): ServerEventStream {
-    const normalized = assertContractPath(path);
+  function scheduleEventsFreshnessCheck(
+    delayMs: number,
+    settled: boolean,
+    armedSeq: number,
+    expectedSocket: SocketLike,
+  ): void {
+    if (disposed || eventsSocket !== expectedSocket || eventSubscribers.size === 0) return;
+    clearEventsFreshness();
+    eventsFreshnessArmedSeq = armedSeq;
+    eventsFreshnessDueWallAt = Date.now() + delayMs;
+    hasEventsFreshnessTimer = true;
+    eventsFreshnessTimer = timers.setTimeout(() => {
+      hasEventsFreshnessTimer = false;
+      eventsFreshnessTimer = null;
+      if (disposed || eventsSocket !== expectedSocket || !eventsHeartbeatSeen || eventSubscribers.size === 0) return;
+
+      // Any frame received since this check was armed keeps the stream alive.
+      if (eventsFrameSeq !== eventsFreshnessArmedSeq) {
+        const wallSilentMs = Math.max(0, Date.now() - eventsLastFrameWallAt);
+        if (wallSilentMs < STREAM_STALE_AFTER_MS) {
+          scheduleEventsFreshnessCheck(STREAM_STALE_AFTER_MS - wallSilentMs, false, eventsFrameSeq, expectedSocket);
+          return;
+        }
+      }
+
+      // A timer firing late (sleep or hidden-tab throttling) gets one grace window for buffered frames.
+      if (!settled && Date.now() - eventsFreshnessDueWallAt > STREAM_FRESHNESS_GRACE_MS) {
+        scheduleEventsFreshnessCheck(STREAM_FRESHNESS_GRACE_MS, true, eventsFrameSeq, expectedSocket);
+        return;
+      }
+
+      // Silent past threshold: drop through the exact same single path as socket close.
+      handleEventsDrop(expectedSocket, false);
+    }, delayMs);
+  }
+
+  function handleEventsDrop(droppedSocket: SocketLike | null, authRetryImmediate: boolean): void {
+    if (disposed || eventSubscribers.size === 0) return;
+    if (droppedSocket !== null && eventsSocket !== droppedSocket) return;
+    closeEventsUpstream();
+    setEventSubscribersState("connecting");
+    const dropAttempt = eventsOpenAttempt;
+    void probeAfterTransportDrop().then((outcome) => {
+      if (disposed || eventSubscribers.size === 0 || dropAttempt !== eventsOpenAttempt) return;
+      if (outcome === "stop") {
+        suspendEventsHub();
+        return;
+      }
+      if (outcome === "reopen-transport") {
+        if (authRetryImmediate && !eventsAuthRetried) {
+          eventsAuthRetried = true;
+          openEventsUpstream();
+          return;
+        }
+        const delay = eventsRetryDelayMs;
+        eventsRetryDelayMs = Math.min(maxMs, Math.max(baseMs, eventsRetryDelayMs * 2));
+        clearEventsRetry();
+        hasEventsRetryTimer = true;
+        eventsRetryTimer = timers.setTimeout(() => {
+          hasEventsRetryTimer = false;
+          eventsRetryTimer = null;
+          openEventsUpstream();
+        }, delay);
+      }
+      // When outcome is "wait-reconnect", the status subscription reopens the shared WS on `open`.
+    });
+  }
+
+  function openEventsUpstream(): void {
+    if (disposed || eventSubscribers.size === 0 || eventsSocket !== null || eventsOpening) return;
+    if (status.get() !== "open") {
+      clearEventsRetry();
+      closeEventsUpstream();
+      setEventSubscribersState("connecting");
+      return;
+    }
+
+    clearEventsRetry();
+    const attempt = ++eventsOpenAttempt;
+    eventsOpening = true;
+    setEventSubscribersState("connecting");
+
+    void wire.openSocket("events", {}).then(
+      (opened) => {
+        if (disposed || attempt !== eventsOpenAttempt || eventSubscribers.size === 0 || status.get() !== "open") {
+          closeSocketQuietly(opened.socket);
+          return;
+        }
+        eventsOpening = false;
+        eventsSocket = opened.socket;
+        eventsRetryDelayMs = baseMs;
+        eventsAuthRetried = false;
+        eventsHeartbeatSeen = false;
+        eventsFrameSeq = 0;
+        eventsLastFrameWallAt = Date.now();
+        setEventSubscribersState("open");
+
+        opened.socket.onmessage = (event) => {
+          if (disposed || eventsSocket !== opened.socket || typeof event.data !== "string") return;
+          const parsed = parseConsoleEventFrame(event.data);
+          if (parsed === null) return;
+          eventsFrameSeq += 1;
+          eventsLastFrameWallAt = Date.now();
+          if (parsed.event === "heartbeat") {
+            eventsHeartbeatSeen = true;
+            scheduleEventsFreshnessCheck(STREAM_STALE_AFTER_MS, false, eventsFrameSeq, opened.socket);
+          }
+          for (const subscriber of [...eventSubscribers]) {
+            if (subscriber.closed) continue;
+            const set = subscriber.listenersByEvent.get(parsed.event);
+            if (!set) continue;
+            for (const listener of [...set]) {
+              if (!subscriber.closed) listener(parsed.data);
+            }
+          }
+        };
+
+        opened.socket.onclose = () => {
+          handleEventsDrop(opened.socket, false);
+        };
+
+        opened.socket.onerror = () => {
+          // Wait for `onclose`, or drop if socket already transitioned to closing/closed without emitting close.
+          if (opened.socket.readyState >= 2) {
+            handleEventsDrop(opened.socket, false);
+          }
+        };
+      },
+      (error) => {
+        if (disposed || attempt !== eventsOpenAttempt || eventSubscribers.size === 0) return;
+        eventsOpening = false;
+        handleEventsDrop(null, isTicketUnauthorizedError(error));
+      },
+    );
+  }
+
+  status.subscribe(() => {
+    if (disposed) return;
+    const next = status.get();
+    if (isHaltedStatus(next)) {
+      suspendEventsHub();
+    } else if (next === "open" && eventSubscribers.size > 0 && eventsSocket === null && !eventsOpening && !hasEventsRetryTimer) {
+      eventsRetryDelayMs = baseMs;
+      eventsAuthRetried = false;
+      openEventsUpstream();
+    }
+  });
+
+  function events(): ServerEventStream {
     if (disposed) {
       return createClosedEventStream();
     }
 
-    const streamState = createSlotValue<"connecting" | "open" | "closed">("connecting");
-    const listenersByEvent = new Map<string, Set<(data: string) => void>>();
-    let underlying: TransportEventStream | null = null;
-    let underlyingUnsubs = new Map<string, () => void>();
-    let heartbeatUnsub: (() => void) | null = null;
-    let streamClosed = false;
-    let retryTimer: unknown = null;
-    let hasRetryTimer = false;
-    let retryDelayMs = baseMs;
-    let statusUnsubscribe: (() => void) | null = null;
-
-    // Freshness watch arms per stream only after observing at least one `heartbeat` event.
-    let heartbeatSeen = false;
-    let frameSeq = 0;
-    let lastFrameWallAt = 0;
-    let freshnessTimer: unknown = null;
-    let hasFreshnessTimer = false;
-    let freshnessDueWallAt = 0;
-    let freshnessArmedSeq = 0;
-
-    const clearRetry = (): void => {
-      if (!hasRetryTimer) return;
-      hasRetryTimer = false;
-      const handle = retryTimer;
-      retryTimer = null;
-      timers.clearTimeout(handle);
+    const streamState = createSlotValue<"connecting" | "open" | "closed">(
+      eventsSocket !== null ? "open" : "connecting",
+    );
+    const subscriber: EventSubscriber = {
+      state: streamState,
+      listenersByEvent: new Map(),
+      closed: false,
     };
+    eventSubscribers.add(subscriber);
 
-    const clearFreshness = (): void => {
-      if (!hasFreshnessTimer) return;
-      hasFreshnessTimer = false;
-      const handle = freshnessTimer;
-      freshnessTimer = null;
-      timers.clearTimeout(handle);
-    };
-
-    const closeUnderlying = (): void => {
-      clearFreshness();
-      heartbeatSeen = false;
-      if (underlying === null) return;
-      const active = underlying;
-      underlying = null;
-      const unsubs = underlyingUnsubs;
-      underlyingUnsubs = new Map();
-      const hb = heartbeatUnsub;
-      heartbeatUnsub = null;
-      active.onopen = null;
-      active.onerror = null;
-      hb?.();
-      for (const unsub of unsubs.values()) unsub();
-      try {
-        active.close();
-      } catch {
-        // Ignore teardown errors from already-closed streams.
-      }
-    };
-
-    const suspendStream = (): void => {
-      if (streamClosed) return;
-      clearRetry();
-      closeUnderlying();
-      retryDelayMs = baseMs;
-      streamState.set("connecting");
-    };
-
-    const recordFrame = (): void => {
-      frameSeq += 1;
-      lastFrameWallAt = Date.now();
-    };
-
-    const attachEventOnUnderlying = (active: TransportEventStream, eventName: string): void => {
-      if (underlyingUnsubs.has(eventName)) return;
-      const unsub = active.on(eventName, (data) => {
-        if (streamClosed || underlying !== active) return;
-        recordFrame();
-        const set = listenersByEvent.get(eventName);
-        if (!set) return;
-        for (const listener of [...set]) {
-          listener(data);
-        }
-      });
-      underlyingUnsubs.set(eventName, unsub);
-    };
-
-    const openUnderlying = (): void => {
-      if (streamClosed || disposed) return;
-      const connStatus = status.get();
-      // Wait for `open` before opening upstream (including while halted; stream survives until `open`).
-      if (connStatus !== "open") {
-        clearRetry();
-        closeUnderlying();
-        streamState.set("connecting");
-        return;
-      }
-
-      clearRetry();
-      closeUnderlying();
-      streamState.set("connecting");
-
-      const next = wire.openEvents(normalized);
-      underlying = next;
-      for (const eventName of listenersByEvent.keys()) {
-        attachEventOnUnderlying(next, eventName);
-      }
-
-      let errorReported = false;
-      const handleUnderlyingDrop = (): void => {
-        if (errorReported || streamClosed || underlying !== next) return;
-        errorReported = true;
-        closeUnderlying();
-        streamState.set("connecting");
-        void probeAfterTransportDrop().then((outcome) => {
-          if (streamClosed || disposed) return;
-          if (outcome === "stop") {
-            suspendStream();
-            return;
-          }
-          if (outcome === "reopen-transport") {
-            const delay = retryDelayMs;
-            retryDelayMs = Math.min(maxMs, Math.max(baseMs, retryDelayMs * 2));
-            clearRetry();
-            hasRetryTimer = true;
-            retryTimer = timers.setTimeout(() => {
-              hasRetryTimer = false;
-              retryTimer = null;
-              openUnderlying();
-            }, delay);
-          }
-          // When outcome is "wait-reconnect", the status subscription reopens the stream on `open`.
-        });
-      };
-
-      const scheduleFreshnessCheck = (delayMs: number, settled: boolean, armedSeq: number): void => {
-        if (streamClosed || disposed || underlying !== next) return;
-        clearFreshness();
-        freshnessArmedSeq = armedSeq;
-        freshnessDueWallAt = Date.now() + delayMs;
-        hasFreshnessTimer = true;
-        freshnessTimer = timers.setTimeout(() => {
-          hasFreshnessTimer = false;
-          freshnessTimer = null;
-          if (streamClosed || disposed || underlying !== next || !heartbeatSeen) return;
-
-          // Any frame received since this check was armed keeps the stream alive.
-          if (frameSeq !== freshnessArmedSeq) {
-            const wallSilentMs = Math.max(0, Date.now() - lastFrameWallAt);
-            if (wallSilentMs < STREAM_STALE_AFTER_MS) {
-              scheduleFreshnessCheck(STREAM_STALE_AFTER_MS - wallSilentMs, false, frameSeq);
-              return;
-            }
-          }
-
-          // A timer firing late (sleep or hidden-tab throttling) gets one grace window for buffered frames.
-          if (!settled && Date.now() - freshnessDueWallAt > STREAM_FRESHNESS_GRACE_MS) {
-            scheduleFreshnessCheck(STREAM_FRESHNESS_GRACE_MS, true, frameSeq);
-            return;
-          }
-
-          // Silent past threshold: drop through the exact same single path as `onerror`.
-          handleUnderlyingDrop();
-        }, delayMs);
-      };
-
-      heartbeatUnsub = next.on("heartbeat", () => {
-        if (streamClosed || underlying !== next) return;
-        heartbeatSeen = true;
-        recordFrame();
-        scheduleFreshnessCheck(STREAM_STALE_AFTER_MS, false, frameSeq);
-      });
-
-      next.onerror = handleUnderlyingDrop;
-
-      next.onopen = () => {
-        if (streamClosed || underlying !== next) return;
-        retryDelayMs = baseMs;
-        streamState.set("open");
-      };
-    };
+    if (eventsSocket === null && !eventsOpening && !hasEventsRetryTimer && status.get() === "open") {
+      openEventsUpstream();
+    }
 
     const closeStream = (): void => {
-      if (streamClosed) return;
-      streamClosed = true;
-      clearRetry();
-      closeUnderlying();
-      statusUnsubscribe?.();
-      statusUnsubscribe = null;
-      listenersByEvent.clear();
-      activeStreams.delete(handle);
+      if (subscriber.closed) return;
+      subscriber.closed = true;
+      subscriber.listenersByEvent.clear();
+      eventSubscribers.delete(subscriber);
       streamState.set("closed");
-    };
-
-    const handle: TrackedEventStream = {
-      close: closeStream,
-      suspend: suspendStream,
-      reopenNow(): void {
-        if (streamClosed || disposed || status.get() !== "open") return;
-        if (underlying !== null) return;
-        retryDelayMs = baseMs;
-        openUnderlying();
-      },
-    };
-    activeStreams.add(handle);
-
-    statusUnsubscribe = status.subscribe(() => {
-      if (streamClosed || disposed) return;
-      const next = status.get();
-      if (isHaltedStatus(next)) {
-        suspendStream();
-      } else if (next === "open" && underlying === null && !hasRetryTimer) {
-        retryDelayMs = baseMs;
-        openUnderlying();
+      if (eventSubscribers.size === 0) {
+        clearEventsRetry();
+        closeEventsUpstream();
+        eventsRetryDelayMs = baseMs;
+        eventsAuthRetried = false;
       }
-    });
-
-    openUnderlying();
+    };
 
     return {
       state: streamState,
       on(event: string, listener: (data: string) => void): () => void {
-        if (streamClosed) return () => undefined;
-        let set = listenersByEvent.get(event);
+        if (subscriber.closed) return () => undefined;
+        let set = subscriber.listenersByEvent.get(event);
         if (!set) {
           set = new Set();
-          listenersByEvent.set(event, set);
+          subscriber.listenersByEvent.set(event, set);
         }
         set.add(listener);
-        if (underlying !== null) {
-          attachEventOnUnderlying(underlying, event);
-        }
         return () => {
           set?.delete(listener);
         };
@@ -1324,19 +1347,19 @@ export const createConnection: CreateConnection = (
       return;
     }
 
-    // While `open`, both sleep (`resume`) and interface changes (`online`) can silently strand streams.
-    // Drop open streams, check liveness with one coalesced contract probe, and reopen them if still open.
+    // While `open`, both sleep (`resume`) and interface changes (`online`) can silently strand the events socket.
+    // Drop the open events socket, check liveness with one coalesced contract probe, and reopen it if still open.
     pruneClosedSockets();
     const probeAlreadyInFlight = inFlightProbe !== null && inFlightProbeEpoch === lifecycleEpoch;
-    if (!probeAlreadyInFlight) {
-      for (const stream of [...activeStreams]) {
-        stream.suspend();
-      }
+    if (!probeAlreadyInFlight && eventSubscribers.size > 0) {
+      suspendEventsHub();
     }
     void probeAfterTransportDrop().then((outcome) => {
       if (disposed || outcome !== "reopen-transport" || status.get() !== "open") return;
-      for (const stream of [...activeStreams]) {
-        stream.reopenNow();
+      if (eventSubscribers.size > 0 && eventsSocket === null && !eventsOpening) {
+        eventsRetryDelayMs = baseMs;
+        eventsAuthRetried = false;
+        openEventsUpstream();
       }
     });
   }

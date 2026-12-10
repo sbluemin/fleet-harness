@@ -1,14 +1,14 @@
 // Reusable scripted fake `ConnectionTransport` and deterministic timers for connection tests
 // across `fleet-screen`, `fleet-web`, `fleet-desktop` and `fleet-mobile`.
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR, API_CONTRACT_PATH, type ApiContractInfo } from "@fleet-console/protocol/api/contract";
+import { encodeConsoleEventFrame } from "@fleet-console/protocol/foundation/events/contract";
 
-import type { OpenedSocket, SocketLike } from "../slots/index.js";
+import type { OpenedSocket, SocketKind, SocketLike } from "../slots/index.js";
 import type {
   ClosedFlag,
   ConnectionTransport,
   JoinCause,
   JoinOutcome,
-  TransportEventStream,
 } from "./transport.js";
 
 export const DEFAULT_CONNECTION_TEST_CONTRACT: ApiContractInfo = {
@@ -138,95 +138,11 @@ export function createFakeConnectionTimers(): FakeConnectionTimers {
   };
 }
 
-export interface FakeTransportEventStream extends TransportEventStream {
-  readonly path: string;
-  readonly closed: boolean;
-  readonly closeCalls: number;
-  emitOpen(): void;
-  emitError(): void;
-  emitEvent(event: string, data: string): void;
-}
-
-export function createFakeTransportEventStream(path: string): FakeTransportEventStream {
-  const listeners = new Map<string, Set<(data: string) => void>>();
-  let onopenHandler: (() => void) | null = null;
-  let onerrorHandler: (() => void) | null = null;
-  let opened = false;
-  let openPending = false;
-  let errored = false;
-  let errorPending = false;
-  let closed = false;
-  let closeCalls = 0;
-
-  return {
-    path,
-    get closed() { return closed; },
-    get closeCalls() { return closeCalls; },
-    get onopen() { return onopenHandler; },
-    set onopen(handler) {
-      onopenHandler = handler;
-      if (handler !== null && openPending && !closed) {
-        openPending = false;
-        handler();
-      }
-    },
-    get onerror() { return onerrorHandler; },
-    set onerror(handler) {
-      onerrorHandler = handler;
-      if (handler !== null && errorPending && !closed) {
-        errorPending = false;
-        handler();
-      }
-    },
-    on(event: string, listener: (data: string) => void): () => void {
-      if (closed) return () => undefined;
-      let set = listeners.get(event);
-      if (!set) {
-        set = new Set();
-        listeners.set(event, set);
-      }
-      set.add(listener);
-      return () => {
-        set?.delete(listener);
-      };
-    },
-    close(): void {
-      closeCalls += 1;
-      if (closed) return;
-      closed = true;
-      openPending = false;
-      errorPending = false;
-      onopenHandler = null;
-      onerrorHandler = null;
-      listeners.clear();
-    },
-    emitOpen(): void {
-      if (closed || opened) return;
-      opened = true;
-      if (onopenHandler !== null) onopenHandler();
-      else openPending = true;
-    },
-    emitError(): void {
-      if (closed || errored) return;
-      errored = true;
-      if (onerrorHandler !== null) onerrorHandler();
-      else errorPending = true;
-    },
-    emitEvent(event: string, data: string): void {
-      if (closed) return;
-      const set = listeners.get(event);
-      if (!set) return;
-      for (const listener of [...set]) {
-        listener(data);
-      }
-    },
-  };
-}
-
 export interface FakeTransportSocket extends SocketLike {
   readonly sent: Array<string | ArrayBufferLike | ArrayBufferView>;
   readonly closeCalls: Array<{ readonly code?: number; readonly reason?: string }>;
   receive(data: string | ArrayBuffer): void;
+  receiveEvent(event: string, data: unknown): void;
   triggerClose(code?: number, reason?: string): void;
   triggerError(): void;
 }
@@ -284,6 +200,12 @@ export function createFakeTransportSocket(): FakeTransportSocket {
       if (onmessageHandler !== null) onmessageHandler({ data });
       else pendingMessages.push({ data });
     },
+    receiveEvent(event, data) {
+      if (readyState !== 1) return;
+      const frame = encodeConsoleEventFrame(event, data);
+      if (onmessageHandler !== null) onmessageHandler({ data: frame });
+      else pendingMessages.push({ data: frame });
+    },
     triggerClose(code = 1000, reason = "") {
       if (readyState === 3) return;
       readyState = 3;
@@ -307,7 +229,7 @@ export type ScriptedJoinStep =
 
 export type ScriptedSocketStep =
   | OpenedSocket
-  | ((kind: "chat", fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>);
+  | ((kind: SocketKind, fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>);
 
 export interface FakeConnectionTransportOptions {
   /** When true, `transport.join` is `null` (home server). Defaults to false (paired server). */
@@ -316,7 +238,7 @@ export interface FakeConnectionTransportOptions {
   readonly closedFlag?: FakeClosedFlag;
   readonly onRequest?: (path: string, init?: RequestInit) => Response | Promise<Response>;
   readonly onJoin?: (cause: JoinCause) => JoinOutcome | Promise<JoinOutcome>;
-  readonly onSocket?: (kind: "chat", fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>;
+  readonly onSocket?: (kind: SocketKind, fields: Readonly<Record<string, string>>) => OpenedSocket | Promise<OpenedSocket>;
   readonly mediaUrl?: (path: string) => string;
 }
 
@@ -324,11 +246,11 @@ export interface FakeConnectionTransport extends ConnectionTransport {
   readonly closedFlag: FakeClosedFlag;
   readonly requests: ReadonlyArray<{ readonly path: string; readonly init?: RequestInit }>;
   readonly joins: ReadonlyArray<{ readonly cause: JoinCause }>;
-  readonly eventStreams: readonly FakeTransportEventStream[];
-  readonly socketCalls: ReadonlyArray<{ readonly kind: "chat"; readonly fields: Readonly<Record<string, string>> }>;
+  readonly socketCalls: ReadonlyArray<{ readonly kind: SocketKind; readonly fields: Readonly<Record<string, string>> }>;
   readonly openedSockets: readonly FakeTransportSocket[];
+  readonly eventsSockets: readonly FakeTransportSocket[];
   readonly mediaUrlCalls: readonly string[];
-  openEventStreams(): readonly FakeTransportEventStream[];
+  openEventsSockets(): readonly FakeTransportSocket[];
   enqueueRequest(step: ScriptedRequestStep): void;
   enqueueRequestFor(path: string, step: ScriptedRequestStep): void;
   enqueueJoin(step: ScriptedJoinStep): void;
@@ -341,9 +263,9 @@ export function createFakeConnectionTransport(
   const closedFlag = options.closedFlag ?? createFakeClosedFlag(options.initialClosed ?? false);
   const requests: Array<{ readonly path: string; readonly init?: RequestInit }> = [];
   const joins: Array<{ readonly cause: JoinCause }> = [];
-  const eventStreams: FakeTransportEventStream[] = [];
-  const socketCalls: Array<{ readonly kind: "chat"; readonly fields: Readonly<Record<string, string>> }> = [];
+  const socketCalls: Array<{ readonly kind: SocketKind; readonly fields: Readonly<Record<string, string>> }> = [];
   const openedSockets: FakeTransportSocket[] = [];
+  const eventsSockets: FakeTransportSocket[] = [];
   const mediaUrlCalls: string[] = [];
 
   const requestQueue: ScriptedRequestStep[] = [];
@@ -360,10 +282,11 @@ export function createFakeConnectionTransport(
 
   const defaultJoin = options.onJoin ?? (() => ({ kind: "joined", access: "full" } as const));
 
-  const defaultSocket = options.onSocket ?? ((_kind: "chat", _fields: Readonly<Record<string, string>>): OpenedSocket => {
+  const defaultSocket = options.onSocket ?? ((kind: SocketKind, _fields: Readonly<Record<string, string>>): OpenedSocket => {
     const sock = createFakeTransportSocket();
     openedSockets.push(sock);
-    return { socket: sock, grant: { role: "control" } };
+    if (kind === "events") eventsSockets.push(sock);
+    return { socket: sock, grant: kind === "events" ? { role: "events" } : { role: "control" } };
   });
 
   const joinFn = options.home
@@ -381,11 +304,11 @@ export function createFakeConnectionTransport(
     closedFlag,
     requests,
     joins,
-    eventStreams,
     socketCalls,
     openedSockets,
+    eventsSockets,
     mediaUrlCalls,
-    openEventStreams: () => eventStreams.filter((stream) => !stream.closed),
+    openEventsSockets: () => eventsSockets.filter((sock) => sock.readyState === 1),
     enqueueRequest(step: ScriptedRequestStep): void {
       requestQueue.push(step);
     },
@@ -417,19 +340,17 @@ export function createFakeConnectionTransport(
       return await defaultRequest(path, init);
     },
     join: joinFn,
-    openEvents(path: string): TransportEventStream {
-      const stream = createFakeTransportEventStream(path);
-      eventStreams.push(stream);
-      return stream;
-    },
-    async openSocket(kind: "chat", fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
+    async openSocket(kind: SocketKind, fields: Readonly<Record<string, string>>): Promise<OpenedSocket> {
       socketCalls.push({ kind, fields: { ...fields } });
       const next = socketQueue.shift();
-      if (next !== undefined) {
-        const opened = typeof next === "function" ? await next(kind, fields) : next;
-        return opened;
+      const opened = next !== undefined
+        ? (typeof next === "function" ? await next(kind, fields) : next)
+        : await defaultSocket(kind, fields);
+      if (kind === "events" && "receiveEvent" in opened.socket) {
+        const fakeSock = opened.socket as FakeTransportSocket;
+        if (!eventsSockets.includes(fakeSock)) eventsSockets.push(fakeSock);
       }
-      return await defaultSocket(kind, fields);
+      return opened;
     },
     mediaUrl(path: string): string {
       mediaUrlCalls.push(path);

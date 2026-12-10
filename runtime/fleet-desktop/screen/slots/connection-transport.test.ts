@@ -131,57 +131,30 @@ describe("Desktop ConnectionTransport (shared createConnection seam)", () => {
     }
   });
 
-  it("provides a single-shot non-reconnecting TransportEventStream with early onopen, single onerror, and explicit cancelRelay", async () => {
+  it("opens bridged events WebSockets with pre-attach buffering, credit acks, and explicit close", async () => {
     const fake = createMemoryDesktopBridge();
-    const relayIds: string[] = [];
-    let mode: "open-hold" | "eof" | "relay-err" = "open-hold";
-
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      relayIds.push(new Headers(init?.headers).get(RELAY_REQUEST_ID_HEADER) ?? "");
-      if (mode === "open-hold") return makeSseResponse(["event: tick\ndata: 1\n\n"], { holdOpen: true });
-      if (mode === "eof") return makeSseResponse(["data: last\n\n"], { holdOpen: false });
-      return new Response(null, { status: 502, headers: { [RELAY_ERROR_HEADER]: "unreachable" } });
-    });
-
     const handle = createDesktopConnectionTransport(
       fake.bridge,
       { id: "home", kind: "home", closed: false },
-      { fetch: fetchMock },
     );
 
     try {
-      // 1) Open happens BEFORE onopen is attached -> delivered when assigned; close() cancels relay and suppresses further callbacks.
-      const s1 = handle.transport.openEvents("/api/v1/events");
+      fake.setNextSocketOpenResult({ ok: true, socketId: "sock-ev-1", grant: {} });
+      const opened = await handle.transport.openSocket("events", {});
+      expect(fake.calls.filter((c) => c.action === "connections.socketOpen").at(-1)?.args).toEqual({
+        id: "home",
+        kind: "events",
+        fields: {},
+      });
+
+      const frame = JSON.stringify({ event: "tick", data: 1 });
+      fake.emitSocketMessage("sock-ev-1", frame);
       const received: string[] = [];
-      s1.on("tick", (d) => received.push(d));
-      await flushMicrotasks();
-      let opens = 0;
-      s1.onopen = () => { opens += 1; };
-      expect(opens).toBe(1);
-      expect(received).toEqual(["1"]);
-      s1.close();
-      s1.close(); // idempotent
-      expect(fake.canceledRelayIds).toContain(relayIds[0]);
+      opened.socket.onmessage = (ev) => received.push(String(ev.data));
+      expect(received).toEqual([frame]);
 
-      // 2) EOF fires onerror once and NEVER reconnects on its own.
-      mode = "eof";
-      const s2 = handle.transport.openEvents("/api/v1/events");
-      let eofErrors = 0;
-      s2.onerror = () => { eofErrors += 1; };
-      await flushMicrotasks();
-      await flushMicrotasks();
-      expect(eofErrors).toBe(1);
-      expect(fetchMock).toHaveBeenCalledTimes(2); // no self-reconnect!
-      expect(fake.canceledRelayIds).toContain(relayIds[1]);
-
-      // 3) Relay error fires onerror once even if assigned after failure.
-      mode = "relay-err";
-      const s3 = handle.transport.openEvents("/api/v1/events");
-      await flushMicrotasks();
-      let lateErrors = 0;
-      s3.onerror = () => { lateErrors += 1; };
-      expect(lateErrors).toBe(1);
-      expect(fake.canceledRelayIds).toContain(relayIds[2]);
+      opened.socket.close(1000, "done");
+      expect(fake.calls.some((c) => c.action === "connections.socketClose")).toBe(true);
     } finally {
       handle.dispose();
     }
