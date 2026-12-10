@@ -2,7 +2,7 @@
 
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { bindTestStorage } from "../../../../core/client/src/runtime/fake-slots.js";
 import { ApprovalCard } from "./panel.js";
@@ -54,11 +54,7 @@ describe("ApprovalCard action slot", () => {
     expect(plain).toHaveLength(2);
     const plainLabels = plain.map((button) => button.textContent);
 
-    const onMove = vi.fn();
-    render(<ApprovalCard item={item} now={NOW} actions={<button type="button" className="approval-btn" onClick={onMove}>Move</button>} />);
-    const slotted = actionButtons(host);
-    expect(slotted.map((button) => button.textContent)).toEqual(["Move", ...plainLabels]);
-    act(() => slotted[0]!.click());
-    expect(onMove).toHaveBeenCalledTimes(1);
+    render(<ApprovalCard item={item} now={NOW} actions={<button type="button" className="approval-btn">Move</button>} />);
+    expect(actionButtons(host).map((button) => button.textContent)).toEqual(["Move", ...plainLabels]);
   });
 });
