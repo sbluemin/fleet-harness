@@ -139,7 +139,8 @@ describe("commander chat CLI failure classification", () => {
   it("uses the same default login for an opted-in native chat and its status probe, without moving Console state", async () => {
     const account = { ...userInfo(), uid: 1001 };
     const active = { HOME: account.homedir, USER: account.username, LOGNAME: account.username, CLAUDE_CONFIG_DIR: "/fixture/console/claude",
-      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/fixture/console/key", CLAUDE_CODE_OAUTH_TOKEN: "not-an-account-token", FLEET_CONSOLE_DATA_DIR: "/fixture/console" };
+      CLAUDE_SECURESTORAGE_CONFIG_DIR: "/fixture/console/key", CLAUDE_CODE_OAUTH_TOKEN: "not-an-account-token", FLEET_CONSOLE_DATA_DIR: "/fixture/console",
+      CLAUDE_CODE_TMPDIR: "/fixture/console/claude-tmp", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
     const opted = { ...active, FLEET_CONSOLE_CLAUDE_PROFILE: "user-default" };
     for (const [key, value] of Object.entries(opted)) vi.stubEnv(key, value);
     try {
@@ -170,6 +171,10 @@ describe("commander chat CLI failure classification", () => {
         expect(await session.changeCoordinates("claude-gateway--codex--gpt-6-luna", null)).toMatchObject({ ok: false, error: "coordinates_apply_failed" });
         const sdkEnv = createSdk.mock.lastCall?.[0].env;
         expect(sdkEnv).toBeDefined();
+        for (const key of ["CLAUDE_CODE_TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] as const) {
+          expect(probed?.[key]).toBe(active[key]);
+          expect(sdkEnv?.[key]).toBe(active[key]);
+        }
         for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "FLEET_CONSOLE_CLAUDE_PROFILE"]) {
           expect(probed?.[key]).toBeUndefined(); expect(sdkEnv?.[key]).toBeUndefined();
         }

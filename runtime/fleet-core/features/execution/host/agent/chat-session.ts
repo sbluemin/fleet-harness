@@ -3002,7 +3002,7 @@ class AgentChatSession {
           if (this.seed.defaultClaudeAccount && event.session.runtime === "claude" && id !== this.ownedDefaultClaudeSessionId) {
             // The live CLI can create a fresh coordinate during its own /clear. No other
             // unexpected coordinate may replay, bind, or keep streaming another session.
-            if (this.commandLane?.name === "clear") this.ownedDefaultClaudeSessionId = id;
+            if (this.commandLane?.name === "clear" && id !== this.commandLane.claudeSessionBefore) this.ownedDefaultClaudeSessionId = id;
             else {
               this.push({ kind: "error", code: "session_id_conflict" });
               this.retireSession(session);
@@ -3308,6 +3308,7 @@ class AgentChatSession {
       this.contextCleared = true;
       if (this.commandLane?.claudeSessionBefore === this.observedClaudeSessionId) {
         this.observedClaudeSessionId = null;
+        this.ownedDefaultClaudeSessionId = null;
       }
     }
     // 살아 있는 잡의 좌표는 대화가 아니다. 통째로 지우면 재접속한 브라우저가 그 잡의 시작을 못 본

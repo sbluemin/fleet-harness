@@ -52,7 +52,9 @@ export function defaultClaudeConversationEnv(env: NodeJS.ProcessEnv, account: Cl
   // Only OS essentials and Fleet's instance paths. No inherited provider, credential, proxy,
   // or Claude settings overrides can select a different endpoint or account for this child.
   const next: NodeJS.ProcessEnv = { HOME: account.homedir, USER: account.username, LOGNAME: account.username };
-  for (const key of ["PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE", "FLEET_DATA_DIR", "FLEET_CONSOLE_DATA_DIR", "FLEET_DESKTOP_DATA_DIR"]) {
+  for (const key of ["PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "LC_CTYPE",
+    "FLEET_DATA_DIR", "FLEET_CONSOLE_DATA_DIR", "FLEET_DESKTOP_DATA_DIR",
+    "CLAUDE_CODE_TMPDIR", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]) {
     if (env[key] !== undefined) next[key] = env[key];
   }
   return next;
