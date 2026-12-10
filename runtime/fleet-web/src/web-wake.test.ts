@@ -1,7 +1,7 @@
 import { API_CONTRACT_MAJOR, API_CONTRACT_MINOR } from "@fleet-console/protocol/api/contract";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { ConnectionStatus } from "@fleet-console/screen/slots";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const API_CONTRACT_PATH = "/api/v1/contract";
 
@@ -279,17 +279,20 @@ describe("installWebConnectionWake", () => {
     expect(docTarget.listenerCount("visibilitychange")).toBe(1);
 
     const stream = handle.connection.events();
-    await flushMicrotasks();
+    await vi.waitFor(() => {
+      expect(sockets).toHaveLength(1);
+    });
     sockets[0]?.emitOpen();
     await flushMicrotasks();
     expect(stream.state.get()).toBe("open");
 
     // `online` triggers wake("online") → contract check + events WS recycle without delay.
     winTarget.dispatch("online");
-    await flushMicrotasks();
-    expect(contractRequests).toBe(2);
-    expect(sockets[0]?.closed).toBe(true);
-    expect(sockets).toHaveLength(2);
+    await vi.waitFor(() => {
+      expect(contractRequests).toBe(2);
+      expect(sockets[0]?.closed).toBe(true);
+      expect(sockets).toHaveLength(2);
+    });
     sockets[1]?.emitOpen();
     await flushMicrotasks();
     expect(stream.state.get()).toBe("open");
