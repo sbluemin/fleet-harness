@@ -751,6 +751,19 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 :root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
   --commodore-rail-chat-width: var(--commodore-chat-width-narrow);
 }
+/* 창 크기 조절·분할선 드래그·모션 축소 중에는 대화 열 폭과 우측 카드레일 전환을 꺼서 지터를 막는다. */
+html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-chat-width="full"]):not([data-map-with-rail]) :is(.group-chat-column, .group-chat-dock),
+html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay,
+:root:not([data-view-mode="mobile"]) .conversation-stage:has(.commodore-objective-panel-split.is-resizing) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-chat-width="full"]):not([data-map-with-rail]) :is(.group-chat-column, .group-chat-dock),
+:root:not([data-view-mode="mobile"]) .conversation-stage:has(.commodore-objective-panel-split.is-resizing) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-chat-width="full"]):not([data-map-with-rail]) :is(.group-chat-column, .group-chat-dock),
+  :root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+    transition: none;
+  }
+}
 /* 메인 Console 사령관·태스크포스 AI 말풍선 — 짧은 답과 일반 표는 내용폭으로 서고, 긴 답·넓은 표는 대화 열의 88%까지 펼쳐진다.
    OpenUI 카드는 flex-start 아래에서 내용 최소폭(약 480px)으로 쪼그라드므로 OpenUI가 든 말풍선만 88% 폭을 유지한다.
    사람 말풍선·더 월드 서랍·컴패니언·모바일은 data-chat-width 조건 밖이라 기존 규칙을 그대로 유지한다. */

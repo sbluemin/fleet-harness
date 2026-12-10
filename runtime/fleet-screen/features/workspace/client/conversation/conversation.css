@@ -1964,11 +1964,17 @@ html[data-titlebar-trailing="true"] .console-body.is-conversation:not(:has(.righ
   --conversation-caption-reserve: var(--conversation-caption-width);
 }
 
-/* 세부 정보가 열렸으면 캡션 띠는 스크롤하지 않는 패널 맨 위 줄에 앉는다. 닫히고 도구 분할도 옆에 없으면 띠가 가운데 열 오른쪽 위에
+/* 도킹 목표 패널이 열리면 대화 열은 창 오른쪽 끝이 아니라 목표 패널 왼쪽에 서므로, 대화 열 pill 줄의 캡션 예약은 비운다.
+   (.conversation-band는 .conversation-stage 형제라 창 오른쪽 끝 캡션 예약을 그대로 유지한다.) */
+html[data-titlebar-trailing="true"] .console-body.is-conversation .conversation-stage:has(> .commodore-objective-panel-split) > .conversation-column {
+  --conversation-caption-reserve: 0px;
+}
+
+/* 세부 정보가 열렸으면 캡션 띠는 스크롤하지 않는 패널 맨 위 줄에 앉는다. 닫히고 도구 분할·도킹 목표 패널도 옆에 없으면 띠가 가운데 열 오른쪽 위에
    서서, 그 밑으로 흘러 올라가는 말풍선이 띠의 불투명 사각형 가장자리에서 칼같이 잘린다. 본문을 맨 위 줄 아래로 내리면 이번엔 열 전체
    폭에 가로 경계선이 생기므로, 본문은 다른 배치처럼 그대로 흐르게 두고 띠 둘레만 대화 바탕색으로 왼쪽·아래로 흐려 띠에 잇는다.
    띠와 같은 색이라 띠 안쪽은 이어지고, 잘리던 가장자리는 그라디언트가 된다. `--titlebar-trailing-width`가 0px로 접히면 폭도 0px가 된다. */
-html[data-titlebar-trailing="true"] .console-body.is-conversation:not(:has(.right-rail.is-open)):not(:has(.conversation-workbench:is([data-mode="side"], [data-mode="stacked"]))) .conversation-column::after {
+html[data-titlebar-trailing="true"] .console-body.is-conversation:not(:has(.right-rail.is-open)):not(:has(.conversation-workbench:is([data-mode="side"], [data-mode="stacked"]))):not(:has(.commodore-objective-panel-split)) .conversation-column::after {
   content: "";
   position: absolute;
   top: 0;
