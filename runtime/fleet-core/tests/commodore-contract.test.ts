@@ -2435,7 +2435,7 @@ describe("commodore session", () => {
     h.store.setUnrestrictedTools("t1", true);
     const unrestricted = createCommodoreSession({ commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "fleet-harness", theaterRoot, agent: stub.agent, store: h.store, coordinates: { model: "opus[1m]", effort: "high" }, boardTools: [], now: () => 10_000 });
     await unrestricted.turn({ reasons: ["routine"] });
-    expect(stub.created.at(-1)!.tools!.builtins).toEqual(["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill", "Write", "Edit", "NotebookEdit", "TaskStop"]);
+    expect(stub.created.at(-1)!.tools!.builtins).toEqual(["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill", "Write", "Edit", "NotebookEdit", "TaskStop", "Agent", "Task", "Workflow"]);
     await unrestricted.dispose();
   });
 

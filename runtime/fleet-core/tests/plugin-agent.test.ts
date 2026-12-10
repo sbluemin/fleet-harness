@@ -33,7 +33,7 @@ describe("Console-owned plugin Agent", () => {
     try {
     await expect(host.createSession({ ...options, callerSessionId: "commodore:forbidden" } as never)).rejects.toThrow("agent_caller_session_invalid");
     // 쓰기 도구는 도구 제한을 푼 사령관(workspace 정책 호스트)만 받는다 — 플러그인 호스트는 거절한다.
-    await expect(host.createSession({ ...options, tools: { builtins: ["Write"] } } as never)).rejects.toThrow("agent_builtin_not_allowed");
+    for (const builtin of ["Write", "Agent"]) await expect(host.createSession({ ...options, tools: { builtins: [builtin] } } as never)).rejects.toThrow("agent_builtin_not_allowed");
     const session = await host.createSession({ ...options, compactAt: 150_000, tools: { builtins: ["WebFetch"], custom: [{ name: "draft", tools: [{ name: "read", description: "Read only this draft", inputSchema: { type: "object", properties: {}, additionalProperties: false }, execute: async () => ({ content: [{ type: "text", text: "draft" }] }) }] }] }, onEvent: event => events.push(event) });
     await session.send("one");
     expect(childEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBeUndefined();
@@ -133,7 +133,7 @@ describe("Console-owned plugin Agent", () => {
       } } },
     });
     try {
-      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, callerSessionId: "commodore:comm-agy", workspace: { additionalDirectories: [], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, tools: { builtins: ["Read", "Bash", "Write", "Edit", "NotebookEdit"] } });
+      const session = await host.createSession({ ...options, model: "antigravity--gemini-4-neon", effort: "medium", cwd: root, callerSessionId: "commodore:comm-agy", workspace: { additionalDirectories: [], env: { FLEET_CONSOLE_WORKSPACE_SESSION_ID: "spoofed-by-plugin" } }, tools: { builtins: ["Read", "Bash", "Write", "Edit", "NotebookEdit", "Agent", "Task", "Workflow"] } });
       expect(spawnedEnv?.FLEET_CONSOLE_WORKSPACE_SESSION_ID).toBe("commodore:comm-agy");
       const profilePath = await fs.readFile(profileReceipt, "utf8");
       expect(profilePath).toContain(path.join(".agents", "agents", "fleet-resident-"));

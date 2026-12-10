@@ -142,10 +142,11 @@ export interface CommodoreSession {
 /** 도구 제한 사령관(꺼짐, 기본)의 내장 도구 — 현행 사령관 정책. */
 const RESTRICTED_COMMODORE_BUILTINS = ["WebSearch", "WebFetch", "Read", "Bash", "Glob", "Grep", "Skill"] as const;
 /**
- * 도구 제한을 푼 사령관(켜짐)의 내장 도구 — 사령관 정책으로만 막았던 쓰기·편집 도구와 백그라운드 작업 중지를 더한다.
- * Console 전체가 끄는 대화형 도구, Fleet 가 따로 소유하는 메시징·깨움·하위 에이전트 도구는 그대로 없다.
+ * 도구 제한을 푼 사령관(켜짐)의 내장 도구 — 사령관 정책으로만 막았던 쓰기·편집, 백그라운드 작업 중지, 하위 에이전트·Workflow 를 더한다.
+ * 하위 에이전트는 CLI 가 `Agent`·`Task` 두 이름으로 받으므로(init 은 `Task`) 허용 목록에 둘 다 싣는다.
+ * Console 전체가 끄는 대화형 도구, Fleet 가 따로 소유하는 메시징·깨움 도구는 그대로 없다.
  */
-const UNRESTRICTED_COMMODORE_BUILTINS = [...RESTRICTED_COMMODORE_BUILTINS, "Write", "Edit", "NotebookEdit", "TaskStop"] as const;
+const UNRESTRICTED_COMMODORE_BUILTINS = [...RESTRICTED_COMMODORE_BUILTINS, "Write", "Edit", "NotebookEdit", "TaskStop", "Agent", "Task", "Workflow"] as const;
 const MCP_PREFIX = /^mcp__[^_]+(?:_[^_]+)*__/;
 const MAX_SUMMARY = 200;
 const MAX_BOARD_REMARK_SUMMARY = 600;

@@ -366,7 +366,7 @@ async function prepareAgyToolProfile(
   builtins: readonly string[],
   options: { readonly prefix: string; readonly description: string; readonly inheritMcp: boolean },
 ): Promise<{ name: string; root: string; remove(): Promise<void> }> {
-  // 쓰기·편집·작업 관리 이름은 agy 내장 migrate-agent-settings 스킬의 대응표를 따른다. NotebookEdit 은 대응이 확인되지 않아 싣지 않는다.
+  // 쓰기·편집·작업 관리 이름은 agy 내장 migrate-agent-settings 스킬의 대응표를 따른다. NotebookEdit·Agent·Task·Workflow 는 그 표에 대응이 없어 싣지 않는다.
   const equivalents: Readonly<Record<string, string>> = {
     Bash: "run_command", Read: "read_file", Glob: "find_by_name", Grep: "grep_search",
     WebSearch: "search_web", WebFetch: "read_url_content",
