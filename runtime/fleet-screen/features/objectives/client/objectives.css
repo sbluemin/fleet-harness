@@ -533,6 +533,7 @@ del.objectives-proposal-text.is-old { color: var(--text-tertiary); }
 .objectives-followup-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .objectives-handed-followup .objectives-followup-list { padding: 0; }
 .objectives-handed-followup .group-card-foot { flex-wrap: wrap; justify-content: flex-end; }
+.objectives-handed-followup.is-inline { width: auto; margin-left: 0; padding: var(--space-2) 14px var(--space-3); border: 0; border-radius: 0; background: transparent; }
 /* 선택은 네모 체크상자 — 둥근 완료 체크와 모양을 구별한다. */
 .objectives-followup-sel { appearance: none; -webkit-appearance: none; margin: 2px 0 0; width: 15px; height: 15px; border-radius: var(--objectives-radius-mini); border: 1.5px solid var(--text-tertiary); background: transparent; cursor: pointer; display: grid; place-items: center; flex: none; padding: 0; }
 .objectives-followup-sel:checked { background: var(--aurora); border-color: var(--aurora); }

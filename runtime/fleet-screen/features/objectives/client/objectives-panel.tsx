@@ -5,8 +5,10 @@ import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 
 import { DISPLAY_QUIET_MS, describeQuietMission, objectiveUnderway, quietElapsed, quietSince } from "@fleet-console/protocol/features/objectives/shared/signals";
+import { livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
 import { commanderMode, extensionOf, missionReady, missionTitle, unseenRecords, MAX_MISSION_TEXT, MAX_MISSION_TITLE, MAX_ROLE, type CommanderMode, type ObjectiveCriterion, type ObjectiveCriterionProposal, type ObjectiveMember, type MissionRecord, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { DecisionList } from "./decisions.js";
+import { HandedFollowupCard } from "./handed-followups.js";
 import { Retrospective } from "./retrospective.js";
 import { ExtensionChip, ExtensionDivider, ExtensionHistory } from "./extensions.js";
 import { ResultsGlyph } from "./results.js";
@@ -150,6 +152,7 @@ export function CommanderRowPanel({ commodoreId, objectiveId, language, onOpenOb
   if (objective === null) return <p className="commander-missions-dialog-empty" role="status">{t("objectives.results.window.empty")}</p>;
   // 지휘관이 일하는 동안 카드는 잠긴다 — 편집 대신 「중단」 하나만 남긴다(서버도 같은 기준으로 거절한다).
   const busy = !objective.done && WORKING.has(objectiveRecordState(objective.id));
+  const defaultSectionOpen = (key: string) => key === "detail:followupResults" && !readOnly && !objective.done && livePersonHold(objective, "followup") !== null;
   return <>
     <ObjectiveDetail
       objective={objective}
@@ -168,8 +171,8 @@ export function CommanderRowPanel({ commodoreId, objectiveId, language, onOpenOb
       onTab={onGlyphTab}
       readOnly={readOnly}
       compact
-      sectionOpen={(key) => key in collapsed ? !collapsed[key] : false}
-      onToggleSection={(key) => setCollapsed((current) => ({ ...current, [key]: key in current ? !current[key] : false }))}
+      sectionOpen={(key) => key in collapsed ? !collapsed[key] : defaultSectionOpen(key)}
+      onToggleSection={(key) => setCollapsed((current) => ({ ...current, [key]: key in current ? !current[key] : defaultSectionOpen(key) }))}
       highlightMission={missionId ?? null}
       detailRef={detailRef}
       onToggleEdge={(from, to, linked) => toggleEdge(objective, from, to, linked)}
@@ -1476,11 +1479,12 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
   ) : null;
   // 목표 탭 하단 — 회고 · 후속 목표 · 이전 회차. 각각 독립된 섹션이고 있는 것만 선다.
   const followupCollected = objective.done ? [] : followupOpenList;
-  const showFollowupResults = followupBatches.length > 0 || !!followupHistory || followupOpenList.length > 0;
+  const followupHold = !readOnly && !objective.done ? livePersonHold(objective, "followup") : null;
+  const showFollowupResults = followupBatches.length > 0 || !!followupHistory || followupOpenList.length > 0 || followupHold !== null;
   // 회고 — 인계 기록이 있을 때만(검토 대기와 완료 뒤). 지휘관이 넘겼으면 두 표, 사람이 넘겼으면 회고 없음 한 줄. 읽기 전용.
   const sRetro = objective.handoff ? (
       <div className="objectives-group">
-        <SectionHead label={t("objectives.retro.title")} controls="objectives-sec-retro" named={readOnly} expanded={sectionOpen("detail:retro")} onToggle={() => onToggleSection("detail:retro")} />
+        <SectionHead label={t("objectives.retro.title")} controls="objectives-sec-retro" named expanded={sectionOpen("detail:retro")} onToggle={() => onToggleSection("detail:retro")} />
         <div id="objectives-sec-retro" hidden={!sectionOpen("detail:retro")}>
           <Retrospective
             t={t}
@@ -1491,12 +1495,14 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
         </div>
       </div>
   ) : null;
-  // 후속 목표 — 진행 중에 모인 후보(읽기만), 완료 때 고른 후보의 배치 요약과 줄 상태, 남긴 후보.
+  // 후속 목표 — 진행 중에 모인 후보(읽기만), 사람 대기(후속) 중에는 제자리 채택·폐기·돌려주기, 완료 때 고른 후보의 배치 요약과 줄 상태, 남긴 후보.
   const sFollowups = showFollowupResults ? (
       <div className="objectives-group">
-        <SectionHead label={followupCollected.length ? `${t("objectives.followup.results")} ${followupCollected.length}` : t("objectives.followup.results")} controls="objectives-sec-followup-results" named={readOnly} expanded={sectionOpen("detail:followupResults")} onToggle={() => onToggleSection("detail:followupResults")} />
+        <SectionHead label={followupCollected.length ? `${t("objectives.followup.results")} ${followupCollected.length}` : t("objectives.followup.results")} controls="objectives-sec-followup-results" named expanded={sectionOpen("detail:followupResults")} onToggle={() => onToggleSection("detail:followupResults")} />
         <div id="objectives-sec-followup-results" hidden={!sectionOpen("detail:followupResults")}>
-          {followupCollected.length ? <div className="objectives-followup-collected">
+          {followupHold ? (
+            <HandedFollowupCard objectiveId={objective.id} language={language} phone={false} inline />
+          ) : followupCollected.length ? <div className="objectives-followup-collected">
             <p className="objectives-followup-caption">{t("objectives.followup.collected", { n: followupCollected.length })}</p>
             <FollowupCandidateList
               candidates={followupCollected}
@@ -1524,7 +1530,7 @@ export function ObjectiveDetail({ objective, t, language, call, toast, modeLabel
   // 이전 회차 — 확장 라운드가 있을 때만. 목표가 자란 내력이라 목표 탭 맨 아래에 둔다.
   const sExtensions = objective.extensions.length ? (
       <div className="objectives-group">
-        <SectionHead label={`${t("objectives.extend.previous")} ${objective.extensions.length}`} controls="objectives-sec-extensions" named={readOnly} expanded={sectionOpen("detail:extensions")} onToggle={() => onToggleSection("detail:extensions")} />
+        <SectionHead label={`${t("objectives.extend.previous")} ${objective.extensions.length}`} controls="objectives-sec-extensions" named expanded={sectionOpen("detail:extensions")} onToggle={() => onToggleSection("detail:extensions")} />
         <div id="objectives-sec-extensions" hidden={!sectionOpen("detail:extensions")}>
           <ExtensionHistory objective={objective} t={t} language={language} />
         </div>
