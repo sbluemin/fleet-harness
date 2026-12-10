@@ -89,6 +89,10 @@ export interface TheWorldBridgeDeps {
   readonly useActorConversation: (actor: WorldActorSpec) => WorldActorConversationState;
   readonly openCreateCommodore: () => void;
   readonly openApprovals: () => void;
+  readonly closeApprovals?: (() => void) | undefined;
+  readonly toggleApprovals?: (() => void) | undefined;
+  readonly isApprovalsOpen?: (() => boolean) | undefined;
+  readonly subscribeApprovalsOpen?: ((listener: () => void) => () => void) | undefined;
   /** 세션별 실시간 작업 여부·계열(`step`)과 정규화·마스킹 1줄 도구 요약(`detail`) 조회·구독. */
   readonly getSessionWorkStep?: ((sessionId: string) => {
     readonly working: boolean;

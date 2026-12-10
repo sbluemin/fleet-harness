@@ -9,7 +9,6 @@ import type { TheWorldClientDeps } from "../deps.js";
 import type { WorldActorSpec, WorldApprovalDecision, WorldQuestApprovalSummary, WorldQuestBoardData, WorldSnapshot } from "../../shared/world-types.js";
 import { buildStandupEntries, hasStandupAgenda } from "../standup/standup-status-adapter.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
-import { WorldApprovalDrawer } from "./world-approval-drawer.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 
@@ -148,16 +147,18 @@ describe("in-world permission approval flow", () => {
     expect(answerApproval).toHaveBeenCalledWith("appr-comp-1", "declined");
   });
 
-  it("shows before/after description diff before allow on commodore.description and submits approve/reject", async () => {
+  it("shows before/after description diff with unified labels on commodore.description and submits approve/reject or focuses actor", async () => {
     const { render, mountNode: container } = setupMount();
     const answerApproval = vi.fn<(id: string, decision: WorldApprovalDecision) => Promise<void>>().mockResolvedValue(undefined);
-    const onClose = vi.fn();
+    const onOpenDrawer = vi.fn();
+    const onFocusActor = vi.fn();
     const deps = makeDeps(answerApproval);
 
     const descApproval: WorldQuestApprovalSummary = {
       id: "appr-desc-1",
       type: "commodore.description",
       createdAt: Date.now() - 2_000,
+      actorId: "commodore:cmd-b",
       proposerId: "cmd-a",
       proposerName: "알파 사령관",
       targetId: "cmd-b",
@@ -168,25 +169,35 @@ describe("in-world permission approval flow", () => {
     };
 
     render(
-      <WorldApprovalDrawer
+      <WorldApprovalCard
         approvals={[descApproval]}
         deps={deps}
-        onClose={onClose}
+        onOpenDrawer={onOpenDrawer}
+        onFocusActor={onFocusActor}
       />,
     );
 
-    const drawer = container.querySelector('[data-testid="world-approval-drawer"]');
-    expect(drawer).not.toBeNull();
-    expect(drawer?.textContent).toContain("알파 사령관 → 베타 사령관");
-    expect(drawer?.textContent).toContain("기존 프론트엔드 담당");
-    expect(drawer?.textContent).toContain("프론트엔드 및 인월드 UI 총괄");
-    expect(drawer?.querySelector('[data-testid="rendered-approval-diff"]')).not.toBeNull();
-    expect(drawer?.querySelector('[data-testid="world-approval-replaced"]')).not.toBeNull();
+    const card = container.querySelector('[data-testid="world-approval-mini-card"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain("알파 사령관 → 베타 사령관");
+    expect(card?.textContent).toContain("지금");
+    expect(card?.textContent).toContain("바뀐 뒤");
+    expect(card?.textContent).toContain("기존 프론트엔드 담당");
+    expect(card?.textContent).toContain("프론트엔드 및 인월드 UI 총괄");
+    expect(card?.querySelector('[data-testid="rendered-approval-diff"]')).not.toBeNull();
+    expect(card?.querySelector('[data-testid="world-approval-replaced"]')).not.toBeNull();
 
-    const allowBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-approval-drawer-allow-appr-desc-1"]');
-    const denyBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-approval-drawer-deny-appr-desc-1"]');
-    expect(allowBtn).not.toBeNull();
-    expect(denyBtn).not.toBeNull();
+    const focusBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-approval-focus-actor"]');
+    const allowBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-approval-allow"]');
+    const denyBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-approval-deny"]');
+    expect(focusBtn?.textContent).toContain("이동");
+    expect(allowBtn?.textContent).toContain("승인");
+    expect(denyBtn?.textContent).toContain("거절");
+
+    await act(async () => {
+      focusBtn!.click();
+    });
+    expect(onFocusActor).toHaveBeenCalledWith("commodore:cmd-b");
 
     await act(async () => {
       allowBtn!.click();

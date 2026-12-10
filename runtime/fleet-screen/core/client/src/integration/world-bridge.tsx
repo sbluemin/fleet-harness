@@ -85,7 +85,16 @@ import { MemberLedger } from "../../../../features/execution/client/agent/chat/g
 import { useLocalizedSnapshot } from "../../../../features/execution/client/agent/chat/group/speaker-mark.js";
 import { demandGroupTimeline, useGroupClusters, useGroupTimeline, useGroupTimelines } from "../../../../features/execution/client/agent/chat/group-timeline-store.js";
 import { ApprovalDiff, LifeRing } from "../../../../features/execution/client/approval/cards.js";
-import { answerApproval, approvalItems, approvalTick, openApprovalList, subscribeApprovals } from "../../../../features/execution/client/approval/store.js";
+import {
+  answerApproval,
+  approvalItems,
+  approvalOpen,
+  approvalTick,
+  closeApprovalList,
+  openApprovalList,
+  subscribeApprovals,
+  toggleApprovalList,
+} from "../../../../features/execution/client/approval/store.js";
 import { getState as getConsoleState } from "./store.js";
 import type { ConversationSpeaker, GroupTimelineEntry } from "../../../../features/execution/shared/conversation/types.js";
 import { followupsJudgeable, livePersonHold } from "@fleet-console/protocol/features/objectives/shared/board-state";
@@ -1683,6 +1692,22 @@ export function openApprovals(): void {
   openApprovalList();
 }
 
+export function closeApprovals(): void {
+  closeApprovalList();
+}
+
+export function toggleApprovals(): void {
+  toggleApprovalList();
+}
+
+export function isApprovalsOpen(): boolean {
+  return approvalOpen();
+}
+
+export function subscribeApprovalsOpen(listener: () => void): () => void {
+  return subscribeApprovals(listener);
+}
+
 export function getSessionWorkStep(sessionId: string): {
   readonly working: boolean;
   readonly step: string | null;
@@ -2845,7 +2870,15 @@ export function createUseWorldQuestBoard(clustersSource: ObjectiveClusterSource)
     const pendingApprovals = useMemo<readonly WorldQuestApprovalSummary[]>(() => {
       const objectiveRecords = getConsoleState().objectiveRecords;
       const rawApprovals = approvalItems();
-      return rawApprovals.map((item) => {
+      const sortedApprovals = [
+        ...rawApprovals
+          .filter((item) => item.type === "computer.use" && item.expiresAt !== undefined)
+          .sort((a, b) => a.expiresAt! - b.expiresAt!),
+        ...rawApprovals
+          .filter((item) => !(item.type === "computer.use" && item.expiresAt !== undefined))
+          .sort((a, b) => a.createdAt - b.createdAt),
+      ];
+      return sortedApprovals.map((item) => {
         if (item.type === "computer.use") {
           const objectiveId = typeof item.payload.objectiveId === "string" ? item.payload.objectiveId : null;
           const tools = Array.isArray(item.payload.tools)
