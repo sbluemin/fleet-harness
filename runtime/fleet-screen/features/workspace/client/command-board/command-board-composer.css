@@ -85,12 +85,11 @@
   color: var(--text-secondary);
   flex: none;
   cursor: pointer;
-  transition: background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
 .command-board-composer-scroll-btn:hover {
   background: var(--wash-hover);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 

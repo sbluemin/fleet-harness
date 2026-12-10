@@ -827,6 +827,10 @@ export function CommandBoardStage() {
       (expired) => {
         const currentItem = latestItemMapRef.current.get(expired.cardId);
         if (!currentItem || currentItem.column === expired.to) return;
+        if (currentItem.personHolds.length > 0) {
+          setPersonHoldMove({ cardId: currentItem.id, from: currentItem.column, to: expired.to });
+          return;
+        }
         void latestHandleDispatchCardRef.current(currentItem, expired.prompt, expired.to).catch((caught) => {
           const code = caught instanceof Error && caught.message ? caught.message : "failed";
           latestShowToastRef.current({
@@ -886,13 +890,14 @@ export function CommandBoardStage() {
       return;
     }
     if (item.personHolds.length > 0) {
+      moveScheduler.cancel(item.id);
       setToast(null);
       setCommandBoardSelectedCardId(null);
       setPersonHoldMove({ cardId: item.id, from: item.column, to });
       return;
     }
     scheduleCardMove(item, to, t(rule.labelKey), t(rule.promptKey));
-  }, [itemMap, scheduleCardMove, showToast, t]);
+  }, [itemMap, moveScheduler, scheduleCardMove, showToast, t]);
 
   const toggleLane = useCallback((commodoreId: string) => {
     toggleCommandBoardLaneCollapsed(commodoreId);
