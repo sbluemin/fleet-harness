@@ -1367,7 +1367,9 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
 :root[data-view-mode="mobile"] .group-chat-working.is-inline:not(.is-empty) { margin: 0; }
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) > * { border-radius: 0; background: transparent; }
+/* 알약 안 자식은 바탕색만 지운다 — `background` 단축 속성은 진행 낱말(.agent-chat-live-text)의 물결 그림과 글자 클립까지 되돌려
+   `color: transparent` 글자가 통째로 사라진다. */
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) > * { border-radius: 0; background-color: transparent; }
 :root[data-view-mode="mobile"] .group-chat-log::-webkit-scrollbar { display: none; }
 :root[data-view-mode="mobile"] .group-chat-agent { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; max-width: none; }
 :root[data-view-mode="mobile"] .group-chat-agent.is-continued { margin-top: -6px; }
