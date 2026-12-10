@@ -52,8 +52,6 @@ export interface AgentSession {
   /** `id`를 낸 런타임. 생략은 Claude다 — 전사록(`transcriptPath`)을 남기지 않는 런타임의 좌표만 적는다. */
   readonly runtime?: "antigravity";
   readonly transcriptPath?: string;
-  /** Set only on an SDK chat capture verified by this Console, not by provider hooks. */
-  readonly defaultClaudeProfile?: true;
   readonly source?: string;
   readonly capturedAt?: string;
   readonly previousSessions?: readonly CapturedAgentSession[];

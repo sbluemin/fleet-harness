@@ -13,8 +13,7 @@
 export const CLAUDE_GATEWAY_MODEL_CACHE_RELPATH = "cache/gateway-models.json";
 
 export interface ClaudeGatewayLaunchEnvOptions {
-  /** Omitted only for an explicitly selected official Claude connection. */
-  readonly baseUrl?: string | undefined;
+  readonly baseUrl: string;
   /**
    * 자식이 쓸 `CLAUDE_CONFIG_DIR`.
    *
@@ -52,17 +51,8 @@ export function claudeGatewayLaunchEnv(
     if (value !== undefined) env[key] = value;
   }
 
-  if (options.baseUrl === undefined) {
-    // Do not let another service or inherited provider selection receive official account traffic.
-    for (const key of Object.keys(env)) {
-      if (key.startsWith("ANTHROPIC_") || key.startsWith("CLAUDE_CODE_USE_")) delete env[key];
-    }
-    for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "CLAUDE_CODE_CUSTOM_OAUTH_URL", "CLAUDE_CODE_OAUTH_TOKEN"]) delete env[key];
-  } else {
-    // Claude Code가 이 뒤에 /v1/messages를 붙인다.
-    env.ANTHROPIC_BASE_URL = options.baseUrl;
-    env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
-  }
+  // Claude Code가 이 뒤에 /v1/messages를 붙인다.
+  env.ANTHROPIC_BASE_URL = options.baseUrl;
   // 공유 홈에서는 이 두 변수를 **아예 손대지 않는다.** 그 홈은 상속 환경이 이미 가리키고 있고
   // (호출자가 바로 그 환경에서 경로를 얻는다), 같은 경로를 여기서 다시 세우는 것만으로도 자식은
   // 그것을 "옮겨진 config dir"로 읽어 keychain 접미사를 파생시킨다 — 터미널로는 열리는 세션이
@@ -72,6 +62,8 @@ export function claudeGatewayLaunchEnv(
     env.CLAUDE_CONFIG_DIR = options.configDir;
     env.CLAUDE_SECURESTORAGE_CONFIG_DIR = "";
   }
+  // 이게 있어야 게이트웨이 별칭 모델이 유효한 것으로 인정된다.
+  env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
   // Gateway가 tool_reference 계약을 보존한다.
   env.ENABLE_TOOL_SEARCH = "true";
   // 압축 창은 settings `modelSettings`로 간다. 이 env는 settings보다 우선하므로(2.1.319 실측)

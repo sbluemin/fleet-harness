@@ -25,8 +25,6 @@ export function readAgentSession(payload: Record<string, unknown> | null | undef
     ...(readString(candidate.id) ? { id: readString(candidate.id)! } : {}),
     ...(candidate.runtime === "antigravity" ? { runtime: "antigravity" as const } : {}),
     ...(readString(candidate.transcriptPath) ? { transcriptPath: readString(candidate.transcriptPath)! } : {}),
-    ...(candidate.defaultClaudeProfile === true && candidate.source === "chat-mode" && candidate.runtime === undefined
-      && readString(candidate.id) && readString(candidate.transcriptPath) ? { defaultClaudeProfile: true as const } : {}),
     ...(readString(candidate.source) ? { source: readString(candidate.source)! } : {}),
     ...(readString(candidate.capturedAt) ? { capturedAt: readString(candidate.capturedAt)! } : {}),
     ...(Array.isArray(candidate.previousSessions) ? { previousSessions: candidate.previousSessions.filter(isCapturedSession).map(normalizeCapturedSession) } : {}),
@@ -85,10 +83,6 @@ export function mergeCapturedAgentSession(
     id: captured.id,
     ...(captured.runtime ? { runtime: captured.runtime } : {}),
     ...(captured.transcriptPath ? { transcriptPath: captured.transcriptPath } : {}),
-    // Metadata refreshes may keep existing proof for the exact same binding. An incoming
-    // capture cannot create it or transfer it to a different path, provider, or session.
-    ...(existing?.defaultClaudeProfile && !captured.runtime && captured.source === "chat-mode"
-      && existing.id === captured.id && existing.transcriptPath === captured.transcriptPath ? { defaultClaudeProfile: true as const } : {}),
     ...(captured.source ? { source: captured.source } : {}),
     capturedAt: captured.capturedAt,
     ...(existing?.previousSessions ? { previousSessions: existing.previousSessions } : {}),
