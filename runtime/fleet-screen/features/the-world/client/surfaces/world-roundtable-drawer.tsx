@@ -2,7 +2,7 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useEffect, useRef, useState } from "react";
 
 import type { WorldTaskforceLiveSnapshot } from "../../shared/world-types.js";
-import type { TheWorldClientDeps } from "../deps.js";
+import type { TheWorldClientDeps, WorldDrawerRailToggleState } from "../deps.js";
 import { playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { useWorldStore } from "../world-store.js";
@@ -83,6 +83,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [railToggle, setRailToggle] = useState<WorldDrawerRailToggleState | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
 
   useEffect(() => {
@@ -217,6 +218,23 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
         </div>
 
         <div className="the-world-drawer-controls">
+          {railToggle ? (
+            <button
+              type="button"
+              className={`the-world-btn is-icon-only the-world-drawer-rail-toggle${railToggle.expanded ? " is-expanded" : ""}`}
+              data-testid="world-drawer-rail-toggle"
+              data-context-rail-keep=""
+              aria-expanded={railToggle.expanded}
+              aria-label={railToggle.label}
+              title={railToggle.label}
+              onClick={railToggle.toggle}
+            >
+              <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="2" y="2.5" width="12" height="11" rx="2" />
+                <path d="M10.2 2.5v11" />
+              </svg>
+            </button>
+          ) : null}
           {onOpenInConsole && !isRemoved ? (
             <button
               type="button"
@@ -315,6 +333,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
         ) : (
           deps.renderTaskforceConversation?.({
             taskforceId,
+            onRailToggleChange: setRailToggle,
             onOpenCommodore: onSelectCommodore,
             onOpenObjective,
           }) ?? null

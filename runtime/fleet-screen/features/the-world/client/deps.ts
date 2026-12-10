@@ -119,6 +119,7 @@ export interface TheWorldBridgeDeps {
   readonly useWorldTaskforceLive?: ((taskforceId: string | null) => WorldTaskforceLiveSnapshot | null) | undefined;
   readonly renderTaskforceConversation?: ((props: {
     readonly taskforceId: string;
+    readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
     readonly onOpenCommodore: (commodoreId: string) => void;
     readonly onOpenObjective: (commodoreId: string, objectiveId: string) => void;
   }) => ReactNode) | undefined;
@@ -198,11 +199,18 @@ export interface TheWorldBridgeDeps {
     readonly actor: WorldActorSpec;
     readonly inspectedObjectiveId?: string | null | undefined;
     readonly initialIntent?: WorldConversationInitialIntent | undefined;
+    readonly onRailToggleChange?: ((state: WorldDrawerRailToggleState | null) => void) | undefined;
     readonly onOpenObjective: (objectiveId: string) => void;
     readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
     readonly onClose: () => void;
   }) => ReactNode;
   readonly renderCommodoreAsks: (commodoreId: string) => ReactNode;
+}
+
+export interface WorldDrawerRailToggleState {
+  readonly expanded: boolean;
+  readonly label: string;
+  readonly toggle: () => void;
 }
 
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {

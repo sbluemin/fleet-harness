@@ -457,75 +457,45 @@
   justify-content: center;
   gap: 5px;
   min-height: 28px;
-  padding: 4px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--world-hud-border, var(--surface-rim));
-  background: var(--world-hud-glass-hover, var(--surface-glass));
-  color: var(--world-hud-ink-strong, var(--text-primary));
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-read-border, var(--hairline-strong));
+  background: transparent;
+  color: var(--world-hud-ink, var(--text-secondary));
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft), color var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
 }
 
 .the-world-approval-btn:hover:not(:disabled) {
-  border-color: var(--world-hud-border-highlight, var(--hairline));
-  filter: brightness(1.06);
+  border-color: var(--world-hud-border-highlight, var(--hairline-strong));
+  color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
 .the-world-approval-btn:focus-visible {
   outline: none;
-  border-color: var(--world-hud-attention-ink, var(--mongle-amber));
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--world-hud-attention-ink, var(--mongle-amber)) 42%, transparent);
+  box-shadow: var(--focus-face);
 }
 
 .the-world-approval-btn:disabled {
-  opacity: 0.52;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
 .the-world-approval-btn.is-allow {
-  border-color: var(--world-night-allow-border);
-  background: var(--world-night-allow-bg);
-  color: oklch(99% 0.004 164);
-  font-weight: var(--weight-bold);
-  box-shadow:
-    0 2px 10px var(--world-night-allow-glow),
-    inset 0 1px 0 oklch(100% 0 none / 24%);
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--canvas-abyss);
+  font-weight: var(--weight-medium);
+  box-shadow: none;
 }
 
 .the-world-approval-btn.is-allow:hover:not(:disabled) {
-  border-color: var(--world-night-allow-border-hover);
-  background: var(--world-night-allow-bg-hover);
-  filter: none;
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-approval-btn.is-allow {
-  border-color: var(--world-day-allow-border);
-  background: var(--world-day-allow-bg);
-  color: oklch(99.5% 0.003 162);
-  box-shadow:
-    0 2px 10px var(--world-day-allow-glow),
-    inset 0 1px 0 oklch(100% 0 none / 28%);
-}
-
-.the-world-root[data-sky-phase="day"] .the-world-approval-btn.is-allow:hover:not(:disabled) {
-  border-color: var(--world-day-allow-border-hover);
-  background: var(--world-day-allow-bg-hover);
-}
-
-.the-world-root[data-sky-phase="sunset"] .the-world-approval-btn.is-allow {
-  border-color: var(--world-sunset-allow-border);
-  background: var(--world-sunset-allow-bg);
-  color: oklch(99% 0.006 160);
-  box-shadow:
-    0 2px 10px var(--world-sunset-allow-glow),
-    inset 0 1px 0 oklch(100% 0.01 160 / 26%);
-}
-
-.the-world-root[data-sky-phase="sunset"] .the-world-approval-btn.is-allow:hover:not(:disabled) {
-  background: var(--world-sunset-allow-bg-hover);
+  border-color: transparent;
+  background: color-mix(in oklab, var(--text-primary) 88%, var(--canvas-abyss));
+  color: var(--canvas-abyss);
 }
 
 .the-world-approval-btn.is-deny {
@@ -702,6 +672,10 @@
   color: var(--warn-ink);
 }
 
+.the-world-root .the-world-qb-section.is-approvals .the-world-qb-section-title .the-world-icon {
+  color: var(--warn-ink);
+}
+
 .the-world-qb-approval-item,
 .the-world-standup-approval-item {
   display: flex;
@@ -709,7 +683,7 @@
   gap: 9px;
   padding: 11px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in oklab, var(--warn) 44%, var(--world-read-border-subtle, var(--surface-rim)));
+  border: 1px solid var(--world-read-border-subtle, var(--hairline));
   background: var(--world-read-card, var(--surface-glass));
   box-shadow: inset 0 1px 0 var(--world-read-highlight, var(--hairline));
   color: var(--world-hud-ink, var(--text-primary));

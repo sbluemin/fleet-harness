@@ -824,7 +824,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                 ) : (
                   <>
                     {showApprovalsSection ? (
-                      <div className="the-world-qb-section" data-testid="world-quest-urgent-approvals">
+                      <div className="the-world-qb-section is-approvals" data-testid="world-quest-urgent-approvals">
                         <h3 className="the-world-qb-section-title">
                           <WorldIcon name="warning" size={13} tone="warn" />
                           <span>{t("theWorld.questBoard.approvalsHeading")}</span>
