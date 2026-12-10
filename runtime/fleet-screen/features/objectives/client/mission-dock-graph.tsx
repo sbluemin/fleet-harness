@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { missionTitle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePointerDrag } from "@fleet-console/ui/react";
@@ -6,7 +6,7 @@ import { resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisua
 import { computeMissionDockLayout, missionDockBezierPath, type MissionDockCurve, type MissionDockDirection, type MissionDockEdge, type MissionDockEdgeState, type MissionDockNodeBox } from "./graph-dock-layout.js";
 import { getT } from "./i18n/index.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
-import { openObjectivePopup } from "./objective-popup-state.js";
+import { getObjectivePopupRequest, openObjectivePopup, subscribeObjectivePopup } from "./objective-popup-state.js";
 import { useObjectiveSummaries } from "./objectives-state.js";
 import "./mission-dock-graph.css";
 
@@ -103,6 +103,10 @@ function missionSummary(mission: ObjectiveMission, title: string): string {
 export function MissionDockGraph({ objective, direction, controls, language, activityOf }: MissionDockGraphProps) {
   const t = getT(language);
   const summaries = useObjectiveSummaries();
+  const popupRequest = useSyncExternalStore(subscribeObjectivePopup, getObjectivePopupRequest, () => null);
+  const activeMissionId = popupRequest && popupRequest.objectiveId === objective.id && popupRequest.tab === "crew"
+    ? popupRequest.missionId ?? null
+    : null;
 
   const ownActivityOf = useCallback((id: string): string => {
     if (activityOf) return shownObjectiveActivity(activityOf(id));
@@ -178,8 +182,26 @@ export function MissionDockGraph({ objective, direction, controls, language, act
 
   currentEdgesRef.current = layout.edges;
 
-  const panBoundsRef = useRef({ isPannable: layout.isPannable, overflowX: layout.overflowX, overflowY: layout.overflowY, direction });
-  panBoundsRef.current = { isPannable: layout.isPannable, overflowX: layout.overflowX, overflowY: layout.overflowY, direction };
+  const panBoundsRef = useRef({
+    isPannable: layout.isPannable,
+    overflowX: layout.overflowX,
+    overflowY: layout.overflowY,
+    panMinX: layout.panMinX,
+    panMaxX: layout.panMaxX,
+    panMinY: layout.panMinY,
+    panMaxY: layout.panMaxY,
+    direction,
+  });
+  panBoundsRef.current = {
+    isPannable: layout.isPannable,
+    overflowX: layout.overflowX,
+    overflowY: layout.overflowY,
+    panMinX: layout.panMinX,
+    panMaxX: layout.panMaxX,
+    panMinY: layout.panMinY,
+    panMaxY: layout.panMaxY,
+    direction,
+  };
 
   useEffect(() => {
     if (!layout.isPannable && (pan.x !== 0 || pan.y !== 0)) {
@@ -196,16 +218,22 @@ export function MissionDockGraph({ objective, direction, controls, language, act
       if (!bounds.isPannable) return;
       let dx = event.deltaX;
       let dy = event.deltaY;
-      // 가로 전용 넘침에서 세로 마우스 휠을 굴리면 가로 팬으로 자연스럽게 연결한다.
-      if (bounds.direction === "horizontal" && bounds.overflowX > 2 && bounds.overflowY <= 2 && Math.abs(dy) > Math.abs(dx)) {
+      const canPanX = bounds.overflowX > 2;
+      const canPanY = bounds.overflowY > 2;
+      // 가로 전용 넘침이거나 Shift+휠일 때는 세로 마우스 휠을 가로 팬으로 연결한다.
+      if (canPanX && ((!canPanY && bounds.direction === "horizontal") || event.shiftKey) && Math.abs(dy) > Math.abs(dx)) {
         dx = dy;
         dy = 0;
       }
       if (dx === 0 && dy === 0) return;
       event.preventDefault();
       setPan((current) => {
-        const nextX = bounds.overflowX > 2 ? clamp(current.x - dx, -bounds.overflowX, bounds.overflowX) : 0;
-        const nextY = bounds.overflowY > 2 ? clamp(current.y - dy, -bounds.overflowY, bounds.overflowY) : 0;
+        let nextX = canPanX ? clamp(current.x - dx, bounds.panMinX, bounds.panMaxX) : 0;
+        let nextY = canPanY ? clamp(current.y - dy, bounds.panMinY, bounds.panMaxY) : 0;
+        // 가로 다분기 그래프에서 세로가 먼저 끝에 닿으면 남은 세로 휠을 가로 팬으로 이어 준다.
+        if (bounds.direction === "horizontal" && canPanX && canPanY && dx === 0 && dy !== 0 && nextY === current.y) {
+          nextX = clamp(current.x - dy, bounds.panMinX, bounds.panMaxX);
+        }
         return nextX === current.x && nextY === current.y ? current : { x: nextX, y: nextY };
       });
     };
@@ -464,9 +492,10 @@ export function MissionDockGraph({ objective, direction, controls, language, act
     trackPan(event, el, {
       onStart: () => setIsPanning(true),
       onMove: (move) => {
+        const bounds = panBoundsRef.current;
         setPan({
-          x: clamp(startPanX + (move.clientX - x0), -layout.overflowX, layout.overflowX),
-          y: clamp(startPanY + (move.clientY - y0), -layout.overflowY, layout.overflowY),
+          x: bounds.overflowX > 2 ? clamp(startPanX + (move.clientX - x0), bounds.panMinX, bounds.panMaxX) : 0,
+          y: bounds.overflowY > 2 ? clamp(startPanY + (move.clientY - y0), bounds.panMinY, bounds.panMaxY) : 0,
         });
       },
       onEnd: () => setIsPanning(false),
@@ -537,6 +566,8 @@ export function MissionDockGraph({ objective, direction, controls, language, act
         }
       : undefined;
 
+    const isActive = !isExiting && activeMissionId === mission.id;
+
     return (
       <button
         key={mission.id}
@@ -548,15 +579,42 @@ export function MissionDockGraph({ objective, direction, controls, language, act
         data-mission-id={mission.id}
         data-mission-index={index}
         data-mission-state={state}
+        data-active={isActive ? "true" : undefined}
         data-exiting={isExiting ? "true" : undefined}
         aria-hidden={isExiting ? "true" : undefined}
+        aria-current={isActive ? "true" : undefined}
         tabIndex={isExiting ? -1 : undefined}
-        className={`objectives-mission-dock-node is-${state}`}
+        className={`objectives-mission-dock-node is-${state}${isActive ? " is-active" : ""}`}
         style={inlineStyle}
         aria-label={t("objectives.graph.dock.nodeAria", { index, title, owner: ownerName, state: stateLabel })}
         title={`${index}. ${title} — ${subText}`}
         onClick={(event) => {
           if (isExiting) return;
+          // 가로·세로 팬으로 일부가 걸친 노드를 눌렀을 때 도크 안에서도 온전히 보이도록 끌어온다.
+          const box = layout.nodes.get(mission.id);
+          if (box && layout.isPannable) {
+            const margin = 16;
+            const nodeLeft = box.x;
+            const nodeRight = box.x + box.w * box.scale;
+            const nodeTop = box.y;
+            const nodeBottom = box.y + box.h * box.scale;
+            let deltaX = 0;
+            let deltaY = 0;
+            if (layout.overflowX > 2) {
+              if (nodeLeft < margin) deltaX = margin - nodeLeft;
+              else if (nodeRight > viewport.width - margin) deltaX = viewport.width - margin - nodeRight;
+            }
+            if (layout.overflowY > 2) {
+              if (nodeTop < margin) deltaY = margin - nodeTop;
+              else if (nodeBottom > viewport.height - margin) deltaY = viewport.height - margin - nodeBottom;
+            }
+            if (deltaX !== 0 || deltaY !== 0) {
+              setPan({
+                x: layout.overflowX > 2 ? clamp(layout.panX + deltaX, layout.panMinX, layout.panMaxX) : 0,
+                y: layout.overflowY > 2 ? clamp(layout.panY + deltaY, layout.panMinY, layout.panMaxY) : 0,
+              });
+            }
+          }
           openObjectivePopup(objective.id, "crew", mission.id, event.currentTarget);
         }}
       >
@@ -589,6 +647,9 @@ export function MissionDockGraph({ objective, direction, controls, language, act
       ? t("objectives.graph.dock.emptyDone")
       : t("objectives.graph.dock.empty");
 
+  const fadeStart = layout.overflowX > 2 && layout.panX < layout.panMaxX - 1;
+  const fadeEnd = layout.overflowX > 2 && layout.panX > layout.panMinX + 1;
+
   return (
     <section
       className="objectives-mission-dock"
@@ -615,7 +676,11 @@ export function MissionDockGraph({ objective, direction, controls, language, act
         onPointerDown={handleCanvasPointerDown}
         onDoubleClick={handleCanvasDoubleClick}
       >
-        <div className="objectives-mission-dock-stage">
+        <div
+          className="objectives-mission-dock-stage"
+          data-fade-start={fadeStart ? "true" : undefined}
+          data-fade-end={fadeEnd ? "true" : undefined}
+        >
           <svg className="objectives-mission-dock-svg" aria-hidden="true">
             {layout.edges.map((edge) => {
               const curve = settledCurves.get(edge.id);

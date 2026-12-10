@@ -37,7 +37,7 @@ interface AxisBounds {
 }
 
 const DEFAULTS: MissionDockPrefs = {
-  direction: "vertical",
+  direction: "horizontal",
   verticalWidth: 344,
   horizontalHeight: 196,
 };
