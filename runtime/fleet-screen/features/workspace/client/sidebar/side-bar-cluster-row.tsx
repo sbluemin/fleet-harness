@@ -201,7 +201,7 @@ interface SideBarClusterRowProps {
 
 export type CompactObjectiveTone = "done" | "review" | "stalled" | "awaiting" | "running" | "unseen" | "idle";
 
-/** 컴팩트 목표 행 상태 칩의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·활동·새 답·대기 순으로 정한다. */
+/** 컴팩트 목표 행 상태 칩의 시그니처 상태 톤 — 완료·검토·정체·사람 차례·시작 전·입력 대기·새 답·진행 순으로 정한다. */
 export function compactObjectiveTone(
   row: Pick<ObjectiveClusterRow, "notes" | "personTurnAt"> | null | undefined,
   state: ObjectiveClusterRowGlyph | ObjectiveMarkVisual,
@@ -210,10 +210,10 @@ export function compactObjectiveTone(
   if (state === "review") return "review";
   if (row?.notes?.some((note) => note.kind === "stalled")) return "stalled";
   if (row?.personTurnAt !== undefined) return "awaiting";
-  if (state === "running") return "running";
+  if (state === "fresh") return "idle";
   if (state === "awaiting") return "awaiting";
   if (state === "unseen") return "unseen";
-  return "idle";
+  return "running";
 }
 
 export const COMPACT_STATUS_CHIP_KEY = {
@@ -222,7 +222,7 @@ export const COMPACT_STATUS_CHIP_KEY = {
   stalled: "commanderTab.chip.stalled",
   awaiting: "commanderTab.chip.awaiting",
   running: "commanderTab.chip.running",
-  unseen: "commanderTab.chip.idle",
+  unseen: "commanderTab.chip.running",
   idle: "commanderTab.chip.idle",
 } as const satisfies Record<CompactObjectiveTone, string>;
 

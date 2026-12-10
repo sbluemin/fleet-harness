@@ -116,15 +116,44 @@ describe("compact objective sidebar row", () => {
     expect(aria).toContain("정체");
   });
 
-  it("does not ask for a reply just because an incoming answer is unread", () => {
-    const props = {
-      compactObjective: true, selected: false, onFocus: vi.fn(),
+  it("aligns active, unseen, and fresh compact chips with board status without asking for a reply on unread", () => {
+    const base = { compactObjective: true, selected: false, onFocus: vi.fn() } as const;
+    const unread = renderRow({
+      ...base,
+      item: buildRowItem(),
       presentation: { state: "unseen", avatar: null, activity: null, toolUse: null },
-    } as const;
-    const unread = renderRow({ ...props, item: buildRowItem() });
-    expect(unread.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("대기");
+    });
+    const unreadChip = unread.querySelector(".side-bar-cluster-row-status-chip");
+    expect(unreadChip?.textContent).toBe("진행");
+    expect(unreadChip?.getAttribute("title")).toContain("새 답");
     expect(unread.querySelector(".side-bar-cluster-row-main")?.getAttribute("aria-label")).toContain("새 답");
-    const asked = renderRow({ ...props, item: buildRowItem({ row: { personTurnAt: 1 } }) });
+
+    const resting = renderRow({
+      ...base,
+      item: buildRowItem(),
+      presentation: { state: "idle", avatar: null, activity: null, toolUse: null },
+    });
+    expect(resting.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("진행");
+
+    const ended = renderRow({
+      ...base,
+      item: buildRowItem(),
+      presentation: { state: "ended", avatar: null, activity: null, toolUse: null },
+    });
+    expect(ended.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("진행");
+
+    const fresh = renderRow({
+      ...base,
+      item: buildRowItem({ row: { glyph: "fresh" } }),
+      presentation: { state: "fresh", avatar: null, activity: null, toolUse: null },
+    });
+    expect(fresh.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("대기");
+
+    const asked = renderRow({
+      ...base,
+      item: buildRowItem({ row: { personTurnAt: 1 } }),
+      presentation: { state: "unseen", avatar: null, activity: null, toolUse: null },
+    });
     expect(asked.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("응답");
   });
 });

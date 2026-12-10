@@ -1875,7 +1875,11 @@ function buildSwitcherObjectives(
         const isWorking = signal.hasActiveObjective;
         const badge = objectiveBadgeMeta(obj, strings);
         const mark: "awaiting" | "running" | "idle" = needsAttention ? "awaiting" : isWorking ? "running" : "idle";
-        const rowGlyph = obj.awaitingReview || obj.awaitingHandoff ? "review" : mark;
+        const rowGlyph = obj.awaitingReview || obj.awaitingHandoff
+          ? "review"
+          : !obj.commander?.started && !obj.hasSession && !obj.commenced
+            ? "fresh"
+            : mark;
         const tone = compactObjectiveTone(
           needsAttention ? { personTurnAt: obj.boardUpdatedAt ?? obj.createdAt } : null,
           rowGlyph,
