@@ -110,7 +110,21 @@ export interface AgentChatTranscriptProps {
 export type AgentConversationEntry =
   | GroupTimelineEntry
   /** A quiet centre line that is not anyone's speech — a session change or a failure notice. */
-  | { readonly kind: "note"; readonly id: string; readonly at: number | null; readonly text: string; readonly tone?: "warn" };
+  | { readonly kind: "note"; readonly id: string; readonly at: number | null; readonly text: string; readonly tone?: "warn" }
+  /** A one-line decision alert in Commodore main chat that jumps to the objective panel. */
+  | {
+      readonly kind: "objective-alert";
+      readonly id: string;
+      readonly at: number | null;
+      readonly objectiveId: string;
+      readonly objectiveIds?: readonly string[];
+      readonly badge: string;
+      readonly title: string;
+      readonly summary: string;
+      readonly actionLabel: string;
+      readonly seen?: boolean;
+      readonly onOpen?: () => void;
+    };
 
 export interface AgentConversationProps {
   readonly entries: readonly AgentConversationEntry[];

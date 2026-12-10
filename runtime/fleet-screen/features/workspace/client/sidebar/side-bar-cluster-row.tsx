@@ -197,6 +197,10 @@ interface SideBarClusterRowProps {
    * 기본값은 false이며, 사령관 행(`row.commodore`)에는 적용하지 않는다.
    */
   readonly compactObjective?: boolean;
+  /** 인라인 아코디언(사령관 목표 패널)으로 쓸 때의 펼침 상태(`aria-expanded`). */
+  readonly expanded?: boolean;
+  /** 우측 aside 끝에 덧붙이는 안 읽음 배지·점. */
+  readonly trailing?: ReactNode;
 }
 
 export type CompactObjectiveTone = "done" | "review" | "stalled" | "awaiting" | "running" | "unseen" | "idle";
@@ -290,7 +294,7 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   return { state, label, personNote, conversationLine };
 }
 
-export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, popups, rowGlyphs, presentation, compactObjective = false }: SideBarClusterRowProps) {
+export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, popups, rowGlyphs, presentation, compactObjective = false, expanded, trailing }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
   const { layout, row, anchor } = item;
@@ -468,6 +472,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       type="button"
       className="side-bar-cluster-row-main"
       aria-current={active ? "true" : undefined}
+      aria-expanded={expanded}
       aria-haspopup={onContextMenu ? "menu" : undefined}
       aria-label={[
         layout.cluster.title,
@@ -540,7 +545,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       {!compact && hasProgressButton ? <div className="workspace-cluster-row-body">{mainButton}{statusLine}</div> : mainButton}
       {/* 표식이 토글이면 칸 안에 버튼이 서므로 칸 전체를 숨기지 않는다 — 장식인 표식만 숨긴다.
           행 글리프(우측 카드)·컴팩트 임무 단추가 있으면 그 안에 초점 자리가 있으므로 칸을 숨기지 않는다. */}
-      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || computerOperators.length > 0 || (compact && hasProgressButton) ? {} : { "aria-hidden": true })}>
+      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || trailing || computerOperators.length > 0 || (compact && hasProgressButton) ? {} : { "aria-hidden": true })}>
         {/* rowGlyphs는 :hover/:focus-within에서 display:none→inline-flex로 폭이 늘어난다. 링·개별 중지 버튼을 뒤에 두어야 클릭 중 가로 이동하지 않는다. */}
         {rowGlyphs}
         {compactProgress}
@@ -549,6 +554,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
           return <ComputerUseStopButton key={operator.id} operatorId={operator.id} target={target} {...(computerOperators.length > 1 ? { prefix: target } : {})} />;
         })}
         {row.mark ? (row.mark.toggle ? <ClusterRowMarkToggle mark={row.mark} toggle={row.mark.toggle} /> : <ClusterRowMark mark={row.mark} />) : null}
+        {trailing}
       </span>
     </li>
   );

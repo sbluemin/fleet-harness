@@ -4,6 +4,7 @@ import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/sh
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
 import type { AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import { useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import { useConversationDockHeight } from "../../workspace/client/conversation/conversation-dock-height.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 
@@ -19,6 +20,12 @@ import {
   commodoreConversationTarget,
   errorWord,
 } from "./commodore-chat.js";
+import {
+  OBJECTIVE_PANEL_DRAWER_PX,
+  openObjectiveInPanel,
+  useObjectivePanelState,
+} from "./commodore-objective-panel-store.js";
+import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
@@ -80,6 +87,8 @@ export interface CommodoreChatPaneProps {
   readonly composerSettings?: boolean | undefined;
   /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 더 월드 서랍·컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
   readonly chatWidth?: CommodoreChatWidth | undefined;
+  /** 메인 Console 데스크톱 사령관 대화에서 깨움·목표 패널 입력 턴을 오른쪽 목표 패널로 분리한다. */
+  readonly separateObjectives?: boolean | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
   readonly Conversation?: ReturnType<typeof commodoreConversationRenderer> | undefined;
   readonly Ledger?: ReturnType<typeof commodoreLedgerRenderer> | undefined;
@@ -117,6 +126,7 @@ export function CommodoreChatPane({
   composerTopEntries = false,
   composerSettings = false,
   chatWidth,
+  separateObjectives = false,
   Conversation: conversationOverride,
   Ledger: ledgerOverride,
   ledgerOpen: controlledLedgerOpen,
@@ -174,6 +184,19 @@ export function CommodoreChatPane({
     if (transcriptNeeded(commodoreId)) void loadTranscript(commodoreId);
   }, [autoLoad, commodoreId]);
 
+  const desktop = useViewMode().effective !== "mobile";
+  const areaWidth = useConsoleAreaRect().width;
+  const isDrawerViewport = areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX;
+  const panelState = useObjectivePanelState(commodoreId);
+  const splitActive = separateObjectives && desktop && !readOnly;
+  const handleOpenAlert = useCallback((objectiveId: string, maxSeq: number) => {
+    openObjectiveInPanel(commodoreId, objectiveId, {
+      isDrawerViewport,
+      highlight: true,
+      readSeq: maxSeq,
+    });
+  }, [commodoreId, isDrawerViewport]);
+
   const run = view?.run;
   const turning = run?.phase === "turn";
   const Conversation = conversationOverride ?? commodoreConversationRenderer();
@@ -181,21 +204,45 @@ export function CommodoreChatPane({
   const speakerSection = useCommodoreSpeakerSection(commodoreId);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
+  const splitProjection = useMemo(
+    () => (splitActive
+      ? projectCommodoreObjectiveSplit({
+          t,
+          commodoreId,
+          entries,
+          live,
+          objectives: board.objectives,
+          asks: view?.state.asks,
+          finished: index.finished,
+          name: title,
+          clearedAt: consultationCutoff,
+          runTurn: run?.turn,
+          readWatermarks: panelState.readWatermarks,
+          onOpenAlert: handleOpenAlert,
+        })
+      : null),
+    [splitActive, t, commodoreId, entries, live, board.objectives, view?.state.asks, index.finished, title, consultationCutoff, run?.turn, panelState.readWatermarks, handleOpenAlert],
+  );
   const confirmed = useMemo(
-    () => commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff),
-    [t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
+    () => (splitProjection
+      ? splitProjection.mainEntries
+      : commodoreConversationEntries(t, commodoreId, entries, [], board.objectives, view?.state.asks, index.finished, title, consultationCutoff)),
+    [splitProjection, t, commodoreId, entries, board.objectives, view?.state.asks, index.finished, title, consultationCutoff],
   );
   const items = useMemo(
-    () => commodoreConversationLiveEntries(t, entries, live, confirmed, title, commodoreId),
-    [t, entries, live, confirmed, title, commodoreId],
+    () => (splitProjection
+      ? splitProjection.mainEntries
+      : commodoreConversationLiveEntries(t, entries, live, confirmed, title, commodoreId)),
+    [splitProjection, t, entries, live, confirmed, title, commodoreId],
   );
   const speaker = useMemo<ConversationSpeaker>(() => ({ kind: "commodore", name: title, commodoreId }), [title, commodoreId]);
+  const mainTurning = turning && (splitProjection ? splitProjection.mainWorking : true);
   const participants = useMemo<readonly ConversationParticipant[]>(
-    () => commodoreParticipants(speaker, turning, confirmed),
-    [speaker, turning, confirmed],
+    () => commodoreParticipants(speaker, mainTurning, confirmed),
+    [speaker, mainTurning, confirmed],
   );
-  const working = useMemo<readonly ConversationSpeaker[]>(() => (turning ? [speaker] : []), [speaker, turning]);
-  const activity = useCommodoreMongleActivity(turning ? commodoreId : null);
+  const working = useMemo<readonly ConversationSpeaker[]>(() => (mainTurning ? [speaker] : []), [speaker, mainTurning]);
+  const activity = useCommodoreMongleActivity(mainTurning ? commodoreId : null);
   const references = useCommodoreReferenceHost(t, commodoreId);
   const dockRef = useRef<HTMLElement | null>(null);
   useConversationDockHeight(dockRef);
@@ -295,7 +342,6 @@ export function CommodoreChatPane({
 
   // 데스크톱 대화 — 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
   // 폰은 지금 배치(입력창 위 줄의 설정 칩, 독 흐름의 결정 줄)를 그대로 쓴다.
-  const desktop = useViewMode().effective !== "mobile";
   const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, compactOpen: desktop, onEnded: fail });
   const dock = readOnly ? null : decision;
   const decisionShell = desktop && Conversation !== undefined && Conversation !== null;

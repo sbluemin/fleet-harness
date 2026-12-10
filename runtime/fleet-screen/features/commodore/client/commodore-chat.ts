@@ -264,15 +264,8 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         }
         break;
       case "tool": {
-        if (!entry.action || entry.ok === false) break;
-        // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
-        if (entry.action === "consult_answer") break;
-        const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
-        const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
-        out.push({ kind: "board-action", id: `c${entry.seq}`, at: entry.at, speaker: commodore, objectiveId: target.id ?? "",
-          action: actionWord(t, entry.action), actionKey: entry.action, target,
-          ...(targetState ? { targetState } : {}),
-          text: actionReason(theaterId, index, entry) ?? "" });
+        const boardAction = commodoreBoardActionFromTool(t, theaterId, index, commodore, entry);
+        if (boardAction) out.push(boardAction);
         break;
       }
       case "result":
@@ -676,8 +669,38 @@ function describeTurn(t: T, bucket: readonly AgentChatTranscriptEntry[], ordinal
   };
 }
 
-/** 답의 첫 줄. 접힌 줄은 이 한 줄만 보여주고, 마크다운 기호는 읽기에 방해되므로 걷는다. */
-function plainFirstLine(text: string): string {
+export function commodoreBoardActionFromTool(
+  t: T,
+  theaterId: string,
+  index: CommodoreObjectiveIndex,
+  commodore: ConversationSpeaker,
+  entry: Extract<CommodoreTranscriptEntry, { kind: "tool" }>,
+): Extract<AgentConversationEntry, { kind: "board-action" }> | null {
+  if (!entry.action || entry.ok === false) return null;
+  // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
+  if (entry.action === "consult_answer") return null;
+  const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
+  const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
+  return {
+    kind: "board-action",
+    id: `c${entry.seq}`,
+    at: entry.at,
+    speaker: commodore,
+    objectiveId: target.id ?? "",
+    action: actionWord(t, entry.action),
+    actionKey: entry.action,
+    target,
+    ...(targetState ? { targetState } : {}),
+    text: actionReason(theaterId, index, entry) ?? "",
+  };
+}
+
+export function isCreatedCommodoreTool(tool: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): boolean {
+  return createdCommodoreTarget(tool) !== undefined;
+}
+
+/** 답의 첫 줄. 접힌 줄·메인 1줄 알림 요약에서 마크다운 기호를 걷고 한 줄만 뽑는다. */
+export function plainFirstLine(text: string): string {
   const line = text.split(/\r?\n/).map((part) => part.trim()).find((part) => part.length > 0) ?? "";
   return line
     .replace(/^#{1,6}\s+/, "")
@@ -752,7 +775,7 @@ function questionLine(t: T, question: AskEntry["questions"][number], n: number):
 
 const answerWords = (answer: AnsweredEntry["answers"][number]): string => [answer.selected.join(" · "), answer.text.trim()].filter(Boolean).join(" — ");
 
-function askMarkdown(t: T, entry: AskEntry, asks: readonly CommodoreAsk[] | undefined): string {
+export function askMarkdown(t: T, entry: AskEntry, asks: readonly CommodoreAsk[] | undefined): string {
   const head = [`**${t("commodore.board.ask.logged")}**`, entry.objective?.title, askStatusWord(t, entry.askId, asks)].filter(Boolean).join(" · ");
   const lines = entry.questions.map((question, index) => `- ${questionLine(t, question, entry.questions.length > 1 ? index + 1 : 0)}`);
   return [head, `> ${entry.reason.replaceAll("\n", "\n> ")}`, ...lines].join("\n\n");
@@ -762,7 +785,7 @@ function askMarkdown(t: T, entry: AskEntry, asks: readonly CommodoreAsk[] | unde
  * 사람의 답 — 질문은 사령관 쪽 줄(물음)에 이미 서 있으므로 사람의 말풍선에는 고른 답과 쓴 말만 둔다. 지휘관 원장이 사람의 말과
  * 지휘관의 말을 양쪽으로 가르는 것과 같다. 질문이 여럿이면 물음의 번호를 그대로 붙인다.
  */
-function answeredText(entry: AnsweredEntry): string {
+export function answeredText(entry: AnsweredEntry): string {
   const many = entry.answers.length > 1;
   return entry.answers.map((answer, index) => `${many ? `${index + 1}. ` : ""}${answerWords(answer) || "—"}`).join("\n");
 }

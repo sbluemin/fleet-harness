@@ -1251,6 +1251,55 @@ describe("commodore theater state", () => {
     expect(reopened.transcriptAppend("t1", { kind: "result", outcome: "ok", costUsd: 0.2 }).seq).toBe(6);
     expect((await h.route("commodore/retry", { commodoreId: "t1" }))).toMatchObject({ status: 409, value: { error: "commodore_not_retrying" } });
   });
+
+  it("validates threadObjectiveId ownership on commodore/message and aligns transcriptRead pages to opening wake boundaries", async () => {
+    const h = harness();
+    const hooks: CommodoreRouteHooks = {
+      acceptsMessage: () => true,
+      run: () => ({ phase: "idle" }),
+      objective: (id) => id === "missing" ? null : { id, commodoreId: id === "foreign" ? "t2" : "t1", title: `Title ${id}`, ...(id === "gone" ? { removed: { at: 1 } } : {}) },
+    };
+    expect((await h.route("commodore/message", { commodoreId: "t1", threadObjectiveId: "missing", text: "nope" }, hooks)).value).toMatchObject({ error: "unknown_objective" });
+    expect((await h.route("commodore/message", { commodoreId: "t1", threadObjectiveId: "gone", text: "nope" }, hooks)).value).toMatchObject({ error: "unknown_objective" });
+    expect((await h.route("commodore/message", { commodoreId: "t1", threadObjectiveId: "foreign", text: "nope" }, hooks)).value).toMatchObject({ error: "objective_owner_mismatch" });
+    expect(h.store.transcriptRead("t1").entries).toHaveLength(0);
+
+    const posted = await h.route("commodore/message", { commodoreId: "t1", threadObjectiveId: "o1", text: "Keep retry cap at 3." }, hooks);
+    expect(posted.status).toBe(200);
+    expect(posted.value.entry).toMatchObject({ seq: 1, kind: "message", text: "Keep retry cap at 3.", threadObjectiveId: "o1" });
+    expect(posted.value.entry).not.toHaveProperty("objective");
+    expect(posted.value.entry).not.toHaveProperty("references");
+
+    // 턴 경계 정렬: 페이지 절단이 턴 중간(`wake`~`result` 사이)에 걸리면 직전 여는 `wake`·`wake-scope`까지 포함하고 `hasMore`를 조정한다.
+    h.store.transcriptAppend("t1", { kind: "wake", turnId: "t_1", source: "wake", threadObjectiveId: "o1", reasons: ["review:1"] }); // seq 2
+    h.store.transcriptAppend("t1", { kind: "wake-scope", turnId: "t_1", source: "wake", threadObjectiveId: "o1", woke: [{ id: "o1", codes: ["review"] }] }); // seq 3
+    h.store.transcriptAppend("t1", { kind: "tool", turnId: "t_1", source: "wake", threadObjectiveId: "o1", name: "console_objectives", action: "steer", objectiveId: "o1", ok: true }); // seq 4
+    h.store.transcriptAppend("t1", { kind: "text", turnId: "t_1", source: "wake", threadObjectiveId: "o1", text: "Turn 1 reply" }); // seq 5
+    h.store.transcriptAppend("t1", { kind: "result", turnId: "t_1", source: "wake", threadObjectiveId: "o1", outcome: "ok" }); // seq 6
+    h.store.transcriptAppend("t1", { kind: "wake", turnId: "t_2", source: "wake", threadObjectiveId: "o2", reasons: ["settled:1"] }); // seq 7
+    h.store.transcriptAppend("t1", { kind: "wake-scope", turnId: "t_2", source: "wake", threadObjectiveId: "o2", woke: [{ id: "o2", codes: ["settled"] }] }); // seq 8
+    h.store.transcriptAppend("t1", { kind: "text", turnId: "t_2", source: "wake", threadObjectiveId: "o2", text: "Turn 2 reply" }); // seq 9
+    h.store.transcriptAppend("t1", { kind: "result", turnId: "t_2", source: "wake", threadObjectiveId: "o2", outcome: "ok" }); // seq 10
+
+    const latest = h.store.transcriptRead("t1", { limit: 2 });
+    expect(latest.entries.map((entry) => entry.seq)).toEqual([7, 8, 9, 10]);
+    expect(latest.hasMore).toBe(true);
+
+    // 이전 페이지도 `before: 7, limit: 2`가 턴 1 중간을 자르므로 seq 2(`wake`)·3(`wake-scope`)까지 포함하고 seq 1이 남아 `hasMore: true`다.
+    const middle = h.store.transcriptRead("t1", { limit: 2, before: latest.entries[0]!.seq });
+    expect(middle.entries.map((entry) => entry.seq)).toEqual([2, 3, 4, 5, 6]);
+    expect(middle.hasMore).toBe(true);
+
+    const oldest = h.store.transcriptRead("t1", { limit: 2, before: middle.entries[0]!.seq });
+    expect(oldest.entries.map((entry) => entry.seq)).toEqual([1]);
+    expect(oldest.hasMore).toBe(false);
+
+    // 재오픈(JSONL 라운드트립) 시 새 선택 필드가 손실 없이 복원된다.
+    const reopened = createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined });
+    const roundtripped = reopened.transcriptRead("t1", { limit: 20 }).entries;
+    expect(roundtripped[0]).toMatchObject({ kind: "message", threadObjectiveId: "o1" });
+    expect(roundtripped[4]).toMatchObject({ kind: "text", turnId: "t_1", source: "wake", threadObjectiveId: "o1" });
+  });
   it("contains message previews and bounds copies by retained bytes and transcript history", async () => {
     const png = Buffer.from("iVBORw0KGgo=", "base64");
     const h = harness(undefined, png.byteLength * 2);
@@ -3101,7 +3150,7 @@ describe("commodore supervisor", () => {
       expect(createCommodore).toHaveBeenCalledTimes(1);
       sessions[0]!.emit({ kind: "tool-end", id: "create-browser", isError: false });
       const createdEntry = h.store.transcriptRead("t1").entries.at(-1)!;
-      expect(createdEntry).toEqual({ seq: expect.any(Number), at: expect.any(Number), kind: "tool", name: "commodores", ok: true, action: "create", commodoreId: "new", alias: "Browser" });
+      expect(createdEntry).toEqual({ seq: expect.any(Number), at: expect.any(Number), turnId: expect.any(String), source: "mixed", kind: "tool", name: "commodores", ok: true, action: "create", commodoreId: "new", alias: "Browser" });
       // 집히지 못한 말은 대기열로 돌아와 다음 턴에 실린다 — 잃지 않는다.
       const unread = h.store.transcriptAppend("t1", { kind: "message", text: "And check the roster." });
       sessions[0]!.emit({ kind: "input-cancelled", id: `m${unread.seq}` });
@@ -4238,6 +4287,167 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
       expect(sessions).toHaveLength(5);
       expect(sessions[4]!.options.systemPrompt).not.toContain("# Description");
+    } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+
+  it("records turnId, source and threadObjectiveId across wake, objective-panel, mixed and steered turns and live events", async () => {
+    vi.useFakeTimers();
+    const h = harness();
+    const events: CommodoreEvent[] = [];
+    const objectives = [
+      { id: "o1", commodoreId: "t1", title: "Retry policy" },
+      { id: "o2", commodoreId: "t1", title: "Link audit" },
+    ];
+    let sink: { wake: (code: "review" | "settled", input?: { count?: number; objectiveId?: string; detail?: string }) => void } | null = null;
+    let currentScope: { woke: { id: string; codes: string[] }[] } | null = null;
+
+    type ManualSession = {
+      readonly sent: string[];
+      readonly steered: { readonly text: string; readonly id: string }[];
+      readonly options: AgentSessionOptions;
+      emit(event: AgentEvent): void;
+      finish(): void;
+    };
+    const sessions: ManualSession[] = [];
+    const agent: AgentHost = {
+      createSession: async (options) => {
+        let resolveTurn: (() => void) | null = null;
+        const handle: ManualSession = {
+          sent: [],
+          steered: [],
+          options,
+          emit: (event) => { options.onEvent?.(event); },
+          finish: () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); resolveTurn?.(); resolveTurn = null; },
+        };
+        sessions.push(handle);
+        return {
+          send: async (input) => {
+            handle.sent.push(typeof input === "string" ? input : input.filter((block) => block.type === "text").map((block) => block.text).join("\n"));
+            await new Promise<void>((resolve) => { resolveTurn = resolve; });
+          },
+          steer: (input, id) => {
+            handle.steered.push({ text: typeof input === "string" ? input : "", id });
+            return true;
+          },
+          cancel: () => { options.onEvent?.({ kind: "cancelled" }); resolveTurn?.(); resolveTurn = null; },
+          dispose: async () => { resolveTurn?.(); resolveTurn = null; },
+        };
+      },
+    };
+    const supervisor = createHostSupervisor({
+      store: h.store,
+      agent,
+      theaterIds: () => ["t1"],
+      cwd: () => h.objectivesDir,
+      theater: () => ({ label: "T1", root: h.objectivesDir }),
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+      board: () => ({
+        tools: () => [],
+        watch: (_id, wakeSink) => {
+          sink = wakeSink;
+          return {
+            recount: () => new Map([["review", currentScope?.woke.length ?? 0]]),
+            scope: () => currentScope,
+            empty: () => false,
+            brief: () => null,
+            attribute: (tool) => tool,
+            dispose: () => undefined,
+          };
+        },
+        objective: (_commodoreId, id) => objectives.find((entry) => entry.id === id) ?? null,
+      }),
+      emit: (event) => { events.push(event); },
+    });
+
+    try {
+      h.store.read("t1");
+      supervisor.sync("started");
+
+      // 1. 감시자 단일 목표 깨움 턴: source="wake", threadObjectiveId="o1", ask·tool·text·result·live·run.turn 일치
+      currentScope = { woke: [{ id: "o1", codes: ["review"] }] };
+      sink!.wake("review", { count: 1, objectiveId: "o1", detail: "review" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions).toHaveLength(1);
+      const runWake = supervisor.status("t1");
+      expect(runWake?.phase).toBe("turn");
+      expect(runWake?.turn).toEqual({ turnId: expect.any(String), source: "wake", threadObjectiveId: "o1", objectiveIds: ["o1"] });
+      const wakeTurnId = runWake!.turn!.turnId;
+
+      const askTool = sessions[0]!.options.tools!.custom![0]!.tools.find((tool) => tool.name === "ask")!;
+      const askResult = await askTool.execute({ action: "send", reason: "Need retry cap", objectiveId: "o1", questions: [{ header: "Retries", text: "Max retries?", options: [{ label: "3" }, { label: "5" }] }] }, { cwd: h.objectivesDir });
+      expect(askResult).not.toMatchObject({ isError: true });
+      sessions[0]!.emit({ kind: "text", text: "Review ready for o1." });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+
+      const liveWake = events.find((event) => event.op === "live" && event.live.kind === "text-delta");
+      expect(liveWake).toMatchObject({ op: "live", live: { kind: "text-delta", text: "Review ready for o1.", turnId: wakeTurnId, source: "wake", threadObjectiveId: "o1" } });
+      const wakeEntries = h.store.transcriptRead("t1").entries.filter((entry) => "turnId" in entry && entry.turnId === wakeTurnId);
+      expect(wakeEntries.map((entry) => entry.kind)).toEqual(["wake", "wake-scope", "ask", "text", "result"]);
+      for (const entry of wakeEntries) {
+        expect(entry).toMatchObject({ turnId: wakeTurnId, source: "wake", threadObjectiveId: "o1" });
+      }
+      expect(supervisor.status("t1")?.turn).toBeUndefined();
+
+      // 2. 목표 패널 입력 전용 턴: 프롬프트에 목표 id·제목·안내가 실리고 source="human", threadObjectiveId="o1"
+      currentScope = null;
+      events.length = 0;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Set cap to 3.", threadObjectiveId: "o1" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      expect(sessions[0]!.sent.at(-1)).toContain('Sent from the objective panel for this objective');
+      expect(sessions[0]!.sent.at(-1)).toContain('{"id":"o1","title":"Retry policy"}');
+      expect(sessions[0]!.sent.at(-1)).toContain("Set cap to 3.");
+      const panelTurnId = supervisor.status("t1")!.turn!.turnId;
+      expect(supervisor.status("t1")!.turn).toEqual({ turnId: panelTurnId, source: "human", threadObjectiveId: "o1", objectiveIds: ["o1"] });
+      sessions[0]!.emit({ kind: "text", text: "Updated cap to 3." });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      const panelEntries = h.store.transcriptRead("t1").entries.filter((entry) => "turnId" in entry && entry.turnId === panelTurnId);
+      expect(panelEntries.map((entry) => entry.kind)).toEqual(["wake", "text", "result"]);
+      for (const entry of panelEntries) {
+        expect(entry).toMatchObject({ turnId: panelTurnId, source: "human", threadObjectiveId: "o1" });
+      }
+
+      // 3. 깨움 턴 도중 메인 채팅 사람 메시지 steer 주입: 주입 전 텍스트는 wake/o1, 주입 후 텍스트·라이브·결과는 mixed(threadObjectiveId 해제)
+      currentScope = { woke: [{ id: "o1", codes: ["review"] }] };
+      events.length = 0;
+      sink!.wake("review", { count: 1, objectiveId: "o1", detail: "review2" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      const steerTurnId = supervisor.status("t1")!.turn!.turnId;
+      expect(supervisor.status("t1")!.turn).toEqual({ turnId: steerTurnId, source: "wake", threadObjectiveId: "o1", objectiveIds: ["o1"] });
+      sessions[0]!.emit({ kind: "text", text: "Before steer." });
+      const mainMsg = h.store.transcriptAppend("t1", { kind: "message", text: "Also summarize everything in main." });
+      sessions[0]!.emit({ kind: "input-started", id: `m${mainMsg.seq}` });
+      expect(supervisor.status("t1")!.turn).toEqual({ turnId: steerTurnId, source: "mixed", objectiveIds: ["o1"] });
+      sessions[0]!.emit({ kind: "text", text: "After steer for main." });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+
+      const steerTexts = h.store.transcriptRead("t1").entries.filter((entry): entry is Extract<CommodoreTranscriptEntry, { kind: "text" }> => entry.kind === "text" && entry.turnId === steerTurnId);
+      expect(steerTexts).toHaveLength(2);
+      expect(steerTexts[0]).toMatchObject({ text: "Before steer.", turnId: steerTurnId, source: "wake", threadObjectiveId: "o1" });
+      expect(steerTexts[1]).toMatchObject({ text: "After steer for main.", turnId: steerTurnId, source: "mixed" });
+      expect(steerTexts[1]).not.toHaveProperty("threadObjectiveId");
+      const steerResult = h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "result" && "turnId" in entry && entry.turnId === steerTurnId)!;
+      expect(steerResult).toMatchObject({ turnId: steerTurnId, source: "mixed" });
+      expect(steerResult).not.toHaveProperty("threadObjectiveId");
+      const postSteerLive = events.find((event) => event.op === "live" && event.live.kind === "text-delta" && event.live.text === "After steer for main.");
+      expect(postSteerLive).toMatchObject({ op: "live", live: { turnId: steerTurnId, source: "mixed" } });
+      expect(postSteerLive?.op === "live" && postSteerLive.live).not.toHaveProperty("threadObjectiveId");
+
+      // 4. 메인 채팅 사람 메시지 + 보드 깨움이 한 턴에 묶이면 source="mixed", threadObjectiveId 없음
+      currentScope = { woke: [{ id: "o2", codes: ["review"] }] };
+      h.store.transcriptAppend("t1", { kind: "message", text: "Quick check." });
+      sink!.wake("review", { count: 1, objectiveId: "o2", detail: "review-o2" });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      const mixedTurn = supervisor.status("t1")!.turn!;
+      expect(mixedTurn).toEqual({ turnId: expect.any(String), source: "mixed", objectiveIds: ["o2"] });
+      sessions[0]!.emit({ kind: "text", text: "Mixed reply." });
+      sessions[0]!.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      const mixedText = h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "text" && entry.turnId === mixedTurn.turnId)!;
+      expect(mixedText).toMatchObject({ turnId: mixedTurn.turnId, source: "mixed" });
+      expect(mixedText).not.toHaveProperty("threadObjectiveId");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });
 });

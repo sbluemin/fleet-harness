@@ -231,8 +231,15 @@ function ContextRail({ sessions, extras, control, settings, quota, hidden }: {
                 >
                   <ContextExtraChip
                     item={item}
-                    open={state.flyout === key}
-                    onToggle={() => setContextFlyout(state.flyout === key ? null : key)}
+                    open={item.onPress ? false : state.flyout === key}
+                    onToggle={() => {
+                      if (item.onPress) {
+                        setContextFlyout(null);
+                        item.onPress();
+                        return;
+                      }
+                      setContextFlyout(state.flyout === key ? null : key);
+                    }}
                     onHover={(hover) => { overId.current = hover ? key : overId.current === key ? null : overId.current; syncBubble(); }}
                     onFocusChange={(focused) => { focusId.current = focused ? key : focusId.current === key ? null : focusId.current; syncBubble(); }}
                   />
@@ -332,13 +339,17 @@ function ContextExtraChip({ item, open, onToggle, onHover, onFocusChange }: {
   readonly onHover: (hover: boolean) => void;
   readonly onFocusChange: (focused: boolean) => void;
 }) {
+  const isToggle = item.onPress !== undefined;
+  const pressed = isToggle ? item.pressed === true : undefined;
+  const badgeCount = item.badge !== undefined && item.badge > 0 ? item.badge : 0;
   return (
     <button
       type="button"
-      className="context-rail-chip is-extra"
+      className={`context-rail-chip is-extra${pressed ? " is-pressed" : ""}`}
       data-context-rail-keep
       data-edge-chip={item.id}
-      aria-expanded={open}
+      aria-expanded={isToggle ? undefined : open}
+      aria-pressed={pressed}
       aria-label={item.label}
       onClick={onToggle}
       onPointerEnter={() => onHover(true)}
@@ -346,7 +357,11 @@ function ContextExtraChip({ item, open, onToggle, onHover, onFocusChange }: {
       onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
       onBlur={() => onFocusChange(false)}
     >
-      {item.dot ? <span className="context-rail-extra-dot" aria-hidden="true" /> : null}
+      {badgeCount > 0 ? (
+        <span className="context-rail-extra-badge" aria-hidden="true">{badgeCount > 99 ? "99+" : badgeCount}</span>
+      ) : item.dot ? (
+        <span className="context-rail-extra-dot" aria-hidden="true" />
+      ) : null}
       <span className="context-rail-extra-icon" aria-hidden="true">{item.icon}</span>
       <span className="context-rail-extra-val">{item.value}</span>
     </button>

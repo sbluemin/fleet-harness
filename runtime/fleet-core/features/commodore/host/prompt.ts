@@ -124,13 +124,26 @@ export function messageNote(messages: readonly string[]): string {
 }
 
 /**
- * 사람의 메시지 한 건을 턴에 싣는 문면 — 그룹 대화의 '@사령관'이 가리킨 목표(`objective`)는 맥락 줄, 본문 속 지휘관 참조는 본문의 그
- * 자리를 `[@n]` 으로 바꾸고 앞에 n·id·제목 블록을 세운다. 상태·임무 같은 나머지는 사령관이 보드 도구로 읽는다. 제목은 사람이·사령관이
- * 쓴 글이라 JSON 문자열로 감싸 본문과 섞이지 않게 한다.
+ * 사람의 메시지 한 건을 턴에 싣는 문면 — 그룹 대화의 '@사령관'이 가리킨 목표(`objective`)나 목표 패널 입력(`threadObjective`/`threadObjectiveId`)은
+ * 맥락 줄로, 본문 속 지휘관 참조는 본문의 그 자리를 `[@n]` 으로 바꾸고 앞에 n·id·제목 블록을 세운다. 상태·임무 같은 나머지는 사령관이
+ * 보드 도구로 읽는다. 제목은 사람이·사령관이 쓴 글이라 JSON 문자열로 감싸 본문과 섞이지 않게 한다.
  */
-export function messagePromptText(entry: { readonly text: string; readonly objective?: { readonly id: string; readonly title: string }; readonly references?: readonly { readonly id: string; readonly title: string; readonly kind?: "commodore" }[] }): string {
+export function messagePromptText(entry: {
+  readonly text: string;
+  readonly objective?: { readonly id: string; readonly title: string };
+  readonly threadObjective?: { readonly id: string; readonly title?: string };
+  readonly threadObjectiveId?: string;
+  readonly references?: readonly { readonly id: string; readonly title: string; readonly kind?: "commodore" }[];
+}): string {
   const lines: string[] = [];
   if (entry.objective) lines.push(`Objective context: ${JSON.stringify(entry.objective)}`);
+  const threadObjective = entry.threadObjective ?? (entry.threadObjectiveId ? { id: entry.threadObjectiveId } : undefined);
+  if (threadObjective) {
+    const context = threadObjective.title !== undefined
+      ? { id: threadObjective.id, title: threadObjective.title }
+      : { id: threadObjective.id };
+    lines.push(`Sent from the objective panel for this objective (your reply will appear in this objective's panel; read it with your board tools): ${JSON.stringify(context)}`);
+  }
   const references = entry.references ?? [];
   let body = entry.text;
   if (references.length) {

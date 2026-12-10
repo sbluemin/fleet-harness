@@ -18,7 +18,7 @@ import { askAnswerLines, type CommodoreStore } from "./store.js";
 import type { CommodoreDescriptionProposals } from "./description-proposals.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { MEMORY_STALE_MS } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
-import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_ASK_REASON, MAX_DESCRIPTION, type CommodoreAsk, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { routineScheduleSchema } from "./schemas/types.js";
 
 /**
@@ -55,6 +55,8 @@ export interface CommodoreToolsOptions {
   readonly proposals?: CommodoreDescriptionProposals;
   /** 사령관 대화 턴 안에서 수동 메모리 정리를 다음 유휴 작업으로 예약한다. 없으면 거절한다. */
   readonly requestMemoryConsolidation?: () => MemoryConsolidationRequestResult;
+  /** 지금 도는 턴의 기원·목표 패널 귀속 메타 — `ask` 기록 줄에 싣는다. */
+  readonly turnMeta?: () => CommodoreTranscriptTurnMeta | undefined;
 }
 
 /** 같은 턴에 바로잡을 수 있게 거절 사유를 돌려준다 — TaskforceStoreError의 details가 힌트를 싣는다. */
@@ -266,7 +268,8 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
         if (call.action === "send") {
           const objective = call.objectiveId ? options.objective?.(call.objectiveId) ?? null : null;
           if (call.objectiveId && !objective) throw new Error("unknown_objective");
-          const { ask: created, reused } = options.store.askAdd(options.commodoreId, { questions: call.questions, reason: call.reason, objective: objective ? { id: objective.id, title: objective.title } : null });
+          const turnMeta = options.turnMeta?.();
+          const { ask: created, reused } = options.store.askAdd(options.commodoreId, { questions: call.questions, reason: call.reason, objective: objective ? { id: objective.id, title: objective.title } : null, ...(turnMeta ? { turnMeta } : {}) });
           return text({ askId: created.id, reused, open: openCount() });
         }
         if (call.action === "withdraw") {

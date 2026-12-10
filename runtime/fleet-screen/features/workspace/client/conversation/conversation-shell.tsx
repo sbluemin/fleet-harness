@@ -598,7 +598,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
 
   // ── 도구 분할 — 목표·구성원도 소유 사령관의 배치·문서·Shell을 그대로 쓴다 ──
   // 브라우저만 지금 대화의 세션을 따른다. 기존 사령관 키를 유지하므로 배치를 옮길 필요는 없다.
-  useConversationSurfaceHead(standInId === null ? null : surfaceDescriptor);
+  useConversationSurfaceHead(standInId === null && surfaceDescriptor?.sidePanelOpen === undefined ? null : surfaceDescriptor);
   let toolCommodoreId: string | null = surfaceDescriptor ? null : stageSubject?.commodoreId ?? null;
   if (surfaceDescriptor?.commodoreId && surface) {
     try {
@@ -700,7 +700,21 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   const commandBoardOpen = useCommandBoardOpen();
   const commandBoardReturnTarget = useCommandBoardReturnTarget();
   const hasCommodores = useCommodoreList().length > 0;
-  useConversationSidebarCompact(stageElement, viewport, insets.right);
+  let surfaceSidePanelOpen = false;
+  if (!commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanelOpen && surface) {
+    try {
+      surfaceSidePanelOpen = surfaceDescriptor.sidePanelOpen({
+        params: surface.params,
+        language,
+        theme: state.activeTheme,
+        close: () => closeConversationSurface(surfaceDescriptor.id),
+      }) === true;
+    } catch {
+      surfaceSidePanelOpen = false;
+    }
+  }
+  const hasSurfaceSidePanel = !commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
+  useConversationSidebarCompact(stageElement, viewport, insets.right, surfaceSidePanelOpen);
   // 보드에서 지휘관 대화로 들어온 뒤 사이드바 등 다른 경로로 다른 목표로 전환하면 복귀 표식을 즉시 걷는다.
   useEffect(() => {
     if (commandBoardReturnTarget?.kind !== "objective") return;
@@ -751,7 +765,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
     />
     <section
       ref={setStageElement}
-      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}`}
+      className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${hasSurfaceSidePanel ? " has-side-panel" : ""}`}
       // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다. 도구 분할이 서면 그 폭(오른쪽)과
       // 대화 아래 줄 높이(아래)만큼 더 비킨다. 비킨 폭은 머리 pill 줄이 그만큼 오른쪽으로 더 뻗어 맨 위 줄 전체에 걸칠 때 쓴다.
       style={{ left: insets.left, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
@@ -855,26 +869,35 @@ export function ConversationWorldLayer({ insets }: { readonly insets: ArenaInset
   );
 }
 
-/** 오른쪽 패널이 열려 대화가 좁아지면 사이드바가 잠깐 물러난다. 저장된 사이드바 폭은 그대로 둔다. */
+/** 오른쪽 패널이나 표면 보조 패널(목표 패널)이 열려 대화가 좁아지면 사이드바가 잠깐 물러난다. 저장된 사이드바 폭은 그대로 둔다. */
 function useConversationSidebarCompact(
   stage: HTMLElement | null,
   viewport: { readonly width: number; readonly height: number },
   railWidth: number,
+  surfaceSidePanelOpen: boolean,
 ): void {
   const panelId = useRailActivePanelId();
   const sideBar = useSideBarState();
   useLayoutEffect(() => {
     const panelOpen = panelId !== null;
-    if (!stage || !panelOpen) {
+    const sidePanelNeedsCompact = surfaceSidePanelOpen
+      && !sideBar.viewportCompact
+      && !sideBar.manualCompact
+      && viewport.width > 0
+      && viewport.width < 1140;
+    if (!stage || (!panelOpen && !sidePanelNeedsCompact)) {
       setSideBarConversationCompact(false);
       return;
     }
     // RightRail은 대화 최소 폭을 예약하되 패널 하한(240px) 아래로는 줄지 않는다. 그 하한이 예약을 침범할 때만 물러난다.
     // compact 뒤 넓어진 패널 실측을 복귀 판정에 쓰지 않는다. 저장 사이드바 폭과 같은 패널 하한으로 왕복을 막는다.
-    const panelNeedsCompact = !sideBar.viewportCompact && !sideBar.manualCompact && railWidth > 0
+    const railNeedsCompact = panelOpen
+      && !sideBar.viewportCompact
+      && !sideBar.manualCompact
+      && railWidth > 0
       && viewport.width - sideBar.width - MIN_PANEL_WIDTH < CONVERSATION_MIN_WIDTH;
-    setSideBarConversationCompact(panelNeedsCompact);
-  }, [stage, panelId, sideBar, viewport.width, viewport.height, railWidth]);
+    setSideBarConversationCompact(sidePanelNeedsCompact || railNeedsCompact);
+  }, [stage, panelId, sideBar, viewport.width, viewport.height, railWidth, surfaceSidePanelOpen]);
   useLayoutEffect(() => () => setSideBarConversationCompact(false), []);
 }
 
@@ -1375,7 +1398,9 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   })();
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const railScope = useMemo<ContextRailScope>(() => ({ kind: "surface", surfaceId: descriptor.id, params: selection.params }), [descriptor.id, selection.params]);
+  const sidePanel = !suppressContextRail && descriptor.sidePanel ? descriptor.sidePanel(context) : null;
   return (
+    <>
     <div className="conversation-column">
       <div className="conversation-pill-row" ref={pillRowRef}>
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
@@ -1410,6 +1435,8 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
         </div>
       </ContextRailHost>
     </div>
+    {sidePanel ? <FeatureErrorBoundary fallback={null}>{sidePanel}</FeatureErrorBoundary> : null}
+    </>
   );
 }
 

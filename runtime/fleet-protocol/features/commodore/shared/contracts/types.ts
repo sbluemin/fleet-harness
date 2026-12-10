@@ -183,11 +183,31 @@ export function commodoreCompactAt(contextWindow: number): number | null {
  */
 export type CommodoreRunStep = "think" | "read" | "edit" | "run" | "fetch" | "delegate" | "text" | "compact";
 
+/** 사령관 턴의 기원 — 사람 입력(`human`), 감시자/보드 깨움(`wake`), 둘이 묶이거나 중도 steer로 섞인 턴(`mixed`). */
+export type CommodoreTurnSource = "human" | "wake" | "mixed";
+
+/** 턴 기원·목표 패널 귀속 선택 메타 — 옛 JSONL에는 없으며, 새 턴의 wake·wake-scope·text·thinking·tool·result·ask와 라이브 사건에 실린다. */
+export interface CommodoreTranscriptTurnMeta {
+  readonly turnId?: string;
+  readonly source?: CommodoreTurnSource;
+  readonly threadObjectiveId?: string;
+}
+
+/** 도는 턴의 라이브 귀속 메타 — 스트리밍 중 메인 채팅과 목표 패널 배치를 깜빡임 없이 확정한다. 턴이 아니면 없다. */
+export interface CommodoreRunTurn {
+  readonly turnId: string;
+  readonly source: CommodoreTurnSource;
+  readonly threadObjectiveId?: string;
+  readonly objectiveIds?: readonly string[];
+}
+
 export interface CommodoreRunStatus {
   readonly phase: "off" | "idle" | "turn" | "retrying" | "error";
   readonly reason?: string;
   /** 도는 턴 안에서 지금 하는 일의 계열 — 지휘관 세션 스냅샷의 `step`과 같은 표·같은 의미다. 턴이 아니면 없다. */
   readonly step?: CommodoreRunStep;
+  /** 도는 턴의 기원·목표 패널 귀속 메타. 턴이 아니면 없다. */
+  readonly turn?: CommodoreRunTurn;
   /** 다음 깨움(루틴 또는 재시도)의 예정 시각(ms). */
   readonly nextWakeAt?: number;
   /** 감독자가 계산한 지역 시간대와 루틴별 다음 실행. 원격 화면은 자기 시간대로 다시 계산하지 않는다. */
@@ -232,7 +252,7 @@ export interface CommodoreCoordinates {
  * `seq` 는 Theater 안에서 단조 증가하고, 페이지 커서다.
  */
 export type CommodoreTranscriptEntry =
-  | CommodoreTranscriptBase & { readonly kind: "wake"; readonly reasons: readonly string[] }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "wake"; readonly reasons: readonly string[] }
   /**
    * 바로 앞 wake 줄의 보드 범위 — 그 턴을 깨운 목표(woke).
    * `codes` 는 wake 토큰의 코드 낱말이다. 잘린 수는 `wokeMore`. wake 줄은 그대로 두고 따로 남긴다 —
@@ -240,18 +260,18 @@ export type CommodoreTranscriptEntry =
    * `held`·`heldMore`와 항목의 `operator` 는 운영 구분을 두던 옛 기록에만 있다 — 새 기록은 싣지 않고,
    * 읽기와 압축은 옛 줄을 그대로 살린다(기능 제거와 과거 기록 읽기 보존은 별개다).
    */
-  | CommodoreTranscriptBase & { readonly kind: "wake-scope"; readonly woke: readonly CommodoreScopeItem[]; readonly wokeMore?: number; readonly held?: readonly CommodoreScopeItem[]; readonly heldMore?: number }
-  | CommodoreTranscriptBase & { readonly kind: "text"; readonly text: string }
-  | CommodoreTranscriptBase & { readonly kind: "thinking"; readonly text: string }
-  | CommodoreTranscriptBase & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "wake-scope"; readonly woke: readonly CommodoreScopeItem[]; readonly wokeMore?: number; readonly held?: readonly CommodoreScopeItem[]; readonly heldMore?: number }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "text"; readonly text: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "thinking"; readonly text: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
   /** `error`는 정규화된 실패 코드이고, `detail`은 원문을 가려 한 줄로 접은 요약이다. 옛 기록에는 `detail`이 없다. */
-  | CommodoreTranscriptBase & { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "result"; readonly outcome: "ok" | "error" | "cancelled"; readonly costUsd?: number; readonly inputTokens?: number; readonly outputTokens?: number; readonly error?: string; readonly detail?: string }
   /** `resumed`는 이전 버전 기록 읽기 호환용이다. 새 세션은 이 사건을 기록하지 않는다. */
   /** 열린 세션(`stopped` 가 아닌 줄)에는 그 세션이 실제로 도는 모델·강도가 실린다 — 설정값이 아니라 로스터 폴백까지 푼 좌표다. */
   | CommodoreTranscriptBase & { readonly kind: "session"; readonly event: "opened" | "resumed" | "replaced" | "restarted" | "stopped"; readonly reason?: string; readonly model?: string; readonly effort?: string }
   /** 세션이 대화를 요약해 같은 세션으로 이어 갔다 — 압축 전후의 문맥 토큰(실행기가 말한 그대로). */
   | CommodoreTranscriptBase & { readonly kind: "compacted"; readonly trigger: "auto" | "manual"; readonly preTokens: number; readonly postTokens?: number }
-  | CommodoreTranscriptBase & { readonly kind: "message"; readonly text: string; readonly messageId?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number; readonly objective?: { readonly id: string; readonly title: string }; readonly references?: readonly CommodoreMessageReference[] }
+  | CommodoreTranscriptBase & { readonly kind: "message"; readonly text: string; readonly messageId?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number; readonly objective?: { readonly id: string; readonly title: string }; readonly threadObjectiveId?: string; readonly references?: readonly CommodoreMessageReference[] }
   | CommodoreTranscriptBase & { readonly kind: "sent"; readonly messageId: string; readonly to: CommodorePeer; readonly text: string; readonly replyTo?: string; readonly ok: boolean; readonly error?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number }
   | CommodoreTranscriptBase & { readonly kind: "received"; readonly messageId: string; readonly from: CommodorePeer; readonly text: string; readonly replyTo?: string; readonly attachments?: readonly { readonly id: string; readonly preview?: true }[]; readonly imageBytes?: number }
   /** 받은 사령관 연락을 성공한 턴이 처리했다. 재시작 때 이 줄이 없는 연락만 다시 싣는다. */
@@ -277,7 +297,7 @@ export type CommodoreTranscriptEntry =
   /** 재시도 예약 — `detail`은 실패한 턴의 원문 요약(가림)이다. 옛 기록에는 `detail`이 없다. */
   | CommodoreTranscriptBase & { readonly kind: "error"; readonly code: string; readonly retryAt?: number; readonly detail?: string }
   /** 사령관이 사람에게 물었다 — 질문·선택지 이름·사유·가리킨 목표. 답은 `ask-answered` 줄이 잇는다. */
-  | CommodoreTranscriptBase & { readonly kind: "ask"; readonly askId: string; readonly reason: string; readonly questions: readonly CommodoreAskLine[]; readonly objective?: { readonly id: string; readonly title: string } }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "ask"; readonly askId: string; readonly reason: string; readonly questions: readonly CommodoreAskLine[]; readonly objective?: { readonly id: string; readonly title: string } }
   /** 사람이 답했다 — 질문마다 고른 선택지 이름과 직접 쓴 말. */
   | CommodoreTranscriptBase & { readonly kind: "ask-answered"; readonly askId: string; readonly answers: readonly { readonly question: string; readonly selected: readonly string[]; readonly text: string }[] };
 
@@ -314,8 +334,8 @@ export interface CommodoreMessageReference { readonly id: string; readonly title
  * 도구는 이름만 싣는다(입력은 기록과 같이 싣지 않는다). 사고 내용은 싣지 않는다.
  */
 export type CommodoreLiveEvent =
-  | { readonly kind: "text-delta"; readonly text: string }
-  | { readonly kind: "tool-start"; readonly name: string };
+  | CommodoreTranscriptTurnMeta & { readonly kind: "text-delta"; readonly text: string }
+  | CommodoreTranscriptTurnMeta & { readonly kind: "tool-start"; readonly name: string };
 
 /** 브라우저·감독자 양쪽으로 나가는 사건 — `commodore` 채널. */
 export type CommodoreEvent =

@@ -4,6 +4,9 @@ import type { ClientConversationCapability } from "../../workspace/shared/conver
 import type { ClientTheaterInboxCapability } from "../../workspace/shared/theater-inbox.js";
 
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
+import { getConsoleAreaWidth } from "@fleet-console/ui/console-area";
+import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
+import { OBJECTIVE_PANEL_DRAWER_PX, setObjectivePanelOpen } from "./commodore-objective-panel-store.js";
 import { setCommodoreMapMode, setCommodoreMapSelection } from "./commodore-map/map-mode.js";
 import { loadCommodore, loadTranscript, transcriptNeeded } from "./commodore-state.js";
 import { getConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -226,10 +229,15 @@ export function openCommodoreConversation(commodoreId: string, options: Commodor
 }
 
 /**
- * 사령관 대화를 세우고 우측 부유 엣지 스택의 목표 플라이아웃을 연다. 대화 중심 화면이 꺼져 있으면 아무것도 하지 않는다.
+ * 사령관 대화를 세우고 목표 패널(데스크톱) 또는 목표 플라이아웃(그 외 호스트)을 연다. 대화 중심 화면이 꺼져 있으면 아무것도 하지 않는다.
  */
 export function openCommodoreTasksPanel(commodoreId: string): void {
   if (!isCommodoreConversationOpen(commodoreId) && !openCommodoreConversation(commodoreId)) return;
+  if (getViewModeSnapshot().effective !== "mobile") {
+    const areaWidth = getConsoleAreaWidth();
+    setObjectivePanelOpen(commodoreId, true, areaWidth > 0 && areaWidth < OBJECTIVE_PANEL_DRAWER_PX);
+    return;
+  }
   revealContextExtra("goals");
 }
 
