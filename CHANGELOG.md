@@ -5,6 +5,22 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.338.0] - 2026-12-10
+
+### fleet-console
+
+#### Changed
+- The web Console keeps its desktop layout when the browser window is narrow.
+- A waiting decision in a Commodore conversation now sits in the middle of the row above the input instead of taking a line of its own, and its details open attached to it.
+
+#### Fixed
+- Usage rings above a Commodore conversation's input stay visible while a decision is waiting for you.
+
+### fleet-mobile
+
+#### Changed
+- Move between a Commodore, its Theaters, and its Objectives from a new mobile home and navigation drawer. Conversations, search, and grouped settings keep their controls within reach.
+
 ## [1.337.0] - 2026-12-09
 
 ### fleet-console

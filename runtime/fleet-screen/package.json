@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/screen",
-  "version": "1.337.0",
+  "version": "1.338.0",
   "description": "Fleet Console shared screen package — feature screens, screen state, and UI.",
   "private": true,
   "type": "module",
