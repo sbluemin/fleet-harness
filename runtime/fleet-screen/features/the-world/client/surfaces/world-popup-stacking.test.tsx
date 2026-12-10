@@ -32,11 +32,13 @@ import {
   getWorldStoreSnapshot,
   openActorPanel,
   openActorRadialMenu,
+  openRoundtableMeeting,
   openStandup,
   openWarRoom,
   closeWarRoom,
   selectDistrict,
   setFocusTimerOpen,
+  setInspectedObjectiveId,
   setOverviewMode,
   setToolsMenuOpen,
   useWorldStore,
@@ -53,6 +55,7 @@ import { WorldMailbox } from "./world-mailbox.js";
 import { WorldPanelModal } from "./world-panel-modal.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRadialMenu } from "./world-radial-menu.js";
+import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
 import { WorldPondCard } from "./world-stage.js";
 import { WorldWarRoom } from "./world-war-room.js";
@@ -1558,5 +1561,211 @@ describe("WorldChatLog @mention picker contract", () => {
     setInputValue(input, "전체 브리핑");
     await act(async () => { sendBtn.click(); });
     expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
+  });
+});
+
+describe("World drawer composer auto-focus contract", () => {
+  it("focuses embedded composer on commodore/commander/taskforce open, switch, and re-select, while leaving non-input surfaces untouched", async () => {
+    const { wrap, flushRaf } = setupHost(true);
+    const actors: WorldActorSpec[] = [
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "Tori" },
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "Mongi" },
+    ];
+    let taskforceLoaded = false;
+
+    const deps: TheWorldClientDeps = {
+      ...createStubDeps(),
+      renderActorConversation: ({ actor, inspectedObjectiveId, initialIntent }) => {
+        if (initialIntent === "map" || initialIntent === "ledger") {
+          return (
+            <div className="the-world-real-chat-host" data-role={actor.role}>
+              <button type="button" className="stub-non-input-btn">View</button>
+            </div>
+          );
+        }
+        if (inspectedObjectiveId) {
+          return (
+            <div className="the-world-real-chat-host" data-role="commander">
+              <textarea
+                key={inspectedObjectiveId}
+                className="fc-composer-input group-composer-input"
+                data-testid={`commander-input-${inspectedObjectiveId}`}
+                defaultValue=""
+              />
+            </div>
+          );
+        }
+        return (
+          <div className="the-world-real-chat-host" data-role="commodore">
+            <div
+              key={actor.id}
+              className="fc-composer-input objectives-commodore-composer-input"
+              data-testid={`commodore-input-${actor.id}`}
+              contentEditable="true"
+              suppressContentEditableWarning
+              tabIndex={0}
+            />
+          </div>
+        );
+      },
+      renderTaskforceConversation: ({ taskforceId }) => (
+        <div className="the-world-real-chat-host" data-role="taskforce">
+          {taskforceLoaded ? (
+            <div
+              key={taskforceId}
+              className="fc-composer-input objectives-commodore-composer-input"
+              data-testid={`taskforce-input-${taskforceId}`}
+              contentEditable="true"
+              suppressContentEditableWarning
+              tabIndex={0}
+            />
+          ) : (
+            <span className="stub-tf-loading">Loading…</span>
+          )}
+        </div>
+      ),
+    };
+
+    function DrawerFocusHarness({
+      externalModalOpen = false,
+      tfLoaded = false,
+      tfRemoved = false,
+    }: {
+      readonly externalModalOpen?: boolean;
+      readonly tfLoaded?: boolean;
+      readonly tfRemoved?: boolean;
+    }) {
+      taskforceLoaded = tfLoaded;
+      const store = useWorldStore();
+      const activeActor = actors.find((a) => a.id === store.selectedActorId) ?? null;
+      const panelMode =
+        store.interactionMode === "chat"
+        || store.interactionMode === "goals"
+        || store.interactionMode === "info"
+        || store.interactionMode === "settings"
+          ? store.interactionMode
+          : null;
+      return (
+        <>
+          <div className="the-world-root">
+            {panelMode && activeActor ? (
+              <WorldPanelModal
+                actor={activeActor}
+                actors={actors}
+                mode={panelMode}
+                inspectedObjectiveId={store.inspectedObjectiveId}
+                deps={deps}
+                onSwitchActor={(next, nextMode) => openActorPanel(next.id, nextMode, null)}
+              />
+            ) : null}
+            {store.activeRoundtableTaskforceId ? (
+              <WorldRoundtableDrawer
+                taskforceId={store.activeRoundtableTaskforceId}
+                live={{
+                  id: store.activeRoundtableTaskforceId,
+                  name: `TF ${store.activeRoundtableTaskforceId}`,
+                  topic: "",
+                  memberCommodoreIds: ["cmd-1", "cmd-2"],
+                  judgingCommodoreIds: [],
+                  chainPaused: false,
+                  chainCount: 0,
+                  loaded: tfLoaded,
+                  error: false,
+                  removed: tfRemoved,
+                  latestEntry: null,
+                  recentEntries: [],
+                }}
+                deps={deps}
+                onSelectCommodore={() => undefined}
+                onOpenObjective={() => undefined}
+                onClose={() => closeActorInteraction()}
+              />
+            ) : null}
+          </div>
+          {externalModalOpen ? (
+            <div role="dialog" aria-modal="true" className="external-modal-stub">
+              <button type="button" className="external-modal-btn">OK</button>
+            </div>
+          ) : null}
+        </>
+      );
+    }
+
+    // 1. Commodore open focuses its composer; switching while open transfers focus to target composer.
+    act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
+    act(() => { root!.render(wrap(<DrawerFocusHarness />)); });
+    flushRaf();
+    const cmd1Input = mountNode!.querySelector<HTMLElement>('[data-testid="commodore-input-commodore:cmd-1"]')!;
+    expect(document.activeElement).toBe(cmd1Input);
+
+    // 1st Escape blurs without closing; re-selecting same commodore re-focuses via drawerFocusSeq.
+    // jsdom does not implement HTMLElement.prototype.isContentEditable for contenteditable="true".
+    Object.defineProperty(cmd1Input, "isContentEditable", { value: true, configurable: true });
+    pressKey(cmd1Input, "Escape");
+    expect(document.activeElement).not.toBe(cmd1Input);
+    expect(mountNode!.querySelector(".the-world-drawer")).not.toBeNull();
+
+    act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
+    flushRaf();
+    expect(document.activeElement).toBe(cmd1Input);
+
+    // Switching to cmd-2 while drawer stays mounted moves focus to cmd-2 composer.
+    act(() => { openActorPanel("commodore:cmd-2", "chat", null); });
+    flushRaf();
+    const cmd2Input = mountNode!.querySelector<HTMLElement>('[data-testid="commodore-input-commodore:cmd-2"]')!;
+    expect(document.activeElement).toBe(cmd2Input);
+
+    // Drilling down to an objective focuses commander textarea; returning focuses commodore composer.
+    act(() => { setInspectedObjectiveId("obj-42"); });
+    flushRaf();
+    const objInput = mountNode!.querySelector<HTMLTextAreaElement>('[data-testid="commander-input-obj-42"]')!;
+    expect(document.activeElement).toBe(objInput);
+
+    act(() => { setInspectedObjectiveId(null); });
+    flushRaf();
+    expect(document.activeElement).toBe(
+      mountNode!.querySelector<HTMLElement>('[data-testid="commodore-input-commodore:cmd-2"]'),
+    );
+
+    // 2. Non-input mode ("info") and external blocking modal do NOT steal focus.
+    const sentinel = document.createElement("button");
+    document.body.appendChild(sentinel);
+    try {
+      sentinel.focus();
+      act(() => { openActorPanel("commodore:cmd-1", "info", null); });
+      flushRaf();
+      expect(document.activeElement).toBe(sentinel);
+
+      act(() => { root!.render(wrap(<DrawerFocusHarness externalModalOpen />)); });
+      act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
+      flushRaf();
+      expect(document.activeElement).toBe(sentinel);
+    } finally {
+      sentinel.remove();
+    }
+
+    // 3. Taskforce drawer waits for async composer mount, switches taskforce while open, and skips removed state.
+    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={false} />)); });
+    act(() => { openRoundtableMeeting("tf-1"); });
+    flushRaf();
+    expect(mountNode!.querySelector('[data-testid="taskforce-input-tf-1"]')).toBeNull();
+
+    await act(async () => {
+      root!.render(wrap(<DrawerFocusHarness tfLoaded={true} />));
+      await Promise.resolve();
+    });
+    flushRaf();
+    const tf1Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-1"]')!;
+    expect(document.activeElement).toBe(tf1Input);
+
+    act(() => { openRoundtableMeeting("tf-2"); });
+    flushRaf();
+    const tf2Input = mountNode!.querySelector<HTMLElement>('[data-testid="taskforce-input-tf-2"]')!;
+    expect(document.activeElement).toBe(tf2Input);
+
+    act(() => { root!.render(wrap(<DrawerFocusHarness tfLoaded={true} tfRemoved={true} />)); });
+    act(() => { openRoundtableMeeting("tf-removed"); });
+    flushRaf();
+    expect(mountNode!.querySelector('[data-testid^="taskforce-input-"]')).toBeNull();
   });
 });

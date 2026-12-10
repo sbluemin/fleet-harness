@@ -5,6 +5,8 @@ import type { WorldTaskforceLiveSnapshot } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
+import { useWorldStore } from "../world-store.js";
+import { useWorldDrawerComposerFocus } from "./world-drawer-composer-focus.js";
 import { useWorldDrawerResize } from "./world-drawer-resize.js";
 import { WorldIcon } from "./world-icons.js";
 
@@ -59,6 +61,7 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   onClose,
 }: WorldRoundtableDrawerProps) {
   const t = getWorldT(deps.commodore.language());
+  const store = useWorldStore();
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerResize = useWorldDrawerResize(drawerRef);
 
@@ -88,6 +91,12 @@ export const WorldRoundtableDrawer = memo(function WorldRoundtableDrawer({
   const isRemoved = live?.removed === true;
   const isLoadError = !isRemoved && live?.error === true && !live.loaded;
   const isUnavailable = isRemoved || isLoadError;
+
+  useWorldDrawerComposerFocus({
+    drawerRef,
+    enabled: !isUnavailable,
+    focusKey: `${taskforceId}:${store.drawerFocusSeq}`,
+  });
   const isJudging = (live?.judgingCommodoreIds.length ?? 0) > 0;
   const isPaused = live?.chainPaused === true;
   const statusKind = isLoadError
