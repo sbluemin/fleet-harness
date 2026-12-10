@@ -642,7 +642,6 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
 
     const staleWithSources = entries.filter((entry) =>
       !already.has(entry.ref)
-      && entry.branch !== "person"
       && entry.sources.length > 0
       && at - entry.verified > MEMORY_STALE_MS,
     );
@@ -670,22 +669,21 @@ export function createCommodoreMemoryConsolidator(deps: CommodoreMemoryConsolida
     });
   };
 
-  /** 저장소가 증명한 후보를 `memory.read`로 적재하되, person·출처 없음·중복·10건 초과를 2차 방어로 거른다. */
+  /** 저장소가 선별한 후보를 `memory.inspect`로 적재하되 중복·버전 불일치·상한 초과를 거른다. */
   const loadCandidates = (commodoreId: string, inspected: readonly MemoryConsolidationInspectedCandidate[]): LoadedCandidate[] => {
     const loaded: LoadedCandidate[] = [];
     const seen = new Set<string>();
     for (const candidate of inspected) {
       if (loaded.length >= CONSOLIDATION_MAX_CANDIDATES) break;
       if (seen.has(candidate.ref)) continue;
-      if (!candidate.version || candidate.branch === "person" || candidate.protection.protected) continue;
+      if (!candidate.version) continue;
       let entry: MemoryEntry;
       try {
         const current = deps.store.memory.inspect(commodoreId, candidate.ref);
-        if (current.version !== candidate.version || current.protection.protected) continue;
+        if (current.version !== candidate.version) continue;
         entry = current.entry;
       }
       catch { continue; }
-      if (entry.branch === "person") continue;
       seen.add(candidate.ref);
       loaded.push({
         inspected: candidate,

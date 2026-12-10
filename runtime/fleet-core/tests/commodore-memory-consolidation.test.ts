@@ -1,4 +1,3 @@
-import { classifyMemoryProtection } from "../features/commodore/host/memory.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -61,7 +60,7 @@ function createHarness(now: () => number = () => 10_000_000) {
     await tools.memory!.execute(args, { cwd: theaterRoot }) as { isError: boolean; structuredContent: Record<string, any> };
 
   const saveMemory = async (input: {
-    branch: Exclude<MemoryBranch, "person">;
+    branch: MemoryBranch;
     topic: string;
     slug: string;
     title: string;
@@ -212,25 +211,47 @@ describe("commodore wake memory index budget", () => {
   });
 });
 
-describe("commodore memory protection and recoverable consolidation", () => {
-  it("accepts ordinary lessons, retains quoted words, and refuses person writes and deletions even when explicitly requested by a plan", async () => {
+describe("commodore memory consolidation without protection exclusions", () => {
+  it("includes person entries as consolidation candidates, allows updating and deleting them, and omits protected flags from memory view", async () => {
     const h = createHarness(() => 100);
     const ordinary = await h.saveMemory({ branch: "lessons", topic: "ci", slug: "runner", title: "Runner", description: "Isolated runner", why: "Green build", how: "Use a clean checkout" });
-    const quoted = await h.saveMemory({ branch: "lessons", topic: "layout", slug: "legend", title: "Legend", description: "Map key", why: "Board decision", how: '사람: “노란색 범례는 그대로 둬.”' });
     const person = h.store.memory.save("c1", { branch: "person", topic: "maps", slug: "colors", title: "Colors", description: "Color choice", why: "Standing preference", how: "Use blue" });
     const original = h.store.memory.inspect("c1", person.ref);
-    expect(h.store.memoryConsolidation.inspectCandidates("c1", {mode:"manual"}).candidates.map(c => c.ref).sort()).toEqual([quoted.entry.ref, ordinary.entry.ref].sort());
-    expect(classifyMemoryProtection({ branch:"crew", sources:[], why:"  " }).protected).toBe(true);
-    expect(classifyMemoryProtection({ branch:"crew", sources:[{objectiveId:"o1",title:"Board"}], why:"" }).protected).toBe(false);
-    const base = { commodoreId:"c1", trigger:"manual" as const, startedAt:100, evaluatedAt:100, candidates:[{ref:person.ref,version:original.version},{ref:quoted.entry.ref,version:quoted.version}], citedEvidence:[{id:"b",kind:"objective" as const,locator:"o1",refs:[person.ref]}] };
-    const keep = h.store.memoryConsolidation.applyPlan({...base,runId:"quotes",actions:[{op:"keep",ref:quoted.entry.ref,reason:"Contains the person's words"}]});
-    expect(keep.counts.kept).toBe(1);
-    for (const action of [{op:"update",ref:person.ref,patch:{title:"New"},reason:"conflict",evidenceIds:["b"]},{op:"delete",ref:person.ref,reason:"retired",evidenceIds:["b"]}] as const) {
-      const result = h.store.memoryConsolidation.applyPlan({...base,runId:`person-${action.op}`,actions:[action]});
-      expect(result.actions[0]).toMatchObject({status:"rejected",error:"memory_protected"});
-    }
-    expect(h.store.memory.inspect("c1", person.ref).raw).toBe(original.raw);
-    expect(h.store.memory.inspect("c1", quoted.entry.ref).raw).toBe(quoted.raw);
+
+    const viewed = await h.callMemory({ action: "view", ref: person.ref });
+    expect(viewed.isError).toBe(false);
+    expect(viewed.structuredContent).not.toHaveProperty("protected");
+    expect(viewed.structuredContent).not.toHaveProperty("protectionReason");
+
+    expect(h.store.memoryConsolidation.inspectCandidates("c1", { mode: "manual" }).candidates.map((c) => c.ref).sort())
+      .toEqual([ordinary.entry.ref, person.ref].sort());
+
+    const updated = h.store.memoryConsolidation.applyPlan({
+      runId: "person-update",
+      commodoreId: "c1",
+      trigger: "manual",
+      startedAt: 100,
+      evaluatedAt: 100,
+      candidates: [{ ref: person.ref, version: original.version }],
+      citedEvidence: [{ id: "b", kind: "objective", locator: "o1", refs: [person.ref] }],
+      actions: [{ op: "update", ref: person.ref, patch: { title: "Updated colors" }, reason: "Refined preference", evidenceIds: ["b"] }],
+    });
+    expect(updated.actions[0]).toMatchObject({ status: "applied", op: "update" });
+    expect(h.store.memory.read("c1", person.ref).title).toBe("Updated colors");
+
+    const updatedRecord = h.store.memory.inspect("c1", person.ref);
+    const deleted = h.store.memoryConsolidation.applyPlan({
+      runId: "person-delete",
+      commodoreId: "c1",
+      trigger: "manual",
+      startedAt: 200,
+      evaluatedAt: 200,
+      candidates: [{ ref: person.ref, version: updatedRecord.version }],
+      citedEvidence: [{ id: "b", kind: "objective", locator: "o1", refs: [person.ref] }],
+      actions: [{ op: "delete", ref: person.ref, reason: "Retired one-off note", evidenceIds: ["b"] }],
+    });
+    expect(deleted.actions[0]).toMatchObject({ status: "applied", op: "delete" });
+    expect(() => h.store.memory.read("c1", person.ref)).toThrow("unknown_memory");
   });
 
   it("applies recoverable merge/update/delete, enforces limits and evidence relevance, and exposes view/restore conflict guards via tools", async () => {

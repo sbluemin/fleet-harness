@@ -57,7 +57,7 @@ function makeTempDir(prefix: string): string {
 
 function makeInspection(overrides: Partial<MemoryConsolidationInspection> = {}): MemoryConsolidationInspection {
   return {
-    commodoreId: "c1", mode: "auto", inspectedAt: 1_000_000, pendingChangedRefs: [], totalEligibleCount: 0, protectedSkippedCount: 0, lastAttemptAt: null, lastNormalChangeAt: null,
+    commodoreId: "c1", mode: "auto", inspectedAt: 1_000_000, pendingChangedRefs: [], totalEligibleCount: 0, lastAttemptAt: null, lastNormalChangeAt: null,
     baselineAt: 1_000_000,
     lastSuccessAt: 1_000_000,
     lastFailureAt: null,
@@ -88,7 +88,7 @@ describe("commodore fleet-memory consolidation execution policy", () => {
   it("enforces initial baseline, 24h/5-change/stale boundaries, and single 1h failure retry cap", () => {
     const t0 = 10_000_000;
     const candidate: MemoryConsolidationInspectedCandidate = {
-      protection: { protected: false }, waitingSince: t0,
+      waitingSince: t0,
       ref: "lessons/deploy/retry",
       version: "sha256:v1",
       branch: "lessons",
@@ -368,7 +368,17 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       now: () => clock,
     });
 
-    // 비보호 후보 12개 + 보호 person 1개 생성 -> 모델에는 최대 10개만 전달되고 person은 제외된다.
+    // person 1개 + lessons 12개 생성 -> person 항목도 후보에 포함되고, 상한(10개)까지만 모델에 전달된다.
+    const personEntry = store.memory.save(commodoreId, {
+      branch: "person",
+      topic: "style",
+      slug: "concise",
+      title: "Be concise",
+      description: "Person preference",
+      why: "User asked directly",
+      how: "Keep replies short",
+    });
+    clock += 1_000;
     const saved: MemoryEntry[] = [];
     for (let i = 1; i <= 12; i += 1) {
       saved.push(store.memory.save(commodoreId, {
@@ -384,15 +394,6 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     }
 
     const originalVersion = store.memory.inspect(commodoreId, saved[0]!.ref).version;
-    const personEntry = store.memory.save(commodoreId, {
-      branch: "person",
-      topic: "style",
-      slug: "concise",
-      title: "Be concise",
-      description: "Person preference",
-      why: "User asked directly",
-      how: "Keep replies short",
-    });
 
     const boardEvidence: CommodoreBoardMemoryEvidence[] = saved.map((entry, idx) => ({
       objectiveId: `obj-${idx + 1}`,
@@ -502,8 +503,8 @@ describe("commodore fleet-memory consolidation execution policy", () => {
     expect(appliedPlans).toHaveLength(1);
     expect(appliedPlans[0]![0].trigger).toBe("idle");
     expect(appliedPlans[0]![0].candidates).toHaveLength(CONSOLIDATION_MAX_CANDIDATES);
-    expect(appliedPlans[0]![0].candidates.map((c) => c.ref)).not.toContain(personEntry.ref);
-    expect(appliedPlans[0]![0].candidates[0]).toEqual({ ref: "lessons/ci/rule-1", version: originalVersion });
+    expect(appliedPlans[0]![0].candidates.map((c) => c.ref)).toContain(personEntry.ref);
+    expect(appliedPlans[0]![0].candidates).toContainEqual({ ref: "lessons/ci/rule-1", version: originalVersion });
     expect(appliedPlans[0]![0].actions).toContainEqual({ op: "verify", ref: "lessons/ci/rule-1", reason: "Confirmed by obj-1", evidenceIds: ["objective:obj-1"] });
 
     // 3) 중복 수동 요청 차단(single-flight) + 사람 메시지 도착 시 즉시 선점 취소(applyPlan 금지)

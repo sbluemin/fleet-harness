@@ -20,7 +20,7 @@ export type MemoryConsolidationStorePort = Pick<CommodoreMemoryConsolidation, "i
 
 export interface MemoryConsolidationModelCandidate {
   readonly ref: string;
-  readonly branch: Exclude<MemoryBranch, "person">;
+  readonly branch: MemoryBranch;
   readonly topic: string;
   readonly slug: string;
   readonly title: string;

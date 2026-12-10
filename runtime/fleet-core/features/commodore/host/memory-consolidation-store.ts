@@ -7,7 +7,6 @@ import { z } from "zod";
 
 import { CommodoreStoreError } from "./errors.js";
 import {
-  classifyMemoryProtection,
   containedInMemoryRoot,
   hasMemoryBodyHeading,
   isSafeMemoryLocator,
@@ -28,7 +27,6 @@ import {
   writeFileAtomic,
   type CommodoreMemory,
   type MemoryChange,
-  type MemoryProtection,
   type MemoryStoredRecord,
 } from "./memory.js";
 import { maskSensitiveInfo } from "./session.js";
@@ -163,7 +161,6 @@ export interface MemoryConsolidationCandidate {
   readonly topic: string;
   readonly slug: string;
   readonly version: string;
-  readonly protection: MemoryProtection;
   readonly reasons: readonly MemoryCandidateReason[];
   readonly waitingSince: number;
   readonly updated: number;
@@ -189,7 +186,6 @@ export interface MemoryConsolidationInspection {
   readonly staleRecheckCount: number;
   readonly candidates: readonly MemoryConsolidationCandidate[];
   readonly totalEligibleCount: number;
-  readonly protectedSkippedCount: number;
   readonly lastSuccessAt: number | null;
   readonly lastAttemptAt: number | null;
   readonly lastFailureAt: number | null;
@@ -724,15 +720,14 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     const records = options.memory.inspectAll(commodoreId);
     const pendingChangedRefs = Object.keys(state.pendingChanges).sort();
 
-    let protectedSkippedCount = 0;
     let staleRecheckCount = 0;
 
-    // dirty/stale이 속한 (branch, topic)을 수집해 동일 주제 비보호 peer도 함께 노출한다.
+    // dirty/stale이 속한 (branch, topic)을 수집해 동일 주제 peer도 함께 노출한다.
     const touchedTopics = new Set<string>();
     for (const dirtyRef of pendingChangedRefs) {
       try {
         const parsed = parseMemoryRef(dirtyRef);
-        if (parsed.branch !== "person") touchedTopics.add(`${parsed.branch}/${parsed.topic}`);
+        touchedTopics.add(`${parsed.branch}/${parsed.topic}`);
       } catch { /* 무시 */ }
     }
 
@@ -741,15 +736,9 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       readonly candidate: MemoryConsolidationCandidate;
     }
 
-    const unprotectedRecords: MemoryStoredRecord[] = [];
     const staleRefs = new Set<string>();
 
     for (const record of records) {
-      if (record.protection.protected) {
-        protectedSkippedCount += 1;
-        continue;
-      }
-      unprotectedRecords.push(record);
       const stale = now - record.entry.verified > MEMORY_STALE_MS;
       const recheck = state.recheckStates[record.entry.ref];
       const inCooldown = recheck !== undefined
@@ -765,7 +754,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     }
 
     const scored: ScoredCandidate[] = [];
-    for (const record of unprotectedRecords) {
+    for (const record of records) {
       const ref = record.entry.ref;
       const stale = now - record.entry.verified > MEMORY_STALE_MS;
       const recheck = state.recheckStates[ref];
@@ -808,7 +797,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           topic: record.entry.topic,
           slug: record.entry.slug,
           version: record.version,
-          protection: record.protection,
           reasons,
           waitingSince,
           updated: record.entry.updated,
@@ -834,7 +822,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       staleRecheckCount,
       candidates: scored.slice(0, maxCandidates).map((item) => item.candidate),
       totalEligibleCount: scored.length,
-      protectedSkippedCount,
       lastSuccessAt: state.lastSuccessAt,
       lastAttemptAt: state.lastAttemptAt,
       lastFailureAt: state.lastFailureAt,
@@ -854,7 +841,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     // 선행 아카이브가 모두 온전한지 먼저 확인한다.
     for (const archiveId of inflight.archiveIds) readArchiveSnapshot(commodoreId, archiveId);
 
-    // 쓰기 전 모든 대상·원본의 CAS와 보호 상태를 먼저 확인한다(사람 수정·보호 전환이 있으면 절대 덮어쓰거나 재활성화하지 않음).
+    // 쓰기 전 모든 대상·원본의 CAS를 먼저 확인한다(사람 수정이 있으면 절대 덮어쓰거나 재활성화하지 않음).
     let needWriteTarget = false;
     const sourcesToUnlink: string[] = [];
 
@@ -863,8 +850,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
       if (currentRaw === null) throw new CommodoreStoreError("memory_conflict");
       const currentVersion = memoryContentVersion(currentRaw);
       if (currentVersion === inflight.preVersions[inflight.ref]) {
-        const currentRecord = options.memory.inspect(commodoreId, inflight.ref);
-        if (currentRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
         needWriteTarget = true;
       } else if (currentVersion !== inflight.targetExpectedPostVersion) {
         throw new CommodoreStoreError("memory_conflict");
@@ -879,8 +864,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (currentSourceVersion !== inflight.preVersions[sourceRef]) {
             throw new CommodoreStoreError("memory_conflict");
           }
-          const sourceRecord = options.memory.inspect(commodoreId, sourceRef);
-          if (sourceRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
           sourcesToUnlink.push(sourceRef);
         }
       }
@@ -891,8 +874,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         if (currentVersion !== inflight.preVersions[inflight.ref]) {
           throw new CommodoreStoreError("memory_conflict");
         }
-        const currentRecord = options.memory.inspect(commodoreId, inflight.ref);
-        if (currentRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
         sourcesToUnlink.push(inflight.ref);
       }
     }
@@ -1214,7 +1195,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (mutatedInThisRun.has(primaryRef)) throw new CommodoreStoreError("memory_conflict");
           const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], true);
           const current = options.memory.inspect(commodoreId, primaryRef);
-          if (current.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
           const updatedEntry: MemoryEntry = { ...current.entry, verified: at };
@@ -1282,7 +1262,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           }
           const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], true);
           const current = options.memory.inspect(commodoreId, primaryRef);
-          if (current.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
           // 정리 수정은 confirmVerified: true + 근거가 있을 때만 verified를 올린다.
@@ -1295,10 +1274,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
             updated: at,
             verified: action.confirmVerified === true ? at : current.entry.verified,
           };
-          // 패치된 내용이 사람 발언 귀속을 새로 삽입하는 것도 막는다.
-          if (classifyMemoryProtection(updatedEntry).protected) {
-            throw new CommodoreStoreError("memory_protected");
-          }
           const postRaw = serializeMemoryEntry(updatedEntry);
           const postVersion = memoryContentVersion(postRaw);
 
@@ -1382,7 +1357,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           if (mutatedInThisRun.has(primaryRef)) throw new CommodoreStoreError("memory_conflict");
           const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, [primaryRef], true);
           const current = options.memory.inspect(commodoreId, primaryRef);
-          if (current.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (current.version !== expectedVersion) throw new CommodoreStoreError("memory_conflict");
 
           // 영구 삭제 금지 — 먼저 복구 가능한 원본 스냅샷을 안전하게 보관한다.
@@ -1479,13 +1453,11 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         const evidence = resolveRelevantEvidence(action.evidenceIds, evidenceCatalog, allInvolvedRefs, true);
 
         const targetRecord = options.memory.inspect(commodoreId, primaryRef);
-        if (targetRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
         if (targetRecord.version !== candidateVersions.get(primaryRef)) throw new CommodoreStoreError("memory_conflict");
 
         const sourceRecords: MemoryStoredRecord[] = [];
         for (const sourceRef of normalizedSources) {
           const sourceRecord = options.memory.inspect(commodoreId, sourceRef);
-          if (sourceRecord.protection.protected) throw new CommodoreStoreError("memory_protected");
           if (sourceRecord.version !== candidateVersions.get(sourceRef)) throw new CommodoreStoreError("memory_conflict");
           sourceRecords.push(sourceRecord);
         }
@@ -1508,9 +1480,6 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
           // 단순 병합은 확인이 아니다 — confirmVerified: true + 근거일 때만 갱신, 아니면 보수적 min(verified) 유지.
           verified: action.confirmVerified === true ? at : minVerified,
         };
-        if (classifyMemoryProtection(mergedEntry).protected) {
-          throw new CommodoreStoreError("memory_protected");
-        }
 
         const postRaw = serializeMemoryEntry(mergedEntry);
         const postVersion = memoryContentVersion(postRaw);
@@ -1676,7 +1645,7 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
     };
     appendContainedJsonl(maintRootFor(commodoreId), runsFileFor(commodoreId), runRecord);
 
-    // pendingChanges 정리: 실행 시작(startedAt) 이후 새로 바뀐 ref는 남기고, 처리된(또는 ok 시 시작 전 삭제·보호된) ref만 비운다.
+    // pendingChanges 정리: 실행 시작(startedAt) 이후 새로 바뀐 ref는 남기고, 처리된(또는 ok 시 시작 전 삭제된) ref만 비운다.
     const nextPending = { ...state.pendingChanges };
     for (const [ref, meta] of Object.entries(nextPending)) {
       if (meta.lastChangedAt > plan.startedAt) continue;
@@ -1684,14 +1653,8 @@ export function createCommodoreMemoryConsolidation(options: CommodoreMemoryConso
         delete nextPending[ref];
         continue;
       }
-      if (outcome === "ok") {
-        if (readDiskRaw(commodoreId, ref) === null) {
-          delete nextPending[ref];
-          continue;
-        }
-        try {
-          if (options.memory.inspect(commodoreId, ref).protection.protected) delete nextPending[ref];
-        } catch { /* 건너뛴다 */ }
+      if (outcome === "ok" && readDiskRaw(commodoreId, ref) === null) {
+        delete nextPending[ref];
       }
     }
 

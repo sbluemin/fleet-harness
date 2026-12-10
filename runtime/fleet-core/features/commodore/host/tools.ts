@@ -147,7 +147,7 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
           const resolved = options.store.memoryConsolidation.resolveRef(options.commodoreId, call.ref);
           if (resolved.status === "missing") throw new CommodoreStoreError("unknown_memory");
           if (resolved.status === "active") {
-            const { entry, protection } = resolved.record;
+            const { entry } = resolved.record;
             return text({
               ...memoryView(entry),
               why: entry.why,
@@ -155,8 +155,6 @@ export function createCommodoreTools(options: CommodoreToolsOptions): readonly C
               sources: entry.sources,
               links: entry.links,
               created: stamp(entry.created),
-              protected: protection.protected,
-              ...(protection.reason ? { protectionReason: protection.reason } : {}),
               ...(resolved.lastArchiveId ? { lastArchiveId: resolved.lastArchiveId } : {}),
             });
           }
