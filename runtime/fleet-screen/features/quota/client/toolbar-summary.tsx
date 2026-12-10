@@ -731,8 +731,10 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
     for (const id of visibleIds) {
       const node = ringRefs.current.get(id);
       if (!node) return;
-      const rect = node.getBoundingClientRect();
-      slots.push({ id, top: rect.top, height: rect.height, centerY: rect.top + rect.height / 2 });
+      // :active의 scale(0.93) 같은 transform 오차를 피하려고 레이아웃 좌표(offsetTop/offsetHeight)로 슬롯을 잰다.
+      const top = node.offsetTop;
+      const height = node.offsetHeight;
+      slots.push({ id, top, height, centerY: top + height / 2 });
     }
     const first = slots[0]!;
     const last = slots[slots.length - 1]!;

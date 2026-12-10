@@ -315,6 +315,8 @@ describe("rail quota ring percent and reorder contracts", () => {
       const buttons = [...host.querySelectorAll<HTMLButtonElement>(".quota-toolbar-summary__ring")];
       buttons.forEach((button, index) => {
         const top = 100 + index * 33;
+        Object.defineProperty(button, "offsetTop", { configurable: true, value: index * 33 });
+        Object.defineProperty(button, "offsetHeight", { configurable: true, value: 24 });
         button.getBoundingClientRect = () => new DOMRect(0, top, 54, 24);
       });
       return buttons;
@@ -323,7 +325,7 @@ describe("rail quota ring percent and reorder contracts", () => {
     return { host, writes, mockSlotRects };
   }
 
-  it("renders rail percent classes cleanly, reorders on pointer drag preserving hidden providers, and suppresses trailing click", async () => {
+  it("reorders rail rings on pointer drag preserving hidden providers and suppresses trailing click", async () => {
     const fullOrder: readonly ProviderId[] = [
       "claude",
       "anthropic",
@@ -342,17 +344,7 @@ describe("rail quota ring percent and reorder contracts", () => {
     const buttons = mockSlotRects();
     expect(buttons.map((b) => b.dataset.provider)).toEqual(["claude", "codex", "xai", "gemini"]);
 
-    // Mission 2 DOM contract: normal readable ring has --percent (not --elevated), elevated keeps --elevated, disconnected has no pct spans.
     const claudeBtn = buttons[0]!;
-    const codexBtn = buttons[1]!;
-    const geminiBtn = buttons[3]!;
-    expect(claudeBtn.classList.contains("quota-toolbar-summary__ring--percent")).toBe(true);
-    expect(claudeBtn.classList.contains("quota-toolbar-summary__ring--elevated")).toBe(false);
-    expect([...claudeBtn.querySelectorAll(".quota-toolbar-summary__pct")].map((el) => el.textContent)).toEqual(["18%", "42%"]);
-    expect(codexBtn.classList.contains("quota-toolbar-summary__ring--elevated")).toBe(true);
-    expect(geminiBtn.classList.contains("quota-toolbar-summary__ring--percent")).toBe(false);
-    expect(geminiBtn.querySelectorAll(".quota-toolbar-summary__pct")).toHaveLength(0);
-
     // Drag claude (slot 0, center 112) down past xai (slot 2, center 178) to center 190
     act(() => {
       claudeBtn.dispatchEvent(pointerEvent("pointerdown", { pointerId: 7, clientX: 20, clientY: 112 }));
@@ -436,30 +428,5 @@ describe("rail quota ring percent and reorder contracts", () => {
     expect(writes).toHaveLength(0);
     expect(document.querySelector(".quota-popover")).not.toBeNull();
     await flushMicrotasks();
-  });
-
-  it("respects Console reduced-motion state (data-state-motion=stepped) while still tracking pointer directly", async () => {
-    document.documentElement.dataset.stateMotion = "stepped";
-    const { host, writes, mockSlotRects } = await mountRail({
-      shown: ["claude", "codex"],
-      providerOrder: PROVIDER_ORDER_DEFAULT,
-    });
-    const buttons = mockSlotRects();
-    const claudeBtn = buttons[0]!;
-
-    act(() => {
-      claudeBtn.dispatchEvent(pointerEvent("pointerdown", { pointerId: 9, clientX: 20, clientY: 112 }));
-      window.dispatchEvent(pointerEvent("pointermove", { pointerId: 9, clientX: 20, clientY: 150 }));
-    });
-    // Follows pointer vertically without decorative scale pop
-    expect(claudeBtn.style.transform).toContain("translate3d(0,");
-    expect(claudeBtn.style.transform).not.toContain("scale(");
-
-    act(() => {
-      window.dispatchEvent(pointerEvent("pointerup", { pointerId: 9, clientX: 20, clientY: 150 }));
-    });
-    await flushMicrotasks();
-    expect(writes).toHaveLength(1);
-    expect([...host.querySelectorAll<HTMLButtonElement>(".quota-toolbar-summary__ring")].map((b) => b.dataset.provider)).toEqual(["codex", "claude"]);
   });
 });

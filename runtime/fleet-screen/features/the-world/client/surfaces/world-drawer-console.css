@@ -1821,6 +1821,20 @@
   font-weight: var(--weight-bold);
 }
 
+.the-world-root[data-sky-phase="sunset"] .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__ring.is-dragging {
+  background: oklch(22% 0.026 36 / 96%);
+  box-shadow:
+    inset 0 0 0 1px var(--wdc-border),
+    var(--wdc-hud-shadow);
+}
+
+.the-world-root[data-sky-phase="night"] .the-world-drawer .the-world-real-chat-host .quota-toolbar-summary__ring.is-dragging {
+  background: oklch(18% 0.024 258 / 96%);
+  box-shadow:
+    inset 0 0 0 1px var(--wdc-border),
+    var(--wdc-hud-shadow);
+}
+
 /* ── 8. 모션 축소 및 고대비 접근성 ────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
