@@ -312,9 +312,8 @@ function BrowserTabPreviewItem({
     ? preview.handoffReason.trim()
     : null;
 
-  // 공용 상태 칩 인터페이스를 통해 꼭 필요한 상태(핸드오프·진행 중인 구체 동작)만 은은하게 전달한다.
-  const status: ShareCardStatus | null = useMemo(() => {
-    if (preview.action === null) return null;
+  // 카드가 떠 있는 동안 공용 상태 칩을 늘 유지해 도구 호출 사이(action === null) 깜박임을 막고, 기본 문구·진행 중 동작·핸드오프를 은은하게 전달한다.
+  const status: ShareCardStatus = useMemo(() => {
     const actionText = formatBrowserPreviewAction(preview.action, t);
     if (isHandoff) {
       const label = handoffExpired
