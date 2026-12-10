@@ -782,7 +782,7 @@ function ScreenMachineNoticeRow({ store }: { readonly store: ServerStore }) {
           type="button"
           className="side-console-cert"
           data-action="repair"
-          onClick={() => openAddServerModal()}
+          onClick={() => openAddServerModal({ initialStep: "link" })}
         >
           {t("screen.status.repairSubmit")}
         </button>
@@ -1048,7 +1048,7 @@ export function ScreenMachineCard({ anchor, opener, store, isActive, isHome, onC
           </button>
         ) : null}
         {!managed.isManaged && connStatus === "unauthorized" && manage !== null ? (
-          <button type="button" className="side-console-cert" onClick={() => { onClose(); openAddServerModal(); }}>
+          <button type="button" className="side-console-cert" onClick={() => { onClose(); openAddServerModal({ initialStep: "link" }); }}>
             {t("screen.status.repairSubmit")}
           </button>
         ) : null}

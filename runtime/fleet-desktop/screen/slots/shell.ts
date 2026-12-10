@@ -44,7 +44,7 @@ export interface ShellSlotOptions {
     readonly port: ManagedRemoteStreamSender;
     readonly dispose: () => void;
   };
-  readonly onOpenAddManaged?: () => void;
+  readonly onOpenAddManaged?: (options?: { readonly onBack?: () => void }) => void;
   readonly onOpenManagedDetails?: (target: string) => void;
   readonly onSetLocale?: (locale: string) => void;
 }
@@ -211,8 +211,8 @@ export function createShellSlot(
       }
       : null,
     openAddManaged: bootstrap.managed.canAddManaged
-      ? () => {
-        options.onOpenAddManaged?.();
+      ? (openOptions) => {
+        options.onOpenAddManaged?.(openOptions);
       }
       : null,
     openDetails: (target) => {

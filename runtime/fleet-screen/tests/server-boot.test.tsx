@@ -1260,7 +1260,7 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       await act(async () => { await Promise.resolve(); });
       const dialog = document.body.querySelector<HTMLElement>(".add-host-card");
       expect(dialog).not.toBeNull();
-      expect(dialog!.querySelector(".add-host-lede")?.textContent).toBe("다른 Fleet Console의 액세스 링크를 붙여넣어 연결해요.");
+      expect(dialog!.querySelector(".add-host-note")?.textContent).toBe("다른 Fleet Console에서 받은 링크를 그대로 붙여넣어 주세요. 여기 있는 콘솔은 각자의 링크로 받은 인증서에 고정돼요.");
       expect(dialog!.textContent).not.toContain("브라우저는 인증서를 대조할 수 없어서");
       act(() => { dialog!.querySelector<HTMLButtonElement>(".add-host-close")?.click(); });
     } finally {

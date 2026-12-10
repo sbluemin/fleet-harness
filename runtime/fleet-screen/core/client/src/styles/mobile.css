@@ -524,12 +524,13 @@
  * 모바일 배치인 경우를 놓친다. 스위처에서 연 같은 팝업도
  * 함께 손가락 치수가 된다.
  */
+:root[data-view-mode="mobile"] .add-host-back,
 :root[data-view-mode="mobile"] .add-host-close {
   width: 44px;
   height: 44px;
 }
 
-:root[data-view-mode="mobile"] .add-host-field input,
+:root[data-view-mode="mobile"] .add-host-field textarea,
 :root[data-view-mode="mobile"] .add-host-cancel,
 :root[data-view-mode="mobile"] .add-host-submit {
   min-height: 44px;

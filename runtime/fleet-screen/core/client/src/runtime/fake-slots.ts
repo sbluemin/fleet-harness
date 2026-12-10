@@ -515,6 +515,7 @@ export interface FakeManagedConsoleControls extends ManagedConsoleControls {
   readonly runCalls: Array<{ readonly target: string; readonly action: "start" | "restart" | "stop" }>;
   readonly permissionCalls: Array<{ readonly target: string; readonly kind: "screen-recording" | "accessibility" }>;
   readonly openAddManagedCalls: number;
+  readonly openAddManagedOptions: Array<{ readonly onBack?: () => void } | undefined>;
   readonly openDetailsCalls: string[];
   readonly captureWindowCalls: Array<{ readonly target: string; readonly windowId: string }>;
 }
@@ -525,16 +526,17 @@ export function createFakeManagedConsoleControls(
   const targets = createFakeSlotValue<readonly string[]>(initialTargets);
   const runCalls: Array<{ readonly target: string; readonly action: "start" | "restart" | "stop" }> = [];
   const permissionCalls: Array<{ readonly target: string; readonly kind: "screen-recording" | "accessibility" }> = [];
+  const openAddManagedOptions: Array<{ readonly onBack?: () => void } | undefined> = [];
   const openDetailsCalls: string[] = [];
   const captureWindowCalls: Array<{ readonly target: string; readonly windowId: string }> = [];
-  let openAddManagedCalls = 0;
 
   return {
     targets,
     states: createFakeSlotValue<ReadonlyMap<string, ManagedServerState>>(new Map()),
     runCalls,
     permissionCalls,
-    get openAddManagedCalls() { return openAddManagedCalls; },
+    get openAddManagedCalls() { return openAddManagedOptions.length; },
+    openAddManagedOptions,
     openDetailsCalls,
     captureWindowCalls,
     async run(target, action) {
@@ -544,8 +546,8 @@ export function createFakeManagedConsoleControls(
     requestPermission: async (target, kind) => {
       permissionCalls.push({ target, kind });
     },
-    openAddManaged: () => {
-      openAddManagedCalls += 1;
+    openAddManaged: (options) => {
+      openAddManagedOptions.push(options);
     },
     openDetails: (target) => {
       openDetailsCalls.push(target);

@@ -853,8 +853,9 @@
   inset: 0;
   z-index: calc(var(--z-overlay) + 1);
   display: grid;
-  place-items: center;
-  padding: var(--space-6);
+  place-items: start center;
+  padding: max(24px, 12vh) var(--space-6) var(--space-6);
+  overflow-y: auto;
 }
 
 .add-host-scrim {
@@ -872,9 +873,7 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
   width: min(520px, calc(94 * var(--console-vw)));
-  padding: var(--space-5);
   border: 0;
   border-radius: var(--dialog-radius);
   background: var(--dialog-face);
@@ -882,10 +881,16 @@
   animation: fleet-pop var(--duration-slow) var(--ease-spring) both;
 }
 
-.add-host-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.add-host-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-5) 0;
+}
 
 .add-host-title {
   margin: 0;
+  flex: 1;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--t-xl);
@@ -893,7 +898,8 @@
   line-height: 1.2;
 }
 
-/* 닫기는 대화상자 문법의 닫기다 — 테두리 없는 원, hover에 중립 면, 포커스는 금색 링. */
+/* 뒤로·닫기는 대화상자 문법의 아이콘 버튼이다 — 30px 원형, hover에 중립 면, 포커스는 워시. */
+.add-host-back,
 .add-host-close {
   display: grid;
   flex: none;
@@ -904,74 +910,247 @@
   border-radius: 50%;
   background: none;
   color: var(--text-secondary);
-  font-size: 16px;
-  line-height: 1;
+  cursor: pointer;
   transition: color var(--duration-fast) var(--ease-glide), background var(--duration-fast) var(--ease-glide);
 }
 
-.add-host-close:hover { background: var(--wash-hover); color: var(--text-primary); }
-.add-host-close:focus-visible { box-shadow: var(--focus-face); }
+.add-host-back svg,
+.add-host-close svg {
+  width: 16px;
+  height: 16px;
+}
 
-.add-host-lede { margin: 0; color: var(--text-secondary); font-size: var(--t-md); line-height: 1.55; }
+.add-host-back:hover:not(:disabled),
+.add-host-close:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
 
-.add-host-field { display: flex; flex-direction: column; gap: var(--space-3); }
+.add-host-back:focus-visible,
+.add-host-close:focus-visible {
+  box-shadow: var(--focus-face);
+}
 
-.add-host-field input {
+.add-host-back:disabled {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+}
+
+.add-host-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-5);
+}
+
+.add-host-lede {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--t-md);
+  line-height: 1.55;
+}
+
+.add-host-choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.add-host-choice {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--control-rest);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide);
+}
+
+.add-host-choice:hover:not(:disabled) {
+  background: var(--control-rest-hover);
+}
+
+.add-host-choice:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.add-host-choice-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-xs);
+  background: var(--wash-selected);
+  color: var(--text-secondary);
+}
+
+.add-host-choice-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.add-host-choice-copy {
+  display: grid;
+  gap: 2px;
+}
+
+.add-host-choice-copy strong {
+  display: block;
+  font-size: var(--t-base);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+}
+
+.add-host-choice-copy small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  line-height: 1.45;
+}
+
+.add-host-choice-chevron {
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+}
+
+.add-host-field {
+  gap: var(--space-2);
+}
+
+.add-host-label {
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+
+.add-host-field textarea {
+  width: 100%;
   min-width: 0;
-  min-height: 40px;
-  padding: 8px var(--space-3);
+  min-height: calc(3 * 1.5em + 2 * var(--space-2) + 2px);
+  max-height: calc(8 * 1.5em + 2 * var(--space-2) + 2px);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--surface-rim-strong);
   border-radius: var(--radius-xs);
-  background: color-mix(in oklch, var(--ink-abyss) 70%, transparent);
+  background: var(--control-field);
   color: var(--text-primary);
   font-family: var(--font-code);
   font-size: var(--font-code-size);
+  line-height: 1.5;
+  field-sizing: content;
+  overflow-y: auto;
+  resize: none;
+  word-break: break-all;
   transition:
     border-color var(--duration-fast) var(--ease-spring),
     box-shadow var(--duration-fast) var(--ease-spring);
 }
 
-.add-host-field input::placeholder { color: var(--text-tertiary); }
-/* 필드 포커스는 열림 테두리 + 금색 링 하나다 — 번지는 후광은 두지 않는다. */
-.add-host-field input:focus-visible {
-  box-shadow: var(--focus-face);
+.add-host-field textarea::placeholder { color: var(--text-tertiary); }
+.add-host-field textarea:focus-visible { box-shadow: var(--focus-face); }
+.add-host-field textarea:disabled { cursor: not-allowed; opacity: var(--control-disabled-opacity); }
+
+/* 오류 자리를 두 줄 높이로 미리 잡아 두어 오류가 떠도 카드 높이와 위치가 흔들리지 않는다. */
+.add-host-error {
+  margin: 0;
+  min-height: calc(2 * 1.5em);
+  color: var(--coral-ink);
+  font-size: var(--t-sm);
+  line-height: 1.5;
 }
-.add-host-field input:disabled { cursor: not-allowed; opacity: var(--control-disabled-opacity); }
 
-.add-host-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.add-host-note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-sm);
+  line-height: 1.5;
+}
+
+.add-host-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--popover-rim);
+}
+
 .add-host-qr { margin-right: auto; }
-.add-host-managed-row { display: flex; justify-content: flex-start; padding-top: var(--space-1); border-top: 1px solid var(--hairline); }
 
-/* 버튼은 중립 컨트롤 면 한 장이고 테두리가 없다. 보조 버튼은 보조색 글자, 1차 버튼은 금색 글자다. */
-.add-host-cancel, .add-host-submit {
+.add-host-cancel,
+.add-host-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   min-height: 34px;
   padding: 0 14px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   font-family: var(--font-ui);
   font-size: var(--t-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--duration-fast),
+    color var(--duration-fast),
+    transform var(--duration-fast) var(--ease-spring);
 }
 
-/* 링크를 실제로 붙이는 버튼만 1차 동작이다 — 한 장에 주 동작은 하나다. */
-.add-host-submit {
-  color: var(--brass-ink);
+.add-host-cancel {
+  background: none;
+  color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
 
-.add-host-cancel:hover, .add-host-submit:hover:not(:disabled) { background: var(--control-rest-hover); }
-.add-host-cancel:hover { color: var(--text-primary); }
-.add-host-cancel:focus-visible, .add-host-submit:focus-visible { box-shadow: var(--focus-face); }
-.add-host-submit:disabled { cursor: not-allowed; opacity: 0.55; }
+.add-host-cancel:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
 
-.add-host-error { margin: 0; color: var(--coral-ink); font-size: var(--t-md); line-height: 1.55; }
-.add-host-note { margin: 0; color: var(--text-tertiary); font-size: var(--t-sm); line-height: 1.55; }
+/* 1차 주 동작은 fc-btn--primary 문법을 따른다. */
+.add-host-submit {
+  background: var(--brass);
+  color: var(--text-on-brass);
+  font-weight: var(--weight-bold);
+}
+
+.add-host-submit:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--brass) 86%, var(--text-primary));
+}
+
+.add-host-cancel:active:not(:disabled),
+.add-host-submit:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.add-host-cancel:focus-visible,
+.add-host-submit:focus-visible {
+  box-shadow: var(--focus-face);
+}
+
+.add-host-cancel:disabled,
+.add-host-submit:disabled {
+  cursor: not-allowed;
+  opacity: var(--control-disabled-opacity);
+  transform: none;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .add-host-card { animation: none; }
-  .add-host-close { transition: none; }
+  .add-host-back,
+  .add-host-close,
+  .add-host-choice,
+  .add-host-cancel,
+  .add-host-submit { transition: none; }
 }
 
 /* ── 기기 연결 팝업 ───────────────────────────────────────────────────

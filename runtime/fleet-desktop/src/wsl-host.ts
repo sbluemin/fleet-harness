@@ -31,6 +31,8 @@ export interface WslHost {
   distros(): Promise<readonly WslDistro[]>;
   /** Like `distros`, but null when `wsl.exe` could not list them (an error, a non-zero exit, or no answer in time). */
   listDistros(): Promise<readonly WslDistro[] | null>;
+  /** True only when `wsl.exe --status` definitively reports WSL 2 virtualization/platform unavailability. Starts no distro. */
+  wsl2Unavailable?(): Promise<boolean>;
   /** Runs a POSIX sh script, handed over on stdin so no quoting crosses `wsl.exe`. Starts a stopped distribution. */
   sh(distro: string, user: string | null, script: string, timeoutMs?: number): Promise<WslRunResult>;
   /** Pipes a Windows-side file into `command` inside the distribution. `command` travels as an argument and must be free of quotes. */
@@ -48,6 +50,25 @@ const QUOTE_FREE = /^[A-Za-z0-9 _./:=@&>|+-]+$/u;
 
 export function isUsableWslDistroName(name: string): boolean {
   return DISTRO_NAME.test(name) && !UTILITY_DISTRO.test(name);
+}
+
+/**
+ * Locale-independent markers emitted by `wsl.exe --status` when WSL 2 cannot start
+ * (hardware/nested virtualization disabled or Virtual Machine Platform missing).
+ */
+const WSL2_UNAVAILABLE_STATUS =
+  /aka\.ms\/enablevirtualization|wsl\.exe\s+--install\s+--no-distribution|\b(?:HCS_E_HYPERV_NOT_INSTALLED|WSL_E_HYPERV_NOT_PRESENT|WSL_E_VIRTUALIZATION_NOT_ENABLED|0x80370102)\b/iu;
+
+export function decodeWslText(buf: Buffer): string {
+  // wsl.exe writes UTF-16LE by default (ASCII paired with 0x00) and UTF-8 when WSL_UTF8=1.
+  if (buf.length >= 2 && buf.includes(0)) {
+    return buf.toString("utf16le").replace(/^\uFEFF/u, "").replace(/\u0000/gu, "");
+  }
+  return buf.toString("utf8").replace(/^\uFEFF/u, "");
+}
+
+export function isWsl2UnavailableStatus(output: string): boolean {
+  return WSL2_UNAVAILABLE_STATUS.test(output.replace(/\u0000/gu, ""));
 }
 
 /** `NAME STATE VERSION` rows; the default distribution's row starts with `*`. */
@@ -89,7 +110,11 @@ export function createWslHost(platform: NodeJS.Platform = process.platform, env:
         settled = true;
         clearTimeout(timer);
         feeder?.kill();
-        resolve({ code, stdout: Buffer.concat(out).toString(encoding), stderr: Buffer.concat(err).toString("utf8") + note });
+        resolve({
+          code,
+          stdout: encoding === "utf16le" ? decodeWslText(Buffer.concat(out)) : Buffer.concat(out).toString(encoding),
+          stderr: (encoding === "utf16le" ? decodeWslText(Buffer.concat(err)) : Buffer.concat(err).toString("utf8")) + note,
+        });
       };
       // A command that outlives its budget is only abandoned: the wsl.exe that carried it ends, nothing inside is hunted.
       const timer = setTimeout(() => { child.kill(); finish(null, "\nwsl_command_timed_out"); }, timeoutMs);
@@ -109,8 +134,14 @@ export function createWslHost(platform: NodeJS.Platform = process.platform, env:
     return listed.code === 0 ? parseWslDistroList(listed.stdout) : null;
   }
 
+  async function wsl2Unavailable(): Promise<boolean> {
+    const status = await run(["--status"], {}, LIST_TIMEOUT_MS, "utf16le");
+    return isWsl2UnavailableStatus(`${status.stdout}\n${status.stderr}`);
+  }
+
   return {
     listDistros,
+    wsl2Unavailable,
     distros: async () => (await listDistros()) ?? [],
     sh: (distro, user, script, timeoutMs = DEFAULT_TIMEOUT_MS) => run([...target(distro, user), "-e", "sh", "-s"], { text: script }, timeoutMs),
     pipe(distro, user, source, command, timeoutMs = DEFAULT_TIMEOUT_MS) {

@@ -77,8 +77,9 @@ import { markServerAttentionRead } from "../runtime/server-attention.js";
 import {
   clearPendingServerJump,
   closeAddServerModal,
+  openAddServerModal,
   subscribeServerAddNotice,
-  useAddServerModalOpen,
+  useAddServerModalState,
 } from "../runtime/server-navigation.js";
 import {
   bindActiveServerController,
@@ -724,7 +725,7 @@ function MountedScreenRoot({
     );
   }, [activeStore, featureRegistry, showAddNotice, showLoadingCard, t]);
 
-  const addServerModalOpen = useAddServerModalOpen();
+  const addServerModal = useAddServerModalState();
   const routerContent = (
     <div className="screen-root-frame">
       <ScreenAppearanceBridge />
@@ -746,7 +747,14 @@ function MountedScreenRoot({
         </div>
       ) : null}
       <div className="screen-root-body">{content}</div>
-      {addServerModalOpen ? <AddHostDialog onClose={closeAddServerModal} /> : null}
+      {addServerModal.open ? (
+        <AddHostDialog
+          initialStep={addServerModal.initialStep}
+          initialFocusTarget={addServerModal.initialFocusTarget ?? undefined}
+          onReopenFromManaged={() => openAddServerModal({ initialStep: "choose", initialFocusTarget: "wsl" })}
+          onClose={closeAddServerModal}
+        />
+      ) : null}
     </div>
   );
 
