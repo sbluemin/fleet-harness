@@ -161,7 +161,6 @@ import {
 } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldApprovalCard } from "./world-approval-card.js";
-import { WorldApprovalDrawer } from "./world-approval-drawer.js";
 import { WorldChatLog, WorldSpeechSync } from "./world-chat-log.js";
 import { WorldControlsGuide } from "./world-controls-guide.js";
 import { WorldDistrictInspector, type WorldDistrictLinkedObjective, type WorldDistrictOrderInput } from "./world-district-inspector.js";
@@ -222,6 +221,8 @@ const EMPTY_WORLD_MEMORIES: Readonly<Record<string, WorldCommodoreMemoryState>> 
 function useEmptyWorldMemories(): Readonly<Record<string, WorldCommodoreMemoryState>> {
   return EMPTY_WORLD_MEMORIES;
 }
+const noopApprovalsSubscribe = () => () => {};
+const readApprovalsClosed = () => false;
 
 const TOAST_DURATION_MS = 2_800;
 const CELEBRATION_TOAST_DURATION_MS = 3_800;
@@ -522,7 +523,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [nearPond, setNearPond] = useState(false);
   const [nearFishingWater, setNearFishingWater] = useState(false);
   const [pondViewOpen, setPondViewOpen] = useState(false);
-  const [approvalDrawerOpen, setApprovalDrawerOpen] = useState(false);
+  const subscribeApprovalsOpen = deps.subscribeApprovalsOpen ?? noopApprovalsSubscribe;
+  const readApprovalsOpen = deps.isApprovalsOpen ?? readApprovalsClosed;
+  const approvalsOpen = useSyncExternalStore(subscribeApprovalsOpen, readApprovalsOpen, readApprovalsClosed);
   const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(true);
   const [approvalCardAutoCollapsed, setApprovalCardAutoCollapsed] = useState(false);
   const prevMinimapModeRef = useRef(store.minimapMode);
@@ -874,11 +877,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeAllWorldModals();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
-    setApprovalDrawerOpen(false);
+    deps.closeApprovals?.();
     playDistrictSelect();
     setRoutineBoardCommodoreId(commodoreId ?? null);
     setRoutineBoardOpen(true);
-  }, []);
+  }, [deps]);
 
   const handleOpenRoutineBoardFromHud = useCallback(() => {
     handleOpenRoutineBoard(null);
@@ -898,7 +901,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   ) => {
     setPondViewOpen(false);
     setControlsGuideOpen(false);
-    setApprovalDrawerOpen(false);
+    deps.closeApprovals?.();
     setRoutineBoardOpen(false);
     setRoutineBoardCommodoreId(null);
     playDistrictSelect();
@@ -906,7 +909,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       commodoreId: commodoreId ?? null,
       section: section ?? null,
     });
-  }, []);
+  }, [deps]);
 
   const handleOpenTrophyHallFromHud = useCallback(() => {
     handleOpenTrophyHall(null, null);
@@ -915,13 +918,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleOpenMemoryArchiveFromHud = useCallback(() => {
     setPondViewOpen(false);
     setControlsGuideOpen(false);
-    setApprovalDrawerOpen(false);
+    deps.closeApprovals?.();
     setRoutineBoardOpen(false);
     setRoutineBoardCommodoreId(null);
     playDistrictSelect();
     setWarRoomInitialTab("memory");
     openWarRoom();
-  }, []);
+  }, [deps]);
 
   const handleOpenTrophyStatue = useCallback((village?: WorldVillageSpec | null) => {
     const target = village
@@ -2621,7 +2624,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeAllWorldModals();
     setPondViewOpen(false);
     setControlsGuideOpen(false);
-    setApprovalDrawerOpen(false);
+    deps.closeApprovals?.();
     setRoutineBoardOpen(false);
     setRoutineBoardCommodoreId(null);
     openStandup(firstId);
@@ -2643,7 +2646,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     );
   }, [clearPendingDiveArrival, deps, toStandupPresentationState]);
 
-  const handleOpenApprovalDrawer = useCallback(() => {
+  const handleOpenApprovals = useCallback(() => {
     const snap = getWorldStoreSnapshot();
     if (snap.cinemaMode) setCinemaMode(false);
     if (snap.overviewMode) {
@@ -2657,12 +2660,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     selectDistrict(null);
     setControlsGuideOpen(false);
     setPondViewOpen(false);
-    setApprovalDrawerOpen(true);
-  }, []);
-
-  const handleCloseApprovalDrawer = useCallback(() => {
-    setApprovalDrawerOpen(false);
-  }, []);
+    deps.openApprovals();
+  }, [deps]);
 
   const handleFocusApprovalActor = useCallback((actorId: string) => {
     approachActorAndArrive(actorId, {
@@ -2743,13 +2742,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, []);
 
   const handleOpenApprovalChip = useCallback(() => {
-    if (approvalCardCollapsed) {
-      setApprovalCardManualCollapsed(false);
-      setApprovalCardAutoCollapsed(false);
+    if (approvalsOpen) {
+      if (deps.closeApprovals) deps.closeApprovals();
+      else deps.toggleApprovals?.();
       return;
     }
-    handleOpenApprovalDrawer();
-  }, [approvalCardCollapsed, handleOpenApprovalDrawer]);
+    handleOpenApprovals();
+  }, [approvalsOpen, deps, handleOpenApprovals]);
 
   // U1·고칠 것 2: [확인 필요] 직행 핸들러 — 권한 승인에 가로막히지 않고 질문·검토 대기 사령관 1명 직행 / 2명 이상 아침 점호로 이동
   const handleOpenAttention = useCallback(() => {
@@ -2762,7 +2761,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     closeAllWorldModals();
     setControlsGuideOpen(false);
     setPondViewOpen(false);
-    setApprovalDrawerOpen(false);
+    deps.closeApprovals?.();
 
     const attentionIds: string[] = [];
     const seen = new Set<string>();
@@ -2780,7 +2779,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
 
     if (attentionIds.length === 0 && questBoardData.pendingApprovalsCount > 0) {
-      handleOpenApprovalDrawer();
+      handleOpenApprovals();
       return;
     }
 
@@ -2815,7 +2814,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       }
     }
     handleRingParadeBell();
-  }, [approachActorAndArrive, handleOpenApprovalDrawer, handleRingParadeBell, questBoardData.asks, questBoardData.pendingApprovalsCount, questBoardData.reviewMissions]);
+  }, [approachActorAndArrive, deps, handleOpenApprovals, handleRingParadeBell, questBoardData.asks, questBoardData.pendingApprovalsCount, questBoardData.reviewMissions]);
 
   const handleSelectStandupCommodore = useCallback(
     (commodoreId: string) => {
@@ -4922,8 +4921,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [activeRoundtableLive, activeRoundtableTaskforceId, roundtableParticipants, store.lifecycle]);
 
   const panelMode = selectedActor !== null ? resolveDrawerMode(store.interactionMode) : null;
-  /** 좌측(사이드바 오른쪽) 풀하이트 인월드 드로어(사령관 작전 수첩·권한 승인·원탁 회의) 중 하나가 열려 있는지. */
-  const worldDrawerOpen = panelMode !== null || approvalDrawerOpen || roundtableMeetingOpen;
+  /** 좌측(사이드바 오른쪽) 풀하이트 인월드 드로어(사령관 작전 수첩·원탁 회의) 중 하나가 열려 있는지. */
+  const worldDrawerOpen = panelMode !== null || roundtableMeetingOpen;
   const activeDrawerVillage = useMemo(() => {
     if (panelMode === null || !selectedActor || selectedActor.role !== "commodore" || !selectedActor.commodoreId) {
       return null;
@@ -5114,36 +5113,42 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     return null;
   }, [questBoardData.asks, questBoardData.reviewMissions, snapshot.actors, store.nearActorId]);
 
-  // 다른 모달·드로어·모드로 전환하면 인월드 승인 드로어를 배타적으로 닫는다.
+  // 콘솔 승인 화면(`approval-surface`)과 월드 모달·드로어가 동시에 열리지 않도록 상호 배타로 정리한다.
+  const hasExclusiveApprovalConflict =
+    anyModalOpen
+    || panelMode !== null
+    || roundtableMeetingOpen
+    || selectedDistrict !== null
+    || store.standupOpen
+    || store.photoMode
+    || store.cinemaMode;
+  const prevApprovalsOpenRef = useRef(approvalsOpen);
+  const prevApprovalConflictRef = useRef(hasExclusiveApprovalConflict);
   useEffect(() => {
-    if (!approvalDrawerOpen) return;
-    if (
-      anyModalOpen
-      || panelMode !== null
-      || roundtableMeetingOpen
-      || selectedDistrict !== null
-      || store.standupOpen
-      || store.photoMode
-      || store.cinemaMode
-    ) {
-      setApprovalDrawerOpen(false);
+    const wasOpen = prevApprovalsOpenRef.current;
+    const hadConflict = prevApprovalConflictRef.current;
+    prevApprovalsOpenRef.current = approvalsOpen;
+    prevApprovalConflictRef.current = hasExclusiveApprovalConflict;
+    if (!wasOpen && approvalsOpen && hasExclusiveApprovalConflict) {
+      const snap = getWorldStoreSnapshot();
+      if (snap.cinemaMode) setCinemaMode(false);
+      closeAllWorldModals();
+      closeActorInteraction();
+      closeRoundtableMeeting();
+      closeStandup();
+      selectDistrict(null);
+      setControlsGuideOpen(false);
+      setPondViewOpen(false);
+    } else if (approvalsOpen && !hadConflict && hasExclusiveApprovalConflict) {
+      deps.closeApprovals?.();
     }
-  }, [
-    anyModalOpen,
-    approvalDrawerOpen,
-    panelMode,
-    roundtableMeetingOpen,
-    selectedDistrict,
-    store.cinemaMode,
-    store.photoMode,
-    store.standupOpen,
-  ]);
+  }, [approvalsOpen, deps, hasExclusiveApprovalConflict]);
 
   // 모달·드로어·팝오버가 닫힐 때 상단 HUD 트리거 버튼에 포커스가 남아 시각 잔상이나 Enter 재오픈을 유발하지 않도록 정리한다.
   const hasOverlaySurface =
     anyModalOpen
     || panelMode !== null
-    || approvalDrawerOpen
+    || approvalsOpen
     || selectedDistrict !== null
     || store.toolsMenuOpen
     || store.weatherPopoverOpen
@@ -5184,14 +5189,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     && !anyModalOpen
     && !pondViewOpen
     && panelMode === null
-    && !approvalDrawerOpen
+    && !approvalsOpen
     && !roundtableMeetingOpen
     && selectedDistrict === null;
   const tacticalMapOpen = minimapVisible && store.minimapMode === "expanded";
   const approvalCardVisible =
     questBoardData.pendingApprovals.length > 0
     && !approvalCardCollapsed
-    && !approvalDrawerOpen
+    && !approvalsOpen
     && !anyModalOpen
     && !store.toolsMenuOpen
     && !store.weatherPopoverOpen
@@ -5991,7 +5996,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
                 </div>
               );
             })() : null}
-          {recapItems.length > 0 && questBoardData.pendingApprovals.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && !approvalDrawerOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
+          {recapItems.length > 0 && questBoardData.pendingApprovals.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && panelMode === null && !approvalsOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
             <WorldRecapCard
               items={recapItems}
               locale={locale}
@@ -6003,7 +6008,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             <WorldApprovalCard
               approvals={questBoardData.pendingApprovals}
               deps={deps}
-              onOpenDrawer={handleOpenApprovalDrawer}
+              onOpenDrawer={handleOpenApprovals}
               onFocusActor={handleFocusApprovalActor}
               onCollapse={handleCollapseApprovalCard}
             />
@@ -6016,7 +6021,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             toastKind={celebrationToast ? "celebration" : "info"}
             hideBottom={
               panelMode !== null
-              || approvalDrawerOpen
+              || approvalsOpen
               || roundtableMeetingOpen
               || store.interactionMode !== "closed"
               || anyModalOpen
@@ -6031,6 +6036,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             attentionItemsCount={attentionItemsCount}
             standupAgendaCount={standupAgendaEntries.length}
             pendingApprovalsCount={decisionSummary.approvalsCount}
+            approvalsOpen={approvalsOpen}
             approvalCardCollapsed={approvalCardCollapsed}
             activeQuestCount={activeQuestCount}
             onOpenApprovals={handleOpenApprovalChip}
@@ -6113,7 +6119,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !anyModalOpen
               && !pondViewOpen
               && panelMode === null
-              && !approvalDrawerOpen
+              && !approvalsOpen
               && selectedDistrict === null
               && store.interactionMode === "closed"
             }
@@ -6144,7 +6150,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             deps={deps}
             hidden={
               panelMode !== null
-              || approvalDrawerOpen
+              || approvalsOpen
               || roundtableMeetingOpen
               || anyModalOpen
               || store.cinemaMode
@@ -6160,7 +6166,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onFocusActor={handleFocusActorFromChatLog}
             onExecuteSlashCommand={handleExecuteSlashCommand}
           />
-          {liveEventChip && store.minimapMode !== "expanded" && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && !approvalDrawerOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
+          {liveEventChip && store.minimapMode !== "expanded" && !store.photoMode && !store.cinemaMode && !anyModalOpen && !pondViewOpen && panelMode === null && !approvalsOpen && !roundtableMeetingOpen && selectedDistrict === null ? (
             <div
               className={`the-world-live-event-chip is-${liveEventChip.kind}${store.minimapCollapsed ? " is-minimap-collapsed" : ""}`}
               role="status"
@@ -6237,7 +6243,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenWarRoom={handleOpenWarRoom}
               onOpenGazette={handleOpenGazette}
               onOpenAttention={handleOpenAttention}
-              onOpenApprovals={handleOpenApprovalDrawer}
+              onOpenApprovals={handleOpenApprovals}
               onOpenTrophyHall={handleOpenTrophyHall}
               onClose={handleCloseMailbox}
             />
@@ -6281,7 +6287,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenMailbox={handleOpenMailbox}
               onOpenGazette={handleOpenGazette}
               onOpenAttention={handleOpenAttention}
-              onOpenApprovals={handleOpenApprovalDrawer}
+              onOpenApprovals={handleOpenApprovals}
               standupAgendaCount={standupAgendaEntries.length}
             />
           ) : null}
@@ -6465,7 +6471,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               inspectedObjectiveId={store.inspectedObjectiveId}
               deps={deps}
               pendingApprovals={questBoardData.pendingApprovals}
-              onOpenAllApprovals={handleOpenApprovalDrawer}
+              onOpenAllApprovals={handleOpenApprovals}
               onSwitchActor={handleSwitchPanelActor}
               onStatusBanner={pushToast}
             />
@@ -6480,14 +6486,6 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onOpenInConsole={deps.openTaskforceInConsole ? handleOpenRoundtableInConsole : undefined}
               onDeleteTaskforce={deps.deleteTaskforceInConsole ? handleDeleteRoundtableTaskforce : undefined}
               onClose={handleCloseRoundtableMeeting}
-            />
-          ) : null}
-          {approvalDrawerOpen ? (
-            <WorldApprovalDrawer
-              approvals={questBoardData.pendingApprovals}
-              deps={deps}
-              onFocusActor={handleFocusApprovalActor}
-              onClose={handleCloseApprovalDrawer}
             />
           ) : null}
         </>

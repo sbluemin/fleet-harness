@@ -166,6 +166,7 @@ export interface WorldHudProps {
   readonly attentionItemsCount?: number | undefined;
   readonly standupAgendaCount?: number | undefined;
   readonly pendingApprovalsCount?: number | undefined;
+  readonly approvalsOpen?: boolean | undefined;
   readonly approvalCardCollapsed?: boolean | undefined;
   readonly activeQuestCount?: number | undefined;
   readonly onOpenApprovals?: (() => void) | undefined;
@@ -232,6 +233,7 @@ export const WorldHud = memo(function WorldHud({
   attentionItemsCount,
   standupAgendaCount,
   pendingApprovalsCount,
+  approvalsOpen = false,
   approvalCardCollapsed = false,
   activeQuestCount,
   onOpenApprovals,
@@ -515,17 +517,13 @@ export const WorldHud = memo(function WorldHud({
               {effectiveApprovalsCount > 0 ? (
                 <button
                   type="button"
-                  className={`the-world-btn is-attention${approvalCardCollapsed ? " is-collapsed-approval" : ""}`}
+                  className={`the-world-btn is-attention${approvalsOpen ? " is-active" : ""}${approvalCardCollapsed ? " is-collapsed-approval" : ""}`}
                   data-hud-entry="approvals"
                   data-approval-collapsed={approvalCardCollapsed ? "true" : "false"}
                   aria-label={t("theWorld.approval.hudBadgeAria", { count: effectiveApprovalsCount })}
-                  aria-expanded={approvalCardCollapsed ? false : undefined}
-                  title={t(
-                    approvalCardCollapsed
-                      ? "theWorld.approval.hudBadgeCollapsedTitle"
-                      : "theWorld.approval.hudBadgeTitle",
-                    { count: effectiveApprovalsCount },
-                  )}
+                  aria-expanded={approvalsOpen}
+                  aria-haspopup="dialog"
+                  title={t("theWorld.approval.hudBadgeTitle", { count: effectiveApprovalsCount })}
                   onClick={(e) => {
                     blurIfPointerClick(e);
                     if (!guardDrawerDraftBeforeSwitch()) return;
