@@ -166,9 +166,10 @@ function pressKey(target: EventTarget, key: string, init: KeyboardEventInit = {}
   });
 }
 
-function setInputValue(input: HTMLInputElement, value: string) {
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   act(() => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
     setter?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
@@ -645,7 +646,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       pressKey(searchInput, "Escape");
       flushRaf();
       expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
-      const composerInput = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+      const composerInput = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
       expect(document.activeElement).toBe(composerInput);
 
       // Open chat settings popover -> Escape closes settings popover and restores composer focus; outside click also closes.
@@ -1278,7 +1279,7 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
       act(() => { getController()!.dismissAllLayers(); });
       flushRaf();
       expect(mountNode!.querySelector(".the-world-chat-search-bar")).toBeNull();
-      const chatComposer = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+      const chatComposer = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
       expect(document.activeElement).not.toBe(chatComposer);
     });
 
@@ -1538,7 +1539,7 @@ describe("WorldChatLog @mention picker contract", () => {
     expect(mountNode!.querySelector('.the-world-chat-mention-chip.is-shared[data-shared-theater-id="th-nebula"]')).not.toBeNull();
 
     // 3. Combining shared chip + overlapping individual actor chip and sending dedupes to the 3 owners only.
-    const input = mountNode!.querySelector<HTMLInputElement>(".the-world-chat-input")!;
+    const input = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
     setInputValue(input, "@토리");
     const toriOpt = mountNode!.querySelector<HTMLButtonElement>('[data-mention-kind="actor"][data-actor-id="commodore:cmd-1"]')!;
     act(() => { toriOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); });
@@ -1561,6 +1562,84 @@ describe("WorldChatLog @mention picker contract", () => {
     setInputValue(input, "전체 브리핑");
     await act(async () => { sendBtn.click(); });
     expect(sendToCommodore.mock.calls.map((c) => c[0])).toEqual(["cmd-1", "cmd-2", "cmd-3", "cmd-4"]);
+  });
+
+  it("treats Shift+Enter as newline, Enter as send, preserves IME composition, and gates ArrowUp history to the first line", async () => {
+    const { wrap, flushRaf } = setupHost(true);
+    const sendToCommodore = vi.fn(async () => ({ ok: true as const }));
+    const deps: TheWorldClientDeps = {
+      ...createStubDeps(),
+      sendMessageToCommodore: sendToCommodore,
+    };
+    const actors: WorldActorSpec[] = [
+      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "보리" },
+    ];
+    act(() => {
+      activateChat();
+      root!.render(wrap(
+        <WorldChatLog
+          actors={actors}
+          deps={deps}
+          onStatusBanner={() => {}}
+          onExecuteSlashCommand={() => true}
+        />,
+      ));
+    });
+    flushRaf();
+
+    const input = mountNode!.querySelector<HTMLTextAreaElement>(".the-world-chat-input")!;
+    expect(input.tagName).toBe("TEXTAREA");
+    act(() => { input.focus(); });
+
+    // 1. Shift+Enter does not preventDefault or send, while plain Enter sends multiline text.
+    setInputValue(input, "@보리 첫째 줄");
+    const shiftEnter = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
+    act(() => { input.dispatchEvent(shiftEnter); });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(sendToCommodore).not.toHaveBeenCalled();
+
+    // Composing Enter does not send either.
+    const composingEnter = new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+    act(() => { input.dispatchEvent(composingEnter); });
+    expect(composingEnter.defaultPrevented).toBe(false);
+    expect(sendToCommodore).not.toHaveBeenCalled();
+
+    setInputValue(input, "@보리 첫째 줄\n둘째 줄");
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(sendToCommodore).toHaveBeenCalledTimes(1);
+    expect(sendToCommodore).toHaveBeenCalledWith("cmd-1", "첫째 줄\n둘째 줄");
+    expect(input.value).toBe("");
+
+    // Send a second single-line message so sent history has 2 entries.
+    sendToCommodore.mockClear();
+    setInputValue(input, "@보리 이전 질문");
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(sendToCommodore).toHaveBeenCalledWith("cmd-1", "이전 질문");
+    expect(input.value).toBe("");
+
+    // 2. ArrowUp recalls latest history on empty draft (first line), and next ArrowUp on single line recalls older multiline message.
+    pressKey(input, "ArrowUp");
+    expect(input.value).toBe("이전 질문");
+    input.setSelectionRange(input.value.length, input.value.length);
+    pressKey(input, "ArrowUp");
+    expect(input.value).toBe("첫째 줄\n둘째 줄");
+
+    // 3. When caret is on line 2 of the multiline message, ArrowUp does NOT overwrite draft with history.
+    input.setSelectionRange(input.value.length, input.value.length);
+    const arrowUpLine2 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+    act(() => { input.dispatchEvent(arrowUpLine2); });
+    expect(arrowUpLine2.defaultPrevented).toBe(false);
+    expect(input.value).toBe("첫째 줄\n둘째 줄");
+
+    // When caret moves to line 1, ArrowUp is intercepted for history navigation (stays clamped at oldest entry).
+    input.setSelectionRange(2, 2);
+    const arrowUpLine1 = new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true });
+    act(() => { input.dispatchEvent(arrowUpLine1); });
+    expect(arrowUpLine1.defaultPrevented).toBe(true);
   });
 });
 
