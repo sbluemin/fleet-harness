@@ -17,7 +17,7 @@ vi.mock("../src/runtime/node-bootstrap.js", async (importOriginal) => ({
 }));
 
 /** A host whose `wsl.exe` lists what `read` returns. */
-const listing = (read: () => readonly WslDistro[]): Pick<WslHost, "distros" | "listDistros"> => ({ distros: async () => read(), listDistros: async () => read() });
+const listing = (read: () => readonly WslDistro[] | null): Pick<WslHost, "distros" | "listDistros"> => ({ distros: async () => read() ?? [], listDistros: async () => read() });
 
 describe("WSL console manager", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -641,6 +641,107 @@ describe("WSL console manager", () => {
     } finally {
       manager.unwatch();
       vi.useRealTimers();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** Quit retries transient listing failures and, if listing still fails, observes only distributions last seen running. */
+  it("retries wsl listing on quit and falls back only to distributions last seen running", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-wsl-quit-list-"));
+    const slot = path.join(root, "slot");
+    fs.mkdirSync(slot, { mode: 0o700 });
+    const lockFile = path.join(slot, "console.lock");
+    const registryFile = path.join(root, "wsl-consoles.json");
+    fs.writeFileSync(registryFile, JSON.stringify({ v: 1, consoles: [{ id: "one", distro: "Ubuntu", user: "me", uid: 1000, home: "/home/me", arch: "x64" }] }));
+    const publish = (): void => fs.writeFileSync(lockFile, JSON.stringify({
+      pid: 4321, host: "127.0.0.1", port: 4310, endpoint: "http://127.0.0.1:4310/", startedAt: Date.now(),
+      token: "secret", version: "1.2.3", owner: { kind: "desktop", id: "this-desktop", protocolVersion: 1 },
+    }), { mode: 0o600 });
+
+    const setup = (read: () => readonly WslDistro[] | null) => {
+      publish();
+      const requests: string[] = [];
+      const errors: string[] = [];
+      const sh = vi.fn(async () => ({ code: 0, stdout: "", stderr: "" }));
+      const windowsPath = vi.fn(() => lockFile);
+      const listDistros = vi.fn(async () => read());
+      const host: WslHost = {
+        ...listing(read),
+        listDistros,
+        sh,
+        pipe: vi.fn(async () => ({ code: 0, stdout: "", stderr: "" })),
+        windowsPath,
+      };
+      vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
+        requests.push(`${init?.method ?? "GET"} ${new URL(String(url)).pathname}`);
+        if (init?.method === "POST") {
+          fs.rmSync(lockFile, { force: true });
+          return new Response(JSON.stringify({ accepted: true, pid: 4321 }), { status: 202 });
+        }
+        return new Response(JSON.stringify({ pid: 4321 }), { status: 200 });
+      }));
+      const manager = new WslConsoleManager({
+        host, ownerId: "this-desktop", registryFile, cacheDirectory: root, fleetDirectory: ".fleet", isolatedData: true, desktopVersion: "1.0.0", development: false, systemCa: true,
+        packageName: "@dotobokuri/fleet-console", nodeManifest: () => ({ version: "24.0.0", source: "", targets: {} }), consoleTarball: async () => "",
+        log: { info: () => undefined, error: (message) => { errors.push(message); } }, stopTimeoutMs: 5_000, quitListRetryDelayMs: 0,
+      });
+      return { manager, requests, errors, sh, windowsPath, listDistros };
+    };
+
+    try {
+      // (a) First listing on Quit returns null, retry returns Running -> stops this Desktop's Console once.
+      let attempt = 0;
+      const retryCase = setup(() => (++attempt === 1 ? null : [{ name: "Ubuntu", running: true, version: 2 }]));
+      await retryCase.manager.stopAll();
+      expect(retryCase.listDistros).toHaveBeenCalledTimes(2);
+      expect(retryCase.requests.filter((request) => request.startsWith("POST"))).toEqual(["POST /api/v1/lifecycle/stop"]);
+      expect(retryCase.errors).toEqual([]);
+      expect(retryCase.sh).not.toHaveBeenCalled();
+
+      // (b) Prior list() saw Running, then Quit listing keeps returning null -> falls back and stops once.
+      let runningFallbackList: readonly WslDistro[] | null = [{ name: "Ubuntu", running: true, version: 2 }];
+      const fallbackCase = setup(() => runningFallbackList);
+      expect(await fallbackCase.manager.list()).toMatchObject([{ distro: "Ubuntu", lifecycle: "running", identityProven: true }]);
+      fallbackCase.requests.length = 0;
+      runningFallbackList = null;
+      await fallbackCase.manager.stopAll();
+      expect(fallbackCase.requests.filter((request) => request.startsWith("POST"))).toEqual(["POST /api/v1/lifecycle/stop"]);
+      expect(fallbackCase.errors.some((message) => message.includes("wsl_list_failed"))).toBe(true);
+      expect(fallbackCase.sh).not.toHaveBeenCalled();
+
+      // Rejecting listDistros() is also treated as a listing failure and uses the same fallback path.
+      let shouldReject = false;
+      const rejectCase = setup(() => {
+        if (shouldReject) throw new Error("wsl_spawn_failed");
+        return [{ name: "Ubuntu", running: true, version: 2 }];
+      });
+      expect(await rejectCase.manager.list()).toMatchObject([{ distro: "Ubuntu", lifecycle: "running", identityProven: true }]);
+      rejectCase.requests.length = 0;
+      shouldReject = true;
+      await rejectCase.manager.stopAll();
+      expect(rejectCase.requests.filter((request) => request.startsWith("POST"))).toEqual(["POST /api/v1/lifecycle/stop"]);
+      expect(rejectCase.errors.some((message) => message.includes("wsl_list_failed"))).toBe(true);
+      expect(rejectCase.sh).not.toHaveBeenCalled();
+
+      // (c) Prior list() saw Stopped, then Quit listing keeps returning null -> never wakes the distribution.
+      let stoppedList: readonly WslDistro[] | null = [{ name: "Ubuntu", running: false, version: 2 }];
+      const stoppedCase = setup(() => stoppedList);
+      expect(await stoppedCase.manager.list()).toMatchObject([{ distro: "Ubuntu", lifecycle: "stopped" }]);
+      stoppedList = null;
+      await stoppedCase.manager.stopAll();
+      expect(stoppedCase.windowsPath).not.toHaveBeenCalled();
+      expect(stoppedCase.sh).not.toHaveBeenCalled();
+      expect(stoppedCase.requests).toEqual([]);
+      expect(stoppedCase.errors.some((message) => message.includes("wsl_list_failed"))).toBe(true);
+
+      // (c) No prior successful listing, and Quit listing keeps returning null -> never wakes the distribution.
+      const neverListedCase = setup(() => null);
+      await neverListedCase.manager.stopAll();
+      expect(neverListedCase.windowsPath).not.toHaveBeenCalled();
+      expect(neverListedCase.sh).not.toHaveBeenCalled();
+      expect(neverListedCase.requests).toEqual([]);
+      expect(neverListedCase.errors.some((message) => message.includes("wsl_list_failed"))).toBe(true);
+    } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });

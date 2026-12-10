@@ -10,7 +10,7 @@ import type { ManagedBrowserConnection } from "./browser-connection.js";
 import type { ManagedLookupEntry } from "./managed-connections.js";
 import { isNewerConsoleVersion } from "./runtime/release-check.js";
 import { downloadVerifiedNodeArchive, type NodeRuntimeManifest } from "./runtime/node-bootstrap.js";
-import type { WslHost, WslRunResult } from "./wsl-host.js";
+import type { WslDistro, WslHost, WslRunResult } from "./wsl-host.js";
 import { WSL_NODE_UNTAR_SOURCE } from "./wsl-node-untar.js";
 
 export interface ConsoleRuntimeUpdate {
@@ -110,6 +110,8 @@ export interface WslConsoleManagerOptions {
   readonly stopTimeoutMs?: number;
   /** How long Quit waits for a transition already under way before it looks at the Console as it stands. */
   readonly quitWaitMs?: number;
+  /** Delay between `wsl.exe` listing retries during Quit. */
+  readonly quitListRetryDelayMs?: number;
 }
 
 type ConsoleTarget = Awaited<ReturnType<NonNullable<WslConsoleManagerOptions["consoleTarget"]>>>;
@@ -134,6 +136,9 @@ const LINUX_PATH = /^\/[A-Za-z0-9._/-]+$/u;
 const BUILD_TOOLS = ["python3", "make", "g++"] as const;
 const INSTALL_TIMEOUT_MS = 15 * 60_000;
 const TRANSFER_TIMEOUT_MS = 5 * 60_000;
+const QUIT_LIST_ATTEMPTS = 3;
+const QUIT_LIST_RETRY_DELAY_MS = 250;
+const QUIT_LIST_BUDGET_MS = 10_000;
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const fields = (output: string): Map<string, string> => new Map(output.split(/\r?\n/u).map((line) => /^([a-z0-9_]+)=(.*)$/u.exec(line)).filter((row): row is RegExpExecArray => row !== null).map((row) => [row[1]!, row[2]!.trim()]));
 
@@ -153,6 +158,8 @@ export class WslConsoleManager {
   private quitting = false;
   private watching: ReturnType<typeof setInterval> | null = null;
   private lastSeen = "";
+  /** Distributions seen Running in the most recent successful `listDistros()` call; fallback on Quit if listing keeps failing. */
+  private lastRunningDistros: ReadonlySet<string> = new Set();
 
   constructor(private readonly options: WslConsoleManagerOptions) {
     try {
@@ -163,8 +170,7 @@ export class WslConsoleManager {
 
   /** Distributions as `wsl.exe` lists them, with which ones are already managed. Starts none. Throws when `wsl.exe` could not list them. */
   async distros(): Promise<readonly { readonly name: string; readonly running: boolean; readonly version: 1 | 2 | null; readonly managed: boolean }[]> {
-    const listed = await this.options.host.listDistros();
-    if (listed === null) throw new Error("wsl_list_failed");
+    const listed = await this.readDistros();
     const managed = new Set(this.records.map((record) => record.distro));
     return listed.map((distro) => ({ ...distro, managed: managed.has(distro.name) }));
   }
@@ -194,9 +200,7 @@ export class WslConsoleManager {
    */
   async managedBrowserLookup(): Promise<readonly ManagedLookupEntry[]> {
     if (this.records.length === 0) return [];
-    // An empty list is an answer; a list wsl.exe could not give is not, and must not read as every distribution stopped.
-    const listed = await this.options.host.listDistros();
-    if (listed === null) throw new Error("wsl_list_failed");
+    const listed = await this.readDistros();
     const running = new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
     const entries: ManagedLookupEntry[] = [];
     for (const record of this.records) {
@@ -214,9 +218,7 @@ export class WslConsoleManager {
 
   async list(): Promise<readonly WslConsoleView[]> {
     if (this.records.length === 0) return [];
-    // An empty list is an answer; a list wsl.exe could not give is not, and must not read as every distribution stopped.
-    const listed = await this.options.host.listDistros();
-    if (listed === null) throw new Error("wsl_list_failed");
+    const listed = await this.readDistros();
     const running = new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
     return Promise.all(this.records.map(async (record) => {
       // A stopped distribution runs nothing, and reading its files would start it.
@@ -558,13 +560,15 @@ echo installed
 
   /**
    * Quit: the Consoles this Desktop manages and that answer as its own are asked to stop. A stopped distribution is not
-   * woken. From here on nothing is started, and a transition already under way is waited for, within a bound, so a
-   * Console that was just launched is stopped rather than left behind.
+   * woken: Quit queries `wsl.exe` (retrying briefly on failure) and, if listing still fails, observes only distributions
+   * seen running in the most recent successful listing so stopped or never-listed distributions stay untouched. From here
+   * on nothing is started, and a transition already under way is waited for, within a bound, so a Console that was just
+   * launched is stopped rather than left behind.
    */
   async stopAll(): Promise<void> {
     this.quitting = true;
     if (this.records.length === 0) return;
-    const running = new Set((await this.options.host.distros().catch(() => [])).filter((distro) => distro.running).map((distro) => distro.name));
+    const running = (await this.listRunningForQuit()) ?? this.lastRunningDistros;
     await Promise.all(this.records.filter((record) => running.has(record.distro)).map(async (record) => {
       try {
         await Promise.race([this.inFlight.get(record.id), sleep(this.options.quitWaitMs ?? 15_000)]);
@@ -574,6 +578,44 @@ echo installed
         this.options.log.error(`wsl stop on quit ${record.distro}: ${String(error)}`);
       }
     }));
+  }
+
+  /** Reads the live distribution list, recording Running names on success. Throws `wsl_list_failed` when `wsl.exe` could not list them. */
+  private async readDistros(): Promise<readonly WslDistro[]> {
+    // An empty list is an answer; a list wsl.exe could not give is not, and must not read as every distribution stopped.
+    const listed = await this.options.host.listDistros();
+    if (listed === null) throw new Error("wsl_list_failed");
+    this.lastRunningDistros = new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
+    return listed;
+  }
+
+  /**
+   * Lists running distributions for Quit, retrying briefly on transient `wsl.exe` failures within a bounded budget.
+   * Returns `null` when every attempt fails so Quit can fall back to the last known running set.
+   */
+  private async listRunningForQuit(): Promise<ReadonlySet<string> | null> {
+    const started = Date.now();
+    const delayMs = Math.max(0, this.options.quitListRetryDelayMs ?? QUIT_LIST_RETRY_DELAY_MS);
+    let lastError: unknown = null;
+    let attempts = 0;
+    for (let attempt = 1; attempt <= QUIT_LIST_ATTEMPTS; attempt++) {
+      attempts = attempt;
+      try {
+        const listed = await this.readDistros();
+        return new Set(listed.filter((distro) => distro.running).map((distro) => distro.name));
+      } catch (error) {
+        lastError = error;
+      }
+      if (attempt < QUIT_LIST_ATTEMPTS && Date.now() - started + delayMs < QUIT_LIST_BUDGET_MS) {
+        if (delayMs > 0) await sleep(delayMs);
+      } else {
+        break;
+      }
+    }
+    this.options.log.error(
+      `wsl stop on quit: wsl_list_failed after ${attempts} attempt(s) (${String(lastError)}); falling back to last known running distributions (${this.lastRunningDistros.size})`,
+    );
+    return null;
   }
 
   /**
