@@ -2,7 +2,6 @@ import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from "react";
 
-import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import {
   formatCommodoreStatusLabel,
   formatCommodoreStepLabel,
@@ -35,7 +34,6 @@ import {
   openQuestBoard,
   openTrophyHall,
   openWarRoom,
-  requestPlayerEmote,
   resetWorldProgressData,
   setCinemaPickerOpen,
   setDebugPopoverOpen,
@@ -70,8 +68,6 @@ import { WorldIcon, type WorldIconName, type WorldIconTone } from "./world-icons
 import { guardDrawerDraft } from "./world-panel-modal.js";
 import type { WorldLandmarkInteractTarget } from "./use-world-shortcuts.js";
 
-const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1";
-
 /**
  * 마우스·터치 클릭(`detail > 0`) 후 HUD 버튼에 포커스가 남아 글로벌 `Enter`(월드 채팅) 단축키를
  * 가로채는 현상을 막는다. 키보드 `Tab`+`Enter`(`detail === 0`) 접근성 포커스는 유지한다.
@@ -79,22 +75,6 @@ const ONBOARDING_HINT_DISMISSED_KEY = "fleet.theWorld.onboardingHintDismissed.v1
 function blurIfPointerClick(event: MouseEvent<HTMLButtonElement>): void {
   if (event.detail > 0) {
     event.currentTarget.blur();
-  }
-}
-
-function readOnboardingHintDismissed(): boolean {
-  try {
-    return (getOptionalScreenStorage()?.device.get(ONBOARDING_HINT_DISMISSED_KEY) ?? null) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function persistOnboardingHintDismissed(): void {
-  try {
-    getOptionalScreenStorage()?.device.set(ONBOARDING_HINT_DISMISSED_KEY, "1");
-  } catch {
-    // 저장소 접근 불가 환경에서는 메모리 상태만 유지한다.
   }
 }
 
@@ -191,7 +171,7 @@ export interface WorldHudProps {
   readonly onOpenApprovals?: (() => void) | undefined;
   readonly onOpenAttention?: (() => void) | undefined;
   readonly anyModalOpen?: boolean | undefined;
-  readonly onCreateCommodore: () => void;
+  readonly onCreateCommodore?: (() => void) | undefined;
   readonly onStatusBanner: (msg: string) => void;
   readonly onTestLevelUp?: (() => void) | undefined;
   readonly onTestRainbow?: (() => void) | undefined;
@@ -244,10 +224,10 @@ export interface WorldHudProps {
 export const WorldHud = memo(function WorldHud({
   snapshot,
   locale,
-  reducedMotion,
+  reducedMotion: _reducedMotion,
   toastMessage,
   toastKind = "info",
-  hideBottom,
+  hideBottom: _hideBottom,
   urgentQuestCount,
   attentionItemsCount,
   standupAgendaCount,
@@ -257,7 +237,7 @@ export const WorldHud = memo(function WorldHud({
   onOpenApprovals,
   onOpenAttention,
   anyModalOpen: anyModalOpenProp,
-  onCreateCommodore,
+  onCreateCommodore: _onCreateCommodore,
   onStatusBanner,
   onTestLevelUp,
   onTestRainbow,
@@ -276,7 +256,7 @@ export const WorldHud = memo(function WorldHud({
   timeMode: timeModeProp,
   onSelectTimeMode,
   onOpenCustomizer,
-  onTriggerEmote,
+  onTriggerEmote: _onTriggerEmote,
   onToggleControlsGuide,
   controlsGuideOpen = false,
   onOpenGazette,
@@ -299,8 +279,9 @@ export const WorldHud = memo(function WorldHud({
   debugPanelVisible = false,
 }: WorldHudProps) {
   const store = useWorldStore();
+  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [dangerOpen, setDangerOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
-  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(readOnboardingHintDismissed);
   const hudTopRef = useRef<HTMLDivElement | null>(null);
   const cinemaPillRef = useRef<HTMLDivElement | null>(null);
 
@@ -409,10 +390,12 @@ export const WorldHud = memo(function WorldHud({
   }, [debugOpen, debugPanelVisible]);
 
   useEffect(() => {
-    if (!toolsOpen && resetConfirmOpen) {
+    if (!toolsOpen) {
+      setExtrasOpen(false);
+      setDangerOpen(false);
       setResetConfirmOpen(false);
     }
-  }, [resetConfirmOpen, toolsOpen]);
+  }, [toolsOpen]);
 
   const closeAllPopovers = useCallback(() => {
     closeAllHudPopovers();
@@ -486,145 +469,17 @@ export const WorldHud = memo(function WorldHud({
     else openAdmiralCustomizer();
   };
 
-  const handleTriggerEmote = (emote: WorldPlayerEmote) => {
-    if (onTriggerEmote) onTriggerEmote(emote);
-    else requestPlayerEmote(emote);
-  };
-
-  const handleDismissOnboarding = useCallback(() => {
-    setOnboardingDismissed(true);
-    persistOnboardingHintDismissed();
-  }, []);
-
-  const isAnyPopoverOpen = toolsOpen || envOpen || debugOpen;
-  const showOnboardingHint =
-    !onboardingDismissed
-    && !hideBottom
-    && !store.focusTimerOpen
-    && !store.sittingAtCampfire
-    && store.selectedDistrictId === null
-    && store.interactionMode === "closed"
-    && !store.photoMode
-    && !store.cinemaMode
-    && !store.overviewMode
-    && !store.chatActive
-    && !isAnyPopoverOpen;
-
   useEffect(() => {
-    onOnboardingHintVisibleChange?.(showOnboardingHint);
-  }, [onOnboardingHintVisibleChange, showOnboardingHint]);
+    onOnboardingHintVisibleChange?.(false);
+  }, [onOnboardingHintVisibleChange]);
 
-  const onboardingShownRef = useRef(false);
-  useEffect(() => {
-    if (showOnboardingHint) {
-      onboardingShownRef.current = true;
-    }
-  }, [showOnboardingHint]);
-
-  // 첫 드로어·모달·점호·비행·팝오버 진입이 발생하면 1회성 조작 힌트를 영구 정리해 닫은 뒤 다시 뜨지 않게 한다.
-  useEffect(() => {
-    if (onboardingDismissed || !onboardingShownRef.current) return;
-    if (
-      hideBottom
-      || store.interactionMode !== "closed"
-      || store.selectedDistrictId !== null
-      || store.overviewMode
-      || store.chatActive
-      || store.sittingAtCampfire
-      || store.focusTimerOpen
-      || store.photoMode
-      || store.cinemaMode
-      || store.standupOpen
-      || store.questBoardOpen
-      || store.mailboxOpen
-      || store.warRoomOpen
-      || store.admiralCustomizerOpen
-      || store.gazetteOpen
-      || store.stampBookOpen
-      || store.roundtableOpen
-      || isAnyPopoverOpen
-    ) {
-      handleDismissOnboarding();
-    }
-  }, [
-    handleDismissOnboarding,
-    hideBottom,
-    isAnyPopoverOpen,
-    onboardingDismissed,
-    store.admiralCustomizerOpen,
-    store.chatActive,
-    store.cinemaMode,
-    store.focusTimerOpen,
-    store.gazetteOpen,
-    store.interactionMode,
-    store.mailboxOpen,
-    store.overviewMode,
-    store.photoMode,
-    store.questBoardOpen,
-    store.roundtableOpen,
-    store.selectedDistrictId,
-    store.sittingAtCampfire,
-    store.stampBookOpen,
-    store.standupOpen,
-    store.warRoomOpen,
-  ]);
-
-  // 첫 이동·단축키(WASD/방향키/Tab/G/E/F 등) 또는 첫 클릭/드래그 입력 시 1회성 조작 힌트를 자동 정리해 시야를 비운다.
-  useEffect(() => {
-    if (!showOnboardingHint) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.keyCode === 229) return;
-      if (event.target instanceof HTMLElement) {
-        const tag = event.target.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) return;
-      }
-      const code = event.code;
-      if (
-        code === "KeyW"
-        || code === "KeyA"
-        || code === "KeyS"
-        || code === "KeyD"
-        || code === "ArrowUp"
-        || code === "ArrowDown"
-        || code === "ArrowLeft"
-        || code === "ArrowRight"
-        || code === "Tab"
-        || code === "KeyE"
-        || code === "KeyF"
-        || code === "KeyR"
-        || code === "KeyC"
-        || code === "KeyP"
-        || code === "KeyM"
-        || code === "Enter"
-        || code === "Space"
-        || code === "Slash"
-        || code === "Digit1"
-        || code === "Digit2"
-        || code === "Digit3"
-      ) {
-        handleDismissOnboarding();
-      }
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      const target = event.target;
-      if (target instanceof HTMLCanvasElement) {
-        handleDismissOnboarding();
-        return;
-      }
-      if (target instanceof HTMLElement && !target.closest(".the-world-onboarding-hint")) {
-        if (target.closest("button, a, [role='button'], [role='tab']")) {
-          handleDismissOnboarding();
-        }
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, { passive: true });
-    window.addEventListener("pointerdown", onPointerDown, { passive: true });
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [handleDismissOnboarding, showOnboardingHint]);
+  const hasActiveExtraMode =
+    store.photoMode
+    || store.cinemaMode
+    || store.emoteWheelOpen
+    || store.admiralCustomizerOpen
+    || store.focusTimerOpen
+    || store.stampBookOpen;
 
   return (
     <>
@@ -978,39 +833,6 @@ export const WorldHud = memo(function WorldHud({
 
                   <button
                     type="button"
-                    className={`the-world-tools-item${store.focusTimerOpen ? " is-active" : ""}`}
-                    aria-label={t("theWorld.hud.focusTimerAria")}
-                    aria-pressed={store.focusTimerOpen}
-                    onClick={() => {
-                      closeAllPopovers();
-                      playDistrictSelect();
-                      toggleFocusTimer();
-                    }}
-                  >
-                    <WorldIcon name="clock" size={14} tone={store.focusTimerOpen ? "amber" : "teal"} />
-                    <span className="the-world-tools-item-label">{t("theWorld.hud.focusTimerLabel")}</span>
-                    {store.focusTodaySessions > 0 ? (
-                      <span className="the-world-tools-meta">
-                        {t("theWorld.focusTimer.todayCount", { count: store.focusTodaySessions })}
-                      </span>
-                    ) : null}
-                  </button>
-
-                  <button
-                    type="button"
-                    className="the-world-tools-item"
-                    aria-label={t("theWorld.hud.createCommodoreAria")}
-                    onClick={() => {
-                      closeAllPopovers();
-                      onCreateCommodore();
-                    }}
-                  >
-                    <WorldIcon name="recruit" size={14} tone="amber" />
-                    <span className="the-world-tools-item-label">{t("theWorld.hud.recruitLabel")}</span>
-                  </button>
-
-                  <button
-                    type="button"
                     className={`the-world-tools-item${trophyHallOpen ? " is-active" : ""}`}
                     data-tools-action="trophy-hall"
                     aria-label={t("theWorld.hud.trophyHallAria")}
@@ -1083,94 +905,7 @@ export const WorldHud = memo(function WorldHud({
                 </div>
               </div>
 
-              {/* 그룹 2: 분위기 · 연출 */}
-              <div className="the-world-tools-group" data-tools-group="mood">
-                <span className="the-world-tools-group-title">{t("theWorld.tools.groupMood")}</span>
-                <div className="the-world-tools-grid">
-                  <button
-                    type="button"
-                    className={`the-world-tools-item${store.photoMode ? " is-active" : ""}`}
-                    aria-label={t("theWorld.hud.photoModeAria")}
-                    onClick={() => {
-                      if (!store.photoMode && !guardDrawerDraftBeforeSwitch()) return;
-                      closeAllPopovers();
-                      playPhotoShutter();
-                      togglePhotoMode();
-                    }}
-                  >
-                    <WorldIcon name="camera" size={14} tone="cerulean" />
-                    <span className="the-world-tools-item-label">{t("theWorld.hud.photoModeLabel")}</span>
-                    <kbd className="the-world-keycap">P</kbd>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`the-world-tools-item${store.cinemaMode ? " is-active" : ""}`}
-                    aria-label={t("theWorld.hud.cinemaAria")}
-                    onClick={() => {
-                      if (!store.cinemaMode && !guardDrawerDraftBeforeSwitch()) return;
-                      closeAllPopovers();
-                      playDistrictSelect();
-                      if (onToggleCinemaMode) onToggleCinemaMode();
-                      else toggleCinemaMode();
-                    }}
-                  >
-                    <WorldIcon name="cinema" size={14} tone="teal" />
-                    <span className="the-world-tools-item-label">{t("theWorld.hud.cinemaLabel")}</span>
-                    <kbd className="the-world-keycap">C</kbd>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`the-world-tools-item${store.emoteWheelOpen ? " is-active" : ""}`}
-                    aria-label={t("theWorld.emote.wheelAria")}
-                    onClick={() => {
-                      if (!store.emoteWheelOpen && !guardDrawerDraftBeforeSwitch()) return;
-                      closeAllPopovers();
-                      playDistrictSelect();
-                      toggleEmoteWheel();
-                    }}
-                  >
-                    <WorldIcon name="cheer" size={14} tone="rose" />
-                    <span className="the-world-tools-item-label">{t("theWorld.hud.emoteBtn")}</span>
-                    <kbd className="the-world-keycap">B</kbd>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="the-world-tools-item"
-                    aria-label={t("theWorld.lanternFestival.aria")}
-                    onClick={() => {
-                      closeAllPopovers();
-                      playDistrictSelect();
-                      triggerSkyLanternFestival();
-                    }}
-                  >
-                    <WorldIcon name="sparkle" size={14} tone="amber" />
-                    <span className="the-world-tools-item-label">{t("theWorld.lanternFestival.label")}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`the-world-tools-item is-full-row${store.stampBookOpen ? " is-active" : ""}`}
-                    aria-label={t("theWorld.stamps.hudAria")}
-                    onClick={() => {
-                      if (!store.stampBookOpen && !guardDrawerDraftBeforeSwitch()) return;
-                      closeAllPopovers();
-                      playDistrictSelect();
-                      toggleStampBook();
-                    }}
-                  >
-                    <WorldIcon name="trophy" size={14} tone="amber" />
-                    <span className="the-world-tools-item-label">{t("theWorld.stamps.hudLabel")}</span>
-                    <span className="the-world-tools-meta">
-                      {store.unlockedStamps.length}/{WORLD_STAMP_IDS.length}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 그룹 3: 환경 · 설정 */}
+              {/* 그룹 2: 환경 · 설정 (일상 메뉴 짝수 밀도 유지 + 초기화는 하위 접이식에 격리) */}
               <div className="the-world-tools-group" data-tools-group="env">
                 <span className="the-world-tools-group-title">{t("theWorld.tools.groupEnv")}</span>
                 <div className="the-world-tools-grid">
@@ -1240,47 +975,205 @@ export const WorldHud = memo(function WorldHud({
                   </button>
                 </div>
               </div>
-            </div>
 
-            {/* 2단계 위험 확인 구역: 초원 진행 기록 초기화 */}
-            <div className="the-world-tools-footer">
-              {resetConfirmOpen ? (
-                <div className="the-world-tools-reset-confirm" role="alert">
-                  <div className="the-world-tools-reset-copy">
-                    <span className="the-world-tools-reset-question">{t("theWorld.hud.resetQuestion")}</span>
-                    <span className="the-world-tools-reset-detail">{t("theWorld.hud.resetDetail")}</span>
-                  </div>
-                  <div className="the-world-tools-reset-actions">
-                    <button
-                      type="button"
-                      className="the-world-tools-reset-btn is-danger"
-                      onClick={handleConfirmResetProgress}
-                    >
-                      {t("theWorld.hud.resetConfirm")}
-                    </button>
-                    <button
-                      type="button"
-                      className="the-world-tools-reset-btn"
-                      onClick={() => setResetConfirmOpen(false)}
-                    >
-                      {t("theWorld.hud.resetCancel")}
-                    </button>
-                  </div>
-                </div>
-              ) : (
+              {/* 그룹 3: 연출 · 부가 (접이식 — 기본 접힘으로 일상 메뉴 길이 축소) */}
+              <div className="the-world-tools-group" data-tools-group="extras">
                 <button
                   type="button"
-                  className="the-world-tools-reset-trigger is-danger"
-                  aria-label={t("theWorld.hud.resetTrigger")}
+                  className={`the-world-tools-disclosure-trigger${extrasOpen ? " is-open" : ""}${hasActiveExtraMode ? " has-active" : ""}`}
+                  data-testid="world-tools-extras-toggle"
+                  aria-expanded={extrasOpen}
                   onClick={() => {
                     playDistrictHover();
-                    setResetConfirmOpen(true);
+                    setExtrasOpen((prev) => !prev);
                   }}
                 >
-                  <WorldIcon name="warning" size={13} tone="inherit" />
-                  <span>{t("theWorld.hud.resetTrigger")}</span>
+                  <span className="the-world-tools-group-title">{t("theWorld.tools.groupExtras")}</span>
+                  <span className="the-world-tools-disclosure-caret" aria-hidden="true">
+                    {extrasOpen ? "▴" : "▾"}
+                  </span>
                 </button>
-              )}
+                {extrasOpen ? (
+                  <div className="the-world-tools-grid" data-testid="world-tools-extras-grid">
+                    <button
+                      type="button"
+                      className={`the-world-tools-item${store.photoMode ? " is-active" : ""}`}
+                      aria-label={t("theWorld.hud.photoModeAria")}
+                      onClick={() => {
+                        if (!store.photoMode && !guardDrawerDraftBeforeSwitch()) return;
+                        closeAllPopovers();
+                        playPhotoShutter();
+                        togglePhotoMode();
+                      }}
+                    >
+                      <WorldIcon name="camera" size={14} tone="cerulean" />
+                      <span className="the-world-tools-item-label">{t("theWorld.hud.photoModeLabel")}</span>
+                      <kbd className="the-world-keycap">P</kbd>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`the-world-tools-item${store.cinemaMode ? " is-active" : ""}`}
+                      aria-label={t("theWorld.hud.cinemaAria")}
+                      onClick={() => {
+                        if (!store.cinemaMode && !guardDrawerDraftBeforeSwitch()) return;
+                        closeAllPopovers();
+                        playDistrictSelect();
+                        if (onToggleCinemaMode) onToggleCinemaMode();
+                        else toggleCinemaMode();
+                      }}
+                    >
+                      <WorldIcon name="cinema" size={14} tone="teal" />
+                      <span className="the-world-tools-item-label">{t("theWorld.hud.cinemaLabel")}</span>
+                      <kbd className="the-world-keycap">C</kbd>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`the-world-tools-item${store.emoteWheelOpen ? " is-active" : ""}`}
+                      aria-label={t("theWorld.emote.wheelAria")}
+                      onClick={() => {
+                        if (!store.emoteWheelOpen && !guardDrawerDraftBeforeSwitch()) return;
+                        closeAllPopovers();
+                        playDistrictSelect();
+                        toggleEmoteWheel();
+                      }}
+                    >
+                      <WorldIcon name="cheer" size={14} tone="rose" />
+                      <span className="the-world-tools-item-label">{t("theWorld.hud.emoteBtn")}</span>
+                      <kbd className="the-world-keycap">B</kbd>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`the-world-tools-item${store.admiralCustomizerOpen ? " is-active" : ""}`}
+                      aria-label={t("theWorld.hud.lookAria")}
+                      aria-pressed={store.admiralCustomizerOpen}
+                      onClick={handleOpenCustomizer}
+                    >
+                      <WorldIcon name="hat" size={14} tone="amber" />
+                      <span className="the-world-tools-item-label">{t("theWorld.hud.lookLabel")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="the-world-tools-item"
+                      aria-label={t("theWorld.lanternFestival.aria")}
+                      onClick={() => {
+                        closeAllPopovers();
+                        playDistrictSelect();
+                        triggerSkyLanternFestival();
+                      }}
+                    >
+                      <WorldIcon name="sparkle" size={14} tone="amber" />
+                      <span className="the-world-tools-item-label">{t("theWorld.lanternFestival.label")}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`the-world-tools-item${store.focusTimerOpen ? " is-active" : ""}`}
+                      aria-label={t("theWorld.hud.focusTimerAria")}
+                      aria-pressed={store.focusTimerOpen}
+                      onClick={() => {
+                        closeAllPopovers();
+                        playDistrictSelect();
+                        toggleFocusTimer();
+                      }}
+                    >
+                      <WorldIcon name="clock" size={14} tone={store.focusTimerOpen ? "amber" : "teal"} />
+                      <span className="the-world-tools-item-label">{t("theWorld.hud.focusTimerLabel")}</span>
+                      {store.focusTodaySessions > 0 ? (
+                        <span className="the-world-tools-meta">
+                          {t("theWorld.focusTimer.todayCount", { count: store.focusTodaySessions })}
+                        </span>
+                      ) : null}
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`the-world-tools-item is-full-row${store.stampBookOpen ? " is-active" : ""}`}
+                      aria-label={t("theWorld.stamps.hudAria")}
+                      onClick={() => {
+                        if (!store.stampBookOpen && !guardDrawerDraftBeforeSwitch()) return;
+                        closeAllPopovers();
+                        playDistrictSelect();
+                        toggleStampBook();
+                      }}
+                    >
+                      <WorldIcon name="trophy" size={14} tone="amber" />
+                      <span className="the-world-tools-item-label">{t("theWorld.stamps.hudLabel")}</span>
+                      <span className="the-world-tools-meta">
+                        {store.unlockedStamps.length}/{WORLD_STAMP_IDS.length}
+                      </span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* 격리된 기록 관리 구역: 파괴적 초원 기록 초기화를 평소 노출에서 분리 */}
+              <div className="the-world-tools-group" data-tools-group="danger">
+                <button
+                  type="button"
+                  className={`the-world-tools-disclosure-trigger is-subtle${dangerOpen ? " is-open" : ""}`}
+                  data-testid="world-tools-danger-toggle"
+                  aria-expanded={dangerOpen}
+                  onClick={() => {
+                    playDistrictHover();
+                    setDangerOpen((prev) => {
+                      const next = !prev;
+                      if (!next) setResetConfirmOpen(false);
+                      return next;
+                    });
+                  }}
+                >
+                  <span className="the-world-tools-group-title">{t("theWorld.tools.dangerSection")}</span>
+                  <span className="the-world-tools-disclosure-caret" aria-hidden="true">
+                    {dangerOpen ? "▴" : "▾"}
+                  </span>
+                </button>
+                {dangerOpen ? (
+                  <div className="the-world-tools-danger-body" data-testid="world-tools-danger-body">
+                    {resetConfirmOpen ? (
+                      <div className="the-world-tools-reset-confirm" role="alert">
+                        <div className="the-world-tools-reset-copy">
+                          <span className="the-world-tools-reset-question">{t("theWorld.hud.resetQuestion")}</span>
+                          <span className="the-world-tools-reset-detail">{t("theWorld.hud.resetDetail")}</span>
+                        </div>
+                        <div className="the-world-tools-reset-actions">
+                          <button
+                            type="button"
+                            className="the-world-tools-reset-btn is-danger"
+                            onClick={handleConfirmResetProgress}
+                          >
+                            {t("theWorld.hud.resetConfirm")}
+                          </button>
+                          <button
+                            type="button"
+                            className="the-world-tools-reset-btn"
+                            onClick={() => setResetConfirmOpen(false)}
+                          >
+                            {t("theWorld.hud.resetCancel")}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="the-world-tools-reset-trigger is-danger"
+                        data-testid="world-tools-reset-trigger"
+                        aria-label={t("theWorld.hud.resetTrigger")}
+                        onClick={() => {
+                          playDistrictHover();
+                          setResetConfirmOpen(true);
+                        }}
+                      >
+                        <WorldIcon name="warning" size={13} tone="inherit" />
+                        <span>{t("theWorld.hud.resetTrigger")}</span>
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+              </div>
             </div>
           </section>
         ) : null}
@@ -1546,27 +1439,6 @@ export const WorldHud = memo(function WorldHud({
           </section>
         ) : null}
       </div>
-
-      {/* 최초 진입 1회성 경량 조작 힌트 (localStorage 닫기 기억) */}
-      {showOnboardingHint ? (
-        <div
-          className="the-world-onboarding-hint"
-          role="note"
-          aria-label={t("theWorld.onboarding.aria")}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <WorldIcon name="sparkle" size={12} tone="amber" />
-          <span className="the-world-onboarding-hint-text">{t("theWorld.onboarding.hint")}</span>
-          <button
-            type="button"
-            className="the-world-onboarding-hint-close"
-            aria-label={t("theWorld.onboarding.dismissAria")}
-            onClick={handleDismissOnboarding}
-          >
-            <WorldIcon name="close" size={11} />
-          </button>
-        </div>
-      ) : null}
 
       {/* 관전 / 작업 동반자 모드 하단 중앙 디렉터 컨트롤 필 */}
       {store.cinemaMode ? (() => {
@@ -1845,80 +1717,6 @@ export const WorldHud = memo(function WorldHud({
           </div>
         );
       })() : null}
-
-      {/* 하단 중앙 미니 액션 필: 이모트(1·2·3) + 제독 외형 꾸미기 (채팅 펼침 시 숨김) */}
-      {!hideBottom && !store.photoMode && !store.cinemaMode && !store.chatActive ? (
-        <div
-          className="the-world-quick-bar"
-          role="toolbar"
-          aria-label={t("theWorld.hud.quickBarAria")}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          <div className="the-world-bar">
-            <button
-              type="button"
-              className="the-world-btn the-world-quick-btn"
-              aria-label={t("theWorld.hud.emoteWaveAria")}
-              title={t("theWorld.hud.emoteWaveAria")}
-              onClick={(e) => {
-                blurIfPointerClick(e);
-                handleTriggerEmote("wave");
-              }}
-            >
-              <span className="the-world-keycap">1</span>
-              <WorldIcon name="greet" size={13} tone="amber" />
-              <span>{t("theWorld.hud.emoteWave")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="the-world-btn the-world-quick-btn"
-              aria-label={t("theWorld.hud.emoteCheerAria")}
-              title={t("theWorld.hud.emoteCheerAria")}
-              onClick={(e) => {
-                blurIfPointerClick(e);
-                handleTriggerEmote("cheer");
-              }}
-            >
-              <span className="the-world-keycap">2</span>
-              <WorldIcon name="cheer" size={13} tone="rose" />
-              <span>{t("theWorld.hud.emoteCheer")}</span>
-            </button>
-
-            <button
-              type="button"
-              className="the-world-btn the-world-quick-btn"
-              aria-label={t("theWorld.hud.emoteSpinAria")}
-              title={t("theWorld.hud.emoteSpinAria")}
-              onClick={(e) => {
-                blurIfPointerClick(e);
-                handleTriggerEmote("jump");
-              }}
-            >
-              <span className="the-world-keycap">3</span>
-              <WorldIcon name="spin" size={13} tone="cerulean" />
-              <span>{t("theWorld.hud.emoteSpin")}</span>
-            </button>
-
-            <span className="the-world-bar-sep" aria-hidden="true" />
-
-            <button
-              type="button"
-              className={`the-world-btn the-world-quick-btn${store.admiralCustomizerOpen ? " is-active" : ""}`}
-              aria-label={t("theWorld.hud.lookAria")}
-              aria-pressed={store.admiralCustomizerOpen}
-              title={t("theWorld.hud.admiralStyleAria")}
-              onClick={(e) => {
-                blurIfPointerClick(e);
-                handleOpenCustomizer();
-              }}
-            >
-              <WorldIcon name="hat" size={13} tone="amber" />
-              <span>{t("theWorld.hud.lookLabel")}</span>
-            </button>
-          </div>
-        </div>
-      ) : null}
     </>
   );
 });

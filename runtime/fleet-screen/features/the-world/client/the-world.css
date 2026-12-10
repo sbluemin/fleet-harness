@@ -25091,3 +25091,202 @@ html[data-window-drag="true"] .the-world-root :is(
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
+
+/* ── 월드 HUD 다이어트 (M1 · M7 · U3 · #2 · #5) ── */
+
+.the-world-root .the-world-nametag.has-interact-key {
+  padding-right: 5px;
+  gap: 5px;
+}
+
+.the-world-root .the-world-nametag-interact {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 1px;
+  padding-left: 5px;
+  border-left: 1px solid color-mix(in oklab, var(--world-hud-border) 80%, transparent);
+}
+
+.the-world-root .the-world-nametag-interact .the-world-keycap {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-2xs);
+  line-height: 1;
+  background: var(--world-glass-keycap);
+  border-color: color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-glass-keycap-border));
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-tools-grid > .the-world-tools-item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.the-world-root .the-world-tools-disclosure-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--world-hud-ink-muted);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-tools-disclosure-trigger:hover {
+  background: var(--world-read-card-hover);
+  border-color: var(--world-read-border-subtle);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-tools-disclosure-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.the-world-root .the-world-tools-disclosure-trigger .the-world-tools-group-title {
+  padding: 0;
+  color: inherit;
+}
+
+.the-world-root .the-world-tools-disclosure-trigger.has-active .the-world-tools-group-title::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--world-ink-amber);
+  vertical-align: middle;
+}
+
+.the-world-root .the-world-tools-disclosure-trigger.is-subtle {
+  opacity: 0.82;
+}
+
+.the-world-root .the-world-tools-disclosure-trigger.is-subtle:hover,
+.the-world-root .the-world-tools-disclosure-trigger.is-subtle.is-open {
+  opacity: 1;
+}
+
+.the-world-root .the-world-tools-disclosure-caret {
+  font-size: var(--t-2xs);
+  opacity: 0.78;
+}
+
+.the-world-root .the-world-tools-danger-body {
+  padding-top: 2px;
+}
+
+.the-world-root .the-world-minimap-shared-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--world-ink-amber);
+}
+
+.the-world-root .the-world-minimap-shared-links-row {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--world-hud-border);
+}
+
+.the-world-root .the-world-minimap-shared-links-switch {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--world-read-border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--world-read-card);
+  color: var(--world-hud-ink);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-minimap-shared-links-switch:hover {
+  background: var(--world-read-chip-hover);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-shared-links-switch.is-active {
+  border-color: color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-hud-border));
+  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-card));
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-minimap-shared-links-pill {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-hud-border);
+  background: color-mix(in oklab, var(--world-hud-ink) 14%, transparent);
+  transition: background var(--duration-fast) var(--ease-soft), border-color var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-minimap-shared-links-pill::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--world-hud-ink-strong);
+  transition: transform var(--duration-fast) var(--ease-soft);
+}
+
+.the-world-root .the-world-minimap-shared-links-switch.is-active .the-world-minimap-shared-links-pill {
+  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, transparent);
+  background: color-mix(in oklab, var(--world-ink-amber) 34%, transparent);
+}
+
+.the-world-root .the-world-minimap-shared-links-switch.is-active .the-world-minimap-shared-links-pill::after {
+  transform: translateX(10px);
+}
+
+.the-world-root .the-world-minimap.is-expanded .the-world-minimap-tactical-canvas {
+  padding-bottom: 10px;
+}
+
+.the-world-root .the-world-minimap-tactical-hover {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--world-hud-border);
+  background: var(--world-read-glass-strong);
+  box-shadow: var(--world-hud-shadow);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  color: var(--world-hud-ink-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

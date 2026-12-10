@@ -1378,16 +1378,6 @@ export const WorldMinimap = memo(
               <span className="the-world-minimap-tactical-meta">{summaryText}</span>
             </div>
             <div className="the-world-minimap-tactical-actions">
-              {uniqueSharedTheaterCount > 0 ? (
-                <button
-                  type="button"
-                  className={`the-world-minimap-link-toggle${showSharedLinks ? " is-active" : ""}`}
-                  aria-pressed={showSharedLinks}
-                  onClick={() => setShowSharedLinks((prev) => !prev)}
-                >
-                  {t("theWorld.minimap.sharedLinksLabel")}
-                </button>
-              ) : null}
               <button
                 type="button"
                 className="the-world-minimap-icon-btn"
@@ -1450,10 +1440,11 @@ export const WorldMinimap = memo(
                 <button
                   ref={sharedTriggerRef}
                   type="button"
-                  className={`the-world-minimap-shared-trigger${selectedSharedTheater ? " is-selected" : ""}${sharedPickerOpen ? " is-open" : ""}`}
+                  className={`the-world-minimap-shared-trigger${selectedSharedTheater || showSharedLinks ? " is-selected" : ""}${sharedPickerOpen ? " is-open" : ""}`}
                   aria-expanded={sharedPickerOpen}
                   aria-haspopup="listbox"
                   data-testid="tactical-shared-picker-trigger"
+                  data-links-visible={showSharedLinks ? "true" : "false"}
                   onClick={() => {
                     setSharedPickerOpen((prev) => {
                       const next = !prev;
@@ -1466,6 +1457,9 @@ export const WorldMinimap = memo(
                     });
                   }}
                 >
+                  {showSharedLinks || selectedSharedTheater ? (
+                    <span className="the-world-minimap-shared-dot" aria-hidden="true" />
+                  ) : null}
                   <span className="the-world-minimap-shared-trigger-label">
                     {selectedSharedTheater ? selectedSharedTheater.label : t("theWorld.minimap.sharedPickerLabel")}
                   </span>
@@ -1496,6 +1490,20 @@ export const WorldMinimap = memo(
                     className="the-world-minimap-shared-popover"
                     data-testid="tactical-shared-picker-popover"
                   >
+                    {uniqueSharedTheaterCount > 0 ? (
+                      <div className="the-world-minimap-shared-links-row">
+                        <button
+                          type="button"
+                          className={`the-world-minimap-shared-links-switch${showSharedLinks ? " is-active" : ""}`}
+                          data-testid="tactical-shared-links-toggle"
+                          aria-pressed={showSharedLinks}
+                          onClick={() => setShowSharedLinks((prev) => !prev)}
+                        >
+                          <span>{t("theWorld.minimap.sharedLinksToggle")}</span>
+                          <span className="the-world-minimap-shared-links-pill" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ) : null}
                     <div className="the-world-minimap-shared-search-wrap">
                       <div className="the-world-minimap-shared-search-box">
                         <input
@@ -1616,56 +1624,13 @@ export const WorldMinimap = memo(
           <div className="the-world-minimap-tactical-canvas">
             {svgMap}
             <span className="the-world-minimap-north is-expanded" aria-hidden="true">N</span>
-          </div>
-
-          <div
-            className="the-world-minimap-tactical-legend"
-            aria-label={t("theWorld.minimap.legendAria")}
-            data-testid="tactical-map-legend"
-          >
-            <span className="the-world-minimap-legend-item">
-              <span className="the-world-minimap-legend-swatch is-plaza" aria-hidden="true" />
-              <span>{t("theWorld.minimap.legendPlaza")}</span>
-            </span>
-            <span className="the-world-minimap-legend-item">
-              <span className="the-world-minimap-legend-swatch is-roundtable" aria-hidden="true" />
-              <span>{t("theWorld.minimap.legendRoundtable")}</span>
-            </span>
-            <span className="the-world-minimap-legend-item" data-legend-id="approval">
-              <span className="the-world-minimap-legend-swatch is-approval" aria-hidden="true">
-                <svg viewBox="-7 -7.5 14 15" width="12" height="13" aria-hidden="true">
-                  <path d={APPROVAL_SHIELD_PATH} className="the-world-minimap-approval-bg" />
-                  <text y={2.8} textAnchor="middle" className="the-world-minimap-approval-mark">!</text>
-                </svg>
-              </span>
-              <span>{t("theWorld.minimap.legendApproval")}</span>
-            </span>
-            <span className="the-world-minimap-legend-item">
-              <span className="the-world-minimap-legend-swatch is-attention" aria-hidden="true">!</span>
-              <span>{t("theWorld.minimap.legendAttention")}</span>
-            </span>
-            <span className="the-world-minimap-legend-item">
-              <span className="the-world-minimap-legend-swatch is-working" aria-hidden="true" />
-              <span>{t("theWorld.minimap.legendWorking")}</span>
-            </span>
-            {uniqueSharedTheaterCount > 0 ? (
-              <span className="the-world-minimap-legend-item">
-                <span className="the-world-minimap-legend-swatch is-shared" aria-hidden="true" />
-                <span>{t("theWorld.minimap.legendShared")}</span>
-              </span>
-            ) : null}
-          </div>
-
-          <div className="the-world-minimap-tactical-footer" role="status" aria-live="polite">
             {hoveredPin ? (
-              <>
+              <div className="the-world-minimap-tactical-hover" role="status" aria-live="polite">
                 <span className="the-world-tone-dot" data-tone={hoveredPin.tone} />
                 <span className="the-world-minimap-tooltip-name">{hoveredPin.label}</span>
                 <span className="the-world-minimap-tooltip-sub">{hoveredPin.sub}</span>
-              </>
-            ) : (
-              <span className="the-world-minimap-tactical-hint">{t("theWorld.minimap.clickWarpHint")}</span>
-            )}
+              </div>
+            ) : null}
           </div>
         </aside>
       );

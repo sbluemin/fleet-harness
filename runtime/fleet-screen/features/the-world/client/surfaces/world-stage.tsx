@@ -523,9 +523,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const [nearFishingWater, setNearFishingWater] = useState(false);
   const [pondViewOpen, setPondViewOpen] = useState(false);
   const [approvalDrawerOpen, setApprovalDrawerOpen] = useState(false);
-  const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(false);
+  const [approvalCardManualCollapsed, setApprovalCardManualCollapsed] = useState(true);
   const [approvalCardAutoCollapsed, setApprovalCardAutoCollapsed] = useState(false);
   const prevMinimapModeRef = useRef(store.minimapMode);
+  const prevOverviewModeRef = useRef(store.overviewMode);
   const prevPendingApprovalsCountRef = useRef(0);
   const approvalCardCollapsed = approvalCardManualCollapsed || approvalCardAutoCollapsed;
   const [stampBookInitialTab, setStampBookInitialTab] = useState<WorldStampBookTab>("stamps");
@@ -2715,19 +2716,27 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   // U2: 확장 전술 지도(M)를 펼치면 플로팅 승인 카드를 자동 일시 접힘하고, 콤팩트/접힘으로 돌아갈 때 수동 접힘이 아니면 복원한다.
   useEffect(() => {
     const prevMode = prevMinimapModeRef.current;
+    const prevOverview = prevOverviewModeRef.current;
     const prevCount = prevPendingApprovalsCountRef.current;
     prevMinimapModeRef.current = store.minimapMode;
+    prevOverviewModeRef.current = store.overviewMode;
     prevPendingApprovalsCountRef.current = questBoardData.pendingApprovalsCount;
+    const expandedNow = store.minimapMode === "expanded";
+    const expandedBefore = prevMode === "expanded";
+    const flyingNow = store.overviewMode;
+    const flyingBefore = prevOverview;
     if (
-      store.minimapMode === "expanded"
-      && questBoardData.pendingApprovalsCount > 0
-      && (prevMode !== "expanded" || prevCount === 0)
+      questBoardData.pendingApprovalsCount > 0
+      && (
+        (expandedNow && (!expandedBefore || prevCount === 0))
+        || (flyingNow && (!flyingBefore || prevCount === 0))
+      )
     ) {
       setApprovalCardAutoCollapsed(true);
-    } else if (store.minimapMode !== "expanded" && prevMode === "expanded") {
+    } else if (!expandedNow && !flyingNow && (expandedBefore || flyingBefore)) {
       setApprovalCardAutoCollapsed(false);
     }
-  }, [questBoardData.pendingApprovalsCount, store.minimapMode]);
+  }, [questBoardData.pendingApprovalsCount, store.minimapMode, store.overviewMode]);
 
   const handleCollapseApprovalCard = useCallback(() => {
     setApprovalCardManualCollapsed(true);
@@ -5311,6 +5320,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           && panelMode === null
           && selectedDistrict === null
         }
+        tacticalMapOpen={tacticalMapOpen}
         chatActive={store.chatActive}
         standupOpen={store.standupOpen}
         standupEntriesByActorId={standupEntriesByActorId}
