@@ -30,6 +30,67 @@ import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getMobileD
 import { ledgerObjectiveId, openLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
 import "../../styles/mobile.css";
 
+const EDITABLE_INPUT_SELECTOR = 'textarea, input:not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="submit"]):not([type="reset"]):not([type="file"]), [contenteditable="true"]';
+const SOFT_KEYBOARD_MIN_INSET_PX = 100;
+
+function isEditableFocused(frame: HTMLElement): boolean {
+  const active = frame.ownerDocument.activeElement;
+  return active instanceof HTMLElement && frame.contains(active) && active.matches(EDITABLE_INPUT_SELECTOR);
+}
+
+function visibleViewportHeight(frame: HTMLElement): number {
+  const frameHeight = frame.clientHeight;
+  const vv = frame.ownerDocument.defaultView?.visualViewport;
+  if (!vv || vv.scale > 1.05) return frameHeight;
+  return Math.min(frameHeight, vv.height);
+}
+
+/**
+ * The native shell reduces the WebView itself for a docked soft keyboard (and mobile browsers
+ * shrink visualViewport). Remember the full height at this width so mobile chrome hides only
+ * while a soft keyboard is actually shown: dismissing the IME on Android keeps DOM focus on
+ * the field, and focusing with a hardware keyboard must not collapse chrome. Rotating with the
+ * keyboard open can land directly on a shrunken viewport, so the full height is kept per width.
+ */
+export function observeMobileKeyboardViewport(frame: HTMLElement): () => void {
+  if (typeof ResizeObserver === "undefined") return () => undefined;
+  const fullHeights = new Map<number, number>();
+  let width = frame.clientWidth;
+  let fullHeight = visibleViewportHeight(frame);
+  let keyboardOpen = false;
+  const measure = () => {
+    const height = frame.clientHeight;
+    const visibleHeight = visibleViewportHeight(frame);
+    const editableFocused = isEditableFocused(frame);
+    if (frame.clientWidth !== width) {
+      fullHeights.set(width, fullHeight);
+      width = frame.clientWidth;
+      fullHeight = Math.max(visibleHeight, fullHeights.get(width) ?? 0);
+      keyboardOpen = false;
+    } else if (!editableFocused && !keyboardOpen) {
+      fullHeight = visibleHeight;
+    } else {
+      fullHeight = Math.max(visibleHeight, fullHeight);
+    }
+    const shrunk = fullHeight - visibleHeight >= SOFT_KEYBOARD_MIN_INSET_PX;
+    keyboardOpen = shrunk && (editableFocused || keyboardOpen);
+    frame.toggleAttribute("data-soft-keyboard", keyboardOpen);
+    frame.toggleAttribute("data-short-input-viewport", width > fullHeight && height <= 240 && fullHeight - height >= SOFT_KEYBOARD_MIN_INSET_PX);
+  };
+  const observer = new ResizeObserver(measure);
+  observer.observe(frame);
+  const vv = frame.ownerDocument.defaultView?.visualViewport;
+  vv?.addEventListener("resize", measure);
+  frame.addEventListener("focusin", measure);
+  return () => {
+    observer.disconnect();
+    vv?.removeEventListener("resize", measure);
+    frame.removeEventListener("focusin", measure);
+    frame.removeAttribute("data-soft-keyboard");
+    frame.removeAttribute("data-short-input-viewport");
+  };
+}
+
 /**
  * 모바일 배치의 틀: 상단 막대 · 화면(라우트) · 하단 시트. 탭 막대와 드로어는 없다 — 홈(사령관 목록)이 루트이고, 목적지는 홈의
  * 바로가기 시트가 연다. 「확인 필요」를 여기서 한 번 계산해 바로가기 건수·전체 화면·요청 배너가 같은 행을 읽게 한다.
@@ -134,25 +195,10 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const frameRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   useChromeHeightProperty(headRef, frameRef, "--m-chrome-top");
-  // The native shell reduces the WebView itself for a docked keyboard. Remember its
-  // height at this width: focusing a hardware-keyboard field must not collapse the header.
   useEffect(() => {
     const frame = frameRef.current;
-    if (!frame || typeof ResizeObserver === "undefined") return;
-    let width = frame.clientWidth;
-    let fullHeight = frame.clientHeight;
-    const measure = () => {
-      const height = frame.clientHeight;
-      if (frame.clientWidth !== width) {
-        width = frame.clientWidth;
-        fullHeight = height;
-      }
-      fullHeight = Math.max(height, fullHeight);
-      frame.toggleAttribute("data-short-input-viewport", width > fullHeight && height <= 240 && fullHeight - height >= 100);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(frame);
-    return () => { observer.disconnect(); frame.removeAttribute("data-short-input-viewport"); };
+    if (!frame) return;
+    return observeMobileKeyboardViewport(frame);
   }, []);
 
   const openObjective = (objectiveId: string) => {

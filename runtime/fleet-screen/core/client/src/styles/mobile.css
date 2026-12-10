@@ -27,12 +27,12 @@
 .mobile-primary-nav button { display: grid; place-items: center; width: 64px; height: 44px; padding: 0; color: var(--m-text-nav); background: none; border: 0; border-radius: var(--radius-pill); pointer-events: auto; }
 .mobile-primary-nav button[aria-current="page"] { color: var(--m-text); background: var(--m-surface); }
 .mobile-shell:has(> .mobile-primary-nav) > .mobile-shell-content { --m-nav-space: 54px; --m-safe-bottom: calc(var(--m-system-bottom) + var(--m-nav-space)); }
-.mobile-shell:has(:is(textarea,input:not([type="button"]),[contenteditable="true"]):focus) > .mobile-primary-nav { display: none; }
-.mobile-shell:has(:is(textarea,input:not([type="button"]),[contenteditable="true"]):focus) > .mobile-shell-content { --m-nav-space: 0px; }
+.mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-primary-nav { display: none; }
+.mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
 @media (orientation: landscape) and (max-height: 520px) {
   .mobile-primary-nav { height: 44px; }
   .mobile-shell:has(> .mobile-primary-nav) > .mobile-shell-content { --m-nav-space: 44px; }
-  .mobile-shell:focus-within:has(:is(textarea,input,[contenteditable="true"]):focus) > .mobile-shell-content { --m-nav-space: 0px; }
+  .mobile-frame[data-soft-keyboard] .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
 }
 .mobile-shell {
   position: relative;

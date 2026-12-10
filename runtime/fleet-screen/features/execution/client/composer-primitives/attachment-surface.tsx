@@ -300,11 +300,21 @@ export function ComposerNotice({ text, tone = "info", dismissLabel, onDismiss }:
   );
 }
 
-/** 「+」 원 — 캡슐 왼쪽 끝의 입구. 그림은 늘 같은 더하기다. */
+/** 「+」 원 — 캡슐 왼쪽 끝의 입구. 그림은 늘 같은 더하기다. 포인터 누름이 입력 초점을 빼앗아 키보드·독이 움직이며 첫 탭을 삼키지 않게 막는다. */
 export const ComposerPlusButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(
-  function ComposerPlusButton({ className, ...rest }, ref) {
+  function ComposerPlusButton({ className, onMouseDown, ...rest }, ref) {
     return (
-      <button ref={ref} type="button" aria-haspopup="menu" className={["fc-composer-circle", "fc-composer-plus", className].filter(Boolean).join(" ")} {...rest}>
+      <button
+        ref={ref}
+        type="button"
+        aria-haspopup="menu"
+        className={["fc-composer-circle", "fc-composer-plus", className].filter(Boolean).join(" ")}
+        onMouseDown={(event) => {
+          onMouseDown?.(event);
+          if (event.button === 0) event.preventDefault();
+        }}
+        {...rest}
+      >
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" /></svg>
       </button>
     );
@@ -313,9 +323,18 @@ export const ComposerPlusButton = forwardRef<HTMLButtonElement, ButtonHTMLAttrib
 
 /** 보내기 원 — 「+」 원과 같은 크기·면이다. 이름(aria-label)은 호출부가 싣는다. `children` 으로 그림(정지 등)을 바꾼다. */
 export const ComposerSendButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement>>(
-  function ComposerSendButton({ className, children, ...rest }, ref) {
+  function ComposerSendButton({ className, children, onMouseDown, ...rest }, ref) {
     return (
-      <button ref={ref} type="button" className={["fc-composer-circle", "fc-composer-send", className].filter(Boolean).join(" ")} {...rest}>
+      <button
+        ref={ref}
+        type="button"
+        className={["fc-composer-circle", "fc-composer-send", className].filter(Boolean).join(" ")}
+        onMouseDown={(event) => {
+          onMouseDown?.(event);
+          if (event.button === 0) event.preventDefault();
+        }}
+        {...rest}
+      >
         {children ?? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" /></svg>}
       </button>
     );
