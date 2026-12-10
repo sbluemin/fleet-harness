@@ -103,7 +103,7 @@ export function ApprovalCardFrame({ titleId, glyph, title, from, life, children,
   );
 }
 
-export function ApprovalActions({ pending, error, primary, primaryLabel, secondaryLabel, onPrimary, onSecondary, effect }: {
+export function ApprovalActions({ pending, error, primary, primaryLabel, secondaryLabel, onPrimary, onSecondary, effect, extra }: {
   readonly pending: boolean;
   readonly error: "failed" | "experiment_disabled" | null;
   readonly primary: boolean;
@@ -112,6 +112,8 @@ export function ApprovalActions({ pending, error, primary, primaryLabel, seconda
   readonly onPrimary: () => void;
   readonly onSecondary: () => void;
   readonly effect?: string;
+  /** 거절·승인 앞에 놓이는 호스트 주입 액션. 비우면 아무것도 그리지 않는다. */
+  readonly extra?: ReactNode;
 }) {
   const t = useT();
   return (
@@ -119,6 +121,7 @@ export function ApprovalActions({ pending, error, primary, primaryLabel, seconda
       <div className="approval-actions">
         {effect ? <p className="approval-effect">{effect}</p> : null}
         <span className="approval-action-btns">
+          {extra ?? null}
           <button type="button" className="approval-btn" disabled={pending} onClick={onSecondary}>{secondaryLabel}</button>
           <button type="button" className={`approval-btn${primary ? " is-primary" : ""}`} disabled={pending} onClick={onPrimary}>{primaryLabel}</button>
         </span>
@@ -128,12 +131,13 @@ export function ApprovalActions({ pending, error, primary, primaryLabel, seconda
   );
 }
 
-export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead }: {
+export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead, actions }: {
   readonly id: string;
   readonly objectiveId: string;
   readonly expiresAt: number;
   readonly now: number;
   readonly lead?: string;
+  readonly actions?: ReactNode;
 }) {
   const t = useT();
   const state = useConsoleState();
@@ -159,6 +163,7 @@ export function ApprovalComputerCard({ id, objectiveId, expiresAt, now, lead }: 
         onSecondary={answer("declined")}
         onPrimary={answer("always")}
         effect={t("approval.computerEffect")}
+        extra={actions}
       />
     </ApprovalCardFrame>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../core/client/src/i18n/index.js";
@@ -319,14 +319,14 @@ function ApprovalList() {
                     onOpenTab={() => closeApprovalList()}
                   />
                 ))}
-                {urgent.map((item) => <ComputerRow key={item.id} item={item} now={now} />)}
+                {urgent.map((item) => <ApprovalCard key={item.id} item={item} now={now} />)}
               </div>
             </section>
           ) : null}
           {waiting.length > 0 ? (
             <section>
               <h3 className="approval-group">{t("approval.waiting")}<span>{t("approval.waitingNote")}</span></h3>
-              <div className="approval-stack">{waiting.map((item) => <DescriptionRow key={item.id} item={item} />)}</div>
+              <div className="approval-stack">{waiting.map((item) => <ApprovalCard key={item.id} item={item} />)}</div>
             </section>
           ) : null}
         </div>
@@ -335,13 +335,28 @@ function ApprovalList() {
   );
 }
 
-function ComputerRow({ item, now }: { readonly item: ApprovalItem; readonly now: number }) {
-  const objectiveId = text(item.payload.objectiveId);
-  if (item.expiresAt === undefined || !objectiveId) return null;
-  return <ApprovalComputerCard id={item.id} objectiveId={objectiveId} expiresAt={item.expiresAt} now={now} />;
+/**
+ * 승인 팝오버의 요청 한 건 카드. 다른 표면도 같은 카드를 그대로 재사용한다.
+ * `actions`는 거절·승인 앞에 놓이는 선택 슬롯이며, 비우면 팝오버 카드와 DOM이 같다.
+ * `now`를 넘기지 않으면 시한이 있는 요청만 카드가 스스로 1초 시계를 돈다.
+ */
+export function ApprovalCard({ item, now, actions }: {
+  readonly item: ApprovalItem;
+  readonly now?: number;
+  readonly actions?: ReactNode;
+}) {
+  const clock = useClock(now === undefined && item.type === "computer.use" && item.expiresAt !== undefined);
+  if (item.type === "computer.use") return <ComputerRow item={item} now={now ?? clock} actions={actions} />;
+  return <DescriptionRow item={item} actions={actions} />;
 }
 
-function DescriptionRow({ item }: { readonly item: ApprovalItem }) {
+function ComputerRow({ item, now, actions }: { readonly item: ApprovalItem; readonly now: number; readonly actions?: ReactNode }) {
+  const objectiveId = text(item.payload.objectiveId);
+  if (item.expiresAt === undefined || !objectiveId) return null;
+  return <ApprovalComputerCard id={item.id} objectiveId={objectiveId} expiresAt={item.expiresAt} now={now} actions={actions} />;
+}
+
+function DescriptionRow({ item, actions }: { readonly item: ApprovalItem; readonly actions?: ReactNode }) {
   const t = useT();
   const targetId = text(item.payload.targetId);
   const proposed = text(item.payload.text);
@@ -359,7 +374,7 @@ function DescriptionRow({ item }: { readonly item: ApprovalItem }) {
       replaced={item.payload.replaced === true}
     >
       <ApprovalDiff now={current} after={proposed} nowLabel={t("approval.nowLabel")} afterLabel={t("approval.afterLabel")} none={t("approval.none")} />
-      <ApprovalActions pending={pending} error={error} primary secondaryLabel={t("approval.reject")} primaryLabel={t("approval.approve")} onSecondary={answer("reject")} onPrimary={answer("approve")} />
+      <ApprovalActions pending={pending} error={error} primary secondaryLabel={t("approval.reject")} primaryLabel={t("approval.approve")} onSecondary={answer("reject")} onPrimary={answer("approve")} extra={actions} />
     </ApprovalCardFrame>
   );
 }
