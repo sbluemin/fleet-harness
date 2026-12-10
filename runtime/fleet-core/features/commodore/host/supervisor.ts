@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { nextRoutineAt } from "../shared/routines.js";
 import { BOARD_WRITE_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import type { ConsoleIsolatedAgentHost, ConsoleResidentAgentHost } from "../../execution/host/agent/console-resident.js";
@@ -24,7 +25,7 @@ import { COMMODORE_CLI_FAILURE_CODES } from "@fleet-console/protocol/features/co
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES, MAX_COMMODORE_TURN_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BYTES, MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES, MAX_COMMODORE_TURN_MESSAGE_CHARS } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { TaskforceAction, TaskforceEvent, TaskforceJudgingStatus, TaskforceLedgerEntry, TaskforceState } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import type { TaskforceStore } from "./taskforce/store.js";
-import { commodoreCompactAt, EMPTY_RUN_TOTALS, type CommodoreContextDetail, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreCompactAt, EMPTY_RUN_TOTALS, type CommodoreContextDetail, MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_PAGE, type CommodoreEvent, type CommodoreRunStatus, type CommodoreRunTurn, type CommodoreTranscriptEntry, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /**
  * 사령관별 감독자. 사건과 켜진 루틴만 깨우며 고정 주기는 없다.
@@ -177,6 +178,10 @@ const BOARD_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["criteria", "revie
 const UNHEARD_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>([...BOARD_CODES, "settled", "status", "stalled", "empty", "returned", "resume-failed"]);
 /** TF 판단 턴의 조용함을 깨지 않는 이유 — 세션 수명주기(교대·재시작·재시도)는 깨움 문장만 보탤 뿐 말할 이유가 아니다. */
 const QUIET_OK_REASONS: ReadonlySet<WakeCode> = new Set<WakeCode>(["taskforce", "rotated", "restart", "started", "retry", "resume-failed"]);
+/** 세션 수명주기 표식 — 단독 깨움 원인이 아니므로 사람 입력 전용 턴의 기원(`human`)을 `mixed`로 바꾸지 않는다. */
+const SESSION_LIFECYCLE_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["rotated", "restart", "started", "retry"]);
+/** 목표 단위에 매이지 않는 깨움 — 함께 묶이면 단일 목표 `threadObjectiveId` 귀속을 보류한다. */
+const NON_OBJECTIVE_WAKE_CODES: ReadonlySet<WakeCode> = new Set<WakeCode>(["mail", "routine", "description", "description-proposal", "taskforce", "empty"]);
 
 /** 깨움 문장의 질문 가리킴 — 첫 질문 앞부분. 답은 asks 도구에 있다. */
 const askDetail = (question: string) => `your question "${question.length > 60 ? `${question.slice(0, 59)}…` : question}" (read asks)`;
@@ -230,6 +235,7 @@ function wakeSentence(code: WakeCode, reason: PendingReason): string {
 interface QueuedMessage {
   readonly seq: number;
   readonly text: string;
+  readonly threadObjectiveId?: string;
   readonly messageId?: string;
   readonly attachments?: readonly { readonly id: string }[];
   readonly imageBytes?: number;
@@ -248,6 +254,8 @@ interface Runner {
   nextWakeAt?: number;
   /** 도는 턴 안에서 지금 하는 일의 계열 — `run.step`으로 방송된다. 턴이 아니면 null. */
   step: AgentWorkStep | null;
+  /** 도는 턴의 기원·목표 패널 귀속 메타 — `run.turn`으로 방송된다. 턴이 아니면 null. */
+  currentTurn: CommodoreRunTurn | null;
   /** 다음 턴에 실을 이유 — 코드마다 하나, 순서 보존. */
   pending: Map<WakeCode, PendingReason>;
   /** 사람의 메시지 — 다음 턴에 그대로 실린다. seq 는 기록의 그 줄이다(끌 때 싣지 못한 것을 「전달되지 않음」으로 가리킨다). */
@@ -536,15 +544,16 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
   });
 
-  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && runner.lastInputTokens > 0 ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
+  const statusOf = (runner: Runner): Omit<CommodoreRunStatus, "totals"> => ({ phase: runner.phase, ...(runner.step ? { step: runner.step } : {}), ...(runner.phase === "turn" && runner.currentTurn ? { turn: runner.currentTurn } : {}), routineTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, routineNextRuns: Object.fromEntries([...runner.routineTimes].map(([id, value]) => [id, value.at])), ...(runner.reason ? { reason: runner.reason } : {}), ...(runner.nextWakeAt ? { nextWakeAt: runner.nextWakeAt } : {}), ...(runner.stalledReported.size ? { stalled: [...runner.stalledReported] } : {}), ...(runner.contextWindow > 0 && runner.lastInputTokens > 0 ? { context: { window: runner.contextWindow, inputTokens: runner.lastInputTokens, ...(runner.compactAt !== null ? { compactAt: runner.compactAt } : {}), ...(runner.contextDetail ? { detail: runner.contextDetail } : {}) } } : {}), ...(runner.session && runner.coordinates ? { session: { model: runner.coordinates.model, ...(runner.coordinates.effort ? { effort: runner.coordinates.effort } : {}) } } : {}), ...((() => { const failed = runner.failedBatch !== null ? runner.messages.find((message) => message.seq === runner.failedBatch) ?? runner.messages[0] : undefined; return (runner.phase === "retrying" || runner.phase === "error") && failed ? { failedMessage: { seq: failed.seq, code: runner.reason ?? "turn_failed" } } : {}; })()) });
   const publish = (runner: Runner) => {
     const totals = deps.store.read(runner.commodoreId)?.run ?? EMPTY_RUN_TOTALS;
     deps.emit({ op: "run", commodoreId: runner.commodoreId, theaterIds: deps.theaterIds(runner.commodoreId), run: { ...statusOf(runner), totals } });
   };
   const setPhase = (runner: Runner, phase: Phase, reason?: string) => {
     runner.phase = phase;
-    // 계열은 도는 턴의 것 — 턴을 벗어나면 지우고 쉼으로 방송한다.
+    // 계열·턴 귀속은 도는 턴의 것 — 턴을 벗어나면 지우고 쉼으로 방송한다.
     runner.step = null;
+    if (phase !== "turn") runner.currentTurn = null;
     runner.reason = reason;
     publish(runner);
   };
@@ -793,6 +802,29 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.hosted.delete(id);
         if (state === "started") {
           runner.turnMessages = [...runner.turnMessages, message];
+          if (runner.phase === "turn" && runner.currentTurn) {
+            const nextSource: CommodoreTurnSource = runner.currentTurn.source === "wake" ? "mixed" : runner.currentTurn.source;
+            const nextThreadObjectiveId = runner.currentTurn.threadObjectiveId && message.threadObjectiveId && runner.currentTurn.threadObjectiveId === message.threadObjectiveId
+              ? runner.currentTurn.threadObjectiveId
+              : undefined;
+            const nextObjectiveIds = message.threadObjectiveId
+              ? [...new Set([...(runner.currentTurn.objectiveIds ?? []), message.threadObjectiveId])].slice(0, MAX_SCOPE_ITEMS)
+              : runner.currentTurn.objectiveIds;
+            const nextTurn: CommodoreRunTurn = {
+              turnId: runner.currentTurn.turnId,
+              source: nextSource,
+              ...(nextThreadObjectiveId ? { threadObjectiveId: nextThreadObjectiveId } : {}),
+              ...(nextObjectiveIds?.length ? { objectiveIds: nextObjectiveIds } : {}),
+            };
+            if (
+              nextTurn.source !== runner.currentTurn.source
+              || nextTurn.threadObjectiveId !== runner.currentTurn.threadObjectiveId
+              || (nextTurn.objectiveIds?.length ?? 0) !== (runner.currentTurn.objectiveIds?.length ?? 0)
+            ) {
+              runner.currentTurn = nextTurn;
+              publish(runner);
+            }
+          }
           record(runner, { kind: "delivered", seqs: [message.seq] }); return;
         }
         // 모델에 닿지 못했다 — 받은 순서대로 대기열에 돌려놓는다. 끄는 중이면 stop() 이 「전달되지 않음」으로 남긴다.
@@ -1373,6 +1405,36 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       const scope = runner.board?.scope(new Map(pending.map(([code, reason]) => [code, [...(reason.ids?.keys() ?? [])]])));
       // 깨운 목표(대기 중·정체·맡김)의 보드 요약과 깨우지 않고 모은 단계 이동 — 모델이 이 턴에 읽는다.
       const board = runner.board?.brief([...new Set(pending.flatMap(([, reason]) => [...(reason.ids?.keys() ?? [])]))]) ?? null;
+      const turnId = `t_${randomUUID()}`;
+      const hasHumanMessages = messages.length > 0;
+      const hasOtherWake = pending.some(([code]) => code !== "message" && !SESSION_LIFECYCLE_CODES.has(code));
+      const hasNonObjectiveWake = pending.some(([code]) => NON_OBJECTIVE_WAKE_CODES.has(code));
+      const wokeIds = scope?.woke.map((item) => item.id) ?? [];
+      const wokeMore = (scope?.woke.length ?? 0) > MAX_SCOPE_ITEMS;
+      const messageThreadIds = messages.map((message) => message.threadObjectiveId);
+      const uniqueMessageThreadIds = [...new Set(messageThreadIds.filter((id): id is string => id !== undefined))];
+      let turnSource: CommodoreTurnSource;
+      let turnThreadObjectiveId: string | undefined;
+      if (!hasHumanMessages) {
+        turnSource = "wake";
+        if (!hasNonObjectiveWake && scope && scope.woke.length === 1 && !wokeMore) {
+          turnThreadObjectiveId = scope.woke[0]!.id;
+        }
+      } else if (!hasOtherWake) {
+        turnSource = "human";
+        if (messageThreadIds.every((id) => id !== undefined) && uniqueMessageThreadIds.length === 1) {
+          turnThreadObjectiveId = uniqueMessageThreadIds[0];
+        }
+      } else {
+        turnSource = "mixed";
+      }
+      const turnObjectiveIds = [...new Set([...wokeIds, ...uniqueMessageThreadIds])].slice(0, MAX_SCOPE_ITEMS);
+      runner.currentTurn = {
+        turnId,
+        source: turnSource,
+        ...(turnThreadObjectiveId ? { threadObjectiveId: turnThreadObjectiveId } : {}),
+        ...(turnObjectiveIds.length ? { objectiveIds: turnObjectiveIds } : {}),
+      };
       setPhase(runner, "turn");
       // 이미지는 턴이 성공한 뒤에만 세션 예산에 센다 — 실패한 턴이 재시도의 예산을 미리 먹으면
       // 같은 메시지가 새 세션 없이 한도를 넘긴 것으로 보인다(누적은 성공 결말에서).
@@ -1390,7 +1452,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       turnQuiet = quiet;
       // 이 턴 구간의 시작 — 성공한 턴의 보드 쓰기 묶음을 여기서부터 모은다.
       const turnStartSeq = (() => {
-        try { return deps.store.transcriptRead(runner.commodoreId, { limit: 1 }).entries[0]?.seq ?? 0; }
+        try { return deps.store.transcriptRead(runner.commodoreId, { limit: 1 }).entries.at(-1)?.seq ?? 0; }
         catch { return 0; }
       })();
       let outcome: CommodoreTurnOutcome;
@@ -1399,7 +1461,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         const openUIFeedback = runner.openUIFeedback;
         runner.openUIFeedback = undefined;
         runner.sessionFirstTurn = false;
-        outcome = await session.turn({ reasons, sentences, ...(openUIFeedback ? { openUIFeedback } : {}), ...(scope ? { scope } : {}), ...(board ? { board } : {}), ...firstTurnSummary(runner), ...(messages.length ? { messages: preparedMessages } : {}), ...(mail.length ? { mail: preparedMail } : {}), ...(mailImages.length ? { mailImages } : {}), ...(tfPrompt.length ? { taskforce: tfPrompt } : {}), ...(tfImages.length ? { taskforceImages: tfImages } : {}), ...(quiet ? { quietText: true as const } : {}) });
+        outcome = await session.turn({ turnId, source: turnSource, ...(turnThreadObjectiveId ? { threadObjectiveId: turnThreadObjectiveId } : {}), reasons, sentences, ...(openUIFeedback ? { openUIFeedback } : {}), ...(scope ? { scope } : {}), ...(board ? { board } : {}), ...firstTurnSummary(runner), ...(messages.length ? { messages: preparedMessages } : {}), ...(mail.length ? { mail: preparedMail } : {}), ...(mailImages.length ? { mailImages } : {}), ...(tfPrompt.length ? { taskforce: tfPrompt } : {}), ...(tfImages.length ? { taskforceImages: tfImages } : {}), ...(quiet ? { quietText: true as const } : {}) });
         stoppedByPerson = runner.turnStopRequested && outcome.outcome === "cancelled";
         // 성공하거나 사람이 멈춘 턴에 건넨 말은 소비됐다. 재실리지 않으므로 아직 전하지 않은 멘션도 여기서 확정한다.
         if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
@@ -1624,7 +1686,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, pending: new Map(), messages: [], mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, idleTimer: null, retryAttempt: 0, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, idleTimer: null, retryAttempt: 0, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
       automatic: () => !current.stopping && canRun(commodoreId),
@@ -1656,6 +1718,13 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
    */
   const mentionsOf = (entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>) =>
     (entry.references ?? []).flatMap((ref) => ref.kind === "commodore" ? [{ id: ref.id, alias: ref.title }] : []);
+  const formatMessagePrompt = (commodoreId: string, entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>): string => {
+    const objective = entry.threadObjectiveId ? deps.board()?.objective(commodoreId, entry.threadObjectiveId) : null;
+    const threadObjective = entry.threadObjectiveId
+      ? (objective && !objective.removed ? { id: objective.id, title: objective.title } : { id: entry.threadObjectiveId })
+      : undefined;
+    return messagePromptText({ ...entry, ...(threadObjective ? { threadObjective } : {}) });
+  };
 
   /** 마지막 session 줄과 그 앞 unheard 줄들이 다 들어올 때까지 앞쪽 쪽을 더 읽는다 — 긴 세션 뒤의 비정상 종료도 폴백을 잃지 않는다. */
   const unheardOf = (commodoreId: string): CommodoreUnheardWakes | null => {
@@ -1685,7 +1754,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const waiting = undeliveredMessageSeqs(entries);
     const messages = entries.flatMap((entry) => (entry.kind === "message" && waiting.has(entry.seq) && !entry.attachments?.length ? [entry] : []));
     if (!messages.length) return;
-    for (const entry of messages) runner.messages.push({ seq: entry.seq, text: messagePromptText(entry), mentions: mentionsOf(entry) });
+    for (const entry of messages) runner.messages.push({ seq: entry.seq, text: formatMessagePrompt(runner.commodoreId, entry), ...(entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : {}), mentions: mentionsOf(entry) });
     record(runner, { kind: "requeued", seqs: messages.map((entry) => entry.seq) });
     wake(runner, "message");
   };
@@ -1776,11 +1845,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       if (!runner) { start(event.commodoreId, "message", false); runner = runners.get(event.commodoreId); }
       if (!runner) return;
       const { entry } = event;
-      const text = messagePromptText(entry);
-      const message: QueuedMessage = { seq: entry.seq, text, mentions: mentionsOf(entry), ...(entry.messageId ? { messageId: entry.messageId, attachments: entry.attachments, imageBytes: entry.imageBytes } : {}) };
+      const text = formatMessagePrompt(runner.commodoreId, entry);
+      const message: QueuedMessage = { seq: entry.seq, text, ...(entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : {}), mentions: mentionsOf(entry), ...(entry.messageId ? { messageId: entry.messageId, attachments: entry.attachments, imageBytes: entry.imageBytes } : {}) };
       // 턴이 돌고 있으면 그 턴에 건넨다 — 다음 도구 경계에서 같은 턴이 읽는다. 이미지가 붙은 말은 보관·예산을 지는 다음 턴에 싣는다.
       const id = `m${entry.seq}`;
-      if (!message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested && runner.session?.steer(text, id)) { runner.hosted.set(id, message); return; }
+      if (!message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested && runner.session?.steer(text, id, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined)) { runner.hosted.set(id, message); return; }
       runner.messages.push(message); wake(runner, "message");
     }
   }));

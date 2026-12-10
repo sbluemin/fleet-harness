@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
 import { modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
@@ -16,7 +17,7 @@ import type { CommodoreStore } from "./store.js";
 import { COMMODORES_TOOL_NAMES, FLEET_COMMODORE_TOOL_GROUP } from "@fleet-console/protocol/features/commodore/shared/tool-names";
 import { createCommodoreTools, type CommodoreTaskforceLedger } from "./tools.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
-import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { MAX_SCOPE_ITEMS, MAX_TRANSCRIPT_DETAIL, MAX_TRANSCRIPT_TEXT, type CommodoreLiveEvent, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta, type CommodoreTurnSource } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 /** 사령관 세션 — Console 내부 상주 자식을 매번 새 대화로 연다. 제품 기록·기억만 다음 세션으로 이어진다. */
 
@@ -110,6 +111,12 @@ export interface CommodoreTurnInput {
    * 사람 메시지가 함께 실린 턴은 평소대로 기록한다.
    */
   readonly quietText?: boolean;
+  /** 턴 식별자 — 감독자가 부여한다. 생략하면 세션이 부여한다. */
+  readonly turnId?: string;
+  /** 턴 기원(`human` | `wake` | `mixed`). */
+  readonly source?: CommodoreTurnSource;
+  /** 단일 목표 패널에 귀속된 턴이면 그 목표 id. */
+  readonly threadObjectiveId?: string;
 }
 
 export interface CommodoreTurnOutcome {
@@ -129,7 +136,7 @@ export interface CommodoreSession {
   readonly coordinates: CommodoreSessionCoordinates;
   start(): Promise<void>;
   /** 도는 턴에 사람의 말을 건넨다. 도는 턴이 없거나 건넬 수 없으면 false — 부른 쪽이 다음 턴에 싣는다. */
-  steer(message: string, id: string): boolean;
+  steer(message: string, id: string, meta?: { readonly threadObjectiveId?: string }): boolean;
   /** 한 턴 — 세션의 턴은 순서대로 돈다. 세션 오류는 결말로 돌아오고 던지지 않는다(폐기된 세션만 던진다). */
   turn(input: CommodoreTurnInput): Promise<CommodoreTurnOutcome>;
   /** 기본은 턴만 중단한다. 전체 종료 때는 자식도 즉시 닫되 입력 정산은 받는다. */
@@ -173,6 +180,13 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let turnActions = 0;
   let turnResult: CommodoreTurnOutcome | null = null;
   let compactionFailed = false;
+  let currentTurnMeta: CommodoreTranscriptTurnMeta = {};
+  const steeredMeta = new Map<string, { readonly threadObjectiveId?: string }>();
+  const turnMeta = (): CommodoreTranscriptTurnMeta => ({
+    ...(currentTurnMeta.turnId ? { turnId: currentTurnMeta.turnId } : {}),
+    ...(currentTurnMeta.source ? { source: currentTurnMeta.source } : {}),
+    ...(currentTurnMeta.threadObjectiveId ? { threadObjectiveId: currentTurnMeta.threadObjectiveId } : {}),
+  });
   // 지휘관과 같은 계열 reporter — 도구 이름→계열 표를 복제하지 않고 그대로 쓴다. 턴 경계도 같다.
   const stepReporter: ChatStepReporter | null = options.onStep ? createChatStepReporter(options.onStep) : null;
 
@@ -197,12 +211,13 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     } catch { /* 진단 기록 실패가 턴 결과를 바꾸지 않는다 */ }
   };
   const flushText = () => {
+    const meta = turnMeta();
     if (textBuffer.trim()) {
       turnTextBlocks.push(textBuffer);
-      if (!quietText) record({ kind: "text", text: clip(textBuffer, MAX_TRANSCRIPT_TEXT) });
+      if (!quietText) record({ kind: "text", ...meta, text: clip(textBuffer, MAX_TRANSCRIPT_TEXT) });
     }
     textBuffer = "";
-    if (thinkingBuffer.trim() && !quietText) record({ kind: "thinking", text: clip(thinkingBuffer, MAX_TRANSCRIPT_TEXT) });
+    if (thinkingBuffer.trim() && !quietText) record({ kind: "thinking", ...meta, text: clip(thinkingBuffer, MAX_TRANSCRIPT_TEXT) });
     thinkingBuffer = "";
   };
   const recordTool = (name: string, input: unknown, ok: boolean | undefined, id?: string) => {
@@ -226,7 +241,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const createdIndex = isCommodoreServer && COMMODORES_TOOL_NAMES.has(described.name) && args?.action === "create"
       ? createdCommodores.findIndex((created) => created.callId ? created.callId === id : created.alias === args.alias) : -1;
     const created = createdIndex >= 0 ? createdCommodores.splice(createdIndex, 1)[0] : undefined;
-    record({ kind: "tool", name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(ok === undefined ? {} : { ok }), ...(described.action ? { action: described.action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(created && ok !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
+    record({ kind: "tool", ...turnMeta(), name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(ok === undefined ? {} : { ok }), ...(described.action ? { action: described.action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(created && ok !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
   };
   /** 거절 코드와 생성한 사령관의 공개 좌표만 기억한다 — 결과 자체는 그대로 돌려준다. */
   const observed = (tool: ConsoleMcpTool): ConsoleMcpTool => ({
@@ -262,13 +277,13 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   const onEvent = (event: AgentEvent) => {
     if (disposed) return;
     switch (event.kind) {
-      case "text": textBuffer += event.text; if (event.text) options.onLive?.({ kind: "text-delta", text: event.text }); stepReporter?.observe({ kind: "text-delta", text: event.text }); return;
+      case "text": textBuffer += event.text; if (event.text) options.onLive?.({ kind: "text-delta", ...turnMeta(), text: event.text }); stepReporter?.observe({ kind: "text-delta", text: event.text }); return;
       case "thinking": thinkingBuffer += event.text; return;
       case "tool-start":
         flushText();
         if (event.id) pendingTools.set(event.id, { name: event.name, input: event.input });
         else recordTool(event.name, event.input, undefined);
-        options.onLive?.({ kind: "tool-start", name: event.name.replace(MCP_PREFIX, "") });
+        options.onLive?.({ kind: "tool-start", ...turnMeta(), name: event.name.replace(MCP_PREFIX, "") });
         // 계열 판정은 원시 이름으로 — 바깥 도구(`mcp__…`)는 그 접두로 안다. id가 없으면 완성줄 형태로 본다.
         if (event.id !== undefined) stepReporter?.observe({ kind: "tool-start", id: event.id, name: event.name });
         else stepReporter?.observe({ kind: "tool", name: event.name, detail: "" });
@@ -288,12 +303,33 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         const failure = event.isError ? classifyFailure(raw) : null;
         if (failure) logTurnFailure("commodore_turn_error", failure, raw || `result:${event.source}`);
         turnResult = { outcome: event.isError ? "error" : "ok", ...(event.usage ? { usage: event.usage } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}), ...(compactionFailed ? { compactionFailed: true as const } : {}), actions: turnActions };
-        record({ kind: "result", outcome: turnResult.outcome, ...(event.usage?.costUsd !== undefined ? { costUsd: event.usage.costUsd } : {}), ...(event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}) });
+        record({ kind: "result", ...turnMeta(), outcome: turnResult.outcome, ...(event.usage?.costUsd !== undefined ? { costUsd: event.usage.costUsd } : {}), ...(event.usage ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens } : {}), ...(failure ? { error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) } : {}) });
         return;
       }
       case "compact-failed": compactionFailed = true; return;
-      case "input-started": options.onInput?.({ id: event.id, state: "started" }); return;
-      case "input-cancelled": options.onInput?.({ id: event.id, state: "cancelled" }); return;
+      case "input-started": {
+        // 중도 steer 직전까지 쌓인 텍스트는 기존 턴 귀속으로 먼저 확정하고, 이후 출력부터 혼합·메인 귀속으로 전환한다.
+        flushText();
+        const meta = steeredMeta.get(event.id);
+        steeredMeta.delete(event.id);
+        if (currentTurnMeta.turnId) {
+          const nextSource: CommodoreTurnSource = currentTurnMeta.source === "wake" ? "mixed" : (currentTurnMeta.source ?? "human");
+          const nextThreadObjectiveId = currentTurnMeta.threadObjectiveId && meta?.threadObjectiveId && currentTurnMeta.threadObjectiveId === meta.threadObjectiveId
+            ? currentTurnMeta.threadObjectiveId
+            : undefined;
+          currentTurnMeta = {
+            turnId: currentTurnMeta.turnId,
+            source: nextSource,
+            ...(nextThreadObjectiveId ? { threadObjectiveId: nextThreadObjectiveId } : {}),
+          };
+        }
+        options.onInput?.({ id: event.id, state: "started" });
+        return;
+      }
+      case "input-cancelled":
+        steeredMeta.delete(event.id);
+        options.onInput?.({ id: event.id, state: "cancelled" });
+        return;
       case "background-tasks":
         if (backgroundTasksActive !== event.active) {
           backgroundTasksActive = event.active;
@@ -308,7 +344,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         return;
       case "cancelled":
         flushText(); flushTools();
-        if (!turnResult) { turnResult = { outcome: "cancelled", actions: turnActions }; record({ kind: "result", outcome: "cancelled" }); }
+        if (!turnResult) { turnResult = { outcome: "cancelled", actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "cancelled" }); }
         return;
       default: return;
     }
@@ -324,7 +360,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     // 세션을 여는 순간의 Theater 들 — 추가 폴더로 주어 파일을 읽게 한다. 그 프로젝트 스킬은 싣지 않는다. 뒤에 더한 Theater 는 다음 세션부터 폴더로 붙는다.
     // Theater 의 `.mcp.json` 서버는 싣지 않는다 — Theater 에서 하는 실무는 그 목표의 지휘관·구성원 몫이다.
     const roots = [...new Set((options.theaters?.() ?? []).flatMap(({ root }) => (root ? [root] : [])))];
-    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
+    const tools = createCommodoreTools({ commodoreId: options.commodoreId, theaterRoot: options.theaterRoot, cwd: options.cwd, store: options.store, now, turnMeta: () => (turnActive ? turnMeta() : undefined), ...(options.taskforce ? { taskforce: options.taskforce } : {}), ...(options.objective ? { objective: options.objective } : {}), ...(options.proposals ? { proposals: options.proposals } : {}), ...(options.requestMemoryConsolidation ? { requestMemoryConsolidation: options.requestMemoryConsolidation } : {}) });
     // Fleet 관리 플러그인의 MCP는 실행 때 명시하고, 로컬 플러그인의 중복 탐색은 skipMcp로 막는다.
     // 사용자 설정·훅·스킬은 CLI가 자기 홈에서 직접 읽는다.
     const selected = options.plugins?.() ?? [];
@@ -388,10 +424,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
 
   return {
     coordinates: options.coordinates,
-    steer(message, id) {
+    steer(message, id, meta) {
       if (disposed || !turnActive || !session?.steer) return false;
       // 깨움 턴의 메시지와 같은 머리로 건넨다 — 모델에게는 「사람의 말」 한 덩이로 읽힌다.
-      return session.steer(messageNote([message]), id);
+      const accepted = session.steer(messageNote([message]), id);
+      if (accepted) steeredMeta.set(id, meta ?? {});
+      return accepted;
     },
     start() {
       if (disposed) return Promise.reject(new Error("session_disposed"));
@@ -409,12 +447,25 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 결말은 턴마다 하나 — 전 턴의 잔재가 이번 결말이 되지 않게 비운다.
-      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); toolResultObjectives.clear(); createdCommodores.length = 0;
-      record({ kind: "wake", reasons: input.reasons });
+      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); toolResultObjectives.clear(); createdCommodores.length = 0; steeredMeta.clear();
+      const turnId = input.turnId ?? `t_${randomUUID()}`;
+      const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
+      const initialThreadObjectiveId = input.threadObjectiveId ?? (
+        input.source === undefined && inferredSource === "wake" && input.scope && input.scope.woke.length === 1 && input.scope.woke.length <= MAX_SCOPE_ITEMS
+          ? input.scope.woke[0]!.id
+          : undefined
+      );
+      currentTurnMeta = {
+        turnId,
+        source: inferredSource,
+        ...(initialThreadObjectiveId ? { threadObjectiveId: initialThreadObjectiveId } : {}),
+      };
+      const openingMeta = turnMeta();
+      record({ kind: "wake", ...openingMeta, reasons: input.reasons });
       if (input.scope) {
         // 상한을 넘으면 앞부분만 싣고 나머지는 수로 — 줄 하나가 스키마에 걸려 통째로 빠지지 않게.
         const { woke } = input.scope;
-        record({ kind: "wake-scope", woke: woke.slice(0, MAX_SCOPE_ITEMS),
+        record({ kind: "wake-scope", ...openingMeta, woke: woke.slice(0, MAX_SCOPE_ITEMS),
           ...(woke.length > MAX_SCOPE_ITEMS ? { wokeMore: woke.length - MAX_SCOPE_ITEMS } : {}) });
       }
       const mailById = new Map((input.mailImages ?? []).map(({ messageId, images }) => [messageId, images] as const));
@@ -460,10 +511,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         // 예외도 원문은 로그에, 화면에는 코드와 1줄 요약만 — 같은 예외가 다음 턴에 되풀이될 때 비교할 근거가 남는다.
         const failure = classifyFailure(error);
         logTurnFailure("commodore_turn_failed", failure, errorMessage(error), error);
-        if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
+        if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
       } finally { turnActive = false; stepReporter?.turnClosed(); }
       const result: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
-      if (!turnResult) record({ kind: "result", outcome: "error", error: "no_result" });
+      if (!turnResult) record({ kind: "result", ...turnMeta(), outcome: "error", error: "no_result" });
+      currentTurnMeta = {};
+      steeredMeta.clear();
       try { options.store.addRunTotals(options.commodoreId, { ...(result.usage?.costUsd ? { costUsd: result.usage.costUsd } : {}), ...(result.actions ? { actions: result.actions } : {}) }); }
       catch (error) { console.warn(`[objectives] commodore totals failed: ${error instanceof Error ? error.message : String(error)}`); }
       // 도구 앞 블록까지 포함한 턴 전체 원문을 판정한다. 실패·취소는 이전 진단도 비운다.
@@ -480,6 +533,17 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       session = null;
     },
   };
+}
+
+const SESSION_LIFECYCLE_TOKENS = new Set(["rotated", "restart", "started", "retry"]);
+
+function inferTurnSource(input: CommodoreTurnInput): CommodoreTurnSource {
+  if (!input.messages?.length) return "wake";
+  const hasOtherWake = input.reasons.some((token) => {
+    const code = token.split(":")[0] ?? token;
+    return code !== "message" && !SESSION_LIFECYCLE_TOKENS.has(code);
+  });
+  return hasOtherWake ? "mixed" : "human";
 }
 
 interface ToolDescription {

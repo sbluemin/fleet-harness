@@ -15,7 +15,7 @@ import { CommodoreStoreError } from "./errors.js";
 import { migrateCommodoreState } from "./state-migration.js";
 import type { CommodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { EMPTY_COMMODORE_STATE, EMPTY_RUN_TOTALS, MAX_DESCRIPTION, MAX_KEPT_ASKS, MAX_OPEN_ASKS, MAX_ASK_REASON, MAX_TRANSCRIPT_PAGE, type CommodoreAsk, type CommodoreCoordinates, type CommodoreEvent, type CommodoreRoutine, type RoutineInput, type RoutineUpdate, MAX_ROUTINES, type CommodoreRunTotals, type CommodoreState, type CommodoreStateChange, type CommodoreTranscriptEntry, type CommodoreTranscriptInput, type CommodoreTranscriptTurnMeta } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { commodoreStateSchema, commodoreTranscriptEntrySchema, routineInputSchema } from "./schemas/types.js";
 
 /**
@@ -103,7 +103,7 @@ export interface CommodoreStore {
    * 사람에게 묻는다 — 기록에 `ask` 줄을 남긴다. 같은 목표에 같은 질문이 이미 서 있으면 그 질문을 그대로 둔다(reused).
    * 서 있는 질문이 상한(`MAX_OPEN_ASKS`)이면 `too_many_asks`.
    */
-  askAdd(commodoreId: string, input: { readonly questions: readonly AskQuestionInput[]; readonly reason: string; readonly objective: { readonly id: string; readonly title: string } | null }): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly reused: boolean };
+  askAdd(commodoreId: string, input: { readonly questions: readonly AskQuestionInput[]; readonly reason: string; readonly objective: { readonly id: string; readonly title: string } | null; readonly turnMeta?: CommodoreTranscriptTurnMeta }): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly reused: boolean };
   /** 사령관이 질문을 거둔다. 이미 거둔 질문은 그대로(withdrawn false), 답한 질문은 `ask_already_answered`. */
   askWithdraw(commodoreId: string, askId: string): { readonly state: CommodoreState; readonly ask: CommodoreAsk; readonly withdrawn: boolean };
   /**
@@ -151,6 +151,10 @@ const TRANSCRIPT_FILE = "transcript.jsonl";
 /** 기록 파일이 이 크기를 넘으면 최근 절반만 남긴다. */
 const TRANSCRIPT_COMPACT_BYTES = 4 * 1024 * 1024;
 const DEFAULT_PAGE = 200;
+/** 턴 경계(`wake`~`result`) 안에 속하는 기록 종류 — 페이지 절단이 이 안쪽이면 직전 여는 `wake`까지 함께 돌려준다. */
+const TURN_BODY_KINDS: ReadonlySet<CommodoreTranscriptEntry["kind"]> = new Set([
+  "wake-scope", "text", "thinking", "tool", "result", "ask", "compacted", "delivered",
+]);
 
 export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreStore {
   const now = options.now ?? Date.now;
@@ -441,7 +445,24 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const entries = readTranscriptFile(transcriptFile(commodoreId)).filter((entry) => entry.seq > clearedThrough);
       const before = pageOptions?.before;
       const scoped = before === undefined ? entries : entries.filter((entry) => entry.seq < before);
-      return { entries: scoped.slice(Math.max(0, scoped.length - limit)), hasMore: scoped.length > limit, clearedThrough };
+      let start = Math.max(0, scoped.length - limit);
+      // 턴 중간(`wake`~`result` 사이)이 페이지 시작에 걸리면 직전 여는 `wake`(및 인접 `wake-scope`)까지 포함해 경계를 맞춘다.
+      if (start > 0 && scoped[start]!.kind !== "wake") {
+        let inOpenTurn = false;
+        for (let index = start; index < scoped.length; index += 1) {
+          const kind = scoped[index]!.kind;
+          if (kind === "wake" || kind === "session") break;
+          if (TURN_BODY_KINDS.has(kind)) { inOpenTurn = true; break; }
+        }
+        if (inOpenTurn) {
+          for (let index = start - 1; index >= 0; index -= 1) {
+            const kind = scoped[index]!.kind;
+            if (kind === "result" || kind === "session") break;
+            if (kind === "wake") { start = index; break; }
+          }
+        }
+      }
+      return { entries: scoped.slice(start), hasMore: start > 0, clearedThrough };
     },
     pendingReceived(commodoreId) {
       const clearedThrough = load(commodoreId).transcriptClearedThrough ?? 0;
@@ -470,7 +491,10 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
         questions: shape(input.questions).map((question) => ({ id: randomUUID(), ...question, options: question.options.map((option) => ({ id: randomUUID(), ...option })) })),
       };
       const state = commit(commodoreId, { ...current, asks: keptAsks([...asks, ask]) }, "asks");
-      append(commodoreId, { kind: "ask", askId: ask.id, reason, questions: ask.questions.map((question) => ({ text: question.text, options: question.options.map((option) => option.label), multiSelect: question.multiSelect })), ...(input.objective ? { objective: { id: input.objective.id, title: input.objective.title.slice(0, 200) } } : {}) });
+      const turnMeta = input.turnMeta
+        ? { ...(input.turnMeta.turnId ? { turnId: input.turnMeta.turnId } : {}), ...(input.turnMeta.source ? { source: input.turnMeta.source } : {}), ...(input.turnMeta.threadObjectiveId ? { threadObjectiveId: input.turnMeta.threadObjectiveId } : {}) }
+        : {};
+      append(commodoreId, { kind: "ask", ...turnMeta, askId: ask.id, reason, questions: ask.questions.map((question) => ({ text: question.text, options: question.options.map((option) => option.label), multiSelect: question.multiSelect })), ...(input.objective ? { objective: { id: input.objective.id, title: input.objective.title.slice(0, 200) } } : {}) });
       return { state, ask, reused: false };
     },
     askWithdraw(commodoreId, askId) {

@@ -99,7 +99,7 @@ export interface ConsoleGeneralSettings {
   /** 3D 플러시 아바타 솜결 강도(0–1.5). 부재는 기본값(1.05)이다. */
   readonly avatarFuzz?: number;
   /**
-   * 데스크톱 사령관 대화의 폭 — 대화 머리 글리프가 기본(full) → 적응형(adaptive) → 760(narrow)으로 돈다. 부재는 기본(full)이다.
+   * 데스크톱 사령관 대화의 폭 — 대화 머리 글리프가 기본(full) ↔ 760(narrow)으로 돈다. 부재·구 저장값(`adaptive`)은 기본(full)이다.
    * 기기마다 따로 기억하고 모든 사령관 대화에 같이 쓴다. 더 월드 서랍·컴패니언·폰은 이 값을 읽지 않는다.
    */
   readonly commodoreChatWidth?: CommodoreChatWidth;
@@ -812,8 +812,8 @@ function toGlobalSettingsState(data: ConsoleSettingsData): GlobalSettingsState {
     sideBarDoubleClickOpen: general.sideBarDoubleClickOpen ?? false,
     lightMotion: resolveLightMotion(general),
     avatarFuzz: sanitizeAvatarFuzz(general.avatarFuzz) ?? DEFAULT_AVATAR_FUZZ,
-    // 키 없음·손상 값은 기본 폭이다 — 이 선호를 저장한 적 없는 화면은 지금처럼 가운데 칸을 채운다.
-    commodoreChatWidth: general.commodoreChatWidth ?? "full",
+    // 키 없음·구 저장값(`adaptive`)·손상 값은 기본 폭이다 — 이 선호를 저장한 적 없는 화면은 지금처럼 가운데 칸을 채운다.
+    commodoreChatWidth: sanitizeCommodoreChatWidth(general.commodoreChatWidth) ?? "full",
     // 키 없음·손상 값은 null이다 — 화면은 그룹채팅으로 읽는다.
     lowerUnfocusedFrameRate: general.lowerUnfocusedFrameRate ?? true,
     taskforceBubbleColor: general.taskforceBubbleColor ?? false,

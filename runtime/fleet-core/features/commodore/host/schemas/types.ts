@@ -127,21 +127,23 @@ export const commodoreStateSchema = z.object({
 
 const peer = z.object({ id: ids, alias: z.string().max(200) }).strict();
 const transcriptBase = { seq: z.number().int().nonnegative(), at: z.number().int().nonnegative() };
+const turnSource = z.enum(["human", "wake", "mixed"]);
+const transcriptTurnMeta = { turnId: ids.optional(), source: turnSource.optional(), threadObjectiveId: ids.optional() };
 const text = z.string().max(MAX_TRANSCRIPT_TEXT);
 const scopeItem = z.object({ id: z.string().min(1).max(128), operator: z.enum(["commodore", "human"]).optional(), codes: z.array(z.string().max(32)).max(32) }).strict();
 export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
-  z.object({ ...transcriptBase, kind: z.literal("wake"), reasons: z.array(z.string().max(200)).max(32) }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("wake-scope"), woke: z.array(scopeItem).max(MAX_SCOPE_ITEMS), wokeMore: z.number().int().positive().optional(), held: z.array(scopeItem).max(MAX_SCOPE_ITEMS).optional(), heldMore: z.number().int().positive().optional() }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("text"), text }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("thinking"), text }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("wake"), reasons: z.array(z.string().max(200)).max(32) }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("wake-scope"), woke: z.array(scopeItem).max(MAX_SCOPE_ITEMS), wokeMore: z.number().int().positive().optional(), held: z.array(scopeItem).max(MAX_SCOPE_ITEMS).optional(), heldMore: z.number().int().positive().optional() }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("text"), text }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("thinking"), text }).strict(),
   // 보드 행위는 action·objectiveId·title 로 서랍이 「목표 X 를 완료」 한 줄로 그린다 — 도구 인자 전체는 싣지 않는다.
   // 거절은 코드 한 낱말만(`error`) — 도구 결과의 나머지(입력·힌트)는 싣지 않는다.
-  z.object({ ...transcriptBase, kind: z.literal("tool"), name: z.string().max(128), summary: z.string().max(1_000).optional(), ok: z.boolean().optional(), action: z.string().max(64).optional(), objectiveId: z.string().max(128).optional(), title: z.string().max(200).optional(), commodoreId: ids.optional(), alias: z.string().max(200).optional(), error: z.string().max(64).optional() }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("result"), outcome: z.enum(["ok", "error", "cancelled"]), costUsd: z.number().nonnegative().optional(), inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), error: z.string().max(200).optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("tool"), name: z.string().max(128), summary: z.string().max(1_000).optional(), ok: z.boolean().optional(), action: z.string().max(64).optional(), objectiveId: z.string().max(128).optional(), title: z.string().max(200).optional(), commodoreId: ids.optional(), alias: z.string().max(200).optional(), error: z.string().max(64).optional() }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("result"), outcome: z.enum(["ok", "error", "cancelled"]), costUsd: z.number().nonnegative().optional(), inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), error: z.string().max(200).optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("session"), event: z.enum(["opened", "resumed", "replaced", "restarted", "stopped"]), reason: z.string().max(200).optional(), model: z.string().min(1).max(200).optional(), effort: z.string().min(1).max(32).optional() }).strict(),
   // 압축 — 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
   z.object({ ...transcriptBase, kind: z.literal("compacted"), trigger: z.enum(["auto", "manual"]), preTokens: z.number().int().nonnegative(), postTokens: z.number().int().nonnegative().optional() }).strict(),
-  z.object({ ...transcriptBase, kind: z.literal("message"), text, messageId: ids.optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional(), objective: z.object({ id: ids, title: z.string().max(200) }).strict().optional(),
+  z.object({ ...transcriptBase, kind: z.literal("message"), text, messageId: ids.optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional(), objective: z.object({ id: ids, title: z.string().max(200) }).strict().optional(), threadObjectiveId: ids.optional(),
     // 본문 속 참조 — 이 낱말을 모르는 옛 판은 이 줄을 깨진 줄처럼 건너뛴다.
     references: z.array(z.object({ id: ids, title: z.string().max(200), kind: z.literal("commodore").optional() }).strict()).min(1).max(MAX_COMMODORE_REFERENCES).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("sent"), messageId: ids, to: peer, text, replyTo: ids.optional(), ok: z.boolean(), error: z.string().max(64).optional(), attachments: z.array(z.object({ id: ids, preview: z.literal(true).optional() }).strict()).max(MAX_COMMODORE_MESSAGE_IMAGES).optional(), imageBytes: z.number().int().nonnegative().optional() }).strict(),
@@ -157,7 +159,7 @@ export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, kind: z.literal("unheard"), codes: z.array(z.string().max(32)).min(1).max(32), objectiveIds: z.array(z.string().min(1).max(128)).min(1).max(MAX_SCOPE_ITEMS).optional(), all: z.literal(true).optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("error"), code: z.string().max(64), retryAt: z.number().int().nonnegative().optional(), detail: z.string().max(MAX_TRANSCRIPT_DETAIL).optional() }).strict(),
   // 질문과 답 — 이 낱말을 모르는 옛 판은 깨진 줄처럼 건너뛴다.
-  z.object({ ...transcriptBase, kind: z.literal("ask"), askId: ids, reason: z.string().max(MAX_ASK_REASON),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("ask"), askId: ids, reason: z.string().max(MAX_ASK_REASON),
     questions: z.array(z.object({ text: z.string().max(MAX_DECISION_QUESTION), options: z.array(z.string().max(MAX_DECISION_LABEL)).max(MAX_DECISION_OPTIONS), multiSelect: z.boolean() }).strict()).min(1).max(MAX_DECISION_QUESTIONS),
     objective: z.object({ id: ids, title: z.string().max(200) }).strict().optional() }).strict(),
   z.object({ ...transcriptBase, kind: z.literal("ask-answered"), askId: ids,

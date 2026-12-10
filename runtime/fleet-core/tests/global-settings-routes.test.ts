@@ -367,21 +367,33 @@ describe("global settings routes", () => {
     expect(harness.writes.at(-1)?.body).toMatchObject({ state: { archiveRetentionDays: null } });
   });
 
-  it("round-trips the commodore chat width with full as the absent default", async () => {
-    // 사령관 대화 폭은 서버 전역 설정의 기기별 표시 값 하나다. 없는 화면은 기본(full)이고, 거절은 이전 값을 지킨다.
+  it("round-trips the commodore chat width with full as the absent default and rejects retired adaptive inputs", async () => {
+    // 사령관 대화 폭은 서버 전역 설정의 기기별 표시 값(`full` | `narrow`)이다. 부재·구 저장값(`adaptive`)은 기본(`full`)으로 복원되고, 잘못된 입력은 거절한다.
     const missing = createRouterHarness({});
     await missing.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
     expect(missing.writes[0]?.body).toMatchObject({ commodoreChatWidth: "full" });
 
-    const rejected = createRouterHarness({ general: { commodoreChatWidth: "narrow" }, body: { commodoreChatWidth: "wide" } });
-    await rejected.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_commodore_chat_width" } });
-    expect(rejected.currentGeneral()?.commodoreChatWidth).toBe("narrow");
+    const sanitizedLegacy = sanitizeConsoleSettingsData({
+      version: 1,
+      general: { commodoreChatWidth: "adaptive" },
+    });
+    expect(sanitizedLegacy.general).not.toHaveProperty("commodoreChatWidth");
 
-    const harness = createRouterHarness({ body: { commodoreChatWidth: "adaptive" } });
+    const legacyRead = createRouterHarness({ general: { commodoreChatWidth: "adaptive" as never } });
+    await legacyRead.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(legacyRead.writes[0]?.body).toMatchObject({ commodoreChatWidth: "full" });
+
+    for (const invalid of ["adaptive", "wide"]) {
+      const rejected = createRouterHarness({ general: { commodoreChatWidth: "narrow" }, body: { commodoreChatWidth: invalid } });
+      await rejected.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+      expect(rejected.writes[0]).toEqual({ status: 400, body: { error: "invalid_commodore_chat_width" } });
+      expect(rejected.currentGeneral()?.commodoreChatWidth).toBe("narrow");
+    }
+
+    const harness = createRouterHarness({ body: { commodoreChatWidth: "narrow" } });
     await harness.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(harness.currentGeneral()?.commodoreChatWidth).toBe("adaptive");
-    expect(harness.writes[0]?.body).toMatchObject({ state: { commodoreChatWidth: "adaptive" } });
+    expect(harness.currentGeneral()?.commodoreChatWidth).toBe("narrow");
+    expect(harness.writes[0]?.body).toMatchObject({ state: { commodoreChatWidth: "narrow" } });
   });
 
   it("round-trips avatarFuzz with 1.05 as the absent default and rejects out-of-range inputs", async () => {
