@@ -25111,8 +25111,8 @@ html[data-window-drag="true"] .the-world-root :is(
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 4px;
-  font-size: 10px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-2xs);
   line-height: 1;
   background: var(--world-glass-keycap);
   border-color: color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-glass-keycap-border));
@@ -25132,7 +25132,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 6px;
   padding: 4px 6px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--world-hud-ink-muted);
   cursor: pointer;
@@ -25208,7 +25208,7 @@ html[data-window-drag="true"] .the-world-root :is(
   gap: 8px;
   padding: 5px 8px;
   border: 1px solid var(--world-read-border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: var(--world-read-card);
   color: var(--world-hud-ink);
   font-family: var(--font-ui);
