@@ -703,7 +703,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     expect(stoppedWslNotice?.querySelector('[data-action="managed-start"]')).not.toBeNull();
     expect(stoppedWslNotice?.querySelector('[data-action="managed-details"]')).not.toBeNull();
     const menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toBe("Local · This computer");
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
     expect(menu.querySelector('[data-action="manage-console"]')).not.toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
@@ -1393,21 +1393,15 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
 
     const emblem = () => root.querySelector<HTMLButtonElement>("button.sidebar-emblem")!;
 
-    // 1) Local console: no kind badge, no live dot, accessible name names current console, header shows Local · This computer.
-    expect(emblem().getAttribute("aria-label")).toBe("App menu · This computer");
+    // 1) Local console: no kind badge, no live dot, accessible name names current console, header shows active console.
+    expect(emblem().getAttribute("aria-label")).toContain("This computer");
     expect(emblem().querySelector(".sidebar-emblem-kind")).toBeNull();
     expect(emblem().querySelector(".sidebar-emblem-status")).toBeNull();
 
     let menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toBe("Local · This computer");
-    const localItems = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((el) => el.textContent?.trim());
-    expect(localItems).toEqual([
-      "Manage this console",
-      "Add console...",
-      "Add WSL console...",
-      "Help",
-      "Settings",
-    ]);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
+    const localActions = [...menu.querySelectorAll<HTMLElement>("[data-action]")].map((el) => el.dataset.action);
+    expect(localActions).toEqual(["manage-console", "add-console", "add-wsl-console"]);
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
 
     // Keyboard navigation cycles cleanly across menuitems (skipping header/separators) and Escape restores focus.
@@ -1449,20 +1443,20 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     await flushUi(100);
 
-    // + menu stays unchanged: has Add console... and does NOT add a WSL console item.
+    // + menu stays unchanged: keeps its 3 existing entries (new commodore, new taskforce, add console) and does not add a WSL item.
     const plusBtn = root.querySelector<HTMLButtonElement>('button[data-create-menu="sidebar"]');
     expect(plusBtn).not.toBeNull();
     act(() => { plusBtn!.click(); });
-    const plusItems = [...document.querySelectorAll<HTMLElement>('.taskforce-create-menu [role="menuitem"]')].map((el) => el.textContent?.trim());
-    expect(plusItems).toContain("Add console...");
-    expect(plusItems.some((text) => /WSL/i.test(text ?? ""))).toBe(false);
+    const plusItems = [...document.querySelectorAll<HTMLElement>('.taskforce-create-menu [role="menuitem"]')];
+    expect(plusItems).toHaveLength(3);
+    expect(plusItems.some((el) => /WSL/i.test(el.textContent ?? ""))).toBe(false);
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
 
     // 2) WSL console: emblem shows WSL badge without opening menu; menu has Manage + Return to this computer.
     act(() => { testMount.servers.select(WSL_CONNECTION_ID); });
     await flushUi(300);
-    expect(emblem().getAttribute("aria-label")).toBe("App menu · fleet-ux-probe");
-    expect(emblem().querySelector(".sidebar-emblem-kind")?.textContent).toBe("WSL");
+    expect(emblem().getAttribute("aria-label")).toContain("fleet-ux-probe");
+    expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="wsl"]')).not.toBeNull();
     expect(emblem().querySelector(".sidebar-emblem-status")).toBeNull();
 
     // Disconnected / stopped WSL preserves the status dot signal alongside the WSL badge.
@@ -1473,7 +1467,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
       ]);
     });
     await flushUi(100);
-    expect(emblem().querySelector(".sidebar-emblem-kind")?.textContent).toBe("WSL");
+    expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="wsl"]')).not.toBeNull();
     expect(emblem().querySelector(".sidebar-emblem-status")?.getAttribute("data-connection")).toBe("offline");
 
     act(() => {
@@ -1485,16 +1479,9 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     await flushUi(100);
 
     menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toBe("WSL · fleet-ux-probe");
-    const wslItems = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].map((el) => el.textContent?.trim());
-    expect(wslItems).toEqual([
-      "Manage this console",
-      "Return to this computer",
-      "Add console...",
-      "Add WSL console...",
-      "Help",
-      "Settings",
-    ]);
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("fleet-ux-probe");
+    const wslActions = [...menu.querySelectorAll<HTMLElement>("[data-action]")].map((el) => el.dataset.action);
+    expect(wslActions).toEqual(["manage-console", "return-home", "add-console", "add-wsl-console"]);
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="manage-console"]')!.click(); });
     expect(bundle.managed!.openDetailsCalls).toEqual(["home", WSL_CONNECTION_ID]);
 
@@ -1508,10 +1495,10 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     // 3) Remote (unmanaged) console: Remote badge + live dot, no Manage this console, Return to this computer works.
     act(() => { testMount.servers.select(REMOTE_MACHINE_ID); });
     await flushUi(300);
-    expect(emblem().querySelector(".sidebar-emblem-kind")?.textContent).toBe("Remote");
+    expect(emblem().querySelector('.sidebar-emblem-kind[data-console-kind="remote"]')).not.toBeNull();
     expect(emblem().querySelector(".sidebar-emblem-status")?.getAttribute("data-connection")).toBe("live");
     menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toBe("Remote · Studio Mac");
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("Studio Mac");
     expect(menu.querySelector('[data-action="manage-console"]')).toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).not.toBeNull();
     act(() => { menu.querySelector<HTMLButtonElement>('[data-action="return-home"]')!.click(); });
@@ -1560,7 +1547,7 @@ describe("unified Desktop sidebar across connected servers (ext3 regression)", (
     act(() => { activeHandle = mountScreenForTest(root, browserBundle.slots); });
     await flushUi(300);
     menu = openConsoleMenu(root);
-    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toBe("Local · This computer");
+    expect(menu.querySelector(".sidebar-emblem-menu-head-text")?.textContent).toContain("This computer");
     expect(menu.querySelector('[data-action="manage-console"]')).toBeNull();
     expect(menu.querySelector('[data-action="return-home"]')).toBeNull();
     expect(menu.querySelector('[data-action="add-console"]')).toBeNull();

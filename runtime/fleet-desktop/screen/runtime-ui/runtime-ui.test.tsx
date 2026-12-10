@@ -818,7 +818,7 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
       expect(dialog.querySelector("[data-testid='rtui-action-update']")).toBeNull();
       expect(dialog.querySelector("[data-testid='rtui-action-unmanage']")).toBeNull();
       expect(dialog.querySelector("[data-testid='rtui-managed-permissions']")).toBeNull();
-      expect([...dialog.querySelectorAll("[data-testid='rtui-managed-actions'] button")].map((el) => el.textContent)).toEqual(["재시작"]);
+      expect([...dialog.querySelectorAll("[data-testid='rtui-managed-actions'] button")].map((el) => el.getAttribute("data-testid"))).toEqual(["rtui-action-restart"]);
     } finally {
       await act(async () => {
         root.unmount();
