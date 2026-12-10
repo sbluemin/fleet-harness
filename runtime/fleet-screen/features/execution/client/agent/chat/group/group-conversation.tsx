@@ -128,7 +128,8 @@ export interface GroupConversationProps {
   /**
    * 독 안의 결정 한 줄 — 대기 결정이 있으면 한 줄이 입력창 위 줄에 서고, 펼친 내용은 그 위에 선다. 독이 그만큼 자라 대화가 따라간다.
    * 데스크톱에서 입력창 위 줄(설정 | 진행 | 요약)이 서는 대화는 결정 줄이 진행 줄 대신 그 줄 가운데 칸을 쓰고, 펼친 내용은 결정 줄에서
-   * 꼬리표처럼 이어져 그 위로 열린다 — 설정과 요약은 제자리에 남아 결정 줄이 따로 한 줄을 더 쓰지 않는다. 폰과 그 줄이 없는 대화는
+   * 꼬리표처럼 이어져 그 위로 열린다 — 설정과 요약은 제자리에 남아 결정 줄이 따로 한 줄을 더 쓰지 않는다. 그동안 기록은 독 뒤로 흐르지 않고
+   * 독 윗선에서 끝나, 위로 읽어도 응답이 결정 줄·펼친 내용과 겹치지 않는다. 폰과 그 줄이 없는 대화는
    * 지금처럼 결정 줄이 독의 한 줄로 서고, 펼친 내용은 그 위 독 흐름에 선다.
    */
   readonly decision?: { readonly line: React.ReactNode; readonly card: React.ReactNode } | null;
@@ -1090,6 +1091,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} commodoreActivity={commodoreActivity} />;
   // 데스크톱 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
   // 설정 칩·쿼터 링이 다시 그려지지 않는다. 폰은 이 줄에 설정·요약이 없어 지금처럼 결정 줄이 독의 한 줄이다.
+  // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
   const dockLayout = useViewMode().effective;
   const decisionInTop = decision !== null && !renderComposerWithWorking && inlineWorking && dockLayout !== "mobile";
 
@@ -1194,7 +1196,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   };
 
   return (
-    <div ref={chatRef} className="group-chat" style={accent} onClick={onCodeCopyClick} onKeyDown={handleChatKeyDown}>
+    <div ref={chatRef} className="group-chat" data-decision-row={decisionInTop ? "" : undefined} style={accent} onClick={onCodeCopyClick} onKeyDown={handleChatKeyDown}>
       <span className="agent-chat-sr-only" aria-live="polite" aria-atomic="true">{codeCopyAnnouncement}</span>
       <div
         ref={logRef}
