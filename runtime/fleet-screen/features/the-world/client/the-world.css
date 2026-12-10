@@ -25114,6 +25114,10 @@ html[data-window-drag="true"] .the-world-root :is(
   border-radius: 4px;
   font-size: 10px;
   line-height: 1;
+  background: var(--world-glass-keycap);
+  border-color: color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-glass-keycap-border));
+  box-shadow: var(--world-glass-keycap-shadow);
+  color: var(--world-ink-amber);
 }
 
 .the-world-root .the-world-tools-grid > .the-world-tools-item:last-child:nth-child(odd) {
