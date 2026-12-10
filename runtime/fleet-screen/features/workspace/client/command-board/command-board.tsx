@@ -29,6 +29,7 @@ import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { CommandBoardCardSheet, useCardSheetPresentation } from "./command-board-card-sheet.js";
 import {
   COMMAND_BOARD_COLUMNS,
+  COMMAND_BOARD_PRESETS,
   availableCommandBoardMoves,
   createPendingDispatch,
   dispatchBatchDonePrompt,
@@ -36,6 +37,7 @@ import {
   formatDoneStamp,
   formatRelativeTime,
   formatShortDueDate,
+  isCommandBoardPresetComplete,
   reconcilePendingDispatch,
   resolveCommandBoardMove,
   resolveCommandBoardStepTarget,
@@ -172,6 +174,18 @@ const GripGlyph = () => (
 const ExternalGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M6.5 3.5h6v6M12.5 3.5 5.5 10.5M3.5 6.5v6h6" />
+  </svg>
+);
+
+const PlaneGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2 7.2 8.8M14 2 9.6 14l-2.4-5.2L2 6.4 14 2Z" />
+  </svg>
+);
+
+const SendArrowGlyph = () => (
+  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3.5 8.5 8.5 3.5M4.5 3.5h4v4" />
   </svg>
 );
 
@@ -517,6 +531,9 @@ export function CommandBoardStage() {
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddCommodoreId, setQuickAddCommodoreId] = useState<string | null>(null);
+  // 카드별 빠른 지시 트레이 — 보드 전체에서 한 번에 한 카드만 열린다. 닫힘 언마운트 횟수는 FLIP 서명에 반영한다.
+  const [quickInstructCardId, setQuickInstructCardId] = useState<string | null>(null);
+  const [quickTrayExitNonce, setQuickTrayExitNonce] = useState(0);
 
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dragCardHeight, setDragCardHeight] = useState<number | null>(null);
@@ -571,6 +588,7 @@ export function CommandBoardStage() {
     setCommandBoardSelectedCardId(null);
     setPendingMove(null);
     setPersonHoldMove(null);
+    setQuickInstructCardId(null);
     setArchiveOpen(true);
   }, []);
 
@@ -896,12 +914,13 @@ export function CommandBoardStage() {
   const scrollReady = hasCommodores;
   const scrollSignature = visibleItems.length + collapsedLanes.size * 1000;
   const cardFlipSignature = useMemo(() => {
+    const quickSignature = `quick:${quickInstructCardId ?? ""}:${quickTrayExitNonce}`;
     if (store.viewMode === "triage") {
       if (packetMotion.mounted) return "triage:packet";
-      return `triage:${triageItems.map((item) => item.id).join(",")}`;
+      return `triage:${triageItems.map((item) => item.id).join(",")}:${quickSignature}`;
     }
-    return `${store.viewMode}:${visibleItems.map((item) => `${item.id}@${item.column}`).join(",")}:${[...collapsedLanes].sort().join(",")}`;
-  }, [collapsedLanes, packetMotion.mounted, store.viewMode, triageItems, visibleItems]);
+    return `${store.viewMode}:${visibleItems.map((item) => `${item.id}@${item.column}`).join(",")}:${[...collapsedLanes].sort().join(",")}:${quickSignature}`;
+  }, [collapsedLanes, packetMotion.mounted, quickInstructCardId, quickTrayExitNonce, store.viewMode, triageItems, visibleItems]);
   useCardFlipMotion(stageMainRef, store.viewMode, cardFlipSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:canvas" : null, canvasScrollRef, scrollReady, scrollSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:fresh" : null, colListFreshRef, scrollReady, scrollSignature);
@@ -1050,6 +1069,7 @@ export function CommandBoardStage() {
       showToast({ text: t(rule.reasonKey), warn: true });
       return;
     }
+    setQuickInstructCardId(null);
     if (item.personHolds.length > 0) {
       setToast(null);
       setCommandBoardSelectedCardId(null);
@@ -1092,7 +1112,12 @@ export function CommandBoardStage() {
     setPendingMove(null);
     setMoveBarError(null);
     setPersonHoldMove(null);
+    setQuickInstructCardId(null);
     setCommandBoardSelectedCardId(cardId);
+  }, []);
+
+  const handleQuickTrayExited = useCallback(() => {
+    setQuickTrayExitNonce((n) => n + 1);
   }, []);
 
   const renderCard = (
@@ -1125,11 +1150,18 @@ export function CommandBoardStage() {
         hideCommodore={options?.hideCommodore === true}
         showColumnBadge={options?.showColumnBadge === true}
         draggable={draggable}
+        quickOpen={quickInstructCardId === item.id}
+        onQuickOpenChange={(open) => {
+          setQuickInstructCardId((prev) => (open ? item.id : prev === item.id ? null : prev));
+        }}
+        onQuickDispatch={(text) => handleDispatchCard(item, text)}
+        onQuickTrayExited={handleQuickTrayExited}
         onSelect={(el) => handleOpenCard(item.id, el)}
         onOpenPacket={options?.onOpenPacket}
         onMoveTo={pendingDispatch === null ? (to) => triggerMoveIntent(item.id, to) : undefined}
         onSettleEnd={() => clearCardSettle(item.id)}
         onDragStart={(event) => {
+          setQuickInstructCardId(null);
           const rect = event.currentTarget.getBoundingClientRect();
           setDragCardId(item.id);
           setDragCardHeight(rect.height > 0 ? Math.round(rect.height) : null);
@@ -2572,6 +2604,10 @@ function CommandBoardCard({
   hideCommodore,
   showColumnBadge = false,
   draggable,
+  quickOpen = false,
+  onQuickOpenChange,
+  onQuickDispatch,
+  onQuickTrayExited,
   onSelect,
   onOpenPacket,
   onMoveTo,
@@ -2591,6 +2627,12 @@ function CommandBoardCard({
   readonly hideCommodore: boolean;
   readonly showColumnBadge?: boolean;
   readonly draggable: boolean;
+  /** 이 카드의 빠른 지시 트레이가 열려 있는지(보드 전체 단일 열림). */
+  readonly quickOpen?: boolean;
+  readonly onQuickOpenChange?: (open: boolean) => void;
+  readonly onQuickDispatch?: (text: string) => Promise<void>;
+  /** 트레이 닫힘 모션이 끝나 언마운트될 때 — 형제 카드 FLIP 복귀 신호. */
+  readonly onQuickTrayExited?: () => void;
   readonly onSelect: (trigger: HTMLElement | null) => void;
   readonly onOpenPacket?: () => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
@@ -2602,6 +2644,17 @@ function CommandBoardCard({
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const openButtonRef = useRef<HTMLButtonElement | null>(null);
   const dispatching = pendingDispatch !== null;
+  const quickEnabled = onQuickOpenChange !== undefined && onQuickDispatch !== undefined;
+  const quickActive = quickEnabled && quickOpen;
+  const quickMotion = usePresenceMotion(quickActive, EXIT_MOTION_FALLBACK_MS);
+  const quickMountedRef = useRef(quickMotion.mounted);
+  // 닫힘 언마운트를 같은 커밋(페인트 전)에 알려 형제 카드가 한 프레임 튐 없이 FLIP으로 복귀하게 한다.
+  useLayoutEffect(() => {
+    const wasMounted = quickMountedRef.current;
+    quickMountedRef.current = quickMotion.mounted;
+    if (wasMounted && !quickMotion.mounted) onQuickTrayExited?.();
+  });
+  const quickHeading = t("commandBoard.quick.heading", { name: commodore.name });
   const pendingTargetCol = pendingDispatch?.targetColumn
     ? COMMAND_BOARD_COLUMNS.find((c) => c.id === pendingDispatch.targetColumn) ?? null
     : null;
@@ -2641,11 +2694,12 @@ function CommandBoardCard({
         settling ? "is-settling" : "",
         movePending ? "is-move-pending" : "",
         moveMenuOpen ? "is-menu-open" : "",
+        quickActive ? "is-quick-open" : "",
         item.column === "done" ? "is-done" : "",
       ].filter(Boolean).join(" ")}
       style={toneStyle}
       data-command-board-card={item.id}
-      draggable={draggable}
+      draggable={draggable && !quickActive}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onAnimationEnd={(event) => {
@@ -2782,8 +2836,28 @@ function CommandBoardCard({
             </div>
           ) : null}
 
-          {/* 호버·포커스 플로팅 퀵액션 필 — 카드 하단 가장자리에 떠서 제목·메타 배지·사령관 이름을 전혀 가리지 않는다 */}
-          <div className="command-board-card-actions" data-stop-card="1">
+          {/* 호버·포커스 플로팅 퀵액션 필 — 카드 하단 가장자리에 떠서 제목·메타 배지·사령관 이름을 전혀 가리지 않는다.
+              빠른 지시 트레이가 열린 카드에서는 트레이와 겹치지 않도록 필을 그리지 않는다. */}
+          {quickActive ? null : (
+          <div className={`command-board-card-actions${quickEnabled ? " has-quick" : ""}`} data-stop-card="1">
+            {quickEnabled ? (
+              <button
+                type="button"
+                className="command-board-card-quick-btn"
+                data-tooltip={quickHeading}
+                title={quickHeading}
+                aria-label={`${t("commandBoard.quick.button")} · ${quickHeading}`}
+                aria-expanded={quickActive}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setMoveMenuOpen(false);
+                  onQuickOpenChange?.(true);
+                }}
+              >
+                <PlaneGlyph />
+                <span>{t("commandBoard.quick.button")}</span>
+              </button>
+            ) : null}
             {draggable ? (
               <span className="command-board-card-grip" aria-hidden="true">
                 <GripGlyph />
@@ -2806,6 +2880,7 @@ function CommandBoardCard({
               onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
             />
           </div>
+          )}
         </>
       )}
 
@@ -2814,6 +2889,22 @@ function CommandBoardCard({
         <div className="command-board-progress">
           <span className={`command-board-progress-fill${allMissionsDone ? " is-done" : ""}`} style={{ width: `${pct}%` }} />
         </div>
+      ) : null}
+
+      {/* 카드 안 하단 인라인 빠른 지시 트레이 — 팝오버 없이 프리셋·한 줄 지시를 공용 지시 경로로 보낸다 */}
+      {onQuickDispatch && quickMotion.mounted ? (
+        <CommandBoardQuickTray
+          item={item}
+          commodore={commodore}
+          open={quickActive}
+          closing={quickMotion.closing}
+          motionState={quickMotion.motionState}
+          heading={quickHeading}
+          returnFocusRef={openButtonRef}
+          onExited={quickMotion.finishClosing}
+          onClose={() => onQuickOpenChange?.(false)}
+          onDispatch={onQuickDispatch}
+        />
       ) : null}
 
       {/* 검토 대기함 목록 전용: 카드에서 바로 결정 패킷 연속 검토로 진입 */}
@@ -2832,6 +2923,202 @@ function CommandBoardCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+/**
+ * 카드별 빠른 지시 트레이 — 사령관 미니 헤더 + 열별 공용 프리셋 칩 + 컴팩트 입력창.
+ * 완결형 프리셋은 누르는 즉시 전송하고, 추가 입력형(`": "`로 끝남)은 입력창에 채운 뒤 커서를 끝으로 옮긴다.
+ * Esc·바깥 클릭은 공용 팝업 층 계약으로 닫으며, Esc로 닫으면 카드 제목 버튼으로 포커스를 돌려준다.
+ */
+function CommandBoardQuickTray({
+  item,
+  commodore,
+  open,
+  closing,
+  motionState,
+  heading,
+  returnFocusRef,
+  onExited,
+  onClose,
+  onDispatch,
+}: {
+  readonly item: CommandBoardCardItem;
+  readonly commodore: CommandBoardCommodore;
+  readonly open: boolean;
+  readonly closing: boolean;
+  readonly motionState: "open" | "closing";
+  readonly heading: string;
+  readonly returnFocusRef: RefObject<HTMLButtonElement | null>;
+  readonly onExited: () => void;
+  readonly onClose: () => void;
+  readonly onDispatch: (text: string) => Promise<void>;
+}) {
+  const t = useT();
+  const trayRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const presets = COMMAND_BOARD_PRESETS[item.column];
+
+  const restoreCardFocus = useCallback(() => {
+    const target = returnFocusRef.current;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  }, [returnFocusRef]);
+
+  usePopupDismiss({
+    open,
+    surfaceRef: trayRef,
+    dismissOnOutsidePointer: true,
+    dismissOnEscape: true,
+    onDismiss: (reason) => {
+      onClose();
+      if (reason === "escape") restoreCardFocus();
+    },
+  });
+
+  // 열리면 입력창에 자동 포커스하고, 열 스크롤 영역 아래로 잘리지 않게 카드를 보이는 범위로 끌어온다.
+  useEffect(() => {
+    if (!open) return undefined;
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true });
+      const card = trayRef.current?.closest<HTMLElement>("[data-command-board-card]");
+      card?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open]);
+
+  const send = async (raw: string) => {
+    const clean = raw.trim();
+    if (!clean) {
+      setError(t("commandBoard.error.emptyPrompt"));
+      inputRef.current?.focus();
+      return;
+    }
+    if (sending) return;
+    // 전송 중 칩이 비활성화되며 포커스가 빠질 수 있으므로, 전송 직전 포커스가 트레이 안이었는지 먼저 기록한다.
+    const focusWasInside = trayRef.current?.contains(document.activeElement) === true;
+    setSending(true);
+    setError(null);
+    try {
+      await onDispatch(clean);
+      setText("");
+      onClose();
+      if (focusWasInside) restoreCardFocus();
+    } catch (caught) {
+      const code = caught instanceof Error && caught.message ? caught.message : "failed";
+      setError(t("commandBoard.error.sendFailed", { code }));
+      inputRef.current?.focus();
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const fillComposer = (prompt: string) => {
+    setText(prompt);
+    setError(null);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+  };
+
+  return (
+    <div
+      ref={trayRef}
+      className={`command-board-quick-tray${closing ? " is-closing" : ""}`}
+      data-stop-card="1"
+      data-motion-state={motionState}
+      role="group"
+      aria-label={heading}
+      aria-busy={sending || undefined}
+      onAnimationEnd={(event) => {
+        if (closing && event.target === event.currentTarget) onExited();
+      }}
+    >
+      <div className="command-board-quick-head">
+        <span className="command-board-quick-who">
+          <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={16} label="" decorative />
+          <span className="command-board-quick-who-text">{heading}</span>
+        </span>
+        <button
+          type="button"
+          className="command-board-quick-close"
+          aria-label={t("commandBoard.quick.close")}
+          title={t("commandBoard.quick.close")}
+          onClick={() => {
+            onClose();
+            restoreCardFocus();
+          }}
+        >
+          <CloseGlyph />
+        </button>
+      </div>
+
+      <div className="command-board-presets command-board-quick-presets" role="group" aria-label={t("commandBoard.card.presetsAria")}>
+        {presets.map((preset) => {
+          const prompt = t(preset.promptKey);
+          const instant = isCommandBoardPresetComplete(prompt);
+          const hint = instant ? t("commandBoard.quick.presetSendHint") : t("commandBoard.quick.presetFillHint");
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              className={`command-board-preset-chip command-board-quick-preset ${instant ? "is-instant" : "is-compose"}`}
+              data-quick-preset={preset.id}
+              data-quick-preset-kind={instant ? "instant" : "compose"}
+              title={hint}
+              aria-label={`${t(preset.labelKey)} · ${hint}`}
+              disabled={sending}
+              onClick={() => {
+                if (instant) void send(prompt);
+                else fillComposer(prompt);
+              }}
+            >
+              <span>{t(preset.labelKey)}</span>
+              {instant ? <SendArrowGlyph /> : <span className="command-board-quick-preset-more" aria-hidden="true">…</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="command-board-quick-composer">
+        <textarea
+          ref={inputRef}
+          className="command-board-textarea command-board-quick-input"
+          rows={1}
+          value={text}
+          readOnly={sending}
+          placeholder={t("commandBoard.quick.placeholder")}
+          aria-label={t("commandBoard.card.promptAria", { name: commodore.name })}
+          onChange={(event) => {
+            setText(event.target.value);
+            if (error) setError(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            void send(text);
+          }}
+        />
+        <button
+          type="button"
+          className="command-board-send-btn command-board-quick-send"
+          aria-label={t("commandBoard.card.sendAria", { name: commodore.name })}
+          title={t("commandBoard.card.sendAria", { name: commodore.name })}
+          disabled={sending || text.trim().length === 0}
+          onClick={() => void send(text)}
+        >
+          <PlaneGlyph />
+        </button>
+      </div>
+
+      {error ? <p className="command-board-error" role="alert">{error}</p> : null}
+    </div>
   );
 }
 

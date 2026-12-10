@@ -61,6 +61,11 @@ export const COMMAND_BOARD_PRESETS: Readonly<Record<CommandBoardColumnId, readon
   ],
 };
 
+/** 프리셋 문구가 `": "`로 끝나면 사용자가 내용을 덧붙여야 하는 추가 입력형, 아니면 그대로 보내도 되는 완결형이다. */
+export function isCommandBoardPresetComplete(prompt: string): boolean {
+  return !prompt.endsWith(": ");
+}
+
 export type CommandBoardMoveRule =
   | { readonly allowed: true; readonly labelKey: CoreMessageKey; readonly promptKey: CoreMessageKey }
   | { readonly allowed: false; readonly reasonKey: CoreMessageKey };
