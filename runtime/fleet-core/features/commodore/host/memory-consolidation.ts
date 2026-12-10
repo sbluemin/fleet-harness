@@ -214,8 +214,7 @@ function isPatchSafe(patch: MemoryConsolidationPatch, requireNonEmpty: boolean):
  * 모델 JSON 출력을 엄격 검증해 `applyPlan`에 넘길 안전한 결정 목록으로 정제한다.
  *
  * - 입력 후보 집합 밖의 ref나 배치 내 중복 사용 ref(merge 양쪽 포함)는 거절한다.
- * - merge·update·delete·verify는 실제 호스트가 전달한 관련 근거 ID가 1개 이상 있어야 통과하며, 없으면 보류한다.
- * - 근거 없는 verify는 `keep_unverified`로 강등해 확인일을 올리지 않는다.
+ * - 근거 ID가 없더라도 merge·update·delete·verify를 보류하거나 강등하지 않고, 유효한 관련 근거 ID만 인용 기록으로 남긴다.
  * - 누락된 stale 후보도 명시적 `keep_unverified`로 보태 7일 보류를 남긴다.
  */
 export function parseAndValidateConsolidationOutput(
@@ -242,16 +241,16 @@ export function parseAndValidateConsolidationOutput(
   const actions: MemoryConsolidationAction[] = [];
   const citedRefsByEvidenceId = new Map<string, Set<string>>();
 
-  const resolveRelevantEvidence = (ids: readonly string[] | undefined, actionRefs: readonly string[]): string[] | null => {
-    if (!ids?.length) return null;
+  const collectRelevantEvidence = (ids: readonly string[] | undefined, actionRefs: readonly string[]): string[] => {
+    if (!ids?.length) return [];
     const unique = [...new Set(ids)];
     const valid: string[] = [];
     for (const id of unique) {
       const found = evidenceById.get(id);
-      if (!found || !found.model.relatedRefs.some((ref) => actionRefs.includes(ref))) return null;
+      if (!found || !found.model.relatedRefs.some((ref) => actionRefs.includes(ref))) continue;
       valid.push(id);
     }
-    return actionRefs.every(ref => valid.some(id => evidenceById.get(id)!.model.relatedRefs.includes(ref))) ? valid : null;
+    return valid;
   };
 
   const recordCitation = (evidenceIds: readonly string[], refs: readonly string[]) => {
@@ -280,11 +279,11 @@ export function parseAndValidateConsolidationOutput(
       if (sources.length !== action.sourceRefs.length || sources.includes(action.targetRef)) continue;
       const allRefs = [action.targetRef, ...sources];
       if (allRefs.some((ref) => !candidateByRef.has(ref) || usedRefs.has(ref))) continue;
-      const evidenceIds = resolveRelevantEvidence(action.evidenceIds, allRefs);
-      if (!evidenceIds || !isPatchSafe(action.patch, false)) {
-        deferRefs(allRefs, "insufficient_evidence");
+      if (!isPatchSafe(action.patch, false)) {
+        deferRefs(allRefs, "unsafe_patch");
         continue;
       }
+      const evidenceIds = collectRelevantEvidence(action.evidenceIds, allRefs);
       for (const ref of allRefs) usedRefs.add(ref);
       recordCitation(evidenceIds, allRefs);
       actions.push({
@@ -301,11 +300,11 @@ export function parseAndValidateConsolidationOutput(
     if (!candidateByRef.has(action.ref) || usedRefs.has(action.ref)) continue;
 
     if (action.op === "update") {
-      const evidenceIds = resolveRelevantEvidence(action.evidenceIds, [action.ref]);
-      if (!evidenceIds || !isPatchSafe(action.patch, true)) {
-        deferRefs([action.ref], "insufficient_evidence");
+      if (!isPatchSafe(action.patch, true)) {
+        deferRefs([action.ref], "unsafe_patch");
         continue;
       }
+      const evidenceIds = collectRelevantEvidence(action.evidenceIds, [action.ref]);
       usedRefs.add(action.ref);
       recordCitation(evidenceIds, [action.ref]);
       actions.push({
@@ -319,11 +318,7 @@ export function parseAndValidateConsolidationOutput(
     }
 
     if (action.op === "delete") {
-      const evidenceIds = resolveRelevantEvidence(action.evidenceIds, [action.ref]);
-      if (!evidenceIds) {
-        deferRefs([action.ref], "insufficient_evidence");
-        continue;
-      }
+      const evidenceIds = collectRelevantEvidence(action.evidenceIds, [action.ref]);
       usedRefs.add(action.ref);
       recordCitation(evidenceIds, [action.ref]);
       actions.push({
@@ -336,12 +331,7 @@ export function parseAndValidateConsolidationOutput(
     }
 
     if (action.op === "verify") {
-      const evidenceIds = resolveRelevantEvidence(action.evidenceIds, [action.ref]);
-      if (!evidenceIds) {
-        usedRefs.add(action.ref);
-        actions.push({ op: "keep_unverified", ref: action.ref, reason: "insufficient_evidence" });
-        continue;
-      }
+      const evidenceIds = collectRelevantEvidence(action.evidenceIds, [action.ref]);
       usedRefs.add(action.ref);
       recordCitation(evidenceIds, [action.ref]);
       actions.push({

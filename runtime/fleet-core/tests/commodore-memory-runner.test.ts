@@ -133,12 +133,13 @@ describe("commodore fleet-memory consolidation execution policy", () => {
       .toEqual({ eligible: false, reason: "retry_exhausted" });
   });
 
-  it("validates strict model JSON: requires relevant evidence, enforces once-per-batch refs, and blocks sources/links patches", () => {
+  it("validates strict model JSON: allows actions without evidenceIds, enforces once-per-batch refs, and blocks sources/links patches", () => {
     const candidates = [
       { ref: "lessons/ci/dup-a", stale: false },
       { ref: "lessons/ci/dup-b", stale: false },
       { ref: "theater/repo/stale-one", stale: true },
       { ref: "crew/plan/stale-two", stale: true },
+      { ref: "person/delegation/old-overnight", stale: false },
     ];
     const evidence = [
       {
@@ -153,15 +154,16 @@ describe("commodore fleet-memory consolidation execution policy", () => {
 
     const valid = parseAndValidateConsolidationOutput(
       JSON.stringify({
-        summary: "Merged duplicate CI lesson and checked stale items",
+        summary: "Merged duplicate CI lesson, deleted obsolete note, and verified stale item",
         actions: [
           { op: "merge", targetRef: "lessons/ci/dup-a", sourceRefs: ["lessons/ci/dup-b"], patch: { title: "CI retry rule" }, reason: "Semantic duplicate", evidenceIds: ["objective:obj-1"] },
           // 중복 사용된 ref는 무시한다.
           { op: "delete", ref: "lessons/ci/dup-b", reason: "Duplicate", evidenceIds: ["objective:obj-1"] },
-          // 후보 밖 person ref는 무시한다.
-          { op: "delete", ref: "person/style/tone", reason: "Forbidden", evidenceIds: ["objective:obj-1"] },
-          // 관련 없는 근거(obj-1)로 stale-one verify 시도 -> 근거 부족으로 keep_unverified 강등.
-          { op: "verify", ref: "theater/repo/stale-one", reason: "Wrong evidence", evidenceIds: ["objective:obj-1"] },
+          // 후보 밖 ref는 무시한다.
+          { op: "delete", ref: "person/style/outside-batch", reason: "Outside batch" },
+          // 근거 ID 없이도 delete·verify를 보류하거나 강등하지 않고 사유를 보존한다.
+          { op: "delete", ref: "person/delegation/old-overnight", reason: "One-off overnight delegation already finished" },
+          { op: "verify", ref: "theater/repo/stale-one", reason: "Still accurate", evidenceIds: ["objective:obj-1"] },
           // crew/plan/stale-two는 생략 -> 자동으로 keep_unverified 보충.
         ],
       }),
@@ -171,7 +173,8 @@ describe("commodore fleet-memory consolidation execution policy", () => {
 
     expect(valid.actions).toEqual([
       { op: "merge", targetRef: "lessons/ci/dup-a", sourceRefs: ["lessons/ci/dup-b"], patch: { title: "CI retry rule" }, reason: "Semantic duplicate", evidenceIds: ["objective:obj-1"] },
-      { op: "keep_unverified", ref: "theater/repo/stale-one", reason: "insufficient_evidence" },
+      { op: "delete", ref: "person/delegation/old-overnight", reason: "One-off overnight delegation already finished", evidenceIds: [] },
+      { op: "verify", ref: "theater/repo/stale-one", reason: "Still accurate", evidenceIds: [] },
       { op: "keep_unverified", ref: "crew/plan/stale-two", reason: "not_confirmed" },
     ]);
     // 감사 기록용 citedEvidence는 원문 발췌 없이 id·kind·locator·refs만 남긴다.

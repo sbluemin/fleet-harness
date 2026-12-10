@@ -254,7 +254,7 @@ describe("commodore memory consolidation without protection exclusions", () => {
     expect(() => h.store.memory.read("c1", person.ref)).toThrow("unknown_memory");
   });
 
-  it("applies recoverable merge/update/delete, enforces limits and evidence relevance, and exposes view/restore conflict guards via tools", async () => {
+  it("applies permanent delete/merge/update without archives or required evidence, enforces limits, and records reasons in changes.jsonl", async () => {
     let clock = 10_000_000;
     const h = createHarness(() => clock);
 
@@ -281,9 +281,11 @@ describe("commodore memory consolidation without protection exclusions", () => {
       why: "Old path removed.", how: "Stop using old flag.",
     });
 
-    const targetRawBefore = target.raw;
-    const dupRawBefore = dupSource.raw;
-    const obsoleteRawBefore = obsolete.raw;
+    const editable = await h.saveMemory({
+      branch: "lessons", topic: "빌드", slug: "cache-note",
+      title: "Build cache note", description: "Old wording.",
+      why: "Saves time.", how: "Keep cache warm.",
+    });
 
     clock += 50_000;
     const plan: MemoryConsolidationPlan = {
@@ -296,10 +298,10 @@ describe("commodore memory consolidation without protection exclusions", () => {
         { ref: target.entry.ref, version: target.version },
         { ref: dupSource.entry.ref, version: dupSource.version },
         { ref: obsolete.entry.ref, version: obsolete.version },
+        { ref: editable.entry.ref, version: editable.version },
       ],
       citedEvidence: [
         { id: "ev_merge", kind: "file", locator: "README.md", refs: [target.entry.ref, dupSource.entry.ref] },
-        { id: "ev_del", kind: "file", locator: "README.md", refs: [obsolete.entry.ref] },
       ],
       actions: [
         {
@@ -315,13 +317,17 @@ describe("commodore memory consolidation without protection exclusions", () => {
           sourceRefs: [dupSource.entry.ref],
           patch: { title: "Desktop implementer + verifier pairing" },
           reason: "Semantic duplicate in crew/편성",
-          evidenceIds: ["ev_merge"],
         },
         {
           op: "delete",
           ref: obsolete.entry.ref,
           reason: "Deprecated flag removed",
-          evidenceIds: ["ev_del"],
+        },
+        {
+          op: "update",
+          ref: editable.entry.ref,
+          patch: { description: "Updated without evidence IDs." },
+          reason: "Clarified wording",
         },
       ],
     };
@@ -331,6 +337,10 @@ describe("commodore memory consolidation without protection exclusions", () => {
     expect(applied.actions[0]).toMatchObject({ status: "rejected", error: "irrelevant_evidence" });
     expect(applied.actions[1]).toMatchObject({ status: "applied", op: "merge" });
     expect(applied.actions[2]).toMatchObject({ status: "applied", op: "delete" });
+    expect(applied.actions[3]).toMatchObject({ status: "applied", op: "update" });
+    expect(applied.actions[1]!.archiveIds).toBeUndefined();
+    expect(applied.actions[2]!.archiveIds).toBeUndefined();
+    expect(applied.actions[3]!.archiveIds).toBeUndefined();
 
     // 병합 결과: sources·links 합집합 보존, confirmVerified 미지정이라 verified는 보수적 min(verified) 유지.
     const mergedNow = h.store.memory.read("c1", target.entry.ref);
@@ -339,46 +349,28 @@ describe("commodore memory consolidation without protection exclusions", () => {
     expect(mergedNow.links).toEqual(["person/원칙/keep-thin", "theater/환경/env-flag"]);
     expect(mergedNow.verified).toBe(target.entry.verified);
     expect(mergedNow.updated).toBe(clock);
+    expect(h.store.memory.read("c1", editable.entry.ref).description).toBe("Updated without evidence IDs.");
+
+    // delete·merge 원본 파일은 디스크에서 실제로 삭제되고, archives 스냅샷과 refAliases 별칭을 남기지 않는다.
+    expect(() => h.store.memory.read("c1", dupSource.entry.ref)).toThrow("unknown_memory");
+    expect(() => h.store.memory.read("c1", obsolete.entry.ref)).toThrow("unknown_memory");
+    expect(fs.existsSync(path.join(h.commodoreDir, "memory", "crew", "편성", "desktop-pair-dup.md"))).toBe(false);
+    expect(fs.existsSync(path.join(h.commodoreDir, "memory", "theater", "임시", "old-note.md"))).toBe(false);
+    expect(fs.existsSync(path.join(h.commodoreDir, "memory-maintenance", "archives"))).toBe(false);
+    const stateJson = JSON.parse(fs.readFileSync(path.join(h.commodoreDir, "memory-maintenance", "state.json"), "utf8")) as { refAliases?: Record<string, unknown> };
+    expect(stateJson.refAliases ?? {}).toEqual({});
+
+    // changes.jsonl에 사유(reason)가 남고 archiveIds는 비어 있다.
+    const changes = h.store.memoryConsolidation.listChanges("c1", { runId: "run_apply_1" });
+    expect(changes.map((c) => ({ kind: c.kind, ref: c.ref, reason: c.reason, archiveIds: c.archiveIds }))).toEqual([
+      { kind: "merge", ref: target.entry.ref, reason: "Semantic duplicate in crew/편성", archiveIds: [] },
+      { kind: "delete", ref: obsolete.entry.ref, reason: "Deprecated flag removed", archiveIds: [] },
+      { kind: "update", ref: editable.entry.ref, reason: "Clarified wording", archiveIds: [] },
+    ]);
 
     // scoped list 필터 동작 확인.
     const crewOnly = await h.callMemory({ action: "list", branch: "crew", topic: "편성" });
     expect(crewOnly.structuredContent.entries.map((e: { ref: string }) => e.ref)).toEqual([target.entry.ref]);
-
-    // 병합/보관된 옛 ref를 실제 memory view 도구로 따라가면 대표 항목 + 복구용 archiveId + 원본에 도달한다.
-    const viewedMergedOld = await h.callMemory({ action: "view", ref: dupSource.entry.ref });
-    expect(viewedMergedOld.isError).toBe(false);
-    expect(viewedMergedOld.structuredContent).toMatchObject({
-      status: "merged",
-      targetRef: target.entry.ref,
-      archivedOriginal: { title: "Desktop pairing duplicate", why: "Same workflow." },
-    });
-    const dupArchiveId = viewedMergedOld.structuredContent.archiveId as string;
-
-    const viewedDeleted = await h.callMemory({ action: "view", ref: obsolete.entry.ref });
-    expect(viewedDeleted.structuredContent).toMatchObject({
-      status: "archived",
-      archivedOriginal: { title: "Obsolete note" },
-    });
-    const deletedArchiveId = viewedDeleted.structuredContent.archiveId as string;
-
-    // 실제 memory restore 도구로 삭제(보관)·병합된 원본을 바이트 동일하게 복원한다.
-    expect((await h.callMemory({ action: "restore", archiveId: deletedArchiveId, reason: "Need it back" })).isError).toBe(false);
-    expect(h.store.memory.inspect("c1", obsolete.entry.ref).raw).toBe(obsoleteRawBefore);
-
-    expect((await h.callMemory({ action: "restore", archiveId: dupArchiveId })).isError).toBe(false);
-    expect(h.store.memory.inspect("c1", dupSource.entry.ref).raw).toBe(dupRawBefore);
-
-    // 병합 대표 항목을 이후 정상 수정하면, 이전 스냅샷 복원은 memory_conflict로 자동 덮어쓰기를 중단한다.
-    const viewedTarget = await h.callMemory({ action: "view", ref: target.entry.ref });
-    const targetArchiveId = viewedTarget.structuredContent.lastArchiveId as string;
-    expect(targetArchiveId).toMatch(/^arc_/);
-    clock += 1_000;
-    h.store.memory.update("c1", target.entry.ref, { title: "Edited by person turn" });
-    const conflictRestore = await h.callMemory({ action: "restore", archiveId: targetArchiveId });
-    expect(conflictRestore.isError).toBe(true);
-    expect(conflictRestore.structuredContent.error).toBe("memory_conflict");
-    expect(h.store.memory.read("c1", target.entry.ref).title).toBe("Edited by person turn");
-    expect(h.store.memoryConsolidation.readArchive("c1", targetArchiveId).raw).toBe(targetRawBefore);
 
     // 합집합이 MAX_MEMORY_LINKS(10)를 넘으면 조용히 자르지 않고 작업을 보류(held)한다.
     const manyLinksA = await h.saveMemory({
@@ -499,15 +491,15 @@ describe("commodore memory consolidation without protection exclusions", () => {
       actions: [{ op: "update", opKey: "op_crash_a", ref: peer.entry.ref, patch: { title: "Self-reconciled title" }, reason: "Update peer", evidenceIds: ["ev_a"] }],
     };
     expect(crashBeforeCommit.applyPlan(peerPlan).outcome).toBe("error");
-    const archivesBeforeInspect = fs.readdirSync(path.join(h.commodoreDir, "memory-maintenance", "archives"));
+    expect(fs.existsSync(path.join(h.commodoreDir, "memory-maintenance", "archives"))).toBe(false);
 
     // 이전 runId를 모르는 새 인스턴스가 inspectCandidates를 호출하는 것만으로 정산된다.
     h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
     expect(h.store.memory.read("c1", peer.entry.ref).title).toBe("Self-reconciled title");
-    expect(fs.readdirSync(path.join(h.commodoreDir, "memory-maintenance", "archives"))).toEqual(archivesBeforeInspect);
+    expect(fs.existsSync(path.join(h.commodoreDir, "memory-maintenance", "archives"))).toBe(false);
     expect(h.store.memoryConsolidation.listChanges("c1", { ref: peer.entry.ref }).filter((c) => c.opKey === "op_crash_a")).toHaveLength(1);
 
-    // 3b) 재시작 복구 B: changes.jsonl append 직후 state.json 저장 전 크래시(delete) -> 중복 로그 없이 refAliases 복구.
+    // 3b) 재시작 복구 B: changes.jsonl append 직후 state.json 저장 전 크래시(delete) -> 중복 로그 없이 저널만 정리한다.
     let stateWriteCount = 0;
     const crashAfterChangesAppend = createCommodoreMemoryConsolidation({
       dirFor: () => h.commodoreDir,
@@ -530,13 +522,13 @@ describe("commodore memory consolidation without protection exclusions", () => {
       startedAt: clock,
       evaluatedAt: clock,
       candidates: [{ ref: toDelete.entry.ref, version: delNow.version }],
-      citedEvidence: [{ id: "ev_b", kind: "file", locator: "README.md", refs: [toDelete.entry.ref] }],
-      actions: [{ op: "delete", opKey: "op_crash_b", ref: toDelete.entry.ref, reason: "Archive obsolete", evidenceIds: ["ev_b"] }],
+      citedEvidence: [],
+      actions: [{ op: "delete", opKey: "op_crash_b", ref: toDelete.entry.ref, reason: "Delete obsolete" }],
     })).toThrow("simulated_crash_after_changes_append");
 
-    // 재시작 후 resolveRef/inspect 호출 시 changes.jsonl 중복 없이 refAliases가 맞춰져 archived 원본에 도달한다.
-    const resolvedAfterCrash = h.store.memoryConsolidation.resolveRef("c1", toDelete.entry.ref);
-    expect(resolvedAfterCrash).toMatchObject({ status: "archived", ref: toDelete.entry.ref });
+    // 재시작 후 inspect 호출 시 changes.jsonl 중복 없이 inflightOps가 정리되고 파일은 삭제된 채 유지된다.
+    h.store.memoryConsolidation.inspectCandidates("c1", { mode: "auto" });
+    expect(() => h.store.memory.read("c1", toDelete.entry.ref)).toThrow("unknown_memory");
     expect(h.store.memoryConsolidation.listChanges("c1", { ref: toDelete.entry.ref }).filter((c) => c.opKey === "op_crash_b")).toHaveLength(1);
 
     // 3c) 재시작 복구 C: 크래시 뒤 사람이 항목을 수정/보호 전환하면 덮어쓰거나 재활성화하지 않고 충돌 기록만 남긴다.
