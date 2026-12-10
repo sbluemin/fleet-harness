@@ -13,7 +13,8 @@ import { speakerKey } from "./speaker-mark.js";
  *   시간순으로 append 한다(이전 턴에 다른 미갱신 목표가 같이 있었으면 그 목표만 이전 자리에 남긴다).
  * - 자문(`consult`/`consult-reply`)은 `correlationId`(또는 `consult:<id>:ask|reply`) 기준으로 중간 발화·행위가
  *   끼어도 질문+답변 1쌍으로 최신 시각 위치에 통합한다.
- * - 동료 연락(`sent`/`received`)·사람 질문/답변(`ask`/`ask-answered`)·경고 노트(`note[warn]`)를 시간순으로 구조화한다.
+ * - 사람 질문/답변(`ask`/`ask-answered`)·경고 노트(`note[warn]`)를 시간순으로 구조화하고,
+ *   동료 사령관 전언(`sent`/`received`)은 원본 `delegation` 항목으로 통과시켜 기존 `RelayLine` 으로 그린다.
  *
  * 불변식:
  * - 순수 함수 — React·DOM·전역 상태에 의존하지 않는다.
@@ -91,18 +92,6 @@ export type DispatchExchange =
       readonly noAdvice: boolean;
       readonly failureText: string | null;
       readonly openEntryId: string;
-    }
-  | {
-      readonly kind: "peer";
-      readonly id: string;
-      readonly entryIds: readonly string[];
-      readonly at: number | null;
-      readonly direction: "sent" | "received";
-      readonly sender: ConversationSpeaker;
-      readonly recipient: ConversationSpeaker;
-      readonly text: string;
-      readonly failureText: string | null;
-      readonly sourceEntry: DelegationEntry;
     }
   | {
       readonly kind: "ask";
@@ -417,53 +406,30 @@ export function buildDispatchTimeline(
       continue;
     }
 
-    // 지휘관 자문(consult + consult-reply) 및 동료 사령관 전언(sent / received)
-    if (entry.kind === "delegation") {
-      if (isConsultEntry(entry)) {
-        const pairKey = consultPairKey(entry);
-        if (pairKey) {
-          staged.push({ kind: "raw-consult", entry, pairKey });
-          continue;
-        }
-        const commander = consultCommander(entry);
-        if (entry.via === "consult") {
-          const next = entries[index + 1];
-          const pairedReply =
-            next?.kind === "delegation" &&
-            next.via === "consult-reply" &&
-            !consultPairKey(next) &&
-            speakerKey(consultCommander(next)) === speakerKey(commander)
-              ? next
-              : null;
-          if (pairedReply) index += 1;
-          const { exchange, anchor } = buildConsultExchange(entry, pairedReply);
-          staged.push({ kind: "exchange", id: exchange.id, anchor, exchange });
-          continue;
-        }
-        const { exchange, anchor } = buildConsultExchange(null, entry);
+    // 지휘관 자문(consult + consult-reply)만 Q&A 카드로 묶고, 동료 사령관 전언(sent / received)은 기존 RelayLine으로 통과시킨다.
+    if (entry.kind === "delegation" && isConsultEntry(entry)) {
+      const pairKey = consultPairKey(entry);
+      if (pairKey) {
+        staged.push({ kind: "raw-consult", entry, pairKey });
+        continue;
+      }
+      const commander = consultCommander(entry);
+      if (entry.via === "consult") {
+        const next = entries[index + 1];
+        const pairedReply =
+          next?.kind === "delegation" &&
+          next.via === "consult-reply" &&
+          !consultPairKey(next) &&
+          speakerKey(consultCommander(next)) === speakerKey(commander)
+            ? next
+            : null;
+        if (pairedReply) index += 1;
+        const { exchange, anchor } = buildConsultExchange(entry, pairedReply);
         staged.push({ kind: "exchange", id: exchange.id, anchor, exchange });
         continue;
       }
-
-      const direction = entry.received ? "received" : "sent";
-      const recipient = entry.recipients[0] ?? entry.sender;
-      staged.push({
-        kind: "exchange",
-        id: `exchange:${entry.id}`,
-        anchor: entry,
-        exchange: {
-          kind: "peer",
-          id: `exchange:${entry.id}`,
-          entryIds: [entry.id],
-          at: entry.at,
-          direction,
-          sender: entry.sender,
-          recipient,
-          text: entry.text.trim(),
-          failureText: deliveryFailure(entry),
-          sourceEntry: entry,
-        },
-      });
+      const { exchange, anchor } = buildConsultExchange(null, entry);
+      staged.push({ kind: "exchange", id: exchange.id, anchor, exchange });
       continue;
     }
 
