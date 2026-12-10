@@ -710,9 +710,8 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 
 /* 대화 폭(대화 머리 글리프) — 메인 Console 사령관·태스크포스 대화만 data-chat-width를 단다(더 월드 서랍·컴패니언·폰은 받지 않는다).
-   스크롤 영역(.group-chat-log)은 세 폭 모두 대화 영역 전체 폭으로 두어 스크롤바가 항상 창 우측 끝(우측 레일 바깥쪽)에 서게 하고,
-   우측 부유 엣지 스택(.context-rail-overlay)도 전체 폭 자리에 고정한다.
-   적응형·좁은 폭에서는 안쪽 말풍선 열(.group-chat-column)과 독(.group-chat-dock)만 같은 폭·같은 중심축으로 가운데에 모으고,
+   스크롤 영역(.group-chat-log)은 세 폭 모두 대화 영역 전체 폭으로 두어 스크롤바가 항상 창 우측 끝에 서게 하고,
+   적응형·좁은 폭에서는 안쪽 말풍선 열(.group-chat-column)과 독(.group-chat-dock)만 같은 폭·같은 중심축으로 가운데에 모은다.
    좁은 창에서도 열이 우측 레일(84px)과 스크롤바 거터(10px)를 합친 94px 몫을 침범하지 않도록 calc(100cqi - 188px)로 상한을 걸어 full과 같은 20px 간격을 유지한다.
    적응형은 대화 영역의 55cqi를 쓰되 960px(영역이 더 좁으면 영역 전체)보다 좁아지지 않고 1440px보다 넓어지지 않는다. */
 :root {
@@ -740,6 +739,23 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 }
 :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-chat-width="full"]):not([data-map-with-rail]) .fc-composer-deck.group-composer-deck {
   --group-deck-inset: 0px;
+}
+/* 우측 부유 엣지 스택(.context-rail-overlay)은 모인 대화 열 오른쪽 끝에서 full과 같은 20px 간격으로 따라 들어온다.
+   레일은 .conversation-main의 직계 자식이므로 적응형 폭은 %(대화 영역 기준)로 맞춰 cqi와 같은 값을 쓰며,
+   여백이 모자라면 기본 자리(오른쪽 8px)에 멈춰 좁은 창에서 말풍선과 겹치지 않는다.
+   신경망(data-map-with-rail)이나 data-chat-width가 없는 화면(더 월드 서랍·컴패니언·모바일)에는 영향을 주지 않는다. */
+:root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+  right: max(
+    calc(var(--space-3) - var(--context-rail-pad, 4px)),
+    calc((100% - var(--commodore-rail-chat-width, 100%)) / 2 - 20px - var(--context-rail-chip-width, 58px) - 2 * var(--context-rail-pad, 4px))
+  );
+  transition: right 380ms var(--ease-spring);
+}
+:root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="adaptive"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+  --commodore-rail-chat-width: clamp(min(100%, 960px), 55%, 1440px);
+}
+:root:not([data-view-mode="mobile"]) .conversation-main:has(:is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width="narrow"]:not([data-map-with-rail]) .group-chat) > .context-rail-overlay {
+  --commodore-rail-chat-width: var(--commodore-chat-width-narrow);
 }
 /* 메인 Console 사령관·태스크포스 AI 말풍선 — 짧은 답과 일반 표는 내용폭으로 서고, 긴 답·넓은 표는 대화 열의 88%까지 펼쳐진다.
    OpenUI 카드는 flex-start 아래에서 내용 최소폭(약 480px)으로 쪼그라드므로 OpenUI가 든 말풍선만 88% 폭을 유지한다.
