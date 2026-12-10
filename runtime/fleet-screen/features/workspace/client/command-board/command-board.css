@@ -721,7 +721,7 @@
 
 .command-board-col-dot.is-fresh { background: var(--text-tertiary); }
 .command-board-col-dot.is-active { background: var(--aurora); }
-.command-board-col-dot.is-review { background: var(--warn); }
+.command-board-col-dot.is-review { background: var(--apex); }
 .command-board-col-dot.is-done { background: var(--positive); }
 
 .command-board-col-title {
@@ -1409,8 +1409,8 @@
   max-width: 100%;
   padding: 2px 7px;
   border-radius: var(--radius-xs);
-  background: var(--warn-glow);
-  color: var(--warn-ink);
+  background: var(--apex-glow);
+  color: var(--apex-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   line-height: 1.35;
@@ -1421,8 +1421,14 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--warn);
+  background: var(--apex);
   flex: none;
+}
+
+.command-board-awaiting-tag .command-board-review-dot,
+.command-board-triage-asks-title .command-board-review-dot,
+.command-board-hold-section-head .command-board-review-dot {
+  background: var(--warn);
 }
 
 .command-board-review-text {
@@ -1506,8 +1512,8 @@
   height: 17px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
-  background: var(--warn-glow);
-  color: var(--warn-ink);
+  background: var(--apex-glow);
+  color: var(--apex-ink);
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
@@ -2098,8 +2104,8 @@
 .command-board-triage-badge {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  background: var(--warn-glow);
-  color: var(--warn-ink);
+  background: var(--apex-glow);
+  color: var(--apex-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
   font-variant-numeric: tabular-nums;
@@ -2247,8 +2253,8 @@
 }
 
 .command-board-card-col-badge.is-review {
-  background: var(--warn-glow);
-  color: var(--warn-ink);
+  background: var(--apex-glow);
+  color: var(--apex-ink);
 }
 
 .command-board-card-col-badge.is-overdue {
@@ -2264,7 +2270,7 @@
 }
 
 .command-board-card-col-badge.is-review .command-board-card-col-dot {
-  background: var(--warn);
+  background: var(--apex);
 }
 
 .command-board-card-col-badge.is-overdue .command-board-card-col-dot {
