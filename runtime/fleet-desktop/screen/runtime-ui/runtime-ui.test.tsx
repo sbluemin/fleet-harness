@@ -748,6 +748,86 @@ describe("Runtime-owned management UI (screen/runtime-ui/)", () => {
     }
   });
 
+  it("shows only Restart and Open logs folder when ManagedDetailsDialog opens for the local home console", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+    const fake = createMemoryDesktopBridge({
+      bootstrap: {
+        platform: "win32",
+        locale: "ko",
+        managed: {
+          targets: ["home"],
+          canAddManaged: true,
+          canRequestPermission: false,
+          canCaptureWindow: true,
+        },
+      },
+    });
+
+    fake.setManagedDetails("home", {
+      target: "home",
+      label: "이 컴퓨터",
+      home: true,
+      version: "1.339.0",
+      management: "this-desktop",
+      path: "loopback",
+      lifecycle: "running",
+      actions: ["restart"],
+      installing: false,
+      updating: false,
+      takeover: false,
+      removable: false,
+      failure: null,
+      unverified: false,
+      update: null,
+    });
+
+    const slotsHandle = createDesktopScreenSlots(fake.bridge, {
+      connections: { fetch: vi.fn(async () => new Response(null, { status: 503 })) },
+    });
+
+    const hostEl = document.createElement("div");
+    document.body.appendChild(hostEl);
+    const root: Root = createRoot(hostEl);
+
+    try {
+      await act(async () => {
+        root.render(
+          <RuntimeUiHost
+            bridge={fake.bridge}
+            popups={slotsHandle.slots.popups}
+            controller={slotsHandle.runtimeUi}
+            screenRoot={hostEl}
+          />,
+        );
+      });
+
+      await act(async () => {
+        slotsHandle.slots.shell.managed!.openDetails!("home");
+        await flushAsync();
+      });
+
+      const popupRoot = slotsHandle.slots.popups.root.get()!;
+      const dialog = popupRoot.querySelector("[data-testid='rtui-managed-details-dialog']") as HTMLElement;
+      expect(dialog).not.toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-restart']")).not.toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-open-logs']")).not.toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-start']")).toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-stop']")).toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-takeover']")).toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-update']")).toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-action-unmanage']")).toBeNull();
+      expect(dialog.querySelector("[data-testid='rtui-managed-permissions']")).toBeNull();
+      expect([...dialog.querySelectorAll("[data-testid='rtui-managed-actions'] button")].map((el) => el.textContent)).toEqual(["재시작"]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      slotsHandle.dispose();
+      hostEl.remove();
+    }
+  });
+
   it("prepares Option A window-level deviceFonts permission ('granted' when available, 'unavailable' when queryLocalFonts is absent)", () => {
     const fake = createMemoryDesktopBridge();
     const withoutAny = createFontSlot(fake.bridge, { targetWindow: {} as Window });

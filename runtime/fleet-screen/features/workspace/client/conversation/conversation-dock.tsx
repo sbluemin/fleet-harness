@@ -12,11 +12,15 @@ import { ENABLED_MENU_ITEM_SELECTOR } from "../../../../core/client/src/chrome/c
 import {
   useOptionalActiveServerStore,
   useOptionalScreenSlots,
+  useOptionalServerRegistry,
+  useOptionalServerStores,
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
 import { useManagedServer } from "../../../../core/client/src/runtime/managed-server.js";
+import { openAddServerModal } from "../../../../core/client/src/runtime/server-navigation.js";
 import type { ConnectionStatus } from "../../../../slots/index.js";
 import { useCommodoreListFailed } from "../../../commodore/client/commodore-list.js";
+import { ConsoleGlyph, ConsoleManageIcon } from "../sidebar/sidebar-menu-icons.js";
 import { ScreenMachineCard } from "../sidebar/unified-sidebar-sections.js";
 import "./conversation-dock.css";
 
@@ -118,13 +122,17 @@ function useActiveConsole() {
 }
 
 /**
- * 사이드바 맨 위 줄 검색 왼쪽의 둥근 플릿 앰블럼 — 누르면 아래로 도움말·설정 메뉴가 펼쳐진다.
+ * 사이드바 맨 위 줄 검색 왼쪽의 둥근 플릿 앰블럼 — 누르면 아래로 콘솔·도움말·설정 메뉴가 펼쳐진다.
  * 옛 하단 앱 메뉴 카드의 일(연결 상태 점, 새 버전 말풍선의 닻, Desktop 진입 전환 착지점, 콘솔 전환 펄스)을 넘겨받는다.
- * 원격·WSL일 때만 메뉴 맨 위 한 줄에 기기 이름과 연결 상태가 선다. 메뉴는 `.conversation-side-actions` 기준으로 선다.
+ * 로컬·WSL·원격 모두 메뉴 맨 위 머리글에 지금 콘솔과 연결 상태를 보여 주고, 비로컬일 때는 앰블럼에도 종류 표식을 둔다.
+ * 메뉴는 `.conversation-side-actions` 기준으로 선다.
  */
 export function SidebarEmblemMenu() {
   const t = useT();
   const active = useActiveConsole();
+  const slots = useOptionalScreenSlots();
+  const serverRegistry = useOptionalServerRegistry();
+  const serverStores = useOptionalServerStores();
   const [open, setOpen] = useState(false);
   const [pulsing, setPulsing] = useState(false);
   const hostRef = useRef<HTMLSpanElement>(null);
@@ -144,7 +152,8 @@ export function SidebarEmblemMenu() {
     return () => window.clearTimeout(timer);
   }, [active.id]);
 
-  const label = t("chrome.system.menu");
+  const menuLabel = t("chrome.system.menu");
+  const triggerLabel = t("chrome.system.menuCurrent", { name: active.name });
   const anchorRefs = useMemo(() => [hostRef] as const, []);
   usePopupDismiss({
     open,
@@ -196,9 +205,50 @@ export function SidebarEmblemMenu() {
     };
   }, [open]);
 
-  // 로컬·WSL이 정상 연결된 동안에는 상태 점을 두지 않는다. 원격 연결 시 초록 점, 끊김·재연결·중지는 모든 콘솔에서 상태 점으로 알린다.
+  // 로컬 정상이면 앰블럼에 아무것도 두지 않는다. 비로컬은 콘솔 종류 표식을 두고, 원격 연결 초록 점과 모든 콘솔의 끊김·재연결·중지 신호는 유지한다.
+  const showKindBadge = active.kind !== "local";
   const showStatus = active.dotConnection !== "live" || active.kind === "remote";
   const sideSubmenus = useSideSubmenuGroup();
+
+  const shellManaged = slots?.shell.managed ?? null;
+  const openManagedDetails = shellManaged?.openDetails ?? null;
+  const openAddManaged = shellManaged?.openAddManaged ?? null;
+  const canManageThis = active.store !== null && active.managed.isManaged && openManagedDetails !== null;
+  const homeStoreId = slots?.connections.home?.id ?? null;
+  const homeStore = homeStoreId !== null
+    ? (serverStores.find((entry) => entry.id === homeStoreId) ?? serverRegistry?.get(homeStoreId) ?? null)
+    : null;
+  const canReturnHome = !active.isHome && homeStore !== null && serverRegistry !== null;
+  const canAddConsole = slots !== null && slots.connections.manage !== null;
+  const canAddWslConsole = openAddManaged !== null;
+  const hasAddSection = canAddConsole || canAddWslConsole;
+
+  const handleManageThis = () => {
+    if (!active.store || !openManagedDetails) return;
+    const targetId = active.store.id;
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+    openManagedDetails(targetId);
+  };
+
+  const handleReturnHome = () => {
+    if (!homeStore || !serverRegistry) return;
+    setOpen(false);
+    serverRegistry.select(homeStore.id);
+  };
+
+  const handleAddConsole = () => {
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+    openAddServerModal();
+  };
+
+  const handleAddWslConsole = () => {
+    if (!openAddManaged) return;
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+    openAddManaged();
+  };
 
   return (
     <>
@@ -209,8 +259,8 @@ export function SidebarEmblemMenu() {
           ref={triggerRef}
           type="button"
           className={`conversation-round sidebar-emblem${pulsing ? " is-pulsing" : ""}`}
-          aria-label={label}
-          title={label}
+          aria-label={triggerLabel}
+          title={triggerLabel}
           data-console-kind={active.kind}
           data-active-server-id={active.id ?? undefined}
           {...{ [DESKTOP_BRAND_MARK_ATTRIBUTE]: "" }}
@@ -220,21 +270,89 @@ export function SidebarEmblemMenu() {
           onClick={() => setOpen((value) => !value)}
         >
           <FleetEmblemGlyph />
-          {showStatus ? <span className="sidebar-emblem-status" data-connection={active.dotConnection} aria-hidden="true" /> : null}
+          {showStatus ? (
+            <span
+              className={`sidebar-emblem-status${showKindBadge ? " is-with-kind" : ""}`}
+              data-connection={active.dotConnection}
+              aria-hidden="true"
+            />
+          ) : null}
+          {showKindBadge ? (
+            <span
+              className="sidebar-emblem-kind"
+              data-console-kind={active.kind}
+              data-connection={active.dotConnection}
+              aria-hidden="true"
+            >
+              {t(kindLabelKey(active.kind))}
+            </span>
+          ) : null}
         </button>
         {/* 새 버전 말풍선은 메뉴 밖에서 앰블럼을 가리킨다. 메뉴가 열리면 물러선다. */}
         <ConsoleUpdateNotice suppressed={open} onEscape={() => triggerRef.current?.focus({ preventScroll: true })} />
       </span>
 
       {/* 설정의 aria-labelledby 닻은 닫혀 있을 때도 남긴다. 닫힌 닻은 열린 오버레이가 아니므로 메뉴 역할은 열렸을 때만 단다.
-          다시 열면 자식 메뉴는 닫힌 상태로 시작한다. 항목은 도움말·설정 둘뿐이다. */}
-      <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={label} hidden={!open}>
-        {active.kind !== "local" ? (
-          <div className="sidebar-emblem-menu-head" role="none">
-            <span className="sidebar-emblem-menu-head-dot" data-connection={active.dotConnection} aria-hidden="true" />
-            <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
-          </div>
+          다시 열면 자식 메뉴는 닫힌 상태로 시작한다. */}
+      <div key={String(open)} ref={menuRef} id="sidebar-emblem-menu" className="sidebar-emblem-menu" role={open ? "menu" : undefined} aria-label={menuLabel} hidden={!open}>
+        <div className="sidebar-emblem-menu-head" role="none">
+          <span className="sidebar-emblem-menu-head-dot" data-connection={active.dotConnection} aria-hidden="true" />
+          <span className="sidebar-emblem-menu-head-text">{`${t(kindLabelKey(active.kind))} · ${active.name}`}</span>
+        </div>
+        {canManageThis ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="sidebar-emblem-menu-item"
+            data-action="manage-console"
+            onClick={handleManageThis}
+          >
+            <ConsoleManageIcon />
+            <span className="conversation-dock-label">{t("chrome.consoles.manageThis")}</span>
+          </button>
         ) : null}
+        {canReturnHome ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="sidebar-emblem-menu-item"
+            data-action="return-home"
+            onClick={handleReturnHome}
+          >
+            <ConsoleKindGlyph kind="local" />
+            <span className="conversation-dock-label">{t("chrome.consoles.home")}</span>
+          </button>
+        ) : null}
+        {hasAddSection ? (
+          <>
+            <div className="sidebar-emblem-menu-sep" role="separator" />
+            {canAddConsole ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="sidebar-emblem-menu-item"
+                data-action="add-console"
+                onClick={handleAddConsole}
+              >
+                <ConsoleGlyph remote />
+                <span className="conversation-dock-label">{t("chrome.hosts.add")}</span>
+              </button>
+            ) : null}
+            {canAddWslConsole ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="sidebar-emblem-menu-item"
+                data-action="add-wsl-console"
+                onClick={handleAddWslConsole}
+              >
+                <ConsoleKindGlyph kind="wsl" />
+                <span className="conversation-dock-label">{t("chrome.hosts.addWsl")}</span>
+              </button>
+            ) : null}
+          </>
+        ) : null}
+        <div className="sidebar-emblem-menu-sep" role="separator" />
         <ConsoleHelpMenu menuItem sideSubmenuGroup={sideSubmenus} />
         <div className="sidebar-emblem-settings" onClick={() => setOpen(false)}><SettingsButton menuItem /></div>
       </div>
