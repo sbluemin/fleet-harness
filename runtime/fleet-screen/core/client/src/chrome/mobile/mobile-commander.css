@@ -122,6 +122,46 @@
   color: var(--m-text-faint);
 }
 
+/* 완료 목표 구분선 — PC 목표 패널(.commodore-objective-panel-divider)과 같은 '완료 · N' 라벨 구분선. */
+.mobile-commander-completed-divider,
+.mobile-commander-sheet .commander-tab-completed-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-small);
+  line-height: 18px;
+}
+
+.mobile-commander-completed-divider > span,
+.mobile-commander-sheet .commander-tab-completed-divider > span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-commander-completed-divider::before,
+.mobile-commander-completed-divider::after,
+.mobile-commander-sheet .commander-tab-completed-divider::before,
+.mobile-commander-sheet .commander-tab-completed-divider::after {
+  content: "";
+  height: 1px;
+  background: var(--m-hairline-strong);
+}
+
+.mobile-commander-completed-divider::before,
+.mobile-commander-sheet .commander-tab-completed-divider::before {
+  flex: 0 0 10px;
+}
+
+.mobile-commander-completed-divider::after,
+.mobile-commander-sheet .commander-tab-completed-divider::after {
+  flex: 1 1 auto;
+}
+
+.mobile-commander-completed-divider {
+  padding: 4px 20px 0;
+}
+
 /* ── 지휘관 전환 시트(MobileCommanderSheet) ───────────────────────── */
 
 .mobile-commander-sheet .mobile-sheet-body {
@@ -194,8 +234,8 @@
   border-radius: 22px;
 }
 
-.mobile-commander-sheet .commander-tab-settled-rule {
-  display: none;
+.mobile-commander-sheet .commander-tab-completed-divider {
+  margin: 2px 4px 0;
 }
 
 .mobile-commander-sheet .side-bar-cluster-row {
@@ -300,7 +340,8 @@
 /* 가로 화면(844×390)에서 좌우 안전영역을 지킨다. */
 @media (orientation: landscape) and (max-height: 520px) {
   .mobile-commander-list .mobile-commander-bar,
-  .mobile-commander-group-label {
+  .mobile-commander-group-label,
+  .mobile-commander-completed-divider {
     padding-inline: calc(20px + var(--m-safe-left, 0px)) calc(20px + var(--m-safe-right, 0px));
   }
   .mobile-commander-list .mobile-commander-rows {

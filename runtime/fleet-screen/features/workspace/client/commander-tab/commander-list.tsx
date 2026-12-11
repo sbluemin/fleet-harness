@@ -25,7 +25,7 @@ import "./commander-list.css";
  */
 export type CommanderGlyphOpen = (objectiveId: string, tab: CommanderRowGlyphTab, item: SideBarRowItem, opener: HTMLElement) => void;
 
-export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, compactObjective = false, heading, popups, onGlyphTab }: {
+export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelect, onRowMenu, card = false, flat = false, showBar = true, activeOnly = false, compactObjective = false, completedSection, heading, popups, onGlyphTab }: {
   readonly commodoreId: string;
   readonly selectedId?: string | null;
   readonly onSelect?: (item: SideBarRowItem) => void;
@@ -40,6 +40,8 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   readonly activeOnly?: boolean;
   /** 대상 목표 행을 우측 진행 링·분수와 제목 상태색 기반 컴팩트 한 줄로 그린다. 기본은 false. */
   readonly compactObjective?: boolean;
+  /** 완료 행을 하단으로 분리하는 방식. 미지정 시 기존 카드+컴팩트 조합만 hairline("rule")으로 나눈다. */
+  readonly completedSection?: "rule" | "label";
   /** 목록 막대 앞에 서는 섹션 머리 — 개수와 함께 부른다. */
   readonly heading?: ReactNode;
   /** 작업 탭 카드의 행 단추(아바타 대화 열기·임무 게이지 팝업) — 목표 행에만 건넨다. 없으면 지금 행 그대로다. */
@@ -50,7 +52,10 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
   const t = useT();
   const desktop = useViewMode().effective !== "mobile";
   const { sorted } = useCommanderRows(commodoreId, selectedId);
-  const groups = useMemo(() => card && compactObjective && !activeOnly ? groupObjectiveCardRows(sorted) : null, [card, compactObjective, activeOnly, sorted]);
+  const dividerMode: "none" | "rule" | "label" = activeOnly
+    ? "none"
+    : completedSection ?? (card && compactObjective ? "rule" : "none");
+  const groups = useMemo(() => (dividerMode !== "none" ? groupObjectiveCardRows(sorted) : null), [dividerMode, sorted]);
   const rows = groups?.open ?? (activeOnly ? sorted.filter((item) => isActiveSidebarRow(item.row)) : sorted);
   const renderItems = (items: readonly SideBarRowItem[]) => items.map((item) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -72,21 +77,33 @@ export function CommodoreCommanderList({ commodoreId, selectedId = null, onSelec
       {showBar && heading ? <div className="commander-tab-bar">
         <span className="commander-tab-heading">{heading}</span>
       </div> : null}
-      <CommanderSidebarRows rows={rows} completed={groups?.completed} renderItems={renderItems} />
+      <CommanderSidebarRows
+        rows={rows}
+        completed={groups?.completed}
+        completedDivider={dividerMode === "label" ? "label" : "rule"}
+        renderItems={renderItems}
+      />
     </section>
   );
 }
 
-function CommanderSidebarRows({ rows, completed = [], renderItems }: {
+function CommanderSidebarRows({ rows, completed = [], completedDivider = "rule", renderItems }: {
   readonly rows: readonly SideBarRowItem[];
   readonly completed?: readonly SideBarRowItem[] | undefined;
+  readonly completedDivider?: "rule" | "label";
   readonly renderItems: (rows: readonly SideBarRowItem[]) => ReactNode;
 }) {
+  const t = useT();
   if (!rows.length && !completed.length) return null;
   const list = (items: readonly SideBarRowItem[]) => items.length > 0 && <ol className="commander-tab-list side-bar-group-chips">{renderItems(items)}</ol>;
+  const showDivider = completed.length > 0 && (completedDivider === "label" || rows.length > 0);
   return <div className="commander-tab-groups">
     {list(rows)}
-    {rows.length > 0 && completed.length > 0 && <div role="separator" className="commander-tab-settled-rule" />}
+    {showDivider && (
+      completedDivider === "label"
+        ? <div role="separator" className="commander-tab-completed-divider"><span>{t("commanderTab.completedDivider", { n: completed.length })}</span></div>
+        : <div role="separator" className="commander-tab-settled-rule" />
+    )}
     {list(completed)}
   </div>;
 }
