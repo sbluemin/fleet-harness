@@ -464,7 +464,7 @@
 
 .conversation-avatar-item:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--conversation-surface), 0 0 0 4px var(--brass);
+  box-shadow: var(--focus-face);
 }
 
 .conversation-avatar-figure {
@@ -480,10 +480,10 @@
   height: 100%;
 }
 
-/* 개별 이름 툴팁 — 상단 창 경계에 잘리지 않게 아바타 아래로 띄우고, overflow: visible로 클리핑을 막는다. */
+/* 개별 이름 툴팁 — 상단 창 경계와 이름 알약(하단 96px)을 모두 피하도록 알약 바로 아래에 띄운다. */
 .conversation-avatar-tip {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 20px);
   left: 50%;
   z-index: 20;
   padding: 3px 8px;
@@ -500,6 +500,10 @@
   opacity: 0;
   transform: translateX(-50%) translateY(-2px);
   transition: opacity var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-glide);
+}
+
+.conversation-avatar-item.is-member > .conversation-avatar-tip {
+  top: calc(100% + 26px);
 }
 
 .conversation-avatar-item:is(:hover, :focus-visible) > .conversation-avatar-tip {
