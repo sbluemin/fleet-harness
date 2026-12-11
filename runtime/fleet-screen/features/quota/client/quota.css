@@ -330,14 +330,6 @@
   letter-spacing: 0.08em;
 }
 
-.quota-provider__when {
-  flex: none;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  white-space: nowrap;
-}
-
 .quota-disconnect {
   padding: 2px 4px;
   border: 0;

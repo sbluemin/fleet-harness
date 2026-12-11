@@ -680,7 +680,6 @@ function ProviderCard({
   api,
   saveBudget,
   manualRefreshing = false,
-  refreshManual,
 }: {
   readonly id: ProviderId;
   readonly mobile: boolean;
@@ -692,7 +691,6 @@ function ProviderCard({
   readonly api: ClientApiCapability;
   readonly saveBudget: (provider: SpendProvider, usd: string | null) => Promise<boolean>;
   readonly manualRefreshing?: boolean;
-  readonly refreshManual?: () => void;
 }) {
   const name = providerName(id, mobile);
   const hostRead = isHostQuotaProvider(id);
@@ -711,20 +709,6 @@ function ProviderCard({
       <header className="quota-provider__header">
         <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
         <h3>{name}</h3>
-        {hostRead && provider.fetchedAt !== undefined ? (
-          <span className="quota-provider__when">{formatUpdatedAgo(provider.fetchedAt, now, t)}</span>
-        ) : null}
-        {hostRead && refreshManual !== undefined ? (
-          <button
-            type="button"
-            className="quota-disconnect"
-            disabled={manualRefreshing}
-            aria-busy={manualRefreshing || undefined}
-            onClick={refreshManual}
-          >
-            {t(manualRefreshing ? "quota.antigravity.refreshing" : "quota.refresh")}
-          </button>
-        ) : null}
         {/* 예산 유무와 관계없이 같은 머리줄 단추 문구 하나로 편집을 연다. */}
         {spendProvider !== undefined && !budgetEditor.editing ? <button type="button" className="quota-disconnect" onClick={budgetEditor.begin}>{t(spendSetLabel(spendProvider))}</button> : null}
         {provider.plan ? <span className="quota-plan" title={provider.plan}>{displayPlanName(id, provider.plan)}</span> : null}
@@ -816,10 +800,28 @@ export function useQuotaData(api: ClientApiCapability) {
   const [refreshNonce, setRefreshNonce] = useState(0);
   /** 다음 요청의 강제 범위 — 모두(true), 한 공급자(id), 또는 캐시 허용(false). */
   const forceRef = useRef<boolean | ProviderId>(false);
+  /** 수동 새로고침에서 summary GET과 Antigravity POST를 함께 시작할 때 GET이 POST 결과를 덮지 않도록 클릭 시점 리비전을 고정한다. */
+  const refreshAgyRevisionRef = useRef<number | null>(null);
   const requestGenerationRef = useRef(0);
+  const shownRef = useRef({ data, checkedAt });
+  shownRef.current = { data, checkedAt };
+
+  const adoptSummary = useCallback((result: SummaryResponse, agyRevision: number, keepCheckedAt = false) => {
+    const reconciled = reconcileSummaryWithAntigravity(result, agyRevision);
+    const adoptedAt = Date.now();
+    const nextCheckedAt = keepCheckedAt ? getQuotaSummarySnapshot().checkedAt : adoptedAt;
+    shownRef.current = { data: reconciled, checkedAt: nextCheckedAt };
+    // GET 직후 마이크로태스크에서 Antigravity POST가 끝나더라도 최신 요약 위에 병합되도록 동기 발행한다.
+    publishQuotaSummary(reconciled, nextCheckedAt);
+    setData(reconciled);
+    setRequestError(null);
+    setNow(adoptedAt);
+    setCheckedAt(nextCheckedAt);
+  }, []);
 
   const refresh = useCallback((forceRequest: boolean | ProviderId = false) => {
     forceRef.current = forceRequest;
+    refreshAgyRevisionRef.current = getAntigravityRevision();
     setRefreshNonce((value) => value + 1);
   }, []);
 
@@ -840,11 +842,7 @@ export function useQuotaData(api: ClientApiCapability) {
       .then((response) => response.json() as Promise<SummaryResponse>)
       .then((result) => {
         if (isLatestRequestGeneration(requestGenerationRef, generation)) {
-          setData(reconcileSummaryWithAntigravity(result, agyRevision));
-          setRequestError(null);
-          const adoptedAt = Date.now();
-          setNow(adoptedAt);
-          setCheckedAt(adoptedAt);
+          adoptSummary(result, agyRevision);
         }
       })
       .catch((error: unknown) => {
@@ -855,7 +853,7 @@ export function useQuotaData(api: ClientApiCapability) {
           setRequestError(migrationPending ? "quota.error.migration" : "quota.error.summary");
         }
       });
-  }, [api]);
+  }, [adoptSummary, api]);
 
   const connect = useCallback((provider: ConnectableProviderId, connected: boolean) => {
     postForSummary("connect", { provider, connected });
@@ -883,20 +881,17 @@ export function useQuotaData(api: ClientApiCapability) {
       .then((response) => response.json() as Promise<SummaryResponse>)
       .then((result) => {
         if (isLatestRequestGeneration(requestGenerationRef, generation)) {
-          setData(reconcileSummaryWithAntigravity(result, agyRevision));
-          setRequestError(null);
-          const adoptedAt = Date.now();
-          setNow(adoptedAt);
-          setCheckedAt(adoptedAt);
+          adoptSummary(result, agyRevision);
         }
         return true;
       })
       .catch(() => false);
-  }, [api]);
+  }, [adoptSummary, api]);
 
   useEffect(() => {
     const generation = beginRequestGeneration(requestGenerationRef);
-    const agyRevision = getAntigravityRevision();
+    const agyRevision = refreshAgyRevisionRef.current ?? getAntigravityRevision();
+    refreshAgyRevisionRef.current = null;
     if (isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
     const force = forceRef.current;
     forceRef.current = false;
@@ -914,11 +909,7 @@ export function useQuotaData(api: ClientApiCapability) {
       })
       .then((result) => {
         if (isLatestRequestGeneration(requestGenerationRef, generation)) {
-          setData(reconcileSummaryWithAntigravity(result, agyRevision));
-          setRequestError(null);
-          const adoptedAt = Date.now();
-          setNow(adoptedAt);
-          if (result.revalidating !== true) setCheckedAt(adoptedAt);
+          adoptSummary(result, agyRevision, result.revalidating === true);
           // 뒤에서 도는 갱신에 일반 요청으로 합류한다 — Gateway가 single-flight로 묶어 upstream을
           // 다시 부르지 않고, 그 갱신이 끝나는 순간 답이 온다.
           if (result.revalidating === true) refresh(false);
@@ -932,29 +923,22 @@ export function useQuotaData(api: ClientApiCapability) {
         beginRequestGeneration(requestGenerationRef);
       }
     };
-  }, [api, refresh, refreshNonce]);
+  }, [adoptSummary, api, refresh, refreshNonce]);
 
   useEffect(() => () => {
     beginRequestGeneration(requestGenerationRef);
   }, []);
-
-  // 화면에 선 그대로를 남긴다. 도구모음 요약도 같은 값을 읽는다.
-  useEffect(() => {
-    if (data === null) return;
-    publishQuotaSummary(data, checkedAt);
-  }, [data, checkedAt]);
 
   // 팝업이 서 있는 동안은 폴링이 패널 몫이다 — 도구모음 요약은 그동안 따로 묻지 않는다.
   useEffect(() => holdQuotaPanel(), []);
 
   // 패널 밖(로그인 단추의 CLI 로그인 찾기·Antigravity 수동 새로고침·서버 전환 초기화)이
   // 공유 요약을 바꾸면 이 화면도 즉시 따라간다.
-  const shownRef = useRef({ data, checkedAt });
-  shownRef.current = { data, checkedAt };
   useEffect(() => subscribeQuotaSummary(() => {
     const published = getQuotaSummarySnapshot();
     if (published.data === null) {
       if (shownRef.current.data !== null || shownRef.current.checkedAt !== 0) {
+        shownRef.current = { data: null, checkedAt: 0 };
         setData(null);
         setCheckedAt(0);
         setRequestError(null);
@@ -962,6 +946,7 @@ export function useQuotaData(api: ClientApiCapability) {
       return;
     }
     if (published.data === shownRef.current.data) return;
+    shownRef.current = { data: published.data, checkedAt: published.checkedAt };
     setData(published.data);
     setCheckedAt(published.checkedAt);
     setNow(Date.now());
@@ -1072,6 +1057,11 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
     };
   }, [spotlightProvider, hasData]);
 
+  const handleRefresh = () => {
+    refresh(true);
+    refreshAntigravity();
+  };
+
   const renderProvider = (id: ProviderId) => (
     <ProviderCard
       key={id}
@@ -1084,7 +1074,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
       t={t}
       api={api}
       saveBudget={saveBudget}
-      {...(isHostQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing, refreshManual: refreshAntigravity } : {})}
+      {...(isHostQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing } : {})}
     />
   );
   return (
@@ -1099,7 +1089,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
               : null}
         </span>
         <BarLegend t={t} />
-        <button type="button" className="quota-refresh" onClick={() => refresh(true)}>{t("quota.refresh")}</button>
+        <button type="button" className="quota-refresh" onClick={handleRefresh}>{t("quota.refresh")}</button>
       </header>
       <div className="quota-body" ref={bodyRef}>
         {requestError ? <div className="quota-error">{t(requestError)}</div> : null}
