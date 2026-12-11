@@ -408,13 +408,6 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-bubble-plain { font-size: var(--t-xs); font-weight: var(--weight-regular); color: color-mix(in oklch, var(--ink-abyss) 72%, var(--text-primary)); }
 .context-rail-bubble-usage { font-family: var(--font-code); }
 .context-rail-bubble-plain { font-family: var(--font-ui); }
-@media (forced-colors: active) {
-  .context-rail-chip:focus-visible,
-  .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:focus-visible {
-    outline: 2px solid CanvasText;
-    box-shadow: none;
-  }
-}
 
 /* 상세 카드는 누른 칩의 왼쪽. top·max-height 는 그 칩의 자리에서 넣는다. */
 .context-rail-fly {
@@ -478,6 +471,18 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] .commodore-composer-chip-count,
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] .commodore-composer-chips-warn {
   box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
+}
+@media (forced-colors: active) {
+  .context-rail-chip:focus-visible {
+    outline: 2px solid CanvasText;
+    box-shadow: none;
+  }
+  .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:focus-visible,
+  .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
 }
 .context-rail-extra-badge {
   position: absolute;

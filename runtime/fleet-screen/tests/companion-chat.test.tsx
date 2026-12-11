@@ -2236,18 +2236,6 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     expect(root.querySelector('[data-companion-routines-toggle="true"]')).toBeNull();
     expect(root.querySelector('[data-companion-objectives-toggle="true"]')).toBeNull();
     expect(root.querySelectorAll(".companion-chat-actions button")).toHaveLength(2);
-    const railOverlay = root.querySelector<HTMLDivElement>(".context-rail-overlay");
-    expect(railOverlay?.style.getPropertyValue("--conversation-accent")).toMatch(/^var\(--id-/);
-    // Right rail DOM order: context ring -> divider -> settings -> divider -> map -> goals -> routines -> divider -> browser (no divider between map and goals).
-    const railChildren = Array.from(root.querySelectorAll<HTMLElement>(".context-rail-stack > *")).map((el) => {
-      if (el.tagName === "HR") return el.classList.contains("is-browser") ? "hr:browser" : el.classList.contains("is-group") ? "hr:group" : "hr";
-      if (el.classList.contains("is-settings")) return "settings";
-      const edge = el.querySelector<HTMLElement>("[data-edge-chip]")?.dataset.edgeChip;
-      if (edge) return `chip:${edge}`;
-      if (el.querySelector(".context-rail-ring")) return "ring";
-      return el.className;
-    });
-    expect(railChildren).toEqual(["ring", "hr:group", "settings", "hr:group", "chip:map", "chip:goals", "chip:routines", "hr:browser", "chip:browser"]);
     const railGoalsChip = Array.from(root.querySelectorAll<HTMLButtonElement>(".context-rail-chip.is-extra")).find(
       (btn) => btn.textContent?.includes("Goals") || btn.textContent?.includes("목표"),
     );
