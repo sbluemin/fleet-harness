@@ -116,9 +116,12 @@
   box-shadow: 0 16px 40px -12px oklch(0% 0 0 / 16%), 0 2px 8px oklch(0% 0 0 / 6%);
 }
 
-/* 프레임 없는 데스크톱 창 — 상단 52px 셸 띠의 창 드래그는 유지하되, 패널·분할선·검색창·목록·스크림 전체는 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
+/* 프레임 없는 데스크톱 창 — 상단 52px 셸 띠의 창 드래그는 유지하되, 패널·탭 헤더·분할선·검색창·목록·스크림 전체는 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
 html[data-window-drag="true"] .commodore-objective-panel,
 html[data-window-drag="true"] .commodore-objective-panel :is(
+  .commodore-objective-panel-header,
+  .commodore-objective-panel-tabs,
+  .commodore-objective-panel-tab,
   .commodore-objective-panel-search-wrap,
   .commodore-objective-panel-search,
   .commodore-objective-panel-filters,
@@ -128,6 +131,8 @@ html[data-window-drag="true"] .commodore-objective-panel :is(
   a,
   select,
   textarea,
+  [role="tablist"],
+  [role="tab"],
   [role="button"],
   [tabindex]
 ),
@@ -163,24 +168,121 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   to { opacity: 1; }
 }
 
-/* 상단 검색·필터·닫기 바 */
+/* 최상단 탭 헤더 + 전체 폭 가로선 — 콘솔 탭 문법(.models-tabs / .openui-tablist)과 Quiet Controls C′ 토큰을 재사용한다. */
+.commodore-objective-panel-header {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--hairline);
+  min-width: 0;
+}
+
+.commodore-objective-panel-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.commodore-objective-panel-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.commodore-objective-panel-tab:hover:not([aria-selected="true"]) {
+  background: var(--control-wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-objective-panel-tab[aria-selected="true"] {
+  background: var(--control-wash);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+/* 활성 인디케이터를 box-shadow가 아닌 ::after에 두어 :focus-visible의 var(--focus-face)와 겹치지 않게 한다. */
+.commodore-objective-panel-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--brass);
+  pointer-events: none;
+}
+
+.commodore-objective-panel-tab[aria-selected="true"]:hover {
+  background: color-mix(in oklab, var(--brass) 12%, transparent);
+}
+
+.commodore-objective-panel-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face), inset 0 0 0 1px var(--control-open-rim);
+}
+
+.commodore-objective-panel-tab-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+  transition: color var(--duration-fast);
+}
+
+.commodore-objective-panel-tab-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.commodore-objective-panel-tab:is(:hover, :focus-visible) .commodore-objective-panel-tab-icon {
+  color: var(--brass-ink);
+}
+
+.commodore-objective-panel-tab-label {
+  min-width: 0;
+}
+
+.commodore-objective-panel-tabpanel {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 상단 검색·필터 바 */
 .commodore-objective-panel-search-wrap {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 12px 10px 8px;
-}
-
-.commodore-objective-panel-top-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+  padding: 10px 10px 8px;
 }
 
 .commodore-objective-panel-search {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   min-height: 34px;
   display: flex;
@@ -190,15 +292,17 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   border-radius: var(--radius-md);
   background: var(--control-rest);
   border: 1px solid var(--hairline);
+  box-sizing: border-box;
   transition: border-color var(--duration-fast);
 }
 
 .commodore-objective-panel-close-btn {
   flex: none;
+  align-self: center;
   display: inline-grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
@@ -856,7 +960,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   padding-left: 14px;
 }
 
-/* OpenUI 카드가 들어 있는 자문 말풍선은 좁은 패널(320px~640px)에서도 최대 폭을 확보한다. */
+/* OpenUI 카드가 들어 있는 자문 말풍선은 좁은 폭부터 넓은 폭(320px~1200px)까지 패널 폭을 온전히 활용한다. */
 .commodore-objective-panel-consult:has(.openui-block:not([data-openui-state="hidden"])) {
   padding-left: 0;
   padding-right: 0;
@@ -1053,7 +1157,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   color: var(--text-secondary);
 }
 
-/* ── 좁은 목표 패널(320px~640px) OpenUI 카드·표·버튼 넘침 방지 및 중첩 테두리 다이어트 ── */
+/* ── 목표 패널 OpenUI 카드·표·버튼 넘침 방지 및 중첩 테두리 다이어트 ── */
 .commodore-objective-panel .openui-block {
   width: 100%;
   max-width: 100%;
@@ -1184,11 +1288,24 @@ html[data-viewport-resizing="true"] :is(
   animation: none;
 }
 
+@media (forced-colors: active) {
+  .commodore-objective-panel-tab[aria-selected="true"]::after {
+    background: Highlight;
+  }
+  .commodore-objective-panel-tab:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .commodore-objective-panel-split,
   .commodore-objective-panel,
   .commodore-objective-panel.is-drawer,
   .commodore-objective-panel-scrim,
+  .commodore-objective-panel-tab,
+  .commodore-objective-panel-tab-icon,
   .commodore-objective-panel-search,
   .commodore-objective-panel-close-btn,
   .commodore-objective-panel-filter-btn,

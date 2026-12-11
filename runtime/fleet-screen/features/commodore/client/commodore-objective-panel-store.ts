@@ -37,8 +37,8 @@ export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = CONVERSATION_SIDE_PANEL_SIDEBA
 export const OBJECTIVE_PANEL_DRAWER_PX = CONVERSATION_SIDE_PANEL_DRAWER_PX;
 /** 목표 패널 최소 폭(CSS px). */
 export const OBJECTIVE_PANEL_MIN_WIDTH_PX = 320;
-/** 목표 패널 최대 폭(CSS px). 넓은 창에서도 대화 열을 과도하게 침범하지 않는 상한. */
-export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 640;
+/** 목표 패널 최대 폭(CSS px). 넓은 데스크톱 창에서는 컨테이너 허용 상한(`stageWidth - 480 - 28`)까지 확장할 수 있게 하면서 실측 전 비정상 저장값 상한 보호를 유지한다. */
+export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 1200;
 /** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, 3열 공용 계약 `CONVERSATION_MIN_WIDTH`에서 파생). */
 export const OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX = CONVERSATION_MIN_WIDTH;
 /** 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
