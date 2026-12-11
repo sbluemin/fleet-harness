@@ -355,7 +355,7 @@ export function CommodoreObjectivePanel({
     const unread = hasObjectiveUnread(timeline, watermark, isDone);
     const isExpanded = objectiveId !== null && panelState.expandedObjectiveId === objectiveId;
 
-    const rowOpenGlyph = objectiveId !== null ? (
+    const rowOpenGlyph = objectiveId !== null && !isExpanded ? (
       <span className="commodore-objective-panel-row-glyphs">
         <button
           type="button"
@@ -792,7 +792,7 @@ function ObjectiveExpandedBody({
 
   const hasSendableDraft = draft.split(CONVERSATION_REFERENCE_MARK).join("").trim().length > 0;
   const commanderAvatar = renderObjectiveAvatar(commodoreId, objectiveId, 20);
-  const isDone = rowItem.row.glyph === "done" || objective?.done !== null && objective?.done !== undefined;
+  const isDone = rowItem.row.glyph === "done" || Boolean(objective?.done);
   const isReview = !isDone && (rowItem.row.glyph === "review" || objective?.awaitingReview === true || (objective?.inboxHolds.length ?? 0) > 0);
   const isFresh = !isDone && !isReview && (rowItem.row.glyph === "fresh" || objective?.commenced === false);
   const statusLabel = isDone
@@ -803,7 +803,7 @@ function ObjectiveExpandedBody({
         ? t("commodore.panel.statusFresh")
         : t("commodore.panel.statusRunning");
   const missionTotal = rowItem.row.progress?.total ?? objective?.missions.length ?? 0;
-  const missionDone = rowItem.row.progress?.done ?? objective?.missions.filter((m) => m.done !== null).length ?? 0;
+  const missionDone = rowItem.row.progress?.done ?? objective?.missions.filter((m) => Boolean(m.done)).length ?? 0;
   const statusSummary = missionTotal > 0
     ? `${statusLabel} · ${t("commodore.panel.missionsCount", { done: missionDone, total: missionTotal })}`
     : statusLabel;
@@ -816,7 +816,7 @@ function ObjectiveExpandedBody({
       .map((mission, idx) => ({
         key: mission.id ?? `m-${idx}`,
         label: (mission.title?.trim() || mission.text?.trim() || ""),
-        done: mission.done !== null && mission.done !== undefined,
+        done: Boolean(mission.done),
       }))
       .filter((mission) => mission.label.length > 0)
     : [];
