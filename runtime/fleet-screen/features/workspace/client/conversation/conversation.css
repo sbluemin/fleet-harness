@@ -436,7 +436,7 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  cursor: pointer;
+  cursor: default;
   pointer-events: auto;
   overflow: visible;
   transition: transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast) var(--ease-glide);
@@ -447,22 +447,27 @@
   height: 80px;
 }
 
+.conversation-avatar-item.is-lead:hover {
+  z-index: 10;
+}
+
 .conversation-avatar-item.is-member {
   width: 44px;
   height: 44px;
   margin-bottom: 5px;
+  cursor: pointer;
 }
 
 .conversation-avatar-item.is-member.is-active {
   box-shadow: 0 0 0 2px var(--conversation-surface), 0 0 0 3.5px var(--brass);
 }
 
-.conversation-avatar-item:is(:hover, :focus-visible) {
+.conversation-avatar-item.is-member:is(:hover, :focus-visible) {
   z-index: 10;
   transform: translateY(-2px) scale(1.06);
 }
 
-.conversation-avatar-item:focus-visible {
+.conversation-avatar-item.is-member:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -528,22 +533,18 @@
   min-height: 28px;
 }
 
-.conversation-avatar-header:has(.conversation-avatar-item.is-lead:is(:hover, :focus-visible)) .conversation-avatar-pill {
-  border-color: color-mix(in oklch, var(--brass) 45%, var(--surface-rim-strong));
-}
-
 @media (prefers-reduced-motion: reduce) {
   .conversation-avatar-item,
   .conversation-avatar-tip {
     transition: none;
   }
-  .conversation-avatar-item:is(:hover, :focus-visible) {
+  .conversation-avatar-item.is-member:is(:hover, :focus-visible) {
     transform: none;
   }
 }
 
 @media (forced-colors: active) {
-  .conversation-avatar-item:focus-visible {
+  .conversation-avatar-item.is-member:focus-visible {
     outline: 2px solid Highlight;
     box-shadow: none;
   }
@@ -572,8 +573,8 @@
   font-weight: var(--weight-bold);
 }
 
-.conversation-pill:has(.conversation-pill-details:hover),
-.conversation-pill:has(.conversation-pill-details:focus-visible) {
+.conversation-pill:has(button.conversation-pill-details:hover),
+.conversation-pill:has(button.conversation-pill-details:focus-visible) {
   border-color: color-mix(in oklch, var(--brass) 45%, var(--surface-rim-strong));
   outline: none;
 }
@@ -730,7 +731,7 @@ html[data-window-drag="true"] .conversation-profile-popover {
   white-space: nowrap;
 }
 
-/* 제목과 동작은 같은 pill 의 형제 버튼이다. 제목만 줄고, 동작 과녁과 말풍선은 잘리지 않는다. */
+/* 제목과 동작은 같은 pill 의 형제 요소다. 제목만 줄고, 동작 과녁과 말풍선은 잘리지 않는다. */
 .conversation-pill-details {
   display: inline-flex;
   align-items: center;
@@ -744,6 +745,9 @@ html[data-window-drag="true"] .conversation-profile-popover {
   background: none;
   color: inherit;
   font: inherit;
+  cursor: default;
+}
+button.conversation-pill-details {
   cursor: pointer;
 }
 .conversation-pill-details:focus-visible { box-shadow: var(--focus-face); }
