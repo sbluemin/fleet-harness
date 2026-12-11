@@ -37,6 +37,7 @@ Read references only when starting the corresponding activity.
 | Companion appearance, roaming or selection in a browser without Desktop | [Companion harness](references/companion-harness.md) instead of booting or seeding a Console; use the browser driver below |
 | Preparing fixtures, helper binaries, or an empty-slot run | [Stage fixtures and check a new run](references/setup.md#stage-fixtures-and-check-a-new-run) before registration or launch |
 | Browser build and boot | [Isolated Console setup](references/setup.md); [shared seed profiles](references/seed.md) when existing test data is needed before the first navigation |
+| First startup with existing data, with or without migration | [Verify startup with existing data](references/setup.md#verify-startup-with-existing-data), before seeding or launching the target runtime |
 | Check an owned Console's response or look up its Gateway configuration (browser or Desktop) | [Console health and Gateway configuration](references/setup.md#console-health-and-gateway-configuration) |
 | Browser connection, interaction, diagnostics, session cleanup | [agent-browser](references/agent-browser.md) — default driver |
 | UI-only page API responses or Objectives member sessions | [Pre-navigation fetch mock](references/agent-browser.md#mock-page-api-responses-before-navigation) / [child-session fixture](references/setup.md#objective-member-child-session-fixture), as needed |
