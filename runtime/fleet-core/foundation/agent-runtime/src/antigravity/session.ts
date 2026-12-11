@@ -88,7 +88,8 @@ export class AgySession implements RuntimeSession {
       clientInfo: this.clientInfo,
     });
     if (init.protocolVersion !== 1) throw unsupported("The installed agy does not speak ACP protocol version 1.");
-    // agy older than AGY_MIN_VERSION drops tools from a large client tool list. A version agy does not report is let through.
+    // agy older than AGY_MIN_VERSION lacks what Fleet relies on (older than 1.5.27 even drops tools from a large client tool
+    // list). A version agy does not report is let through.
     const reported = text(object(init.agentInfo).version);
     const version = reported === undefined ? null : parseAgyVersion(reported);
     if (version && !isSupportedAgyVersion(version)) throw unsupported(`The installed agy is ${reported}; Fleet needs agy ${AGY_MIN_VERSION} or later.`);

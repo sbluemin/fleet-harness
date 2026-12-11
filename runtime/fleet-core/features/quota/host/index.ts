@@ -47,9 +47,12 @@ export type QuotaFeatureDeps = {
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
   readonly antigravityCache?: AntigravityQuotaCacheStore;
-  readonly readAntigravityUsage: () => Promise<ProviderDto>;
+  /** Antigravity CLI 조회기. `signal`이 중단되면 실행 중인 `agy` 자식을 끝낸다. */
+  readonly readAntigravityUsage: (signal: AbortSignal) => Promise<ProviderDto>;
   readonly antigravityScopeKey?: string;
   readonly now?: () => number;
+  /** Antigravity 자동 조회 주기. 기본값은 `ANTIGRAVITY_POLL_INTERVAL_MS`(15분). */
+  readonly antigravityPollIntervalMs?: number;
 };
 export interface QuotaRouteContext { readonly host: QuotaFeatureDeps }
 export function createQuotaFeature(deps: QuotaFeatureDeps) {
@@ -64,6 +67,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     ...(deps.antigravityCache !== undefined ? { store: deps.antigravityCache } : {}),
     ...(deps.antigravityScopeKey !== undefined ? { scopeKey: deps.antigravityScopeKey } : {}),
     ...(deps.now !== undefined ? { now: deps.now } : {}),
+    ...(deps.antigravityPollIntervalMs !== undefined ? { pollIntervalMs: deps.antigravityPollIntervalMs } : {}),
   });
   let settingsMutation = Promise.resolve();
   const serializeSettings = <T>(objectiveRecord: () => Promise<T>): Promise<T> => {
@@ -71,7 +75,8 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     settingsMutation = result.then(() => undefined, () => undefined);
     return result;
   };
-  // 공급자 수집과 캐시는 Gateway가 소유한다. 플러그인은 Claude 연결 동의와 명시적 새로고침만 전달한다.
+  // Antigravity를 뺀 공급자 수집과 캐시는 Gateway가 소유한다. 플러그인은 Claude 연결 동의와 명시적 새로고침만 전달한다.
+  // Antigravity CLI 사용량은 이 기능이 15분 자동 조회와 수동 새로고침으로 직접 읽어 캐시한다.
   const service: QuotaSummarySource = {
     async getSummary(options = {}) {
       const origin = ctx.host.server.origin();
@@ -118,7 +123,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
     if (pathname !== "/api/v1/quota/antigravity/refresh") return false;
     await handleAntigravityRefresh(req, res, ctx, antigravity);
     return true;
-  }, { method: "POST", path: "", summary: "Manually refresh Antigravity CLI quota and update its cached snapshot.", category: "Quota", gate: "origin-write", transport: "http" });
+  }, { method: "POST", path: "", summary: "Refresh Antigravity CLI quota now, sharing any read already running, and update its cached snapshot.", category: "Quota", gate: "origin-write", transport: "http" });
   addRoute("connect", async ({ req, res }) => {
     await handleConnect(req, res, ctx, service, serializeSettings, antigravity);
     return true;
@@ -154,5 +159,11 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
       }, { method: route.method, path: "", summary: route.summary(LOGIN_LABEL[provider]), category: "Quota", gate: "origin-write", transport: "http" });
     }
   }
-  return { routes };
+  return {
+    routes,
+    /** Console이 뜬 뒤 Antigravity 15분 자동 조회를 시작한다. */
+    startAntigravityPoll: () => antigravity.start(),
+    /** 자동 조회 타이머를 풀고 진행 중인 `agy` 조회를 중단해 끝내기를 기다린다. */
+    dispose: () => antigravity.dispose(),
+  };
 }

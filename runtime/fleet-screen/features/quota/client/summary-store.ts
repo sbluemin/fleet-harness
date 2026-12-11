@@ -90,7 +90,7 @@ function isValidProviderDto(value: unknown): value is ProviderDto {
 }
 
 /**
- * 수동 새로고침 실패(오류 DTO 또는 HTTP/네트워크 실패) 시에도 직전에 성공해 둔
+ * 수동 새로고침이 실패해도(오류 DTO 또는 HTTP/네트워크 실패) 직전에 성공해 둔
  * `windows`·`fetchedAt` 등 캐시 표시 값을 보존한다.
  */
 export function mergeAntigravityDto(
@@ -239,9 +239,11 @@ function syncPolling(): void {
 }
 
 /**
- * Antigravity 전용 수동 새로고침.
- * 오직 사용자가 Antigravity 새로고침 버튼을 눌렀을 때만 호출하며,
- * 자동 폴링·초기 표시·전체 새로고침(`summary?force=1`)에서는 절대 부르지 않는다.
+ * Antigravity 즉시 새로고침(수동).
+ * 사용자가 Antigravity 새로고침 버튼을 눌렀을 때만 호출하며, 화면의 요약 폴링·초기 표시·
+ * 전체 새로고침(`summary?force=1`)에서는 부르지 않는다. 호스트가 15분마다 자동으로 읽은 값은
+ * 평소의 `GET quota/summary` 폴링으로 들어오고, 이 POST는 호스트에서 그 자동 조회와 같은
+ * single-flight 조회를 지난다.
  */
 export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability): Promise<void> {
   const capability = explicitApi ?? api;

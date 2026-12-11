@@ -9,7 +9,10 @@ export { LOGIN_PROVIDERS, loginActionsOf, type LoginProvider } from "@fleet-cons
 
 export type SettingsSerializer = <T>(objectiveRecord: () => Promise<T>) => Promise<T>;
 
-/** Antigravity 수동 새로고침·캐시 호스트 포트. `read()`는 절대 CLI를 호출하지 않는다. */
+/**
+ * Antigravity 캐시 호스트 포트. `read()`는 절대 CLI를 호출하지 않는다. `refresh()`는 호스트의 15분 자동 조회와
+ * 같은 single-flight 조회를 지나므로, 겹치면 CLI를 한 번만 실행하고 그 결과를 함께 받는다.
+ */
 export interface AntigravityQuotaHost {
   read(): ProviderDto;
   refresh(): Promise<ProviderDto>;
@@ -111,7 +114,7 @@ export async function handleSummary(
 }
 
 /**
- * Antigravity 전용 수동 새로고침 라우트(`POST /api/v1/quota/antigravity/refresh`).
+ * Antigravity 수동 새로고침 라우트(`POST /api/v1/quota/antigravity/refresh`). 자동 조회를 기다리지 않고 바로 읽는다.
  * 인증·Origin·JSON `{}` 본문을 검증하고, 전체 요약이 아닌 `ProviderDto` 단독으로 응답한다.
  */
 export async function handleAntigravityRefresh(

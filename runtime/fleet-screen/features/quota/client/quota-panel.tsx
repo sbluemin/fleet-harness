@@ -14,7 +14,7 @@ import {
   type QuotaWindow,
   type ResetCredits,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { isLoginProvider, isManualQuotaProvider, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isLoginProvider, isHostQuotaProvider, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
@@ -136,23 +136,23 @@ export const NO_SUBSCRIPTION_KEY: Readonly<Record<ProviderId, QuotaMessageKey>> 
 /** 이 Gateway가 아직 보고하지 않는 공급자 — 카드를 빼지 않고 읽을 수 없음으로 둔다. */
 export const UNREPORTED_PROVIDER: ProviderDto = { status: "error" };
 
-/** 수동 새로고침 전용 공급자의 초기 미조회 상태(구버전 서버에서 필드가 빠진 경우도 동일). */
-export const UNQUERIED_MANUAL_PROVIDER: ProviderDto = { status: "not_connected" };
+/** 호스트가 직접 읽는 공급자(Antigravity)의 첫 조회 전 상태(구버전 서버에서 필드가 빠진 경우도 동일). */
+export const UNQUERIED_HOST_PROVIDER: ProviderDto = { status: "not_connected" };
 
 /**
  * 한도 창을 화면에 그릴 수 있는 상태인가.
- * 수동 새로고침 전용 공급자(Antigravity)는 이후 조회가 실패해도(`error`·`signed_out` 등)
+ * 호스트가 직접 읽는 공급자(Antigravity)는 이후 자동·수동 조회가 실패해도(`error`·`signed_out` 등)
  * 마지막 성공 `windows`가 남아 있으면 그대로 표시한다.
  */
 export function hasReadableWindows(id: ProviderId, provider: ProviderDto | undefined): boolean {
   if (provider === undefined) return false;
   if (provider.status === "ok" || provider.status === "stale") return true;
-  return isManualQuotaProvider(id) && (provider.windows?.length ?? 0) > 0;
+  return isHostQuotaProvider(id) && (provider.windows?.length ?? 0) > 0;
 }
 
-/** 수동 새로고침 전용 공급자가 아직 한 번도 조회되지 않은 상태인가. */
-export function isUnqueriedManualProvider(id: ProviderId, provider: ProviderDto | undefined): boolean {
-  if (!isManualQuotaProvider(id)) return false;
+/** 호스트가 직접 읽는 공급자가 아직 한 번도 조회되지 않은 상태인가(Console이 막 떠 첫 자동 조회 전 등). */
+export function isUnqueriedHostProvider(id: ProviderId, provider: ProviderDto | undefined): boolean {
+  if (!isHostQuotaProvider(id)) return false;
   if (provider === undefined) return true;
   if (provider.fetchedAt !== undefined || (provider.windows?.length ?? 0) > 0) return false;
   return provider.status === "not_connected" || provider.status === "ok";
@@ -333,8 +333,15 @@ export function meterSeverity(window: QuotaWindow): MeterSeverity {
     case "critical": return "critical";
     case "elevated": return "warning";
     case "ok": return "normal";
-    default: return localPercentSeverity(window.usedPercent);
+    default: return window.usedPercent === undefined ? "normal" : localPercentSeverity(window.usedPercent);
   }
+}
+
+/** 사용률을 아는 창. `usedPercent`가 없는 창은 사용률을 모르는 창이다(Antigravity가 버킷 잔량을 빼고 줄 때). */
+export type MeasuredQuotaWindow = QuotaWindow & { readonly usedPercent: number };
+
+export function isMeasuredWindow(window: QuotaWindow): window is MeasuredQuotaWindow {
+  return typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent);
 }
 
 /**
@@ -345,10 +352,12 @@ export function meterSeverity(window: QuotaWindow): MeterSeverity {
  * 압력 판정이 먼저다. 회차의 5분의 1 지점에서 44%를 쓴 창은 조용한
  * 60% 창보다 급하고, 퍼센트만 보는 비교로는 그 사실을 볼 수 없다.
  */
-export function mostUrgentWindow(windows: readonly QuotaWindow[] | undefined): QuotaWindow | null {
-  if (windows === undefined || windows.length === 0) return null;
-  const pools = windows.filter((window) => window.isAggregate !== true);
-  return (pools.length > 0 ? pools : windows).reduce((worst, window) => {
+export function mostUrgentWindow(windows: readonly QuotaWindow[] | undefined): MeasuredQuotaWindow | null {
+  // 사용률을 모르는 창은 견줄 수 없어 후보에서 뺀다. 모두 모르면 대표 창이 없다.
+  const measured = (windows ?? []).filter(isMeasuredWindow);
+  if (measured.length === 0) return null;
+  const pools = measured.filter((window) => window.isAggregate !== true);
+  return (pools.length > 0 ? pools : measured).reduce((worst, window) => {
     const rank = SEVERITY_RANK[meterSeverity(window)] - SEVERITY_RANK[meterSeverity(worst)];
     if (rank !== 0) return rank > 0 ? window : worst;
     return window.usedPercent > worst.usedPercent ? window : worst;
@@ -374,7 +383,7 @@ function liveProjectionAt(window: QuotaWindow, now: number): number | undefined 
  * "unknown".
  */
 export function projectedSpan(window: QuotaWindow, now: number): { readonly left: number; readonly width: number } | null {
-  if (liveProjectionAt(window, now) === undefined) return null;
+  if (liveProjectionAt(window, now) === undefined || window.usedPercent === undefined) return null;
   const left = clampPercent(window.usedPercent);
   return left >= 100 ? null : { left, width: 100 - left };
 }
@@ -442,7 +451,9 @@ function Meter({
   const severity = meterSeverity(window);
   const label = windowLabel(window, t);
   const chip = windowChip(window, cycleDays);
-  const usedText = t("quota.meter.used", { pct: window.usedPercent });
+  // 사용률을 모르는 창은 막대 없이 퍼센트 자리에 빈 값(–)을 두고, 리셋 시각은 그대로 보인다.
+  const known = window.usedPercent !== undefined;
+  const usedText = known ? t("quota.meter.used", { pct: window.usedPercent }) : t("quota.meter.usedUnknown");
   const note = riskNote(window, now, t);
   const projection = projectedSpan(window, now);
   const elapsedMark = elapsedMarkPercent(window);
@@ -450,7 +461,7 @@ function Meter({
     <UsageMeter
       label={label}
       {...(chip ? { labelTitle: `${label} · ${chip}` } : {})}
-      percent={window.usedPercent}
+      {...(known ? { percent: window.usedPercent } : { percentText: "–" })}
       usedText={usedText}
       severity={severity}
       note={note}
@@ -684,9 +695,9 @@ function ProviderCard({
   readonly refreshManual?: () => void;
 }) {
   const name = providerName(id, mobile);
-  const manual = isManualQuotaProvider(id);
+  const hostRead = isHostQuotaProvider(id);
   const readable = hasReadableWindows(id, provider);
-  const unqueried = isUnqueriedManualProvider(id, provider);
+  const unqueried = isUnqueriedHostProvider(id, provider);
   // 지출 카드의 예산 폼은 머리줄 단추와 본문이 같은 상태를 본다 — 이 카드가 편집 상태를 소유한다.
   const spendProvider: SpendProvider | undefined =
     (provider.status === "ok" || provider.status === "stale") && isSpendProvider(id) && provider.spend !== undefined ? id : undefined;
@@ -700,10 +711,10 @@ function ProviderCard({
       <header className="quota-provider__header">
         <span className={`quota-provider__mark quota-provider__mark--${id}`}>{providerGlyph(id)}</span>
         <h3>{name}</h3>
-        {manual && provider.fetchedAt !== undefined ? (
+        {hostRead && provider.fetchedAt !== undefined ? (
           <span className="quota-provider__when">{formatUpdatedAgo(provider.fetchedAt, now, t)}</span>
         ) : null}
-        {manual && refreshManual !== undefined ? (
+        {hostRead && refreshManual !== undefined ? (
           <button
             type="button"
             className="quota-disconnect"
@@ -718,7 +729,7 @@ function ProviderCard({
         {spendProvider !== undefined && !budgetEditor.editing ? <button type="button" className="quota-disconnect" onClick={budgetEditor.begin}>{t(spendSetLabel(spendProvider))}</button> : null}
         {provider.plan ? <span className="quota-plan" title={provider.plan}>{displayPlanName(id, provider.plan)}</span> : null}
       </header>
-      {manual && manualRefreshing && !readable ? (
+      {hostRead && manualRefreshing && !readable ? (
         <div className="quota-signed-out" role="status">{t("quota.antigravity.loading")}</div>
       ) : unqueried ? (
         <div className="quota-signed-out">{t("quota.antigravity.unqueried")}</div>
@@ -738,7 +749,7 @@ function ProviderCard({
         if (match?.[1] !== undefined) {
           return <StatusStrip kind="error">{t("quota.error.tls", { provider: name, code: match[1] })}</StatusStrip>;
         }
-        if (manual && readable && provider.fetchedAt !== undefined) {
+        if (hostRead && readable && provider.fetchedAt !== undefined) {
           return <StatusStrip kind="error">{t("quota.antigravity.errorCached", { provider: name, t: elapsed(provider.fetchedAt, now) })}</StatusStrip>;
         }
         return <div className="quota-error">{t("quota.error", { provider: name })}</div>;
@@ -1024,10 +1035,10 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const fetchedAt = Math.max(0, ...PROVIDER_ORDER_DEFAULT.map((id) => providerDtoOf(data, id)?.fetchedAt ?? 0));
   const updatedMinutes = Math.max(0, Math.floor((now - fetchedAt) / 60_000));
   const checkedMinutes = Math.max(0, Math.floor((now - checkedAt) / 60_000));
-  const providerFor = (id: ProviderId): ProviderDto => providerDtoOf(data, id) ?? (isManualQuotaProvider(id) ? UNQUERIED_MANUAL_PROVIDER : UNREPORTED_PROVIDER);
+  const providerFor = (id: ProviderId): ProviderDto => providerDtoOf(data, id) ?? (isHostQuotaProvider(id) ? UNQUERIED_HOST_PROVIDER : UNREPORTED_PROVIDER);
   const disconnected = (id: ProviderId) => {
     const provider = providerFor(id);
-    if (isManualQuotaProvider(id)) {
+    if (isHostQuotaProvider(id)) {
       return !hasReadableWindows(id, provider) && (provider.status === "signed_out" || provider.status === "expired");
     }
     return ["not_connected", "signed_out", "expired"].includes(provider.status);
@@ -1073,7 +1084,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
       t={t}
       api={api}
       saveBudget={saveBudget}
-      {...(isManualQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing, refreshManual: refreshAntigravity } : {})}
+      {...(isHostQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing, refreshManual: refreshAntigravity } : {})}
     />
   );
   return (

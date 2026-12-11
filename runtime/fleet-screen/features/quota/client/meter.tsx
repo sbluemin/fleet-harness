@@ -4,8 +4,10 @@ export interface UsageMeterProps {
   readonly label: string;
   /** 퍼센트를 모르면(예: 예산 없는 지출) 막대와 퍼센트를 그리지 않는다. */
   readonly percent?: number;
-  /** 막대·퍼센트의 접근 이름. `percent`가 있을 때만 쓴다. */
+  /** 막대·퍼센트의 접근 이름. `percent`나 `percentText`가 있을 때 쓴다. */
   readonly usedText?: string;
+  /** `percent`를 모를 때 퍼센트 자리에 대신 쓰는 빈 값(예: 사용률을 모르는 창의 `–`). 막대는 그리지 않는다. */
+  readonly percentText?: string;
   readonly severity?: MeterSeverity;
   readonly labelTitle?: string;
   /** 막대 아래 한 줄 — 창이면 소진 예측, 지출이면 금액. */
@@ -38,6 +40,7 @@ export function UsageMeter(props: UsageMeterProps) {
     label,
     percent,
     usedText,
+    percentText,
     severity = "normal",
     labelTitle,
     note,
@@ -82,7 +85,9 @@ export function UsageMeter(props: UsageMeterProps) {
         </div>
       ) : null}
       <div className="quota-meter__foot">
-        {percent !== undefined ? <span className="quota-meter__percent" aria-label={usedText}>{Math.round(percent)}%</span> : null}
+        {percent !== undefined
+          ? <span className="quota-meter__percent" aria-label={usedText}>{Math.round(percent)}%</span>
+          : percentText !== undefined ? <span className="quota-meter__percent" aria-label={usedText}>{percentText}</span> : null}
         {resetText !== undefined ? (
           <span className="quota-meter__reset" title={resetTitle ?? resetText}>{resetText}</span>
         ) : null}

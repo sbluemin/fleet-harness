@@ -10,7 +10,7 @@ import { prefersReducedMotion } from "./motion.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { prettyModelId } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
-import { formatResetInstant, meterSeverity } from "../../quota/client/quota-panel.js";
+import { formatResetInstant, isMeasuredWindow, meterSeverity } from "../../quota/client/quota-panel.js";
 import { getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import {
@@ -121,7 +121,8 @@ function modelQuotaStatus(
   if (!providerVisible) {
     return { kind: "wait", headroom: -1 };
   }
-  const windows = bindingWindows(providerQuota, quotaScopes);
+  // 사용률을 모르는 창(`usedPercent` 없음)은 여유를 셀 수 없어 뺀다.
+  const windows = bindingWindows(providerQuota, quotaScopes).filter(isMeasuredWindow);
   if (windows.length === 0) return { kind: "ok", headroom: 50 };
   const critical = windows.filter((window) => meterSeverity(window) === "critical");
   const minRemaining = Math.min(...windows.map((window) => Math.max(0, 100 - window.usedPercent)));

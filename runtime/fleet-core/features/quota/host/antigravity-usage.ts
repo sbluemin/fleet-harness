@@ -18,6 +18,7 @@ import type {
 import { ANTIGRAVITY_MAX_WINDOWS, type AntigravityErrorCode } from "./antigravity-cache.js";
 
 export const ANTIGRAVITY_VERSION_TIMEOUT_MS = 5_000;
+export const ANTIGRAVITY_LOGIN_STATUS_TIMEOUT_MS = 5_000;
 export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 15_000;
 export const ANTIGRAVITY_WSL_LIST_TIMEOUT_MS = 3_000;
 
@@ -59,6 +60,7 @@ export type AntigravityUsageDeps = ({ processes: OwnedProcessPort; runCommand?: 
   readonly signal?: AbortSignal;
   readonly now?: () => number;
   readonly versionTimeoutMs?: number;
+  readonly loginStatusTimeoutMs?: number;
   readonly usageTimeoutMs?: number;
   /** Optional executable override; defaults to `env.AGY_BIN`. */
   readonly executableOverride?: () => string | undefined;
@@ -79,10 +81,12 @@ const processLatchedRuntimes = new Set<string>();
 
 /**
  * Reads Antigravity quota strictly through the official installed `agy` CLI in Console's local
- * execution environment (`AGY_CLI_DISABLE_AUTO_UPDATE=true agy -p /usage --output-format json`).
+ * execution environment: `agy --version`, then `agy login --status`, then one `agy usage --json`,
+ * each with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. The quota host calls this on its 15-minute poll and
+ * on a manual refresh, one run at a time.
  *
  * Never reads OAuth tokens, touches keychains directly, calls internal APIs, wakes stopped WSL
- * distributions, retries `/usage` on the same refresh, or passes `--disable-slash-commands`.
+ * distributions, or retries `agy usage` within one read.
  */
 export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<ProviderDto> {
   const platform = deps.platform ?? process.platform;
@@ -102,9 +106,10 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
   const childEnv = withAgyAutoUpdateDisabled(env);
   const cwd = deps.cwd ?? os.tmpdir();
   const versionTimeoutMs = positiveTimeout(deps.versionTimeoutMs, ANTIGRAVITY_VERSION_TIMEOUT_MS);
+  const loginStatusTimeoutMs = positiveTimeout(deps.loginStatusTimeoutMs, ANTIGRAVITY_LOGIN_STATUS_TIMEOUT_MS);
   const usageTimeoutMs = positiveTimeout(deps.usageTimeoutMs, ANTIGRAVITY_USAGE_TIMEOUT_MS);
 
-  // 1. Version gate: Fleet runs no agy older than `AGY_MIN_VERSION` (older than 1.1.11 even treats `-p /usage` as a billable model prompt).
+  // 1. Version gate: Fleet runs no agy older than `AGY_MIN_VERSION`, the first with `agy usage` and `agy login --status`.
   const versionRun = await runCommand({
     command: executable.command,
     args: [...executable.prefixArgs, "--version"],
@@ -114,13 +119,8 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
     ...(deps.signal ? { signal: deps.signal } : {}),
   });
 
-  if (versionRun.timedOut) return errorResult("antigravity_timeout");
-  if (versionRun.interactiveSignIn || isLoginRequiredText(versionRun.stderr) || isLoginRequiredText(versionRun.stdout)) {
-    return loginRequiredResult();
-  }
-  if (versionRun.spawnError) {
-    return errorResult(versionRun.spawnErrorCode === "ENOENT" ? "antigravity_unavailable" : "antigravity_refresh_failed");
-  }
+  const versionFailure = runFailure(versionRun);
+  if (versionFailure) return versionFailure;
   if (versionRun.exitCode !== 0) {
     return errorResult("antigravity_refresh_failed");
   }
@@ -130,11 +130,27 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
     return errorResult("antigravity_unsupported_version");
   }
 
-  // 2. Single headless `/usage` JSON run enforced by host-side timeout (no retry, no `--print-timeout`
-  // version mismatch). CRITICAL: Never pass `--disable-slash-commands`, which turns `/usage` into a model prompt.
+  // 2. Sign-in check by exit code alone (0 signed in, 1 not), never by matching its wording. A signed-out
+  // account stops here, so `agy usage` never starts a sign-in.
+  const loginRun = await runCommand({
+    command: executable.command,
+    args: [...executable.prefixArgs, "login", "--status"],
+    cwd,
+    env: childEnv,
+    timeoutMs: loginStatusTimeoutMs,
+    ...(deps.signal ? { signal: deps.signal } : {}),
+    abortOnInteractiveSignIn: true,
+  });
+  if (loginRun.interactiveSignIn) return loginRequiredResult();
+  const loginFailure = runFailure(loginRun);
+  if (loginFailure) return loginFailure;
+  if (loginRun.exitCode === 1) return loginRequiredResult();
+  if (loginRun.exitCode !== 0) return errorResult("antigravity_refresh_failed");
+
+  // 3. A single `agy usage --json` run bounded by the host-side timeout (no retry).
   const usageRun = await runCommand({
     command: executable.command,
-    args: [...executable.prefixArgs, "-p", "/usage", "--output-format", "json"],
+    args: [...executable.prefixArgs, "usage", "--json"],
     cwd,
     env: childEnv,
     timeoutMs: usageTimeoutMs,
@@ -142,17 +158,15 @@ export async function readAntigravityUsage(deps: AntigravityUsageDeps): Promise<
     abortOnInteractiveSignIn: true,
   });
 
-  // 3. Model-turn misfire latch takes priority even on timeout or non-zero exit so quota cannot be burned repeatedly.
+  // 4. Model-turn misfire latch takes priority even on timeout or non-zero exit so quota cannot be burned repeatedly.
   if (stdoutShowsModelTurn(usageRun.stdout)) {
     latch.add(runtimeKey);
     return errorResult("antigravity_model_turn_latched");
   }
 
   if (usageRun.interactiveSignIn) return loginRequiredResult();
-  if (usageRun.timedOut) return errorResult("antigravity_timeout");
-  if (usageRun.spawnError) {
-    return errorResult(usageRun.spawnErrorCode === "ENOENT" ? "antigravity_unavailable" : "antigravity_refresh_failed");
-  }
+  const usageFailure = runFailure(usageRun);
+  if (usageFailure) return usageFailure;
 
   const parsed = parseAntigravityUsageOutput(usageRun.stdout, usageRun.stderr, usageRun.exitCode, now());
   if (parsed.kind === "model_turn") {
@@ -167,9 +181,11 @@ export type ParsedAntigravityUsageOutcome =
   | { readonly kind: "model_turn" };
 
 /**
- * Pure parser for `agy -p /usage --output-format json` output.
+ * Pure parser for `agy usage --json` output.
  * Reads structured `command.data.groups[].buckets` only — never scrapes `response` text.
- * Rejects the entire payload if any bucket is out of range, missing `remaining_fraction`, or total buckets exceed 8.
+ * A bucket without `remaining_fraction` is kept with its usage unknown (no `usedPercent`). The entire payload is
+ * rejected if a present `remaining_fraction` is not a number in [0, 1], a `reset_time` is unreadable, there are no
+ * buckets, or there are more than 8.
  */
 export function parseAntigravityUsageOutput(
   stdout: string,
@@ -194,7 +210,6 @@ export function parseAntigravityUsageOutput(
       return { kind: "result", dto: { status: authStatus, message: "antigravity_login_required" } };
     }
     if (exitCode !== null && exitCode !== 0) {
-      if (isLoginRequiredText(stderr)) return { kind: "result", dto: loginRequiredResult() };
       if (isTimeoutText(stderr)) return { kind: "result", dto: errorResult("antigravity_timeout") };
       return { kind: "result", dto: errorResult("antigravity_refresh_failed") };
     }
@@ -215,12 +230,7 @@ export function parseAntigravityUsageOutput(
     };
   }
 
-  if (isExpiredText(stderr) || isExpiredText(stdout)) {
-    return { kind: "result", dto: { status: "expired", message: "antigravity_login_required" } };
-  }
-  if (isLoginRequiredText(stderr) || isLoginRequiredText(stdout)) {
-    return { kind: "result", dto: loginRequiredResult() };
-  }
+  // Sign-in was settled by `agy login --status`; unstructured output is not read for it.
   if (isTimeoutText(stderr) || isTimeoutText(stdout)) {
     return { kind: "result", dto: errorResult("antigravity_timeout") };
   }
@@ -230,7 +240,7 @@ export function parseAntigravityUsageOutput(
   return { kind: "result", dto: errorResult("antigravity_invalid_response") };
 }
 
-/** Checks stdout (single JSON or NDJSON lines) for evidence that `/usage` executed as a model turn. */
+/** Checks stdout (single JSON or NDJSON lines) for evidence that the usage read ran as a model turn. */
 export function stdoutShowsModelTurn(stdout: string): boolean {
   const trimmed = stdout.trim();
   if (!trimmed) return false;
@@ -480,6 +490,13 @@ function errorResult(message: AntigravityErrorCode): ProviderDto {
   return { status: "error", message };
 }
 
+/** Timeout and spawn failure of one CLI step, as fixed codes. */
+function runFailure(run: AntigravityCommandRunResult): ProviderDto | undefined {
+  if (run.timedOut) return errorResult("antigravity_timeout");
+  if (run.spawnError) return errorResult(run.spawnErrorCode === "ENOENT" ? "antigravity_unavailable" : "antigravity_refresh_failed");
+  return undefined;
+}
+
 function loginRequiredResult(): ProviderDto {
   return { status: "signed_out", message: "antigravity_login_required" };
 }
@@ -530,8 +547,8 @@ function isPayloadModelTurn(payload: Record<string, unknown>): boolean {
   if (normalizedCommandName(command) === "usage") {
     return false;
   }
-  // If no `/usage` command ran and this is not a recognized auth/timeout/error status, a populated
-  // conversation_id or assistant response indicates `/usage` was sent to the model as a prompt.
+  // If no usage command ran and this is not a recognized auth/timeout/error status, a populated
+  // conversation_id or assistant response indicates the read was sent to the model as a prompt.
   if (payloadAuthStatus(payload) !== null || isPayloadTimeout(payload)) {
     return false;
   }
@@ -617,17 +634,14 @@ function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWi
       const bucket = asRecord(rawBucket);
       if (!bucket) return null;
 
-      // Reject missing or out-of-range remaining_fraction as a whole rather than partially succeeding.
-      if (
-        typeof bucket.remaining_fraction !== "number"
-        || !Number.isFinite(bucket.remaining_fraction)
-        || bucket.remaining_fraction < 0
-        || bucket.remaining_fraction > 1
-      ) {
-        return null;
+      // agy omits `remaining_fraction` when it does not know it: keep the bucket with its usage unknown. A present value
+      // that is not a number in [0, 1] rejects the whole payload rather than partially succeeding.
+      const fraction = bucket.remaining_fraction;
+      let usedPercent: number | undefined;
+      if (fraction !== undefined && fraction !== null) {
+        if (typeof fraction !== "number" || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;
+        usedPercent = Math.min(100, Math.max(0, Math.round((1 - fraction) * 100)));
       }
-
-      const usedPercent = Math.min(100, Math.max(0, Math.round((1 - bucket.remaining_fraction) * 100)));
       const hasResetTime = bucket.reset_time !== undefined && bucket.reset_time !== null
         && (typeof bucket.reset_time !== "string" || bucket.reset_time.trim().length > 0);
       const resetsAt = safeTimestamp(bucket.reset_time);
@@ -640,10 +654,10 @@ function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWi
       const label = buildWindowLabel(groupName, bucketName, id, multiGroup);
       const scope = groupScope ?? (!multiGroup && id === "model" ? modelScope(bucketName ?? bucketId) : undefined);
 
-      // Emit strictly the cache-preserved QuotaWindow fields (`id`, `usedPercent`, `scope?`, `label?`, `resetsAt?`).
+      // Emit strictly the cache-preserved QuotaWindow fields (`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`).
       windows.push({
         id,
-        usedPercent,
+        ...(usedPercent !== undefined ? { usedPercent } : {}),
         ...(scope ? { scope } : {}),
         ...(label ? { label } : {}),
         ...(resetsAt !== undefined ? { resetsAt } : {}),
