@@ -153,7 +153,7 @@ function setupShellHarness() {
     status: "open",
     onRequest: (path) => {
       if (path.endsWith("/commodore/plugins/global/list")) {
-        return Response.json({ plugins: ["alpha@official"], objectiveExcluded: [], installedBy: {} });
+        return Response.json({ plugins: ["alpha@official"], objectiveExcluded: [] });
       }
       if (path.endsWith("/commodore/marketplaces/list")) {
         return Response.json({ marketplaces: [], plugins: [] });
@@ -379,13 +379,13 @@ describe("plugin stage shell integration", () => {
       id: "srv-a",
       kind: "home",
       status: "open",
-      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [], installedBy: {} }),
+      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
     });
     const connB = createFakeServerConnection({
       id: "srv-b",
       kind: "remote",
       status: "open",
-      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [], installedBy: {} }),
+      onRequest: () => Response.json({ marketplaces: [], plugins: [], objectiveExcluded: [] }),
     });
     const fake = createFakeScreenSlots({ connections: [connA, connB], layout: "wide" });
     cleanups.push(bindScreenSlotsForTest(fake.slots));
