@@ -10,7 +10,6 @@ import { anthropicRequestPolicy } from "../upstream/anthropic/request-policy.js"
 import { codexRequestPolicy } from "../upstream/codex/request-policy.js";
 import { geminiRequestPolicy } from "../upstream/gemini/request-policy.js";
 import { museCodeRequestPolicy } from "../upstream/muse-code/request-policy.js";
-import { opencodeGoRequestPolicy } from "../upstream/opencode-go/request-policy.js";
 import { xaiRequestPolicy } from "../upstream/xai/request-policy.js";
 
 /**
@@ -85,8 +84,6 @@ const POLICIES: Readonly<Record<GatewayProvider, GatewayRequestPolicy>> = {
   codex: codexRequestPolicy,
   gemini: geminiRequestPolicy,
   "muse-code": museCodeRequestPolicy,
-  // The provider id is `opencode`; its folder carries the `-go` subscription name.
-  opencode: opencodeGoRequestPolicy,
   xai: xaiRequestPolicy,
 };
 

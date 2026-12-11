@@ -13,7 +13,7 @@ interface ModelAuthHostContext {
 }
 import type http from "node:http";
 
-import { validateAnthropicAuthKey, validateGeminiAuthKey, validateOpencodeGoAuthKey } from "@fleet-console/ai-gateway";
+import { validateAnthropicAuthKey, validateGeminiAuthKey } from "@fleet-console/ai-gateway";
 import type { AuthService, AuthValidationFailureResult } from "@fleet-console/ai-gateway";
 
 import {
@@ -42,7 +42,6 @@ interface SignInBody {
 const UPSTREAM_FAILURE_STATUSES: ReadonlySet<string> = new Set(["timeout", "network", "server"]);
 
 const MODEL_AUTH_VALIDATORS: Readonly<Record<TerminalModelAuthProviderId, (apiKey: string) => Promise<AuthKeyValidation>>> = {
-  opencode: validateOpencodeGoAuthKey,
   gemini: validateGeminiAuthKey,
   anthropic: validateAnthropicAuthKey,
 };

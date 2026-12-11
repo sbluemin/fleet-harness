@@ -4,7 +4,6 @@ import { fetchClaudeUsage } from "../upstream/anthropic/quota.js";
 import { createCodexOAuth, type CodexOAuth } from "../oauth/codex/login.js";
 import { createMuseCodeOAuth, type MuseCodeOAuth } from "../oauth/muse-code/login.js";
 import { createXaiOAuth, type XaiOAuth } from "../oauth/xai/login.js";
-import { fetchOpencodeUsage } from "../upstream/opencode-go/quota.js";
 import { defaultCredentialDeps, type CredentialResolverDeps } from "../transport/credentials.js";
 import { deriveQuotaWindowRisk } from "./pressure.js";
 import { QUOTA_LAST_GOOD_PROVIDERS, type QuotaLastGoodProviderId, type QuotaLastGoodStore } from "./last-good.js";
@@ -59,7 +58,6 @@ export interface QuotaServiceDeps {
   readonly fetchCodex: () => Promise<ProviderResult>;
   readonly fetchXai?: () => Promise<ProviderResult>;
   readonly fetchMuseCode?: () => Promise<ProviderResult>;
-  readonly fetchOpencode?: () => Promise<ProviderResult>;
   /**
    * Gemini — upstream 조회가 아니라 플릿이 센 누적 지출 원장과 키 보관 여부로 답한다.
    * 없으면 미로그인(`signed_out`)으로 둔다. 지출은 `windows`가 아닌 `spend`에 실린다.
@@ -83,7 +81,7 @@ export interface QuotaServiceDeps {
 
 /**
  * Deps for building the provider probes. `authService` is required here —
- * Muse Code and OpenCode Go read the entries Fleet itself stores through it — so a host
+ * Muse Code reads the entries Fleet itself stores through it — so a host
  * that composes these collectors can never silently fall back to constructing a
  * default auth path inside the package.
  */
@@ -103,7 +101,6 @@ export interface AiGatewayQuotaCollectors {
   readonly fetchCodex: () => Promise<ProviderResult>;
   readonly fetchXai: () => Promise<ProviderResult>;
   readonly fetchMuseCode: () => Promise<ProviderResult>;
-  readonly fetchOpencode: () => Promise<ProviderResult>;
 }
 
 export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps): AiGatewayQuotaCollectors {
@@ -120,11 +117,6 @@ export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps
     fetchCodex: () => codex.fetchUsage(),
     fetchXai: () => xai.fetchUsage(),
     fetchMuseCode: () => museCode.fetchUsage(),
-    fetchOpencode: () => fetchOpencodeUsage({
-      authService: deps.authService,
-      ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
-      ...(deps.now !== undefined ? { now: deps.now } : {}),
-    }),
   };
 }
 
@@ -155,7 +147,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     codex: deps.fetchCodex,
     xai: deps.fetchXai ?? (async () => ({ status: "signed_out" })),
     "muse-code": deps.fetchMuseCode ?? (async () => ({ status: "signed_out" })),
-    opencode: deps.fetchOpencode ?? (async () => ({ status: "signed_out" })),
     gemini: deps.fetchGemini ?? (async () => ({ status: "signed_out" })),
     anthropic: deps.fetchAnthropic ?? (async () => ({ status: "signed_out" })),
   };
@@ -455,7 +446,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       return { providers: {
         claude: read("claude"), codex: read("codex"),
         xai: read("xai"),
-        "muse-code": read("muse-code"), opencode: read("opencode"), gemini: read("gemini"),
+        "muse-code": read("muse-code"), gemini: read("gemini"),
         anthropic: read("anthropic"),
       } };
     },
@@ -477,22 +468,20 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       const codex = read("codex");
       const xai = read("xai");
       const museCode = read("muse-code");
-      const opencode = read("opencode");
       const gemini = read("gemini");
       const anthropic = read("anthropic");
-      if (!claude || !codex || !xai || !museCode || !opencode || !gemini || !anthropic) return undefined;
+      if (!claude || !codex || !xai || !museCode || !gemini || !anthropic) return undefined;
       return {
-        summary: { providers: { claude, codex, xai, "muse-code": museCode, opencode, gemini, anthropic } },
+        summary: { providers: { claude, codex, xai, "muse-code": museCode, gemini, anthropic } },
         expired,
       };
     },
     async getSummary(options = {}) {
-      const [claude, codex, xai, museCode, opencode, gemini, anthropic] = await Promise.all([
+      const [claude, codex, xai, museCode, gemini, anthropic] = await Promise.all([
         load("claude", options.force === true || options.forceProvider === "claude"),
         load("codex", options.force === true || options.forceProvider === "codex"),
         load("xai", options.force === true || options.forceProvider === "xai"),
         load("muse-code", options.force === true || options.forceProvider === "muse-code"),
-        load("opencode", options.force === true || options.forceProvider === "opencode"),
         load("gemini", options.force === true || options.forceProvider === "gemini"),
         load("anthropic", options.force === true || options.forceProvider === "anthropic"),
       ]);
@@ -502,7 +491,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
           codex: withRisk(codex),
           xai: withRisk(xai),
           "muse-code": withRisk(museCode),
-          opencode: withRisk(opencode),
           gemini: withRisk(gemini),
           anthropic: withRisk(anthropic),
         },

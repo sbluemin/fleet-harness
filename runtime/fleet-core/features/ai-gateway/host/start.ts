@@ -35,7 +35,6 @@ import {
   DEFAULT_ROSTER_SEED_MODEL_IDS,
   ANTHROPIC_AUTH_PROVIDER_ID,
   GEMINI_AUTH_PROVIDER_ID,
-  OPENCODE_AUTH_PROVIDER_ID,
   setWireLogTarget,
   wireLogEnabled,
   type AiGatewayStoredSettings,
@@ -132,25 +131,18 @@ export function startAiGateway(ctx: GatewayStartContext) {
   ctx.host.lifecycle.registerCleanup(() => releaseAllRoutingSessions());
   registerTerminalModelAuthRoutes(ctx, {
     authService,
-    // OpenCode Go는 키 하나가 로그인이자 사용량 자격이다. 저장·삭제 직후 사용량을 다시 읽어야
-    // 메뉴·배정이 캐시 수명(5분)을 기다리지 않고 새 로그인 상태를 본다.
+    // API 키 저장·삭제 직후 해당 공급자의 상태를 다시 읽어 메뉴·지출 카드가
+    // 캐시 수명(5분)을 기다리지 않고 새 로그인 상태를 보게 한다.
     onChanged: (provider, signedIn) => {
-      // Gemini 키도 같은 규칙이다 — 저장하면 그 공급자만 다시 읽어 메뉴 노출과 지출 카드가
-      // 캐시 수명(5분)을 기다리지 않는다.
       if (provider === "gemini") {
         if (signedIn) void quota.getSummary({ forceProvider: "gemini" }).catch(() => undefined);
         else quota.record("gemini", { status: "signed_out" });
         return;
       }
-      // Anthropic 키도 같은 규칙이다 — 저장·삭제 직후 메뉴 노출이 바뀐다.
       if (provider === "anthropic") {
         if (signedIn) void quota.getSummary({ forceProvider: "anthropic" }).catch(() => undefined);
         else quota.record("anthropic", { status: "signed_out" });
-        return;
       }
-      if (provider !== "opencode") return;
-      if (signedIn) void quota.getSummary({ forceProvider: "opencode" }).catch(() => undefined);
-      else quota.record("opencode", { status: "signed_out" });
     },
   });
   /**
@@ -332,7 +324,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
       codex: summary.providers.codex.status,
       xai: summary.providers.xai.status,
       "muse-code": summary.providers["muse-code"].status,
-      opencode: summary.providers.opencode.status,
       // Gemini 키의 유무가 모델 메뉴와 설정의 로그인 표시를 가른다.
       gemini: summary.providers.gemini.status,
       // Anthropic 키의 유무가 크레딧 모델의 메뉴 노출을 가른다.
@@ -435,7 +426,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
     readXaiToken: xai.readSubscriptionToken,
     readMuseCodeAuth: museCode.readAuth,
     renewMuseCodeAuth: museCode.renew,
-    readOpencodeApiKey: () => authService.getApiKey(OPENCODE_AUTH_PROVIDER_ID),
     readGeminiApiKey: () => authService.getApiKey(GEMINI_AUTH_PROVIDER_ID),
     readAnthropicApiKey: () => authService.getApiKey(ANTHROPIC_AUTH_PROVIDER_ID),
     // Anthropic 턴이 끝나거나 크레딧·한도로 거절될 때, 그리고 응답 헤더를 볼 때마다 부르는 지출 원장.

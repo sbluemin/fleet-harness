@@ -297,8 +297,8 @@ describe("delegation assignment", () => {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
         requireGatewayModel("xai--grok-4.7"),
-        requireGatewayModel("opencode--deepseek-v4.1-flash"),
         requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
+        requireGatewayModel("claude--sonnet-1m"),
       ],
       quota: {
         // critical: 제외되어야 함
@@ -314,35 +314,35 @@ describe("delegation assignment", () => {
           windows: [{ id: "session", usedPercent: 84, resetsAt: now + 1.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
         // ok: 20% 사용, 경과 50%(남은 기간 50%) → paceRatio 0.4, sustainableHeadroom 1.6
-        opencode: {
+        "muse-code": {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 20, resetsAt: now + 2.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
-        // muse-code: 쿼터 미상(unknown) → elevated 뒤 끝에 놓여야 함
+        // claude: 쿼터 미상(unknown) → elevated 뒤 끝에 놓여야 함
       },
     };
 
     const evaluated = evaluateGatewayCandidateModels(exposure, now);
     expect(evaluated.map((entry) => [entry.model.provider, entry.allowance.pressure])).toEqual([
-      ["opencode", "ok"],
+      ["muse-code", "ok"],
       ["xai", "elevated"],
-      ["muse-code", "unknown"],
+      ["claude", "unknown"],
     ]);
 
     const agentDecision = decideGatewayRoutingAssignment(
       { surface: "agent", subagentType: "general-purpose", providerPlugin: "engine" },
       exposure,
     );
-    expect(agentDecision.model).toBe("claude-gateway--opencode--deepseek-v4.1-flash[1m]");
-    expect(agentDecision.effort).toBe("high");
+    expect(agentDecision.model).toBe("claude-gateway--muse-code--muse-spark-1.3-contributor[1m]");
+    expect(agentDecision.effort).toBe("medium");
     expect(agentDecision.because).not.toContain("fallback");
 
     const stageDecision = decideGatewayRoutingAssignment(
       { surface: "stage" },
       exposure,
     );
-    expect(stageDecision.model).toBe("claude-gateway--opencode--deepseek-v4.1-flash[1m]");
+    expect(stageDecision.model).toBe("claude-gateway--muse-code--muse-spark-1.3-contributor[1m]");
   });
 
   it("orders candidates within the same pressure class by sustainableHeadroom first and falls back to remainingPercent only when headroom is absent", () => {
@@ -353,9 +353,9 @@ describe("delegation assignment", () => {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
         requireGatewayModel("xai--grok-4.7"),
-        requireGatewayModel("opencode--deepseek-v4.1-flash"),
-        requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
         requireGatewayModel("claude--sonnet-1m"),
+        requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
       ],
       quota: {
         // codex(주간): used 35%(remaining 65%), 남은 기간 3.5/7일(elapsed 0.5, paceRatio 0.7 → ok) → sustainableHeadroom = 0.65 / 0.5 = 1.3
@@ -371,8 +371,8 @@ describe("delegation assignment", () => {
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 40, resetsAt: now + 1 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
-        // opencode(elevated): used 88%(remaining 12%), 경과 80%(남은 기간 20%, paceRatio 1.1 → elevated) → sustainableHeadroom = 0.12 / 0.2 = 0.6
-        opencode: {
+        // claude(elevated): used 88%(remaining 12%), 경과 80%(남은 기간 20%, paceRatio 1.1 → elevated) → sustainableHeadroom = 0.12 / 0.2 = 0.6
+        claude: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 88, resetsAt: now + 1 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
@@ -383,7 +383,7 @@ describe("delegation assignment", () => {
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 85, resetsAt: now + 0.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
-        // claude: 미상(unknown)
+        // gemini: 미상(unknown)
       },
     }, now);
 
@@ -391,8 +391,8 @@ describe("delegation assignment", () => {
       "xai",
       "codex",
       "muse-code",
-      "opencode",
       "claude",
+      "gemini",
     ]);
 
     // 양쪽 sustainableHeadroom이 같으면 remainingPercent가 달라도 0(원래 순서 유지)이고,
@@ -400,19 +400,19 @@ describe("delegation assignment", () => {
     // 양쪽 모두 sustainableHeadroom이 없을 때만 remainingPercent로 비교한다.
     const tiedAndClockless = evaluateGatewayCandidateModels({
       delegationModels: [
-        requireGatewayModel("opencode--deepseek-v4.1-flash"),
+        requireGatewayModel("claude--sonnet-1m"),
         requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
         requireGatewayModel("codex--gpt-6.1-terra"),
         requireGatewayModel("xai--grok-4.7"),
       ],
       quota: {
-        // opencode: 시계 없는 창(sustainableHeadroom 없음), used 40%(remaining 60%)
-        opencode: {
+        // claude: 시계 없는 창(sustainableHeadroom 없음), used 40%(remaining 60%)
+        claude: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "cycle", usedPercent: 40 }],
         },
-        // muse-code: 시계 없는 창(sustainableHeadroom 없음), used 10%(remaining 90% > 60%) → 양쪽 모두 headroom이 없으므로 opencode보다 앞
+        // muse-code: 시계 없는 창(sustainableHeadroom 없음), used 10%(remaining 90% > 60%) → 양쪽 모두 headroom이 없으므로 claude보다 앞
         "muse-code": {
           status: "ok",
           fetchedAt: now,
@@ -436,7 +436,7 @@ describe("delegation assignment", () => {
       "codex",
       "xai",
       "muse-code",
-      "opencode",
+      "claude",
     ]);
   });
 
@@ -1586,61 +1586,6 @@ describe("Muse Code routing", () => {
       signedOut.dispose();
       oauth.dispose();
       fs.rmSync(directory, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("OpenCode Go routing", () => {
-  it("sends each model over its own wire with the stored key, Fleet's user agent, and one session per conversation", async () => {
-    const calls: Array<{ url: string; headers: Headers; body: Record<string, unknown> }> = [];
-    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
-      calls.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
-      return new Response(String(url).endsWith("/responses")
-        ? 'data: {"type":"response.completed","response":{"id":"r","model":"muse-spark-1.3-contributor","usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
-        : "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
-    });
-
-    // No stored key: refused as a sign-in problem before anything leaves the process.
-    const signedOut = createAiGatewayRouter({ fetch: fetchMock, readOpencodeApiKey: () => undefined });
-    const refused = response();
-    await signedOut.handle(ctx({ res: refused, token: ANTHROPIC_CRED, model: "claude-gateway--opencode--deepseek-v4.1-flash" }));
-    expect(refused.status).toBe(403);
-    expect(refused.body).toContain("OpenCode Go");
-    expect(fetchMock).not.toHaveBeenCalled();
-    signedOut.dispose();
-
-    const router = createAiGatewayRouter({ fetch: fetchMock, readOpencodeApiKey: async () => "opencode-key" });
-    try {
-      const wires = [
-        { model: "deepseek-v4.1-flash", url: "https://opencode.ai/inference/go/openai/v1/chat/completions" },
-        // The same model id Muse Code serves, reached through OpenCode Go instead.
-        { model: "muse-spark-1.3-contributor", url: "https://opencode.ai/inference/go/openai/v1/responses" },
-      ];
-      for (const wire of wires) {
-        calls.length = 0;
-        for (const userId of ["private-user-session-a", "private-user-session-a", "private-user-session-b", null, null]) {
-          const res = response();
-          await router.handle(ctx({
-            res, token: ANTHROPIC_CRED, model: `claude-gateway--opencode--${wire.model}`,
-            metadata: userId === null ? null : { user_id: userId },
-          }));
-          expect(res.status).toBe(200);
-        }
-        for (const call of calls) {
-          expect(call.url).toBe(wire.url);
-          expect(call.body.model).toBe(wire.model);
-          expect(call.headers.get("authorization")).toBe("Bearer opencode-key");
-          expect(call.headers.get("user-agent")).toBe("fleet-console");
-        }
-        const sessions = calls.map((call) => call.headers.get("x-opencode-session"));
-        expect(sessions[0]).toBeTruthy();
-        expect(sessions[1]).toBe(sessions[0]);
-        expect(sessions[2]).not.toBe(sessions[0]);
-        expect(sessions[3]).not.toBe(sessions[4]);
-        expect(sessions.join(" ")).not.toContain("private-user");
-      }
-    } finally {
-      router.dispose();
     }
   });
 });

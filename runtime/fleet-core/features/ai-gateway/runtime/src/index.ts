@@ -36,7 +36,6 @@ export * from "./upstream/anthropic/credentials.js";
 export * from "./upstream/codex/quota.js";
 export * from "./upstream/xai/index.js";
 export * from "./upstream/muse-code/index.js";
-export * from "./upstream/opencode-go/quota.js";
 export * from "./upstream/anthropic/index.js";
 export * from "./upstream/gemini/index.js";
 export * from "./quota/anthropic-usage.js";
@@ -146,11 +145,8 @@ export {
 } from "./downstream/harness/claude-code/context.js";
 
 export {
-  OPENCODE_AUTH_PROVIDER_ID,
-  OPENCODE_GO_API_BASE_URL,
   validateAnthropicAuthKey,
   validateGeminiAuthKey,
-  validateOpencodeGoAuthKey,
 } from "./fleet/auth.js";
 export type { AuthKeyValidationResult } from "./fleet/auth.js";
 
