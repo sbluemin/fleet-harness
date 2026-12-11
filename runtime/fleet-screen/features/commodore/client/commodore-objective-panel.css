@@ -5,9 +5,8 @@
    목표별 자문 대화(화자 분리·아바타·OpenUI)·목표 오케스트레이션 흐름·메인 채팅 언급 참조·인라인 입력창을 정숙한 시각 언어로 담는다. */
 
 .commodore-objective-panel-scrim {
-  --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   position: absolute;
-  top: var(--objective-panel-top);
+  top: 0;
   right: 0;
   bottom: 0;
   left: 0;
@@ -20,7 +19,7 @@
   background: oklch(0% 0 0 / 12%);
 }
 
-/* 도킹 분할 래퍼 — 상단 셸 띠와 Windows 캡션 버튼 아래에서 공용 수직 분할선(.column-split-divider)과 분리된 패널을 나란히 세운다. */
+/* 도킹 분할 래퍼 — 상단 Console Shell 띠(0..52px)에 탭·가로선을 배치하고 그 아래(y=52px)에 기존 둥근 목표 패널 카드와 수직 분할선을 원래 높이 그대로 세운다. */
 .commodore-objective-panel-split {
   --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   flex: 0 0 auto;
@@ -28,8 +27,8 @@
   flex-direction: row;
   align-items: stretch;
   gap: var(--space-3);
-  margin-top: var(--objective-panel-top);
-  height: calc(100% - var(--objective-panel-top));
+  margin-top: 0;
+  height: 100%;
   padding: 0 var(--space-3) var(--space-3) 0;
   box-sizing: border-box;
   min-width: 0;
@@ -41,9 +40,10 @@
   user-select: none;
 }
 
-/* 공용 수직 분할선 — 평상시에는 은은한 중앙 헤어라인만 두어 컨텍스트 레일·스크롤바와 이중 세로선을 피하고, 호버·드래그 시 선명히 드러낸다. */
+/* 공용 수직 분할선 — 상단 52px Console Shell 띠를 가리지 않고 목표 패널 카드 옆(y >= 52px)에만 서며, 평상시에는 은은한 중앙 헤어라인만 두고 호버·드래그 시 선명히 드러낸다. */
 .commodore-objective-panel-split .commodore-objective-panel-split-divider {
-  margin-block: var(--space-2);
+  margin-top: calc(var(--objective-panel-top) + var(--space-2));
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-pill);
   background: transparent;
 }
@@ -71,10 +71,45 @@
   opacity: 1;
 }
 
-.commodore-objective-panel {
+/* 패널 열 래퍼 — 바깥 상단 탭 + 전체 폭 가로 구분선 + 기존 둥근 목표 패널 카드를 3단으로 세로 적층한다. */
+.commodore-objective-panel-column {
   flex: 0 0 auto;
   min-width: 0;
+  min-height: 0;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.commodore-objective-panel-column.is-drawer {
+  --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  flex: none;
+  height: auto;
+  width: min(444px, max(344px, 44vw));
+  max-width: 100%;
+  padding: 0 var(--space-3) var(--space-3);
+  background: var(--conversation-surface, var(--canvas-abyss));
+  border-left: 1px solid var(--hairline);
+  box-shadow: -12px 0 36px -12px oklch(0% 0 0 / 48%);
+  animation: commodore-objective-panel-drawer-in var(--duration-base) var(--ease-spring);
+}
+
+:root[data-theme="light"] .commodore-objective-panel-column.is-drawer {
+  border-left-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
+  box-shadow: -12px 0 32px -12px oklch(0% 0 0 / 14%);
+}
+
+.commodore-objective-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -95,28 +130,19 @@
   box-shadow: 0 2px 12px -4px oklch(0% 0 0 / 6%), 0 1px 2px oklch(0% 0 0 / 4%);
 }
 
-.commodore-objective-panel.is-drawer {
-  --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
-  position: absolute;
-  top: var(--objective-panel-top);
-  right: var(--space-3);
-  bottom: var(--space-3);
-  z-index: 20;
-  flex: none;
-  height: auto;
-  width: min(420px, max(320px, 42vw));
-  max-width: calc(100% - 24px);
-  border: 1px solid var(--hairline-strong);
-  box-shadow: 0 20px 48px -12px oklch(0% 0 0 / 56%);
-  animation: commodore-objective-panel-drawer-in var(--duration-base) var(--ease-spring);
+/* 프레임 없는 데스크톱 창 — 상단 52px Console Shell 헤더(탭 옆 빈 공간·가로선)는 창 드래그를 유지하되,
+   탭 버튼 자체와 아래 목표 패널 카드·분할선·스크림은 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
+html[data-window-drag="true"] .commodore-objective-panel-shell-head,
+html[data-window-drag="true"] .commodore-objective-panel-tabs,
+html[data-window-drag="true"] .commodore-objective-panel-top-divider {
+  -webkit-app-region: drag;
 }
 
-:root[data-theme="light"] .commodore-objective-panel.is-drawer {
-  border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-panel));
-  box-shadow: 0 16px 40px -12px oklch(0% 0 0 / 16%), 0 2px 8px oklch(0% 0 0 / 6%);
-}
-
-/* 프레임 없는 데스크톱 창 — 상단 52px 셸 띠의 창 드래그는 유지하되, 패널·분할선·검색창·목록·스크림 전체는 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
+html[data-window-drag="true"] .commodore-objective-panel-shell-head :is(
+  .commodore-objective-panel-tab,
+  .commodore-objective-panel-tab *,
+  [role="tab"]
+),
 html[data-window-drag="true"] .commodore-objective-panel,
 html[data-window-drag="true"] .commodore-objective-panel :is(
   .commodore-objective-panel-search-wrap,
@@ -163,7 +189,102 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   to { opacity: 1; }
 }
 
-/* 상단 검색·필터·닫기 바 */
+/* 패널 카드 바깥 Console Shell 상단 영역(0..52px) — 둥근 탭(30px) + 5px + 가로선(1px) + 8px = 52px로 카드 y=52 위치를 보존한다. */
+.commodore-objective-panel-shell-head {
+  flex: none;
+  height: var(--objective-panel-top);
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.commodore-objective-panel-tabs {
+  flex: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-right: var(--titlebar-trailing-width, 0px);
+  box-sizing: border-box;
+}
+
+.commodore-objective-panel-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.commodore-objective-panel-tab:hover:not([aria-selected="true"]) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-objective-panel-tab[aria-selected="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-bold);
+}
+
+.commodore-objective-panel-tab[aria-selected="true"]:hover {
+  background: color-mix(in oklch, var(--text-primary) 13%, transparent);
+}
+
+.commodore-objective-panel-tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.commodore-objective-panel-tab-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+  transition: color var(--duration-fast);
+}
+
+.commodore-objective-panel-tab-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.commodore-objective-panel-tab:is(:hover, :focus-visible) .commodore-objective-panel-tab-icon {
+  color: var(--text-primary);
+}
+
+.commodore-objective-panel-tab-label {
+  min-width: 0;
+}
+
+.commodore-objective-panel-top-divider {
+  flex: none;
+  width: 100%;
+  height: 1px;
+  margin: 5px 0 8px;
+  background: var(--hairline);
+}
+
+/* 상단 검색·필터·닫기 바 (기존 둥근 목표 패널 카드 원형 유지) */
 .commodore-objective-panel-search-wrap {
   flex: none;
   display: flex;
@@ -856,7 +977,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   padding-left: 14px;
 }
 
-/* OpenUI 카드가 들어 있는 자문 말풍선은 좁은 패널(320px~640px)에서도 최대 폭을 확보한다. */
+/* OpenUI 카드가 들어 있는 자문 말풍선은 좁은 폭부터 넓은 폭(320px~1200px)까지 패널 폭을 온전히 활용한다. */
 .commodore-objective-panel-consult:has(.openui-block:not([data-openui-state="hidden"])) {
   padding-left: 0;
   padding-right: 0;
@@ -1053,7 +1174,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   color: var(--text-secondary);
 }
 
-/* ── 좁은 목표 패널(320px~640px) OpenUI 카드·표·버튼 넘침 방지 및 중첩 테두리 다이어트 ── */
+/* ── 목표 패널 OpenUI 카드·표·버튼 넘침 방지 및 중첩 테두리 다이어트 ── */
 .commodore-objective-panel .openui-block {
   width: 100%;
   max-width: 100%;
@@ -1170,11 +1291,13 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 .conversation-stage:has(.commodore-objective-panel-split.is-resizing) :is(
   .group-chat-column,
   .group-chat-dock,
+  .commodore-objective-panel-column,
   .commodore-objective-panel,
   .commodore-objective-panel-accordion
 ),
 html[data-viewport-resizing="true"] :is(
   .commodore-objective-panel-split,
+  .commodore-objective-panel-column,
   .commodore-objective-panel,
   .commodore-objective-panel-item,
   .commodore-objective-panel-accordion,
@@ -1184,11 +1307,30 @@ html[data-viewport-resizing="true"] :is(
   animation: none;
 }
 
+@media (forced-colors: active) {
+  .commodore-objective-panel-tab[aria-selected="true"] {
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
+  .commodore-objective-panel-tab[aria-selected="true"] .commodore-objective-panel-tab-icon {
+    color: SelectedItemText;
+  }
+  .commodore-objective-panel-tab:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .commodore-objective-panel-split,
+  .commodore-objective-panel-column,
+  .commodore-objective-panel-column.is-drawer,
   .commodore-objective-panel,
   .commodore-objective-panel.is-drawer,
   .commodore-objective-panel-scrim,
+  .commodore-objective-panel-tab,
+  .commodore-objective-panel-tab-icon,
   .commodore-objective-panel-search,
   .commodore-objective-panel-close-btn,
   .commodore-objective-panel-filter-btn,

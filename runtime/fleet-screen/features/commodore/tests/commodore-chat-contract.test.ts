@@ -14,7 +14,15 @@ import {
   hasObjectiveUnread,
   projectCommodoreObjectiveSplit,
 } from "../client/commodore-objective-timeline.js";
-import { responsiveObjectivePanelDefaultWidth } from "../client/commodore-objective-panel-store.js";
+import {
+  clampColumnSplitWidth,
+  maxColumnSplitWidth,
+} from "../../../core/client/src/chrome/pane/column-split-width.js";
+import {
+  OBJECTIVE_PANEL_MAX_WIDTH_PX,
+  OBJECTIVE_PANEL_WIDTH_SPEC,
+  responsiveObjectivePanelDefaultWidth,
+} from "../client/commodore-objective-panel-store.js";
 import { getT } from "../client/i18n/index.js";
 import { buildDispatchTimeline } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
 
@@ -751,5 +759,10 @@ describe("commodore objective panel visibility split (main chat vs objective pan
     expect(responsiveObjectivePanelDefaultWidth(1_160)).toBe(380);
     expect(responsiveObjectivePanelDefaultWidth(1_048)).toBe(325);
     expect(responsiveObjectivePanelDefaultWidth(900)).toBe(320);
+
+    // 넓은 창에서는 컨테이너 허용 상한(stageWidth - 480 - 28)까지 확장하고, 실측 전 저장값 상한 보호를 유지한다.
+    expect(maxColumnSplitWidth(1_640, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(1_132);
+    expect(maxColumnSplitWidth(1_102, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(594);
+    expect(clampColumnSplitWidth(9_999, 0, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(OBJECTIVE_PANEL_MAX_WIDTH_PX);
   });
 });
