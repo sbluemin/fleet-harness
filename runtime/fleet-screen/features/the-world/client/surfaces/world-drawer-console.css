@@ -179,8 +179,8 @@
   --conversation-overlay-top: 8px;
   --conversation-surface: transparent;
   --context-rail-chip-width: 58px;
-  --context-rail-end-gap: var(--space-2);
   --group-chat-gutter: var(--space-3);
+  --agent-chat-inline-gutter: var(--space-3);
 
   /* 기본(밤) 글래스 시맨틱·공급자(7종)·정체성(8톤) 매핑 — 콘솔 공용 컴포넌트가 선명한 원색을 유지한 채 은은히 스며들도록 정렬 */
   --text-primary: var(--wdc-ink-strong);
@@ -469,6 +469,12 @@
 }
 
 /* ContextRailHost 내부 구조: .the-world-real-chat-host > .conversation-main > (본문 + .context-rail-overlay) */
+/* 드로어 우측 리사이즈 핸들(7px)과 카드 레일 우측 채팅 스크롤바가 겹치지 않도록 서랍 호스트 끝을 7px 비킨다. */
+.the-world-root .the-world-drawer .the-world-real-chat-host {
+  box-sizing: border-box;
+  padding-inline-end: 7px;
+}
+
 .the-world-root .the-world-real-chat-host > .conversation-main {
   position: relative;
   flex: 1 1 auto;
@@ -506,7 +512,7 @@
   display: none;
 }
 
-/* 레일 위치·높이·넘침 페이드는 콘솔 공용 3열 규칙(context-rail.css)이 --conversation-top-row(4px)·--context-rail-end-gap(8px)으로 직접 계산한다. */
+/* 레일 위치·높이·넘침 페이드·스크롤바 우측 배치는 콘솔 공용 3열 규칙(context-rail.css·group-chat.css)이 그대로 계산한다. */
 
 .the-world-root .the-world-real-chat-host .context-rail-divider {
   border-top-color: var(--world-hud-sep, var(--wdc-border-subtle));
@@ -736,14 +742,7 @@
   color: var(--wdc-ink-muted);
 }
 
-/* ── 4. 로그 대칭 가로 여백(레일은 독립 플렉스 열) ──────────────────────────── */
-
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .objectives-commodore-conversation .group-chat-log,
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .taskforce-conversation .group-chat-log,
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .commander-flow .commander-flow-log,
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .agent-chat-log {
-  padding-inline: var(--space-3);
-}
+/* ── 4. 로그 대칭 가로 여백(레일은 독립 플렉스 열, 공용 --group-chat-gutter / --agent-chat-inline-gutter 소비) ── */
 
 /* ── 5. CommanderFlowConversation · MissionDockSplit · GroupComposer ──────── */
 

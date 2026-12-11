@@ -235,7 +235,9 @@ export function AgentChatView({
     const panel = panelRef.current;
     if (!log || !panel) return;
     const write = () => {
-      const gutter = Math.max(0, (log.offsetWidth - log.clientWidth) / 2);
+      const gutterMode = typeof getComputedStyle === "function" ? getComputedStyle(log).scrollbarGutter ?? "" : "";
+      const bothEdges = gutterMode === "" || gutterMode.includes("both-edges");
+      const gutter = bothEdges ? Math.max(0, (log.offsetWidth - log.clientWidth) / 2) : 0;
       panel.style.setProperty("--agent-chat-gutter", `${gutter}px`);
     };
     write();

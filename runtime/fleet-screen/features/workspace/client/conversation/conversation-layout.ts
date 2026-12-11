@@ -10,14 +10,19 @@ import { COLUMN_SPLIT_DIVIDER_PX } from "../../../../core/client/src/chrome/pane
 export const CONTEXT_RAIL_CHIP_WIDTH_PX = 58;
 /** 카드 레일 스크롤 상자 호버 고리 여유 패딩(CSS px, `--context-rail-pad`). */
 export const CONTEXT_RAIL_PAD_PX = 4;
-/** 카드 레일 우측 바깥 여백(CSS px, `--context-rail-end-gap`, 기본 `--space-3`). */
-export const CONTEXT_RAIL_END_GAP_PX = 12;
-/** 카드 레일 열 전체가 가로로 점유하는 고정 트랙 폭: 칩(58) + 좌측 호버 패드(4) + 우측 바깥 여백(12) = 74px. */
+/** 카드 레일 칩 우측 끝과 채팅 스크롤바 트랙 사이 여백(CSS px, `--context-rail-end-gap`, 기본 `--space-1`). */
+export const CONTEXT_RAIL_END_GAP_PX = 4;
+/** 대화 스크롤바 트랙 폭(CSS px, `theme.css` `::-webkit-scrollbar` width와 일치). */
+export const CONVERSATION_SCROLLBAR_WIDTH_PX = 10;
+/** 카드 레일 열 전체가 가로로 점유하는 고정 트랙 폭: 좌측 호버 패드(4) + 칩(58) + 레일↔스크롤바 여백(4) + 스크롤바(10) = 76px. */
 export const CONTEXT_RAIL_TRACK_PX =
-  CONTEXT_RAIL_CHIP_WIDTH_PX + CONTEXT_RAIL_PAD_PX + CONTEXT_RAIL_END_GAP_PX;
+  CONTEXT_RAIL_CHIP_WIDTH_PX +
+  CONTEXT_RAIL_PAD_PX +
+  CONTEXT_RAIL_END_GAP_PX +
+  CONVERSATION_SCROLLBAR_WIDTH_PX;
 
 /** 카드 레일 열을 제외한 채팅 본문 열의 최소 폭(CSS px). */
-export const CONVERSATION_CHAT_MIN_WIDTH_PX = 406;
+export const CONVERSATION_CHAT_MIN_WIDTH_PX = 404;
 /**
  * 가운데 대화 열(채팅 본문 + 우측 카드 레일) 최소 폭(CSS px).
  * 우측 인-패널(목표 패널)이나 도구 패널을 열어도 채팅 본문이 `CONVERSATION_CHAT_MIN_WIDTH_PX` 아래로

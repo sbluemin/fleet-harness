@@ -10,6 +10,7 @@
      ::-webkit-scrollbar width 10px과 한 벌이다. 마운트 뒤 chat-view가 로그의 실제 거터를
      재서 인라인으로 교정하므로, 겹침 스크롤바 환경에서는 0이 된다. */
   --agent-chat-gutter: 10px;
+  --agent-chat-inline-gutter: clamp(var(--space-4), calc(4 * var(--console-vw)), var(--space-8));
   position: absolute;
   inset: 0;
   display: flex;
@@ -68,8 +69,15 @@
      측정폭을 줄이는 대가가, 세로 여백만으로 이미 해소되는 겹침보다 크다.
      스크롤바 거터를 양쪽에 예약해 컬럼이 패널 가운데에 대칭으로 선다 — 한쪽에만 서면
      스크롤바 폭만큼 컬럼이 밀려 컴포저 프레임과 가장자리가 어긋난다. */
-  padding: var(--space-3) clamp(var(--space-4), calc(4 * var(--console-vw)), var(--space-8));
+  padding: var(--space-3) var(--agent-chat-inline-gutter);
   scrollbar-gutter: stable both-edges;
+}
+
+/* 데스크톱에서 카드 레일(2열)이 함께 서면 1:1 채팅·원장 스크롤바도 카드 레일 오른쪽에 세우고 본문 열은 1열 폭에 맞춘다. */
+:root:not([data-view-mode="mobile"]) .conversation-main:has(> .context-rail-overlay) .agent-chat-log {
+  scrollbar-gutter: stable;
+  margin-inline-end: calc(-1 * var(--conversation-rail-bleed, 0px));
+  padding-inline-end: calc(var(--agent-chat-inline-gutter) + var(--conversation-rail-inner, 0px));
 }
 
 /* 모든 로그 항목은 패널 전체 폭을 공유한다 — 에이전트 턴은 컬럼 전폭을 쓰고,
@@ -1603,7 +1611,7 @@
   flex: none;
   /* 좌우 여백은 로그 컬럼과 같은 값에 스크롤바 몫(--agent-chat-gutter)을 더한다 —
      그래야 답 컬럼과 입력창 프레임의 가장자리가 맞는다. */
-  padding: var(--space-2) calc(clamp(var(--space-4), calc(4 * var(--console-vw)), var(--space-8)) + var(--agent-chat-gutter)) var(--space-3);
+  padding: var(--space-2) calc(var(--agent-chat-inline-gutter) + var(--agent-chat-gutter)) var(--space-3);
 }
 
 .agent-chat-composer-frame {
@@ -2168,7 +2176,7 @@
   /* 가로 여백은 컴포저와 같은 식으로 로그 컬럼에 맞춘다 — 바닥 줄의 좌표·폭 버튼이 답 컬럼
      가장자리와 어긋나지 않게 한다. 폭 순환 프로브가 이 줄의 content box를 재므로 순환 판정도
      로그 컬럼과 같아진다. */
-  padding: var(--space-2) calc(clamp(var(--space-4), calc(4 * var(--console-vw)), var(--space-8)) + var(--agent-chat-gutter));
+  padding: var(--space-2) calc(var(--agent-chat-inline-gutter) + var(--agent-chat-gutter));
 }
 
 .agent-chat-member-tools {

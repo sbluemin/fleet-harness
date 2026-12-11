@@ -441,8 +441,8 @@
   flex-direction: column;
   overflow: hidden;
   --conversation-top-row: 0px;
-  --context-rail-end-gap: var(--space-2);
   --group-chat-gutter: var(--space-3);
+  --agent-chat-inline-gutter: var(--space-3);
 }
 
 .companion-conversation-dock-host {
