@@ -5258,6 +5258,8 @@ html[data-window-drag="true"] .the-world-root :is(
   position: relative;
   color: var(--text-primary);
   --conversation-overlay-top: 12px;
+  --group-chat-gutter: var(--space-3);
+  --agent-chat-inline-gutter: var(--space-3);
 }
 
 .the-world-real-chat-host > .objectives-commodore-conversation,
@@ -5277,7 +5279,6 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-real-chat-host .group-chat-log,
 .the-world-real-chat-host .agent-chat-log {
-  padding-inline: var(--space-3);
   padding-top: 14px;
 }
 

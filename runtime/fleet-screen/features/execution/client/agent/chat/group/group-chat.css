@@ -36,6 +36,15 @@
   scroll-padding-bottom: var(--m-dock-h, 0px);
 }
 
+/* 데스크톱에서 카드 레일(2열)이 함께 서면 스크롤 영역의 오른쪽 가장자리만 레일 바깥쪽(오른쪽 끝)으로 확장한다.
+   채팅 스크롤바는 카드 레일 오른쪽에 서고, 안쪽 말풍선 열은 1열 폭과 입력 독의 중심축에 그대로 맞춘다.
+   직계 자식(>) 선택으로 MissionDockSplit 내부 로그는 분할 칸 안에 그대로 둔다. */
+:root:not([data-view-mode="mobile"]) .conversation-main:has(> .context-rail-overlay) .group-chat > .group-chat-log {
+  scrollbar-gutter: stable;
+  margin-inline-end: calc(-1 * var(--conversation-rail-bleed, 0px));
+  padding-inline-end: calc(var(--group-chat-gutter, clamp(var(--space-4), 4cqi, 48px)) + var(--conversation-rail-inner, 0px));
+}
+
 .group-chat-column {
   display: flex;
   flex-direction: column;

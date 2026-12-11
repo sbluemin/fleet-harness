@@ -8,11 +8,29 @@
 
 .conversation-main {
   --context-rail-chip-width: 58px;
+  --context-rail-pad: 4px;
+  --context-rail-end-gap: var(--space-1);
+  --conversation-scrollbar-width: 10px;
+  --conversation-rail-inner: 0px;
+  --conversation-rail-bleed: 0px;
   position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
+  overflow: hidden;
+}
+
+/* 데스크톱에서 카드 레일(2열)이 마운트된 경우 단일 레일 트랙 폭을 내려준다.
+   --conversation-rail-inner: 스크롤바를 뺀 레일 안쪽 폭(로그 우측 패딩 보정).
+   --conversation-rail-bleed: 스크롤바까지 포함한 레일 열 전체 폭(로그 우측 확장). */
+:root:not([data-view-mode="mobile"]) .conversation-main:has(> .context-rail-overlay) {
+  --conversation-rail-inner: calc(
+    var(--context-rail-chip-width) + var(--context-rail-pad) + var(--context-rail-end-gap)
+  );
+  --conversation-rail-bleed: calc(
+    var(--conversation-rail-inner) + var(--conversation-scrollbar-width)
+  );
 }
 
 /* 1열(채팅·대화 본문) — 카드 레일(2열)과 나란한 플렉스 형제다. 레일을 제외한 남은 폭을 쓰고 레일과 겹치지 않는다. */
@@ -23,19 +41,18 @@
 }
 
 /* 2열(우측 카드 레일) — 대화 위 절대배치가 아니라 채팅 본문 오른쪽의 독립 세로 열이다.
-   상단은 셸 띠(--context-rail-top / --conversation-top-row) 아래 8px, 오른쪽은 --context-rail-end-gap(기본 12px),
-   하단은 바닥 12px까지 전체 높이를 쓰며 입력 독 높이(--conversation-dock-height)와 무관하다.
+   상단은 셸 띠(--context-rail-top / --conversation-top-row) 아래 8px, 오른쪽은 스크롤바 트랙(--conversation-scrollbar-width)과
+   칩↔스크롤바 간격(--context-rail-end-gap)을 남기고, 하단은 바닥 12px까지 전체 높이를 쓰며 입력 독 높이(--conversation-dock-height)와 무관하다.
    칩 줄만 이 높이 안에서 스크롤하고, 말풍선·상세 카드는 스크롤 상자 밖에 둔다. 4px 안쪽 여백은 hover 고리(3px)가
    스크롤 상자에 잘리지 않게 한 것이고, 상·우·하 margin을 그만큼 당겨 칩의 보이는 자리를 정확히 지킨다. */
 .context-rail-overlay {
-  --context-rail-pad: 4px;
   position: relative;
   z-index: 4;
   flex: none;
   align-self: stretch;
   margin:
     calc(var(--context-rail-top, var(--conversation-top-row, 52px)) + var(--space-2) - var(--context-rail-pad))
-    calc(var(--context-rail-end-gap, var(--space-3)) - var(--context-rail-pad))
+    calc(var(--context-rail-end-gap) + var(--conversation-scrollbar-width) - var(--context-rail-pad))
     calc(var(--space-3) - var(--context-rail-pad))
     0;
   width: calc(var(--context-rail-chip-width) + 2 * var(--context-rail-pad));

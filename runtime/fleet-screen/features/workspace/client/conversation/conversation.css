@@ -848,7 +848,9 @@ html[data-window-drag="true"] .conversation-profile-popover {
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  /* 바깥 경계 클리핑은 .conversation-main 이 맡는다 — 채팅 스크롤 컨테이너가 레일 열 바깥쪽(우측 끝)까지
+     스크롤바 트랙을 뻗을 수 있게 여기서는 가로를 자르지 않는다. */
+  overflow: visible;
   box-sizing: border-box;
   background: var(--conversation-surface);
 }
