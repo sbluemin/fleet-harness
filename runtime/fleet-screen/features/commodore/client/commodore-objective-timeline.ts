@@ -71,6 +71,34 @@ interface MutableObjectiveBucket {
 
 const PANEL_TIME_GAP_MS = 2 * 60_000;
 
+/** 목표 생성·단순 메타 수정은 패널 안 읽음 점(•)을 켜지 않는다(타임라인 흐름 카드에는 유지). */
+const PASSIVE_UNREAD_ACTIONS: ReadonlySet<string> = new Set([
+  "add",
+  "edit",
+  "edit_title",
+  "edit_brief",
+  "edit_due",
+]);
+
+function formatMainRefExcerpt(
+  text: string,
+  plainRefs: readonly { readonly id: string; readonly label: string }[],
+  selfObjectiveId: string,
+): string {
+  const pieces = text.split(CONVERSATION_REFERENCE_MARK);
+  let stripped = "";
+  for (let i = 0; i < pieces.length; i += 1) {
+    stripped += pieces[i] ?? "";
+    if (i < plainRefs.length) {
+      const ref = plainRefs[i]!;
+      if (ref.id !== selfObjectiveId) stripped += `@${ref.label}`;
+    }
+  }
+  const normalized = stripped.replace(/\s+/g, " ").trim()
+    || referencePlainText(text, plainRefs).replace(/\s+/g, " ").trim();
+  return normalized.length > 72 ? `${normalized.slice(0, 71)}…` : normalized;
+}
+
 function resolveObjectiveTitle(t: T, index: CommodoreObjectiveIndex, objectiveId: string): string {
   const resolved = objectiveTarget(t, index, objectiveId, undefined);
   return resolved.label || objectiveId;
@@ -163,9 +191,8 @@ export function projectCommodoreObjectiveSplit(input: {
             label: ref.title,
           })),
         ];
-        const cleanText = referencePlainText(entry.text, plainRefs).replace(/\s+/g, " ").trim();
-        const excerpt = cleanText.length > 72 ? `${cleanText.slice(0, 71)}…` : cleanText;
         for (const refId of refIds) {
+          const excerpt = formatMainRefExcerpt(entry.text, plainRefs, refId);
           const bucket = bucketOf(refId);
           bucket.items.push({ kind: "main-ref", id: `ref:${entry.seq}:${refId}`, seq: entry.seq, at: entry.at, excerpt });
         }
@@ -188,7 +215,9 @@ export function projectCommodoreObjectiveSplit(input: {
         if (boardAction) {
           const bucket = bucketOf(entry.objectiveId);
           bucket.boardActions.push(boardAction);
-          bucket.latestActivityAt = Math.max(bucket.latestActivityAt, entry.at);
+          if (!PASSIVE_UNREAD_ACTIONS.has(entry.action)) {
+            bucket.latestActivityAt = Math.max(bucket.latestActivityAt, entry.at);
+          }
         }
         continue;
       }

@@ -385,10 +385,11 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
     onContextMenu(item, event.currentTarget.getBoundingClientRect(), event.currentTarget, true);
   };
   // 목표 줄은 세션 유무와 무관하게 그 대화로 간다. 목표가 아닌 사령관 질문만 기존 질문 카드를 연다.
-  const open = () => {
+  const open = (event?: MouseEvent<HTMLButtonElement>) => {
     const objectiveId = commanderObjectiveId(layout.cluster);
     if (objectiveId === null) { layout.cluster.open?.(); return; }
-    returnFocus()?.focus({ preventScroll: true });
+    const fromPointer = (event?.detail ?? 0) > 0;
+    returnFocus()?.focus({ preventScroll: true, ...(fromPointer ? { focusVisible: false } : {}) });
     onFocus(objectiveId, rowRef.current ?? undefined);
   };
   // 제목 글자 위 더블클릭은 이름 변경이다 — 제목 칸은 줄 폭으로 늘어나 있으므로 글자 자리로 판정한다. 이름 변경이면 dblclick 이
