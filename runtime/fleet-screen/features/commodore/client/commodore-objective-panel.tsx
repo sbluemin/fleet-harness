@@ -266,17 +266,6 @@ export function CommodoreObjectivePanel({
     return () => { document.removeEventListener("keydown", onKeyDown); };
   }, [visible, isDrawerViewport, commodoreId]);
 
-  // 펼쳐진 목표에 새 자문·보드 동작 흐름이 오면 즉시 읽음 처리
-  const expandedId = panelState.expandedObjectiveId;
-  const expandedTimeline = expandedId ? split.byObjective.get(expandedId) : undefined;
-  useEffect(() => {
-    if (!visible || !expandedId || !expandedTimeline) return;
-    const watermark = panelState.readWatermarks.get(expandedId) ?? 0;
-    if (expandedTimeline.latestActivityAt > watermark) {
-      markObjectiveRead(commodoreId, expandedId, expandedTimeline.latestActivityAt);
-    }
-  }, [visible, commodoreId, expandedId, expandedTimeline, panelState.readWatermarks]);
-
   const { open, active, fresh, completed } = useMemo(() => groupObjectiveCardRows(sorted), [sorted]);
   const totalCount = open.length + completed.length;
   const searchActive = query.trim().length > 0;
@@ -298,12 +287,43 @@ export function CommodoreObjectivePanel({
   const visibleCount = visibleActive.length + visibleFresh.length + visibleCompleted.length;
 
   const userCollapsed = collapsedByCommodore[commodoreId];
+  const notStartedOpen = searchActive
+    ? !(searchSectionOverrides["not-started"] ?? false)
+    : !(userCollapsed?.["not-started"] ?? false);
+  const completedOpen = searchActive
+    ? !(searchSectionOverrides.completed ?? false)
+    : !(userCollapsed?.completed ?? false);
   const isSectionOpen = (section: PanelSectionKey): boolean => (
-    searchActive
-      ? !(searchSectionOverrides[section] ?? false)
-      : !(userCollapsed?.[section] ?? false)
+    section === "not-started" ? notStartedOpen : completedOpen
   );
+
+  // 펼쳐진 목표가 실제로 화면에 보일 때만 새 자문·보드 동작 흐름을 즉시 읽음 처리한다.
+  const expandedId = panelState.expandedObjectiveId;
+  const expandedTimeline = expandedId ? split.byObjective.get(expandedId) : undefined;
+  const expandedRowVisible = useMemo(() => {
+    if (!expandedId) return false;
+    const matchesExpanded = (item: SideBarRowItem) => commanderObjectiveId(item.layout.cluster) === expandedId;
+    return visibleActive.some(matchesExpanded)
+      || (notStartedOpen && visibleFresh.some(matchesExpanded))
+      || (completedOpen && visibleCompleted.some(matchesExpanded));
+  }, [expandedId, visibleActive, visibleFresh, visibleCompleted, notStartedOpen, completedOpen]);
+
+  useEffect(() => {
+    if (!visible || !expandedId || !expandedTimeline || !expandedRowVisible) return;
+    const watermark = panelState.readWatermarks.get(expandedId) ?? 0;
+    if (expandedTimeline.latestActivityAt > watermark) {
+      markObjectiveRead(commodoreId, expandedId, expandedTimeline.latestActivityAt);
+    }
+  }, [visible, commodoreId, expandedId, expandedTimeline, expandedRowVisible, panelState.readWatermarks]);
+
   const handleToggleSection = useCallback((section: PanelSectionKey) => {
+    const currentlyOpen = section === "not-started" ? notStartedOpen : completedOpen;
+    if (currentlyOpen && expandedId !== null) {
+      const sectionRows = section === "not-started" ? fresh : completed;
+      if (sectionRows.some((item) => commanderObjectiveId(item.layout.cluster) === expandedId)) {
+        setExpandedObjective(commodoreId, null);
+      }
+    }
     if (searchActive) {
       setSearchSectionOverrides((prev) => ({
         ...prev,
@@ -321,7 +341,7 @@ export function CommodoreObjectivePanel({
         },
       };
     });
-  }, [commodoreId, searchActive]);
+  }, [commodoreId, searchActive, notStartedOpen, completedOpen, expandedId, fresh, completed]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
     if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
