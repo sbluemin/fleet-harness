@@ -28,7 +28,12 @@ export interface CommodoreBoardObjective {
   readonly awaitingHandoff: boolean;
   /** 사람에게 넘겨 지금 사람이 답할 항목. 완료한 목표의 후속도 포함한다. 오래 기다린 순은 화면이 `at`으로 정한다. */
   readonly inboxHolds: readonly CommodoreInboxHold[];
-  readonly missions: readonly { readonly done: unknown }[];
+  readonly missions: readonly {
+    readonly id?: string;
+    readonly title?: string;
+    readonly text?: string;
+    readonly done: unknown;
+  }[];
   readonly running: boolean;
   readonly waiting: boolean;
   /** 사령관 채팅의 인라인 목표 흐름 인스펙터가 `add`·`plan` 단계 상세로 읽는 브리핑·구상 요청 문구. */

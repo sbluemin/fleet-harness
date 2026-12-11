@@ -47,6 +47,9 @@ export const OBJECTIVE_PANEL_SPLIT_CHROME_PX = CONVERSATION_SIDE_PANEL_SPLIT_CHR
 export const OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX =
   conversationSidePanelDockMinStagePx(OBJECTIVE_PANEL_MIN_WIDTH_PX);
 
+/** 중간 뷰포트 구간에서 기본 패널 폭을 탄력 축소하기 시작하는 대화 스테이지 폭(CSS px). */
+export const OBJECTIVE_PANEL_RESPONSIVE_STAGE_PX = 1120;
+
 export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
   storageKey: OBJECTIVE_PANEL_WIDTH_KEY,
   defaultWidthPx: DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
@@ -55,6 +58,21 @@ export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
   leadingMinWidthPx: OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
   chromeWidthPx: OBJECTIVE_PANEL_SPLIT_CHROME_PX,
 };
+
+/**
+ * 사용자가 수동 리사이즈 폭을 저장하지 않았을 때 대화 스테이지 폭에 맞춰 기본 패널 폭을 정한다.
+ * 넓은 창(스테이지 >= 1120px)은 380px 기본값을 유지하고, 1120px 미만 중간 구간에서는
+ * 스테이지의 31%(최소 320px)로 탄력 축소해 메인 채팅 열의 호흡을 지킨다.
+ */
+export function responsiveObjectivePanelDefaultWidth(stageWidth: number): number {
+  if (!Number.isFinite(stageWidth) || stageWidth <= 0 || stageWidth >= OBJECTIVE_PANEL_RESPONSIVE_STAGE_PX) {
+    return DEFAULT_OBJECTIVE_PANEL_WIDTH_PX;
+  }
+  return Math.max(
+    OBJECTIVE_PANEL_MIN_WIDTH_PX,
+    Math.min(DEFAULT_OBJECTIVE_PANEL_WIDTH_PX, Math.round(stageWidth * 0.31)),
+  );
+}
 
 function sidebarCompactReclaimPx(
   areaWidth: number,

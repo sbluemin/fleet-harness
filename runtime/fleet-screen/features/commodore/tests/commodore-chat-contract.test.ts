@@ -14,6 +14,7 @@ import {
   hasObjectiveUnread,
   projectCommodoreObjectiveSplit,
 } from "../client/commodore-objective-timeline.js";
+import { responsiveObjectivePanelDefaultWidth } from "../client/commodore-objective-panel-store.js";
 import { getT } from "../client/i18n/index.js";
 import { buildDispatchTimeline } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
 
@@ -717,10 +718,38 @@ describe("commodore objective panel visibility split (main chat vs objective pan
     expect(hasObjectiveUnread(o1, 2_100, false)).toBe(true);
     expect(hasObjectiveUnread(o1, 2_600, false)).toBe(false);
 
-    // main-ref만 있는 목표는 안 읽음 기준 시각이 0이라 안 읽음 점을 만들지 않는다.
+    // main-ref만 있는 목표는 안 읽음 기준 시각이 0이라 안 읽음 점을 만들지 않으며, 자기 @제목 접두어는 생략한다.
     const o2 = split.byObjective.get("o2")!;
-    expect(o2.items.map((item) => item.kind)).toEqual(["main-ref"]);
+    expect(o2.items).toEqual([
+      { kind: "main-ref", id: "ref:2:o2", seq: 2, at: 2_200, excerpt: "확인만 부탁해" },
+    ]);
     expect(o2.latestActivityAt).toBe(0);
     expect(hasObjectiveUnread(o2, 0, false)).toBe(false);
+
+    // 단순 생성(add)·메타 수정(edit)은 흐름 카드에는 남기되 안 읽음 기준 시각을 올리지 않는다.
+    const passiveSplit = projectCommodoreObjectiveSplit({
+      t,
+      commodoreId: "c1",
+      entries: [
+        { seq: 1, at: 3_000, kind: "tool", name: "objective_run", ok: true, action: "add", objectiveId: "o2", title: "문서 역링크 점검" },
+        { seq: 2, at: 3_100, kind: "tool", name: "objective_manage", ok: true, action: "edit", objectiveId: "o2", title: "문서 역링크 점검" },
+        { seq: 3, at: 3_200, kind: "message", text: "\uFFFC 그리고 \uFFFC 같이 확인해 줘", references: [{ id: "o2", title: "문서 역링크 점검" }, { id: "o1", title: "결제 재시도 정책 정리" }] },
+      ],
+      live: [],
+      objectives,
+      name: "도리",
+    });
+    const o2Passive = passiveSplit.byObjective.get("o2")!;
+    expect(o2Passive.boardActions).toHaveLength(2);
+    expect(o2Passive.latestActivityAt).toBe(0);
+    expect(hasObjectiveUnread(o2Passive, 0, false)).toBe(false);
+    expect(o2Passive.items).toEqual([
+      { kind: "main-ref", id: "ref:3:o2", seq: 3, at: 3_200, excerpt: "그리고 @결제 재시도 정책 정리 같이 확인해 줘" },
+    ]);
+
+    // 중간 뷰포트(스테이지 < 1120px)에서는 수동 저장 폭이 없을 때 기본 패널 폭이 탄력 축소된다.
+    expect(responsiveObjectivePanelDefaultWidth(1_160)).toBe(380);
+    expect(responsiveObjectivePanelDefaultWidth(1_048)).toBe(325);
+    expect(responsiveObjectivePanelDefaultWidth(900)).toBe(320);
   });
 });

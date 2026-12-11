@@ -4047,6 +4047,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 .side-bar-cluster-row-main:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 
 .side-bar-cluster-row-title {

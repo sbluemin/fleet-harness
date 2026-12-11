@@ -347,17 +347,18 @@
 /* 이전 기록 읽기 — 칼럼 맨 위 가운데 글자 단추. */
 .group-chat-older { align-self: center; }
 .group-chat-older:disabled { color: var(--text-tertiary); cursor: default; }
-/* 다른 표면에서 가리킨 줄 — 위치를 말하는 brass 가 잠깐 둘레에 섰다 물러난다(말풍선이면 말풍선이, 가운데 줄이면 줄이). */
+/* 다른 표면에서 가리킨 줄 — 위치를 말하는 링이 잠깐 뚜렷하게 섰다 물러난다(말풍선이면 말풍선이, 가운데 줄이면 줄이). */
 :is(.group-chat-human, .group-chat-agent, .group-chat-commodore).is-revealed .group-chat-bubble,
-.group-chat-line.is-revealed { animation: group-chat-reveal 1.4s ease-out; }
+.group-chat-line.is-revealed { animation: group-chat-reveal 1.5s ease-out; }
 .group-chat-line.is-revealed { border-radius: var(--radius-md); }
 @keyframes group-chat-reveal {
-  0% { box-shadow: 0 0 0 6px color-mix(in oklch, var(--brass) 22%, transparent); }
-  100% { box-shadow: 0 0 0 6px transparent; }
+  0% { box-shadow: 0 0 0 2px var(--aurora), 0 0 0 7px color-mix(in oklch, var(--aurora) 28%, transparent); }
+  25% { box-shadow: 0 0 0 2px var(--aurora), 0 0 0 7px color-mix(in oklch, var(--aurora) 24%, transparent); }
+  100% { box-shadow: 0 0 0 2px transparent, 0 0 0 7px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.group-chat-human, .group-chat-agent, .group-chat-commodore).is-revealed .group-chat-bubble,
-  .group-chat-line.is-revealed { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--brass) 40%, transparent); }
+  .group-chat-line.is-revealed { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--aurora) 65%, transparent); }
 }
 .group-chat-line-status.is-failed { color: var(--coral-ink); }
 .group-chat-line-time { flex: none; margin-left: var(--space-1); font-variant-numeric: tabular-nums; }

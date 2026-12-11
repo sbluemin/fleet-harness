@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
@@ -13,6 +13,8 @@ import { ConversationCommodoreContext, SpeakerMark, SpeakerName } from "../../ex
 import { OpenUIPluginBoundary } from "../../execution/client/agent/openui-boundary.js";
 import { StreamedMarkdown } from "../../execution/client/agent/streamed-markdown.js";
 import type { ConversationSpeaker } from "../../execution/shared/conversation/types.js";
+import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
+import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { useCommanderRows } from "../../workspace/client/commander-tab/commander-rows.js";
 import { groupObjectiveCardRows } from "../../workspace/client/commander-tab/commander-sort.js";
 import { commanderObjectiveId } from "../../workspace/client/objective-clusters.js";
@@ -34,7 +36,9 @@ import {
   OBJECTIVE_PANEL_MIN_WIDTH_PX,
   OBJECTIVE_PANEL_SPLIT_CHROME_PX,
   OBJECTIVE_PANEL_WIDTH_SPEC,
+  responsiveObjectivePanelDefaultWidth,
   setExpandedObjective,
+  setObjectivePanelOpen,
   useObjectivePanelDrawerMode,
   useObjectivePanelState,
 } from "./commodore-objective-panel-store.js";
@@ -50,7 +54,7 @@ import { getT } from "./i18n/index.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import "./commodore-objective-panel.css";
 
-type PanelFilter = "all" | "active";
+type PanelFilter = "all" | "active" | "waiting";
 
 export {
   OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
@@ -96,6 +100,35 @@ const SendGlyph = () => (
     <path d="M8 12.5V3.5M4.2 7.2 8 3.4l3.8 3.8" />
   </svg>
 );
+
+const CloseGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+    <path d="M4.2 4.2 11.8 11.8M11.8 4.2 4.2 11.8" />
+  </svg>
+);
+
+const ChevronGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m6 4.2 4 3.8-4 3.8" />
+  </svg>
+);
+
+const OpenExternalGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6 4h6v6M12 4 4.5 11.5" />
+  </svg>
+);
+
+const JumpDownGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 3.5v9M4.4 9 8 12.6 11.6 9" />
+  </svg>
+);
+
+function isWaitingRow(item: SideBarRowItem): boolean {
+  if (item.row.glyph === "done") return false;
+  return item.row.glyph === "review" || item.row.personTurnAt !== undefined;
+}
 
 type RenderedTimelineEntry =
   | { readonly kind: "item"; readonly item: ObjectivePanelTimelineItem }
@@ -171,10 +204,21 @@ export function CommodoreObjectivePanel({
     () => board.objectives.filter((objective) => objective.removed === null),
     [board.objectives],
   );
+  const goalById = useMemo(
+    () => new Map(allGoals.map((goal) => [goal.id, goal] as const)),
+    [allGoals],
+  );
   const hasActiveSession = hasActiveCommanderSession(allGoals);
   const visible = desktop && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
+  const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(stageWidth);
+  const widthSpec = useMemo(
+    () => (responsiveDefaultWidth === OBJECTIVE_PANEL_WIDTH_SPEC.defaultWidthPx
+      ? OBJECTIVE_PANEL_WIDTH_SPEC
+      : { ...OBJECTIVE_PANEL_WIDTH_SPEC, defaultWidthPx: responsiveDefaultWidth }),
+    [responsiveDefaultWidth],
+  );
   const widthSplit = useColumnSplitWidth({
-    spec: OBJECTIVE_PANEL_WIDTH_SPEC,
+    spec: widthSpec,
     widthStorage,
     containerWidth: stageWidth > 0 ? stageWidth : undefined,
     active: visible && !isDrawerViewport,
@@ -222,6 +266,7 @@ export function CommodoreObjectivePanel({
   }, [visible, commodoreId, expandedId, expandedTimeline, panelState.readWatermarks]);
 
   const { open, completed } = useMemo(() => groupObjectiveCardRows(sorted), [sorted]);
+  const totalCount = open.length + completed.length;
 
   const matchesFilter = useCallback((item: SideBarRowItem): boolean => {
     const trimmed = query.trim().toLowerCase();
@@ -229,12 +274,24 @@ export function CommodoreObjectivePanel({
       return false;
     }
     if (filter === "all") return true;
+    if (filter === "waiting") return isWaitingRow(item);
     const isDone = item.row.glyph === "done";
     return !isDone && (item.row.glyph !== "fresh" || item.row.personTurnAt !== undefined);
   }, [query, filter]);
 
   const visibleOpen = useMemo(() => open.filter(matchesFilter), [open, matchesFilter]);
   const visibleCompleted = useMemo(() => completed.filter(matchesFilter), [completed, matchesFilter]);
+  const visibleCount = visibleOpen.length + visibleCompleted.length;
+
+  const handleOpenObjective = useCallback((objectiveId: string) => {
+    if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+    openCommanderConversation(commodoreId, objectiveId);
+  }, [commodoreId, isDrawerViewport]);
+
+  const handleClosePanel = useCallback(() => {
+    if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+    else setObjectivePanelOpen(commodoreId, false, false);
+  }, [commodoreId, isDrawerViewport]);
 
   const handleOpenBoardRecord = useCallback((request: BoardActionRecordRequest) => {
     if (request.objectiveId.startsWith("commodore:")) {
@@ -291,19 +348,51 @@ export function CommodoreObjectivePanel({
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
     const key = objectiveId ?? item.layout.cluster.id;
+    const goal = objectiveId ? goalById.get(objectiveId) : undefined;
     const timeline = objectiveId ? split.byObjective.get(objectiveId) : undefined;
     const isDone = item.row.glyph === "done";
     const watermark = objectiveId ? (panelState.readWatermarks.get(objectiveId) ?? 0) : 0;
     const unread = hasObjectiveUnread(timeline, watermark, isDone);
     const isExpanded = objectiveId !== null && panelState.expandedObjectiveId === objectiveId;
 
-    const trailingMark = unread ? (
-      <span
-        className="commodore-objective-panel-unread-dot"
-        title={t("commodore.panel.unreadUpdateAria")}
-        aria-label={t("commodore.panel.unreadUpdateAria")}
-      />
+    const rowOpenGlyph = objectiveId !== null ? (
+      <span className="commodore-objective-panel-row-glyphs">
+        <button
+          type="button"
+          className="commodore-objective-panel-row-open"
+          aria-label={t("commodore.panel.openObjectiveAria", { title: item.layout.cluster.title })}
+          title={t("commodore.panel.openObjective")}
+          onClick={(event) => {
+            event.stopPropagation();
+            handleOpenObjective(objectiveId);
+          }}
+        >
+          <OpenExternalGlyph />
+        </button>
+      </span>
     ) : undefined;
+
+    const trailingMark = (
+      <span className="commodore-objective-panel-row-trail">
+        <span className="commodore-objective-panel-unread-slot" aria-hidden={!unread || undefined}>
+          {unread ? (
+            <span
+              className="commodore-objective-panel-unread-dot"
+              title={t("commodore.panel.unreadUpdateAria")}
+              aria-label={t("commodore.panel.unreadUpdateAria")}
+            />
+          ) : null}
+        </span>
+        {objectiveId !== null ? (
+          <span
+            className={`commodore-objective-panel-chevron${isExpanded ? " is-open" : ""}`}
+            aria-hidden="true"
+          >
+            <ChevronGlyph />
+          </span>
+        ) : null}
+      </span>
+    );
 
     return (
       <div
@@ -321,6 +410,7 @@ export function CommodoreObjectivePanel({
             selected={false}
             compactObjective={objectiveId !== null}
             expanded={objectiveId !== null ? isExpanded : undefined}
+            rowGlyphs={rowOpenGlyph}
             trailing={trailingMark}
             onFocus={(id) => { handleToggleRow(id); }}
             onContextMenu={(row, anchor, returnFocus, focusFirst) => openCommanderRowMenu({ item: row, anchor, returnFocus, focusFirst })}
@@ -332,10 +422,14 @@ export function CommodoreObjectivePanel({
               commodoreId={commodoreId}
               commodoreName={name}
               objectiveId={objectiveId}
+              objective={goal}
+              rowItem={item}
+              open={isExpanded}
               language={language}
               t={t}
               timeline={timeline}
               references={references}
+              onOpenObjective={() => handleOpenObjective(objectiveId)}
               onOpenBoardRecord={handleOpenBoardRecord}
               onOpenUISend={sendOpenUI}
               onOpenUIDraft={draftOpenUI}
@@ -354,6 +448,13 @@ export function CommodoreObjectivePanel({
 
   const hasAnyRows = open.length > 0 || completed.length > 0;
   const hasVisibleRows = visibleOpen.length > 0 || visibleCompleted.length > 0;
+  const filterLabel = (option: PanelFilter) => (
+    option === "all"
+      ? t("commodore.panel.filterAll")
+      : option === "active"
+        ? t("commodore.panel.filterActive")
+        : t("commodore.panel.filterWaiting")
+  );
 
   const panelStyle: CSSProperties | undefined = isDrawerViewport
     ? (accent ?? undefined)
@@ -368,30 +469,44 @@ export function CommodoreObjectivePanel({
       data-drawer={isDrawerViewport ? "true" : undefined}
     >
       <div className="commodore-objective-panel-search-wrap">
-        <div className="commodore-objective-panel-search">
-          <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-          <input
-            type="search"
-            className="commodore-objective-panel-search-input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t("commodore.panel.searchPlaceholder")}
-            aria-label={t("commodore.panel.searchPlaceholder")}
-          />
+        <div className="commodore-objective-panel-top-row">
+          <div className="commodore-objective-panel-search">
+            <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
+            <input
+              type="search"
+              className="commodore-objective-panel-search-input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t("commodore.panel.searchPlaceholder")}
+              aria-label={t("commodore.panel.searchPlaceholder")}
+            />
+            <button
+              type="button"
+              className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
+              data-filter-active={filter !== "all" ? filter : undefined}
+              aria-label={t("commodore.panel.filterAria")}
+              aria-pressed={filterOpen || filter !== "all"}
+              title={t("commodore.panel.filterAria")}
+              onClick={() => setFilterOpen((current) => !current)}
+            >
+              <FilterGlyph />
+              {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
+            </button>
+          </div>
           <button
             type="button"
-            className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-            aria-label={t("commodore.panel.filterAria")}
-            aria-pressed={filterOpen || filter !== "all"}
-            title={t("commodore.panel.filterAria")}
-            onClick={() => setFilterOpen((current) => !current)}
+            className="commodore-objective-panel-close-btn"
+            data-objective-panel-close=""
+            aria-label={t("commodore.panel.closeToggle")}
+            title={t("commodore.panel.closeToggle")}
+            onClick={handleClosePanel}
           >
-            <FilterGlyph />
+            <CloseGlyph />
           </button>
         </div>
         {filterOpen ? (
           <div className="commodore-objective-panel-filters" role="group" aria-label={t("commodore.panel.filterAria")}>
-            {(["all", "active"] as const).map((option) => (
+            {(["all", "active", "waiting"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -399,9 +514,22 @@ export function CommodoreObjectivePanel({
                 aria-pressed={filter === option}
                 onClick={() => setFilter(option)}
               >
-                {option === "all" ? t("commodore.panel.filterAll") : t("commodore.panel.filterActive")}
+                {filterLabel(option)}
               </button>
             ))}
+          </div>
+        ) : filter !== "all" ? (
+          <div className="commodore-objective-panel-active-filter">
+            <button
+              type="button"
+              className="commodore-objective-panel-active-filter-chip"
+              data-active-filter-chip={filter}
+              aria-label={`${filterLabel(filter)} · ${t("commodore.panel.clearFilter")}`}
+              onClick={() => setFilter("all")}
+            >
+              <span>{t("commodore.panel.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: totalCount })}</span>
+              <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
+            </button>
           </div>
         ) : null}
       </div>
@@ -522,10 +650,14 @@ function ObjectiveExpandedBody({
   commodoreId,
   commodoreName,
   objectiveId,
+  objective,
+  rowItem,
+  open,
   language,
   t,
   timeline,
   references,
+  onOpenObjective,
   onOpenBoardRecord,
   onOpenUISend,
   onOpenUIDraft,
@@ -539,10 +671,14 @@ function ObjectiveExpandedBody({
   readonly commodoreId: string;
   readonly commodoreName: string;
   readonly objectiveId: string;
+  readonly objective: CommodoreBoardObjective | undefined;
+  readonly rowItem: SideBarRowItem;
+  readonly open: boolean;
   readonly language: "en" | "ko";
   readonly t: ReturnType<typeof getT>;
   readonly timeline: ObjectivePanelTimeline | undefined;
   readonly references: ReturnType<typeof useCommodoreReferenceHost>;
+  readonly onOpenObjective: () => void;
   readonly onOpenBoardRecord: (request: BoardActionRecordRequest) => void;
   readonly onOpenUISend: (text: string) => void;
   readonly onOpenUIDraft: (text: string) => void;
@@ -554,6 +690,10 @@ function ObjectiveExpandedBody({
   readonly error: string | null;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const [scrollEdge, setScrollEdge] = useState<{ readonly top: boolean; readonly bottom: boolean }>({ top: false, bottom: false });
   const commanderSpeaker = useMemo<ConversationSpeaker>(
     () => ({ kind: "commander", objectiveId, name: t("commodore.panel.consultCommander") }),
     [objectiveId, t],
@@ -573,11 +713,76 @@ function ObjectiveExpandedBody({
     [timeline?.items, flowGroups],
   );
 
-  // 새 자문·흐름 항목이 붙으면 펼친 타임라인 아래로 자연스럽게 따라간다.
-  useEffect(() => {
+  const syncScrollEdges = useCallback((el: HTMLDivElement) => {
+    const top = el.scrollTop > 4;
+    const bottom = el.scrollHeight - el.clientHeight - el.scrollTop > 4;
+    setScrollEdge((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }));
+  }, []);
+
+  const snapToBottom = useCallback((el: HTMLDivElement) => {
+    const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (Math.abs(el.scrollTop - targetTop) > 1) {
+      programmaticScrollRef.current = true;
+      el.scrollTop = targetTop;
+      requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    }
+    syncScrollEdges(el);
+  }, [syncScrollEdges]);
+
+  const handleScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [objectiveId, renderedEntries.length]);
+    if (!el) return;
+    if (!programmaticScrollRef.current) {
+      stickToBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 16;
+    }
+    syncScrollEdges(el);
+  }, [syncScrollEdges]);
+
+  const jumpToLatest = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = true;
+    snapToBottom(el);
+  }, [snapToBottom]);
+
+  // 펼침 직후·새 항목 추가·아코디언 전환·OpenUI/마크다운 레이아웃 완료 시 바닥 정렬을 유지한다.
+  useLayoutEffect(() => {
+    if (!open) return;
+    stickToBottomRef.current = true;
+    const el = scrollRef.current;
+    if (!el) return;
+    snapToBottom(el);
+    const frame = requestAnimationFrame(() => {
+      if (stickToBottomRef.current && scrollRef.current) snapToBottom(scrollRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [objectiveId, renderedEntries.length, open, snapToBottom]);
+
+  useEffect(() => {
+    if (!open) return;
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    if (!el || !content) return;
+    const adjust = () => {
+      if (el.clientHeight <= 0) return;
+      if (stickToBottomRef.current) snapToBottom(el);
+      else syncScrollEdges(el);
+    };
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(adjust);
+    resizeObserver?.observe(el);
+    resizeObserver?.observe(content);
+    const mutationObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver((records) => {
+      if (!records.some((record) => record.oldValue !== (record.target as Element).getAttribute("data-openui-state"))) return;
+      adjust();
+    });
+    mutationObserver?.observe(content, { subtree: true, attributes: true, attributeFilter: ["data-openui-state"], attributeOldValue: true });
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+    };
+  }, [open, objectiveId, snapToBottom, syncScrollEdges]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -587,137 +792,225 @@ function ObjectiveExpandedBody({
 
   const hasSendableDraft = draft.split(CONVERSATION_REFERENCE_MARK).join("").trim().length > 0;
   const commanderAvatar = renderObjectiveAvatar(commodoreId, objectiveId, 20);
+  const isDone = rowItem.row.glyph === "done" || objective?.done !== null && objective?.done !== undefined;
+  const isReview = !isDone && (rowItem.row.glyph === "review" || objective?.awaitingReview === true || (objective?.inboxHolds.length ?? 0) > 0);
+  const isFresh = !isDone && !isReview && (rowItem.row.glyph === "fresh" || objective?.commenced === false);
+  const statusLabel = isDone
+    ? t("commodore.panel.statusDone")
+    : isReview
+      ? t("commodore.panel.statusReview")
+      : isFresh
+        ? t("commodore.panel.statusFresh")
+        : t("commodore.panel.statusRunning");
+  const missionTotal = rowItem.row.progress?.total ?? objective?.missions.length ?? 0;
+  const missionDone = rowItem.row.progress?.done ?? objective?.missions.filter((m) => m.done !== null).length ?? 0;
+  const statusSummary = missionTotal > 0
+    ? `${statusLabel} · ${t("commodore.panel.missionsCount", { done: missionDone, total: missionTotal })}`
+    : statusLabel;
+  const activeHold = isReview ? (objective?.inboxHolds[0] ?? null) : null;
+  const hasDialogueItems = (timeline?.items ?? []).some((item) => item.kind === "consult" || item.kind === "main-ref");
+  const showPreConsultContext = !activeHold && (isFresh || !hasDialogueItems);
+  const briefSummary = showPreConsultContext ? (objective?.brief?.trim() || "") : "";
+  const previewMissions = showPreConsultContext
+    ? (objective?.missions ?? [])
+      .map((mission, idx) => ({
+        key: mission.id ?? `m-${idx}`,
+        label: (mission.title?.trim() || mission.text?.trim() || ""),
+        done: mission.done !== null && mission.done !== undefined,
+      }))
+      .filter((mission) => mission.label.length > 0)
+    : [];
+  const visibleMissions = previewMissions.slice(0, 3);
+  const remainingMissions = Math.max(0, previewMissions.length - visibleMissions.length);
 
   return (
     <div className="commodore-objective-panel-body" data-objective-panel-body={objectiveId}>
-      <div className="commodore-objective-panel-timeline" ref={scrollRef}>
-        <ChatReferenceContext.Provider value={references}>
-          {renderedEntries.length === 0 ? (
-            <p className="commodore-objective-panel-timeline-empty">{t("commodore.panel.emptyTimeline")}</p>
-          ) : null}
-          {renderedEntries.map((entry) => {
-            if (entry.kind === "flow") {
-              return (
-                <div key={entry.group.id} className="commodore-objective-panel-flow">
-                  <DispatchFlowBlock
-                    group={entry.group}
-                    language={language}
-                    onOpenRecord={onOpenBoardRecord}
-                    openLabel={t("commodore.trail.open")}
-                  />
-                </div>
-              );
-            }
-            const { item } = entry;
-            switch (item.kind) {
-              case "time":
-                return (
-                  <div key={item.id} className="commodore-objective-panel-time">
-                    <span className="commodore-objective-panel-time-line" aria-hidden="true" />
-                    <span>{formatPanelTime(item.at, language)}</span>
-                    <span className="commodore-objective-panel-time-line" aria-hidden="true" />
-                  </div>
-                );
-              case "main-ref":
-                return (
-                  <div key={item.id} className="commodore-objective-panel-mainref" data-objective-main-ref={item.seq}>
-                    <span>{t("commodore.panel.mainMention", { excerpt: item.excerpt })}</span>
-                    <button
-                      type="button"
-                      className="commodore-objective-panel-mainref-btn"
-                      onClick={() => revealCommodoreTurn(commodoreId, item.at)}
-                    >
-                      {t("commodore.panel.viewInMain")}
-                    </button>
-                  </div>
-                );
-              case "consult": {
-                if (item.role === "ask") {
+      <div className="commodore-objective-panel-context">
+        <div className="commodore-objective-panel-context-head">
+          <span className="commodore-objective-panel-context-meta">{statusSummary}</span>
+          <button
+            type="button"
+            className="commodore-objective-panel-open-link"
+            data-objective-panel-open={objectiveId}
+            onClick={onOpenObjective}
+          >
+            <span>{isReview ? t("commodore.panel.openReview") : t("commodore.panel.openObjective")}</span>
+            <OpenExternalGlyph />
+          </button>
+        </div>
+        {activeHold?.reason ? (
+          <p className="commodore-objective-panel-summary-note is-review" data-objective-summary="review">
+            {activeHold.reason}
+          </p>
+        ) : null}
+        {briefSummary ? (
+          <p className="commodore-objective-panel-summary-brief" data-objective-summary="brief">
+            {briefSummary}
+          </p>
+        ) : null}
+        {visibleMissions.length > 0 ? (
+          <ul className="commodore-objective-panel-mission-preview" data-objective-summary="missions">
+            {visibleMissions.map((mission) => (
+              <li key={mission.key} className={mission.done ? "is-done" : undefined}>
+                <span className="commodore-objective-panel-mission-mark" aria-hidden="true">{mission.done ? "✓" : "○"}</span>
+                <span className="commodore-objective-panel-mission-label">{mission.label}</span>
+              </li>
+            ))}
+            {remainingMissions > 0 ? (
+              <li className="commodore-objective-panel-mission-more">
+                {t("commodore.panel.moreMissions", { n: remainingMissions })}
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+      </div>
+      <div
+        className="commodore-objective-panel-timeline-wrap"
+        data-scroll-top={scrollEdge.top ? "true" : undefined}
+        data-scroll-bottom={scrollEdge.bottom ? "true" : undefined}
+      >
+        <div className="commodore-objective-panel-timeline" ref={scrollRef} onScroll={handleScroll}>
+          <div className="commodore-objective-panel-timeline-content" ref={contentRef}>
+            <ChatReferenceContext.Provider value={references}>
+              {renderedEntries.length === 0 ? (
+                <p className="commodore-objective-panel-timeline-empty">{t("commodore.panel.emptyTimeline")}</p>
+              ) : null}
+              {renderedEntries.map((entry) => {
+                if (entry.kind === "flow") {
                   return (
-                    <article
-                      key={item.id}
-                      className="commodore-objective-panel-consult is-ask"
-                      data-consult-role="ask"
-                      data-consult-speaker="commander"
-                    >
-                      <header className="commodore-objective-panel-consult-head">
-                        <span className="commodore-objective-panel-consult-avatar" aria-hidden="true">
-                          {commanderAvatar ?? <SpeakerMark speaker={commanderSpeaker} size="sm" />}
-                        </span>
-                        <SpeakerName speaker={commanderSpeaker} avatarTone className="commodore-objective-panel-consult-name" />
-                        <span className="commodore-objective-panel-consult-role">{t("commodore.panel.consultAskTag")}</span>
-                        <time className="commodore-objective-panel-consult-time">{formatPanelTime(item.at, language)}</time>
-                      </header>
-                      <div className="commodore-objective-panel-consult-bubble">
-                        <StreamedMarkdown
-                          text={item.text}
-                          streaming={false}
-                          className="markdown-body commodore-objective-panel-md"
-                          language={language}
-                          openui
-                          siteLinks
-                          onOpenUISend={onOpenUISend}
-                          onOpenUIDraft={onOpenUIDraft}
-                        />
-                      </div>
-                    </article>
-                  );
-                }
-                if (item.noAdvice) {
-                  return (
-                    <article
-                      key={item.id}
-                      className="commodore-objective-panel-consult is-reply is-no-advice"
-                      data-consult-role="reply"
-                      data-consult-speaker="commodore"
-                      data-consult-no-advice="true"
-                    >
-                      <header className="commodore-objective-panel-consult-head">
-                        <time className="commodore-objective-panel-consult-time">{formatPanelTime(item.at, language)}</time>
-                        <SpeakerName speaker={commodoreSpeaker} avatarTone className="commodore-objective-panel-consult-name" />
-                        <span className="commodore-objective-panel-consult-avatar" aria-hidden="true">
-                          <CommodoreAvatar commodoreId={commodoreId} state="idle" size={20} label="" decorative />
-                        </span>
-                      </header>
-                      <p className="commodore-objective-panel-consult-noadvice">
-                        {t("commodore.panel.consultNoAdvice")}
-                      </p>
-                    </article>
-                  );
-                }
-                return (
-                  <article
-                    key={item.id}
-                    className="commodore-objective-panel-consult is-reply"
-                    data-consult-role="reply"
-                    data-consult-speaker="commodore"
-                  >
-                    <header className="commodore-objective-panel-consult-head">
-                      <time className="commodore-objective-panel-consult-time">{formatPanelTime(item.at, language)}</time>
-                      <span className="commodore-objective-panel-consult-role">{t("commodore.panel.consultReplyTag")}</span>
-                      <SpeakerName speaker={commodoreSpeaker} avatarTone className="commodore-objective-panel-consult-name" />
-                      <span className="commodore-objective-panel-consult-avatar" aria-hidden="true">
-                        <CommodoreAvatar commodoreId={commodoreId} state="idle" size={20} label="" decorative />
-                      </span>
-                    </header>
-                    <div className="commodore-objective-panel-consult-bubble">
-                      <StreamedMarkdown
-                        text={item.text}
-                        streaming={false}
-                        className="markdown-body commodore-objective-panel-md"
+                    <div key={entry.group.id} className="commodore-objective-panel-flow">
+                      <DispatchFlowBlock
+                        group={entry.group}
                         language={language}
-                        openui
-                        siteLinks
-                        onOpenUISend={onOpenUISend}
-                        onOpenUIDraft={onOpenUIDraft}
+                        onOpenRecord={onOpenBoardRecord}
+                        openLabel={t("commodore.trail.open")}
                       />
                     </div>
-                  </article>
-                );
-              }
-            }
-          })}
-        </ChatReferenceContext.Provider>
+                  );
+                }
+                const { item } = entry;
+                switch (item.kind) {
+                  case "time":
+                    return (
+                      <div key={item.id} className="commodore-objective-panel-time">
+                        <span className="commodore-objective-panel-time-line" aria-hidden="true" />
+                        <span>{formatPanelTime(item.at, language)}</span>
+                        <span className="commodore-objective-panel-time-line" aria-hidden="true" />
+                      </div>
+                    );
+                  case "main-ref":
+                    return (
+                      <div key={item.id} className="commodore-objective-panel-mainref" data-objective-main-ref={item.seq}>
+                        <span>{t("commodore.panel.mainMention", { excerpt: item.excerpt })}</span>
+                        <button
+                          type="button"
+                          className="commodore-objective-panel-mainref-btn"
+                          onClick={() => revealCommodoreTurn(commodoreId, item.at, `c${item.seq}`)}
+                        >
+                          {t("commodore.panel.viewInMain")}
+                        </button>
+                      </div>
+                    );
+                  case "consult": {
+                    if (item.role === "ask") {
+                      return (
+                        <article
+                          key={item.id}
+                          className="commodore-objective-panel-consult is-ask"
+                          data-consult-role="ask"
+                          data-consult-speaker="commander"
+                        >
+                          <header className="commodore-objective-panel-consult-head">
+                            <span className="commodore-objective-panel-consult-avatar" aria-hidden="true">
+                              {commanderAvatar ?? <SpeakerMark speaker={commanderSpeaker} size="sm" />}
+                            </span>
+                            <SpeakerName speaker={commanderSpeaker} avatarTone className="commodore-objective-panel-consult-name" />
+                            <span className="commodore-objective-panel-consult-role">{t("commodore.panel.consultAskTag")}</span>
+                            <time className="commodore-objective-panel-consult-time">{formatPanelTime(item.at, language)}</time>
+                          </header>
+                          <div className="commodore-objective-panel-consult-bubble">
+                            <StreamedMarkdown
+                              text={item.text}
+                              streaming={false}
+                              className="markdown-body commodore-objective-panel-md"
+                              language={language}
+                              openui
+                              siteLinks
+                              onOpenUISend={onOpenUISend}
+                              onOpenUIDraft={onOpenUIDraft}
+                            />
+                          </div>
+                        </article>
+                      );
+                    }
+                    if (item.noAdvice) {
+                      return (
+                        <article
+                          key={item.id}
+                          className="commodore-objective-panel-consult is-reply is-no-advice"
+                          data-consult-role="reply"
+                          data-consult-speaker="commodore"
+                          data-consult-no-advice="true"
+                        >
+                          <header className="commodore-objective-panel-consult-head">
+                            <time className="commodore-objective-panel-consult-time">{formatPanelTime(item.at, language)}</time>
+                            <SpeakerName speaker={commodoreSpeaker} avatarTone className="commodore-objective-panel-consult-name" />
+                            <span className="commodore-objective-panel-consult-avatar" aria-hidden="true">
+                              <CommodoreAvatar commodoreId={commodoreId} state="idle" size={20} label="" decorative />
+                            </span>
+                          </header>
+                          <p className="commodore-objective-panel-consult-noadvice">
+                            {t("commodore.panel.consultNoAdvice")}
+                          </p>
+                        </article>
+                      );
+                    }
+                    return (
+                      <article
+                        key={item.id}
+                        className="commodore-objective-panel-consult is-reply"
+                        data-consult-role="reply"
+                        data-consult-speaker="commodore"
+                      >
+                        <header className="commodore-objective-panel-consult-head">
+                          <time className="commodore-objective-panel-consult-time">{formatPanelTime(item.at, language)}</time>
+                          <span className="commodore-objective-panel-consult-role">{t("commodore.panel.consultReplyTag")}</span>
+                          <SpeakerName speaker={commodoreSpeaker} avatarTone className="commodore-objective-panel-consult-name" />
+                          <span className="commodore-objective-panel-consult-avatar" aria-hidden="true">
+                            <CommodoreAvatar commodoreId={commodoreId} state="idle" size={20} label="" decorative />
+                          </span>
+                        </header>
+                        <div className="commodore-objective-panel-consult-bubble">
+                          <StreamedMarkdown
+                            text={item.text}
+                            streaming={false}
+                            className="markdown-body commodore-objective-panel-md"
+                            language={language}
+                            openui
+                            siteLinks
+                            onOpenUISend={onOpenUISend}
+                            onOpenUIDraft={onOpenUIDraft}
+                          />
+                        </div>
+                      </article>
+                    );
+                  }
+                }
+              })}
+            </ChatReferenceContext.Provider>
+          </div>
+        </div>
+        {scrollEdge.bottom ? (
+          <button
+            type="button"
+            className="commodore-objective-panel-jump-latest"
+            data-objective-panel-jump-latest=""
+            onClick={jumpToLatest}
+          >
+            <JumpDownGlyph />
+            <span>{t("commodore.panel.jumpToLatest")}</span>
+          </button>
+        ) : null}
       </div>
       {error ? <p className="commodore-objective-panel-error" role="alert">{error}</p> : null}
       <div className="commodore-objective-panel-composer">

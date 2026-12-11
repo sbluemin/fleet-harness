@@ -69,7 +69,7 @@ export interface CommodoreChatPaneProps {
   readonly autoLoad?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly onBack?: (() => void) | undefined;
-  readonly reveal?: { readonly at: number; readonly nonce: number } | null | undefined;
+  readonly reveal?: { readonly at: number; readonly entryId?: string; readonly nonce: number } | null | undefined;
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
   readonly openBoardAction?: AgentConversationProps["openBoardAction"] | undefined;
   readonly openUIOpen?: AgentConversationProps["openUIOpen"] | undefined;
@@ -245,7 +245,11 @@ export function CommodoreChatPane({
     readOlder();
   }, [reveal, hasMore, entries, loadingOlder, readOlder]);
 
-  const target = reveal ? commodoreConversationTarget(items, reveal.at) : null;
+  const target = reveal
+    ? (reveal.entryId && items.some((entry) => entry.id === reveal.entryId)
+      ? reveal.entryId
+      : commodoreConversationTarget(items, reveal.at))
+    : null;
   const revealEntry = useMemo<AgentConversationProps["reveal"]>(
     () => (reveal && target ? {
       entryId: target,
