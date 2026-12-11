@@ -5,6 +5,44 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.342.0] - 2026-12-11
+
+### fleet-cli
+
+#### Removed
+- OpenCode Go sign-in and status entries have been removed from `fleet gateway`; provider API key sign-in now offers Gemini and Anthropic.
+
+### fleet-console
+
+#### Changed
+- Antigravity usage limits now refresh on their own every 15 minutes while Console is running, and the Refresh button still checks right away.
+- Antigravity sessions and Antigravity usage now need agy 1.5.28 or later.
+- Redesign desktop Commodore and Commander chat headers with larger standalone avatars resting above a clean name pill, showing the Commander and all objective members with hover or focus name labels over the objective title alone, and move the Commodore clear-conversation and chat-width controls into the main desktop composer.
+- Apply installed plugins across all Commodores from one global list while keeping per-plugin commander and member toggles. Existing per-Commodore selections migrate automatically on startup without bypassing plugin trust or authentication checks.
+- Streamline the Plugins screen by removing per-Commodore scope controls and separate marketplace management buttons in favor of a two-tab Plugins and Marketplaces flow with direct return to filtered browsing.
+- Group Commodore goals panel entries into active goals followed by independently collapsible Not started and Completed sections.
+- Add a rounded Goals tab and horizontal divider in the top bar above the Commodore goals panel without reducing panel height, and allow widening the panel further on wide desktop windows.
+- Improve the Commodore goals panel with expand chevrons, one-click goal opening, an explicit close button, active filter chips, clearer main-chat composer wording, and pre-start or review context summaries.
+- Refine goals panel readability across themes and narrower desktop windows by separating light-theme card layers, tightening nested consultation cards, and adjusting default panel width smoothly.
+- Unify active right-rail card highlights in Commodore and Commander chats around each conversation avatar's signature color with accessible light and dark theme contrast, and move the Network card directly above Goals without a divider.
+- Place the conversation scrollbar on the right side of the card rail across desktop chats and The World drawer while keeping the rail at full height.
+
+#### Fixed
+- Antigravity usage no longer fails as a whole when agy leaves out one limit's remaining amount; that limit shows as unknown and the others still appear.
+- Fix a duplicate rectangular focus highlight when clicking goal rows, misaligned progress rings across read and unread rows, unread dots appearing on newly created goals, and clipped bottom updates when expanding a goal timeline.
+
+#### Removed
+- OpenCode Go is no longer offered as a Model Gateway provider; its models, API key sign-in, and usage quota card have been removed without migrating or deleting existing files on disk.
+
+### fleet-mobile
+
+#### Changed
+- Center the Commodore chat header around the avatar and name pill with the network shortcut on the right, add a Network row in Commodore details that returns directly to chat, and show relay conversations in a chip above the message thread.
+- Group in-progress, awaiting-reply, and not-started objectives above a completed divider in the mobile Commanders sheet and Commodore sessions list, with finished objectives ordered most recently completed first.
+
+#### Fixed
+- Remove the extra blank space above the composer in mobile Commodore conversations and keep the shallow bottom fade steady while scrolling, replying, or reviewing decisions.
+
 ## [1.341.1] - 2026-12-11
 
 ### fleet-console
