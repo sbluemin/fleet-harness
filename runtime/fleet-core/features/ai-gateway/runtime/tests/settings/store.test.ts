@@ -562,4 +562,42 @@ describe("ai-gateway settings store", () => {
     // 같은 접두를 가진 락 디렉터리는 파일이 아니므로 정리 대상이 아니다.
     expect(store.read().wireLogEnabled).toBe(true);
   });
+
+  it("skips boot rewrites when roster and effort markers are already current, while still adopting pending legacy files", () => {
+    const dataDir = createDataDir();
+    const rawOnDisk = JSON.stringify({
+      version: 1,
+      rosterSeedVersion: 5,
+      effortSelectionVersion: 1,
+      models: [{ id: "removed-provider--old-model" }, { id: "claude--sonnet-1m" }],
+      providerPriority: ["removed-provider", "codex"],
+    });
+    const settingsPath = path.join(dataDir, "ai-gateway.json");
+    writeFileSync(settingsPath, rawOnDisk, "utf-8");
+
+    const store = createAiGatewaySettingsStore({ dataDir });
+    expect(store.seedModels(["claude--fable-1m", "claude--opus-1m", "claude--sonnet-1m"])).toBe(false);
+    expect(readFileSync(settingsPath, "utf-8")).toBe(rawOnDisk);
+    expect(store.read()).toEqual({
+      version: 1,
+      rosterSeedVersion: 5,
+      effortSelectionVersion: 1,
+      models: [{ id: "claude--sonnet-1m" }],
+      providerPriority: ["codex"],
+    });
+
+    // 승계 대기 중인 최신 표식 파일은 목적지로 정상 옮겨져야 한다.
+    const adoptDir = createDataDir();
+    const legacyDir = seedLegacySettings(adoptDir, {
+      version: 1,
+      rosterSeedVersion: 5,
+      effortSelectionVersion: 1,
+      models: [{ id: "codex--gpt-6.2-sol" }],
+    });
+    const adopting = createAiGatewaySettingsStore({ dataDir: adoptDir, legacyDirs: [legacyDir] });
+    expect(adopting.seedModels(["claude--sonnet-1m"])).toBe(false);
+    expect(existsSync(adopting.path)).toBe(true);
+    expect(existsSync(path.join(legacyDir, "ai-gateway.json"))).toBe(false);
+    expect(adopting.read().models).toEqual([{ id: "codex--gpt-6.2-sol" }]);
+  });
 });
