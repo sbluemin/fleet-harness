@@ -64,7 +64,7 @@ interface AgentRouteDeps {
   readonly commodoreSystemPrompts?: CommodoreSystemPromptService;
   /** 직접 만드는 새 지휘관의 정책. 기존·재개 세션에는 읽지 않는다. */
   readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean;
-  /** 사령관이 고른 플러그인의 로컬 디렉터리 — 그 사령관 목표의 세션이 새로 열릴 때 싣는다. */
+  /** 전역 설치 플러그인 중 목표 세션에 실을 로컬 디렉터리 — 목표 세션이 새로 열릴 때 싣는다. */
   readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
   /** 그 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 같은 세션의 자식 환경에 얹는다. */
   readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;

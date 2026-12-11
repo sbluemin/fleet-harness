@@ -8,6 +8,7 @@ import { createCommodoreImages } from "./images.js";
 import { hasPendingLegacyIntel, preservePendingLegacyIntel } from "./intel-migration.js";
 import { createCommodoreMemory, writeFileAtomic, type CommodoreMemory } from "./memory.js";
 import { createCommodoreMemoryConsolidation, type CommodoreMemoryConsolidation } from "./memory-consolidation-store.js";
+import { hasPendingLegacyPlugins, preservePendingLegacyPlugins } from "./plugin-migration.js";
 export { writeFileAtomic } from "./memory.js";
 
 import { commodoreTheatersSchema } from "./entities.js";
@@ -75,13 +76,6 @@ export interface CommodoreStore {
   setAutoMemoryEnabled(commodoreId: string, enabled: boolean): CommodoreState;
   /** 사령관이 만드는 목표의 지휘관 모델·강도·속도 — null 은 「라우팅」이다. */
   setCommander(commodoreId: string, commander: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" } | null): CommodoreState;
-  /** 사람이 고른 플러그인 목록 — 비면 필드를 지운다. 같으면 아무 일도 없다(세션을 헛되이 교체하지 않는다). 빠진 id는 목표 세션 제외 목록에서도 떨어진다. */
-  setPlugins(commodoreId: string, plugins: readonly string[]): CommodoreState;
-  /**
-   * 그 설치를 목표 세션에도 실을지. `plugins` 는 그대로 두고 `objectiveExcluded` 만 고친다.
-   * 설치되지 않은 id는 `plugin_not_found`. 그대로면 쓰지 않는다(세션을 교체하지 않는다).
-   */
-  setPluginReach(commodoreId: string, pluginId: string, forObjectives: boolean): CommodoreState;
   /** 사람이 이 Theater 를 보는 언어를 남긴다 — 같으면 아무 일도 없다. */
   setLanguage(commodoreId: string, language: "en" | "ko"): CommodoreState;
   /** 누적 셈을 더한다(세션 +1, 비용 +, 행위 +). 감독자가 턴 결과마다 부른다. */
@@ -160,6 +154,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   const now = options.now ?? Date.now;
   const states = new Map<string, CommodoreState>();
   const pendingLegacyIntel = new Map<string, { readonly intel: unknown; readonly sources?: unknown } | null>();
+  const pendingLegacyPlugins = new Map<string, { readonly plugins?: unknown; readonly objectiveExcluded?: unknown } | null>();
   const lastSeq = new Map<string, number>();
   const lastMessages = new Map<string, CommodoreLastMessage | null>();
   const lastResponses = new Map<string, CommodoreLastMessage | null>();
@@ -200,6 +195,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     const loaded = readStateFile(stateFile(commodoreId));
     states.set(commodoreId, loaded.state);
     pendingLegacyIntel.set(commodoreId, loaded.legacyIntel);
+    pendingLegacyPlugins.set(commodoreId, loaded.legacyPlugins);
     return loaded.state;
   };
 
@@ -218,12 +214,18 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const theaters = commodoreTheatersSchema.parse(nextTheaters ?? options.theatersOf(commodoreId));
     const basePayload: Record<string, unknown> = { ...parsed.data, theaters };
-    const cachedLegacy = pendingLegacyIntel.get(commodoreId);
-    const payload = cachedLegacy === undefined
+    const cachedLegacyIntel = pendingLegacyIntel.get(commodoreId);
+    const withLegacyIntel = cachedLegacyIntel === undefined
       ? preservePendingLegacyIntel(file, basePayload)
-      : cachedLegacy === null
+      : cachedLegacyIntel === null
         ? basePayload
-        : { ...basePayload, ...cachedLegacy };
+        : { ...basePayload, ...cachedLegacyIntel };
+    const cachedLegacyPlugins = pendingLegacyPlugins.get(commodoreId);
+    const payload = cachedLegacyPlugins === undefined
+      ? preservePendingLegacyPlugins(file, withLegacyIntel)
+      : cachedLegacyPlugins === null
+        ? withLegacyIntel
+        : { ...withLegacyIntel, ...cachedLegacyPlugins };
     writeFileAtomic(file, JSON.stringify(payload));
     if (nextTheaters) options.replaceTheatersInIndex?.(commodoreId, theaters);
     states.set(commodoreId, parsed.data);
@@ -283,7 +285,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
   };
 
   return {
-    forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
+    forget(commodoreId) { states.delete(commodoreId); pendingLegacyIntel.delete(commodoreId); pendingLegacyPlugins.delete(commodoreId); lastSeq.delete(commodoreId); lastMessages.delete(commodoreId); lastResponses.delete(commodoreId); },
     read(commodoreId) {
       try { return load(commodoreId); }
       catch (error) {
@@ -378,24 +380,6 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
       const { commanderModel: _model, commanderEffort: _effort, commanderSpeed: _speed, commanderFast: _fast, ...rest } = current;
       if (!commander) return commit(commodoreId, rest, "commander");
       return commit(commodoreId, { ...rest, commanderModel: commander.model, ...(commander.effort ? { commanderEffort: commander.effort } : {}), ...(commander.speed !== undefined ? { commanderSpeed: commander.speed } : {}) }, "commander");
-    },
-    setPlugins(commodoreId, plugins) {
-      const current = load(commodoreId);
-      const next = [...new Set(plugins)];
-      if (isDeepStrictEqual(current.plugins ?? [], next)) return current;
-      const excluded = (current.objectiveExcluded ?? []).filter((id) => next.includes(id));
-      const { plugins: _plugins, objectiveExcluded: _excluded, ...rest } = current;
-      return commit(commodoreId, { ...rest, ...(next.length ? { plugins: next } : {}), ...(excluded.length ? { objectiveExcluded: excluded } : {}) }, "plugins");
-    },
-    setPluginReach(commodoreId, pluginId, forObjectives) {
-      const current = load(commodoreId);
-      const installed = current.plugins ?? [];
-      if (!installed.includes(pluginId)) throw new CommodoreStoreError("plugin_not_found");
-      const excluded = (current.objectiveExcluded ?? []).filter((id) => installed.includes(id) && id !== pluginId);
-      const nextExcluded = forObjectives ? excluded : [...excluded, pluginId];
-      if (isDeepStrictEqual(current.objectiveExcluded ?? [], nextExcluded)) return current;
-      const { objectiveExcluded: _excluded, ...rest } = current;
-      return commit(commodoreId, nextExcluded.length ? { ...rest, objectiveExcluded: nextExcluded } : rest, "plugin-reach");
     },
     setLanguage(commodoreId, language) {
       const current = load(commodoreId);
@@ -595,9 +579,13 @@ function foldCommodoreModels(state: CommodoreState): CommodoreState {
   return { ...state, ...(model ? { model } : {}), ...(commanderModel ? { commanderModel } : {}) };
 }
 
-function readStateFile(file: string): { readonly state: CommodoreState; readonly legacyIntel: { readonly intel: unknown; readonly sources?: unknown } | null } {
+function readStateFile(file: string): {
+  readonly state: CommodoreState;
+  readonly legacyIntel: { readonly intel: unknown; readonly sources?: unknown } | null;
+  readonly legacyPlugins: { readonly plugins?: unknown; readonly objectiveExcluded?: unknown } | null;
+} {
   const raw = readContainedFile(path.dirname(file), file, "state");
-  if (raw === null) return { state: EMPTY_COMMODORE_STATE, legacyIntel: null };
+  if (raw === null) return { state: EMPTY_COMMODORE_STATE, legacyIntel: null, legacyPlugins: null };
   try {
     const record: unknown = JSON.parse(raw);
     if (record && typeof record === "object" && !Array.isArray(record)) {
@@ -606,13 +594,19 @@ function readStateFile(file: string): { readonly state: CommodoreState; readonly
       const legacyIntel = hasPendingLegacyIntel(obj)
         ? { intel: obj.intel, ...(Object.hasOwn(obj, "sources") && obj.sources !== undefined ? { sources: obj.sources } : {}) }
         : null;
+      const legacyPlugins = hasPendingLegacyPlugins(obj)
+        ? {
+            ...(Object.hasOwn(obj, "plugins") && obj.plugins !== undefined ? { plugins: obj.plugins } : {}),
+            ...(Object.hasOwn(obj, "objectiveExcluded") && obj.objectiveExcluded !== undefined ? { objectiveExcluded: obj.objectiveExcluded } : {}),
+          }
+        : null;
       const parsed = commodoreStateSchema.safeParse(migrateCommodoreState(state));
-      if (parsed.success) return { state: foldCommodoreModels(parsed.data), legacyIntel };
+      if (parsed.success) return { state: foldCommodoreModels(parsed.data), legacyIntel, legacyPlugins };
     }
   } catch { /* 아래에서 치운다 */ }
   console.warn(`[objectives] commodore state unreadable, set aside: ${file}`);
   try { fs.renameSync(file, `${file}.broken-${Date.now()}-${randomUUID()}`); } catch { /* 치우지 못해도 빈 상태로 간다 */ }
-  return { state: EMPTY_COMMODORE_STATE, legacyIntel: null };
+  return { state: EMPTY_COMMODORE_STATE, legacyIntel: null, legacyPlugins: null };
 }
 
 /** 깨진 줄은 건너뛴다 — 기록은 보여 주는 것이지 상태가 아니라 한 줄의 손상이 전체를 막지 않는다. */

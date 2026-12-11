@@ -29,7 +29,7 @@ import { createCommodoreManagementTools } from "../features/commodore/host/conso
 import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
 import { createCommodoreDeletion } from "../features/commodore/host/deletion.js";
 import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
-import { effectiveCommodorePlugins, objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { objectiveSessionPlugins, MAX_PLUGIN_README_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { createConsoleSettingsStore } from "../features/settings/host/settings-domain.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
 import { createCommodoreSession } from "../features/commodore/host/session.js";
@@ -1543,24 +1543,14 @@ describe("commodore theater state", () => {
     expect(plugins.setGlobal("tool@team", true)).toEqual({ plugins: ["tool@team"], changed: false });
     expect(plugins.setGlobal("tool@gone", false)).toEqual({ plugins: ["tool@team"], changed: false });
 
-    // 같은 id·같은 이름은 전역 쪽만 실리고, 사령관 쪽은 대체됨으로 남는다.
-    const { effective, replaced } = effectiveCommodorePlugins(plugins.listGlobal(), ["tool@team", "tool@other"]);
-    expect(effective).toEqual(["tool@team"]);
-    expect(replaced).toEqual([
-      { pluginId: "tool@team", by: "tool@team", reason: "same-id" },
-      { pluginId: "tool@other", by: "tool@team", reason: "same-name" },
-    ]);
-    // 실제 적재 경로도 전역 쪽을 한 번만 싣는다 — CLI 를 부르지 않는다.
-    expect(plugins.resolve(effective).map((plugin) => plugin.id)).toEqual(["tool@team"]);
+    // 실제 적재 경로도 전역 목록을 한 번만 싣는다 — CLI 를 부르지 않는다.
+    expect(plugins.resolve(plugins.listGlobal()).map((plugin) => plugin.id)).toEqual(["tool@team"]);
 
-    // 목표 세션만 토글로 거른다. 뺀 목록이 없으면 적재 목록과 같고, plugins 배열은 토글을 저장해도 그대로다.
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@team", "tool@other"], undefined, undefined)).toEqual(["tool@team"]);
-    expect(objectiveSessionPlugins(["tool@team"], [], ["tool@team"], undefined)).toEqual([]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"], ["tool@team"], [])).toEqual(["tool@team"]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"], ["tool@team"], ["tool@team"])).toEqual([]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@other"], ["tool@team"], [])).toEqual(["tool@team"]);
-    expect(objectiveSessionPlugins(["tool@team"], ["tool@other"], ["tool@team"], ["tool@other"])).toEqual([]);
-    expect(objectiveSessionPlugins(["a@m"], ["b@n"], ["a@m"], [])).toEqual(["b@n"]);
+    // 목표 세션만 토글로 거른다. 뺀 목록이 없으면 전역 목록과 같고, plugins 배열은 토글을 저장해도 그대로다.
+    expect(objectiveSessionPlugins(["tool@team"], undefined)).toEqual(["tool@team"]);
+    expect(objectiveSessionPlugins(["tool@team", "tool@team"], [])).toEqual(["tool@team"]);
+    expect(objectiveSessionPlugins(["tool@team"], ["tool@team"])).toEqual([]);
+    expect(objectiveSessionPlugins(["a@m", "b@n"], ["a@m"])).toEqual(["b@n"]);
     const globalFile = path.join(root, "global.json");
     const before = JSON.parse(fs.readFileSync(globalFile, "utf8")) as { plugins: string[] };
     expect(plugins.setGlobalObjective("tool@team", false)).toMatchObject({ plugins: ["tool@team"], objectiveExcluded: ["tool@team"], changed: true });
@@ -1571,6 +1561,8 @@ describe("commodore theater state", () => {
     expect(plugins.setGlobalObjective("tool@team", true).changed).toBe(true);
     expect(JSON.parse(fs.readFileSync(globalFile, "utf8"))).toEqual({ version: 1, plugins: ["tool@team"] });
     expect(plugins.listGlobalExcluded()).toEqual([]);
+    // 전역 목록 조회 라우트는 `{ plugins, objectiveExcluded }`만 반환한다.
+    expect((await h.route("commodore/plugins/global/list", {}, { plugins })).value).toEqual({ plugins: ["tool@team"], objectiveExcluded: [] });
   });
   it("computes the next plugin version from files only and updates one plugin through its trust boundary", async () => {
     // 업데이트 호스트 픽스처 — 상대 출처(tool·nover)와 외부 출처(ext·ext2), 설치본 캐시, CLI 대역 스크립트.
@@ -1973,10 +1965,11 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     expect(fresh.catalog().marketplaces.some((row) => row.name === "claude-community" && row.preset)).toBe(true);
     await fresh.refresh("claude-plugins-official");
 
-    // 옛 등록부: 퇴역한 기본 제공 4종이 남아 있다. knowledge-work 만 사령관이 골랐고 나머지는 미설치다.
+    // 옛 등록부: 퇴역한 기본 제공 4종이 남아 있다. knowledge-work 만 전역 설치 목록에 있고 나머지는 미설치다.
     const legacyRoot = path.join(h.objectivesDir, "plugins-legacy");
     const chosen = ["brief@knowledge-work-plugins", "tool@team", "not a plugin"];
     fs.mkdirSync(path.join(legacyRoot, "claude", "plugins"), { recursive: true });
+    fs.writeFileSync(path.join(legacyRoot, "global.json"), JSON.stringify({ version: 1, plugins: chosen }));
     fs.writeFileSync(path.join(legacyRoot, "claude", "plugins", "installed_plugins.json"), JSON.stringify({ plugins: { "counsel@claude-for-legal": [{ version: "1.0.0" }] } }));
     const previous = ["claude-plugins-official", "knowledge-work-plugins", "claude-for-financial-services", "claude-for-legal", "life-sciences"];
     fs.writeFileSync(path.join(legacyRoot, "registry.json"), JSON.stringify({
@@ -1984,7 +1977,7 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
       marketplaces: previous.map((name) => ({ name, kind: "github", locator: `anthropics/${name}`, preset: true, enabled: true, status: "ready", updatedAt: 1 })),
       trusted: {},
     }));
-    const legacy = createCommodorePlugins({ root: legacyRoot, executable: unavailable, selectedPlugins: () => chosen });
+    const legacy = createCommodorePlugins({ root: legacyRoot, executable: unavailable });
     legacy.catalog();
     // 사용하지 않는 퇴역 프리셋 3종은 정리되고, 사용 중인 knowledge-work-plugins 는 일반 마켓(preset: false)으로 내려 계속 쓰고 제거도 가능하다.
     expect(registryMarketplaces(legacyRoot).map((row) => ({ name: row.name, preset: row.preset, enabled: row.enabled }))).toEqual([
@@ -1997,7 +1990,7 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     await legacy.refresh("claude-plugins-official");
   });
 
-  it("supports global plugin MCP auth and key routes when commodoreId is omitted", async () => {
+  it("uses the global plugin scope for MCP auth and key routes and rejects per-commodore commodoreId", async () => {
     const h = harness();
     const calls: string[] = [];
     const setKey = vi.fn();
@@ -2019,9 +2012,13 @@ console.log(JSON.stringify({ outcome: "failed", failureCode: "unexpected", messa
     const hooks = { plugins, pluginAuth, pluginsChanged: changed };
 
     expect((await h.route("commodore/plugins/auth/status", {}, hooks)).status).toBe(200);
+    expect((await h.route("commodore/plugins/auth/status", { commodoreId: "t1" }, hooks)).status).toBe(400);
     expect((await h.route("commodore/plugins/auth/action", { pluginId: "linear@claude-plugins-official", server: "linear", action: "start" }, hooks)).value).toMatchObject({ authUrl: "https://auth.example/start" });
+    expect((await h.route("commodore/plugins/auth/action", { commodoreId: "t1", pluginId: "linear@claude-plugins-official", server: "linear", action: "start" }, hooks)).status).toBe(400);
     expect((await h.route("commodore/plugins/auth/callback", { pluginId: "linear@claude-plugins-official", server: "linear", callbackUrl: "http://localhost:9/callback?state=1" }, hooks)).status).toBe(200);
+    expect((await h.route("commodore/plugins/auth/callback", { commodoreId: "t1", pluginId: "linear@claude-plugins-official", server: "linear", callbackUrl: "http://localhost:9/callback?state=1" }, hooks)).status).toBe(400);
     expect((await h.route("commodore/plugins/key", { pluginId: "linear@claude-plugins-official", name: "LINEAR_TOKEN", value: "secret" }, hooks)).status).toBe(200);
+    expect((await h.route("commodore/plugins/key", { commodoreId: "t1", pluginId: "linear@claude-plugins-official", name: "LINEAR_TOKEN", value: "secret" }, hooks)).status).toBe(400);
     expect((await h.route("commodore/plugins/key", { pluginId: "other@claude-plugins-official", name: "OTHER_KEY", value: "x" }, hooks)).status).toBe(409);
     expect(setKey).toHaveBeenCalledWith("linear@claude-plugins-official", "LINEAR_TOKEN", "secret");
     expect(invalidate).toHaveBeenCalledTimes(1);
