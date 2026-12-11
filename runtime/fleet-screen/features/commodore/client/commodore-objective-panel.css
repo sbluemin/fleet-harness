@@ -516,26 +516,115 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   color: var(--text-tertiary);
 }
 
-/* 완료 목표 구분선 */
-.commodore-objective-panel-divider {
+/* 상태별 섹션(시작 전 / 완료 됨) — 절제된 좌측 정렬 토글과 독립 접기·펼치기 전환 */
+.commodore-objective-panel-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.commodore-objective-panel-section:first-child {
+  margin-top: 2px;
+}
+
+.commodore-objective-panel-section-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 10px 4px 6px;
-  font-size: var(--t-xs);
+  min-width: 0;
+  padding: 0 2px;
+}
+
+.commodore-objective-panel-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast);
+}
+
+.commodore-objective-panel-section-toggle:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.commodore-objective-panel-section-toggle:focus-visible {
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+}
+
+.commodore-objective-panel-section-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commodore-objective-panel-section-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
   color: var(--text-tertiary);
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) var(--ease-spring), color var(--duration-fast);
 }
-.commodore-objective-panel-divider::before,
-.commodore-objective-panel-divider::after {
-  content: "";
-  height: 1px;
-  background: var(--hairline);
+
+.commodore-objective-panel-section-chevron svg {
+  width: 12px;
+  height: 12px;
 }
-.commodore-objective-panel-divider::before {
-  flex: 0 0 10px;
+
+.commodore-objective-panel-section-chevron.is-open {
+  transform: rotate(0deg);
 }
-.commodore-objective-panel-divider::after {
-  flex: 1 1 auto;
+
+.commodore-objective-panel-section-toggle:is(:hover, :focus-visible) .commodore-objective-panel-section-chevron {
+  color: var(--text-primary);
+}
+
+.commodore-objective-panel-section-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition: grid-template-rows var(--duration-base) var(--ease-spring), opacity var(--duration-fast) var(--ease-glide);
+}
+
+.commodore-objective-panel-section-fold[hidden] {
+  display: none;
+}
+
+.commodore-objective-panel-section-fold.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.commodore-objective-panel-section-fold-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.commodore-objective-panel-section-items {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 3px;
 }
 
 /* 개별 목표 행 및 인라인 아코디언 카드 */
@@ -1293,12 +1382,14 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   .group-chat-dock,
   .commodore-objective-panel-column,
   .commodore-objective-panel,
+  .commodore-objective-panel-section-fold,
   .commodore-objective-panel-accordion
 ),
 html[data-viewport-resizing="true"] :is(
   .commodore-objective-panel-split,
   .commodore-objective-panel-column,
   .commodore-objective-panel,
+  .commodore-objective-panel-section-fold,
   .commodore-objective-panel-item,
   .commodore-objective-panel-accordion,
   .commodore-objective-panel-scrim
@@ -1337,6 +1428,9 @@ html[data-viewport-resizing="true"] :is(
   .commodore-objective-panel-filters,
   .commodore-objective-panel-filter-chip,
   .commodore-objective-panel-active-filter-chip,
+  .commodore-objective-panel-section-toggle,
+  .commodore-objective-panel-section-chevron,
+  .commodore-objective-panel-section-fold,
   .commodore-objective-panel-item,
   .commodore-objective-panel-row-glyphs,
   .commodore-objective-panel-row-open,

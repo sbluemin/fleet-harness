@@ -55,6 +55,8 @@ import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import "./commodore-objective-panel.css";
 
 type PanelFilter = "all" | "active" | "waiting";
+type PanelSectionKey = "not-started" | "completed";
+type SectionCollapsedMap = Readonly<Partial<Record<PanelSectionKey, boolean>>>;
 
 export {
   OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
@@ -117,6 +119,12 @@ const CloseGlyph = () => (
 const ChevronGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="m6 4.2 4 3.8-4 3.8" />
+  </svg>
+);
+
+const SectionChevronGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4.2 6.2 8 10l3.8-3.8" />
   </svg>
 );
 
@@ -203,12 +211,16 @@ export function CommodoreObjectivePanel({
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState<Readonly<Record<string, string>>>({});
+  const [collapsedByCommodore, setCollapsedByCommodore] = useState<Readonly<Record<string, SectionCollapsedMap>>>({});
+  const [searchSectionOverrides, setSearchSectionOverrides] = useState<SectionCollapsedMap>({});
+  const sectionIdBase = useId();
 
   useEffect(() => {
     setQuery("");
     setFilter("all");
     setFilterOpen(false);
     setSendError({});
+    setSearchSectionOverrides({});
   }, [commodoreId]);
 
   const allGoals = useMemo(
@@ -265,19 +277,9 @@ export function CommodoreObjectivePanel({
     return () => { document.removeEventListener("keydown", onKeyDown); };
   }, [visible, isDrawerViewport, commodoreId]);
 
-  // 펼쳐진 목표에 새 자문·보드 동작 흐름이 오면 즉시 읽음 처리
-  const expandedId = panelState.expandedObjectiveId;
-  const expandedTimeline = expandedId ? split.byObjective.get(expandedId) : undefined;
-  useEffect(() => {
-    if (!visible || !expandedId || !expandedTimeline) return;
-    const watermark = panelState.readWatermarks.get(expandedId) ?? 0;
-    if (expandedTimeline.latestActivityAt > watermark) {
-      markObjectiveRead(commodoreId, expandedId, expandedTimeline.latestActivityAt);
-    }
-  }, [visible, commodoreId, expandedId, expandedTimeline, panelState.readWatermarks]);
-
-  const { open, completed } = useMemo(() => groupObjectiveCardRows(sorted), [sorted]);
+  const { open, active, fresh, completed } = useMemo(() => groupObjectiveCardRows(sorted), [sorted]);
   const totalCount = open.length + completed.length;
+  const searchActive = query.trim().length > 0;
 
   const matchesFilter = useCallback((item: SideBarRowItem): boolean => {
     const trimmed = query.trim().toLowerCase();
@@ -290,9 +292,67 @@ export function CommodoreObjectivePanel({
     return !isDone && (item.row.glyph !== "fresh" || item.row.personTurnAt !== undefined);
   }, [query, filter]);
 
-  const visibleOpen = useMemo(() => open.filter(matchesFilter), [open, matchesFilter]);
+  const visibleActive = useMemo(() => active.filter(matchesFilter), [active, matchesFilter]);
+  const visibleFresh = useMemo(() => fresh.filter(matchesFilter), [fresh, matchesFilter]);
   const visibleCompleted = useMemo(() => completed.filter(matchesFilter), [completed, matchesFilter]);
-  const visibleCount = visibleOpen.length + visibleCompleted.length;
+  const visibleCount = visibleActive.length + visibleFresh.length + visibleCompleted.length;
+
+  const userCollapsed = collapsedByCommodore[commodoreId];
+  const notStartedOpen = searchActive
+    ? !(searchSectionOverrides["not-started"] ?? false)
+    : !(userCollapsed?.["not-started"] ?? false);
+  const completedOpen = searchActive
+    ? !(searchSectionOverrides.completed ?? false)
+    : !(userCollapsed?.completed ?? false);
+  const isSectionOpen = (section: PanelSectionKey): boolean => (
+    section === "not-started" ? notStartedOpen : completedOpen
+  );
+
+  // 펼쳐진 목표가 실제로 화면에 보일 때만 새 자문·보드 동작 흐름을 즉시 읽음 처리한다.
+  const expandedId = panelState.expandedObjectiveId;
+  const expandedTimeline = expandedId ? split.byObjective.get(expandedId) : undefined;
+  const expandedRowVisible = useMemo(() => {
+    if (!expandedId) return false;
+    const matchesExpanded = (item: SideBarRowItem) => commanderObjectiveId(item.layout.cluster) === expandedId;
+    return visibleActive.some(matchesExpanded)
+      || (notStartedOpen && visibleFresh.some(matchesExpanded))
+      || (completedOpen && visibleCompleted.some(matchesExpanded));
+  }, [expandedId, visibleActive, visibleFresh, visibleCompleted, notStartedOpen, completedOpen]);
+
+  useEffect(() => {
+    if (!visible || !expandedId || !expandedTimeline || !expandedRowVisible) return;
+    const watermark = panelState.readWatermarks.get(expandedId) ?? 0;
+    if (expandedTimeline.latestActivityAt > watermark) {
+      markObjectiveRead(commodoreId, expandedId, expandedTimeline.latestActivityAt);
+    }
+  }, [visible, commodoreId, expandedId, expandedTimeline, expandedRowVisible, panelState.readWatermarks]);
+
+  const handleToggleSection = useCallback((section: PanelSectionKey) => {
+    const currentlyOpen = section === "not-started" ? notStartedOpen : completedOpen;
+    if (currentlyOpen && expandedId !== null) {
+      const sectionRows = section === "not-started" ? fresh : completed;
+      if (sectionRows.some((item) => commanderObjectiveId(item.layout.cluster) === expandedId)) {
+        setExpandedObjective(commodoreId, null);
+      }
+    }
+    if (searchActive) {
+      setSearchSectionOverrides((prev) => ({
+        ...prev,
+        [section]: !(prev[section] ?? false),
+      }));
+      return;
+    }
+    setCollapsedByCommodore((prev) => {
+      const current = prev[commodoreId];
+      return {
+        ...prev,
+        [commodoreId]: {
+          ...current,
+          [section]: !(current?.[section] ?? false),
+        },
+      };
+    });
+  }, [commodoreId, searchActive, notStartedOpen, completedOpen, expandedId, fresh, completed]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
     if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
@@ -457,8 +517,8 @@ export function CommodoreObjectivePanel({
     );
   };
 
-  const hasAnyRows = open.length > 0 || completed.length > 0;
-  const hasVisibleRows = visibleOpen.length > 0 || visibleCompleted.length > 0;
+  const hasAnyRows = totalCount > 0;
+  const hasVisibleRows = visibleCount > 0;
   const filterLabel = (option: PanelFilter) => (
     option === "all"
       ? t("commodore.panel.filterAll")
@@ -525,7 +585,10 @@ export function CommodoreObjectivePanel({
                 type="search"
                 className="commodore-objective-panel-search-input"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchSectionOverrides({});
+                }}
                 placeholder={t("commodore.panel.searchPlaceholder")}
                 aria-label={t("commodore.panel.searchPlaceholder")}
               />
@@ -589,14 +652,30 @@ export function CommodoreObjectivePanel({
             <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
           ) : (
             <>
-              {visibleOpen.map(renderObjectiveItem)}
+              {visibleActive.map(renderObjectiveItem)}
+              {visibleFresh.length > 0 ? (
+                <ObjectiveStatusSection
+                  key={`${commodoreId}:not-started`}
+                  section="not-started"
+                  idBase={sectionIdBase}
+                  label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
+                  open={isSectionOpen("not-started")}
+                  onToggle={() => handleToggleSection("not-started")}
+                >
+                  {visibleFresh.map(renderObjectiveItem)}
+                </ObjectiveStatusSection>
+              ) : null}
               {visibleCompleted.length > 0 ? (
-                <>
-                  <div className="commodore-objective-panel-divider" role="separator">
-                    <span>{t("commodore.panel.completedDivider", { n: visibleCompleted.length })}</span>
-                  </div>
+                <ObjectiveStatusSection
+                  key={`${commodoreId}:completed`}
+                  section="completed"
+                  idBase={sectionIdBase}
+                  label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
+                  open={isSectionOpen("completed")}
+                  onToggle={() => handleToggleSection("completed")}
+                >
                   {visibleCompleted.map(renderObjectiveItem)}
-                </>
+                </ObjectiveStatusSection>
               ) : null}
             </>
           )}
@@ -633,6 +712,130 @@ export function CommodoreObjectivePanel({
         )}
       </ConversationCommodoreContext.Provider>
     </OpenUIPluginBoundary>
+  );
+}
+
+/** 상태별 섹션(시작 전 / 완료 됨) — 절제된 좌측 정렬 토글과 독립 접기·펼치기 전환 래퍼. */
+function ObjectiveStatusSection({
+  section,
+  idBase,
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  readonly section: PanelSectionKey;
+  readonly idBase: string;
+  readonly label: string;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly children: ReactNode;
+}) {
+  const toggleId = `${idBase}-${section}-toggle`;
+  const bodyId = `${idBase}-${section}-body`;
+
+  return (
+    <section
+      className="commodore-objective-panel-section"
+      data-objective-panel-section={section}
+      aria-labelledby={toggleId}
+    >
+      <div className="commodore-objective-panel-section-head">
+        <button
+          id={toggleId}
+          type="button"
+          className="commodore-objective-panel-section-toggle"
+          data-objective-panel-section-toggle={section}
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+        >
+          <span className="commodore-objective-panel-section-label">{label}</span>
+          <span
+            className={`commodore-objective-panel-section-chevron${open ? " is-open" : ""}`}
+            aria-hidden="true"
+          >
+            <SectionChevronGlyph />
+          </span>
+        </button>
+      </div>
+      <ObjectiveSectionFold id={bodyId} open={open}>
+        <div className="commodore-objective-panel-section-items">
+          {children}
+        </div>
+      </ObjectiveSectionFold>
+    </section>
+  );
+}
+
+/** 상태 섹션 접기·펼치기 래퍼 — 초기 펼침에서는 전환 없이 즉시 표시하고, 접힌 섹션은 전환 완료 후 DOM에서 비운다. */
+function ObjectiveSectionFold({
+  id,
+  open,
+  children,
+}: {
+  readonly id: string;
+  readonly open: boolean;
+  readonly children: ReactNode;
+}) {
+  const [mounted, setMounted] = useState(open);
+  const [expanded, setExpanded] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      if (!mounted) {
+        setMounted(true);
+        if (prefersReducedMotion() || typeof requestAnimationFrame === "undefined") {
+          setExpanded(true);
+        }
+        return;
+      }
+      if (expanded) return;
+      if (prefersReducedMotion() || typeof requestAnimationFrame === "undefined") {
+        setExpanded(true);
+        return;
+      }
+      let frame2 = 0;
+      const frame1 = requestAnimationFrame(() => {
+        frame2 = requestAnimationFrame(() => {
+          setExpanded(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(frame1);
+        if (frame2 !== 0) cancelAnimationFrame(frame2);
+      };
+    }
+    setExpanded(false);
+    if (!mounted) return;
+    if (prefersReducedMotion()) {
+      setMounted(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setMounted(false);
+    }, ACCORDION_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [open, mounted, expanded]);
+
+  return (
+    <div
+      id={id}
+      className={`commodore-objective-panel-section-fold${expanded ? " is-open" : ""}`}
+      hidden={!mounted || undefined}
+      aria-hidden={!open || undefined}
+      onTransitionEnd={(event) => {
+        if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+          setMounted(false);
+        }
+      }}
+    >
+      {mounted ? (
+        <div className="commodore-objective-panel-section-fold-inner">
+          {children}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

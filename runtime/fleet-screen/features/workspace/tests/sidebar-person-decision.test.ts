@@ -41,22 +41,28 @@ describe("person holds in the sidebar", () => {
       rowItem("wait-high", { order: 4, fold: [], personTurnAt: 20, progress: { done: 4, total: 5 }, activityAt: 50 }),
       rowItem("high-recent", { order: 5, fold: [], progress: { done: 6, total: 8 }, activityAt: 200 }),
       rowItem("fresh", { order: 6, fold: [], glyph: "fresh", progress: { done: 0, total: 3 } }),
+      rowItem("fresh-waiting", { order: 9, fold: [], glyph: "fresh", personTurnAt: 15, progress: { done: 0, total: 2 } }),
+      rowItem("review-only", { order: 10, fold: [], glyph: "review", progress: { done: 2, total: 4 }, activityAt: 150 }),
       rowItem("done-old", { order: 7, fold: [], glyph: "done", doneAt: 300, progress: { done: 7, total: 7 } }),
       rowItem("done-recent", { order: 8, fold: [], glyph: "done", activityAt: 700 }),
     ]);
     expect(sorted.map((item) => item.layout.cluster.id)).toEqual([
       "wait-high",
       "wait-low",
+      "fresh-waiting",
       "done-old",
       "high-recent",
       "high",
+      "review-only",
       "low",
       "fresh",
       "done-recent",
       "no-progress",
     ]);
-    const { open, completed } = groupObjectiveCardRows(sorted);
-    expect(open.map((item) => item.layout.cluster.id)).toEqual(["wait-high", "wait-low", "high-recent", "high", "low", "no-progress", "fresh"]);
+    const { open, active, fresh, completed } = groupObjectiveCardRows(sorted);
+    expect(active.map((item) => item.layout.cluster.id)).toEqual(["wait-high", "wait-low", "fresh-waiting", "high-recent", "high", "review-only", "low", "no-progress"]);
+    expect(fresh.map((item) => item.layout.cluster.id)).toEqual(["fresh"]);
+    expect(open.map((item) => item.layout.cluster.id)).toEqual(["wait-high", "wait-low", "fresh-waiting", "high-recent", "high", "review-only", "low", "no-progress", "fresh"]);
     expect(completed.map((item) => item.layout.cluster.id)).toEqual(["done-recent", "done-old"]);
   });
 });
