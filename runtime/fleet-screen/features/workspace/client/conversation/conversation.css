@@ -263,6 +263,7 @@
 @property --conversation-split-right { syntax: "<length>"; inherits: true; initial-value: 0px; }
 
 .conversation-stage {
+  --context-rail-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   position: absolute;
   top: 0;
   bottom: 0;
@@ -273,7 +274,7 @@
   transition: left var(--duration-base) ease, right var(--duration-base) var(--ease-spring), --conversation-split-right var(--duration-base) var(--ease-spring);
 }
 
-/* 사령관 목표 패널 등 표면 보조 패널이 붙는 무대 — 왼쪽 대화 열(가운데 정렬 + 20px 카드레일)과 오른쪽 패널을 나란히 배치한다. */
+/* 사령관 목표 패널 등 표면 보조 패널이 붙는 3열 무대 — [ 채팅 본문 | 카드 레일 ] 열과 오른쪽 인-패널을 나란히 배치한다. */
 .conversation-stage.has-side-panel {
   flex-direction: row;
 }

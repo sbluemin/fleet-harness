@@ -222,7 +222,8 @@
 .conversation-panel-identity-mark:has(> .taskforce-stack) { width: 64px; height: 64px; background: transparent; }
 .conversation-panel-identity-mark > .taskforce-stack { flex-basis: 64px; width: 64px; height: 64px; transform: none; }
 .taskforce-conversation > .group-chat { flex: 1; min-height: 0; }
-.taskforce-foot { width: 100%; padding: 8px clamp(16px, 4cqi, 48px) 16px; }
+.taskforce-foot { width: 100%; padding: 8px var(--group-chat-gutter, clamp(16px, 4cqi, 48px)) 16px; }
+:root:not([data-view-mode="mobile"]) .taskforce-conversation .group-chat-dock .taskforce-foot { padding-inline: 0; }
 /* 사령관 1:1과 같이 입력 캡슐이 대화 열 너비를 다 쓴다. */
 .taskforce-foot .objectives-commodore-composer { width: 100%; max-width: none; box-sizing: border-box; }
 .taskforce-paused { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 12px; border: 1px solid color-mix(in oklch, var(--warn) 35%, transparent); border-radius: var(--taskforce-radius-notice); background: color-mix(in oklch, var(--warn) 9%, var(--surface-panel)); color: var(--text-primary); font-size: var(--t-md); }

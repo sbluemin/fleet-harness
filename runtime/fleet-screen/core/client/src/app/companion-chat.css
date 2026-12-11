@@ -441,6 +441,8 @@
   flex-direction: column;
   overflow: hidden;
   --conversation-top-row: 0px;
+  --context-rail-end-gap: var(--space-2);
+  --group-chat-gutter: var(--space-3);
 }
 
 .companion-conversation-dock-host {
@@ -453,11 +455,6 @@
   --conversation-top-row: 0px;
 }
 
-.companion-chat-shell .context-rail-overlay {
-  top: calc(var(--conversation-top-row, 0px) + var(--space-2) - var(--context-rail-pad, 4px));
-  bottom: max(12px, calc(var(--conversation-dock-height, 116px) + 8px));
-}
-
 .companion-chat-body > .objectives-commodore-conversation {
   flex: 1 1 auto;
   min-height: 0;
@@ -466,6 +463,9 @@
 
 .companion-chat-body .objectives-commodore-foot {
   padding: 0 var(--space-3) var(--space-3);
+}
+:root:not([data-view-mode="mobile"]) .companion-chat-body .group-chat-dock .objectives-commodore-foot {
+  padding-inline: 0;
 }
 
 .companion-chat-shell .objectives-commodore-retry {

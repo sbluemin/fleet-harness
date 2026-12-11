@@ -371,7 +371,7 @@ export function CommodoreChatPane({
   };
 
   const conversationNode = (
-    <div className="objectives-commodore-conversation" data-map-with-rail={alternateBody && !readOnly ? "" : undefined} data-settings-open={composerSettings && settingsOpen ? "true" : undefined} data-chat-width={chatWidth}>
+    <div className="objectives-commodore-conversation" data-settings-open={composerSettings && settingsOpen ? "true" : undefined} data-chat-width={chatWidth}>
       {(run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null ? (
         <div className="objectives-commodore-retry">
           <span>{run.reason ? errorWord(t, run.reason) : t("commodore.meta.error")}</span>

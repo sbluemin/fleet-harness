@@ -5275,8 +5275,6 @@ html[data-window-drag="true"] .the-world-root :is(
   background: transparent;
 }
 
-:root:not([data-view-mode="mobile"]) .the-world-root .the-world-real-chat-host .objectives-commodore-conversation .group-chat-log,
-.the-world-real-chat-host .objectives-commodore-conversation .group-chat-log,
 .the-world-real-chat-host .group-chat-log,
 .the-world-real-chat-host .agent-chat-log {
   padding-inline: var(--space-3);
@@ -5334,6 +5332,10 @@ html[data-window-drag="true"] .the-world-root :is(
 .the-world-real-chat-host .objectives-commodore-conversation .objectives-commodore-foot,
 .the-world-real-chat-host .taskforce-conversation .taskforce-foot {
   padding: 0 var(--space-3) var(--space-3);
+}
+:root:not([data-view-mode="mobile"]) .the-world-real-chat-host .group-chat-dock .objectives-commodore-foot,
+:root:not([data-view-mode="mobile"]) .the-world-real-chat-host .group-chat-dock .taskforce-foot {
+  padding-inline: 0;
 }
 
 /* 컴팩트 1줄 메트릭 스트립 (사령관 프로필 탭) */
