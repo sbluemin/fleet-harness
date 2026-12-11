@@ -284,7 +284,7 @@ export function MobileSettingsPage() {
     modelsT("models.tab.pool"),
     modelsT("models.tab.providers"),
     "models", "모델", "routing", "pool", "라우팅", "풀", "provider", "공급자", "gateway", "게이트웨이",
-    "api key", "oauth", "claude", "codex", "gemini", "xai", "anthropic", "opencode", "antigravity", "muse",
+    "api key", "oauth", "claude", "codex", "gemini", "xai", "anthropic", "antigravity", "muse",
   ]);
   const showPlugins = matchesTokens(["plugins", "plugin", "플러그인", "marketplace", "마켓플레이스"]);
   const visibleGroups = listedGroups

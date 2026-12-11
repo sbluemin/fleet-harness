@@ -32,13 +32,12 @@ const PROVIDER_LABEL = {
   codex: "terminal.settings.aiGatewayProviderCodex",
   xai: "terminal.settings.aiGatewayProviderXai",
   "muse-code": "terminal.settings.aiGatewayProviderMuseCode",
-  opencode: "terminal.settings.aiGatewayProviderOpencode",
   gemini: "terminal.settings.aiGatewayProviderGemini",
   antigravity: "terminal.settings.aiGatewayProviderAntigravity",
 } as const;
 
 /**
- * 게이트웨이가 각 공급자에 붙는 방식. OpenCode Go·Gemini·Anthropic은 Console에 저장한 API 키로,
+ * 게이트웨이가 각 공급자에 붙는 방식. Gemini·Anthropic은 Console에 저장한 API 키로,
  * Antigravity는 설치된 agy CLI(`agy acp`)가 직접 돌리고, 나머지는 구독 OAuth 자격으로 공급자 API를 직접 부른다.
  */
 const PROVIDER_TRANSPORT = {
@@ -47,7 +46,6 @@ const PROVIDER_TRANSPORT = {
   codex: "terminal.settings.aiGatewayTransportOauth",
   xai: "terminal.settings.aiGatewayTransportOauth",
   "muse-code": "terminal.settings.aiGatewayTransportOauth",
-  opencode: "terminal.settings.aiGatewayTransportApiKey",
   gemini: "terminal.settings.aiGatewayTransportApiKey",
   antigravity: "terminal.settings.aiGatewayTransportCli",
 } as const;

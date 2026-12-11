@@ -29,7 +29,6 @@ function baseSummary(antigravity?: ProviderDto, claude?: ProviderDto): QuotaSumm
     codex: { status: "ok", windows: [{ id: "session", usedPercent: 20 }], fetchedAt: 1_000 },
     gemini: { status: "signed_out" },
     "muse-code": { status: "signed_out" },
-    opencode: { status: "signed_out" },
     xai: { status: "signed_out" },
   };
   if (antigravity !== undefined) providers.antigravity = antigravity;
