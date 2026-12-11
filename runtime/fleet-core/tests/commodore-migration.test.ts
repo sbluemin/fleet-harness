@@ -1191,6 +1191,27 @@ it("migrates legacy per-commodore plugins into global.json once with all-ON rese
     expect(symlinkResult.unresolved).toBeGreaterThanOrEqual(1);
     expect(readJson(outsideTarget)).toEqual({ version: 1, plugins: ["evil@m"] });
     expect(readJson(symlinkStateFile)).toMatchObject({ plugins: ["safe@m"] });
+
+    // 구형 workspace-소유 사령관 이주 경로: migrateCommodoreData가 plugins·objectiveExcluded를 지우지 않고 넘겨 migrateCommodorePlugins가 global.json으로 승격한다.
+    const legacyWsData = path.join(temp, "legacy-ws-console");
+    const legacyWsRoot = path.join(temp, "legacy-ws-project");
+    fs.mkdirSync(legacyWsRoot, { recursive: true });
+    const legacyWsDir = path.join(legacyWsData, "workspaces", "legacy-plugin-ws");
+    writeJson(path.join(legacyWsDir, "cwd.json"), { cwd: legacyWsRoot });
+    writeJson(path.join(legacyWsDir, "objectives", "commodore", "state.json"), {
+      ...EMPTY_COMMODORE_STATE,
+      plugins: ["ws-legacy@m"],
+      objectiveExcluded: ["ws-legacy@m"],
+    });
+    const migratedOwnership = createCommodoreOwnership({ consoleDataDir: legacyWsData, workspaceHash } as unknown as CommodoreFeatureDeps["paths"]);
+    const migratedIds = migratedOwnership.entities.ids();
+    expect(migratedIds).toHaveLength(1);
+    expect(readJson(path.join(legacyWsData, "commodore-plugins", "global.json"))).toEqual({
+      version: 1,
+      plugins: ["ws-legacy@m"],
+    });
+    expect(readJson(path.join(legacyWsData, "commodore", migratedIds[0]!, "state.json"))).not.toHaveProperty("plugins");
+    expect(readJson(path.join(legacyWsData, "commodore", migratedIds[0]!, "state.json"))).not.toHaveProperty("objectiveExcluded");
   } finally {
     await feature?.dispose();
     vi.restoreAllMocks();
