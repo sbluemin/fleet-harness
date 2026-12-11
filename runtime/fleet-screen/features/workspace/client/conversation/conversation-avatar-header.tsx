@@ -106,11 +106,8 @@ export interface ConversationAvatarHeaderProps {
   readonly title: string;
   /** 구성원 원장 보기 표시(`› 구성원명`) 등 이름 알약 안의 보조 표기. */
   readonly subtitle?: ReactNode;
-  readonly label: string;
   readonly groupAriaLabel?: string;
   readonly takeover: ConversationPillTakeover | null;
-  readonly onPress: () => void;
-  readonly onLeadPress?: () => void;
 }
 
 /**
@@ -122,18 +119,13 @@ export function ConversationAvatarHeader({
   config,
   title,
   subtitle = null,
-  label,
   groupAriaLabel,
   takeover,
-  onPress,
-  onLeadPress,
 }: ConversationAvatarHeaderProps) {
   const members = config.members ?? [];
   const hasMembers = members.length > 0;
   const dense = members.length >= DENSE_MEMBER_THRESHOLD;
   const lead = config.lead;
-  const leadAria = lead.ariaLabel ?? (lead.tooltip ? `${lead.tooltip} · ${label}` : label);
-  const handleLeadPress = onLeadPress ?? onPress;
 
   return (
     <div
@@ -145,12 +137,7 @@ export function ConversationAvatarHeader({
         role={hasMembers ? "group" : undefined}
         aria-label={hasMembers ? groupAriaLabel : undefined}
       >
-        <button
-          type="button"
-          className="conversation-avatar-item is-lead"
-          aria-label={leadAria}
-          onClick={handleLeadPress}
-        >
+        <div className="conversation-avatar-item is-lead">
           <span className="conversation-avatar-figure">
             <KeyedAvatar
               avatarKey={lead.key}
@@ -165,7 +152,7 @@ export function ConversationAvatarHeader({
             />
           </span>
           {lead.tooltip ? <span className="conversation-avatar-tip" aria-hidden="true">{lead.tooltip}</span> : null}
-        </button>
+        </div>
         {members.map((member) => {
           const memberAria = member.ariaLabel ?? member.name;
           return (
@@ -197,8 +184,6 @@ export function ConversationAvatarHeader({
       <ConversationPill
         className="conversation-avatar-pill"
         takeover={takeover}
-        onPress={onPress}
-        label={label}
       >
         <span className="conversation-pill-title">{title}</span>
         {subtitle}

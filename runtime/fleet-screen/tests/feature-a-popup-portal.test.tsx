@@ -214,6 +214,7 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
     cleanups.push(() => store.dispose());
     cleanups.push(bindActiveServerForTest(store));
     cleanups.push(() => closeConversationSurface("test-profile-surface", store));
+    cleanups.push(() => closeConversationSurface("test-avatar-header-surface", store));
 
     const onMemberPress = vi.fn();
     function SurfaceStageHarness() {
@@ -226,14 +227,21 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
             id: "test-profile-surface",
             title: () => "Test Commodore",
             avatar: () => ({ key: "commodore:test-1", role: "commodore" as const, label: "Test Commodore" }),
+            rename: () => () => {},
+            render: () => <div data-test-surface-body="">body</div>,
+          },
+          {
+            id: "test-avatar-header-surface",
+            title: () => "Test Avatar Header",
+            avatar: () => ({ key: "commodore:test-1", role: "commodore" as const, label: "Test Avatar Header" }),
             avatarHeader: () => ({
-              lead: { key: "commodore:test-1", role: "commodore" as const, label: "Test Commodore", tooltip: "Commander" },
+              lead: { key: "commodore:test-1", role: "commodore" as const, label: "Test Avatar Header", tooltip: "Commander" },
               members: [
                 { id: "m-1", name: "Scout", avatarKey: "objective:m-1", state: "idle" as const, onPress: onMemberPress },
               ],
             }),
             rename: () => () => {},
-            render: () => <div data-test-surface-body="">body</div>,
+            render: () => <div data-test-surface-body="">avatar-header-body</div>,
           },
         ],
       };
@@ -317,14 +325,29 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
     expect(host.popupHost.querySelector(".avatar-editor-popover")).toBeNull();
     expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
 
-    // 5) Clicking the lead avatar toggles profile popover, and clicking a member avatar dismisses it and runs member action
-    const leadAvatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".conversation-avatar-item.is-lead");
+    // 5) ConversationAvatarHeader: lead avatar and name pill are non-interactive (no button/tab stop, no profile popover),
+    // while member avatar button preserves tooltip and click action
+    act(() => {
+      openConversationSurface("test-avatar-header-surface", {}, store);
+    });
+    const leadAvatar = host.mountNode.querySelector<HTMLElement>(".conversation-avatar-item.is-lead");
+    const avatarPillDetails = host.mountNode.querySelector<HTMLElement>(".conversation-avatar-pill .conversation-pill-details");
     const memberAvatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".conversation-avatar-item.is-member");
-    expect(leadAvatarBtn).not.toBeNull();
+    expect(leadAvatar).not.toBeNull();
+    expect(leadAvatar!.tagName).not.toBe("BUTTON");
+    expect(leadAvatar!.getAttribute("tabindex")).toBeNull();
+    expect(leadAvatar!.querySelector(".conversation-avatar-tip")?.textContent).toBe("Commander");
+    expect(avatarPillDetails).not.toBeNull();
+    expect(avatarPillDetails!.tagName).toBe("SPAN");
+    expect(avatarPillDetails!.getAttribute("tabindex")).toBeNull();
+    expect(avatarPillDetails!.getAttribute("aria-label")).toBeNull();
     expect(memberAvatarBtn).not.toBeNull();
+    expect(memberAvatarBtn!.tagName).toBe("BUTTON");
     expect(memberAvatarBtn!.querySelector(".conversation-avatar-tip")?.textContent).toBe("Scout");
-    act(() => { leadAvatarBtn!.click(); });
-    expect(host.popupHost.querySelector(".conversation-profile-popover")).not.toBeNull();
+    act(() => { leadAvatar!.click(); });
+    expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
+    act(() => { avatarPillDetails!.click(); });
+    expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
     act(() => { memberAvatarBtn!.click(); });
     expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
     expect(onMemberPress).toHaveBeenCalledTimes(1);

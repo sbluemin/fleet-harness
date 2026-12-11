@@ -84,6 +84,13 @@ function formatPanelTime(at: number, language: "en" | "ko"): string {
   return TIME_FORMATS[language].format(new Date(at));
 }
 
+const GoalsTabGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+    <circle cx="8" cy="8" r="5.5" />
+    <circle cx="8" cy="8" r="2.3" />
+  </svg>
+);
+
 const SearchGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="7.2" cy="7.2" r="4.6" />
@@ -166,7 +173,8 @@ function mergeTimelineWithFlows(
 
 /**
  * 사령관 대화 오른쪽 목표 패널.
- * - 상단에는 검색·필터 바만 두고(탭·접기 글리프 없음), 목록 행은 좌측 사이드바의 `SideBarClusterRow(compactObjective)`를 그대로 재사용한다.
+ * - 기존 둥근 목표 패널 카드의 원래 위치(`y=52`)·높이를 그대로 유지한 채, 그 위 Console Shell 상단 영역(`0..52px`)에 둥근 단일 ‘목표’ 탭(`role="tablist"`)과 전체 폭 가로 구분선(`role="separator"`)을 배치한다.
+ * - 카드 내부에는 검색·필터·닫기 바와 좌측 사이드바의 `SideBarClusterRow(compactObjective)` 목록을 그대로 유지한다.
  * - 행 클릭 시 인라인 아코디언으로 펼쳐 시각 구분선·지휘관↔사령관 자문 대화(OpenUI 지원)·`DispatchFlowBlock`·메인 언급 참조·인라인 입력창을 표시한다.
  * - 하단 인라인 입력창은 해당 목표를 언급한 메시지로 메인 채팅에 전달한다(사령관 응답은 메인 채팅에만 노출).
  * - `<900px`이거나 사이드 작업대·사이드바 등으로 대화 스테이지가 도킹 최소 폭(`828px`)보다 좁아지면 어두운 스크림과 함께 우측 슬라이드 드로어로 전환되며 바깥 클릭·Escape로 닫힌다.
@@ -181,6 +189,9 @@ export function CommodoreObjectivePanel({
   readonly language: "en" | "ko";
 }) {
   const t = getT(language);
+  const tabIdBase = useId();
+  const goalsTabId = `${tabIdBase}-tab-goals`;
+  const goalsPanelId = `${tabIdBase}-panel-goals`;
   const desktop = useViewMode().effective !== "mobile";
   const { isDrawer: isDrawerViewport, stageWidth } = useObjectivePanelDrawerMode();
   const widthStorage = useOptionalScreenStorage()?.device ?? null;
@@ -516,122 +527,161 @@ export function CommodoreObjectivePanel({
         : t("commodore.panel.filterWaiting")
   );
 
-  const panelStyle: CSSProperties | undefined = isDrawerViewport
-    ? (accent ?? undefined)
-    : { ...(accent ?? {}), width: `${widthSplit.effectiveWidth}px` };
+  const columnStyle: CSSProperties | undefined = isDrawerViewport
+    ? undefined
+    : { width: `${widthSplit.effectiveWidth}px` };
 
   const panelElement = (
-    <aside
-      className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
-      style={panelStyle}
-      aria-label={t("commodore.panel.aria")}
-      data-objective-panel=""
+    <div
+      className={`commodore-objective-panel-column${isDrawerViewport ? " is-drawer" : ""}`}
+      style={columnStyle}
+      data-objective-panel-column=""
       data-drawer={isDrawerViewport ? "true" : undefined}
     >
-      <div className="commodore-objective-panel-search-wrap">
-        <div className="commodore-objective-panel-top-row">
-          <div className="commodore-objective-panel-search">
-            <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
-            <input
-              type="search"
-              className="commodore-objective-panel-search-input"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setSearchSectionOverrides({});
-              }}
-              placeholder={t("commodore.panel.searchPlaceholder")}
-              aria-label={t("commodore.panel.searchPlaceholder")}
-            />
-            <button
-              type="button"
-              className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
-              data-filter-active={filter !== "all" ? filter : undefined}
-              aria-label={t("commodore.panel.filterAria")}
-              aria-pressed={filterOpen || filter !== "all"}
-              title={t("commodore.panel.filterAria")}
-              onClick={() => setFilterOpen((current) => !current)}
-            >
-              <FilterGlyph />
-              {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
-            </button>
-          </div>
+      <div className="commodore-objective-panel-shell-head">
+        <div
+          className="commodore-objective-panel-tabs"
+          role="tablist"
+          aria-label={t("commodore.panel.tabsAria")}
+        >
           <button
             type="button"
-            className="commodore-objective-panel-close-btn"
-            data-objective-panel-close=""
-            aria-label={t("commodore.panel.closeToggle")}
-            title={t("commodore.panel.closeToggle")}
-            onClick={handleClosePanel}
+            role="tab"
+            id={goalsTabId}
+            aria-controls={goalsPanelId}
+            aria-selected="true"
+            tabIndex={0}
+            className="commodore-objective-panel-tab"
+            data-objective-panel-tab="goals"
           >
-            <CloseGlyph />
+            <span className="commodore-objective-panel-tab-icon" aria-hidden="true">
+              <GoalsTabGlyph />
+            </span>
+            <span className="commodore-objective-panel-tab-label">
+              {t("commodore.panel.tabGoals")}
+            </span>
           </button>
         </div>
-        {filterOpen ? (
-          <div className="commodore-objective-panel-filters" role="group" aria-label={t("commodore.panel.filterAria")}>
-            {(["all", "active", "waiting"] as const).map((option) => (
+        <div
+          className="commodore-objective-panel-top-divider"
+          role="separator"
+          aria-orientation="horizontal"
+        />
+      </div>
+      <aside
+        id={goalsPanelId}
+        role="tabpanel"
+        aria-labelledby={goalsTabId}
+        className={`commodore-objective-panel workspace-avatar-panel${isDrawerViewport ? " is-drawer" : ""}`}
+        style={accent ?? undefined}
+        data-objective-panel=""
+        data-drawer={isDrawerViewport ? "true" : undefined}
+      >
+        <div className="commodore-objective-panel-search-wrap">
+          <div className="commodore-objective-panel-top-row">
+            <div className="commodore-objective-panel-search">
+              <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
+              <input
+                type="search"
+                className="commodore-objective-panel-search-input"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchSectionOverrides({});
+                }}
+                placeholder={t("commodore.panel.searchPlaceholder")}
+                aria-label={t("commodore.panel.searchPlaceholder")}
+              />
               <button
-                key={option}
                 type="button"
-                className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
-                aria-pressed={filter === option}
-                onClick={() => setFilter(option)}
+                className={`commodore-objective-panel-filter-btn${filter !== "all" || filterOpen ? " is-active" : ""}`}
+                data-filter-active={filter !== "all" ? filter : undefined}
+                aria-label={t("commodore.panel.filterAria")}
+                aria-pressed={filterOpen || filter !== "all"}
+                title={t("commodore.panel.filterAria")}
+                onClick={() => setFilterOpen((current) => !current)}
               >
-                {filterLabel(option)}
+                <FilterGlyph />
+                {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
               </button>
-            ))}
-          </div>
-        ) : filter !== "all" ? (
-          <div className="commodore-objective-panel-active-filter">
+            </div>
             <button
               type="button"
-              className="commodore-objective-panel-active-filter-chip"
-              data-active-filter-chip={filter}
-              aria-label={`${filterLabel(filter)} · ${t("commodore.panel.clearFilter")}`}
-              onClick={() => setFilter("all")}
+              className="commodore-objective-panel-close-btn"
+              data-objective-panel-close=""
+              aria-label={t("commodore.panel.closeToggle")}
+              title={t("commodore.panel.closeToggle")}
+              onClick={handleClosePanel}
             >
-              <span>{t("commodore.panel.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: totalCount })}</span>
-              <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
+              <CloseGlyph />
             </button>
           </div>
-        ) : null}
-      </div>
-      <div className="commodore-objective-panel-list">
-        {!hasAnyRows ? (
-          <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
-        ) : !hasVisibleRows ? (
-          <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
-        ) : (
-          <>
-            {visibleActive.map(renderObjectiveItem)}
-            {visibleFresh.length > 0 ? (
-              <ObjectiveStatusSection
-                key={`${commodoreId}:not-started`}
-                section="not-started"
-                idBase={sectionIdBase}
-                label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
-                open={isSectionOpen("not-started")}
-                onToggle={() => handleToggleSection("not-started")}
+          {filterOpen ? (
+            <div className="commodore-objective-panel-filters" role="group" aria-label={t("commodore.panel.filterAria")}>
+              {(["all", "active", "waiting"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
+                  aria-pressed={filter === option}
+                  onClick={() => setFilter(option)}
+                >
+                  {filterLabel(option)}
+                </button>
+              ))}
+            </div>
+          ) : filter !== "all" ? (
+            <div className="commodore-objective-panel-active-filter">
+              <button
+                type="button"
+                className="commodore-objective-panel-active-filter-chip"
+                data-active-filter-chip={filter}
+                aria-label={`${filterLabel(filter)} · ${t("commodore.panel.clearFilter")}`}
+                onClick={() => setFilter("all")}
               >
-                {visibleFresh.map(renderObjectiveItem)}
-              </ObjectiveStatusSection>
-            ) : null}
-            {visibleCompleted.length > 0 ? (
-              <ObjectiveStatusSection
-                key={`${commodoreId}:completed`}
-                section="completed"
-                idBase={sectionIdBase}
-                label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
-                open={isSectionOpen("completed")}
-                onToggle={() => handleToggleSection("completed")}
-              >
-                {visibleCompleted.map(renderObjectiveItem)}
-              </ObjectiveStatusSection>
-            ) : null}
-          </>
-        )}
-      </div>
-    </aside>
+                <span>{t("commodore.panel.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: totalCount })}</span>
+                <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+        <div className="commodore-objective-panel-list">
+          {!hasAnyRows ? (
+            <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
+          ) : !hasVisibleRows ? (
+            <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
+          ) : (
+            <>
+              {visibleActive.map(renderObjectiveItem)}
+              {visibleFresh.length > 0 ? (
+                <ObjectiveStatusSection
+                  key={`${commodoreId}:not-started`}
+                  section="not-started"
+                  idBase={sectionIdBase}
+                  label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
+                  open={isSectionOpen("not-started")}
+                  onToggle={() => handleToggleSection("not-started")}
+                >
+                  {visibleFresh.map(renderObjectiveItem)}
+                </ObjectiveStatusSection>
+              ) : null}
+              {visibleCompleted.length > 0 ? (
+                <ObjectiveStatusSection
+                  key={`${commodoreId}:completed`}
+                  section="completed"
+                  idBase={sectionIdBase}
+                  label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
+                  open={isSectionOpen("completed")}
+                  onToggle={() => handleToggleSection("completed")}
+                >
+                  {visibleCompleted.map(renderObjectiveItem)}
+                </ObjectiveStatusSection>
+              ) : null}
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
   );
 
   return (
