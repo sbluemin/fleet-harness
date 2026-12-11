@@ -1179,7 +1179,7 @@
 /* 상단 막대는 본문 위에 떠 있다 — 무대가 그 뒤에 깔리지 않게 막대 몫(--m-chrome-top)만 비운다. 지도 몫의 머리 줄은 없다. */
 :root[data-view-mode="mobile"] .commodore-map-screen {
   margin-top: 0;
-  padding-top: var(--m-chrome-top, 0px);
+  padding-top: calc(var(--m-chrome-top, 0px) + 8px);
 }
 
 /* 좁은 폭에서는 돋보기만 두고 누르면 입력을 편다. */

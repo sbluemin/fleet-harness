@@ -32,7 +32,21 @@ export function MobileTopBar() {
     else window.history.back();
   };
   const actionsCount = (bar.actions?.length ?? 0) + (bar.menu ? 1 : 0);
-  const title = bar.variant === "conversation" && bar.pill ? (
+  const title = bar.variant === "portrait" && bar.portrait ? (
+    <div className="mobile-portrait-slot">
+      <button
+        type="button"
+        className="mobile-portrait-trigger"
+        aria-label={bar.portrait.label}
+        onClick={() => getLiveMobileBar()?.portrait?.onPress()}
+      >
+        <span className="mobile-portrait-av">{bar.portrait.avatar}</span>
+        <span className="mobile-portrait-name">
+          <span className="mobile-portrait-name-text">{bar.title}</span>
+        </span>
+      </button>
+    </div>
+  ) : bar.variant === "conversation" && bar.pill ? (
     <ConversationPill mobile takeover={bar.pill.takeover ?? null} label={bar.pill.label} onPress={() => getLiveMobileBar()?.pill?.onPress()}>{bar.pill.node}</ConversationPill>
   ) : (
     <h1 className="mobile-top-bar-title">
@@ -42,12 +56,12 @@ export function MobileTopBar() {
   );
 
   return (
-    <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : ""}${bar.round ? " is-round" : ""}`}>
+    <header className={`mobile-top-bar${bar.variant === "conversation" ? " is-conversation" : bar.variant === "portrait" ? " is-portrait" : ""}${bar.round ? " is-round" : ""}`}>
       <button type="button" className="mobile-bar-button" onClick={bar.leading === "menu" ? openMobileDrawer : back} aria-label={t(bar.leading === "menu" ? "mobile.list.shortcutsAria" : "mobile.bar.back")}>
         <MobileIcon name={bar.leading === "menu" ? "menu" : "back"} />
       </button>
       {title}
-      {bar.variant === "centered" && actionsCount === 0 ? <span className="mobile-bar-spacer" aria-hidden="true" /> : null}
+      {(bar.variant === "centered" || bar.variant === "portrait") && actionsCount === 0 ? <span className="mobile-bar-spacer" aria-hidden="true" /> : null}
       {bar.actions?.map((action) => (
         <button type="button" key={action.id} className="mobile-bar-button" aria-label={action.label} aria-pressed={action.pressed} onClick={() => getLiveMobileBar()?.actions?.find((item) => item.id === action.id)?.run()}>
           {action.icon}

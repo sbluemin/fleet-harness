@@ -26,8 +26,6 @@ export interface CommodoreMobileSessions {
 }
 /** 폰 사령관 세부의 동작 중 호스트 폰 셸이 가진 것. */
 export interface CommodoreMobileActions {
-  /** 머리 제목에서 사령관·지휘관 전환 시트를 연다. */
-  readonly commanders: (commodoreId: string) => void;
   readonly delete: (commodoreId: string) => void;
   /** 「이름·모양 바꾸기」 시트를 연다(홈 행 길게 누르기와 같은 시트). `label`은 지금 보이는 이름, `alias`는 저장된 별칭(없으면 빈 문자열). */
   readonly editLook: (input: { readonly commodoreId: string; readonly label: string; readonly alias: string }) => void;

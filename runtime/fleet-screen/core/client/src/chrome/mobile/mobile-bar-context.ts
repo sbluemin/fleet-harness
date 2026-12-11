@@ -39,11 +39,12 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
     const state: MobileBarState = spec === null
       ? { variant: "centered", title: fallbackTitleRef.current, leading: "back" }
       : {
-        variant: spec.pill ? "conversation" : "centered",
+        variant: spec.portrait ? "portrait" : spec.pill ? "conversation" : "centered",
+        ...(spec.portrait ? { portrait: pluginPortrait(spec, spec.portrait) } : {}),
         ...(spec.pill ? { pill: pluginPill(spec, spec.pill) } : {}),
         title: spec.title,
         ...(spec.subtitle ? { subtitle: spec.subtitle } : {}),
-        leading: spec.pill && spec.depth === 0 && !spec.pill.takeover ? "menu" : "back",
+        leading: (spec.portrait || spec.pill) && spec.depth === 0 && !spec.pill?.takeover ? "menu" : "back",
         ...(spec.round ? { round: true } : {}),
         ...(spec.pill?.takeover ? { onBack: () => { if (!closeTopBackLayer()) window.history.back(); } } : spec.depth > 0 ? { onBack: () => window.history.back() } : {}),
         ...(spec.actions && spec.actions.length > 0 ? { actions: spec.actions } : {}),
@@ -125,6 +126,15 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
       fold();
     },
   }), []);
+}
+
+function pluginPortrait(spec: MobileBarSpec, portrait: NonNullable<MobileBarSpec["portrait"]>): NonNullable<MobileBarState["portrait"]> {
+  return {
+    key: `${spec.title}\u0001${portrait.avatarKey ?? ""}`,
+    label: portrait.label,
+    avatar: portrait.avatar,
+    onPress: portrait.onPress,
+  };
 }
 
 /**
