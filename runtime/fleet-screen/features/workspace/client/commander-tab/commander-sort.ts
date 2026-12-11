@@ -17,7 +17,7 @@ export function groupObjectiveCardRows(sorted: readonly SideBarRowItem[]) {
   }
   const completedAt = (item: SideBarRowItem) => item.row.doneAt ?? activityOf(item) ?? 0;
   completed.sort((a, b) => completedAt(b) - completedAt(a));
-  return { open: active.concat(fresh), completed };
+  return { open: active.concat(fresh), active, fresh, completed };
 }
 
 function entriesOf(item: SideBarRowItem) {
