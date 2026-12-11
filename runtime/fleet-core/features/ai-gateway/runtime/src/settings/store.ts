@@ -129,7 +129,7 @@ export function createAiGatewaySettingsStore(
   // 조용히 잃는 것보다 실패를 보이는 편이 낫다 — 저장은 다시 시도할 수 있지만 사라진 선별은
   // 되돌릴 수 없다.
   const update = (
-    mutate: (current: AiGatewayStoredSettings) => AiGatewayStoredSettings,
+    mutate: (current: AiGatewayStoredSettings) => AiGatewayStoredSettings | undefined,
   ): AiGatewayStoredSettings => {
     carryOver.probe();
     if (!carryOver.settled()) {
@@ -176,7 +176,12 @@ export function createAiGatewaySettingsStore(
       let seeded = false;
       update((current) => {
         const from = current.rosterSeedVersion ?? 0;
-        if (from >= ROSTER_SEED_VERSION) return normalizeAiGatewaySettings({ ...current, effortSelectionVersion: 1 });
+        if (from >= ROSTER_SEED_VERSION) {
+          // 최신 로스터·강도 표식이 이미 있고 승계 대기 파일도 없으면 부팅 시 불필요한 재저장을 건너뛴다.
+          // 디스크에 남아 있는 미지원 항목은 읽기 정규화에서만 무시하고 원본 파일을 건드리지 않는다.
+          if (current.effortSelectionVersion === 1 && !carryOver.pending()) return undefined;
+          return normalizeAiGatewaySettings({ ...current, effortSelectionVersion: 1 });
+        }
         let models = current.models;
         if (from < 1) {
           // 새로 켜는 모델과 같다. 강도 없이 넣으면 사다리 전체로 읽혀 xhigh·max가 기본으로 켜진다.
