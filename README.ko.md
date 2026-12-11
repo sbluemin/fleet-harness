@@ -47,7 +47,7 @@
 | **더 월드 & 데스크톱 컴패니언** | 눈 내리는 3D 함대 마을(**더 월드**)에서 상황실·원탁 회의·3D Git 워크트리 깃발을 둘러보거나, **데스크톱 컴패니언**(`Alt+Shift+M`)으로 macOS·Windows 바탕화면에 사령관을 띄워 두고 바로 대화·승인합니다. |
 | **신경망 (Neural Atlas)** | 사령관의 장기 기억 지도를 우측 카드로 탐색하고, 기억 본문 검색·출처 목표 대화 점프·최근 갱신/재검증 필요 필터·사람 말을 보호하는 기억 정리를 수행합니다. |
 | **공유 브라우저 & 컴퓨터 유즈** | 사령관 채팅 안 실시간 탭 미리보기와 조건부 배치 중단을 지원하는 **플릿 브라우저**, 포인터를 뺏지 않고 macOS·Windows 앱을 여럿 동시 조작하는 **다중 에이전트 컴퓨터 유즈**를 제공합니다. |
-| **듀얼 런타임 & 모델 게이트웨이** | **Claude Agent SDK**(Claude Code CLI)와 **Antigravity(`agy` CLI)** 듀얼 런타임으로 동작하며(Antigravity 채팅은 Claude Code CLI 불필요), Codex·Gemini·Grok(xAI)·Muse Code·OpenCode Go·Anthropic API·Claude를 쿼터 기반으로 라우팅합니다. |
+| **듀얼 런타임 & 모델 게이트웨이** | **Claude Agent SDK**(Claude Code CLI)와 **Antigravity(`agy` CLI)** 듀얼 런타임으로 동작하며(Antigravity 채팅은 Claude Code CLI 불필요), Codex·Gemini·Grok(xAI)·Muse Code·Anthropic API·Claude를 쿼터 기반으로 라우팅합니다. |
 
 ### 지휘 아키텍처
 
@@ -60,7 +60,7 @@
   └── 목표 (Objectives) ────► 지휘관 (임무 그래프 도크 · 세로 진행선 · OpenUI)
                                └── 구성원 (역할별 모델 & 추론 강도)
                                      ├── 듀얼 런타임: Claude Agent SDK · Antigravity (agy CLI)
-                                     ├── 모델 게이트웨이: Claude · Anthropic · Codex · Gemini · xAI · Muse Code · OpenCode Go
+                                     ├── 모델 게이트웨이: Claude · Anthropic · Codex · Gemini · xAI · Muse Code
                                      └── 공유 실행 도구: 플릿 브라우저 · 다중 에이전트 컴퓨터 유즈
 ```
 
@@ -152,7 +152,7 @@
 Fleet은 더 이상 단일 런타임이나 공급자에 묶이지 않습니다. 이미 가진 구독과 API 키로 최고의 코딩 런타임과 프런티어 모델을 한곳에서 조합하세요.
 
 - **Claude Agent SDK + Antigravity(`agy` CLI) 듀얼 런타임:** Claude Code 세션과 함께 **Antigravity** 모델(Gemini 4 Neon·Carbon·Hydrogen, `agy` 경유 Claude 등)을 필요 시 Fleet 도구 로딩과 함께 네이티브로 실행합니다. **Antigravity 사령관·지휘관 채팅은 Claude Code CLI 없이도 동작합니다.** 두 런타임 모두 Fleet 플러그인과 함께 각 CLI 홈의 스킬·플러그인·MCP 서버를 그대로 활용합니다.
-- **통합 모델 게이트웨이:** **Claude**, **Anthropic API**, **Codex**(크레딧 잔액 표시 포함), **Gemini**, **Grok(xAI)**, **Muse Code**, **OpenCode Go**, **Antigravity**를 하나의 메뉴에서 선택합니다. 역할별 모델과 추론 강도를 지정하고, 켜 둔 공급자 중 남은 쿼터가 넉넉한 순으로 자동 선택하며 자격 증명은 로컬 Console에 머뭅니다.
+- **통합 모델 게이트웨이:** **Claude**, **Anthropic API**, **Codex**(크레딧 잔액 표시 포함), **Gemini**, **Grok(xAI)**, **Muse Code**, **Antigravity**를 하나의 메뉴에서 선택합니다. 역할별 모델과 추론 강도를 지정하고, 켜 둔 공급자 중 남은 쿼터가 넉넉한 순으로 자동 선택하며 자격 증명은 로컬 Console에 머뭅니다.
 - **예측 가능한 API 예산:** Gemini·Anthropic API 키 예산은 주간 자동 초기화 없이 누적 관리되며, 예산을 다시 저장하면 사용액을 0부터 새로 셉니다.
 - **멀티 서버 번들 화면:** Fleet Desktop(`fleet-desktop://app`)과 Mobile은 Console 화면을 앱 안에 직접 번들해 로컬 홈 콘솔, 관리형 WSL 콘솔, 원격 HTTPS 콘솔 사이를 새로고침 없이 오갑니다.
 
