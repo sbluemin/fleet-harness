@@ -22,10 +22,10 @@ function jsonResponse(payload: unknown, ok = true, status = ok ? 200 : 500): Res
   } as unknown as Response;
 }
 
-function baseSummary(antigravity?: ProviderDto): QuotaSummaryDto {
+function baseSummary(antigravity?: ProviderDto, claude?: ProviderDto): QuotaSummaryDto {
   const providers: Record<string, ProviderDto> = {
     anthropic: { status: "signed_out" },
-    claude: { status: "ok", windows: [{ id: "session", usedPercent: 10 }], fetchedAt: 1_000 },
+    claude: claude ?? { status: "ok", windows: [{ id: "session", usedPercent: 10 }], fetchedAt: 1_000 },
     codex: { status: "ok", windows: [{ id: "session", usedPercent: 20 }], fetchedAt: 1_000 },
     gemini: { status: "signed_out" },
     "muse-code": { status: "signed_out" },
@@ -70,7 +70,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     vi.useRealTimers();
   });
 
-  it("leaves periodic reads to the host: never POSTs refresh on mount, global refresh, or ticks; POSTs only on explicit click, shows unknown usage as –, and preserves cache on failure", async () => {
+  it("unifies manual refresh in the panel header: never POSTs on mount or auto-poll, triggers summary?force=1 + POST on top-right Refresh, omits card-level controls, shows unknown usage as –, and preserves cache on failure", async () => {
     const t0 = Date.now();
     const calls: Array<{ readonly path: string; readonly method: string; readonly body?: unknown }> = [];
     // agy가 `remaining_fraction`을 빼고 준 버킷은 `usedPercent` 없는 창으로 온다.
@@ -79,6 +79,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       { id: "weekly", label: "Weekly", resetsAt: t0 + 3 * 3_600_000 },
       { id: "weekly", scope: "pool:claude-and-gpt-models", usedPercent: 99 },
     ] as const;
+    let claudeUsed = 10;
     let nextAgyResponse: () => Promise<Response> = async () =>
       jsonResponse({
         status: "ok",
@@ -90,8 +91,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       fetch: vi.fn(async (path: string, init?: RequestInit) => {
         calls.push({ path, method: init?.method ?? "GET", body: init?.body });
         if (path === "quota/antigravity/refresh") return nextAgyResponse();
-        // Old-server compatible: omit antigravity on initial summary
-        return jsonResponse(baseSummary());
+        return jsonResponse(baseSummary(undefined, { status: "ok", windows: [{ id: "session", usedPercent: claudeUsed }], fetchedAt: t0 }));
       }),
       subscribe: vi.fn(() => () => {}),
       resync: vi.fn(),
@@ -101,55 +101,52 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     root = mounted.root;
     await flushMicrotasks();
 
-    // 1. Initial load: zero POSTs, unqueried message shown (not error)
+    // 1. Initial load: zero POSTs, unqueried message shown (not error), no per-card refresh button or timestamp
     const agySection = () => mounted.host.querySelector<HTMLElement>('[data-provider="antigravity"]')!;
     expect(agySection()).not.toBeNull();
     expect(agySection().textContent).toContain("Not checked yet");
+    expect(agySection().querySelector(".quota-disconnect")).toBeNull();
+    expect(agySection().querySelector(".quota-provider__when")).toBeNull();
     expect(calls.filter((c) => c.path === "quota/antigravity/refresh")).toHaveLength(0);
 
-    // 2. Global Refresh button calls summary?force=1 only, never POST antigravity
+    // 2. Top-right Refresh triggers both GET quota/summary?force=1 and POST quota/antigravity/refresh
+    claudeUsed = 33;
     const globalRefresh = mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!;
     act(() => { globalRefresh.click(); });
     await flushMicrotasks();
     expect(calls.some((c) => c.path === "quota/summary?force=1")).toBe(true);
-    expect(calls.filter((c) => c.path === "quota/antigravity/refresh")).toHaveLength(0);
-
-    // 3. Explicit Antigravity Refresh click calls POST quota/antigravity/refresh with JSON {}
-    const agyRefreshBtn = () => agySection().querySelector<HTMLButtonElement>(".quota-disconnect")!;
-    act(() => { agyRefreshBtn().click(); });
-    await flushMicrotasks();
     const agyPosts = calls.filter((c) => c.path === "quota/antigravity/refresh");
     expect(agyPosts).toHaveLength(1);
     expect(agyPosts[0]).toEqual({ path: "quota/antigravity/refresh", method: "POST", body: "{}" });
+    expect(agySection().querySelector(".quota-disconnect")).toBeNull();
+    expect(agySection().querySelector(".quota-provider__when")).toBeNull();
     expect(agySection().textContent).toContain("Session");
     expect(agySection().textContent).toContain("25%");
     expect(agySection().textContent).not.toContain("99%");
-    expect(agySection().textContent).toContain("Updated just now");
+    expect(mounted.host.querySelector<HTMLElement>('[data-provider="claude"]')?.textContent).toContain("33%");
     // 사용률을 모르는 창은 막대 없이 빈 값과 리셋 시각만 보이고, 수치로 꾸미지 않는다.
     expect(agySection().textContent).toContain("Weekly–");
     expect(agySection().textContent).toContain("Resets in 3h");
     expect(agySection().textContent).not.toContain("NaN");
     expect(agySection().querySelectorAll('[role="progressbar"]')).toHaveLength(1);
 
-    // 4. Local elapsed-time tick updates label without calling POST again
+    // 3. 60s auto-poll and local ticker never call POST quota/antigravity/refresh
     await act(async () => {
       vi.advanceTimersByTime(5 * 60_000);
     });
-    expect(agySection().textContent).toContain("Updated 5m ago");
+    await flushMicrotasks();
     expect(calls.filter((c) => c.path === "quota/antigravity/refresh")).toHaveLength(1);
 
-    // 5. Subsequent refresh failure preserves cached 25% window and fetchedAt
-    nextAgyResponse = async () =>
-      jsonResponse({
-        status: "error",
-        windows,
-        fetchedAt: t0,
-      } satisfies ProviderDto);
-    act(() => { agyRefreshBtn().click(); });
+    // 4. Subsequent refresh failure (HTTP 500 / transport error) does not block other providers and preserves cached 25% window + error strip
+    claudeUsed = 44;
+    nextAgyResponse = async () => jsonResponse({ error: "boom" }, false, 500);
+    act(() => { globalRefresh.click(); });
     await flushMicrotasks();
     expect(calls.filter((c) => c.path === "quota/antigravity/refresh")).toHaveLength(2);
+    expect(mounted.host.querySelector<HTMLElement>('[data-provider="claude"]')?.textContent).toContain("44%");
     expect(agySection().textContent).toContain("25%");
     expect(agySection().textContent).toContain("5m ago");
+    expect(agySection().querySelector(".quota-strip--error")).not.toBeNull();
 
     // Toolbar readings still surface the cached Antigravity window even in error state
     const readings = toolbarReadings(getQuotaSummarySnapshot().data, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT);
@@ -163,22 +160,24 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(ringPresentationOf(unknownReading, unknownOnly)).toMatchObject({ percent: null, disconnected: false, pillLines: [] });
   });
 
-  it("drops late POST responses across server switch and protects newer POST results from late GET summary", async () => {
+  it("preserves both summary and Antigravity updates across either response order, isolates GET failure, deduplicates in-flight POST, and drops late POST across server switch", async () => {
     const t1 = Date.now();
-    let resolveSlowSummary!: (res: Response) => void;
+    let resolveSummary!: (res: Response) => void;
     let resolveAgyPost!: (res: Response) => void;
     let summaryCount = 0;
+    let agyPostCount = 0;
 
     const api: ClientApiCapability = {
       fetch: vi.fn((path: string) => {
         if (path === "quota/antigravity/refresh") {
+          agyPostCount += 1;
           return new Promise<Response>((resolve) => { resolveAgyPost = resolve; });
         }
         summaryCount += 1;
         if (summaryCount === 1) {
           return Promise.resolve(jsonResponse(baseSummary({ status: "not_connected" })));
         }
-        return new Promise<Response>((resolve) => { resolveSlowSummary = resolve; });
+        return new Promise<Response>((resolve) => { resolveSummary = resolve; });
       }),
       subscribe: vi.fn(() => () => {}),
       resync: vi.fn(),
@@ -188,15 +187,16 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     root = mounted.root;
     await flushMicrotasks();
 
-    // Start a slow GET quota/summary?force=1
-    act(() => { mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!.click(); });
-    // Click Antigravity Refresh twice while in flight (deduplicated)
-    const agyBtn = mounted.host.querySelector<HTMLButtonElement>('[data-provider="antigravity"] .quota-disconnect')!;
-    act(() => { agyBtn.click(); });
-    act(() => { agyBtn.click(); });
-    expect(agyBtn.disabled).toBe(true);
+    const globalRefresh = mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!;
+    const agySection = () => mounted.host.querySelector<HTMLElement>('[data-provider="antigravity"]')!;
 
-    // Complete POST before slow GET resolves
+    // 1. Order A: POST finishes BEFORE slow GET; duplicate click while in flight deduplicates POST
+    act(() => { globalRefresh.click(); });
+    expect(agySection().textContent).toContain("Reading Antigravity usage…");
+    act(() => { globalRefresh.click(); });
+    expect(agyPostCount).toBe(1);
+    expect(getAntigravityRefreshState().inFlight).toBe(true);
+
     resolveAgyPost(jsonResponse({
       status: "ok",
       windows: [{ id: "session", usedPercent: 25 }],
@@ -205,13 +205,52 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     await flushMicrotasks();
     expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(25);
 
-    // Now the earlier slow GET resolves with stale unqueried antigravity — must NOT overwrite 25%
-    resolveSlowSummary(jsonResponse(baseSummary({ status: "not_connected" })));
+    // Slow GET resolves later with stale antigravity + updated claude(40%) — must keep both 25% and 40%
+    const summaryOrderA = baseSummary(
+      { status: "not_connected" },
+      { status: "ok", windows: [{ id: "session", usedPercent: 40 }], fetchedAt: t1 },
+    );
+    resolveSummary(jsonResponse(summaryOrderA));
     await flushMicrotasks();
     expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(25);
+    expect(providerDtoOf(getQuotaSummarySnapshot().data, "claude")?.windows?.[0]?.usedPercent).toBe(40);
 
-    // Start another POST, then switch servers before it finishes -> late response must be dropped
-    act(() => { agyBtn.click(); });
+    // 2. Order B: GET finishes FIRST, then POST finishes in the same microtask turn before passive effects flush
+    act(() => { globalRefresh.click(); });
+    expect(agyPostCount).toBe(2);
+
+    const summaryOrderB = baseSummary(
+      { status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: t1 },
+      { status: "ok", windows: [{ id: "session", usedPercent: 55 }], fetchedAt: t1 + 1_000 },
+    );
+    resolveSummary(jsonResponse(summaryOrderB));
+    resolveAgyPost(jsonResponse({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 60 }],
+      fetchedAt: t1 + 1_000,
+    } satisfies ProviderDto));
+    await flushMicrotasks();
+    expect(providerDtoOf(getQuotaSummarySnapshot().data, "claude")?.windows?.[0]?.usedPercent).toBe(55);
+    expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(60);
+    expect(mounted.host.querySelector<HTMLElement>('[data-provider="claude"]')?.textContent).toContain("55%");
+    expect(agySection().textContent).toContain("60%");
+
+    // 3. GET failure does not block POST update
+    act(() => { globalRefresh.click(); });
+    expect(agyPostCount).toBe(3);
+    resolveSummary(jsonResponse({ error: "summary_down" }, false, 500));
+    resolveAgyPost(jsonResponse({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 72 }],
+      fetchedAt: t1 + 2_000,
+    } satisfies ProviderDto));
+    await flushMicrotasks();
+    expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.[0]?.usedPercent).toBe(72);
+    expect(agySection().textContent).toContain("72%");
+
+    // 4. Start another refresh, then switch servers before POST finishes -> late response must be dropped
+    act(() => { globalRefresh.click(); });
+    expect(agyPostCount).toBe(4);
     act(() => { resetUnmigratedStoresForConnectionSwitch(); });
     expect(getQuotaSummarySnapshot().data).toBeNull();
     expect(getAntigravityRefreshState().inFlight).toBe(false);
