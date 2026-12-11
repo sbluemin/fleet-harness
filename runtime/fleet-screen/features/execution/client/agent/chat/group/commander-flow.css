@@ -27,17 +27,11 @@
   --flow-accent-wire: color-mix(in oklab, var(--flow-accent) 52%, var(--hairline-strong));
 }
 
-/* 데스크톱 지휘관 플로우 — 사령관 채팅(commodore.css)과 동일하게 가운데 칸을 Fit 으로 채우고,
-   우측 부유 Context Rail(58px + 여백)과 겹치지 않도록 오른쪽 안쪽 여백만 확보한다. */
-:root:not([data-view-mode="mobile"]) .commander-flow-log {
-  padding-right: max(84px, clamp(var(--space-4), 4cqi, 48px));
-}
-
-/* 상시 임무 그래프 도킹 분할이 열리면 우측 레일 여백은 .mission-dock-split 이 맡고,
+/* 상시 임무 그래프 도킹 분할 — 카드 레일은 바깥 2열(독립 플렉스 열)이 맡고,
    로그는 분할 상자 안에서 독 뒤로 음수 마진으로 흘러내리지 않는다. */
 :root:not([data-view-mode="mobile"]) .commander-flow.has-mission-dock .commander-flow-dock-split {
   --mission-dock-top-inset: calc(var(--conversation-overlay-top, 0px) + var(--space-2));
-  --mission-dock-inline-start: clamp(var(--space-4), 4cqi, 48px);
+  --mission-dock-inline-start: var(--group-chat-gutter, clamp(var(--space-4), 4cqi, 48px));
 }
 
 .commander-flow.has-mission-dock .commander-flow-log {

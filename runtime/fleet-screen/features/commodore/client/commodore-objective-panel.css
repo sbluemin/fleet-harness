@@ -779,11 +779,10 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   height: 14px;
 }
 
-/* 분할선 드래그 중·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·레일·패널 전환을 끈다. */
+/* 분할선 드래그 중·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·패널 전환을 끈다. */
 .conversation-stage:has(.commodore-objective-panel-split.is-resizing) :is(
   .group-chat-column,
   .group-chat-dock,
-  .context-rail-overlay,
   .commodore-objective-panel,
   .commodore-objective-panel-accordion
 ),

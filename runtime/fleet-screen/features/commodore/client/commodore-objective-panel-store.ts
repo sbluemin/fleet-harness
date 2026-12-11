@@ -1,10 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { getConsoleAreaWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
-import {
-  COLUMN_SPLIT_DIVIDER_PX,
-  type ColumnSplitWidthSpec,
-} from "../../../core/client/src/chrome/pane/column-split-width.js";
+import type { ColumnSplitWidthSpec } from "../../../core/client/src/chrome/pane/column-split-width.js";
 import {
   DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
   OBJECTIVE_PANEL_WIDTH_KEY,
@@ -15,6 +12,13 @@ import {
   getConversationStageWidth,
   useConversationStageWidth,
 } from "../../workspace/client/conversation/conversation-dock-height.js";
+import {
+  CONVERSATION_MIN_WIDTH,
+  CONVERSATION_SIDE_PANEL_DRAWER_PX,
+  CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
+  CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX,
+  conversationSidePanelDockMinStagePx,
+} from "../../workspace/client/conversation/conversation-layout.js";
 import {
   getSideBarState,
   useSideBarState,
@@ -29,19 +33,19 @@ import { subscribeCommodorePruned } from "./commodore-state.js";
  * 서버 전환·사령관 삭제 시 자동으로 비워져 다른 사령관/서버의 상태가 누출되지 않는다.
  */
 
-export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = 1140;
-export const OBJECTIVE_PANEL_DRAWER_PX = 900;
+export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
+export const OBJECTIVE_PANEL_DRAWER_PX = CONVERSATION_SIDE_PANEL_DRAWER_PX;
 /** 목표 패널 최소 폭(CSS px). */
 export const OBJECTIVE_PANEL_MIN_WIDTH_PX = 320;
 /** 목표 패널 최대 폭(CSS px). 넓은 창에서도 대화 열을 과도하게 침범하지 않는 상한. */
 export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 640;
-/** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, `CONVERSATION_MIN_WIDTH`와 일치). */
-export const OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX = 480;
+/** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, 3열 공용 계약 `CONVERSATION_MIN_WIDTH`에서 파생). */
+export const OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX = CONVERSATION_MIN_WIDTH;
 /** 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
-export const OBJECTIVE_PANEL_SPLIT_CHROME_PX = COLUMN_SPLIT_DIVIDER_PX + 24;
+export const OBJECTIVE_PANEL_SPLIT_CHROME_PX = CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX;
 /** 도킹 목표 패널이 최소 폭(320px)을 유지할 수 있는 최소 스테이지 폭(CSS px). */
 export const OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX =
-  OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX + OBJECTIVE_PANEL_SPLIT_CHROME_PX + OBJECTIVE_PANEL_MIN_WIDTH_PX;
+  conversationSidePanelDockMinStagePx(OBJECTIVE_PANEL_MIN_WIDTH_PX);
 
 export const OBJECTIVE_PANEL_WIDTH_SPEC: ColumnSplitWidthSpec = {
   storageKey: OBJECTIVE_PANEL_WIDTH_KEY,

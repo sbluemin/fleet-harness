@@ -15,20 +15,31 @@
   display: flex;
 }
 
-.conversation-main > .conversation-body { min-width: 0; }
+/* 1열(채팅·대화 본문) — 카드 레일(2열)과 나란한 플렉스 형제다. 레일을 제외한 남은 폭을 쓰고 레일과 겹치지 않는다. */
+.conversation-main > :not(.context-rail-overlay) {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
 
-/* 오버레이는 머리 아래 8px, 오른쪽 12px에서 입력 독 위까지. 칩 줄만 그 높이 안에서 스크롤하고,
-   말풍선·상세 카드는 스크롤 상자 밖에 둔다. 4px 안쪽 여백은 hover 고리(3px)가 스크롤 상자에 잘리지 않게 한 것이고,
-   top·right를 그만큼 당겨 칩의 보이는 자리는 칩이 적을 때와 같다. */
+/* 2열(우측 카드 레일) — 대화 위 절대배치가 아니라 채팅 본문 오른쪽의 독립 세로 열이다.
+   상단은 셸 띠(--context-rail-top / --conversation-top-row) 아래 8px, 오른쪽은 --context-rail-end-gap(기본 12px),
+   하단은 바닥 12px까지 전체 높이를 쓰며 입력 독 높이(--conversation-dock-height)와 무관하다.
+   칩 줄만 이 높이 안에서 스크롤하고, 말풍선·상세 카드는 스크롤 상자 밖에 둔다. 4px 안쪽 여백은 hover 고리(3px)가
+   스크롤 상자에 잘리지 않게 한 것이고, 상·우·하 margin을 그만큼 당겨 칩의 보이는 자리를 정확히 지킨다. */
 .context-rail-overlay {
   --context-rail-pad: 4px;
-  position: absolute;
+  position: relative;
   z-index: 4;
-  top: calc(var(--conversation-top-row, 52px) + var(--space-2) - var(--context-rail-pad));
-  right: calc(var(--space-3) - var(--context-rail-pad));
-  /* --conversation-dock-height 는 대화 stage 바닥에서 독 top까지다. stage와 .conversation-main 의 바닥이 같으므로 그대로 쓴다. */
-  bottom: max(12px, calc(var(--conversation-dock-height, 0px) + 8px));
+  flex: none;
+  align-self: stretch;
+  margin:
+    calc(var(--context-rail-top, var(--conversation-top-row, 52px)) + var(--space-2) - var(--context-rail-pad))
+    calc(var(--context-rail-end-gap, var(--space-3)) - var(--context-rail-pad))
+    calc(var(--space-3) - var(--context-rail-pad))
+    0;
   width: calc(var(--context-rail-chip-width) + 2 * var(--context-rail-pad));
+  min-height: 0;
   display: flex;
   flex-direction: column;
   pointer-events: none;

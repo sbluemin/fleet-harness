@@ -82,19 +82,19 @@ import {
 } from "../command-board/command-board-store.js";
 import { onStageViewOpen, useActiveStageViewId } from "./stage-view-store.js";
 import { ConversationDockHost } from "./conversation-dock-height.js";
+import {
+  CONVERSATION_MIN_WIDTH,
+  CONVERSATION_RESERVED_ARENA_WIDTH,
+  CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
+} from "./conversation-layout.js";
 import "./conversation.css";
 
 /**
- * 데스크톱 ObjectiveRecords 셸 — 왼쪽 사이드바, 가운데 대화, 오른쪽 세부 정보 패널의 세 칸이다.
+ * 데스크톱 ObjectiveRecords 셸 — 왼쪽 사이드바, 가운데 대화(채팅 본문 + 카드 레일), 오른쪽 인-패널·세부 정보 패널 구조다.
  * 본문 geometry는 칸의 실측이고, 이전 패널 좌표 저장은 변경하지 않는다.
  */
 
-/**
- * 가운데 대화 칸의 최소 폭. 넓은 오른쪽 패널(설정·Theater 설정 등)을 열어도 대화가 이보다 좁아지지 않게, 레일은 이 폭만큼을 남기고
- * 넓어진다(RightRail reservedArenaWidth). 채팅 입력과 말풍선이 한 줄에 읽히는 폭이다. 세 열은 서로 붙어 있어 여백을 더하지 않는다.
- */
-export const CONVERSATION_MIN_WIDTH = 480;
-export const CONVERSATION_RESERVED_ARENA_WIDTH = CONVERSATION_MIN_WIDTH;
+export { CONVERSATION_MIN_WIDTH, CONVERSATION_RESERVED_ARENA_WIDTH };
 
 /** 셸이 서 있는 동안 오른쪽 패널 앞 묶음(Theater Inbox 탭)을 레일 목록에 싣는다. 그리는 것은 없다. */
 export function ConversationShellHost(): null {
@@ -884,7 +884,7 @@ function useConversationSidebarCompact(
       && !sideBar.viewportCompact
       && !sideBar.manualCompact
       && viewport.width > 0
-      && viewport.width < 1140;
+      && viewport.width < CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
     if (!stage || (!panelOpen && !sidePanelNeedsCompact)) {
       setSideBarConversationCompact(false);
       return;

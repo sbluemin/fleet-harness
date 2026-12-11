@@ -23,8 +23,9 @@ const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim
 const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal']`;
 
 /**
- * 대화 칸 본문 위에 컨텍스트 창과 보조 엣지 칩(목표·루틴 등)을 띄운다. 폭으로 단계를 나누지 않는다 — 어느 폭에서나 같은 칩이
- * 채팅 우측 위(머리 아래)에 세로로 쌓이고, 본문을 밀지 않는다. 레일은 오른쪽 패널을 열거나 닫지 않는다.
+ * 대화 본문 오른쪽에 독립 세로 열로 컨텍스트 창과 보조 엣지 칩(목표·루틴 등)을 세운다.
+ * 3열 레이아웃(`채팅 본문 | 카드 레일 | 우측 인-패널`)의 가운데 레일 열로, 입력 독 높이와 무관하게
+ * 전체 세로 높이를 쓰며 채팅 본문과 겹치지 않는다.
  */
 export function ContextRailHost({ scope, hidden, children }: {
   readonly scope: ContextRailScope;
@@ -154,21 +155,23 @@ function ContextRail({ sessions, extras, control, settings, quota, hidden }: {
     if (state.flyout === null) broughtIntoView.current = null;
     const flyNode = state.flyout === null ? null : chipRefs.current.get(state.flyout) ?? null;
     if (flyNode) {
+      const railHeight = overlayRef.current?.clientHeight || stack.clientHeight;
       const rawTop = Math.max(0, flyNode.offsetTop - stack.scrollTop);
-      const minPanelHeight = state.flyout !== null && state.flyout.startsWith(CONTEXT_RAIL_EXTRA_PREFIX) ? Math.min(360, stack.clientHeight) : 0;
-      setFlyTop(minPanelHeight > 0 ? Math.max(0, Math.min(rawTop, stack.clientHeight - minPanelHeight)) : rawTop);
+      const minPanelHeight = state.flyout !== null && state.flyout.startsWith(CONTEXT_RAIL_EXTRA_PREFIX) ? Math.min(360, railHeight) : 0;
+      setFlyTop(minPanelHeight > 0 ? Math.max(0, Math.min(rawTop, railHeight - minPanelHeight)) : rawTop);
     }
     const bubbleNode = bubbleId === null ? null : chipRefs.current.get(bubbleId) ?? null;
     if (bubbleNode) setBubbleTop(Math.max(0, bubbleNode.offsetTop - stack.scrollTop + 6));
   }, [state.flyout, bubbleId]);
 
   React.useLayoutEffect(() => { placeFloating(true); }, [placeFloating, ordered, extras, showSessions]);
-  // 독이 자라면 오버레이 높이가 CSS 변수로 줄고, 칩 줄의 넘침·페이드도 따라 갱신한다.
+  // 창 높이 변화나 레일 내부 높이 변동에 맞춰 칩 줄의 넘침·페이드와 플라이아웃 위치를 다시 잰다.
   React.useLayoutEffect(() => {
     const stack = stackRef.current;
     if (!stack || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => placeFloating(false));
     observer.observe(stack);
+    if (overlayRef.current) observer.observe(overlayRef.current);
     // 링 열의 높이가 바뀌어도(공급자 추가·압박 필 펼침) 한 스크롤 상자의 넘침·페이드를 다시 잰다.
     if (quotaRef.current) observer.observe(quotaRef.current);
     return () => observer.disconnect();

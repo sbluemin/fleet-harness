@@ -4,8 +4,8 @@
 .mission-dock-split {
   --mission-dock-v-w: 344px;
   --mission-dock-h-h: 196px;
-  /* 실제 우측 컨텍스트 레일(칩 58px + 우측 12px = 70px, 호버 패드 4px = 74px) 왼쪽에 숨구멍 8~12px 확보. */
-  --mission-dock-rail-reserve: 82px;
+  /* 카드 레일은 바깥 독립 플렉스 열(2열)이므로 여기서는 레일 앞 숨구멍만 확보한다. */
+  --mission-dock-rail-reserve: var(--space-4);
   /* 세로 측면 배치 카드·손잡이 상단 여백. 오버레이 헤더 아래 정렬은 소비처(.commander-flow)가 재정의한다. */
   --mission-dock-top-inset: var(--space-2);
   /* 하단 배치 카드·손잡이 좌측 여백. 채팅 본문 좌측 여백과 맞춘다. */
