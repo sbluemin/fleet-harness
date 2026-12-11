@@ -512,10 +512,8 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
   }, [commodoreId]);
 
   const { view } = useCommodore(commodoreId);
-  const board = useObjectiveTheater(commodoreId);
   const storedChatWidth = useCommodoreChatWidth();
-  const hasActiveSession = !readOnly && hasActiveCommanderSession(board.objectives);
-  const chatWidth = readOnly ? undefined : (hasActiveSession ? "narrow" : storedChatWidth);
+  const chatWidth = readOnly ? undefined : storedChatWidth;
   const mapScreen = mapMode === "map" && view ? (
     <CommodoreMapScreen
       t={t}
@@ -568,8 +566,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
 /** 머리 pill 안의 기록 비우기와 대화 폭 글리프 — 사령관 원장은 구성원 턴 접기 없이 서며, 실패는 가운데 본문의 실패 줄이 말한다. */
 export function CommodoreConversationActions({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
   const t = getT(language);
-  const board = useObjectiveTheater(commodoreId);
-  const locked = hasActiveCommanderSession(board.objectives);
   return (
     <>
       <CommodoreClearButton
@@ -579,7 +575,7 @@ export function CommodoreConversationActions({ commodoreId, language }: { readon
         onFail={(error) => setConversationFailure(commodoreId, actionFailureWord(t, error))}
         onClear={() => setConversationFailure(commodoreId, null)}
       />
-      <CommodoreChatWidthButton t={t} locked={locked} />
+      <CommodoreChatWidthButton t={t} />
     </>
   );
 }

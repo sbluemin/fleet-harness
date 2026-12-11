@@ -780,20 +780,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) .conversation
   width: 88%;
   box-sizing: border-box;
 }
-/* 폭 글리프 — 바깥 틀은 가운데 칸, 안의 기둥은 대화가 쓰는 폭이다. 진행 중 지휘관 세션 잠금 시 잠금 배지를 곁들인다. */
-.commodore-chat-width { position: relative; }
-.commodore-chat-width.is-locked { opacity: 0.72; cursor: default; }
-.commodore-chat-width-lock {
-  position: absolute;
-  right: 1px;
-  bottom: 1px;
-  width: 10px;
-  height: 10px;
-  color: var(--warn);
-  background: var(--surface-capsule);
-  border-radius: 3px;
-  padding: 1px;
-}
+/* 폭 글리프 — 바깥 틀은 가운데 칸, 안의 기둥은 대화가 쓰는 폭이다. */
 .commodore-chat-width-frame { fill: none; stroke: currentColor; stroke-width: 1.4; }
 .commodore-chat-width-column { fill: currentColor; transition: x 380ms var(--ease-spring), width 380ms var(--ease-spring); }
 
