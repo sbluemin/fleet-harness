@@ -5,6 +5,16 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.341.1] - 2026-12-11
+
+### fleet-console
+
+#### Changed
+- Remove the chat width lock in desktop Commodore conversations so you can keep your saved width and switch between Default (wide) and Narrow even while commander sessions are running.
+
+#### Fixed
+- Keep the right card rail at full height and clear of the message composer when expanding decision requests across wide, narrow, Objective panel, and The World drawer conversations.
+
 ## [1.341.0] - 2026-12-10
 
 ### fleet-console

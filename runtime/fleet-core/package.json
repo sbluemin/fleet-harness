@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/core",
-  "version": "1.341.0",
+  "version": "1.341.1",
   "description": "Fleet Console screenless core — server, harness, and CLI.",
   "private": true,
   "type": "module",
