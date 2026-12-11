@@ -508,7 +508,8 @@
   display: none;
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser, .is-group, .is-quota) {
+.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider:not(.is-browser, .is-group, .is-quota),
+.the-world-root .the-world-real-chat-host .context-rail-stack:not(:has(> .context-rail-chip-slot > .context-rail-chip:is(.is-warn, .is-critical) > .context-rail-ring)) > .context-rail-divider.is-group:has(+ .context-rail-chip-slot.is-settings) {
   display: none;
 }
 
@@ -525,6 +526,25 @@
   backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
+}
+.the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"],
+.the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:hover:not(:disabled) {
+  background: var(--wdc-active);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--context-rail-accent) 72%, var(--wdc-border));
+}
+.the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:focus-visible {
+  background: var(--wdc-active);
+  color: var(--wdc-ink-strong);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--context-rail-accent) 72%, var(--wdc-border)), inset 0 0 0 3px var(--wdc-ink-strong);
+  outline: none;
+}
+@media (forced-colors: active) {
+  .the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
 }
 .the-world-root .the-world-real-chat-host .commodore-composer-chips-div,
 .the-world-root .the-world-real-chat-host .quota-toolbar-summary__divider {

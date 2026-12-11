@@ -41,8 +41,8 @@ export function ContextRailHost({ scope, hidden, children }: {
       {children}
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
-          {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0 || options?.settings != null || options?.quota === true)
-            ? <ContextRail sessions={sessions} extras={extras} control={options?.control} settings={options?.settings} quota={options?.quota === true} hidden={hidden === true} />
+          {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0 || options?.control != null || options?.settings != null || options?.quota === true)
+            ? <ContextRail sessions={sessions} extras={extras} control={options?.control} settings={options?.settings} accent={options?.accent} quota={options?.quota === true} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -50,11 +50,12 @@ export function ContextRailHost({ scope, hidden, children }: {
   );
 }
 
-function ContextRail({ sessions, extras, control, settings, quota, hidden }: {
+function ContextRail({ sessions, extras, control, settings, accent, quota, hidden }: {
   readonly sessions: readonly ContextRailSession[];
   readonly extras: readonly ContextRailExtraItem[];
   readonly control?: React.ReactNode;
   readonly settings?: React.ReactNode;
+  readonly accent?: React.CSSProperties;
   readonly quota: boolean;
   readonly hidden: boolean;
 }) {
@@ -183,6 +184,7 @@ function ContextRail({ sessions, extras, control, settings, quota, hidden }: {
         <div
           ref={overlayRef}
           className="context-rail-overlay"
+          style={accent}
           role="group"
           aria-label={t("conversation.rail.title")}
         >
@@ -213,14 +215,14 @@ function ContextRail({ sessions, extras, control, settings, quota, hidden }: {
                 />
               </div>
             )) : null}
-            {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
             {settings != null ? (
               <>
-                {showSessions || control != null ? <hr className="context-rail-divider is-group" /> : null}
+                {showSessions ? <hr className="context-rail-divider is-group" /> : null}
                 <div className="context-rail-chip-slot is-settings">{settings}</div>
               </>
             ) : null}
-            {(showSessions && extras[0]?.separateFromSessions) || (settings != null && extras.length > 0) ? <hr className={`context-rail-divider${settings != null ? " is-group" : ""}`} /> : null}
+            {(settings != null && (control != null || extras.length > 0)) || (settings == null && showSessions && extras[0]?.separateFromSessions) ? <hr className={`context-rail-divider${settings != null ? " is-group" : ""}`} /> : null}
+            {control != null ? <div className="context-rail-chip-slot">{control}</div> : null}
             {extras.map((item) => {
               const key = contextRailExtraFlyoutId(item.id);
               return (

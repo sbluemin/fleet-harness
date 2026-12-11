@@ -45,6 +45,30 @@
    칩↔스크롤바 간격(--context-rail-end-gap)을 남기고, 하단은 바닥 12px까지 전체 높이를 쓰며 입력 독 높이(--conversation-dock-height)와 무관하다.
    칩 줄만 이 높이 안에서 스크롤하고, 말풍선·상세 카드는 스크롤 상자 밖에 둔다. 4px 안쪽 여백은 hover 고리(3px)가
    스크롤 상자에 잘리지 않게 한 것이고, 상·우·하 margin을 그만큼 당겨 칩의 보이는 자리를 정확히 지킨다. */
+/* 우측 레일 활성/포커스 토큰 — 주인 아바타 정체성(--conversation-accent-body / --conversation-accent)을 우선 쓰고,
+   아바타 키가 없는 레일(TaskForce 등)은 --context-rail-accent로 폴백한다.
+   다크·라이트 8톤 전체에서 합성 활성 배경 기준 텍스트 ≥ 4.5:1, 아이콘·활성 경계(내/외부) ≥ 3.0:1을 지키도록
+   oklab 혼합으로 색상각 이동 없이 명도를 조율한다. 상태 신호(--aurora/--warn/--coral)와 포커스 링은 분리한다. */
+.context-rail-overlay,
+.context-rail-chip {
+  --rail-accent: var(--conversation-accent-body, var(--context-rail-accent));
+  --rail-active-bg-solid: color-mix(in oklab, var(--rail-accent) 16%, var(--surface-capsule));
+  --rail-active-bg: color-mix(in oklab, var(--rail-active-bg-solid) 92%, transparent);
+  --rail-active-bg-hover: color-mix(in oklab, color-mix(in oklab, var(--rail-accent) 21%, var(--surface-capsule)) 95%, transparent);
+  --rail-active-border: color-mix(in oklab, var(--rail-accent) 76%, var(--surface-capsule));
+  --rail-active-ink: color-mix(in oklab, var(--rail-accent) 75%, var(--text-primary));
+  --rail-focus-ring: 0 0 0 1.5px var(--canvas-abyss), 0 0 0 3.5px var(--text-primary);
+}
+:root[data-theme="light"] .context-rail-overlay,
+:root[data-theme="light"] .context-rail-chip {
+  --rail-accent: var(--conversation-accent, var(--context-rail-accent));
+  --rail-active-bg-solid: color-mix(in oklab, var(--rail-accent) 11%, var(--surface-capsule));
+  --rail-active-bg: color-mix(in oklab, var(--rail-active-bg-solid) 94%, transparent);
+  --rail-active-bg-hover: color-mix(in oklab, color-mix(in oklab, var(--rail-accent) 15%, var(--surface-capsule)) 96%, transparent);
+  --rail-active-border: color-mix(in oklab, var(--rail-accent) 80%, var(--text-primary));
+  --rail-active-ink: color-mix(in oklab, var(--rail-accent) 68%, var(--text-primary));
+}
+
 .context-rail-overlay {
   position: relative;
   z-index: 4;
@@ -294,8 +318,8 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-arc-fill { stroke: var(--context-rail-ink); transition: stroke-dasharray var(--duration-fast); }
 
 /* 칩 — 58×64, 지름 40 링 안에 26px 얼굴, 아래에 % 한 줄. 이름은 말풍선으로만 나온다.
-   hover·키보드 초점은 승인 시안의 청록 고리(--context-rail-accent)다. 일반 컨트롤의 워시 초점과 달리
-   이 칩만 링 색과 함께 같은 하이라이트를 쓴다. */
+   비활성 hover는 절제된 중립 상승, 활성/열림은 주인 아바타 시그니처 테두리·틴트·잉크,
+   키보드 포커스는 외곽 중립 포커스 링(--rail-focus-ring)으로 세 채널을 분리한다. */
 .context-rail-chip {
   --context-rail-ink: var(--text-primary);
   position: relative;
@@ -309,28 +333,26 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   padding: 4px 0 3px;
   border: 1px solid var(--hairline);
   border-radius: 14px;
-  background: color-mix(in oklch, var(--surface-capsule) 86%, transparent);
+  background: color-mix(in oklab, var(--surface-capsule) 86%, transparent);
   backdrop-filter: var(--context-rail-chip-backdrop);
   color: var(--text-primary);
   font: inherit;
   line-height: 1.2;
   cursor: pointer;
   pointer-events: auto;
-  transition: background var(--duration-fast), border-color var(--duration-fast), box-shadow var(--duration-fast);
+  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast), box-shadow var(--duration-fast);
 }
 .context-rail-chip.is-warn { --context-rail-ink: var(--warn); }
 .context-rail-chip.is-critical { --context-rail-ink: var(--coral); }
 .context-rail-chip.is-stale { opacity: 0.55; }
-.context-rail-chip:hover,
+.context-rail-chip:hover {
+  background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent);
+  border-color: var(--hairline-strong);
+}
 .context-rail-chip:focus-visible {
-  background: color-mix(in oklch, var(--surface-panel-raised) 92%, transparent);
-  border-color: color-mix(in oklch, var(--text-primary) 26%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--context-rail-accent) 18%, transparent);
+  box-shadow: var(--rail-focus-ring);
   outline: none;
 }
-.context-rail-chip[aria-expanded="true"],
-.context-rail-chip[aria-expanded="true"]:hover,
-.context-rail-chip[aria-expanded="true"]:focus-visible { border-color: var(--context-rail-accent); }
 .context-rail-pct { font-family: var(--font-code); font-size: var(--t-xs); font-weight: var(--weight-medium); }
 .context-rail-pct.is-none { color: var(--text-tertiary); font-weight: var(--weight-regular); }
 
@@ -340,8 +362,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-ring-track { stroke: color-mix(in oklch, var(--text-primary) 10%, transparent); }
 .context-rail-ring-track.is-dashed { stroke: var(--text-tertiary); }
 .context-rail-ring-fill { stroke: var(--context-rail-ink); transition: stroke var(--duration-fast); }
-.context-rail-chip:hover .context-rail-ring-fill,
-.context-rail-chip:focus-visible .context-rail-ring-fill { stroke: var(--context-rail-accent); }
+.context-rail-chip:where(:not(.is-warn, .is-critical))[aria-expanded="true"] .context-rail-ring-fill { stroke: var(--rail-active-ink); }
 .context-rail-ring-face {
   position: absolute;
   inset: 7px;
@@ -350,7 +371,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   transition: transform var(--duration-fast);
 }
 .context-rail-chip:hover .context-rail-ring-face,
-.context-rail-chip:focus-visible .context-rail-ring-face { transform: scale(1.08); }
+.context-rail-chip:focus-visible .context-rail-ring-face { transform: scale(1.06); }
 
 /* 말풍선 — 스크롤 상자 밖, 칩 왼쪽에 붙는다. 열려 있는 칩에는 그리지 않는다. */
 .context-rail-bubble {
@@ -387,9 +408,6 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-bubble-plain { font-size: var(--t-xs); font-weight: var(--weight-regular); color: color-mix(in oklch, var(--ink-abyss) 72%, var(--text-primary)); }
 .context-rail-bubble-usage { font-family: var(--font-code); }
 .context-rail-bubble-plain { font-family: var(--font-ui); }
-@media (forced-colors: active) {
-  .context-rail-chip:focus-visible { outline: 2px solid CanvasText; box-shadow: none; }
-}
 
 /* 상세 카드는 누른 칩의 왼쪽. top·max-height 는 그 칩의 자리에서 넣는다. */
 .context-rail-fly {
@@ -405,25 +423,66 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   pointer-events: auto;
 }
 
-/* 보조 엣지 칩(목표·루틴 등) — 컨텍스트 링 칩(58px)과 같은 폭·재질로 아래에 쌓인다. */
+/* 보조 엣지 칩(신경망·목표·루틴·브라우저 등) — 컨텍스트 링 칩(58px)과 같은 폭·재질·활성 시그니처로 쌓인다. */
 .context-rail-chip.is-extra {
   height: 52px;
   gap: 3px;
   padding: 6px 0 5px;
   color: var(--text-secondary);
 }
-.context-rail-chip.is-extra:hover,
-.context-rail-chip.is-extra:focus-visible,
-.context-rail-chip.is-extra[aria-expanded="true"],
-.context-rail-chip.is-extra[aria-pressed="true"] {
+.context-rail-chip.is-extra:where(:not([aria-expanded="true"], [aria-pressed="true"], .is-open)):is(:hover, :focus-visible) {
   color: var(--text-primary);
 }
-.context-rail-chip.is-extra[aria-pressed="true"],
-.context-rail-chip.is-extra[aria-pressed="true"]:hover,
-.context-rail-chip.is-extra[aria-pressed="true"]:focus-visible {
-  border-color: var(--context-rail-accent);
-  background: color-mix(in oklch, var(--context-rail-accent) 12%, var(--surface-capsule));
-  color: var(--context-rail-accent);
+/* 공용 레일 활성/열림 하이라이트 — 컨텍스트 링·신경망·목표·루틴·브라우저 칩이 한 규칙으로 통일된다. */
+.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) {
+  border-color: var(--rail-active-border);
+  background: var(--rail-active-bg);
+  color: var(--rail-active-ink);
+}
+.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open):hover {
+  background: var(--rail-active-bg-hover);
+}
+.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-pct.is-none {
+  color: var(--rail-active-ink);
+}
+/* 사령관 레일 설정 묶음 세로 칩 — 캡슐 내부의 열린 칸도 공용 아바타 시그니처와 독립 포커스 링으로 통일한다. */
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:first-child {
+  border-radius: 13px 13px 0 0;
+}
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:last-child {
+  border-radius: 0 0 13px 13px;
+}
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--text-primary), inset 0 0 0 3.5px var(--surface-capsule);
+  outline: none;
+}
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"],
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:hover:not(:disabled) {
+  background: var(--rail-active-bg-solid);
+  color: var(--rail-active-ink);
+  box-shadow: inset 0 0 0 1px var(--rail-active-border);
+}
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:focus-visible {
+  background: var(--rail-active-bg-solid);
+  color: var(--rail-active-ink);
+  box-shadow: inset 0 0 0 1px var(--rail-active-border), inset 0 0 0 2.5px var(--rail-active-bg-solid), inset 0 0 0 4px var(--text-primary);
+  outline: none;
+}
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] .commodore-composer-chip-count,
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] .commodore-composer-chips-warn {
+  box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
+}
+@media (forced-colors: active) {
+  .context-rail-chip:focus-visible {
+    outline: 2px solid CanvasText;
+    box-shadow: none;
+  }
+  .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:focus-visible,
+  .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    box-shadow: none;
+  }
 }
 .context-rail-extra-badge {
   position: absolute;
@@ -462,32 +521,28 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   font-weight: var(--weight-medium);
   line-height: 1;
 }
+/* 안 읽음·진행·활성 점 — 아바타 활성 하이라이트와 분리된 상태 채널(--aurora) + 컷아웃 링으로 8톤 활성 면 위에서도 선명하다. */
 .context-rail-extra-dot {
   position: absolute;
   top: 6px;
   right: 7px;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--context-rail-accent);
+  background: var(--aurora);
+  box-shadow: 0 0 0 1.5px var(--surface-capsule);
   pointer-events: none;
 }
-
-/* 플릿 브라우저 칩 — 레일 맨 아래, 가로선 아래에 선다. 열림은 brass(위치 채널) 테두리·바탕·아이콘으로 켜지고,
-   에이전트가 쓰는 동안은 오른쪽 위 aurora 점(상태 채널)이 말한다 — 두 채널을 한 색으로 합치지 않는다. */
-.context-rail-chip.is-browser.is-open,
-.context-rail-chip.is-browser.is-open:hover,
-.context-rail-chip.is-browser.is-open:focus-visible {
-  border-color: color-mix(in oklch, var(--brass) 70%, var(--surface-rim-strong));
-  background: color-mix(in oklch, var(--brass) 16%, var(--surface-capsule));
-  color: var(--text-primary);
+.context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot {
+  box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid);
 }
-.context-rail-chip.is-browser.is-open .context-rail-extra-icon { color: var(--brass-ink); }
+
+/* 플릿 브라우저 칩 — 레일 맨 아래, 가로선 아래에 선다. 열림은 공용 아바타 활성 하이라이트를 따르고,
+   에이전트가 쓰는 동안은 오른쪽 위 aurora 점(상태 채널)이 말한다 — 두 채널을 한 색으로 합치지 않는다. */
 .context-rail-chip.is-browser[aria-disabled="true"] { cursor: default; color: var(--text-tertiary); }
 .context-rail-chip.is-browser[aria-disabled="true"]:hover {
-  background: color-mix(in oklch, var(--surface-capsule) 86%, transparent);
+  background: color-mix(in oklab, var(--surface-capsule) 86%, transparent);
   border-color: var(--hairline);
-  box-shadow: none;
 }
 .context-rail-browser-live {
   position: absolute;
@@ -499,6 +554,9 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   background: var(--aurora);
   box-shadow: 0 0 0 2px var(--surface-glass), 0 0 6px var(--aurora);
   pointer-events: none;
+}
+.context-rail-chip.is-browser.is-open .context-rail-browser-live {
+  box-shadow: 0 0 0 1.5px var(--rail-active-bg-solid), 0 0 6px var(--aurora);
 }
 
 /* 보조 엣지 칩의 좌향 플라이아웃 —Console 공통 팝오버 표면(--popover-*)으로 목표·루틴 목록을 싣는다. */
