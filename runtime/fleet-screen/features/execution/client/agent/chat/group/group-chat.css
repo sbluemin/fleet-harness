@@ -352,13 +352,13 @@
 .group-chat-line.is-revealed { animation: group-chat-reveal 1.5s ease-out; }
 .group-chat-line.is-revealed { border-radius: var(--radius-md); }
 @keyframes group-chat-reveal {
-  0% { box-shadow: 0 0 0 2px var(--aurora), 0 0 0 7px color-mix(in oklch, var(--aurora) 28%, transparent); }
-  25% { box-shadow: 0 0 0 2px var(--aurora), 0 0 0 7px color-mix(in oklch, var(--aurora) 24%, transparent); }
+  0% { box-shadow: 0 0 0 2px var(--brass), 0 0 0 7px color-mix(in oklch, var(--brass) 28%, transparent); }
+  25% { box-shadow: 0 0 0 2px var(--brass), 0 0 0 7px color-mix(in oklch, var(--brass) 24%, transparent); }
   100% { box-shadow: 0 0 0 2px transparent, 0 0 0 7px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(.group-chat-human, .group-chat-agent, .group-chat-commodore).is-revealed .group-chat-bubble,
-  .group-chat-line.is-revealed { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--aurora) 65%, transparent); }
+  .group-chat-line.is-revealed { animation: none; box-shadow: 0 0 0 2px color-mix(in oklch, var(--brass) 65%, transparent); }
 }
 .group-chat-line-status.is-failed { color: var(--coral-ink); }
 .group-chat-line-time { flex: none; margin-left: var(--space-1); font-variant-numeric: tabular-nums; }

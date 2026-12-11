@@ -747,7 +747,7 @@ function ObjectiveExpandedBody({
     snapToBottom(el);
   }, [snapToBottom]);
 
-  // 펼침 직후·새 항목 추가·아코디언 전환·OpenUI/마크다운 레이아웃 완료 시 바닥 정렬을 유지한다.
+  // 목표를 처음 펼치거나 다른 목표로 전환할 때만 바닥 고정을 초기화해 최신 항목으로 맞춘다.
   useLayoutEffect(() => {
     if (!open) return;
     stickToBottomRef.current = true;
@@ -758,7 +758,23 @@ function ObjectiveExpandedBody({
       if (stickToBottomRef.current && scrollRef.current) snapToBottom(scrollRef.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [objectiveId, renderedEntries.length, open, snapToBottom]);
+  }, [objectiveId, open, snapToBottom]);
+
+  // 새 항목이 도착했을 때는 사용자가 바닥을 보고 있을 때만 따라가고, 위로 스크롤해 읽는 중이면 위치를 유지한다.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    if (!stickToBottomRef.current) {
+      syncScrollEdges(el);
+      return;
+    }
+    snapToBottom(el);
+    const frame = requestAnimationFrame(() => {
+      if (stickToBottomRef.current && scrollRef.current) snapToBottom(scrollRef.current);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [renderedEntries.length, open, snapToBottom, syncScrollEdges]);
 
   useEffect(() => {
     if (!open) return;

@@ -318,11 +318,10 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: background var(--duration-fast), border-color var(--duration-fast);
+  transition: background var(--duration-fast);
 }
 .commodore-objective-panel-active-filter-chip:hover {
-  background: color-mix(in oklch, var(--aurora) 16%, transparent);
-  border-color: color-mix(in oklch, var(--aurora) 52%, var(--hairline));
+  background: var(--wash-hover);
 }
 .commodore-objective-panel-active-filter-x {
   display: inline-grid;
@@ -606,11 +605,10 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   font-weight: var(--weight-medium);
   line-height: 1;
   cursor: pointer;
-  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast), color var(--duration-fast);
 }
 .commodore-objective-panel-open-link:hover {
   background: var(--wash-hover);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 .commodore-objective-panel-open-link svg {
@@ -683,7 +681,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 }
 .commodore-objective-panel-mission-mark {
   flex: none;
-  font-size: 10px;
+  font-size: var(--t-2xs);
   color: var(--text-tertiary);
 }
 .commodore-objective-panel-mission-label {
