@@ -231,10 +231,9 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   // 세부 안에서 연 구역. null이면 세부(프로필) 자체다. 세션 본문을 호스트가 주지 않으면 그 자리는 기록이다.
   const [section, setSection] = useState<CommodoreMobileTab | null>(null);
   const openSection = useCallback((next: CommodoreMobileTab) => {
-    if (commodoreId) setCommodoreMapMode(commodoreId, "chat");
     setSection(next === "sessions" && !SessionsList ? "log" : next);
     setPanel(true);
-  }, [SessionsList, commodoreId]);
+  }, [SessionsList]);
   const openMap = useCallback(() => {
     if (!commodoreId) return;
     setSection(null);
@@ -271,28 +270,20 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   useEffect(() => {
     if (!bar) return;
     const inMap = mapMode === "map";
+    const depthBase = inMap ? 1 : 0;
     if (!panel) {
-      if (inMap) {
-        bar.set({
-          title: t("commodore.edge.network"),
-          subtitle: title,
-          round: true,
-          depth: 1,
-          onBack: () => { if (commodoreId) setCommodoreMapMode(commodoreId, "chat"); },
-        });
-        return;
-      }
       bar.set({
         title,
-        depth: 0,
-        // 가운데 큰 아바타·이름 알약은 세부, 오른쪽은 신경망 직행 단추 하나만 둔다.
+        depth: depthBase,
+        ...(inMap && commodoreId ? { onBack: () => setCommodoreMapMode(commodoreId, "chat") } : {}),
+        // 가운데 큰 아바타·이름 알약은 세부, 채팅에서는 오른쪽에 신경망 직행 단추 하나만 두고 신경망에서는 왼쪽 ‹ 만 둔다.
         portrait: {
           label: t("commodore.mobile.openPanel"),
           avatar: commodoreId ? <CommodoreAvatar commodoreId={commodoreId} state={mongle} size={72} label="" decorative /> : null,
           avatarKey: `${commodoreId ?? ""}:${mongle}`,
           onPress: () => { setSection(null); setPanel(true); },
         },
-        ...(commodoreId ? {
+        ...(!inMap && commodoreId ? {
           actions: [
             { id: "map", label: t("commodore.map.toggle.map"), icon: <CommodoreMapGlyph size={20} />, run: () => setCommodoreMapMode(commodoreId, "map") },
           ],
@@ -305,7 +296,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
       bar.set({
         title: "",
         round: true,
-        depth: 1,
+        depth: depthBase + 1,
         onBack: () => setPanel(false),
         menu: {
           label: t("commodore.mobile.more"),
@@ -322,7 +313,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
       title: sectionTitle(t, section),
       subtitle: title,
       round: true,
-      depth: 2 + (section === "info" ? memoryTrail.length : 0),
+      depth: depthBase + 2 + (section === "info" ? memoryTrail.length : 0),
       onBack: () => { if (section === "info" && memoryTrail.length) setMemoryTrail((trail) => trail.slice(0, -1)); else setSection(null); },
     });
   }, [bar, panel, section, memoryTrail, title, mongle, commodoreId, online, t, actions, mapMode]);
