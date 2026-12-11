@@ -51,6 +51,26 @@
 }
 .commander-tab--card .commander-tab-groups .commander-tab-list { gap: 0; }
 .commander-tab-settled-rule { height: 1px; margin: 6px 12px; background: var(--hairline); }
+.commander-tab-completed-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 4px 6px;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+.commander-tab-completed-divider > span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.commander-tab-completed-divider::before,
+.commander-tab-completed-divider::after {
+  content: "";
+  height: 1px;
+  background: var(--hairline);
+}
+.commander-tab-completed-divider::before { flex: 0 0 10px; }
+.commander-tab-completed-divider::after { flex: 1 1 auto; }
 /* 작업 탭 카드 — 행 펼침은 없다. 카드 안 행은 같은 배경 위에 hairline으로만 나뉜다. 카드 밖 시작 전·완료에는 적용하지 않는다. */
 .commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row { margin: 0; border: 0; border-radius: 0; }
 .commander-tab--card .commander-tab-groups .commander-tab-list > .side-bar-cluster-row + .side-bar-cluster-row { border-top: 1px solid var(--hairline); }

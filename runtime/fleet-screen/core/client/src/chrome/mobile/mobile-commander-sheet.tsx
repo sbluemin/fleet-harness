@@ -29,7 +29,7 @@ function MobileCommanderSheet({ commodoreId, onClose }: { readonly commodoreId: 
     </div>
     <div className="commander-list-rule" role="separator" />
     <div className="mobile-commander-sheet-list">
-      <CommodoreCommanderList commodoreId={commodoreId} selectedId={selectedId} onRowMenu={openActions}
+      <CommodoreCommanderList commodoreId={commodoreId} selectedId={selectedId} completedSection="label" onRowMenu={openActions}
         onSelect={(item) => runAfterSheetRelease(() => {
           setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
           const root = item.layout.cluster.root;

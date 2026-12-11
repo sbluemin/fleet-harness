@@ -1,6 +1,6 @@
 import { useLongPress } from "../../../../../features/workspace/client/long-press.js";
 import { useMobileCommanderActions } from "./mobile-commander-actions.js";
-import { activityOf } from "../../../../../features/workspace/client/commander-tab/commander-sort.js";
+import { activityOf, groupObjectiveCardRows } from "../../../../../features/workspace/client/commander-tab/commander-sort.js";
 import { ClusterRowAvatar, ClusterRowProgress, clusterRowSummary, useClusterRowActivity, type SideBarRowItem } from "../../../../../features/workspace/client/sidebar/side-bar-cluster-row.js";
 import { theaterLabelOrNull } from "../../../../../features/commodore/client/theater-owner.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
@@ -16,7 +16,9 @@ type Leave = (run: () => void) => void;
 interface TheaterGroup {
   readonly key: string;
   readonly label: string | null;
-  readonly items: readonly SideBarRowItem[];
+  readonly total: number;
+  readonly open: readonly SideBarRowItem[];
+  readonly completed: readonly SideBarRowItem[];
 }
 
 function groupRowsByTheater(sorted: readonly SideBarRowItem[]): readonly TheaterGroup[] {
@@ -30,7 +32,10 @@ function groupRowsByTheater(sorted: readonly SideBarRowItem[]): readonly Theater
     if (existing) existing.items.push(item);
     else byKey.set(key, { label, items: [item] });
   }
-  return [...byKey.entries()].map(([key, value]) => ({ key, label: value.label, items: value.items }));
+  return [...byKey.entries()].map(([key, value]) => {
+    const { open, completed } = groupObjectiveCardRows(value.items);
+    return { key, label: value.label, total: value.items.length, open, completed };
+  });
 }
 
 /** 행 탭 한 번으로 바로 세션(또는 미시작 목표)을 연다. 길게 누르면 이름 변경·보관 시트를 연다. */
@@ -57,12 +62,24 @@ export function MobileCommanderList({ rows, leave, hasAttention }: {
             <h3 className="mobile-commander-group-label">
               <MobileIcon name="folder" size={14} />
               <span>{group.label}</span>
-              {groups.length > 1 ? <span className="mobile-commander-group-count">{group.items.length}</span> : null}
+              {groups.length > 1 ? <span className="mobile-commander-group-count">{group.total}</span> : null}
             </h3>
           ) : null}
-          <ol className="mobile-commander-rows">
-            {group.items.map((item) => <CommanderRow key={item.layout.cluster.id} item={item} leave={leave} />)}
-          </ol>
+          {group.open.length > 0 ? (
+            <ol className="mobile-commander-rows">
+              {group.open.map((item) => <CommanderRow key={item.layout.cluster.id} item={item} leave={leave} />)}
+            </ol>
+          ) : null}
+          {group.completed.length > 0 ? (
+            <>
+              <div className="mobile-commander-completed-divider" role="separator">
+                <span>{t("commanderTab.completedDivider", { n: group.completed.length })}</span>
+              </div>
+              <ol className="mobile-commander-rows">
+                {group.completed.map((item) => <CommanderRow key={item.layout.cluster.id} item={item} leave={leave} />)}
+              </ol>
+            </>
+          ) : null}
         </div>
       ))}
     </section>
