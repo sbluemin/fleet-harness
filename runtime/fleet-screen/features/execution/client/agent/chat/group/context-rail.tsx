@@ -1,8 +1,10 @@
 import * as React from "react";
 
+import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { useT } from "../../../../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
+import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../workspace/client/avatars.js";
 import { useConversationClusters } from "../../../../../workspace/client/conversation/conversation-slots.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workspace/client/conversation/context-rail/registry.js";
@@ -21,6 +23,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   const desktop = useViewMode().effective !== "mobile";
   const clusters = useGroupClusters();
   const root = scope.kind === "objective" ? scope.objectiveId : null;
+  const accent = useAvatarAccent(root ? objectiveRecordAvatarKey(root) : null);
   const rootRecord = root !== null ? state.objectiveRecords.find((record) => record.id === root) ?? null : null;
   const nested = root !== null ? state.nestedObjectiveRecords.filter((record) => record.parentObjectiveId === root) : [];
   const groupStatus = useGroupConversationStatus(
@@ -58,7 +61,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     sessions.push({ id: record.id, name: record.title, role: "member", measure: measureOf(contexts.get(record.id) ?? null), focus: scope.bodyObjectiveId === record.id, avatar: faceOf(record.id, "member") });
   }
   // 기록된 목표의 데스크톱 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
-  return <>{children(sessions, undefined, { quota: desktop && board?.recordedObjective === true })}</>;
+  return <>{children(sessions, undefined, { accent, quota: desktop && board?.recordedObjective === true })}</>;
 };
 
 /** 원장의 문맥 상태를 레일 카드의 측정으로 옮긴다. 한 턴도 측정되지 않았으면(내역이 비고 총량이 없다) 측정 전이다. */
