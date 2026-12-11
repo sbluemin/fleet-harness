@@ -30,6 +30,7 @@ Read references only when starting the corresponding activity.
 | Situation | Read and use |
 |---|---|
 | Planning visual verification for a theme or presentation change, in browser or Desktop | [Plan visual evidence by affected scene](references/verification.md#plan-visual-evidence-by-affected-scene), before assigning verification or preparing fixtures |
+| Planning a baseline/target FPS comparison in browser or Desktop | [Compare FPS on a shared GPU](references/verification.md#compare-fps-on-a-shared-gpu), before scheduling measurements |
 | Objective lineup planning or execution with an implementer and a separate real-app verifier, in browser or Desktop | [Parallel preparation and commit handoff](references/setup.md#parallel-preparation-and-commit-handoff), before assigning mission dependencies or preparing the verifier's environment |
 | Any run that may start Claude CLI or an SDK child, including chat and fake Claude | [Claude state and trust preflight](references/claude-state.md), before booting the host or launching an Objective; its Theater-trust step for objective Commence runs after boot, before the first prompt |
 | A display or input symptom reported only in the user's environment | [Compare display settings before attributing a build difference](references/setup.md#compare-reported-display-settings), then follow the applicable browser or Desktop route |
