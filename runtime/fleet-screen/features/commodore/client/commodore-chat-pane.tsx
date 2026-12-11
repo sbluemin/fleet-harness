@@ -22,8 +22,9 @@ import {
 import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreMongleState } from "./commodore-header.js";
+import { CommodoreChatWidthButton } from "./commodore-chat-width.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
-import { CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
+import { CommodoreClearButton, CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
 import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
@@ -81,6 +82,8 @@ export interface CommodoreChatPaneProps {
   readonly composerSettings?: boolean | undefined;
   /** 메인 Console 사령관 대화의 폭(대화 머리 글리프). 더 월드 서랍·컴패니언은 주지 않아 제 칸 폭을 그대로 쓴다. */
   readonly chatWidth?: CommodoreChatWidth | undefined;
+  /** 메인 Console 데스크톱 사령관 대화에서만 입력창 오른쪽에 [기록 지우기] [대화 폭] 단추를 붙인다. */
+  readonly composerActions?: boolean | undefined;
   /** 메인 Console 데스크톱 사령관 대화에서 자문·목표 보드 동작을 오른쪽 목표 패널로 분리한다. */
   readonly separateObjectives?: boolean | undefined;
   /** 호스트가 직접 주입할 대화·원장 렌더러. 생략 시 `installCommodoreState`가 등록한 렌더러를 쓴다. */
@@ -120,6 +123,7 @@ export function CommodoreChatPane({
   composerTopEntries = false,
   composerSettings = false,
   chatWidth,
+  composerActions = false,
   separateObjectives = false,
   Conversation: conversationOverride,
   Ledger: ledgerOverride,
@@ -354,6 +358,12 @@ export function CommodoreChatPane({
             cliGate
             cliModel={view?.state.model}
             cliFailure={commodoreCliFailure(entries)}
+            trailingActions={composerActions && desktop && !readOnly ? (
+              <>
+                <CommodoreClearButton t={t} theaterId={commodoreId} variant="composer" onFail={fail} onClear={clearFailure} />
+                <CommodoreChatWidthButton t={t} variant="composer" />
+              </>
+            ) : undefined}
           />
         )}
     </footer>

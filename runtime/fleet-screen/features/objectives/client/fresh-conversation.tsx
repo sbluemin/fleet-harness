@@ -353,6 +353,36 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
     const objective = findObjective(objectiveId);
     return objectiveId && objective ? { key: objectiveRecordAvatarKey(objectiveId), role: "commander", label: objective.title, state: objective.done ? "done" : "fresh" } : null;
   },
+  // 시작 전·완료 목표도 진행 중 지휘관 대화와 같은 아바타 헤더로 지휘관·구성원 전원 아바타를 세운다.
+  avatarHeader: (ctx) => {
+    const objectiveId = objectiveIdOf(ctx.params);
+    const objective = findObjective(objectiveId);
+    if (!objectiveId || !objective) return null;
+    const t = getT(ctx.language);
+    const seen = new Set<string>([objectiveId]);
+    const members = objective.members.flatMap((member) => {
+      if (!member.id || seen.has(member.id)) return [];
+      seen.add(member.id);
+      return [{
+        id: member.id,
+        name: member.role.trim() || member.id.slice(0, 6),
+        avatarKey: objectiveRecordAvatarKey(member.id),
+        role: "member" as const,
+        state: memberMongleState(objective, member.id, "closed"),
+        onPress: () => { openObjectivePopup(objectiveId, "crew"); },
+      }];
+    });
+    return {
+      lead: {
+        key: objectiveRecordAvatarKey(objectiveId),
+        role: "commander",
+        label: objective.title,
+        state: objective.done ? "done" : "fresh",
+        tooltip: t("objectives.commander.title"),
+      },
+      members,
+    };
+  },
   profileFooter: (ctx, close) => {
     const objectiveId = objectiveIdOf(ctx.params);
     const objective = findObjective(objectiveId);

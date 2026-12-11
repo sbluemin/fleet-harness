@@ -16,8 +16,8 @@ import type { ConversationSurfaceDescriptor } from "../../workspace/shared/conve
 
 import { actionFailureWord } from "./commodore-chat.js";
 import { CommodoreChatPane } from "./commodore-chat-pane.js";
-import { attachToCommodoreComposer, CommodoreClearButton, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
-import { CommodoreChatWidthButton, useCommodoreChatWidth } from "./commodore-chat-width.js";
+import { attachToCommodoreComposer, CommodoreDescription, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
+import { useCommodoreChatWidth } from "./commodore-chat-width.js";
 import { CommodoreObjectivePanel } from "./commodore-objective-panel.js";
 import {
   hasActiveCommanderSession,
@@ -547,6 +547,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       composerTopEntries={!readOnly}
       composerSettings={!readOnly}
       chatWidth={chatWidth}
+      composerActions={!readOnly}
       separateObjectives={!readOnly}
       ledgerOpen={ledgerOpen}
       onLedgerOpenChange={setLedgerOpen}
@@ -560,23 +561,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
         </>
       ) : null}
     />
-  );
-}
-
-/** 머리 pill 안의 기록 비우기와 대화 폭 글리프 — 사령관 원장은 구성원 턴 접기 없이 서며, 실패는 가운데 본문의 실패 줄이 말한다. */
-export function CommodoreConversationActions({ commodoreId, language }: { readonly commodoreId: string; readonly language: "en" | "ko" }) {
-  const t = getT(language);
-  return (
-    <>
-      <CommodoreClearButton
-        t={t}
-        theaterId={commodoreId}
-        variant="caption"
-        onFail={(error) => setConversationFailure(commodoreId, actionFailureWord(t, error))}
-        onClear={() => setConversationFailure(commodoreId, null)}
-      />
-      <CommodoreChatWidthButton t={t} />
-    </>
   );
 }
 
@@ -638,6 +622,20 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     // 모습은 사령관 UUID 열쇠로 읽고 쓴다 — 만들기 창·사이드바·폰 모습 시트와 같은 열쇠다.
     return { key: commodoreAvatarKey(params.commodoreId), role: "commodore", label: commodoreName(params.commodoreId, getT(ctx.language)), state: commodoreMongleState(readCommodore(params.commodoreId).view, readTheater(params.commodoreId).objectives) };
   },
+  // 메인 데스크톱 사령관 대화(!readOnly)는 독립 아바타 + 이름 알약 헤더를 쓰고, 비우기·대화 폭은 입력창 오른쪽으로 옮긴다.
+  avatarHeader: (ctx) => {
+    const params = readParams(ctx.params);
+    if (!params || params.readOnly) return null;
+    const label = commodoreName(params.commodoreId, getT(ctx.language));
+    return {
+      lead: {
+        key: commodoreAvatarKey(params.commodoreId),
+        role: "commodore",
+        label,
+        state: commodoreMongleState(readCommodore(params.commodoreId).view, readTheater(params.commodoreId).objectives),
+      },
+    };
+  },
   subscribe: (listener) => {
     const offCommodore = subscribeCommodore(listener);
     const offBoard = subscribeObjective(listener);
@@ -652,10 +650,6 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     if (!params) return null;
     // 플릿 브라우저의 주석·스크린샷은 이 대화의 사령관 입력창에 붙는다 — 읽기 전용(보관) 대화에는 입력창이 없다.
     return { scopeId: `commodore:${params.commodoreId}`, ...(params.readOnly || !params.theaterId ? {} : { attach: (files: readonly File[]) => attachToCommodoreComposer(params.commodoreId, files) }) };
-  },
-  actions: (ctx) => {
-    const params = readParams(ctx.params);
-    return params && !params.readOnly ? <CommodoreConversationActions commodoreId={params.commodoreId} language={ctx.language} /> : null;
   },
   // 목표에서 연 읽기 전용 기록에는 엣지 스택이 없으므로 기존 머리 줄 전환을 유지한다.
   toolbarTail: (ctx) => {

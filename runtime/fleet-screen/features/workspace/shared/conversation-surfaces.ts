@@ -1,4 +1,4 @@
-import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import type { MongleRole, MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { ConversationPillOwner } from "./conversation-pill.js";
 import type { ReactNode } from "react";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -23,6 +23,34 @@ export interface ConversationSurfaceContext {
 export type ConversationPanelLayout = "read" | "fill";
 
 
+/** 대화 상단 아바타 헤더에 대표 아바타 옆으로 나란히 서는 구성원 항목. */
+export interface ConversationHeaderMember {
+  readonly id: string;
+  readonly name: string;
+  readonly avatarKey: string;
+  readonly role?: MongleRole;
+  readonly state: MongleState;
+  readonly activityObjectiveId?: string | null;
+  readonly active?: boolean;
+  readonly ariaLabel?: string;
+  readonly onPress?: () => void;
+}
+
+/** 모바일 초상 헤더 어휘를 공유하는 데스크톱 아바타 헤더 구성(독립 아바타 + 아래 둥근 이름 알약). */
+export interface ConversationAvatarHeaderConfig {
+  readonly lead: {
+    readonly key: string;
+    readonly role: MongleRole;
+    readonly label: string;
+    readonly state?: MongleState;
+    readonly activityObjectiveId?: string | null;
+    /** 지정하면 호버·키보드 포커스 시 대표 아바타의 개별 이름 라벨을 띄운다(지휘관 등). */
+    readonly tooltip?: string;
+    readonly ariaLabel?: string;
+  };
+  readonly members?: readonly ConversationHeaderMember[];
+}
+
 export interface ConversationSurfaceDescriptor {
   /** `ctx.conversation.open` 이 부르는 이름. 플러그인 사이에서 고유해야 한다. */
   readonly id: string;
@@ -38,7 +66,12 @@ export interface ConversationSurfaceDescriptor {
    * 아바타를 세우고 대화 중심 화면에서 고칠 수 있게 한다. 없으면 `mark` 가 두 자리에 선다.
    * `state` 는 그 주인의 지금 얼굴(`mongleStateOf` 로 고른 값)이다 — 생략하면 쉼(idle)이다. 값이 바뀌면 `subscribe` 로 알린다.
    */
-  readonly avatar?: (ctx: ConversationSurfaceContext) => { readonly key: string; readonly role: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleRole; readonly label: string; readonly state?: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleState } | null;
+  readonly avatar?: (ctx: ConversationSurfaceContext) => { readonly key: string; readonly role: MongleRole; readonly label: string; readonly state?: MongleState } | null;
+  /**
+   * 상단 헤더를 독립 아바타 + 아래 이름 알약 형태로 그릴 때 선언한다(사령관 메인 대화·시작 전/완료 목표).
+   * 생략하거나 null 을 돌려주면 기존 알약 칩(`ConversationPill`)을 그대로 쓴다.
+   */
+  readonly avatarHeader?: (ctx: ConversationSurfaceContext) => ConversationAvatarHeaderConfig | null;
   /**
    * 오른쪽 패널 머리의 이름(`title`)을 고치는 길. 함수를 돌려주면 호스트가 그 이름을 Objective 대화 머리와 같은 문법(같은 자리 캐럿 편집,
    * Enter·blur 확정, Esc 취소)으로 고칠 수 있게 하고, 앞뒤 공백을 걷어 비지 않았고 지금 이름과 다른 새 이름만 넘긴다.

@@ -24,7 +24,7 @@ const COLUMN: Readonly<Record<CommodoreChatWidth, { readonly x: number; readonly
   narrow: { x: 7, width: 4 },
 };
 
-export function CommodoreChatWidthButton({ t }: { readonly t: ReturnType<typeof getT> }) {
+export function CommodoreChatWidthButton({ t, variant = "caption" }: { readonly t: ReturnType<typeof getT>; readonly variant?: "caption" | "composer" }) {
   const stored = useCommodoreChatWidth();
   const store = useDeviceDisplaySettingsStore();
   /** 저장이 돌아오기 전에 누른 마지막 목표 — 화면은 즉시 따르고, 저장 중이면 그 저장이 끝난 뒤 한 번 더 보낸다. */
@@ -56,7 +56,9 @@ export function CommodoreChatWidthButton({ t }: { readonly t: ReturnType<typeof 
     <CaptionTipHost label={label}>
       <button
         type="button"
-        className="fleet-caption-action commodore-chat-width"
+        className={variant === "composer"
+          ? "fc-composer-circle objectives-commodore-composer-action commodore-chat-width"
+          : "fleet-caption-action commodore-chat-width"}
         data-width={current}
         aria-label={ariaLabel}
         onPointerDown={(event) => { event.stopPropagation(); }}
