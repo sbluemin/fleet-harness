@@ -1,9 +1,12 @@
 /**
- * The oldest agy Fleet runs. From 1.5.27 agy defers the client MCP tools it is handed and reaches them through its own
- * `call_mcp_tool`, so Fleet hands its tools over like any other MCP server instead of wrapping them in a lazy-loading proxy.
- * Older agy drops tools from a large tool list.
+ * The oldest agy Fleet runs, for sessions and for quota reads alike.
+ * - From 1.5.27 agy defers the client MCP tools it is handed and reaches them through its own `call_mcp_tool`, so Fleet
+ *   hands its tools over like any other MCP server instead of wrapping them in a lazy-loading proxy. Older agy drops tools
+ *   from a large tool list.
+ * - From 1.5.28 agy has `agy usage --json` and `agy login --status`, which the quota reader relies on, and omits a quota
+ *   bucket's `remaining_fraction` when it does not know it.
  */
-export const AGY_MIN_VERSION = "1.5.27";
+export const AGY_MIN_VERSION = "1.5.28";
 
 export interface AgySemver {
   readonly major: number;

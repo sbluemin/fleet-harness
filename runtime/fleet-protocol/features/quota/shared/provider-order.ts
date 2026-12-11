@@ -2,19 +2,20 @@ export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "m
 export type ProviderId = (typeof PROVIDER_ORDER_DEFAULT)[number];
 
 /**
- * 수동 새로고침 전용 공급자 — `quota/summary?force=1`이나 `forceProvider`로
- * Gateway 강제 조회 경로에 태우지 않고, 전용 POST 라우트로만 갱신한다.
+ * Gateway 밖에서 Console 호스트가 직접 읽는 공급자 — `quota/summary?force=1`이나 `forceProvider`로
+ * Gateway 강제 조회 경로에 태우지 않는다. 호스트가 실행 중 15분마다 자동으로, 그리고 전용 POST 라우트의
+ * 수동 새로고침으로 갱신한다(둘은 같은 single-flight 조회를 지난다). 화면은 이 공급자에 새로고침 버튼을 둔다.
  */
-export const MANUAL_QUOTA_PROVIDERS = ["antigravity"] as const satisfies readonly ProviderId[];
-export type ManualQuotaProviderId = (typeof MANUAL_QUOTA_PROVIDERS)[number];
-export type GatewayQuotaProviderId = Exclude<ProviderId, ManualQuotaProviderId>;
+export const HOST_QUOTA_PROVIDERS = ["antigravity"] as const satisfies readonly ProviderId[];
+export type HostQuotaProviderId = (typeof HOST_QUOTA_PROVIDERS)[number];
+export type GatewayQuotaProviderId = Exclude<ProviderId, HostQuotaProviderId>;
 
-export function isManualQuotaProvider(value: unknown): value is ManualQuotaProviderId {
-  return (MANUAL_QUOTA_PROVIDERS as readonly unknown[]).includes(value);
+export function isHostQuotaProvider(value: unknown): value is HostQuotaProviderId {
+  return (HOST_QUOTA_PROVIDERS as readonly unknown[]).includes(value);
 }
 
 export function isGatewayQuotaProviderId(value: unknown): value is GatewayQuotaProviderId {
-  return isProviderId(value) && !isManualQuotaProvider(value);
+  return isProviderId(value) && !isHostQuotaProvider(value);
 }
 
 /**

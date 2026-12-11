@@ -79,7 +79,12 @@ export interface QuotaWindow {
   /** Absent when the window covers the provider's whole allowance. */
   readonly scope?: QuotaScope;
   readonly label?: string;
-  readonly usedPercent: number;
+  /**
+   * Share of the window used, 0–100. Absent means unknown: the provider listed the window but did not say how much
+   * of it is left (agy 1.5.28+ omits `remaining_fraction` then). Only the host-read Antigravity CLI quota omits it;
+   * Gateway providers always carry it. A reader must show such a window as unknown, never as 0% or 100%.
+   */
+  readonly usedPercent?: number;
   readonly resetsAt?: number;
   /**
    * The window's time boundary. Without it, `usedPercent` values from windows
@@ -188,7 +193,10 @@ export interface QuotaSummaryDto {
      * 구독 `claude`와 별도 항목이다.
      */
     readonly anthropic: ProviderDto;
-    /** 수동 새로고침으로만 갱신되는 Antigravity CLI 사용량. Gateway 자동 조회·라우팅 대상이 아니다. */
+    /**
+     * Antigravity CLI 사용량. Console 호스트가 실행 중 15분마다 자동으로, 그리고 수동 새로고침
+     * (`POST /api/v1/quota/antigravity/refresh`)으로 갱신한다. Gateway 조회·라우팅 대상이 아니다.
+     */
     readonly antigravity?: ProviderDto;
     readonly claude: ProviderDto;
     readonly codex: ProviderDto;

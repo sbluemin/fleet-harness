@@ -70,7 +70,8 @@ export interface GatewayQuotaWindow {
   readonly scope?: string;
   /** Human-readable subject of the window, e.g. the model a scoped limit binds. */
   readonly label?: string;
-  readonly usedPercent: number;
+  /** Absent when the provider did not say how much is used; such a window is unreadable, never 0% or 100%. */
+  readonly usedPercent?: number;
   readonly resetsAt?: number;
   /**
    * The window's time boundary, with the provenance of each figure. Without a

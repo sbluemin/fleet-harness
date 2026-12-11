@@ -37,8 +37,8 @@ export function normalizeRoutingQuota(quota: GatewayProviderQuota | undefined, s
   const missingScope = hasAggregate && scopes !== undefined && scopes.length > 0
     && !windows.some(window => window.scope !== undefined && scopes.includes(window.scope));
   const facts = windows.map(window => {
-    const validUsage = Number.isFinite(window.usedPercent) && window.usedPercent >= 0;
-    const remaining = validUsage ? Math.max(0, 1 - window.usedPercent / 100) : undefined;
+    const used = window.usedPercent;
+    const remaining = typeof used === "number" && Number.isFinite(used) && used >= 0 ? Math.max(0, 1 - used / 100) : undefined;
     const duration = window.period?.durationMs;
     const reset = window.resetsAt ?? (window.period?.startsAt !== undefined && duration !== undefined
       ? window.period.startsAt + duration : undefined);
@@ -46,7 +46,7 @@ export function normalizeRoutingQuota(quota: GatewayProviderQuota | undefined, s
     const expired = validReset && reset <= now;
     const validClock = validReset && duration !== undefined && Number.isFinite(duration) && duration > 0
       && reset > at && reset - at <= duration;
-    const clocklessUnused = remaining !== undefined && window.usedPercent === 0 && !validReset
+    const clocklessUnused = remaining !== undefined && used === 0 && !validReset
       && !(typeof duration === "number" && Number.isFinite(duration) && duration > 0);
     return { remaining, reset: validReset ? reset : undefined, expired,
       // 관측 이후 시간이 흐른 것만으로 소비 여유가 커지지 않도록 관측 시각을 사용한다.

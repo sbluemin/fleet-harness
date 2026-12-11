@@ -14,6 +14,8 @@ import type {
 export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
 /** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
 export const ANTIGRAVITY_MAX_WINDOWS = 8;
+/** Console이 실행 중인 동안 호스트가 Antigravity CLI 사용량을 자동으로 다시 읽는 주기. */
+export const ANTIGRAVITY_POLL_INTERVAL_MS = 15 * 60_000;
 
 /**
  * CLI 조회기(`antigravity-usage.ts`)와 캐시 호스트가 공유하는 고정 오류 코드 화이트리스트.
@@ -49,8 +51,18 @@ export interface AntigravityQuotaCacheStore {
 export interface AntigravityQuotaCache {
   /** 순수 캐시 읽기. CLI를 절대 호출하지 않는다. */
   read(): ProviderDto;
-  /** 명시적 수동 새로고침. 동시 호출은 single-flight로 한 번만 실행한다. */
+  /**
+   * CLI 조회. 자동 조회 주기와 수동 새로고침이 모두 이 길을 지나며, 동시 호출은 single-flight로 CLI를 한 번만 실행한다.
+   * 끝나면 다음 자동 조회를 그 시점부터 한 주기 뒤로 다시 잡는다. `dispose()` 뒤에는 CLI를 부르지 않고 현재 값을 돌려준다.
+   */
   refresh(): Promise<ProviderDto>;
+  /**
+   * 자동 조회를 시작한다. 캐시가 없거나 마지막 성공(`fetchedAt`)이 한 주기 이상 지났으면 바로 한 번 조회하고,
+   * 아니면 남은 시간 뒤에 조회한다. 두 번째 호출과 `dispose()` 뒤 호출은 무시한다.
+   */
+  start(): void;
+  /** 자동 조회 타이머를 풀고 진행 중인 CLI 자식을 중단시킨 뒤, 그 조회와 디스크 쓰기가 끝나기를 기다린다. */
+  dispose(): Promise<void>;
   /** 직렬화된 디스크 쓰기 큐가 비기를 기다린다. */
   flushWrites(): Promise<void>;
 }
@@ -62,10 +74,13 @@ export interface AntigravityCacheScopeDeps {
 }
 
 export interface AntigravityQuotaCacheDeps {
-  readonly readUsage: () => Promise<ProviderDto>;
+  /** CLI 조회기. `signal`이 중단되면 실행 중인 `agy` 자식을 끝내고 돌아와야 한다. */
+  readonly readUsage: (signal: AbortSignal) => Promise<ProviderDto>;
   readonly store?: AntigravityQuotaCacheStore;
   readonly scopeKey?: string;
   readonly now?: () => number;
+  /** 자동 조회 주기. 기본값은 `ANTIGRAVITY_POLL_INTERVAL_MS`. */
+  readonly pollIntervalMs?: number;
 }
 
 const MAX_SCOPES = 8;
@@ -137,12 +152,17 @@ export function sanitizeAntigravityErrorCode(value: unknown): AntigravityErrorCo
     : "antigravity_refresh_failed";
 }
 
-/** CLI가 생산하는 쿼터 창 필드(`id`, `usedPercent`, `scope?`, `label?`, `resetsAt?`)만 엄격하게 검증한다. */
+/**
+ * CLI가 생산하는 쿼터 창 필드(`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`)만 엄격하게 검증한다.
+ * `usedPercent`가 없으면 사용률을 모르는 창으로 그대로 두고, 있으면 [0, 100] 유한수여야 한다.
+ */
 function sanitizeWindow(value: unknown): QuotaWindow | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
   if (!WINDOW_IDS.includes(record.id as WindowId)) return undefined;
-  if (typeof record.usedPercent !== "number" || !Number.isFinite(record.usedPercent) || record.usedPercent < 0 || record.usedPercent > 100) {
+  const usedPercent = record.usedPercent;
+  if (usedPercent !== undefined
+    && (typeof usedPercent !== "number" || !Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100)) {
     return undefined;
   }
   let scope: QuotaScope | undefined;
@@ -162,7 +182,7 @@ function sanitizeWindow(value: unknown): QuotaWindow | undefined {
   }
   return {
     id: record.id as WindowId,
-    usedPercent: record.usedPercent,
+    ...(usedPercent !== undefined ? { usedPercent } : {}),
     ...(scope !== undefined ? { scope } : {}),
     ...(label !== undefined ? { label } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
@@ -285,6 +305,9 @@ function sanitizeNonOkResult(raw: unknown, lastSuccess: AntigravityLastGood | nu
 
 export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): AntigravityQuotaCache {
   const now = deps.now ?? Date.now;
+  const pollIntervalMs = typeof deps.pollIntervalMs === "number" && Number.isFinite(deps.pollIntervalMs) && deps.pollIntervalMs > 0
+    ? deps.pollIntervalMs
+    : ANTIGRAVITY_POLL_INTERVAL_MS;
   const scopeKey = deps.scopeKey !== undefined && isValidScopeKey(deps.scopeKey)
     ? deps.scopeKey
     : resolveAntigravityCacheScopeKey();
@@ -303,6 +326,21 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
   let current: ProviderDto = lastSuccess ?? INITIAL_ANTIGRAVITY_QUOTA;
   let inFlight: Promise<ProviderDto> | null = null;
   let writeChain: Promise<void> = Promise.resolve();
+  // 수명 전체에 하나. `dispose()`가 중단하면 실행 중인 `agy` 자식이 끝나고, 이후 조회는 시작하지 않는다.
+  const lifetime = new AbortController();
+  let polling = false;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const schedulePoll = (delayMs: number): void => {
+    if (!polling || lifetime.signal.aborted) return;
+    if (pollTimer !== undefined) clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void refresh();
+    }, Math.max(0, delayMs));
+    // 자동 조회 타이머가 프로세스 종료를 붙잡지 않는다.
+    pollTimer.unref?.();
+  };
 
   const persistLastGood = (value: AntigravityLastGood): Promise<void> => {
     const store = deps.store;
@@ -316,38 +354,68 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
     return next;
   };
 
+  const refresh = (): Promise<ProviderDto> => {
+    if (inFlight !== null) return inFlight;
+    if (lifetime.signal.aborted) return Promise.resolve(current);
+    // 수동 새로고침이 먼저 돌면 그 끝에서 다음 자동 조회를 다시 잡으므로, 그사이 예약은 필요 없다.
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+    const task = (async (): Promise<ProviderDto> => {
+      try {
+        const raw: unknown = await deps.readUsage(lifetime.signal);
+        if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).status === "ok") {
+          const success = sanitizeLastGood(raw, now());
+          if (success) {
+            lastSuccess = success;
+            current = success;
+            await persistLastGood(success);
+            return current;
+          }
+          current = failureDto(lastSuccess, "error", "antigravity_invalid_response");
+          return current;
+        }
+        current = sanitizeNonOkResult(raw, lastSuccess);
+        return current;
+      } catch (error: unknown) {
+        const code: AntigravityErrorCode = isAbortError(error) ? "antigravity_timeout" : "antigravity_refresh_failed";
+        current = failureDto(lastSuccess, "error", code);
+        return current;
+      }
+    })().finally(() => {
+      if (inFlight === task) inFlight = null;
+      schedulePoll(pollIntervalMs);
+    });
+    inFlight = task;
+    return task;
+  };
+
   return {
     read(): ProviderDto {
       return current;
     },
-    refresh(): Promise<ProviderDto> {
-      if (inFlight !== null) return inFlight;
-      const task = (async (): Promise<ProviderDto> => {
-        try {
-          const raw: unknown = await deps.readUsage();
-          if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).status === "ok") {
-            const success = sanitizeLastGood(raw, now());
-            if (success) {
-              lastSuccess = success;
-              current = success;
-              await persistLastGood(success);
-              return current;
-            }
-            current = failureDto(lastSuccess, "error", "antigravity_invalid_response");
-            return current;
-          }
-          current = sanitizeNonOkResult(raw, lastSuccess);
-          return current;
-        } catch (error: unknown) {
-          const code: AntigravityErrorCode = isAbortError(error) ? "antigravity_timeout" : "antigravity_refresh_failed";
-          current = failureDto(lastSuccess, "error", code);
-          return current;
-        }
-      })().finally(() => {
-        if (inFlight === task) inFlight = null;
-      });
-      inFlight = task;
-      return task;
+    refresh,
+    start(): void {
+      if (polling || lifetime.signal.aborted) return;
+      polling = true;
+      if (inFlight !== null) return;
+      const age = lastSuccess === null ? Number.POSITIVE_INFINITY : now() - lastSuccess.fetchedAt;
+      if (age >= pollIntervalMs || age < 0) {
+        void refresh();
+      } else {
+        schedulePoll(pollIntervalMs - age);
+      }
+    },
+    async dispose(): Promise<void> {
+      polling = false;
+      if (pollTimer !== undefined) {
+        clearTimeout(pollTimer);
+        pollTimer = undefined;
+      }
+      lifetime.abort();
+      if (inFlight !== null) await inFlight.catch(() => undefined);
+      await writeChain;
     },
     flushWrites(): Promise<void> {
       return writeChain;

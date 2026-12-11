@@ -422,7 +422,11 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       : now();
     return {
       ...provider,
-      windows: provider.windows.map((window) => ({ ...window, risk: deriveQuotaWindowRisk(window, at) })),
+      // 사용률을 모르는 창(`usedPercent` 없음)에는 판정을 만들지 않는다.
+      windows: provider.windows.map((window) => {
+        const usedPercent = window.usedPercent;
+        return usedPercent === undefined ? window : { ...window, risk: deriveQuotaWindowRisk({ ...window, usedPercent }, at) };
+      }),
     };
   }
 

@@ -10,7 +10,7 @@ import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/s
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { QuotaPanel } from "./quota-panel.js";
 import { getAntigravityRefreshState, getQuotaSummarySnapshot, providerDtoOf } from "./summary-store.js";
-import { toolbarReadings } from "./toolbar-summary.js";
+import { ringPresentationOf, toolbarReadings } from "./toolbar-summary.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -51,7 +51,7 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-describe("Antigravity manual quota UI contract", () => {
+describe("Antigravity quota UI contract (host auto poll + manual refresh)", () => {
   let root: Root | null = null;
 
   beforeEach(() => {
@@ -70,11 +70,13 @@ describe("Antigravity manual quota UI contract", () => {
     vi.useRealTimers();
   });
 
-  it("never calls POST quota/antigravity/refresh on mount, global refresh, or elapsed ticks; updates only on explicit click and preserves cache on failure", async () => {
+  it("leaves periodic reads to the host: never POSTs refresh on mount, global refresh, or ticks; POSTs only on explicit click, shows unknown usage as –, and preserves cache on failure", async () => {
     const t0 = Date.now();
     const calls: Array<{ readonly path: string; readonly method: string; readonly body?: unknown }> = [];
+    // agy가 `remaining_fraction`을 빼고 준 버킷은 `usedPercent` 없는 창으로 온다.
     const windows = [
       { id: "session", usedPercent: 25 },
+      { id: "weekly", label: "Weekly", resetsAt: t0 + 3 * 3_600_000 },
       { id: "weekly", scope: "pool:claude-and-gpt-models", usedPercent: 99 },
     ] as const;
     let nextAgyResponse: () => Promise<Response> = async () =>
@@ -123,6 +125,11 @@ describe("Antigravity manual quota UI contract", () => {
     expect(agySection().textContent).toContain("25%");
     expect(agySection().textContent).not.toContain("99%");
     expect(agySection().textContent).toContain("Updated just now");
+    // 사용률을 모르는 창은 막대 없이 빈 값과 리셋 시각만 보이고, 수치로 꾸미지 않는다.
+    expect(agySection().textContent).toContain("Weekly–");
+    expect(agySection().textContent).toContain("Resets in 3h");
+    expect(agySection().textContent).not.toContain("NaN");
+    expect(agySection().querySelectorAll('[role="progressbar"]')).toHaveLength(1);
 
     // 4. Local elapsed-time tick updates label without calling POST again
     await act(async () => {
@@ -148,6 +155,12 @@ describe("Antigravity manual quota UI contract", () => {
     const readings = toolbarReadings(getQuotaSummarySnapshot().data, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT);
     const agyReading = readings.find((r) => r.id === "antigravity");
     expect(agyReading?.lines.map((line) => line.usedPercent)).toEqual([25]);
+
+    // 모든 창의 사용률을 모르면 도구모음 링은 수치 없는 빈 링이다.
+    const unknownOnly = baseSummary({ status: "ok", windows: [{ id: "weekly", label: "Weekly" }], fetchedAt: t0 });
+    const unknownReading = toolbarReadings(unknownOnly, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT).find((r) => r.id === "antigravity")!;
+    expect(unknownReading.lines).toEqual([]);
+    expect(ringPresentationOf(unknownReading, unknownOnly)).toMatchObject({ percent: null, disconnected: false, pillLines: [] });
   });
 
   it("drops late POST responses across server switch and protects newer POST results from late GET summary", async () => {

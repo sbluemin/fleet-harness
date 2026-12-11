@@ -75,7 +75,8 @@ export function evaluateModelAllowance(
   }> = [];
 
   for (const window of binding) {
-    if (typeof window.usedPercent !== "number" || !Number.isFinite(window.usedPercent) || window.usedPercent < 0) {
+    const used = window.usedPercent;
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0) {
       unreadable = true;
       continue;
     }
@@ -91,11 +92,11 @@ export function evaluateModelAllowance(
       unreadable = true;
       continue;
     }
-    const { pressure } = deriveQuotaWindowRisk(window, at);
+    const { pressure } = deriveQuotaWindowRisk({ ...window, usedPercent: used }, at);
     if (worst === undefined || SEVERITY[pressure] > SEVERITY[worst]) worst = pressure;
-    const remaining = Math.max(0, 1 - Math.min(100, window.usedPercent) / 100);
+    const remaining = Math.max(0, 1 - Math.min(100, used) / 100);
     const validClock = reset !== undefined && validDuration !== undefined && reset > at && reset - at <= validDuration;
-    const clocklessUnused = window.usedPercent === 0 && reset === undefined && validDuration === undefined;
+    const clocklessUnused = used === 0 && reset === undefined && validDuration === undefined;
     const headroom = validClock
       ? remaining / ((reset - at) / validDuration)
       : clocklessUnused

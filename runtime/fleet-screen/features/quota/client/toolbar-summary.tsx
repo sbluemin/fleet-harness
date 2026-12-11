@@ -21,7 +21,7 @@ import { QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID } from "./section-id.js";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { isManualQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isHostQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import { blockMessage, formatSpendSummary, isSpendProvider, spendSeverity } from "./spend-section.js";
@@ -32,7 +32,8 @@ import {
   formatCountdown,
   formatUpdatedAgo,
   hasReadableWindows,
-  isUnqueriedManualProvider,
+  isMeasuredWindow,
+  isUnqueriedHostProvider,
   meterSeverity,
   mostUrgentWindow,
   NO_SUBSCRIPTION_KEY,
@@ -41,6 +42,7 @@ import {
   QuotaPanel,
   riskNote,
   windowLabel,
+  type MeasuredQuotaWindow,
 } from "./quota-panel.js";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
 import { getQuotaToolbarSetting, setQuotaProviderOrder, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
@@ -84,8 +86,11 @@ interface PillLine {
 
 export interface QuotaToolbarReading {
   readonly id: ProviderId;
-  /** 비어 있으면 아직 읽지 못했거나 읽을 수 없는 공급자다 — 칸은 남기고 점선 링으로 상태를 알린다. */
-  readonly lines: readonly QuotaWindow[];
+  /**
+   * 사용률을 아는 창만 싣는다. 비어 있으면 아직 읽지 못했거나 읽을 수 없거나 모든 창의 사용률을 모르는
+   * 공급자다 — 칸은 남기고 빈 링으로 상태를 알린다.
+   */
+  readonly lines: readonly MeasuredQuotaWindow[];
   /**
    * 창이 아니라 금액으로만 아는 공급자(Gemini·Anthropic)의 예산 사용률. 창을 만들지 않고 이 칸에만 싣는다 —
    * 지출을 QuotaWindow로 만들면 routing이 그것으로 압박도를 계산한다.
@@ -236,10 +241,12 @@ export function toolbarReadings(
 }
 
 /** 공급자가 풀을 나눠 재면 풀마다 한 줄 — 풀마다 가장 급한 창 하나.
- *  한 풀이 소진돼도 다른 풀의 숫자에 묻히지 않는다. 그 밖에는 두 줄 — 가장 짧은 창 하나와, 남은 창 중 가장 급한 하나. */
-export function summaryLines(windows: readonly QuotaWindow[]): readonly QuotaWindow[] {
+ *  한 풀이 소진돼도 다른 풀의 숫자에 묻히지 않는다. 그 밖에는 두 줄 — 가장 짧은 창 하나와, 남은 창 중 가장 급한 하나.
+ *  사용률을 모르는 창은 줄로 세우지 않는다(호버 카드와 패널에서 `–`로 보인다). */
+export function summaryLines(all: readonly QuotaWindow[]): readonly MeasuredQuotaWindow[] {
+  const windows = all.filter(isMeasuredWindow);
   if (windows.length <= 1) return windows;
-  const byPool = new Map<string, readonly QuotaWindow[]>();
+  const byPool = new Map<string, readonly MeasuredQuotaWindow[]>();
   for (const window of windows) {
     // 범위 없는 창은 공급자 공통 한도다 — 풀 하나로 묶어 한 줄로 대표한다.
     const pool = window.scope?.startsWith("pool:") ? window.scope : "";
@@ -251,7 +258,7 @@ export function summaryLines(windows: readonly QuotaWindow[]): readonly QuotaWin
       return urgent === null ? [] : [urgent];
     });
   }
-  const duration = (window: QuotaWindow) => window.period?.durationMs ?? (window.id === "session" ? SESSION_FALLBACK_MS : Number.POSITIVE_INFINITY);
+  const duration = (window: MeasuredQuotaWindow) => window.period?.durationMs ?? (window.id === "session" ? SESSION_FALLBACK_MS : Number.POSITIVE_INFINITY);
   const short = windows.reduce((shortest, window) => (duration(window) < duration(shortest) ? window : shortest));
   const long = mostUrgentWindow(windows.filter((window) => window !== short));
   return long === null ? [short] : [short, long];
@@ -333,7 +340,7 @@ function readingAriaLabel(
 ): string {
   const name = providerName(reading.id, mobile);
   if (data === null) return `${name} · ${t("quota.toolbar.empty")}`;
-  if (isUnqueriedManualProvider(reading.id, providerDtoOf(data, reading.id))) {
+  if (isUnqueriedHostProvider(reading.id, providerDtoOf(data, reading.id))) {
     return `${name} · ${t("quota.toolbar.antigravity.unqueried")}`;
   }
   const windowsText = reading.lines.length === 0
@@ -1095,7 +1102,7 @@ function QuotaHoverCard({
   const ring = ringPresentationOf(reading, data);
   const provider = ring.provider;
   const name = providerName(reading.id, mobile);
-  const manual = isManualQuotaProvider(reading.id);
+  const hostRead = isHostQuotaProvider(reading.id);
 
   useEffect(() => {
     setNow(Date.now());
@@ -1151,7 +1158,7 @@ function QuotaHoverCard({
 
   const statusNote = (): string => {
     if (ring.loading) return t("quota.hover.loading");
-    if (isUnqueriedManualProvider(reading.id, provider)) return t("quota.hover.antigravity.unqueried");
+    if (isUnqueriedHostProvider(reading.id, provider)) return t("quota.hover.antigravity.unqueried");
     switch (provider?.status) {
       case "expired": return t("quota.hover.expired");
       case "no_subscription": return t(NO_SUBSCRIPTION_KEY[reading.id]);
@@ -1215,6 +1222,7 @@ function QuotaHoverCard({
           {ring.windows.map((window, index) => {
             const severity = meterSeverity(window);
             const label = windowLabel(window, t);
+            const used = window.usedPercent;
             const note = riskNote(window, now, t);
             const projection = projectedSpan(window, now);
             const elapsedMark = elapsedMarkPercent(window);
@@ -1225,20 +1233,23 @@ function QuotaHoverCard({
               <div key={`${window.id}-${window.label ?? index}`} className={`quota-hover-card__row quota-hover-card__row--${severity}`}>
                 <div className="quota-hover-card__row-top">
                   <span className="quota-hover-card__label">{label}</span>
-                  <span className="quota-hover-card__val">{Math.round(window.usedPercent)}%</span>
+                  <span className="quota-hover-card__val">{used === undefined ? "–" : `${Math.round(used)}%`}</span>
                 </div>
-                <div className="quota-hover-card__bar">
-                  {projection !== null ? (
-                    <span
-                      className="quota-hover-card__projection"
-                      style={{ left: `${projection.left}%`, width: `${projection.width}%` }}
-                    />
-                  ) : null}
-                  <span className="quota-hover-card__fill" style={{ width: `${Math.min(100, Math.max(0, window.usedPercent))}%` }} />
-                  {elapsedMark !== null ? (
-                    <span className="quota-hover-card__elapsed" style={{ left: `${elapsedMark}%` }} />
-                  ) : null}
-                </div>
+                {/* 사용률을 모르는 창은 막대 없이 빈 값(–)과 리셋 시각만 둔다. */}
+                {used !== undefined ? (
+                  <div className="quota-hover-card__bar">
+                    {projection !== null ? (
+                      <span
+                        className="quota-hover-card__projection"
+                        style={{ left: `${projection.left}%`, width: `${projection.width}%` }}
+                      />
+                    ) : null}
+                    <span className="quota-hover-card__fill" style={{ width: `${Math.min(100, Math.max(0, used))}%` }} />
+                    {elapsedMark !== null ? (
+                      <span className="quota-hover-card__elapsed" style={{ left: `${elapsedMark}%` }} />
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className="quota-hover-card__meta">
                   <span className={note !== null ? "quota-hover-card__alert" : undefined}>
                     {note ?? (elapsedMark !== null ? t("quota.meter.elapsed", { pct: elapsedMark }) : "")}
@@ -1255,7 +1266,7 @@ function QuotaHoverCard({
             </p>
           ) : null}
 
-          {manual && provider?.status === "error" && provider.fetchedAt !== undefined ? (
+          {hostRead && provider?.status === "error" && provider.fetchedAt !== undefined ? (
             <p className="quota-hover-card__notice quota-hover-card__notice--error">
               {t("quota.hover.antigravity.errorCached", { t: elapsed(provider.fetchedAt, now) })}
             </p>
@@ -1263,7 +1274,7 @@ function QuotaHoverCard({
             <p className="quota-hover-card__notice quota-hover-card__notice--stale">
               {t("quota.hover.stale", { t: elapsed(provider?.fetchedAt, now) })}
             </p>
-          ) : manual && provider?.fetchedAt !== undefined ? (
+          ) : hostRead && provider?.fetchedAt !== undefined ? (
             <p className="quota-hover-card__status">
               {formatUpdatedAgo(provider.fetchedAt, now, t)}
             </p>

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   ANTIGRAVITY_MAX_WINDOWS,
+  ANTIGRAVITY_POLL_INTERVAL_MS,
   createAntigravityQuotaCache,
   createAntigravityQuotaCacheStore,
   resolveAntigravityCacheScopeKey,
@@ -83,7 +84,7 @@ describe("quota route handlers", () => {
     expect(json).not.toMatch(/accessToken|access_token|account_id|Users|\\\\Users/);
   });
 
-  it("ignores manual-only providers on forceProvider in summary requests", async () => {
+  it("ignores host-read providers (Antigravity) on forceProvider in summary requests", async () => {
     const test = harness("GET", "/api/v1/quota/summary?forceProvider=antigravity");
     await handleSummary(test.req, test.res, test.ctx, test.service);
     expect(test.service.getSummary).toHaveBeenCalledWith({ force: false });
@@ -201,7 +202,7 @@ describe("provider order", () => {
   });
 });
 
-describe("antigravity manual refresh and cache separation", () => {
+describe("antigravity auto poll, manual refresh, and cache separation", () => {
   const tempDirs: string[] = [];
   const makeTempDir = (): string => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-agy-quota-"));
@@ -304,37 +305,70 @@ describe("antigravity manual refresh and cache separation", () => {
     expect(readUsage).toHaveBeenCalledTimes(0);
   });
 
-  it("deduplicates concurrent refresh clicks with single-flight and lets passive reads proceed without waiting", async () => {
-    const T = 1_760_000_001_000;
-    let release!: (value: ProviderDto) => void;
-    const readUsage = vi.fn(() => new Promise<ProviderDto>((resolve) => {
-      release = resolve;
-    }));
-    const cache = createAntigravityQuotaCache({ readUsage });
+  it("polls every 15 minutes through the same single-flight read as manual refresh, never blocks summary reads, and stops on dispose", async () => {
+    vi.useFakeTimers();
+    try {
+      const T = Date.now();
+      const flights: Array<{ signal: AbortSignal; release: (value: ProviderDto) => void }> = [];
+      const readUsage = vi.fn((signal: AbortSignal) => new Promise<ProviderDto>((resolve) => {
+        flights.push({ signal, release: resolve });
+      }));
+      const ok = (fetchedAt: number): ProviderDto => ({ status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt });
+      const cache = createAntigravityQuotaCache({ readUsage, now: () => Date.now() });
 
-    const r1 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
-    const r2 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
-    const r3 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
-    const p1 = handleAntigravityRefresh(r1.req, r1.res, r1.ctx, cache);
-    const p2 = handleAntigravityRefresh(r2.req, r2.res, r2.ctx, cache);
-    const p3 = handleAntigravityRefresh(r3.req, r3.res, r3.ctx, cache);
+      // 캐시가 없으면 시작하자마자 한 번 읽고, 그동안 누른 수동 새로고침은 같은 조회에 합류한다.
+      cache.start();
+      expect(readUsage).toHaveBeenCalledTimes(1);
+      const r1 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+      const r2 = harness("POST", "/api/v1/quota/antigravity/refresh", {});
+      const p1 = handleAntigravityRefresh(r1.req, r1.res, r1.ctx, cache);
+      const p2 = handleAntigravityRefresh(r2.req, r2.res, r2.ctx, cache);
 
-    // 진행 중에도 summary 캐시 읽기는 대기하거나 추가 CLI 호출을 만들지 않는다.
-    const duringFlight = harness("GET", "/api/v1/quota/summary");
-    await handleSummary(duringFlight.req, duringFlight.res, duringFlight.ctx, duringFlight.service, cache);
-    expect((duringFlight.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({
-      status: "ok",
-    });
-    expect(readUsage).toHaveBeenCalledTimes(1);
+      // 진행 중에도 summary 캐시 읽기는 대기하거나 추가 CLI 호출을 만들지 않는다.
+      const duringFlight = harness("GET", "/api/v1/quota/summary");
+      await handleSummary(duringFlight.req, duringFlight.res, duringFlight.ctx, duringFlight.service, cache);
+      expect((duringFlight.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({ status: "ok" });
+      expect(readUsage).toHaveBeenCalledTimes(1);
 
-    release({ status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T });
-    await Promise.all([p1, p2, p3]);
+      flights[0]!.release(ok(T));
+      await Promise.all([p1, p2]);
+      const expected = [{ status: 200, payload: ok(T) }];
+      expect(r1.writes).toEqual(expected);
+      expect(r2.writes).toEqual(expected);
+      expect(readUsage).toHaveBeenCalledTimes(1);
 
-    const expected = [{ status: 200, payload: { status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: T } }];
-    expect(r1.writes).toEqual(expected);
-    expect(r2.writes).toEqual(expected);
-    expect(r3.writes).toEqual(expected);
-    expect(readUsage).toHaveBeenCalledTimes(1);
+      // 다음 자동 조회는 마지막 조회가 끝난 때부터 15분 뒤다.
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_POLL_INTERVAL_MS - 1);
+      expect(readUsage).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(readUsage).toHaveBeenCalledTimes(2);
+
+      // 종료는 진행 중인 CLI 조회를 중단시키고, 그 뒤로는 타이머도 수동 새로고침도 CLI를 부르지 않는다.
+      const disposed = cache.dispose();
+      expect(flights[1]!.signal.aborted).toBe(true);
+      flights[1]!.release({ status: "error", message: "antigravity_timeout" });
+      await disposed;
+      await cache.refresh();
+      await vi.advanceTimersByTimeAsync(4 * ANTIGRAVITY_POLL_INTERVAL_MS);
+      expect(readUsage).toHaveBeenCalledTimes(2);
+
+      // 마지막 성공이 15분 안이면 시작 즉시 읽지 않고 남은 시간 뒤에 읽는다.
+      const recent = createAntigravityQuotaCache({
+        readUsage,
+        store: { read: () => ({ status: "ok", windows: [{ id: "session", usedPercent: 25 }], fetchedAt: Date.now() - 10 * 60_000 }), write: () => {} },
+        scopeKey: "scope-recent",
+        now: () => Date.now(),
+      });
+      recent.start();
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      expect(readUsage).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(readUsage).toHaveBeenCalledTimes(3);
+      flights[2]!.release(ok(Date.now()));
+      await recent.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("preserves prior windows and fetchedAt across failures and reopens, isolates scopes, and separates cache from quota.json", async () => {
@@ -415,7 +449,7 @@ describe("antigravity manual refresh and cache separation", () => {
     expect(reopenReader).toHaveBeenCalledTimes(0);
   });
 
-  it("rejects empty, partially invalid, or over-limit window payloads without truncating or bumping fetchedAt", async () => {
+  it("keeps windows of unknown usage, and rejects empty, partially invalid, or over-limit window payloads without truncating or bumping fetchedAt", async () => {
     const T1 = 1_760_000_003_000;
     const T2 = 1_760_000_009_000;
     const dataDir = makeTempDir();
@@ -445,7 +479,8 @@ describe("antigravity manual refresh and cache separation", () => {
         ],
         fetchedAt: T2,
       })
-      .mockResolvedValueOnce({ status: "ok", windows: overLimit, fetchedAt: T2 });
+      .mockResolvedValueOnce({ status: "ok", windows: overLimit, fetchedAt: T2 })
+      .mockResolvedValueOnce({ status: "ok", windows: [{ id: "weekly", label: "Gemini 4" }, { id: "session", usedPercent: 40 }], fetchedAt: T2 });
 
     const cache = createAntigravityQuotaCache({ readUsage, store, scopeKey, now: () => T2 });
 
@@ -471,6 +506,11 @@ describe("antigravity manual refresh and cache separation", () => {
     // 디스크에도 부분 성공이나 T2가 덮어쓰이지 않았는지 재열기로 확인.
     const reopened = createAntigravityQuotaCache({ readUsage, store, scopeKey });
     expect(reopened.read()).toEqual(first);
+
+    // 사용률을 모르는 창(`usedPercent` 없음)은 성공으로 저장되고 그대로 복원된다.
+    const partial = await cache.refresh();
+    expect(partial).toEqual({ status: "ok", windows: [{ id: "weekly", label: "Gemini 4" }, { id: "session", usedPercent: 40 }], fetchedAt: T2 });
+    expect(createAntigravityQuotaCache({ readUsage, store, scopeKey }).read()).toEqual(partial);
   });
 
   it("serializes cache persistence writes and wires the exact POST refresh route in createQuotaFeature", async () => {
@@ -509,7 +549,7 @@ describe("antigravity manual refresh and cache separation", () => {
     expect(refreshRoute?.catalog).toEqual([{
       method: "POST",
       path: "/api/v1/quota/antigravity/refresh",
-      summary: "Manually refresh Antigravity CLI quota and update its cached snapshot.",
+      summary: "Refresh Antigravity CLI quota now, sharing any read already running, and update its cached snapshot.",
       category: "Quota",
       gate: "origin-write",
       transport: "http",

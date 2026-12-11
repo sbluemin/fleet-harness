@@ -3670,9 +3670,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const quotaFeature = createQuotaFeature({
         server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
         antigravityCache: antigravityQuotaCache,
-        readAntigravityUsage: () => readAntigravityUsage({ processes: quotaProcesses }),
+        readAntigravityUsage: (signal) => readAntigravityUsage({ processes: quotaProcesses, signal }),
         http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
       });
+      featureCleanupCallbacks.add(() => quotaFeature.dispose());
       for (const route of quotaFeature.routes) {
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);
@@ -3713,6 +3714,8 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       }
       // 실패 가능한 준비가 성공한 뒤에만 자동 정리를 시작한다. 그 전 실패의 cleanup은 이미 한 commit을 되돌리지 못한다.
       objectiveRecordArchive.startRetention();
+      // Antigravity CLI 자동 조회도 시작이 성공한 뒤에만 켠다. 종료 시 위 cleanup이 타이머와 진행 중인 `agy`를 거둔다.
+      quotaFeature.startAntigravityPoll();
     } catch (error) {
       await cleanupAfterFailedStart();
       throw error;
