@@ -165,7 +165,8 @@ function mergeTimelineWithFlows(
 
 /**
  * 사령관 대화 오른쪽 목표 패널.
- * - 기존 둥근 목표 패널 카드 바깥 위쪽에 둥근 단일 ‘목표’ 탭(`role="tablist"`)과 전체 폭 가로 구분선(`role="separator"`)을 두고, 그 아래 기존 둥근 `<aside>` 카드 안에 검색·필터·닫기 바와 좌측 사이드바의 `SideBarClusterRow(compactObjective)` 목록을 그대로 유지한다.
+ * - 기존 둥근 목표 패널 카드의 원래 위치(`y=52`)·높이를 그대로 유지한 채, 그 위 Console Shell 상단 영역(`0..52px`)에 둥근 단일 ‘목표’ 탭(`role="tablist"`)과 전체 폭 가로 구분선(`role="separator"`)을 배치한다.
+ * - 카드 내부에는 검색·필터·닫기 바와 좌측 사이드바의 `SideBarClusterRow(compactObjective)` 목록을 그대로 유지한다.
  * - 행 클릭 시 인라인 아코디언으로 펼쳐 시각 구분선·지휘관↔사령관 자문 대화(OpenUI 지원)·`DispatchFlowBlock`·메인 언급 참조·인라인 입력창을 표시한다.
  * - 하단 인라인 입력창은 해당 목표를 언급한 메시지로 메인 채팅에 전달한다(사령관 응답은 메인 채팅에만 노출).
  * - `<900px`이거나 사이드 작업대·사이드바 등으로 대화 스테이지가 도킹 최소 폭(`828px`)보다 좁아지면 어두운 스크림과 함께 우측 슬라이드 드로어로 전환되며 바깥 클릭·Escape로 닫힌다.
@@ -477,34 +478,36 @@ export function CommodoreObjectivePanel({
       data-objective-panel-column=""
       data-drawer={isDrawerViewport ? "true" : undefined}
     >
-      <div
-        className="commodore-objective-panel-tabs"
-        role="tablist"
-        aria-label={t("commodore.panel.tabsAria")}
-      >
-        <button
-          type="button"
-          role="tab"
-          id={goalsTabId}
-          aria-controls={goalsPanelId}
-          aria-selected="true"
-          tabIndex={0}
-          className="commodore-objective-panel-tab"
-          data-objective-panel-tab="goals"
+      <div className="commodore-objective-panel-shell-head">
+        <div
+          className="commodore-objective-panel-tabs"
+          role="tablist"
+          aria-label={t("commodore.panel.tabsAria")}
         >
-          <span className="commodore-objective-panel-tab-icon" aria-hidden="true">
-            <GoalsTabGlyph />
-          </span>
-          <span className="commodore-objective-panel-tab-label">
-            {t("commodore.panel.tabGoals")}
-          </span>
-        </button>
+          <button
+            type="button"
+            role="tab"
+            id={goalsTabId}
+            aria-controls={goalsPanelId}
+            aria-selected="true"
+            tabIndex={0}
+            className="commodore-objective-panel-tab"
+            data-objective-panel-tab="goals"
+          >
+            <span className="commodore-objective-panel-tab-icon" aria-hidden="true">
+              <GoalsTabGlyph />
+            </span>
+            <span className="commodore-objective-panel-tab-label">
+              {t("commodore.panel.tabGoals")}
+            </span>
+          </button>
+        </div>
+        <div
+          className="commodore-objective-panel-top-divider"
+          role="separator"
+          aria-orientation="horizontal"
+        />
       </div>
-      <div
-        className="commodore-objective-panel-top-divider"
-        role="separator"
-        aria-orientation="horizontal"
-      />
       <aside
         id={goalsPanelId}
         role="tabpanel"

@@ -20,7 +20,7 @@
   background: oklch(0% 0 0 / 12%);
 }
 
-/* 도킹 분할 래퍼 — 상단 셸 띠와 Windows 캡션 버튼 아래에서 공용 수직 분할선(.column-split-divider)과 분리된 패널을 나란히 세운다. */
+/* 도킹 분할 래퍼 — 상단 Console Shell 띠(0..52px)에 탭·가로선을 배치하고 그 아래(y=52px)에 기존 둥근 목표 패널 카드와 수직 분할선을 원래 높이 그대로 세운다. */
 .commodore-objective-panel-split {
   --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   flex: 0 0 auto;
@@ -28,8 +28,8 @@
   flex-direction: row;
   align-items: stretch;
   gap: var(--space-3);
-  margin-top: var(--objective-panel-top);
-  height: calc(100% - var(--objective-panel-top));
+  margin-top: 0;
+  height: 100%;
   padding: 0 var(--space-3) var(--space-3) 0;
   box-sizing: border-box;
   min-width: 0;
@@ -41,9 +41,10 @@
   user-select: none;
 }
 
-/* 공용 수직 분할선 — 평상시에는 은은한 중앙 헤어라인만 두어 컨텍스트 레일·스크롤바와 이중 세로선을 피하고, 호버·드래그 시 선명히 드러낸다. */
+/* 공용 수직 분할선 — 상단 52px Console Shell 띠를 가리지 않고 목표 패널 카드 옆(y >= 52px)에만 서며, 평상시에는 은은한 중앙 헤어라인만 두고 호버·드래그 시 선명히 드러낸다. */
 .commodore-objective-panel-split .commodore-objective-panel-split-divider {
-  margin-block: var(--space-2);
+  margin-top: calc(var(--objective-panel-top) + var(--space-2));
+  margin-bottom: var(--space-2);
   border-radius: var(--radius-pill);
   background: transparent;
 }
@@ -85,7 +86,7 @@
 .commodore-objective-panel-column.is-drawer {
   --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   position: absolute;
-  top: var(--objective-panel-top);
+  top: 0;
   right: 0;
   bottom: 0;
   z-index: 20;
@@ -93,17 +94,14 @@
   height: auto;
   width: min(444px, max(344px, 44vw));
   max-width: 100%;
-  padding: var(--space-2) var(--space-3) var(--space-3);
+  padding: 0 var(--space-3) var(--space-3);
   background: var(--conversation-surface, var(--canvas-abyss));
-  border-top: 1px solid var(--hairline);
   border-left: 1px solid var(--hairline);
-  border-top-left-radius: var(--radius-lg);
   box-shadow: -12px 0 36px -12px oklch(0% 0 0 / 48%);
   animation: commodore-objective-panel-drawer-in var(--duration-base) var(--ease-spring);
 }
 
 :root[data-theme="light"] .commodore-objective-panel-column.is-drawer {
-  border-top-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
   border-left-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
   box-shadow: -12px 0 32px -12px oklch(0% 0 0 / 14%);
 }
@@ -133,13 +131,21 @@
   box-shadow: 0 2px 12px -4px oklch(0% 0 0 / 6%), 0 1px 2px oklch(0% 0 0 / 4%);
 }
 
-/* 프레임 없는 데스크톱 창 — 상단 52px 셸 띠의 창 드래그는 유지하되, 패널 열·탭·가로 구분선·카드·분할선·검색창·목록·스크림 전체는 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
-html[data-window-drag="true"] .commodore-objective-panel-column,
-html[data-window-drag="true"] .commodore-objective-panel-column :is(
-  .commodore-objective-panel-tabs,
+/* 프레임 없는 데스크톱 창 — 상단 52px Console Shell 헤더(탭 옆 빈 공간·가로선)는 창 드래그를 유지하되,
+   탭 버튼 자체와 아래 목표 패널 카드·분할선·스크림은 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
+html[data-window-drag="true"] .commodore-objective-panel-shell-head,
+html[data-window-drag="true"] .commodore-objective-panel-tabs,
+html[data-window-drag="true"] .commodore-objective-panel-top-divider {
+  -webkit-app-region: drag;
+}
+
+html[data-window-drag="true"] .commodore-objective-panel-shell-head :is(
   .commodore-objective-panel-tab,
-  .commodore-objective-panel-top-divider,
-  .commodore-objective-panel,
+  .commodore-objective-panel-tab *,
+  [role="tab"]
+),
+html[data-window-drag="true"] .commodore-objective-panel,
+html[data-window-drag="true"] .commodore-objective-panel :is(
   .commodore-objective-panel-search-wrap,
   .commodore-objective-panel-search,
   .commodore-objective-panel-filters,
@@ -149,8 +155,6 @@ html[data-window-drag="true"] .commodore-objective-panel-column :is(
   a,
   select,
   textarea,
-  [role="tablist"],
-  [role="tab"],
   [role="button"],
   [tabindex]
 ),
@@ -186,13 +190,27 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   to { opacity: 1; }
 }
 
-/* 패널 카드 바깥 상단 탭 + 전체 폭 가로 구분선 — 네 모서리가 모두 둥근 중립 워시(--wash-*, --focus-face)만 사용한다. */
+/* 패널 카드 바깥 Console Shell 상단 영역(0..52px) — 둥근 탭(30px) + 5px + 가로선(1px) + 8px = 52px로 카드 y=52 위치를 보존한다. */
+.commodore-objective-panel-shell-head {
+  flex: none;
+  height: var(--objective-panel-top);
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
 .commodore-objective-panel-tabs {
   flex: none;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-1);
+  padding-right: var(--titlebar-trailing-width, 0px);
+  box-sizing: border-box;
 }
 
 .commodore-objective-panel-tab {
@@ -201,7 +219,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   padding: 0 11px;
   border: 0;
   border-radius: var(--radius-md);
@@ -263,7 +281,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   flex: none;
   width: 100%;
   height: 1px;
-  margin: 6px 0 8px;
+  margin: 5px 0 8px;
   background: var(--hairline);
 }
 
