@@ -9,8 +9,8 @@ import { KeyedAvatar, objectiveRecordMongleState } from "../avatars.js";
 import { ConversationPill } from "./pill-takeover.js";
 
 /** 데스크톱 아바타 헤더의 대표(사령관·지휘관) 및 구성원 아바타 크기. */
-const LEAD_AVATAR_SIZE = 48;
-const MEMBER_AVATAR_SIZE = 32;
+const LEAD_AVATAR_SIZE = 80;
+const MEMBER_AVATAR_SIZE = 44;
 /** 구성원이 이 수 이상이면 아바타 간격을 좁혀 겹침 없이 한 줄에 담는다(툴팁은 overflow: visible 유지). */
 const DENSE_MEMBER_THRESHOLD = 8;
 
@@ -109,7 +109,6 @@ export interface ConversationAvatarHeaderProps {
   readonly label: string;
   readonly groupAriaLabel?: string;
   readonly takeover: ConversationPillTakeover | null;
-  readonly leadChip?: ReactNode;
   readonly onPress: () => void;
   readonly onLeadPress?: () => void;
 }
@@ -126,7 +125,6 @@ export function ConversationAvatarHeader({
   label,
   groupAriaLabel,
   takeover,
-  leadChip,
   onPress,
   onLeadPress,
 }: ConversationAvatarHeaderProps) {
@@ -201,7 +199,6 @@ export function ConversationAvatarHeader({
         takeover={takeover}
         onPress={onPress}
         label={label}
-        lead={leadChip}
       >
         <span className="conversation-pill-title">{title}</span>
         {subtitle}

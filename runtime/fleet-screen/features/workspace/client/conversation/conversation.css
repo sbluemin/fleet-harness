@@ -292,7 +292,7 @@
 /* 아바타 헤더를 쓰는 대화 열(사령관 메인·지휘관 목표·시작 전/완료 목표) — 전역 --conversation-top-row(52px)는 유지하고
    열 로컬 오버레이 여백만 늘려 첫 메시지·재시도·원장·지도가 아바타 헤더와 겹치지 않게 한다. */
 .conversation-column.has-avatar-header {
-  --conversation-avatar-overlay-top: 82px;
+  --conversation-avatar-overlay-top: 108px;
   --conversation-overlay-top: var(--conversation-avatar-overlay-top);
 }
 
@@ -372,7 +372,7 @@
 }
 
 .conversation-column.has-avatar-header::before {
-  height: calc(var(--conversation-top-fade) + 20px);
+  height: calc(var(--conversation-top-fade) + 52px);
 }
 
 .conversation-column.has-avatar-header > .conversation-pill-row {
@@ -394,7 +394,7 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: min(620px, 100%);
-  padding-top: 2px;
+  padding-top: 0;
   overflow: visible;
   pointer-events: none;
 }
@@ -405,8 +405,8 @@
   display: inline-flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 4px;
-  height: 48px;
+  gap: 2px;
+  height: 80px;
   overflow: visible;
   pointer-events: none;
 }
@@ -420,7 +420,7 @@
 }
 
 .conversation-avatar-header.is-dense .conversation-avatar-item.is-member + .conversation-avatar-item.is-member {
-  margin-left: -4px;
+  margin-left: -8px;
 }
 
 .conversation-avatar-item {
@@ -443,14 +443,14 @@
 }
 
 .conversation-avatar-item.is-lead {
-  width: 48px;
-  height: 48px;
+  width: 80px;
+  height: 80px;
 }
 
 .conversation-avatar-item.is-member {
-  width: 32px;
-  height: 32px;
-  margin-bottom: 2px;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 5px;
 }
 
 .conversation-avatar-item.is-member.is-active {
@@ -511,7 +511,7 @@
   position: relative;
   z-index: 1;
   height: 30px;
-  margin-top: -8px;
+  margin-top: -14px;
   padding: 0 14px;
   pointer-events: auto;
 }
@@ -520,11 +520,7 @@
   padding-right: 14px;
 }
 
-.conversation-pill.conversation-avatar-pill:has(> .conversation-pill-lead:not([hidden])) {
-  padding-left: 6px;
-}
-
-.conversation-pill.conversation-avatar-pill :is(.conversation-pill-details, .conversation-pill-commodore-part) {
+.conversation-pill.conversation-avatar-pill .conversation-pill-details {
   min-height: 28px;
 }
 

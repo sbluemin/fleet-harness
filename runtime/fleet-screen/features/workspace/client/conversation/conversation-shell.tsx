@@ -1431,7 +1431,6 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
             label={pillLabel}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title })}
             takeover={pill.takeover}
-            leadChip={headerLeadChip}
             onPress={handlePillPress}
           />
         ) : (
@@ -1632,7 +1631,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
       </button>
     </div>
   ) : null;
-  // 사령관 묶음의 지휘관이면 칩이 「사령관 ⇄ 목표」로 선다 — 사령관 쪽은 사령관 대화로 돌아가고, 목표 쪽은 이 목표의 프로필 팝오버를 여닫는다.
+  // 아바타 헤더를 쓰지 않는 일반 `<ConversationPill>` 폴백에서만 사령관 소유 칩(「사령관 ⇄ 목표」)을 붙인다.
   const chipCommodoreId = commanderOwnerOf(clusterIndex.clusters, objectiveRecord.id);
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const bodyOwnerLabel = bodyOwner !== objectiveRecord
@@ -1684,7 +1683,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
             label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title: objectiveRecord.title })}
             takeover={pill.takeover}
-            leadChip={headerLeadChip}
             onPress={handlePillPress}
           />
         ) : (
