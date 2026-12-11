@@ -5,6 +5,7 @@ import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 import { createCommodoreEntities } from "./entities.js";
 import { migrateCommodoreIntel } from "./intel-migration.js";
 import { migrateCommodoreData } from "./migrate.js";
+import { migrateCommodorePlugins } from "./plugin-migration.js";
 import { CommodoreStoreError } from "./errors.js";
 import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 
@@ -12,6 +13,7 @@ import type { CommodoreTheaterSummary } from "@fleet-console/protocol/features/c
 export function createCommodoreOwnership(paths: WorkspacePaths) {
   const migration = migrateCommodoreData(paths.consoleDataDir);
   migrateCommodoreIntel(paths.consoleDataDir);
+  migrateCommodorePlugins(paths.consoleDataDir);
   const entities = createCommodoreEntities(path.join(paths.consoleDataDir, "commodore"), paths.workspaceHash);
   const deleting = new Set<string>();
   const assertWritable = (id: string) => {

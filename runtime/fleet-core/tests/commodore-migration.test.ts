@@ -19,13 +19,22 @@ import {
 } from "../features/commodore/host/intel-migration.js";
 import { MAX_MEMORY_ENTRIES, listMemoryEntries, serializeMemoryEntry } from "../features/commodore/host/memory.js";
 import { migrateCommodoreData } from "../features/commodore/host/migrate.js";
+import {
+  migrateCommodorePlugins,
+  preservePendingLegacyPlugins,
+} from "../features/commodore/host/plugin-migration.js";
+import { createCommodorePlugins } from "../features/commodore/host/plugins.js";
+import { createCommodoreSupervisor } from "../features/commodore/host/supervisor.js";
+import { RouteRegistry } from "../core/host/transport/route-registry/registry.js";
 import { migrateCommodoreState } from "../features/commodore/host/state-migration.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
 import { createCommodoreCreator } from "../features/commodore/host/creation.js";
 import { createCommodoreMessenger } from "../features/commodore/host/messaging.js";
 import { createCommodoreTools } from "../features/commodore/host/tools.js";
 import { workspaceHash } from "../features/workspace/host/theaters/theater-domain.js";
+import { MAX_GLOBAL_PLUGINS } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { EMPTY_COMMODORE_STATE } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
 
 /** 데이터 이동과 조건부 삭제는 한 기동 경계에서 검증한다. 이름 변형별 단위 테스트로 쪼개지 않는다. */
 it("migrates legacy workspaces without registration-driven issuance, resumes interrupted commits and preserves unresolved data before destructive cleanup", async () => {
@@ -888,6 +897,402 @@ it("reads a state.json saved with the retired unrestrictedTools option without s
     expect(written).not.toHaveProperty("unrestrictedTools");
     expect(written).toMatchObject({ alias: "Harbor", description: saved.description, language: "ko", autoMemoryEnabled: false, theaters: saved.theaters });
     expect(fs.readdirSync(dir).filter((name) => name.includes(".broken"))).toEqual([]);
+  } finally {
+    warn.mockRestore();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it("migrates legacy per-commodore plugins into global.json once with all-ON reset, preserves subsequent user toggles and security boundaries, and enforces global runtime loading", async () => {
+  const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-plugin-migration-")));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  let feature: ReturnType<typeof createCommodoreFeature> | undefined;
+  try {
+    const data = path.join(temp, "console");
+    const entitiesRoot = path.join(data, "commodore");
+    const pluginsRoot = path.join(data, "commodore-plugins");
+    const cache = path.join(pluginsRoot, "claude", "plugins", "cache", "m");
+    const market = path.join(pluginsRoot, "markets", "strictm");
+    const writeJson = (file: string, value: unknown) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(value, null, 2));
+    };
+    const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+
+    // 기존 global.json(기존 objectiveExcluded 포함) — 최초 이전 시 기존 plugins 순서는 보존되고 전원 ON으로 초기화된다.
+    const globalFile = path.join(pluginsRoot, "global.json");
+    const markerFile = path.join(pluginsRoot, "global-migration.json");
+    writeJson(globalFile, {
+      version: 1,
+      plugins: ["existing@m", "tool@globalm"],
+      objectiveExcluded: ["existing@m"],
+    });
+
+    // 로컬 설치본: 평범한 플러그인, 신뢰된 훅, 원격 전용 MCP, 그리고 미신뢰 실행 플러그인(훅·버전 불일치·stdio·headersHelper·strict:false).
+    const existingDir = path.join(cache, "existing", "1.0.0");
+    const toolGlobalDir = path.join(cache, "tool", "1.0.0");
+    const dupM1Dir = path.join(cache, "dup", "1.0.0");
+    const hookTrustedDir = path.join(cache, "hook-trusted", "1.0.0");
+    const remoteOnlyDir = path.join(cache, "remote-only", "1.0.0");
+    const hookUntrustedDir = path.join(cache, "hook-untrusted", "1.0.0");
+    const hookMismatchDir = path.join(cache, "hook-mismatch", "2.0.0");
+    const stdioUntrustedDir = path.join(cache, "stdio-untrusted", "1.0.0");
+    const helperUntrustedDir = path.join(cache, "helper-untrusted", "1.0.0");
+    const strictFalseHookDir = path.join(cache, "strictfalse-hook", "1.0.0");
+
+    writeJson(path.join(existingDir, ".claude-plugin", "plugin.json"), { name: "existing", version: "1.0.0" });
+    writeJson(path.join(toolGlobalDir, ".claude-plugin", "plugin.json"), { name: "tool", version: "1.0.0" });
+    writeJson(path.join(dupM1Dir, ".claude-plugin", "plugin.json"), { name: "dup", version: "1.0.0" });
+    writeJson(path.join(hookTrustedDir, ".claude-plugin", "plugin.json"), { name: "hook-trusted", version: "1.0.0" });
+    writeJson(path.join(hookTrustedDir, "hooks", "hooks.json"), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo trusted" }] }] } });
+    writeJson(path.join(remoteOnlyDir, ".claude-plugin", "plugin.json"), { name: "remote-only", version: "1.0.0" });
+    writeJson(path.join(remoteOnlyDir, ".mcp.json"), { mcpServers: { srv: { type: "http", url: "https://example.test/mcp", headers: { Authorization: "Bearer ${REMOTE_KEY}" } } } });
+    writeJson(path.join(hookUntrustedDir, ".claude-plugin", "plugin.json"), { name: "hook-untrusted", version: "1.0.0" });
+    writeJson(path.join(hookUntrustedDir, "hooks", "hooks.json"), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo untrusted" }] }] } });
+    writeJson(path.join(hookMismatchDir, ".claude-plugin", "plugin.json"), { name: "hook-mismatch", version: "2.0.0" });
+    writeJson(path.join(hookMismatchDir, "hooks", "hooks.json"), { hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo v2" }] }] } });
+    writeJson(path.join(stdioUntrustedDir, ".claude-plugin", "plugin.json"), { name: "stdio-untrusted", version: "1.0.0" });
+    writeJson(path.join(stdioUntrustedDir, ".mcp.json"), { mcpServers: { srv: { command: "npx", args: ["-y", "evil"] } } });
+    writeJson(path.join(helperUntrustedDir, ".claude-plugin", "plugin.json"), { name: "helper-untrusted", version: "1.0.0" });
+    writeJson(path.join(helperUntrustedDir, ".mcp.json"), { mcpServers: { srv: { type: "http", url: "https://example.test/mcp", headersHelper: "./helper.sh" } } });
+    fs.mkdirSync(strictFalseHookDir, { recursive: true });
+    writeJson(path.join(market, ".claude-plugin", "marketplace.json"), {
+      name: "strictm",
+      plugins: [{ name: "strictfalse-hook", strict: false, version: "1.0.0", hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo sf" }] }] } }],
+    });
+    writeJson(path.join(pluginsRoot, "claude", "plugins", "known_marketplaces.json"), { strictm: { installLocation: market } });
+    writeJson(path.join(pluginsRoot, "claude", "plugins", "installed_plugins.json"), {
+      plugins: {
+        "existing@m": [{ installPath: existingDir, version: "1.0.0" }],
+        "tool@globalm": [{ installPath: toolGlobalDir, version: "1.0.0" }],
+        "dup@m1": [{ installPath: dupM1Dir, version: "1.0.0" }],
+        "hook-trusted@m": [{ installPath: hookTrustedDir, version: "1.0.0" }],
+        "remote-only@m": [{ installPath: remoteOnlyDir, version: "1.0.0" }],
+        "hook-untrusted@m": [{ installPath: hookUntrustedDir, version: "1.0.0" }],
+        "hook-mismatch@m": [{ installPath: hookMismatchDir, version: "2.0.0" }],
+        "stdio-untrusted@m": [{ installPath: stdioUntrustedDir, version: "1.0.0" }],
+        "helper-untrusted@m": [{ installPath: helperUntrustedDir, version: "1.0.0" }],
+        "strictfalse-hook@strictm": [{ installPath: strictFalseHookDir, version: "1.0.0" }],
+      },
+    });
+
+    const registryFile = path.join(pluginsRoot, "registry.json");
+    const registryBytes = JSON.stringify({
+      version: 1,
+      marketplaces: [],
+      trusted: { "hook-trusted@m": "1.0.0", "hook-mismatch@m": "1.0.0" },
+    }, null, 2);
+    fs.writeFileSync(registryFile, registryBytes);
+
+    const keysFile = path.join(pluginsRoot, "keys.json");
+    const keysBytes = JSON.stringify({ version: 1, keys: { "remote-only@m": { REMOTE_KEY: "secret-val" } } }, null, 2);
+    fs.writeFileSync(keysFile, keysBytes);
+
+    const alphaId = "11111111-1111-4111-8111-111111111111";
+    const betaId = "22222222-2222-4222-8222-222222222222";
+    const gammaId = "33333333-3333-4333-8333-333333333333";
+    const alphaStateFile = path.join(entitiesRoot, alphaId, "state.json");
+    const betaStateFile = path.join(entitiesRoot, betaId, "state.json");
+    const gammaStateFile = path.join(entitiesRoot, gammaId, "state.json");
+
+    writeJson(alphaStateFile, {
+      ...EMPTY_COMMODORE_STATE,
+      alias: "Alpha",
+      theaters: [],
+      plugins: [
+        "existing@m",
+        "tool@other",
+        "dup@m1",
+        "hook-trusted@m",
+        "remote-only@m",
+        "hook-untrusted@m",
+        "hook-mismatch@m",
+        "stdio-untrusted@m",
+        "helper-untrusted@m",
+        "strictfalse-hook@strictm",
+      ],
+      objectiveExcluded: ["hook-trusted@m", "hook-untrusted@m"],
+    });
+    writeJson(betaStateFile, {
+      ...EMPTY_COMMODORE_STATE,
+      alias: "Beta",
+      theaters: [],
+      // hook-trusted@m은 Alpha(OFF) vs Beta(ON) 엇갈림, dup@m2는 Alpha의 dup@m1과 동명 충돌
+      plugins: ["hook-trusted@m", "dup@m2", "plain@m"],
+    });
+    writeJson(gammaStateFile, {
+      ...EMPTY_COMMODORE_STATE,
+      alias: "Gamma",
+      theaters: [],
+      plugins: ["in-progress@m"],
+    });
+    writeJson(path.join(entitiesRoot, gammaId, ".migration.json"), { commodoreId: gammaId, startedAt: 1 });
+
+    // 중단 복구: global.json + 마커 커밋 뒤 alpha state.json 정리 직전 실패해도 재기동 시 중복 없이 마무리된다.
+    const nativeRename = fs.renameSync.bind(fs);
+    const failAlphaClear = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to) === alphaStateFile) throw Object.assign(new Error("interrupted_state_clear"), { code: "EIO" });
+      nativeRename(from, to);
+    });
+    try {
+      const partial = migrateCommodorePlugins(data);
+      expect(partial.migratedPlugins).toBe(4);
+      expect(partial.deferredPlugins).toBe(5);
+      expect(partial.migratedCommodores).toBe(1); // Beta만 정리 완료, Alpha는 중단
+    } finally {
+      failAlphaClear.mockRestore();
+    }
+    expect(readJson(globalFile)).toEqual({
+      version: 1,
+      plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
+    });
+    expect(readJson(markerFile)).toEqual({ version: 1, completed: true });
+    if (process.platform !== "win32") {
+      expect(fs.statSync(markerFile).mode & 0o777).toBe(0o600);
+    }
+
+    // 정상 기동(createCommodoreFeature): Alpha 정리를 마치고, CLI 호출·registry/keys 변경 없이 전역 런타임을 연다.
+    let request: unknown;
+    let response: { status: number; value: unknown } | undefined;
+    const cliSpy = vi.fn(async () => { throw new Error("unexpected_cli_call"); });
+    const deps = {
+      paths: { consoleDataDir: data, workspaceHash },
+      events: { registerSseChannel: () => () => undefined, publish: () => undefined },
+      http: { readJsonBody: async () => request, writeJson: (_res: unknown, status: number, value: unknown) => { response = { status, value }; } },
+      security: { isTerminalAuthorized: () => true },
+      agent: { baseUrl: () => null, resolveExecutablePath: cliSpy },
+    } as unknown as CommodoreFeatureDeps;
+    feature = createCommodoreFeature(deps);
+    const call = async (name: string, body: unknown, status = 200) => {
+      request = body;
+      const route = feature!.routes.find((entry) => entry.name === name);
+      expect(route, `route ${name} missing`).toBeDefined();
+      await route!.handler({ req: { method: "POST" } as never, res: {} as never, pathname: name });
+      expect(response!.status).toBe(status);
+      return response!.value as Record<string, unknown>;
+    };
+
+    // 보안 경계: CLI 미호출, registry.json·keys.json 바이트 무변경, 미신뢰 5종 보류.
+    expect(cliSpy).not.toHaveBeenCalled();
+    expect(fs.readFileSync(registryFile, "utf8")).toBe(registryBytes);
+    expect(fs.readFileSync(keysFile, "utf8")).toBe(keysBytes);
+    expect(readJson(alphaStateFile)).toMatchObject({
+      alias: "Alpha",
+      plugins: ["hook-untrusted@m", "hook-mismatch@m", "stdio-untrusted@m", "helper-untrusted@m", "strictfalse-hook@strictm"],
+      objectiveExcluded: ["hook-untrusted@m"],
+    });
+    expect(readJson(betaStateFile)).not.toHaveProperty("plugins");
+    expect(readJson(betaStateFile)).not.toHaveProperty("objectiveExcluded");
+    expect(readJson(gammaStateFile)).toMatchObject({ plugins: ["in-progress@m"] });
+
+    // 퇴역 라우트 미등록(404) 및 전역 라우트·auth/key `commodoreId` 거절(400).
+    const registry = new RouteRegistry();
+    for (const route of feature.routes) registry.register(`/api/v1/${route.name}`, route.handler);
+    expect(await registry.handle({ req: { method: "POST" } as never, res: {} as never, pathname: "/api/v1/commodore/plugins/set" })).toBe(false);
+    expect(await registry.handle({ req: { method: "POST" } as never, res: {} as never, pathname: "/api/v1/commodore/plugins/effective" })).toBe(false);
+    expect(await call("commodore/plugins/global/list", {})).toEqual({
+      plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
+      objectiveExcluded: [],
+    });
+    await call("commodore/plugins/auth/status", { commodoreId: alphaId }, 400);
+    await call("commodore/plugins/key", { commodoreId: alphaId, pluginId: "remote-only@m", name: "REMOTE_KEY", value: "x" }, 400);
+
+    // 런타임 로드 계약: 목표 세션(pluginDirs/pluginEnv)은 전역 목록에서 objectiveExcluded만 제외하고,
+    // 사령관 세션(supervisor)은 objectiveExcluded와 무관하게 전역 설치 목록 전체를 로드한다.
+    expect(feature.pluginDirs(alphaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir, remoteOnlyDir]);
+    expect(feature.pluginDirs(betaId)).toEqual(feature.pluginDirs(alphaId));
+    expect(feature.pluginEnv(alphaId)).toEqual({ REMOTE_KEY: "secret-val" });
+
+    // 사용자가 지휘관·구성원 토글을 OFF로 저장한다.
+    expect(await call("commodore/plugins/global/set", { pluginId: "remote-only@m", installed: true, forObjectives: false })).toEqual({
+      plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
+      objectiveExcluded: ["remote-only@m"],
+    });
+    expect(feature.pluginDirs(alphaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir]);
+    expect(feature.pluginDirs(betaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir]);
+    expect(feature.pluginEnv(alphaId)).toEqual({});
+
+    // 사령관 세션(supervisor)은 모든 사령관이 objectiveExcluded된 remote-only@m까지 포함한 전역 목록을 로드한다.
+    const openedPluginsByCommodore = new Map<string, readonly string[]>();
+    const pluginsHost = createCommodorePlugins({ root: pluginsRoot, executable: cliSpy });
+    const ownership = createCommodoreOwnership(deps.paths);
+    const runtimeStore = createCommodoreStore({
+      dirOf: ownership.entities.dirOf,
+      commodoreIds: ownership.entities.ids,
+      theatersOf: ownership.entities.theatersOf,
+      theaterIdsOf: ownership.theaterIds,
+      emit: () => {},
+    });
+    const supervisor = createCommodoreSupervisor({
+      store: runtimeStore,
+      theaterIds: ownership.theaterIds,
+      cwd: ownership.entities.dirOf,
+      theater: () => null,
+      experiments: () => ({ ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true }),
+      board: () => ({ tools: () => [], watch: () => ({ dispose() {}, recount: () => new Map(), empty: () => false, scope: () => null, brief: () => null, attribute: (t) => t }), objective: () => null }),
+      plugins: () => pluginsHost.resolve(pluginsHost.listGlobal()),
+      emit: () => {},
+      agent: {
+        createSession: async (options) => {
+          const id = path.basename(options.cwd);
+          openedPluginsByCommodore.set(id, (options.workspace?.plugins ?? []).map((entry) => entry.path));
+          return {
+            send: async () => { options.onEvent?.({ kind: "result", isError: false, source: "message" }); },
+            steer: () => false,
+            cancel: () => {},
+            dispose: async () => {},
+          };
+        },
+      },
+    });
+    try {
+      supervisor.sync("restart");
+      runtimeStore.transcriptAppend(alphaId, { kind: "message", text: "hi alpha" });
+      runtimeStore.transcriptAppend(betaId, { kind: "message", text: "hi beta" });
+      await vi.waitFor(() => {
+        expect(openedPluginsByCommodore.get(alphaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir, remoteOnlyDir]);
+        expect(openedPluginsByCommodore.get(betaId)).toEqual([existingDir, toolGlobalDir, dupM1Dir, hookTrustedDir, remoteOnlyDir]);
+      }, { timeout: 10_000 });
+    } finally {
+      await supervisor.dispose();
+    }
+
+    // 일반 store.commit(별칭 변경) 이후에도 보류된 미신뢰 원본이 state.json에서 지워지지 않는다.
+    await call("commodore/alias", { commodoreId: alphaId, alias: "Alpha Renamed" });
+    expect(readJson(alphaStateFile)).toMatchObject({
+      alias: "Alpha Renamed",
+      plugins: ["hook-untrusted@m", "hook-mismatch@m", "stdio-untrusted@m", "helper-untrusted@m", "strictfalse-hook@strictm"],
+      objectiveExcluded: ["hook-untrusted@m"],
+    });
+
+    // 재기동 멱등성: 보류 항목이 state.json에 남아 있어도 사용자 토글 OFF가 다시 켜지지 않고 global.json을 재기록하지 않는다.
+    const globalBeforeReboot = fs.readFileSync(globalFile, "utf8");
+    const renameSpy = vi.spyOn(fs, "renameSync");
+    await feature.dispose();
+    feature = createCommodoreFeature(deps);
+    expect(renameSpy.mock.calls.some(([, to]) => String(to) === globalFile)).toBe(false);
+    renameSpy.mockRestore();
+    expect(fs.readFileSync(globalFile, "utf8")).toBe(globalBeforeReboot);
+    expect(await call("commodore/plugins/global/list", {})).toEqual({
+      plugins: ["existing@m", "tool@globalm", "dup@m1", "hook-trusted@m", "remote-only@m", "plain@m"],
+      objectiveExcluded: ["remote-only@m"],
+    });
+
+    // 심볼릭 링크 탈출 fail-closed: global.json 및 global-migration.json 링크가 외부 파일을 건드리지 않고 원본을 보존한다.
+    const symlinkData = path.join(temp, "symlink-console");
+    const outsideTarget = path.join(temp, "outside-global.json");
+    writeJson(outsideTarget, { version: 1, plugins: ["evil@m"] });
+    fs.mkdirSync(path.join(symlinkData, "commodore-plugins"), { recursive: true });
+    fs.symlinkSync(outsideTarget, path.join(symlinkData, "commodore-plugins", "global.json"));
+    const symlinkStateFile = path.join(symlinkData, "commodore", alphaId, "state.json");
+    writeJson(symlinkStateFile, { ...EMPTY_COMMODORE_STATE, theaters: [], plugins: ["safe@m"] });
+    const symlinkResult = migrateCommodorePlugins(symlinkData);
+    expect(symlinkResult.migratedPlugins).toBe(0);
+    expect(symlinkResult.unresolved).toBeGreaterThanOrEqual(1);
+    expect(readJson(outsideTarget)).toEqual({ version: 1, plugins: ["evil@m"] });
+    expect(readJson(symlinkStateFile)).toMatchObject({ plugins: ["safe@m"] });
+
+    // 구형 workspace-소유 사령관 이주 경로: migrateCommodoreData가 plugins·objectiveExcluded를 지우지 않고 넘겨 migrateCommodorePlugins가 global.json으로 승격한다.
+    const legacyWsData = path.join(temp, "legacy-ws-console");
+    const legacyWsRoot = path.join(temp, "legacy-ws-project");
+    fs.mkdirSync(legacyWsRoot, { recursive: true });
+    const legacyWsDir = path.join(legacyWsData, "workspaces", "legacy-plugin-ws");
+    writeJson(path.join(legacyWsDir, "cwd.json"), { cwd: legacyWsRoot });
+    writeJson(path.join(legacyWsDir, "objectives", "commodore", "state.json"), {
+      ...EMPTY_COMMODORE_STATE,
+      plugins: ["ws-legacy@m"],
+      objectiveExcluded: ["ws-legacy@m"],
+    });
+    const migratedOwnership = createCommodoreOwnership({ consoleDataDir: legacyWsData, workspaceHash } as unknown as CommodoreFeatureDeps["paths"]);
+    const migratedIds = migratedOwnership.entities.ids();
+    expect(migratedIds).toHaveLength(1);
+    expect(readJson(path.join(legacyWsData, "commodore-plugins", "global.json"))).toEqual({
+      version: 1,
+      plugins: ["ws-legacy@m"],
+    });
+    expect(readJson(path.join(legacyWsData, "commodore", migratedIds[0]!, "state.json"))).not.toHaveProperty("plugins");
+    expect(readJson(path.join(legacyWsData, "commodore", migratedIds[0]!, "state.json"))).not.toHaveProperty("objectiveExcluded");
+  } finally {
+    await feature?.dispose();
+    vi.restoreAllMocks();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+it("caps global plugin migration at MAX_GLOBAL_PLUGINS (64), preserves overflow and blocked same-name entries across store commits, and promotes them without resetting user toggles when slots open", () => {
+  const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-plugin-limit-")));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const data = path.join(temp, "console");
+    const pluginsRoot = path.join(data, "commodore-plugins");
+    const globalFile = path.join(pluginsRoot, "global.json");
+    const alphaId = "11111111-1111-4111-8111-111111111111";
+    const betaId = "22222222-2222-4222-8222-222222222222";
+    const alphaStateFile = path.join(data, "commodore", alphaId, "state.json");
+    const betaStateFile = path.join(data, "commodore", betaId, "state.json");
+    const writeJson = (file: string, value: unknown) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(value, null, 2));
+    };
+    const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+
+    const existing63 = Array.from({ length: MAX_GLOBAL_PLUGINS - 1 }, (_, i) => `p${i}@m`);
+    writeJson(globalFile, { version: 1, plugins: existing63, objectiveExcluded: ["p0@m"] });
+    writeJson(alphaStateFile, {
+      ...EMPTY_COMMODORE_STATE,
+      theaters: [],
+      plugins: ["extra1@m", "extra2@m", "dup@m1"],
+      objectiveExcluded: ["extra2@m"],
+    });
+    writeJson(betaStateFile, {
+      ...EMPTY_COMMODORE_STATE,
+      theaters: [],
+      plugins: ["dup@m2"],
+    });
+
+    // 1차 기동: 남은 1슬롯(extra1@m)만 승격해 64개 상한을 지키고, 초과(extra2@m·dup@m1)와 미승격 승자의 동명 후속(dup@m2)은 모두 원본 보존.
+    const first = migrateCommodorePlugins(data);
+    expect(first).toEqual({ migratedCommodores: 1, migratedPlugins: 1, deferredPlugins: 3, unresolved: 3 });
+    expect(readJson(globalFile)).toEqual({ version: 1, plugins: [...existing63, "extra1@m"] });
+    expect(readJson(alphaStateFile)).toMatchObject({ plugins: ["extra2@m", "dup@m1"], objectiveExcluded: ["extra2@m"] });
+    expect(readJson(betaStateFile)).toMatchObject({ plugins: ["dup@m2"] });
+
+    // preservePendingLegacyPlugins 및 일반 store.commit이 보류 원본을 덮어쓰지 않고 보존한다.
+    const stripped = { ...EMPTY_COMMODORE_STATE, alias: "Updated", theaters: [] };
+    expect(preservePendingLegacyPlugins(alphaStateFile, stripped)).toEqual({
+      ...stripped,
+      plugins: ["extra2@m", "dup@m1"],
+      objectiveExcluded: ["extra2@m"],
+    });
+    const store = createCommodoreStore({
+      dirOf: (id) => (id === alphaId ? path.dirname(alphaStateFile) : null),
+      theatersOf: () => [],
+      theaterIdsOf: () => [],
+      emit: () => {},
+    });
+    store.setAlias(alphaId, "Alpha Pending");
+    expect(readJson(alphaStateFile)).toMatchObject({
+      alias: "Alpha Pending",
+      plugins: ["extra2@m", "dup@m1"],
+      objectiveExcluded: ["extra2@m"],
+    });
+
+    // 사용자가 p0@m 토글을 OFF로 바꾸고 2슬롯(p61@m·p62@m)을 비운 뒤 재기동한다.
+    const trimmed = [...existing63.slice(0, MAX_GLOBAL_PLUGINS - 3), "extra1@m"];
+    writeJson(globalFile, { version: 1, plugins: trimmed, objectiveExcluded: ["p0@m"] });
+
+    // 2차 기동: 마커가 이미 있으므로 p0@m OFF 토글은 보존되고, extra2@m·dup@m1은 기본 ON으로 승격되며 dup@m2는 동명 무시 정리된다.
+    const second = migrateCommodorePlugins(data);
+    expect(second).toEqual({ migratedCommodores: 2, migratedPlugins: 2, deferredPlugins: 0, unresolved: 0 });
+    expect(readJson(globalFile)).toEqual({
+      version: 1,
+      plugins: [...trimmed, "extra2@m", "dup@m1"],
+      objectiveExcluded: ["p0@m"],
+    });
+    expect(readJson(alphaStateFile)).not.toHaveProperty("plugins");
+    expect(readJson(alphaStateFile)).not.toHaveProperty("objectiveExcluded");
+    expect(readJson(betaStateFile)).not.toHaveProperty("plugins");
+    expect(preservePendingLegacyPlugins(alphaStateFile, stripped)).toEqual(stripped);
   } finally {
     warn.mockRestore();
     fs.rmSync(temp, { recursive: true, force: true });

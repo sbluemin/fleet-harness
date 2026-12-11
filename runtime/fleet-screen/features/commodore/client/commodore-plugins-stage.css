@@ -1,5 +1,5 @@
-/* 플러그인 우측 본문 통합 스테이지(A안: 통합 허브 + 상단 범위 바).
-   theme.css 토큰만 소비하며, 신호색은 상태에만, 정체성 색은 아바타에만 쓴다. */
+/* 플러그인 우측 본문 통합 스테이지(전역 플러그인 · 마켓플레이스 2-탭).
+   theme.css 토큰만 소비하며, 신호색은 상태에만 쓴다. */
 
 .commodore-plugins-stage {
   position: relative;
@@ -37,7 +37,7 @@
   min-width: 0;
 }
 
-/* ── 헤더 및 상단 범위 바 ──────────────────────────────────────────── */
+/* ── 헤더 및 상단 2-탭 바 ──────────────────────────────────────────── */
 
 .commodore-stage-head {
   display: flex;
@@ -74,68 +74,69 @@
   overflow-wrap: break-word;
 }
 
-.commodore-stage-head-actions {
+/* 탭 — ModelsStage(.models-tabs/.models-tab)와 같은 글자 탭 + 하단 잉크 줄 문법 */
+.commodore-plugins-tabs {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  flex: none;
-}
-
-.commodore-stage-scopes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding-bottom: var(--space-3);
+  gap: var(--space-1);
   border-bottom: 1px solid var(--hairline);
 }
 
-.commodore-stage-scope {
+.commodore-plugins-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   background: transparent;
   color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-regular);
+  font: var(--weight-medium) var(--t-md)/1 var(--font-ui);
   cursor: pointer;
   white-space: nowrap;
 }
 
-.commodore-stage-scope:hover {
+.commodore-plugins-tab:hover {
   background: var(--wash-hover);
   color: var(--text-primary);
 }
 
-.commodore-stage-scope[aria-selected="true"] {
-  background: var(--surface-panel);
-  border-color: var(--hairline-strong);
+.commodore-plugins-tab[aria-selected="true"] {
   color: var(--text-primary);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
+  box-shadow: inset 0 -2px 0 var(--text-primary);
 }
 
-.commodore-stage-scope:focus-visible {
+.commodore-plugins-tab:focus-visible {
   box-shadow: var(--focus-face);
 }
 
-.commodore-stage-scope-count {
+.commodore-plugins-tab-count {
   color: var(--text-tertiary);
   font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
 }
 
-.commodore-stage-scope-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--hairline);
-  margin: 0 2px;
-  flex: none;
+.commodore-plugins-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.commodore-palette-tabs-wrap {
+  padding: 0 16px 8px;
+}
+
+.commodore-plugins-tabs.is-phone {
+  width: 100%;
+}
+
+.commodore-plugins-tabs.is-phone .commodore-plugins-tab {
+  flex: 1 1 0;
+  justify-content: center;
 }
 
 /* ── 통합 검색 및 유형·마켓 필터 툴바 ────────────────────────────────── */
@@ -249,10 +250,6 @@
 
 .commodore-stage-my-row + .commodore-stage-my-row {
   border-top: 1px solid var(--hairline);
-}
-
-.commodore-stage-my-row.is-replaced > .commodore-stage-my-main > .commodore-stage-row-open {
-  opacity: 0.55;
 }
 
 .commodore-stage-my-main {
@@ -437,11 +434,6 @@
   color: var(--positive-ink);
 }
 
-.commodore-stage-pill.is-info {
-  background: var(--aurora-glow);
-  color: var(--aurora-ink);
-}
-
 .commodore-stage-empty-card {
   padding: var(--space-6) var(--space-4);
   border: 1px dashed var(--hairline-strong);
@@ -555,51 +547,6 @@
   margin: 0;
   color: var(--text-tertiary);
   font-size: var(--t-xs);
-}
-
-.commodore-stage-scopes-card {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  background: var(--surface-panel);
-  overflow: hidden;
-}
-
-.commodore-stage-scope-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-3) var(--space-4);
-}
-
-.commodore-stage-scope-row + .commodore-stage-scope-row {
-  border-top: 1px solid var(--hairline);
-}
-
-.commodore-stage-scope-row-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1 1 200px;
-}
-
-.commodore-stage-scope-row-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text-primary);
-  font-size: var(--t-md);
-  font-weight: var(--weight-medium);
-}
-
-.commodore-stage-scope-row-hint {
-  color: var(--text-tertiary);
-  font-size: var(--t-xs);
-  line-height: 1.45;
 }
 
 @container (max-width: 640px) {

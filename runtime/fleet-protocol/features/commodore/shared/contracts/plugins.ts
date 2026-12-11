@@ -1,9 +1,9 @@
 /**
- * 사령관 플러그인 — Console 이 소유하는 마켓플레이스 등록부와 그 카탈로그, 사령관마다 고른 설치 목록의 브라우저 계약.
+ * 플러그인 — Console 이 소유하는 마켓플레이스 등록부와 카탈로그, 전역 설치 목록의 브라우저 계약.
  *
  * 마켓플레이스·플러그인 파일은 Console 데이터의 Fleet 전용 Claude 홈 하나에 받아 둔다(사용자 `~/.claude` 는 읽지도 쓰지도
- * 않는다). 사령관은 그중 고른 것만 `state.json` 의 `plugins` 로 기억하고, 그 사령관 세션은 다음 턴부터 로컬 경로로 싣는다.
- * 목표의 지휘관·구성원 세션은 같은 집합에서 전역·사령관 토글이 모두 꺼진 항목만 뺀다(`objectiveSessionPlugins`).
+ * 않는다). 설치 목록은 `commodore-plugins/global.json` 하나가 기억하고, 모든 사령관 세션이 다음 턴부터 로컬 경로로 싣는다.
+ * 목표의 지휘관·구성원 세션은 같은 집합에서 `objectiveExcluded` 로 뺀 항목만 걸러 싣는다(`objectiveSessionPlugins`).
  * 이 DTO 에는 파일 경로가 실리지 않는다 — 위치는 사람이
  * 입력한 저장소·URL 표기(`locator`)뿐이다.
  */
@@ -17,10 +17,8 @@ export const PRESET_MARKETPLACES = Object.freeze([
   { name: "claude-community", repo: "anthropics/claude-plugins-community", enabled: true },
 ] as const);
 
-/** 사령관 하나가 설치할 수 있는 플러그인 수. */
-export const MAX_COMMODORE_PLUGINS = 64;
-/** Console 전체가 설치하는 전역 플러그인 수 — 사령관 상한과 같다. */
-export const MAX_GLOBAL_PLUGINS = MAX_COMMODORE_PLUGINS;
+/** Console 전체가 설치할 수 있는 전역 플러그인 수. */
+export const MAX_GLOBAL_PLUGINS = 64;
 /** 커스텀 마켓플레이스 수(기본 제공 제외). */
 export const MAX_CUSTOM_MARKETPLACES = 32;
 export const MAX_MARKETPLACE_SOURCE = 512;
@@ -31,92 +29,33 @@ export function splitPluginId(id: string): { readonly plugin: string; readonly m
   return { plugin: id.slice(0, at), marketplace: id.slice(at + 1) };
 }
 
-/* ── 전역 ∪ 사령관 중복 제거 ─────────────────────────────────────────── */
-
 /**
- * 전역 설치가 사령관 설치를 대신하는 이유 — 같은 id, 또는 이름만 같고 마켓플레이스가 다름.
- * 대체된 행의 hover 말풍선 문구를 고른다.
+ * 목표의 지휘관·구성원 세션에 실을 id — 전역 설치 목록에서 `objectiveExcluded` 에 없는 항목만 순서를 지켜 고른다.
+ * 뺀 목록이 없거나 비어 있으면 설치한 전역 플러그인을 모두 함께 싣는다. 사령관 세션 로드는 이 함수를 쓰지 않는다.
  */
-export type GlobalPluginReplacementReason = "same-id" | "same-name";
-
-/** 사령관 목록에서 건너뛴 항목 — `by`는 대신 실리는 전역 id다. */
-export interface GlobalPluginReplacement {
-  readonly pluginId: string;
-  readonly by: string;
-  readonly reason: GlobalPluginReplacementReason;
-}
-
-/**
- * 실제 로드 목록 — 전역 먼저, 사령관 목록에서 (a) 같은 id 또는 (b) 같은 플러그인 이름(`@` 왼쪽)이
- * 이미 있으면 건너뛴다. 사령관 세션과 인증 상태가 이 계산을 쓴다. 목표 세션은 여기서 한 번 더 거른다
- * (`objectiveSessionPlugins`).
- */
-export function effectiveCommodorePlugins(global: readonly string[], own: readonly string[]): { readonly effective: readonly string[]; readonly replaced: readonly GlobalPluginReplacement[] } {
-  const effective: string[] = [];
-  const replaced: GlobalPluginReplacement[] = [];
-  const seenIds = new Set<string>();
-  const byName = new Map<string, string>();
+export function objectiveSessionPlugins(
+  global: readonly string[],
+  globalExcluded: readonly string[] | undefined,
+): readonly string[] {
+  const excluded = globalExcluded?.length ? new Set(globalExcluded) : null;
+  const seen = new Set<string>();
+  const selected: string[] = [];
   for (const id of global) {
-    if (seenIds.has(id)) continue;
-    seenIds.add(id);
-    effective.push(id);
-    const { plugin } = splitPluginId(id);
-    if (!byName.has(plugin)) byName.set(plugin, id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (excluded?.has(id)) continue;
+    selected.push(id);
   }
-  for (const id of own) {
-    if (seenIds.has(id)) { replaced.push({ pluginId: id, by: id, reason: "same-id" }); continue; }
-    const { plugin } = splitPluginId(id);
-    const by = byName.get(plugin);
-    if (by !== undefined) { replaced.push({ pluginId: id, by, reason: "same-name" }); continue; }
-    seenIds.add(id);
-    effective.push(id);
-    byName.set(plugin, id);
-  }
-  return { effective, replaced };
+  return selected;
 }
 
 /**
- * 목표 세션에 실을 id. `effectiveCommodorePlugins` 의 대체를 유지한 뒤, 전역 토글과 사령관 토글의 OR 로 거른다.
- * 토글이 켜져 있다는 것은 그 id가 뺀 목록(`objectiveExcluded`)에 없다는 뜻이다. 뺀 목록이 없으면 모두 켠 것(현행)이다.
- * 전역에만 있으면 전역 토글, 사령관에만 있으면 사령관 토글, 둘 다 있으면(같은 id 이거나 같은 이름으로 대체된 항목)
- * 하나라도 켜져 있을 때 실는다. 사령관 세션 로드는 이 함수를 쓰지 않는다.
- */
-export function objectiveSessionPlugins(global: readonly string[], own: readonly string[], globalExcluded: readonly string[] | undefined, ownExcluded: readonly string[] | undefined): readonly string[] {
-  const { effective, replaced } = effectiveCommodorePlugins(global, own);
-  const globalIds = new Set(global);
-  const ownIds = new Set(own);
-  const replacedBy = new Map<string, string[]>();
-  for (const row of replaced) {
-    const list = replacedBy.get(row.by);
-    if (list) list.push(row.pluginId);
-    else replacedBy.set(row.by, [row.pluginId]);
-  }
-  const enabled = (excluded: readonly string[] | undefined, id: string): boolean => excluded?.includes(id) !== true;
-  return effective.filter((id) => {
-    const fromGlobal = globalIds.has(id) && enabled(globalExcluded, id);
-    const sources = [...(ownIds.has(id) ? [id] : []), ...(replacedBy.get(id) ?? [])];
-    return fromGlobal || sources.some((source) => enabled(ownExcluded, source));
-  });
-}
-
-/**
- * 전역 목록 읽기 — 그 id를 직접 설치한 사령관과 함께. 파일 경로는 싣지 않는다.
- * `installedBy`는 사령관이 직접 설치한 모든 플러그인 id를 가리킨다(전역 팔레트의 카탈로그 힌트가 읽는다).
- * 키가 없는 id는 직접 설치한 사령관이 없다는 뜻이다. `state`(change `plugins`)와 `global-plugins`
- * 사건이 오면 다시 읽는다.
+ * 전역 설치 목록 읽기 — 파일 경로는 싣지 않는다. `commodore` 채널의 `global-plugins` 사건이 오면 다시 읽는다.
  */
 export interface GlobalPluginsView {
   readonly plugins: readonly string[];
   /** 목표 세션에서 뺀 전역 id. 비어 있으면 설치한 것을 모두 함께 싣는다. `plugins` 와는 다른 필드다. */
   readonly objectiveExcluded: readonly string[];
-  readonly installedBy: Readonly<Record<string, readonly { readonly commodoreId: string; readonly alias?: string }[]>>;
-}
-
-/** 그 사령관의 실제 로드 목록 — 전역과, 대체됨(사령관 목록에서 건너뛴 항목). */
-export interface EffectiveCommodorePluginsView {
-  readonly global: readonly string[];
-  readonly effective: readonly string[];
-  readonly replaced: readonly GlobalPluginReplacement[];
 }
 
 /** 사람이 넣은 출처를 서버가 알아본 결과. git 은 https·ssh 주소, url 은 marketplace.json 주소다. */
@@ -130,7 +69,7 @@ export interface MarketplaceView {
   readonly locator: string;
   readonly ref?: string;
   readonly preset: boolean;
-  /** 끄면 카탈로그에서 숨고 새 설치가 막힌다. 이미 설치한 사령관의 플러그인은 남는다. */
+  /** 끄면 카탈로그에서 숨고 새 설치가 막힌다. 이미 설치한 플러그인은 남는다. */
   readonly enabled: boolean;
   /** ready: 카탈로그를 읽었다. syncing: 받는 중. failed: 마지막 받기가 실패했다(이전 카탈로그가 있으면 그대로 보인다). */
   readonly status: "ready" | "syncing" | "failed";
@@ -229,7 +168,7 @@ export interface PluginDetail extends PluginCatalogEntry {
 
 export interface PluginCatalogView {
   readonly marketplaces: readonly MarketplaceView[];
-  /** 켜진 마켓플레이스의 플러그인만. 꺼진 마켓플레이스의 항목은 사령관 설치 목록의 이름 해석에만 쓰인다. */
+  /** 켜진 마켓플레이스의 플러그인만. 꺼진 마켓플레이스의 항목은 설치 목록의 이름 해석에만 쓰인다. */
   readonly plugins: readonly PluginCatalogEntry[];
 }
 
@@ -259,8 +198,8 @@ export type MarketplaceErrorCode =
   | "cli_unavailable";
 
 /**
- * 라우트 — 모두 POST + JSON, Console 동일 origin. 카탈로그 화면은 응답으로 갱신하고, 사령관 설치 목록은 `commodore` 채널의
- * `state` 사건(change `plugins`)으로도 온다.
+ * 라우트 — 모두 POST + JSON, Console 동일 origin. 카탈로그 화면은 응답으로 갱신하고, 전역 설치 목록은 `commodore` 채널의
+ * `global-plugins` 사건으로도 다시 읽는다.
  *
  * - `commodore/marketplaces/list` {} → PluginCatalogView
  * - `commodore/marketplaces/add` { source, ref? } → { marketplace: MarketplaceView }
@@ -270,22 +209,19 @@ export type MarketplaceErrorCode =
  * - `commodore/plugins/inspect` { pluginId } → { plugin: PluginCatalogEntry } — 받아서 구성 요소·실행 명령을 채운다
  * - `commodore/plugins/detail` { pluginId } → { plugin: PluginDetail } — 카탈로그 필드에 구성 이름·실행 명령·README 를 더한다.
  *   마켓 안 상대 경로 플러그인은 받지 않고 읽고, 그 외에는 inspect 와 같이 Fleet 전용 홈에 받은 뒤 읽는다. 플러그인 코드는 실행하지 않는다.
- * - `commodore/plugins/set` { commodoreId, pluginId, installed, trusted?, forObjectives? } → CommodoreStateView
- *   실행 명령이 있는 플러그인을 처음 설치할 때 trusted 가 없으면 trust_required 로 거절한다.
- *   `forObjectives` 는 그 설치를 목표 세션에도 실을지다. 설치 여부가 그대로인 요청은 목록을 다시 쓰지 않고 토글만 저장한다.
- *   필드가 없으면 지금 토글을 유지한다(새 설치의 기본은 함께 싣기).
- * - `commodore/plugins/global/list` {} → { plugins, objectiveExcluded, installedBy } — 전역 설치 목록과, 그 id를 직접 설치한
- *   사령관(`[{ commodoreId, alias? }]`). 전역 팔레트의 카탈로그 힌트가 읽는다. `objectiveExcluded` 는 목표 세션에서 뺀 id다.
- * - `commodore/plugins/global/set` { pluginId, installed, trusted?, forObjectives? } → { plugins, objectiveExcluded, installedBy }
- *   전역 설치(=받기 + 목록 추가, 사령관 설치와 같은 받기·신뢰) 또는 전역 제거. 목록이 바뀌면 모든 사령관의
+ * - `commodore/plugins/global/list` {} → { plugins, objectiveExcluded } — 전역 설치 목록과 목표 세션 제외 id(`objectiveExcluded`).
+ * - `commodore/plugins/global/set` { pluginId, installed, trusted?, forObjectives? } → { plugins, objectiveExcluded }
+ *   전역 설치(=받기 + 신뢰 확인 + 목록 추가) 또는 전역 제거, 또는 `forObjectives` 토글 변경. 목록이 바뀌면 모든 사령관의
  *   다음 턴이 새 세션으로 이어지고 `commodore` 채널에 `global-plugins` 사건이 난다. 토글만 바뀌면 세션은 교체하지 않고
  *   같은 사건으로 목록만 다시 읽게 한다.
- * - `commodore/plugins/effective` { commodoreId } → { global, effective, replaced } — 그 사령관의 실제 로드
- *   목록. `replaced`는 건너뛴 사령관 항목(`[{ pluginId, by: globalId, reason: "same-id" | "same-name" }]`).
  * - `commodore/plugins/update` { pluginId, trusted?, version? } → { outcome: "updated" | "up_to_date", oldVersion, newVersion, view: PluginCatalogView }
  *   `claude plugin update <id> --json` 으로 올린다. 새 버전에 실행 명령이 있고 그 버전을 신뢰한 적이 없으면
  *   trust_required 로 거절한다(details: { version, runs }). 확인은 trusted 와 그때 본 version·runs 를 함께 보내야 하고,
  *   받은 버전이나 명령이 다르면 다시 거절한다. -y·--accept-command 는 쓰지 않는다.
+ * - `commodore/plugins/auth/status` { refresh? } → CommodorePluginAuthView — 전역 설치 플러그인의 MCP 인증·키 상태
+ * - `commodore/plugins/auth/action` { pluginId, server, action } → { authUrl?, view } — 전역 플러그인 OAuth 시작/취소/해제
+ * - `commodore/plugins/auth/callback` { pluginId, server, callbackUrl } → { view } — 원격 콜백 전달
+ * - `commodore/plugins/key` { pluginId, name, value } → { view } — 전역 플러그인 `${VAR}` 키 저장/삭제
  * - GET `commodore/plugins/icon?pluginId=` → 그 플러그인 아이콘 그림(로컬 png·jpeg·gif·webp·svg 또는 캐시한 GitHub owner 아바타). 카탈로그 항목에 `icon` 이 있을 때만 있다.
  * - GET `commodore/marketplaces/icon?name=` → 그 마켓플레이스 아이콘 그림(로컬 아이콘 또는 캐시한 GitHub owner 아바타). 마켓플레이스 항목에 `icon` 이 있을 때만 있다.
  */

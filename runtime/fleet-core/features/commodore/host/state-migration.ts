@@ -4,7 +4,8 @@ export function migrateCommodoreState(value: unknown): unknown {
   const record = value as Record<string, unknown>;
   // 이관 D: 지휘관 라우팅(`commanderRouting`)은 판단기와 함께 사라졌다. 이관 E: 구형 `intel`·`sources`는 메모리로 이관 후 제거됐다. 선택 없음으로 읽는다(멱등).
   // 이관 F: 사령관별 도구 제한 해제(`unrestrictedTools`)는 옵션과 함께 사라졌다. 모든 사령관이 제한 도구로 연다(멱등).
-  const { autonomy: _autonomy, patrolMinutes: _patrol, stopAt: _stop, directive: _directive, description: _description, commanderRouting: _routing, intel: _intel, sources: _sources, unrestrictedTools: _unrestricted, routines, ...rest } = record;
+  // 이관 G: 사령관별 `plugins`·`objectiveExcluded`는 전역 목록(`commodore-plugins/global.json`)으로 이관 후 제거됐다. 읽기 시 걷어낸다(멱등).
+  const { autonomy: _autonomy, patrolMinutes: _patrol, stopAt: _stop, directive: _directive, description: _description, commanderRouting: _routing, intel: _intel, sources: _sources, unrestrictedTools: _unrestricted, plugins: _plugins, objectiveExcluded: _objectiveExcluded, routines, ...rest } = record;
   // 이관 C: 사람 요청 출처(`requestedBy`)는 보드 보관 권한과 함께 사라졌다. 옛 루틴에서 걷어낸다(멱등).
   const migratedRoutines = Array.isArray(routines) ? routines.map((entry) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry) || !("requestedBy" in entry)) return entry;

@@ -76,7 +76,7 @@ export function installGlobalPlugins(events: ClientConsoleEventsCapability): () 
   const refresh = () => { revision += 1; void loadGlobalPlugins(); };
   const off = events.subscribe(COMMODORE_CHANNEL, (payload) => {
     const event = payload as CommodoreEvent | null;
-    if (event?.op === "global-plugins" || event?.op === "state" && event.change === "plugins" || event?.op === "removed") refresh();
+    if (event?.op === "global-plugins") refresh();
   });
   const offReconnect = events.onReconnect?.(refresh);
   refresh();

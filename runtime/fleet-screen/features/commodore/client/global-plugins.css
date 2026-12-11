@@ -1,27 +1,6 @@
 .commodore-global-mark { display: inline-block; width: 12px; height: 12px; flex: none; vertical-align: middle; }
-.commodore-plugins-group-head { display: flex; align-items: center; gap: 6px; margin: 12px 0 6px; color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-regular); }
-.commodore-plugins-group-head > button { margin-left: auto; }
-/* 전역 묶음의 표식은 이 사령관의 소속을 말한다. 플러그인 자체의 타일·글자·면에는 정체성 색을 입히지 않는다. */
-.commodore-global-group .commodore-global-mark { color: var(--commodore-plugin-identity, var(--text-secondary)); }
-.commodore-global-tile { position: relative; display: inline-flex; }
-.commodore-global-badge { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 11px; height: 11px; border-radius: 50%; background: var(--surface-panel); }
-.commodore-global-badge .commodore-global-mark { width: 9px; height: 9px; }
-.commodore-plugins-list > .commodore-global-row { cursor: default; }
-.commodore-plugins-list > .commodore-global-row.is-auth { cursor: pointer; }
-.commodore-global-group .commodore-plugins-list.is-phone > li { grid-template-columns: 40px minmax(0, 1fr) auto; padding-block: 8px; }
-.commodore-plugins.is-phone .commodore-global-badge { background: var(--m-surface); }
-.commodore-plugins .is-replaced > :is(.commodore-tile, .commodore-plugins-name, .commodore-plugins-version, .commodore-palette-open, .commodore-palette-action),
-.commodore-plugins .is-replaced > .objectives-cm-gr-tx > :not(.commodore-plugins-meta),
-.commodore-plugins .is-replaced .commodore-plugins-meta > :not(.commodore-plugin-reach) { opacity: .55; }
-.commodore-plugins-replacement-tip, .commodore-plugins-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; pointer-events: none; }
-.commodore-plugins-replacement-tip { transform: translateY(-100%); }
-.commodore-plugins-replacement-tip[hidden] { display: none; }
-.commodore-plugins-nav-tip { transform: translateY(-50%); white-space: nowrap; }
+.commodore-plugins-nav-tip { position: fixed; z-index: calc(var(--z-overlay) + 6); max-width: min(260px, calc(100 * var(--console-vw) - 24px)); padding: 8px 10px; border-radius: 8px; background: var(--surface-capsule); color: var(--text-secondary); box-shadow: var(--popover-surface-shadow); font-size: calc(var(--t-xs) * 1.04545); line-height: 1.45; transform: translateY(-50%); white-space: nowrap; pointer-events: none; }
 .commodore-global-lede { margin: 0; padding: 0 20px 12px; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; }
-.commodore-palette-title:has(.commodore-global-mark) { display: flex; align-items: center; gap: 8px; }
-.commodore-palette-title > .commodore-global-mark { width: 16px; height: 16px; }
-.commodore-global-installed > .commodore-palette-group-head { align-items: center; }
-.commodore-global-own-hint { color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.5; }
 
 .commodore-plugins-nav { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: var(--weight-medium) var(--t-md)/1 var(--font-ui); text-align: left; cursor: pointer; }
 .commodore-plugins-nav:hover { background: var(--wash-hover); color: var(--text-primary); }

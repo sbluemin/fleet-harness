@@ -10,7 +10,6 @@ import { bindScreenSlotsForTest } from "../../../core/client/src/runtime/screen-
 import { bindActiveServerController, createActiveServerController } from "../../../core/client/src/runtime/server-bucket.js";
 import { createServerStoreRegistry } from "../../../core/client/src/runtime/server-store.js";
 import { GlobalPluginsStage } from "./commodore-plugins.js";
-import { installCommodoreList } from "./commodore-list.js";
 import { installCommodoreState } from "./commodore-state.js";
 import type { CommodoreClientDeps } from "./deps.js";
 import { installGlobalPlugins } from "./global-plugins.js";
@@ -57,12 +56,7 @@ function mountStage(inspectGate?: Promise<void>) {
   let globalState: GlobalPluginsView = {
     plugins: ["brief-skill@official"],
     objectiveExcluded: [],
-    installedBy: {
-      "dock-mcp@official": [{ commodoreId: "comm-alpha", alias: "Alpha" }],
-    },
   };
-  let alphaPlugins = ["dock-mcp@official"];
-  let alphaExcluded: string[] = [];
 
   const catalog: PluginCatalogView = {
     marketplaces: [
@@ -108,17 +102,6 @@ function mountStage(inspectGate?: Promise<void>) {
       const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
       requests.push({ path, body });
 
-      if (path.endsWith("/commodore/list")) {
-        return Response.json({
-          commodores: [{ commodoreId: "comm-alpha", label: "Alpha", alias: "Alpha" }],
-        });
-      }
-      if (path.endsWith("/commodore/state")) {
-        return Response.json({
-          commodoreId: "comm-alpha",
-          state: { plugins: alphaPlugins, objectiveExcluded: alphaExcluded },
-        });
-      }
       if (path.endsWith("/commodore/marketplaces/list")) {
         return Response.json(catalog);
       }
@@ -171,20 +154,15 @@ function mountStage(inspectGate?: Promise<void>) {
             objectiveExcluded: globalState.objectiveExcluded.filter((item) => item !== id),
           };
         }
-        return Response.json(globalState);
-      }
-      if (path.endsWith("/commodore/plugins/set")) {
-        const id = String(body.pluginId ?? "");
-        const wantInstalled = Boolean(body.installed);
-        if (wantInstalled && !alphaPlugins.includes(id)) alphaPlugins = [...alphaPlugins, id];
-        if (!wantInstalled) {
-          alphaPlugins = alphaPlugins.filter((item) => item !== id);
-          alphaExcluded = alphaExcluded.filter((item) => item !== id);
+        if (wantInstalled && typeof body.forObjectives === "boolean") {
+          globalState = {
+            ...globalState,
+            objectiveExcluded: body.forObjectives
+              ? globalState.objectiveExcluded.filter((item) => item !== id)
+              : [...new Set([...globalState.objectiveExcluded, id])],
+          };
         }
-        return Response.json({
-          commodoreId: "comm-alpha",
-          state: { plugins: alphaPlugins, objectiveExcluded: alphaExcluded },
-        });
+        return Response.json(globalState);
       }
       return Response.json({});
     },
@@ -224,7 +202,6 @@ function mountStage(inspectGate?: Promise<void>) {
       subscribe: () => () => {},
     },
   } as unknown as CommodoreClientDeps));
-  cleanups.push(installCommodoreList(consoleEvents));
   cleanups.push(installGlobalPlugins(consoleEvents));
 
   mountNode = document.createElement("div");
@@ -258,9 +235,30 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     });
 
     expect(mountNode!.querySelector(".commodore-stage-detail")).not.toBeNull();
+    // Detail view has no per-commodore scopes section and exposes the reach toggle for installed plugins.
+    expect(mountNode!.querySelector(".commodore-stage-scopes-card")).toBeNull();
     act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-back-btn")!.click(); });
     expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
     act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-search-clear")!.click(); });
+
+    // Top 2-tab bar (Plugins / Marketplaces) is the sole entry into marketplaces, supports ArrowRight/Escape/Browse return.
+    const tabs = [...mountNode!.querySelectorAll<HTMLButtonElement>('.commodore-plugins-tabs [role="tab"]')];
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1]!.textContent).toContain("2/2");
+    expect(mountNode!.textContent).not.toContain("Manage marketplaces");
+    act(() => { tabs[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true })); });
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(mountNode!.querySelector(".commodore-marketplaces")).not.toBeNull();
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    act(() => { tabs[1]!.click(); });
+    const browseBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-market-card button")].find((el) => el.textContent === "Browse")!;
+    act(() => { browseBtn.click(); });
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(2);
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-palette-filters .commodore-palette-chip")!.click(); });
+
     const openMyBtn = mountNode!.querySelector<HTMLButtonElement>('[data-stage-open-my="1"]')!;
     act(() => { openMyBtn.click(); });
     const myViewBtn = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="my-view:brief-skill@official"]')!;
@@ -316,6 +314,16 @@ describe("GlobalPluginsStage (Option A hub)", () => {
       await Promise.resolve();
     });
 
+    // Toggling reach inside detail view posts forObjectives to /commodore/plugins/global/set.
+    const detailReachBtn = mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-detail-action .commodore-plugin-reach")!;
+    expect(detailReachBtn).not.toBeNull();
+    await act(async () => {
+      detailReachBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(requests.some((req) => req.path.endsWith("/commodore/plugins/global/set") && (req.body as { pluginId?: string; forObjectives?: boolean }).pluginId === "brief-skill@official" && typeof (req.body as { forObjectives?: boolean }).forObjectives === "boolean")).toBe(true);
+
     const removeBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-stage-detail-action button")].find((el) => el.textContent === "Remove")!;
     act(() => { removeBtn.click(); });
     expect(mountNode!.querySelector(".commodore-plugin-detail-notice")).not.toBeNull();
@@ -365,7 +373,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
         const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
         if (path.endsWith("/commodore/list")) return Response.json({ commodores: [] });
         if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerA"));
-        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [] });
         if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
         if (path.endsWith("/commodore/plugins/inspect")) {
           const id = String(body.pluginId ?? "");
@@ -386,7 +394,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
           if (id === "late-trust@official") {
             return Response.json({ error: "trust_required" }, { status: 409 });
           }
-          return Response.json({ plugins: [id], objectiveExcluded: [], installedBy: {} });
+          return Response.json({ plugins: [id], objectiveExcluded: [] });
         }
         return Response.json({});
       },
@@ -400,9 +408,9 @@ describe("GlobalPluginsStage (Option A hub)", () => {
         const body = typeof init?.body === "string" && init.body ? JSON.parse(init.body) as Record<string, unknown> : {};
         if (path.endsWith("/commodore/list")) return Response.json({ commodores: [] });
         if (path.endsWith("/commodore/marketplaces/list")) return Response.json(catalogFor("ServerB"));
-        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+        if (path.endsWith("/commodore/plugins/global/list")) return Response.json({ plugins: [], objectiveExcluded: [] });
         if (path.endsWith("/commodore/plugins/auth/status")) return Response.json({ checked: true, plugins: [] });
-        if (path.endsWith("/commodore/plugins/global/set") || path.endsWith("/commodore/plugins/set")) {
+        if (path.endsWith("/commodore/plugins/global/set")) {
           serverBMutations.push(String(body.pluginId ?? ""));
         }
         return Response.json({});
@@ -446,7 +454,6 @@ describe("GlobalPluginsStage (Option A hub)", () => {
         subscribe: () => () => {},
       },
     } as unknown as CommodoreClientDeps));
-    cleanups.push(installCommodoreList(consoleEvents));
     cleanups.push(installGlobalPlugins(consoleEvents));
 
     mountNode = document.createElement("div");

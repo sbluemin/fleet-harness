@@ -54,11 +54,6 @@ export interface CommodorePluginsOptions {
   /** 자식에게 줄 기반 환경. 생략하면 Console 프로세스 환경이다. */
   readonly env?: () => NodeJS.ProcessEnv;
   /**
-   * 사령관 state.json 의 `plugins`(`plugin@marketplace`)를 모두 모은 것. 기본 제공의 처음 켜짐을 한 번 정할 때만 읽는다.
-   * 미리보기(inspect)로 Fleet 홈에 받아 둔 플러그인은 여기 없다. 생략하면 고른 플러그인이 없는 것으로 친다.
-   */
-  readonly selectedPlugins?: () => readonly string[];
-  /**
    * GitHub owner 아바타를 가져오는 함수(테스트 주입용). 생략하면 고정 호스트(`github.com`·`avatars.githubusercontent.com`)에서만
    * 안전하게 읽는다.
    */
@@ -717,26 +712,25 @@ export function createCommodorePlugins(options: CommodorePluginsOptions) {
     fs.writeFileSync(tmp, `${JSON.stringify({ settled: true })}\n`, { mode: 0o600 });
     fs.renameSync(tmp, activationFile);
   };
-  /** 전역·사령관이 고른 플러그인이 가리키는 마켓플레이스 이름. 형식이 아닌 값은 건너뛴다. */
+  /** 전역 설치 플러그인이 가리키는 마켓플레이스 이름. 형식이 아닌 값은 건너뛴다. */
   const selectedMarketplaceNames = (): ReadonlySet<string> => {
     const names = new Set<string>();
-    for (const id of [...readGlobalRecord().plugins, ...(options.selectedPlugins?.() ?? [])]) {
+    for (const id of readGlobalRecord().plugins) {
       if (!pluginIdSchema.safeParse(id).success) continue;
       names.add(splitPluginId(id).marketplace);
     }
     return names;
   };
-  /** 고른 플러그인이 가리키는 기본 제공 이름. 형식이 아닌 값과 기본 제공이 아닌 마켓은 설치로 치지 않는다. */
+  /** 전역 설치 플러그인이 가리키는 기본 제공 이름. 형식이 아닌 값과 기본 제공이 아닌 마켓은 설치로 치지 않는다. */
   const selectedPresetNames = (): ReadonlySet<string> => {
     const names = new Set<string>();
-    // 전역 설치도 기본 켜짐을 한 번 정할 때 본다 — 어느 사령관도 고르지 않은 기본 제공을 전역이 가리키면 그대로 둔다.
     for (const marketplace of selectedMarketplaceNames()) {
       if (PRESET_MARKETPLACES.some((preset) => preset.name === marketplace)) names.add(marketplace);
     }
     return names;
   };
   /**
-   * 기본 제공에서 빠진 옛 행을 정리한다. 어느 사령관·전역도 쓰지 않으면 등록부에서 걷고,
+   * 기본 제공에서 빠진 옛 행을 정리한다. 전역 설치가 쓰지 않으면 등록부에서 걷고,
    * 이미 플러그인을 설치해 쓰는 중이면 일반 마켓(`preset: false`)으로 내려 계속 쓰고 제거도 가능하게 둔다.
    */
   const reconcileRetiredPresets = (): void => {

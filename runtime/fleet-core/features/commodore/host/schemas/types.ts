@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { isExperimentModelId } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { normalizeCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
-import { commodorePluginsSchema } from "./plugins.js";
 import {
   MAX_DECISION_ANSWER,
   MAX_DECISION_DESCRIPTION,
@@ -97,15 +96,8 @@ export const commodoreStateSchema = z.object({
   commanderSpeed: z.enum(["standard", "fast", "ultrafast"]).optional(),
   /** 옛 저장값 — 지휘관 모델의 Fast 불리언. 읽을 때만 보존하고 `commanderSpeed`가 정본이다. */
   commanderFast: z.boolean().optional(),
-  /** 사람이 고른 플러그인(`plugin@marketplace`) — 이 사령관 세션이 다음 턴부터 싣는다. 목표 세션은 `objectiveExcluded` 로 한 번 더 거른다. */
-  plugins: commodorePluginsSchema.optional(),
   /** 앞으로 생성되는 지휘관의 Claude Code 자동 메모리(없으면 켬). 생성 시 고정되어 새 구성원도 상속하며 기존 세션에는 소급하지 않는다. */
   autoMemoryEnabled: z.boolean().optional(),
-  /**
-   * 이 사령관의 설치 중 목표 세션에 싣지 않을 id. 없거나 비어 있으면 고른 플러그인을 모두 함께 싣는다(현행).
-   * `plugins` 목록의 형태와 내용은 바꾸지 않는 옆 필드다.
-   */
-  objectiveExcluded: commodorePluginsSchema.optional(),
   routines: z.array(commodoreRoutineSchema).max(MAX_ROUTINES).optional(),
   /** 사람이 지운 루틴은 깨우지 않고 다음 성공한 턴에 알린다. */
   routineNotices: z.array(z.object({ id: ids, name: z.string().max(60) }).strict()).optional(),

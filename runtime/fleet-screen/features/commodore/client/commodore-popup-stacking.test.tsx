@@ -316,7 +316,7 @@ describe("commodore & taskforce popup-layer stacking (P2a + P2b)", () => {
             });
           }
           if (path.endsWith("/commodore/plugins/global/list")) {
-            return Response.json({ plugins: [], objectiveExcluded: [], installedBy: {} });
+            return Response.json({ plugins: [], objectiveExcluded: [] });
           }
           if (path.endsWith("/commodore/plugins/detail")) {
             return Response.json({

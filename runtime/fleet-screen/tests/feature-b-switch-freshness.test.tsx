@@ -243,7 +243,6 @@ function makeMutableServer(initial: MutableServerState): {
         return new Response(JSON.stringify({
           plugins: [...state.globalPlugins],
           objectiveExcluded: [],
-          installedBy: {},
         }), { status: 200 });
       }
       if (reqPath === "/api/v1/commodore/plugins/auth/status") {

@@ -61,7 +61,7 @@ function mountPluginsAuthHost(options: {
         });
       }
       if (path.endsWith("/commodore/plugins/global/list")) {
-        return Response.json({ plugins: ["oauth-demo@official"], objectiveExcluded: [], installedBy: {} });
+        return Response.json({ plugins: ["oauth-demo@official"], objectiveExcluded: [] });
       }
       if (path.endsWith("/commodore/plugins/auth/status")) {
         return Response.json({
