@@ -341,8 +341,9 @@ export function runAfterSheetRelease(action: () => void): void {
 // ── 상단 막대 ────────────────────────────────────────────────────────────
 
 export interface MobileBarState {
-  readonly variant: "centered" | "conversation";
+  readonly variant: "centered" | "conversation" | "portrait";
   readonly pill?: { readonly key: string; readonly label: string; readonly node: ReactNode; readonly onPress: () => void; readonly takeover?: ConversationPillTakeover | null };
+  readonly portrait?: { readonly key: string; readonly label: string; readonly avatar: ReactNode; readonly onPress: () => void };
   readonly title: string;
   readonly subtitle?: string;
   readonly leading: "back" | "menu";
@@ -365,7 +366,7 @@ export function useMobileBar(): MobileBarState | null {
 
 function barSignature(state: MobileBarState): string {
   return JSON.stringify({
-    v: state.variant, p: state.pill?.key, t: state.title, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true,
+    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, t: state.title, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true,
     a: state.actions?.map((action) => [action.id, action.label, action.pressed]),
     m: state.menu ? [state.menu.label, state.menu.caption, state.menu.items.map((item) => [item.id, item.label, item.destructive, item.disabled, item.checked])] : null,
   });

@@ -301,6 +301,11 @@ export interface MobileBarSpec {
    */
   readonly pill?: MobileBarPill;
   /**
+   * 제목 자리를 가운데 세로형 아바타·이름 알약으로 세운다 — 사령관 대화 머리처럼 큰 아바타 아래 이름 한 줄만 두고,
+   * 좌우 원형 단추를 윗선에 맞춰 띄운다. 누르면 `onPress`(세부 화면 열기).
+   */
+  readonly portrait?: MobileBarPortrait;
+  /**
    * 막대 단추(‹ · 문맥 동작 · ⋮)를 대화 pill 머리와 같은 둥근 면으로 세운다 — 본문이 큰 머리(아바타·이름)를 스스로 그리는 프로필형 화면이
    * 제목을 비우고 쓴다. 생략하면 면 없는 단추다.
    */
@@ -328,6 +333,16 @@ export interface MobileBarPill {
   /** pill 머리의 아바타(36px 자리). */
   readonly avatar: ReactNode;
   /** 아바타의 모습이 바뀌면 함께 바뀌는 값 — 호스트는 이것과 제목·보조 줄로 막대를 다시 그릴지 정한다(ReactNode는 비교하지 않는다). */
+  readonly avatarKey?: string;
+  readonly onPress: () => void;
+}
+
+export interface MobileBarPortrait {
+  /** 접근성 이름(이미 현지화된 문자열). */
+  readonly label: string;
+  /** 가운데 큰 아바타. */
+  readonly avatar: ReactNode;
+  /** 아바타의 모습이 바뀌면 함께 바뀌는 값 — 호스트는 이것과 제목으로 막대를 다시 그릴지 정한다(ReactNode는 비교하지 않는다). */
   readonly avatarKey?: string;
   readonly onPress: () => void;
 }

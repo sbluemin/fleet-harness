@@ -5,7 +5,6 @@ import { CommodoreRoutines } from "./commodore-routines.js";
 import { openOwnedObjectiveOnPhone } from "./board.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { messageCommodore, useCommodoreName } from "./commodore-state.js";
-import { ConversationPillContext, useConversationPillHost } from "../../workspace/client/conversation/pill-takeover.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
@@ -105,8 +104,6 @@ const InfoIcon = () => <Icon><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5
 const GearIcon = () => <Icon><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8" /></Icon>;
 const TrashIcon = () => <Icon><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></Icon>;
 const TheaterIcon = () => <Icon><path d="M5 5h14M4 9h16v10H4z" /></Icon>;
-/** 지휘관 목록 시트 — 호스트 `MobileIcon` `commanders`와 같은 경로. */
-const CommandersIcon = () => <Icon><circle cx="9" cy="8" r="2.2" /><path d="M4.2 18.2v-.6a3.4 3.4 0 0 1 3.4-3.4h2.8a3.4 3.4 0 0 1 3.4 3.4v.6" /><circle cx="16.2" cy="9" r="1.8" /><path d="M15.2 14.2a3.2 3.2 0 0 1 3.1 2.4" /></Icon>;
 const ChevronIcon = () => <Icon size={16}><path d="m9 5 7 7-7 7" /></Icon>;
 
 /* ── 칩 오른쪽 상태(S-53 CM-1c) ─────────────────────────────── */
@@ -216,9 +213,10 @@ function sectionTitle(t: T, section: CommodoreMobileTab): string {
 }
 
 /**
- * 화면은 세 단이다. 기본(깊이 0)은 그룹 대화와 같은 대화(사령관 기록이 말풍선, 머리는 대화 pill 하나)이고, pill 은 세부(깊이 1)를 열고, 오른쪽 글리프는 지휘관 시트를 연다.
- * 세부는 큰 아바타 · 이름 · 「편집」과 구역 행 카드(지휘관 세션·기록·목표 / 정보·설정)다. 행을 누르면 그 구역 본문이 깊이 2의
- * 하위 화면으로 서고, 기억 항목은 그 위에 한 단씩 쌓인다. ‹·시스템 뒤로·하드웨어 뒤로는 모두 막대의 `onBack` 하나로 한 단씩 돌아온다.
+ * 화면은 세 단이다. 기본(깊이 0)은 그룹 대화와 같은 대화(사령관 기록이 말풍선, 머리는 가운데 큰 아바타·이름 알약과 오른쪽 신경망 단추)이고,
+ * 아바타·이름은 세부(깊이 1)를 연다. 세부는 큰 아바타 · 이름 · 「편집」과 구역 행 카드(신경망·지휘관 세션·작전 구역·기록·활동 / 정보·설정)다.
+ * 신경망은 상단 단추·세부 행 어느 쪽으로 열어도 깊이 1로 서고 뒤로는 채팅으로 바로 돌아온다. 나머지 행은 그 구역 본문이 깊이 2의 하위 화면으로 서고,
+ * 기억 항목은 그 위에 한 단씩 쌓인다. ‹·시스템 뒤로·하드웨어 뒤로는 모두 막대의 `onBack` 하나로 한 단씩 돌아온다.
  * 깊은 링크(`openCommodoreMobile(tab, id, true)`)와 대화의 원장 열기는 세부와 그 구역을 한 번에 세운다(깊이 0 → 2) — 뒤로는 구역 → 세부 → 대화다.
  */
 function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias, panelRequest }: { readonly t: T; readonly theaterId: string; readonly commodoreId: string | null; readonly enabled: boolean; readonly bar: ClientMobileBarCapability | null; readonly title: string; readonly alias: string; readonly panelRequest: string | undefined }) {
@@ -230,10 +228,19 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   const actions = commodoreMobileActions();
   const board = useObjectiveTheater(commodoreId);
   const [panel, setPanel] = useState(false);
-  const pill = useConversationPillHost(commodoreId ? { kind: "commodore", id: commodoreId } : null, bar !== null && !panel);
   // 세부 안에서 연 구역. null이면 세부(프로필) 자체다. 세션 본문을 호스트가 주지 않으면 그 자리는 기록이다.
   const [section, setSection] = useState<CommodoreMobileTab | null>(null);
-  const openSection = useCallback((next: CommodoreMobileTab) => { setSection(next === "sessions" && !SessionsList ? "log" : next); setPanel(true); }, [SessionsList]);
+  const openSection = useCallback((next: CommodoreMobileTab) => {
+    if (commodoreId) setCommodoreMapMode(commodoreId, "chat");
+    setSection(next === "sessions" && !SessionsList ? "log" : next);
+    setPanel(true);
+  }, [SessionsList, commodoreId]);
+  const openMap = useCallback(() => {
+    if (!commodoreId) return;
+    setSection(null);
+    setPanel(false);
+    setCommodoreMapMode(commodoreId, "map");
+  }, [commodoreId]);
   const openRequested = useCallback(() => openSection(requested), [openSection, requested]);
   useCommodoreMobilePanelRequest(panelRequest, openRequested);
   const [memoryTrail, setMemoryTrail] = useState<readonly string[]>([]);
@@ -247,7 +254,6 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   // 사령관 대화 화면(세부가 아닌 동안)의 대화 머리에 컨텍스트 칩이 선다.
   // 지도일 때는 채팅 세션의 컨텍스트 칩·▥ 단추를 내려 막대에 사령관 이름 자리를 둔다(데스크톱 지도도 칩을 가린다).
   useMobileContextRailScope((!panel ? mapMode !== "map" : section === "log") && commodoreId ? { kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId } } : null);
-  const pillStatus = commodorePillStatus(t, view);
   // 세부에서 다른 화면으로 옮기는 동작 — 세부(구역·기억 단계 포함)를 먼저 접어 막대가 쌓은 깊이 항목을 걷고, 그 뒤로(popstate)가 내려앉은 뒤에 옮긴다(`mobileBar.leave`).
   // 접기 전에 옮기면 그 항목이 history에 남아, 다음 뒤로가 그것을 걷으며 주소만 사령관으로 돌아가고 화면은 남는다(홈 시트의 「닫고 나서 연다」와 같은 규칙).
   const leave = useCallback((run: () => void) => {
@@ -265,19 +271,30 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   useEffect(() => {
     if (!bar) return;
     const inMap = mapMode === "map";
-    const depthBase = inMap ? 1 : 0;
     if (!panel) {
+      if (inMap) {
+        bar.set({
+          title: t("commodore.edge.network"),
+          subtitle: title,
+          round: true,
+          depth: 1,
+          onBack: () => { if (commodoreId) setCommodoreMapMode(commodoreId, "chat"); },
+        });
+        return;
+      }
       bar.set({
         title,
-        ...(pillStatus ? { subtitle: pillStatus } : {}),
-        depth: depthBase,
-        ...(inMap && commodoreId ? { onBack: () => setCommodoreMapMode(commodoreId, "chat") } : {}),
-        // 칩은 세부, 오른쪽은 지휘관 시트와 신경망 보기 직행 단추 — 상단 막대 컨텍스트 칩을 내려 확보한 공간에 핵심 전환을 올린다.
-        pill: { takeover: pill.takeover, label: t("commodore.mobile.openPanel"), avatar: commodoreId ? <CommodoreAvatar commodoreId={commodoreId} state={mongle} size={36} label="" decorative /> : null, avatarKey: mongle, onPress: () => { setSection(null); setPanel(true); } },
+        depth: 0,
+        // 가운데 큰 아바타·이름 알약은 세부, 오른쪽은 신경망 직행 단추 하나만 둔다.
+        portrait: {
+          label: t("commodore.mobile.openPanel"),
+          avatar: commodoreId ? <CommodoreAvatar commodoreId={commodoreId} state={mongle} size={72} label="" decorative /> : null,
+          avatarKey: `${commodoreId ?? ""}:${mongle}`,
+          onPress: () => { setSection(null); setPanel(true); },
+        },
         ...(commodoreId ? {
           actions: [
-            ...(actions ? [{ id: "commanders", label: t("commodore.mobile.commanders"), icon: <CommandersIcon />, run: () => actions.commanders(commodoreId) }] : []),
-            { id: "map", label: t(inMap ? "commodore.map.toggle.chat" : "commodore.map.toggle.map"), icon: <CommodoreMapGlyph size={20} />, pressed: inMap, run: () => setCommodoreMapMode(commodoreId, inMap ? "chat" : "map") },
+            { id: "map", label: t("commodore.map.toggle.map"), icon: <CommodoreMapGlyph size={20} />, run: () => setCommodoreMapMode(commodoreId, "map") },
           ],
         } : {}),
       });
@@ -288,7 +305,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
       bar.set({
         title: "",
         round: true,
-        depth: depthBase + 1,
+        depth: 1,
         onBack: () => setPanel(false),
         menu: {
           label: t("commodore.mobile.more"),
@@ -305,10 +322,10 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
       title: sectionTitle(t, section),
       subtitle: title,
       round: true,
-      depth: depthBase + 2 + (section === "info" ? memoryTrail.length : 0),
+      depth: 2 + (section === "info" ? memoryTrail.length : 0),
       onBack: () => { if (section === "info" && memoryTrail.length) setMemoryTrail((trail) => trail.slice(0, -1)); else setSection(null); },
     });
-  }, [bar, panel, section, memoryTrail, title, pillStatus, mongle, theaterId, commodoreId, online, t, actions, pill.takeover, mapMode]);
+  }, [bar, panel, section, memoryTrail, title, mongle, commodoreId, online, t, actions, mapMode]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -365,7 +382,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
       ) : null}
       {panel ? (
         <>
-          {section === null && commodoreId ? <CommodoreMobileProfile t={t} commodoreId={commodoreId} view={view} name={title} sessions={sessionsPort} onOpen={openSection} onEdit={editLook} /> : null}
+          {section === null && commodoreId ? <CommodoreMobileProfile t={t} commodoreId={commodoreId} view={view} name={title} sessions={sessionsPort} onOpen={openSection} onOpenMap={openMap} onEdit={editLook} /> : null}
           {section === "sessions" && SessionsList && commodoreId ? <div className="objectives-cm-fill objectives-cm-sessions"><SessionsList commodoreId={commodoreId} leave={leave} /></div> : null}
           {section === "log" ? <CommodoreMobileLog t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} view={view} entries={entries} live={live} hasMore={hasMore} loaded={transcriptLoaded} online={online} failure={shownFailure} onFail={fail} onClear={clear} leave={leave} /> : null}
           {section === "routines" ? <div className="objectives-cm-content"><CommodoreRoutines commodoreId={commodoreId ?? ""} language={commodoreLanguage() ?? "en"} phone /></div> : null}
@@ -388,7 +405,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
             />
           </div>
         ) : (
-        <ConversationPillContext.Provider value={pill.port}><CommodoreMobileChat
+        <CommodoreMobileChat
           t={t}
           language={commodoreLanguage() ?? "en"}
           commodoreId={commodoreId ?? ""}
@@ -404,7 +421,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
           onFail={fail}
           onClear={clear}
           onOpenLog={openLog}
-        /></ConversationPillContext.Provider>
+        />
         )
       )}
     </div>
@@ -420,13 +437,14 @@ const isLive = (objective: { readonly done: object | null; readonly removed: obj
  * 세부 첫 화면 — 큰 아바타 · 이름 · 상태 한 줄 · 「편집」(이름·모양 시트), 그 아래 둥근 카드 두 장의 구역 행이다. 행 오른쪽 회색 값은
  * 이미 읽는 스토어에서만 얻는다(보드 목표 · 사령관 상태 · 기억). 값이 없으면 칸을 비우고 › 만 둔다.
  */
-function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, onEdit }: {
+function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, onOpenMap, onEdit }: {
   readonly t: T;
   readonly commodoreId: string;
   readonly view: CommodoreView | null;
   readonly name: string;
   readonly sessions: CommodoreMobileSessions | null;
   readonly onOpen: (section: CommodoreMobileTab) => void;
+  readonly onOpenMap: () => void;
   readonly onEdit: (() => void) | null;
 }) {
   const board = useObjectiveTheater(commodoreId);
@@ -468,14 +486,15 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
       </div>
       <nav className="objectives-cm-cards" aria-label={t("commodore.mobile.sections")}>
         <div className="objectives-cm-card">
-          {sessions ? <ProfileRow section="sessions" icon={<TargetIcon />} label={t("commodore.tabs.sessions")} value={sessionsValue} onOpen={onOpen} /> : null}
-          <ProfileRow section="settings" dataSection="theaters" icon={<TheaterIcon />} label={t("commodore.mobile.theaters")} value={theatersValue} onOpen={onOpen} />
-          <ProfileRow section="log" icon={<LogIcon />} label={t("commodore.tabs.log")} value={logValue} onOpen={onOpen} />
-          <ProfileRow section="routines" icon={<ClockIcon />} label={t("commodore.tabs.routines")} value={routinesValue} onOpen={onOpen} />
+          <ProfileRow dataSection="map" icon={<CommodoreMapGlyph size={20} />} label={t("commodore.edge.network")} value={null} onPress={onOpenMap} />
+          {sessions ? <ProfileRow dataSection="sessions" icon={<TargetIcon />} label={t("commodore.tabs.sessions")} value={sessionsValue} onPress={() => onOpen("sessions")} /> : null}
+          <ProfileRow dataSection="theaters" icon={<TheaterIcon />} label={t("commodore.mobile.theaters")} value={theatersValue} onPress={() => onOpen("settings")} />
+          <ProfileRow dataSection="log" icon={<LogIcon />} label={t("commodore.tabs.log")} value={logValue} onPress={() => onOpen("log")} />
+          <ProfileRow dataSection="routines" icon={<ClockIcon />} label={t("commodore.tabs.routines")} value={routinesValue} onPress={() => onOpen("routines")} />
         </div>
         <div className="objectives-cm-card">
-          <ProfileRow section="info" icon={<InfoIcon />} label={t("commodore.tabs.info")} value={memoryValue} onOpen={onOpen} />
-          <ProfileRow section="settings" icon={<GearIcon />} label={t("commodore.tabs.settings")} value={settingsValue} onOpen={onOpen} />
+          <ProfileRow dataSection="info" icon={<InfoIcon />} label={t("commodore.tabs.info")} value={memoryValue} onPress={() => onOpen("info")} />
+          <ProfileRow dataSection="settings" icon={<GearIcon />} label={t("commodore.tabs.settings")} value={settingsValue} onPress={() => onOpen("settings")} />
         </div>
       </nav>
       {usage ? <p className="objectives-cm-profile-foot">{usage}</p> : null}
@@ -485,9 +504,9 @@ function CommodoreMobileProfile({ t, commodoreId, view, name, sessions, onOpen, 
 
 type ProfileValue = { readonly text: string; readonly tone?: "awaiting" | "danger" } | null;
 
-function ProfileRow({ section, dataSection, icon, label, value, onOpen }: { readonly section: CommodoreMobileTab; readonly dataSection?: string; readonly icon: ReactNode; readonly label: string; readonly value: ProfileValue; readonly onOpen: (section: CommodoreMobileTab) => void }) {
+function ProfileRow({ dataSection, icon, label, value, onPress }: { readonly dataSection: string; readonly icon: ReactNode; readonly label: string; readonly value: ProfileValue; readonly onPress: () => void }) {
   return (
-    <button type="button" data-press="r2" className="objectives-cm-prow" data-section={dataSection ?? section} onClick={() => onOpen(section)}>
+    <button type="button" data-press="r2" className="objectives-cm-prow" data-section={dataSection} onClick={onPress}>
       <span className="objectives-cm-prow-ic">{icon}</span>
       <span className="objectives-cm-prow-lb">{label}</span>
       {value ? <span className={`objectives-cm-prow-val${value.tone ? ` is-${value.tone}` : ""}`}>{value.text}</span> : null}
