@@ -86,14 +86,26 @@
   --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   position: absolute;
   top: var(--objective-panel-top);
-  right: var(--space-3);
-  bottom: var(--space-3);
+  right: 0;
+  bottom: 0;
   z-index: 20;
   flex: none;
   height: auto;
-  width: min(420px, max(320px, 42vw));
-  max-width: calc(100% - 24px);
+  width: min(444px, max(344px, 44vw));
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  background: var(--conversation-surface, var(--canvas-abyss));
+  border-top: 1px solid var(--hairline);
+  border-left: 1px solid var(--hairline);
+  border-top-left-radius: var(--radius-lg);
+  box-shadow: -12px 0 36px -12px oklch(0% 0 0 / 48%);
   animation: commodore-objective-panel-drawer-in var(--duration-base) var(--ease-spring);
+}
+
+:root[data-theme="light"] .commodore-objective-panel-column.is-drawer {
+  border-top-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
+  border-left-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
+  box-shadow: -12px 0 32px -12px oklch(0% 0 0 / 14%);
 }
 
 .commodore-objective-panel {
@@ -119,16 +131,6 @@
   background: var(--surface-panel);
   border-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-panel));
   box-shadow: 0 2px 12px -4px oklch(0% 0 0 / 6%), 0 1px 2px oklch(0% 0 0 / 4%);
-}
-
-.commodore-objective-panel.is-drawer {
-  border: 1px solid var(--hairline-strong);
-  box-shadow: 0 20px 48px -12px oklch(0% 0 0 / 56%);
-}
-
-:root[data-theme="light"] .commodore-objective-panel.is-drawer {
-  border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-panel));
-  box-shadow: 0 16px 40px -12px oklch(0% 0 0 / 16%), 0 2px 8px oklch(0% 0 0 / 6%);
 }
 
 /* 프레임 없는 데스크톱 창 — 상단 52px 셸 띠의 창 드래그는 유지하되, 패널 열·탭·가로 구분선·카드·분할선·검색창·목록·스크림 전체는 클릭·입력을 가로채지 않게 no-drag를 명시한다. */
@@ -263,19 +265,6 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   height: 1px;
   margin: 6px 0 8px;
   background: var(--hairline);
-}
-
-/* 드로어 모드에서는 스크림 뒤 본문이 비쳐 탭·구분선 가독성이 떨어지지 않도록 불투명 패널 면 위에 같은 중립 워시 비율을 얹는다. */
-.commodore-objective-panel-column.is-drawer .commodore-objective-panel-tab[aria-selected="true"] {
-  background: color-mix(in oklch, var(--text-primary) 8%, var(--surface-panel));
-}
-
-.commodore-objective-panel-column.is-drawer .commodore-objective-panel-tab[aria-selected="true"]:hover {
-  background: color-mix(in oklch, var(--text-primary) 13%, var(--surface-panel));
-}
-
-.commodore-objective-panel-column.is-drawer .commodore-objective-panel-top-divider {
-  background: var(--hairline-strong);
 }
 
 /* 상단 검색·필터·닫기 바 (기존 둥근 목표 패널 카드 원형 유지) */
