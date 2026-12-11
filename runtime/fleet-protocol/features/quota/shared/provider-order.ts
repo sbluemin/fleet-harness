@@ -1,4 +1,4 @@
-export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"] as const;
+export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"] as const;
 export type ProviderId = (typeof PROVIDER_ORDER_DEFAULT)[number];
 
 /**

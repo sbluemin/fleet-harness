@@ -173,7 +173,7 @@ describe("claude auth page fixture with the real Console client", () => {
     const expected: QuotaSummaryDto = {
       providers: {
         anthropic: { status: "not_connected" }, claude: { status: "signed_out" }, codex: { status: "not_connected" }, gemini: { status: "not_connected" },
-        "muse-code": { status: "not_connected" }, opencode: { status: "not_connected" }, xai: { status: "not_connected" },
+        "muse-code": { status: "not_connected" }, xai: { status: "not_connected" },
       },
     };
     expect(connect.json).toEqual(expected);

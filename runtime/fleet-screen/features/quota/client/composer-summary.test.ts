@@ -65,7 +65,6 @@ function makeQuotaData(overrides: Partial<Record<ProviderId, ProviderDto>> = {})
       fetchedAt: 1_000,
     },
     "muse-code": { status: "not_connected" },
-    opencode: { status: "ok", windows: [{ id: "session", usedPercent: 12 }], fetchedAt: 1_000 },
     gemini: { status: "signed_out" },
     antigravity: { status: "not_connected" },
     ...overrides,
@@ -221,12 +220,11 @@ describe("rail quota ring percent and reorder contracts", () => {
       "codex",
       "xai",
       "muse-code",
-      "opencode",
       "gemini",
       "antigravity",
     ];
-    // Hidden: anthropic (1), muse-code (4), gemini (6), antigravity (7)
-    const visible: readonly ProviderId[] = ["claude", "codex", "xai", "opencode"];
+    // Hidden: anthropic (1), muse-code (4), antigravity (6)
+    const visible: readonly ProviderId[] = ["claude", "codex", "xai", "gemini"];
 
     // Forward move: claude (visible 0) -> visible 2 (after xai)
     const movedForward = reorderVisibleProviders(fullOrder, visible, "claude", 2);
@@ -236,21 +234,19 @@ describe("rail quota ring percent and reorder contracts", () => {
       "xai",
       "claude",
       "muse-code",
-      "opencode",
       "gemini",
       "antigravity",
     ]);
 
-    // Backward move: opencode (visible 3) -> visible 0
-    const movedBackward = reorderVisibleProviders(fullOrder, visible, "opencode", 0);
+    // Backward move: gemini (visible 3) -> visible 0
+    const movedBackward = reorderVisibleProviders(fullOrder, visible, "gemini", 0);
     expect(movedBackward).toEqual([
-      "opencode",
+      "gemini",
       "anthropic",
       "claude",
       "codex",
       "muse-code",
       "xai",
-      "gemini",
       "antigravity",
     ]);
 
@@ -259,10 +255,9 @@ describe("rail quota ring percent and reorder contracts", () => {
       "codex",
       "anthropic",
       "xai",
-      "opencode",
+      "gemini",
       "muse-code",
       "claude",
-      "gemini",
       "antigravity",
     ]);
     expect(reorderVisibleProviders(fullOrder, visible, "claude", 0)).toEqual(fullOrder);
@@ -332,7 +327,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "codex",
       "xai",
       "muse-code",
-      "opencode",
       "gemini",
       "antigravity",
     ];
@@ -360,7 +354,7 @@ describe("rail quota ring percent and reorder contracts", () => {
     });
     await flushMicrotasks();
 
-    // Persisted order preserves hidden providers (anthropic@1, muse-code@4, opencode@5, antigravity@7)
+    // Persisted order preserves hidden providers (anthropic@1, muse-code@4, antigravity@6)
     expect(writes).toHaveLength(1);
     expect(writes[0]?.providerOrder).toEqual([
       "codex",
@@ -368,7 +362,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "xai",
       "claude",
       "muse-code",
-      "opencode",
       "gemini",
       "antigravity",
     ]);
@@ -387,7 +380,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "codex",
       "xai",
       "muse-code",
-      "opencode",
       "gemini",
       "antigravity",
     ];

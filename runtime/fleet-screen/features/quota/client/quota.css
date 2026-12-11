@@ -300,10 +300,6 @@
 }
 
 
-.quota-provider__mark--opencode {
-  color: var(--provider-opencode);
-}
-
 .quota-provider__mark--xai {
   color: var(--provider-xai);
 }
@@ -997,11 +993,6 @@
   height: 11px;
 }
 
-.quota-toolbar-summary__glyph.quota-provider__mark--opencode svg {
-  width: 9px;
-  height: 11px;
-}
-
 .quota-toolbar-summary__ring--muted .quota-toolbar-summary__glyph {
   opacity: 0.36;
   filter: grayscale(1);
@@ -1130,11 +1121,6 @@
 
 .quota-hover-card__mark svg {
   width: 14px;
-  height: 14px;
-}
-
-.quota-hover-card__mark.quota-provider__mark--opencode svg {
-  width: 11.5px;
   height: 14px;
 }
 

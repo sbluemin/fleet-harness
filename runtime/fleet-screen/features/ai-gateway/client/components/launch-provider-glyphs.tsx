@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 // Shared provider marks for launch menus and model coordinates. Host chrome and
 // plugins both import this module so the bands cannot restyle apart.
 
-export type LaunchProviderGlyphId = "claude" | "anthropic" | "codex" | "xai" | "muse-code" | "opencode" | "gemini" | "antigravity";
+export type LaunchProviderGlyphId = "claude" | "anthropic" | "codex" | "xai" | "muse-code" | "gemini" | "antigravity";
 
 /**
  * Optional intrinsic size for a provider mark.
@@ -19,15 +19,14 @@ export type LaunchProviderGlyphSize = {
 
 type LaunchProviderGlyphProps = { readonly size?: LaunchProviderGlyphSize };
 
-const LAUNCH_PROVIDER_IDS = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"] as const;
-const LAUNCH_PROVIDER_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"];
+const LAUNCH_PROVIDER_IDS = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"] as const;
+const LAUNCH_PROVIDER_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"];
 const LAUNCH_PROVIDER_CAPTIONS: Readonly<Record<LaunchProviderGlyphId, string>> = {
   claude: "Claude",
   anthropic: "Anthropic",
   codex: "Codex",
   xai: "xAI",
   "muse-code": "Muse Code",
-  opencode: "OpenCode Go",
   gemini: "Gemini",
   antigravity: "Antigravity",
 };
@@ -109,16 +108,6 @@ function MuseCodeGlyph({ size }: LaunchProviderGlyphProps) {
   );
 }
 
-function OpencodeGlyph({ size }: LaunchProviderGlyphProps) {
-  // OpenCode 마크의 사각 틀. 원본 비율(240×300)을 지킨다.
-  return (
-    <svg viewBox="0 0 240 300" {...size} aria-hidden="true">
-      <path fillRule="evenodd" d="M240 0H0v300h240V0ZM180 60H60v180h120V60Z" fill="currentColor" />
-      <path d="M60 120h120v120H60V120Z" fill="currentColor" opacity="0.45" />
-    </svg>
-  );
-}
-
 function AnthropicGlyph({ size }: LaunchProviderGlyphProps) {
   // Anthropic "A\" 워드마크. simple-icons 15.0.0 icons/anthropic.svg(CC0-1.0)의 경로 그대로다.
   // 구독 Claude의 별 모양과 구분된다.
@@ -152,7 +141,6 @@ export function launchProviderGlyph(provider: LaunchProviderGlyphId, size?: Laun
   if (provider === "anthropic") return <AnthropicGlyph size={size} />;
   if (provider === "xai") return <GrokGlyph size={size} />;
   if (provider === "muse-code") return <MuseCodeGlyph size={size} />;
-  if (provider === "opencode") return <OpencodeGlyph size={size} />;
   if (provider === "gemini") return <GeminiGlyph size={size} />;
   if (provider === "antigravity") return <AntigravityGlyph size={size} />;
   return <CodexGlyph size={size} />;

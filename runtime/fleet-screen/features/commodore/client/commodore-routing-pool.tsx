@@ -29,7 +29,7 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "opencode", "gemini", "antigravity"];
+const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"];
 export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {

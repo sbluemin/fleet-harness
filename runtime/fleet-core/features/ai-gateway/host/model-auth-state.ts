@@ -1,7 +1,7 @@
-import { ANTHROPIC_AUTH_PROVIDER_ID, GEMINI_AUTH_PROVIDER_ID, OPENCODE_AUTH_PROVIDER_ID } from "@fleet-console/ai-gateway";
+import { ANTHROPIC_AUTH_PROVIDER_ID, GEMINI_AUTH_PROVIDER_ID } from "@fleet-console/ai-gateway";
 import type { AuthService } from "@fleet-console/ai-gateway";
 
-export type TerminalModelAuthProviderId = "opencode" | "gemini" | "anthropic";
+export type TerminalModelAuthProviderId = "gemini" | "anthropic";
 
 export interface TerminalModelAuthProviderState {
   readonly provider: TerminalModelAuthProviderId;
@@ -15,13 +15,11 @@ export interface TerminalModelAuthState {
 
 /** Route provider id → persisted auth-store provider id. */
 export const MODEL_AUTH_STORE_IDS: Readonly<Record<TerminalModelAuthProviderId, string>> = Object.freeze({
-  opencode: OPENCODE_AUTH_PROVIDER_ID,
   gemini: GEMINI_AUTH_PROVIDER_ID,
   anthropic: ANTHROPIC_AUTH_PROVIDER_ID,
 });
 
 const MODEL_AUTH_DISPLAY_NAMES: Readonly<Record<TerminalModelAuthProviderId, string>> = Object.freeze({
-  opencode: "OpenCode Go",
   gemini: "Gemini",
   anthropic: "Anthropic",
 });

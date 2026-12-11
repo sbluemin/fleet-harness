@@ -1,6 +1,6 @@
 import { cancel, isCancel, password, select } from "@clack/prompts";
 import type { AuthService } from "@fleet-console/ai-gateway";
-import { ANTHROPIC_AUTH_PROVIDER_ID, GEMINI_AUTH_PROVIDER_ID, OPENCODE_AUTH_PROVIDER_ID, validateAnthropicAuthKey, validateGeminiAuthKey, validateOpencodeGoAuthKey, type AuthKeyValidationResult } from "@fleet-console/ai-gateway";
+import { ANTHROPIC_AUTH_PROVIDER_ID, GEMINI_AUTH_PROVIDER_ID, validateAnthropicAuthKey, validateGeminiAuthKey, type AuthKeyValidationResult } from "@fleet-console/ai-gateway";
 
 export interface AuthCommandDeps {
   readonly authService: AuthService;
@@ -11,7 +11,7 @@ export interface AuthCommandIo {
   readonly stderr: Pick<NodeJS.WriteStream, "write">;
 }
 
-export type AuthCliId = "opencode" | "gemini" | "anthropic";
+export type AuthCliId = "gemini" | "anthropic";
 
 interface AuthCliDefinition {
   readonly label: string;
@@ -22,12 +22,6 @@ interface AuthCliDefinition {
 }
 
 export const AUTH_CLI_DEFINITIONS: Readonly<Record<AuthCliId, AuthCliDefinition>> = {
-  opencode: {
-    label: "OpenCode Go for Model Gateway",
-    shortName: "OpenCode Go",
-    providerId: OPENCODE_AUTH_PROVIDER_ID,
-    validate: validateOpencodeGoAuthKey,
-  },
   gemini: {
     label: "Gemini API key for Model Gateway",
     shortName: "Gemini",

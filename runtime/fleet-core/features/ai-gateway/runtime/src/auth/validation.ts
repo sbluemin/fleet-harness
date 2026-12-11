@@ -5,8 +5,7 @@ import type {
 } from "./types.js";
 
 // A key probe reaches a live upstream whose first byte can take several seconds,
-// so a short budget falsely times out valid keys before they can be stored
-// (observed on OpenCode Go's former 1-token generation probe).
+// so a short budget falsely times out valid keys before they can be stored.
 export const DEFAULT_AUTH_VALIDATION_TIMEOUT_MS = 20_000;
 
 export interface AuthProbeRequest {

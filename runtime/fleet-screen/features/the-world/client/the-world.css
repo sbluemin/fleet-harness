@@ -168,7 +168,6 @@
   --provider-claude: var(--world-night-provider-claude);
   --provider-codex: var(--world-night-provider-codex);
   --provider-xai: var(--world-night-provider-xai);
-  --provider-opencode: var(--world-night-provider-opencode);
   --provider-gemini: var(--world-night-provider-gemini);
   --provider-antigravity: var(--world-night-provider-antigravity);
   --provider-anthropic: var(--world-night-provider-anthropic);
@@ -451,7 +450,6 @@ html[data-window-drag="true"] .the-world-root :is(
   --provider-claude: var(--world-night-provider-claude);
   --provider-codex: var(--world-night-provider-codex);
   --provider-xai: var(--world-night-provider-xai);
-  --provider-opencode: var(--world-night-provider-opencode);
   --provider-gemini: var(--world-night-provider-gemini);
   --provider-antigravity: var(--world-night-provider-antigravity);
   --provider-anthropic: var(--world-night-provider-anthropic);
@@ -16578,7 +16576,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --provider-claude: var(--world-day-provider-claude);
   --provider-codex: var(--world-day-provider-codex);
   --provider-xai: var(--world-day-provider-xai);
-  --provider-opencode: var(--world-day-provider-opencode);
   --provider-gemini: var(--world-day-provider-gemini);
   --provider-antigravity: var(--world-day-provider-antigravity);
   --provider-anthropic: var(--world-day-provider-anthropic);
@@ -16709,7 +16706,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --provider-claude: var(--world-sunset-provider-claude);
   --provider-codex: var(--world-sunset-provider-codex);
   --provider-xai: var(--world-sunset-provider-xai);
-  --provider-opencode: var(--world-sunset-provider-opencode);
   --provider-gemini: var(--world-sunset-provider-gemini);
   --provider-antigravity: var(--world-sunset-provider-antigravity);
   --provider-anthropic: var(--world-sunset-provider-anthropic);
@@ -16967,7 +16963,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --provider-claude: var(--world-day-provider-claude);
   --provider-codex: var(--world-day-provider-codex);
   --provider-xai: var(--world-day-provider-xai);
-  --provider-opencode: var(--world-day-provider-opencode);
   --provider-gemini: var(--world-day-provider-gemini);
   --provider-antigravity: var(--world-day-provider-antigravity);
   --provider-anthropic: var(--world-day-provider-anthropic);
@@ -17186,7 +17181,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   --provider-claude: var(--world-sunset-provider-claude);
   --provider-codex: var(--world-sunset-provider-codex);
   --provider-xai: var(--world-sunset-provider-xai);
-  --provider-opencode: var(--world-sunset-provider-opencode);
   --provider-gemini: var(--world-sunset-provider-gemini);
   --provider-antigravity: var(--world-sunset-provider-antigravity);
   --provider-anthropic: var(--world-sunset-provider-anthropic);

@@ -14,8 +14,8 @@ interface RouterHarnessOptions {
 }
 
 const BASE_PATH = "/api/v1";
-const OPENCODE_PROVIDER_ID = "Claude Code with OpenCode Go";
-const OPENCODE_PATH = `${BASE_PATH}/model-auth/providers/opencode`;
+const GEMINI_PROVIDER_ID = "Gemini API";
+const GEMINI_PATH = `${BASE_PATH}/model-auth/providers/gemini`;
 
 describe("terminal model auth routes", () => {
   it("returns browser-safe boolean state", async () => {
@@ -26,36 +26,42 @@ describe("terminal model auth routes", () => {
       status: 200,
       body: {
         providers: [
-          { provider: "opencode", displayName: "OpenCode Go", signedIn: true },
-          { provider: "gemini", displayName: "Gemini", signedIn: false },
+          { provider: "gemini", displayName: "Gemini", signedIn: true },
           { provider: "anthropic", displayName: "Anthropic", signedIn: false },
         ],
       },
     });
     const serialized = JSON.stringify(harness.writes);
-    expect(serialized).not.toContain(OPENCODE_PROVIDER_ID);
+    expect(serialized).not.toContain(GEMINI_PROVIDER_ID);
     expect(serialized).not.toContain("stored-key");
   });
 
   it("does not store a rejected key or leak the storage provider ID", async () => {
     const harness = createRouterHarness({ body: { apiKey: "bad" }, validationStatus: "unauthorized" });
-    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: OPENCODE_PATH });
+    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: GEMINI_PATH });
 
     expect(harness.store.size).toBe(0);
     expect(harness.writes[0]?.status).toBe(400);
-    expect(JSON.stringify(harness.writes)).not.toContain(OPENCODE_PROVIDER_ID);
+    expect(JSON.stringify(harness.writes)).not.toContain(GEMINI_PROVIDER_ID);
   });
 
   it("maps provider network failures to 502", async () => {
     const harness = createRouterHarness({ body: { apiKey: "x" }, validationStatus: "network" });
-    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: OPENCODE_PATH });
+    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: GEMINI_PATH });
     expect(harness.writes[0]?.status).toBe(502);
   });
 
   it("requires terminal authorization for mutations", async () => {
     const harness = createRouterHarness({ authorized: false, body: { apiKey: "x" } });
-    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: OPENCODE_PATH });
+    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: GEMINI_PATH });
     expect(harness.writes[0]?.status).toBe(401);
+    expect(harness.validatedKeys).toEqual([]);
+  });
+
+  it("rejects unsupported provider ids with 404", async () => {
+    const harness = createRouterHarness({ body: { apiKey: "x" } });
+    await harness.router({ req: jsonReq("PUT"), res: res(), pathname: `${BASE_PATH}/model-auth/providers/opencode` });
+    expect(harness.writes[0]).toEqual({ status: 404, body: { error: "provider_not_found" } });
     expect(harness.validatedKeys).toEqual([]);
   });
 });
@@ -64,12 +70,12 @@ function createRouterHarness(options: RouterHarnessOptions = {}) {
   const writes: WriteJsonCall[] = [];
   const validatedKeys: [string, string][] = [];
   const store = new Map<string, string>([
-    ...(options.signedIn ? [[OPENCODE_PROVIDER_ID, "stored-key"] as const] : []),
+    ...(options.signedIn ? [[GEMINI_PROVIDER_ID, "stored-key"] as const] : []),
   ]);
   const ctx = createContext({
     writes,
     authorized: options.authorized ?? true,
-    readBody: async () => options.body ?? { apiKey: "opencode-secret" },
+    readBody: async () => options.body ?? { apiKey: "gemini-secret" },
   });
   const router = createTerminalModelAuthRouter(ctx, {
     authService: {
@@ -79,7 +85,7 @@ function createRouterHarness(options: RouterHarnessOptions = {}) {
     },
     validateApiKey: async (provider, apiKey) => {
       validatedKeys.push([provider, apiKey]);
-      return { providerId: OPENCODE_PROVIDER_ID, status: options.validationStatus ?? "success" };
+      return { providerId: GEMINI_PROVIDER_ID, status: options.validationStatus ?? "success" };
     },
   });
   return { router, writes, store, validatedKeys };

@@ -38,7 +38,7 @@ export const aiGatewaySettingsSection = defineSettingsSection({
       getT(locale)("terminal.settings.aiGatewayDiagnostics"),
       getT(locale)("terminal.settings.aiGatewayWireLog"),
     ].join(" "),
-    "model gateway ai gateway provider model api key codex xai opencode gemini anthropic delegation routing pool subagent workflow diagnostics wire log compact",
+    "model gateway ai gateway provider model api key codex xai gemini anthropic delegation routing pool subagent workflow diagnostics wire log compact",
     "모델 게이트웨이 게이트웨이 공급자 모델 키 배정 위임 라우팅 풀 서브에이전트 워크플로 진단 와이어 로그 압축",
   ],
   render: () => <AiGatewaySection />,

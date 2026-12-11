@@ -187,7 +187,6 @@ function makeQuotaSummaryPayload(claudeUsedPercent: number) {
       codex: emptyProvider,
       gemini: emptyProvider,
       "muse-code": emptyProvider,
-      opencode: emptyProvider,
       xai: emptyProvider,
     },
   };
