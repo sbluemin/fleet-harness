@@ -1250,7 +1250,7 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
     const anchor = anchorRef.current;
     if (!popover || !anchor) return;
     const place = () => {
-      const hostEl = anchor.querySelector<HTMLElement>(".conversation-avatar-header, .conversation-pill-host");
+      const hostEl = anchor.querySelector<HTMLElement>(".conversation-pill-host");
       pillHostRef.current = hostEl;
       const area = getConsoleAreaRect();
       const origin = getFixedOrigin(popover);
@@ -1284,7 +1284,7 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
     onDismiss: (reason, event) => {
       if (reason === "outside") {
         const target = event?.target instanceof Element ? event.target : null;
-        if (target?.closest(".conversation-pill-host, .conversation-avatar-item.is-lead, .avatar-editor-popover, [data-conversation-profile-keep]")) return;
+        if (target?.closest(".conversation-pill-host, .avatar-editor-popover, [data-conversation-profile-keep]")) return;
       }
       onClose();
       if (reason === "escape") {
@@ -1375,12 +1375,13 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const toolbarTail = descriptor.toolbarTail?.(context) ?? null;
   const avatar = descriptor.avatar?.(context) ?? null;
   const avatarHeader = descriptor.avatarHeader?.(context) ?? null;
+  const hasAvatarHeader = avatarHeader !== null;
   const rename = descriptor.rename?.(context) ?? null;
-  const profileAvailable = avatar !== null || rename !== null;
+  const profileAvailable = !hasAvatarHeader && (avatar !== null || rename !== null);
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
   const contextRailFlyout = useContextRailState().flyout;
-  useEffect(() => { setProfileOpen(false); }, [descriptor.id, selection.nonce, hideContextRail]);
+  useEffect(() => { setProfileOpen(false); }, [descriptor.id, selection.nonce, hideContextRail, hasAvatarHeader]);
   useEffect(() => { if (contextRailFlyout !== null) setProfileOpen(false); }, [contextRailFlyout]);
   const handlePillPress = useCallback(() => {
     if (!profileAvailable) return;
@@ -1414,7 +1415,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
     members: avatarHeader.members?.map((member) => ({
       ...member,
       ariaLabel: member.ariaLabel ?? t("conversation.pill.memberCrewAria", { name: member.name }),
-      onPress: member.onPress ? () => { closeProfile(); member.onPress?.(); } : undefined,
+      onPress: member.onPress,
     })),
   };
   const headerLeadChip = chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
@@ -1428,10 +1429,8 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
           <ConversationAvatarHeader
             config={surfaceHeaderConfig}
             title={title}
-            label={pillLabel}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title })}
             takeover={pill.takeover}
-            onPress={handlePillPress}
           />
         ) : (
           <ConversationPill
@@ -1618,19 +1617,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   memberIds.delete(objectiveRecord.id);
   const memberCount = memberIds.size;
   const isObjectiveCluster = cluster !== null || clusterRoot !== null;
+  useEffect(() => { if (isObjectiveCluster) setProfileOpen(false); }, [isObjectiveCluster]);
   const objectiveMongleState = objectiveRecordMongleState(objectiveRecord.id, state, clusterIndex.clusters);
-  const profileFooter = isObjectiveCluster ? (
-    <div className="conversation-profile-meta">
-      {memberCount > 0 ? <span>{t(memberCount === 1 ? "conversation.pill.members_one" : "conversation.pill.members_other", { count: memberCount })}</span> : null}
-      <button
-        type="button"
-        className="conversation-profile-link"
-        onClick={() => { closeProfile(); openObjectivePopup(objectiveRecord.id, "goal"); }}
-      >
-        {t("conversation.pill.openObjective")}
-      </button>
-    </div>
-  ) : null;
   // 아바타 헤더를 쓰지 않는 일반 `<ConversationPill>` 폴백에서만 사령관 소유 칩(「사령관 ⇄ 목표」)을 붙인다.
   const chipCommodoreId = commanderOwnerOf(clusterIndex.clusters, objectiveRecord.id);
   const pillRowRef = useRef<HTMLDivElement | null>(null);
@@ -1661,7 +1649,6 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
       formatLedgerAria: (name) => t("conversation.pill.memberLedgerAria", { name }),
       formatCrewAria: (name) => t("conversation.pill.memberCrewAria", { name }),
       onSelectMember: (member) => {
-        closeProfile();
         if (member.hasSession) {
           openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
         } else {
@@ -1680,10 +1667,8 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
             config={clusterHeaderConfig}
             title={objectiveRecord.title}
             subtitle={bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
-            label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title: objectiveRecord.title })}
             takeover={pill.takeover}
-            onPress={handlePillPress}
           />
         ) : (
           <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
@@ -1700,7 +1685,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
         <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
         {tools(toolsLead)}
       </div>
-      {profileOpen ? (
+      {profileOpen && !isObjectiveCluster ? (
         <ConversationProfilePopover
           title={objectiveRecord.title}
           avatar={{
@@ -1712,7 +1697,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
           }}
           onRename={renameObjective ? (next) => renameObjective(objectiveRecord.id, next) : null}
           subject="objective"
-          footer={profileFooter}
+          footer={null}
           anchorRef={pillRowRef}
           onClose={closeProfile}
         />

@@ -110,8 +110,8 @@ export function ConversationPill({ takeover, label, onPress, children, controls,
   readonly takeover: ConversationPillTakeover | null;
   /** 주인 단추 앞에 서는 머리(「사령관 ⇄」) — 대화가 pill 을 넓히는 동안(전언 상대가 붙는 동안)에는 접힌다. */
   readonly lead?: ReactNode;
-  readonly label: string;
-  readonly onPress: () => void;
+  readonly label?: string;
+  readonly onPress?: (() => void) | undefined;
   readonly children: ReactNode;
   readonly controls?: ReactNode;
   readonly mobile?: boolean;
@@ -119,6 +119,7 @@ export function ConversationPill({ takeover, label, onPress, children, controls,
 }) {
   const { shown, phase } = usePillTakeoverPhase(takeover);
   const taken = phase === "in";
+  const detailsButton = Boolean(onPress) || Boolean(taken && shown?.onOwnerPress);
   const ref = useRef<HTMLDivElement | null>(null);
   usePillMorphWidth(ref, taken ? shown?.key ?? null : null, phase, mobile);
   useLayoutEffect(() => {
@@ -129,9 +130,15 @@ export function ConversationPill({ takeover, label, onPress, children, controls,
   return (
     <div ref={ref} className={`${mobile ? "mobile-conv-pill" : "conversation-pill"} conversation-pill-host${className ? ` ${className}` : ""}`} data-takeover={taken || undefined} data-phase={phase} id={shown?.id} role={shown ? "group" : undefined} aria-label={shown?.label} onKeyDown={taken ? shown?.onKeyDown : undefined}>
       {lead ? <span className="conversation-pill-lead" hidden={taken || undefined}>{lead}</span> : null}
-      <button type="button" className="conversation-pill-details" aria-label={taken ? shown?.ownerLabel : label} onClick={taken ? shown?.onOwnerPress : onPress} inert={(taken && !shown?.onOwnerPress) || undefined}>
-        {children}
-      </button>
+      {detailsButton ? (
+        <button type="button" className="conversation-pill-details" aria-label={taken ? shown?.ownerLabel : label} onClick={taken ? shown?.onOwnerPress : onPress} inert={(taken && !shown?.onOwnerPress) || undefined}>
+          {children}
+        </button>
+      ) : (
+        <span className="conversation-pill-details">
+          {children}
+        </span>
+      )}
       {controls ? <span className="conversation-pill-controls" inert={taken || undefined}>{controls}</span> : null}
       {shown ? <span className={`conversation-pill-takeover is-${phase}`} inert={phase === "out" || undefined}><span key={shown.key} className="conversation-pill-peer">{shown.content}</span></span> : null}
     </div>
