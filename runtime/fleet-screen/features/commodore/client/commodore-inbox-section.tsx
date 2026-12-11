@@ -547,11 +547,22 @@ function useReleasedKey() {
 
 /**
  * `caption` — 대화 중심 화면 머리 pill 안의 30px 원형 단추. 확인 상태에서는 같은 단추 안에 문구가 펼쳐진다.
+ * `composer` — 메인 데스크톱 사령관 입력 캡슐 오른쪽의 원형 단추. 확인 상태에서는 coral 알약으로 펼쳐진다.
  * 기본은 시트 머리의 사각 단추다.
  */
-export function CommodoreClearButton({ t, theaterId, variant = "sheet", onFail, onClear }: { readonly t: T; readonly theaterId: string; readonly variant?: "sheet" | "caption"; readonly onFail: (error: unknown) => void; readonly onClear: () => void }) {
+export function CommodoreClearButton({ t, theaterId, variant = "sheet", onFail, onClear }: { readonly t: T; readonly theaterId: string; readonly variant?: "sheet" | "caption" | "composer"; readonly onFail: (error: unknown) => void; readonly onClear: () => void }) {
   const clear = useClearConfirmation(theaterId, onFail, onClear);
   const key = useReleasedKey();
+  if (variant === "composer") {
+    return <div className="objectives-commodore-clear-wrap is-composer">
+      <CaptionTipHost label={t("commodore.clear.title")}>
+        <button type="button" className={`fc-composer-circle objectives-commodore-composer-action objectives-commodore-clear-composer${clear.armed ? " is-armed" : ""}`} disabled={clear.busy} aria-label={t(clear.armed ? "commodore.clear.confirm" : "commodore.clear.title")} onPointerDown={(event) => { event.stopPropagation(); }} onClick={() => void clear.request()} onKeyDown={key.down} onKeyUp={key.up} onBlur={() => { key.up(); clear.disarm(); }}>
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 10 6-7 6 5-6 7H6zM9 15h6M6 7l6 5" /></svg>
+          {clear.armed ? <span className="objectives-commodore-clear-confirm" role="status">{t("commodore.clear.confirm")}</span> : null}
+        </button>
+      </CaptionTipHost>
+    </div>;
+  }
   if (variant === "caption") {
     return <div className="objectives-commodore-clear-wrap is-caption">
       <CaptionTipHost label={t("commodore.clear.title")}>
@@ -872,6 +883,8 @@ interface CommodoreComposerProps {
    * 지정하면 전역 `registerComposerDraft`를 덮어쓰지 않고, 아바타 톤·`@` 참조 후보는 그대로 `theaterId`를 따른다.
    */
   readonly draftKey?: string;
+  /** 메인 데스크톱 사령관 대화에서만 전송 버튼 왼쪽에 꽂는 보조 동작([기록 지우기] [대화 폭]). */
+  readonly trailingActions?: ReactNode;
 }
 
 /** 터치 기기의 화면 키보드에서는 Enter 가 줄바꿈이다 — 보내기는 원으로 한다. 하드웨어 키보드(정밀 포인터)는 Enter 로 보낸다. */
@@ -888,7 +901,7 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
   const storageKey = draftKey ?? theaterId;
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
   const ct = composerT(commodoreLanguage());
@@ -1100,6 +1113,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         onKeyUp={clearKey.up}
         onBlur={() => { clearKey.up(); clear.disarm(); }}
       />
+      {trailingActions ? <div className="objectives-commodore-composer-actions">{trailingActions}</div> : null}
       {stopMode ? (
         <ComposerSendButton className="is-stop" aria-label={t("commodore.composer.stop")} title={t("commodore.composer.stop")} disabled={stopping || clear.busy || (phone ? !phone.online : false)} onClick={stop}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>

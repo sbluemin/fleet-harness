@@ -9,13 +9,19 @@ import { bindScreenStorageForTest, createFakeScreenSlots } from "../../../core/c
 import { createScreenStorage } from "../../../core/client/src/runtime/screen-storage.js";
 
 const extendObjective = vi.hoisted(() => vi.fn<(objectiveId: string, language: "en" | "ko", context: string) => Promise<void>>());
+const clearCommodore = vi.hoisted(() => vi.fn<(theaterId: string) => Promise<void>>());
 vi.mock("./board.js", async () => ({
   ...(await vi.importActual<typeof import("./board.js")>("./board.js")),
   extendObjective,
 }));
+vi.mock("./commodore-state.js", async () => ({
+  ...(await vi.importActual<typeof import("./commodore-state.js")>("./commodore-state.js")),
+  clearCommodore,
+}));
 
 const { ExtendAction } = await import("./commodore-person-inbox.js");
-const { CommodoreComposer, disposeCommodoreDraft, fillCommodoreComposerDraft } = await import("./commodore-inbox-section.js");
+const { CommodoreClearButton, CommodoreComposer, disposeCommodoreDraft, fillCommodoreComposerDraft } = await import("./commodore-inbox-section.js");
+const { CommodoreChatWidthButton } = await import("./commodore-chat-width.js");
 const { getT: getCommodoreT } = await import("./i18n/index.js");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -184,5 +190,52 @@ describe("CommodoreComposer draftKey isolation", () => {
     expect(menus).toHaveLength(2);
     expect(menus[0]?.id).toBe("commodore-composer-menu-comm-dk-1");
     expect(menus[1]?.id).toBe("commodore-composer-menu-card:obj-1");
+    // trailingActions를 넘기지 않은 컴포저(컴패니언·모바일·인박스·TF·카드 모달)에는 비우기/폭 단추가 붙지 않는다.
+    expect(host.querySelector(".objectives-commodore-composer-actions")).toBeNull();
+  });
+
+  it("places opted-in clear and chat-width controls before send and requires two-step confirmation before clearing", async () => {
+    clearCommodore.mockReset();
+    clearCommodore.mockResolvedValue(undefined);
+    const t = getCommodoreT("ko");
+    const onClear = vi.fn();
+    const onFail = vi.fn();
+    act(() => {
+      root.render(
+        createElement(CommodoreComposer, {
+          t,
+          theaterId: "comm-dk-1",
+          active: true,
+          onFail,
+          onClear,
+          sender: vi.fn(async () => undefined),
+          trailingActions: createElement(
+            "span",
+            { style: { display: "contents" } },
+            createElement(CommodoreClearButton, { t, theaterId: "comm-dk-1", variant: "composer", onFail, onClear }),
+            createElement(CommodoreChatWidthButton, { t, variant: "composer" }),
+          ),
+        }),
+      );
+    });
+
+    const capsule = host.querySelector<HTMLElement>(".fc-composer-capsule")!;
+    const buttons = [...capsule.querySelectorAll<HTMLButtonElement>("button")];
+    const clearBtn = capsule.querySelector<HTMLButtonElement>(".objectives-commodore-clear-composer")!;
+    const widthBtn = capsule.querySelector<HTMLButtonElement>(".commodore-chat-width")!;
+    const sendBtn = capsule.querySelector<HTMLButtonElement>(".fc-composer-send")!;
+    expect(buttons.indexOf(clearBtn)).toBeLessThan(buttons.indexOf(widthBtn));
+    expect(buttons.indexOf(widthBtn)).toBeLessThan(buttons.indexOf(sendBtn));
+
+    // 1단계 클릭은 is-armed 확인 문구만 세우고 파괴 호출을 막는다.
+    await act(async () => { clearBtn.click(); });
+    expect(clearBtn.classList.contains("is-armed")).toBe(true);
+    expect(clearBtn.querySelector('[role="status"]')?.textContent).toBe(t("commodore.clear.confirm"));
+    expect(clearCommodore).not.toHaveBeenCalled();
+
+    // 2단계 클릭에서 비로소 clearCommodore를 호출한다.
+    await act(async () => { clearBtn.click(); });
+    expect(clearCommodore).toHaveBeenCalledExactlyOnceWith("comm-dk-1");
+    expect(clearBtn.classList.contains("is-armed")).toBe(false);
   });
 });

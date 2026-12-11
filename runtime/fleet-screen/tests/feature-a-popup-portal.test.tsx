@@ -215,6 +215,7 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
     cleanups.push(bindActiveServerForTest(store));
     cleanups.push(() => closeConversationSurface("test-profile-surface", store));
 
+    const onMemberPress = vi.fn();
     function SurfaceStageHarness() {
       const baseRegistry = useFeatureRegistry();
       const customRegistry = {
@@ -225,6 +226,12 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
             id: "test-profile-surface",
             title: () => "Test Commodore",
             avatar: () => ({ key: "commodore:test-1", role: "commodore" as const, label: "Test Commodore" }),
+            avatarHeader: () => ({
+              lead: { key: "commodore:test-1", role: "commodore" as const, label: "Test Commodore", tooltip: "Commander" },
+              members: [
+                { id: "m-1", name: "Scout", avatarKey: "objective:m-1", state: "idle" as const, onPress: onMemberPress },
+              ],
+            }),
             rename: () => () => {},
             render: () => <div data-test-surface-body="">body</div>,
           },
@@ -309,5 +316,17 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
     act(() => { host.getController().dismissAllLayers(); });
     expect(host.popupHost.querySelector(".avatar-editor-popover")).toBeNull();
     expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
+
+    // 5) Clicking the lead avatar toggles profile popover, and clicking a member avatar dismisses it and runs member action
+    const leadAvatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".conversation-avatar-item.is-lead");
+    const memberAvatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".conversation-avatar-item.is-member");
+    expect(leadAvatarBtn).not.toBeNull();
+    expect(memberAvatarBtn).not.toBeNull();
+    expect(memberAvatarBtn!.querySelector(".conversation-avatar-tip")?.textContent).toBe("Scout");
+    act(() => { leadAvatarBtn!.click(); });
+    expect(host.popupHost.querySelector(".conversation-profile-popover")).not.toBeNull();
+    act(() => { memberAvatarBtn!.click(); });
+    expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
+    expect(onMemberPress).toHaveBeenCalledTimes(1);
   });
 });

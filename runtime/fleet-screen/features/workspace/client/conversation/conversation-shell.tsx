@@ -54,7 +54,9 @@ import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
 import { openObjectivePopup } from "../../../objectives/client/objectives-panel.js";
+import { openLedger } from "../../../execution/client/agent/chat/group/install.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
+import { buildObjectiveHeaderMembers, ConversationAvatarHeader } from "./conversation-avatar-header.js";
 import { publishConversationClusters, publishConversationStandIn, publishConversationSubject, useConversationBodyRenderer, useConversationObjectiveRename, useConversationStandIn, useConversationStandInComposer } from "./conversation-slots.js";
 import { ConversationPill, ConversationPillContext, PILL_MORPHING_CLASS, useConversationPillHost } from "./pill-takeover.js";
 import { useInlineRename } from "../../../../core/client/src/integration/use-inline-rename.js";
@@ -1010,7 +1012,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       observedRow?.style.removeProperty("--conversation-tools-space");
       observedRow?.removeAttribute("data-clip");
       observedRow?.removeAttribute("data-left-relax");
-      const pill = observedRow?.querySelector<HTMLElement>(":scope > .conversation-pill");
+      const pill = observedRow?.querySelector<HTMLElement>(":scope > .conversation-pill, :scope > .conversation-avatar-header > .conversation-pill");
       pill?.removeAttribute("data-compact");
       for (const text of pill?.querySelectorAll<HTMLElement>(".conversation-pill-title, .conversation-pill-sub") ?? []) text.style.minWidth = "";
     };
@@ -1066,7 +1068,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       if (row === null || !row.contains(tools)) return;
       mutation?.observe(row, contentChanges);
       // pill 폭을 옮기는 중(pill-takeover)에는 붙든 일시 폭 때문에 안이 넘쳐 보인다 — 재판정을 멈추고, 끝나면(클래스 변화) 한 번 잰다.
-      if (row.querySelector(`:scope > .conversation-pill.${PILL_MORPHING_CLASS}`) !== null) return;
+      if (row.querySelector(`:scope > .conversation-pill.${PILL_MORPHING_CLASS}, :scope > .conversation-avatar-header > .conversation-pill.${PILL_MORPHING_CLASS}`) !== null) return;
       // 이 줄에 세 몫을 예약하고, 머리 줄의 여백은 CSS 를 따른다. 값에 CSS 변수(--conversation-caption-reserve 등)를 그대로 실어 두어, 변수만 바뀌어도
       // 여백이 다시 계산되고 줄의 내용 상자가 바뀌어 이 측정도 다시 돈다(ResizeObserver).
       // - quota-space: 오른쪽 끝 지구본 몫(지구본 폭 + 틈 + 오른쪽 여백 + Windows 캡션 몫). 분할이 닫혀 줄이 맨 위 줄 끝까지 뻗을 때만 비운다.
@@ -1090,14 +1092,18 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
         resize.observe(row, { box: "content-box" });
         // 테두리 상자로 본다 — 내용 상자만 보면 안쪽 여백·테두리만 바뀐 요소의 폭 변화를 놓친다.
         for (const child of row.children) resize.observe(child, { box: "border-box" });
-        const titleElement = row.querySelector(":scope > .conversation-pill .conversation-pill-title");
+        const titleElement = row.querySelector(":scope > .conversation-pill .conversation-pill-title, :scope > .conversation-avatar-header .conversation-pill-title");
         if (titleElement !== null) resize.observe(titleElement);
+        const avatarStage = row.querySelector(":scope > .conversation-avatar-header > .conversation-avatar-stage");
+        if (avatarStage !== null) resize.observe(avatarStage, { box: "border-box" });
       }
       // 줄이 모자랄 때 줄어드는 순서 — 부제는 SUB_FLOOR 까지, 도구는 「⋯」로, 이름은 TITLE_FLOOR 까지 줄인다.
       // (주소줄이 서 있으면 그 앞에서 주소창 120px → 캡처·주석·세션·뷰포트 「⋯」 순으로 먼저 줄어든다 — 주소줄 쪽 규칙.)
       // 그래도 모자라면 이름의 하한을 풀어 남은 자리에 말줄임하고, TITLE_COMPACT_MIN 조차 남지 않을 때만 표식으로 접는다.
       // 도구가 남아 있는 동안 이름은 원래 폭에 묶고, pill 내용이 상자 밖으로 흐르면 도구를 더 걷는다(fits).
-      const pill = row.querySelector<HTMLElement>(":scope > .conversation-pill");
+      const headerHost = row.querySelector<HTMLElement>(":scope > .conversation-avatar-header, :scope > .conversation-pill");
+      const isAvatarHeader = headerHost?.classList.contains("conversation-avatar-header") === true;
+      const pill = headerHost === null ? null : isAvatarHeader ? headerHost.querySelector<HTMLElement>(":scope > .conversation-pill") : headerHost;
       pill?.removeAttribute("data-compact");
       const title = pill?.querySelector<HTMLElement>(".conversation-pill-title") ?? null;
       const textWidth = (element: HTMLElement) => {
@@ -1138,7 +1144,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
           if (!fits(row, pill, title, true)) title.style.minWidth = "0px";
         }
         // 말줄임한 이름이 읽을 수 없을 만큼 좁아질 때만 표식(아바타)으로 접는다. 표식이 없으면 유일한 단서인 이름은 남긴다.
-        if (pill !== null && title !== null && title.getBoundingClientRect().width + 0.01 < Math.min(TITLE_COMPACT_MIN, titleNatural)
+        if (!isAvatarHeader && pill !== null && title !== null && title.getBoundingClientRect().width + 0.01 < Math.min(TITLE_COMPACT_MIN, titleNatural)
           && pill.querySelector(".conversation-pill-details > .conversation-pill-mark, .conversation-pill-details > .conversation-pill-surface-mark") !== null) pill.dataset.compact = "true";
         // 극단(예약 폭이 큰 좁은 줄) — 아바타만 남고도 들어가지 않으면 「⋯」(걷은 도구·컨텍스트의 메뉴)까지 접는다. 그래도 안 되면 칩 묶음을
         // 지구본·주소줄 몫 앞에서 자른다(겹침보다 잘림이 낫다).
@@ -1244,17 +1250,20 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
     const anchor = anchorRef.current;
     if (!popover || !anchor) return;
     const place = () => {
-      pillHostRef.current = anchor.querySelector<HTMLElement>(".conversation-pill-host");
+      const hostEl = anchor.querySelector<HTMLElement>(".conversation-avatar-header, .conversation-pill-host");
+      pillHostRef.current = hostEl;
       const area = getConsoleAreaRect();
       const origin = getFixedOrigin(popover);
       const rowRect = anchor.getBoundingClientRect();
+      const hostRect = hostEl?.getBoundingClientRect();
+      const anchorBottom = hostRect && hostRect.bottom > 0 ? Math.max(rowRect.bottom, hostRect.bottom) : rowRect.bottom;
       const maxWidth = Math.max(160, Math.min(320, rowRect.width > 0 ? rowRect.width - 32 : 320, area.width - 16));
       popover.style.width = `${Math.round(maxWidth)}px`;
       const width = popover.getBoundingClientRect().width || maxWidth;
-      const centered = rowRect.left + (rowRect.width - width) / 2;
-      const left = Math.max(area.left + 8, Math.min(centered, area.right - 8 - width));
+      const anchorCenter = hostRect && hostRect.width > 0 ? hostRect.left + hostRect.width / 2 : rowRect.left + rowRect.width / 2;
+      const left = Math.max(area.left + 8, Math.min(anchorCenter - width / 2, area.right - 8 - width));
       popover.style.left = `${Math.round(left - origin.x)}px`;
-      popover.style.top = `${Math.round(rowRect.bottom + 4 - origin.y)}px`;
+      popover.style.top = `${Math.round(anchorBottom + 6 - origin.y)}px`;
     };
     place();
     const unsubResize = subscribeConsoleAreaResize(place);
@@ -1275,7 +1284,7 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
     onDismiss: (reason, event) => {
       if (reason === "outside") {
         const target = event?.target instanceof Element ? event.target : null;
-        if (target?.closest(".conversation-pill-host, .avatar-editor-popover, [data-conversation-profile-keep]")) return;
+        if (target?.closest(".conversation-pill-host, .conversation-avatar-item.is-lead, .avatar-editor-popover, [data-conversation-profile-keep]")) return;
       }
       onClose();
       if (reason === "escape") {
@@ -1365,6 +1374,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const hasActions = actions !== null && actions !== false;
   const toolbarTail = descriptor.toolbarTail?.(context) ?? null;
   const avatar = descriptor.avatar?.(context) ?? null;
+  const avatarHeader = descriptor.avatarHeader?.(context) ?? null;
   const rename = descriptor.rename?.(context) ?? null;
   const profileAvailable = avatar !== null || rename !== null;
   const [profileOpen, setProfileOpen] = useState(false);
@@ -1399,24 +1409,46 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const pillRowRef = useRef<HTMLDivElement | null>(null);
   const railScope = useMemo<ContextRailScope>(() => ({ kind: "surface", surfaceId: descriptor.id, params: selection.params }), [descriptor.id, selection.params]);
   const sidePanel = !suppressContextRail && descriptor.sidePanel ? descriptor.sidePanel(context) : null;
+  const surfaceHeaderConfig = avatarHeader === null ? null : {
+    ...avatarHeader,
+    members: avatarHeader.members?.map((member) => ({
+      ...member,
+      ariaLabel: member.ariaLabel ?? t("conversation.pill.memberCrewAria", { name: member.name }),
+      onPress: member.onPress ? () => { closeProfile(); member.onPress?.(); } : undefined,
+    })),
+  };
+  const headerLeadChip = chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
+  const pillLabel = profileAvailable ? t("conversation.pill.profileAria", { title }) : title;
   return (
     <>
-    <div className="conversation-column">
+    <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
-        <ConversationPill
-          takeover={pill.takeover}
-          onPress={handlePillPress}
-          label={profileAvailable ? t("conversation.pill.profileAria", { title }) : title}
-          lead={chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />}
-          controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}
-        >
-            {avatar
-              ? <KeyedAvatar avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={20} label={avatar.label} decorative className="conversation-pill-mark" />
-              : descriptor.mark ? <span className="conversation-pill-surface-mark" aria-hidden="true">{descriptor.mark()}</span> : null}
-            <span className="conversation-pill-title">{title}</span>
-            {subtitle ? <span className="conversation-pill-sub">· {subtitle}</span> : null}
-        </ConversationPill>
+        {surfaceHeaderConfig ? (
+          <ConversationAvatarHeader
+            config={surfaceHeaderConfig}
+            title={title}
+            label={pillLabel}
+            groupAriaLabel={t("conversation.pill.avatarGroupAria", { title })}
+            takeover={pill.takeover}
+            leadChip={headerLeadChip}
+            onPress={handlePillPress}
+          />
+        ) : (
+          <ConversationPill
+            takeover={pill.takeover}
+            onPress={handlePillPress}
+            label={pillLabel}
+            lead={headerLeadChip}
+            controls={hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}
+          >
+              {avatar
+                ? <KeyedAvatar avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} size={20} label={avatar.label} decorative className="conversation-pill-mark" />
+                : descriptor.mark ? <span className="conversation-pill-surface-mark" aria-hidden="true">{descriptor.mark()}</span> : null}
+              <span className="conversation-pill-title">{title}</span>
+              {subtitle ? <span className="conversation-pill-sub">· {subtitle}</span> : null}
+          </ConversationPill>
+        )}
         {tools(null, toolbarTail)}
       </div>
       {profileOpen && profileAvailable ? (
@@ -1603,20 +1635,69 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   // 사령관 묶음의 지휘관이면 칩이 「사령관 ⇄ 목표」로 선다 — 사령관 쪽은 사령관 대화로 돌아가고, 목표 쪽은 이 목표의 프로필 팝오버를 여닫는다.
   const chipCommodoreId = commanderOwnerOf(clusterIndex.clusters, objectiveRecord.id);
   const pillRowRef = useRef<HTMLDivElement | null>(null);
+  const bodyOwnerLabel = bodyOwner !== objectiveRecord
+    ? (clusterRoot?.cluster.conversation?.members.find((member) => member.objectiveId === bodyOwner.id)?.name
+      ?? clusterRoot?.formation.byObjectiveId.get(bodyOwner.id)?.member.name
+      ?? bodyOwner.title)
+    : null;
+  const headerLeadChip = chipCommodoreId === null
+    ? undefined
+    : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
+  const clusterHeaderConfig = isObjectiveCluster ? {
+    lead: {
+      key: objectiveRecordAvatarKey(objectiveRecord.id),
+      role: objectiveRecordAvatarRole(objectiveRecord),
+      label: objectiveRecord.title,
+      state: objectiveMongleState,
+      activityObjectiveId: objectiveRecord.id,
+      tooltip: t("chrome.objectiveRecordSearch.roleCommander"),
+    },
+    members: buildObjectiveHeaderMembers({
+      rootId: objectiveRecord.id,
+      cluster: cluster ?? clusterRoot?.cluster ?? null,
+      nested,
+      state,
+      clusters: clusterIndex.clusters,
+      activeMemberId: bodyOwner !== objectiveRecord ? bodyOwner.id : null,
+      formatLedgerAria: (name) => t("conversation.pill.memberLedgerAria", { name }),
+      formatCrewAria: (name) => t("conversation.pill.memberCrewAria", { name }),
+      onSelectMember: (member) => {
+        closeProfile();
+        if (member.hasSession) {
+          openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
+        } else {
+          openObjectivePopup(objectiveRecord.id, "crew");
+        }
+      },
+    }),
+  } : null;
 
   return (
-    <div className="conversation-column">
+    <div className={`conversation-column${isObjectiveCluster ? " has-avatar-header" : ""}`}>
       <div className="conversation-pill-row" ref={pillRowRef}>
         {showBoardReturn ? <ConversationBoardReturnChip /> : null}
-        <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
-          lead={chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />}>
-            <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
-            <span className="conversation-pill-title">{objectiveRecord.title}</span>
-            {bodyOwner !== objectiveRecord ? <span className="conversation-pill-sub">› {clusterRoot?.cluster.conversation?.members.find((member) => member.objectiveId === bodyOwner.id)?.name ?? clusterRoot?.formation.byObjectiveId.get(bodyOwner.id)?.member.name ?? bodyOwner.title}</span> : null}
-            {memberCount > 0 ? (
-              <span className="conversation-pill-sub">· {t(memberCount === 1 ? "conversation.pill.members_one" : "conversation.pill.members_other", { count: memberCount })}</span>
-            ) : null}
-        </ConversationPill>
+        {clusterHeaderConfig ? (
+          <ConversationAvatarHeader
+            config={clusterHeaderConfig}
+            title={objectiveRecord.title}
+            subtitle={bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
+            label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
+            groupAriaLabel={t("conversation.pill.avatarGroupAria", { title: objectiveRecord.title })}
+            takeover={pill.takeover}
+            leadChip={headerLeadChip}
+            onPress={handlePillPress}
+          />
+        ) : (
+          <ConversationPill takeover={pill.takeover} onPress={handlePillPress} label={t("conversation.pill.profileAria", { title: objectiveRecord.title })}
+            lead={headerLeadChip}>
+              <ObjectiveAvatar objectiveRecord={objectiveRecord} state={objectiveMongleState} size={20} label={objectiveRecord.title} decorative className="conversation-pill-mark" />
+              <span className="conversation-pill-title">{objectiveRecord.title}</span>
+              {bodyOwnerLabel ? <span className="conversation-pill-sub">› {bodyOwnerLabel}</span> : null}
+              {memberCount > 0 ? (
+                <span className="conversation-pill-sub">· {t(memberCount === 1 ? "conversation.pill.members_one" : "conversation.pill.members_other", { count: memberCount })}</span>
+              ) : null}
+          </ConversationPill>
+        )}
         {/* 사용 표식·시선 말풍선은 pill 바로 뒤의 면 없는 선반에 남긴다. Objective 메뉴는 사이드바 우클릭이 맡는다. */}
         <span className="conversation-caption-shelf"><ObjectiveCaptionContributions objectiveRecord={bodyOwner} language={language} surface="caption" />{shelf}</span>
         {tools(toolsLead)}

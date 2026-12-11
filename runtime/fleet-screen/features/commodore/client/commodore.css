@@ -665,6 +665,90 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
   background: var(--coral-glow);
   color: var(--coral-ink);
 }
+/* 메인 데스크톱 사령관 입력 캡슐 오른쪽 보조 단추([기록 지우기] [대화 폭]) — 전송 단추 왼쪽에 붙는다. */
+.objectives-commodore-composer-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.objectives-commodore-composer-actions .fleet-caption-tip {
+  top: auto;
+  bottom: calc(100% + 8px);
+  right: 0;
+}
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-composer-action {
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+}
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-composer-action svg {
+  width: 16px;
+  height: 16px;
+}
+@media (hover: hover) {
+  .fc-composer-capsule .fc-composer-circle.objectives-commodore-composer-action:hover:not(:disabled) {
+    background: var(--control-rest-hover);
+    color: var(--text-primary);
+  }
+}
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-composer-action:focus-visible {
+  background: var(--control-rest-hover);
+  color: var(--text-primary);
+  box-shadow: var(--focus-face);
+}
+.objectives-commodore-clear-wrap.is-composer {
+  position: relative;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 0;
+}
+.objectives-commodore-clear-wrap.is-composer > .fleet-caption-slot {
+  min-width: 0;
+  max-width: 100%;
+}
+.objectives-commodore-clear-wrap.is-composer:has(.is-armed) .fleet-caption-tip {
+  opacity: 0;
+  transition-delay: 0s;
+}
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-clear-composer.is-armed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  max-width: min(360px, 52cqi);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--coral-glow);
+  color: var(--coral-ink);
+}
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-clear-composer.is-armed svg {
+  flex: none;
+}
+.objectives-commodore-clear-wrap.is-composer .objectives-commodore-clear-confirm {
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .fc-composer-capsule .fc-composer-circle.objectives-commodore-clear-composer.is-armed:hover:not(:disabled) {
+    background: color-mix(in oklch, var(--coral) 18%, transparent);
+    color: var(--coral-ink);
+  }
+}
+.fc-composer-capsule .fc-composer-circle.objectives-commodore-clear-composer.is-armed:focus-visible {
+  background: color-mix(in oklch, var(--coral) 18%, transparent);
+  color: var(--coral-ink);
+  box-shadow: var(--focus-face);
+}
 .objectives-commodore-conversation-back {
   display: block;
   margin: 0 auto;

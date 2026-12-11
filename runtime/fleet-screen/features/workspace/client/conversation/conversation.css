@@ -280,12 +280,20 @@
 }
 
 .conversation-column {
+  --conversation-overlay-top: var(--conversation-top-row);
   position: relative;
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* 아바타 헤더를 쓰는 대화 열(사령관 메인·지휘관 목표·시작 전/완료 목표) — 전역 --conversation-top-row(52px)는 유지하고
+   열 로컬 오버레이 여백만 늘려 첫 메시지·재시도·원장·지도가 아바타 헤더와 겹치지 않게 한다. */
+.conversation-column.has-avatar-header {
+  --conversation-avatar-overlay-top: 82px;
+  --conversation-overlay-top: var(--conversation-avatar-overlay-top);
 }
 
 .conversation-stage-view {
@@ -363,6 +371,187 @@
   pointer-events: none;
 }
 
+.conversation-column.has-avatar-header::before {
+  height: calc(var(--conversation-top-fade) + 20px);
+}
+
+.conversation-column.has-avatar-header > .conversation-pill-row {
+  align-items: flex-start;
+  overflow: visible;
+}
+
+.conversation-column.has-avatar-header > .conversation-pill-row > :is(.conversation-board-return-chip, .conversation-caption-shelf, .conversation-pill-tools-anchor) {
+  align-self: center;
+}
+
+/* 데스크톱·브라우저 낮은 아바타 헤더 — 모바일 초상 헤더(.mobile-portrait-*)와 같은 시각 어휘:
+   독립 아바타가 위로 서고 아래 둥근 이름 알약이 아바타 밑과 살짝 겹쳐 선다. */
+.conversation-avatar-header {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(620px, 100%);
+  padding-top: 2px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.conversation-avatar-stage {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  height: 48px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.conversation-avatar-header.has-members .conversation-avatar-item.is-lead {
+  margin-right: 4px;
+}
+
+.conversation-avatar-header.is-dense .conversation-avatar-stage {
+  gap: 0;
+}
+
+.conversation-avatar-header.is-dense .conversation-avatar-item.is-member + .conversation-avatar-item.is-member {
+  margin-left: -4px;
+}
+
+.conversation-avatar-item {
+  position: relative;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  overflow: visible;
+  transition: transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast) var(--ease-glide);
+}
+
+.conversation-avatar-item.is-lead {
+  width: 48px;
+  height: 48px;
+}
+
+.conversation-avatar-item.is-member {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 2px;
+}
+
+.conversation-avatar-item.is-member.is-active {
+  box-shadow: 0 0 0 2px var(--conversation-surface), 0 0 0 3.5px var(--brass);
+}
+
+.conversation-avatar-item:is(:hover, :focus-visible) {
+  z-index: 10;
+  transform: translateY(-2px) scale(1.06);
+}
+
+.conversation-avatar-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--conversation-surface), 0 0 0 4px var(--brass);
+}
+
+.conversation-avatar-figure {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.conversation-avatar-figure > .mongle-avatar {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 개별 이름 툴팁 — 상단 창 경계에 잘리지 않게 아바타 아래로 띄우고, overflow: visible로 클리핑을 막는다. */
+.conversation-avatar-tip {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  z-index: 20;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) translateY(-2px);
+  transition: opacity var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-glide);
+}
+
+.conversation-avatar-item:is(:hover, :focus-visible) > .conversation-avatar-tip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.conversation-pill.conversation-avatar-pill {
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  margin-top: -8px;
+  padding: 0 14px;
+  pointer-events: auto;
+}
+
+.conversation-pill.conversation-avatar-pill:not(:has(.conversation-pill-controls button)) {
+  padding-right: 14px;
+}
+
+.conversation-pill.conversation-avatar-pill:has(> .conversation-pill-lead:not([hidden])) {
+  padding-left: 6px;
+}
+
+.conversation-pill.conversation-avatar-pill :is(.conversation-pill-details, .conversation-pill-commodore-part) {
+  min-height: 28px;
+}
+
+.conversation-avatar-header:has(.conversation-avatar-item.is-lead:is(:hover, :focus-visible)) .conversation-avatar-pill {
+  border-color: color-mix(in oklch, var(--brass) 45%, var(--surface-rim-strong));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-avatar-item,
+  .conversation-avatar-tip {
+    transition: none;
+  }
+  .conversation-avatar-item:is(:hover, :focus-visible) {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .conversation-avatar-item:focus-visible {
+    outline: 2px solid Highlight;
+    box-shadow: none;
+  }
+  .conversation-avatar-tip {
+    border: 1px solid CanvasText;
+  }
+}
+
 .conversation-pill {
   display: inline-flex;
   align-items: center;
@@ -402,6 +591,10 @@
   --surface-glass-strong: var(--surface-round-control);
   --surface-rim-strong: color-mix(in srgb, var(--ink-pearl) 8%, var(--surface-round-control));
   backdrop-filter: none;
+}
+
+:root[data-theme="light"] .conversation-pill.conversation-avatar-pill {
+  height: 30px;
 }
 
 /* 보드에서 진입한 대화 상단 '← 목표 보드' 복귀 칩 — pill 바로 앞에 서서 기존 보드 상태로 1클릭 복귀한다. */
@@ -844,7 +1037,6 @@ html[data-window-drag="true"] .conversation-profile-popover {
    채팅처럼 창 맨 위까지 차고, 위쪽 줄은 맨 위 그라디언트(.conversation-column::before) 밑으로 흐른다. 모르는 본문(원장 틀 등)은
    본문째 맨 위 줄 아래에서 시작한다 — 무엇이 떠 있는 줄에 가려지지 않게. */
 .conversation-body {
-  --conversation-overlay-top: var(--conversation-top-row);
   position: relative;
   flex: 1;
   min-height: 0;
@@ -855,8 +1047,17 @@ html[data-window-drag="true"] .conversation-profile-popover {
   background: var(--conversation-surface);
 }
 
-.conversation-body:not(:has(.group-chat-log, .agent-chat.is-conversation .agent-chat-log, .objectives-commodore-conversation)) {
-  padding-top: var(--conversation-top-row);
+.conversation-body:not(:has(.group-chat-log, .agent-chat.is-conversation .agent-chat-log, .objectives-commodore-conversation, .objectives-fresh-conversation, .group-ledger)) {
+  padding-top: var(--conversation-overlay-top);
+}
+
+.conversation-body > .group-ledger {
+  padding-top: var(--conversation-overlay-top);
+  box-sizing: border-box;
+}
+
+.conversation-body > .group-ledger .group-ledger-body {
+  --conversation-overlay-top: 0px;
 }
 
 /* 1:1 채팅(실행 기능의 채팅 본문) — 같은 바탕 위에 놓이고, 로그만 투명 맨 위 줄 몫을 비운다. */
@@ -1923,6 +2124,8 @@ html[data-window-drag="true"] .console-shell.is-objective-records-view .conversa
 }
 
 html[data-window-drag="true"] .console-shell.is-objective-records-view .conversation-pill-tools,
+html[data-window-drag="true"] .console-shell.is-objective-records-view .conversation-avatar-pill,
+html[data-window-drag="true"] .console-shell.is-objective-records-view .conversation-avatar-item,
 html[data-window-drag="true"] .console-shell.is-objective-records-view .command-board-shell-pill,
 html[data-window-drag="true"] .console-shell.is-objective-records-view .command-board-controls,
 html[data-window-drag="true"] .console-shell.is-objective-records-view .conversation-stage-view :is(button, a, input, select, textarea, [role="button"], [role="tab"], [role="menu"], [role="switch"], [tabindex]),
