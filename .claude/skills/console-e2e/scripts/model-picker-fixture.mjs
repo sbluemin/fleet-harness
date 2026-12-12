@@ -9,7 +9,6 @@
  * The groups come from the product catalog via buildModelRoster — host source,
  * loaded through the worktree's tsx, not a product change. @fleet-console/ai-gateway is
  * redirected to its src, so a stale built dist cannot supply an old model list.
- * Muse Code is marked signed_out only so an omitted status is not treated as unknown and kept visible.
  * The generated wrapper still forwards every roster request to the real host and
  * appends only missing fixture groups.
  *
@@ -80,7 +79,7 @@ function catalogGroups(root) {
     import { register } from 'node:module';
     register(${JSON.stringify(hookUrl)});
     const { buildModelRoster } = await import(${JSON.stringify(pathToFileURL(rosterFile).href)});
-    const statuses = { claude: 'ok', codex: 'ok', xai: 'ok', 'muse-code': 'signed_out' };
+    const statuses = { claude: 'ok', codex: 'ok', xai: 'ok' };
     const want = new Set(${JSON.stringify(SYNTHETIC_IDS)});
     const pick = (target) => buildModelRoster(target, statuses).filter((group) => want.has(group.id));
     process.stdout.write(JSON.stringify({ launch: pick('launch'), agent: pick('agent') }));

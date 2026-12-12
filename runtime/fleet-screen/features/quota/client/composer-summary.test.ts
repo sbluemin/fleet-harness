@@ -64,7 +64,6 @@ function makeQuotaData(overrides: Partial<Record<ProviderId, ProviderDto>> = {})
       windows: [{ id: "session", usedPercent: 98 }],
       fetchedAt: 1_000,
     },
-    "muse-code": { status: "not_connected" },
     gemini: { status: "signed_out" },
     antigravity: { status: "not_connected" },
     ...overrides,
@@ -224,11 +223,10 @@ describe("rail quota ring percent and reorder contracts", () => {
       "anthropic",
       "codex",
       "xai",
-      "muse-code",
       "gemini",
       "antigravity",
     ];
-    // Hidden: anthropic (1), muse-code (4), antigravity (6)
+    // Hidden: anthropic (1), antigravity (5)
     const visible: readonly ProviderId[] = ["claude", "codex", "xai", "gemini"];
 
     // Forward move: claude (visible 0) -> visible 2 (after xai)
@@ -238,7 +236,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "anthropic",
       "xai",
       "claude",
-      "muse-code",
       "gemini",
       "antigravity",
     ]);
@@ -250,7 +247,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "anthropic",
       "claude",
       "codex",
-      "muse-code",
       "xai",
       "antigravity",
     ]);
@@ -261,7 +257,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "anthropic",
       "xai",
       "gemini",
-      "muse-code",
       "claude",
       "antigravity",
     ]);
@@ -331,7 +326,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "anthropic",
       "codex",
       "xai",
-      "muse-code",
       "gemini",
       "antigravity",
     ];
@@ -359,14 +353,13 @@ describe("rail quota ring percent and reorder contracts", () => {
     });
     await flushMicrotasks();
 
-    // Persisted order preserves hidden providers (anthropic@1, muse-code@4, antigravity@6)
+    // Persisted order preserves hidden providers (anthropic@1, antigravity@5)
     expect(writes).toHaveLength(1);
     expect(writes[0]?.providerOrder).toEqual([
       "codex",
       "anthropic",
       "xai",
       "claude",
-      "muse-code",
       "gemini",
       "antigravity",
     ]);
@@ -384,7 +377,6 @@ describe("rail quota ring percent and reorder contracts", () => {
       "anthropic",
       "codex",
       "xai",
-      "muse-code",
       "gemini",
       "antigravity",
     ];

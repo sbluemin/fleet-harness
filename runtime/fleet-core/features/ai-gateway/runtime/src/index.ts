@@ -35,7 +35,6 @@ export * from "./upstream/anthropic/quota.js";
 export * from "./upstream/anthropic/credentials.js";
 export * from "./upstream/codex/quota.js";
 export * from "./upstream/xai/index.js";
-export * from "./upstream/muse-code/index.js";
 export * from "./upstream/anthropic/index.js";
 export * from "./upstream/gemini/index.js";
 export * from "./quota/anthropic-usage.js";

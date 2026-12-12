@@ -21,7 +21,7 @@ export interface AiGatewaySettings {
   readonly providerPriority?: readonly AiGatewayProviderId[];
 }
 
-export type AiGatewayProviderId = "anthropic" | "codex" | "xai" | "claude" | "muse-code" | "gemini" | "antigravity";
+export type AiGatewayProviderId = "anthropic" | "codex" | "xai" | "claude" | "gemini" | "antigravity";
 
 /** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
 export type CompactCeiling = "early" | "late" | number;

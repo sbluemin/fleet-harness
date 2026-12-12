@@ -17,6 +17,7 @@ import {
 } from "@fleet-console/infra";
 
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
+import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { DEFAULT_EXPERIMENT_SETTINGS, isExperimentEffort, isExperimentModelId, resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { isShortcutBindingsInput, sanitizeShortcutBindings, type ShortcutBindings } from "@fleet-console/protocol/features/settings/shared/shortcuts";
 import { COMPANION_APPEARANCE_INVALIDATED_HEADER, DEFAULT_AVATAR_FUZZ, sanitizeAvatarFuzz } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -896,8 +897,7 @@ export function createSettingsDocumentRouter(deps: SettingsDocumentRouteDeps): (
     if (key === null) return false;
     if (req.method === "GET") {
       const data = deps.consoleSettingsStore.load();
-      const value = data[key] ?? null;
-      deps.writeJson(res, 200, { value });
+      deps.writeJson(res, 200, { value: projectQuotaSettingsDocument(data[key]) });
       return true;
     }
     if (req.method === "PUT") {
@@ -923,7 +923,7 @@ export function createSettingsDocumentRouter(deps: SettingsDocumentRouteDeps): (
         version: 1,
         [key]: body,
       }));
-      deps.writeJson(res, 200, { value: updated[key] ?? null });
+      deps.writeJson(res, 200, { value: projectQuotaSettingsDocument(updated[key]) });
       return true;
     }
     deps.writeJson(res, 405, { error: "Method not allowed" });
@@ -931,6 +931,22 @@ export function createSettingsDocumentRouter(deps: SettingsDocumentRouteDeps): (
   };
 }
 
+
+function projectQuotaSettingsDocument(value: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  if (!value) return null;
+  const toolbarProviders = Array.isArray(value.toolbarProviders)
+    ? value.toolbarProviders.filter((entry) => isProviderId(entry))
+    : undefined;
+  const providerOrder = Array.isArray(value.providerOrder)
+    ? value.providerOrder.filter((entry) => isProviderId(entry))
+    : undefined;
+  if (toolbarProviders === undefined && providerOrder === undefined) return value;
+  return {
+    ...value,
+    ...(toolbarProviders !== undefined ? { toolbarProviders } : {}),
+    ...(providerOrder !== undefined ? { providerOrder } : {}),
+  };
+}
 
 function isSettingsDocumentJsonRequest(req: http.IncomingMessage): boolean {
   const contentType = req.headers["content-type"];

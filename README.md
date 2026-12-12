@@ -47,7 +47,7 @@ Most agent tools trap you in one chat tab per task. **Fleet** turns your machine
 | **The World & Desktop Companion** | Explore your fleet in an opt-in 3D snow-covered village (**The World**) with a War Room, Roundtable meetings, and 3D Git worktree flags—or keep Commodores right on your macOS/Windows desktop via **Desktop Companion** (`Alt+Shift+M`). |
 | **Neural Map** | Inspect and search each Commodore's persistent memory graph, jump straight to source objective conversations, filter entries due for review, and consolidate memories while keeping your own words protected. |
 | **Shared Browser & Computer Use** | Share space-isolated **Fleet Browser** tabs with live chat previews and guarded batches, and run **multi-agent Computer Use** concurrently across native macOS and Windows apps in the background without moving your pointer. |
-| **Dual Runtime & Model Gateway** | Run natively on **Claude Agent SDK** (Claude Code CLI) **and** **Antigravity (`agy` CLI)**—Antigravity chats need no Claude Code CLI—and route across Codex, Gemini, Grok (xAI), Muse Code, Anthropic API, and Claude with quota-aware selection. |
+| **Dual Runtime & Model Gateway** | Run natively on **Claude Agent SDK** (Claude Code CLI) **and** **Antigravity (`agy` CLI)**—Antigravity chats need no Claude Code CLI—and route across Codex, Gemini, Grok (xAI), Anthropic API, and Claude with quota-aware selection. |
 
 ### Command Architecture
 
@@ -60,7 +60,7 @@ Commodores (Standing Coordinators · Theaters · Neural Map · Routines · Plugi
   └── Objectives ──────────► Commander (Mission Graph Dock · Vertical Flow · OpenUI)
                                └── Members (Per-role Model & Reasoning Effort)
                                      ├── Dual Runtime: Claude Agent SDK · Antigravity (agy CLI)
-                                     ├── Model Gateway: Claude · Anthropic · Codex · Gemini · xAI · Muse Code
+                                     ├── Model Gateway: Claude · Anthropic · Codex · Gemini · xAI
                                      └── Shared Surfaces: Fleet Browser · Multi-Agent Computer Use
 ```
 
@@ -152,7 +152,7 @@ Give agents real eyes and hands on your desktop—safely, transparently, and wit
 Fleet is no longer tied to a single agent runtime or provider. Combine the best coding runtimes and frontier models under one roof using the subscriptions and keys you already own.
 
 - **Claude Agent SDK + Antigravity (`agy` CLI) Dual Runtime:** Run Claude Code sessions alongside native **Antigravity** sessions (such as Gemini 4 Neon / Carbon / Hydrogen and Claude models via `agy`) with on-demand Fleet tool loading. **Antigravity Commodore and Commander chats work without Claude Code CLI installed.** Both runtimes automatically pick up the skills, plugins, and MCP servers in your own CLI homes alongside Fleet plugins.
-- **Unified Model Gateway:** Route across **Claude**, **Anthropic API**, **Codex** (with live credit balance), **Gemini**, **Grok (xAI)**, **Muse Code**, and **Antigravity**. Configure per-role models and reasoning effort, and let routing prioritize enabled models by remaining quota while credentials stay local.
+- **Unified Model Gateway:** Route across **Claude**, **Anthropic API**, **Codex** (with live credit balance), **Gemini**, **Grok (xAI)**, and **Antigravity**. Configure per-role models and reasoning effort, and let routing prioritize enabled models by remaining quota while credentials stay local.
 - **Predictable API Budgets:** Gemini and Anthropic API key budgets track cumulative spend without automatic weekly resets—saving a budget starts spending cleanly at zero.
 - **Multi-Server Bundled Screen:** Fleet Desktop (`fleet-desktop://app`) and Mobile bundle the Console UI directly inside the app and switch between your local home Console, managed WSL Consoles, and remote HTTPS Consoles without reloading.
 

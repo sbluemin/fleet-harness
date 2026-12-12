@@ -4,7 +4,6 @@
  * Claude Code (quota only) still reads a vendor store here. Codex and xAI read a
  * vendor CLI file only when the Console slot has no entry for that provider
  * (`src/upstream/<provider>/credentials.ts`); that read never writes.
- * Muse Code never reads vendor files, the environment, or the OS keychain.
  *
  * This file holds only provider-unaware mechanics: bounded file I/O, platform
  * resolver deps, and the shared credential shapes. Each provider's login path,

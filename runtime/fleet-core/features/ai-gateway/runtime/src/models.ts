@@ -6,7 +6,7 @@ import { GATEWAY_MODEL_SUCCESSORS, recommendedRole, type AiGatewaySpeed } from "
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 
-export const GATEWAY_PROVIDERS = ["codex", "xai", "muse-code", "gemini", "antigravity", "anthropic", "claude"] as const;
+export const GATEWAY_PROVIDERS = ["codex", "xai", "gemini", "antigravity", "anthropic", "claude"] as const;
 export type GatewayProvider = typeof GATEWAY_PROVIDERS[number];
 
 /**
@@ -41,7 +41,7 @@ type DeclaredProviderRuntime = Exclude<CatalogModelRuntime, "claude">;
 const DECLARING_PROVIDERS: readonly (RegistryProvider | typeof NATIVE_PROVIDER)[] = [...REGISTRY_PROVIDERS, NATIVE_PROVIDER];
 
 /**
- * The upstream wire protocol a model is served over. xAI and Muse Code declare
+ * The upstream wire protocol a model is served over. xAI declares
  * `responses` so routing never falls back to Anthropic. Omission means `anthropic`.
  */
 const GATEWAY_MODEL_WIRES = ["anthropic", "responses"] as const;
@@ -147,7 +147,6 @@ const GatewayModelsRegistrySchema = z.object({
   providers: z.object({
     codex: GatewayProviderSchema,
     xai: GatewayProviderSchema,
-    "muse-code": GatewayProviderSchema,
     gemini: GatewayProviderSchema,
     antigravity: GatewayProviderSchema,
     anthropic: GatewayDerivedProviderSchema,
@@ -876,8 +875,8 @@ function validateRegistry(value: GatewayModelsRegistry): void {
           throw new Error(`Gateway ultrafast selection requires the fast tier: ${provider}/${model.modelId}`);
         }
       }
-      // xAI Grok CLI와 Muse Code 구독은 Responses 고정이지만 라우팅이 Anthropic으로 떨어지지 않도록 명시한다.
-      if (model.wire && provider !== "xai" && provider !== "muse-code") {
+      // xAI Grok CLI 구독은 Responses 고정이지만 라우팅이 Anthropic으로 떨어지지 않도록 명시한다.
+      if (model.wire && provider !== "xai") {
         throw new Error(`Gateway model wire is not supported by provider: ${provider}/${model.modelId}`);
       }
       if (model.intelligence) {

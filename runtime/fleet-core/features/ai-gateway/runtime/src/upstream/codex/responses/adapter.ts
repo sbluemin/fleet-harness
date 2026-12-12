@@ -1129,9 +1129,6 @@ function usage(value: unknown): CanonicalUsage {
  * while accepting other escapes. The rule stays identical across the copies because dropping
  * an advisory `pattern` a backend would have accepted costs nothing, while a copy that lags the
  * others costs a whole turn.
- *
- * `runtime/fleet-console/features/ai-gateway/runtime/src/upstream/muse-code/responses/adapter.ts` carries the same
- * rule for the same wire contract. A change to the refused syntax belongs in both.
  */
 const UNREADABLE_PATTERN = /\(\?[=!<]|\\[pP]\{|\\[0-9]/u;
 

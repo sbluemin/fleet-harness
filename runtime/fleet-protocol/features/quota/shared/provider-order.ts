@@ -1,4 +1,4 @@
-export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"] as const;
+export const PROVIDER_ORDER_DEFAULT = ["claude", "anthropic", "codex", "xai", "gemini", "antigravity"] as const;
 export type ProviderId = (typeof PROVIDER_ORDER_DEFAULT)[number];
 
 /**
@@ -24,7 +24,7 @@ export function isGatewayQuotaProviderId(value: unknown): value is GatewayQuotaP
  * Claude는 Console이 아니라 CLI(`claude auth login`)가 로그인을 소유한다. 같은 카드를 쓰되 로그아웃은 없고
  * (터미널 로그인까지 끊기므로) 코드 붙여넣기 경로가 있다.
  */
-export const LOGIN_PROVIDERS = ["claude", "codex", "xai", "muse-code"] as const satisfies readonly ProviderId[];
+export const LOGIN_PROVIDERS = ["claude", "codex", "xai"] as const satisfies readonly ProviderId[];
 export type LoginProvider = (typeof LOGIN_PROVIDERS)[number];
 
 /** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Claude만 `paste`가 있고 `logout`이 없다. */

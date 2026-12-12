@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 // Shared provider marks for launch menus and model coordinates. Host chrome and
 // plugins both import this module so the bands cannot restyle apart.
 
-export type LaunchProviderGlyphId = "claude" | "anthropic" | "codex" | "xai" | "muse-code" | "gemini" | "antigravity";
+export type LaunchProviderGlyphId = "claude" | "anthropic" | "codex" | "xai" | "gemini" | "antigravity";
 
 /**
  * Optional intrinsic size for a provider mark.
@@ -19,14 +19,13 @@ export type LaunchProviderGlyphSize = {
 
 type LaunchProviderGlyphProps = { readonly size?: LaunchProviderGlyphSize };
 
-const LAUNCH_PROVIDER_IDS = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"] as const;
-const LAUNCH_PROVIDER_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"];
+const LAUNCH_PROVIDER_IDS = ["claude", "anthropic", "codex", "xai", "gemini", "antigravity"] as const;
+const LAUNCH_PROVIDER_ORDER: readonly LaunchProviderGlyphId[] = ["claude", "anthropic", "codex", "xai", "gemini", "antigravity"];
 const LAUNCH_PROVIDER_CAPTIONS: Readonly<Record<LaunchProviderGlyphId, string>> = {
   claude: "Claude",
   anthropic: "Anthropic",
   codex: "Codex",
   xai: "xAI",
-  "muse-code": "Muse Code",
   gemini: "Gemini",
   antigravity: "Antigravity",
 };
@@ -99,15 +98,6 @@ function GrokGlyph({ size }: LaunchProviderGlyphProps) {
   );
 }
 
-function MuseCodeGlyph({ size }: LaunchProviderGlyphProps) {
-  // 공식 로고가 아닌 공급자 식별용 M 레터마크.
-  return (
-    <svg viewBox="0 0 24 24" {...size} aria-hidden="true">
-      <path d="M4 20V4h3l5 10 5-10h3v16h-3V10l-5 10-5-10v10Z" fill="currentColor" />
-    </svg>
-  );
-}
-
 function AnthropicGlyph({ size }: LaunchProviderGlyphProps) {
   // Anthropic "A\" 워드마크. simple-icons 15.0.0 icons/anthropic.svg(CC0-1.0)의 경로 그대로다.
   // 구독 Claude의 별 모양과 구분된다.
@@ -140,7 +130,6 @@ export function launchProviderGlyph(provider: LaunchProviderGlyphId, size?: Laun
   if (provider === "claude") return <ClaudeGlyph size={size} />;
   if (provider === "anthropic") return <AnthropicGlyph size={size} />;
   if (provider === "xai") return <GrokGlyph size={size} />;
-  if (provider === "muse-code") return <MuseCodeGlyph size={size} />;
   if (provider === "gemini") return <GeminiGlyph size={size} />;
   if (provider === "antigravity") return <AntigravityGlyph size={size} />;
   return <CodexGlyph size={size} />;

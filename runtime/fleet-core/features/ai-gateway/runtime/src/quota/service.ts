@@ -2,7 +2,6 @@ import type { AuthService } from "../auth/types.js";
 
 import { fetchClaudeUsage } from "../upstream/anthropic/quota.js";
 import { createCodexOAuth, type CodexOAuth } from "../oauth/codex/login.js";
-import { createMuseCodeOAuth, type MuseCodeOAuth } from "../oauth/muse-code/login.js";
 import { createXaiOAuth, type XaiOAuth } from "../oauth/xai/login.js";
 import { defaultCredentialDeps, type CredentialResolverDeps } from "../transport/credentials.js";
 import { deriveQuotaWindowRisk } from "./pressure.js";
@@ -21,14 +20,6 @@ type ProviderId = QuotaLastGoodProviderId | "gemini" | "anthropic";
 
 /** status 서명에 세는 공급자 — 마지막 성공값을 저장하지 않는 Gemini도 키 저장·삭제가 메뉴에 닿아야 한다. */
 const STATUS_SIGNATURE_PROVIDERS: readonly ProviderId[] = [...QUOTA_LAST_GOOD_PROVIDERS, "gemini", "anthropic"];
-
-/**
- * 사용량 조회가 rate limit이 걸린 key endpoint인 공급자(Muse Code). 실패 뒤에는
- * stale 값의 유효기간과 무관하게 backoff가 끝날 때까지 강제 여부와 상관없이 upstream을
- * 부르지 않고, 연이은 강제 새로고침도 간격을 둔다 — 새로고침 연타가 무제한 호출이 되지 않게.
- */
-const FORCE_GUARDED: ReadonlySet<ProviderId> = new Set<ProviderId>(["muse-code"]);
-export const QUOTA_FORCE_MIN_INTERVAL_MS = 60_000;
 
 export interface QuotaService {
   peekSummary(): QuotaSummaryDto | undefined;
@@ -57,7 +48,6 @@ export interface QuotaServiceDeps {
   readonly fetchClaude: () => Promise<ProviderResult>;
   readonly fetchCodex: () => Promise<ProviderResult>;
   readonly fetchXai?: () => Promise<ProviderResult>;
-  readonly fetchMuseCode?: () => Promise<ProviderResult>;
   /**
    * Gemini — upstream 조회가 아니라 플릿이 센 누적 지출 원장과 키 보관 여부로 답한다.
    * 없으면 미로그인(`signed_out`)으로 둔다. 지출은 `windows`가 아닌 `spend`에 실린다.
@@ -81,14 +71,13 @@ export interface QuotaServiceDeps {
 
 /**
  * Deps for building the provider probes. `authService` is required here —
- * Muse Code reads the entries Fleet itself stores through it — so a host
+ * Codex and xAI read the entries Fleet itself stores through it — so a host
  * that composes these collectors can never silently fall back to constructing a
  * default auth path inside the package.
  */
 export interface AiGatewayQuotaCollectorDeps {
   readonly authService: AuthService;
   readonly credentialDeps?: CredentialResolverDeps;
-  readonly museCode?: Pick<MuseCodeOAuth, "fetchUsage">;
   /** Console 로그인 자격을 소유한 인스턴스. 추론 라우터와 같은 것을 넘겨야 갱신이 한 번에 묶인다. */
   readonly codex?: Pick<CodexOAuth, "fetchUsage">;
   readonly xai?: Pick<XaiOAuth, "fetchUsage">;
@@ -100,7 +89,6 @@ export interface AiGatewayQuotaCollectors {
   readonly fetchClaude: () => Promise<ProviderResult>;
   readonly fetchCodex: () => Promise<ProviderResult>;
   readonly fetchXai: () => Promise<ProviderResult>;
-  readonly fetchMuseCode: () => Promise<ProviderResult>;
 }
 
 export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps): AiGatewayQuotaCollectors {
@@ -109,29 +97,18 @@ export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps
     ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
     ...(deps.now !== undefined ? { now: deps.now } : {}),
   };
-  const museCode = deps.museCode ?? createMuseCodeOAuth(deps);
   const codex = deps.codex ?? createCodexOAuth(deps);
   const xai = deps.xai ?? createXaiOAuth(deps);
   return {
     fetchClaude: () => fetchClaudeUsage(providerDeps),
     fetchCodex: () => codex.fetchUsage(),
     fetchXai: () => xai.fetchUsage(),
-    fetchMuseCode: () => museCode.fetchUsage(),
   };
 }
 
 interface CacheEntry {
   readonly value: ProviderDto;
   readonly expiresAt: number;
-  /** `value`를 만든 조회가 끝난 시각. */
-  readonly settledAt: number;
-  /** 보호 대상 공급자만: 이 시각 전에는 upstream을 부르지 않는다. */
-  readonly backoffUntil?: number;
-  /**
-   * upstream이 성공으로 답했다. 창이 없는 성공도 포함해, 강제 새로고침 간격은
-   * 성공 응답과 같이 둔다.
-   */
-  readonly accepted?: boolean;
 }
 
 function isProviderSuccess(value: ProviderResult): value is ProviderSuccess {
@@ -146,7 +123,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     claude: deps.fetchClaude,
     codex: deps.fetchCodex,
     xai: deps.fetchXai ?? (async () => ({ status: "signed_out" })),
-    "muse-code": deps.fetchMuseCode ?? (async () => ({ status: "signed_out" })),
     gemini: deps.fetchGemini ?? (async () => ({ status: "signed_out" })),
     anthropic: deps.fetchAnthropic ?? (async () => ({ status: "signed_out" })),
   };
@@ -170,8 +146,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         const value = saved[id];
         if (value) lastGood.set(id, value);
       }
-      // 읽기에서 걸러 낸 비밀·깨진 필드는 다음 성공을 기다리지 않고 파일에서도 뺀다.
-      if (lastGood.size > 0) deps.lastGoodStore.write(saved);
     } catch {
       // 깨진 저장소는 없는 것과 같다. 다음 성공이 파일을 다시 쓴다.
     }
@@ -193,21 +167,11 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   async function load(id: ProviderId, force: boolean): Promise<ProviderDto> {
     if (id === "claude" && !await deps.isClaudeConnected()) {
       const value: ProviderDto = { status: "not_connected", method: (deps.platform ?? process.platform) === "darwin" ? "keychain" : "file" };
-      cache.set(id, { value, expiresAt: now(), settledAt: now() });
+      cache.set(id, { value, expiresAt: now() });
       forget(id);
       return value;
     }
     const cached = cache.get(id);
-    if (cached && FORCE_GUARDED.has(id)) {
-      // stale 값이 backoff보다 먼저 낡아도 backoff는 유지한다.
-      if (cached.backoffUntil !== undefined && cached.backoffUntil > now()) return presentable(cached.value);
-      // 간격은 upstream이 답한 결과에만 둔다. 로컬 로그인 없음·읽기 실패는 로그인 즉시 갱신돼야 한다.
-      // 창이 없는 성공도 그 답이다. 새로고침 연타가 key endpoint를 다시 두드리면 안 된다.
-      const answered = cached.value.status === "ok"
-        || cached.value.status === "no_subscription"
-        || cached.accepted === true;
-      if (force && answered && now() - cached.settledAt < QUOTA_FORCE_MIN_INTERVAL_MS) force = false;
-    }
     if (!force && cached && cached.expiresAt > now()) {
       const value = presentable(cached.value);
       if (value.status !== "error" || cached.value.status === "error") return value;
@@ -230,8 +194,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         cache.set(id, {
           value,
           expiresAt: settledAt + QUOTA_CACHE_TTL_MS,
-          settledAt,
-          ...(isProviderSuccess(result) ? { accepted: true } : {}),
         });
         return value;
       })
@@ -243,8 +205,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         cache.set(id, {
           value,
           expiresAt: failedAt + QUOTA_CACHE_TTL_MS,
-          settledAt: failedAt,
-          ...(FORCE_GUARDED.has(id) ? { backoffUntil: failedAt + QUOTA_CACHE_TTL_MS } : {}),
         });
         return value;
       })
@@ -296,8 +256,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
 
   /**
    * 창이 있는 성공은 마지막 값을 갈아 끼운다. 창이 없는 성공은 저장값을 지우거나 stale로
-   * 바꾸지 않는다. Muse는 그 성공을 세션 미사용으로 잇고, 그 외는 리셋 전인 창만 이번 조회
-   * 시각의 ok로 잇는다. 요금제는 새 응답에 있을 때만 갈아 끼운다.
+   * 바꾸지 않는다. 리셋 전인 창만 이번 조회 시각의 ok로 잇는다. 요금제는 새 응답에 있을 때만 갈아 끼운다.
    */
   function applySettled(id: ProviderId, result: ProviderResult, at: number): ProviderDto {
     if (isProviderSuccess(result) && result.windows.length > 0) {
@@ -323,12 +282,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
    * 창이 없는 성공. 저장값을 지우거나 stale로 바꾸지 않는다.
    * `fetchedAt`은 이번 조회 시각이다. 직전 창의 시각을 두면 배정이 관측 나이로 stale을 고른다.
    * 리셋이 지난 창은 뺀다.
-   *
-   * Muse만 예외로 둔다. key가 진행 중인 5시간 창을 빼면 `subs_usage`가 통째로 없고, 그건
-   * 모르는 값이 아니라 세션 미사용이다. 파서에서 세션 0%를 만들면 창 있는 성공이 되어 이전
-   * 주간 창을 통째로 갈아 끼운다. 그래서 여기서 세션 창만 0%로 대체하고, 리셋 전인 비세션 창은
-   * 유지한다. resetsAt·period는 업스트림이 주지 않았으므로 붙이지 않는다. 다른 공급자의 빈
-   * 성공은 세션 0%로 바꾸지 않는다.
    */
   function presentEmptySuccess(id: ProviderId, result: ProviderSuccess, at: number): ProviderDto {
     const previous = lastGood.get(id);
@@ -343,10 +296,8 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       ...(plan ? { plan } : {}),
       ...(method ? { method } : {}),
     }, at);
-    const windows = id === "muse-code"
-      ? [{ id: "session" as const, usedPercent: 0 }, ...(kept?.windows ?? []).filter((window) => window.id !== "session")]
-      : kept?.windows ?? [];
-    if (id !== "muse-code" && windows.length === 0) {
+    const windows = kept?.windows ?? [];
+    if (windows.length === 0) {
       return {
         status: "ok",
         windows: [],
@@ -429,8 +380,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       cache.set(id, {
         value: settled,
         expiresAt: at + QUOTA_CACHE_TTL_MS,
-        settledAt: at,
-        ...(isProviderSuccess(value) ? { accepted: true } : {}),
       });
       notifyStatus();
     },
@@ -446,7 +395,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       return { providers: {
         claude: read("claude"), codex: read("codex"),
         xai: read("xai"),
-        "muse-code": read("muse-code"), gemini: read("gemini"),
+        gemini: read("gemini"),
         anthropic: read("anthropic"),
       } };
     },
@@ -456,9 +405,8 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       const read = (id: ProviderId): ProviderDto | null => {
         const cached = cache.get(id);
         if (!cached) return null;
-        // 다시 읽어도 upstream을 부르지 않는 항목(연결 전 Claude, backoff 중)은 갱신을 예고하지 않는다.
-        const waitsOnUpstream = cached.value.status !== "not_connected"
-          && (cached.backoffUntil === undefined || cached.backoffUntil <= at);
+        // 다시 읽어도 upstream을 부르지 않는 항목(연결 전 Claude)은 갱신을 예고하지 않는다.
+        const waitsOnUpstream = cached.value.status !== "not_connected";
         if (cached.expiresAt <= at && waitsOnUpstream) expired = true;
         // stale은 조회 경로와 같은 판정(남은 창이 없으면 오류)을, 성공값은 창이 모두 지나면 기다림을 고른다.
         const value = cached.value.status === "stale" ? presentable(cached.value, at) : withoutLapsed(cached.value, at);
@@ -467,21 +415,19 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       const claude = read("claude");
       const codex = read("codex");
       const xai = read("xai");
-      const museCode = read("muse-code");
       const gemini = read("gemini");
       const anthropic = read("anthropic");
-      if (!claude || !codex || !xai || !museCode || !gemini || !anthropic) return undefined;
+      if (!claude || !codex || !xai || !gemini || !anthropic) return undefined;
       return {
-        summary: { providers: { claude, codex, xai, "muse-code": museCode, gemini, anthropic } },
+        summary: { providers: { claude, codex, xai, gemini, anthropic } },
         expired,
       };
     },
     async getSummary(options = {}) {
-      const [claude, codex, xai, museCode, gemini, anthropic] = await Promise.all([
+      const [claude, codex, xai, gemini, anthropic] = await Promise.all([
         load("claude", options.force === true || options.forceProvider === "claude"),
         load("codex", options.force === true || options.forceProvider === "codex"),
         load("xai", options.force === true || options.forceProvider === "xai"),
-        load("muse-code", options.force === true || options.forceProvider === "muse-code"),
         load("gemini", options.force === true || options.forceProvider === "gemini"),
         load("anthropic", options.force === true || options.forceProvider === "anthropic"),
       ]);
@@ -490,7 +436,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
           claude: withRisk(claude),
           codex: withRisk(codex),
           xai: withRisk(xai),
-          "muse-code": withRisk(museCode),
           gemini: withRisk(gemini),
           anthropic: withRisk(anthropic),
         },

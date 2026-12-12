@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { createDurableJsonStore } from "@fleet-console/infra";
 
 import type { CreditBalance, CredentialMethod, ProviderSuccess, QuotaWindow, ResetCredits, WindowId } from "./types.js";
@@ -15,7 +17,6 @@ export interface QuotaLastGoodStore {
 export const QUOTA_LAST_GOOD_PROVIDERS = [
   "claude",
   "codex",
-  "muse-code",
   "xai",
 ] as const;
 
@@ -155,17 +156,52 @@ function sanitizeDocument(value: unknown): QuotaLastGoodDocument {
   return { version: 1, providers };
 }
 
+/**
+ * 읽은 원본에 정제 대상(비밀·깨진·알 수 없는 필드)이 실제로 있는가.
+ * 현재 형식에 맞는 미등록 공급자 항목은 정제 사유가 아니므로 기동 시 파일을 덮어쓰지 않는다.
+ */
+function shouldRewriteSanitized(raw: unknown, sanitized: QuotaLastGoodDocument): boolean {
+  if (Object.keys(sanitized.providers).length === 0) return false;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const root = raw as Record<string, unknown>;
+  if (root.version !== 1 || typeof root.providers !== "object" || root.providers === null || Array.isArray(root.providers)) {
+    return false;
+  }
+  if (Object.keys(root).some((key) => key !== "version" && key !== "providers")) return true;
+  for (const entry of Object.values(root.providers as Record<string, unknown>)) {
+    const clean = sanitizeSuccess(entry);
+    if (!clean || !isDeepStrictEqual(entry, clean)) return true;
+  }
+  return false;
+}
+
 export function createQuotaLastGoodStore(deps: { readonly filePath: string }): QuotaLastGoodStore {
-  const store = createDurableJsonStore<QuotaLastGoodDocument>({
+  const store = createDurableJsonStore<unknown>({
     filePath: deps.filePath,
     lockDir: `${deps.filePath}.lock`,
     lockOwnerFileName: "owner.json",
-    sanitize: sanitizeDocument,
+    sanitize: (value) => value,
     sensitivity: "sensitive",
     tempCleanupPrefix: "quota-last-good.json.",
   });
   return {
-    read: () => store.load().providers,
+    read() {
+      const raw = store.load();
+      const loaded = sanitizeDocument(raw);
+      // 읽기에서 걸러 낸 비밀·깨진 필드가 실제로 있을 때만 잠금 아래 최신 원본을 다시 확인해 정제 저장한다.
+      if (shouldRewriteSanitized(raw, loaded)) {
+        try {
+          const updated = store.update((current) => {
+            const next = sanitizeDocument(current);
+            return shouldRewriteSanitized(current, next) ? next : undefined;
+          });
+          return sanitizeDocument(updated).providers;
+        } catch {
+          // 디스크가 거절해도 읽은 스냅샷은 메모리에 남긴다.
+        }
+      }
+      return loaded.providers;
+    },
     write(providers) {
       store.save({ version: 1, providers });
     },

@@ -30,7 +30,7 @@ function fakePool(signedIn: readonly AiGatewayProviderId[], inPool: readonly str
   const providers: AiGatewayCatalogProvider[] = [
     { id: "claude", models: [model("claude-opus", "Claude Opus")] },
     { id: "xai", models: [model("xai-grok", "Grok")] },
-    { id: "muse-code", models: [model("muse-one", "Muse One")] },
+    { id: "codex", models: [model("codex-gpt", "Codex GPT")] },
   ];
   const entries = inPool.map((id) => ({ entry: { id }, provider: providers.find((group) => group.models.some((item) => item.id === id))!.id }) as unknown as PoolEntryView);
   return {

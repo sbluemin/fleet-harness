@@ -27,9 +27,7 @@ import { UnsupportedReasoningEffortError } from "../canonical/index.js";
 import { CodexResponsesAdapter } from "../upstream/codex/responses/adapter.js";
 import { compactCodexConversation } from "../upstream/codex/compaction.js";
 import type { ClaudeCodexCompactionStore } from "../upstream/codex/compaction-store.js";
-import { MuseCodeResponsesAdapter } from "../upstream/muse-code/responses/adapter.js";
 import { createGeminiAdapter } from "../upstream/gemini/adapter.js";
-import type { QuotaWindow } from "../quota/types.js";
 import type { GeminiUsagePort } from "../quota/gemini-usage.js";
 import { XaiResponsesAdapter } from "../upstream/xai/responses/adapter.js";
 import {
@@ -103,12 +101,6 @@ export interface CodexSubscriptionAuth {
   readonly accountId: string;
 }
 
-
-/** 호스트가 조달한 추론 키만 받는다. 계정 토큰은 라우터나 추론 헤더에 닿지 않는다. */
-export type MuseCodeInferenceAuth =
-  | { readonly status: "ok"; readonly credentials: { readonly apiKey: string; readonly baseUrl?: string } }
-  | { readonly status: "signed_out" | "expired" | "unavailable" };
-
 export interface AiGatewayRouteDeps {
   readonly originator: string;
   /**
@@ -140,15 +132,6 @@ export interface AiGatewayRouteDeps {
   // 접근 금지), 각 호스트가 export된 reader를 명시 주입한다.
   readonly readAuth: () => CodexSubscriptionAuth | null | Promise<CodexSubscriptionAuth | null>;
   readonly readXaiToken?: () => string | null | Promise<string | null>;
-  /** Muse Code 로그인 판정. 미주입이면 Muse Code 모델은 미로그인으로 거절된다. */
-  readonly readMuseCodeAuth?: () => MuseCodeInferenceAuth | Promise<MuseCodeInferenceAuth>;
-  /** 401에서만 한 번 호출한다. 호스트가 quota 조회와 single-flight·backoff를 공유한다. */
-  readonly renewMuseCodeAuth?: (failedKey: string) => Promise<MuseCodeInferenceAuth>;
-  /**
-   * Muse Code 추론 스트림이 알려 준 구독 사용량. 사용량 캐시를 가진 호스트만 주입한다.
-   * key endpoint는 진행 중인 창이 없으면 사용량을 싣지 않으므로, 실제 사용 직후의 값은 여기서 온다.
-   */
-  readonly observeMuseCodeUsage?: (windows: readonly QuotaWindow[], apiKey: string) => void;
   /** Console이 저장한 Gemini API 키. 미주입이거나 비어 있으면 Gemini 모델은 미로그인으로 거절된다. */
   readonly readGeminiApiKey?: () => string | undefined | Promise<string | undefined>;
   /** Gemini 턴의 사용량·402/429 차단을 받는 지출 원장. 미주입이면 플릿은 Gemini 지출을 세지 않는다. */
@@ -441,13 +424,6 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
         return true;
       }
       credential = xaiToken;
-    } else if (target?.provider === "muse-code") {
-      const auth = await deps.readMuseCodeAuth?.();
-      if (auth?.status !== "ok" || !auth.credentials.apiKey) {
-        refuseProviderSignIn("Sign in to Muse Code in Console Models › Provider connections, then retry.");
-        return true;
-      }
-      credential = auth.credentials.apiKey;
     } else if (target?.provider === "gemini") {
       const apiKey = await deps.readGeminiApiKey?.();
       if (!apiKey) {
@@ -539,20 +515,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
             fetch: requestFetch,
             ...(deps.geminiUsage ? { usage: deps.geminiUsage } : {}),
           }))
-          : target.provider === "muse-code"
-            ? new AnthropicMessagesGateway(new MuseCodeResponsesAdapter({
-              fetch: requestFetch,
-              ...(deps.renewMuseCodeAuth ? { renewApiKey: async (failedKey: string) => {
-                const auth = await deps.renewMuseCodeAuth!(failedKey);
-                if (auth.status !== "ok") return undefined;
-                credential = auth.credentials.apiKey;
-                return credential;
-              } } : {}),
-              ...(deps.observeMuseCodeUsage ? { onSubscriptionUsage: (windows: readonly QuotaWindow[]) => deps.observeMuseCodeUsage!(windows, credential) } : {}),
-              ...(harness.messagingToolNames ? { messagingToolNames: harness.messagingToolNames } : {}),
-              ...(harness.yieldToolCalls ? { yieldToolCalls: harness.yieldToolCalls } : {}),
-            }))
-            : new AnthropicMessagesGateway(codexAdapter!));
+          : new AnthropicMessagesGateway(codexAdapter!));
       const modelContextWindow = typeof target.contextWindow === "number"
         && Number.isFinite(target.contextWindow)
         && target.contextWindow > 0

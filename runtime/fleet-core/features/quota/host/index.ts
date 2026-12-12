@@ -28,7 +28,6 @@ import {
 
 const LOGIN_LABEL: Readonly<Record<LoginProvider, string>> = {
   claude: "Claude",
-  "muse-code": "Muse Code",
   codex: "Codex",
   xai: "xAI",
 };

@@ -140,7 +140,7 @@ describe("model catalog", () => {
     expect(() => parseGatewayModelsRegistry(duplicate)).toThrow(/Duplicate gateway model id/);
 
     const invalidTier = minimalRegistry();
-    invalidTier.providers["muse-code"].models[0] = {
+    invalidTier.providers.gemini.models[0] = {
       modelId: "grok-4.6",
       name: "Grok",
       providerModelId: "grok-4.6",
@@ -385,7 +385,6 @@ function minimalRegistry() {
     providers: {
       codex: provider("Codex", "codex-model"),
       xai: provider("Grok", "grok-4.6"),
-      "muse-code": provider("Muse Code", "muse-spark-1.3"),
       gemini: provider("Gemini", "gemini-4-hydrogen"),
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
       anthropic: { name: "Anthropic", derivedFrom: "claude", families: ["sonnet"], defaultModel: "sonnet", source: "test fixture" },

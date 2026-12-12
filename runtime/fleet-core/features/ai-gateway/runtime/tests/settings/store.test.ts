@@ -143,7 +143,7 @@ describe("ai-gateway settings store", () => {
     const dataDir = createDataDir();
     const legacyDir = seedLegacySettings(dataDir, {
       version: 1,
-      models: [{ id: "muse-code--muse-spark-1.3-contributor", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
+      models: [{ id: "xai--grok-4.7", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
       defaultModel: "codex--gpt-6.2-sol",
       wireLogEnabled: false,
     });
@@ -152,7 +152,7 @@ describe("ai-gateway settings store", () => {
     // 레거시 defaultModel은 승계 시 조용히 버린다.
     expect(store.read()).toEqual({
       version: 1,
-      models: [{ id: "muse-code--muse-spark-1.3-contributor", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
+      models: [{ id: "xai--grok-4.7", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
       wireLogEnabled: false,
     });
     // 승계는 새 축에 실제로 안착해야 한다 — 매 부팅 과거 파일을 다시 읽는 상태로 남으면 안 된다.
@@ -585,6 +585,8 @@ describe("ai-gateway settings store", () => {
       models: [{ id: "claude--sonnet-1m" }],
       providerPriority: ["codex"],
     });
+    expect(parseAiGatewayUpdate({ models: [{ id: "removed-provider--old-model" }] })).toEqual({ ok: false });
+    expect(parseAiGatewayUpdate({ providerPriority: ["removed-provider"] })).toEqual({ ok: false });
 
     // 승계 대기 중인 최신 표식 파일은 목적지로 정상 옮겨져야 한다.
     const adoptDir = createDataDir();

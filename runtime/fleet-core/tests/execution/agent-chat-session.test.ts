@@ -1302,7 +1302,7 @@ describe("AgentChatRegistry — stopping a turn", () => {
     // SDK 가 붙이는 분류·종료 좌표도 함께 싣고, 공급자 본문이 되울린 자격 증명 모양만 치환한다 — 나머지 원문은 바이트 그대로다.
     const refusal = Object.assign(new Error(`Provider refused the session: key=sk-ant-api03-${"A".repeat(32)} ${"원문 ".repeat(2_000)}END`), { code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 });
     const onControl = vi.spyOn(child!, "setModel").mockRejectedValueOnce(refusal);
-    await expect(session.changeCoordinates("muse-code--muse-spark-1.3-contributor", null)).resolves.toEqual({
+    await expect(session.changeCoordinates("codex--gpt-6.2-sol", null)).resolves.toEqual({
       ok: false, error: "coordinates_apply_failed",
       cause: { message: `Provider refused the session: key=sk-… ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 },
     });
@@ -1310,11 +1310,11 @@ describe("AgentChatRegistry — stopping a turn", () => {
 
     // 좌표 조회도 그 거절을 사유째 들고 있다 — 턴 경계에서 거절된 예약의 사유를 플러그인이 읽는 자리다.
     expect(session.readCoordinates()).toEqual({ model: "sonnet[1m]", effort: "medium", pending: null,
-      refused: { model: "muse-code--muse-spark-1.3-contributor", effort: null, cause: { message: `Provider refused the session: key=sk-… ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 } } });
+      refused: { model: "codex--gpt-6.2-sol", effort: null, cause: { message: `Provider refused the session: key=sk-… ${"원문 ".repeat(2_000)}END`, name: "Error", code: "seat_limit", errorClass: "process_exited_nonzero", exitCode: 1 } } });
     // 새 시도는 지난 거절을 거둔다 — 같은 좌표를 다시 고른 예약이 다른 까닭으로 사라져도 옛 원 예외를 그 예약의 거절로 읽지 않게.
     session.send("third");
     await vi.waitFor(() => { expect(wire).toContain("send:third"); });
-    await expect(session.changeCoordinates("muse-code--muse-spark-1.3-contributor", null)).resolves.toEqual({ ok: true, applied: "scheduled" });
+    await expect(session.changeCoordinates("codex--gpt-6.2-sol", null)).resolves.toEqual({ ok: true, applied: "scheduled" });
     expect(session.readCoordinates()).not.toHaveProperty("refused");
 
     await registry.disposeAll();

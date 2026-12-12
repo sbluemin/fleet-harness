@@ -8,7 +8,7 @@ import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/
 import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
-export type LoginFailure = "denied" | "expired" | "failed" | "entitlement_required";
+export type LoginFailure = "denied" | "expired" | "failed";
 
 /**
  * 공급자 로그인 카드의 클라이언트 상태. 진행 중 코드·링크는 DTO가 아니라 여기에만 있다.
@@ -29,7 +29,7 @@ export type LoginState =
     readonly url: string;
     readonly expiresAt: number;
   }
-  | { readonly phase: "failed"; readonly reason: LoginFailure; readonly actionUrl?: string }
+  | { readonly phase: "failed"; readonly reason: LoginFailure }
   | { readonly phase: "signed_in" };
 
 export type LoginStates = Readonly<Record<LoginProvider, LoginState>>;
@@ -135,11 +135,6 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
     case "cancelled":
       setState(provider, IDLE);
       return;
-    case "entitlement_required": {
-      const actionUrl = safeExternalUrl(status.actionUrl);
-      setState(provider, { phase: "failed", reason: "entitlement_required", ...(actionUrl ? { actionUrl } : {}) });
-      return;
-    }
     case "denied":
     case "expired":
       setState(provider, { phase: "failed", reason: status.state });
@@ -276,7 +271,7 @@ export async function disconnectQuotaProvider(
   }
 }
 
-/** Console에 저장된 OAuth 공급자(Codex·xAI·Muse Code) 자격을 로그아웃한다. */
+/** Console에 저장된 OAuth 공급자(Codex·xAI) 자격을 로그아웃한다. */
 export async function logoutQuotaProvider(
   provider: Exclude<LoginProvider, "claude">,
   explicitApi?: ClientApiCapability,

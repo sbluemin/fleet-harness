@@ -15,7 +15,6 @@ import {
   createQuotaService,
   createAnthropicSpendLedger,
   createGeminiSpendLedger,
-  createMuseCodeOAuth,
   createCodexOAuth,
   createXaiOAuth,
   createClaudeCliLogin,
@@ -159,9 +158,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
     return settings !== null && typeof settings === "object"
       && (settings as Record<string, unknown>)[`${provider}Connected`] === true;
   };
-  const museCode = createMuseCodeOAuth({ authService, onQuota: (value) => quota.record("muse-code", value) });
-  ctx.host.lifecycle.registerCleanup(() => museCode.dispose());
-  registerConsoleOAuthRoutes(ctx, "muse-code", "Muse Code", museCode);
   // 추론과 quota가 같은 인스턴스를 써야 갱신이 한 번으로 묶인다.
   const codex = createCodexOAuth({ authService, cliCredentials: defaultCredentialDeps, onQuota: (value) => quota.record("codex", value) });
   ctx.host.lifecycle.registerCleanup(() => codex.dispose());
@@ -198,7 +194,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
     onProviderStatusChanged: () => {
       for (const listener of providerStatusListeners) listener();
     },
-    ...createAiGatewayQuotaCollectors({ authService, museCode, codex, xai }),
+    ...createAiGatewayQuotaCollectors({ authService, codex, xai }),
     // 마지막 성공 사용량. Console 슬롯(격리 실행이면 격리 루트) 아래. 키·토큰은 넣지 않는다.
     lastGoodStore: createQuotaLastGoodStore({
       filePath: path.join(ctx.host.paths.consoleDataDir, "ai-gateway", "quota-last-good.json"),
@@ -323,7 +319,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
       claude: summary.providers.claude.status,
       codex: summary.providers.codex.status,
       xai: summary.providers.xai.status,
-      "muse-code": summary.providers["muse-code"].status,
       // Gemini 키의 유무가 모델 메뉴와 설정의 로그인 표시를 가른다.
       gemini: summary.providers.gemini.status,
       // Anthropic 키의 유무가 크레딧 모델의 메뉴 노출을 가른다.
@@ -424,16 +419,12 @@ export function startAiGateway(ctx: GatewayStartContext) {
     readProviderStatuses,
     readAuth: codex.readSubscription,
     readXaiToken: xai.readSubscriptionToken,
-    readMuseCodeAuth: museCode.readAuth,
-    renewMuseCodeAuth: museCode.renew,
     readGeminiApiKey: () => authService.getApiKey(GEMINI_AUTH_PROVIDER_ID),
     readAnthropicApiKey: () => authService.getApiKey(ANTHROPIC_AUTH_PROVIDER_ID),
     // Anthropic 턴이 끝나거나 크레딧·한도로 거절될 때, 그리고 응답 헤더를 볼 때마다 부르는 지출 원장.
     anthropicUsage: anthropicLedger,
     // Gemini 턴이 끝나거나 402·429로 거절될 때 업스트림이 부르는 지출 원장.
     geminiUsage: geminiLedger,
-    // 추론 스트림이 알려 준 Muse Code 사용량을 같은 사용량 캐시에 기록한다.
-    observeMuseCodeUsage: (windows, apiKey) => { void museCode.observeUsage(windows, apiKey); },
   });
   return {
     store: aiGatewayStore,

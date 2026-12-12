@@ -68,7 +68,7 @@ export function createClaudeAuthFixture(options) {
   const STATES = ["missing", "signedout", "success", "fail"];
   const LOGIN_URL = "https://auth-fixture.invalid/synthetic-login";
   const CODE = "synthetic-code#synthetic-state";
-  const PROVIDERS = ["anthropic", "claude", "codex", "gemini", "muse-code", "xai"];
+  const PROVIDERS = ["anthropic", "claude", "codex", "gemini", "xai"];
   const state = options && options.state;
   if (!STATES.includes(state)) throw new Error("claude-auth-fixture: unknown state");
   const origin = String(options.origin);
