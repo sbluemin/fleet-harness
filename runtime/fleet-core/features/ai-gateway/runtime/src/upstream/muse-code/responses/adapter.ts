@@ -284,7 +284,7 @@ function signInRefusedBody(status: number): Uint8Array {
   return new TextEncoder().encode(JSON.stringify({
     error: {
       type: status === 401 ? "authentication_error" : "permission_error",
-      message: `Muse Code refused the local sign-in (HTTP ${status}). Sign in again in the Console quota panel, then retry.`,
+      message: `Muse Code refused the local sign-in (HTTP ${status}). Sign in again in Console Models › Provider connections, then retry.`,
     },
   }));
 }

@@ -350,6 +350,12 @@
   border-radius: var(--radius-pill);
 }
 
+.ai-gateway-login-row > .quota-connect-card {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 0 8px;
+}
+
 /* 공급자 연결 & 모델 게이트웨이 안내 행 (모바일 전용 스코프) */
 :root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-login-row {
   min-height: 60px;

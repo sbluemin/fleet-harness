@@ -7,9 +7,9 @@ import { fetchAgentState } from "../../execution/client/agent/api.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { hydrateAgentClis } from "../../execution/client/agent/store.js";
 import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
-import { disconnectQuotaProvider, logoutQuotaProvider } from "../../quota/client/provider-login.js";
-import { getQuotaApi, subscribeQuotaApi } from "../../quota/client/summary-store.js";
-import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
+import { disconnectQuotaProvider, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
+import { beginLogin, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
+import { getQuotaApi, getQuotaSummarySnapshot, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup, SettingsSegments } from "../../settings/client/preferences-context.js";
 import {
@@ -69,7 +69,7 @@ export function orderAiGatewayProviders<T extends { readonly id: string }>(provi
 export function gatewayLoginKind(provider: string | undefined, status: string | null | undefined): "in" | "out" | "unknown" | "unlinked" {
   if (provider === "claude" && status === "not_connected") return "unlinked";
   if (status == null) return "unknown";
-  if (status === "signed_out" || status === "not_connected") return "out";
+  if (status === "signed_out" || status === "not_connected" || status === "expired") return "out";
   return "in";
 }
 
@@ -82,16 +82,14 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
   );
 }
 
-/**
- * 공급자 로그인·API 키 목록 — 모델 페이지 「공급자 연결」의 본문이다. 로그인(OAuth)은 사용 한도 패널의 로그인 카드가
- * 맡으므로 「로그인」은 사용 한도 패널을 연다(`requestQuotaPanelOpen` — 대화 입력창 위 쿼터가 보이면 그 팝오버, 없으면 가운데 패널). API 키 공급자는 이 줄에서 키를 받는다.
- */
+/** 모델 페이지 「공급자 연결」 — OAuth 로그인과 API 키 입력 모두 해당 공급자 행에서 진행한다. */
 export function AiGatewayProviderList({ title, note }: { readonly title?: string; readonly note?: string } = {}): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const mobile = useMobileSettingsHost() !== null;
   const t = getT(useTerminalLocale(), mobile);
   const settings = useSystemPromptSettingsStore();
   const auth = useModelAuthStore();
+  const { data: quota } = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
   const state = settings.state;
 
   React.useEffect(() => {
@@ -125,7 +123,7 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
           <ProviderLoginRow
             key={provider.id}
             provider={provider}
-            status={state.aiGatewayLogin[provider.id] ?? null}
+            status={quota?.providers[provider.id]?.status ?? state.aiGatewayLogin[provider.id] ?? null}
             keyAuth={keyAuthOf(provider.id)}
             busy={auth.busyProvider === provider.id}
           />
@@ -160,12 +158,18 @@ export function AiGatewayCompactCard(): React.ReactElement {
 function ProviderLoginRow({ provider, status, keyAuth, busy }: {
   readonly provider: AiGatewayCatalogProvider;
   readonly status: string | null;
-  /** API 키로 로그인하는 공급자의 키 상태. 있으면 사용량 패널 대신 이 줄이 키를 받는다. */
   readonly keyAuth: ModelAuthProviderState | undefined;
   readonly busy: boolean;
 }): React.ReactElement {
-  const t = getT(useTerminalLocale(), useMobileSettingsHost() !== null);
+  const locale = useTerminalLocale();
+  const mobile = useMobileSettingsHost() !== null;
+  const t = getT(locale, mobile);
+  const quotaT = getQuotaT(locale, mobile);
   const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
+  const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
+  const oauth = isLoginProvider(provider.id) ? provider.id : null;
+  const active = oauth !== null && logins[oauth].phase !== "idle";
+  const expired = status === "expired";
   const name = t(PROVIDER_LABEL[provider.id]);
   const kind = gatewayLoginKind(provider.id, status);
   return (
@@ -182,21 +186,44 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
           <span className="ai-gateway-login">{t("terminal.settings.aiGatewayAgySignIn")}</span>
         ) : keyAuth ? (
           <ApiKeyLoginControl credential={keyAuth} name={name} busy={busy} />
-        ) : kind === "unlinked" ? (
-          <button type="button" className="ai-gateway-login is-unlinked" onClick={() => requestQuotaPanelOpen()}>{t("terminal.settings.aiGatewayUsageUnlinked")}</button>
-        ) : kind === "out" ? (
+        ) : oauth === null ? (
+          <span className="ai-gateway-login is-unknown">{t("terminal.settings.aiGatewayLoginChecking")}</span>
+        ) : active ? null : kind === "out" || kind === "unlinked" ? (
           <>
-            <span className="ai-gateway-login is-needed">{t("terminal.settings.aiGatewayNeedsLogin")}</span>
-            <button type="button" className="ai-gateway-add-button" onClick={() => requestQuotaPanelOpen()}>{t("terminal.auth.signIn")}</button>
+            <span className={`ai-gateway-login ${kind === "unlinked" ? "is-unlinked" : "is-needed"}`}>
+              {t(kind === "unlinked" ? "terminal.settings.aiGatewayUsageUnlinked" : "terminal.settings.aiGatewayNeedsLogin")}
+            </span>
+            <button
+              type="button"
+              className="ai-gateway-add-button"
+              disabled={quotaApi === null}
+              title={expired ? loginExpiredBody(oauth, quotaT) : quotaT(LOGIN_BODY_KEY[oauth])}
+              onClick={() => { if (quotaApi) beginLogin(quotaApi, oauth, expired); }}
+            >
+              {quotaT(expired ? "quota.login.action.again" : "quota.login.action")}
+            </button>
           </>
-        ) : kind === "in" && isLoginProvider(provider.id) && quotaApi !== null ? (
-          <OAuthSignOutControl provider={provider.id} />
+        ) : kind === "in" && quotaApi !== null ? (
+          <OAuthSignOutControl provider={oauth} />
         ) : (
           <span className={`ai-gateway-login${kind === "unknown" ? " is-unknown" : ""}`}>
             {kind === "unknown" ? t("terminal.settings.aiGatewayLoginChecking") : t("terminal.settings.aiGatewaySignedIn")}
           </span>
         )}
       </span>
+      {active && quotaApi !== null ? (
+        <ProviderLoginProgress api={quotaApi} provider={oauth} login={logins[oauth]} t={quotaT} />
+      ) : null}
+    </div>
+  );
+}
+
+/** 진행 중인 로그인에만 만료 시계와 로그인 완료 후 한도 갱신을 연결한다. */
+function ProviderLoginProgress(props: Omit<React.ComponentProps<typeof LoginProgress>, "now">) {
+  const { now } = useQuotaData(props.api);
+  return (
+    <div className="quota-connect-card" data-provider={props.provider}>
+      <LoginProgress {...props} now={now} />
     </div>
   );
 }
