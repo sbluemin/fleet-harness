@@ -30,6 +30,16 @@ test("release fragments do not widen workspace checks", () => {
   assert.deepEqual(selectImpact([["A", fragment], ["M", source]], projects), impact(source));
 });
 
+test("skill-only changes check direct fixture consumers without narrowing mixed diffs", () => {
+  const scripts = ".claude/skills/console-e2e/scripts";
+  const script = `${scripts}/seed/group-scale.mjs`;
+  assert.equal(impact(".claude/skills/console-e2e/SKILL.md", script, "docs/ci.md").mode, "docs");
+  assert.deepEqual(impact(`${scripts}/fake-claude.mjs`, `${scripts}/claude-auth-fixture.mjs`).packages, [core, screen]);
+  assert.equal(impact(script, "runtime/fleet-mobile/app/index.tsx").mode, "all");
+  assert.equal(impact(script, "runtime/fleet-protocol/lifecycle/index.ts").mode, "all");
+  assert.equal(impact(".claude/settings.json").mode, "all");
+});
+
 test("the gate still runs the full suite for shared or unresolved input", () => {
   const fragment = ".changelog.d/feat-the-world.md";
   assert.equal(impact("docs/ci.md").mode, "docs");
