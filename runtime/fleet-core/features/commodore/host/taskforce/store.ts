@@ -83,7 +83,7 @@ const EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif"
 
 export interface TaskforceStore {
   /** 읽을 수 있는 TF — 재시작 복원이 읽는다. 폴더를 읽을 수 없는 자리는 빠진다. */
-  availableTaskforces(): readonly string[];
+  availableTaskforces(onSkipped?: () => void): readonly string[];
   list(): readonly TaskforceSummary[];
   read(taskforceId: string): TaskforceState | null;
   lastEntry(taskforceId: string): TaskforceLedgerEntry | null;
@@ -342,16 +342,22 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     };
   };
 
-  const availableTaskforces = (): readonly string[] => {
+  const availableTaskforces = (onSkipped?: () => void): readonly string[] => {
     let names: string[];
     try { names = fs.readdirSync(base); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      onSkipped?.();
+      return [];
+    }
     return names.filter((name) => {
       if (!TASKFORCE_ID.test(name)) return false;
       // 목록도 디렉터리 검증을 먼저 거친다 — 바꿔치기된 자리의 state를 읽고 치우지 않는다.
       try { verifyDir(name); }
-      catch { return false; }
-      return readStateFile(name) !== null;
+      catch { onSkipped?.(); return false; }
+      if (readStateFile(name) !== null) return true;
+      onSkipped?.();
+      return false;
     }).sort();
   };
   const forget = (taskforceId: string) => { states.delete(taskforceId); lastSeqs.delete(taskforceId); lastEntries.delete(taskforceId); };

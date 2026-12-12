@@ -16,7 +16,8 @@ export function createCommodoreSidebar(deps: {
   assertWritable: (id: string) => void;
   changed: () => void;
 }) {
-  const read = () => sanitizeCommodoreSidebarLayout(deps.persistence?.read(), new Set(deps.ids()));
+  const read = (knownIds?: ReadonlySet<string>) =>
+    sanitizeCommodoreSidebarLayout(deps.persistence?.read(), knownIds ?? new Set(deps.ids()));
   return {
     read,
     update(command: CommodoreSidebarCommand): { createdSectionId?: string } {
