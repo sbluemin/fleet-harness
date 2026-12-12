@@ -2229,8 +2229,9 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   transition: none;
 }
 
-/* 목표 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
-.conversation-stage[data-objective-panel-motion="true"] .group-chat-log {
+/* 목표·브라우저 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
+.conversation-stage[data-objective-panel-motion="true"] .group-chat-log,
+.console-layout-frame[data-browser-panel-motion="true"] .group-chat-log {
   overflow-anchor: none;
 }
 

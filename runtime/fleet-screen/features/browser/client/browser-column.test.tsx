@@ -48,8 +48,26 @@ afterEach(() => {
   root = null;
   container = null;
   while (cleanups.length > 0) cleanups.pop()?.();
+  vi.restoreAllMocks();
   resetBrowserSurfaceStateForTests();
 });
+
+function installReducedMotionMock(matches: boolean): () => void {
+  const prev = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query === "(prefers-reduced-motion: reduce)" ? matches : false,
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
+  return () => {
+    window.matchMedia = prev;
+  };
+}
 
 function createMemoryStore(initial: Record<string, string> = {}): KeyValueStore & { readonly values: Map<string, string> } {
   const values = new Map<string, string>(Object.entries(initial));
@@ -86,6 +104,7 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
   });
 
   it("answers host show/hide requests with attach/detach and collapses when presentation detaches", () => {
+    cleanups.push(installReducedMotionMock(true));
     const pages = createFakePageSlot();
     const storage = createMemoryStore();
     const openChanges: boolean[] = [];
@@ -307,6 +326,7 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
   });
 
   it("closes a detached window via PageSlot.closeWindow and folds an attached pane without calling closeWindow", () => {
+    cleanups.push(installReducedMotionMock(true));
     const testStorage = bindTestStorage();
     cleanups.push(() => testStorage.unbind());
 
@@ -347,5 +367,110 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     expect(desktopFake.pages!.closedWindows).toEqual([activeSurface]);
     expect(desktopFake.pages!.presentation(activeSurface).get()).toBe("none");
     expect(observedSurface).toBeNull();
+  });
+
+  it("animates open/close/reversal with the critically-damped spring, notifies settled conversation stages, and detaches only after close settles", () => {
+    cleanups.push(installReducedMotionMock(false));
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+
+    const conn = createFakeServerConnection({ id: "srv-home", kind: "home", status: "open" });
+    const server = createServerStore({ connection: conn, screenStorage: testStorage.storage });
+    cleanups.push(() => server.dispose());
+    cleanups.push(bindActiveServerForTest(server));
+
+    const desktopFake = createFakeScreenSlots({ withPages: true });
+    cleanups.push(bindScreenSlotsForTest(desktopFake.slots));
+
+    let nowMs = 1000;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    let nextRaf = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRaf++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+    cleanups.push(() => {
+      nowSpy.mockRestore();
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    });
+
+    const stepFrame = (deltaMs: number) => {
+      nowMs += deltaMs;
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      act(() => {
+        for (const [, cb] of entries) cb(nowMs);
+      });
+    };
+
+    const settledEvents: number[] = [];
+    const frame = document.createElement("div");
+    frame.className = "console-layout-frame";
+    const stage = document.createElement("div");
+    stage.className = "conversation-stage";
+    stage.addEventListener("fleet:browser-panel-settled", () => settledEvents.push(nowMs));
+    frame.appendChild(stage);
+    document.body.appendChild(frame);
+    cleanups.push(() => frame.remove());
+
+    const hostMount = document.createElement("div");
+    frame.appendChild(hostMount);
+    root = createRoot(hostMount);
+    act(() => { root!.render(createElement(BrowserColumnHost)); });
+
+    // Open starts at 0px, animates smoothly to intermediate width, and settles with settled event.
+    act(() => { toggleBrowserPane(); });
+    const splitEl = frame.querySelector<HTMLElement>(".browser-column-split")!;
+    expect(splitEl).not.toBeNull();
+    expect(splitEl.classList.contains("is-animating")).toBe(true);
+    expect(splitEl.style.width).toBe("0px");
+    expect(document.documentElement.dataset.browserPanelMotion).toBe("true");
+    expect(desktopFake.pages!.attached.size).toBe(1);
+
+    stepFrame(80);
+    const midOpenWidth = Number.parseFloat(splitEl.style.width);
+    expect(midOpenWidth).toBeGreaterThan(100);
+    expect(midOpenWidth).toBeLessThan(564);
+
+    stepFrame(700);
+    expect(splitEl.classList.contains("is-animating")).toBe(false);
+    expect(splitEl.style.width).toBe("");
+    expect(document.documentElement.dataset.browserPanelMotion).toBeUndefined();
+    expect(settledEvents).toHaveLength(1);
+
+    // Closing keeps host attached through mid-motion frames and supports mid-close reversal without detach.
+    act(() => { closeBrowserSurface(); });
+    expect(splitEl.dataset.closing).toBe("true");
+    expect(desktopFake.pages!.attached.size).toBe(1);
+
+    stepFrame(80);
+    const midCloseWidth = Number.parseFloat(splitEl.style.width);
+    expect(midCloseWidth).toBeGreaterThan(0);
+    expect(midCloseWidth).toBeLessThan(564);
+
+    // Reversing back open mid-close preserves attachment and smoothly climbs back to settled open.
+    act(() => { toggleBrowserPane(); });
+    expect(splitEl.dataset.closing).toBeUndefined();
+    expect(desktopFake.pages!.attached.size).toBe(1);
+    stepFrame(700);
+    expect(splitEl.classList.contains("is-animating")).toBe(false);
+    expect(settledEvents).toHaveLength(2);
+
+    // Full close settles and detaches cleanly.
+    act(() => { closeBrowserSurface(); });
+    stepFrame(80);
+    expect(frame.querySelector(".browser-column-host")).not.toBeNull();
+    stepFrame(700);
+    expect(frame.querySelector(".browser-column-host")).toBeNull();
+    expect(desktopFake.pages!.attached.size).toBe(0);
+    expect(settledEvents).toHaveLength(3);
   });
 });
