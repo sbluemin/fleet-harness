@@ -32,6 +32,7 @@ import {
   buildSmoothReedsGeometry,
   buildSmoothWildflowerClusterGeometry,
   ensurePlanarClothAttributes,
+  polishAquaticProp,
 } from "./world-prop-geometry.js";
 
 /**
@@ -1329,6 +1330,14 @@ export function createWorldAssetRegistry(
   }
 
   function applySlotGeometryPolish(slot: WorldModelSlot, root: Object3D): void {
+    if (slot === "koi-fish" || slot === "lilypad" || slot === "river-rock" || slot === "starlight-pond-rim") {
+      root.traverse((child) => {
+        if (child instanceof Mesh && child.material instanceof MeshStandardMaterial) {
+          polishAquaticProp(child.geometry, child.material, child.matrixWorld);
+        }
+      });
+      return;
+    }
     if (
       slot === "mossy-boulder"
       || slot === "wildflower-cluster"

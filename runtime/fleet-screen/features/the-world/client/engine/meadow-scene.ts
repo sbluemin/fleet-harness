@@ -64,7 +64,15 @@ import {
 } from "./brook-geometry.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
-import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
+import {
+  applyPainterlyClothShader,
+  buildStarShellGeometry,
+  createFlagClothGeometry,
+  paintAquaticGeometry,
+  paintIceHole,
+  paintWaterRipple,
+  sculptAquaticFauna,
+} from "./world-prop-geometry.js";
 import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
 import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "./trophy-monument-ornament.js";
 import {
@@ -101,6 +109,7 @@ import {
 import {
   createWorldAssetRegistry,
   type InstancedSlotTransform,
+  type WorldModelInstance,
   type WorldModelSlot,
 } from "./world-asset-registry.js";
 import { createWorldNavGrid, type WorldNavGrid } from "./world-nav-grid.js";
@@ -725,6 +734,13 @@ mat3 twNormalMat3(mat3 m) {
     vertexShader: FOUNTAIN_WATER_VERTEX,
     fragmentShader: FOUNTAIN_WATER_FRAGMENT,
   }));
+
+  // 우물 본체와 분리된 Water 원판에만 분수와 같은 수면을 입힌다. 원본 템플릿은 유지한다.
+  function bindWellWater({ root }: WorldModelInstance): void {
+    root.traverse((child) => {
+      if (child instanceof Mesh && child.material.name === "Water") child.material = matWaterTile;
+    });
+  }
 
   // 지붕 8색·나뭇잎 7색·깃발/꽃 색상을 instanceColor로 1 draw call 배칭하기 위한 백색 베이스 머티리얼
   const matRoofBase = ownMat(new MeshStandardMaterial({
@@ -2585,11 +2601,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondJellyBellGeo = markSharedGeometry(new SphereGeometry(0.125, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58));
   const pondJellyTendrilGeo = markSharedGeometry(new CylinderGeometry(0.01, 0.005, 0.22, 5));
   pondJellyTendrilGeo.translate(0, -0.11, 0);
-  const pondShellGeo = markSharedGeometry(new CylinderGeometry(0.13, 0.05, 0.048, 7));
+  const pondShellGeo = markSharedGeometry(buildStarShellGeometry(0.13, 0.048));
+  sculptAquaticFauna(pondFishBodyGeo, "fish");
+  sculptAquaticFauna(pondJellyBellGeo, "jelly");
+  paintAquaticGeometry(pondFishTailGeo, 0xf79c79, 0xfffbe1, (p) => p.y > 0 ? 1 : 0);
+  paintAquaticGeometry(pondJellyTendrilGeo, 0x9584ea, 0xfffaff, (p) => -p.y / 0.22);
   const pondBottleGeo = markSharedGeometry(new CylinderGeometry(0.062, 0.072, 0.22, 8));
   const pondBottleCorkGeo = markSharedGeometry(new CylinderGeometry(0.032, 0.028, 0.055, 6));
   const pondRippleGeo = markSharedGeometry(new RingGeometry(0.16, 0.24, 24));
   pondRippleGeo.rotateX(-Math.PI * 0.5);
+  paintWaterRipple(pondRippleGeo);
 
   const POND_SPECIES_VISUALS: Readonly<Record<string, { readonly kind: "fish" | "jelly" | "shell" | "bottle"; readonly hex: number; readonly finHex: number; readonly scale: number }>> = {
     meadow_minnow: { kind: "fish", hex: 0x38bdf8, finHex: 0xe0f2fe, scale: 0.92 },
@@ -2621,7 +2642,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   const pondJellyMat = ownMat(new MeshStandardMaterial({
-    color: 0xd8b4fe,
+    vertexColors: true,
+    color: 0xefdafe,
     emissive: 0x9333ea,
     emissiveIntensity: 0.72,
     roughness: 0.22,
@@ -2630,7 +2652,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     side: DoubleSide,
   }));
   const pondShellMat = ownMat(new MeshStandardMaterial({
-    color: 0xfcd34d,
+    vertexColors: true,
+    color: 0xffdf85,
     emissive: 0xd97706,
     emissiveIntensity: 0.42,
     roughness: 0.28,
@@ -2647,6 +2670,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondCorkMat = ownMat(new MeshStandardMaterial({ color: 0xb47843, roughness: 0.84 }));
   const pondRippleMat = ownMat(new MeshBasicMaterial({
     color: 0xe0f2fe,
+    vertexColors: true,
     transparent: true,
     opacity: 0.42,
     side: DoubleSide,
@@ -2660,6 +2684,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     slotRoot.visible = false;
 
     const fishMat = ownMat(new MeshStandardMaterial({
+      vertexColors: true,
       color: 0x38bdf8,
       emissive: 0x0c4a6e,
       emissiveIntensity: 0.34,
@@ -2667,6 +2692,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       metalness: 0.14,
     }));
     const finMat = ownMat(new MeshStandardMaterial({
+      vertexColors: true,
       color: 0xfef08a,
       emissive: 0x78350f,
       emissiveIntensity: 0.24,
@@ -2766,12 +2792,36 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   duckBeakGeo.rotateX(Math.PI * 0.5);
   const duckWingGeo = markSharedGeometry(new SphereGeometry(0.11, 8, 6));
   const duckEyeGeo = markSharedGeometry(new SphereGeometry(0.022, 6, 5));
-  const matDuckWhite = ownMat(new MeshStandardMaterial({ color: 0xfffef8, roughness: 0.55 }));
-  const matDucklingYellow = ownMat(new MeshStandardMaterial({ color: 0xfde047, roughness: 0.52 }));
-  const matDuckBeak = ownMat(new MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 }));
-  const matDuckEye = ownMat(new MeshBasicMaterial({ color: 0x0f172a }));
+  // 등에서 꼬리로 갈수록 가늘게 솟는 깃털과 볼록한 뺨, 납작한 부리.
+  paintAquaticGeometry(duckBodyGeo, 0x9cb7cd, 0xfff9e8, (p, ny) => {
+    const tail = 1 - smoothstep(-0.18, -0.02, p.z);
+    p.x *= 1 - 0.26 * tail;
+    p.y += 0.055 * tail;
+    return smoothstep(-0.85, 0.42, ny);
+  });
+  paintAquaticGeometry(duckWingGeo, 0xa2bada, 0xfff3d8, (p, ny) => {
+    const tip = 1 - smoothstep(-0.11, 0.01, p.z);
+    p.y = p.y * (1 - tip * 0.45) + tip * 0.037;
+    p.z -= tip * 0.022;
+    return smoothstep(-0.96, 0.7, ny);
+  });
+  paintAquaticGeometry(duckHeadGeo, 0xf1c7a5, 0xffffff, (p, ny) => {
+    p.x *= 1 + 0.12 * smoothstep(0, 0.6, -ny);
+    return smoothstep(-0.98, 0.16, ny);
+  });
+  paintAquaticGeometry(duckBeakGeo, 0xf7a473, 0xfff5d6, (p) => {
+    p.y *= 0.54;
+    p.x *= 1.26;
+    return smoothstep(-0.06, 0.05, p.z);
+  });
+  paintAquaticGeometry(duckEyeGeo, 0x142139, 0xe4fbff, (p, ny) => ny > 0.7 && p.x < 0 && p.z > 0.008 ? 1 : 0);
+  const matDuckWhite = ownMat(new MeshStandardMaterial({ vertexColors: true, color: 0xfffef8, roughness: 0.55 }));
+  const matDucklingYellow = ownMat(new MeshStandardMaterial({ vertexColors: true, color: 0xffe663, roughness: 0.52 }));
+  const matDuckBeak = ownMat(new MeshStandardMaterial({ vertexColors: true, color: 0xff9225, roughness: 0.45 }));
+  const matDuckEye = ownMat(new MeshBasicMaterial({ vertexColors: true }));
   const matDuckWake = ownMat(new MeshBasicMaterial({
     color: 0xe0f2fe,
+    vertexColors: true,
     transparent: true,
     opacity: 0.44,
     side: DoubleSide,
@@ -3967,13 +4017,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   dockIceHoleRimGeo.rotateX(-Math.PI * 0.5);
   const dockIceHoleRidgeGeo = markSharedGeometry(new TorusGeometry(0.56, 0.062, 8, 24));
   dockIceHoleRidgeGeo.rotateX(Math.PI * 0.5);
+  paintIceHole(dockIceHoleWaterGeo, dockIceHoleRimGeo, dockIceHoleRidgeGeo);
   const matDockIceHoleWater = ownMat(new MeshStandardMaterial({
-    color: 0x15435d,
-    roughness: 0.16,
+    vertexColors: true,
+    roughness: 0.24,
     metalness: 0.12,
   }));
   const matDockIceHoleFrost = ownMat(new MeshStandardMaterial({
-    color: 0xeaf4fc,
+    vertexColors: true,
     roughness: 0.74,
     metalness: 0.04,
   }));
@@ -4385,6 +4436,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondWaterGeo = new CylinderGeometry(1.56, 1.56, 0.04, 36);
   const pondWaterMat = new ShaderMaterial({
     glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
@@ -4412,32 +4465,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         vec2 p = vLocalPos.xz;
         float r = length(p) / 1.56;
         // 깊이감: 중심부는 에메랄드 청록, 가장자리는 맑은 얕은 물빛
-        vec3 dayCenter = vec3(0.20, 0.56, 0.68);
-        vec3 dayEdge = vec3(0.42, 0.78, 0.84);
-        vec3 nightCenter = vec3(0.08, 0.20, 0.36);
-        vec3 nightEdge = vec3(0.18, 0.36, 0.54);
-        vec3 baseCol = mix(mix(dayCenter, dayEdge, smoothstep(0.18, 0.96, r)), mix(nightCenter, nightEdge, smoothstep(0.18, 0.96, r)), uNight);
+        vec3 deep = mix(vec3(0.035, 0.235, 0.37), vec3(0.015, 0.052, 0.14), uNight);
+        vec3 shallow = mix(vec3(0.18, 0.68, 0.56), vec3(0.042, 0.18, 0.24), uNight);
+        float w1 = sin(p.x * 4.6 + uTime * 1.15 + sin(p.y * 3.7 - uTime * 0.85));
+        float w2 = cos(p.y * 10.8 - uTime * 1.45 + w1 * 1.3);
+        float ring = sin(r * 21.0 - uTime * 2.1 + 1.5 * w1);
+        float depth = smoothstep(0.18, 0.91, r + 0.042 * w1);
+        vec3 baseCol = mix(deep, shallow, depth);
+        baseCol *= 1.0 + 0.09 * w2 - 0.23 * smoothstep(0.82, 0.99, r);
 
-        // 유기적 수면 물결 & 카우스틱 반짝임
-        float w1 = sin(p.x * 5.2 + uTime * 1.15 + sin(p.y * 4.4 - uTime * 0.85));
-        float w2 = cos(p.y * 5.8 - uTime * 0.95 + cos(p.x * 4.9 + uTime * 0.72));
-        float caustic = smoothstep(0.42, 0.96, (w1 + w2) * 0.5 + 0.5);
-        float rippleRing = sin(r * 18.0 - uTime * 1.8) * 0.5 + 0.5;
-        float shoreRing = smoothstep(0.74, 0.95, r) * (0.45 + 0.55 * rippleRing);
-
-        vec3 shimmerCol = mix(vec3(0.76, 0.96, 1.0), vec3(0.62, 0.82, 1.0), uNight);
-        baseCol += shimmerCol * caustic * mix(0.18, 0.24, uNight);
-        baseCol += vec3(0.84, 0.97, 1.0) * shoreRing * mix(0.14, 0.10, uNight);
-
-        // 야간 석등 따뜻한 수면 반사 (북동쪽 1.15, -1.15 근처)
-        float lanternDist = length(p - vec2(1.08, -1.08));
-        float lanternRefl = exp(-lanternDist * lanternDist * 2.4) * (0.22 + 0.78 * uNight);
-        baseCol += vec3(1.0, 0.82, 0.44) * lanternRefl * 0.36;
-
-        // 은은한 별빛 반짝이 점
-        float sp = sin(p.x * 19.0 + uTime * 2.1) * cos(p.y * 21.0 - uTime * 1.7);
-        float sparkle = smoothstep(0.92, 0.995, sp) * smoothstep(0.95, 0.15, r);
-        baseCol += vec3(1.0, 0.98, 0.88) * sparkle * mix(0.24, 0.65, uNight);
+        // 잔물결에 흩어지는 하늘과 석등 반사. 등 아래에서 연못 안쪽으로 노란 빛이 길게 번진다.
+        float crest = smoothstep(0.32, 0.94, 0.72 * w2 + 0.28 * w1);
+        float caustic = smoothstep(0.52, 0.96, ring) * (0.5 + 0.5 * w1);
+        float lip = 1.0 - smoothstep(0.0, 0.048, abs(r - 0.87 - 0.025 * w2));
+        vec3 sky = mix(vec3(0.76, 0.96, 1.0), vec3(0.30, 0.52, 0.82), uNight);
+        baseCol = mix(baseCol, sky, 0.22 * crest + 0.18 * caustic * depth + 0.24 * lip);
+        vec2 delta = p - vec2(1.08 + 0.095 * w2, -1.08);
+        float lantern = exp(-dot(delta * vec2(9.0, 1.65), delta)) * (0.32 + crest * 0.68);
+        baseCol = mix(baseCol, vec3(1.0, 0.65, 0.24), lantern * (0.08 + 0.60 * uNight));
 
         // 비 날씨(uRain > 0): 시냇물과 결을 맞춘 잔잔한 동심원 빗방울 파문 (명암 골+마루 대비로 낮에도 또렷하되 은은하게)
         if (uRain > 0.01) {
@@ -4474,7 +4519,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           baseCol = mix(baseCol, rippleCol, crestMask * 0.78);
         }
 
-        fragColor = vec4(baseCol, 1.0);
+        fragColor = vec4(baseCol, mix(0.78, 0.94, depth));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     `,
@@ -5913,6 +5958,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       assetRegistry.mountSlot({
         slot: "well",
         container: wellGroup,
+        onMounted: bindWellWater,
         targetHeight: 2.45,
         mountFallback: () => {},
       });
@@ -5922,7 +5968,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matStoneDark, [0, 0.09, 0], [1.84, 0.18, 1.84], undefined, { tapered: true, receiveShadow: true });
         b.addCylinder(matStone, [0, 0.44, 0], [1.50, 0.68, 1.50], undefined, { castShadow: true, receiveShadow: true });
         b.addTorus(matStoneDark, [0, 0.78, 0], [1.42, 1.42, 1.42]);
-        b.addCylinder(matWaterTile, [0, 0.66, 0], [1.20, 0.05, 1.20]);
+        // 중심 좌표는 유지하고 수면 윗면만 석재 마개(0.78) 위로 드러낸다.
+        b.addCylinder(matWaterTile, [0, 0.66, 0], [1.20, 0.26, 1.20]);
         for (const px of [-0.66, 0.66]) {
           b.addBox(matTimber, [px, 1.12, 0], [0.11, 1.35, 0.11]);
         }
@@ -7188,7 +7235,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         // 전면 광장 원형 석조 분수
         b.addCylinder(matStoneDark, [-0.15, 0.18, 1.26], [1.18, 0.26, 1.18], undefined, { receiveShadow: true });
         b.addTorus(matMarble, [-0.15, 0.32, 1.26], [1.12, 1.12, 1.12]);
-        b.addCylinder(matWaterTile, [-0.15, 0.28, 1.26], [0.98, 0.05, 0.98]);
+        b.addCylinder(matWaterTile, [-0.15, 0.28, 1.26], [0.98, 0.08, 0.98]);
         b.addCylinder(matMarble, [-0.15, 0.52, 1.26], [0.22, 0.52, 0.22], undefined, { tapered: true });
         b.addCylinder(matWaterTile, [-0.15, 0.82, 1.26], [0.34, 0.08, 0.34]);
 
@@ -7738,7 +7785,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (chosenLandmark === "fountain") {
           b.withFrame(lmx, lmy, lmz, gateFaceYaw, 1.0, () => {
             b.addCylinder(matMarble, [0, 0.16, 0], [2.10, 0.32, 2.10], undefined, { receiveShadow: true, castShadow: true });
-            b.addCylinder(matWaterTile, [0, 0.28, 0], [1.72, 0.06, 1.72]);
+            b.addCylinder(matWaterTile, [0, 0.28, 0], [1.72, 0.10, 1.72]);
             b.addCylinder(matMarble, [0, 0.68, 0], [0.46, 0.92, 0.46], undefined, { tapered: true, castShadow: true });
             b.addCylinder(matMarble, [0, 1.18, 0], [1.08, 0.18, 1.08], undefined, { castShadow: true });
             b.addCylinder(matWaterTile, [0, 1.25, 0], [0.84, 0.05, 0.84]);
@@ -10675,13 +10722,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const wellGrp = new Group();
           wellGrp.position.set(gx, gy, gz);
           wellGrp.rotation.y = faceYaw;
-          assetRegistry.mountSlot({ slot: "well", container: wellGrp, targetHeight: 2.35, mountFallback: () => {} });
+          assetRegistry.mountSlot({ slot: "well", container: wellGrp, targetHeight: 2.35, onMounted: bindWellWater, mountFallback: () => {} });
           worldEpochGroup.add(wellGrp);
         } else {
           bucketBuilder.withFrame(gx, gy, gz, faceYaw, 0.92, () => {
             bucketBuilder.addCylinder(matStoneDark, [0, 0.09, 0], [1.80, 0.18, 1.80], undefined, { tapered: true, receiveShadow: true });
             bucketBuilder.addCylinder(matStone, [0, 0.44, 0], [1.46, 0.68, 1.46], undefined, { castShadow: true, receiveShadow: true });
-            bucketBuilder.addCylinder(matWaterTile, [0, 0.66, 0], [1.16, 0.05, 1.16]);
+            bucketBuilder.addCylinder(matWaterTile, [0, 0.66, 0], [1.16, 0.26, 1.16]);
             bucketBuilder.addPitchedRoof(matRoofBase, matPlaster, matTimber, {
               y: 1.72,
               width: 1.58,
@@ -11055,7 +11102,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // (c) 광장 외곽 이끼 바위(mossy-boulder.glb) + 수변 징검다리(stepping-stones.glb — 수면 위 또렷이 노출)
+    // (c) 광장 외곽 이끼 바위(mossy-boulder.glb) + 강폭에 맞춘 절차형 수변 징검다리
     if (assetRegistry.hasCustomModel("mossy-boulder")) {
       const heroBoulders: readonly [number, number, number][] = [
         [15.4, 6.0, 0.96],
@@ -11106,24 +11153,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             [0, bedY + wetH * 0.48, 0],
             [rx * 2.38, wetH * 1.15, rz * 2.38],
             undefined,
-            { receiveShadow: true },
+            { color: 0xb0d0dc, receiveShadow: true },
           );
-          // 수면 위로 은은하게 드러나는 매끈하고 납작한 자연 강돌 본체
+          // 물에 젖은 사면과 마른 윗면을 기존 인스턴스 버킷의 색으로 구분한다.
           const stoneMat = si % 3 === 1 ? matSteppingWet : matSteppingStone;
+          const warm = rx > 0.425;
+          const shoulder = 0.08 * Math.cos(yaw * 2);
           bucketBuilder.addSphere(
             stoneMat,
             [0, topY - 0.105, 0],
-            [rx * 2.12, 0.21, rz * 2.12],
+            [rx * (2.12 + shoulder), 0.21, rz * (2.12 - shoulder)],
             undefined,
-            { receiveShadow: true },
+            { color: warm ? 0xe4d5c4 : 0xbacee1, receiveShadow: true },
           );
-          // 햇살 받는 평탄한 윗면 하이라이트 캡
+          // 윗면 가장자리는 사면 안으로 잠기도록 한다.
           bucketBuilder.addSphere(
             matSteppingStone,
             [0, topY - 0.024, 0],
-            [rx * 1.66, 0.052, rz * 1.66],
+            [rx * (1.23 + shoulder), 0.063, rz * (1.23 - shoulder)],
             undefined,
-            { receiveShadow: true },
+            { color: warm ? 0xfff1d9 : 0xe2f1ff, receiveShadow: true },
           );
         });
       }

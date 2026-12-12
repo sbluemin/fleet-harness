@@ -18,6 +18,13 @@ import {
   TorusGeometry,
   Vector3,
 } from "three";
+import {
+  buildStarShellGeometry,
+  paintAquaticGeometry,
+  paintIceHole,
+  paintWaterRipple,
+  sculptAquaticFauna,
+} from "./world-prop-geometry.js";
 
 import {
   WORLD_FISH_IDS,
@@ -286,11 +293,13 @@ export function createFishingController(scene: Scene): FishingController {
   // 4. 수면 파문 링 3개 (착수 스플래시 & 입질 황금 물보라 확장)
   const rippleGeo = new RingGeometry(0.18, 0.28, 24);
   rippleGeo.rotateX(-Math.PI * 0.5);
+  paintWaterRipple(rippleGeo);
   const rippleMats: MeshBasicMaterial[] = [];
   const rippleMeshes: Mesh[] = [];
   for (let i = 0; i < RIPPLE_COUNT; i += 1) {
     const mat = new MeshBasicMaterial({
       color: 0xe0f2fe,
+      vertexColors: true,
       transparent: true,
       opacity: 0.55,
       side: DoubleSide,
@@ -311,13 +320,14 @@ export function createFishingController(scene: Scene): FishingController {
   iceHoleRimGeo.rotateX(-Math.PI * 0.5);
   const iceHoleRidgeGeo = new TorusGeometry(0.45, 0.052, 7, 20);
   iceHoleRidgeGeo.rotateX(Math.PI * 0.5);
+  paintIceHole(iceHoleWaterGeo, iceHoleRimGeo, iceHoleRidgeGeo);
   const iceHoleWaterMat = new MeshStandardMaterial({
-    color: 0x123e57,
-    roughness: 0.16,
+    vertexColors: true,
+    roughness: 0.24,
     metalness: 0.12,
   });
   const iceHoleFrostMat = new MeshStandardMaterial({
-    color: 0xeaf4fc,
+    vertexColors: true,
     roughness: 0.74,
     metalness: 0.04,
   });
@@ -349,7 +359,9 @@ export function createFishingController(scene: Scene): FishingController {
   // 5-A. 3D 유선형 물고기 (몸통 + 등/가슴 지느러미 + 흔들리는 V자 꼬리 + 양쪽 검은 눈)
   const catchFishGroup = new Group();
   const fishBodyGeo = new SphereGeometry(0.22, 14, 10);
+  sculptAquaticFauna(fishBodyGeo, "fish");
   const fishBodyMat = new MeshStandardMaterial({
+    vertexColors: true,
     color: 0x38bdf8,
     emissive: 0x0c4a6e,
     emissiveIntensity: 0.38,
@@ -361,7 +373,9 @@ export function createFishingController(scene: Scene): FishingController {
   catchFishGroup.add(fishBodyMesh);
 
   const fishFinGeo = new ConeGeometry(0.11, 0.26, 4);
+  paintAquaticGeometry(fishFinGeo, 0xf79c79, 0xfffbe1, (p) => p.y > 0 ? 1 : 0);
   const fishFinMat = new MeshStandardMaterial({
+    vertexColors: true,
     color: 0xfef08a,
     emissive: 0x78350f,
     emissiveIntensity: 0.28,
@@ -452,8 +466,10 @@ export function createFishingController(scene: Scene): FishingController {
   // 5-C. 3D 달빛 해파리 (반투명 발광 보라 갓 + 내부 발광 핵 + 흔들리는 촉수 4가닥)
   const catchJellyGroup = new Group();
   const jellyBellGeo = new SphereGeometry(0.24, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58);
+  sculptAquaticFauna(jellyBellGeo, "jelly");
   const jellyBellMat = new MeshStandardMaterial({
-    color: 0xd8b4fe,
+    vertexColors: true,
+    color: 0xefdafe,
     emissive: 0x9333ea,
     emissiveIntensity: 0.72,
     roughness: 0.2,
@@ -496,9 +512,10 @@ export function createFishingController(scene: Scene): FishingController {
 
   // 5-D. 3D 별조개 (부채꼴 황금 조개껍질 2쪽 + 중앙 빛나는 진주)
   const catchShellGroup = new Group();
-  const shellValveGeo = new CylinderGeometry(0.24, 0.08, 0.065, 7);
+  const shellValveGeo = buildStarShellGeometry(0.24, 0.065);
   const shellValveMat = new MeshStandardMaterial({
-    color: 0xfcd34d,
+    vertexColors: true,
+    color: 0xffdf85,
     emissive: 0xb45309,
     emissiveIntensity: 0.35,
     roughness: 0.32,
@@ -588,6 +605,7 @@ export function createFishingController(scene: Scene): FishingController {
 
     const cRippleMat = new MeshBasicMaterial({
       color: 0xe0f2fe,
+      vertexColors: true,
       transparent: true,
       opacity: 0.36,
       side: DoubleSide,
