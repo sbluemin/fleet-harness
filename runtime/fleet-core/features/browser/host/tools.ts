@@ -2,8 +2,20 @@ import type { AgentToolCtx, AgentToolSpec } from "@fleet-console/agent-runtime/t
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID } from "@fleet-console/protocol/desktop";
 import { BROWSER_HANDOFF_MAX_MS, BrowserPolicyError, type BrowserCaller, type BrowserService } from "./service.js";
 import { PageDialogOpenError, type BrowserPageDialog } from "./desktop-engine.js";
-import { actOnBrowser, batchStepConditionFailure, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
+import { z } from "zod";
+import { actOnBrowser, batchStepConditionFailure, compareActionSnapshots, readActionSnapshot, compareTabsInBrowser, findInBrowser, waitForBrowser, type BrowserCompareExpect, type BrowserCompareKind, type BrowserCondition, type BrowserTarget } from "./semantic.js";
 import type { BrowserScreenshotStore } from "./screenshot-store.js";
+
+const css = z.string().trim().min(1).max(200);
+const comparePlan = z.strictObject({
+  scope: css.describe("Unique region CSS selector in the main document."),
+  rows: css.describe("Row CSS selector inside scope (1–200 rows)."),
+  key: css.describe("CSS selector for a stable, unique visible name in each row."),
+  fields: z.array(css).min(1).max(12).describe("Visible text selectors, each unique in each row. Form controls are excluded."),
+  summary: z.array(css).max(5).optional().describe("Additional visible text selectors, each unique inside scope, e.g. a completion status."),
+}).describe("Compare text before and after this action only. Returns changed fields or comparable:false if rows cannot be paired. Use expect for async updates.");
+const compareSchema = z.toJSONSchema(comparePlan, { target: "draft-7" });
+delete compareSchema.$schema;
 
 export type BrowserHandoffOutcome = "completed" | "incomplete" | "unknown";
 export type BrowserHandoffKind = "login" | "general";
@@ -210,7 +222,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       role: { type: "string", description: "Accessible role (e.g. button, textbox, link)." },
       name: { type: "string", description: "Accessible name." },
       exact: { type: "boolean", description: "Exact name match. Default true." },
-      within: scopeSchema,
+      within: { ...scopeSchema, properties: { ...scopeSchema.properties,
+        cells: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "With role:'row' only, instead of name/exact. Match a single row containing all distinct exact cell texts." },
+      } },
     },
     additionalProperties: false,
   };
@@ -235,8 +249,12 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     } catch (error) { return [{ type: "text", text: JSON.stringify({ observationError: error instanceof Error ? error.message : "unavailable", retryInput: false }) }]; }
   };
   const observe = spec("observe", "Observe without images. Omit target for a bounded accessibility snapshot (default 12000 chars) with observation-scoped refs. Use within/max_depth/max_chars to narrow it. Supply target for a small state result (visible, enabled, checked, value, text, requested attributes). Targets are unique ref, role/name (exact by default), or CSS selector, optionally within a unique scope. No match and ambiguous matches are distinct errors.", {
-    type: "object", properties: { target: targetSchema, within: targetSchema, filter: { type: "string", enum: ["interactive", "all"] }, max_depth: { type: "integer", minimum: 0, maximum: 100 }, max_chars: { type: "integer", minimum: 200, maximum: 50000 }, attributes: { type: "array", maxItems: 20, items: { type: "string" } }, tabId: TAB_ID }, additionalProperties: false,
+    type: "object", properties: { target: targetSchema, within: targetSchema, form_errors: { type: "boolean", description: "Return only invalid field labels and reason codes, optionally within a scope. Omit target." }, filter: { type: "string", enum: ["interactive", "all"] }, max_depth: { type: "integer", minimum: 0, maximum: 100 }, max_chars: { type: "integer", minimum: 200, maximum: 50000 }, attributes: { type: "array", maxItems: 20, items: { type: "string" } }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => {
+    if (args.form_errors === true) {
+      if (args.target) throw new BrowserPolicyError("browser_target_invalid", "Use within, not target, with form_errors.");
+      return text(await service.formErrors(objectiveId, args.within, args.tabId));
+    }
     if (args.target) { const ref = await service.targetRef(objectiveId, args.target as BrowserTarget, args.tabId); return text({ ref, ...await service.elementState(objectiveId, ref, args.attributes ?? [], args.tabId) }); }
     return text(await service.readPage(objectiveId, { tabId: args.tabId, within: args.within, filter: args.filter ?? "interactive", maxDepth: args.max_depth, maxChars: args.max_chars }));
   });
@@ -250,8 +268,13 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     return text(result);
   });
   const act = spec("act", "Act on a unique element: click, fill, select, check, uncheck, hover, press, upload. Use ref or role/name/selector with optional within. fill accepts optional submit_key (e.g. Enter); upload takes files within allowed roots. Optional expect/observe check state after input without retrying.", {
-    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] }, target: targetSchema, value: { type: "string", description: 'Value for fill, select, or press key (booleans/numbers accepted for fill/check).' }, submit_key: { type: "string", description: 'Optional key to press after fill (e.g. "Enter").' }, files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" }, description: "Local file paths for upload (within allowed Theater/Objective shared roots)." }, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
+    type: "object", properties: { action: { type: "string", enum: ["click", "fill", "select", "check", "uncheck", "hover", "press", "upload"] }, target: targetSchema, value: { type: "string", description: 'Value for fill, select, or press key (booleans/numbers accepted for fill/check).' }, submit_key: { type: "string", description: 'Optional key to press after fill (e.g. "Enter").' }, files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string" }, description: "Local file paths for upload (within allowed Theater/Objective shared roots)." }, compare: compareSchema, expect: conditionSchema, timeout_ms: { type: "integer", minimum: 0, maximum: 30000 }, observe: { type: "string", enum: ["none", "snapshot", "screenshot"] }, observe_within: scopeSchema, observe_max_chars: { type: "integer", minimum: 200, maximum: 50000, description: "Max chars for post-action snapshot (default 6000)." }, tabId: TAB_ID }, required: ["action", "target"], additionalProperties: false,
   }, "write", async (args, objectiveId, signal, caller) => {
+    // 배치 안에서도 입력을 보내기 전에 비교 범위를 검증한다.
+    const parsed = args.compare === undefined ? undefined : comparePlan.safeParse(args.compare);
+    if (parsed && !parsed.success) throw new BrowserPolicyError("browser_compare_invalid", "Pass scope, rows, key and fields as CSS selectors.");
+    const plan = parsed?.data;
+    const before = plan ? await readActionSnapshot(service, objectiveId, args.tabId, plan) : null;
     const baseline = service.captureSideEffectBaseline?.(objectiveId, caller.spaceId, args.tabId ?? null);
     const dispatch = await actOnBrowser(service, objectiveId, {
       action: args.action,
@@ -268,7 +291,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       catch (error) { verification = { matched: false, error: error instanceof Error ? error.message : "unavailable", retryInput: false }; }
     }
     const sideEffects = baseline ? await service.collectSideEffects?.(objectiveId, caller.spaceId, args.tabId ?? null, baseline, signal) : undefined;
-    return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
+    const after = plan && before && !signal.aborted ? await readActionSnapshot(service, objectiveId, args.tabId, plan).catch(() => null) : null;
+    const comparison = plan ? compareActionSnapshots(plan, before, after) : undefined;
+    return { content: [{ type: "text", text: JSON.stringify({ input: dispatch, verification, retryInput: false, comparison, ...(sideEffects ? { sideEffects } : {}) }) }, ...await observation(args.observe, objectiveId, args.tabId, signal, caller, { within: args.observe_within as BrowserTarget | undefined, maxChars: typeof args.observe_max_chars === "number" ? args.observe_max_chars : undefined })], isError: false };
   });
   const capture = spec("capture", `Explicit screenshot only. Waits for native pane/layout readiness. Returns ${deps.screenshotDelivery === "inline" ? "an image" : "a local image file"} with actual pixel size, CSS capture area, offset and geometry version. Never infer page-action success from capture. Input coordinates remain viewport CSS pixels.`, {
     type: "object", properties: { tabId: TAB_ID, region: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 } }, additionalProperties: false,
@@ -502,9 +527,32 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
   // handoff 는 배치에 넣지 않는다 — 제어가 돌아온 뒤 페이지를 다시 읽지 않고 뒤 스텝이 이어지면 안 된다.
   const byName = new Map(singles.map((tool) => [tool.id, tool]));
 
+  const readBatchTabs = (objectiveId: string, caller: Caller) => {
+    if (!objectiveId || typeof service.agentTabs !== "function") return null;
+    try { return service.agentTabs(objectiveId, caller, false); } catch { return null; }
+  };
+  const compactBatchNavigateTabs = (content: BrowserContent[], indices: number[], latest: ReturnType<typeof tabsContext> | null) => {
+    for (const idx of indices.slice(0, -1)) {
+      const block = content[idx];
+      if (!block || block.type !== "text") continue;
+      try {
+        const { tabs: _tabs, viewport: _viewport, ...rest } = JSON.parse(block.text) as Record<string, unknown>;
+        content[idx] = { type: "text", text: JSON.stringify(rest) };
+      } catch { /* leave original */ }
+    }
+    if (!latest) return;
+    const lastIdx = indices[indices.length - 1]!;
+    const lastBlock = content[lastIdx];
+    if (!lastBlock || lastBlock.type !== "text") return;
+    try {
+      const parsed = JSON.parse(lastBlock.text) as Record<string, unknown>;
+      content[lastIdx] = { type: "text", text: JSON.stringify({ ...parsed, ...latest }) };
+    } catch { /* leave original */ }
+  };
+
   const batch: AgentToolSpec = {
     id: "browser_batch", tag: "browser_batch", title: "browser_batch", promptSnippet: "", whenToUse: [], whenNotToUse: [], usageGuidelines: [],
-    description: "Execute a sequence of browser tool calls in ONE round trip. Each item is {name, input, require_match?, only_if?}. Actions run sequentially and stop on the first error, unmet only_if guard, or unmet require_match step without retrying prior actions. Coordinates you write in the batch refer to the screenshot taken BEFORE this call. browser_batch cannot be nested.",
+    description: "Execute a sequence of browser tool calls in ONE round trip. Each item is {name, input, require_match?, only_if?}. Actions run sequentially and stop on the first error, unmet only_if guard, or unmet require_match step without retrying prior actions. Coordinates you write in the batch refer to the screenshot taken BEFORE this call. Optional compact_tabs:true drops repeated tabs lists from earlier navigate steps in a normal multi-navigate batch while keeping the final tabs context once. browser_batch cannot be nested.",
     parameters: {
       type: "object",
       properties: {
@@ -524,17 +572,28 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
             additionalProperties: false,
           },
         },
+        compact_tabs: {
+          type: "boolean",
+          description: "When true, omit repeated tabs lists from earlier navigate steps in a normal multi-navigate batch (preserving ok, tab/url/title, space, and the final tabs list once). Errors, unexpected tab changes, and explicit tabs_* calls keep full detail. Default false.",
+        },
       },
       required: ["actions"],
       additionalProperties: false,
     },
     execute: async (args, context) => {
-      const actions = (args as { actions?: { name: string; input?: Record<string, unknown>; require_match?: boolean; only_if?: BrowserCondition }[] }).actions ?? [];
+      const batchArgs = args as { actions?: { name: string; input?: Record<string, unknown>; require_match?: boolean; only_if?: BrowserCondition }[]; compact_tabs?: boolean };
+      const actions = batchArgs.actions ?? [];
+      const compactTabs = batchArgs.compact_tabs === true;
       const content: BrowserContent[] = [];
       // 스텝마다 새 호출이 열리므로 「중단」은 세대로 이어 본다 — 한 번 눌렸으면 남은 스텝은 시작하지 않는다.
       const objectiveId = context.sessionLabel ?? "";
       const participantId = participantOf(context) ?? objectiveId;
       const serial = service.interruptSerial(objectiveId, participantId);
+      const caller = callerOf(context, objectiveId);
+      let prevTabs = compactTabs ? readBatchTabs(objectiveId, caller) : null;
+      let compactSafe = compactTabs && prevTabs !== null;
+      const navPayloadIndices: number[] = [];
+      let tabAddedAfterLastNav = false;
       for (const [index, action] of actions.entries()) {
         if (service.interruptSerial(objectiveId, participantId) !== serial) { content.push({ type: "text", text: `Step ${index + 1}: batch stopped — the user interrupted the browser. Do not retry automatically; read the page again if you continue.` }); return { content, isError: true }; }
         const tool = byName.get(action.name);
@@ -557,8 +616,32 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           }
         }
         const result = await tool.execute(action.input ?? {}, context) as ToolResult;
+        const payloadIdx = content.length + 1;
         content.push({ type: "text", text: `— step ${index + 1}: ${action.name}` }, ...result.content);
         if (result.isError) return { content, isError: true };
+        if (compactSafe) {
+          if (action.name === "tabs_context" || action.name === "tabs_select" || action.name === "tabs_close") {
+            compactSafe = false;
+          } else {
+            const nextTabs = readBatchTabs(objectiveId, caller);
+            const prevIds = new Set(prevTabs!.tabs.map((t) => t.tabId));
+            const nextIds = nextTabs ? new Set(nextTabs.tabs.map((t) => t.tabId)) : null;
+            const added = nextIds ? [...nextIds].filter((id) => !prevIds.has(id)) : [];
+            const removed = nextIds ? [...prevIds].filter((id) => !nextIds.has(id)) : [];
+            const allowAdd = added.length === 1 && (action.name === "tabs_create" || (action.name === "navigate" && typeof action.input?.tabId !== "string" && prevTabs!.currentTabId === null));
+            if (!nextTabs || nextTabs.tabs.some((t) => t.dialog !== undefined) || removed.length > 0 || (added.length > 0 && !allowAdd)) {
+              compactSafe = false;
+            } else {
+              if (action.name === "navigate") {
+                if (result.content.length === 1 && result.content[0]?.type === "text") navPayloadIndices.push(payloadIdx);
+                tabAddedAfterLastNav = false;
+              } else if (added.length > 0 && navPayloadIndices.length > 0) {
+                tabAddedAfterLastNav = true;
+              }
+              prevTabs = nextTabs;
+            }
+          }
+        }
         if (action.require_match === true) {
           const firstText = result.content.find((block): block is TextBlock => block.type === "text")?.text ?? "";
           const failed = batchStepConditionFailure(action.name, firstText);
@@ -567,6 +650,9 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
             return { content, isError: true };
           }
         }
+      }
+      if (compactSafe && navPayloadIndices.length > 1) {
+        compactBatchNavigateTabs(content, navPayloadIndices, tabAddedAfterLastNav ? prevTabs : null);
       }
       return { content, isError: false };
     },
