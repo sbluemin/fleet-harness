@@ -9,7 +9,7 @@ import { preloadObjectiveRecordsDesktop } from "../features/workspace/client/obj
 import { getT } from "../core/client/src/i18n/index.js";
 import { screenEn, screenKo } from "../core/client/src/i18n/messages/screen.js";
 import { showMobileToast } from "../core/client/src/chrome/mobile/mobile-toast.js";
-import { pushMobileSheet } from "../core/client/src/chrome/mobile/mobile-store.js";
+import { getMobileDestination, pushMobileSheet, setMobileDestination } from "../core/client/src/chrome/mobile/mobile-store.js";
 import { navigateConsoleRoute } from "../core/client/src/integration/console-location.js";
 import { createClientCapabilities } from "../core/client/src/integration/http-capabilities.js";
 import { getServerConsoleState, getState, openKeyboardShortcuts, setState } from "../core/client/src/integration/store.js";
@@ -709,13 +709,16 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       onRequest: (reqPath) => {
         if (reqPath.startsWith("/api/v1/settings/global")) {
           return new Response(JSON.stringify({
+            consolePortMode: "dynamic",
+            consoleStaticPort: null,
+            seenFeatureTours: ["commissioning"],
             theme: "dark",
             language: "en",
             lightMotion: false,
             lowerUnfocusedFrameRate: false,
             avatarFuzz: 1,
             taskforceBubbleColor: false,
-            experiments: {},
+            experiments: { commandBoard: id === "srv-route-b" },
           }), { status: 200 });
         }
         if (reqPath.startsWith("/api/v1/status")) {
@@ -847,6 +850,17 @@ describe("core:boot authorization and 10-second closed-server silence (M1-나)",
       expect(getActiveServer()?.id).toBe("srv-route-b");
       // <App /> stays mounted (0 remounts)
       expect(root.querySelector(".console-shell")).toBe(initialShell);
+
+      // The combined roster has one board entry, scoped to the active server, not a single Commodore.
+      const boardLinks = root.querySelectorAll<HTMLButtonElement>(".mobile-home-all-objectives");
+      expect(boardLinks).toHaveLength(1);
+      act(() => { boardLinks[0]!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(getActiveServer()?.id).toBe("srv-route-b");
+      expect(getMobileDestination()).toEqual({ kind: "command-board" });
+      expect(root.querySelector(".command-board-mobile .command-board-pill:first-child.is-active")).not.toBeNull();
+      act(() => { setMobileDestination({ kind: "home" }); });
+      expect(root.querySelectorAll(".mobile-home-all-objectives")).toHaveLength(1);
 
       // CRITICAL: ZERO requests on Server B may mention Server A's objective/commodore/attachment IDs
       const leakedRequestsToB = connB.requests.filter((req) => {
