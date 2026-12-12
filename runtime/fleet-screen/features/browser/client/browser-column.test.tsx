@@ -117,6 +117,14 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     });
     expect(storage.values.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("624");
 
+    // Temporary expansion must not replace the preference, even when detaching while expanded.
+    act(() => { divider.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(host?.style.width).toBe(`${1400 - CONSOLE_MIN_WIDTH_PX - BROWSER_COLUMN_DIVIDER_PX}px`);
+    expect(storage.values.get(BROWSER_COLUMN_WIDTH_KEY)).toBe("624");
+    act(() => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    expect(host?.style.width).toBe("624px");
+    act(() => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+
     // Runtime detaches surface into floating window -> column collapses and detaches.
     act(() => { pages.setPresentation(surface, "detached"); });
     expect(node.querySelector(".browser-column-host")).toBeNull();
