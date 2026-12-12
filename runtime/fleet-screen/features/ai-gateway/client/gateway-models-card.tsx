@@ -7,7 +7,7 @@ import { fetchAgentState } from "../../execution/client/agent/api.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { hydrateAgentClis } from "../../execution/client/agent/store.js";
 import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
-import { AccountIdentity, CodexAccounts } from "../../quota/client/codex-accounts.js";
+import { CodexAccounts, CurrentAccount } from "../../quota/client/codex-accounts.js";
 import type { CodexAccountsDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { startLogin, disconnectQuotaProvider, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
 import { beginLogin, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
@@ -83,10 +83,6 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
   const mobile = useMobileSettingsHost() !== null;
   const locale = useTerminalLocale();
   const t = getT(locale, mobile);
-  const quotaT = getQuotaT(locale, mobile);
-  const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
-  const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
-  const accountsRef = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => holdQuotaSummary(), [activeServer]);
   const settings = useSystemPromptSettingsStore();
   const auth = useModelAuthStore();
@@ -128,21 +124,9 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
             keyAuth={keyAuthOf(provider.id)}
             busy={auth.busyProvider === provider.id}
             accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
-            showAccounts={() => {
-              const list = accountsRef.current;
-              list?.scrollIntoView({ block: "nearest" });
-              list?.querySelector<HTMLButtonElement>("button[aria-pressed=false]:enabled")?.focus();
-            }}
           />
         ))}
       </SettingsGroup>
-      {quota?.codexAccounts && quotaApi && providers.some((p) => p.id === "codex") && (
-        <div className="ai-gateway-codex-accounts" ref={accountsRef}>
-          <SettingsGroup title={`${quotaT("quota.accounts.title")} · ${quota.codexAccounts.rows.length}`} ariaLabel={quotaT("quota.accounts.title")}>
-            <CodexAccounts key={quotaServerGeneration()} accounts={quota.codexAccounts} api={quotaApi} t={quotaT} signingIn={logins.codex.phase !== "idle"} />
-          </SettingsGroup>
-        </div>
-      )}
     </div>
   );
 }
@@ -169,9 +153,8 @@ export function AiGatewayCompactCard(): React.ReactElement {
   );
 }
 
-function ProviderLoginRow({ provider, status, keyAuth, busy, accounts, showAccounts }: {
+function ProviderLoginRow({ provider, status, keyAuth, busy, accounts }: {
   readonly accounts: CodexAccountsDto | undefined;
-  readonly showAccounts: () => void;
   readonly provider: AiGatewayCatalogProvider;
   readonly status: string | null;
   readonly keyAuth: ModelAuthProviderState | undefined;
@@ -188,20 +171,34 @@ function ProviderLoginRow({ provider, status, keyAuth, busy, accounts, showAccou
   const expired = status === "expired";
   const name = t(PROVIDER_LABEL[provider.id]);
   const kind = gatewayLoginKind(provider.id, status);
-  const selected = accounts?.rows.find((row) => row.id === accounts.selectedId);
+  const [expanded, setExpanded] = React.useState(true);
+  const listId = React.useId();
   return (
     <div className="ai-gateway-login-row">
-      <ProviderMark provider={provider.id} />
-      <span className="ai-gateway-provider-heading">
-        <span className="ai-gateway-provider-name">{name}</span>
-        <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider.id])}</span>
-      </span>
-      {selected && accounts && <button type="button" className="ai-gateway-codex-current" onClick={showAccounts}><AccountIdentity row={selected} rows={accounts.rows} t={quotaT} current /></button>}
+      {accounts && quotaApi ? (
+        <button type="button" className="quota-account-toggle ai-gateway-codex-toggle" aria-expanded={expanded}
+          aria-controls={listId} onClick={() => setExpanded(!expanded)}>
+          <ProviderMark provider={provider.id} />
+          <span className="ai-gateway-codex-heading">
+            <span className="ai-gateway-provider-name">{name} <span aria-hidden="true" className="quota-account-chevron" /></span>
+            <span className="ai-gateway-transport">{quotaT("quota.accounts.count", { n: accounts.rows.length })}</span>
+          </span>
+          {!expanded && <CurrentAccount accounts={accounts} t={quotaT} />}
+        </button>
+      ) : <>
+        <ProviderMark provider={provider.id} />
+        <span className="ai-gateway-provider-heading">
+          <span className="ai-gateway-provider-name">{name}</span>
+          <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider.id])}</span>
+        </span>
+      </>}
       <span className="ai-gateway-login-control">
         {accounts && quotaApi ? (
           <>
-            {accounts.rows.length > 0 && <button type="button" className="ai-gateway-add-button" onClick={showAccounts}>{quotaT("quota.accounts.switch")}</button>}
-            {!active && <button type="button" className="ai-gateway-add-button" onClick={() => void startLogin(quotaApi, "codex", { mode: accounts.rows.length ? "add" : "primary" })}>
+            {!active && <button type="button" className="ai-gateway-add-button" onClick={() => {
+              setExpanded(true);
+              void startLogin(quotaApi, "codex", { mode: accounts.rows.length ? "add" : "primary" });
+            }}>
               {accounts.rows.length ? `+ ${quotaT("quota.accounts.add")}` : quotaT("quota.login.action")}
             </button>}
           </>
@@ -238,6 +235,9 @@ function ProviderLoginRow({ provider, status, keyAuth, busy, accounts, showAccou
       {active && quotaApi !== null ? (
         <ProviderLoginProgress api={quotaApi} provider={oauth} login={logins[oauth]} t={quotaT} />
       ) : null}
+      {accounts && quotaApi && <div id={listId} className="ai-gateway-codex-accounts" hidden={!expanded}>
+        <CodexAccounts key={quotaServerGeneration()} accounts={accounts} api={quotaApi} t={quotaT} signingIn={active} />
+      </div>}
     </div>
   );
 }

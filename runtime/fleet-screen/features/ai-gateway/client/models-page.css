@@ -125,16 +125,12 @@
 :root:not([data-theme="light"]) .models-stage .ai-gateway-models > .global-settings-card { border: 0; }
 :root:not([data-theme="light"]) .models-stage .ai-gateway-models .global-settings-card-title { letter-spacing: inherit; text-transform: inherit; }
 .ai-gateway-providers-note { margin: 0 0 var(--space-2); }
-.ai-gateway-codex-accounts { margin-top: var(--space-4); scroll-margin-block: 60px 20px; min-width: 0; }
-.ai-gateway-codex-current { min-width: 0; max-width: min(300px, 100%); cursor: pointer; background: transparent; border: 0; border-radius: var(--radius-md); padding: 0 6px; }
-.ai-gateway-codex-current:hover { background: var(--wash-hover); }
-.ai-gateway-codex-current:focus-visible { box-shadow: var(--focus-face); }
-.ai-gateway-codex-current .quota-account-symbol { width: 26px; height: 26px; color: var(--aurora); background: var(--aurora-glow); }
-.ai-gateway-codex-current .quota-account-label { font-size: var(--t-sm); }
-:root:not([data-theme="light"]) .models-stage .ai-gateway-codex-accounts > .global-settings-card {
-  display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 0; border-radius: var(--radius-lg); background: var(--surface-panel); box-shadow: inset 0 0 0 1px var(--hairline);
+.ai-gateway-codex-accounts { flex: 1 0 100%; min-width: 0; box-sizing: border-box; padding-left: 28px; }
+.ai-gateway-codex-toggle { flex: 1 1 160px; padding: 5px 0; }
+.ai-gateway-codex-heading { display: grid; gap: 3px; min-width: 0; }
+@container (max-width: 420px) {
+  .ai-gateway-codex-accounts { padding-left: 0; }
 }
-@container (max-width: 580px) { .ai-gateway-codex-current { order: 3; flex-basis: 100%; } }
 
 /* ── 설정 › 모델 게이트웨이의 「옮겼어요」 안내 ── */
 .ai-gateway-moved-glyph { display: grid; place-items: center; width: 28px; height: 28px; flex: none; color: var(--text-secondary); }

@@ -317,6 +317,30 @@ describe("rail quota ring percent and reorder contracts", () => {
     return { host, writes, mockSlotRects };
   }
 
+  it("keeps each Codex account's own usage when the active account changes", async () => {
+    const { host } = await mountRail({ shown: ["codex"], providerOrder: PROVIDER_ORDER_DEFAULT });
+    const { providers } = makeQuotaData();
+    const rows = [
+      { id: "primary", primary: true, shortTag: "AB23", email: "first@example.invalid", quota: providers.codex },
+      { id: "second", primary: false, shortTag: "CD45", email: "other@example.invalid", quota: {
+        status: "ok", windows: [{ id: "session", usedPercent: 31 }],
+      } },
+    ] as const;
+    for (const [index, selected] of rows.entries()) {
+      act(() => { publishQuotaSummary({
+        providers: { ...providers, codex: selected.quota },
+        codexAccounts: { revision: index + 1, selectedId: selected.id, rows },
+      }, Date.now()); });
+      const buttons = [...host.querySelectorAll<HTMLButtonElement>("button[data-provider=codex]")];
+      expect(buttons).toHaveLength(rows.length);
+      expect(buttons[0]?.getAttribute("aria-label")).toContain(selected.email);
+      for (const row of rows) {
+        const button = buttons.find((item) => item.getAttribute("aria-label")?.includes(row.email));
+        expect(button?.textContent).toContain(`${row.quota.windows?.[0]?.usedPercent}%`);
+      }
+    }
+  });
+
   it("reorders rail rings on pointer drag preserving hidden providers and suppresses trailing click", async () => {
     const fullOrder: readonly ProviderId[] = [
       "claude",
