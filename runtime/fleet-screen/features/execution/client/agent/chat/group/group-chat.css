@@ -223,12 +223,22 @@
   gap: 5px;
   max-width: 100%;
   min-width: 0;
+  appearance: none;
+  border: 0;
+  background: none;
+  margin: 0;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
   padding: 2px 0;
   color: var(--group-chat-goal-ink);
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
   line-height: 1.4;
 }
+.group-chat-bubble.is-agent .group-chat-goal-item:disabled { cursor: default; }
+.group-chat-bubble.is-agent .group-chat-goal-item:enabled:hover .group-chat-goal-label { text-decoration: underline; text-underline-offset: 2px; }
+.group-chat-bubble.is-agent .group-chat-goal-item:focus-visible { border-radius: var(--radius-xs); box-shadow: var(--focus-face); }
 .group-chat-bubble.is-agent .group-chat-goal-item.is-tone-crimson { --group-chat-goal-tone: var(--id-crimson); --group-chat-goal-face: var(--mongle-crimson); }
 .group-chat-bubble.is-agent .group-chat-goal-item.is-tone-teal { --group-chat-goal-tone: var(--id-teal); --group-chat-goal-face: var(--mongle-teal); }
 .group-chat-bubble.is-agent .group-chat-goal-item.is-tone-indigo { --group-chat-goal-tone: var(--id-indigo); --group-chat-goal-face: var(--mongle-indigo); }

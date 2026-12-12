@@ -1208,6 +1208,7 @@ function WorldCommodoreConversationHost({
           language={locale}
           readOnly={false}
           onBack={onClose}
+          onOpenReportObjective={onOpenObjective}
           openBoardAction={openBoardAction}
           openUIOpen={openUIOpen}
           inlineWorking

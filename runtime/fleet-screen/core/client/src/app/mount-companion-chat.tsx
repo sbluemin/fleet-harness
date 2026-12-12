@@ -5246,6 +5246,7 @@ function CompanionCommodoreConversation({
       language={locale}
       displayLabel={displayLabel}
       autoLoad={false}
+      onOpenReportObjective={handleOpenUIObjective}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
       Conversation={AgentConversation}

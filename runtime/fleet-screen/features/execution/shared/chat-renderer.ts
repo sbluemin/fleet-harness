@@ -152,6 +152,8 @@ export interface AgentConversationProps {
    * the mark a pointer copy). Omit it while there is no ledger to open; nothing then pretends to be pressable.
    */
   readonly openLedger?: ((speaker: ConversationSpeaker) => void) | null;
+  /** The speaker identifies the owning Commodore in multi-participant rooms. */
+  readonly onOpenReportObjective?: ((objectiveId: string, commodoreId?: string) => void) | undefined;
   /** A board-action line's link (`label`) and what it opens. Without it the line only unfolds its reason. */
   readonly openBoardAction?: { readonly label: string; readonly open: (entry: Extract<GroupTimelineEntry, { kind: "board-action" }>) => void } | null;
   /** Group consecutive board actions, consultations, and asks into an inline Outer-Loop dispatch flow instead of flat center log lines. */

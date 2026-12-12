@@ -10,9 +10,11 @@ import { TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus
 
 export const TASKFORCES_RETAIN_KEY = "commodore:taskforces";
 
+type LocalEntry = TaskforceLedgerEntry & { readonly receivedAt?: number };
+
 type Snapshot = {
   readonly state?: TaskforceState;
-  readonly entries: readonly TaskforceLedgerEntry[];
+  readonly entries: readonly LocalEntry[];
   readonly judging: readonly string[];
   readonly judgingAt: number;
   readonly hasMore: boolean;
@@ -159,16 +161,21 @@ function rememberState(bucket: TaskforcesBucket, state: TaskforceState): void {
   bucket.summaries = [...bucket.summaries.filter((row) => row.id !== state.id), summary].sort((a, b) => (b.preview?.at ?? b.createdAt) - (a.preview?.at ?? a.createdAt));
 }
 
-const mergeEntries = (previous: readonly TaskforceLedgerEntry[], incoming: readonly TaskforceLedgerEntry[]) => {
+const mergeEntries = (previous: readonly LocalEntry[], incoming: readonly TaskforceLedgerEntry[], receivedAt?: number) => {
   const bySeq = new Map(previous.map((entry) => [entry.seq, entry]));
-  for (const entry of incoming) bySeq.set(entry.seq, entry);
+  // 읽기와 이벤트가 겹치거나 원장이 재전송돼도 첫 수신 시각(과거 줄은 없음)을 유지한다.
+  for (const entry of incoming) {
+    const previousEntry = bySeq.get(entry.seq);
+    const arrived = previousEntry ? previousEntry.receivedAt : receivedAt;
+    bySeq.set(entry.seq, arrived === undefined ? entry : { ...entry, receivedAt: arrived });
+  }
   return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 };
 
-function rememberEntries(bucket: TaskforcesBucket, id: string, entries: readonly TaskforceLedgerEntry[]): void {
+function rememberEntries(bucket: TaskforcesBucket, id: string, entries: readonly TaskforceLedgerEntry[], receivedAt?: number): void {
   if (bucket.removed.has(id)) return;
   const old = readBucketTaskforce(bucket, id);
-  const merged = mergeEntries(old.entries, entries);
+  const merged = mergeEntries(old.entries, entries, receivedAt);
   bucket.snapshots.set(id, { ...old, entries: merged });
   const newestSeq = merged.at(-1)?.seq ?? -1;
   const last = merged.findLast((entry) => entry.speaker.kind !== "system" && entry.text.trim())
@@ -301,7 +308,7 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     if (event.op === "taskforce-state") rememberState(bucket, event.state);
     if (event.op === "taskforce-ledger") {
       if (event.entry.speaker.kind === "person") noteSentBubbleEcho(event.clientSendId, String(event.entry.seq));
-      rememberEntries(bucket, id, [event.entry]);
+      rememberEntries(bucket, id, [event.entry], Date.now());
     }
     if (event.op === "taskforce-removed") forgetTaskforce(bucket, server, id);
     if (event.op === "taskforce-judging") rememberJudging(bucket, event);

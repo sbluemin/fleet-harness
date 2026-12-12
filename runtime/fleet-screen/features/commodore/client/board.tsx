@@ -1,3 +1,5 @@
+import { focusObjective, getState } from "../../../core/client/src/integration/store.js";
+import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { useSyncExternalStore } from "react";
 import type { CommodoreBoardClient, CommodoreBoardObjective, CommodoreBoardSnapshot } from "../../objectives/shared/commodore-board-client.js";
@@ -42,6 +44,15 @@ export const isCommodoreWaiting = (objective: CommodoreBoardObjective) => object
 export function openOwnedObjectiveOnPhone(commodoreId: string, objectiveId: string): void {
   const objective = board?.read(commodoreId).objectives.find((row) => row.id === objectiveId) ?? board?.findFinished(objectiveId);
   board?.openObjectiveOnPhone(objectiveId, objective?.theaterId);
+}
+
+export function openCommanderOnPhone(commodoreId: string, objectiveId: string): void {
+  if (!getState().objectiveRecords.some((record) => record.id === objectiveId && record.commodoreId === commodoreId)) {
+    openOwnedObjectiveOnPhone(commodoreId, objectiveId);
+    return;
+  }
+  setMobileDestination({ kind: "home" });
+  focusObjective(objectiveId);
 }
 
 /** 폰의 기존 착지 예약은 유지하고, 데스크톱 출처 링크는 목표 대화로 간다. */
