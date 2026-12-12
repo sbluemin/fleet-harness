@@ -2251,6 +2251,27 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-pool-intel-range { position: absolute; top: 50%; height: 2px; margin-top: -1px; border-radius: var(--commodore-radius-bar); background: var(--hairline-strong); }
 .commodore-pool-intel-dot { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--text-primary); }
 .commodore-pool-intel-dot.is-off { background: var(--popover-face); box-shadow: inset 0 0 0 1.5px var(--text-tertiary); }
+.commodore-pool-intel-track.is-interactive { container-type: inline-size; }
+.commodore-pool-intel-dot.is-interactive { padding: 0; border: 0; pointer-events: none; overflow: visible; }
+.commodore-pool-intel-dot.is-interactive > span { position: absolute; top: -4px; bottom: -4px; pointer-events: auto; cursor: pointer; }
+.commodore-pool-intel-dot.is-interactive:is(:hover, :focus-visible, .is-active)::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; background: var(--wash-hover); pointer-events: none; }
+.commodore-pool-intel-popover { position: fixed; z-index: calc(var(--z-overlay) + 10); min-width: 172px; max-width: min(280px, calc(100 * var(--console-vw) - 16px)); padding: var(--popover-pad); border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); color: var(--text-primary); pointer-events: none; opacity: 0; }
+.commodore-pool-intel-popover.is-placed { opacity: 1; }
+.commodore-pool-intel-popover-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px; border-bottom: 1px solid var(--popover-divider); font-size: var(--t-xs); }
+.commodore-pool-intel-popover-head strong { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-bold); color: var(--text-primary); }
+.commodore-pool-intel-popover-list { list-style: none; margin: 6px 0 0; padding: 0 4px 2px; display: grid; gap: 4px; }
+.commodore-pool-intel-popover-item { display: flex; align-items: center; gap: 6px; font-size: var(--t-xs); }
+.commodore-pool-intel-popover-item .commodore-pool-intel-key { margin-right: 0; flex: none; }
+.commodore-pool-intel-popover-effort { font-weight: var(--weight-bold); color: var(--text-primary); }
+.commodore-pool-intel-popover-score { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.commodore-pool-intel-popover-score.is-met { color: var(--text-primary); font-weight: var(--weight-bold); }
+.commodore-pool-intel-popover-state { margin-left: auto; color: var(--text-tertiary); }
+@media (forced-colors: active) {
+  .commodore-pool-intel-dot.is-interactive:hover,
+  .commodore-pool-intel-dot.is-interactive.is-active,
+  .commodore-pool-intel-dot.is-interactive:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  .commodore-pool-intel-popover { border: 1px solid CanvasText; }
+}
 .commodore-pool-intel-na { position: absolute; inset: 3px 0; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 1px var(--hairline-strong); color: var(--text-tertiary); font-size: var(--t-2xs); }
 .commodore-pool-intel-val { text-align: right; color: var(--text-secondary); font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
 .commodore-pool-intel-val.is-met { color: var(--text-primary); font-weight: var(--weight-bold); }
