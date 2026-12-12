@@ -15345,17 +15345,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: oklch(98% 0.006 85);
 }
 
-.the-world-standup-roster-pill.is-active {
-  background: color-mix(in oklab, var(--world-ink-amber) 22%, oklch(22% 0.022 258 / 96%));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, transparent);
-  color: oklch(99% 0.004 85);
-  font-weight: var(--weight-bold);
-}
-
-.the-world-standup-roster-pill.is-attention:not(.is-active) {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 44%, oklch(100% 0 none / 16%));
-}
-
 .the-world-standup-roster-pill.is-cleared:not(.is-active) {
   border-color: color-mix(in oklab, var(--world-ink-teal) 40%, oklch(100% 0 none / 14%));
   color: oklch(84% 0.01 255);
@@ -18894,24 +18883,37 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 .the-world-root .the-world-standup-icon-btn:hover,
 .the-world-root .the-world-standup-close-btn:hover,
-.the-world-root .the-world-standup-roster-pill:hover,
 .the-world-root .the-world-standup-secondary-btn:hover {
   background: var(--world-read-card-hover);
   border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-read-border));
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root .the-world-standup-roster-pill.is-active,
 .the-world-root .the-world-standup-primary-btn,
 .the-world-root .the-world-standup-link-btn {
-  background: var(--world-hud-glass-active);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 60%, transparent);
+  background: var(--world-read-card);
+  border-color: var(--world-read-border);
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root .the-world-standup-roster-pill:hover,
 .the-world-root .the-world-standup-primary-btn:hover,
 .the-world-root .the-world-standup-link-btn:hover {
-  background: color-mix(in oklab, var(--world-ink-amber) 28%, var(--world-read-card-hover));
+  background: var(--world-read-card-hover);
+  border-color: var(--world-read-border);
+  color: var(--world-hud-ink-strong);
+}
+
+.the-world-root .the-world-standup-roster-pill.is-active {
+  background: var(--world-glass-chip-active-bg);
+  border-color: var(--world-glass-chip-active-border);
+  box-shadow: var(--world-glass-chip-active-shadow);
+  color: var(--world-hud-ink-strong);
+  font-weight: var(--weight-bold);
+}
+
+.the-world-root .the-world-standup-roster-pill.is-active:focus-visible {
+  box-shadow: var(--focus-face);
 }
 
 .the-world-root .the-world-standup-roster-pill.has-approval:not(.is-active):not(.is-cleared) {
