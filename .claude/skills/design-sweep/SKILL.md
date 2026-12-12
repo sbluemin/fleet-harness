@@ -5,7 +5,7 @@ description: Audit broad or recurring visual inconsistency across Fleet Console 
 
 # Design Sweep
 
-A color search finds where to look, not what the user saw. Sweep core client and feature CSS in `runtime/fleet-screen` or the requested subset. Compare against current tokens, doctrine comments and `tests/design-contract.test.ts` using [detectors](references/detectors.md). A `quick` pass lists candidates and known exceptions.
+A color search finds where to look, not what the user saw. Sweep core client and feature CSS in `runtime/fleet-screen` or the requested subset. Include `runtime/fleet-screen/features/*`, where core-only sweeps miss literals. Compare against current tokens, doctrine comments and `tests/design-contract.test.ts` using [detectors](references/detectors.md). A `quick` pass lists candidates and known exceptions.
 
 For a full sweep, reproduce the affected interactions with `console-e2e` in Dark and Light. Two comparisons that look similar catch different bugs:
 

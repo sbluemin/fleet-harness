@@ -14,19 +14,19 @@ Fetch `git fetch origin canary main --tags`. Keep the originally requested SHA (
 
 Inspect commits, files and pending fragments in `origin/main..origin/canary`. For an empty range, [check publication](publish-and-sync.md#verify-publication): equality can also mean CI is running or failed. A range of commits can have an empty net diff, which the guard labels `release-affecting: 0` even though that doesn't predict a run. Check the changed paths. For a nonempty diff run `node scripts/release-tip-guard.mjs origin/main origin/canary`. `ignorable:` (0) means no release inputs; leave main alone. `release-affecting:` (1) identifies a candidate, not a guaranteed workflow run. An error is neither result. A dummy commit obscures the real trigger.
 
-The workflow checks full messages since the latest release tag: `^[[:space:]]*feat(\([^)]+\))?!?:` selects minor, otherwise patch. A body line can count. Note fragmentless commits too; the compiler allows an empty set.
+The workflow checks full messages since the latest release tag: `^[[:space:]]*feat(\([^)]+\))?!?:` selects minor, otherwise patch. A body line, `feat!:` or `feat(scope)!:` can count. Note fragmentless commits too; the compiler allows an empty set.
 
 ## Candidate evidence
 
-Use the clean operator canary checkout described above at the current upstream SHA (`candidate`, full hash). For preparation alone, run just:
+Start in the clean operator `canary` checkout (not a topic) with dependencies installed at the current upstream SHA (`candidate`, full hash). For preparation alone, run just:
 
 ```sh
 node scripts/release-candidate.mjs prepare "$candidate"
 ```
 
-This runs `pnpm build`, `pnpm typecheck`, `pnpm test` and `node scripts/compile-changelog-fragments.mjs --check --allow-empty`. The local receipt belongs to this SHA, checkout and environment. A green CI summary can't replace it; a busy receipt indicates concurrent preparation. After a fix or environment change prepare again.
+This runs `pnpm build`, `pnpm typecheck`, `pnpm test` and `node scripts/compile-changelog-fragments.mjs --check --allow-empty`. The local receipt belongs to this SHA, checkout and environment. A green CI summary can't replace it; a `busy` receipt can mean concurrent preparation or an interrupted process. For a confirmed abandoned lock, clear that checkout's lock and receipt together and rerun all four checks. After a fix or environment change prepare again.
 
-For release, `node scripts/release-candidate.mjs assess "$requested" "$candidate"` combines that receipt with the latest applicable Scripts Tests, Core Boundary, Canary Screen and Workspace Verify runs. An older green result can mask a newer failure if read by hand.
+For release, `node scripts/release-candidate.mjs assess "$requested" "$candidate"` combines that receipt with the latest applicable Scripts Tests, Core Boundary, Canary Screen and Workspace Verify runs. `Release Candidate Evidence` summarizes CI only. An older green result can mask a newer failure if read by hand.
 
 - `verified`: use that exact SHA for [app prediction and promotion](publish-and-sync.md).
 - `already-in-main`: inspect the matching run and assets, not another push.

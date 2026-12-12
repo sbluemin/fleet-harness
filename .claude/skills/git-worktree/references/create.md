@@ -1,6 +1,6 @@
 # Start a topic
 
-Use a fresh branch (`git check-ref-format --branch <topic>`) and an unused absolute path. Check local and remote names so the first push won't update someone else's topic. Examples below use placeholders.
+For a comparison without edits, use a [detached baseline](baseline.md). For edits use a fresh branch (`git check-ref-format --branch <topic>`) and an unused absolute path. Check local and remote names so the first push won't update someone else's topic. Examples below use placeholders.
 
 ```sh
 git -C <root> fetch origin canary

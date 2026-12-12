@@ -9,7 +9,7 @@ Moving `main` starts publication for release inputs. A prepared candidate, synch
 
 | Goal | Path |
 |---|---|
-| Prepare a candidate | [Prepare local evidence](references/prepare.md) for the current upstream SHA. No branch writes. |
+| Prepare a candidate | [Prepare local evidence](references/prepare.md#candidate-evidence) for the current upstream SHA. No branch writes. |
 | Synchronize only | [Reconcile canary](references/prepare.md#synchronize-canary) with main. Report the range without moving main. |
 | Release | [Synchronize and verify](references/prepare.md), then [promote the pinned SHA and follow publication](references/publish-and-sync.md). |
 | Resume a run | [Match the run and inspect its assets](references/publish-and-sync.md#verify-publication). A second push can start a different release. |

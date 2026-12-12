@@ -2,7 +2,7 @@
 
 ## Preview
 
-In the target worktree, check `git branch --show-current` and `git status --short`. Finish local changes separately: the stash stack is shared across worktrees. Record HEAD and the previous base, then `git fetch origin canary` and record `git rev-parse origin/canary` as `<base-sha>` for every comparison below. Substitute the requested remote/base consistently.
+In the target worktree, check `git branch --show-current` and `git status --short`. The `##` line with `--branch` is a header, not a dirty file. Finish local changes separately: the stash stack is shared across worktrees. Record HEAD and the previous base, then `git fetch origin canary` and record `git rev-parse origin/canary` as `<base-sha>` for every comparison below. Substitute the requested remote/base consistently.
 
 By default fast-forward the clean local canary checkout with `git -C <base-path> merge --ff-only <base-sha>` if behind. Skip a missing, busy, dirty, divergent or disabled mirror. It isn't the replay target.
 
@@ -17,5 +17,5 @@ Stage resolved paths, check the unmerged list is empty and run `GIT_EDITOR=true 
 ## Check the result
 
 - Stacked PRs can retain both the newly merged block and its edited twin even without a conflict. Compare `git diff <old-tip> HEAD -- <path>` on touched files against what the base actually added.
-- Missing exports across packages often mean stale dependencies. Refresh with `pnpm install --frozen-lockfile` and rebuild affected dependencies before checking consumers. Run affected types, tests and builds. Compare failures on [detached baselines](../../git-worktree/references/baseline.md) at the old tip and base; alternate runs for intermittent failures.
+- A burst of `has no exported member` or missing-property errors in untouched packages often means stale `node_modules`. Refresh with `pnpm install --frozen-lockfile` and rebuild affected dependencies before checking consumers. Run affected types, tests and builds. Compare failures on [detached baselines](../../git-worktree/references/baseline.md) at the old tip and base; alternate runs for intermittent failures.
 - Final counts: check clean status, ancestry, `git log --oneline <base-sha>..HEAD` and `git rev-list --left-right --count <base-sha>...HEAD`. Left should be zero; right should match the remaining topic history.

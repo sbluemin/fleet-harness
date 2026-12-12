@@ -2,7 +2,7 @@
 
 Read reviews, inline and top-level comments, the editable summary and PR-body reactions at entry and before merge. An API error isn't an empty result; inspect the failed read or `gh api rate_limit` rather than probing with a comment.
 
-Documentation-only diffs skip waiting (`docs_only`). Examples in prose count as documentation; bundled executable scripts and config changes don't. Consider findings already present using [review judgment](judgment.md).
+Documentation-only diffs skip waiting (`docs_only`); for other work see [measured verification](#measured-verification-route). Examples in prose count as documentation; bundled executable scripts and config changes don't. Consider findings already present using [review judgment](judgment.md).
 
 ## Measured-verification route
 
@@ -15,8 +15,8 @@ Otherwise observe the automatic review from `chatgpt-codex-connector[bot]` (some
 | Signal | What it tells you |
 |---|---|
 | Eyes or running summary | Started, not finished. A setup message isn't a review. |
-| Completed summary or submitted review | Match the reviewed SHA or `commit_id` to the pushed head. Summaries can be edited in place; inspect `updated_at`. Inline anchors can move. |
+| Completed summary or submitted review | Match the reviewed SHA or `commit_id` to the pushed head. `codex-pull-request-review-summary` can be edited in place; inspect `updated_at`. Inline anchors can move. |
 | Fresh bot +1 after the push | Completion signal, not a reviewed SHA. An old reaction doesn't cover a new push. |
 | Usage limit or timeout | Record `codex_usage_limit`, `codex_activation_timeout` (no start) or `codex_review_timeout` (started). A limit doesn't cancel a separately running pass. Check the uncovered diff locally, all of it if the SHA is unknown. |
 
-Refresh once at the deadline, finish the wait and inspect the result. A late finding changes what needs attention, not the number of review rounds.
+Refresh once at the deadline, finish the wait and inspect the result. A late finding changes what needs attention, not the number of review rounds. Return to the [combined change](merge-and-cleanup.md#land-and-verify).

@@ -1,10 +1,10 @@
 # Windows paths and pnpm junctions
 
-On Windows 11 ARM64 with Git 2.56.1, adding a 311-character path with long paths enabled and removing it with them disabled lost the registration and Git directory but **left the physical tree**. This was a fixture, not a universal length limit.
+On Windows 11 ARM64 NTFS (Git 2.56.1.windows.1, pnpm 10.33.2), a 248-character path worked with either long-path setting. At 311, `false` blocked add; `true` worked throughout. Adding with `true` and removing with `false` lost the registration and Git directory but **left the physical tree**. These are observations, not thresholds.
 
 Choose a short physical root with no reparse-point ancestors. Budget for `.fleet/worktrees`, `.pnpm` and build output. `git -c core.longpaths=true …` applies to one invocation, so use it consistently for clone/add, status and removal. It doesn't fix path limits in other tools.
 
-Compare `rev-parse --show-toplevel`, `--absolute-git-dir`, `--path-format=absolute --git-common-dir` and `worktree list --porcelain`. A detached HEAD can also be a standalone clone.
+Compare `rev-parse --show-toplevel`, `--absolute-git-dir`, `--path-format=absolute --git-common-dir` and `worktree list --porcelain`. A detached HEAD can also be a standalone clone. For a linked comparison start with [baseline creation](baseline.md#create).
 
 ## Detached linked baseline
 
@@ -20,4 +20,6 @@ The clone is its own main checkout, not a `worktree remove` target. Check for ad
 & $verifiedInspector -Checkout $clone -GitExe $gitExe -TimeoutSeconds 30
 ```
 
-The inspector combines tracked status with a non-following inventory and ignore matching. A pnpm junction appears as one opaque entry; its target and sibling store are separate. Inspect ignored contents as well as untracked files for personal data. A timeout, unsupported layout (including nested Git metadata) or partial output isn't a clean result. This tool inventories, not deletes.
+`--untracked-files=no` alone hides new files. The inspector rejects `assume-unchanged` and `skip-worktree`, and combines tracked status with a non-following inventory and ignore matching. A pnpm junction appears as one opaque entry; its target and sibling store are separate. Inspect ignored contents as well as untracked files for personal data. A timeout, unsupported layout (including nested Git metadata) or partial output isn't a clean result. This tool inventories, not deletes.
+
+In a standalone fixture the inspector returned within 15 seconds, showing a tracked edit, an untracked file, ignored items including `.git/info/exclude` matches and the pnpm junction, not its sibling target. Nested Git metadata and a supervised timeout yielded no complete inventory. This tested inspection, not deletion.

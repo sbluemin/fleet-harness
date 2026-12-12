@@ -6,7 +6,7 @@ Compare with the original request, supported behavior, exclusions and trade-offs
 - **Decline** a hypothetical, a misread contract or a policy change at odds with the goal. For example, a missing sign-off isn't itself evidence of lost work. Check which work could actually be lost.
 - **Defer** a real but separate issue. Explain the impact and why the current change doesn't address it.
 
-Record the evidence in the PR. If a fix narrows behavior, reconsider that fix before expanding the patch. Push the corrected topic and [check the cumulative delta](merge-and-cleanup.md) rather than opening another review round.
+Record the evidence in the PR. If a fix narrows behavior, reconsider that fix before expanding the patch. [Publish](publishing.md) the corrected topic and [check the cumulative delta](merge-and-cleanup.md#compare-the-final-diff) rather than opening another review round.
 
 ## A green command can mean nothing ran
 

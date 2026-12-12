@@ -16,4 +16,4 @@ A green build in the wrong checkout tells you nothing about your edit. Use `git 
 
 Temporary review branches and baselines can outlive a PR or have no PR. Note their repository, path or branch and starting SHA as you go. At the end compare those notes with `git worktree list --porcelain` and local refs, clean up finished scratch work and say what remains and why. A familiar prefix can also belong to a concurrent task.
 
-For a quiet inspection use `git --no-optional-locks -C <path> status`. This skips the optional index refresh write, not every possible filesystem change.
+For a quiet inspection use `git --no-optional-locks -C <path> status`. This skips the [optional index refresh write](https://git-scm.com/docs/git-status#_background_refresh), not every possible filesystem change.

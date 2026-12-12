@@ -9,7 +9,7 @@ Keep model ID, effort, prompt, tools and permissions, logging, dispatch timing, 
 | Question | Source | Common misread |
 |---|---|---|
 | Did a tool run? | Caller transcript: executions, results and errors | A rejected native tool or replayed `function_call` isn't a new execution. |
-| What crossed the gateway? | `anthropic.request`, `canonical.request` / `canonical.event`, provider wire request | A tool in the catalog may disappear in conversion. |
+| What crossed the gateway? | `anthropic.request`, `canonical.request` / `canonical.event`, `<provider>.wire.request` | A tool in the catalog may disappear in conversion. |
 | Why another request? | Final actionable input, transport events | Separate initial work, continuations, retries, empty-output recovery, title, suggestions, bookkeeping and probes. |
 | Did the turn finish? | Adapter outcome, host timestamps and processes | A segment boundary needn't be a failure; registry state isn't process state. |
 

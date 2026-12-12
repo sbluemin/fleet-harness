@@ -11,9 +11,9 @@ git -C <path> rev-parse HEAD
 git -C <path> status --porcelain=v1 --untracked-files=all
 ```
 
-Note the path and SHA for comparison. A hook can change files without moving HEAD. Check the source after checkout, install and each bisect step. Reading needs no install; build inside this tree with its own `pnpm install --frozen-lockfile` and isolated data. Keep source edits on a topic. Record the pre-existing commits visited during bisect.
+Note the path and SHA for comparison. A hook can change files without moving HEAD. Check the source after checkout, install and each bisect step. Reading needs no install; build inside this tree with its own `pnpm install --frozen-lockfile` and isolated data. Keep source edits on a topic. Record the pre-existing commits visited during bisect and keep the HEAD reflog enabled (`git -c core.logAllRefUpdates=true …`).
 
-A nested Git repository used as a Theater can bring the main checkout's instructions back into the session. Keep the Theater outside the baseline and check the loaded instruction paths when comparing behavior.
+A nested Git repository used as a Theater can bring the main checkout's instructions back into the session. [Isolate the Console](../../console-e2e/references/setup.md#isolate-the-console) and keep the Theater outside the baseline. Check the loaded instruction paths when comparing behavior.
 
 ## Remove
 
