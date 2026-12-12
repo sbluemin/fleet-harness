@@ -1114,6 +1114,13 @@
   display: none;
 }
 
+/* 좁은 서랍의 단독 답변에 표가 있으면 발화자 열의 여백만 남긴다. */
+@container group-chat (max-width: 600px) {
+  .the-world-root .the-world-real-chat-host .group-chat-agent.is-solo .group-chat-bubble.is-agent:has(.markdown-body table) {
+    max-width: 100%;
+  }
+}
+
 /* #4: 좁은 서랍 내 4열 마크다운 표가 버블 바깥으로 잘리지 않도록 가로 스크롤·셀 여백 보정 */
 .the-world-root .the-world-real-chat-host .group-chat-bubble .markdown-body {
   min-width: 0;

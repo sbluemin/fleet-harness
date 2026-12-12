@@ -148,7 +148,7 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
       const isGuideToggleKey = event.key === "?"
         || (!event.shiftKey && (event.code === "KeyH" || (event.code === "" && event.key.toLowerCase() === "h")));
       if (!isGuideToggleKey) return;
-      if (event.target instanceof HTMLElement && event.target !== searchInputRef.current) {
+      if (event.target instanceof HTMLElement) {
         const tag = event.target.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || event.target.isContentEditable) {
           return;
@@ -250,18 +250,6 @@ export const WorldControlsGuide = memo(function WorldControlsGuide({
                   } else {
                     onClose();
                   }
-                  return;
-                }
-                if (
-                  query.length === 0
-                  && !e.repeat
-                  && !e.metaKey
-                  && !e.ctrlKey
-                  && !e.altKey
-                  && (e.key === "?" || (!e.shiftKey && (e.code === "KeyH" || (e.code === "" && e.key.toLowerCase() === "h"))))
-                ) {
-                  e.preventDefault();
-                  onClose();
                 }
               }}
               placeholder={t("theWorld.guide.searchPlaceholder")}
