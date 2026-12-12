@@ -818,8 +818,8 @@ export const WorldMinimap = memo(
         if (!matrix) return;
         const bounds = picker.getBoundingClientRect();
         const inverse = matrix.inverse();
-        const start = inverse.transformPoint({ x: bounds.left, y: bounds.top });
-        const end = inverse.transformPoint({ x: bounds.right, y: bounds.bottom });
+        const start = new DOMPoint(bounds.left, bounds.top).matrixTransform(inverse);
+        const end = new DOMPoint(bounds.right, bounds.bottom).matrixTransform(inverse);
         cutout.x.baseVal.value = start.x;
         cutout.y.baseVal.value = start.y;
         cutout.width.baseVal.value = end.x - start.x;
