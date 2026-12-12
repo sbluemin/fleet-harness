@@ -1822,7 +1822,8 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
   --recommend-ink: color-mix(in oklch, var(--text-primary) 40%, var(--recommend-base));
 }
 .commodore-settings-popover.is-placed { transition: left 380ms var(--ease-spring); }
-.commodore-settings-popover.is-rail.is-placed { transition: top 380ms var(--ease-spring); }
+.commodore-settings-popover.is-rail { background: none; box-shadow: none; }
+.commodore-settings-popover.is-rail .commodore-settings-popover-title-in { animation: none; }
 .commodore-settings-popover.is-closing { pointer-events: none; }
 .commodore-settings-popover.is-flowing .commodore-composer-panel-body { overflow-y: hidden; }
 .commodore-settings-popover-clip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; padding: var(--popover-pad); }

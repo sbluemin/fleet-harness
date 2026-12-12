@@ -2220,7 +2220,8 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
     // The open popover follows its chip every frame, so frames must not run synchronously here.
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 16));
     vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
-    act(() => { root.querySelector<HTMLButtonElement>('.commodore-composer-chip[data-section="commodore"]')!.click(); });
+    const modelChip = root.querySelector<HTMLButtonElement>('.commodore-composer-chip[data-section="commodore"]')!;
+    act(() => { modelChip.click(); });
     await flushUi(30);
     const highEffort = document.querySelector<HTMLButtonElement>('.commodore-settings-popover .commodore-composer-effort [data-effort="high"]');
     expect(highEffort).not.toBeNull();
@@ -2244,9 +2245,20 @@ describe("mountCompanionChat (independent commodore chat without main window)", 
       (btn) => btn.textContent?.includes("Routines"),
     );
     expect(railRoutinesChip).toBeDefined();
+    // Keyboard activation has no outside pointerdown. Only the new owner may consume Escape and restore focus.
+    act(() => { modelChip.click(); });
+    expect(modelChip.getAttribute("aria-expanded")).toBe("true");
+    act(() => { railRoutinesChip!.click(); });
+    expect(modelChip.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector(".commodore-settings-popover:not([inert])")).toBeNull();
     act(() => {
-      railRoutinesChip?.click();
+      const close = root.querySelector<HTMLButtonElement>(".context-rail-panel-close")!;
+      close.focus();
+      close.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
+    expect(railRoutinesChip!.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(railRoutinesChip);
+    act(() => { railRoutinesChip!.click(); });
     await flushUi(60);
     expect(root.querySelector(".commodore-routines")).not.toBeNull();
     expect(root.querySelector(".commodore-routines")?.textContent).toContain("Daily Digest");

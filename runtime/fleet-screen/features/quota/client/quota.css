@@ -18,6 +18,19 @@
   animation: quota-popover-in var(--duration-fast) var(--ease-glide) both;
 }
 
+.quota-popover.anchored-popover {
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+.quota-popover .anchored-popover-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
 @keyframes quota-popover-in {
   from { opacity: 0; transform: translateY(-4px); }
 }

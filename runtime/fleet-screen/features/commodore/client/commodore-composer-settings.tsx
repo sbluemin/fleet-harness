@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 
@@ -124,7 +125,7 @@ function placeRailSettingsPopover(chips: HTMLElement, chip: HTMLElement, panel: 
   const ceiling = Math.max(rail.top, area.top + VIEWPORT_MARGIN);
   const minHeight = Math.min(RAIL_POPOVER_MIN, floor - ceiling);
   const top = Math.max(ceiling, Math.min(chipR.top, floor - minHeight));
-  return { left, width, top: top - origin.y, maxHeight: Math.max(120, floor - top), nub: 0 };
+  return { left, width, top: top - origin.y, maxHeight: Math.max(0, floor - top), nub: 0 };
 }
 
 /* ── 칩 줄 + 칩 앵커 팝오버 ── */
@@ -152,8 +153,17 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
   /** Esc로 닫고 칩에 초점이 돌아온 순간의 이름표 말풍선을 한 번만 눌러 둔다. */
   const [tipMuted, setTipMuted] = useState(false);
   const chipsRef = useRef<HTMLDivElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
+  const inlineRef = useRef<HTMLDivElement | null>(null);
   const chipRefs = useRef(new Map<CommodoreComposerSettingsSection, HTMLButtonElement>());
+  const anchor = rail && open ? chipRefs.current.get(open) : null;
+  const { present, surfaceRef } = useAnchoredPopover({
+    active: open && anchor ? { id: open, anchor, value: open } : null,
+    side: "right",
+    onSuperseded: () => setOpen(null),
+  });
+  const panelRef = rail ? surfaceRef : inlineRef;
+  // 레일은 닫기를 누른 순간 입력을 놓되, 역전환이 끝날 때까지 마지막 칸과 위치를 유지한다.
+  const displayed = rail ? present?.value ?? null : open;
   const layerId = usePopupLayerId();
   const panelId = useId();
   const titleId = useId();
@@ -197,24 +207,24 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     const settle = () => { if (m.anim === anim) { m.anim = null; panel.classList.remove("is-flowing"); } };
     anim.onfinish = settle;
     anim.oncancel = settle;
-  }, []);
+  }, [panelRef]);
 
   const syncPlacement = useCallback((section: CommodoreComposerSettingsSection) => {
     const chips = chipsRef.current;
     const chip = chipRefs.current.get(section);
     if (!chips || !chip) return;
     setPlacement(place(chips, chip, panelRef.current));
-  }, [place]);
+  }, [place, panelRef]);
 
   // 열려 있는 동안 창 크기·대화 폭·칩 너비 변화에 맞춰 팝오버 위치와 꼬리를 따라잡는다.
   useLayoutEffect(() => {
-    if (open === null) { setPlacement(null); return; }
-    syncPlacement(open);
+    if (displayed === null) { setPlacement(null); return; }
+    syncPlacement(displayed);
     let frame = 0;
     let last = "";
     const track = () => {
       const chips = chipsRef.current;
-      const chip = chipRefs.current.get(open);
+      const chip = chipRefs.current.get(displayed);
       if (chips && chip) {
         const next = place(chips, chip, panelRef.current);
         const key = `${next.left},${next.width},${next.bottom},${next.top},${next.maxHeight},${next.nub}`;
@@ -227,7 +237,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     };
     frame = window.requestAnimationFrame(track);
     return () => window.cancelAnimationFrame(frame);
-  }, [open, syncPlacement, place]);
+  }, [displayed, syncPlacement, place, panelRef]);
 
   const close = useCallback((refocus: boolean) => {
     if (open === null || closingRef.current) return;
@@ -239,7 +249,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       }
     }
     const panel = panelRef.current;
-    if (!panel || prefersReducedMotion() || typeof panel.animate !== "function") {
+    if (rail || !panel || prefersReducedMotion() || typeof panel.animate !== "function") {
       motion.current.anim?.cancel();
       motion.current.anim = null;
       panel?.classList.remove("is-flowing");
@@ -264,7 +274,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       setPopoverSlide(false);
       setOpen(null);
     };
-  }, [open]);
+  }, [open, rail, panelRef]);
 
   // 닫히는 중에 칩을 다시 누르면 닫힘을 멈추고 지금 보이는 상태에서 그 칸으로 다시 연다.
   const reopen = (section: CommodoreComposerSettingsSection) => {
@@ -295,6 +305,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     const panel = panelRef.current;
     if (!panel) return;
     if (change === "open" || change === "section") sweepRecommended(panel);
+    if (rail) return;
     if (change === "open") {
       m.natural = panel.getBoundingClientRect().height;
       if (prefersReducedMotion()) return;
@@ -322,6 +333,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
 
   // 칸 안의 내용이 스스로 바뀌어도(작전 구역 추가·설정 읽기·모델 고르기) 높이가 흐른다.
   useEffect(() => {
+    if (rail) return;
     const body = panelRef.current?.querySelector(".commodore-composer-panel-body > *");
     if (!body || typeof ResizeObserver === "undefined") return;
     let lastHeight = -1;
@@ -337,7 +349,7 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     });
     observer.observe(body);
     return () => { cancelAnimationFrame(frame); observer.disconnect(); };
-  }, [open, flowHeight]);
+  }, [open, flowHeight, panelRef, rail]);
 
   // 바깥에서 온 열기 요청(빈 상태 「작전 구역 추가」 등) — 그 칸을 연다.
   const request = useSyncExternalStore(
@@ -505,6 +517,57 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
       ))}
     </div>
   ) : null;
+  const panel = displayed !== null ? (
+    <div className={`commodore-settings-popover-clip${rail ? " anchored-popover-content" : ""}`}>
+      <div className="commodore-settings-popover-head">
+        <div className="commodore-settings-popover-title">
+          <span key={displayed} className="commodore-settings-popover-title-in">
+            <strong id={titleId}>{displayed !== "theaters" ? <CommodoreRoleInsignia role={displayed} className="commodore-settings-popover-insignia" /> : null}{tabLabel(displayed)}</strong>
+            <span className="commodore-settings-popover-scope"><b>{name}</b> · {t("commodore.composerSettings.scope")}</span>
+          </span>
+        </div>
+        <button type="button" className="commodore-composer-panel-close" aria-label={t("commodore.composerSettings.close")} title={t("commodore.composerSettings.close")} onClick={() => close(!rail)}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
+        </button>
+      </div>
+      <div className="commodore-composer-panel-body" role="tabpanel"><div key={displayed}>
+        {displayed === "commodore" ? (
+          <CoordinateList
+            t={t}
+            roster={agentRoster}
+            value={commodoreValue(state)}
+            fallback={defaults}
+            labels={labels}
+            ariaLabel={t("commodore.drawer.modelAria")}
+            guide={commodoreGuide}
+            onPick={(next) => act(() => setCommodoreCoordinates(commodoreId, commodoreCoordinates(state, defaults, next)))}
+          />
+        ) : null}
+        {displayed === "commander" ? (
+          <CoordinateList
+            t={t}
+            roster={launchRoster}
+            value={commanderValue(state)}
+            fallback={COMMANDER_PRESET}
+            labels={labels}
+            ariaLabel={t("commodore.settings.commanderAria")}
+            judgment={{ active: judgment, onPick: () => act(() => setCommodoreCommander(commodoreId, null)) }}
+            judgmentSummary={commanderGuide ? <JudgmentPoolSummary t={t} pool={pool} guide={commanderGuide} onOpenPool={openPool} /> : null}
+            guide={commanderGuide}
+            autoEffort
+            onPick={(next) => act(() => setCommodoreCommander(commodoreId, commanderCoordinates(state, next)))}
+          />
+        ) : null}
+        {displayed === "theaters" ? (
+          <>
+            <div className="commodore-composer-panel-theaters"><CommodoreTheaters commodoreId={commodoreId} /></div>
+            <div className="commodore-composer-panel-split" role="separator" />
+            <div className="commodore-composer-panel-advanced"><CommodoreSessionSettings key={commodoreId} t={t} commodoreId={commodoreId} state={state} inline /></div>
+          </>
+        ) : null}
+      </div></div>
+    </div>
+  ) : null;
   return (
     <>
       {rail ? railChips : <div ref={chipsRef} className={`commodore-composer-chips${open !== null && !closing ? " is-open" : ""}${tipMuted ? " is-tip-muted" : ""}`} role="group" aria-label={t("commodore.composerSettings.region", { name })} onKeyDown={onChipKeyDown}>
@@ -528,15 +591,17 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
           </>
         ))}
       </div>}
-      {rail && railTip !== null && open === null ? (
+      {rail && railTip !== null && displayed === null && !tipMuted ? (
         <RailChipTip anchor={chipRefs.current.get(railTip) ?? null} title={tabLabel(railTip)} detail={railTipText} />
       ) : null}
-      <PopupPortal open={open !== null} layerId={layerId} mode="modal">
-        {open !== null ? (
+      <PopupPortal open={displayed !== null} layerId={layerId} mode={open === null ? "passive" : "modal"}>
+        {displayed !== null ? (
           <div
             ref={panelRef}
             id={panelId}
-            className={`commodore-settings-popover${rail ? " is-rail" : ""}${popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
+            className={`commodore-settings-popover${rail ? " is-rail anchored-popover" : popoverSlide ? " is-placed" : ""}${closing ? " is-closing" : ""}`}
+            inert={open === null}
+            aria-hidden={open === null || undefined}
             role="dialog"
             aria-labelledby={titleId}
             onKeyDown={onPanelKeyDown}
@@ -545,58 +610,10 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
               width: placement.width,
               ...(placement.top !== undefined ? { top: placement.top } : { bottom: placement.bottom }),
               maxHeight: placement.maxHeight,
-              transformOrigin: rail ? `calc(100% + ${RAIL_POPOVER_GAP}px) 24px` : `${placement.nub}px calc(100% + ${POPOVER_GAP}px)`,
+              transformOrigin: rail ? undefined : `${placement.nub}px calc(100% + ${POPOVER_GAP}px)`,
             }}
           >
-          <div className="commodore-settings-popover-clip">
-            <div className="commodore-settings-popover-head">
-              <div className="commodore-settings-popover-title">
-                <span key={open} className="commodore-settings-popover-title-in">
-                  <strong id={titleId}>{open !== "theaters" ? <CommodoreRoleInsignia role={open} className="commodore-settings-popover-insignia" /> : null}{tabLabel(open)}</strong>
-                  <span className="commodore-settings-popover-scope"><b>{name}</b> · {t("commodore.composerSettings.scope")}</span>
-                </span>
-              </div>
-              <button type="button" className="commodore-composer-panel-close" aria-label={t("commodore.composerSettings.close")} title={t("commodore.composerSettings.close")} onClick={() => close(true)}>
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
-              </button>
-            </div>
-            <div className="commodore-composer-panel-body" role="tabpanel"><div key={open}>
-              {open === "commodore" ? (
-                <CoordinateList
-                  t={t}
-                  roster={agentRoster}
-                  value={commodoreValue(state)}
-                  fallback={defaults}
-                  labels={labels}
-                  ariaLabel={t("commodore.drawer.modelAria")}
-                  guide={commodoreGuide}
-                  onPick={(next) => act(() => setCommodoreCoordinates(commodoreId, commodoreCoordinates(state, defaults, next)))}
-                />
-              ) : null}
-              {open === "commander" ? (
-                <CoordinateList
-                  t={t}
-                  roster={launchRoster}
-                  value={commanderValue(state)}
-                  fallback={COMMANDER_PRESET}
-                  labels={labels}
-                  ariaLabel={t("commodore.settings.commanderAria")}
-                  judgment={{ active: judgment, onPick: () => act(() => setCommodoreCommander(commodoreId, null)) }}
-                  judgmentSummary={commanderGuide ? <JudgmentPoolSummary t={t} pool={pool} guide={commanderGuide} onOpenPool={openPool} /> : null}
-                  guide={commanderGuide}
-                  autoEffort
-                  onPick={(next) => act(() => setCommodoreCommander(commodoreId, commanderCoordinates(state, next)))}
-                />
-              ) : null}
-              {open === "theaters" ? (
-                <>
-                  <div className="commodore-composer-panel-theaters"><CommodoreTheaters commodoreId={commodoreId} /></div>
-                  <div className="commodore-composer-panel-split" role="separator" />
-                  <div className="commodore-composer-panel-advanced"><CommodoreSessionSettings key={commodoreId} t={t} commodoreId={commodoreId} state={state} inline /></div>
-                </>
-              ) : null}
-            </div></div>
-          </div>
+          {rail ? <div className="anchored-popover-window">{panel}</div> : panel}
           {rail ? null : (
             <span
               className="commodore-settings-popover-nub"

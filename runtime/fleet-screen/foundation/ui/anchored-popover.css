@@ -1,0 +1,54 @@
+/* 배치와 스크롤 경계는 호출부가 정한다. 글자의 레이아웃은 처음부터 최종 폭으로 고정한다. */
+.anchored-popover[data-anchored-side] {
+  --anchored-rest: calc(1 - var(--anchored-t, 0));
+  --anchored-inset:
+    calc(var(--anchored-top, 0px) * var(--anchored-rest))
+    calc(var(--anchored-right, 0px) * var(--anchored-rest))
+    calc(var(--anchored-bottom, 0px) * var(--anchored-rest))
+    calc(var(--anchored-left, 0px) * var(--anchored-rest));
+  --anchored-corner: calc(var(--anchored-origin-radius, 15px) * var(--anchored-rest) + var(--anchored-radius, 19px) * var(--anchored-t, 0));
+  pointer-events: none;
+}
+
+.anchored-popover::before {
+  content: "";
+  position: absolute;
+  inset: var(--anchored-inset);
+  border-radius: var(--anchored-corner);
+  border: var(--anchored-border, none);
+  background: var(--anchored-background, var(--popover-face));
+  box-shadow: var(--anchored-shadow, var(--popover-surface-shadow));
+  pointer-events: none;
+}
+
+.anchored-popover > .anchored-popover-window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: inherit;
+  clip-path: inset(var(--anchored-inset) round var(--anchored-corner));
+}
+
+.anchored-popover:not([inert]) > .anchored-popover-window {
+  pointer-events: auto;
+}
+
+.anchored-popover-window > .anchored-popover-content {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  max-height: inherit;
+  opacity: var(--anchored-a, 0);
+  translate: 0 calc(-9px * (1 - var(--anchored-a, 0)));
+}
+
+/* 우측 닻은 최종 면에서 떨어져 있다. 출발 지점에서 실제 칩을 가리지 않도록 바탕만 짧게 섞는다. */
+.anchored-popover[data-anchored-side="right"]::before {
+  opacity: min(1, calc(var(--anchored-t, 0) * 3));
+}
+
+.anchored-popover[data-anchored-side="right"] > .anchored-popover-window > .anchored-popover-content {
+  translate: calc(9px * (1 - var(--anchored-a, 0))) 0;
+}

@@ -7,6 +7,7 @@ import type { ConversationPillTakeover } from "../../shared/conversation-pill.js
 import type { ConversationAvatarHeaderConfig, ConversationHeaderMember } from "../../shared/conversation-surfaces.js";
 import { KeyedAvatar, objectiveRecordMongleState } from "../avatars.js";
 import { ConversationPill } from "./pill-takeover.js";
+import { AvatarContextPill } from "./context-rail/avatar-context-pill.js";
 
 /** 데스크톱 아바타 헤더의 대표(사령관·지휘관) 및 구성원 아바타 크기. */
 const LEAD_AVATAR_SIZE = 80;
@@ -181,13 +182,14 @@ export function ConversationAvatarHeader({
           );
         })}
       </div>
-      <ConversationPill
-        className="conversation-avatar-pill"
-        takeover={takeover}
-      >
-        <span className="conversation-pill-title">{title}</span>
-        {subtitle}
-      </ConversationPill>
+      {config.context && !takeover ? (
+        <AvatarContextPill key={config.context.id} session={config.context} avatarKey={lead.key} />
+      ) : (
+        <ConversationPill className="conversation-avatar-pill" takeover={takeover}>
+          <span className="conversation-pill-title">{title}</span>
+          {subtitle}
+        </ConversationPill>
+      )}
     </div>
   );
 }

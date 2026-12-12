@@ -38,6 +38,8 @@ export interface ConversationHeaderMember {
 
 /** 모바일 초상 헤더 어휘를 공유하는 데스크톱 아바타 헤더 구성(독립 아바타 + 아래 둥근 이름 알약). */
 export interface ConversationAvatarHeaderConfig {
+  /** 이 세션의 컨텍스트는 우측 칩 대신 대표 아바타와 이름표에서 연다. */
+  readonly context?: import("./context-rail.js").ContextRailSession | undefined;
   readonly lead: {
     readonly key: string;
     readonly role: MongleRole;
