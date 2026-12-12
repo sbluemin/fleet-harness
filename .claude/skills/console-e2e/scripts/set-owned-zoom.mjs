@@ -8,8 +8,7 @@
  * Sibling of resize-owned-window.mjs with the same refusals (127.0.0.1 inspector, PID equals <owned-pid>, exactly one
  * BaseWindow or one --page match, no fullscreen or minimized window) and the same rule: it never calls show, focus,
  * moveTop, or setFullScreen. It also refuses a window with no Console child (a detached Browser window reads null).
- * It CHANGES the Electron main: webContents.setZoomFactor on that Console view, only within the person's
- * authorization for that window and factor. <zoom-factor> is 1.2^-3..1.2^3, the range the Desktop zoom store clamps to.
+ * It CHANGES the Electron main: webContents.setZoomFactor on that Console view. <zoom-factor> is 1.2^-3..1.2^3, the range the Desktop zoom store clamps to.
  * It does not run the menu actions (zoomIn/zoomOut/actualSize), does not save the zoom store, and does not refresh
  * the native chrome those actions refresh; it is runtime state, not OS shortcut verification.
  * --dry-run only reads getZoomFactor, contentBounds, and focus. Writes <out-dir>/<label>.zoom.json and prints it.

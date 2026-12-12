@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -27,12 +27,7 @@ async function until(check, label) {
 function arrange(t) {
   const id = randomBytes(6).toString('hex');
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(process.env.FLEET_E2E_TEST_SCRATCH ?? tmpdir()), 'measurement-'));
-  // The wrapper checks a Darwin Unix socket length even in a no-UI test. Use
-  // repo-local owned fixtures when the harness's private scratch path is long.
-  const short = Buffer.byteLength(path.join(scratch, '.fleet', 'e2e-a', 'tmp', `tsx-${process.getuid()}`, '9999999.pipe')) <= 103;
-  const fixtureRepo = short ? scratch : fs.realpathSync(execFileSync('git', ['-C', scripts, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' }).split('\n')[0].slice(9));
-  const fleet = path.join(fixtureRepo, '.fleet');
-  if (short) execFileSync('git', ['init', '-q', fixtureRepo]);
+  const fleet = path.join(scratch, '.fleet');
   const lockRoot = fs.realpathSync(execFileSync('/usr/bin/getconf', ['DARWIN_USER_DIR'], { encoding: 'utf8' }).trim());
   const lockName = `fleet-e2e-measurement-test-${id}`;
   const lockDir = path.join(lockRoot, lockName);
@@ -54,21 +49,18 @@ function arrange(t) {
   const cache = path.join(scratch, 'cache');
   fs.mkdirSync(cache, { mode: 0o700 });
   function runFor(role) {
-    const objective = `fixture-${role}`;
     const runDir = path.join(fleet, `e2e-m-${id}-${role}`);
-    const receipt = path.join(scratch, `${role}.json`);
     const scriptDir = path.join(scratch, `source-${role}`);
     fs.mkdirSync(scriptDir);
-    for (const file of [main, 'isolated-env.mjs', 'e2e-resources.mjs', 'stop-owned-desktop.mjs']) {
+    for (const file of [main, 'isolated-env.mjs', 'stop-owned-desktop.mjs']) {
       fs.copyFileSync(path.join(scripts, file), path.join(scriptDir, file));
     }
     const source = fs.readFileSync(path.join(scripts, 'owned-measurement-lock.c'), 'utf8');
     fs.writeFileSync(path.join(scriptDir, 'owned-measurement-lock.c'), `#define LOCK_DIRECTORY "${lockName}"\n${source}`);
-    const env = { ...process.env, FLEET_CONSOLE_WORKSPACE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: `measurement-${role}`, TMPDIR: scriptDir };
-    const init = spawnSync(process.execPath, [path.join(scriptDir, 'e2e-resources.mjs'), 'init', '--objective', objective, '--run-dir', runDir, '--receipt', receipt], { env, encoding: 'utf8' });
-    assert.equal(init.status, 0, init.stderr + init.stdout);
+    const env = { ...process.env, TMPDIR: scriptDir };
+    fs.mkdirSync(runDir, { mode: 0o700 });
     runs.push(runDir);
-    return { env, runDir, command: [path.join(scriptDir, main), '--objective', objective, '--run-dir', runDir, '--receipt', receipt, '--scratch-dir', cache] };
+    return { env, runDir, command: [path.join(scriptDir, main), '--run-dir', runDir, '--scratch-dir', cache] };
   }
   const worker = path.join(scratch, 'fixture.mjs');
   fs.writeFileSync(worker, `

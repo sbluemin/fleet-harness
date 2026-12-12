@@ -3,13 +3,13 @@
 // Keys come from COMMISSIONING_SEEN_KEY in core's store and every *_SEEN_KEY export in the
 // first-run seen store. Run it with the fleet-core workspace's tsx so the TypeScript sources resolve:
 //
-//   pnpm --dir <worktree>/runtime/fleet-core exec tsx \
+//   pnpm --dir <worktree>/runtime/fleet-core exec node --import tsx \
 //     <worktree>/.claude/skills/console-e2e/scripts/seed-onboarding.mts \
 //     --console-dir "$E2E_DIR/console" [--keep <key> ...] [--dry-run]
 //
 // --keep leaves a key (or every key with that prefix) unseeded, removing it if already stored, when that layer is under test.
-// Only loopback writes go to the owned Console named by its lock; no token is read or printed.
-import { readFileSync } from "node:fs";
+// Only loopback writes go to the owned Console named by its lock; no token is sent or printed.
+import { isolatedLock } from "./isolated-lock.mjs";
 import { createRequire, register } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -55,8 +55,7 @@ if (dryRun) {
   process.exit(0);
 }
 
-const lock = JSON.parse(readFileSync(join(consoleDir!, "console.lock"), "utf8")) as { port?: number };
-if (!lock.port) throw new Error("console.lock has no port yet; wait for the owned server to finish starting.");
+const lock = isolatedLock(consoleDir!);
 const origin = `http://127.0.0.1:${lock.port}`;
 const headers = { Origin: origin, "Content-Type": "application/json" };
 const getJson = async <T,>(path: string): Promise<T> => {

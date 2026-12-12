@@ -1,43 +1,30 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { run } from './e2e-resources.mjs';
-import { callerHash } from './isolated-env.mjs';
 import { requestControl, servePair } from './owned-focus-pair.mjs';
 
 function arrange(t) {
   const base = fs.mkdtempSync(path.join(fs.realpathSync(tmpdir()), 'f-'));
-  t.after(() => fs.rmSync(base, { recursive: true }));
-  execFileSync('git', ['init', '-q', base]);
-  const fleet = path.join(base, '.fleet');
-  fs.mkdirSync(fleet, { mode: 0o700 });
-  const env = { FLEET_CONSOLE_WORKSPACE_SESSION_ID: '', CLAUDE_CODE_SESSION_ID: 'focus-test-session' };
-  for (const [key, value] of Object.entries(env)) {
-    const prior = process.env[key];
-    process.env[key] = value;
-    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
-  }
-  let index = 0;
+  // Unix socket paths on Darwin are short even when the test scratch path is long.
+  const cwd = process.cwd();
+  process.chdir(base);
+  t.after(() => { process.chdir(cwd); fs.rmSync(base, { recursive: true }); });
   let pid = 500;
   let frontPid;
   const focusRequests = [];
   const newRun = () => {
-    index++;
-    const opts = { objective: 'focus-test', runDir: path.join(fleet, `e2e-${index}`), receiptFile: path.join(base, `${index}.json`) };
-    const initialized = run(['init', '--objective', opts.objective, '--run-dir', opts.runDir, '--receipt', opts.receiptFile]);
-    assert.equal(initialized.exit, 0, JSON.stringify(initialized));
-    fs.mkdirSync(path.join(opts.runDir, 'tmp'), { mode: 0o700 });
-    return opts;
+    const runDir = fs.mkdtempSync('e2e-');
+    fs.mkdirSync(path.join(runDir, 'tmp'), { mode: 0o700 });
+    return { runDir };
   };
   function start(opts, { partial = false } = {}) {
     const children = {};
     const reports = [];
     let setReady;
     const readiness = new Promise((resolve) => { setReady = resolve; });
-    const task = servePair(opts, callerHash(), async (_, runId) => (role) => {
+    const task = servePair(opts, async (_, runId) => (role) => {
       pid++;
       const identity = { pid, runId, role, startedAt: '1795306459.118947', windowId: pid + 1000 };
       let finish;
@@ -105,7 +92,7 @@ test('focus requests a cooperative handoff only from the same run’s verified f
   }
 });
 
-test('cross-run input and stop refuse; a changed observed identity prevents stopping either member', async (t) => {
+test('cross-run input fails; a changed observed identity prevents stopping either member', async (t) => {
   const { newRun, start } = arrange(t);
   const a = newRun();
   const b = newRun();
@@ -115,7 +102,6 @@ test('cross-run input and stop refuse; a changed observed identity prevents stop
   const stop = (opts) => requestControl({ ...opts, action: 'stop' });
   try {
     await assert.rejects(requestControl({ ...a, action: 'input', expected: bStatus.windows[0].identity, marker: 'foreign' }), { code: 'fixture_identity_mismatch' });
-    await assert.rejects(stop({ ...a, receiptFile: b.receiptFile }), { code: 'receipt_mismatch' });
     const target = first.children.target;
     const original = target.identity;
     target.identity = { ...original, startedAt: '1795306459.118948' };

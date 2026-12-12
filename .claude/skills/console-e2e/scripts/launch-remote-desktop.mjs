@@ -23,8 +23,8 @@
  * Ownership and supervision:
  * - The remote run directory is claimed atomically: one `mkdir` (no -p) that
  *   fails when the name is taken, followed by an exclusive ownership marker
- *   (`.e2e-remote-run.json` with runId + nonce) that is read back in the same
- *   step. Reclaim removes the directory only when the marker still matches;
+ *   (`.e2e-remote-run.json` with runId) for cleanup.
+ *   Reclaim removes the directory only when the marker still matches;
  *   anything else is left alone and reported.
  * - Killing is chain-based for the app tree and marker-based for reparented
  *   processes: a process that lost its tree link still matches only on strict
@@ -125,7 +125,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, lstatSync, realpathSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -468,7 +468,7 @@ const SSH_BASE = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'Stric
  * app PID over stdin (`pid <n>`); `release` exits quietly after the launcher
  * verified its own reclaim. Every destructive step re-verifies ownership. */
 const WATCHDOG = `
-DIR=$1; RUNID=$2; NONCE=$3; PID=""
+DIR=$1; RUNID=$2; PID=""
 EXE="$DIR/pkg/Fleet Console.app/Contents/MacOS/Fleet Console"
 APPHELPERS="$DIR/pkg/Fleet Console.app/Contents/Helpers"
 refresh_markers() {
@@ -594,7 +594,7 @@ cleanup() {
   if scanned=$(scan); then
     if [ -z "$(printf '%s' "$scanned" | tr -d ' \\n')" ]; then
       M="$DIR/${MARKER}"
-      if [ -f "$M" ] && grep -F -q "$RUNID" "$M" 2>/dev/null && grep -F -q "$NONCE" "$M" 2>/dev/null; then
+      if [ -f "$M" ] && grep -F -q "$RUNID" "$M" 2>/dev/null; then
         rm -rf -- "$DIR"
       fi
     fi
@@ -612,7 +612,6 @@ async function main() {
   checkWorktree(opts.rawWorktree);
   const target = resolveSshTarget(process.env[SSH_ENV]);
   const runId = opts['--run-id'];
-  const nonce = randomBytes(16).toString('hex');
   const log = (message) => process.stderr.write(`launch-remote-desktop: ${message}\n`);
 
   const pkg = opts['--package'];
@@ -886,7 +885,7 @@ async function main() {
         let markerOk = false;
         try {
           const parsed = JSON.parse(marker);
-          markerOk = parsed.runId === runId && parsed.nonce === nonce;
+          markerOk = parsed.runId === runId;
         } catch {
           markerOk = false;
         }
@@ -983,58 +982,32 @@ async function main() {
   const exitCodeFor = (summary, base) => (summaryComplete(summary) ? base : 1);
 
   try {
-    // ---- claim (atomic mkdir + exclusive marker, verified in one step) -----
+    // ---- claim (exclusive directory for this run) -----
     {
       try {
         tempRoot = (await execRemote('/usr/bin/getconf DARWIN_USER_TEMP_DIR', { timeout: 15_000 })).stdout;
       } catch {
         throw new ToolError(20, 'ssh-unreachable');
       }
-      remoteDir = ownedRemoteDir(tempRoot, runId);
-      const q = shQuote(remoteDir);
-      const markerJson = shQuote(JSON.stringify({ schema: 1, kind: 'e2e-remote-run', runId, nonce }));
-      let claimOut;
+      const dir = ownedRemoteDir(tempRoot, runId);
+      const q = shQuote(dir);
+      const label = shQuote(JSON.stringify({ schema: 1, kind: 'e2e-remote-run', runId }));
+      // Publish the cleanup target only after exclusive creation succeeds. A
+      // collision must not let the error path clean up the existing run.
       try {
-        claimOut = await execRemote(
-          `umask 077; mkdir ${q} || exit 1; `
-          + `if ! printf '%s' ${markerJson} > ${q}/${MARKER}; then rm -f ${q}/${MARKER}; rmdir ${q}; exit 1; fi; `
-          + `cat ${q}/${MARKER}`,
-          { timeout: 30_000 },
-        );
+        await execRemote(`umask 077; mkdir ${q} || exit 1; `
+          + `printf '%s' ${label} > ${q}/${MARKER} || { rmdir ${q}; exit 1; }`, { timeout: 30_000 });
       } catch {
-        // mkdir without -p fails when the name is taken. Never remove a
-        // directory unless the marker proves this invocation created it.
-        let state = 'unknown';
-        try {
-          const { stdout } = await execRemote(
-            `test ! -e ${q} && printf absent || (cat ${q}/${MARKER} 2>/dev/null || printf no-marker)`,
-            { timeout: 15_000 },
-          );
-          state = stdout;
-        } catch { /* leave state unknown */ }
-        if (state === 'absent') throw new ToolError(20, 'claim-failed');
-        let parsed = null;
-        try { parsed = JSON.parse(state); } catch { parsed = null; }
-        if (parsed && parsed.runId === runId && parsed.nonce === nonce) {
-          throw new ToolError(20, 'claim-retry-needed');
-        }
-        throw new ToolError(20, 'remote-dir-exists');
+        throw new ToolError(20, 'remote-dir-exists-or-unavailable');
       }
-      let markerOk = false;
-      try {
-        const parsed = JSON.parse(claimOut.stdout);
-        markerOk = parsed.runId === runId && parsed.nonce === nonce;
-      } catch {
-        markerOk = false;
-      }
-      if (!markerOk) throw new ToolError(20, 'claim-unverified');
+      remoteDir = dir;
       stage = 'claimed';
     }
     checkAborted();
 
     // ---- supervisor tied to the control connection's lifetime --------------
     control = tracked(spawn('ssh', [...SSH_BASE, target,
-      `sh -c ${shQuote(WATCHDOG)} watchdog ${shQuote(remoteDir)} ${shQuote(runId)} ${shQuote(nonce)}`,
+      `sh -c ${shQuote(WATCHDOG)} watchdog ${shQuote(remoteDir)} ${shQuote(runId)}`,
     ], { stdio: ['pipe', 'ignore', 'ignore'] }));
     // If the supervisor connection drops on its own, the remote watchdog owns
     // cleanup from there: stop working and let the failure path reclaim. The

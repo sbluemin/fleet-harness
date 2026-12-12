@@ -1,9 +1,5 @@
 // Offline half of the `advanced` seed: write per-commodore advanced options into a Console data dir that has never started,
-// by running the product's own storage code (not a copy of its JSON shapes). Run through the Console package's tsx, the way
-// ../seed-onboarding.mts is, so the TypeScript sources resolve:
-//
-//   pnpm --dir <worktree>/runtime/fleet-core exec tsx --tsconfig <worktree>/.claude/skills/console-e2e/scripts/seed/offline.tsconfig.json <worktree>/.claude/skills/console-e2e/scripts/seed/offline.mts \
-//     --dir <FLEET_CONSOLE_DATA_DIR> --states '<json: [{alias, autoMemory, basePrompt}]>'
+// by running the product's own storage code (not a copy of its JSON shapes). Invoke via seed.mjs --profile advanced --offline.
 //
 // Values are "on" | "off" | "unset". "unset" runs none of the product's setters, so the stored key stays absent (what a
 // commodore saved before the option existed looks like). The product's Console-start hooks that store auto memory false and

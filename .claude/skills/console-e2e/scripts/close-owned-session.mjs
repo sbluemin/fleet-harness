@@ -52,6 +52,7 @@ function runAgentBrowser(command, args) {
     {
       encoding: 'utf8',
       shell: command.shell,
+      timeout: 10_000,
       windowsHide: true,
     },
   );
@@ -63,28 +64,15 @@ function runAgentBrowser(command, args) {
   };
 }
 
-function listedSessions(command) {
+function sessionListed(command, session) {
   const result = runAgentBrowser(command, ['session', 'list', '--json']);
-  if (result.error || result.status !== 0) {
-    return { error: result.error?.message || `exit code ${result.status}` };
-  }
-
+  if (result.status !== 0) return null;
   try {
-    const parsed = JSON.parse(result.stdout);
-    const sessions = parsed?.data?.sessions;
-    if (!Array.isArray(sessions)) {
-      return { error: 'unexpected session list response' };
-    }
-    return {
-      names: sessions.flatMap((entry) => {
-        if (typeof entry === 'string') return [entry];
-        if (!entry || typeof entry !== 'object') return [];
-        const name = entry.name ?? entry.session ?? entry.id;
-        return typeof name === 'string' ? [name] : [];
-      }),
-    };
+    const sessions = JSON.parse(result.stdout)?.data?.sessions;
+    if (!Array.isArray(sessions)) return null;
+    return sessions.some(entry => (entry?.name ?? entry?.session ?? entry?.id ?? entry) === session);
   } catch {
-    return { error: 'invalid JSON from session list' };
+    return null;
   }
 }
 
@@ -103,52 +91,38 @@ function readRecordedPid(pidFile) {
   }
 
   const pid = Number(value);
-  if (!Number.isSafeInteger(pid)) {
-    fail('owned session PID metadata is outside the safe integer range');
+  if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) {
+    fail('owned session PID metadata is outside the process ID range');
   }
   return pid;
 }
 
 function pidExists(pid) {
-  if (process.platform === 'linux') {
-    return { exists: existsSync(`/proc/${pid}`) };
+  if (process.platform === 'darwin') {
+    const ps = spawnSync('ps', ['-p', String(pid), '-o', 'pid='], { encoding: 'utf8' });
+    if (!ps.error && ps.status === 0 && ps.stdout.trim() === String(pid)) return true;
   }
-
-  if (process.platform === 'win32') {
-    const result = spawnSync(
-      'tasklist',
-      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
-      { encoding: 'utf8', windowsHide: true },
-    );
-    if (result.error || result.status !== 0) {
-      return { error: result.error?.message || `tasklist exited with code ${result.status}` };
-    }
-    const pattern = new RegExp(`^"(?:[^"]|"")*","${pid}",`, 'm');
-    return { exists: pattern.test(result.stdout || '') };
+  // A sandbox can block ps even after close removed the daemon. Signal 0
+  // only probes existence; permission denied is not evidence of exit.
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    if (error.code === 'EPERM') return true;
+    throw error;
   }
-
-  const result = spawnSync(
-    'ps',
-    ['-p', String(pid), '-o', 'pid='],
-    { encoding: 'utf8' },
-  );
-  if (result.error) return { error: result.error.message };
-  if (result.status !== 0 && result.status !== 1) {
-    return { error: `ps exited with code ${result.status}` };
-  }
-  const exists = (result.stdout || '').split(/\s+/).includes(String(pid));
-  return { exists };
 }
 
 function wait(intervalMs) {
   return new Promise((resolve) => setTimeout(resolve, intervalMs));
 }
 
-if (process.argv.length !== 3) {
-  fail('expected exactly one session id argument');
-}
-
-const session = process.argv[2];
+// The web stale-switch runner passes its agent-browser --session/--profile
+// pair. Closing the named daemon does not require opening its profile.
+const args = process.argv.slice(2);
+const session = args.length === 1 ? args[0]
+  : args.length === 4 && args[0] === '--session' && args[2] === '--profile' ? args[1] : '';
 if (!SESSION_PATTERN.test(session)) {
   fail('session id must match fleet-console-e2e-[A-Za-z0-9][A-Za-z0-9_-]{0,63}');
 }
@@ -156,58 +130,25 @@ if (!SESSION_PATTERN.test(session)) {
 const command = resolveAgentBrowser();
 const pidFile = join(homedir(), '.agent-browser', `${session}.pid`);
 const recordedPid = readRecordedPid(pidFile);
-const initialList = listedSessions(command);
-if (initialList.error) {
-  fail(`cannot verify session ownership: ${initialList.error}`);
+if (recordedPid === null && sessionListed(command, session) === false) {
+  process.stdout.write(`Session "${session}" is already absent.\n`);
+  process.exit(0);
 }
 
-const wasListed = initialList.names.includes(session);
-if (!wasListed && recordedPid === null) {
-  fail(`unknown owned session "${session}"; check the literal id for a typo`);
-}
-
-const closeResult = runAgentBrowser(command, ['--session', session, 'close']);
+const close = runAgentBrowser(command, ['--session', session, 'close']);
 const deadline = Date.now() + POLL_TIMEOUT_MS;
-let lastListError = null;
-let lastPidError = null;
-let sessionPresent = true;
-let pidPresent = recordedPid !== null;
-
-do {
-  const currentList = listedSessions(command);
-  if (currentList.error) {
-    lastListError = currentList.error;
-    sessionPresent = true;
-  } else {
-    lastListError = null;
-    sessionPresent = currentList.names.includes(session);
+for (;;) {
+  const listed = sessionListed(command, session);
+  const alive = recordedPid !== null && pidExists(recordedPid);
+  const closed = listed === null ? recordedPid !== null || close.status === 0 : !listed;
+  if (!alive && closed) {
+    process.stdout.write(`Closed session "${session}".\n`);
+    break;
   }
-
-  if (recordedPid !== null) {
-    const currentPid = pidExists(recordedPid);
-    if (currentPid.error) {
-      lastPidError = currentPid.error;
-      pidPresent = true;
-    } else {
-      lastPidError = null;
-      pidPresent = currentPid.exists;
-    }
-  } else {
-    pidPresent = false;
+  if (Date.now() >= deadline) {
+    if (alive) fail(`recorded PID ${recordedPid} is still running`);
+    if (listed) fail(`session "${session}" is still listed`);
+    fail(`close failed (${close.error?.message ?? close.status}) and session list is unavailable`);
   }
-
-  if (!sessionPresent && !pidPresent) {
-    process.stdout.write(`Verified cleanup of owned session "${session}".\n`);
-    process.exit(0);
-  }
-
-  if (Date.now() < deadline) await wait(POLL_INTERVAL_MS);
-} while (Date.now() < deadline);
-
-const reasons = [];
-if (sessionPresent) reasons.push(`session still listed${lastListError ? ` (${lastListError})` : ''}`);
-if (pidPresent) reasons.push(`recorded PID ${recordedPid} still running${lastPidError ? ` (${lastPidError})` : ''}`);
-if (closeResult.error || closeResult.status !== 0) {
-  reasons.push(`close command failed (${closeResult.error?.message || `exit code ${closeResult.status}`})`);
+  await wait(POLL_INTERVAL_MS);
 }
-fail(`cleanup verification timed out after 5 seconds: ${reasons.join('; ')}`);

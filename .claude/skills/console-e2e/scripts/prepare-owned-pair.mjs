@@ -14,25 +14,16 @@
  * on-screen host, a certificate result, or /api/v1/local-consoles discovery.
  * Never prints link.txt or a lock token.
  *
- * stop deletes a directory only when pair-created and owner match this caller
- * and the lock is not live. A missing owner is allowed only when this run
- * created the directory and never started a live Console.
+ * Each pair lives in fresh directories; stop targets the pair from the named checkout.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { callerHash as isolatedCallerHash, callerIdentity } from './isolated-env.mjs';
-
 function fail(message) {
   const error = new Error(message);
   error.pairFailure = true;
   throw error;
-}
-
-function callerHash() {
-  if (!callerIdentity()) fail('refusing to prepare or remove a run without a session id');
-  return isolatedCallerHash();
 }
 
 function readTrim(file) {
@@ -63,19 +54,6 @@ function alive(pid) {
   } catch (error) {
     return error.code !== 'ESRCH';
   }
-}
-
-function userConsolePorts() {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-  const ports = new Set();
-  for (const file of [
-    path.join(os.tmpdir(), `fleet-console-${uid}-stable`, 'console.lock'),
-    path.join(os.homedir(), '.fleet', 'console', 'console.lock'),
-  ]) {
-    const lock = lockPortPid(file);
-    if (lock) ports.add(lock.port);
-  }
-  return ports;
 }
 
 function userFleetReal() {
@@ -232,7 +210,7 @@ async function waitLock(runDir) {
   while (Date.now() < deadline) {
     const lock = lockPortPid(file);
     if (lock && alive(lock.pid)) {
-      if (userConsolePorts().has(lock.port)) fail('refusing the user Console');
+      if (lock.port === 47470) fail('refusing the user Console');
       return lock;
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -253,16 +231,13 @@ function stopOne(scripts, runDir) {
     fail(`refusing to stop ${path.basename(runDir)}: directory is not readable`);
   }
   if (real !== runDir || underUserFleet(real)) fail(`refusing to stop ${path.basename(runDir)}`);
-  const caller = callerHash();
-  const created = readTrim(path.join(runDir, 'pair-created'));
-  const owner = readTrim(path.join(runDir, 'owner'));
-  if (created !== caller) fail(`refusing to stop ${path.basename(runDir)}: this run did not create it`);
-  if (owner && owner !== caller) fail(`refusing to stop ${path.basename(runDir)}: owner is another session`);
+  const created = path.join(runDir, 'pair-created');
+  if (readTrim(created) !== scripts.real) fail(`not a pair from this checkout: ${path.basename(runDir)}`);
   const lockFile = path.join(runDir, 'console', 'console.lock');
   const before = lockPortPid(lockFile);
-  if (before && userConsolePorts().has(before.port)) fail('refusing the user Console');
+  if (before && before.port === 47470) fail('refusing the user Console');
   let stopStatus = null;
-  if (before || owner) {
+  if (before) {
     const res = runNode(scripts, [
       scripts.isolated, '--run-dir', runDir, '--', process.execPath, scripts.cli, 'stop',
     ], {}, 60_000);
@@ -284,33 +259,31 @@ function stopOne(scripts, runDir) {
   }
   const after = lockPortPid(lockFile);
   if (after && alive(after.pid)) fail(`lock still live for ${path.basename(runDir)}; not deleting`);
-  if (Number.isInteger(wrapperPid) && wrapperPid > 0 && alive(wrapperPid) && commandOf(wrapperPid).includes(runDir)) {
+  if (Number.isInteger(wrapperPid) && wrapperPid > 0 && alive(wrapperPid)) {
     fail(`serve still running for ${path.basename(runDir)}; not deleting`);
   }
-  if (readTrim(path.join(runDir, 'pair-created')) !== caller) fail(`refusing to delete ${path.basename(runDir)}`);
-  const ownerNow = readTrim(path.join(runDir, 'owner'));
-  if (ownerNow && ownerNow !== caller) fail(`refusing to delete ${path.basename(runDir)}: owner is another session`);
+  if (readTrim(created) !== scripts.real) fail('pair directory changed');
   fs.rmSync(runDir, { recursive: true });
   return { stop: stopStatus, removed: true };
 }
 
-function createRun(runDir) {
+function createRun(scripts, runDir) {
   if (fs.existsSync(runDir)) fail(`${path.basename(runDir)} already exists; choose another id`);
   fs.mkdirSync(runDir, { mode: 0o700 });
   try {
-    fs.writeFileSync(path.join(runDir, 'pair-created'), `${callerHash()}\n`, { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(path.join(runDir, 'pair-created'), `${scripts.real}\n`, { flag: 'wx', mode: 0o600 });
   } catch {
     fail(`${path.basename(runDir)} lost its create record; not continuing`);
   }
 }
 
-async function registerRemote(scripts, bind, remote, homePort) {
+async function registerRemote(scripts, bind, remote, home) {
   const lock = await waitLock(remote);
   const issued = runNode(scripts, [scripts.issue, remote, 'full'], { BIND: bind }, 60_000);
   if (issued.status !== 0) fail(redact(issued.stderr || 'issue-access-link refused'));
   const listenerOrigin = issued.stdout.match(/\(listener (https:\/\/[^)\s]+)\)/)?.[1] ?? null;
   if (!listenerOrigin) fail('listener origin missing');
-  const registered = runNode(scripts, [scripts.add, remote, `http://127.0.0.1:${homePort}`], {}, 60_000);
+  const registered = runNode(scripts, [scripts.add, remote, home], {}, 60_000);
   let register;
   try {
     register = JSON.parse(registered.stdout);
@@ -329,17 +302,17 @@ async function prepare(scripts, home, remotes) {
   const bind = lanAddress();
   const created = [];
   try {
-    createRun(home);
+    createRun(scripts, home);
     created.push(home);
     for (const remote of remotes) {
-      createRun(remote);
+      createRun(scripts, remote);
       created.push(remote);
     }
     startServe(scripts, home);
     for (const remote of remotes) startServe(scripts, remote);
     const homeLock = await waitLock(home);
     const registered = [];
-    for (const remote of remotes) registered.push(await registerRemote(scripts, bind, remote, homeLock.port));
+    for (const remote of remotes) registered.push(await registerRemote(scripts, bind, remote, home));
     const ports = [homeLock.port, ...registered.map((remote) => remote.port)];
     if (new Set(ports).size !== ports.length) fail('console ports are not distinct');
     const body = { homePort: homeLock.port, remotes: registered, evidence: 'remote-host-register' };

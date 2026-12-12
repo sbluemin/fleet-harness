@@ -3,14 +3,10 @@
  * Store an owned remote Console's one-time link on another owned home Console.
  * Never prints the link or any token. Does not disable TLS checks.
  *
- *   node add-remote-host.mjs <absolute-remote-e2e-dir> <home-origin>
- *
- * <home-origin> is http://127.0.0.1:<port> of the owned home, from that run's lock
- * port only. Stdout is one JSON line {status,id,label,origin,error}. A 2xx is the
- * helper result, not a sidebar or certificate proof. Exit 1 on refusal or a non-2xx.
+ *   node add-remote-host.mjs <remote-run-dir> <home-run-dir>
  */
 import fs from "node:fs";
-import os from "node:os";
+import { isolatedLock } from "./isolated-lock.mjs";
 import path from "node:path";
 
 function fail(message) {
@@ -18,71 +14,10 @@ function fail(message) {
   process.exit(1);
 }
 
-function assertE2eDir(dir) {
-  if (!dir || !path.isAbsolute(dir)) fail("usage: node add-remote-host.mjs <absolute-remote-e2e-dir> <home-origin>");
-  let real;
-  try {
-    real = fs.realpathSync(dir);
-  } catch {
-    fail("e2e dir is not readable");
-  }
-  const homeFleet = path.join(os.homedir(), ".fleet");
-  let homeFleetReal = homeFleet;
-  try {
-    if (fs.existsSync(homeFleet)) homeFleetReal = fs.realpathSync(homeFleet);
-  } catch {
-    homeFleetReal = homeFleet;
-  }
-  if (real === homeFleetReal || real.startsWith(homeFleetReal + path.sep)) fail("refusing a path under the user ~/.fleet");
-  const base = path.basename(real);
-  const parent = path.basename(path.dirname(real));
-  if (parent !== ".fleet" || !/^e2e-[A-Za-z0-9._-]+$/.test(base)) fail("path must be an isolated E2E_DIR (<repo>/.fleet/e2e-...)");
-  return real;
-}
-
-function lockPort(file) {
-  try {
-    const lock = JSON.parse(fs.readFileSync(file, "utf8"));
-    const port = Number(lock?.port);
-    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
-  } catch {
-    return null;
-  }
-}
-
-function userConsolePorts() {
-  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-  const ports = new Set();
-  for (const file of [
-    path.join(os.tmpdir(), `fleet-console-${uid}-stable`, "console.lock"),
-    path.join(os.homedir(), ".fleet", "console", "console.lock"),
-  ]) {
-    const port = lockPort(file);
-    if (port) ports.add(port);
-  }
-  return ports;
-}
-
-function assertHomeOrigin(origin) {
-  let url;
-  try {
-    url = new URL(origin);
-  } catch {
-    fail("home-origin must be a loopback http origin");
-  }
-  const host = url.hostname;
-  const loopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
-  if (url.protocol !== "http:" || !loopback || url.username || url.password || url.search || url.hash || (url.pathname !== "" && url.pathname !== "/")) {
-    fail("home-origin must be a loopback http origin");
-  }
-  const port = Number(url.port);
-  if (!Number.isInteger(port) || port <= 0) fail("home-origin must include the loopback port");
-  if (userConsolePorts().has(port)) fail("refusing the user Console origin");
-  return url.origin;
-}
-
-const dir = assertE2eDir(process.argv[2]);
-const home = assertHomeOrigin(process.argv[3]);
+const dir = fs.realpathSync(process.argv[2]);
+isolatedLock(path.join(dir, "console"));
+const { port } = isolatedLock(path.join(process.argv[3], "console"));
+const home = `http://127.0.0.1:${port}`;
 const linkPath = path.join(dir, "link.txt");
 let linkReal;
 try {

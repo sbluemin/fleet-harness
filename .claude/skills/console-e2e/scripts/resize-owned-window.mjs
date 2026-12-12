@@ -8,8 +8,7 @@
  *   node resize-owned-window.mjs <inspector-port> <owned-pid> <out-dir> <label> --page <abs-path-of-dist/assets/browser-chrome/bar.html> <width> <height> [<x> <y>]
  *
  * Unlike main-inspector.mjs this client CHANGES the Electron main: it calls setContentBounds on the selected
- * owned BaseWindow, so run it only within the person's authorization for that window, size, and position.
- * Matching --page is not that authorization. It connects only to a 127.0.0.1 inspector and refuses unless
+ * test BaseWindow. It connects only to a 127.0.0.1 inspector and refuses unless
  * the main's PID equals <owned-pid>. With no --page it also refuses unless exactly one BaseWindow exists.
  * --page <pathname> selects the one BaseWindow that has a child page at that exact pathname, and refuses on
  * any other count instead of resizing a different window. It refuses a fullscreen or minimized window, a size

@@ -6,7 +6,7 @@
  * write routes require:
  *
  *   seed   node seed-console.mjs --dir <console-data-dir> --theater <path>
- *                                [--commodore <uuid>] [--prompt "..."] [--model <gateway-id>] [--await ask|turn]
+ *                                [--commodore <uuid>] [--prompt "..."] [--await turn]
  *   answer node seed-console.mjs --dir <console-data-dir> --answer <sessionId>
  *                                [--pick N | --text "..." | --approve | --dismiss | --revise "..."]
  *
@@ -15,7 +15,7 @@
  *
  * Prints one JSON object on stdout; progress goes to stderr.
  */
-import { readFileSync } from "node:fs";
+import { isolatedLock } from "../../console-e2e/scripts/isolated-lock.mjs";
 import path from "node:path";
 
 const argv = process.argv.slice(2);
@@ -31,12 +31,9 @@ for (let i = 0; i < argv.length; i += 1) {
 const dir = args.get("dir");
 if (typeof dir !== "string") fail("--dir <console-data-dir> is required");
 
-let lock;
-try {
-  lock = JSON.parse(readFileSync(path.join(dir, "console.lock"), "utf8"));
-} catch {
-  fail(`no console.lock under ${dir} — is the isolated Console running?`);
-}
+const until = args.get("await");
+if (until && until !== "turn") fail("use --await turn for a Commodore message; use --answer for an existing Objective");
+const lock = isolatedLock(dir);
 const base = `http://127.0.0.1:${lock.port}`;
 
 function fail(message) {
@@ -144,23 +141,16 @@ console.error(`seed-console: commodore=${commodoreId} theater=${theaterId} port=
 
 const prompt = args.get("prompt");
 if (typeof prompt !== "string") {
-  console.log(JSON.stringify({ mode: "seed", port: lock.port, commodoreId, theaterId }, null, 1));
+  console.log(JSON.stringify({ mode: "seed", port: lock.port, commodoreId, theaterId, url: `${base}/console/` }, null, 1));
   process.exit(0);
 }
 
-const denied = await fetch(new URL("/api/v1/agent/sessions", base), { method: "POST", headers: { origin: new URL(base).origin, "content-type": "application/json" }, body: JSON.stringify({ commodoreId, theaterId, cliId: "claude", prompt }) });
-if (denied.status !== 405) throw new Error(`POST /api/v1/agent/sessions expected 405, got ${denied.status}`);
 const beforeTranscript = await api("POST", "/api/v1/commodore/transcript", { commodoreId, limit: 20 });
 const beforeSeq = (beforeTranscript?.entries ?? []).reduce((max, entry) => Math.max(max, Number(entry?.seq ?? 0)), 0);
 await api("POST", "/api/v1/commodore/message", { commodoreId, text: prompt });
 console.error(`seed-console: commodore message sent (${commodoreId})`);
 
-const until = args.get("await");
-const asked = null;
 let ended = false;
-if (until === "ask") {
-  fail("--await ask requires an objective session; POST /api/v1/agent/sessions was removed (405)");
-}
 if (until === "turn") {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -177,16 +167,6 @@ console.log(JSON.stringify({
   commodoreId,
   sessionId: null,
   url: `${base}/console/`,
-  asked: asked
-    ? {
-      form: asked.form,
-      questions: (asked.questions ?? []).map((question) => ({
-        header: question.header,
-        question: question.question,
-        multiSelect: question.multiSelect,
-        options: question.options.map((option) => option.label),
-      })),
-    }
-    : null,
+  asked: null,
   turnEnded: ended,
 }, null, 1));

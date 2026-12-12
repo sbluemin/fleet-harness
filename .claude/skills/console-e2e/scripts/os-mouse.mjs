@@ -6,7 +6,7 @@
  *   node os-mouse.mjs check [--json]
  *   node os-mouse.mjs click --binary <abs-binary> --pid <owned-main-pid>
  *     --origin <cg-x>,<cg-y> --dip <x>,<y> [--dip <x>,<y> ...]
- *     --max-clicks <n> --allow-activate
+ *     --max-clicks <n>
  *
  * compile writes the sibling Swift program and a `<binary>.stamp` source hash.
  * It never runs the binary. check is read-only (screen lock and Accessibility
@@ -228,10 +228,9 @@ function parsePair(value, flag) {
 
 function click(argv) {
   const dips = [];
-  const opts = { allowActivate: false };
+  const opts = {};
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
-    if (flag === '--allow-activate' && !opts.allowActivate) { opts.allowActivate = true; continue; }
     if (flag === '--dip') {
       dips.push(parsePair(argv[i + 1], '--dip'));
       i += 1;
@@ -266,7 +265,6 @@ function click(argv) {
     emit({ ...base, posted: done.length > 0, postedCount: done.length, cursorMoved: done.length > 0, points: done, reason });
     return code;
   };
-  if (!opts.allowActivate) return stop(2, 'activation not allowed by this invocation', []);
   if (dips.length > maxClicks) return stop(2, 'over the click cap', []);
   let stamped = '';
   let regularFile = false;

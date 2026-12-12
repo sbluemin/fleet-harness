@@ -1,55 +1,11 @@
 #!/usr/bin/env node
-/**
- * Run one command with an owned HOME and Fleet/Claude state, never the real user's (references/setup.md#keep-the-real-home-out).
- *
- *   node isolated-env.mjs --run-dir <abs-owned-dir> [--fresh] [--canonical-console-dir <checkout>/.fleet/console] [--bin <name|abs-path>]... [--set NAME=VALUE]... [--check] -- <command> [args...]
- *
- * --fresh refuses a run dir that already exists with any entry, so a measurement pass that must start from an empty
- * slot cannot silently reuse an earlier pass's state; pass it on the pass's first call (its --check and its serve).
- * The two records a fresh `e2e-resources.mjs init` writes (this caller's `owner` and the `.e2e-run.json` marker) are not state.
- * It vouches only for the default <run-dir>/console slot, so it is refused together with --canonical-console-dir.
- *
- * --canonical-console-dir sets only FLEET_CONSOLE_DATA_DIR, to that checkout's local slot
- * (<checkout>/.fleet/console). listLocalConsoles reads that lock and no other isolated data dir
- * (core/host/bootstrap/local-consoles.ts, canonicalLockFiles). Omit it for the default
- * <run-dir>/console, which the scan does not list. --set still cannot override the variable.
- * The main checkout is refused, by the same mainCheckoutOf test as desktop-preflight.mjs.
- * cli.mjs serve writes <run-dir>/canonical-console.pid. cli.mjs stop is allowed only when the
- * lock pid equals that record; no record, or a different pid, is refused. Any other command
- * against a live or dead lock is allowed only for that same pid. Do not delete the lock by hand.
- *
- * The child gets a fresh environment, not the caller's: HOME, TMPDIR, FLEET_DATA_DIR, FLEET_CONSOLE_DATA_DIR,
- * FLEET_DESKTOP_DATA_DIR, CLAUDE_CONFIG_DIR and CLAUDE_CODE_TMPDIR point under <run-dir> (home, tmp, root, console, desktop, claude, claude-tmp),
- * except FLEET_CONSOLE_DATA_DIR when --canonical-console-dir is set,
- * plus USER/LOGNAME, LANG, SHELL, TERM and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1. PATH is a fresh per-call
- * <run-dir>/pathbin/call-*, which links only this Node and this call's --bin (resolved on the caller's PATH), then the
- * system directories; another call on the same run dir never changes it. A Node version
- * manager's directory often holds globally installed agent CLIs, so it is never put on PATH whole; name an agent CLI
- * explicitly with --set CLAUDE_BIN=... instead. A shell the run starts (an agent terminal, `zsh -i`) reads and
- * writes history and startup files under <run-dir>/home.
- *
- * It refuses a run dir, --bin, or --set path (each `:`-separated segment; a relative one resolved against the cwd) inside the real home's
- * agent, Fleet, shell, or credential stores, or inside an inherited Fleet or Claude directory, and refuses `~` in a
- * --set value because nothing expands it. It refuses --set for managed names and credential-like names; the one
- * exception is a known local placeholder (ANTHROPIC_API_KEY=sk-ant-fleet-local), which is not a credential. On macOS
- * and Linux it also refuses a run dir whose <run-dir>/tmp is too long for a Unix socket path (tsx's IPC socket). It
- * refuses a run dir that <run-dir>/owner assigns to another caller. A run dir with no owner is claimed by exclusive
- * create unless its console/console.lock names a live or unreadable PID (judged from the lock's port and pid only,
- * with a signal-0 probe). The caller is the Fleet Objective id
- * (kept when Console restarts the session), else the Claude Code session id, else none, and owner keeps only its hash.
- * The remedy is another run dir name, never stopping or deleting the other run. --check passes the same checks, then
- * prints the plan and runs nothing. Otherwise it records the caller in owner, forwards SIGINT/SIGTERM/SIGHUP, exits
- * with the child's status, and
- * prints which entries appeared in the owned home. It does not isolate the macOS Keychain, launchd session keys, or
- * network access.
- */
+// Launch with private Fleet, Claude, home and temporary directories. See references/setup.md.
+// --check prints the layout without starting a process. --fresh detects accidental state reuse.
 
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants, userInfo } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { mainCheckoutOf } from './stop-owned-desktop.mjs';
 
 // State and credential stores only: executables legitimately live under ~/.local or a version manager's directory.
@@ -105,25 +61,6 @@ function findOnPath(name) {
   return null;
 }
 
-/** A non-secret caller identity that survives a session resume; Fleet session id takes precedence over standalone Claude Code. */
-export function callerIdentity(env = process.env) {
-  const fleet = typeof env.FLEET_CONSOLE_WORKSPACE_SESSION_ID === 'string'
-    ? env.FLEET_CONSOLE_WORKSPACE_SESSION_ID.trim()
-    : '';
-  if (fleet) return `fleet:${fleet}`;
-  const claude = typeof env.CLAUDE_CODE_SESSION_ID === 'string'
-    ? env.CLAUDE_CODE_SESSION_ID.trim()
-    : '';
-  if (claude) return `claude:${claude}`;
-  return null;
-}
-
-/** Short hash of the caller identity, stored in run-dir owner and receipt creator. */
-export function callerHash(env = process.env) {
-  return createHash('sha256').update(callerIdentity(env) ?? 'none').digest('hex').slice(0, 16);
-}
-
-/** Lock state from its port and pid only (references/setup.md#read-the-lock-without-the-token) and a signal-0 probe. */
 function readRecordedSlotPid(runDir) {
   try {
     const pid = Number(readFileSync(path.join(runDir, 'canonical-console.pid'), 'utf8').trim());
@@ -151,63 +88,13 @@ function lockState(lockPath) {
   }
 }
 
-/**
- * An empty run dir, or one holding only the two records `e2e-resources.mjs init` writes: a regular `owner` file naming this
- * caller and the `.e2e-run.json` marker with its fixed shape. Any other entry, a symlink, another caller's owner, or a
- * malformed marker still means an earlier run, so --fresh keeps refusing it. An empty `serve.log` (the handoff's shell
- * redirect, opened before this wrapper runs) is the one other entry allowed.
- */
-function holdsOnlyInitRecords(runDir, caller) {
-  let names;
-  try { names = readdirSync(runDir); } catch { return false; }
-  for (const name of names) {
-    if (name !== 'owner' && name !== '.e2e-run.json' && name !== 'serve.log') return false;
-    let stat;
-    try { stat = lstatSync(path.join(runDir, name)); } catch { return false; }
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== userInfo().uid || stat.size > 4096) return false;
-    if (name === 'serve.log') {
-      // The shell creates the handoff's redirect target before this wrapper starts; it is state only once it holds output.
-      if (stat.size !== 0) return false;
-      continue;
-    }
-    let body;
-    try { body = readFileSync(path.join(runDir, name), 'utf8'); } catch { return false; }
-    if (name === 'owner') {
-      if (body.trim() !== caller) return false;
-    } else {
-      try {
-        const marker = JSON.parse(body);
-        if (marker.schema !== 1 || !/^[0-9a-f]{32}$/.test(marker.runId) || !/^[0-9a-f]{64}$/.test(marker.nonce) || Object.keys(marker).length !== 3) return false;
-      } catch { return false; }
-    }
-  }
-  return true;
-}
-
-const RECLAIM_FLAG = '.e2e-reclaiming';
-
-/**
- * `e2e-resources.mjs reclaim --apply` writes <run-dir>/.e2e-reclaiming (its pid and a nonce) before it judges the run. A run
- * dir under an active reclaim, or one whose claim cannot be read, refuses every command, and so does the re-read after this
- * call records its own `.e2e-active.<pid>`: one of the two writers always sees the other. A claim whose process is gone is stale.
- */
-function reclaimInProgress(runDir) {
-  const file = path.join(runDir, RECLAIM_FLAG);
-  let stat;
-  try { stat = lstatSync(file); } catch (error) { return error.code !== 'ENOENT'; }
-  if (!stat.isFile() || stat.uid !== userInfo().uid || stat.size > 4096) return true;
-  try {
-    const pid = JSON.parse(readFileSync(file, 'utf8')).pid;
-    if (!Number.isInteger(pid) || pid <= 0) return true;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (error) {
-      return error.code !== 'ESRCH';
-    }
-  } catch {
-    return true;
-  }
+function isFresh(runDir) {
+  return readdirSync(runDir).every(name => {
+    // Redirection opens the log before this process starts.
+    if (name !== 'serve.log') return false;
+    const log = lstatSync(path.join(runDir, name));
+    return log.isFile() && log.size === 0;
+  });
 }
 
 function parseArgs(argv) {
@@ -295,13 +182,6 @@ function main() {
       fail('--canonical-console-dir has a dead lock. Run cli.mjs stop with the same --run-dir and --canonical-console-dir; do not delete the lock by hand (references/setup.md#restart-after-a-forced-kill)');
     }
   }
-  // tsx listens on $TMPDIR/tsx-<uid>/<pid>.pipe; past sun_path the kernel truncates silently and concurrent tsx collide.
-  const sunPath = { darwin: 103, linux: 107 }[process.platform];
-  const socket = path.join(owned.tmp, `tsx-${userInfo().uid}`, '9999999.pipe');
-  if (sunPath && Buffer.byteLength(socket) > sunPath) {
-    fail(`--run-dir is too long: its tsx socket path needs ${Buffer.byteLength(socket)} bytes, the limit is ${sunPath}; shorten it by ${Buffer.byteLength(socket) - sunPath}, e.g. <repo-root>/.fleet/e2e-<role>-<short-id> (references/setup.md#isolate-the-console)`);
-  }
-
   const links = { node: process.execPath };
   for (const bin of options.bins) {
     const bare = !path.isAbsolute(bin) && path.basename(bin) === bin;
@@ -344,24 +224,16 @@ function main() {
     setNames.push(name);
   }
 
-  // A run dir belongs to the caller recorded in owner. Another caller may claim it only when it has no owner and no
-  // live lock; anything else is another session's run, even after that session's Console exited.
-  const ownerPath = path.join(runDir, 'owner');
-  const lockPath = path.join(owned.console, 'console.lock');
-  const caller = callerHash();
-  const readOwner = () => {
-    try { return readFileSync(ownerPath, 'utf8').trim(); } catch (error) { return error.code === 'ENOENT' ? null : ''; }
-  };
-  const judge = () => {
-    const owner = readOwner();
-    if (owner === caller) return 'own';
-    const lock = lockState(lockPath);
-    if (owner === null && (lock.state === 'none' || lock.state === 'dead')) return 'claim';
-    return fail(`this --run-dir belongs to another session${lock.state === 'live' ? ` whose Console is running (pid ${lock.pid})` : ''}. Choose a different run directory name, e.g. <repo-root>/.fleet/e2e-<role>-<short-id>; do not stop that Console or delete its directory (references/setup.md#isolate-the-console)`);
-  };
-  let verdict = judge();
-  if (options.fresh && existsSync(runDir) && !holdsOnlyInitRecords(runDir, caller)) {
-    fail('--fresh: this --run-dir already holds an earlier run; choose a new run directory name for this pass instead of reusing or emptying it (references/setup.md#isolate-the-console)');
+  for (const dir of Object.values(owned)) {
+    if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) fail(`run directory contains a redirected slot: ${dir}`);
+  }
+  if (options.fresh && existsSync(runDir) && !isFresh(runDir)) fail('--fresh: use a new run directory');
+  const lock = path.join(consoleDataDir, 'console.lock');
+  if (lstatSync(lock, { throwIfNoEntry: false })?.isSymbolicLink()) fail('redirected console.lock');
+  if (existsSync(lock)) {
+    try {
+      if (Number(JSON.parse(readFileSync(lock, 'utf8')).port) === 47470) fail('47470 is the canary Console');
+    } catch { /* Empty locks are a Desktop recovery fixture. */ }
   }
 
   const plan = {
@@ -379,30 +251,8 @@ function main() {
     return;
   }
 
-  if (reclaimInProgress(runDir)) fail('this --run-dir is being reclaimed (e2e-resources.mjs reclaim holds .e2e-reclaiming); do not start anything in it, choose another run directory name');
   for (const dir of Object.values(owned)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (consoleDataDir !== owned.console) mkdirSync(consoleDataDir, { recursive: true, mode: 0o700 });
-  // Claim exclusively, so of two sessions entering an ownerless run dir together exactly one owns it; the loser
-  // re-judges and is refused.
-  if (verdict === 'claim') {
-    try {
-      writeFileSync(ownerPath, `${caller}\n`, { flag: 'wx', mode: 0o600 });
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      // judge() refuses the winner's run dir; only an owner record removed in between gets here.
-      if (judge() !== 'own') fail('this --run-dir lost its owner record while being claimed; choose a different run directory name (references/setup.md#isolate-the-console)');
-    }
-  }
-  // Record this call as active so a reclaim sees it, then re-read the reclaim claim: whichever wrote second sees the other.
-  const activePath = path.join(runDir, `.e2e-active.${process.pid}`);
-  try { writeFileSync(activePath, `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); }
-  catch (error) { fail(`could not claim this wrapper invocation (${error.code ?? 'error'}); nothing started`); }
-  const dropActive = () => rmSync(activePath, { force: true });
-  // Only a known pre-spawn refusal or an observed child outcome clears the active marker.
-  if (reclaimInProgress(runDir)) {
-    dropActive();
-    fail('this --run-dir is being reclaimed (e2e-resources.mjs reclaim holds .e2e-reclaiming); do not start anything in it, choose another run directory name');
-  }
   // Per call: a shared pathbin would let one call's --bin claude reach a fake-only host started earlier on this run.
   const callBin = mkdtempSync(path.join(owned.pathbin, 'call-'));
   for (const [name, source] of Object.entries(links)) symlinkSync(source, path.join(callBin, name));
@@ -416,26 +266,15 @@ function main() {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
   const dropCallBin = () => rmSync(callBin, { recursive: true, force: true });
   child.on('error', (error) => {
-    if (child.pid === undefined) { dropCallBin(); dropActive(); }
+    if (child.pid === undefined) dropCallBin();
     fail(`cannot start ${plan.command}: ${error.message}`);
   });
   child.on('exit', (code, signal) => {
     dropCallBin();
-    dropActive();
     const appeared = readdirSync(owned.home).filter((entry) => !before.has(entry));
     process.stderr.write(`isolated-env: ${plan.command} exited ${signal ?? code}; new entries in owned home: [${appeared.join(', ')}]\n`);
     process.exit(code ?? 128 + (constants.signals[signal] ?? 0));
   });
 }
 
-function invokedDirectly() {
-  const entry = process.argv[1];
-  if (!entry) return false;
-  try {
-    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
-
-if (invokedDirectly()) main();
+main();

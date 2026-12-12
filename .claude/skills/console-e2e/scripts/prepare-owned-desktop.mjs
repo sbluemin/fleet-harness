@@ -9,31 +9,8 @@
  *   node prepare-owned-desktop.mjs <worktree> --run-dir <abs-owned-run> \
  *     --cdp-port <n> --inspector-port <n> --agent-cli fake|absent [--dry-run] [--json]
  *
- * The run directory, its owned slots, and both binaries come from
- * `isolated-env.mjs --run-dir <run> --bin pnpm --check`, so containment, session ownership,
- * symlink resolution, and the socket-path length keep their existing checks. --agent-cli is
- * required and has no real-CLI value: `fake` selects <worktree>/.claude/skills/console-e2e/
- * scripts/fake-claude.mjs with FAKE_CLAUDE_DIR under the run, and `absent` points CLAUDE_BIN
- * and CODEX_BIN at missing paths under the run. Nothing resolves an agent CLI from PATH.
- *
- * Without --dry-run it claims the run directory with `isolated-env.mjs --run-dir <run> -- true`
- * (the documented claim), writes a stable <run>/pathbin/desktop-<digest> holding only the node
- * and pnpm links, and only creates slots that do not exist yet: an existing link directory is
- * reused when it matches and otherwise refused, so a host that is already running on this run
- * never has its PATH rewritten. It then runs launch-owned-desktop.mjs with argv and cwd fixed to
- * the worktree, and no shell, so an argument containing spaces is passed through unchanged.
- *
- * --dry-run performs only the read-only isolated-env --check: it claims no ownership and creates
- * no directory, file, or link, then delegates to the gate's --dry-run, which runs the read-only
- * preflight and never starts the launch command. That preflight is where both ports are checked;
- * passing --inspector-port does not start an inspector listener, and this helper never adds
- * --inspect to the launch. For the main inspector lane, add it to the pnpm desktop line of the
- * documented manual launch (references/desktop/native-and-package.md#main-inspector-observation-lane).
- *
- * Exit code is the gate's, so preflight exit 20 still means nothing was launched and a dry-run
- * exits with the preflight's 0, 10, or 20. This helper's own refusal exits 20 and prints
- * `prepare-owned-desktop: refused (<reason>); Electron was not started`. Stdout stays the gate's
- * and preflight's output, including --json.
+ * --dry-run checks the slot and ports without launching. The inspector port is reserved
+ * for a manual --inspect launch; this shortcut enables only renderer CDP.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -42,7 +19,6 @@ import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, symlinkSy
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callerIdentity } from './isolated-env.mjs';
 import { mainCheckoutOf } from './stop-owned-desktop.mjs';
 
 const scripts = fileURLToPath(new URL('.', import.meta.url));
@@ -127,17 +103,6 @@ function checkPlan(opts) {
   return plan;
 }
 
-/** Record this session as the run directory's owner before the launch, as references/desktop/setup.md instructs. */
-function claim(opts) {
-  const result = spawnSync(process.execPath, [isolatedEnv, '--run-dir', opts['--run-dir'], '--', 'true'], {
-    encoding: 'utf8', timeout: 60_000,
-  });
-  if (result.error) refuse(`cannot run isolated-env: ${result.error.message}`);
-  if (result.status !== 0) {
-    refuse(`cannot claim the owned run directory (exit ${result.status}): ${(result.stderr || '').trim() || 'no detail'}`);
-  }
-}
-
 /** Create only what is missing; never rewrite a directory a running host may already use for its PATH. */
 function ensureOwnedDir(dir, label) {
   if (!existsSync(dir)) {
@@ -220,17 +185,13 @@ function main() {
   if (process.platform === 'win32') refuse('local Windows Desktop preparation is unsupported');
   const opts = parse(process.argv.slice(2));
   const worktree = checkWorktree(opts.rawWorktree);
-  if (!opts.dryRun && !callerIdentity()) {
-    refuse('refusing to claim a run without a session id (Fleet Objective or Claude Code session); isolation ownership needs it');
-  }
   const plan = checkPlan(opts);
 
   let command = null;
   if (opts.dryRun) {
-    process.stderr.write(`prepare-owned-desktop: dry-run; no ownership claim and no file writes; handing the preflight to launch-owned-desktop\n`);
+    process.stderr.write(`prepare-owned-desktop: dry-run; no file writes; handing the preflight to launch-owned-desktop\n`);
   } else {
-    claim(opts);
-    // claim() created the owned slots; this only adds the link directory the Desktop's PATH uses.
+    for (const dir of Object.values(plan.owned)) ensureOwnedDir(dir, dir);
     plan.pathbinDir = ownedPathbin(plan);
     const choice = agentChoice(opts, plan, worktree);
     command = launchCommand(plan, opts, choice);
