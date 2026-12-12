@@ -52,6 +52,21 @@
   pointer-events: none;
 }
 
+.commodore-objective-panel-split[data-opening-guard="true"],
+.commodore-objective-panel-column.is-drawer[data-opening-guard="true"] {
+  pointer-events: auto;
+}
+
+.commodore-objective-panel-split[data-opening-guard="true"] .commodore-objective-panel-split-track,
+.commodore-objective-panel-column.is-drawer[data-opening-guard="true"] > .commodore-objective-panel-shell-head,
+.commodore-objective-panel-column.is-drawer[data-opening-guard="true"] > .commodore-objective-panel {
+  pointer-events: none;
+}
+
+[data-opening-guard="true"] [data-objective-panel-close] {
+  pointer-events: auto;
+}
+
 .commodore-objective-panel-split-track {
   flex: 0 0 auto;
   display: flex;

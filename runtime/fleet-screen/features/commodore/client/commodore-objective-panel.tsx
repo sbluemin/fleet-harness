@@ -81,6 +81,7 @@ export {
 
 const ACCORDION_CLOSE_MS = 220;
 const OBJECTIVE_PANEL_SETTLED_EVENT = "fleet:objective-panel-settled";
+const OPENING_POINTER_GUARD_THRESHOLD = 0.96;
 const ESCAPE_BLOCKING_OVERLAY_SELECTOR =
   "[role='menu'], [role='dialog'], [role='listbox'], [aria-modal='true'], [data-popup-mode='modal'], [data-rail-overlay='true'], .context-rail-fly";
 const EXTERNAL_EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
@@ -323,11 +324,14 @@ export function CommodoreObjectivePanel({
     const { isDrawerViewport: drawer, settledSplitWidth: splitWidth } = latestLayoutRef.current;
     const opacity = objectivePanelOpacity(progress);
     const holdClosed = !active && progress <= 0;
+    const openingGuard = active && springRef.current.target === 1 && progress < OPENING_POINTER_GUARD_THRESHOLD;
     if (drawer) {
       const columnEl = drawerColumnRef.current;
       const scrimEl = scrimRef.current;
       if (columnEl) {
         columnEl.classList.toggle("is-animating", active || holdClosed);
+        if (openingGuard) columnEl.setAttribute("data-opening-guard", "true");
+        else columnEl.removeAttribute("data-opening-guard");
         if (active || holdClosed) {
           const drawerWidth = columnEl.offsetWidth;
           columnEl.style.transform = drawerWidth > 0
@@ -348,6 +352,8 @@ export function CommodoreObjectivePanel({
       const trackEl = trackRef.current;
       if (splitEl) {
         splitEl.classList.toggle("is-animating", active || holdClosed);
+        if (openingGuard) splitEl.setAttribute("data-opening-guard", "true");
+        else splitEl.removeAttribute("data-opening-guard");
         splitEl.style.width = active ? `${progress * splitWidth}px` : (holdClosed ? "0px" : "");
       }
       if (trackEl) {
@@ -376,6 +382,8 @@ export function CommodoreObjectivePanel({
       rt.rafId = 0;
     }
     rt.active = false;
+    splitRef.current?.removeAttribute("data-opening-guard");
+    drawerColumnRef.current?.removeAttribute("data-opening-guard");
     if (rt.sidebarSync) {
       delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
       rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
@@ -882,6 +890,7 @@ export function CommodoreObjectivePanel({
 
   const holdClosedRender = closing && !renderAnimating && renderP <= 0;
   const lockMotionRender = renderAnimating || holdClosedRender;
+  const openingGuardRender = visible && renderAnimating && renderP < OPENING_POINTER_GUARD_THRESHOLD;
 
   const drawerStyle: CSSProperties | undefined = isDrawerViewport && lockMotionRender
     ? {
@@ -903,6 +912,7 @@ export function CommodoreObjectivePanel({
       data-objective-panel-column=""
       data-drawer={isDrawerViewport ? "true" : undefined}
       data-closing={isDrawerViewport && closing ? "true" : undefined}
+      data-opening-guard={isDrawerViewport && openingGuardRender ? "true" : undefined}
       aria-hidden={isDrawerViewport && closing ? "true" : undefined}
     >
       <div className="commodore-objective-panel-shell-head">
@@ -1094,6 +1104,7 @@ export function CommodoreObjectivePanel({
             style={splitStyle}
             data-objective-panel-split=""
             data-closing={closing ? "true" : undefined}
+            data-opening-guard={openingGuardRender ? "true" : undefined}
             aria-hidden={closing ? "true" : undefined}
           >
             <div
