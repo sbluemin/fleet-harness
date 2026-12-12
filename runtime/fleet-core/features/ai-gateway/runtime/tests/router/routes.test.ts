@@ -33,12 +33,14 @@ import {
   createAiGatewayRouter as createCoreAiGatewayRouter,
   decideGatewayRoutingAssignment,
   evaluateGatewayCandidateModels,
+  evaluateModelAllowance,
   errorMessage,
   applyClaudeNativeModels,
   findGatewayModel,
   GATEWAY_MODELS,
   parseClaudeUsage,
   parseGatewayAssignmentRequest,
+  parseGatewayQuotaSnapshot,
   resolveAiGatewaySelection,
   FLEET_MODEL_SPEED_HEADER,
 } from "../../src/index.js";
@@ -867,6 +869,124 @@ describe("delegation assignment", () => {
       "sonnet[1m]",
       "opus[1m]",
       "fable[1m]",
+    ]);
+  });
+
+  it("evaluates Antigravity model and verified pool scopes with 16m freshness, period-less recovery, stale/reset/missing isolation, and critical precedence", () => {
+    const t0 = Date.parse("2026-12-12T10:00:00Z");
+    const min = 60_000;
+    const hour = 3_600_000;
+    const neon = requireGatewayModel("antigravity--gemini-4-neon");
+    const carbon = requireGatewayModel("antigravity--gemini-4-carbon");
+    const orchestrator = requireGatewayModel("antigravity--gemini-pro-orchestrator-neon");
+    const agyOpus = requireGatewayModel("antigravity--claude-opus-5-5");
+    const agyModels = [neon, carbon, orchestrator, agyOpus];
+
+    // 1) 모델별 소진(0%)·검증된 풀(pool:gemini, pool:claude-and-gpt-models)·미소속(Orchestrator) 격리 + 기간 없는 recovery
+    const freshSnap = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            { id: "session", scope: "pool:gemini", usedPercent: 30, resetsAt: t0 + hour },
+            { id: "model", scope: "model:gemini-4-neon", usedPercent: 100, resetsAt: t0 + 30 * min },
+            { id: "weekly", scope: "pool:claude-and-gpt-models", usedPercent: 85, resetsAt: t0 + 2 * hour },
+          ],
+        },
+      },
+    });
+    const at16m = t0 + 16 * min;
+    expect(buildGatewayCandidates({ delegationModels: agyModels, quota: freshSnap }, at16m).candidates.map((c) => [c.model, c.pressure])).toEqual([
+      ["antigravity--gemini-4-carbon", "ok"],
+      ["antigravity--claude-opus-5-5", "elevated"],
+      ["antigravity--gemini-pro-orchestrator-neon", "unknown"],
+    ]);
+    const freshLoadout = buildGatewayLoadout({ delegationModels: agyModels, quota: freshSnap }, at16m);
+    expect(freshLoadout.quotaPools["antigravity:pool:gemini"]).toEqual({
+      observation: "partial",
+      ageSeconds: 960,
+      remainingPercent: 70,
+      recovery: { inSeconds: 2640, remainingPercent: 100 },
+    });
+    expect(freshLoadout.quotaPools["antigravity:pool:claude-and-gpt-models"]).toEqual({
+      observation: "partial",
+      ageSeconds: 960,
+      remainingPercent: 15,
+      recovery: { inSeconds: 6240, remainingPercent: 100 },
+    });
+    expect(freshLoadout.quotaPools["antigravity:shared"]).toEqual({ observation: "unknown", ageSeconds: 960 });
+
+    // 2) 16분 초과(16m+1ms)와 scope-only stale 스냅샷은 배정·판단 여유 수치로 쓰지 않는다(미관측 모델은 unknown 유지).
+    const past16m = at16m + 1;
+    expect(buildGatewayCandidates({ delegationModels: [carbon], quota: freshSnap }, past16m).candidates[0]?.pressure).toBe("unknown");
+    expect(buildGatewayLoadout({ delegationModels: [carbon], quota: freshSnap }, past16m).quotaPools["antigravity:pool:gemini"]).toEqual({
+      observation: "stale",
+      ageSeconds: 960,
+    });
+    const staleScopeOnly = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: { status: "stale", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon" }] },
+      },
+    });
+    expect(staleScopeOnly?.antigravity?.windows).toEqual([{ id: "model", scope: "model:gemini-4-neon" }]);
+    const staleLoadout = buildGatewayLoadout({ delegationModels: [neon, carbon], quota: staleScopeOnly }, t0 + min);
+    expect(staleLoadout.quotaPools["antigravity:model:gemini-4-neon"]).toEqual({ observation: "stale", ageSeconds: 60 });
+    expect(staleLoadout.quotaPools["antigravity:pool:gemini"]).toEqual({ observation: "unknown", ageSeconds: 60 });
+
+    // 3) 애매한 그룹(pool:gemini-4, pool:claude-gpt)과 인증 단절(signed_out)은 매칭·노출하지 않는다.
+    const ambiguous = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            { id: "session", scope: "pool:gemini-4", usedPercent: 100, resetsAt: t0 + hour },
+            { id: "weekly", scope: "pool:claude-gpt", usedPercent: 100, resetsAt: t0 + hour },
+          ],
+        },
+      },
+    });
+    expect(buildGatewayCandidates({ delegationModels: agyModels, quota: ambiguous }, t0 + min).candidates.every((c) => c.pressure === "unknown")).toBe(true);
+    expect(buildGatewayCandidates({ delegationModels: agyModels, quota: parseGatewayQuotaSnapshot({ providers: { antigravity: { status: "signed_out" } } }) }, t0).candidates).toEqual([]);
+
+    // 4) 희소한 양수 잔여량(0.4%)은 0으로 뭉개지지 않으며, 리셋 후·결측 창은 unknown/stale, 별도 유효 critical은 우선한다.
+    const tinyRemaining = evaluateModelAllowance(
+      { status: "ok", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon", usedPercent: 99.6, resetsAt: t0 + hour }] },
+      { provider: "antigravity", quotaScopes: ["pool:gemini", "model:gemini-4-neon"] },
+      t0 + min,
+    );
+    expect(tinyRemaining).toMatchObject({ pressure: "critical", remainingPercent: 0.4 });
+    const postResetSnap = parseGatewayQuotaSnapshot({
+      providers: { antigravity: { status: "ok", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon", usedPercent: 100, resetsAt: t0 + 5 * min }] } },
+    });
+    expect(buildGatewayCandidates({ delegationModels: [neon], quota: postResetSnap }, t0 + 5 * min).candidates[0]?.pressure).toBe("unknown");
+    expect(buildGatewayLoadout({ delegationModels: [neon], quota: postResetSnap }, t0 + 5 * min).quotaPools["antigravity:model:gemini-4-neon"]).toEqual({
+      observation: "stale",
+      ageSeconds: 300,
+    });
+    const missingUsageSnap = parseGatewayQuotaSnapshot({
+      providers: { antigravity: { status: "ok", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon", resetsAt: t0 + hour }] } },
+    });
+    expect(buildGatewayCandidates({ delegationModels: [neon], quota: missingUsageSnap }, t0 + min).candidates[0]?.pressure).toBe("unknown");
+    expect(buildGatewayLoadout({ delegationModels: [neon], quota: missingUsageSnap }, t0 + min).quotaPools["antigravity:model:gemini-4-neon"]).toEqual({
+      observation: "unknown",
+      ageSeconds: 60,
+    });
+    const mixedCriticalSnap = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            { id: "session", scope: "pool:gemini", resetsAt: t0 + hour },
+            { id: "model", scope: "model:gemini-4-neon", usedPercent: 100, resetsAt: t0 + hour },
+          ],
+        },
+      },
+    });
+    expect(buildGatewayCandidates({ delegationModels: [neon, carbon], quota: mixedCriticalSnap }, t0 + min).candidates.map((c) => [c.model, c.pressure])).toEqual([
+      ["antigravity--gemini-4-carbon", "unknown"],
     ]);
   });
 });

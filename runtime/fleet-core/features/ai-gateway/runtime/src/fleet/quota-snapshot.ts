@@ -112,7 +112,7 @@ export function parseGatewayQuotaSnapshot(value: unknown): GatewayQuotaSnapshot 
       id: string;
       scope?: string;
       label?: string;
-      usedPercent: number;
+      usedPercent?: number;
       resetsAt?: number;
       period?: { durationMs: number; durationBasis: string; startsAt?: number; startsAtBasis?: string };
       isAggregate?: boolean;
@@ -126,7 +126,14 @@ export function parseGatewayQuotaSnapshot(value: unknown): GatewayQuotaSnapshot 
     const windows = Array.isArray(provider.windows)
       ? provider.windows.flatMap((entry) => {
           const window = record(entry);
-          if (!window || typeof window.id !== "string" || typeof window.usedPercent !== "number") return [];
+          if (!window || typeof window.id !== "string") return [];
+          const usedPercent = window.usedPercent;
+          // agy can report a binding window without its usage. Dropping it would make the others look complete.
+          if (usedPercent === undefined) {
+            if (id !== "antigravity") return [];
+          } else if (typeof usedPercent !== "number" || (id === "antigravity" && (
+            !Number.isFinite(usedPercent) || usedPercent < 0 || usedPercent > 100
+          ))) return [];
           if (window.scope !== undefined && !isQuotaScope(window.scope)) return [];
           const period = toWindowPeriod(window.period);
           const amounts = toWindowAmounts(window.amounts);
@@ -134,8 +141,8 @@ export function parseGatewayQuotaSnapshot(value: unknown): GatewayQuotaSnapshot 
             id: window.id,
             ...(window.scope !== undefined ? { scope: window.scope } : {}),
             ...(typeof window.label === "string" ? { label: window.label } : {}),
-            usedPercent: window.usedPercent,
-            ...(typeof window.resetsAt === "number" ? { resetsAt: window.resetsAt } : {}),
+            ...(usedPercent !== undefined ? { usedPercent } : {}),
+            ...(typeof window.resetsAt === "number" && Number.isFinite(window.resetsAt) ? { resetsAt: window.resetsAt } : {}),
             ...(period ? { period } : {}),
             ...(window.isAggregate === true ? { isAggregate: true } : {}),
             ...(amounts ? { amounts } : {}),
@@ -145,7 +152,7 @@ export function parseGatewayQuotaSnapshot(value: unknown): GatewayQuotaSnapshot 
     snapshot[id] = {
       status: provider.status,
       ...(windows && windows.length > 0 ? { windows } : {}),
-      ...(typeof provider.fetchedAt === "number" ? { fetchedAt: provider.fetchedAt } : {}),
+      ...(typeof provider.fetchedAt === "number" && Number.isFinite(provider.fetchedAt) ? { fetchedAt: provider.fetchedAt } : {}),
     };
   }
   return Object.keys(snapshot).length > 0 ? snapshot : undefined;

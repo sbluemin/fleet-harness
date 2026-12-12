@@ -1,3 +1,5 @@
+import path from "node:path";
+import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { startAiGateway } from "../../../features/ai-gateway/host/start.js";
 
 import type { ConsoleRuntimeContext } from "../../../features/execution/host/context.js";
@@ -9,7 +11,7 @@ import { registerExperimentRoutes } from "../../../features/execution/host/agent
 import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
-import { antigravityRuntimeHost, locateAgy, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
+import { antigravityRuntimeHost, locateAgy, openAgentRuntime, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
 import { createAgentChatTransport } from "../../../features/execution/host/agent/chat-transport.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
@@ -21,7 +23,10 @@ const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 export async function startConsoleExecution(
   ctx: ConsoleRuntimeContext,
   organize: import("../../../features/execution/host/agent/routes.js").AgentOrganizeActions,
-  quotaStorage: import("../../../features/quota/host/storage.js").QuotaSettingsHost,
+  quota: {
+    readonly storage: import("../../../features/quota/host/storage.js").QuotaSettingsHost;
+    readonly readAntigravityQuota: () => ProviderDto;
+  },
   commodoreLaunch: {
     readonly commodoreSystemPrompts: CommodoreSystemPromptService;
     readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
@@ -54,7 +59,18 @@ export async function startConsoleExecution(
   };
   const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startAiGateway({
     ...ctx,
-    host: { ...ctx.host, storage: quotaStorage },
+    host: { ...ctx.host, storage: quota.storage },
+    readAntigravityQuota: quota.readAntigravityQuota,
+    // 판단은 도구 없는 별도 대화다. agy의 로그인 환경은 유지하되 대화 기록은 목표별 임시 폴더에 둔다.
+    openAntigravity: (request) => {
+      if (runtimeOfModel(request.model) !== "antigravity") throw new Error("Invalid Antigravity judge");
+      return openAgentRuntime("", {
+        runtimes: { antigravity: { ...agy, geminiDir: path.join(request.cwd, "gemini") } },
+      }, {
+        ...request, resident: false, isolateTools: true, builtins: [], inputs: {},
+        continuation: "conversation", settlement: "result-required",
+      });
+    },
     // Claude alias의 버전은 런치가 쓰는 바로 그 실행 파일에게 묻는다.
     resolveClaudeExecutable,
   });

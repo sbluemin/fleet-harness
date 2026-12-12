@@ -2402,6 +2402,7 @@ describe("Objectives contract", () => {
       { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
     ] };
     let routingStatus = 503;
+    let switchJudge = false;
     const routingBodies: string[] = [];
     const disposed: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
@@ -2412,6 +2413,7 @@ describe("Objectives contract", () => {
       if (target.endsWith("/api/v1/ai-gateway/routing-assign")) {
         routingBodies.push(String(init?.body ?? ""));
         if (routingStatus !== 200) return new Response("unavailable", { status: routingStatus });
+        if (switchJudge) running = { model: "antigravity--gemini-4-neon", effort: "low" };
         const body = JSON.parse(String(init?.body ?? "{}")) as { items?: { key: string }[] };
         return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" })) });
       }
@@ -2525,6 +2527,15 @@ describe("Objectives contract", () => {
     expect(objectiveRecords.get(routedId)!.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
     expect(JSON.parse(routingBodies[asked] ?? "{}")).toMatchObject({ objectiveId: routedId, judge, items: [expect.objectContaining({ key: routedId })] });
     expect(launches).toHaveLength(beforeRoute + 1);
+    // 사령관 모델이 판단 도중 바뀌면 도착한 이전 좌석을 적용하지 않는다. 다음 요청은 새 사령관 좌표로 보낸다.
+    const switching = await again({ action: "add", theaterId: "t1", title: "Switching judge" });
+    const switchingId = switching.structuredContent.objectiveId as string;
+    switchJudge = true;
+    expect((await again({ action: "plan", objectiveId: switchingId })).structuredContent.error).toBe("gateway_models_unavailable");
+    expect(objectiveRecords.has(switchingId)).toBe(false);
+    switchJudge = false;
+    expect((await again({ action: "plan", objectiveId: switchingId })).structuredContent).toMatchObject({ ok: true });
+    expect(JSON.parse(routingBodies.at(-1)!)).toMatchObject({ judge: { model: "antigravity--gemini-4-neon", effort: "low" } });
     // 세션이 없으면 해석된 좌표로 묻고, 지휘관 모델로는 돌아가지 않는다.
     running = null;
     const fallback = await again({ action: "add", theaterId: "t1", title: "Coordinates" });

@@ -244,8 +244,10 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (resolved?.model) return { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}) };
     return null;
   };
+  const routingRequests = new Set<{ objectiveId: string; controller: AbortController }>();
   /** 목표 보관이 그 목표의 판단 세션을 버린다. 게이트웨이가 없어도 보관은 유지한다. */
   const discardRoutingSession = async (objectiveId: string): Promise<void> => {
+    for (const request of routingRequests) if (request.objectiveId === objectiveId) request.controller.abort();
     const origin = ctx.server.origin();
     if (!origin) return;
     const timeout = AbortSignal.timeout(5_000);
@@ -290,18 +292,32 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       return seats;
     } catch { return null; }
   };
-  const assignRouting = async (objectiveId: string, judge: { readonly model: string; readonly effort?: string }, items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: { readonly model: string; readonly effort?: string }): Promise<Map<string, RoutedSeat> | null> => {
-    if (items.length === 0) return new Map();
+  type RoutedSeats = (key: string) => RoutedSeat | undefined;
+  const assignRouting = async (current: Objective, judge: RoutedSeat, items: readonly { readonly key: string; readonly prompt: string }[], signal?: AbortSignal, commander?: RoutedSeat): Promise<RoutedSeats | null> => {
     const origin = ctx.server.origin();
-    if (!origin) return null;
+    if (!origin || !items.length) return null;
+    const request = { objectiveId: current.id, controller: new AbortController() };
+    const lifetime = signal ? AbortSignal.any([signal, request.controller.signal]) : request.controller.signal;
+    // 응답을 기다리거나 앞선 구성원을 띄우는 동안 사령관이 바뀌면 이전 판단을 적용하지 않는다.
+    const isCurrent = () => {
+      if (disposed || lifetime.aborted) return false;
+      const latest = routingJudge(current.commodoreId);
+      return latest !== null && samePreset(latest, judge);
+    };
     const decisions = new Map<string, RoutedSeat>();
-    for (let start = 0; start < items.length; start += ROUTING_ASSIGN_MAX_ITEMS) {
-      const chunk = items.slice(start, start + ROUTING_ASSIGN_MAX_ITEMS);
-      const seats = await postRouting(origin, objectiveId, judge, chunk, signal, commander);
-      if (!seats) continue;
-      for (const [key, seat] of seats) decisions.set(key, seat);
+    routingRequests.add(request);
+    try {
+      for (let start = 0; start < items.length; start += ROUTING_ASSIGN_MAX_ITEMS) {
+        if (!isCurrent()) return null;
+        const chunk = items.slice(start, start + ROUTING_ASSIGN_MAX_ITEMS);
+        const seats = await postRouting(origin, current.id, judge, chunk, lifetime, commander);
+        if (!seats) continue;
+        for (const [key, seat] of seats) decisions.set(key, seat);
+      }
+      return (key) => isCurrent() ? decisions.get(key) : undefined;
+    } finally {
+      routingRequests.delete(request);
     }
-    return decisions;
   };
   const routingUnavailable = () => new ObjectiveStoreError("gateway_models_unavailable", undefined, { hint: ROUTING_UNAVAILABLE_HINT });
   const control = () => {
@@ -560,8 +576,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     if (typeof options?.actor === "object" && options.actor.kind === "commodore") {
       const judge = routingJudge(current.commodoreId);
       if (!judge) throw routingUnavailable();
-      const decided = await assignRouting(current.id, judge, [{ key: objectiveId, prompt: commanderRoutingPrompt(current) }], options.signal);
-      const seat = decided?.get(objectiveId);
+      const decided = await assignRouting(current, judge, [{ key: objectiveId, prompt: commanderRoutingPrompt(current) }], options.signal);
+      const seat = decided?.(objectiveId);
       if (!seat) throw routingUnavailable();
       return { choice: seat };
     }
@@ -763,7 +779,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (member.launch) return false;
       return !referenceNode(member.id) && !ctx.objectiveRecords.get(member.id);
     });
-    let routed = new Map<string, { readonly model: string; readonly effort?: string }>();
+    let routed: RoutedSeats | null = null;
     if (needsRoute.length > 0) {
       const judge = routingJudge(current.commodoreId);
       const stored = commanderPresetOf(objectiveId);
@@ -775,7 +791,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           const max = Math.floor(ROUTING_ASSIGN_MAX_PROMPT_SUM / chunk.length);
           for (const member of chunk) items.push({ key: member.id, prompt: memberRoutingPrompt(current, member, max) });
         }
-        routed = (await assignRouting(current.id, judge, items, undefined, commander)) ?? routed;
+        routed = await assignRouting(current, judge, items, undefined, commander);
       }
     }
     const members: MusterMember[] = [];
@@ -817,7 +833,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // launch 가 없으면 이번 소집의 라우팅 자리로 띄운다. 선택은 비워 두고, 자리가 없으면 그 구성원만 실패한다.
       // 라우팅 판단을 기다리는 사이 사람이 고른 모델이 있으면 그 선택이 라우팅 자리보다 앞선다 — 소집 전 스냅샷이 아니라 지금 값을 읽는다.
       const chosen = (objective(objectiveId).members.find((candidate) => candidate.id === member.id) ?? member).launch;
-      const seat = chosen ? presetOf(chosen) : routed.get(member.id);
+      const seat = chosen ? presetOf(chosen) : routed?.(member.id);
       if (!seat?.model) { members.push({ id: member.id, role: member.role, session, objectiveId: sessionId, state: "failed", error: "gateway_models_unavailable" }); continue; }
       const preset = presetOf(seat);
       // 앞선 기동을 기다리는 동안 바뀐 허용값도 이번 기동부터 반영한다.
@@ -2316,6 +2332,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       for (const timer of announceTimers) clearTimeout(timer);
       announceTimers.clear();
       disposed = true;
+      for (const request of routingRequests) request.controller.abort();
       if (removalMigrationTimer) clearTimeout(removalMigrationTimer);
       removalMigrationTimer = null;
       if (watchTimer) clearTimeout(watchTimer);

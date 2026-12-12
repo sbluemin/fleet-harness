@@ -7,6 +7,7 @@ import {
   withAgyAutoUpdateDisabled,
   type AgyExecutable,
 } from "@fleet-console/agent-runtime/antigravity";
+import { GATEWAY_MODELS } from "@fleet-console/ai-gateway";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type {
   ProviderDto,
@@ -626,7 +627,8 @@ function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWi
     const group = asRecord(rawGroup);
     if (!group || !Array.isArray(group.buckets)) return null;
     const groupName = sanitizeLabelText(group.name);
-    const groupScope = multiGroup && groupName ? poolScope(groupName) : undefined;
+    // A missing or unrecognizable group is not evidence of a provider-wide allowance.
+    const groupScope = catalogModelScope(group.name) ?? (groupName ? poolScope(groupName) : undefined) ?? "pool:unknown";
 
     for (const rawBucket of group.buckets) {
       // Reject responses exceeding the window cap as a whole rather than silently truncating.
@@ -640,7 +642,7 @@ function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWi
       let usedPercent: number | undefined;
       if (fraction !== undefined && fraction !== null) {
         if (typeof fraction !== "number" || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;
-        usedPercent = Math.min(100, Math.max(0, Math.round((1 - fraction) * 100)));
+        usedPercent = usedPercentFromRemainingFraction(fraction);
       }
       const hasResetTime = bucket.reset_time !== undefined && bucket.reset_time !== null
         && (typeof bucket.reset_time !== "string" || bucket.reset_time.trim().length > 0);
@@ -652,7 +654,12 @@ function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWi
       const windowRaw = typeof bucket.window === "string" ? bucket.window.trim() : "";
       const id = inferWindowId(windowRaw, bucketName ?? "", bucketId);
       const label = buildWindowLabel(groupName, bucketName, id, multiGroup);
-      const scope = groupScope ?? (!multiGroup && id === "model" ? modelScope(bucketName ?? bucketId) : undefined);
+      const explicitModel = bucket.model_id ?? bucket.modelId ?? bucket.model;
+      const cadence = bucketName ? classifyCadence(bucketName) : classifyCadence(bucketId);
+      const scope = explicitModel !== undefined
+        ? catalogModelScope(explicitModel) ?? "model:unknown"
+        : catalogModelScope(bucketId) ?? catalogModelScope(bucket.name)
+          ?? (cadence || bucketName === groupName || !bucketName && !bucketId ? groupScope : "model:unknown");
 
       // Emit strictly the cache-preserved QuotaWindow fields (`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`).
       windows.push({
@@ -759,6 +766,21 @@ function finalizeSafeLabel(value: string): string | undefined {
   return truncated;
 }
 
+function usedPercentFromRemainingFraction(fraction: number): number {
+  // Keep even tiny positive remainders distinct from exhaustion.
+  return fraction === 0 ? 100 : Math.min(100 - Number.EPSILON * 100, 100 - fraction * 100);
+}
+
+/** Only catalog identities may replace the group binding. Never persist opaque CLI bucket ids. */
+function catalogModelScope(value: unknown): QuotaScope | undefined {
+  if (typeof value !== "string") return undefined;
+  const key = value.trim().toLowerCase().replace(/ +/g, "-");
+  const model = GATEWAY_MODELS.find(entry => entry.provider === "antigravity" && (
+    entry.id === key || entry.upstreamId === key || entry.displayName.toLowerCase() === `antigravity-${key}`
+  ));
+  return model?.upstreamId ? `model:${model.upstreamId}` : undefined;
+}
+
 function sanitizeLabelText(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const raw = value.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
@@ -794,12 +816,10 @@ function scopeSlug(raw: string): string | undefined {
 
 function poolScope(raw: string): QuotaScope | undefined {
   const slug = scopeSlug(raw);
-  return slug ? `pool:${slug}` : undefined;
-}
-
-function modelScope(raw: string): QuotaScope | undefined {
-  const slug = scopeSlug(raw);
-  return slug ? `model:${slug}` : undefined;
+  if (!slug) return undefined;
+  // Proven Antigravity Gemini group spellings map to the catalog's `pool:gemini`;
+  // ambiguous or unproven group names keep their own slug and remain unknown to routing.
+  return slug === "gemini-models" ? "pool:gemini" : `pool:${slug}`;
 }
 
 function safeTimestamp(value: unknown): number | undefined {

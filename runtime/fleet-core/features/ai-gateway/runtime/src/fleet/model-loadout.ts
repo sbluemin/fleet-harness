@@ -63,7 +63,7 @@ export function buildGatewayLoadout(exposure: GatewayAssignmentExposure, now = D
       const pool = observed !== undefined
         ? `${model.provider}:${observed}`
         : buildGatewayModelQuota(model).quotaPool;
-      quotaPools[pool] ??= normalizeRoutingQuota(providerQuota, constraints.quotaScopes, now);
+      quotaPools[pool] ??= normalizeRoutingQuota(providerQuota, constraints.quotaScopes, now, model.provider);
       const rank = preference.indexOf(model.provider);
       // 카탈로그 창을 그대로 싣는다 — Claude 가족 항목은 모두 1M이다.
       const contextWindow = gatewayModelContextWindow(model);

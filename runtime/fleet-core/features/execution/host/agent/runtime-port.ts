@@ -262,6 +262,8 @@ export interface AgentRuntimeDeps {
 }
 
 export interface AgentRuntimeRequest {
+  /** 열기가 끝날 때까지만 유효하다. 열린 세션의 턴 취소와 닫기는 호출자가 맡는다. */
+  readonly signal?: AbortSignal;
   readonly model: string;
   readonly effort?: string;
   readonly sessionName?: string;
@@ -303,6 +305,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     try {
       const session = await openAntigravity(host, executable, {
         ...(profile ? { mainAgent: profile.name } : {}),
+        ...(request.signal ? { signal: request.signal } : {}),
         model: request.model,
         ...(request.effort ? { effort: request.effort } : {}),
         origin: () => ({ mode: "new" }),
@@ -337,6 +340,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
   const port = claudeAgentPort(baseUrl, deps, request);
   return claudeOnly(await port.open({
     origin: { mode: "new" },
+    ...(request.signal ? { signal: request.signal } : {}),
     model: request.model,
     ...(request.effort ? { effort: request.effort } : {}),
     cwd: request.cwd,

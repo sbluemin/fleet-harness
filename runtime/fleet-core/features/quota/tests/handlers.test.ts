@@ -5,12 +5,12 @@ import type { QuotaRouteContext } from "../host/index.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { ProviderDto, QuotaService } from "@fleet-console/ai-gateway";
+import { ANTIGRAVITY_POLL_INTERVAL_MS } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   ANTIGRAVITY_MAX_WINDOWS,
-  ANTIGRAVITY_POLL_INTERVAL_MS,
   createAntigravityQuotaCache,
   createAntigravityQuotaCacheStore,
   resolveAntigravityCacheScopeKey,
@@ -387,6 +387,9 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
       fetchedAt: T1,
     });
 
+    expect(cacheA.readForRouting()).toEqual(okRes.writes[0]?.payload);
+    expect(readUsage).toHaveBeenCalledTimes(1);
+
     // 알려진 agy 오류 코드는 그대로 통과하되 이전 windows와 fetchedAt=T1 유지.
     const knownErrRes = harness("POST", "/api/v1/quota/antigravity/refresh", {});
     await handleAntigravityRefresh(knownErrRes.req, knownErrRes.res, knownErrRes.ctx, cacheA);
@@ -418,6 +421,12 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
       fetchedAt: T1,
     });
 
+    const stale = { status: "stale", fetchedAt: T1, windows: [{ id: "session" }] };
+    expect(cacheA.readForRouting()).toEqual(stale);
+    readUsage.mockResolvedValueOnce({ status: "signed_out" });
+    await cacheA.refresh();
+    expect(cacheA.readForRouting()).toEqual({ status: "signed_out" });
+
     // 캐시 파일은 quota.json과 분리되며 경로·토큰·오류 문자열을 저장하지 않는다.
     const cacheFile = path.join(dataDir, ANTIGRAVITY_CACHE_FILE_NAME);
     expect(fs.existsSync(cacheFile)).toBe(true);
@@ -430,6 +439,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
     const reopenedA = createAntigravityQuotaCache({ readUsage: reopenReader, store, scopeKey: scopeA });
     const summaryA = harness("GET", "/api/v1/quota/summary");
     await handleSummary(summaryA.req, summaryA.res, summaryA.ctx, summaryA.service, reopenedA);
+    expect(reopenedA.readForRouting()).toEqual(stale);
     expect(reopenReader).toHaveBeenCalledTimes(0);
     expect((summaryA.writes[0]?.payload as { providers: { antigravity?: ProviderDto } }).providers.antigravity).toEqual({
       status: "ok",

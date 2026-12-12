@@ -1,3 +1,4 @@
+import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaSettingsHost } from "../../quota/host/storage.js";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
@@ -60,12 +61,10 @@ interface GatewayStartContext {
   readonly resolveClaudeExecutable?: () => Promise<string | undefined>;
   /** Console's owned-process port. The Claude CLI queried for supported models must be a child the Console's deadline ends. */
   readonly spawnAgentProcess: ClaudeProcessSpawner;
-  /**
-   * 위임 실행의 의도를 담아 두는 장부. 호출 전 판정(execution host)이 쓰고 이 게이트웨이가 읽는다.
-   * 생략하면 가상 모델 id 요청은 구성 오류로 거절된다 — 선언 없이 기본 배정을 지어내지 않는다.
-   */
+  readonly readAntigravityQuota: () => ProviderDto;
+  readonly openAntigravity: OpenAntigravityJudge;
 }
-import { chooseRoutingModels, parseRoutingAssignRequest, releaseAllRoutingSessions, releaseRoutingSession, routingObjectiveId } from "./routing-model.js";
+import { chooseRoutingModels, parseRoutingAssignRequest, releaseAllRoutingSessions, releaseRoutingSession, routingAssignmentSignal, routingObjectiveId, type OpenAntigravityJudge } from "./routing-model.js";
 import { registerAiGatewayRoutes } from "./routes.js";
 import { registerTerminalModelAuthRoutes } from "./model-auth-routes.js";
 import { registerConsoleOAuthRoutes } from "./oauth-routes.js";
@@ -298,7 +297,10 @@ export function startAiGateway(ctx: GatewayStartContext) {
   function currentExposure(): GatewayAssignmentExposure {
     const settings = aiGatewayStore.read();
     const selection = resolveAiGatewaySelection(settings);
-    const allowance = parseGatewayQuotaSnapshot(quota.peekSummary());
+    // 후보·판단 입력·배정 직전 재확인이 같은 캐시를 읽는다. agy 갱신은 Quota 호스트만 한다.
+    const allowance = parseGatewayQuotaSnapshot({
+      providers: { ...quota.peekSummary()?.providers, antigravity: ctx.readAntigravityQuota() },
+    });
     return {
       delegationModels: selection.delegationModels,
       ...(selection.effortExposure === undefined ? {} : { effortExposure: selection.effortExposure }),
@@ -352,21 +354,25 @@ export function startAiGateway(ctx: GatewayStartContext) {
     const controller = new AbortController();
     const abort = () => { if (!res.writableEnded) controller.abort(); };
     res.once("close", abort);
+    if (res.destroyed) controller.abort();
+    const assignmentSignal = routingAssignmentSignal(input.objectiveId, input.judge, controller.signal);
     try {
       const decisions = await decideGatewayRoutingBatch(input.items, currentExposure(), {
         choose: (question, signal) => chooseRoutingModels({
           ...question, ...(signal ? { signal } : {}), objectiveId: input.objectiveId, judge: input.judge,
           baseUrl: `${ctx.host.server.origin()}${ctx.basePath}/ai-gateway`,
-          spawnProcess: ctx.spawnAgentProcess, readProviderStatuses,
+          spawnProcess: ctx.spawnAgentProcess, readProviderStatuses, openAntigravity: ctx.openAntigravity,
           ...(ctx.resolveClaudeExecutable ? { resolveExecutable: ctx.resolveClaudeExecutable } : {}),
         }),
         ...(input.commander ? { commanderAssignment: input.commander } : {}),
-        refreshExposure: currentExposure, signal: controller.signal,
+        refreshExposure: currentExposure, signal: assignmentSignal,
       });
-      if (!res.destroyed && !controller.signal.aborted) ctx.host.http.writeJson(res, 200, { decisions });
+      assignmentSignal.throwIfAborted();
+      if (!res.destroyed) ctx.host.http.writeJson(res, 200, { decisions });
     } catch (error) {
       if (res.destroyed || controller.signal.aborted) return true;
-      if (error instanceof NoEnabledGatewayModelsError) ctx.host.http.writeJson(res, 409, { error: "no_enabled_models" });
+      if (assignmentSignal.aborted) ctx.host.http.writeJson(res, 409, { error: "routing_session_disposed" });
+      else if (error instanceof NoEnabledGatewayModelsError) ctx.host.http.writeJson(res, 409, { error: "no_enabled_models" });
       else throw error;
     } finally { res.off("close", abort); }
     return true;
