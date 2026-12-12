@@ -8,7 +8,8 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
-import { QuotaPanel } from "./quota-panel.js";
+import { CliAuthControls, QuotaPanel } from "./quota-panel.js";
+import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
 import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
 import { ringPresentationOf, toolbarReadings } from "./toolbar-summary.js";
@@ -411,5 +412,100 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     } satisfies ProviderDto));
     await flushMicrotasks();
     expect(getQuotaSummarySnapshot().data).toBeNull();
+  });
+
+  it("renders unified single-account rows in models layout, enforces Claude usage consent, and clears stale emails on auth transitions", async () => {
+    let claudeAuth: Record<string, unknown> = {
+      provider: "claude",
+      status: "signed_in",
+      email: "claude-user@example.test",
+      authRevision: "rev-c1",
+      usageConnected: false,
+    };
+    let agyAuth: Record<string, unknown> = {
+      provider: "antigravity",
+      status: "signed_in",
+      email: "agy-user@example.test",
+      authRevision: "rev-a1",
+    };
+    const api: ClientApiCapability = {
+      fetch: vi.fn(async (path: string) => {
+        if (path === "quota/claude/auth") return jsonResponse(claudeAuth);
+        if (path === "quota/antigravity/auth") return jsonResponse(agyAuth);
+        return jsonResponse(baseSummary());
+      }),
+      subscribe: vi.fn(() => () => {}),
+      resync: vi.fn(),
+    };
+    const claudeQuota: ProviderDto = {
+      status: "ok",
+      plan: "Claude Max",
+      windows: [
+        { id: "session", usedPercent: 18 },
+        { id: "weekly", usedPercent: 45 },
+      ],
+    };
+    const agyQuota: ProviderDto = {
+      status: "ok",
+      windows: [
+        { id: "model", scope: "pool:gemini", label: "Gemini 4", usedPercent: 25 },
+        { id: "weekly", label: "Weekly" },
+      ],
+    };
+    const t = getT("en");
+    const renderBoth = () => createElement("div", null,
+      createElement(CliAuthControls, { provider: "claude", api, status: "ok", quota: claudeQuota, layout: "models", t }),
+      createElement(CliAuthControls, { provider: "antigravity", api, status: "ok", quota: agyQuota, layout: "models", t }),
+    );
+    const mounted = mount(renderBoth());
+    root = mounted.root;
+    await flushMicrotasks();
+
+    const claudeRow = () => mounted.host.querySelector<HTMLElement>('[data-cli="claude"]')!;
+    const agyRow = () => mounted.host.querySelector<HTMLElement>('[data-cli="antigravity"]')!;
+
+    // Claude with consent off: shows email, keeps consent switch, hides usage bars and plan, no multi-account controls.
+    expect(claudeRow().querySelector(".quota-account-row")).not.toBeNull();
+    expect(claudeRow().textContent).toContain("claude-user@example.test");
+    expect(claudeRow().textContent).not.toContain("18%");
+    expect(claudeRow().textContent).not.toContain("Claude Max");
+    expect(claudeRow().querySelectorAll(".quota-account-track")).toHaveLength(0);
+    expect(mounted.host.querySelector<HTMLInputElement>('input[role="switch"]')?.checked).toBe(false);
+    expect(claudeRow().querySelector(".quota-account-choice")).toBeNull();
+
+    // Antigravity signed in: shows email and only the measured pool window (no empty bar for unmeasured Weekly).
+    expect(agyRow().querySelector(".quota-account-row")).not.toBeNull();
+    expect(agyRow().textContent).toContain("agy-user@example.test");
+    expect(agyRow().textContent).toContain("Gemini 4");
+    expect(agyRow().textContent).toContain("25%");
+    expect(agyRow().querySelectorAll(".quota-account-track")).toHaveLength(1);
+
+    // Enable Claude usage consent and transition Antigravity to email-less signed_in -> Claude shows bars, Antigravity drops stale email.
+    claudeAuth = { ...claudeAuth, usageConnected: true };
+    agyAuth = { provider: "antigravity", status: "signed_in", authRevision: "rev-a2" };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await flushMicrotasks();
+
+    expect(claudeRow().textContent).toContain("18%");
+    expect(claudeRow().textContent).toContain("45%");
+    expect(claudeRow().textContent).toContain("Claude Max");
+    expect(claudeRow().querySelectorAll(".quota-account-track")).toHaveLength(2);
+    expect(agyRow().textContent).not.toContain("agy-user@example.test");
+    expect(agyRow().textContent).toContain("Signed in.");
+
+    // Transition Antigravity to signed_out (even if a payload erroneously carried an email) -> email is stripped.
+    agyAuth = { provider: "antigravity", status: "signed_out", email: "leaked@example.test" };
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await flushMicrotasks();
+    expect(agyRow().textContent).not.toContain("leaked@example.test");
+    expect(agyRow().textContent).toContain("Sign in");
+
+    // Server switch clears cached auth and emails immediately.
+    claudeAuth = { provider: "claude", status: "unknown" };
+    agyAuth = { provider: "antigravity", status: "unknown" };
+    act(() => { resetUnmigratedStoresForConnectionSwitch(); });
+    expect(mounted.host.textContent).not.toContain("claude-user@example.test");
+    await flushMicrotasks();
+    expect(mounted.host.textContent).not.toContain("claude-user@example.test");
   });
 });

@@ -74,6 +74,8 @@ function fakeCli(provider: CliAuthProvider) {
   const state = {
     version: provider === "claude" ? "2.1.329 (Claude Code)" : "1.5.28",
     loggedIn: false, authMethod: "claude.ai", account: "test@example.org", blocked: "", logoutWorks: true,
+    statusOutput: undefined as string | undefined,
+    statusCode: undefined as number | undefined,
   };
   const stopped = vi.fn();
   const api = createCliAuth({
@@ -97,7 +99,8 @@ function fakeCli(provider: CliAuthProvider) {
           child.stderr.write("private");
           if (!state.loggedIn) return close(1);
         } else if (cmd === "login --status") {
-          child.stderr.write(`Signed in as ${state.account}.`);
+          child.stderr.write(state.statusOutput ?? `Signed in as ${state.account}.`);
+          if (state.statusCode !== undefined) return close(state.statusCode);
           if (!state.loggedIn) return close(1);
         } else if (cmd === "login" || cmd === "auth login") {
           if (cmd === "auth login") child.stdout.write("visit: https://claude.com/fixture\n");
@@ -209,6 +212,36 @@ describe("official CLI authentication", () => {
       expect((await api.auth()).busy).toBeUndefined();
       expect(api.status(loginId)).toEqual({ state: "cancelled" });
       expect(api.peek()?.status).toBe("signed_out");
+    } finally { api.dispose(); }
+  });
+
+  it("extracts antigravity email with auth-method suffix and clears stale email and revision on omitted or unknown status", async () => {
+    const { api, state } = fakeCli("antigravity");
+    try {
+      state.loggedIn = true;
+      state.statusOutput = "\u001b[32mSigned in as agy-user@example.test (Google OAuth).\u001b[0m\n";
+      const first = await api.auth();
+      expect(first).toEqual({ provider: "antigravity", status: "signed_in", email: "agy-user@example.test", authRevision: expect.any(String) });
+      expect(api.peek()?.email).toBe("agy-user@example.test");
+
+      // Exit 0 with no extractable email keeps signed_in, drops the prior email, and invalidates the prior revision.
+      state.statusOutput = "";
+      const omitted = await api.auth();
+      expect(omitted).toEqual({ provider: "antigravity", status: "signed_in", authRevision: expect.any(String) });
+      expect(omitted.authRevision).not.toBe(first.authRevision);
+      expect(api.peek()?.email).toBeUndefined();
+      await expect(api.logout(first.authRevision)).rejects.toMatchObject({ code: "status_changed" });
+
+      // Transitioning to another email and then to unknown must not retain the previous email or revision.
+      state.statusOutput = "Signed in as next-user@example.test (Google OAuth).";
+      const switched = await api.auth();
+      expect(switched).toEqual({ provider: "antigravity", status: "signed_in", email: "next-user@example.test", authRevision: expect.any(String) });
+      expect(switched.authRevision).not.toBe(omitted.authRevision);
+
+      state.statusCode = 2;
+      expect(await api.auth()).toEqual({ provider: "antigravity", status: "unknown", code: "failed" });
+      expect(api.peek()?.email).toBeUndefined();
+      await expect(api.logout(switched.authRevision)).rejects.toMatchObject({ code: "status_changed" });
     } finally { api.dispose(); }
   });
 });

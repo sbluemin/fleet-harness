@@ -38,15 +38,28 @@ export function cliAvailability(state: CliAuthState | undefined, quota?: Provide
   return quota;
 }
 
+const ANTIGRAVITY_STATUS_LINE = /^(?:(?:logged|signed) in as:?[ \t]+|email:[ \t]*)([^\s]+?)(?:[ \t]+\([^()\r\n]+\))?\.?$/i;
+const ANTIGRAVITY_SINGLE_LINE = /^(?:(?:logged|signed) in as:?[ \t]+|email:[ \t]*)?([^\s]+?)(?:[ \t]+\([^()\r\n]+\))?\.?$/i;
+
+function parseAntigravityEmail(stdout: string, stderr: string): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  const lines = `${stdout}\n${stderr}`.replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 0) return undefined;
+  const [single] = lines;
+  if (lines.length === 1 && single !== undefined) return accountEmail(ANTIGRAVITY_SINGLE_LINE.exec(single)?.[1]);
+  const matches = lines
+    .map((line) => accountEmail(ANTIGRAVITY_STATUS_LINE.exec(line)?.[1]))
+    .filter((email): email is string => email !== undefined);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 function parseStatus(provider: CliAuthProvider, { code, stdout, stderr }: CommandResult): CliAuthState {
   const unknown = { provider, status: "unknown", code: "failed" } as const;
   if (provider === "antigravity") {
     if (code === 1) return { provider, status: "signed_out" };
     if (code !== 0) return unknown;
     // The documented exit status, not the human-readable wording, decides authentication.
-    // eslint-disable-next-line no-control-regex
-    const line = `${stdout}\n${stderr}`.trim().replace(/\u001b\[[0-9;]*m/g, "");
-    const email = accountEmail(/^(?:(?:logged|signed) in as:?[ \t]+|email:[ \t]*)?([^\s]+?)\.?$/i.exec(line)?.[1]);
+    const email = parseAntigravityEmail(stdout, stderr);
     return { provider, status: "signed_in", ...(email ? { email } : {}) };
   }
   try {
@@ -148,9 +161,14 @@ export function createCliAuth(deps: CliAuthDeps) {
 
   function observe(next: CliAuthState): CliAuthState {
     lastCheck = Date.now();
-    // An inconclusive status invalidates open confirmations, not the last roster decision.
+    // An inconclusive status invalidates open confirmations and clears any cached email,
+    // without discarding the last roster decision.
     if (next.status === "unknown" || next.status === "missing" || next.status === "unsupported") {
       authRevision = undefined;
+      if (current?.email !== undefined) {
+        const { email: _stale, ...rest } = current;
+        current = rest;
+      }
       return next;
     }
     const previous = current;
