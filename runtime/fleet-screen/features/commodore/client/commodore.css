@@ -1521,6 +1521,11 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-decision-title.is-compact:hover { color: var(--text-primary); }
 .commodore-decision-line.is-compact .commodore-decision-quick { margin-left: auto; }
 .commodore-decision-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commodore-decision-criteria, .commodore-decision-reason { display: flex; min-width: 0; white-space: pre; }
+/* 사유가 제 폭을 쓰고 남는 만큼만 목표명을 늘린다. 짧은 목표명은 그 자체 폭을 넘지 않는다. */
+.commodore-decision-criteria > .commodore-decision-title-text { flex: 1 0 min(5em, 25%); max-width: max-content; }
+.commodore-decision-reason > .commodore-decision-title-text { white-space: pre; }
+.commodore-decision-reason > :first-child { flex: 1 0 min(5em, 45%); max-width: max-content; }
 .commodore-decision-title-chev { flex: none; width: 12px; height: 12px; color: var(--aurora-ink); transition: transform var(--duration-slow) var(--ease-glide); }
 .commodore-decision-title[aria-expanded="true"] .commodore-decision-title-chev { transform: rotate(180deg); }
 .commodore-decision-quick {
