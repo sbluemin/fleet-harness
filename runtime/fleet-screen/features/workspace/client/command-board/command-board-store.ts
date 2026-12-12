@@ -84,8 +84,57 @@ function hydrateDeviceViewModeIfNeeded(): void {
   deviceViewMode = readViewModeFromStorage(device);
 }
 
+/** 빠른 지시와 상세 입력은 같은 대상을 가리키되, 문장을 옮기기 전에는 별개 초안이다. */
+export function cardDraftKey(commodoreId: string, objectiveId: string): string {
+  return `card:${encodeURIComponent(commodoreId)}:${encodeURIComponent(objectiveId)}`;
+}
+
+// 타이핑은 해당 트레이만 구독한다. 보드 전체 스냅샷이나 기기 저장소에는 넣지 않는다.
+function createQuickDraft() {
+  let current = { text: "", sending: false };
+  const subscribers = new Set<() => void>();
+  const update = (next: typeof current) => {
+    current = next;
+    for (const notify of subscribers) notify();
+  };
+  return {
+    read: () => current,
+    subscribe: (notify: () => void) => {
+      subscribers.add(notify);
+      return () => { subscribers.delete(notify); };
+    },
+    edit: (text: string) => update({ ...current, text }),
+    async send(dispatch: (text: string) => Promise<void>, preset?: string) {
+      if (current.sending) return false;
+      const sent = { ...current, sending: true };
+      update(sent);
+      try {
+        await dispatch((preset ?? sent.text).trim());
+      } catch (error) {
+        update({ ...current, sending: false });
+        throw error;
+      }
+      // 같은 문장을 다시 입력해도 다른 편집이다. 즉시 전송 칩은 입력 중인 문장을 소비하지 않는다.
+      const unchanged = current === sent;
+      update({ text: unchanged && preset === undefined ? "" : current.text, sending: false });
+      return unchanged;
+    },
+  };
+}
+
+export function getQuickDraft(key: string, server: ServerStore | null) {
+  const drafts = resolveBucket(server).quickDrafts;
+  let draft = drafts.get(key);
+  if (!draft) {
+    draft = createQuickDraft();
+    drafts.set(key, draft);
+  }
+  return draft;
+}
+
 interface CommandBoardBucket {
   readonly server: ServerStore | null;
+  readonly quickDrafts: Map<string, ReturnType<typeof createQuickDraft>>;
   open: boolean;
   selectedCommodores: ReadonlySet<string>;
   onlyAttention: boolean;
@@ -115,7 +164,7 @@ interface CommandBoardBucketPatch {
   resumeReview?: ReviewOrigin | null;
 }
 
-function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "lastSurfaceNonce" | "snapshot">): CommandBoardStoreState {
+function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "quickDrafts" | "lastSurfaceNonce" | "snapshot">): CommandBoardStoreState {
   return {
     open: bucket.open,
     viewMode: deviceViewMode,
@@ -149,12 +198,14 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
   return {
     server,
     ...base,
+    quickDrafts: new Map(),
     lastSurfaceNonce: getConversationSurface(server)?.nonce ?? 0,
     snapshot: makeSnapshot(base),
   };
 }
 
 function resetBucketFields(bucket: CommandBoardBucket): void {
+  bucket.quickDrafts.clear();
   bucket.open = false;
   bucket.selectedCommodores = EMPTY_SET;
   bucket.onlyAttention = false;

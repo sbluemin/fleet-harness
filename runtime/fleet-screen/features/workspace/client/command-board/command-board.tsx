@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
@@ -52,9 +52,12 @@ import {
   type CommandBoardPendingDispatch,
 } from "./command-board-data.js";
 import {
+  cardDraftKey,
   clearCommandBoardFilters,
   clearCommandBoardReview,
   enterConversationFromCommandBoard,
+  getCommandBoardState,
+  getQuickDraft,
   setCommandBoardOnlyAttention,
   setCommandBoardOnlyDue,
   setCommandBoardOnlyOverdue,
@@ -1080,13 +1083,17 @@ export function CommandBoardStage() {
     try {
       const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, text);
       finish(true);
-      setCommandBoardSelectedCardId(null);
+      // 빠른 지시의 늦은 응답으로 나중에 연 상세 입력창을 닫지 않는다.
+      if (activeServer !== getActiveServer()) return;
+      if (selectedCardId === item.id && getCommandBoardState(activeServer).selectedCardId === item.id) {
+        setCommandBoardSelectedCardId(null, activeServer);
+      }
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId, receipt });
     } catch (caught) {
       finish(false);
       throw caught;
     }
-  }, [beginDispatch, commodoreMap, showToast, t]);
+  }, [activeServer, beginDispatch, commodoreMap, selectedCardId, showToast, t]);
 
   const handleQuickAddSubmit = useCallback(async (commodoreId: string, text: string) => {
     await messageCommodore(commodoreId, text);
@@ -2988,8 +2995,9 @@ function CommandBoardQuickTray({
   const t = useT();
   const trayRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
+  const server = useOptionalActiveServerStore() ?? getActiveServer();
+  const draft = getQuickDraft(cardDraftKey(item.commodoreId, item.id), server);
+  const { text, sending } = useSyncExternalStore(draft.subscribe, draft.read, draft.read);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
   const presets = commandBoardPresets(item);
@@ -3021,37 +3029,36 @@ function CommandBoardQuickTray({
     return () => cancelAnimationFrame(raf);
   }, [open]);
 
-  const send = async (raw: string) => {
-    const clean = raw.trim();
-    if (!clean) {
+  const send = async (preset?: string) => {
+    if (!(preset ?? draft.read().text).trim()) {
       setError(t("commandBoard.error.emptyPrompt"));
       inputRef.current?.focus();
       return;
     }
     // React가 버튼을 비활성화하기 전 같은 이벤트 루프의 연타도 실패로 표시하지 않는다.
-    if (submitting.current) return;
+    if (submitting.current || sending) return;
     submitting.current = true;
-    // 전송 중 칩이 비활성화되며 포커스가 빠질 수 있으므로, 전송 직전 포커스가 트레이 안이었는지 먼저 기록한다.
-    const focusWasInside = trayRef.current?.contains(document.activeElement) === true;
-    setSending(true);
+    const tray = trayRef.current;
+    const focusWasInside = tray?.contains(document.activeElement) === true;
+    const stillOpen = () => tray?.isConnected && tray.dataset.motionState === "open" && server === getActiveServer();
     setError(null);
     try {
-      await onDispatch(clean);
-      setText("");
+      const unchanged = await draft.send(onDispatch, preset);
+      if (!unchanged || !stillOpen()) return;
       onClose();
       if (focusWasInside) restoreCardFocus();
     } catch (caught) {
+      if (!stillOpen()) return;
       const code = caught instanceof Error && caught.message ? caught.message : "failed";
       setError(t("commandBoard.error.sendFailed", { code }));
       inputRef.current?.focus();
     } finally {
       submitting.current = false;
-      setSending(false);
     }
   };
 
   const fillComposer = (prompt: string) => {
-    setText(prompt);
+    draft.edit(prompt);
     setError(null);
     requestAnimationFrame(() => {
       const input = inputRef.current;
@@ -3141,18 +3148,17 @@ function CommandBoardQuickTray({
           className="command-board-textarea command-board-quick-input"
           rows={1}
           value={text}
-          readOnly={sending}
           placeholder={t("commandBoard.quick.placeholder")}
           aria-label={t("commandBoard.card.promptAria", { name: commodore.name })}
           onChange={(event) => {
-            setText(event.target.value);
+            draft.edit(event.target.value);
             if (error) setError(null);
           }}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.shiftKey) return;
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
-            void send(text);
+            void send();
           }}
         />
         <button
@@ -3161,7 +3167,7 @@ function CommandBoardQuickTray({
           aria-label={t("commandBoard.card.sendAria", { name: commodore.name })}
           title={t("commandBoard.card.sendAria", { name: commodore.name })}
           disabled={sending || text.trim().length === 0}
-          onClick={() => void send(text)}
+          onClick={() => void send()}
         >
           <PlaneGlyph />
         </button>

@@ -21,7 +21,8 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { CommodoreComposer, fillCommodoreComposerDraft } from "../../../commodore/client/commodore-inbox-section.js";
+import { CommodoreComposer, fillCommodoreComposerDraft, hasCommodoreComposerDraft } from "../../../commodore/client/commodore-inbox-section.js";
+import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
 import { MAX_COMMODORE_REFERENCES } from "../../../commodore/client/commodore-reference-input.js";
 import { messageCommodore } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
@@ -427,7 +428,17 @@ export function CommandBoardCardSheet({
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
-  const draftKey = `card:${objective.id}`;
+  const draftKey = cardDraftKey(commodore.id, objective.id);
+  const draftServer = activeServer ?? getActiveServer();
+  useLayoutEffect(() => {
+    // 입력기가 선 뒤 빈 상세로만 한 번 옮긴다. 전송 중이거나 상세에 글·참조·첨부가 있으면 둘 다 둔다.
+    if (draftServer !== getActiveServer() || hasCommodoreComposerDraft(draftKey, draftServer)) return;
+    const quick = getQuickDraft(draftKey, draftServer);
+    const source = quick.read();
+    if (source.sending || !source.text.trim()) return;
+    fillCommodoreComposerDraft(draftKey, source.text);
+    if (quick.read() === source && hasCommodoreComposerDraft(draftKey, draftServer)) quick.edit("");
+  }, [draftKey, draftServer]);
 
   useEffect(() => {
     setExpandedMissionRecords(new Set());
