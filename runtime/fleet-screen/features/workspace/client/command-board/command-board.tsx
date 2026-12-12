@@ -37,6 +37,7 @@ import {
   formatRelativeTime,
   formatShortDueDate,
   isCommandBoardPresetComplete,
+  latestCompletedMissionTitle,
   reconcilePendingDispatch,
   resolveCommandBoardMove,
   resolveCommandBoardStepTarget,
@@ -2558,6 +2559,9 @@ function CommandBoardCard({
     "--cb-tone-body": `var(--mongle-${tone})`,
   } as CSSProperties;
 
+  const recentCompletion = item.column === "active" && !showColumnBadge && !dispatching
+    ? latestCompletedMissionTitle(item.objective.missions)
+    : null;
   const showRunningTag = item.column === "active" && item.mongleState === "running";
   const showAwaitingTag = item.column === "active" && item.mongleState === "awaiting";
   const showNoteBadge = Boolean(item.note) && item.column !== "done";
@@ -2646,6 +2650,12 @@ function CommandBoardCard({
       >
         {item.title}
       </button>
+
+      {recentCompletion ? (
+        <div className="command-board-card-recent" title={recentCompletion}>
+          {t("commandBoard.col.doneDesc")} · {recentCompletion}
+        </div>
+      ) : null}
 
       {/* Row 2: 사람 차례 문구(검토 대기/대기 사유) — 절제된 1줄 톤 칩 */}
       {showReviewPill ? (
