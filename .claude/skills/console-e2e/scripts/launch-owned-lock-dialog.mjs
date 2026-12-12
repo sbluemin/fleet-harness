@@ -19,7 +19,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { callerHash, callerIdentity } from './isolated-env.mjs';
 import { isolatedLaunch } from './launch-owned-desktop.mjs';
 
 const SENTINEL_EVAL = 'setInterval(()=>{},1e9)';
@@ -65,7 +64,6 @@ function parse(argv) {
   opts.runDir = path.resolve(opts['--run-dir']);
   opts.consoleDir = path.join(opts.runDir, 'console');
   opts.lockPath = path.join(opts.consoleDir, 'console.lock');
-  opts.ownerPath = path.join(opts.runDir, 'owner');
   opts.recordPath = path.join(opts.runDir, 'owned-process.json');
   if (opts.record) {
     if (opts.dryRun || opts.json || command.length || opts['--cdp-port'] || opts['--inspector-port']) {
@@ -106,18 +104,6 @@ function assertEmptyLock(opts) {
   const lock = regularOwned(opts.lockPath, 'console.lock');
   if (lock.size !== 0) throw new Error(`console.lock is ${lock.size} bytes, expected 0`);
   if ((lock.mode & 0o777) !== 0o600) throw new Error(`console.lock mode is ${(lock.mode & 0o777).toString(8)}, expected 600`);
-  if (!(lock.birthtimeMs > 0) || !(regularOwned(opts.ownerPath, 'owner').birthtimeMs > 0)) {
-    throw new Error('owner or console.lock has no birth time');
-  }
-  const owner = regularOwned(opts.ownerPath, 'owner');
-  if (!callerIdentity() || readFileSync(opts.ownerPath, 'utf8').trim() !== callerHash()) {
-    throw new Error('this --run-dir owner is not the current caller');
-  }
-  // isolated-env claims only while the lock is absent or a dead pid. A 0-byte lock is unreadable,
-  // so that claim cannot happen after this file exists. Birth time is the file evidence of that order.
-  if (!(owner.birthtimeMs < lock.birthtimeMs)) {
-    throw new Error('owner was not created before console.lock; claim the run before creating the empty lock, and do not replace either file');
-  }
   let update;
   try {
     update = lstatSync(path.join(opts.consoleDir, 'update-progress.json'));
@@ -125,7 +111,7 @@ function assertEmptyLock(opts) {
     if (error.code !== 'ENOENT') throw new Error('update-progress.json is unreadable');
   }
   if (update) throw new Error('update-progress.json is already present; add it only after the recovery dialog is visible');
-  return { lock, owner };
+  return { lock };
 }
 
 function unusedPort(avoid) {

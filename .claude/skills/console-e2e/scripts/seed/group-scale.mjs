@@ -5,9 +5,7 @@
  *
  *   node isolated-env.mjs --run-dir <run> -- node group-scale.mjs --dir <run>/console --claude-config-dir <run>/claude [--long-turns 500] [--short-turns 30]
  *
- * Ownership. It must run inside the isolated-env wrapper: `--dir` and `--claude-config-dir` have to be the same real paths as the
- * wrapper's FLEET_CONSOLE_DATA_DIR and CLAUDE_CONFIG_DIR, be that run's `console` and `claude` directories, and the run directory
- * must carry the registration records (`.e2e-run.json`, `owner`). Before the first write, every transcript it will replace is
+ * The wrapper's console and claude directories must be siblings. Before writing, every transcript is
  * checked: the objective record binds it, it is a regular file (not a link), and its real path is exactly the path the product
  * derives from the config dir, the session's working directory and its id, below the real config dir. Any refusal writes nothing.
  *
@@ -105,7 +103,7 @@ export function validateTurns({ longTurns, shortTurns }) {
 const sameReal = (left, right) => { try { return realpathSync(left) === realpathSync(right); } catch { return false; } };
 const isFile = (file) => { try { const stat = lstatSync(file); return stat.isFile() && !stat.isSymbolicLink(); } catch { return false; } };
 
-/** The inputs must be this wrapper run's own registered console and claude directories; returns their real paths. */
+/** The inputs must be this wrapper run's own console and claude directories; returns their real paths. */
 export function ownedRun(dir, configDir, env) {
   const wrapperConsole = env.FLEET_CONSOLE_DATA_DIR;
   const wrapperClaude = env.CLAUDE_CONFIG_DIR;
@@ -116,7 +114,6 @@ export function ownedRun(dir, configDir, env) {
   const resolvedConfig = realpathSync(configDir);
   const runDir = path.dirname(resolvedDir);
   if (resolvedDir !== path.join(runDir, "console") || resolvedConfig !== path.join(runDir, "claude")) throw new Error("--dir and --claude-config-dir must be the console and claude directories of one run directory");
-  if (!isFile(path.join(runDir, ".e2e-run.json")) || !isFile(path.join(runDir, "owner"))) throw new Error("the run directory has no registration records (.e2e-run.json, owner): register it with e2e-resources.mjs init first");
   return { resolvedDir, resolvedConfig };
 }
 

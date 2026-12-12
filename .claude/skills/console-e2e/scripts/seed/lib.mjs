@@ -1,6 +1,7 @@
 // Shared helpers for the console-e2e seed set: reach an owned Console, call its HTTP API, keep the seeded ids.
-// Loopback only; no token is read or printed. Procedure: ../../references/seed.md
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// Loopback only; no token is sent or printed. Procedure: ../../references/seed.md
+import { existsSync, writeFileSync } from "node:fs";
+import { isolatedLock } from "../isolated-lock.mjs";
 import path from "node:path";
 
 export const IDS_FILE = "seed-ids.json";
@@ -18,9 +19,7 @@ export function parseArgs(argv) {
 
 /** Open the Console owned by `dir` (its FLEET_CONSOLE_DATA_DIR) and return `{ origin, api }`. */
 export function openConsole(dir) {
-  let lock;
-  try { lock = JSON.parse(readFileSync(path.join(dir, "console.lock"), "utf8")); } catch { throw new Error(`no console.lock under ${dir}; is the owned Console running?`); }
-  if (!lock.port) throw new Error("console.lock has no port yet; wait for the Console to finish starting.");
+  const lock = isolatedLock(dir);
   const origin = `http://127.0.0.1:${lock.port}`;
   const api = async (method, pathname, body) => {
     const res = await fetch(`${origin}${pathname}`, { method, headers: { Origin: origin, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });

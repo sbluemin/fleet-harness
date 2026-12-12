@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Opt-in only: the caller still needs the existing preflight and OS authorization.
 // The default export runs in the lock-owning process. Await all measurement work;
 // no measured operation may continue in a subprocess after this process dies.
 // Do not detach measurement work, exit early, or transfer the native descriptor.
@@ -11,15 +10,12 @@ import { constants } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
-import { readOwnedRunReceipt } from './e2e-resources.mjs';
-import { callerHash, callerIdentity } from './isolated-env.mjs';
-
 const here = fileURLToPath(import.meta.url);
 const nativeSource = fileURLToPath(new URL('./owned-measurement-lock.c', import.meta.url));
 const wrapper = fileURLToPath(new URL('./isolated-env.mjs', import.meta.url));
 const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
 const require = createRequire(import.meta.url);
-const usage = 'node with-owned-measurement.mjs --objective <id> --run-dir <abs> --receipt <abs> --scratch-dir <private abs> --module <abs.mjs> [-- <args...>]';
+const usage = 'node with-owned-measurement.mjs --run-dir <abs> --scratch-dir <private abs> --module <abs.mjs> [-- <args...>]';
 
 class MeasurementError extends Error {
   constructor(code, message) {
@@ -41,7 +37,7 @@ function parse(argv) {
   const args = split === -1 ? [] : argv.slice(split + 1);
   const inputs = split === -1 ? argv : argv.slice(0, split);
   const names = new Map([
-    ['--objective', 'objective'], ['--run-dir', 'runDir'], ['--receipt', 'receiptFile'],
+    ['--run-dir', 'runDir'],
     ['--scratch-dir', 'scratchDir'], ['--module', 'moduleFile'],
   ]);
   const opts = { args };
@@ -52,7 +48,7 @@ function parse(argv) {
     opts[key] = value;
   }
   if ([...names.values()].some((key) => !Object.hasOwn(opts, key)) ||
-      !['runDir', 'receiptFile', 'scratchDir', 'moduleFile'].every((key) => path.isAbsolute(opts[key])) ||
+      !['runDir', 'scratchDir', 'moduleFile'].every((key) => path.isAbsolute(opts[key])) ||
       path.extname(opts.moduleFile) !== '.mjs') refuse('usage', usage);
   return opts;
 }
@@ -129,14 +125,13 @@ function loadNative(scratchDir, runDir) {
   catch { refuse('measurement_addon_load_failed', 'could not load the private addon for this Node runtime'); }
 }
 
-async function measure(opts, creator) {
-  const { objective, runDir, receiptFile, scratchDir, moduleFile, args } = opts;
+async function measure(opts) {
+  const { runDir, scratchDir, moduleFile, args } = opts;
   if (process.env.HOME !== path.join(runDir, 'home') || process.env.TMPDIR !== path.join(runDir, 'tmp') ||
-      !canonical(process.env.HOME) || !canonical(process.env.TMPDIR) ||
-      !fs.existsSync(path.join(runDir, `.e2e-active.${process.ppid}`))) {
+      !canonical(process.env.HOME) || !canonical(process.env.TMPDIR)) {
     refuse('measurement_environment_unverified', 'measurement must run under the owned isolated wrapper');
   }
-  const { runId } = readOwnedRunReceipt(receiptFile, { objective, runDir, creator });
+  const runId = path.basename(runDir);
   const preparing = performance.now();
   const { native, cacheHit } = loadNative(scratchDir, runDir);
   const prepareMs = msSince(preparing);
@@ -158,7 +153,7 @@ async function measure(opts, creator) {
       refuse('measurement_module_import_failed', 'could not import the measurement module');
     });
     if (typeof run !== 'function') refuse('measurement_module_invalid', 'the module must default-export a function');
-    try { await run({ objective, runDir, receiptFile, runId, args }); }
+    try { await run({ runDir, runId, args }); }
     catch { refuse('measurement_module_failed', 'the measurement module failed; see its owned evidence'); }
     outcome = 'completed';
     return 0;
@@ -169,13 +164,8 @@ async function measure(opts, creator) {
 }
 
 async function launch(opts, argv) {
-  if (!callerIdentity()) {
-    refuse('no_caller_identity', 'an owned run caller identity is required');
-  }
-  const creator = callerHash();
-  readOwnedRunReceipt(opts.receiptFile, { ...opts, creator });
   const child = spawn(process.execPath, [wrapper, '--run-dir', opts.runDir, '--', process.execPath, here,
-    '_measure', creator, ...argv], { stdio: 'inherit' });
+    '_measure', ...argv], { stdio: 'inherit' });
   const handlers = signals.map((signal) => () => child.kill(signal));
   signals.forEach((signal, i) => process.on(signal, handlers[i]));
   try {
@@ -189,10 +179,7 @@ async function launch(opts, argv) {
 async function main(argv) {
   if (argv.length === 1 && argv[0] === '--help') { process.stdout.write(`${usage}\n`); return 0; }
   if (process.platform !== 'darwin') refuse('unsupported_platform', 'the owned measurement lane is macOS-only');
-  if (argv[0] === '_measure') {
-    const [, creator, ...rest] = argv;
-    return measure(parse(rest), creator);
-  }
+  if (argv[0] === '_measure') return measure(parse(argv.slice(1)));
   return launch(parse(argv), argv);
 }
 

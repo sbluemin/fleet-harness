@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Read-only macOS check to run before Desktop launch authorization or OS pixel capture. It reports
+ * Read-only macOS check to run before Desktop launch or OS pixel capture. It reports
  * the capture chain, launch conflicts, and on-screen window occlusion without writing files, sending
  * signals, requesting permission, activating windows, or connecting to or binding any port.
  *
@@ -11,7 +11,7 @@
  *
  * Exit codes: 0 = OS pixel lane candidate (unoccluded), 10 = pixels unavailable or occluded (inspector
  * lane candidate), 20 = launch blocked, wrong main count, or window not found (error).
- * A candidate is neither launch nor focus authorization and does not guarantee a capture.
+ * A successful display probe does not guarantee a usable capture.
  * CoreGraphics cannot query an arbitrary PID's permission: the helper reports the same chain's
  * osascript probe and the ancestor executables and .app paths, and speaks for no other tool or host.
  */
@@ -234,7 +234,7 @@ function listeners(port) {
   return { port, listeners: found };
 }
 
-function consoleLock(consoleDir, rows) {
+function consoleLock(consoleDir) {
   const lockPath = path.join(consoleDir, 'console.lock');
   let lock;
   try {
@@ -244,14 +244,24 @@ function consoleLock(consoleDir, rows) {
     return { path: lockPath, state: 'unknown', error: 'lock unreadable' };
   }
   if (!Number.isSafeInteger(lock?.pid) || lock.pid < 1) return { path: lockPath, state: 'unknown', error: 'lock PID missing or invalid' };
-  // Not even kill(pid, 0): any live PID blocks the launch regardless of ownership.
-  return { path: lockPath, pid: lock.pid, state: rows.some((row) => row.pid === lock.pid) ? 'live' : 'stale' };
+  try { process.kill(lock.pid, 0); }
+  catch (error) {
+    if (error.code === 'ESRCH') return { path: lockPath, pid: lock.pid, state: 'stale' };
+  }
+  return { path: lockPath, pid: lock.pid, state: 'live' };
 }
 
 function main() {
   if (process.platform === 'win32') throw new Error('local Windows Desktop preflight is unsupported');
   const opts = options(process.argv.slice(2));
-  const psOutput = exec('/bin/ps', ['-eo', 'pid,ppid,command']);
+  let psOutput = '', rows = [], processWarning;
+  try {
+    psOutput = exec('/bin/ps', ['-eo', 'pid,ppid,command']);
+    rows = processTable();
+  } catch (error) {
+    // The slot PID and listener probes do not depend on a full process list.
+    processWarning = `process list unavailable (${error.code ?? error.status}); checking slot and ports directly`;
+  }
   const found = selectOwnedDesktop(psOutput, opts.worktree);
 
   if (opts.occlusion) {
@@ -308,12 +318,11 @@ function main() {
     return exitCode;
   }
 
-  const rows = processTable();
   const chain = ancestors(rows);
   const summarize = (row) => ({ pid: row.pid, ppid: row.ppid, executable: rows.find((p) => p.pid === row.pid)?.executable ?? null });
   const ownedDesktop = { mains: found.mains.map(summarize), helpers: found.helpers.map(summarize) };
   const ports = { cdp: listeners(opts['--cdp-port']), inspector: listeners(opts['--inspector-port']) };
-  const lock = consoleLock(opts['--console-dir'], rows);
+  const lock = consoleLock(opts['--console-dir']);
   const screen = screenProbe();
   // The private libsystem SPI's responsible process can differ from the ppid ancestors; a failed diagnosis never changes the lane.
   const responsibleProcess = rows.find((row) => row.pid === screen.responsiblePid);
@@ -339,13 +348,14 @@ function main() {
     worktree: opts.worktree, observedAt: new Date().toISOString(), lane: exitCode === 20 ? 'blocked' : exitCode === 10 ? 'inspector' : 'os-pixels',
     exitCode, blockers, pixelReasons, screen: { ...screen, probeExecutable: '/usr/bin/osascript', parentPid: process.pid },
     captureContext: 'Run this in the session and host that will capture. Per-ancestor permissions are not queried. Recheck when the chain changes.',
-    ancestors: chain, responsibility, ownedDesktop, consoleLock: lock, ports,
+    ancestors: chain, responsibility, ownedDesktop, consoleLock: lock, ports, processWarning,
   };
   if (opts.json) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(`worktree: ${report.worktree}\nlane: ${report.lane} (exit ${exitCode})`);
     console.log(`screen locked: ${screen.screenLocked} / Screen Recording: ${screen.screenRecording} (probe PID ${screen.pid ?? '?'})`);
     console.log(`pixel limits: ${pixelReasons.join('; ') || 'none'}\nlaunch blockers: ${blockers.join('; ') || 'none'}`);
+    if (processWarning) console.error(processWarning);
     console.log(`Desktop main PID: ${ownedDesktop.mains.map((p) => p.pid).join(', ') || 'none'} / helper PID: ${ownedDesktop.helpers.map((p) => p.pid).join(', ') || 'none'}`);
     console.log(`Console lock: ${lock.state} / PID ${lock.pid ?? 'none'} / ${lock.path}`);
     for (const [name, port] of Object.entries(ports)) console.log(`${name} ${port.port}: ${JSON.stringify(port.listeners)}`);

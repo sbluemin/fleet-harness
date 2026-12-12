@@ -23,8 +23,6 @@ function makeSlot() {
   const config = path.join(root, 'claude');
   const theater = path.join(root, 'theater');
   for (const folder of [dir, config, theater]) mkdirSync(folder, { recursive: true });
-  writeFileSync(path.join(root, '.e2e-run.json'), JSON.stringify({ schema: 1, runId: 'x', nonce: 'y' }));
-  writeFileSync(path.join(root, 'owner'), 'test');
   const commodoreId = randomUUID();
   const objectives = [['Ledger Alpha', ['planner', 'builder']], ['Ledger Beta', ['scout', 'writer']]].map(([title, roles]) => {
     const objectiveId = randomUUID();
@@ -95,10 +93,6 @@ describe('group-scale', () => {
     const other = makeSlot();
     refuse(makeSlot(), /isolated-env\.mjs/, { env: { PATH: process.env.PATH } });
     refuse(makeSlot(), /not the wrapper's FLEET_CONSOLE_DATA_DIR/, { env: { ...wrapperEnv(other), PATH: process.env.PATH } });
-
-    const unregistered = makeSlot();
-    rmSync(path.join(unregistered.root, '.e2e-run.json'));
-    refuse(unregistered, /registration records/);
 
     const live = makeSlot();
     writeFileSync(path.join(live.dir, 'console.lock'), '{}');

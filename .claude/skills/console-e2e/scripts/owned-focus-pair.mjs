@@ -1,14 +1,12 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { readOwnedRunReceipt } from './e2e-resources.mjs';
-import { callerHash, callerIdentity } from './isolated-env.mjs';
 
 const here = fileURLToPath(import.meta.url);
 const sibling = (name) => path.join(path.dirname(here), name);
@@ -18,9 +16,9 @@ const tupleKeys = ['runId', 'role', 'pid', 'startedAt', 'windowId'];
 const tupleMatches = (a, b) => a && b && tupleKeys.every((key) => a[key] === b[key]);
 const signs = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const emit = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
-const usage = `node ${path.basename(here)} <check|start|status|focus|input|stop> --objective <id> --run-dir <abs> --receipt <abs>
-  start: --allow-activate (managed command; stays running until stop)
-  focus: --role <stand-in|target> --pid <pid> --started-at <seconds.microseconds> --window-id <id> --allow-activate
+const usage = `node ${path.basename(here)} <check|start|status|focus|input|stop> --run-dir <abs>
+  start: (managed command; stays running until stop)
+  focus: --role <stand-in|target> --pid <pid> --started-at <seconds.microseconds> --window-id <id>
   input: same four identity flags, plus --marker <1–20 ASCII letters, digits, underscores or hyphens>
   stop: stops only this run's pair; a repeat reads the prior stop result without targeting a process`;
 
@@ -76,7 +74,7 @@ function launchWindow(binary, runId, role) {
   };
 }
 
-// Keep each launched role tied to its private pipe; receipt contents never select a PID to signal.
+// Keep each launched role tied to its private pipe.
 export function createPair(runId, launch) {
   const members = new Map();
   const entries = () => [...members.values()];
@@ -160,16 +158,16 @@ function probeScreen() {
 
 function validateArgs(argv) {
   const [action, ...args] = argv;
-  const common = ['--objective', '--run-dir', '--receipt'];
+  const common = ['--run-dir'];
   const target = ['--role', '--pid', '--started-at', '--window-id'];
-  const extra = { check: [], start: ['--allow-activate'], status: [], focus: [...target, '--allow-activate'], input: [...target, '--marker'], stop: [] };
+  const extra = { check: [], start: [], status: [], focus: target, input: [...target, '--marker'], stop: [] };
   if (!Object.hasOwn(extra, action)) refuse('usage');
   const required = [...common, ...extra[action]];
   const flags = new Map();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
     if (!required.includes(flag) || flags.has(flag)) refuse('usage');
-    const value = flag === '--allow-activate' ? true : args[++i];
+    const value = args[++i];
     if (!value || (typeof value === 'string' && value.startsWith('--'))) refuse('usage');
     flags.set(flag, value);
   }
@@ -184,7 +182,7 @@ function validateArgs(argv) {
   }
   const marker = flags.get('--marker');
   if (marker && !markerPattern.test(marker)) refuse('invalid_marker');
-  return { action, objective: flags.get('--objective'), runDir: flags.get('--run-dir'), receiptFile: flags.get('--receipt'), expected, marker };
+  return { action, runDir: flags.get('--run-dir'), expected, marker };
 }
 
 function readLine(socket) {
@@ -212,26 +210,21 @@ function readLine(socket) {
 }
 
 const writeLine = (socket, value) => socket.write(`${JSON.stringify(value)}\n`);
-const proof = (nonce, challenge, body) => createHmac('sha256', nonce).update(JSON.stringify([challenge, body])).digest('hex');
-const checkProof = (signature, want) => typeof signature === 'string' && /^[0-9a-f]{64}$/.test(signature) &&
-  timingSafeEqual(Buffer.from(signature), Buffer.from(want));
 const controlPath = (runDir) => path.join(runDir, 'tmp', 'focus.sock');
 const stopPath = (runDir) => path.join(runDir, 'tmp', 'focus-stopped.json');
 
-function stopResult(receipt) {
-  const file = stopPath(receipt.runDir.path);
+function stopResult(runDir) {
+  const file = stopPath(runDir);
   const dir = path.dirname(file);
   const tmp = fs.lstatSync(dir, { throwIfNoEntry: false });
   if (!tmp) return null;
-  if (!tmp.isDirectory() || tmp.uid !== receipt.uid || (tmp.mode & 0o077) !== 0 || fs.realpathSync(dir) !== dir) {
+  if (!tmp.isDirectory() || tmp.uid !== process.getuid() || (tmp.mode & 0o077) !== 0 || fs.realpathSync(dir) !== path.resolve(dir)) {
     refuse('run_tmp_unverified');
   }
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return null;
-  if (!stat.isFile() || stat.uid !== receipt.uid || stat.size > 4096 || (stat.mode & 0o077) !== 0) refuse('stop_record_unverified');
-  const { body, sig } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (body?.runId !== receipt.runId || !checkProof(sig, proof(receipt.nonce, 'stopped', body))) refuse('stop_record_unverified');
-  return body;
+  if (!stat.isFile() || stat.uid !== process.getuid() || stat.size > 4096 || (stat.mode & 0o077) !== 0) refuse('stop_record_unverified');
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
 async function buildWindow(buildDir, runId) {
@@ -242,11 +235,9 @@ async function buildWindow(buildDir, runId) {
   return (role) => launchWindow(binary, runId, role);
 }
 
-export async function servePair(opts, creator, build = buildWindow, report = emit) {
-  const { runDir, receiptFile } = opts;
-  const readReceipt = () => readOwnedRunReceipt(receiptFile, { ...opts, creator });
-  const receipt = readReceipt();
-  if (stopResult(receipt)) refuse('run_already_stopped');
+export async function servePair({ runDir }, build = buildWindow, report = emit) {
+  const runId = randomBytes(16).toString('hex');
+  if (stopResult(runDir)) refuse('run_already_stopped');
   let buildDir, pair, ready = false, busy = false, cancelled = false, closeWait, exited = false;
   const socketPath = controlPath(runDir);
   const wrapperPid = process.ppid;
@@ -262,26 +253,21 @@ export async function servePair(opts, creator, build = buildWindow, report = emi
   const close = () => closeWait ??= new Promise((resolve) => server.close(resolve));
   const cancel = () => { cancelled = true; for (const socket of income) socket.destroy(); void close(); };
   const record = (outcome, windows) => {
-    const body = { runId: receipt.runId, outcome, windows };
-    fs.writeFileSync(stopPath(runDir), `${JSON.stringify({ body, sig: proof(receipt.nonce, 'stopped', body) })}\n`, { flag: 'wx', mode: 0o600 });
+    const body = { runId, outcome, windows };
+    fs.writeFileSync(stopPath(runDir), `${JSON.stringify(body)}\n`, { flag: 'wx', mode: 0o600 });
     return body;
   };
   async function handle(socket) {
-    const challenge = randomBytes(32).toString('hex');
     let response;
     let reserved = false;
     try {
-      const reading = readLine(socket);
-      writeLine(socket, challenge);
-      const { request, sig } = await reading;
-      const current = readReceipt();
-      if (current.runId !== receipt.runId || current.nonce !== receipt.nonce ||
-          !checkProof(sig, proof(receipt.nonce, challenge, request))) refuse('control_run_mismatch');
+      const request = await readLine(socket);
+      if (request.expected) request.expected.runId ??= runId;
       if (!ready || cancelled || busy) refuse('pair_not_ready_or_busy');
       reserved = busy = true;
       if (request.action === 'status') {
-        response = { runId: receipt.runId, windows: await pair.status() };
-      } else if (request.action === 'focus' && request.allowActivate === true) {
+        response = { runId, windows: await pair.status() };
+      } else if (request.action === 'focus') {
         const activationRequested = await pair.focus(request.expected);
         response = { activationRequested, windows: await pair.status() };
       } else if (request.action === 'input' && markerPattern.test(request.marker ?? '')) {
@@ -299,7 +285,7 @@ export async function servePair(opts, creator, build = buildWindow, report = emi
       response = { error: error.code ?? 'control_failed' };
     } finally {
       if (reserved) busy = false;
-      socket.end(`${JSON.stringify({ response, sig: proof(receipt.nonce, challenge, response) })}\n`);
+      socket.end(`${JSON.stringify(response)}\n`);
     }
   }
   await new Promise((resolve, reject) => {
@@ -310,17 +296,16 @@ export async function servePair(opts, creator, build = buildWindow, report = emi
   const watch = setInterval(() => { if (process.ppid !== wrapperPid) cancel(); }, 500);
   try {
     fs.chmodSync(socketPath, 0o600);
-    if (stopResult(receipt)) refuse('run_already_stopped');
+    if (stopResult(runDir)) refuse('run_already_stopped');
     buildDir = fs.mkdtempSync(path.join(runDir, 'tmp', 'focus-build-'));
-    const launch = await build(buildDir, receipt.runId);
+    const launch = await build(buildDir, runId);
     if (cancelled) refuse('start_cancelled');
-    readReceipt();
-    pair = createPair(receipt.runId, launch);
+    pair = createPair(runId, launch);
     await pair.prepare();
     const windows = await pair.status();
     if (cancelled) refuse('start_cancelled');
     ready = true;
-    report({ runId: receipt.runId, state: 'ready', windows });
+    report({ runId, state: 'ready', windows });
     // Wait for verified stop or for the isolated wrapper/runner to cancel this invocation.
     await serverClosed;
     if (cancelled && !exited) {
@@ -345,28 +330,24 @@ export async function servePair(opts, creator, build = buildWindow, report = emi
 }
 
 export async function requestControl(opts) {
-  const receipt = readOwnedRunReceipt(opts.receiptFile, opts);
+  const { runDir } = opts;
   if (opts.action === 'stop') {
-    const stopped = stopResult(receipt);
+    const stopped = stopResult(runDir);
     if (stopped) return { ...stopped, alreadyStopped: true };
   }
   const file = controlPath(opts.runDir);
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isSocket() || stat.uid !== receipt.uid || (stat.mode & 0o077) !== 0 || fs.realpathSync(path.dirname(file)) !== path.dirname(file)) {
+  if (!stat?.isSocket() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0 || fs.realpathSync(path.dirname(file)) !== path.resolve(path.dirname(file))) {
     refuse('control_socket_unavailable_or_unverified');
   }
-  const request = { action: opts.action, expected: opts.expected && { ...opts.expected, runId: receipt.runId },
-    allowActivate: opts.action === 'focus', marker: opts.marker };
+  const request = { action: opts.action, expected: opts.expected, marker: opts.marker };
   const socket = net.createConnection(file);
   socket.on('error', () => socket.destroy());
   socket.setTimeout(10000, () => socket.destroy());
   try {
-    const challenge = await readLine(socket);
-    if (typeof challenge !== 'string' || !/^[0-9a-f]{64}$/.test(challenge)) refuse('invalid_control_challenge');
     const waiting = readLine(socket);
-    writeLine(socket, { request, sig: proof(receipt.nonce, challenge, request) });
-    const { response, sig } = await waiting;
-    if (!checkProof(sig, proof(receipt.nonce, challenge, response))) refuse('control_response_unverified');
+    writeLine(socket, request);
+    const response = await waiting;
     if (response.error) refuse(response.error);
     return response;
   } finally { socket.destroy(); }
@@ -375,29 +356,24 @@ export async function requestControl(opts) {
 async function main(argv) {
   if (argv.length === 1 && argv[0] === '--help') { process.stdout.write(`${usage}\n`); return 0; }
   if (process.platform !== 'darwin') refuse('unsupported_platform');
-  if (argv[0] === '_serve' && argv.length === 5) {
-    const [, objective, runDir, receiptFile, creator] = argv;
+  if (argv[0] === '_serve' && argv.length === 2) {
+    const runDir = argv[1];
     if (process.env.HOME !== path.join(runDir, 'home') || process.env.TMPDIR !== path.join(runDir, 'tmp') ||
-        fs.realpathSync(process.env.HOME) !== process.env.HOME || fs.realpathSync(process.env.TMPDIR) !== process.env.TMPDIR ||
-        !fs.existsSync(path.join(runDir, `.e2e-active.${process.ppid}`))) refuse('run_environment_not_isolated');
-    await servePair({ objective, runDir, receiptFile }, creator);
+        fs.realpathSync(process.env.HOME) !== process.env.HOME || fs.realpathSync(process.env.TMPDIR) !== process.env.TMPDIR) refuse('run_environment_not_isolated');
+    await servePair({ runDir });
     return 0;
   }
   const opts = validateArgs(argv);
-  if (!callerIdentity()) refuse('no_caller_identity');
-  const { action, objective, runDir, receiptFile } = opts;
-  const receipt = readOwnedRunReceipt(receiptFile, opts);
+  const { action, runDir } = opts;
   if (action === 'check' || action === 'start') {
     const probe = probeScreen();
     if (action === 'check') {
-      emit({ runId: receipt.runId, ...probe, posted: false, fixturePostEventAccessChecked: false });
+      emit({ ...probe, posted: false, fixturePostEventAccessChecked: false });
       return probe.screenLocked === false && !probe.error ? 0 : 10;
     }
     if (probe.screenLocked !== false || probe.error) refuse('screen_locked_or_unverified');
     const args = [sibling('isolated-env.mjs'), '--run-dir', runDir, '--', process.execPath, here,
-      '_serve', objective, runDir, receiptFile, callerHash()];
-    const check = spawnSync(process.execPath, [args[0], '--check', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'inherit'], timeout: 12000 });
-    if (check.status !== 0) refuse('isolation_check_refused');
+      '_serve', runDir];
     const child = childOf(process.execPath, args, { stdio: ['ignore', 'inherit', 'inherit'] });
     const handlers = signs.map((signal) => () => child.proc.kill(signal));
     signs.forEach((signal, i) => process.on(signal, handlers[i]));
@@ -405,7 +381,7 @@ async function main(argv) {
     signs.forEach((signal, i) => process.off(signal, handlers[i]));
     return outcome.code ?? 1;
   }
-  emit(await requestControl(opts, receipt));
+  emit(await requestControl(opts));
   return 0;
 }
 

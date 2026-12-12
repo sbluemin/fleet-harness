@@ -9,8 +9,7 @@
  * fingerprintAfter,devices}. `rotate` is the helper status, not an untrusted-row or
  * recovery proof. Exit 1 on refusal or a non-2xx.
  */
-import fs from "node:fs";
-import os from "node:os";
+import { isolatedLock } from "./isolated-lock.mjs";
 import path from "node:path";
 
 function fail(message) {
@@ -18,70 +17,8 @@ function fail(message) {
   process.exit(1);
 }
 
-function assertE2eDir(dir) {
-  if (!dir || !path.isAbsolute(dir)) fail("usage: node rotate-remote-identity.mjs <absolute-e2e-dir>");
-  let real;
-  try {
-    real = fs.realpathSync(dir);
-  } catch {
-    fail("e2e dir is not readable");
-  }
-  const homeFleet = path.join(os.homedir(), ".fleet");
-  let homeFleetReal = homeFleet;
-  try {
-    if (fs.existsSync(homeFleet)) homeFleetReal = fs.realpathSync(homeFleet);
-  } catch {
-    homeFleetReal = homeFleet;
-  }
-  if (real === homeFleetReal || real.startsWith(homeFleetReal + path.sep)) fail("refusing a path under the user ~/.fleet");
-  const base = path.basename(real);
-  const parent = path.basename(path.dirname(real));
-  if (parent !== ".fleet" || !/^e2e-[A-Za-z0-9._-]+$/.test(base)) fail("path must be an isolated E2E_DIR (<repo>/.fleet/e2e-...)");
-  return real;
-}
-
-function lockPort(file) {
-  try {
-    const lock = JSON.parse(fs.readFileSync(file, "utf8"));
-    const port = Number(lock?.port);
-    return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
-  } catch {
-    return null;
-  }
-}
-
-function userConsolePorts() {
-  const uid = typeof process.getuid === "function" ? process.getuid() : 0;
-  const ports = new Set();
-  for (const file of [
-    path.join(os.tmpdir(), `fleet-console-${uid}-stable`, "console.lock"),
-    path.join(os.homedir(), ".fleet", "console", "console.lock"),
-  ]) {
-    const port = lockPort(file);
-    if (port) ports.add(port);
-  }
-  return ports;
-}
-
-const dir = assertE2eDir(process.argv[2]);
-const lockPath = path.join(dir, "console", "console.lock");
-let lockReal;
-try {
-  lockReal = fs.realpathSync(lockPath);
-} catch {
-  fail("console.lock not readable yet");
-}
-if (!lockReal.startsWith(dir + path.sep)) fail("refusing a console.lock outside the e2e dir");
-let lock;
-try {
-  lock = JSON.parse(fs.readFileSync(lockReal, "utf8"));
-} catch {
-  fail("console.lock not readable yet");
-}
-const port = Number(lock?.port);
-if (!Number.isInteger(port) || port <= 0 || port >= 65536) fail("console.lock has no port");
-if (typeof lock?.token !== "string" || lock.token.length === 0) fail("console.lock has no token");
-if (userConsolePorts().has(port)) fail("refusing the user Console");
+const lock = isolatedLock(path.join(process.argv[2], "console"));
+const { port } = lock;
 const origin = `http://127.0.0.1:${port}`;
 
 const call = async (url, init = {}) => {
