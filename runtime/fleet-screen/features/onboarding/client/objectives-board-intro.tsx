@@ -8,6 +8,7 @@ import { useDeviceDisplaySettingsStore } from "../../settings/client/global-sett
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { openSettingsSurface } from "../../settings/client/settings-door.js";
 import { isCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
+import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { MongleAvatar } from "../../workspace/client/components/mongle-avatar.js";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { FeatureCardContentProps, FeatureCardLinkProps } from "./feature-cards.js";
@@ -65,14 +66,14 @@ interface ObjectivesBoardIntroCopy {
 const copyKo = (shortcut: string): ObjectivesBoardIntroCopy => ({
   eyebrow: "새 기능",
   badge: shortcut,
-  title: "목표 보드: 모든 사령관의 목표를 한눈에 보고 바로 지시해요",
+  title: "플로우: 모든 사령관의 목표를 한눈에 보고 바로 지시해요",
   bodyPre: "사이드바와 패널에 흩어져 있던 목표를 ",
   bodyEm1: "시작 전·진행 중·검토 대기·완료 4열",
   bodyMid: "로 모았어요. 보드·사령관별·검토 대기함을 오가며 ",
   bodyEm2: "카드에서 사령관에게 바로 지시",
   bodyPost: "할 수 있어요.",
-  link: `목표 열기 (${shortcut})`,
-  boardTitle: "목표",
+  link: `플로우 열기 (${shortcut})`,
+  boardTitle: "플로우",
   summary: (commodores, total) => `${commodores} 사령관 · ${total} 목표`,
   views: { unified: "보드", commodore: "사령관별", matrix: "사령관 필터" },
   cols: { fresh: "시작 전", active: "진행 중", review: "검토 대기", done: "완료" },
@@ -103,14 +104,14 @@ const copyKo = (shortcut: string): ObjectivesBoardIntroCopy => ({
 const copyEn = (shortcut: string): ObjectivesBoardIntroCopy => ({
   eyebrow: "New",
   badge: shortcut,
-  title: "Objectives: Track every Commodore’s work and instruct inline",
+  title: "Flow: Track every Commodore’s work and instruct inline",
   bodyPre: "All objectives now live in ",
   bodyEm1: "four columns — Not started, In progress, Awaiting review, and Done",
   bodyMid: ". Switch between Board, By Commodore, and Review inbox, and ",
   bodyEm2: "instruct Commodores directly from any card",
   bodyPost: ".",
-  link: `Open Objectives (${shortcut})`,
-  boardTitle: "Objectives",
+  link: `Open Flow (${shortcut})`,
+  boardTitle: "Flow",
   summary: (commodores, total) => `${commodores} commodores · ${total} total`,
   views: { unified: "Board", commodore: "By Commodore", matrix: "Filter" },
   cols: { fresh: "Not started", active: "In progress", review: "Review", done: "Done" },
@@ -175,17 +176,7 @@ function useOsReducedMotion(): boolean {
   return reduced;
 }
 
-function BoardGlyph(): React.JSX.Element {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="2" y="2.5" width="3.2" height="11" rx="1" />
-      <rect x="6.4" y="2.5" width="3.2" height="7.5" rx="1" />
-      <rect x="10.8" y="2.5" width="3.2" height="9.2" rx="1" />
-    </svg>
-  );
-}
-
-/** 목표 보드(칸반) 소개 카드 본문 — 추상 모션 대신 실제 4열·3종 보기·인라인 지시를 축소 보드로 직접 체험한다. */
+/** 플로우 소개 카드 본문 — 추상 모션 대신 실제 4열·3종 보기·인라인 지시를 축소 보드로 직접 체험한다. */
 export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): React.JSX.Element {
   const locale: ConsoleLocale = useConsoleLocale();
   const copy = boardCopy(locale);
@@ -373,7 +364,7 @@ export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): 
         <div className="obi-shell">
           <div className="obi-topbar">
             <div className="obi-pill">
-              <span className="obi-pill-mark"><BoardGlyph /></span>
+              <span className="obi-pill-mark"><CommandBoardGlyph size={13} strokeWidth={1.5} /></span>
               <span>{copy.boardTitle}</span>
               <span className="obi-pill-sub">{copy.summary(uniqueCommodores, items.length)}</span>
             </div>
@@ -553,7 +544,7 @@ export function ObjectivesBoardIntroCard({ titleId }: FeatureCardContentProps): 
   );
 }
 
-/** 카드 아래 줄 왼쪽의 '목표 열기' — 카드를 닫고 목표 보드를 연다. */
+/** 카드 아래 줄 왼쪽의 '플로우 열기' — 카드를 닫고 플로우를 연다. */
 export function ObjectivesBoardIntroLink({ onLeave }: FeatureCardLinkProps): React.JSX.Element {
   const copy = boardCopy(useConsoleLocale());
   const goBoard = (): void => {

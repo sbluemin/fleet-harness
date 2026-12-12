@@ -13,6 +13,7 @@ import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
 import { Select } from "./mobile-host.js";
 import "./settings-mobile.css";
+import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
@@ -299,7 +300,7 @@ function MobileExperiments({ state, saving }: { readonly state: GlobalSettingsSt
     <>
     <SettingsCard title={<>{t("settings.experiments.aiCard")}<ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge></>}>
       <ComputerUseRow mobile enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => saveExperiments({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => saveExperiments({ ...experiments, computerUseRemotePreview })} />
-      <SettingsRow label={t("settings.commandBoard.title")} hint={t("settings.commandBoard.help")} icon={<MobileIcon name="layout" />}>
+      <SettingsRow label={t("settings.commandBoard.title")} hint={t("settings.commandBoard.help")} icon={<CommandBoardGlyph size={22} />}>
         <SettingsToggle
           checked={experiments.commandBoard}
           busy={saving}

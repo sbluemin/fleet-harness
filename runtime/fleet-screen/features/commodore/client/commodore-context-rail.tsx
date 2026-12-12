@@ -5,6 +5,7 @@ import { useViewMode } from "../../../core/client/src/integration/view-mode-stor
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import { useCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
+import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailExtraItem } from "../../workspace/shared/context-rail.js";
@@ -44,14 +45,6 @@ const RoutinesChipGlyph = () => (
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M13 8a5 5 0 1 1-1.45-3.55" />
     <path d="M13 3.2v2.7h-2.7" />
-  </svg>
-);
-
-const CommandBoardLinkGlyph = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="2" y="2.5" width="3.2" height="11" rx="1" />
-    <rect x="6.4" y="2.5" width="3.2" height="7.5" rx="1" />
-    <rect x="10.8" y="2.5" width="3.2" height="9.2" rx="1" />
   </svg>
 );
 
@@ -207,7 +200,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
           }}
         >
           <span className="commodore-edge-board-link-main">
-            <CommandBoardLinkGlyph />
+            <CommandBoardGlyph />
             <span>{t("commodore.edge.openCommandBoard")}</span>
           </span>
           <span className="commodore-edge-board-link-meta">

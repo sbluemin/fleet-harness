@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { ArchiveGlyph } from "../../../../../features/workspace/client/components/archive-glyph.js";
 import { TheWorldGlyph } from "../../../../../features/the-world/client/index.js";
 import type { PaletteCommandEntry, PaletteCommandGroup, PaletteGlyphId } from "../../integration/palette-commands.js";
+import { CommandBoardGlyph } from "../../../../../features/workspace/client/components/command-board-glyph.js";
 import { TheaterGlyph } from "../../../../../features/workspace/client/components/theater-glyph.js";
 import { TaskforceIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
 
@@ -37,6 +38,7 @@ const LINE_GLYPHS: Readonly<Record<Exclude<PaletteGlyphId, "rail-entry">, ReactN
   "console-commissioning": <Glyph><path d="M3 3.5h10v9H3z" /><path d="M5.5 6.5h5M5.5 9.5h3" /></Glyph>,
   "console-whats-new": <Glyph><path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3" /><path d="M4.5 4.5l1.6 1.6M9.9 9.9l1.6 1.6M4.5 11.5l1.6-1.6M9.9 6.1l1.6-1.6" /></Glyph>,
   "console-undo": <Glyph><path d="M6 4.5L3 7.5l3 3" /><path d="M3 7.5h6.5a3 3 0 0 1 0 6H8" /></Glyph>,
+  "console-flow": <CommandBoardGlyph size={16} strokeWidth={1.5} />,
   "console-the-world": <TheWorldGlyph strokeWidth={1.5} />,
 };
 
