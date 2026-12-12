@@ -1025,6 +1025,9 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                   : null;
                         const totalOpenObjectives = activityRank.activeCount + activityRank.reviewCount;
                         const metaParts = [
+                          ...(sortMode === "tier" && vEntries > 0
+                            ? [t("theWorld.warRoom.territoryEntries", { count: vEntries.toLocaleString() })]
+                            : []),
                           ...(activityRank.completedCount > 0
                             ? [t("theWorld.warRoom.completedCount", { count: activityRank.completedCount })]
                             : []),
@@ -1044,16 +1047,7 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                           village.districts.length === 1
                             ? t("theWorld.warRoom.districtsCountOne")
                             : t("theWorld.warRoom.districtsCount", { count: village.districts.length }),
-                          ...(vEntries > 0
-                            ? [t("theWorld.warRoom.entriesCount", { count: vEntries.toLocaleString() })]
-                            : []),
                         ];
-                        const rankTooltip = t("theWorld.activityRank.tooltip", {
-                          level: activityRank.level,
-                          score: activityRank.score,
-                          completed: activityRank.completedCount,
-                          active: totalOpenObjectives,
-                        });
                         return (
                           <div
                             key={village.id}
@@ -1119,17 +1113,25 @@ export const WorldWarRoom = memo(function WorldWarRoom({
                                   <span>{statusLabel}</span>
                                 </span>
                               ) : null}
-                              <span className="the-world-wr-rank-metrics" title={rankTooltip}>
-                                <span
-                                  className="the-world-wr-metric-activity"
-                                  data-level={activityRank.level}
-                                >
-                                  Lv.{activityRank.level}
-                                </span>
-                                <span className="the-world-wr-metric-sep" aria-hidden="true">·</span>
-                                <span className="the-world-wr-metric-tier" data-tone={village.tone}>
-                                  T{village.overallTier}
-                                </span>
+                              <span className="the-world-wr-rank-metrics">
+                                {sortMode === "activity" ? (
+                                  <span
+                                    className="the-world-wr-metric-activity"
+                                    data-level={activityRank.level}
+                                    title={t("theWorld.activityRank.tooltip", {
+                                      level: activityRank.level,
+                                      score: activityRank.score,
+                                      completed: activityRank.completedCount,
+                                      active: totalOpenObjectives,
+                                    })}
+                                  >
+                                    Lv.{activityRank.level}
+                                  </span>
+                                ) : (
+                                  <span className="the-world-wr-metric-tier" data-tone={village.tone}>
+                                    T{village.overallTier}
+                                  </span>
+                                )}
                               </span>
                             </button>
 

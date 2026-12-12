@@ -1605,6 +1605,7 @@ function WorldTrophyHallInner({
     evidences: filteredEvidences.length + filteredArtifacts.length,
     followups: filteredFollowups.length,
   };
+  const isSinglePrSection = section === "prs";
 
   const canAdoptApi = Boolean(deps.adoptObjectiveFollowup);
   const canDiscardApi = Boolean(deps.discardObjectiveFollowup);
@@ -1697,11 +1698,13 @@ function WorldTrophyHallInner({
             placeholder={t("searchPlaceholder")}
             aria-label={t("searchAria")}
           />
-          {normalizedSearch.length > 0 ? (
-            <span className="the-world-th-search-count" data-trophy-search-count="true">
-              {t("searchResultCount", { count: sectionCounts[section] })}
-            </span>
-          ) : null}
+          <span
+            className={isSinglePrSection || !normalizedSearch ? "the-world-th-sr-only" : "the-world-th-search-count"}
+            role="status"
+            data-trophy-search-count={normalizedSearch ? "true" : undefined}
+          >
+            {normalizedSearch ? t("searchResultCount", { count: sectionCounts[section] }) : null}
+          </span>
           {searchQuery.length > 0 ? (
             <button
               type="button"
@@ -1843,15 +1846,19 @@ function WorldTrophyHallInner({
       ) : null}
 
       {/* ① PR 현황 */}
-      {(section === "prs" || (section === "all" && filteredPrs.length > 0)) ? (
+      {(isSinglePrSection || (section === "all" && filteredPrs.length > 0)) ? (
         <section className="the-world-th-section" data-trophy-section="prs">
-          <div className="the-world-th-section-head">
-            <h3 className="the-world-th-section-title">
-              <WorldIcon name="flag" size={13} tone="plum" />
-              <span>{t("headingPrs")}</span>
-              <span className="the-world-th-section-count">{filteredPrs.length}</span>
-            </h3>
-          </div>
+          {isSinglePrSection ? (
+            <h3 className="the-world-th-sr-only">{t("headingPrs")}</h3>
+          ) : (
+            <div className="the-world-th-section-head">
+              <h3 className="the-world-th-section-title">
+                <WorldIcon name="flag" size={13} tone="plum" />
+                <span>{t("headingPrs")}</span>
+                <span className="the-world-th-section-count">{filteredPrs.length}</span>
+              </h3>
+            </div>
+          )}
           {filteredPrs.length === 0 ? (
             <div className="the-world-th-empty">
               <WorldIcon name="flag" size={20} tone="plum" />

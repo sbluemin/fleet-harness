@@ -24835,11 +24835,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* 활약·영토 수치: 이중 테두리 알약 대신 깔끔한 고정폭 타이포 지표 */
 .the-world-root .the-world-war-room .the-world-wr-rank-metrics {
   flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 64px;
-  justify-content: flex-end;
+  min-width: 4ch;
+  text-align: right;
   font-family: var(--font-code);
   font-size: var(--t-2xs);
   font-variant-numeric: tabular-nums;
@@ -24854,11 +24851,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-war-room .the-world-wr-metric-activity[data-level="4"],
 .the-world-root .the-world-war-room .the-world-wr-metric-activity[data-level="5"] {
   color: var(--world-ink-amber);
-}
-
-.the-world-root .the-world-war-room .the-world-wr-metric-sep {
-  color: var(--world-hud-ink-muted);
-  opacity: 0.45;
 }
 
 .the-world-root .the-world-war-room .the-world-wr-metric-tier {

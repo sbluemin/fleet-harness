@@ -631,6 +631,19 @@ export const WorldGazette = memo(function WorldGazette({
                             ?? (article.village?.commodoreId ? actorByCommodoreId.get(article.village.commodoreId) : undefined)
                           )
                         : undefined;
+                    const links = article.links.map((link) => (
+                      <a
+                        key={link.url}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="the-world-gazette-link-chip"
+                        aria-label={t("theWorld.gazette.openLinkAria", { label: link.label })}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <span>{link.label}</span>
+                      </a>
+                    ));
                     const canNavigate = Boolean(article.actorId || article.village);
                     const handleActivate = () => {
                       if (article.kind === "mvp" && article.village) {
@@ -751,24 +764,10 @@ export const WorldGazette = memo(function WorldGazette({
                                   <span>{t("theWorld.deliverables.openTrophyHallShort")}</span>
                                 </button>
                               ) : null}
+                              {links}
                             </div>
-                          ) : null}
-                          {article.links.length > 0 ? (
-                            <div className="the-world-gazette-article-links">
-                              {article.links.map((link) => (
-                                <a
-                                  key={link.url}
-                                  href={link.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="the-world-gazette-link-chip"
-                                  aria-label={t("theWorld.gazette.openLinkAria", { label: link.label })}
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <span>{link.label}</span>
-                                </a>
-                              ))}
-                            </div>
+                          ) : links.length > 0 ? (
+                            <div className="the-world-gazette-article-links">{links}</div>
                           ) : null}
                         </div>
                       </div>
