@@ -32,6 +32,7 @@ import { formatMemoryReviewDraft, mapPanelFacts } from "./commodore-map/map-pane
 import { readCommodoreMapMode, requestCommodoreMapEdit, setCommodoreMapMode, setCommodoreMapSelection, subscribeCommodoreMapMode, useCommodoreMapEditRequest, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { COMMODORE_INBOX_SECTION_ID, openCommodoreMobile, readCommodore, subscribeCommodore, useCommodore, useCommodoreMemory } from "./commodore-state.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
+import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
 import { setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
@@ -470,6 +471,8 @@ export function CommodoreBrowserTabPreviews({
 function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly theaterId: string | null; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
   const t = getT(language);
   const reveal = useCommodoreReveal(commodoreId);
+  const boardAsk = useCommandBoardAsk(commodoreId);
+  const activeBoardAsk = readOnly ? null : boardAsk;
   const failure = useConversationFailure(commodoreId);
   const setFailure = useCallback((next: string | null) => setConversationFailure(commodoreId, next), [commodoreId]);
   const ledgerOpen = useCommodoreLedger(commodoreId);
@@ -484,6 +487,13 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     setCommodoreMapMode(commodoreId, "map");
     setCommodoreMapSelection(commodoreId, landing.node);
   }, [commodoreId]);
+
+  // 보드에서 질문으로 직행하면 원장·신경망 위에 가려지지 않게 대화 본문으로 돌아온다.
+  useEffect(() => {
+    if (!activeBoardAsk) return;
+    setCommodoreLedger(commodoreId, false);
+    setCommodoreMapMode(commodoreId, "chat");
+  }, [activeBoardAsk, commodoreId]);
 
   const screenTheaterId = theaterId ?? "";
   const references = useCommodoreReferenceHost(t, commodoreId);
@@ -541,6 +551,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       onBack={onBack}
       reveal={reveal}
       onConsumeReveal={consumeCommodoreReveal}
+      boardAsk={activeBoardAsk}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
       inlineWorking={!readOnly}

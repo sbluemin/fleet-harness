@@ -22,7 +22,7 @@ import { useAvatarToneOf } from "../avatar-accent.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
 import { CommanderRowGlyphs } from "../commander-tab/commander-row-glyphs.js";
-import { DecisionPacket, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry } from "../../../objectives/client/decision-packet.js";
+import { DecisionPacket, resumeReviewKey, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry, type DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { CommandBoardCardSheet, useCardSheetPresentation } from "./command-board-card-sheet.js";
@@ -51,6 +51,7 @@ import {
 } from "./command-board-data.js";
 import {
   clearCommandBoardFilters,
+  clearCommandBoardReview,
   enterConversationFromCommandBoard,
   setCommandBoardOnlyAttention,
   setCommandBoardOnlyDue,
@@ -523,7 +524,7 @@ export function CommandBoardStage() {
   const [filterCommodoreQuery, setFilterCommodoreQuery] = useState("");
   const [doneMenuOpen, setDoneMenuOpen] = useState(false);
 
-  const [triageMode, setTriageMode] = useState<"list" | "packet">("list");
+  const [triageMode, setTriageMode] = useState<"list" | "packet">(store.resumeReview?.mode ?? "list");
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
@@ -879,7 +880,29 @@ export function CommandBoardStage() {
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:review" : null, colListReviewRef, scrollReady, scrollSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "unified" ? "command-board:col:done" : null, colListDoneRef, scrollReady, scrollSignature);
   useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "commodore" ? "command-board:swim" : null, swimScrollRef, scrollReady, scrollSignature);
-  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "triage" ? "command-board:triage" : null, triageScrollRef, scrollReady, scrollSignature);
+  useCommandBoardScrollMemory(activeServer, hasCommodores && store.viewMode === "triage" ? "command-board:triage" : null, triageScrollRef, scrollReady, filteredTriageTotal);
+
+  // 스크롤 기억을 먼저 복원한 뒤 이미 보이는 항목은 움직이지 않고 키보드 초점만 돌려준다.
+  useLayoutEffect(() => {
+    const resume = store.resumeReview;
+    const root = triageScrollRef.current;
+    if (!resume || !root || !scrollReady) return;
+    if (resume.mode === "list") {
+      const targets = new Map<string, HTMLElement>();
+      for (const button of root.querySelectorAll<HTMLElement>("[data-command-board-ask]")) {
+        targets.set(`ask:${button.dataset.commandBoardAsk}`, button);
+      }
+      for (const card of root.querySelectorAll<HTMLElement>("[data-command-board-card]")) {
+        const button = card.querySelector<HTMLElement>(".command-board-card-title");
+        if (button) targets.set(`objective:${card.dataset.commandBoardCard}`, button);
+      }
+      const key = resumeReviewKey(resume, new Set(targets.keys()));
+      const target = key ? targets.get(key) : targets.values().next().value;
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    clearCommandBoardReview(activeServer);
+  }, [activeServer, scrollReady, store.resumeReview]);
 
   const colListRefFor = (colId: CommandBoardColumnId): RefObject<HTMLDivElement | null> => {
     switch (colId) {
@@ -890,11 +913,23 @@ export function CommandBoardStage() {
     }
   };
 
-  const handleOpenCommodoreChat = useCallback((commodoreId: string) => {
-    enterConversationFromCommandBoard(() => {
-      openCommodoreConversation(commodoreId);
-    });
-  }, []);
+  const handleOpenCommodoreChat = useCallback((commodoreId: string, ask?: DecisionPacketAskEntry["ask"], packet?: DecisionPacketResume) => {
+    const navigate = () => { openCommodoreConversation(commodoreId); };
+    if (!ask) {
+      enterConversationFromCommandBoard(navigate);
+      return;
+    }
+    // 목록은 질문이 먼저, 패킷은 목표가 먼저다. 출발 시점의 순서만 보관하고 복귀 때 실제 대기 항목과 대조한다.
+    const review = packet ?? {
+      keys: [
+        ...triageAsks.map((row) => `ask:${row.commodoreId}:${row.id}`),
+        ...triageItems.map((row) => `objective:${row.id}`),
+      ],
+      index: triageAsks.findIndex((row) => row.commodoreId === commodoreId && row.id === ask.id),
+      resolvedCount: 0,
+    };
+    enterConversationFromCommandBoard(navigate, { ...review, mode: packet ? "packet" : "list", commodoreId, askId: ask.id });
+  }, [triageAsks, triageItems]);
 
   const handleOpenObjectiveChat = useCallback((commodoreId: string, objectiveId: string) => {
     enterConversationFromCommandBoard(() => {
@@ -1815,7 +1850,8 @@ export function CommandBoardStage() {
                           }}
                           onOpenCardSheet={(objectiveId) => handleOpenCard(objectiveId, null)}
                           onOpenObjectiveChat={handleOpenObjectiveChat}
-                          onOpenCommodoreChat={(commodoreId) => { handleOpenCommodoreChat(commodoreId); }}
+                          onOpenCommodoreChat={handleOpenCommodoreChat}
+                          {...(store.resumeReview?.mode === "packet" ? { resume: store.resumeReview } : {})}
                           onBackToList={() => setTriageMode("list")}
                           onBackToBoard={() => {
                             setTriageMode("list");
@@ -1866,7 +1902,8 @@ export function CommandBoardStage() {
                                       type="button"
                                       className="command-board-triage-ask-reply"
                                       aria-label={t("commandBoard.triage.replyInCommodoreAria", { commodore: ask.commodoreName })}
-                                      onClick={() => handleOpenCommodoreChat(ask.commodoreId)}
+                                      data-command-board-ask={`${ask.commodoreId}:${ask.id}`}
+                                      onClick={() => handleOpenCommodoreChat(ask.commodoreId, ask.ask)}
                                     >
                                       {t("commandBoard.triage.replyInCommodore")}
                                     </button>

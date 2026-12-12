@@ -534,12 +534,30 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(boardProbe.current().selectedCardId).toBe("obj-card-1");
     expect(boardProbe.current().viewMode).toBe("commodore");
 
-    // Leaving the board into a conversation records returnTarget, and returning via openCommandBoard() restores all state and clears returnTarget.
+    // A specific question must not follow the same Commodore ID to another server or a later conversation.
+    const review = {
+      mode: "packet", commodoreId: "c-alpha-1", askId: "second",
+      keys: ["ask:c-alpha-1:first", "ask:c-alpha-1:second"], index: 1, resolvedCount: 2,
+    } as const;
+    const navigate = () => openConversationSurface("commodore", { commodoreId: review.commodoreId }, storeA);
     act(() => {
-      enterConversationFromCommandBoard(() => {
-        openConversationSurface("commodore", { commodoreId: "c-alpha-1" }, storeA);
-      });
+      setCommandBoardViewMode("triage");
+      enterConversationFromCommandBoard(navigate, review);
     });
+    expect(boardProbe.current().returnTarget).toMatchObject({ kind: "surface", review });
+    act(() => {
+      mountScreenSwitchTo(storeB);
+      openConversationSurface("commodore", { commodoreId: review.commodoreId }, storeB);
+    });
+    expect(boardProbe.current().returnTarget).toBeNull();
+    expect(boardProbe.current().resumeReview).toBeNull();
+    act(() => { mountScreenSwitchTo(storeA); });
+    act(() => { expect(openCommandBoard()).toBe(true); });
+    expect(boardProbe.current().resumeReview).toMatchObject(review);
+    expect(boardProbe.current().returnTarget).toBeNull();
+    act(() => { enterConversationFromCommandBoard(navigate); });
+    expect(boardProbe.current().resumeReview).toBeNull();
+    expect(boardProbe.current().returnTarget).not.toHaveProperty("review");
     expect(boardProbe.current().open).toBe(false);
     expect(boardProbe.current().returnTarget).toMatchObject({ kind: "surface", surfaceId: "commodore" });
     expect(getCommandBoardState(storeB).returnTarget).toBeNull();
