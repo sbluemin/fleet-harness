@@ -250,12 +250,9 @@
 .taskforce-member .taskforce-member-remove { padding: 4px 10px; border-radius: var(--radius-pill); color: var(--coral); background: color-mix(in oklch, var(--coral) 12%, transparent); }
 .taskforce-link { padding: 0; border: 0; border-radius: var(--taskforce-radius-link); background: transparent; color: inherit; text-decoration: underline; text-underline-offset: 2px; font: inherit; font-size: var(--t-sm); cursor: pointer; text-align: left; }
 .taskforce-text-button { padding: 4px; border: 0; border-radius: var(--taskforce-radius-text-button); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); cursor: pointer; }
-.taskforce-action-list { display: grid; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient-list { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-top: 8px; padding-top: 8px; border-top: .5px solid var(--hairline); }
 .taskforce-recipient { display: inline-flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
 .taskforce-recipient-name { color: var(--text-secondary); font-size: var(--t-xs); overflow-wrap: anywhere; }
-.taskforce-action { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
-.taskforce-action-kind { flex-shrink: 0; color: var(--text-secondary); font-size: var(--t-xs); }
 /* 폰 화면 — 대화가 화면 전체를 쓰고(위로 머리 뒤, 아래로 입력 독 뒤까지) 머리는 위에 떠 있다. 로그·독은 그룹 대화의 폰 규칙(--m-chrome-top, --m-dock-h, --m-safe-bottom)이 그대로 맡는다.
    모바일 층 순서(셸 안): 요청 배너(48)·부유 위젯(60)·결과 창 모바일(70) < 태스크포스 화면(89) < 팝업 뿌리(.console-area-popup-root, 92) < 업데이트 화면(95).
    `.mobile-update-screen`(95)은 canary에서 태스크포스(100)에 가렸으나, 업데이트 중 화면이 위에 서는 쪽이 의도이므로 89로 두어 위에 서게 한다. */

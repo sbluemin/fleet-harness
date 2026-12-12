@@ -76,6 +76,7 @@ export interface CommodoreChatPaneProps {
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
   /** 목표 보드에서 지정해 들어온 사령관 질문 — 데스크톱 메인 대화에서만 요청 nonce당 한 번 결정 줄을 펼친다. */
   readonly boardAsk?: CommodoreDecisionAskRequest | null | undefined;
+  readonly onOpenReportObjective?: AgentConversationProps["onOpenReportObjective"];
   readonly openBoardAction?: AgentConversationProps["openBoardAction"] | undefined;
   readonly openUIOpen?: AgentConversationProps["openUIOpen"] | undefined;
   /** 진행 줄을 입력창 위 한 줄로 세운다 — 쓰기 가능한 대화만. */
@@ -122,6 +123,7 @@ export function CommodoreChatPane({
   reveal = null,
   onConsumeReveal,
   boardAsk = null,
+  onOpenReportObjective,
   openBoardAction = null,
   openUIOpen,
   inlineWorking = false,
@@ -495,6 +497,7 @@ export function CommodoreChatPane({
                     empty={t("commodore.log.empty")}
                     older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
                     reveal={revealEntry}
+                    onOpenReportObjective={onOpenReportObjective}
                     openBoardAction={openBoardAction}
                     boardActionFlow
                     openLedger={openLedger}

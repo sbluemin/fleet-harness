@@ -518,7 +518,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
     setCommodoreMapMode(commodoreId, "chat");
   }, [commodoreId, t]);
-  const openMapObjective = useCallback((objectiveId: string) => {
+  const openChatObjective = useCallback((objectiveId: string) => {
     openCommanderConversation(commodoreId, objectiveId);
   }, [commodoreId]);
 
@@ -539,7 +539,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       })}
       failureLine={mapFailure ? <p className="objectives-commodore-failure" role="alert">{mapFailure}</p> : null}
       {...(readOnly ? {} : { onRequestReview: requestMapReview })}
-      onOpenObjective={openMapObjective}
+      onOpenObjective={openChatObjective}
       onExit={() => setCommodoreMapMode(commodoreId, "chat")}
     />
   ) : null;
@@ -553,6 +553,7 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
       reveal={reveal}
       onConsumeReveal={consumeCommodoreReveal}
       boardAsk={activeBoardAsk}
+      onOpenReportObjective={openChatObjective}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
       inlineWorking={!readOnly}

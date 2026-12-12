@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { PlusGlyph } from "@fleet-console/ui/react";
 import type { ContextRailExtraItem } from "../../../workspace/shared/context-rail.js";
@@ -17,13 +17,14 @@ import { useContextMenuKeyboard } from "../../../workspace/client/sidebar/contex
 import { useConsoleLocale } from "../../../../core/client/src/i18n/index.js";
 import { CommodoreAvatar } from "../commodore-avatar.js";
 import { actionWord, objectiveTarget, type CommodoreObjectiveIndex } from "../commodore-chat.js";
-import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openOwnedObjectiveOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
+import { finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openCommanderOnPhone, readTheater, subscribeFinishedObjectivesStore, subscribeObjective } from "../board.js";
 import { getT as getCommodoreT } from "../i18n/index.js";
 import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCommodoreList } from "../commodore-list.js";
 import { openCommodoreConversation } from "../commodore-conversation.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
 import { commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
+import { openCommanderConversation } from "../../../workspace/client/commander-tab/commander-navigation.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
@@ -31,7 +32,7 @@ import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/ex
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { ConfirmDialog } from "@fleet-console/ui/react";
 import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
-import { getMobileDestination, setMobileDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
@@ -406,12 +407,6 @@ const subscribeVersion = (listener: () => void) => {
   return () => { off(); offFinished(); };
 };
 
-function TaskforceActions({ actions, commodoreId, language, onOpenObjective }: { readonly actions: readonly TaskforceAction[]; readonly commodoreId?: string; readonly language: string; readonly onOpenObjective?: ((commodoreId: string, objectiveId: string) => void) | undefined }) {
-  const targetOf = useActionTargets(commodoreId ? [commodoreId] : [], language);
-  const openObjective = onOpenObjective ?? openReferencedObjective;
-  return <div className="taskforce-action-list">{actions.map((action, index) => <div key={`${action.objectiveId}:${index}`} className="taskforce-action"><span className="taskforce-action-kind">{actionWord(getCommodoreT(language === "ko" ? "ko" : "en"), action.kind)}</span><button type="button" className="taskforce-link" onClick={() => { if (commodoreId) openObjective(commodoreId, action.objectiveId); }} disabled={!commodoreId}>{targetOf(commodoreId, action).label ?? action.objectiveId}</button></div>)}</div>;
-}
-
 /**
  * 사령관 발언의 수신자 줄 표시 여부 — 방의 다른 성원 전원에게 보낸 전체 발언(브로드캐스트)에서는
  * 헤더·사이드바·멤버 레일·입력창과 중복되므로 숨기고, 일부 성원을 지목한 경우에만 보인다.
@@ -484,7 +479,10 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
       <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
       <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>
     </header>
-    <TaskforceBody key={id} id={id} language={language} onOpenObjective={openOwnedObjectiveOnPhone} />
+    <TaskforceBody key={id} id={id} language={language} onOpenObjective={(owner, objectiveId) => {
+      setMobileReturnDestination({ kind: "taskforce", id });
+      openCommanderOnPhone(owner, objectiveId);
+    }} />
     {details ? <MobileSheet title={t("taskforce.overview")} onClose={() => setDetails(false)}>
       <div className="taskforce-sheet-cards" role="group" aria-label={t("taskforce.overview")}>
         {TASKFORCE_CARDS.map(({ key, label, icon }) => <button key={key} type="button" className="context-rail-chip is-extra" aria-pressed={card === key} onClick={() => setCard(key)}>
@@ -512,16 +510,26 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
   const [failure, setFailure] = useState(false); const [busy, setBusy] = useState(false); const [older, setOlder] = useState(false);
   useEffect(() => { void loadTaskforce(id); }, [id]);
   const bySeq = useMemo(() => new Map(entries.map((entry) => [entry.seq, entry])), [entries]);
+  // 방을 다시 열 때 이미 버킷에 있던 줄은 원장 과거 페이지와 마찬가지로 정착 상태로 그린다.
+  const [lastSeenSeq] = useState(() => entries.at(-1)?.seq ?? -1);
   const actionsByReply = useMemo(() => {
-    const grouped = new Map<number, TaskforceAction[]>();
-    for (const entry of entries) if (entry.replyTo !== undefined && entry.actions?.length) grouped.set(entry.replyTo, [...(grouped.get(entry.replyTo) ?? []), ...entry.actions]);
+    const grouped = new Map<number, (typeof entries)[number][]>();
+    for (const entry of entries) {
+      if (entry.replyTo === undefined || !entry.actions?.length || entry.text.trim()) continue;
+      const parent = bySeq.get(entry.replyTo);
+      if (parent?.speaker.kind !== "commodore" || !parent.text.trim() || entry.speaker.kind !== "commodore" || parent.speaker.commodoreId !== entry.speaker.commodoreId) continue;
+      grouped.set(entry.replyTo, [...(grouped.get(entry.replyTo) ?? []), entry]);
+    }
     return grouped;
-  }, [entries]);
+  }, [entries, bySeq]);
+  const openReport = useCallback((objectiveId: string, owner?: string) => {
+    if (owner) (onOpenObjective ?? openCommanderConversation)(owner, objectiveId);
+  }, [onOpenObjective]);
   const actionTarget = useActionTargets(entries.flatMap((entry) => entry.actions?.length && entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : []), language);
   const speaker = (commodoreId: string): ConversationSpeaker => { const look = resolveMongleLook(book, commodoreAvatarKey(commodoreId)); return { kind: "commodore", commodoreId, name: memberName(commodoreId, language), mark: { number: 0, tone: look.tone ?? mongleBase(look.base).tone } }; };
   const items = useMemo<readonly AgentConversationEntry[]>(() => entries.flatMap((entry): AgentConversationEntry[] => {
-    if (entry.actions?.length && entry.replyTo !== undefined && bySeq.has(entry.replyTo)) return [];
-    if (entry.actions?.length && entry.speaker.kind === "commodore") {
+    if (entry.actions?.length && !entry.text.trim() && entry.speaker.kind === "commodore") {
+      if (entry.replyTo !== undefined && actionsByReply.get(entry.replyTo)?.includes(entry)) return [];
       const owner = speaker(entry.speaker.commodoreId);
       return entry.actions.map((action, index) => ({ kind: "board-action", id: `${entry.seq}:${index}`, at: entry.at, speaker: owner, objectiveId: action.objectiveId, action: actionWord(getCommodoreT(language), action.kind), text: "", target: { id: action.objectiveId, ...actionTarget(entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined, action) } }));
     }
@@ -532,7 +540,23 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
         : entry.mentions.map((id) => memberName(id, language)).join(", ");
       return [{ kind: "note", id: String(entry.seq), at: entry.at, text: t(`taskforce.system.${entry.speaker.code}`, { text: subject }), ...(entry.speaker.code === "chain-paused" ? { tone: "warn" as const } : {}) }];
     }
-    return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entry.speaker.kind === "person" ? { kind: "human", name: "" } : speaker(entry.speaker.commodoreId), text: entry.text || (entry.actions?.length ? " " : ""), streaming: false,
+    // 본문과 뒤따른 보드 행위는 원장 순으로 합친다. 같은 목표를 다시 다뤄도 첫 등장만 남긴다.
+    const objectives = new Map<string, { id: string; title: string; receivedAt?: number }>();
+    if (entry.speaker.kind === "commodore") {
+      for (const source of [entry, ...(actionsByReply.get(entry.seq) ?? [])]) {
+        for (const action of source.actions ?? []) {
+          if (objectives.has(action.objectiveId)) continue;
+          const target = actionTarget(entry.speaker.commodoreId, action);
+          objectives.set(action.objectiveId, {
+            id: action.objectiveId, title: target.label ?? action.objectiveId,
+            ...(source.receivedAt !== undefined && source.seq > lastSeenSeq ? { receivedAt: source.receivedAt } : {}),
+          });
+        }
+      }
+    }
+    return [{ kind: "message", id: String(entry.seq), at: entry.at, objectiveId: id, speaker: entry.speaker.kind === "person" ? { kind: "human", name: "" } : speaker(entry.speaker.commodoreId), text: entry.text, streaming: false,
+      // 뒤늦은 목표 추가 전후로 같은 가상 행 키를 유지한다.
+      ...(entry.speaker.kind === "commodore" ? { report: { blockId: `${id}:${entry.seq}`, objectives: [...objectives.values()] } } : {}),
       ...(entry.images?.length ? {
         attachments: entry.images.map((image) => {
           const imagePath = `/api/v1/${TASKFORCE_ROUTE_NAMES.image}?${new URLSearchParams({ taskforceId: id, seq: String(entry.seq), imageId: image.id })}`;
@@ -545,20 +569,17 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
           };
         }),
       } : {}) }];
-  }), [entries, id, language, book, commodores, bySeq, actionTarget, activeServer]);
+  }), [entries, id, language, book, commodores, actionsByReply, actionTarget, activeServer, lastSeenSeq]);
   const participants: readonly ConversationParticipant[] = [...new Set([...(state?.members ?? []), ...entries.flatMap((entry) => entry.speaker.kind === "commodore" ? [entry.speaker.commodoreId] : [])])].map((id) => ({ speaker: speaker(id), activity: judging.includes(id) ? "running" : "idle" }));
   const run = async (route: "continue") => { if (busy) return; setBusy(true); setFailure(false); try { await mutateTaskforce(route, { taskforceId: id }); } catch { setFailure(true); } finally { setBusy(false); } };
   const Conversation = commodoreConversationRenderer();
   const speakerSection = useCommodoreSpeakerSection();
   const messageContent: AgentConversationProps["messageContent"] = (message) => {
     const entry = bySeq.get(Number(message.id)); if (!entry) return;
-    const actions = [...(entry.actions ?? []), ...(actionsByReply.get(entry.seq) ?? [])];
     const owner = entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined;
     // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
     const recipients = owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members) ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
-    const actionFooter = actions.length ? <TaskforceActions actions={actions} {...(owner ? { commodoreId: owner } : {})} language={language} onOpenObjective={onOpenObjective} /> : null;
-    const footer = recipients || actionFooter ? <>{recipients}{actionFooter}</> : null;
-    return { ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(footer ? { footer } : {}) };
+    return { ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(recipients ? { footer: recipients } : {}) };
   };
   const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
   // 판단 중 표시는 사령관 1:1 채팅과 같은 자리·형태(대화 독의 working 줄)로 낸다. 별도 cards 줄을 세우지 않는다.
@@ -592,7 +613,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
       return receipt;
     }} onFail={() => setFailure(true)} onClear={() => setFailure(false)} /> : null}</div>;
   // 입력창 위 줄은 사령관 대화와 같은 오른쪽 끝 요약(쿼터 링)을 싣는다. 설정 칩이 없으니 진행 줄은 왼쪽 그대로다(폰은 요약을 세우지 않는다).
-  return <div className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) (onOpenObjective ?? openReferencedObjective)(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking workingCapsule="taskforce" composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
+  return <div className="taskforce-conversation" data-chat-width={chatWidth}>{Conversation ? <Conversation entries={items} participants={participants} working={working} language={language} speakerSection={speakerSection} accessibleNames={{ log: t("taskforce.aria.log"), composer: t("taskforce.aria.composer") }} loading={!snapshot.loaded && !snapshot.error} empty={snapshot.error ? t("taskforce.failed") : t("taskforce.empty")} messageContent={messageContent} onOpenReportObjective={openReport} openBoardAction={{ label: t("taskforce.openNotice"), open: (entry) => { if (entry.speaker.commodoreId) (onOpenObjective ?? openReferencedObjective)(entry.speaker.commodoreId, entry.objectiveId); } }} older={snapshot.hasMore ? { label: t("taskforce.older"), loading: older, load: () => { setOlder(true); void loadTaskforce(id, true).finally(() => setOlder(false)); } } : null} cards={cards} composer={renderComposer()} inlineWorking workingCapsule="taskforce" composerTopEntries /> : <>{t("taskforce.loading")}{renderComposer()}</>}</div>;
 }
 
 const cardGlyph = (path: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>;
@@ -657,7 +678,7 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
 
 function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
   const chatWidth = useCommodoreChatWidth();
-  return <TaskforceBody id={id} language={language} chatWidth={chatWidth} />;
+  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} />;
 }
 
 function CurrentStack() { const surface = useConversationSurface(); const id = typeof surface?.params.taskforceId === "string" ? surface.params.taskforceId : ""; const snapshot = useTaskforce(id); return <TaskforceStack members={snapshot.state?.members ?? []} judging={snapshot.judging} />; }

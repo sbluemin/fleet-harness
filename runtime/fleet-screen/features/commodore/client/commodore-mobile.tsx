@@ -2,7 +2,7 @@ import { COMMODORE_SURFACE_ID, CommodoreComputerScreenShare } from "./commodore-
 import { useMobileContextRailScope } from "../../workspace/client/conversation/context-rail/mobile.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
-import { openOwnedObjectiveOnPhone } from "./board.js";
+import { openCommanderOnPhone, openOwnedObjectiveOnPhone } from "./board.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { messageCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -18,7 +18,6 @@ import { registerCommodoreDeparture } from "./commodore-delete-events.js";
 import { SettingsCard, SettingsRow } from "../../settings/client/preferences-context.js";
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
-import { focusObjective, getState } from "../../../core/client/src/integration/store.js";
 
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
@@ -335,18 +334,12 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
     fillCommodoreComposerDraft(commodoreId, formatMemoryReviewDraft(t, entry), { preserveExisting: true });
     setCommodoreMapMode(commodoreId, "chat");
   }, [commodoreId, t]);
-  const openMapObjective = useCallback((objectiveId: string) => {
+  const openChatObjective = useCallback((objectiveId: string) => {
     if (!commodoreId) return;
     leave(() => {
       // 지휘관 목록에서 열 때와 같은 대화 착지·뒤로 가기 경로를 쓴다(시작 전 목표 포함). 정보 탭은 열지 않는다.
       setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } });
-      const hasConversation = getState().objectiveRecords.some((record) => record.id === objectiveId && record.commodoreId === commodoreId);
-      if (!hasConversation) {
-        openOwnedObjectiveOnPhone(commodoreId, objectiveId);
-        return;
-      }
-      setMobileDestination({ kind: "home" });
-      focusObjective(objectiveId);
+      openCommanderOnPhone(commodoreId, objectiveId);
     });
   }, [commodoreId, leave]);
   const run = view?.run;
@@ -392,7 +385,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
               facts={mapPanelFacts(view.run, view.defaults.model)}
               showPanel
               onRequestReview={requestMapReview}
-              onOpenObjective={openMapObjective}
+              onOpenObjective={openChatObjective}
               onExit={() => setCommodoreMapMode(commodoreId, "chat")}
             />
           </div>
@@ -412,6 +405,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
           failure={shownFailure}
           onFail={fail}
           onClear={clear}
+          onOpenObjective={openChatObjective}
           onOpenLog={openLog}
         />
         )
@@ -515,7 +509,7 @@ function ProfileRow({ dataSection, icon, label, value, onPress }: { readonly dat
  * 첨부 미리보기(`messageImages` → `ChatDispatchAttachments`)로 선다. 보내는 동안의 말은 확정 줄이 오기 전까지 흐린 사람 말풍선이다.
  * 사령관 이름은 칩 화면의 기록 탭(상세 원장)을 연다.
  */
-function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, clearedAt, entries, live, hasMore, loaded, online, failure, onFail, onClear, onOpenLog }: {
+function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, clearedAt, entries, live, hasMore, loaded, online, failure, onFail, onClear, onOpenObjective, onOpenLog }: {
   readonly t: T;
   readonly language: "en" | "ko";
   readonly commodoreId: string;
@@ -530,6 +524,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
   readonly failure: string | null;
   readonly onFail: (error: unknown) => void;
   readonly onClear: () => void;
+  readonly onOpenObjective: (objectiveId: string) => void;
   readonly onOpenLog: () => void;
 }) {
   const Conversation = commodoreConversationRenderer();
@@ -603,6 +598,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           loading={!loaded}
           empty={t("commodore.log.empty")}
           older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
+          onOpenReportObjective={onOpenObjective}
           openBoardAction={openBoardAction}
           boardActionFlow
           openLedger={openLedger}
