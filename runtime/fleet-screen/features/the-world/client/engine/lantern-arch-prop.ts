@@ -753,7 +753,7 @@ function buildSingleLanternGeometries(chainLen: number): {
   const capTopY = -chainLen;
   appendFrustum(frameAcc, 0, capTopY - 0.028, 0, 0.030, 0.032, 0.014, 6, ironDark, ironMid);
   appendFrustum(frameAcc, 0, capTopY - 0.082, 0, 0.056, 0.136, 0.034, 6, ironDark, ironMid, { capBot: true });
-  appendFrustum(frameAcc, 0, capTopY - 0.094, 0, 0.014, 0.104, 0.114, 6, ironDark, ironDark);
+  appendFrustum(frameAcc, 0, capTopY - 0.096, 0, 0.014, 0.101, 0.136, 6, 0x935127, 0xffce74, { capTop: false });
 
   // 6각 등불 지붕 위 얇은 겨울 눈모자 (눈 날씨에만 표시)
   appendFrustum(snowAcc, 0, capTopY - 0.074, 0, 0.048, 0.128, 0.028, 6, 0xe8f1fa, 0xffffff, { capTop: true });
@@ -766,12 +766,13 @@ function buildSingleLanternGeometries(chainLen: number): {
     const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
     const rx = Math.cos(a) * 0.082;
     const rz = Math.sin(a) * 0.082;
-    appendFrustum(frameAcc, rx, cageBotY, rz, cageH, 0.0065, 0.0075, 5, ironDark, ironMid);
+    appendFrustum(frameAcc, rx, cageBotY, rz, cageH, 0.0065, 0.0075, 5, ironDark, ironMid, { capTop: false });
   }
 
   // 하단 6각 받침 & 물방울 마감 꼭지
   appendFrustum(frameAcc, 0, cageBotY - 0.030, 0, 0.032, 0.068, 0.092, 6, ironDark, ironMid, { capBot: true });
-  appendFrustum(frameAcc, 0, cageBotY - 0.066, 0, 0.038, 0.006, 0.028, 6, ironDark, ironDark);
+  appendFrustum(frameAcc, 0, cageBotY - 0.087, 0, 0.036, 0.004, 0.034, 6, 0xa85728, 0xffdb8c, { capTop: false });
+  appendFrustum(frameAcc, 0, cageBotY - 0.051, 0, 0.022, 0.034, 0.018, 6, 0xffdb8c, 0x9c5a2a, { capTop: false });
 
   // 내부 반투명 한지/유리 등불 코어 (케이지 안쪽 여백 유지)
   appendFrustum(glassAcc, 0, cageBotY + 0.008, 0, cageH - 0.016, 0.062, 0.074, 6, 0xffe8b5, 0xfff8de, {
@@ -807,7 +808,8 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
     appendFrustum(snowAcc, px, 0.348, 0, 0.026, 0.186, 0.146, 8, 0xe8f1fa, 0xf8fbff);
 
     // 기둥 하단 단조 철제 신발 칼라
-    appendFrustum(ironAcc, px, 0.382, 0, 0.072, 0.098, 0.088, 8, 0x3b4049, 0x4b515c);
+    appendFrustum(ironAcc, px, 0.382, 0, 0.072, 0.105, 0.088, 8, 0x303342, 0x596276, { capTop: false });
+    appendFrustum(ironAcc, px, 0.454, 0, 0.026, 0.088, 0.079, 8, 0xab632d, 0xffda84);
   }
 
   // 2. 가느다랗고 우아한 목재 아치 프레임 (이중 곡선 횡보 + 격자 살 + 곡선 까치발)
@@ -885,17 +887,16 @@ function buildSharedLanternArchGeometries(): SharedLanternArchGeometries {
     },
   );
 
-  // 상·하 횡보를 잇는 4개 슬림 수직 격자 살
-  for (const sx of [-0.82, -0.34, 0.34, 0.82]) {
-    const tNorm = (sx + 1.26) / 2.52;
-    const pLow = lowerBeamCurve.getPoint(clamp01(tNorm));
-    const uNorm = (sx + 1.46) / 2.92;
-    const pHigh = upperBeamCurve.getPoint(clamp01(uNorm));
-    appendTaperedTube(
-      woodAcc,
-      [new Vector3(sx, pLow.y, 0), new Vector3(sx, pHigh.y, 0)],
-      { tubularSegs: 3, radialSegs: 6, rStart: 0.022, rEnd: 0.020, colStartHex: woodDark, colEndHex: woodMid },
-    );
+  // 두 횡보의 실제 곡선에 맞춰 교차 살을 앞뒤로 엇갈려 짠다.
+  for (const side of [-1, 1] as const) {
+    for (const cross of [-1, 1] as const) {
+      const low = lowerBeamCurve.getPoint(0.5 + side * 0.23 + cross * 0.085);
+      const high = upperBeamCurve.getPoint(0.5 + side * 0.18 - cross * 0.07);
+      low.z = high.z = cross * 0.012;
+      appendTaperedTube(woodAcc, [low, high], {
+        tubularSegs: 1, radialSegs: 6, rStart: 0.024, rEnd: 0.019, colStartHex: woodMid, colEndHex: 0xb47843,
+      });
+    }
   }
 
   // 좌/우 곡선 까치발(코너 브레이스) + 결구 철제 밴드

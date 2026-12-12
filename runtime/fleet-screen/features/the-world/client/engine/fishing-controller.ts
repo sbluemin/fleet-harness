@@ -40,6 +40,7 @@ import {
   brookProfile,
   distanceToBrookEdge,
 } from "./brook-geometry.js";
+import { turnedProfile } from "./facility-geometry.js";
 
 export {
   WORLD_FISH_IDS,
@@ -194,8 +195,9 @@ export function createFishingController(scene: Scene): FishingController {
 
   // 1. 다관절 3세그먼트 휘어지는 대나무 낚싯대 (손잡이 + 하단/중단/상단 탄성 휨 + 황금 끝고리)
   const rodGroup = new Group();
-  const rodGripGeo = new CylinderGeometry(0.044, 0.048, 0.38, 6);
-  rodGripGeo.translate(0, 0.19, 0);
+  const rodGripGeo = turnedProfile(6, [
+    [0, 0], [0.05, 0], [0.054, 0.04], [0.042, 0.065], [0.041, 0.322], [0.05, 0.349], [0.035, 0.38],
+  ]);
   const rodGripMat = new MeshStandardMaterial({
     color: 0x6b4423,
     roughness: 0.78,
@@ -214,20 +216,22 @@ export function createFishingController(scene: Scene): FishingController {
     metalness: 0.12,
   });
 
-  const rodSeg1Geo = new CylinderGeometry(0.028, 0.038, 0.90, 6);
+  const rodSeg1Geo = new CylinderGeometry(0.028, 0.038, 0.90, 6, 1, true);
   rodSeg1Geo.translate(0, 0.45, 0);
   const rodSeg1Mesh = new Mesh(rodSeg1Geo, rodSegMat);
   rodSeg1Mesh.position.y = 0.06;
   rodGroup.add(rodSeg1Mesh);
 
-  const rodBandGeo = new CylinderGeometry(0.032, 0.032, 0.055, 6);
+  const rodBandGeo = turnedProfile(6, [
+    [0.027, -0.035], [0.036, -0.025], [0.036, 0.021], [0.026, 0.031],
+  ]);
   const rodBand1 = new Mesh(rodBandGeo, rodBandMat);
   rodBand1.position.y = 0.95;
   rodGroup.add(rodBand1);
 
   const rodMidJoint = new Group();
   rodMidJoint.position.y = 0.96;
-  const rodSeg2Geo = new CylinderGeometry(0.020, 0.028, 0.80, 6);
+  const rodSeg2Geo = new CylinderGeometry(0.020, 0.028, 0.80, 6, 1, true);
   rodSeg2Geo.translate(0, 0.40, 0);
   rodMidJoint.add(new Mesh(rodSeg2Geo, rodSegMat));
 
@@ -243,7 +247,7 @@ export function createFishingController(scene: Scene): FishingController {
   rodSeg3Geo.translate(0, 0.36, 0);
   rodTipJoint.add(new Mesh(rodSeg3Geo, rodSegMat));
 
-  const rodTipGeo = new SphereGeometry(0.034, 6, 5);
+  const rodTipGeo = new TorusGeometry(0.025, 0.009, 3, 7);
   const yellowAccentMat = new MeshBasicMaterial({ color: 0xfde047 });
   const rodTipMesh = new Mesh(rodTipGeo, yellowAccentMat);
   rodTipMesh.position.set(0, 0.73, 0);
@@ -267,7 +271,10 @@ export function createFishingController(scene: Scene): FishingController {
 
   // 3. 빨간·흰 찌 (수면 위 둥둥 · 캐스팅 시 포물선 투척!)
   const bobberGroup = new Group();
-  const bobberTopGeo = new SphereGeometry(0.135, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.52);
+  // 적백 도장 경계는 동일한 10각 단면에 맞춰, 입질 중 두 반구가 겹쳐 깜빡이지 않는다.
+  const bobberTopGeo = turnedProfile(10, [
+    [0.135, 0], [0.14, 0.011], [0.129, 0.031], [0.094, 0.092], [0.041, 0.126], [0.013, 0.13],
+  ]);
   const bobberTopMat = new MeshStandardMaterial({
     color: 0xef4444,
     roughness: 0.35,
@@ -277,7 +284,9 @@ export function createFishingController(scene: Scene): FishingController {
   });
   bobberGroup.add(new Mesh(bobberTopGeo, bobberTopMat));
 
-  const bobberBotGeo = new SphereGeometry(0.135, 10, 8, 0, Math.PI * 2, Math.PI * 0.48, Math.PI * 0.52);
+  const bobberBotGeo = turnedProfile(10, [
+    [0, -0.157], [0.058, -0.127], [0.114, -0.057], [0.135, 0],
+  ]);
   const bobberBotMat = new MeshStandardMaterial({
     color: 0xf8fafc,
     roughness: 0.38,
@@ -285,8 +294,9 @@ export function createFishingController(scene: Scene): FishingController {
   });
   bobberGroup.add(new Mesh(bobberBotGeo, bobberBotMat));
 
-  const bobberPinGeo = new CylinderGeometry(0.015, 0.015, 0.24, 5);
-  bobberPinGeo.translate(0, 0.17, 0);
+  const bobberPinGeo = turnedProfile(5, [
+    [0.019, 0.114], [0.014, 0.237], [0.026, 0.248], [0.021, 0.283], [0, 0.29],
+  ]);
   bobberGroup.add(new Mesh(bobberPinGeo, yellowAccentMat));
   root.add(bobberGroup);
 
@@ -426,7 +436,11 @@ export function createFishingController(scene: Scene): FishingController {
 
   // 5-B. 3D 유리병 편지 (반투명 에메랄드 유리병 + 코르크 마개 + 내부 말린 양피지)
   const catchBottleGroup = new Group();
-  const bottleBodyGeo = new CylinderGeometry(0.125, 0.145, 0.42, 12);
+  // 닫힌 실린더 두 개의 안쪽 마개 대신 어깨와 유리 입술이 이어지는 한 겹의 병.
+  const bottleBodyGeo = turnedProfile(10, [
+    [0, -0.21], [0.117, -0.21], [0.145, -0.18], [0.136, 0.137], [0.119, 0.183],
+    [0.058, 0.241], [0.056, 0.312], [0.071, 0.32], [0.069, 0.356], [0.047, 0.36],
+  ]);
   const bottleGlassMat = new MeshStandardMaterial({
     color: 0x6ee7b7,
     emissive: 0x065f46,
@@ -438,18 +452,15 @@ export function createFishingController(scene: Scene): FishingController {
   });
   catchBottleGroup.add(new Mesh(bottleBodyGeo, bottleGlassMat));
 
-  const bottleNeckGeo = new CylinderGeometry(0.055, 0.11, 0.16, 10);
-  const bottleNeckMesh = new Mesh(bottleNeckGeo, bottleGlassMat);
-  bottleNeckMesh.position.y = 0.28;
-  catchBottleGroup.add(bottleNeckMesh);
-
   const bottleCorkGeo = new CylinderGeometry(0.054, 0.048, 0.09, 8);
   const bottleCorkMat = new MeshStandardMaterial({ color: 0xb47843, roughness: 0.85 });
   const bottleCorkMesh = new Mesh(bottleCorkGeo, bottleCorkMat);
   bottleCorkMesh.position.y = 0.38;
   catchBottleGroup.add(bottleCorkMesh);
 
-  const scrollGeo = new CylinderGeometry(0.056, 0.056, 0.27, 8);
+  const scrollGeo = turnedProfile(7, [
+    [0.04, -0.135], [0.056, -0.135], [0.049, 0.013], [0.056, 0.135], [0.04, 0.135], [0.04, -0.135],
+  ]);
   const scrollMat = new MeshStandardMaterial({
     color: 0xfef3c7,
     emissive: 0xfde68a,
@@ -554,8 +565,9 @@ export function createFishingController(scene: Scene): FishingController {
   companionRoot.visible = false;
   scene.add(companionRoot);
 
-  const miniRodGeo = new CylinderGeometry(0.011, 0.028, 1.48, 6);
-  miniRodGeo.translate(0, 0.74, 0);
+  const miniRodGeo = turnedProfile(6, [
+    [0.028, 0], [0.021, 0.72], [0.026, 0.75], [0.019, 0.77], [0.011, 1.48],
+  ]);
 
   interface CompanionAnglerSlot {
     readonly group: Group;
@@ -1156,7 +1168,6 @@ export function createFishingController(scene: Scene): FishingController {
     fishEyeGeo.dispose();
     fishEyeMat.dispose();
     bottleBodyGeo.dispose();
-    bottleNeckGeo.dispose();
     bottleGlassMat.dispose();
     bottleCorkGeo.dispose();
     bottleCorkMat.dispose();

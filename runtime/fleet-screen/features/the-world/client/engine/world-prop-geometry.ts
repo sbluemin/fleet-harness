@@ -1331,15 +1331,14 @@ export function buildSmoothReedsGeometry(): BufferGeometry {
 /**
  * V-추가1 — 마을 깃발용 경량 분할 천 메시 (`bannerInstGeo` 대체).
  *
- * 깃대(`x = 0`)에서 꼬리(`x = 1`)까지 8×3 분할(48 tris, 예산 ≤ 72 tris).
+ * 깃대(`x = 0`)에서 꼬리(`x = 1`)까지 8×2 분할(32 tris, 홀로그램 3×2).
  * `uv` 및 `aClothFlex`(깃대 0 → 꼬리 1)를 내장해 단일 `InstancedMesh`(+0 draw call)로
  * 부드러운 직조·주름·바람 펄럭임을 표현한다.
  */
-export function createFlagClothGeometry(): BufferGeometry {
-  const segX = 8;
-  const segY = 3;
+export function createFlagClothGeometry(compact = false): BufferGeometry {
+  const segX = compact ? 3 : 8;
+  const segY = 2;
   const positions: number[] = [];
-  const normals: number[] = [];
   const uvs: number[] = [];
   const clothFlex: number[] = [];
   const indices: number[] = [];
@@ -1351,15 +1350,12 @@ export function createFlagClothGeometry(): BufferGeometry {
       // 깃대 쪽은 직선 고정, 바깥쪽으로 갈수록 살짝 부드러운 페넌트 테이퍼 + 은은한 중력 처짐
       const taper = 1.0 - 0.10 * Math.pow(u, 1.45);
       const droop = -0.042 * u * u;
-      // 끝단 중앙이 아주 미세하게 오목한 동화풍 천 마감
-      const tailNotch = u > 0.86 ? -0.035 * ((u - 0.86) / 0.14) * (1.0 - Math.abs(v * 2.0 - 1.0)) : 0;
-      const x = u + tailNotch;
+      // 끝단 세로 중심을 안으로 접어 두 갈래로 자른다. 안쪽 열도 함께 당겨 면 뒤집힘을 피한다.
+      const fold = 1 - Math.abs(2 * v - 1);
+      const x = u - 0.19 * u * u * fold;
       const y = (v - 0.5) * taper + droop;
-      // 기본 미세한 정지 주름 곡률
-      const z = Math.sin(u * Math.PI * 1.4) * 0.018 * smoothstep(0.0, 0.25, u);
-
+      const z = (Math.sin(u * Math.PI * 2.35) * 0.045 + 0.021 * fold) * smoothstep(0, 0.25, u);
       positions.push(x, y, z);
-      normals.push(0, 0, 1);
       uvs.push(u, v);
       clothFlex.push(smoothstep(0.0, 0.20, u) * (0.32 + 0.68 * u));
     }
@@ -1378,7 +1374,6 @@ export function createFlagClothGeometry(): BufferGeometry {
 
   const geo = new BufferGeometry();
   geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
   geo.setAttribute("uv", new BufferAttribute(new Float32Array(uvs), 2));
   geo.setAttribute("aClothFlex", new BufferAttribute(new Float32Array(clothFlex), 1));
   geo.setIndex(indices);
