@@ -109,53 +109,51 @@ function buildTerrainPair(): [CanvasTexture, CanvasTexture] {
   ctxB.fillStyle = "#808080";
   ctxB.fillRect(0, 0, size, size);
 
-  // 부드러운 잔디/흙 패치 붓터치
+  // 원경에는 따뜻한 볕과 서늘한 그늘이 큰 덩어리로 남고, 가까이선 그 위의 짧은 붓결이 보인다.
+  const layers = [ctxC, ctxB];
   for (let i = 0; i < 420; i += 1) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 6 + rng() * 18;
-    const ry = 4 + rng() * 12;
-    const rot = rng() * Math.PI;
-    const shade = Math.round(218 + rng() * 34);
-    const warm = Math.round((rng() - 0.5) * 10);
-    const bVal = Math.round(112 + rng() * 34);
-    drawWrapped(size, x, y, Math.max(rx, ry) + 2, (px, py) => {
-      ctxC.save();
-      ctxC.translate(px, py);
-      ctxC.rotate(rot);
-      ctxC.fillStyle = `rgba(${shade + warm}, ${shade}, ${shade - warm}, 0.24)`;
-      ctxC.beginPath();
-      ctxC.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctxC.fill();
-      ctxC.restore();
-
-      ctxB.save();
-      ctxB.translate(px, py);
-      ctxB.rotate(rot);
-      ctxB.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.28)`;
-      ctxB.beginPath();
-      ctxB.ellipse(0, 0, rx * 0.85, ry * 0.85, 0, 0, Math.PI * 2);
-      ctxB.fill();
-      ctxB.restore();
+    const rx = 7 + rng() * 22;
+    const ry = rx * (0.26 + rng() * 0.36);
+    const rot = (rng() - 0.5) * 1.8;
+    const lit = rng() > 0.48;
+    ctxC.fillStyle = lit ? "rgba(255,253,221,0.28)" : "rgba(198,215,212,0.24)";
+    ctxB.fillStyle = lit ? "rgba(166,166,166,0.28)" : "rgba(94,94,94,0.28)";
+    drawWrapped(size, x, y, rx, (px, py) => {
+      for (const ctx of layers) {
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
+        ctx.fill();
+      }
     });
   }
 
-  // 잔디 결 / 미세 자갈 점묘
-  for (let i = 0; i < 1600; i += 1) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const len = 3 + rng() * 7;
-    const ang = -0.35 + rng() * 0.7;
-    const bright = rng() > 0.45;
-    ctxC.strokeStyle = bright ? "rgba(255,255,244,0.22)" : "rgba(150,165,142,0.22)";
-    ctxC.lineWidth = 1.2;
-    ctxC.beginPath();
-    ctxC.moveTo(x, y);
-    ctxC.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
-    ctxC.stroke();
-
-    ctxB.fillStyle = bright ? "rgba(205,205,205,0.34)" : "rgba(72,72,72,0.34)";
-    ctxB.fillRect(x, y, 2, 2);
+  // 같은 씨앗으로 그늘 두 획과 햇빛 두 획을 짝짓고 색·높이별로 한 번씩 묶어 칠한다.
+  for (const bright of [false, true]) {
+    ctxC.fillStyle = bright ? "rgba(255,255,234,0.62)" : "rgba(139,162,134,0.32)";
+    ctxB.fillStyle = bright ? "rgba(188,188,188,0.40)" : "rgba(72,72,72,0.38)";
+    for (const ctx of layers) ctx.beginPath();
+    const tuft = mulberry32(107);
+    for (let i = 0; i < 400; i += 1) {
+      const x = tuft() * size;
+      const y = tuft() * size;
+      const lean = tuft() - 0.5;
+      const span = 3 + tuft() * 4;
+      drawWrapped(size, x, y, 9, (px, py) => {
+        for (let j = 0; j < 2; j += 1) {
+          const len = span * (1 - j * 0.32);
+          const bend = len * (lean + j * 0.6) - (bright ? 1.25 : 0);
+          for (const ctx of layers) {
+            ctx.moveTo(px, py);
+            ctx.quadraticCurveTo(px + len * 0.46, py + bend * 0.5 - 1.5, px + len, py + bend);
+            ctx.lineTo(px + 1, py + 0.65);
+            ctx.closePath();
+          }
+        }
+      });
+    }
+    for (const ctx of layers) ctx.fill();
   }
 
   return [
@@ -531,79 +529,83 @@ function buildVillageFlagstonePair(): [CanvasTexture, CanvasTexture] {
       : rng() > 0.5
         ? "rgba(216, 206, 184, 0.24)"
         : "rgba(92, 82, 68, 0.24)";
-    ctxC.beginPath();
-    ctxC.arc(x, y, r, 0, Math.PI * 2);
-    ctxC.fill();
+    drawWrapped(size, x, y, r, (px, py) => {
+      ctxC.beginPath();
+      ctxC.arc(px, py, r, 0, Math.PI * 2);
+      ctxC.fill();
+    });
   }
 
-  // 자연스럽게 어긋난 따뜻한 라임스톤·사암 판석 코스 (6행 × 5열)
-  const rows = 6;
-  const rowH = size / rows;
-  const stoneTones = [
-    [214, 205, 186],
-    [204, 196, 178],
-    [194, 188, 174],
-    [220, 211, 192],
-    [186, 182, 170],
-  ] as const;
-
-  for (let r = 0; r < rows; r += 1) {
-    const y0 = r * rowH;
+  // 이웃 판석끼리 절단선을 공유하고 타일을 넘는 돌은 같은 모양·빛으로 이어 붙인다.
+  const layers = [ctxC, ctxB];
+  const rowH = size / 6;
+  const pad = rowH * 0.065;
+  for (let r = 0; r < 6; r += 1) {
     const cols = 4 + (r % 2);
-    const baseW = size / cols;
-    const rowShift = ((r * 0.37) % 1) * baseW;
-    for (let c = -1; c <= cols; c += 1) {
-      const jitterW = (rng() - 0.5) * 14;
-      const x0 = c * baseW + rowShift + jitterW * 0.3;
-      const w = baseW - 11 + jitterW * 0.25;
-      const h = rowH - 11 + (rng() - 0.5) * 5;
-      const padX = 5.5;
-      const padY = 5.5;
-      const rad = 10 + rng() * 8;
-      const base = stoneTones[Math.floor(rng() * stoneTones.length)]!;
-      const delta = Math.round((rng() - 0.5) * 18);
-      const cr = Math.min(242, Math.max(150, base[0] + delta));
-      const cg = Math.min(238, Math.max(146, base[1] + delta));
-      const cb = Math.min(226, Math.max(134, base[2] + delta));
-
-      // 판석 어두운 줄눈 그림자
-      ctxC.fillStyle = "rgba(68, 62, 50, 0.42)";
-      ctxC.beginPath();
-      ctxC.roundRect(x0 + padX + 2, y0 + padY + 2.5, Math.max(16, w), Math.max(16, h), rad);
-      ctxC.fill();
-
-      // 판석 본체 (상단 부드러운 햇빛 그라데이션)
-      const g = ctxC.createLinearGradient(x0, y0, x0 + w, y0 + h);
-      g.addColorStop(0, `rgb(${Math.min(248, cr + 10)}, ${Math.min(244, cg + 9)}, ${Math.min(234, cb + 8)})`);
-      g.addColorStop(1, `rgb(${Math.max(132, cr - 12)}, ${Math.max(128, cg - 12)}, ${Math.max(118, cb - 10)})`);
-      ctxC.fillStyle = g;
-      ctxC.beginPath();
-      ctxC.roundRect(x0 + padX, y0 + padY, Math.max(16, w), Math.max(16, h), rad);
-      ctxC.fill();
-
-      // 판석 외곽 부드러운 테두리
-      ctxC.strokeStyle = "rgba(92, 84, 70, 0.36)";
-      ctxC.lineWidth = 2.0;
-      ctxC.stroke();
-
-      // 대응 범프 맵 (높은 판석면 + 깊은 줄눈)
-      const bVal = Math.round(176 + (rng() - 0.5) * 34);
-      ctxB.fillStyle = `rgb(${bVal}, ${bVal}, ${bVal})`;
-      ctxB.beginPath();
-      ctxB.roundRect(x0 + padX, y0 + padY, Math.max(16, w), Math.max(16, h), rad);
-      ctxB.fill();
+    const pitch = size / cols;
+    const shift = ((r * 0.37) % 1) * pitch;
+    let left = shift;
+    for (let c = 1; c <= cols; c += 1) {
+      const right = shift + c * pitch + (c === cols ? 0 : (rng() - 0.5) * pitch * 0.28);
+      const cx = (left + right) * 0.5;
+      const w = right - left - 2 * pad;
+      left = right;
+      const h = rowH - pad * (1.7 + rng() * 0.6);
+      const cut = h * (0.10 + rng() * 0.16);
+      const chip = h * (0.08 + rng() * 0.12);
+      const tone = Math.round(198 + (rng() - 0.5) * 36);
+      const tint = Math.round(9 + (rng() - 0.5) * 12);
+      const height = Math.round(174 + (rng() - 0.5) * 34);
+      drawWrapped(size, cx, (r + 0.5) * rowH, w * 0.5 + pad, (px, py) => {
+        const x = px - w * 0.5;
+        const y = py - h * 0.5;
+        const face = ctxC.createLinearGradient(x, y, x + w * 0.6, y + h);
+        face.addColorStop(0, `rgb(${tone + tint + 12},${tone + 11},${tone - tint + 9})`);
+        face.addColorStop(1, `rgb(${tone + tint - 12},${tone - 12},${tone - tint - 11})`);
+        const rim = ctxC.createLinearGradient(x, y, x + w * 0.3, y + h);
+        rim.addColorStop(0, "rgba(255,251,233,0.76)");
+        rim.addColorStop(1, "rgba(71,64,56,0.54)");
+        ctxC.fillStyle = face;
+        ctxC.strokeStyle = rim;
+        ctxB.fillStyle = `rgb(${height},${height},${height})`;
+        ctxB.strokeStyle = "#747474";
+        for (const ctx of layers) {
+          ctx.lineJoin = "round";
+          ctx.lineWidth = pad * 0.85;
+          ctx.beginPath();
+          ctx.moveTo(x + cut, y);
+          ctx.lineTo(x + w - chip, y + pad * 0.35);
+          ctx.quadraticCurveTo(x + w, y, x + w, y + chip);
+          ctx.lineTo(x + w - pad * 0.35, y + h - cut);
+          ctx.lineTo(x + w - cut * 0.8, y + h);
+          ctx.lineTo(x + chip, y + h - pad * 0.3);
+          ctx.quadraticCurveTo(x, y + h, x, y + h - chip);
+          ctx.lineTo(x, y + cut * 0.7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      });
     }
   }
 
-  // 판석 위 미세 석재 결·풍화 점묘
-  for (let i = 0; i < 2200; i += 1) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const bright = rng() > 0.48;
-    ctxC.fillStyle = bright ? "rgba(255, 250, 238, 0.14)" : "rgba(74, 68, 56, 0.14)";
-    ctxC.fillRect(x, y, 2.4, 2.4);
-    ctxB.fillStyle = bright ? "rgba(225, 225, 225, 0.18)" : "rgba(65, 65, 65, 0.20)";
-    ctxB.fillRect(x, y, 2.2, 2.2);
+  // 밝은 광물 조각과 패인 결을 크기별로 섞되 경계에서 잘리지 않게 한다.
+  for (const bright of [false, true]) {
+    ctxC.fillStyle = bright ? "rgba(255,250,238,0.21)" : "rgba(74,68,56,0.14)";
+    ctxB.fillStyle = bright ? "rgba(225,225,225,0.18)" : "rgba(65,65,65,0.20)";
+    for (const ctx of layers) ctx.beginPath();
+    for (let i = 0; i < 1100; i += 1) {
+      const len = 1.6 + rng() * 5.6;
+      drawWrapped(size, rng() * size, rng() * size, len, (x, y) => {
+        for (const ctx of layers) {
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + len, y - len * 0.24);
+          ctx.lineTo(x + len * 0.36, y + 1.6);
+          ctx.closePath();
+        }
+      });
+    }
+    for (const ctx of layers) ctx.fill();
   }
 
   return [
@@ -650,63 +652,70 @@ function buildVillageGravelPair(): [CanvasTexture, CanvasTexture] {
     [156, 152, 144],
   ] as const;
 
+  const layers = [ctxC, ctxB];
+  // 다섯 색의 잔자갈 950개를 먼저 깐다. 큰 돌 위를 덮지 않도록 하고 범프도 회전한 타원에 맞춘다.
+  for (const [r, g, b] of pebblePalette) {
+    ctxC.fillStyle = `rgb(${r},${g},${b})`;
+    ctxC.strokeStyle = "rgba(96,78,56,0.36)";
+    ctxB.fillStyle = g > 180 ? "#aaaaaa" : "#838383";
+    ctxB.strokeStyle = "#383838";
+    for (const ctx of layers) ctx.beginPath();
+    for (let i = 0; i < 190; i += 1) {
+      const rx = 2.4 + rng() * 5.2;
+      const ry = 1.8 + rng() * 3.8;
+      const rot = rng() * Math.PI;
+      drawWrapped(size, rng() * size, rng() * size, Math.max(rx, ry) + 1, (px, py) => {
+        for (const ctx of layers) {
+          ctx.moveTo(px + rx * Math.cos(rot), py + rx * Math.sin(rot));
+          ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
+        }
+      });
+    }
+    for (const ctx of layers) {
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.fill();
+    }
+  }
+
+  // 모가 닳은 디딤돌은 윤곽만 회전시켜 둥근 윗면과 아래쪽 접지 그림자의 방향을 맞춘다.
   for (let i = 0; i < 42; i += 1) {
     const x = rng() * size;
     const y = rng() * size;
     const rx = 14 + rng() * 18;
     const ry = 10 + rng() * 13;
     const rot = rng() * Math.PI;
-    const col = pebblePalette[Math.floor(rng() * pebblePalette.length)]!;
-    drawWrapped(size, x, y, Math.max(rx, ry) + 4, (px, py) => {
-      ctxC.save();
-      ctxC.translate(px, py);
-      ctxC.rotate(rot);
-      ctxC.fillStyle = "rgba(82, 74, 58, 0.34)";
-      ctxC.beginPath();
-      ctxC.ellipse(1.5, 2.0, rx, ry, 0, 0, Math.PI * 2);
-      ctxC.fill();
-      ctxC.fillStyle = `rgb(${col[0]}, ${col[1]}, ${col[2]})`;
-      ctxC.beginPath();
-      ctxC.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctxC.fill();
-      ctxC.strokeStyle = "rgba(96, 86, 70, 0.30)";
-      ctxC.lineWidth = 1.4;
-      ctxC.stroke();
-      ctxC.restore();
-
-      ctxB.save();
-      ctxB.translate(px, py);
-      ctxB.rotate(rot);
-      ctxB.fillStyle = "#c8c8c8";
-      ctxB.beginPath();
-      ctxB.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctxB.fill();
-      ctxB.restore();
+    const [r, g, b] = pebblePalette[Math.floor(rng() * pebblePalette.length)]!;
+    drawWrapped(size, x, y, Math.hypot(rx, ry) + 3, (px, py) => {
+      const face = ctxC.createLinearGradient(px - rx * 0.5, py - ry, px + rx * 0.5, py + ry);
+      face.addColorStop(0, `rgb(${r + 27},${g + 26},${b + 20})`);
+      face.addColorStop(0.62, `rgb(${r},${g},${b})`);
+      face.addColorStop(1, `rgb(${r - 32},${g - 31},${b - 28})`);
+      const dome = ctxB.createRadialGradient(px, py, 0, px, py, Math.max(rx, ry));
+      dome.addColorStop(0, "#e4e4e4");
+      dome.addColorStop(1, "#888888");
+      ctxC.fillStyle = face;
+      ctxC.strokeStyle = "rgba(75,64,48,0.42)";
+      ctxB.fillStyle = dome;
+      ctxB.strokeStyle = "#323232";
+      for (const ctx of layers) {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(rot);
+        ctx.scale(rx, ry);
+        ctx.beginPath();
+        ctx.moveTo(-0.92, -0.36);
+        ctx.quadraticCurveTo(-0.48, -1.18, 0.36, -0.91);
+        ctx.quadraticCurveTo(1.08, -0.65, 0.94, 0.34);
+        ctx.quadraticCurveTo(0.74, 1.05, -0.26, 0.94);
+        ctx.quadraticCurveTo(-1.18, 0.73, -0.92, -0.36);
+        ctx.closePath();
+        ctx.restore();
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.fill();
+      }
     });
-  }
-
-  // 잘게 깔린 다색 자갈 알갱이 950개
-  for (let i = 0; i < 950; i += 1) {
-    const x = rng() * size;
-    const y = rng() * size;
-    const rx = 2.4 + rng() * 5.2;
-    const ry = 1.8 + rng() * 3.8;
-    const rot = rng() * Math.PI;
-    const col = pebblePalette[Math.floor(rng() * pebblePalette.length)]!;
-    const shift = Math.round((rng() - 0.5) * 26);
-    ctxC.save();
-    ctxC.translate(x, y);
-    ctxC.rotate(rot);
-    ctxC.fillStyle = `rgba(${Math.min(242, Math.max(108, col[0] + shift))}, ${Math.min(238, Math.max(104, col[1] + shift))}, ${Math.min(226, Math.max(96, col[2] + shift))}, 0.82)`;
-    ctxC.beginPath();
-    ctxC.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctxC.fill();
-    ctxC.restore();
-
-    ctxB.fillStyle = rng() > 0.45 ? "rgba(210, 210, 210, 0.55)" : "rgba(55, 55, 55, 0.50)";
-    ctxB.beginPath();
-    ctxB.arc(x, y, rx * 0.72, 0, Math.PI * 2);
-    ctxB.fill();
   }
 
   return [

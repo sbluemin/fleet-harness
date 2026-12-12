@@ -738,10 +738,13 @@ float roadNoise(vec2 p) {
 const ROAD_RIBBON_MASK_BODY = /* glsl */ `
   float nBroad = roadNoise(vWorldPos.xz * 0.42);
   float nFine = roadNoise(vWorldPos.xz * 3.4);
-  float nPebble = roadNoise(vWorldPos.xz * 9.5);
 
-  // 유기적인 시골길 외곽 흔들림 & 부드러운 풀밭·수변 경계 페더링 (합집합 거리 기반 → 교차로·교대 직선 절단 0)
+  // 교차로에서도 합집합 거리만 사용한다. 잔흙이 풀밭에 파고들어도 리본 끝에서는 반드시 투명해진다.
   float edgeWobble = (nBroad - 0.5) * 0.22 + (nFine - 0.5) * 0.075;
+  float dEdge = max(vRoadEdge + edgeWobble + (nFine - 0.5) * 0.21, 2.0 * vRoadEdge - 1.0);
+  float across = 1.0 - smoothstep(0.54, 0.98, dEdge);
+  if (across < 0.02) discard;
+
   float brookFade = 1.0;
   if (abs(vWorldPos.x) < 134.0) {
     float centerZ = 14.2
@@ -757,9 +760,9 @@ const ROAD_RIBBON_MASK_BODY = /* glsl */ `
     if (brookFade < 0.02) discard;
   }
 
-  float dEdge = vRoadEdge + edgeWobble;
-  float across = 1.0 - smoothstep(0.56, 0.98, dEdge);
-  float plazaFade = smoothstep(3.8, 5.2, length(vWorldPos.xz - vec2(0.0, -1.6)));
+  // 지형의 중앙 판석 가중치와 정확히 반대로 전환한다.
+  vec2 plazaXZ = vWorldPos.xz - vec2(0.0, -1.6);
+  float plazaFade = smoothstep(3.8 * 3.8, 5.2 * 5.2, dot(plazaXZ, plazaXZ));
   float alpha = across * plazaFade * brookFade * 0.94;
   if (alpha < 0.02) discard;
 `;
@@ -787,20 +790,26 @@ out vec4 fragColor;
 uniform float uNight;
 uniform float uSnow;
 uniform vec3 uSunDir;
+uniform sampler2D uRoadGravel;
 
 ${ROAD_RIBBON_ALPHA_PREAMBLE}
 
 void main() {
+  // 월드 좌표로 마을의 자갈 범프를 이어 쓴다. discard 전에 미분해야 경계에서도 올바른 밉을 고른다.
+  vec2 gravelUv = mat2(0.36, -0.14, 0.14, 0.36) * vWorldPos.xz;
+  vec2 gravelDx = dFdx(gravelUv);
+  vec2 gravelDy = dFdy(gravelUv);
 ${ROAD_RIBBON_MASK_BODY}
 
-  // 중앙은 밝은 크림 황토, 외곽 경계만 살짝 진한 따뜻한 흙 + 잔자갈 하이라이트 (교차로 안쪽은 centerBand=1 유지)
-  float centerBand = 1.0 - smoothstep(0.0, 0.88, vRoadEdge);
-  vec3 dirtEdge = vec3(0.42, 0.30, 0.16);
-  vec3 dirtMid = vec3(0.66, 0.52, 0.32);
-  vec3 dirtSun = vec3(0.80, 0.67, 0.45);
-  vec3 base = mix(dirtEdge, dirtMid, 0.44 + centerBand * 0.56);
-  base = mix(base, dirtSun, smoothstep(0.55, 0.88, nFine) * 0.30 + smoothstep(0.76, 0.96, nPebble) * 0.24);
-  base *= 0.92 + nBroad * 0.14;
+  // 발길에 다져진 크림빛 흙은 폭이 완만하게 변하고, 잔돌은 덜 밟힌 길섶에 도드라진다.
+  float wearEdge = vRoadEdge + (nBroad - 0.5) * 0.18 + (nFine - 0.5) * 0.09;
+  float worn = 1.0 - smoothstep(0.12, 0.46, wearEdge);
+  float shoulder = smoothstep(0.38, 0.84, dEdge);
+  float gravel = textureGrad(uRoadGravel, gravelUv, gravelDx, gravelDy).r - 0.38;
+  vec3 base = mix(vec3(0.64, 0.48, 0.28), vec3(0.46, 0.32, 0.17), shoulder);
+  base += vec3(0.11, 0.12, 0.105) * worn * (0.50 + nBroad);
+  base *= 0.86 + nBroad * 0.14 + nFine * 0.14;
+  base += vec3(0.46, 0.45, 0.43) * gravel * (1.0 - 0.74 * worn);
 
   // 태양광 · 노을 · 밤하늘 색조 반응 (밤에는 잔디보다 차분한 따뜻한 밤흙 톤으로 가라앉히고 가로등 아래만 은은한 호박빛)
   float sunset = clamp(1.0 - abs(uNight - 0.38) * 2.6, 0.0, 1.0);
@@ -816,8 +825,8 @@ ${ROAD_RIBBON_MASK_BODY}
   if (uSnow > 0.005) {
     float snowDrift = roadNoise(vWorldPos.xz * 0.32 + vec2(4.7, 2.3));
     float snowGrain = roadNoise(vWorldPos.xz * 2.8 + vec2(1.9, 6.4));
-    float edgeFrost = smoothstep(0.22, 0.84, vRoadEdge + (snowDrift - 0.5) * 0.24);
-    float packedTrack = (1.0 - edgeFrost) * (0.76 + 0.24 * snowGrain);
+    float edgeFrost = smoothstep(0.22, 0.84, dEdge + (snowDrift - 0.5) * 0.24);
+    float packedTrack = mix(1.0 - edgeFrost, worn, 0.42) * (0.76 + 0.24 * snowGrain);
     // 가로등·모닥불 온기가 닿는 자리는 눈이 살짝 따뜻한 톤으로만 반응 (베이지 흙길로 노출되지 않게 억제)
     float lampMelt = 1.0 - clamp(vLampWarm * lampGate * 0.14, 0.0, 0.14);
     float frostAmt = mix(0.84 + snowGrain * 0.08, 0.97, edgeFrost) * uSnow * lampMelt;

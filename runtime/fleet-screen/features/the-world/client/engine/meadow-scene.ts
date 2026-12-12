@@ -509,6 +509,18 @@ function hash2(x: number, z: number): number {
   return s - Math.floor(s);
 }
 
+// 멀리서 풀잎이 작아져도 군락의 밝은 면과 그늘이 같은 자리에 남도록 지면과 포기가 공유한다.
+function meadowSunPatch(x: number, z: number): number {
+  const drift = Math.cos(z * 0.10) * 1.6;
+  const sweep = Math.sin(x * 0.12 + drift);
+  const fringe = Math.sin(x * 0.36 - z * 0.17 + drift * 2.4);
+  return smoothstep(-0.85, 0.92, sweep * 0.72 + fringe * 0.38);
+}
+
+function roadRibbonHalfWidth(width: number): number {
+  return Math.max(1.52, width * 1.16);
+}
+
 function isInBrookChannel(x: number, z: number, margin = 0): boolean {
   if (Math.abs(x) >= BROOK_SPAN_HALF_X + 1.5) return false;
   const bp = brookProfile(x);
@@ -1528,8 +1540,9 @@ mat3 twNormalMat3(mat3 m) {
     roughness: 0.90,
     metalness: 0.02,
   });
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v5";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v6";
   terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uSunset"] = meadowSunsetUniform;
@@ -1544,11 +1557,22 @@ mat3 twNormalMat3(mat3 m) {
         vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform sampler2D uPlazaStone;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
+        // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
+        vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
+        float plazaR2 = dot(plazaXZ, plazaXZ);
+        vec2 plazaUV = plazaXZ * 0.20;
+        vec2 plazaDx = dFdx(plazaUV);
+        vec2 plazaDy = dFdy(plazaUV);
+        if (plazaR2 < 5.2 * 5.2) {
+          vec3 paving = textureGrad(uPlazaStone, plazaUV, plazaDx, plazaDy).rgb;
+          float pavingWeight = 1.0 - smoothstep(3.8 * 3.8, 5.2 * 5.2, plazaR2);
+          diffuseColor.rgb *= mix(vec3(1.0), paving * 1.6, pavingWeight);
+        }
         // 176m 외곽 언덕: 고도별 3단 능선 음영·주름 변주를 더해 단색 원뿔 벽 느낌을 완화
         float outerDistColor = length(vTerrainWorldPos.xz);
         float hillMask = smoothstep(166.0, 208.0, outerDistColor);
@@ -1719,6 +1743,7 @@ mat3 twNormalMat3(mat3 m) {
       uNight: { value: 0 },
       uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
+      uRoadGravel: { value: textures.villageGravelBump },
     },
     vertexShader: ROAD_RIBBON_VERTEX,
     fragmentShader: ROAD_RIBBON_FRAGMENT,
@@ -3168,54 +3193,47 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const MAX_FLOWERS = 5400;
   const MAX_FLOWERS_PER_CHUNK = 360;
   const MAX_FIREFLIES = 128;
-  const grassMaxHeightUniform = { value: 0.45 };
 
   function createGrassTuftGeometry(): BufferGeometry {
     const positions: number[] = [];
     const normals: number[] = [];
-    // 6가닥 2단 굴곡 지브리풍 풀잎 터프트 (터프트당 18삼각형 — 70삼각형 GLB 대비 삼각형 수 74% 절감, 자연스러운 바람 휨 유지)
-    const blades: readonly [number, number, number, number, number][] = [
-      [-0.14, 0.30, -0.07, 0.044, -0.35],
-      [-0.06, 0.40, 0.06, 0.046, 0.42],
-      [0.01, 0.45, -0.02, 0.048, -0.12],
-      [0.08, 0.38, 0.07, 0.046, 0.65],
-      [0.15, 0.29, -0.05, 0.042, -0.78],
-      [-0.02, 0.33, -0.11, 0.042, 1.15],
-    ];
-    for (const [tipX, tipY, tipZ, halfW, yaw] of blades) {
-      const baseX = tipX * 0.22;
-      const baseZ = tipZ * 0.22;
-      const midX = (baseX + tipX) * 0.46;
-      const midY = tipY * 0.54;
-      const midZ = (baseZ + tipZ) * 0.46;
-      const midHalfW = halfW * 0.56;
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const bxL = baseX - cosY * halfW;
-      const bzL = baseZ - sinY * halfW;
-      const bxR = baseX + cosY * halfW;
-      const bzR = baseZ + sinY * halfW;
-      const mxL = midX - cosY * midHalfW;
-      const mzL = midZ - sinY * midHalfW;
-      const mxR = midX + cosY * midHalfW;
-      const mzR = midZ + sinY * midHalfW;
-      // 하단 쿼드 (2 tris) + 상단 뾰족 끝 (1 tri) = 가닥당 3 tris
-      positions.push(
-        bxL, 0, bzL,
-        bxR, 0, bzR,
-        mxR, midY, mzR,
-        bxL, 0, bzL,
-        mxR, midY, mzR,
-        mxL, midY, mzL,
-        mxL, midY, mzL,
-        mxR, midY, mzR,
-        tipX, tipY, tipZ,
-      );
-      for (let k = 0; k < 9; k += 1) normals.push(0, 1, 0);
+    const bladeData: number[] = [];
+    const indices: number[] = [];
+    // 잎끝 x·높이·z, 반폭, 밑동 방향, 잎허리 비틀림. 바깥 잎은 낮게 젖히고 속잎은 길게 세운다.
+    const blades = [
+      [-0.24, 0.24, -0.08, 0.053, -0.62, 0.44],
+      [-0.11, 0.41, 0.15, 0.044, 0.76, -0.35],
+      [0.04, 0.50, -0.04, 0.047, -0.28, 0.52],
+      [0.16, 0.36, 0.13, 0.052, -1.08, -0.42],
+      [0.23, 0.21, -0.12, 0.057, 0.48, 0.38],
+      [-0.05, 0.32, -0.21, 0.040, 1.32, -0.56],
+    ] as const;
+    for (const [tipX, tipY, tipZ, halfW, yaw, twist] of blades) {
+      const first = positions.length / 3;
+      // 밑동과 허리의 양쪽 모서리가 법선을 달리 받아, 정면에서도 접힌 잎의 빛과 그늘이 갈린다.
+      for (const h of [0, 0.62]) {
+        const angle = yaw + (h === 0 ? 0 : twist);
+        const dx = Math.cos(angle);
+        const dz = Math.sin(angle);
+        const spread = h === 0 ? 0.23 : 0.49;
+        const width = h === 0 ? halfW : halfW * 0.68;
+        for (const side of [-1, 1]) {
+          positions.push(tipX * spread + side * dx * width, tipY * h, tipZ * spread + side * dz * width);
+          normals.push(side * dx * 0.32, 1, side * dz * 0.32);
+          bladeData.push(h, twist);
+        }
+      }
+      positions.push(tipX, tipY, tipZ);
+      normals.push(tipX, 1, tipZ);
+      bladeData.push(1, twist);
+      // 잎마다 정점 5개를 공유하며 기존 3삼각형을 유지한다.
+      indices.push(first, first + 1, first + 3, first, first + 3, first + 2, first + 2, first + 3, first + 4);
     }
     const geo = new BufferGeometry();
+    geo.setIndex(indices);
     geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
     geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
+    geo.setAttribute("aBlade", new BufferAttribute(new Float32Array(bladeData), 2));
     geo.computeBoundingSphere();
     return geo;
   }
@@ -3227,29 +3245,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     metalness: 0.0,
     side: DoubleSide,
   });
-  grassMat.customProgramCacheKey = () => "the-world-grass-v4";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v5";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
-    shader.uniforms["uGrassMaxH"] = grassMaxHeightUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
     shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
-    shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nuniform float uSnow;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
-      .replace(
-        "#include <beginnormal_vertex>",
-        /* glsl */ `
-        #include <beginnormal_vertex>
-        // 지브리/야숨풍 잔디 쉐이딩: 3D V-fold 굴곡은 25% 남기고 나머지는 상향 법선으로 부드럽게 통합
-        objectNormal = normalize(mix(objectNormal, vec3(0.0, 1.0, 0.0), 0.75));
-        `,
-      )
-      .replace(
-        "#include <begin_vertex>",
+    shader.vertexShader = /* glsl */ `
+      attribute vec2 aBlade;
+      uniform float uWindTime;
+      uniform float uSnow;
+      uniform vec4 uCustClearSeg;
+      uniform float uCustClearActive;
+      varying float vBladeH;
+      varying float vGust;
+    ` + shader.vertexShader.replace(
+      "#include <begin_vertex>",
       /* glsl */ `
       #include <begin_vertex>
-      float bend = clamp(position.y / max(0.08, uGrassMaxH), 0.0, 1.0);
-      vBladeH = bend;
+      vBladeH = aBlade.x;
       vGust = 0.0;
       if (uSnow > 0.005) {
         // 눈에 눌려 차분히 가라앉은 설원 풀 포기 실루엣 (맑음·비 uSnow=0 완전 불변)
@@ -3261,13 +3276,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float gustWave = sin(uWindTime * 1.15 - instPos.x * 0.085 - instPos.z * 0.065) * 0.5 + 0.5;
         float gust = smoothstep(0.28, 0.96, gustWave);
         vGust = gust;
-        float flutter = sin(uWindTime * 2.2 + instPos.x * 0.34 + instPos.z * 0.28) * 0.12
-                      + cos(uWindTime * 3.5 + instPos.x * 0.65) * 0.04;
-        float snowCalm = mix(1.0, 0.25, uSnow);
-        float sway = (flutter + gust * 0.16) * snowCalm;
-        transformed.x += sway * bend * bend;
-        transformed.z += (sway * 0.58 + gust * 0.06 * snowCalm) * bend * bend;
-        transformed.y -= gust * 0.045 * snowCalm * bend * bend;
+        // 포기마다 무작위로 회전한 로컬 축에 같은 월드 바람을 투영한다. 잎끝만 조금씩 뒤늦게 따라온다.
+        vec2 wind = vec2(0.8, 0.6);
+        vec2 localWind = normalize(vec2(dot(instanceMatrix[0].xz, wind), dot(instanceMatrix[2].xz, wind)));
+        float flutter = sin(uWindTime * 2.6 - dot(instPos.xz, wind) * 0.74 + aBlade.y - vBladeH * 0.65);
+        float sway = 0.06 + gust * 0.32 + flutter * 0.12;
+        float bend = position.y * vBladeH * mix(1.0, 0.25, uSnow);
+        transformed.xz += localWind * (sway * bend);
+        transformed.y -= 0.5 * sway * sway * bend;
         if (uCustClearActive > 0.005) {
           vec2 subjXZ = uCustClearSeg.xy;
           vec2 camXZ = uCustClearSeg.zw;
@@ -3288,7 +3304,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        vec3 bladeGrad = mix(vec3(0.74, 0.84, 0.70), vec3(1.16, 1.20, 0.94), smoothstep(0.0, 1.0, vBladeH));
+        vec3 bladeGrad = mix(vec3(0.50, 0.69, 0.62), vec3(1.04, 1.08, 0.94), vBladeH);
+        bladeGrad += vec3(0.50, 0.20, 0.04) * smoothstep(0.52, 1.0, vBladeH);
         // 바람이 스칠 때 잎끝이 햇살을 머금고 연둣빛으로 반짝이는 효과 (밤에는 차분하게 억제)
         bladeGrad *= mix(1.0, 1.10, vGust * vBladeH * (1.0 - uNight * 0.75));
         diffuseColor.rgb *= bladeGrad;
@@ -4115,7 +4132,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const rimT = smoothstep(WORLD_PLAY_RADIUS, 348, rCenter);
       const ang = Math.atan2(z, x);
       const ridge = 1.0 + 0.46 * Math.sin(ang * 5.0 + 0.7) + 0.26 * Math.cos(ang * 9.0);
-      h += rimT * rimT * 42.0 * ridge;
+      // 앞 언덕의 둥근 어깨와 뒤 능선의 안부를 엇갈리게 배치한다. 플레이 반경 안쪽은 그대로 둔다.
+      const fold = Math.sin(ang * 13 + Math.cos(ang * 4) * 1.5);
+      const shoulder = smoothstep(WORLD_PLAY_RADIUS + 12, 241, rCenter + fold * 12) * (1 - smoothstep(241, 298, rCenter));
+      h += shoulder * (6 + fold * 4) + rimT * rimT * (42 * ridge - fold * 4);
     }
 
     // 광장 · 정원 · 아웃포스트 평탄화 테라스
@@ -9742,7 +9762,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (seg.isBridgeDeck) continue;
       const segLen = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az);
       if (segLen < 0.4) continue;
-      const halfW = Math.max(1.52, seg.width * 1.16);
+      const halfW = roadRibbonHalfWidth(seg.width);
       const samples = Math.max(4, Math.ceil(segLen / 0.90));
       const xs = new Float32Array(samples + 1);
       const zs = new Float32Array(samples + 1);
@@ -10245,12 +10265,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const vy = getTerrainBaseHeight(vx, vz);
       posAttr.setY(i, vy);
 
-      const patch = Math.sin(vx * 0.12 + Math.cos(vz * 0.10) * 1.6) * 0.5 + 0.5;
+      const patch = meadowSunPatch(vx, vz);
       const sunHill = smoothstep(0.56, 1.05, vy);
-      tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * 0.62);
-      tmpCol.lerp(cGrassGold, sunHill * 0.34 * patch);
+      tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * 0.78);
+      tmpCol.lerp(cGrassGold, sunHill * 0.46 * patch);
       const shadePatch = Math.cos((vx - vz) * 0.075 + Math.sin(vx * 0.04) * 1.4) * 0.5 + 0.5;
-      tmpCol.lerp(cGrassDeep, shadePatch * 0.34);
+      tmpCol.lerp(cGrassDeep, shadePatch * (0.50 - patch * 0.32));
 
       // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지; 석재 포장 광장 내부 맨흙 배어남 억제)
       const roadInfo = minRoadDistance(vx, vz);
@@ -10275,9 +10295,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           }
         }
         if (roadMask > 0.004) {
-          const rw = (1 - smoothstep(roadInfo.halfWidth * 0.62, roadInfo.halfWidth + 1.05, roadInfo.dist)) * roadMask;
+          // 리본의 닳은 가장자리 아래로 풀빛이 비치게 하고, 길 바깥에 균일한 황토 띠가 남지 않게 한다.
+          const edge = roadInfo.dist / roadRibbonHalfWidth(roadInfo.halfWidth);
+          const undercoat = 1 - smoothstep(0.38, 0.90 + patch * 0.12, edge);
           const isPlazaCore = Math.hypot(vx, vz + 1.6) < 5.0;
-          tmpCol.lerp(isPlazaCore ? cCobble : cPath, rw * 0.88);
+          tmpCol.lerp(isPlazaCore ? cCobble : cPath, undercoat * roadMask * 0.88);
         }
       }
 
@@ -11711,7 +11733,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       dummy.updateMatrix();
       const chunk = grassChunks[cIdx]!;
       chunk.setMatrixAt(curInChunk, dummy.matrix);
-      chunk.setColorAt(curInChunk, grassColors[attempt % grassColors.length]!);
+      const patch = meadowSunPatch(gx, gz);
+      tmpCol.copy(cGrassDeep).lerp(cGrassGold, patch).lerp(grassColors[attempt % grassColors.length]!, 0.56);
+      chunk.setColorAt(curInChunk, tmpCol);
       tempGrassPosXZ[cIdx]!.push(gx, gz);
       chunkCounts[cIdx] = curInChunk + 1;
       gCount += 1;
