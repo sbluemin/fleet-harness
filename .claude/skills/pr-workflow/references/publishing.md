@@ -1,47 +1,19 @@
-# Commit and PR publication
+# Commit and open the PR
 
-## Changelog Fragment (autonomous)
+## Decide what belongs
 
-Decide autonomously whether the change is a product-visible feature-level delta a user would notice in a shipped runtime. `.changelog.d/AGENTS.md` owns the inclusion criterion and authoring contract.
+Check `git status --short --branch` in the topic worktree. Stage the intended paths with `git add -- <paths>` and read `git diff --cached`. Local credentials, generated output and unrelated edits can slip in with a blanket add. Fix hook failures at their source. Use English Conventional Commits for commits and PR titles.
 
-When a fragment is warranted, use one of two mutually exclusive paths. A new feature-level change adds exactly one fragment named after its own branch. A correction to behavior whose fragment is still unreleased in `.changelog.d/` rewrites that existing fragment instead, applies the `changelog-amend` label, and adds one exact `Changelog-Amend: <file-name>.md` line to the PR body per rewritten fragment; it adds no branch fragment. Withdrawing an unreleased feature deletes its pending fragment the same way, declared with `Changelog-Remove: <file-name>.md`. Inspect pending fragments and the public release baseline before choosing the path. Stage and commit a new fragment **together with the change it describes**. Read a new fragment's filename from `node scripts/compile-changelog-fragments.mjs --name-for-branch`; never derive it by hand.
+For a feature-level product change check `.changelog.d/AGENTS.md`, pending fragments and the released behavior:
 
-Only when authoring, read `.changelog.d/AGENTS.md` for the current filename, frontmatter, bilingual syntax, and runtime/section contract. Validate with `node scripts/compile-changelog-fragments.mjs --check`; never use `canary.md` for a PR.
+- New behavior: get the filename with `node scripts/compile-changelog-fragments.mjs --name-for-branch` and commit the fragment with the change.
+- Changing or withdrawing an unreleased feature: amend or remove its existing fragment instead. Apply `changelog-amend` and add one `Changelog-Amend: <file-name>.md` or `Changelog-Remove: <file-name>.md` line per affected file to the PR body.
+- Validate fragments with `node scripts/compile-changelog-fragments.mjs --check`. Documentation and internal-only changes need neither a fragment nor a declaration.
 
-When the change is not a feature-level product delta — refactors, boundary gates, doctrine and prompt edits, test repairs, release tooling, and similar — write no fragment and no `no-changelog` declaration.
+## Publish the actual diff
 
-### Phase 0 — Environment & doctrine (always first)
+A new worktree may still track `origin/canary`. Use `git push -u origin HEAD:<topic>` and compare the remote tip. Create with `gh pr create --repo sbluemin/fleet-harness --base canary --head <topic> --title <title> --body-file <file>` (add `--draft` for a draft). Keep the title within 70 characters. Derive Summary and Test Plan from the final diff, not the initial plan.
 
-1. Confirm the absolute worktree path/current branch, acting account through `gh auth status`, and `sbluemin/fleet-harness` through `gh repo view --json nameWithOwner`. Query OS/shell only when needed for command selection.
-2. Read applicable root/child `AGENTS.md` instructions not already loaded. Do not preload unrelated documents.
-3. Choose the changelog path above — none, new note, or amendment — and record which runtimes a user notices it in.
+For instructions, fetch canary and inspect `git diff --word-diff origin/canary...HEAD` alongside the surrounding rules. A surviving paragraph under a narrower heading can silently lose callers. Check links into moved sections too. Note the compared revisions, intentional changes and where the important cases are covered.
 
-### Phase 1 — Commit
-
-1. Inspect: `git status --short --branch`; `git branch --show-current`.
-2. Write the new or amended fragment chosen in Phase 0 (recording an amended filename for the Phase 2 declaration) and validate with `node scripts/compile-changelog-fragments.mjs --check`.
-3. Stage only the files belonging to this change, including any new or amended fragment: `git add <file> [<file> ...]`. Do not use `git add -A` / `git add .` unless every pending change belongs to this commit.
-4. Write the commit message in English using Conventional Commits (allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`). Subject `<commit_subject>` or inferred; body `<commit_body>` or addressed-change bullets.
-5. Pre-commit self-check: re-read `git diff --cached` once and confirm the subject/body match what is staged — nothing more, nothing less.
-6. Commit via HEREDOC. Do NOT use `--amend`, `--no-verify`, `--no-gpg-sign`, or any hook bypass. If a pre-commit hook fails, fix the cause and create a new commit (never amend).
-
-### Phase 2 — Open the PR
-
-1. Resolve `<head>` (default current branch) and `<base>` (always `canary`; stop on any other requested base). If `<head>` equals `<base>`, stop and ask.
-2. `git push -u origin <head>` and verify `git status --short --branch` reports up-to-date with the remote.
-3. Build PR metadata: derive `<title>` (≤ 70 chars, Conventional Commits) and `<body>` (`## Summary` 1–3 bullets + `## Test Plan` checklist) if not provided. Do not add a Changelog checklist to the PR body.
-   - When a new release note was committed, the fragment itself is the record; no PR-body ceremony is required.
-   - For an amendment or removal, apply the `changelog-amend` label after creating the PR and add one `Changelog-Amend:` or `Changelog-Remove: <file-name>.md` line per fragment to the body; do not add a branch fragment.
-   - When no fragment was warranted, leave the PR body without changelog declarations.
-4. Show the final title/body/base/head/draft. Create without another confirmation when the root `AGENTS.md` standing authorization applies, or the user requested this PR lifecycle or authorized publication. Automatic skill invocation or file reading alone grants no publishing authority. Ask when authority is missing, metadata is genuinely ambiguous, or a safety guard trips. Declare shell variables within the same call that uses them.
-   ```bash
-   gh pr create --repo sbluemin/fleet-harness --base "$base" --head "$head" \
-     --title "$title" --body "$(cat <<'EOF'
-   ## Summary
-   ...
-   ## Test Plan
-   ...
-   EOF
-   )" $( [ "$draft" = "true" ] && echo "--draft" )
-   ```
-5. Record the PR identity for the rest of the workflow: `<pr_number>` (number), `<repo>`, the PR URL, and `<headRefName>` (= `<head>`, the only branch Phases 4–6 push to). These are the target for Phases 3–7.
+A bot mention can start a review even in a code example. Describe the review in prose without activation syntax.

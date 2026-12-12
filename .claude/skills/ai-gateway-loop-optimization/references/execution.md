@@ -1,36 +1,23 @@
-# Gateway experiment execution surfaces
-
-## Execution dependency
-
-Choose the smallest execution surface. For provider-loop, canonical, or router behavior only, use the standalone package runner below and do not start Console. If a bespoke request shape exceeds the runner, call the built adapter directly. If caller tools/transcripts, host-generated or auxiliary turns, process lifecycle, or operator view matter, use a real Objective: read `console-e2e` and its [live agent prompt testing reference](../../console-e2e/references/live-agent-prompt-testing.md) first; that reference owns isolated Console setup, credentials, PTY/browser choices, and cleanup.
-
-Between those sits a headless Claude Code turn against each worktree's owned Console, described in the same reference's **Headless Claude Code against the owned Console** section. Use it when the behavior depends on what the real client returns — its thinking signatures, real tool results, `--resume` — which the runner cannot express: its tool results are a fixed `ok` and its prompt is synthetic. For before/after runs, point both builds at the same slot, Claude config home, and fixed run directory so the system prompt and tool catalog stay identical, and alternate the order.
-
-When the question is only whether a backend accepts a request variant, take a real request body from the wire log and send the modified body straight to the provider with the gateway's credential and header rules. Keep only allowlisted response headers, and record reasoning blobs, signatures, and server state headers such as `x-codex-turn-state` as length, sha256, and a short prefix — never the full value.
+# Choose the execution surface
 
 ### Standalone provider-loop runner
 
-The runner starts no Console, PTY, Theater, or Objective. It uses the production `@fleet-console/ai-gateway` router and production credential readers. From the absolute worktree root, build:
+For router or provider behavior, build `pnpm --filter @fleet-console/ai-gateway build` in the test worktree. `scripts/provider-loop-e2e.mjs` imports the package's **ESM dist**, not the source. Yesterday's marker survives today's failed rebuild. Before a live trial and after each edit check something the latest edit adds:
 
 ```sh
-pnpm --filter @fleet-console/ai-gateway build
-```
-
-Before the live command, apply the [paid-run content gate](../../console-e2e/references/setup.md#before-a-paid-or-long-run) to the ESM artifact that `scripts/provider-loop-e2e.mjs` imports as `../dist/index.js`. Use the [serve bundle check's](../../console-e2e/references/live-agent-prompt-testing.md#serve-bundle-freshness) change-specific identifier/literal selection and return-code rules, with this package path:
-
-```sh
-OUT=$(grep -cF -- '<string the change adds>' runtime/fleet-core/features/ai-gateway/runtime/dist/index.js); rc=$?
+OUT=$(grep -cF -- '<new literal>' runtime/fleet-core/features/ai-gateway/runtime/dist/index.js); rc=$?
 printf '%s\nrc=%s\n' "$OUT" "$rc"
 ```
 
-On failure, rebuild the package above and check again; if it still fails, stop before the paid call. No Console build or process is needed for this runner. Once it passes, run:
+Look for a positive count and exit 0; rebuild and retry on a miss. For a pure removal record the rebuild result. The Console host uses a different artifact: rebuild and restart that host when testing its wiring.
 
 ```sh
-pnpm --filter @fleet-console/ai-gateway e2e:provider-loop -- --model 'claude-gateway--codex--gpt-6.2-sol' --auth-path <authorized-console-slot>/auth.json --operations 3 --trials 5 --confirm-live-provider
+pnpm --filter @fleet-console/ai-gateway e2e:provider-loop -- --help
 ```
 
-`--effort` accepts `low|medium|high|xhigh|max|ultra`; `--timeout-ms` controls the whole logical trial. Confirmation spends real quota. `FLEET_GATEWAY_WIRE_LOG=<isolated-scratch>/wire.jsonl` is explicit opt-in for raw prompt/tool payloads; credentials are not recorded, but this remains sensitive. Isolated runtime/PID/Console-build requirements apply only to real Objectives. Default test and CI paths never invoke the live runner.
+Help loads neither credentials nor a model. For live runs replace `--help` with `--model <exact-discovery-id> --effort <supported-level> --operations 3 --trials 5 --confirm-live-provider`. Codex also takes `--auth-path <console-slot>/auth.json` (required). The confirmation flag spends real quota; keep it out of routine tests. `--timeout-ms` covers a whole trial. Raw wire logs can contain prompts and tool results; prefer counters. Keep any requested raw capture isolated in scratch, without credentials.
 
-### Caller tool output capture
+### When synthetic results hide the bug
 
-When a redirect parses a caller tool's output back into a provider result, take that output from the real CLI instead of writing it by hand. [`scripts/caller-tool-fixture.mjs`](../scripts/caller-tool-fixture.mjs) is a local Messages endpoint that answers each main-loop turn with the next `tool_use` in a steps file, so Claude Code runs its own tools with no model, credential, or quota. Run `claude -p` through the console-e2e isolated wrapper with the flags Fleet's launcher passes — the native build hides Grep and Glob unless `--allowedTools Grep,Glob` names them — and point it at the fixture with `env.ANTHROPIC_BASE_URL` in the owned `CLAUDE_CONFIG_DIR/settings.json`, since the wrapper refuses `--set ANTHROPIC_*`. Read each `tool_result` from that directory's transcript, then delete the settings file so a later run in the same run directory reaches the gateway.
+- The runner returns fixed `ok` results. Use a built-adapter probe for unusual shapes. For real signatures, tools or resume, use the headless path in `console-e2e`'s live-agent reference. Keep the slot, config and model-visible directory fixed and alternate builds. Use a real Objective for host turns or process lifetime.
+- For tool formatting, [caller-tool-fixture.mjs](../scripts/caller-tool-fixture.mjs) serves scripted `tool_use` steps locally (`--steps <steps.json> --port-file <path>`). Use synthetic files and an isolated CLI config pointing `env.ANTHROPIC_BASE_URL` to the fixture. Name Grep and Glob in `--allowedTools` if hidden. Inspect actual transcript `tool_result` values, then remove the temporary override so the next trial reaches the gateway.
