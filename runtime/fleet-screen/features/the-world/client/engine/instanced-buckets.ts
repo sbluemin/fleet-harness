@@ -38,6 +38,10 @@ export type UnitGeometryKey =
   | "cylinderTapered"
   | "cone"
   | "sphere"
+  | "treeBough"
+  | "leafCrown"
+  | "pineSkirt"
+  | "bushBloom"
   | "dodecaSmooth"
   | "dodecaFlat"
   | "octahedron"
@@ -203,6 +207,63 @@ function createUnitGableWallGeometry(): BufferGeometry {
   return markSharedGeometry(geo);
 }
 
+// 수관 전용 60면. 잎 다발의 골과 끝을 엇갈리게 쌓고, 그늘과 햇빛을 정점에 구워 둔다.
+function createLeafCrown(pine: boolean): BufferGeometry {
+  const geo = new SphereGeometry(0.5, 10, 4);
+  const pos = geo.getAttribute("position");
+  const uv = geo.getAttribute("uv");
+  const colors = new Float32Array(pos.count * 3);
+  const profile = pine ? [0, 0.21, 0.37, 0.51, 0] : [0, 0.39, 0.50, 0.35, 0];
+  for (let i = 0; i < pos.count; i++) {
+    const row = Math.floor(i / 11);
+    const angle = (i % 11) * Math.PI / 5;
+    const edge = row === 0 || row === 4 ? 0 : 1;
+    const lobe = edge * (0.62 * Math.cos(angle * 5) + 0.38 * Math.sin(angle * 3 + row));
+    const r = profile[row]! * (1 + 0.16 * lobe);
+    const y = pos.getY(i) - (pine ? 0.09 : 0.062) * lobe;
+    const a = angle + row * 0.16;
+    pos.setXYZ(i, -r * Math.cos(a) + y * 0.09, y, r * Math.sin(a));
+    // UV 경계에서 양쪽 법선이 같도록 같은 방사 방향으로 둥글린다.
+    const slope = row === 0 ? 1 : row === 4 ? -1 : (2 - row) * 0.59 + (pine ? 0.32 : 0);
+    const radial = Math.sqrt(1 - slope * slope);
+    geo.getAttribute("normal").setXYZ(i, -Math.cos(a) * radial, slope, Math.sin(a) * radial);
+    uv.setX(i, uv.getX(i) * 2);
+    const light = 1 + y * 0.44 + lobe * 0.19;
+    colors.set([light + y * 0.18, light, light - y * 0.18], i * 3);
+  }
+  geo.setAttribute("color", new BufferAttribute(colors, 3));
+  return markSharedGeometry(geo);
+}
+
+// 다섯 갈래 꽃잎을 한 줄의 교차 반경으로 표현한다(꽃당 20면).
+function createBushBloom(): BufferGeometry {
+  const geo = new SphereGeometry(0.5, 10, 2);
+  const pos = geo.getAttribute("position");
+  for (let i = 11; i < 22; i++) {
+    const tip = i % 2 === 1;
+    const scale = tip ? 1.06 : 0.53;
+    pos.setXYZ(i, pos.getX(i) * scale, tip ? 0.28 : -0.06, pos.getZ(i) * scale);
+  }
+  return markSharedGeometry(geo);
+}
+
+// 뿌리에서 가지 끝까지 완만한 굽이와 수피 세로 골을 공유한다.
+function createTreeBough(): BufferGeometry {
+  const geo = new CylinderGeometry(0.31, 0.5, 1, 6, 2);
+  const pos = geo.getAttribute("position");
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    const ridge = Math.cos(3 * Math.atan2(x, z));
+    const width = 1 + ridge * (0.07 - y * 0.1);
+    pos.setXYZ(i, x * width + 0.09 * (1 - 4 * y * y), y, z * width);
+    const light = 1.06 + ridge * 0.21 + y * 0.24;
+    colors.set([light, light, light * 0.96], i * 3);
+  }
+  geo.setAttribute("color", new BufferAttribute(colors, 3));
+  return markSharedGeometry(geo);
+}
+
 let unitGeometries: Readonly<Record<UnitGeometryKey, BufferGeometry>> | null = null;
 let unitGeoRefCount = 0;
 
@@ -251,6 +312,10 @@ export function getUnitGeometries(): Readonly<Record<UnitGeometryKey, BufferGeom
     box,
     cylinder,
     cylinderTapered,
+    treeBough: createTreeBough(),
+    leafCrown: createLeafCrown(false),
+    pineSkirt: createLeafCrown(true),
+    bushBloom: createBushBloom(),
     cone,
     sphere,
     dodecaSmooth,

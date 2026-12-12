@@ -620,7 +620,10 @@ export function createMeadowScene(
     bumpScale: 0.085,
     roughness: 0.92,
   }));
+  const matTreeBark = ownMat(matBark.clone());
+  matTreeBark.vertexColors = true;
   const matBarkBirch = ownMat(new MeshStandardMaterial({
+    vertexColors: true,
     color: 0xdcd4c6,
     map: textures.barkMap,
     bumpMap: textures.barkBump,
@@ -890,6 +893,11 @@ mat3 twNormalMat3(mat3 m) {
         `,
       );
   };
+  // 수관의 잎 골 음영만 추가하고 공용 잎 재질과 풍향·계절 셰이더는 그대로 쓴다.
+  const matCrown = ownMat(matFoliageBase.clone());
+  matCrown.vertexColors = true;
+  matCrown.customProgramCacheKey = matFoliageBase.customProgramCacheKey;
+  matCrown.onBeforeCompile = matFoliageBase.onBeforeCompile;
   const matBlossomBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.78,
@@ -2950,10 +2958,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   // 살아있는 초원 생태계 4: 하늘 지브리 하얀 철새 떼 (8마리, 유기적 리사주/S곡선 선회, 0-GC)
   const skyBirdsGroup = new Group();
   root.add(skyBirdsGroup);
-  const birdBodyGeo = markSharedGeometry(new ConeGeometry(0.11, 0.68, 5));
+  // 가슴에서 꼬리까지 가늘어지는 몸통, 위로 살짝 꺾인 후퇴익. 날갯짓 축은 어깨에 둔다.
+  const birdBodyGeo = markSharedGeometry(new SphereGeometry(1, 6, 2));
+  birdBodyGeo.scale(0.108, 0.34, 0.096);
   birdBodyGeo.rotateX(Math.PI * 0.5);
   const birdWingGeo = markSharedGeometry(new BoxGeometry(0.62, 0.028, 0.24));
   birdWingGeo.translate(0.31, 0, 0);
+  const wingPos = birdWingGeo.getAttribute("position");
+  for (let i = 0; i < wingPos.count; i++) {
+    if (wingPos.getX(i) > 0.3) {
+      wingPos.setXYZ(i, 0.64, wingPos.getY(i) + 0.09, wingPos.getZ(i) * 0.26 - 0.17);
+    }
+  }
+  birdWingGeo.computeVertexNormals();
   const matSkyBird = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xe2e8f0,
@@ -3448,12 +3465,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const pR = 0.115;
     for (let i = 0; i < petals; i += 1) {
       const a = (i / petals) * Math.PI * 2;
-      const aL = a - 0.38;
-      const aR = a + 0.38;
+      const aL = a - 0.47;
+      const aR = a + 0.47;
+      const tip = pR * (1 + 0.14 * Math.sin(2 * a));
       pushTri(
         0, 0.238, 0,
-        Math.cos(aL) * pR, 0.246, Math.sin(aL) * pR,
-        Math.cos(aR) * pR, 0.246, Math.sin(aR) * pR,
+        Math.cos(aR) * tip, 0.268 + 0.014 * Math.cos(a), Math.sin(aR) * tip,
+        Math.cos(aL) * tip, 0.257, Math.sin(aL) * tip,
         1,
       );
     }
@@ -3463,8 +3481,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const a1 = ((i + 1) / 5) * Math.PI * 2;
       pushTri(
         0, 0.258, 0,
-        Math.cos(a0) * cR, 0.252, Math.sin(a0) * cR,
         Math.cos(a1) * cR, 0.252, Math.sin(a1) * cR,
+        Math.cos(a0) * cR, 0.252, Math.sin(a0) * cR,
         2,
       );
     }
@@ -3604,9 +3622,9 @@ out vec4 fragColor;
 void main() {
   if (vNearFade <= 0.004 || uOpacity <= 0.004) discard;
   float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-  float coreSoft = pow(clamp(ndv, 0.0, 1.0), 0.95);
-  vec3 col = mix(vec3(0.93, 0.98, 0.48), vec3(1.0, 0.99, 0.80), coreSoft * 0.35);
-  float alpha = clamp(uOpacity * vNearFade * (0.28 + coreSoft * 0.72), 0.0, 0.92);
+  float coreSoft = smoothstep(0.22, 0.96, ndv);
+  vec3 col = mix(vec3(0.66, 0.94, 0.29), vec3(1.0, 0.97, 0.66), coreSoft);
+  float alpha = clamp(uOpacity * vNearFade * (0.08 + coreSoft * 0.92), 0.0, 0.96);
   if (alpha < 0.006) discard;
   fragColor = vec4(col, alpha);
 ${GLSL3_TONEMAP_AND_COLORSPACE}
@@ -4303,7 +4321,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const c = Math.cos(a);
           const s = Math.sin(a);
           const lobe = 1.0 + 0.10 * Math.sin(a * 3.0 + ox * 4.0) + 0.06 * Math.cos(a * 5.0 - oz * 3.0);
-          positions.push(ox + c * r * lobe, y, oz + s * r * lobe);
+          const fringe = (1 - t) * Math.cos(3 * a + baseY * 4);
+          positions.push(ox + c * r * lobe + t * 0.12, y - fringe * 0.14, oz + s * r * lobe);
           const ny = 0.28 + t * 0.70;
           const nr = Math.max(0.18, 1.0 - t * 0.68);
           const nLen = Math.hypot(nr, ny);
@@ -4323,8 +4342,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     // 부드러운 다층 유기 수관 클러스터 (원경 경량 3단 · 1 draw call)
     pushRoundedCluster(0.0, 0.0, 0.0, 1.56, 1.14, 6);
-    pushRoundedCluster(0.24, -0.14, 0.66, 2.04, 0.90, 6);
-    pushRoundedCluster(-0.14, 0.14, 1.24, 2.52, 0.72, 6);
+    pushRoundedCluster(0.39, -0.18, 0.61, 1.92, 0.91, 6);
+    pushRoundedCluster(-0.24, 0.16, 1.08, 2.52, 0.69, 6);
 
     const geo = new BufferGeometry();
     geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
@@ -5325,7 +5344,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const [bx, by, bz, radius, tiltRad, azim] = blooms[bi]!;
       const hex = palette[bi % palette.length]!;
       tmpPetal.setHex(hex);
-      tmpThroat.copy(tmpPetal).lerp(tmpCenter, 0.28);
+      tmpThroat.copy(tmpPetal).lerp(tmpCenter, 0.52);
 
       tiltDir.set(Math.cos(azim) * Math.sin(tiltRad), Math.cos(tiltRad), Math.sin(azim) * Math.sin(tiltRad)).normalize();
       qRot.setFromUnitVectors(upVec, tiltDir);
@@ -5334,8 +5353,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         return [bx + vTmp.x, by + vTmp.y, bz + vTmp.z];
       };
 
-      const petals = 5;
+      const petals = isSakura ? 5 : 4 + bi % 3;
       const spin = bi * 0.68;
+      const width = radius * (0.34 * 5 / petals);
+      const lip = radius * (0.28 + 0.14 * Math.sin(spin * 2));
       // 1) 중심 수술 돔
       const cTop = pushVert(...toW(0, radius * 0.34, 0), tmpCenter);
       const cRing: number[] = [];
@@ -5356,10 +5377,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const px = -sa;
         const pz = ca;
         const base = pushVert(...toW(ca * radius * 0.18, radius * 0.06, sa * radius * 0.18), tmpThroat);
-        const midL = pushVert(...toW(ca * radius * 0.64 + px * radius * 0.34, radius * 0.24, sa * radius * 0.64 + pz * radius * 0.34), tmpPetal);
-        const midR = pushVert(...toW(ca * radius * 0.64 - px * radius * 0.34, radius * 0.24, sa * radius * 0.64 - pz * radius * 0.34), tmpPetal);
-        const tipL = pushVert(...toW(ca * radius * 0.96 + px * radius * 0.19, radius * 0.29, sa * radius * 0.96 + pz * radius * 0.19), tmpPetal);
-        const tipR = pushVert(...toW(ca * radius * 0.96 - px * radius * 0.19, radius * 0.29, sa * radius * 0.96 - pz * radius * 0.19), tmpPetal);
+        const midL = pushVert(...toW(ca * radius * 0.64 + px * width, radius * 0.24, sa * radius * 0.64 + pz * width), tmpPetal);
+        const midR = pushVert(...toW(ca * radius * 0.64 - px * width, radius * 0.24, sa * radius * 0.64 - pz * width), tmpPetal);
+        const tipL = pushVert(...toW(ca * radius * 0.96 + px * width * 0.60, lip, sa * radius * 0.96 + pz * width * 0.60), tmpPetal);
+        const tipR = pushVert(...toW(ca * radius * 0.96 - px * width * 0.60, lip, sa * radius * 0.96 - pz * width * 0.60), tmpPetal);
         indices.push(
           base, midL, midR,
           midL, tipL, tipR,
@@ -5424,13 +5445,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const crownTiltX = (hash2(tx * 0.73, tz * 1.13) - 0.5) * 0.08;
     const crownTiltZ = (hash2(tz * 0.89, tx * 1.41) - 0.5) * 0.08;
 
+    // 위치 시드로 생장 방향과 수관 폭을 따로 정해 같은 숲 안에서도 윤곽이 겹치지 않게 한다.
+    const lean = crownTiltZ * 4.5;
+    const fullness = 0.91 + 0.18 * hash2(tz + 4.1, tx - 8.8);
     // 176m 확장 초원 전 수종을 하나의 은은한 동화풍 회화 질감(부드러운 다층 수관·자연 수피·야간 감광)으로 통일
     b.withFrame(tx, gy, tz, rotY, scale, () => {
       if (kind === "pine" || kind === "snow-pine") {
         const isSnowPine = kind === "snow-pine";
         // 뿌리 플레어 + 자연 테이퍼링 수피 기둥
-        b.addCylinder(matBark, [0, 0.18, 0], [0.56, 0.42, 0.56], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(matBark, [0, 0.92, 0], [0.36, 1.72, 0.36], [crownTiltX * 0.5, 0, crownTiltZ * 0.5], { tapered: true, castShadow: true, receiveShadow: true });
+        b.add("treeBough", matTreeBark, [0, 0.18, 0], [0.56, 0.42, 0.56], undefined, { castShadow: true, receiveShadow: true });
+        b.add("treeBough", matTreeBark, [0, 0.92, 0], [0.36, 1.72, 0.36], [crownTiltX * 0.5, 0, crownTiltZ * 0.5], { castShadow: true, receiveShadow: true });
 
         // 단색 원뿔 대신 다층 유기적 잎 클러스터로 겹쳐 쌓은 부드러운 침엽 수관 (삼각형·그림자 예산 절제)
         const basePal = isSnowPine
@@ -5448,27 +5472,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         ];
         for (let ci = 0; ci < pineClusters.length; ci += 1) {
           const [px, py, pz, sx, sy, sz, palIdx, castS] = pineClusters[ci]!;
-          b.addDodeca(
-            matFoliageBase,
-            [px, py, pz],
-            [sx, sy, sz],
-            [px * 0.25, ci * 0.85, pz * 0.25],
+          b.add("pineSkirt", matCrown,
+            [px + lean * ci * 0.25, py, pz],
+            [sx * fullness, sy * 1.23, sz],
+            [px * 0.25, ci * 0.85 + toneSeed, pz * 0.25 - lean * 0.5],
             { color: basePal[palIdx]!, castShadow: castS, receiveShadow: true },
           );
           if (isSnowPine && (ci === 0 || ci === 2 || ci === 4)) {
             b.addDodeca(
               matSnowCap,
-              [px, py + sy * 0.34, pz],
-              [sx * 0.72, sy * 0.34, sz * 0.72],
-              [0, ci * 0.7, 0],
+              [px + lean * ci * 0.25, py + sy * 0.32, pz],
+              [sx * fullness * 0.58, sy * 0.47, sz * 0.58],
+              [px * 0.25, ci * 0.7, pz * 0.25 - lean * 0.5],
               { flat: true, receiveShadow: true },
             );
           }
         }
       } else if (kind === "cypress") {
         // 부드러운 화염형 다층 사이프러스 (경량 3단 클러스터)
-        b.addCylinder(matBark, [0, 0.18, 0], [0.42, 0.40, 0.42], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(matBark, [0, 0.72, 0], [0.26, 1.15, 0.26], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+        b.add("treeBough", matTreeBark, [0, 0.18, 0], [0.42, 0.40, 0.42], undefined, { castShadow: true, receiveShadow: true });
+        b.add("treeBough", matTreeBark, [0, 0.72, 0], [0.26, 1.15, 0.26], undefined, { castShadow: true, receiveShadow: true });
         const cPal = toneSeed > 0.5
           ? [0x35644a, 0x4c885f, 0x66a170] as const
           : [0x3b694c, 0x528d63, 0x6ea676] as const;
@@ -5478,7 +5501,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           [0.0, 3.30, 0.0, 0.62, 0.96, 2, false],
         ];
         for (const [px, py, pz, rXZ, rY, ci, castS] of stacks) {
-          b.addDodeca(matFoliageBase, [px, py, pz], [rXZ, rY, rXZ * 0.94], [px * 1.2, ci * 0.9, pz * 1.2], {
+          b.add("pineSkirt", matCrown, [px + lean * ci * 0.45, py, pz], [rXZ * fullness, rY * 1.26, rXZ * 0.94], [px * 1.2, ci * 0.9, pz * 1.2], {
             color: cPal[ci]!,
             castShadow: castS,
             receiveShadow: true,
@@ -5486,10 +5509,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
       } else if (kind === "willow") {
         // 시냇가 수양버들: 살짝 기울어진 수피 기둥 + 둥근 상단 수관 + 부드럽게 늘어진 버들잎 커튼
-        b.addCylinder(matBark, [0, 0.18, 0], [0.68, 0.42, 0.68], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(matBark, [0.06, 0.84, 0.02], [0.44, 1.56, 0.44], [0.06, 0, -0.09], { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(matBark, [0.36, 1.42, 0.10], [0.20, 0.88, 0.20], [0.08, 0, -0.58], { tapered: true });
-        b.addCylinder(matBark, [-0.28, 1.38, -0.14], [0.18, 0.82, 0.18], [-0.08, 0, 0.56], { tapered: true });
+        b.add("treeBough", matTreeBark, [0, 0.18, 0], [0.68, 0.42, 0.68], undefined, { castShadow: true, receiveShadow: true });
+        b.add("treeBough", matTreeBark, [0.06, 0.84, 0.02], [0.44, 1.56, 0.44], [0.06, 0, -0.09], { castShadow: true, receiveShadow: true });
+        b.add("treeBough", matTreeBark, [0.36, 1.42, 0.10], [0.20, 0.88, 0.20], [0.08, 0, -0.58]);
+        b.add("treeBough", matTreeBark, [-0.28, 1.38, -0.14], [0.18, 0.82, 0.18], [-0.08, 0, 0.56]);
 
         const topCrowns: readonly [number, number, number, number, number, number][] = [
           [0.08, 2.28, 0.02, 1.88, 1.12, 0x82b87a],
@@ -5497,7 +5520,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           [-0.46, 2.00, -0.26, 1.38, 0.92, 0x6ca468],
         ];
         for (const [px, py, pz, rXZ, rY, hex] of topCrowns) {
-          b.addDodeca(matFoliageBase, [px, py, pz], [rXZ, rY, rXZ * 0.96], [px, pz, 0], {
+          b.add("leafCrown", matCrown, [px, py, pz], [rXZ * fullness, rY, rXZ * 0.96], [px, pz, 0], {
             color: hex,
             castShadow: true,
             receiveShadow: true,
@@ -5508,11 +5531,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const ang = (di / 3) * Math.PI * 2 + 0.42;
           const dx = 0.08 + Math.cos(ang) * 0.86;
           const dz = 0.02 + Math.sin(ang) * 0.84;
-          const drapeH = 1.36 + (di % 2) * 0.16;
-          b.addDodeca(
-            matFoliageBase,
-            [dx, 1.46 - (di % 2) * 0.10, dz],
-            [0.68, drapeH, 0.64],
+          const drapeH = 1.35 + 0.46 * hash2(tx + di, tz);
+          b.add("leafCrown", matCrown,
+            [dx, 2.18 - drapeH * 0.5, dz],
+            [0.58 * fullness, drapeH, 0.52],
             [Math.sin(ang) * 0.12, ang, -Math.cos(ang) * 0.12],
             { color: di % 2 === 0 ? 0x6ba56a : 0x7cb476, receiveShadow: true },
           );
@@ -5522,16 +5544,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const isBirch = kind === "birch";
         const isBlossom = kind === "blossom";
         const isAutumn = kind === "autumn";
-        const trunkMat = isBirch ? matBarkBirch : matBark;
+        const trunkMat = isBirch ? matBarkBirch : matTreeBark;
 
         const trunkW = isBirch ? 0.34 : 0.48;
         const rootW = isBirch ? 0.50 : 0.72;
         const trunkH = isBirch ? 1.66 : 1.48;
-        b.addCylinder(trunkMat, [0, 0.18, 0], [rootW, 0.42, rootW], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(trunkMat, [0, trunkH * 0.52, 0], [trunkW, trunkH, trunkW], [crownTiltX, 0, crownTiltZ], { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(trunkMat, [0.26, trunkH * 0.82, 0.08], [trunkW * 0.38, 0.78, trunkW * 0.38], [0.06, 0, -0.66], { tapered: true });
-        b.addCylinder(trunkMat, [-0.24, trunkH * 0.78, -0.10], [trunkW * 0.36, 0.72, trunkW * 0.36], [-0.08, 0, 0.62], { tapered: true });
-        b.addCylinder(trunkMat, [0.04, trunkH * 0.80, -0.22], [trunkW * 0.32, 0.64, trunkW * 0.32], [-0.58, 0, 0.08], { tapered: true });
+        b.add("treeBough", trunkMat, [0, 0.18, 0], [rootW, 0.42, rootW], undefined, { castShadow: true, receiveShadow: true });
+        b.add("treeBough", trunkMat, [0, trunkH * 0.52, 0], [trunkW, trunkH, trunkW], [crownTiltX, 0, crownTiltZ], { castShadow: true, receiveShadow: true });
+        b.add("treeBough", trunkMat, [0.30, trunkH * 0.84, 0.11], [trunkW * 0.38, 0.98, trunkW * 0.38], [0.22, 0, -0.72 + lean * 0.5]);
+        b.add("treeBough", trunkMat, [-0.27, trunkH * 0.81, -0.13], [trunkW * 0.36, 0.93, trunkW * 0.36], [-0.26, 0, 0.63 + lean * 0.5]);
+        b.add("treeBough", trunkMat, [0.04, trunkH * 0.80, -0.22], [trunkW * 0.32, 0.64, trunkW * 0.32], [-0.58, 0, 0.08]);
 
         // 은은한 회화 3단 수관 톤 (하단 깊은 음영 → 중간 본색 → 상단 햇살 하이라이트)
         let baseHex: number;
@@ -5556,23 +5578,22 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           topHex = toneSeed > 0.5 ? 0x77ba6c : 0x80c072;
         }
 
-        const squashY = isBlossom ? 0.66 : isBirch ? 0.88 : 0.78;
-        const spreadXZ = isBlossom ? 1.14 : isBirch ? 0.90 : 1.04;
+        const squashY = (isBlossom ? 0.58 : isBirch ? 1.02 : isAutumn ? 0.82 : 0.74) / fullness;
+        const spreadXZ = (isBlossom ? 1.12 : isBirch ? 0.76 : isAutumn ? 0.96 : 1.02) * fullness;
         const crownLift = isBirch ? 0.20 : 0.0;
 
         // 4개 비대칭 겹침 유기 클러스터로 풍성하고 부드러운 동화풍 다층 수관 구성 (삼각형·그림자 패스 경량화)
         const puffs: readonly [number, number, number, number, number, boolean][] = [
-          [0.0, 2.24 + crownLift, 0.0, 1.86, topHex, true],
-          [0.60 * spreadXZ, 1.76 + crownLift, 0.24 * spreadXZ, 1.48, midHex, true],
-          [-0.56 * spreadXZ, 1.80 + crownLift, -0.28 * spreadXZ, 1.46, midHex, false],
-          [-0.08 * spreadXZ, 1.66 + crownLift, 0.48 * spreadXZ, 1.40, baseHex, false],
+          [lean, 2.36 + crownLift + (toneSeed - 0.5) * 0.28, 0.0, 1.78, topHex, true],
+          [0.67 * spreadXZ, 1.82 + crownLift - lean, 0.24 * spreadXZ, 1.42, midHex, true],
+          [-0.61 * spreadXZ, 1.91 + crownLift + lean, -0.29 * spreadXZ, 1.52, midHex, false],
+          [-0.14 * spreadXZ, 1.71 + crownLift, 0.56 * spreadXZ, 1.32, baseHex, false],
         ];
         for (const [px, py, pz, diam, hex, castS] of puffs) {
-          b.addDodeca(
-            matFoliageBase,
+          b.add("leafCrown", matCrown,
             [px, py, pz],
             [diam * 1.12 * spreadXZ, diam * squashY, diam * 1.06 * spreadXZ],
-            [px * 1.1, pz * 1.5, py * 0.45],
+            [pz * 0.42, pz * 1.5 + toneSeed * 2, px * 0.27 + lean],
             { color: hex, castShadow: castS, receiveShadow: true },
           );
         }
@@ -5592,39 +5613,55 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
   }
 
-  function addBushAndRockCluster(b: InstancedBucketBuilder, bx: number, bz: number, scale = 1.0): void {
-    const gy = getTerrainBaseHeight(bx, bz);
-    if (gy < 0.05) return;
+  // 덤불 곁 자연석은 석조물의 줄눈 대신 잔이끼 결을 입힌다. 적설 처리는 기존 돌과 같다.
+  const matGladeRock = ownMat(matStone.clone());
+  matGladeRock.map = textures.foliageMap;
+  matGladeRock.bumpMap = textures.foliageBump;
+  matGladeRock.bumpScale = 0.035;
+  matGladeRock.customProgramCacheKey = matStone.customProgramCacheKey;
+  matGladeRock.onBeforeCompile = matStone.onBeforeCompile;
+
+  function addBushFrame(b: InstancedBucketBuilder, bx: number, gy: number, bz: number, scale: number): void {
     const rotY = hash2(bx, bz) * Math.PI * 2;
     const seed = hash2(bx * 2.13, bz * 1.79);
+    const rise = (seed - 0.5) * 0.16;
     // 연두색 고무 덩어리 + 원색 사탕 구슬 제거 → 부드러운 다층 잎 덤불 + 표면에 또렷이 핀 파스텔 꽃송이(야간 감광 연동)
     b.withFrame(bx, gy, bz, rotY, scale, () => {
-      b.addDodeca(matFoliageBase, [0.0, 0.25, 0.0], [0.98, 0.54, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
-      b.addDodeca(matFoliageBase, [0.34, 0.22, 0.16], [0.70, 0.46, 0.66], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
-      b.addDodeca(matFoliageBase, [-0.26, 0.20, -0.20], [0.64, 0.44, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
+      b.add("leafCrown", matCrown, [0.0, 0.27 + rise * 0.5, 0.0], [0.98, 0.58 + rise, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
+      b.add("leafCrown", matCrown, [0.34, 0.23 - rise * 0.5, 0.16], [0.74, 0.50 - rise, 0.62], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
+      b.add("leafCrown", matCrown, [-0.26, 0.21, -0.20], [0.64 + rise, 0.48, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
 
       // 잎 돔 상단·측면 표면에 은은하고 또렷이 핀 파스텔 꽃송이 5송이 (낮 가시성 확보 · 야간 감광 연동)
       const blossomPts: readonly [number, number, number, number][] = [
-        [0.06, 0.54, 0.08, 0.19],
-        [0.42, 0.46, 0.22, 0.18],
+        [0.06, 0.55 + rise, 0.08, 0.22],
+        [0.42, 0.47 - rise, 0.22, 0.20],
         [-0.26, 0.44, -0.18, 0.17],
-        [-0.14, 0.47, 0.34, 0.17],
-        [0.24, 0.44, -0.26, 0.16],
+        [-0.14, 0.46 + rise * 0.65, 0.32, 0.17],
+        [0.24, 0.45 + rise * 0.65, -0.26, 0.16],
       ];
       for (let bi = 0; bi < blossomPts.length; bi += 1) {
         const [fx, fy, fz, bs] = blossomPts[bi]!;
         const colHex = PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!;
-        b.addDodeca(matBlossomBase, [fx, fy, fz], [bs * 1.18, bs * 0.78, bs * 1.14], [bi * 0.8, bi * 1.4, 0], {
+        b.add("bushBloom", matBlossomBase, [fx, fy, fz], [bs * 1.24, bs * 0.66, bs * 1.24], [fz * 1.6, bi + seed, -fx * 1.4], {
           color: colHex,
-          flat: true,
           receiveShadow: true,
         });
       }
 
       // 풍화 이끼 강돌 악센트
-      b.addDodeca(matStone, [-0.42, 0.13, 0.20], [0.68, 0.38, 0.52], [0.22, 0.8, 0.14], { flat: true, receiveShadow: true });
-      b.addDodeca(matStoneDark, [-0.60, 0.07, 0.34], [0.32, 0.18, 0.26], [0.1, 1.4, 0.08], { flat: true });
+      b.addDodeca(matGladeRock, [-0.42, 0.13, 0.20], [0.68 + rise, 0.38 - rise, 0.52], [0.22, 0.8 + seed, 0.14], {
+        flat: true, receiveShadow: true, color: seed > 0.5 ? 0xe2eab8 : 0xffedd7,
+      });
+      b.addDodeca(matGladeRock, [-0.60, 0.07, 0.34], [0.32, 0.18 + rise * 0.6, 0.26], [0.1, 1.4 - seed, 0.08], {
+        flat: true, receiveShadow: true, color: 0xbfc9c1,
+      });
     });
+  }
+
+  function addBushAndRockCluster(b: InstancedBucketBuilder, bx: number, bz: number, scale = 1.0): void {
+    const gy = getTerrainBaseHeight(bx, bz);
+    if (gy < 0.05) return;
+    addBushFrame(b, bx, gy, bz, scale);
     addContactShadow(b, bx, bz, 0.88 * scale, 0.78 * scale);
     addGrassClearZone(bx, bz, 0.96 * scale);
   }
@@ -8784,31 +8821,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const bScale = 0.95;
       const bgy = getTerrainBaseHeight(bx, bz);
       if (bgy >= 0.05) {
-        const rotY = hash2(bx, bz) * Math.PI * 2;
-        const seed = hash2(bx * 2.13, bz * 1.79);
-        b.withFrame(bx, bgy, bz, rotY, bScale, () => {
-          b.addDodeca(matFoliageBase, [0.0, 0.25, 0.0], [0.98, 0.54, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
-          b.addDodeca(matFoliageBase, [0.34, 0.22, 0.16], [0.70, 0.46, 0.66], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
-          b.addDodeca(matFoliageBase, [-0.26, 0.20, -0.20], [0.64, 0.44, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
-          const blossomPts: readonly [number, number, number, number][] = [
-            [0.06, 0.54, 0.08, 0.19],
-            [0.42, 0.46, 0.22, 0.18],
-            [-0.26, 0.44, -0.18, 0.17],
-            [-0.14, 0.47, 0.34, 0.17],
-            [0.24, 0.44, -0.26, 0.16],
-          ];
-          for (let bi = 0; bi < blossomPts.length; bi += 1) {
-            const [pfx, pfy, pfz, bs] = blossomPts[bi]!;
-            const colHex = PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!;
-            b.addDodeca(matBlossomBase, [pfx, pfy, pfz], [bs * 1.18, bs * 0.78, bs * 1.14], [bi * 0.8, bi * 1.4, 0], {
-              color: colHex,
-              flat: true,
-              receiveShadow: true,
-            });
-          }
-          b.addDodeca(matStone, [-0.42, 0.13, 0.20], [0.68, 0.38, 0.52], [0.22, 0.8, 0.14], { flat: true, receiveShadow: true });
-          b.addDodeca(matStoneDark, [-0.60, 0.07, 0.34], [0.32, 0.18, 0.26], [0.1, 1.4, 0.08], { flat: true });
-        });
+        addBushFrame(b, bx, bgy, bz, bScale);
         addContactShadow(b, bx, bz, 0.88 * bScale, 0.78 * bScale);
         addLocalClear(bx, bz, 0.96 * bScale);
       }
@@ -11870,8 +11883,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const cur = flowerChunkCounts[cIdx]!;
       if (cur >= MAX_FLOWERS_PER_CHUNK) return false;
       dummy.position.set(fx, fy - 0.02, fz);
-      dummy.rotation.set(0, hash2(fx, fz) * Math.PI * 2, 0);
-      dummy.scale.setScalar(sc);
+      const lean = hash2(fz * 2.7, fx) - 0.5;
+      dummy.rotation.set(lean * 0.52, hash2(fx, fz) * Math.PI * 2, lean * 0.36);
+      dummy.scale.set(sc, sc * (1.05 + lean * 0.4), sc);
       dummy.updateMatrix();
       const fChunk = flowerChunks[cIdx]!;
       fChunk.setMatrixAt(cur, dummy.matrix);
