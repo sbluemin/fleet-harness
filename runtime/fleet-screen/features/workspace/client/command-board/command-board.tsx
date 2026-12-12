@@ -69,10 +69,13 @@ import {
   toggleCommandBoardLaneCollapsed,
   useCommandBoardState,
 } from "./command-board-store.js";
+import { CommandBoardGlyph } from "../components/command-board-glyph.js";
 import "./command-board.css";
 
-export const CommandBoardGlyph = ({ size = 15 }: { readonly size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+export { CommandBoardGlyph };
+
+const BoardColumnsGlyph = () => (
+  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="2" y="2.5" width="3.2" height="11" rx="1" />
     <rect x="6.4" y="2.5" width="3.2" height="7.5" rx="1" />
     <rect x="10.8" y="2.5" width="3.2" height="9.2" rx="1" />
@@ -2000,7 +2003,7 @@ export function CommandBoardStage() {
                     aria-pressed={store.viewMode === "unified"}
                     onClick={() => setCommandBoardViewMode("unified")}
                   >
-                    <CommandBoardGlyph size={13} />
+                    <BoardColumnsGlyph />
                     <span>{t("commandBoard.view.unified")}</span>
                   </button>
                   <button

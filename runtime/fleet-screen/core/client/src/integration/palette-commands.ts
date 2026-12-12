@@ -54,6 +54,7 @@ export const PALETTE_COMMAND_GROUPS: readonly PaletteCommandGroup[] = ["current-
 export type PaletteGlyphId =
   | "theater" | "theater-add" | "taskforce-new"
   | "objective-open" | "objective-resume" | "objective-archive" | "objective-rename" | "objective-group"
+  | "console-flow"
   | "view-status-axis"
   | "rail-entry" | "console-rail" | "console-band" | "console-theme" | "console-settings" | "console-shortcuts" | "console-whats-new" | "console-commissioning" | "console-undo" | "console-the-world";
 
@@ -166,7 +167,7 @@ export function buildPaletteCommands(
     const undoKey = options.undoKind === "deletion" ? "palette.undoClose" : "palette.undoArchive";
     push({ commandId: "undo-close", label: t(undoKey), aliasLabel: alias(undoKey), action: { kind: "undo-close" }, group: "console", glyph: "console-undo", shortcut: "console.undo-close" });
   }
-  if (isCommandBoardEnabled()) push({ commandId: "open-command-board", label: t("palette.openCommandBoard"), aliasLabel: alias("palette.openCommandBoard"), action: { kind: "open-command-board" }, group: "console", glyph: "view-status-axis", shortcut: "console.command-board" });
+  if (isCommandBoardEnabled()) push({ commandId: "open-command-board", label: t("palette.openCommandBoard"), aliasLabel: alias("palette.openCommandBoard"), action: { kind: "open-command-board" }, group: "console", glyph: "console-flow", shortcut: "console.command-board" });
   const theWorldEnabled = options?.theWorldEnabled ?? (getGlobalSettingsStoreState().state?.experiments.theWorld === true);
   if (theWorldEnabled) {
     push({
