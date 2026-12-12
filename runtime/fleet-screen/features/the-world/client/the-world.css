@@ -13026,7 +13026,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-minimap-filter-btn.has-attention .the-world-minimap-filter-count {
-  color: var(--warn);
+  color: var(--warn-ink);
 }
 
 .the-world-minimap-filter-count {
@@ -13037,6 +13037,7 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-minimap-shared-picker-wrap {
   position: relative;
+  margin-inline-start: auto;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -13107,7 +13108,7 @@ html[data-window-drag="true"] .the-world-root :is(
   width: 264px;
   max-width: calc(100vw - 48px);
   border-radius: var(--world-radius-sheet);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 34%, oklch(100% 0 none / 18%));
+  border: 1px solid var(--world-glass-chip-active-border);
   background: oklch(14% 0.018 252 / 96%);
   backdrop-filter: var(--world-glass-blur-chrome);
   -webkit-backdrop-filter: var(--world-glass-blur-chrome);
@@ -17467,8 +17468,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink-strong);
 }
 
+.the-world-root:is([data-sky-phase="sunset"], [data-sky-phase="night"]) .the-world-minimap-picker-cutout {
+  fill-opacity: 0.8;
+}
+
 .the-world-root .the-world-minimap-shared-popover {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 34%, var(--world-hud-border));
   background: var(--world-read-glass-strong);
   box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
 }
@@ -25560,7 +25564,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--world-ink-amber);
+  background: var(--world-hud-ink-strong);
 }
 
 .the-world-root .the-world-minimap-shared-links-row {
@@ -25595,8 +25599,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-minimap-shared-links-switch.is-active {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-hud-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-card));
+  border-color: var(--world-glass-chip-active-border);
+  background: var(--world-glass-chip-active-bg);
   color: var(--world-hud-ink-strong);
 }
 
@@ -25624,8 +25628,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-minimap-shared-links-switch.is-active .the-world-minimap-shared-links-pill {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, transparent);
-  background: color-mix(in oklab, var(--world-ink-amber) 34%, transparent);
+  border-color: var(--world-glass-chip-active-border);
+  background: color-mix(in oklab, var(--world-hud-ink-strong) 34%, transparent);
 }
 
 .the-world-root .the-world-minimap-shared-links-switch.is-active .the-world-minimap-shared-links-pill::after {
