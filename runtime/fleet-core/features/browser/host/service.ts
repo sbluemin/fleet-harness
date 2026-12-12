@@ -147,20 +147,41 @@ export class BrowserPolicyError extends Error {
   constructor(readonly code: string, message: string, readonly detail: Record<string, unknown> = {}) { super(message); this.name = "BrowserPolicyError"; }
 }
 
-/** 값이 있는 지정 방식. 검증기와 거부 문구가 같은 셈을 쓰도록 여기 한곳에 둔다. */
+function normalizeCellText(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function rowCellsProblems(cells: unknown): string[] {
+  if (!Array.isArray(cells) || cells.length < 1 || cells.length > 10 || cells.some(cell => typeof cell !== "string" || !cell.trim())) {
+    return ["cells must contain 1 to 10 non-empty strings"];
+  }
+  return new Set(cells.map(normalizeCellText)).size === cells.length ? [] : ["duplicate cells"];
+}
+
 function targetModes(target: BrowserTarget): string[] {
   const modes: string[] = [];
   if (target.ref) modes.push("ref");
   if (target.selector) modes.push("selector");
-  if (target.role || target.name !== undefined) modes.push("role/name");
+  if (target.cells !== undefined) {
+    modes.push("row/cells");
+    if ((target.role && target.role !== "row") || target.name !== undefined) modes.push("role/name");
+  } else if (target.role || target.name !== undefined) {
+    modes.push("role/name");
+  }
   return modes;
 }
 
 /**
  * 스키마와 같은 모양 규칙: 방식은 하나, ref 에는 within 이 없고, within 자리(scope)는 제 within 을 갖지 못한다.
+ * within 자리의 행 셀 매칭(`{ role: "row", cells: [...] }`)은 1~10개의 비어 있지 않은 고유 셀 텍스트만 허용한다.
  * browser_batch 는 스키마 검증을 거치지 않고 도구를 부르므로 서비스가 같은 규칙을 한 번 더 지킨다.
  */
 function targetShapeValid(target: BrowserTarget, scope: boolean): boolean {
+  if (target.cells !== undefined) {
+    if (!scope || target.role !== "row") return false;
+    if (target.ref !== undefined || target.selector !== undefined || target.name !== undefined || target.exact !== undefined || target.within !== undefined) return false;
+    return rowCellsProblems(target.cells).length === 0;
+  }
   if (targetModes(target).length !== 1) return false;
   if (target.within === undefined) return true;
   return !scope && !target.ref && targetShapeValid(target.within, true);
@@ -176,7 +197,18 @@ function targetProblems(target: unknown, scope: boolean): string[] {
   if (record.exact !== undefined && !modes.includes("role/name")) problems.push("exact without role/name");
   for (const key of ["ref", "selector", "role", "name"]) if (record[key] !== undefined && typeof record[key] !== "string") problems.push(`${key} must be a string`);
   if (record.exact !== undefined && typeof record.exact !== "boolean") problems.push("exact must be a boolean");
-  const allowed = scope ? ["ref", "selector", "role", "name", "exact"] : ["ref", "selector", "role", "name", "exact", "within"];
+  if (record.cells !== undefined) {
+    if (!scope) {
+      problems.push("cells is only allowed inside within");
+    } else {
+      if (record.role !== "row") problems.push('cells requires role: "row"');
+      if (modes.length === 1 && (record.ref !== undefined || record.selector !== undefined || record.name !== undefined)) {
+        problems.push("cells cannot be combined with ref, selector, or name");
+      }
+      problems.push(...rowCellsProblems(record.cells));
+    }
+  }
+  const allowed = scope ? ["ref", "selector", "role", "name", "exact", "cells"] : ["ref", "selector", "role", "name", "exact", "within", "cells"];
   const unknown = Object.keys(record).filter((key) => !allowed.includes(key));
   if (unknown.length) problems.push(`${scope && unknown.includes("within") ? "within cannot nest; " : ""}unknown ${unknown.join(", ")}`);
   if (!scope && record.within !== undefined) problems.push(...targetProblems(record.within, true).map((problem) => `within: ${problem}`));
@@ -189,7 +221,7 @@ function targetProblems(target: unknown, scope: boolean): string[] {
  */
 export function invalidTargetMessage(target: unknown, scope = false): string {
   const problems = targetProblems(target, scope);
-  return `Choose exactly one of ref, selector, or role/name; exact goes only with role/name${scope ? "; this within takes no within of its own" : "; within goes only with selector or role/name"}. ${problems.length ? problems.join("; ") : "got an invalid target"}.`;
+  return `Choose exactly one of ref, selector, or role/name${scope ? ' (or role: "row" with cells)' : ""}; exact goes only with role/name${scope ? "; this within takes no within of its own" : "; within goes only with selector or role/name"}. ${problems.length ? problems.join("; ") : "got an invalid target"}.`;
 }
 
 interface Tab {
@@ -3220,7 +3252,7 @@ export class BrowserService {
    * ref 클릭 — scrollIntoView → 기하 안정화 → 히트 테스트 → 실제 CDP 포인터.
    * stale / disabled / occluded 는 명확히 거절하고, 보낸 뒤에는 성공을 추정하지 않는다.
    */
-  async clickRef(objectiveId: string, ref: string, options: { button?: "left" | "right" | "middle"; clickCount?: number; signal?: AbortSignal } = {}, tabId?: string | null): Promise<BrowserClickDispatch> {
+  async clickRef(objectiveId: string, ref: string, options: { button?: "left" | "right" | "middle"; clickCount?: number; signal?: AbortSignal; verifyTarget?: BrowserTarget } = {}, tabId?: string | null): Promise<BrowserClickDispatch> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
@@ -3271,6 +3303,13 @@ export class BrowserService {
         ? await this.stableBoxCenter(client, tab, backendNodeId, signal)
         : null;
       this.throwIfAborted(signal);
+      if (options.verifyTarget) {
+        const freshRef = await this.resolveTargetRef(tab, client, options.verifyTarget);
+        this.throwIfAborted(signal);
+        if (tab.refs.get(freshRef) !== backendNodeId) {
+          throw new BrowserPolicyError("browser_ref_unknown", "Target changed before action dispatch; observe again and retry.", { ref });
+        }
+      }
       const probe = await client.send<{ result: { value?: { ok: boolean; reason?: string; x: number; y: number; disabled: boolean; hit: { tag: string; id: string | null; text: string; disabled: boolean; selector: string } | null } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
@@ -3939,7 +3978,14 @@ export class BrowserService {
     const op = this.objectiveRecord(objectiveId), tab = this.tab(op, tabId), client = await this.engineClient();
     // within 까지 여기서 한 번에 가린다 — 재귀 호출에서 거부하면 문구가 within 자리를 대상 자리로 잘못 부른다.
     if (!targetShapeValid(target, false)) throw new BrowserPolicyError("browser_target_invalid", invalidTargetMessage(target));
-    const scopeRef = target.within ? await this.targetRef(objectiveId, target.within, tabId) : null;
+    return this.resolveTargetRef(tab, client, target);
+  }
+
+  private async resolveTargetRef(tab: Tab, client: CdpClient, target: BrowserTarget): Promise<string> {
+    if (target.cells !== undefined) {
+      return this.resolveRowByCells(client, tab, target.cells);
+    }
+    const scopeRef = target.within ? await this.resolveTargetRef(tab, client, target.within) : null;
     const scope = scopeRef ? await this.resolveRef(client, tab, scopeRef) : null;
     let nodes: number[] = [];
     if (target.ref) {
@@ -3953,7 +3999,7 @@ export class BrowserService {
         try { list = queryDeep(topDocOf(), sel); } catch { return { invalid: true }; }
         if (hasScope) {
           const scopeEl = this;
-          list = list.filter((el) => isWithinScope(el, scopeEl));
+          list = list.filter((el) => isWithinScope(el, scopeEl, ${!!target.within?.cells}));
         }
         const total = list.length;
         if (total === 0) return { total: 0, candidates: [] };
@@ -3994,7 +4040,7 @@ export class BrowserService {
         // 동일하게 보이는 후보가 상한 이하이고 문맥(region/row)으로 구별 가능해 보일 때만 단일 관찰 스냅샷의 동일 노드 핸들에서 요약과 backendNodeId를 함께 추출한다.
         if (totalMatches <= AMBIGUOUS_CANDIDATE_LIMIT && hasIdenticalCandidates(rawCandidates) && finalizeAmbiguousCandidates(rawCandidates, undefined, { totalMatches }).distinguishable) {
           const listFn = scope
-            ? `function(sel){ ${QUERY_DEEP_HELPER} const scopeEl = this; return queryDeep(topDocOf(), sel).filter((el) => isWithinScope(el, scopeEl)); }`
+            ? `function(sel){ ${QUERY_DEEP_HELPER} const scopeEl = this; return queryDeep(topDocOf(), sel).filter((el) => isWithinScope(el, scopeEl, ${!!target.within?.cells})); }`
             : `(() => { ${QUERY_DEEP_HELPER} return queryDeep(topDocOf(), ${JSON.stringify(target.selector)}); })()`;
           const listRes = scope
             ? await client.send<{ result: { objectId?: string } }>("Runtime.callFunctionOn", { objectId: scope.objectId, functionDeclaration: listFn, arguments: [{ value: target.selector }], returnByValue: false }, tab.sessionId).catch(() => null)
@@ -4056,7 +4102,7 @@ export class BrowserService {
       }
       // 정확히 1건 일치 — 단 1회만 DOM.describeNode를 호출한다.
       const singleExpr = scope
-        ? `function(sel){ ${QUERY_DEEP_HELPER} const scopeEl = this; for (const el of queryDeep(topDocOf(), sel)) { if (isWithinScope(el, scopeEl)) return el; } return null; }`
+        ? `function(sel){ ${QUERY_DEEP_HELPER} const scopeEl = this; for (const el of queryDeep(topDocOf(), sel)) { if (isWithinScope(el, scopeEl, ${!!target.within?.cells})) return el; } return null; }`
         : `(() => { ${QUERY_DEEP_HELPER} return queryDeep(topDocOf(), ${JSON.stringify(target.selector)})[0] || null; })()`;
       const singleRes = scope
         ? await client.send<{ result: { objectId?: string } }>("Runtime.callFunctionOn", { objectId: scope.objectId, functionDeclaration: singleExpr, arguments: [{ value: target.selector }], returnByValue: false }, tab.sessionId)
@@ -4070,7 +4116,27 @@ export class BrowserService {
       }
     } else {
       const tree = await this.collectFullAXTree(client, tab);
-      const matchedAx = tree.nodes.filter(node => !node.ignored && node.backendDOMNodeId !== undefined && (!target.role || node.role?.value === target.role) && (target.name === undefined || (target.exact !== false ? node.name?.value === target.name : (node.name?.value ?? "").includes(target.name))));
+      const scopeAx = scope && target.within?.cells ? tree.nodes.find((node) => node.backendDOMNodeId === scope.backendNodeId) : undefined;
+      let scopeSubtreeIds: Set<string> | null = null;
+      if (scopeAx) {
+        const byId = new Map(tree.nodes.map((node) => [node.nodeId, node]));
+        scopeSubtreeIds = new Set<string>();
+        const stack = [scopeAx.nodeId];
+        while (stack.length > 0) {
+          const curId = stack.pop()!;
+          if (scopeSubtreeIds.has(curId)) continue;
+          scopeSubtreeIds.add(curId);
+          const cur = byId.get(curId);
+          for (const childId of cur?.childIds ?? []) stack.push(childId);
+        }
+      }
+      const matchedAx = tree.nodes.filter(node =>
+        !node.ignored
+        && node.backendDOMNodeId !== undefined
+        && (!scopeSubtreeIds || scopeSubtreeIds.has(node.nodeId))
+        && (!target.role || node.role?.value === target.role)
+        && (target.name === undefined || (target.exact !== false ? node.name?.value === target.name : (node.name?.value ?? "").includes(target.name))),
+      );
       const axByBackend = new Map<number, AxNode>();
       for (const n of matchedAx) if (n.backendDOMNodeId !== undefined && !axByBackend.has(n.backendDOMNodeId)) axByBackend.set(n.backendDOMNodeId, n);
       nodes = [...axByBackend.keys()];
@@ -4080,17 +4146,7 @@ export class BrowserService {
           if (!resolved?.object?.objectId) return null;
           const inside = await client.send<{ result: { value?: boolean } }>("Runtime.callFunctionOn", {
             objectId: scope.objectId,
-            functionDeclaration: `function(node){
-              for (let n = node; n; ) {
-                if (n === this) return true;
-                if (n.parentNode) { n = n.parentNode; continue; }
-                if (n.host) { n = n.host; continue; }
-                let frameEl = null;
-                try { const win = n.defaultView || (n.ownerDocument && n.ownerDocument.defaultView); if (win && win !== window.top) frameEl = win.frameElement; } catch { frameEl = null; }
-                n = frameEl;
-              }
-              return false;
-            }`,
+            functionDeclaration: `function(node){ ${QUERY_DEEP_HELPER} return isWithinScope(node, this, ${!!target.within?.cells}); }`,
             arguments: [{ objectId: resolved.object.objectId }],
             returnByValue: true,
           }, tab.sessionId).catch(() => null);
@@ -4116,6 +4172,41 @@ export class BrowserService {
     const ref = target.ref ?? `ref_t${nodes[0]}`;
     this.rememberRef(tab, ref, nodes[0]!);
     return ref;
+  }
+
+  /** A1: 동일 행의 직속 셀 텍스트가 지정한 값과 모두 정확히 일치하는 유일한 행(`tr`, `[role="row"]`)을 단일 평가로 찾는다. */
+  private async resolveRowByCells(client: CdpClient, tab: Tab, rawCells: readonly string[]): Promise<string> {
+    const wantedCells = rawCells.map(normalizeCellText);
+    const expr = `(() => {
+      ${QUERY_DEEP_HELPER}
+      ${ROW_CELLS_HELPER}
+      const matched = matchingRowsForCells(${JSON.stringify(wantedCells)});
+      return matched.length === 1 ? matched[0] : matched.length;
+    })()`;
+    const evalRes = await client.send<{ result: { objectId?: string; value?: unknown }; exceptionDetails?: unknown }>(
+      "Runtime.evaluate",
+      { expression: expr, returnByValue: false },
+      tab.sessionId,
+    );
+    if (evalRes.exceptionDetails) {
+      throw new BrowserPolicyError("browser_target_missing", "No row matches the requested cells.");
+    }
+    const objectId = evalRes.result.objectId;
+    if (!objectId) {
+      const count = typeof evalRes.result.value === "number" ? evalRes.result.value : 0;
+      if (count > 1) {
+        throw new BrowserPolicyError("browser_target_ambiguous", "More than one row matches the requested cells; add more distinguishing cells.", { matches: count });
+      }
+      throw new BrowserPolicyError("browser_target_missing", "No row matches the requested cells.");
+    }
+    try {
+      const described = await client.send<{ node: { backendNodeId: number } }>("DOM.describeNode", { objectId }, tab.sessionId);
+      const ref = `ref_t${described.node.backendNodeId}`;
+      this.rememberRef(tab, ref, described.node.backendNodeId);
+      return ref;
+    } finally {
+      await client.send("Runtime.releaseObject", { objectId }, tab.sessionId).catch(() => undefined);
+    }
   }
 
   private async describeCandidates(client: CdpClient, tab: Tab, backendNodeIds: readonly number[], axByBackend: ReadonlyMap<number, AxNode>): Promise<(BrowserAmbiguousCandidate & { backendNodeId: number })[]> {
@@ -4172,6 +4263,80 @@ export class BrowserService {
     }` }, tab.sessionId);
     if (!result.result.value) throw new BrowserPolicyError("browser_ref_unknown", "Element state unavailable; observe again.");
     return result.result.value;
+  }
+
+  async formErrors(
+    objectiveId: string,
+    within: BrowserTarget | undefined,
+    tabId?: string | null,
+  ): Promise<{ errors: { label: string; reason: string }[]; truncated?: true }> {
+    const tab = this.tab(this.objectiveRecord(objectiveId), tabId);
+    const client = await this.engineClient();
+    const scopeRef = within ? await this.targetRef(objectiveId, within, tabId) : null;
+    const scope = scopeRef ? await this.resolveRef(client, tab, scopeRef) : null;
+    const limit = 20;
+    const reasons = ["valueMissing", "typeMismatch", "patternMismatch", "tooShort", "tooLong", "rangeUnderflow", "rangeOverflow", "stepMismatch", "badInput", "customError"];
+    // 표시 이름과 정해진 오류 유형만 페이지 밖으로 보낸다. 메시지·입력값이 라벨에 반복될 수도 있다.
+    const inspectFn = `function(hasScope){
+      ${QUERY_DEEP_HELPER}
+      if (hasScope && !this.isConnected) return null;
+      const reasons = ${JSON.stringify(reasons)};
+      const clean = value => String(value ?? '').replace(/\\s+/g, ' ').trim();
+      const ids = (el, attr) => clean(el.getAttribute(attr)).split(' ').filter(Boolean);
+      const labelOf = el => {
+        const excluded = new Set([...ids(el, 'aria-describedby'), ...ids(el, 'aria-errormessage')]);
+        const labelText = node => {
+          if (!node) return '';
+          if (node.nodeType === 3) return node.nodeValue;
+          if (node.nodeType !== 1 || excluded.has(node.id) || node.hidden || node.isContentEditable ||
+              node.getAttribute('aria-hidden') === 'true' || node.getAttribute('role') === 'alert' ||
+              /^(INPUT|TEXTAREA|SELECT|OPTION|BUTTON|SCRIPT|STYLE)$/.test(node.tagName)) return '';
+          const style = (node.ownerDocument?.defaultView || window).getComputedStyle(node);
+          if (style.display === 'none' || style.visibility === 'hidden') return '';
+          const parts = [];
+          for (let child = node.firstChild; child; child = child.nextSibling) parts.push(labelText(child));
+          return parts.join(' ');
+        };
+        const names = ids(el, 'aria-labelledby').map(id => labelText(el.getRootNode().getElementById(id)));
+        const labels = Array.from(el.labels || [], labelText);
+        const privateText = [el.isContentEditable ? el.textContent : el.value, el.validationMessage].map(clean).filter(Boolean);
+        for (const raw of [el.getAttribute('aria-label'), names.join(' '), labels.join(' '), el.getAttribute('placeholder'), el.getAttribute('name'), el.id]) {
+          const label = clean(raw);
+          if (label && !privateText.some(t => label.toLowerCase().includes(t.toLowerCase()))) return label.slice(0, 80);
+        }
+        return 'field';
+      };
+      const errors = [];
+      for (const el of queryDeep(topDocOf(), 'input, select, textarea, [aria-invalid]')) {
+        if (hasScope && !isWithinScope(el, this)) continue;
+        if (!el.isConnected || el.hidden || el.matches(':disabled') || el.closest('[hidden],[inert],[aria-disabled="true"]') ||
+            !el.checkVisibility({ visibilityProperty: true })) continue;
+        if (el.tagName === 'INPUT' && ['hidden','button','submit','reset','image'].includes(el.type)) continue;
+        const aria = clean(el.getAttribute('aria-invalid')).toLowerCase();
+        const reason = el.willValidate && el.validity && !el.validity.valid
+          ? reasons.find(key => el.validity[key]) || 'invalid'
+          : aria && aria !== 'false' ? 'aria-invalid' : null;
+        if (!reason) continue;
+        if (errors.length === ${limit}) return { errors, truncated: true };
+        errors.push({ label: labelOf(el), reason });
+      }
+      return { errors };
+    }`;
+    type Result = { result: { value?: { errors: { label: string; reason: string }[]; truncated?: true } }; exceptionDetails?: unknown };
+    try {
+      const response = scope
+        ? await client.send<Result>("Runtime.callFunctionOn", { objectId: scope.objectId, functionDeclaration: inspectFn, arguments: [{ value: true }], returnByValue: true }, tab.sessionId)
+        : await client.send<Result>("Runtime.evaluate", { expression: `(${inspectFn})(false)`, returnByValue: true }, tab.sessionId);
+      const value = response.result.value;
+      if (response.exceptionDetails || !Array.isArray(value?.errors)) throw new BrowserPolicyError("browser_ref_unknown", "Form state unavailable; observe again.");
+      const allowed = new Set([...reasons, "invalid", "aria-invalid"]);
+      const errors = value.errors.slice(0, limit).map(({ label, reason }) => ({
+        label: typeof label === "string" ? label.slice(0, 80) : "field", reason: allowed.has(reason) ? reason : "invalid",
+      }));
+      return value.truncated || value.errors.length > limit ? { errors, truncated: true } : { errors };
+    } finally {
+      if (scope) await client.send("Runtime.releaseObject", { objectId: scope.objectId }, tab.sessionId).catch(() => undefined);
+    }
   }
 
   private async resolveRef(client: CdpClient, tab: Tab, ref: string): Promise<{ objectId: string; backendNodeId: number }> {
@@ -4681,9 +4846,10 @@ const queryDeep = (root, sel) => {
   visit(root, 0);
   return out;
 };
-const isWithinScope = (el, scopeEl) => {
+const isWithinScope = (el, scopeEl, sameRow = false) => {
   for (let n = el; n; ) {
     if (n === scopeEl) return true;
+    if (sameRow && n.matches?.('tr,[role="row"],table,[role="grid"]')) return false;
     if (n.parentNode) { n = n.parentNode; continue; }
     if (n.host) { n = n.host; continue; }
     let frameEl = null;
@@ -4694,6 +4860,87 @@ const isWithinScope = (el, scopeEl) => {
     n = frameEl;
   }
   return false;
+};`;
+
+/** A1: 테이블/그리드 행(`tr`, `[role="row"]`)의 가시 직속 셀 텍스트를 중첩 표 제외·정확 일치로 추출하는 헬퍼. */
+const ROW_CELLS_HELPER = `const normCellText = (s) => String(s || "").replace(/\\s+/g, " ").trim();
+const isRowEl = (node) => {
+  if (!node || node.nodeType !== 1) return false;
+  const role = ((node.getAttribute && node.getAttribute("role")) || "").trim().toLowerCase();
+  if (role === "row") return true;
+  return node.tagName === "TR" && role !== "presentation" && role !== "none";
+};
+const isHiddenEl = (el) => {
+  if (!el || el.nodeType !== 1) return false;
+  if (el.hidden) return true;
+  if (el.getAttribute && el.getAttribute("aria-hidden") === "true") return true;
+  const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+  const cs = win && win.getComputedStyle ? win.getComputedStyle(el) : null;
+  return Boolean(cs && (cs.display === "none" || cs.visibility === "hidden"));
+};
+const isVisibleRow = (row) => {
+  if (!row?.isConnected || !row.checkVisibility({ visibilityProperty: true })) return false;
+  if (isHiddenEl(row)) return false;
+  return !(row.closest && row.closest('[hidden], [aria-hidden="true"]'));
+};
+const stepParent = (node) => {
+  if (!node) return null;
+  if (node.parentElement) return node.parentElement;
+  const root = node.getRootNode && node.getRootNode();
+  return root && root.host ? root.host : null;
+};
+const nearestRowOf = (node) => {
+  for (let cur = stepParent(node); cur; cur = stepParent(cur)) {
+    if (isRowEl(cur)) return cur;
+  }
+  return null;
+};
+const ownCellText = (cell) => {
+  if (!cell.checkVisibility({ visibilityProperty: true }) || isHiddenEl(cell) || (cell.closest && cell.closest('[hidden], [aria-hidden="true"]'))) return "";
+  // 인라인 경계는 공백이 아니다. 제외할 하위 영역이 없는 셀은 브라우저가 렌더링한 줄바꿈을 그대로 쓴다.
+  const exclude = 'table,tr,[role="table"],[role="grid"],[role="treegrid"],[role="row"],[aria-hidden="true"],[hidden],textarea,select,[contenteditable]';
+  if (!cell.shadowRoot && !cell.querySelector(exclude)) return normCellText(cell.innerText);
+  const parts = [];
+  const visit = (node) => {
+    if (!node) return;
+    if (node.nodeType === 3) { parts.push(node.nodeValue || ""); return; }
+    if (node.nodeType !== 1) return;
+    if (node !== cell && (isHiddenEl(node) || node.matches(exclude) || node.isContentEditable)) return;
+    const display = node.ownerDocument.defaultView.getComputedStyle(node).display;
+    const separate = node.tagName === 'BR' || (!display.startsWith('inline') && display !== 'contents');
+    if (separate) parts.push(' ');
+    for (let c = (node.shadowRoot || node).firstChild; c; c = c.nextSibling) visit(c);
+    if (separate) parts.push(' ');
+  };
+  visit(cell);
+  return normCellText(parts.join(""));
+};
+const rowCellTexts = (row) => {
+  const texts = new Set();
+  const sel = 'td, th, [role="cell"], [role="gridcell"], [role="rowheader"], [role="columnheader"]';
+  const candidates = queryDeep(row, sel);
+  if (row.shadowRoot) {
+    const shadowCells = queryDeep(row.shadowRoot, sel);
+    for (let i = 0; i < shadowCells.length; i += 1) candidates.push(shadowCells[i]);
+  }
+  for (let i = 0; i < candidates.length; i += 1) {
+    const cell = candidates[i];
+    if (nearestRowOf(cell) !== row) continue;
+    const t = ownCellText(cell);
+    if (t) texts.add(t);
+  }
+  return texts;
+};
+const matchingRowsForCells = (wanted) => {
+  const allRows = queryDeep(topDocOf(), 'tr, [role="row"]');
+  const matched = [];
+  for (let i = 0; i < allRows.length; i += 1) {
+    const row = allRows[i];
+    if (!isRowEl(row) || !isVisibleRow(row)) continue;
+    const texts = rowCellTexts(row);
+    if (wanted.every((w) => texts.has(w))) matched.push(row);
+  }
+  return matched;
 };`;
 
 /** ref 클릭 직전 — 가운데 점이 자신(또는 자손)인지, disabled 인지. 동일 출처 iframe 안의 요소는 최상위 뷰포트 좌표로 변환하고 프레임 가림도 함께 검사한다. */
