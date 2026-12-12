@@ -119,60 +119,29 @@ export function resolveCommandBoardStepTarget(
 
 export interface CommandBoardPendingDispatch {
   readonly cardId: string;
-  readonly commodoreId: string;
   readonly targetColumn: CommandBoardColumnId | null;
-  readonly baselineRevision: string;
-  readonly baselineLastResponseAt: number;
-  readonly sawCommodoreTurn: boolean;
-}
-
-/** 목표 보드 상태·리비전 변화를 판별하는 스냅샷 키(고정 타이머 대신 실제 상태 갱신까지 대기 표시를 유지). */
-export function objectiveRevisionFingerprint(item: CommandBoardCardItem): string {
-  const { objective } = item;
-  return [
-    item.column,
-    objective.boardUpdatedAt ?? item.updatedAt,
-    objective.actions?.length ?? 0,
-    objective.done?.at ?? 0,
-    objective.commander.started ? 1 : 0,
-    objective.awaitingReview ? 1 : 0,
-    item.personHolds.length,
-  ].join("|");
+  readonly acceptedAt: number | null;
 }
 
 export function createPendingDispatch(
   item: CommandBoardCardItem,
-  commodore: CommandBoardCommodore | null,
   targetColumn: CommandBoardColumnId | null,
 ): CommandBoardPendingDispatch {
-  const phase = commodore?.summary.run.phase;
   return {
     cardId: item.id,
-    commodoreId: item.commodoreId,
     targetColumn,
-    baselineRevision: objectiveRevisionFingerprint(item),
-    baselineLastResponseAt: commodore?.summary.lastResponse?.at ?? 0,
-    sawCommodoreTurn: phase === "turn" || phase === "retrying",
+    acceptedAt: null,
   };
 }
 
-/** 사령관 run.phase 또는 목표 리비전 변화를 보고 대기 상태를 갱신하거나 종료(null)한다. */
+/** 전송 중은 유지하고, 접수 후에는 항목 제거 또는 같은 목표의 targetColumn 도달 시에만 대기 상태를 종료(null)한다. */
 export function reconcilePendingDispatch(
   entry: CommandBoardPendingDispatch,
-  item: CommandBoardCardItem | undefined,
-  commodore: CommandBoardCommodore | undefined,
+  item: CommandBoardCardItem | null | undefined,
 ): CommandBoardPendingDispatch | null {
+  if (entry.acceptedAt === null) return entry;
   if (!item) return null;
-  if (entry.targetColumn !== null && item.column === entry.targetColumn) return null;
-  if (objectiveRevisionFingerprint(item) !== entry.baselineRevision) return null;
-  const phase = commodore?.summary.run.phase;
-  if (phase === "turn" || phase === "retrying") {
-    return entry.sawCommodoreTurn ? entry : { ...entry, sawCommodoreTurn: true };
-  }
-  if (phase === "error") return null;
-  if (entry.sawCommodoreTurn) return null;
-  const lastResponseAt = commodore?.summary.lastResponse?.at ?? 0;
-  if (lastResponseAt > entry.baselineLastResponseAt) return null;
+  if (entry.targetColumn !== null && item.id === entry.cardId && item.column === entry.targetColumn) return null;
   return entry;
 }
 
