@@ -361,6 +361,10 @@ interface HostedDispatch {
 
 /** `send`가 받는 표시 문면 한 벌 — 자식에게 갈 프롬프트와 갈라서 다룬다. */
 export interface ChatDispatchPresentation {
+  /** 직접 발신은 HTTP 접수증과 예약·확정 말풍선이 같은 좌표를 쓴다. */
+  readonly queueId?: string;
+  /** 최초 예약 알림에서만 발신 화면과 연결한다. */
+  readonly clientSendId?: string;
   readonly display?: string;
   /** `display` 를 마크다운으로 그린다. 자식에게 가는 `text` 와 무관한, 원장만의 형식이다. */
   readonly format?: "markdown" | "text";
@@ -1420,7 +1424,7 @@ class AgentChatSession {
    * 떠났으므로, 거절은 요청 경계에서만 시끄러울 수 있다.
    */
   canReportActivity(): boolean {
-    return this.seed.canReportActivity();
+    return !this.disposed && this.seed.canReportActivity();
   }
 
   private consoleOutputCache: { readonly seq: number; readonly busy: boolean; readonly value: import("@fleet-console/protocol/features/execution/shared/control").ConsoleObjectiveObservation["output"] } | undefined;
@@ -1499,7 +1503,7 @@ class AgentChatSession {
       this.armedRecoveryRetry = null;
       this.lastFailedTurnCodex = null;
     }
-    const id = `q${++this.queueSeq}`;
+    const id = presentation.queueId ?? `q${++this.queueSeq}`;
     // 턴이 도는 동안 보낸 말은 그 턴이 집어간다 — Claude Code CLI와 같은 자리다. 앞 턴이 닫히기를
     // 기다리는 줄에 세우면 사용자가 방향을 고쳐 준 말이 이미 끝난 일에 대고 도착한다.
     if (this.handOverToRunningTurn(id, text, presentation, onSettled, by)) return;
@@ -1507,7 +1511,7 @@ class AgentChatSession {
     this.queuedDispatches.set(id, { text, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [], ...(by ? { by } : {}) });
     // 접수를 곧바로 말한다. HTTP 응답보다 이 알림이 먼저 닿을 수 있고, 그것이 이 축을 서버가
     // 소유하는 이유다 — 화면이 자기 카운터를 세면 취소가 무엇을 지웠는지 둘이 따로 말하게 된다.
-    this.pushQueue();
+    this.pushQueue(presentation, by);
     this.turnFlight = this.turnFlight
       // 이 메시지는 사용자가 별도로 예약한 다음 턴이다. 현재 턴의 중지는 지금 도는 일만 닫으며,
       // 이미 접수된 다음 지시까지 취소하지 않는다 — 그 문은 `cancelQueued`가 따로 연다.
@@ -1520,7 +1524,7 @@ class AgentChatSession {
         // 시작한 지시는 더 이상 예약이 아니다. 화면의 칩은 여기서 내려가고, 그 자리는 도는 턴이 잇는다.
         this.pushQueue();
         const before = this.seq;
-        return this.dispatch(text, { display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by, codexTurnCarry).then(() => {
+        return this.dispatch(text, { queueId: presentation.queueId, display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by, codexTurnCarry).then(() => {
           const endingKind = readChatCommandLaneName(text) === null ? "turn-end" : "command-end";
           const end = this.journal.findLast((entry) => entry.seq > before && entry.event.kind === endingKind)?.event;
           onSettled?.(end?.kind === "turn-end" ? end.stopped ? "interrupted" : end.ok ? "succeeded" : "failed" : end?.kind === "command-end" ? end.ok ? "succeeded" : "failed" : "unknown");
@@ -1574,7 +1578,7 @@ class AgentChatSession {
       ...(onSettled ? { onSettled } : {}),
     });
     this.queuedDispatches.set(id, { text, display, ...displayFormat(presentation), attachments, ...(by ? { by } : {}) });
-    this.pushQueue();
+    this.pushQueue(presentation, by);
     // 건네지 못했으면 건넨 척하지 않는다. 칩을 걷고 거짓을 남기지 않은 채 실패를 말한다.
     const reject = (): void => {
       if (!this.hostedDispatches.delete(messageId)) return;
@@ -1604,17 +1608,17 @@ class AgentChatSession {
       this.queuedDispatches.delete(hosted.queueId);
       this.pushQueue();
       const attachments = hosted.attachments.length > 0 ? { attachments: hosted.attachments } : {};
-      const by = hosted.by ? { by: hosted.by } : {};
+      const origin = hosted.by ? { by: hosted.by } : { queueId: hosted.queueId };
       const format = hosted.format ? { format: hosted.format } : {};
       if (hosted.by?.kind === "objectiveRecord" && hosted.by.roster === true) {
         // 로스터 전달은 사용자 말풍선이 아니다. 받은 메시지 줄로 서고, 턴이 닫혀 있었으면 그 다음 답이 그 줄에 잇는다.
         this.pushRosterReceived(hosted.by, hosted.display, this.turnOpen);
         if (!this.turnOpen) this.openTurn("handover");
       } else if (this.turnOpen) {
-        this.push({ kind: "turn-inject", text: hosted.display, ...format, ...attachments, at: Date.now(), ...by });
+        this.push({ kind: "turn-inject", text: hosted.display, ...format, ...attachments, at: Date.now(), ...origin });
       } else {
         // 건네는 사이 턴이 닫혔다. 자식은 이 말로 제 턴을 세우므로 원장도 그렇게 선다.
-        this.push({ kind: "dispatch", text: hosted.display, ...format, ...attachments, at: Date.now(), ...by });
+        this.push({ kind: "dispatch", text: hosted.display, ...format, ...attachments, at: Date.now(), ...origin });
         this.openTurn("handover");
       }
       // 결말은 도는 턴의 것이다 — 이 말만의 `turn-end`는 오지 않으므로 여기서 정산한다.
@@ -1665,8 +1669,11 @@ class AgentChatSession {
    * 예약 전량을 라이브 구독자에게 흘린다. `jobs`와 같은 REPLACE 시맨틱이고, 같은 이유로 저널에
    * 남기지 않는다 — 큐는 지나간 사실이 아니라 지금의 사정이라 재생할 것이 없다.
    */
-  private pushQueue(): void {
-    this.pushEphemeral({ kind: "queue", entries: this.queueEntries() });
+  private pushQueue(presentation?: ChatDispatchPresentation, by?: ChatOrigin): void {
+    // 최초 접수만 알린다. 큐 자체에 저장하면 취소·다른 발신·재접속 때도 이 접수증이 반복된다.
+    const clientSendId = presentation?.clientSendId;
+    const entryId = by?.kind === "plugin" && by.humanInput ? `human:${by.humanInput.id}` : presentation?.queueId;
+    this.pushEphemeral({ kind: "queue", entries: this.queueEntries(), ...(clientSendId && entryId ? { receipt: { clientSendId, entryId } } : {}) });
   }
 
   /**
@@ -3720,7 +3727,7 @@ class AgentChatSession {
    */
   private async dispatch(
     text: string,
-    presentation: { readonly display: string; readonly format?: "markdown"; readonly attachments: readonly ChatAttachment[] },
+    presentation: { readonly queueId?: string; readonly display: string; readonly format?: "markdown"; readonly attachments: readonly ChatAttachment[] },
     by?: ChatOrigin,
     codexTurnCarry?: CodexPinnedSelection,
   ): Promise<void> {
@@ -3744,6 +3751,7 @@ class AgentChatSession {
       else this.push({
         kind: "dispatch",
         text: presentation.display,
+        ...(presentation.queueId ? { queueId: presentation.queueId } : {}),
         ...(presentation.format ? { format: presentation.format } : {}),
         ...(presentation.attachments.length > 0 ? { attachments: presentation.attachments } : {}),
         at: Date.now(),

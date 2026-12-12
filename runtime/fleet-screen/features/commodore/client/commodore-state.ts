@@ -17,6 +17,7 @@ import type { CommodoreStateView } from "@fleet-console/protocol/features/commod
 import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { chatCliGateStatus, type ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
+import { noteSentBubbleEcho } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { publishCommodoreLifecycle, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { readCommodoreList, refreshCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
 import { clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
@@ -459,6 +460,7 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       if (!current?.transcriptLoaded) return;
       if (current.entries.some((entry) => entry.seq === event.entry.seq)) return;
       const { entry } = event;
+      if (entry.kind === "message") noteSentBubbleEcho(event.clientSendId, `c${entry.seq}`);
       const confirmed = entry.kind === "text" && entry.report && current.reportStart?.blockId === entry.report.blockId
         ? { ...entry, report: { ...entry.report, ...current.reportStart } }
         : entry;
@@ -1183,7 +1185,7 @@ export async function messageCommodore(
   text: string,
   attachmentIds?: readonly string[],
   references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
-  options?: { readonly threadObjectiveId?: string },
+  options?: { readonly threadObjectiveId?: string; readonly clientSendId?: string },
 ): Promise<CommodoreMessageReceipt | undefined> {
   const client = api();
   const { bucket, server } = resolveBucket();
@@ -1198,12 +1200,14 @@ export async function messageCommodore(
       ...(references?.length ? { references } : {}),
       ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
     }),
+    undefined, options?.clientSendId,
   );
   if (bucket.disposed || result?.commodoreId !== commodoreId) return;
   const entry = result.entry;
   if (entry?.kind !== "message" || !Number.isSafeInteger(entry.seq) || entry.seq <= 0 || !Number.isSafeInteger(entry.at) || entry.at < 0) return;
   const current = bucket.theaters.get(commodoreId);
   if (current?.transcriptLoaded && !current.entries.some((candidate) => candidate.seq === entry.seq)) {
+    noteSentBubbleEcho(options?.clientSendId, `c${entry.seq}`);
     setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, entry].slice(-MAX_HELD_ENTRIES) });
   }
   // 스트림이 먼저 도착했거나 대화를 아직 열지 않았어도 이 요청의 접수 결과만 돌려준다.

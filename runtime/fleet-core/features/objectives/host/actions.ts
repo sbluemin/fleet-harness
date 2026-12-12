@@ -127,7 +127,8 @@ export function createObjectiveActions(ctx: ObjectivesFeatureDeps, store: Object
     },
     // 스티어링은 달성 표시를 거둬 검토 대기를 끝낸다.
     steer: holding(() => ["review"], (body: ContextRef) => launch.steer(body.objectiveId, options(body)).then(objective)),
-    message: (body: Ref & { memberId?: string | null; text: string; attachmentIds?: readonly string[] }) => launch.message(body.objectiveId, body.memberId ?? null, body.text, options(body), body.attachmentIds),
+    message: (body: Ref & { memberId?: string | null; text: string; attachmentIds?: readonly string[]; clientSendId?: string }) =>
+      launch.message(body.objectiveId, body.memberId ?? null, body.text, { ...options(body), ...(actor === "human" && body.clientSendId ? { clientSendId: body.clientSendId } : {}) }, body.attachmentIds),
     stop: ({ objectiveId }: Ref) => launch.stop(objectiveId),
     compact: ({ objectiveId }: Ref) => launch.compact(objectiveId),
     followupDiscard: holding(() => ["followup"], ({ objectiveId, candidateId }: Ref & { candidateId: string }) => objective(store.followupDiscard(objectiveId, candidateId, actor))),

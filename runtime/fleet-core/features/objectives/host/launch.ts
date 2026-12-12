@@ -138,14 +138,14 @@ export interface LaunchService {
    * 구성원에게 갔으면 지휘관에게도 한 줄로 알린다 — 그 통지가 닿았는지는 notified 로 따로 말한다(구성원 전달은 이미 끝났다).
    */
   /** `attachmentIds` 는 사람이 입력창에서 올린 이미지 — 사람 입력(`actor: "human"`)일 때만 받는 세션 한 곳에 실린다. 지휘관 사본에는 싣지 않는다. */
-  message(objectiveId: string, memberId: string | null, text: string, options?: LaunchOptions, attachmentIds?: readonly string[]): Promise<{ readonly objective: Objective; readonly notified: boolean | null }>;
+  message(objectiveId: string, memberId: string | null, text: string, options?: MessageOptions, attachmentIds?: readonly string[]): Promise<{ readonly objective: Objective; readonly notified: boolean | null; readonly humanId?: string }>;
   /**
    * 지휘관·구성원 메시지. 기록을 먼저 남기고, 도는 턴이면 스티어링, 쉬면 새 턴, 잠들면 깨운 뒤 전달한다.
    * 재기동·권한 대기·PTY 없음이면 held 로 남기고 나중에 다시 넣는다. 버리지 않는다.
    */
   relay(fromSessionId: string, to: string, text: string, options?: { readonly replyTo?: string }): Promise<{ readonly messageId: string; readonly to: string; readonly delivery: ObjectiveMessageDelivery }>;
   /** 사람의 방송 — live 대상만 동시에 보내고, 휴면·미관측은 깨우지 않는다. */
-  broadcast(objectiveId: string, text: string, options?: LaunchOptions): Promise<GroupWriteResult>;
+  broadcast(objectiveId: string, text: string, options?: MessageOptions): Promise<GroupWriteResult>;
   /** 전체 중단 — 이미 있는 지휘관과 담당 Objective 에 인터럽트를 보낸다. */
   stop(objectiveId: string): Promise<{ readonly objective: Objective; readonly interrupted: number; readonly targets: readonly StopTarget[] }>;
   /** 전체 압축 — 지휘관과 objectiveId 가 있는 모든 구성원에게 "/compact" 를 보낸다. 큐잉·깨움·거절은 호스트 전달 경로가 정한다. */
@@ -180,6 +180,10 @@ export interface MusterMember {
   readonly objectiveId: string;
   readonly state: "live" | "ready" | "launched" | "resumed" | "unknown" | "failed";
   readonly error?: string;
+}
+
+interface MessageOptions extends LaunchOptions {
+  readonly clientSendId?: string;
 }
 
 export interface LaunchOptions {
@@ -410,19 +414,20 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   };
   // 오류를 보존해야 하는 통지는 이 경로를 직접 쓴다. 전송 상한도 호스트가 판단하며 원문은 그대로 둔다.
   // 지휘관에게 가는 입력은 이 한 곳(과 아래 직접 전송 몇 곳)에서 `withOpenUIFeedback` 으로 되먹임을 싣는다 — 종류별 프롬프트는 고치지 않는다.
-  const requestSend = async (sessionId: string, text: string, display: string, humanInput?: ConsoleActionInput["humanInput"], canDeliver?: () => boolean): Promise<void> => {
+  const requestSend = async (sessionId: string, text: string, display: string, origin?: Pick<ConsoleActionInput, "humanInput" | "clientSendId">, canDeliver?: () => boolean): Promise<void> => {
     if (!ctx.consoleControl) throw new ObjectiveStoreError("launch_unavailable");
     if (!ctx.objectiveRecords.get(sessionId)) throw new ObjectiveStoreError("unknown_objectiveRecord");
-    await ctx.consoleControl.request({ kind: "send", objectiveId: sessionId, text: withOpenUIFeedback(sessionId, text), display, displayFormat: "markdown", ...(humanInput ? { humanInput } : {}) }, canDeliver);
+    await ctx.consoleControl.request({ kind: "send", objectiveId: sessionId, text: withOpenUIFeedback(sessionId, text), display, displayFormat: "markdown", ...origin }, canDeliver);
     touchLive(sessionId);
   };
   /**
    * 전달됐는지를 돌려준다 — 못 닿은 알림에 기대 상태를 지우면 다음 시작이 같은 변경을 말하지 못한다.
    * `display`는 채팅 원장에 설 사람의 말이다. 프롬프트는 모델의 것이라 원장에 서지 않는다.
    */
-  const send = async (sessionId: string, text: string, display: string, reportFailure = false, humanInput?: ConsoleActionInput["humanInput"]): Promise<boolean> => {
+  const send = async (sessionId: string, text: string, display: string, reportFailure = false, humanInput?: ConsoleActionInput["humanInput"], clientSendId?: string): Promise<boolean> => {
     if (!ctx.consoleControl || !ctx.objectiveRecords.get(sessionId)) return false;
-    try { await requestSend(sessionId, text, display, humanInput); return true; }
+    const origin = humanInput ? { humanInput, ...(clientSendId ? { clientSendId } : {}) } : undefined;
+    try { await requestSend(sessionId, text, display, origin); return true; }
     catch (error) {
       // 개시·구상은 사람이 재시도해야 할 실패다. 알림의 best-effort 전달과 달리 원인을 보존한다.
       if (reportFailure) asStoreError(error);
@@ -2131,8 +2136,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       messageable();
       // 스티어링처럼 거절을 삼키지 않는다 — 닿지 않았는데 띠가 「보냈다」고 말하면 사람은 전해진 줄 안다.
       const humanInput = (options?.actor ?? "human") === "human" ? { id: randomUUID(), ...(member ? { targetObjectiveId: member.id } : {}) } : undefined;
+      const clientSendId = humanInput ? options?.clientSendId : undefined;
       const attached = humanInput && attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {};
-      await control().request({ kind: "send", objectiveId: target, text: member ? text : withOpenUIFeedback(target, text), display: text.trim(), displayFormat: humanInput ? "text" : "markdown", ...(humanInput ? { humanInput } : {}), ...attached }).catch(asStoreError);
+      await control().request({ kind: "send", objectiveId: target, text: member ? text : withOpenUIFeedback(target, text), display: text.trim(), displayFormat: humanInput ? "text" : "markdown", ...(humanInput ? { humanInput } : {}), ...(clientSendId ? { clientSendId } : {}), ...attached }).catch(asStoreError);
       if (member) { store.acknowledgeMemberFailure(member.id); store.refresh(objectiveId); }
       // 보드를 거친 말 — 사람이면 그 구성원의 다음 턴은 사람에게 답하는 턴이고, 지휘관·사령관이면 그 구성원에게 일을 맡긴 발주다(본문은 남기지 않는다).
       if (member) {
@@ -2143,10 +2149,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // 멈춤 표시는 보고 기대의 축이다 — 완료한 목표는 보고를 기다리지 않으므로 그 레코드를 고치지 않는다.
       if (!store.find(objectiveId)?.done) store.setStopped(objectiveId, false);
       touchLive(target);
-      if (!member) return { objective: objective(objectiveId), notified: null };
-      const notice = memberMessageTurn(current, member.role, text, languageOf(options), options?.actor, attached.attachmentIds?.length ?? 0);
-      const notified = await accessObjective(current.id).then(() => send(current.id, notice, notice, false, humanInput ? { ...humanInput, copy: true } : undefined), () => false);
-      return { objective: objective(objectiveId), notified };
+      let notified: boolean | null = null;
+      if (member) {
+        const notice = memberMessageTurn(current, member.role, text, languageOf(options), options?.actor, attached.attachmentIds?.length ?? 0);
+        notified = await accessObjective(current.id).then(() => send(current.id, notice, notice, false, humanInput ? { ...humanInput, copy: true } : undefined, clientSendId), () => false);
+      }
+      return { objective: objective(objectiveId), notified, ...(humanInput ? { humanId: humanInput.id } : {}) };
     }),
 
     relay: (fromSessionId, to, rawText, options) => {
@@ -2206,7 +2214,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       });
     },
 
-    broadcast: (objectiveId, text) => orderedObjectiveRequest(objectiveId, async () => {
+    broadcast: (objectiveId, text, options) => orderedObjectiveRequest(objectiveId, async () => {
+      const clientSendId = options?.actor === "human" ? options.clientSendId : undefined;
       if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
       const current = editableObjective(objectiveId);
       const ids = [current.id, ...current.members.map((member) => member.id)];
@@ -2216,7 +2225,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (ctx.consoleControl?.observe(targetId)?.lifecycle !== "live") return { targetId, outcome: "skipped", reason: "session_not_live" };
         try {
           // 호스트도 live-only를 검사한다. 스냅샷 뒤 휴면이 된 대상을 send가 자동 재개해서는 안 된다.
-          await control().request({ kind: "send", objectiveId: targetId, text, display: text.trim(), displayFormat: "text", liveOnly: true, humanInput: { id: humanId, ...(targetId !== current.id ? { copy: true } : {}) } });
+          await control().request({ kind: "send", objectiveId: targetId, text, display: text.trim(), displayFormat: "text", liveOnly: true, humanInput: { id: humanId, ...(targetId !== current.id ? { copy: true } : {}) }, ...(clientSendId ? { clientSendId } : {}) });
           if (targetId !== current.id) { personPrompts.add(targetId); store.acknowledgeMemberFailure(targetId); }
           touchLive(targetId);
           return { targetId, outcome: "sent" };
@@ -2226,8 +2235,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           return { targetId, outcome: reason === "session_not_live" ? "skipped" : "failed", reason };
         }
       }));
-      if (targets.some((target) => target.outcome === "sent")) store.setStopped(objectiveId, false);
-      return { targets };
+      if (!targets.some((target) => target.outcome === "sent")) return { targets };
+      store.setStopped(objectiveId, false);
+      return { targets, humanId };
     }),
 
     async stop(objectiveId) {

@@ -74,10 +74,11 @@ export async function messageAgentSession(
   attachmentIds?: readonly string[],
   signal?: AbortSignal,
   targetStore?: ServerStore | null,
-): Promise<void> {
+  clientSendId?: string,
+): Promise<string | undefined> {
   const response = await requestServer(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(clientSendId ? { "x-fleet-client-send": clientSendId } : {}) },
     body: JSON.stringify({ text, ...(attachmentIds?.length ? { attachmentIds } : {}) }),
     signal,
   }, targetStore ?? getActiveServer());
@@ -90,6 +91,9 @@ export async function messageAgentSession(
       typeof payload?.error === "string" ? payload.error : `Agent plugin request failed: ${response.status}`,
     );
   }
+  // 접수증이 없는 이전 서버의 성공도 성공이다. 화면 전환만 건너뛴다.
+  const receipt = await response.json().catch(() => null) as { readonly queueId?: unknown } | null;
+  return typeof receipt?.queueId === "string" ? receipt.queueId : undefined;
 }
 
 /**

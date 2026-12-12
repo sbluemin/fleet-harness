@@ -176,7 +176,7 @@ export type AgentChatStreamEvent =
   | { readonly kind: "context-live"; readonly total: number; readonly max: number }
   | { readonly kind: "replay-end"; readonly turns: number }
   /** `by` 는 사람이 아닌 저자 — 플러그인·다른 Objective 이 보낸 지시. 없으면 사람이 친 것이다. */
-  | { readonly kind: "dispatch"; readonly text: string; readonly format?: "markdown"; readonly attachments?: readonly ChatAttachment[]; readonly at?: number; readonly by?: ChatOrigin }
+  | { readonly kind: "dispatch"; readonly text: string; readonly queueId?: string; readonly format?: "markdown"; readonly attachments?: readonly ChatAttachment[]; readonly at?: number; readonly by?: ChatOrigin }
   /**
    * 도는 턴이 사용자의 말 하나를 집어갔다 — 새 턴을 열지 않고 **그 턴 안에** 선다.
    *
@@ -184,7 +184,7 @@ export type AgentChatStreamEvent =
    * 이쪽은 이미 돌던 턴이 도중에 이 말을 읽었다는 뜻이다. 한 kind로 합치면 원장이 턴을
    * 하나 더 세우고, 사용자는 자기가 고쳐 준 방향이 다음 턴의 일이었다고 읽는다.
    */
-  | { readonly kind: "turn-inject"; readonly text: string; readonly format?: "markdown"; readonly attachments?: readonly ChatAttachment[]; readonly at?: number; readonly by?: ChatOrigin }
+  | { readonly kind: "turn-inject"; readonly text: string; readonly queueId?: string; readonly format?: "markdown"; readonly attachments?: readonly ChatAttachment[]; readonly at?: number; readonly by?: ChatOrigin }
   /**
    * 자식이 문맥을 비웠다(`/clear`). 서버가 이 신호를 받아 저널을 비우고 `cleared`를 낸다 —
    * 이 이벤트 자체는 원장에 남지 않는다.
@@ -367,7 +367,7 @@ export type AgentChatStreamEvent =
    * 서버와 화면이 각자 말하게 되고, 그 둘이 어긋나는 순간 사용자는 취소되지 않은 지시를 취소된
    * 것으로 읽는다.
    */
-  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[] }
+  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[]; readonly receipt?: { readonly clientSendId: string; readonly entryId: string } }
   /**
    * 채팅 중 모델·강도를 바꿔 자식에 적용했다. 원장의 기록 줄이 되며, `effort`는 런치 어휘다
    * (`null`은 모델 기본).

@@ -27,6 +27,8 @@ export interface ConsoleActionInput {
    * `author: "commodore"` 는 사람이 아니라 사령관이 쓴 말이라는 뜻이다(사령관이 그 행위를 한 경우).
    */
   readonly humanInput?: ConsoleHumanInput;
+  /** 직접 보낸 사람 입력의 실시간 행 연결용. 원장 식별자·프롬프트·자동화에는 남기지 않는다. */
+  readonly clientSendId?: string;
   /**
    * send 전용·`humanInput` 과 함께만 — 사람이 입력창에서 올린 이미지 첨부 id(`uploadLaunchAttachment`). 사람 채팅 전송과 같은 길로
    * 본문 뒤에 경로가 합성되고, 전달에 성공하면 파일 수명이 받는 Objective 을 따른다. id 하나는 한 세션에만 묶인다.

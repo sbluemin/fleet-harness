@@ -55,6 +55,7 @@ import type { ClientModelsCapability } from "../../../../ai-gateway/shared/model
 import { readAgentChatSessionCoordinates, type AgentChatSessionCoordinates } from "./session-coordinates.js";
 import { CoordinateFace, SessionCoordinateMenu, type CoordinateMenuOpenRequest, type CoordinateMenuStage } from "./coordinate-menu.js";
 import { AgentChatComposer, type AgentChatQueueCancelOutcome } from "./composer.js";
+import { SentBubbleContext, useSentBubble } from "../../composer-primitives/sent-bubble.js";
 import { CliFailureCard } from "../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../commodore/client/i18n/index.js";
 import { useCommanderLedgerFramed } from "./group/commander-ledger.js";
@@ -322,9 +323,37 @@ export function AgentChatView({
     (count, turn) => count + turn.items.length + (turn.dispatch ? 1 : 0) + turn.draft.length,
     0,
   ) + state.queue.reduce((count, entry) => count + entry.text.length, 0);
+  const rememberPosition = React.useCallback((log: HTMLElement, arrived = false) => {
+    // 크기를 잃은 순간(패널이 접혔거나 아직 배치 전)의 값으로는 의도를 읽을 수 없다.
+    if (log.clientHeight === 0) return;
+    pendingScrollRestoreRef.current = null;
+    const distance = log.scrollHeight - log.scrollTop - log.clientHeight;
+    const atBottom = arrived || distance < 80;
+    nearBottomRef.current = atBottom;
+    bottomDistanceRef.current = atBottom ? null : distance;
+    setFollowing(atBottom);
+    if (atBottom) setUnseenTurns(0);
+    if (activeServer && (arrived || log.scrollHeight > log.clientHeight || log.scrollTop > 0)) {
+      getServerScrollMemory(activeServer).save(scrollKey, {
+        scrollTop: Math.max(0, log.scrollTop),
+        following: atBottom,
+        bottomDistance: atBottom ? 0 : Math.max(0, distance),
+      });
+    }
+  }, [activeServer, scrollKey]);
+  const { begin, active: sendingBubble } = useSentBubble({
+    scope: live && !isMemberChat ? scrollBindingId ?? scrollKey : null,
+    logRef,
+    findBubble: (log, id) => log.querySelector<HTMLElement>(`[data-agent-queue-id="${CSS.escape(id)}"]`),
+    onStart: () => {
+      pendingScrollRestoreRef.current = null;
+      setFollowing(true);
+    },
+    onFinish: rememberPosition,
+  });
   const applyScrollTop = React.useCallback((next: number) => {
     const log = logRef.current;
-    if (!log) return;
+    if (!log || sendingBubble.current) return;
     // Work 탭이 서 있는 동안 로그는 숨어 있다(높이 0). 그 크기로 계산한 좌표를 쓰면 복귀했을 때
     // 맨 위를 가리키게 된다 — 크기를 잃은 순간의 값으로는 의도를 읽을 수 없다는, handleScroll과
     // 성장 효과가 이미 지키는 같은 규율을 유일한 쓰기 지점에서도 지킨다.
@@ -335,7 +364,7 @@ export function AgentChatView({
     requestAnimationFrame(() => {
       suppressScrollRef.current = Math.max(0, suppressScrollRef.current - 1);
     });
-  }, []);
+  }, [sendingBubble]);
 
   const restoreFollow = React.useCallback(() => {
     const log = logRef.current;
@@ -470,7 +499,8 @@ export function AgentChatView({
     // snapshot 밖에서 직접 열린 턴만 미확인으로 올린다.
     if (wasSnapshotting) return;
     const arrived = Math.max(0, state.turns.length - previous);
-    if (arrived === 0) return;
+    // 직접 발신은 최신 하단으로 이동한다. 그 사이에 역사를 접거나 맨 위로 되감지 않는다.
+    if (arrived === 0 || sendingBubble.current) return;
     if (!nearBottomRef.current) {
       setUnseenTurns((current) => current + arrived);
       return;
@@ -483,7 +513,7 @@ export function AgentChatView({
     // 아래에서 자라고, 화면을 넘길 때만 팔로우가 바닥을 따른다.
     setHistoryOpen(false);
     requestAnimationFrame(() => applyScrollTop(0));
-  }, [applyScrollTop, state.observedTurns, state.snapshotting, state.turns.length]);
+  }, [applyScrollTop, sendingBubble, state.observedTurns, state.snapshotting, state.turns.length]);
   // 펼침과 접힘은 현재 문답 **위쪽**의 높이만 바꾼다. 그래서 바닥까지의 거리를 기억해 두면
   // 자리를 되찾을 수 있다 — 아래쪽은 한 줄도 달라지지 않기 때문이다.
   //
@@ -581,25 +611,9 @@ export function AgentChatView({
 
   const handleScroll = React.useCallback(() => {
     const log = logRef.current;
-    if (!log) return;
-    if (suppressScrollRef.current > 0) return;
-    // 크기를 잃은 순간(패널이 접혔거나 아직 배치 전)의 값으로는 의도를 읽을 수 없다.
-    if (log.clientHeight === 0) return;
-    pendingScrollRestoreRef.current = null;
-    const distance = log.scrollHeight - log.scrollTop - log.clientHeight;
-    const atBottom = distance < 80;
-    nearBottomRef.current = atBottom;
-    bottomDistanceRef.current = atBottom ? null : distance;
-    setFollowing(atBottom);
-    if (atBottom) setUnseenTurns(0);
-    if (activeServer && (log.scrollHeight > log.clientHeight || log.scrollTop > 0)) {
-      getServerScrollMemory(activeServer).save(scrollKey, {
-        scrollTop: Math.max(0, log.scrollTop),
-        following: atBottom,
-        bottomDistance: atBottom ? 0 : Math.max(0, distance),
-      });
-    }
-  }, [activeServer, scrollKey]);
+    if (!log || sendingBubble.current || suppressScrollRef.current > 0) return;
+    rememberPosition(log);
+  }, [rememberPosition, sendingBubble]);
 
   const handleFollow = React.useCallback(() => {
     pendingScrollRestoreRef.current = null;
@@ -1019,20 +1033,22 @@ export function AgentChatView({
             onStop={handleStop}
           />
         ) : (
-          <AgentChatComposer
-            context={context}
-            coordinate={coordinateNode}
-            ledge={ledgeNode}
-            onOpenCoordinates={(stage: CoordinateMenuStage) => setCoordinateOpenRequest((previous) => ({ seq: (previous?.seq ?? 0) + 1, stage }))}
-            catalogEpoch={state.catalogEpoch}
-            turnRunning={turnRunning}
-            stopping={stopping}
-            queue={state.queue}
-            onStop={handleStop}
-            onCancelQueued={handleCancelQueued}
-            cliFailure={cliFailure}
-            disabled={blockedError}
-          />
+          <SentBubbleContext.Provider value={begin}>
+            <AgentChatComposer
+              context={context}
+              coordinate={coordinateNode}
+              ledge={ledgeNode}
+              onOpenCoordinates={(stage: CoordinateMenuStage) => setCoordinateOpenRequest((previous) => ({ seq: (previous?.seq ?? 0) + 1, stage }))}
+              catalogEpoch={state.catalogEpoch}
+              turnRunning={turnRunning}
+              stopping={stopping}
+              queue={state.queue}
+              onStop={handleStop}
+              onCancelQueued={handleCancelQueued}
+              cliFailure={cliFailure}
+              disabled={blockedError}
+            />
+          </SentBubbleContext.Provider>
         )}
 
         {/* 첫 턴 전 컴포저를 가운데로 올려 두는 받침. 첫 턴이 오면 flex-grow가 0으로 줄며
@@ -1266,7 +1282,7 @@ function PendingPrompts({ queue, language }: { readonly queue: readonly AgentCha
           <div className="agent-chat-dispatch-meta">
             <span>{t("terminal.chat.queuePending")}</span>
           </div>
-          <div className="agent-chat-dispatch-bubble">
+          <div className="agent-chat-dispatch-bubble" data-agent-queue-id={entry.id}>
             <span className="agent-chat-dispatch-text">{entry.text.trim().length > 0 ? entry.text : t("terminal.chat.queueAttachments", { count: String(entry.attachments ?? 0) })}</span>
           </div>
         </div>
@@ -1413,7 +1429,7 @@ export const ChatTurn = React.memo(function ChatTurn({
             {turn.dispatch.at !== undefined ? <span>{timeFormat.format(new Date(turn.dispatch.at))}</span> : null}
             {turn.dispatch.undelivered ? <span className="agent-chat-undelivered" title={t("terminal.chat.undeliveredHint")}>{t("terminal.chat.undelivered")}</span> : null}
           </div>
-          <div className={`agent-chat-dispatch-bubble${turn.dispatch.format === "markdown" ? " is-markdown" : ""}`}>
+          <div className={`agent-chat-dispatch-bubble${turn.dispatch.format === "markdown" ? " is-markdown" : ""}`} data-agent-queue-id={turn.dispatch.queueId}>
             {turn.dispatch.attachments && turn.dispatch.attachments.length > 0
               ? <ChatDispatchAttachments attachments={turn.dispatch.attachments} language={language} />
               : null}
@@ -2007,7 +2023,7 @@ function InjectLine({
 }) {
   const t = getT(language);
   return (
-    <div className="agent-chat-turn-inject">
+    <div className="agent-chat-turn-inject" data-agent-queue-id={item.queueId}>
       <span className="agent-chat-turn-inject-caption">{t("terminal.chat.injectCaption")}</span>
       {item.attachments?.length ? <ChatDispatchAttachments attachments={item.attachments} language={language} /> : null}
       {item.format === "markdown"

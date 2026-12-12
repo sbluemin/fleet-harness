@@ -139,10 +139,20 @@ describe("Objective composer lifetime", () => {
     expect(returned.read()).toMatchObject({ text: "send once", sending: true });
     expect(await returned.send("send once")).toBe(false);
     returned.setText("next instruction");
-    finish(new Response(null, { status: 200 }));
-    expect(await sending).toBe(true);
+    finish(Response.json({ delivered: true, chat: true, queueId: "receipt-1" }));
+    expect(await sending).toEqual({ queueId: "receipt-1" });
     expect(onRequest).toHaveBeenCalledTimes(1);
     expect(returned.read()).toMatchObject({ text: "next instruction", sending: false, failed: false });
+
+    // 다음 지시가 거절되면 이전 접수증을 돌려주지 않는다. 구형 서버로 재시도해도 초안은 한 번만 비운다.
+    const rejected = returned.send(returned.read().text);
+    finish(Response.json({ error: "chat_unavailable" }, { status: 503 }));
+    expect(await rejected).toBe(false);
+    expect(returned.read()).toMatchObject({ text: "next instruction", sending: false, failed: true, sentEpoch: 1 });
+    const retry = returned.send(returned.read().text);
+    finish(new Response(null, { status: 200 }));
+    expect(await retry).toEqual({});
+    expect(returned.read()).toMatchObject({ text: "", sending: false, failed: false, sentEpoch: 2 });
     disposeObjectiveViewState("op-send-lifetime");
   });
 

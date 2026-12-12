@@ -56,6 +56,7 @@ import {
 } from "./group-conversation-virtual.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
+import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetContext, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
@@ -418,10 +419,43 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   ]);
   windowRangeRef.current = effectiveRange;
 
+  const { begin: beginSend, active: sendingToTail, targetId: sentId, cancel: cancelSendMotion } = useSentBubble({
+    scope: scrollBindingId,
+    logRef,
+    findBubble: (log, id) => log.querySelector<HTMLElement>(`.group-chat-human[data-entry-id="${CSS.escape(id)}"] > .group-chat-bubble`),
+    onStart: () => {
+      pendingScrollRestoreRef.current = null;
+      lastAnchorRef.current = null;
+      endPinUntilRef.current = -Infinity;
+      autoScrolling.current = false;
+      chatRef.current?.removeAttribute("data-reading");
+    },
+    onScroll: (log) => {
+      // 실시간 행이 접수보다 먼저 와도 실제 전환이 시작되기까지는 기존 창을 유지한다.
+      nearBottomRef.current = false;
+      programmaticTop.current = log.scrollTop;
+      syncWindowForScroll(log, false);
+    },
+    onFinish: (log, arrived) => {
+      programmaticTop.current = log.scrollTop;
+      lastAnchorRef.current = arrived ? null : readCurrentVisualAnchor(log);
+      setFollowing(log, arrived);
+      syncWindowForScroll(log, arrived);
+      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, arrived);
+    },
+  });
+  const sentIndex = React.useMemo(() => sentId === null ? -1 : findItemIndexForEntryId(items, sentId), [items, sentId]);
+  // 이미 바닥을 보던 중에 접수를 기다리는 내 행 뒤로 다른 창의 발화나 응답이
+  // 들어오면 그 행까지는 평소처럼 따라간다. 과거 읽기와 전환 중에는 건너뛰지 않는다.
+  const hasLaterRow = React.useRef(false);
+  hasLaterRow.current = sentIndex >= 0 && sentIndex < layout.lastRenderable;
+  const sendOwnsScroll = React.useCallback(() =>
+    sendingToTail.current && !(nearBottomRef.current && hasLaterRow.current), [sendingToTail]);
   const pinnedIndices = React.useMemo<ReadonlySet<number>>(() => {
     if (!virtualized) return new Set<number>();
     const pinned = new Set<number>();
     if (pendingRevealIndex >= 0) pinned.add(pendingRevealIndex);
+    if (sentIndex >= 0) pinned.add(sentIndex);
     if (focusedItemKey) {
       const idx = keyToIndex.get(focusedItemKey);
       if (idx !== undefined) pinned.add(idx);
@@ -443,7 +477,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (idx !== undefined) pinned.add(idx);
     }
     return pinned;
-  }, [virtualized, pendingRevealIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, openUIInteractedKeys, selectionLockedKeys, keyToIndex]);
+  }, [virtualized, pendingRevealIndex, sentIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, openUIInteractedKeys, selectionLockedKeys, keyToIndex]);
 
   const segments = React.useMemo(
     () => buildMountedSegments(layout, effectiveRange, pinnedIndices, !virtualized),
@@ -833,6 +867,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     }
 
+    if (sendOwnsScroll()) {
+      placed.current = { first, height: log.scrollHeight };
+      return;
+    }
     if (pendingScrollRestoreRef.current === null && pendingRevealIndex < 0 && !log.closest("[inert]") && log.clientHeight > 0) {
       if (nearBottomRef.current) {
         height = log.scrollHeight;
@@ -902,6 +940,8 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     };
 
     const stabilizeScrollOnResize = (panelMotion: boolean) => {
+      // 크기 측정은 계속하되 발신 중에는 패널 정착도 같은 프레임의 이동에 맡긴다.
+      if (sendOwnsScroll()) return;
       if (nearBottomRef.current) {
         const height = log.scrollHeight;
         placed.current = { first: placed.current?.first, height };
@@ -990,11 +1030,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
       drawn?.disconnect();
     };
-  }, [setFollowing, tryApplyPendingScrollRestore]);
+  }, [sendOwnsScroll, setFollowing, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
   React.useEffect(() => {
     if (!reveal || revealed.current === reveal.nonce) return;
+    cancelSendMotion();
     const nodes = Array.from(logRef.current?.querySelectorAll<HTMLElement>("[data-entry-id], [data-entry-ids]") ?? []);
     const target =
       nodes.find((node) => node.dataset.entryId === reveal.entryId)
@@ -1037,7 +1078,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     // 재실행은 이미 기록한 nonce 에서 돌아와 소비가 영영 빠진다.
     reveal.applied?.();
     return () => window.clearTimeout(timer);
-  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing]);
+  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing, cancelSendMotion]);
 
   // 상대가 하나뿐이면(사령관 채팅, 구성원 없는 지휘관) 말풍선 옆 아바타를 두지 않는다. 구성원이 명부에 서면 다시 붙는다.
   // 사령관 채팅은 전언 상대가 명부에 서도 말풍선의 화자는 하나라 대화가 직접 끈다.
@@ -1311,6 +1352,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         onScroll={(event) => {
           const log = event.currentTarget;
           if (log.closest("[inert]") || log.clientHeight === 0) return;
+          if (sendingToTail.current) return;
           if (autoScrolling.current) {
             lastAnchorRef.current = readCurrentVisualAnchor(log);
             syncWindowForScroll(log, false);
@@ -1413,7 +1455,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       >
         {decision && !decisionInTop && !decisionInShell ? decision.card : null}
         {decision && !decisionInTop && !decisionInShell ? decision.line : null}
-        {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
+        {renderComposerWithWorking ? <SentBubbleContext.Provider value={beginSend}>{renderComposerWithWorking(workingLine)}</SentBubbleContext.Provider> : <>
           {decisionInShell
             ? null
             : decision && !decisionInTop
@@ -1422,7 +1464,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                 ? (decision || topRowHere ? <ComposerTopEntries leading={decision ? <div className="group-chat-decision">{decision.card}{decision.line}</div> : workingLine} start={composerLead} omitEntries={!topEntriesHere} decision={decision !== null} /> : null)
                 : workingLine}
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
-          {renderedComposer ? <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>{renderedComposer}</div> : null}
+          {renderedComposer ? (
+            <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>
+              <SentBubbleContext.Provider value={beginSend}>{renderedComposer}</SentBubbleContext.Provider>
+            </div>
+          ) : null}
         </>}
       </div>
       <RelayConversation {...relay.layer} entries={entries} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} timeLabel={(at) => breakLabel(at, Date.now(), language)} />

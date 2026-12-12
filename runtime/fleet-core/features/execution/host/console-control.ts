@@ -46,6 +46,11 @@ export const actionSchema = actionObjectSchema.superRefine((value, ctx) => {
   if (value.kind === "interrupt" && (value.text || value.display !== undefined || value.displayFormat)) ctx.addIssue({ code: "custom", message: "invalid_interrupt" });
   if (value.text !== undefined && !sanitizeLaunchPrompt(value.text) && !(value.kind === "send" && value.attachmentIds?.length)) ctx.addIssue({ code: "custom", message: "empty_prompt" });
 });
+// 직접 보낸 사람 입력에만 실시간 연결 키를 받는다. 저장·재사용하는 자동화는 기존 스키마를 쓴다.
+const requestSchema = actionSchema.safeExtend({ clientSendId: z.uuid().optional() }).refine(
+  (input) => !input.clientSendId || (input.kind === "send" && input.humanInput && !input.humanInput.author && !input.humanInput.act),
+  { message: "invalid_human_origin" },
+);
 export const automationSchema = z.object({
   name: z.string().trim().min(1).max(100), commodoreId: z.string().min(1).max(128).optional(), theaterId: z.string().min(1).max(128),
   trigger: z.discriminatedUnion("kind", [z.object({ kind: z.literal("interval"), minutes: z.number().int().min(5).max(1440) }).strict(), z.object({ kind: z.literal("activity"), objectiveId: z.string().min(1).max(128), activity }).strict()]),
@@ -239,7 +244,7 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
     if (disposed) fail("console_unavailable");
     if (!callerAvailable(caller)) fail("caller_unavailable");
     if (!callerAuthorized(caller)) fail("console_use_not_authorized");
-    const input = actionSchema.parse(raw);
+    const input = requestSchema.parse(raw);
     if (input.kind === "launch" && caller.kind === "objectiveRecord") {
       const owner = node(caller.objectiveId)?.commodoreId;
       if (!owner) fail("caller_unavailable");

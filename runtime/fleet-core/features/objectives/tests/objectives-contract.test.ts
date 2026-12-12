@@ -391,11 +391,11 @@ title: input.title});
   // fleet-objectives 는 objectiveId 입력을 받지 않는다. 호출자가 목표를 고르므로, 옛 인자로 남은 키는 도구에 넘기지 않는다.
   const call = async (name: string, args: Record<string, unknown>, objectiveId?: string) => await tools.find((tool) => tool.name === name)!.execute(Object.fromEntries(Object.entries(args).filter(([key]) => key !== "objectiveId")), { cwd: dir, ...(objectiveId ? { caller: { kind: "objectiveRecord" as const, objectiveId } } : {}) }) as { isError: boolean; structuredContent: Record<string, unknown> };
   const [consoleTool, consoleDetail] = createObjectiveConsoleTools(ctx, store, launch) as [ConsoleMcpTool, ConsoleMcpTool];
-  const route = async (name: string, body: Record<string, unknown>): Promise<{ status: number; value: Record<string, unknown> }> => {
+  const route = async (name: string, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<{ status: number; value: Record<string, unknown> }> => {
     routeBody = body;
     routeResult = { status: 0, value: null };
     const handler = createObjectiveRoutes(ctx, store, launch).find((entry) => entry.name === name)!.handler;
-    await handler({ req: { method: "POST" } as never, res: {} as never, pathname: name });
+    await handler({ req: { method: "POST", headers } as never, res: {} as never, pathname: name });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
   const resultFile = async (objectiveId: string, resultId: string, allow = true) => {
@@ -1991,7 +1991,8 @@ describe("Objectives contract", () => {
     store.setPlanning(commander, false);
     const member = ((await call("muster", { objectiveId: commander }, commander)).structuredContent.members as { id: string }[])[0]!.id;
     // 구성원에게는 말 그대로, 지휘관에게는 누구에게 말했는지와 그 말의 인용.
-    const toMember = await route("commander/message", { objectiveId: commander, memberId: member, text: "  use option A  " });
+    const directId = randomUUID();
+    const toMember = await route("commander/message", { objectiveId: commander, memberId: member, text: "  use option A  " }, { "x-fleet-client-send": directId });
     expect(toMember).toMatchObject({ status: 200, value: { notified: true } });
     expect(sent.slice(-2)).toEqual([
       { objectiveId: member, text: "use option A" },
@@ -1999,6 +2000,9 @@ describe("Objectives contract", () => {
     ]);
     const original = deliveries.at(-2)!;
     expect(original.humanInput).toEqual({ id: expect.any(String), targetObjectiveId: member });
+    expect(toMember.value).toMatchObject({ humanId: original.humanInput!.id });
+    expect(original.humanInput!.id).not.toBe(directId);
+    expect(deliveries.slice(-2).map((entry) => entry.clientSendId)).toEqual([directId, directId]);
     expect(deliveries.at(-1)?.humanInput).toEqual({ ...original.humanInput, copy: true });
     expect(deliveries.at(-1)?.display).toBe(sent.at(-1)?.text);
     // 쉬는 채팅도 방송을 받는다.
@@ -2008,10 +2012,14 @@ describe("Objectives contract", () => {
     ] });
     activity.set(member, "idle");
     hostFault.sendError = "session_awaiting_input";
-    expect((await route("conversation/broadcast", { objectiveId: commander, text: "continue" })).value).toMatchObject({ targets: [
+    const broadcastId = randomUUID();
+    const partial = await route("conversation/broadcast", { objectiveId: commander, text: "continue" }, { "x-fleet-client-send": broadcastId });
+    expect(deliveries.at(-1)?.clientSendId).toBe(broadcastId);
+    expect(partial.value).toMatchObject({ humanId: deliveries.at(-1)!.humanInput!.id, targets: [
       { targetId: commander, outcome: "failed", reason: "session_awaiting_input" }, { targetId: member, outcome: "sent" },
     ] });
-    expect((await route("commander/message", { objectiveId: commander, memberId: null, text: "hold on" })).value).toMatchObject({ notified: null });
+    expect((await route("commander/message", { objectiveId: commander, memberId: null, text: "hold on" }, { "x-fleet-client-send": "not-a-uuid" })).value).toMatchObject({ notified: null });
+    expect(deliveries.at(-1)?.clientSendId).toBeUndefined();
     expect(sent.at(-1)).toEqual({ objectiveId: commander, text: "hold on" });
     // 받는 이가 거절하면 그 사유가 돌아오고 지휘관에게 알리지도 않는다. 명단에 없는 구성원과 빈 말은 보내지 않는다.
     const sends = sent.length;
