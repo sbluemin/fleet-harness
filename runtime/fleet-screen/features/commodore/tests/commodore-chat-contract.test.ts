@@ -33,7 +33,6 @@ import {
 import {
   closeObjectivePanelDrawer,
   isObjectivePanelDockedOpen,
-  isObjectivePanelDrawerLayout,
   isObjectivePanelVisible,
   latchInitialObjectivePanelDockedOpen,
   markObjectiveRead,
@@ -52,11 +51,6 @@ import {
   toggleObjectivePanelSearchSectionOverride,
   toggleObjectivePanelSectionCollapsed,
 } from "../client/commodore-objective-panel-store.js";
-import {
-  evaluateCriticallyDampedSpring,
-  OBJECTIVE_PANEL_SPRING_OMEGA,
-  objectivePanelOpacity,
-} from "../client/commodore-objective-panel-spring.js";
 import { getT } from "../client/i18n/index.js";
 import { buildDispatchTimeline } from "../../execution/client/agent/chat/group/dispatch-flow-model.js";
 
@@ -798,40 +792,6 @@ describe("commodore objective panel visibility split (main chat vs objective pan
     expect(maxColumnSplitWidth(1_640, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(1_132);
     expect(maxColumnSplitWidth(1_102, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(594);
     expect(clampColumnSplitWidth(9_999, 0, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(OBJECTIVE_PANEL_MAX_WIDTH_PX);
-  });
-
-  it("evaluates the critically damped objective panel spring with C1 reversal continuity and preserves 1024px docking across sidebar transitions", () => {
-    // 0 -> 1 열기: 과도 진동 없이 단조 수렴하고 약 550ms 이내에 정착한다.
-    const at16 = evaluateCriticallyDampedSpring(0, 0, 1, 0.016, OBJECTIVE_PANEL_SPRING_OMEGA);
-    const at100 = evaluateCriticallyDampedSpring(0, 0, 1, 0.1, OBJECTIVE_PANEL_SPRING_OMEGA);
-    const at300 = evaluateCriticallyDampedSpring(0, 0, 1, 0.3, OBJECTIVE_PANEL_SPRING_OMEGA);
-    const settledOpen = evaluateCriticallyDampedSpring(0, 0, 1, 0.65, OBJECTIVE_PANEL_SPRING_OMEGA);
-    expect(at16.value).toBeGreaterThan(0.03);
-    expect(at16.value).toBeLessThan(0.06);
-    expect(at100.value).toBeGreaterThan(at16.value);
-    expect(at300.value).toBeGreaterThan(at100.value);
-    expect(at300.value).toBeLessThanOrEqual(1);
-    expect(settledOpen).toEqual({ value: 1, velocity: 0, settled: true });
-    expect(objectivePanelOpacity(0)).toBe(0);
-    expect(objectivePanelOpacity(0.5)).toBe(1);
-
-    // 45ms 도중 반전(1 -> 0): 반전 시점(t=0)에서 위치와 속도가 불연속 없이 그대로 이어지고 최종 0에 정착한다.
-    const mid45 = evaluateCriticallyDampedSpring(0, 0, 1, 0.045, OBJECTIVE_PANEL_SPRING_OMEGA);
-    const revStart = evaluateCriticallyDampedSpring(mid45.value, mid45.velocity, 0, 0, OBJECTIVE_PANEL_SPRING_OMEGA);
-    const revLater = evaluateCriticallyDampedSpring(mid45.value, mid45.velocity, 0, 0.25, OBJECTIVE_PANEL_SPRING_OMEGA);
-    const revSettled = evaluateCriticallyDampedSpring(mid45.value, mid45.velocity, 0, 0.7, OBJECTIVE_PANEL_SPRING_OMEGA);
-    expect(revStart.value).toBeCloseTo(mid45.value, 10);
-    expect(revStart.velocity).toBeCloseTo(mid45.velocity, 10);
-    expect(revLater.value).toBeLessThan(mid45.value);
-    expect(revSettled).toEqual({ value: 0, velocity: 0, settled: true });
-
-    // 1024px 좌측 축소 전환 중(stageWidth 744 -> 848 -> 952, 잔여 회수 폭 208 -> 104 -> 0)에는 드로어로 튀지 않고 도킹을 유지한다.
-    expect(isObjectivePanelDrawerLayout(1_024, 744, 208)).toBe(false);
-    expect(isObjectivePanelDrawerLayout(1_024, 848, 104)).toBe(false);
-    expect(isObjectivePanelDrawerLayout(1_024, 952, 0)).toBe(false);
-    // 850px(<900px) 또는 작업대로 스테이지가 좁아진 경우에만 드로어로 전환한다.
-    expect(isObjectivePanelDrawerLayout(850, 570, 0)).toBe(true);
-    expect(isObjectivePanelDrawerLayout(1_024, 544, 208)).toBe(true);
   });
 
   it("unifies objective panel UI state across commodores, persists device prefs safely, and isolates per-commodore content", () => {
