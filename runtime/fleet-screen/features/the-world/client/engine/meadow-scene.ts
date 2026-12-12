@@ -8487,7 +8487,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           b.addBox(matTimber, [px, 1.10, pz], [1.76, 0.17, 0.17], [0, 0, Math.PI / 2]);
         }
       }
-      b.addBox(matTimber, [0, 1.94, 0], [2.86, 0.16, 2.38]);
+      // 가로보 양 끝이 경사진 기와를 뚫지 않도록 보 윗면을 박공 시작점 아래에 둔다.
+      b.addBox(matTimber, [0, 1.90, 0], [2.81, 0.15, 2.38]);
       b.addBox(matWood, [-0.48, 0.94, 1.10], [1.42, 0.81, 0.15], [0, 0, Math.PI / 2]);
       b.addSphere(matBrass, [-0.21, 0.88, 1.19], [0.11, 0.11, 0.11]);
       b.addBox(matStoneDark, [-0.48, 0.08, 1.32], [1.04, 0.16, 0.49]);
