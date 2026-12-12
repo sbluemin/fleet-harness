@@ -495,6 +495,67 @@ function useCardFlipMotion(
   }, []);
 }
 
+const DISPATCH_NOTICE_MS = 4_500;
+
+/** POST 중에만 같은 카드의 재전송을 막는다. 접수된 이동 요청은 후속 일반 지시와 별도로 추적한다. */
+function useCardDispatches(items: readonly CommandBoardCardItem[]) {
+  const inFlight = useRef(new Set<string>());
+  const [notices, setNotices] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
+  const [moves, setMoves] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
+
+  const beginDispatch = useCallback((item: CommandBoardCardItem, target: CommandBoardColumnId | null) => {
+    if (inFlight.current.has(item.id)) return null;
+    inFlight.current.add(item.id);
+    const entry = createPendingDispatch(item, target);
+    setNotices((prev) => new Map(prev).set(item.id, entry));
+    return (accepted: boolean) => {
+      inFlight.current.delete(item.id);
+      const receipt = { ...entry, acceptedAt: Date.now() };
+      setNotices((prev) => {
+        const next = new Map(prev);
+        if (accepted && !target) next.set(item.id, receipt);
+        else next.delete(item.id);
+        return next;
+      });
+      if (accepted && target) setMoves((prev) => new Map(prev).set(item.id, receipt));
+    };
+  }, []);
+
+  // 일반 지시의 접수 안내만 자동으로 숨긴다. 시간 경과는 이동의 근거가 아니다.
+  useEffect(() => {
+    let expires = Infinity;
+    for (const entry of notices.values()) {
+      if (entry.acceptedAt !== null) expires = Math.min(expires, entry.acceptedAt + DISPATCH_NOTICE_MS);
+    }
+    if (!Number.isFinite(expires)) return;
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      setNotices((prev) => new Map([...prev].filter(([, entry]) =>
+        entry.acceptedAt === null || entry.acceptedAt + DISPATCH_NOTICE_MS > now,
+      )));
+    }, Math.max(0, expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [notices]);
+
+  useEffect(() => {
+    if (!moves.size) return;
+    const byId = new Map(items.map((item) => [item.id, item]));
+    setMoves((prev) => {
+      const next = new Map(prev);
+      for (const [id, entry] of prev) {
+        if (!reconcilePendingDispatch(entry, byId.get(id))) next.delete(id);
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items, moves]);
+
+  function dispatchFor(item: CommandBoardCardItem) {
+    const move = moves.get(item.id);
+    return notices.get(item.id) ?? (move && reconcilePendingDispatch(move, item)) ?? null;
+  }
+  return { beginDispatch, dispatchFor };
+}
+
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
  * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 카드 상세·지시 팝업 + 가드레일 드래그 지시.
@@ -526,7 +587,7 @@ export function CommandBoardStage() {
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
-  const [pendingDispatches, setPendingDispatches] = useState<ReadonlyMap<string, CommandBoardPendingDispatch>>(() => new Map());
+  const { beginDispatch, dispatchFor } = useCardDispatches(board.items);
   const [modal, setModal] = useState<ActiveModal | null>(null);
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -707,7 +768,7 @@ export function CommandBoardStage() {
     toastTimerRef.current = setTimeout(() => {
       toastTimerRef.current = null;
       setToast(null);
-    }, 4_500);
+    }, DISPATCH_NOTICE_MS);
   }, []);
 
   useEffect(() => () => {
@@ -910,25 +971,6 @@ export function CommandBoardStage() {
     return board.commodores[0]?.id ?? null;
   }, [board.commodores, commodoreMap, store.selectedCommodores]);
 
-  // 사령관 run.phase 또는 목표 리비전이 바뀔 때까지 이동/지시 대기 상태를 유지하고, 변화가 감지되면 정리한다.
-  useEffect(() => {
-    if (pendingDispatches.size === 0) return;
-    setPendingDispatches((prev) => {
-      let changed = false;
-      const next = new Map<string, CommandBoardPendingDispatch>();
-      for (const [id, entry] of prev) {
-        const reconciled = reconcilePendingDispatch(entry, itemMap.get(id), commodoreMap.get(entry.commodoreId));
-        if (reconciled === null) {
-          changed = true;
-        } else {
-          if (reconciled !== entry) changed = true;
-          next.set(id, reconciled);
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [commodoreMap, itemMap, pendingDispatches.size]);
-
   const openMoveConfirmBar = useCallback((item: CommandBoardCardItem, to: CommandBoardColumnId, label: string, prompt: string) => {
     setToast(null);
     setCommandBoardSelectedCardId(null);
@@ -981,27 +1023,20 @@ export function CommandBoardStage() {
     targetColumn: CommandBoardColumnId | null = null,
   ) => {
     const commodore = commodoreMap.get(item.commodoreId) ?? null;
-    const pendingEntry = createPendingDispatch(item, commodore, targetColumn);
-    setPendingDispatches((prev) => {
-      const next = new Map(prev);
-      next.set(item.id, pendingEntry);
-      return next;
-    });
+    const commName = commodore?.name ?? t("sidebar.commodore.fallback");
+    const finish = beginDispatch(item, targetColumn);
+    if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: commName }));
+    setToast(null);
     try {
       await dispatchObjectivePrompt(item.commodoreId, item.id, text);
+      finish(true);
       setCommandBoardSelectedCardId(null);
-      const commName = commodore?.name ?? t("sidebar.commodore.fallback");
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId });
     } catch (caught) {
-      setPendingDispatches((prev) => {
-        if (!prev.has(item.id)) return prev;
-        const next = new Map(prev);
-        next.delete(item.id);
-        return next;
-      });
+      finish(false);
       throw caught;
     }
-  }, [commodoreMap, showToast, t]);
+  }, [beginDispatch, commodoreMap, showToast, t]);
 
   const handleQuickAddSubmit = useCallback(async (commodoreId: string, text: string) => {
     await messageCommodore(commodoreId, text);
@@ -1082,9 +1117,10 @@ export function CommandBoardStage() {
     const commodore = commodoreMap.get(item.commodoreId);
     if (!commodore) return null;
     const tone = toneOf(commodoreAvatarKey(commodore.id));
-    const pendingDispatch = pendingDispatches.get(item.id) ?? null;
+    const pendingDispatch = dispatchFor(item);
+    const sending = pendingDispatch?.acceptedAt === null;
     const movePending = pendingMove?.cardId === item.id || personHoldMove?.cardId === item.id || pendingDispatch !== null;
-    const draggable = options?.draggable === true && pendingDispatch === null;
+    const draggable = options?.draggable === true && !sending;
     return (
       <CommandBoardCard
         key={item.id}
@@ -1097,6 +1133,7 @@ export function CommandBoardStage() {
         settling={settlingCardIds.has(item.id)}
         movePending={movePending}
         pendingDispatch={pendingDispatch}
+        onCheckMove={() => handleOpenCommodoreChat(item.commodoreId)}
         hideCommodore={options?.hideCommodore === true}
         showColumnBadge={options?.showColumnBadge === true}
         draggable={draggable}
@@ -1108,7 +1145,7 @@ export function CommandBoardStage() {
         onQuickTrayExited={handleQuickTrayExited}
         onSelect={(el) => handleOpenCard(item.id, el)}
         onOpenPacket={options?.onOpenPacket}
-        onMoveTo={pendingDispatch === null ? (to) => triggerMoveIntent(item.id, to) : undefined}
+        onMoveTo={!sending ? (to) => triggerMoveIntent(item.id, to) : undefined}
         onSettleEnd={() => clearCardSettle(item.id)}
         onDragStart={(event) => {
           setQuickInstructCardId(null);
@@ -2108,7 +2145,7 @@ export function CommandBoardStage() {
                           {t("commandBoard.sheet.openPacket")}
                         </button>
                       ) : null}
-                      {pendingDispatches.has(desktopSheet.presented.card.id) ? null : (
+                      {dispatchFor(desktopSheet.presented.card)?.acceptedAt === null ? null : (
                         <MoveStatusMenu
                           from={desktopSheet.presented.card.column}
                           open={sheetMoveMenuOpen}
@@ -2197,11 +2234,16 @@ export function MobileCommandBoard({
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
-  const [dispatchingIds, setDispatchingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const { beginDispatch, dispatchFor } = useCardDispatches(board.items);
   const [toast, setToast] = useState<string | null>(null);
   const [renderedToast, setRenderedToast] = useState<string | null>(null);
   const mobileToastMotion = usePresenceMotion(toast !== null);
   const activeMobileToast = toast ?? renderedToast;
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), DISPATCH_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const commodoreMap = useMemo(() => new Map(board.commodores.map((c) => [c.id, c])), [board.commodores]);
   const visible = useMemo(
@@ -2272,6 +2314,7 @@ export function MobileCommandBoard({
         {tabItems.length > 0 ? tabItems.map((item) => {
           const comm = commodoreMap.get(item.commodoreId);
           if (!comm) return null;
+          const pendingDispatch = dispatchFor(item);
           return (
             <CommandBoardCard
               key={item.id}
@@ -2281,8 +2324,8 @@ export function MobileCommandBoard({
               language={language}
               selected={selectedCardId === item.id}
               dragging={false}
-              movePending={dispatchingIds.has(item.id)}
-              pendingDispatch={dispatchingIds.has(item.id) ? createPendingDispatch(item, comm, null) : null}
+              movePending={pendingDispatch !== null}
+              pendingDispatch={pendingDispatch}
               hideCommodore={selectedCommodore !== null}
               draggable={false}
               onSelect={() => setSelectedCardId(item.id)}
@@ -2323,20 +2366,19 @@ export function MobileCommandBoard({
               onDispatch={async (text) => {
                 const targetCard = mobileSheet.presented!.card;
                 const targetCommodore = mobileSheet.presented!.commodore;
-                setDispatchingIds((prev) => new Set([...prev, targetCard.id]));
+                const finish = beginDispatch(targetCard, null);
+                if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: targetCommodore.name }));
+                setToast(null);
                 try {
                   await dispatchObjectivePrompt(targetCard.commodoreId, targetCard.id, text);
+                  finish(true);
                   setSelectedCardId(null);
                   const sentText = t("commandBoard.toast.sent", { name: targetCommodore.name, title: targetCard.title });
                   setRenderedToast(sentText);
                   setToast(sentText);
-                  setTimeout(() => setToast(null), 4_000);
-                } finally {
-                  setDispatchingIds((prev) => {
-                    const next = new Set(prev);
-                    next.delete(targetCard.id);
-                    return next;
-                  });
+                } catch (caught) {
+                  finish(false);
+                  throw caught;
                 }
               }}
             />
@@ -2495,6 +2537,7 @@ function CommandBoardCard({
   settling = false,
   movePending,
   pendingDispatch,
+  onCheckMove,
   hideCommodore,
   showColumnBadge = false,
   draggable,
@@ -2518,6 +2561,7 @@ function CommandBoardCard({
   readonly settling?: boolean;
   readonly movePending: boolean;
   readonly pendingDispatch: CommandBoardPendingDispatch | null;
+  readonly onCheckMove?: () => void;
   readonly hideCommodore: boolean;
   readonly showColumnBadge?: boolean;
   readonly draggable: boolean;
@@ -2537,7 +2581,7 @@ function CommandBoardCard({
   const t = useT();
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const openButtonRef = useRef<HTMLButtonElement | null>(null);
-  const dispatching = pendingDispatch !== null;
+  const dispatching = pendingDispatch?.acceptedAt === null;
   const quickEnabled = onQuickOpenChange !== undefined && onQuickDispatch !== undefined;
   const quickActive = quickEnabled && quickOpen;
   const quickMotion = usePresenceMotion(quickActive, EXIT_MOTION_FALLBACK_MS);
@@ -2655,139 +2699,144 @@ function CommandBoardCard({
         </div>
       ) : null}
 
-      {dispatching ? (
+      {pendingDispatch ? (
         <div className="command-board-dispatch-bar" role="status">
-          <span className="command-board-live-dot" aria-hidden="true" />
+          {dispatching ? <span className="command-board-live-dot" aria-hidden="true" /> : null}
           <span>
-            {pendingTargetCol
-              ? t("commandBoard.move.pendingStatus", { col: t(pendingTargetCol.labelKey) })
-              : t("commandBoard.card.dispatching", { name: commodore.name })}
+            {dispatching
+              ? t("commandBoard.card.dispatching", { name: commodore.name })
+              : pendingTargetCol
+                ? t("commandBoard.move.pendingStatus", { col: t(pendingTargetCol.labelKey) })
+                : t("commandBoard.card.sent")}
+          </span>
+          {!dispatching && pendingTargetCol && onCheckMove ? (
+            <button type="button" className="command-board-toast-btn" onClick={onCheckMove}>
+              {t("commandBoard.move.checkChat")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Row 3: 트렐로 배지 줄 (메타 전용 — 호버 퀵액션이 절대 가리지 않음) */}
+      {hasMetaBadges ? (
+        <div className="command-board-card-badges">
+          {item.due ? (
+            <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
+              <ClockGlyph />
+              <span>{formatShortDueDate(item.due.date)}</span>
+            </span>
+          ) : null}
+
+          {showRunningTag ? (
+            <span className="command-board-live-tag">
+              <span className="command-board-live-dot" aria-hidden="true" />
+              <span>{t("commandBoard.inspector.statusRunning")}</span>
+            </span>
+          ) : null}
+
+          {showAwaitingTag ? (
+            <span className="command-board-awaiting-tag">
+              <span className="command-board-review-dot" aria-hidden="true" />
+              <span>{item.activityLine ?? t("commanderTab.status.awaiting")}</span>
+            </span>
+          ) : null}
+
+          {item.progress ? (
+            <span
+              className={`command-board-meta-item${allMissionsDone ? " is-done" : ""}`}
+              title={t("commandBoard.card.missionsCount", { done: item.progress.done, total: item.progress.total })}
+            >
+              <CheckBoxGlyph />
+              <span>{item.progress.done}/{item.progress.total}</span>
+            </span>
+          ) : null}
+
+          {showNoteBadge ? (
+            <span className="command-board-meta-item is-icon-only" title={item.note}>
+              <NoteGlyph />
+            </span>
+          ) : null}
+
+          {showDoneStamp ? (
+            <span className="command-board-done-stamp">
+              ✓ {item.doneAt ? formatDoneStamp(item.doneAt, language) : t("commandBoard.col.done")}
+            </span>
+          ) : null}
+
+          {showFreshUpdated ? (
+            <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Row 4: 카드 푸터 전용 레인 — 1280 4열에서도 사령관 아바타·이름 전체가 읽히며, 사령관별 보기에서는 숨겨 빈 높이를 남기지 않는다 */}
+      {showFooterLane ? (
+        <div className="command-board-card-foot">
+          <span className="command-board-card-owner">
+            <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
+              <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
+            </span>
+            <span className="command-board-card-owner-name">{commodore.name}</span>
           </span>
         </div>
-      ) : (
-        <>
-          {/* Row 3: 트렐로 배지 줄 (메타 전용 — 호버 퀵액션이 절대 가리지 않음) */}
-          {hasMetaBadges ? (
-            <div className="command-board-card-badges">
-              {item.due ? (
-                <span className={`command-board-due${item.due.overdue ? " is-overdue" : ""}`}>
-                  <ClockGlyph />
-                  <span>{formatShortDueDate(item.due.date)}</span>
-                </span>
-              ) : null}
+      ) : null}
 
-              {showRunningTag ? (
-                <span className="command-board-live-tag">
-                  <span className="command-board-live-dot" aria-hidden="true" />
-                  <span>{t("commandBoard.inspector.statusRunning")}</span>
-                </span>
-              ) : null}
-
-              {showAwaitingTag ? (
-                <span className="command-board-awaiting-tag">
-                  <span className="command-board-review-dot" aria-hidden="true" />
-                  <span>{item.activityLine ?? t("commanderTab.status.awaiting")}</span>
-                </span>
-              ) : null}
-
-              {item.progress ? (
-                <span
-                  className={`command-board-meta-item${allMissionsDone ? " is-done" : ""}`}
-                  title={t("commandBoard.card.missionsCount", { done: item.progress.done, total: item.progress.total })}
-                >
-                  <CheckBoxGlyph />
-                  <span>{item.progress.done}/{item.progress.total}</span>
-                </span>
-              ) : null}
-
-              {showNoteBadge ? (
-                <span className="command-board-meta-item is-icon-only" title={item.note}>
-                  <NoteGlyph />
-                </span>
-              ) : null}
-
-              {showDoneStamp ? (
-                <span className="command-board-done-stamp">
-                  ✓ {item.doneAt ? formatDoneStamp(item.doneAt, language) : t("commandBoard.col.done")}
-                </span>
-              ) : null}
-
-              {showFreshUpdated ? (
-                <span className="command-board-card-updated">{formatRelativeTime(item.updatedAt, language)}</span>
-              ) : null}
-            </div>
+      {/* 호버·포커스 플로팅 퀵액션 필 — 카드 하단 가장자리에 떠서 제목·메타 배지·사령관 이름을 전혀 가리지 않는다.
+          빠른 지시 트레이가 열린 카드에서는 트레이와 겹치지 않도록 필을 그리지 않는다. */}
+      {quickActive || dispatching ? null : (
+        <div className={`command-board-card-actions${quickEnabled ? " has-quick" : ""}`} data-stop-card="1">
+          {quickEnabled ? (
+            <button
+              type="button"
+              className="command-board-card-quick-btn"
+              data-tooltip={quickHeading}
+              title={quickHeading}
+              aria-label={`${t("commandBoard.quick.button")} · ${quickHeading}`}
+              aria-expanded={quickActive}
+              onClick={(event) => {
+                event.stopPropagation();
+                setMoveMenuOpen(false);
+                onQuickOpenChange?.(true);
+              }}
+            >
+              <PlaneGlyph />
+              <span>{t("commandBoard.quick.button")}</span>
+            </button>
           ) : null}
-
-          {/* Row 4: 카드 푸터 전용 레인 — 1280 4열에서도 사령관 아바타·이름 전체가 읽히며, 사령관별 보기에서는 숨겨 빈 높이를 남기지 않는다 */}
-          {showFooterLane ? (
-            <div className="command-board-card-foot">
-              <span className="command-board-card-owner">
-                <span className="command-board-card-avatar" title={commodore.name} data-tooltip={commodore.name}>
-                  <CommodoreAvatar commodoreId={commodore.id} state={commodore.running ? "running" : "idle"} size={18} label="" decorative />
-                </span>
-                <span className="command-board-card-owner-name">{commodore.name}</span>
-              </span>
-            </div>
+          {draggable ? (
+            <span className="command-board-card-grip" aria-hidden="true">
+              <GripGlyph />
+            </span>
           ) : null}
-
-          {/* 호버·포커스 플로팅 퀵액션 필 — 카드 하단 가장자리에 떠서 제목·메타 배지·사령관 이름을 전혀 가리지 않는다.
-              빠른 지시 트레이가 열린 카드에서는 트레이와 겹치지 않도록 필을 그리지 않는다. */}
-          {quickActive ? null : (
-          <div className={`command-board-card-actions${quickEnabled ? " has-quick" : ""}`} data-stop-card="1">
-            {quickEnabled ? (
-              <button
-                type="button"
-                className="command-board-card-quick-btn"
-                data-tooltip={quickHeading}
-                title={quickHeading}
-                aria-label={`${t("commandBoard.quick.button")} · ${quickHeading}`}
-                aria-expanded={quickActive}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setMoveMenuOpen(false);
-                  onQuickOpenChange?.(true);
-                }}
-              >
-                <PlaneGlyph />
-                <span>{t("commandBoard.quick.button")}</span>
-              </button>
-            ) : null}
-            {draggable ? (
-              <span className="command-board-card-grip" aria-hidden="true">
-                <GripGlyph />
-              </span>
-            ) : null}
-            {onMoveTo ? (
-              <MoveStatusMenu
-                from={item.column}
-                open={moveMenuOpen}
-                onOpenChange={setMoveMenuOpen}
-                onSelect={onMoveTo}
-                variant="card"
-                returnFocusTo={() => openButtonRef.current}
-              />
-            ) : null}
-            <CommanderRowGlyphs
-              commodoreId={item.commodoreId}
-              objectiveId={item.id}
-              title={item.title}
-              onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
+          {onMoveTo ? (
+            <MoveStatusMenu
+              from={item.column}
+              open={moveMenuOpen}
+              onOpenChange={setMoveMenuOpen}
+              onSelect={onMoveTo}
+              variant="card"
+              returnFocusTo={() => openButtonRef.current}
             />
-          </div>
-          )}
-        </>
+          ) : null}
+          <CommanderRowGlyphs
+            commodoreId={item.commodoreId}
+            objectiveId={item.id}
+            title={item.title}
+            onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
+          />
+        </div>
       )}
 
       {/* 진행 중 카드의 임무 진행률: 하단 3px 슬림 트랙 */}
-      {!dispatching && item.column === "active" && item.progress ? (
+      {item.column === "active" && item.progress ? (
         <div className="command-board-progress">
           <span className={`command-board-progress-fill${allMissionsDone ? " is-done" : ""}`} style={{ width: `${pct}%` }} />
         </div>
       ) : null}
 
       {/* 카드 안 하단 인라인 빠른 지시 트레이 — 팝오버 없이 프리셋·한 줄 지시를 공용 지시 경로로 보낸다.
-          전송 성공으로 닫히는 중(전달 중 카드)에는 투명한 높이가 남지 않도록 닫힘 모션 없이 바로 뺀다. */}
-      {onQuickDispatch && quickMotion.mounted && !(dispatching && quickMotion.closing) ? (
+          전송 성공으로 닫히는 중(접수 안내가 있는 카드)에는 투명한 높이가 남지 않도록 닫힘 모션 없이 바로 뺀다. */}
+      {onQuickDispatch && quickMotion.mounted && !(pendingDispatch && quickMotion.closing) ? (
         <CommandBoardQuickTray
           item={item}
           commodore={commodore}

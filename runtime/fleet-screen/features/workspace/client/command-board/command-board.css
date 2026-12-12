@@ -1569,6 +1569,8 @@
 .command-board-dispatch-bar {
   margin-top: var(--space-2);
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
   padding: var(--space-1) var(--space-2);
