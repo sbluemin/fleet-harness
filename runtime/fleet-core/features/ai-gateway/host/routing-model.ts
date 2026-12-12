@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { findClaudeGatewayModel, withCodexExecutionSlotEnv, type CodexTurnBinder } from "@fleet-console/ai-gateway";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -203,6 +204,28 @@ interface RoutingModelTurn {
   };
 }
 
+/** 판단 SDK 하나가 논리 턴 하나다. 큐에서 실제로 차례가 왔을 때만 선택을 고정한다. */
+function routingSdk(turns: CodexTurnBinder, create = createClaudeGatewaySdk): typeof createClaudeGatewaySdk {
+  return async (options) => {
+    if (findClaudeGatewayModel(options.models[0] ?? "")?.provider !== "codex") return create(options);
+    const slot = turns.issueSlot();
+    try {
+      if (!await slot.beginTurn()) throw new Error("Routing session disposed");
+      const sdk = await create({ ...options, env: withCodexExecutionSlotEnv(options.env ?? process.env, slot.token) });
+      return {
+        ...sdk,
+        async dispose() {
+          slot.revoke();
+          await sdk.dispose();
+        },
+      };
+    } catch (error) {
+      slot.revoke();
+      throw error;
+    }
+  };
+}
+
 function withDifficulty(instructions: readonly string[], difficulty: RoutingDifficultyQuestion, field: string): readonly string[] {
   return [...instructions, `Difficulty (answer in ${field}):`, ...difficulty.instructions,
     ...Object.entries(difficulty.criteria).map(([level, text]) => `${level}: ${text}`)];
@@ -221,6 +244,7 @@ export async function chooseRoutingModels(input: {
   readonly state: unknown;
   readonly criteria: Readonly<Record<string, string>>;
   readonly difficulty: RoutingDifficultyQuestion;
+  readonly codexTurns?: CodexTurnBinder;
   readonly tasks: readonly string[];
   readonly signal?: AbortSignal;
   readonly spawnProcess: ClaudeProcessSpawner;
@@ -233,6 +257,7 @@ export async function chooseRoutingModels(input: {
   const fields = input.tasks.flatMap(id => [id, difficultyQuestionId(id)]);
   const parsed = await runRoutingModelTurn({
     ...input,
+    ...(input.codexTurns ? { createSdk: routingSdk(input.codexTurns, input.createSdk) } : {}),
     instructions: withDifficulty(input.instructions, input.difficulty, "each task's <id>_difficulty field"),
     schema: {
       type: "object",

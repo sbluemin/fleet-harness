@@ -369,6 +369,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
       const decisions = await decideGatewayRoutingBatch(input.items, currentExposure(), {
         choose: (question, signal) => chooseRoutingModels({
           ...question, ...(signal ? { signal } : {}), objectiveId: input.objectiveId, judge: input.judge,
+          codexTurns,
           baseUrl: `${ctx.host.server.origin()}${ctx.basePath}/ai-gateway`,
           spawnProcess: ctx.spawnAgentProcess, readProviderStatuses,
           ...(ctx.resolveClaudeExecutable ? { resolveExecutable: ctx.resolveClaudeExecutable } : {}),
