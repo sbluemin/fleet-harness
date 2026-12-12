@@ -1399,7 +1399,7 @@
 
 /* ── 7. CommodoreMapScreen (드로어 신경망 모드) ───────────────────────────── */
 
-.the-world-root .the-world-real-chat-host .objectives-commodore-conversation > .commodore-map-screen {
+.the-world-root .the-world-real-chat-host .objectives-commodore-conversation .commodore-map-screen {
   margin-top: var(--space-1);
 }
 
@@ -1476,15 +1476,26 @@
 }
 
 .the-world-root .the-world-real-chat-host .commodore-map-stage-panel {
+  --map-panel-border: 1px solid var(--wdc-border);
+  --map-panel-bg: var(--world-drawer-fly-bg);
+  --map-panel-blur: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   top: 8px;
   right: 8px;
   bottom: 8px;
-  border: 1px solid var(--wdc-border);
-  background: var(--world-drawer-fly-bg);
-  backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
-  -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
+  border: var(--map-panel-border);
+  background: var(--map-panel-bg);
+  backdrop-filter: var(--map-panel-blur);
+  -webkit-backdrop-filter: var(--map-panel-blur);
   box-shadow: var(--popover-surface-shadow);
   color: var(--wdc-ink-strong);
+}
+
+.the-world-root .the-world-real-chat-host .commodore-map-stage-panel[data-detail-bare="true"] {
+  border-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
 }
 
 .the-world-root .the-world-real-chat-host .commodore-map-panel {

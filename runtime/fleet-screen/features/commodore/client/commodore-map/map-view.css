@@ -514,6 +514,9 @@
 }
 
 .commodore-map-stage-panel {
+  --map-panel-bg: color-mix(in oklch, var(--popover-face) 92%, transparent);
+  --map-panel-border: 0;
+  --map-panel-blur: blur(14px);
   position: absolute;
   top: 12px;
   right: 12px;
@@ -523,16 +526,99 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  border: var(--map-panel-border);
   border-radius: var(--popover-radius);
-  background: color-mix(in oklch, var(--popover-face) 92%, transparent);
-  backdrop-filter: blur(14px);
+  background: var(--map-panel-bg);
+  backdrop-filter: var(--map-panel-blur);
+  -webkit-backdrop-filter: var(--map-panel-blur);
   box-shadow: var(--popover-surface-shadow);
   overflow: hidden;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 
-.commodore-map-stage-panel {
-  -webkit-app-region: no-drag;
+.commodore-map-stage-panel[data-detail-morph="active"] {
+  overflow: visible;
+}
+
+.commodore-map-stage-panel[data-detail-bare="true"] {
+  border-color: transparent;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+.commodore-map-stage-panel[data-detail-closing="true"] {
+  pointer-events: none;
+}
+
+.commodore-map-stage-panel-base,
+.commodore-map-detail-morph,
+.commodore-map-detail-morph-window,
+.commodore-map-detail-morph-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.commodore-map-stage-panel-base {
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.commodore-map-detail-morph {
+  position: relative;
+  border-radius: inherit;
+}
+
+.commodore-map-detail-morph[data-morph-state] {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.commodore-map-detail-morph[data-morph-state]::before {
+  content: "";
+  position: absolute;
+  top: var(--map-morph-top, 0px);
+  right: var(--map-morph-right, 0px);
+  bottom: var(--map-morph-bottom, 0px);
+  left: var(--map-morph-left, 0px);
+  border: var(--map-panel-border);
+  border-radius: var(--map-morph-radius, var(--popover-radius));
+  background: var(--map-panel-bg);
+  backdrop-filter: var(--map-panel-blur);
+  -webkit-backdrop-filter: var(--map-panel-blur);
+  box-shadow: var(--popover-surface-shadow);
+  opacity: var(--map-morph-shell-a, 0);
+  pointer-events: none;
+}
+
+.commodore-map-detail-morph[data-morph-state] > .commodore-map-detail-morph-window {
+  position: relative;
+  z-index: 1;
+  clip-path: inset(
+    var(--map-morph-top, 0px)
+    var(--map-morph-right, 0px)
+    var(--map-morph-bottom, 0px)
+    var(--map-morph-left, 0px)
+    round var(--map-morph-radius, var(--popover-radius))
+  );
+}
+
+.commodore-map-detail-morph[data-morph-state="opening"]:not([inert]) > .commodore-map-detail-morph-window {
+  pointer-events: auto;
+}
+
+/* 최종 폭은 유지하되 제목도 움직이는 면의 왼쪽 위에서 드러낸다. */
+.commodore-map-detail-morph[data-morph-state] > .commodore-map-detail-morph-window > .commodore-map-detail-morph-content {
+  opacity: var(--map-morph-a, 0);
+  translate: var(--map-morph-left, 0px) var(--map-morph-top, 0px);
 }
 
 .commodore-map-stage-panel .commodore-map-panel {
@@ -1242,4 +1328,7 @@
   .commodore-map-search-item,
   .commodore-map-action-btn,
   .commodore-map-more-btn { transition: none; }
+  .commodore-map-detail-morph[data-morph-state]::before { display: none; }
+  .commodore-map-detail-morph[data-morph-state] > .commodore-map-detail-morph-window { clip-path: none; }
+  .commodore-map-detail-morph[data-morph-state] > .commodore-map-detail-morph-window > .commodore-map-detail-morph-content { opacity: 1; translate: none; }
 }

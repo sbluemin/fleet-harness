@@ -767,7 +767,53 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 /* 대화 중심 화면의 사령관 — Objective 대화와 같은 화면(호스트 대화 렌더러)이다. 그 화면이 1열(채팅)을 채우고,
    입력 캡슐은 .group-chat-dock 이 잡은 대화 열 폭과 중심축에 그대로 맞춘다. */
 .objectives-commodore-conversation { container: commodore-conv / inline-size; }
-.objectives-commodore-conversation > .commodore-map-screen { min-width: 0; }
+.objectives-commodore-conversation .commodore-map-screen { min-width: 0; }
+.objectives-commodore-conversation-stage,
+.objectives-commodore-conversation-chat,
+.commodore-map-morph,
+.commodore-map-morph-window,
+.commodore-map-morph-content { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.objectives-commodore-conversation-stage,
+.commodore-map-morph { position: relative; }
+.commodore-map-morph[data-morph-state] { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.commodore-map-morph[data-morph-state]::before {
+  content: "";
+  position: absolute;
+  top: var(--map-morph-top, 0px);
+  right: var(--map-morph-right, 0px);
+  bottom: var(--map-morph-bottom, 0px);
+  left: var(--map-morph-left, 0px);
+  border-radius: var(--map-morph-radius, var(--radius-lg));
+  border: 1px solid var(--hairline);
+  background:
+    radial-gradient(circle, var(--map-stage-grid) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 48%, var(--map-stage-core), var(--map-stage-edge) 74%);
+  background-size: 28px 28px, 100% 100%;
+  background-position: center, center;
+  box-shadow: var(--popover-surface-shadow);
+  opacity: var(--map-morph-shell-a, 0);
+  pointer-events: none;
+}
+.commodore-map-morph[data-morph-state] > .commodore-map-morph-window {
+  position: relative;
+  z-index: 1;
+  clip-path: inset(
+    var(--map-morph-top, 0px)
+    var(--map-morph-right, 0px)
+    var(--map-morph-bottom, 0px)
+    var(--map-morph-left, 0px)
+    round var(--map-morph-radius, var(--radius-lg))
+  );
+}
+.commodore-map-morph[data-morph-state="opening"]:not([inert]) > .commodore-map-morph-window { pointer-events: auto; }
+.commodore-map-morph[data-morph-state] > .commodore-map-morph-window > .commodore-map-morph-content {
+  opacity: var(--map-morph-a, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .commodore-map-morph[data-morph-state]::before { display: none; }
+  .commodore-map-morph[data-morph-state] > .commodore-map-morph-window { clip-path: none; }
+  .commodore-map-morph[data-morph-state] > .commodore-map-morph-window > .commodore-map-morph-content { opacity: 1; translate: none; }
+}
 /* 컴퓨터 사용 미리보기는 입력 독 위에 뜬다 — 긴 입력으로 독이 자라도 보내기·중지를 가리지 않는다. */
 .objectives-commodore-conversation .computer-screen-share.is-commodore { --computer-share-bottom: max(7.5rem, calc(var(--conversation-dock-height, 0px) + .75rem)); }
 .objectives-commodore-conversation-log { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
