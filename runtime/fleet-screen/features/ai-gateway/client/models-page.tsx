@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
@@ -26,6 +26,7 @@ import { AiGatewayProviderList } from "./gateway-models-card.js";
 import { getModelsT, type ModelsMessageKey } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
 import { getRequestedModelsSection, MODELS_STAGE_ID, openModelsPage, subscribeModelsSection, type ModelsPageSection } from "./models-page-nav.js";
+import { useModelsPoolDrag } from "./models-pool-drag.js";
 import type { Translate } from "@fleet-console/i18n";
 import "./models-page.css";
 
@@ -204,6 +205,11 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
     undoTimer.current = window.setTimeout(() => { setUndo(null); undoTimer.current = null; }, 5000);
   }, []);
   const remove = useCallback((modelId: string) => pool.removeModel(modelId, triggerUndo, ct), [pool, triggerUndo, ct]);
+  const poolCardRef = useRef<HTMLElement | null>(null);
+  const { drag, ghostRef, startPointerDrag, consumeSuppressedClick } = useModelsPoolDrag(
+    poolCardRef,
+    (group, model, insertIndex) => pool.addModel(group, model, insertIndex),
+  );
 
   // 연결된 공급자 — 선택기 로스터에 나오는(로그인했거나 아직 모르는) 공급자. 담기 목록에 나오는 공급자와 같은 판정이다.
   const connected = useMemo(() => pool.providers.filter((provider) => pool.providerVisible(provider.id)).length, [pool]);
@@ -212,7 +218,7 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
   if (pool.unavailable) return <p className="models-note" role="alert">{ct("commodore.pool.unavailable")}</p>;
 
   return (
-    <div className="models-pool">
+    <div className={`models-pool${drag ? " is-dragging" : ""}`}>
       {pool.error ? <p className="global-settings-error" role="alert">{pool.error}</p> : null}
       <dl className="models-stats">
         <div><dt>{t("models.stat.pool")}</dt><dd>{pool.entries.length}</dd></div>
@@ -231,31 +237,62 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
       ) : null}
       <div className="models-grid">
         <div className="models-col">
-          <section className="models-card" aria-labelledby="models-pool-head">
+          <section
+            ref={poolCardRef}
+            className={`models-card models-pool-card${drag ? " is-drop-ready" : ""}${drag && drag.dropIndex !== null ? " is-drop-active" : ""}`}
+            aria-labelledby="models-pool-head"
+          >
             <header className="models-card-head">
               <h2 id="models-pool-head">{t("models.poolHead")}</h2>
               <span>{t("models.poolNote")}</span>
             </header>
             {pool.entries.length === 0 ? (
-              <div className="models-empty">
+              <div className={`models-empty${drag?.dropIndex === 0 ? " is-drop-target" : ""}`}>
                 <b>{ct("commodore.pool.emptyTitle")}</b>
-                <span>{ct("commodore.pool.emptyBody")}</span>
+                <span>{t("models.dropHint")}</span>
               </div>
             ) : (
               <ul className="models-pool-list">
-                {pool.entries.map((item) => <PoolRow key={item.entry.id} t={t} ct={ct} pool={pool} item={item} onRemove={remove} />)}
+                {pool.entries.map((item, index) => (
+                  <PoolRow
+                    key={item.entry.id}
+                    t={t}
+                    ct={ct}
+                    pool={pool}
+                    item={item}
+                    onRemove={remove}
+                    dropBefore={drag?.dropIndex === index}
+                    dropAfter={drag?.dropIndex === pool.entries.length && index === pool.entries.length - 1}
+                  />
+                ))}
               </ul>
             )}
             <p className="models-card-foot">{ct("commodore.pool.detailEffortHint")}</p>
           </section>
           {pool.thresholds && pool.entries.length > 0 ? (
             <div className="models-card models-intel">
-              <PoolIntelligence t={ct} entries={pool.entries} leadThreshold={pool.thresholds.lead} showSpread />
+              <PoolIntelligence t={ct} entries={pool.entries} leadThreshold={pool.thresholds.lead} showSpread interactive />
             </div>
           ) : null}
         </div>
-        <AddModelsCard t={t} ct={ct} pool={pool} onRemove={remove} />
+        <AddModelsCard
+          t={t}
+          ct={ct}
+          pool={pool}
+          onRemove={remove}
+          draggingModelId={drag?.model.id ?? null}
+          onStartDrag={startPointerDrag}
+          consumeSuppressedClick={consumeSuppressedClick}
+        />
       </div>
+      <PopupPortal open={Boolean(drag)} mode="passive">
+        {drag ? (
+          <div ref={ghostRef} className="models-drag-ghost" aria-hidden="true">
+            <ProviderMark provider={drag.group.id} />
+            <span className="models-drag-ghost-name">{drag.model.name}</span>
+          </div>
+        ) : null}
+      </PopupPortal>
       {undo ? (
         <div className="commodore-pool-toast models-toast" role="status">
           <span>{undo.text}</span>
@@ -266,12 +303,14 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
   );
 }
 
-function PoolRow({ t, ct, pool, item, onRemove }: {
+function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = false }: {
   readonly t: MT;
   readonly ct: CT;
   readonly pool: RoutingPoolData;
   readonly item: PoolEntryView;
   readonly onRemove: (modelId: string) => void;
+  readonly dropBefore?: boolean;
+  readonly dropAfter?: boolean;
 }) {
   const lead = pool.thresholds?.lead ?? null;
   const exposed = item.entry.efforts ?? item.ladder;
@@ -280,7 +319,7 @@ function PoolRow({ t, ct, pool, item, onRemove }: {
   const note = lead !== null ? detailIntelligenceNote(ct, item, lead) : null;
   const speed = item.entry.speed ?? (item.entry.fast === true ? "fast" : "standard");
   return (
-    <li className={`models-pool-row is-${item.status.kind}`} data-pool-id={item.entry.id}>
+    <li className={`models-pool-row is-${item.status.kind}${dropBefore ? " is-drop-before" : ""}${dropAfter ? " is-drop-after" : ""}`} data-pool-id={item.entry.id}>
       <div className="models-pool-main">
         <ProviderMark provider={item.provider} />
         <span className="models-pool-name" title={note ?? undefined}>
@@ -349,11 +388,14 @@ function PoolRow({ t, ct, pool, item, onRemove }: {
   );
 }
 
-export function AddModelsCard({ t, ct, pool, onRemove }: {
+export function AddModelsCard({ t, ct, pool, onRemove, draggingModelId = null, onStartDrag, consumeSuppressedClick }: {
   readonly t: MT;
   readonly ct: CT;
   readonly pool: RoutingPoolData;
   readonly onRemove: (modelId: string) => void;
+  readonly draggingModelId?: string | null;
+  readonly onStartDrag?: (event: ReactPointerEvent<HTMLElement>, group: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => void;
+  readonly consumeSuppressedClick?: (event: ReactMouseEvent<HTMLElement>) => boolean;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AiGatewayProviderId | "all">("all");
@@ -376,7 +418,7 @@ export function AddModelsCard({ t, ct, pool, onRemove }: {
     <section className="models-card models-add" aria-labelledby="models-add-head">
       <header className="models-card-head">
         <h2 id="models-add-head">{ct("commodore.pool.addHead")}</h2>
-        <span>{t("models.scope")}</span>
+        <span>{t("models.dragHint")}</span>
       </header>
       <input
         type="search"
@@ -398,20 +440,34 @@ export function AddModelsCard({ t, ct, pool, onRemove }: {
       {!anyMatch && tokens.length > 0 ? <p className="models-note">{ct("commodore.pool.findEmpty", { query: query.trim() })}</p> : null}
       <div className="models-add-groups">
         {shown.map((group) => (
-          <AddGroup key={group.id} ct={ct} pool={pool} group={group} rows={group.models.filter((model) => matches(group.id, model))} enabled={enabled} onRemove={onRemove} />
+          <AddGroup
+            key={group.id}
+            ct={ct}
+            pool={pool}
+            group={group}
+            rows={group.models.filter((model) => matches(group.id, model))}
+            enabled={enabled}
+            onRemove={onRemove}
+            draggingModelId={draggingModelId}
+            onStartDrag={onStartDrag}
+            consumeSuppressedClick={consumeSuppressedClick}
+          />
         ))}
       </div>
     </section>
   );
 }
 
-function AddGroup({ ct, pool, group, rows, enabled, onRemove }: {
+function AddGroup({ ct, pool, group, rows, enabled, onRemove, draggingModelId, onStartDrag, consumeSuppressedClick }: {
   readonly ct: CT;
   readonly pool: RoutingPoolData;
   readonly group: AiGatewayCatalogProvider;
   readonly rows: readonly AiGatewayCatalogModel[];
   readonly enabled: ReadonlySet<string>;
   readonly onRemove: (modelId: string) => void;
+  readonly draggingModelId: string | null;
+  readonly onStartDrag?: (event: ReactPointerEvent<HTMLElement>, group: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => void;
+  readonly consumeSuppressedClick?: (event: ReactMouseEvent<HTMLElement>) => boolean;
 }) {
   if (rows.length === 0) return null;
   const caption = launchProviderCaption(group.id);
@@ -430,12 +486,33 @@ function AddGroup({ ct, pool, group, rows, enabled, onRemove }: {
       </div>
       {rows.map((model) => {
         const isIn = enabled.has(model.id);
+        const isDragging = draggingModelId === model.id;
         const subtitle = shortModelSubtitle(model.id, ct, model.description);
         const scores: IntelligenceScores = model.intelligence ?? {};
         const pick = pool.thresholds ? qualifying(scores, model.effort?.levels ?? [], pool.thresholds.lead) : null;
         const best = Object.values(scores).filter((score): score is number => typeof score === "number");
         return (
-          <div key={model.id} className="models-add-row">
+          <button
+            key={model.id}
+            type="button"
+            disabled={pool.saving}
+            aria-label={isIn ? ct("commodore.pool.removeRowAria", { name: model.name }) : ct("commodore.pool.addAria", { name: model.name })}
+            data-model-id={model.id}
+            className={`models-add-row${isIn ? " is-in" : " is-draggable"}${isDragging ? " is-dragging" : ""}`}
+            onPointerDown={(event) => onStartDrag?.(event, group, model)}
+            onClick={(event) => {
+              if (consumeSuppressedClick?.(event)) return;
+              if (isIn) onRemove(model.id);
+              else pool.addModel(group, model);
+            }}
+          >
+            {!isIn ? (
+              <svg className="models-add-grip" viewBox="0 0 10 14" aria-hidden="true">
+                <circle cx="3" cy="3" r="1.1" /><circle cx="7" cy="3" r="1.1" />
+                <circle cx="3" cy="7" r="1.1" /><circle cx="7" cy="7" r="1.1" />
+                <circle cx="3" cy="11" r="1.1" /><circle cx="7" cy="11" r="1.1" />
+              </svg>
+            ) : null}
             <ProviderMark provider={group.id} />
             <span className="models-add-name">
               {model.name}
@@ -448,16 +525,8 @@ function AddGroup({ ct, pool, group, rows, enabled, onRemove }: {
                 <span className="commodore-intel-none models-add-intel">{best.length > 0 ? ct("commodore.intel.addBest", { n: Math.max(...best) }) : ct("commodore.intel.noScore")}</span>
               )
             ) : null}
-            <button
-              type="button"
-              className={`commodore-pool-add-btn${isIn ? " is-in" : ""}`}
-              disabled={pool.saving}
-              aria-label={isIn ? ct("commodore.pool.removeRowAria", { name: model.name }) : ct("commodore.pool.addAria", { name: model.name })}
-              onClick={() => (isIn ? onRemove(model.id) : pool.addModel(group, model))}
-            >
-              {isIn ? ct("commodore.pool.addedBtn") : ct("commodore.pool.addBtn")}
-            </button>
-          </div>
+            {isIn ? <span className="models-add-in">{ct("commodore.pool.addedBtn")}</span> : null}
+          </button>
         );
       })}
     </div>

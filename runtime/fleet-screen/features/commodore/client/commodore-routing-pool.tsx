@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { getOwnerWindow, PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { AI_GATEWAY_OPT_IN_EFFORTS as OPT_IN, aiGatewayModelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
@@ -159,7 +161,7 @@ export interface RoutingPoolData {
   readonly providerVisible: (providerId: AiGatewayProviderId) => boolean;
   readonly signature: string;
   readonly chipAria: (t: T) => string;
-  readonly addModel: (provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => void;
+  readonly addModel: (provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => void;
   readonly removeModel: (modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, t?: T) => void;
   readonly toggleEffort: (entry: PoolEntryView, level: string) => void;
   readonly toggleSpeed: (entry: PoolEntryView, speed: "standard" | "fast" | "ultrafast") => void;
@@ -263,11 +265,17 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     void setSystemPromptSettingsField("aiGateway", providerPriority !== undefined ? { models, providerPriority } : { models });
   }, []);
 
-  const addModel = useCallback((_provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel) => {
+  const addModel = useCallback((_provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => {
     const latest = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
     if (latest.some((item) => item.id === model.id)) return;
     const efforts = defaultEffortSelection(model.effort?.levels ?? []);
-    saveModels([...latest, { id: model.id, ...(efforts ? { efforts } : {}) }]);
+    const entry: AiGatewayModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
+    const next = [...latest];
+    const at = typeof insertIndex === "number" && Number.isFinite(insertIndex)
+      ? Math.max(0, Math.min(Math.trunc(insertIndex), next.length))
+      : next.length;
+    next.splice(at, 0, entry);
+    saveModels(next);
   }, [enabled, saveModels]);
 
   const removeModel = useCallback((modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, translate?: T) => {
@@ -831,15 +839,99 @@ const SPREAD_FLOOR = 10;
 const SPREAD_CEIL = 70;
 const spreadAt = (score: number) => ((Math.min(SPREAD_CEIL, Math.max(SPREAD_FLOOR, score)) - SPREAD_FLOOR) / (SPREAD_CEIL - SPREAD_FLOOR)) * 100;
 
+interface PoolIntelDotGroup {
+  /** 축 양 끝(SPREAD_FLOOR..SPREAD_CEIL)에 클램핑된 좌표 점수. */
+  readonly coord: number;
+  readonly levels: readonly { readonly level: string; readonly score: number; readonly on: boolean }[];
+}
+
+interface PoolIntelActiveKey {
+  readonly rowId: string;
+  readonly coord: number;
+  readonly anchor: HTMLElement;
+}
+
+const clampedScore = (score: number) => Math.min(SPREAD_CEIL, Math.max(SPREAD_FLOOR, score));
+
+function groupDotsByCoord(item: PoolEntryView, known: readonly string[]): readonly PoolIntelDotGroup[] {
+  const byCoord = new Map<number, { readonly level: string; readonly score: number; readonly on: boolean }[]>();
+  for (const level of known) {
+    const score = item.scores[level] as number;
+    const coord = clampedScore(score);
+    const list = byCoord.get(coord) ?? [];
+    list.push({ level, score, on: item.exposed.includes(level) });
+    byCoord.set(coord, list);
+  }
+  return [...byCoord.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([coord, levels]) => ({ coord, levels }));
+}
+
 /**
  * 풀 모델마다 강도별 지능 점수를 한 축에 찍는다(채운 점: 켜 둔 강도, 빈 점: 꺼 둔 강도). 표시 전용이다.
  */
-export function PoolIntelligence({ t, entries, leadThreshold, showSpread }: {
+export function PoolIntelligence({ t, entries, leadThreshold, showSpread, interactive = false }: {
   readonly t: T;
   readonly entries: readonly PoolEntryView[];
   readonly leadThreshold: number;
   readonly showSpread: boolean;
+  readonly interactive?: boolean;
 }) {
+  const popoverId = useId();
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [activeKey, setActiveKey] = useState<PoolIntelActiveKey | null>(null);
+  const [pos, setPos] = useState<{ readonly left: number; readonly top: number } | null>(null);
+
+  const activeView = useMemo(() => {
+    if (!interactive || !activeKey) return null;
+    const item = entries.find((entry) => entry.entry.id === activeKey.rowId);
+    if (!item) return null;
+    const known = item.ladder.filter((level) => typeof item.scores[level] === "number");
+    const group = groupDotsByCoord(item, known).find((candidate) => candidate.coord === activeKey.coord);
+    if (!group) return null;
+    return { item, group, anchor: activeKey.anchor };
+  }, [interactive, activeKey, entries]);
+
+  useEffect(() => {
+    if (!activeView) return;
+    const win = getOwnerWindow(activeView.anchor);
+    if (!win) return;
+    const close = () => setActiveKey(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setActiveKey(null);
+    };
+    win.addEventListener("keydown", onKeyDown);
+    win.addEventListener("scroll", close, true);
+    win.addEventListener("resize", close);
+    return () => {
+      win.removeEventListener("keydown", onKeyDown);
+      win.removeEventListener("scroll", close, true);
+      win.removeEventListener("resize", close);
+    };
+  }, [activeView]);
+
+  useLayoutEffect(() => {
+    if (!activeView) {
+      setPos(null);
+      return;
+    }
+    const pop = popoverRef.current;
+    if (!pop) return;
+    const area = getConsoleAreaRect(getOwnerWindow(activeView.anchor));
+    const origin = getFixedOrigin(pop);
+    const rect = activeView.anchor.getBoundingClientRect();
+    const popWidth = pop.offsetWidth;
+    const popHeight = pop.offsetHeight;
+    const pad = 8;
+    const gap = 8;
+    const centerX = rect.left + rect.width / 2;
+    const left = Math.max(area.left + pad, Math.min(area.right - popWidth - pad, centerX - popWidth / 2));
+    const above = rect.top - popHeight - gap;
+    const top = above >= area.top + pad ? above
+      : Math.max(area.top + pad, Math.min(area.bottom - popHeight - pad, rect.bottom + gap));
+    setPos({ left: left - origin.x, top: top - origin.y });
+  }, [activeView]);
+
   if (!showSpread || entries.length === 0) return null;
   const ticks = [...new Set([10, 20, 30, 40, 50, 60, 70, leadThreshold])].sort((a, b) => a - b);
   return (
@@ -865,15 +957,36 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread }: {
           const exposedScores = item.exposed.map((level) => item.scores[level]).filter((score): score is number => typeof score === "number");
           const best = exposedScores.length > 0 ? Math.max(...exposedScores) : null;
           const dim = item.status.kind !== "ok";
+          const groups = interactive ? groupDotsByCoord(item, known) : null;
           return (
-            <div key={item.entry.id} className={`commodore-pool-intel-row${dim ? " is-dim" : ""}`} role="img" aria-label={`${t("commodore.intel.specAria", { name: item.name })}: ${known.map((level) => `${effortWord(level)} ${item.scores[level]}`).join(", ") || t("commodore.intel.noScore")}`}>
+            <div key={item.entry.id} className={`commodore-pool-intel-row${dim ? " is-dim" : ""}`} role={interactive ? "group" : "img"} aria-label={`${t("commodore.intel.specAria", { name: item.name })}: ${known.map((level) => `${effortWord(level)} ${item.scores[level]}`).join(", ") || t("commodore.intel.noScore")}`}>
               <span className="commodore-pool-intel-nm"><ProviderMark provider={item.provider} /><span>{item.name}</span></span>
               <span className="commodore-pool-intel-track">
                 {known.length === 0 ? <span className="commodore-pool-intel-na">{t("commodore.intel.noScore")}</span> : (
                   <>
                     <span className="commodore-pool-intel-zone" style={{ left: `${spreadAt(leadThreshold)}%` }} />
                     <span className="commodore-pool-intel-range" style={{ left: `${spreadAt(Math.min(...values))}%`, width: `${spreadAt(Math.max(...values)) - spreadAt(Math.min(...values))}%` }} />
-                    {known.map((level) => (
+                    {groups ? groups.map((group) => {
+                      const anyOn = group.levels.some((entry) => entry.on);
+                      const isActive = activeView?.item.entry.id === item.entry.id && activeView.group.coord === group.coord;
+                      const ariaText = `${item.name} · ${group.levels.map((entry) => `${effortWord(entry.level)} ${entry.score} (${entry.on ? t("commodore.intel.specOn") : t("commodore.intel.specOff")})`).join(", ")}`;
+                      const open = (anchor: HTMLElement) => setActiveKey({ rowId: item.entry.id, coord: group.coord, anchor });
+                      const closeIfSelf = () => setActiveKey((current) => (current?.rowId === item.entry.id && current.coord === group.coord ? null : current));
+                      return (
+                        <button
+                          key={group.coord}
+                          type="button"
+                          className={`commodore-pool-intel-dot is-interactive${anyOn ? "" : " is-off"}${isActive ? " is-active" : ""}`}
+                          style={{ left: `${spreadAt(group.coord)}%` }}
+                          aria-label={ariaText}
+                          aria-describedby={isActive ? popoverId : undefined}
+                          onPointerEnter={(event) => open(event.currentTarget)}
+                          onPointerLeave={closeIfSelf}
+                          onFocus={(event) => open(event.currentTarget)}
+                          onBlur={closeIfSelf}
+                        />
+                      );
+                    }) : known.map((level) => (
                       <span
                         key={level}
                         className={`commodore-pool-intel-dot${item.exposed.includes(level) ? "" : " is-off"}`}
@@ -889,6 +1002,34 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread }: {
           );
         })}
       </div>
+      <PopupPortal open={activeView !== null} mode="passive">
+        {activeView ? (
+          <div
+            ref={popoverRef}
+            id={popoverId}
+            role="tooltip"
+            className={`commodore-pool-intel-popover${pos ? " is-placed" : ""}`}
+            style={pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : undefined}
+          >
+            <div className="commodore-pool-intel-popover-head">
+              <ProviderMark provider={activeView.item.provider} />
+              <strong>{activeView.item.name}</strong>
+            </div>
+            <ul className="commodore-pool-intel-popover-list">
+              {activeView.group.levels.map((entry) => (
+                <li key={entry.level} className="commodore-pool-intel-popover-item">
+                  <i className={`commodore-pool-intel-key${entry.on ? "" : " is-off"}`} aria-hidden="true" />
+                  <span className="commodore-pool-intel-popover-effort">{effortWord(entry.level)}</span>
+                  <span className={`commodore-pool-intel-popover-score${entry.score >= leadThreshold ? " is-met" : ""}`}>
+                    {t("commodore.intel.readScore", { n: entry.score })}
+                  </span>
+                  <span className="commodore-pool-intel-popover-state">{entry.on ? t("commodore.intel.specOn") : t("commodore.intel.specOff")}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+      </PopupPortal>
     </section>
   );
 }

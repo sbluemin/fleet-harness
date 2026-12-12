@@ -65,8 +65,8 @@ describe("AddModelsCard", () => {
     expect(rows).toEqual(["Claude Opus"]);
     expect(node.querySelector(".models-add-signin")).toBeNull();
 
-    const add = node.querySelector<HTMLButtonElement>(".commodore-pool-add-btn");
-    act(() => add!.click());
+    const row = node.querySelector<HTMLButtonElement>(".models-add-row.is-draggable");
+    act(() => row!.click());
     expect(pool.addModel).toHaveBeenCalledWith(pool.providers[0], pool.providers[0]!.models[0]);
   });
 });
