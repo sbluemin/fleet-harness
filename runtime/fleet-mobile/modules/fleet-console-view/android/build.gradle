@@ -131,6 +131,7 @@ tasks.named("preBuild").configure {
 
 dependencies {
   implementation "androidx.core:core:1.16.0"
+  implementation "androidx.lifecycle:lifecycle-runtime:2.9.0"
   implementation "androidx.webkit:webkit:1.15.0"
   implementation "androidx.window:window:1.5.1"
   implementation "org.bouncycastle:bcprov-jdk18on:1.83"
