@@ -1029,8 +1029,10 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
     // 도구를 다 걷은 뒤에는 이름의 말줄임을 허용하고 실제 배치만 검사한다.
     // 정수로 반올림한 clientWidth·scrollWidth 는 1px 밑의 말줄임을 놓친다 — 이름은 글자 범위의 실제 폭과, 줄은 상자의 실제 폭과 견준다.
     const range = typeof document === "undefined" ? null : document.createRange();
+    // 컨텍스트 이름표는 열린 면 양쪽에 닫기 단추 여백을 남긴다. 긴 이름 탓에 옆 도구를 불필요하게 걷지 않는다.
+    let titleCap = PILL_TITLE_CAP;
     const fits = (row: HTMLElement, pill: HTMLElement | null, title: HTMLElement | null, allowTitleEllipsis = false) => {
-      if (!allowTitleEllipsis && title !== null && pill !== null && range !== null && pill.getBoundingClientRect().width < PILL_TITLE_CAP - 0.5) {
+      if (!allowTitleEllipsis && title !== null && pill !== null && range !== null && pill.getBoundingClientRect().width < titleCap - 0.5) {
         range.selectNodeContents(title);
         if (range.getBoundingClientRect().width > title.getBoundingClientRect().width + 0.01) return false;
       }
@@ -1114,6 +1116,9 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       const pill = headerHost === null ? null : isAvatarHeader ? headerHost.querySelector<HTMLElement>(":scope > .conversation-pill") : headerHost;
       pill?.removeAttribute("data-compact");
       const title = pill?.querySelector<HTMLElement>(".conversation-pill-title") ?? null;
+      titleCap = pill?.hasAttribute("data-context-header-trigger")
+        ? Number.parseFloat(getComputedStyle(pill).getPropertyValue("--context-pill-cap")) || PILL_TITLE_CAP
+        : PILL_TITLE_CAP;
       const textWidth = (element: HTMLElement) => {
         element.style.minWidth = "";
         if (range === null) return element.scrollWidth;
@@ -1125,7 +1130,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       }
       // 묶는 폭은 pill 상한(620px) 안이다 — 상한보다 긴 이름은 상한 때문에 말줄임되는 것이 맞다.
       const titleNatural = title === null || pill === null ? 0
-        : Math.min(Math.ceil(textWidth(title)), Math.max(TITLE_FLOOR, Math.floor(PILL_TITLE_CAP - (pill.getBoundingClientRect().width - title.getBoundingClientRect().width))));
+        : Math.min(Math.ceil(textWidth(title)), Math.max(TITLE_FLOOR, Math.floor(titleCap - (pill.getBoundingClientRect().width - title.getBoundingClientRect().width))));
       if (title !== null) title.style.minWidth = `${titleNatural}px`;
       // 모든 도구를 세운 뒤, 이름이 제 폭을 지킬 때까지 오른쪽 끝부터 걷는다.
       const next: HiddenTool[] = [];
@@ -1420,6 +1425,8 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const sidePanel = !suppressContextRail && descriptor.sidePanel ? descriptor.sidePanel(context) : null;
   const surfaceHeaderConfig = avatarHeader === null ? null : {
     ...avatarHeader,
+    // 전언처럼 이름표를 빌려 쓰는 동안에는 레일에 기존 진입점을 그대로 둔다.
+    context: suppressContextRail || hideContextRail || pill.takeover ? undefined : avatarHeader.context,
     members: avatarHeader.members?.map((member) => ({
       ...member,
       ariaLabel: member.ariaLabel ?? t("conversation.pill.memberCrewAria", { name: member.name }),
@@ -1467,7 +1474,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
           onClose={closeProfile}
         />
       ) : null}
-      <ContextRailHost scope={railScope} hidden={hideContextRail || suppressContextRail}>
+      <ContextRailHost scope={railScope} hidden={hideContextRail || suppressContextRail} headerSessionId={surfaceHeaderConfig?.context?.id}>
         <div className="conversation-body is-surface">
           <ConversationPillContext.Provider value={pill.port}><FeatureErrorBoundary fallback={null}>{descriptor.render(context)}</FeatureErrorBoundary></ConversationPillContext.Provider>
         </div>

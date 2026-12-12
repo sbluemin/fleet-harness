@@ -8,6 +8,11 @@
       "types": "./react.tsx",
       "default": "./react.tsx"
     },
+    "./anchored-popover": {
+      "types": "./anchored-popover.ts",
+      "default": "./anchored-popover.ts"
+    },
+    "./anchored-popover.css": "./anchored-popover.css",
     "./popup-layer": {
       "types": "./popup-layer.tsx",
       "default": "./popup-layer.tsx"

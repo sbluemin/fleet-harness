@@ -1,0 +1,131 @@
+/* 대표 아바타와 이름표는 하나의 단추다. 무대 좌우 여백은 대화와 창 끌기에 남긴다. */
+.conversation-avatar-header:has(> .avatar-context-trigger) .conversation-avatar-item.is-lead,
+.conversation-avatar-header:has(> .avatar-context-trigger) .conversation-avatar-figure > canvas {
+  pointer-events: none;
+}
+.conversation-avatar-header > .conversation-pill.avatar-context-trigger {
+  --context-rail-ink: color-mix(in oklab, var(--conversation-accent-body, var(--text-secondary)) 78%, var(--text-primary));
+  cursor: pointer;
+  overflow: visible;
+  --context-pill-cap: 244px;
+  max-width: min(100%, var(--context-pill-cap));
+  justify-content: center;
+  outline: none;
+  app-region: no-drag;
+}
+.avatar-context-trigger::before {
+  content: "";
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 80px;
+  height: 67px;
+  app-region: no-drag;
+}
+.avatar-context-trigger .conversation-pill-details { cursor: inherit; gap: 6px; }
+:root[data-theme="light"] .avatar-context-trigger:not(.is-warn, .is-critical) { --context-rail-ink: color-mix(in oklab, var(--conversation-accent, var(--text-secondary)) 70%, var(--text-primary)); }
+.conversation-avatar-header > .avatar-context-trigger.is-warn { --context-rail-ink: var(--warn); }
+.conversation-avatar-header > .avatar-context-trigger.is-critical { --context-rail-ink: var(--coral); }
+.avatar-context-mode { display: grid; flex: none; place-items: center; font-size: var(--t-sm); font-weight: var(--weight-medium); white-space: nowrap; }
+.avatar-context-mode > * { grid-area: 1 / 1; }
+.avatar-context-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--context-rail-ink);
+  font-family: var(--font-code);
+  opacity: calc(1 - var(--anchored-t, 0));
+  transform: translateY(calc(-4px * var(--anchored-t, 0)));
+}
+.avatar-context-title {
+  color: var(--text-secondary);
+  opacity: var(--anchored-t, 0);
+  transform: translateY(calc(4px * (1 - var(--anchored-t, 0))));
+}
+.avatar-context-chevron { color: var(--text-secondary); flex: none; transform: rotate(calc(var(--anchored-t, 0) * 180deg)); }
+.conversation-avatar-header > .avatar-context-trigger[data-present] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.conversation-avatar-header > .avatar-context-trigger:hover { box-shadow: var(--focus-face); }
+.conversation-avatar-header > .avatar-context-trigger:focus-visible,
+.avatar-context-close:focus-visible { box-shadow: var(--focus-face); outline: none; }
+.avatar-context-hint {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  pointer-events: none;
+  max-width: min(270px, 75vw);
+  width: max-content;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: var(--space-1) var(--space-2);
+  background: var(--popover-face);
+  border-radius: var(--radius-xs);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  opacity: 0;
+}
+.avatar-context-trigger:is(:hover, :focus-visible) + .avatar-context-hint { opacity: 1; transition: opacity var(--duration-fast) var(--ease-glide) 160ms; }
+
+/* 본문만 낮춘다. 우측 칩과 바깥 클릭은 이 막에 가로막히지 않는다. */
+.conversation-column:has(> .conversation-pill-row .avatar-context-trigger) > .conversation-main > .conversation-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--conversation-surface, var(--canvas-abyss));
+  opacity: 0;
+  transition: opacity 280ms var(--ease-glide);
+}
+.conversation-column:has(> .conversation-pill-row .avatar-context-trigger[aria-expanded="true"]) > .conversation-main > .conversation-body::after { opacity: .47; }
+
+/* 이름표의 면이 카드 첫 줄이 된다. 스크롤은 내용에만 두어 이름표와 닫기 단추는 남는다. */
+.conversation-avatar-header > .avatar-context-surface {
+  position: absolute;
+  top: calc(100% - 30px);
+  width: min(334px, calc(100vw - 24px));
+  max-height: calc(100dvh - 80px);
+  z-index: 0;
+  app-region: no-drag;
+}
+.avatar-context-surface .anchored-popover-window,
+.avatar-context-surface .anchored-popover-content { display: flex; flex-direction: column; min-height: 0; max-height: inherit; }
+.avatar-context-surface .anchored-popover-content { padding-top: 38px; box-sizing: border-box; }
+.avatar-context-close {
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.avatar-context-close:hover { background: var(--wash-hover); color: var(--text-primary); }
+.avatar-context-scroll { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; min-height: 0; scroll-padding-block: var(--space-2); }
+.avatar-context-scroll:focus-visible { box-shadow: var(--focus-face); outline: none; }
+.avatar-context-scroll .context-rail-card { background: transparent; border: 0; padding: 2px 15px 14px; font-size: var(--t-sm); }
+.avatar-context-scroll .context-rail-card-head { display: none; }
+.avatar-context-scroll .context-rail-big { flex-wrap: wrap; }
+.avatar-context-scroll .context-rail-rows li { min-height: 20px; }
+.avatar-context-scroll .context-rail-name { white-space: normal; overflow-wrap: anywhere; }
+.avatar-context-scroll .context-rail-detail-head { min-height: 30px; }
+.avatar-context-scroll .context-rail-foot { font-size: var(--t-xs); }
+@media (prefers-reduced-motion: reduce) {
+  .conversation-column:has(> .conversation-pill-row .avatar-context-trigger) > .conversation-main > .conversation-body::after,
+  .avatar-context-trigger:is(:hover, :focus-visible) + .avatar-context-hint { transition: none; }
+}
+@media (forced-colors: active) {
+  .conversation-avatar-header > .avatar-context-trigger:focus-visible,
+  .avatar-context-close:focus-visible, .avatar-context-scroll:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
