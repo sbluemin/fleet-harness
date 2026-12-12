@@ -138,7 +138,7 @@ export interface LaunchService {
    * 구성원에게 갔으면 지휘관에게도 한 줄로 알린다 — 그 통지가 닿았는지는 notified 로 따로 말한다(구성원 전달은 이미 끝났다).
    */
   /** `attachmentIds` 는 사람이 입력창에서 올린 이미지 — 사람 입력(`actor: "human"`)일 때만 받는 세션 한 곳에 실린다. 지휘관 사본에는 싣지 않는다. */
-  message(objectiveId: string, memberId: string | null, text: string, options?: LaunchOptions, attachmentIds?: readonly string[]): Promise<{ readonly objective: Objective; readonly notified: boolean | null }>;
+  message(objectiveId: string, memberId: string | null, text: string, options?: LaunchOptions, attachmentIds?: readonly string[]): Promise<{ readonly objective: Objective; readonly notified: boolean | null; readonly humanId?: string }>;
   /**
    * 지휘관·구성원 메시지. 기록을 먼저 남기고, 도는 턴이면 스티어링, 쉬면 새 턴, 잠들면 깨운 뒤 전달한다.
    * 재기동·권한 대기·PTY 없음이면 held 로 남기고 나중에 다시 넣는다. 버리지 않는다.
@@ -2143,10 +2143,12 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       // 멈춤 표시는 보고 기대의 축이다 — 완료한 목표는 보고를 기다리지 않으므로 그 레코드를 고치지 않는다.
       if (!store.find(objectiveId)?.done) store.setStopped(objectiveId, false);
       touchLive(target);
-      if (!member) return { objective: objective(objectiveId), notified: null };
-      const notice = memberMessageTurn(current, member.role, text, languageOf(options), options?.actor, attached.attachmentIds?.length ?? 0);
-      const notified = await accessObjective(current.id).then(() => send(current.id, notice, notice, false, humanInput ? { ...humanInput, copy: true } : undefined), () => false);
-      return { objective: objective(objectiveId), notified };
+      let notified: boolean | null = null;
+      if (member) {
+        const notice = memberMessageTurn(current, member.role, text, languageOf(options), options?.actor, attached.attachmentIds?.length ?? 0);
+        notified = await accessObjective(current.id).then(() => send(current.id, notice, notice, false, humanInput ? { ...humanInput, copy: true } : undefined), () => false);
+      }
+      return { objective: objective(objectiveId), notified, ...(humanInput ? { humanId: humanInput.id } : {}) };
     }),
 
     relay: (fromSessionId, to, rawText, options) => {
@@ -2226,8 +2228,9 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
           return { targetId, outcome: reason === "session_not_live" ? "skipped" : "failed", reason };
         }
       }));
-      if (targets.some((target) => target.outcome === "sent")) store.setStopped(objectiveId, false);
-      return { targets };
+      if (!targets.some((target) => target.outcome === "sent")) return { targets };
+      store.setStopped(objectiveId, false);
+      return { targets, humanId };
     }),
 
     async stop(objectiveId) {

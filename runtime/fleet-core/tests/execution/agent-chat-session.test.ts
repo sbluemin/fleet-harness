@@ -1225,7 +1225,9 @@ describe("AgentChatRegistry — stopping a turn", () => {
 
     // 자식이 집어갔다고 말한다. 이제서야 원장에 서고, 새 턴은 열리지 않는다.
     child!.emit({ type: "command_lifecycle", state: "started", command_uuid: messageId });
-    await vi.waitFor(() => { expect(kinds(seen)).toContain("turn-inject"); });
+    await vi.waitFor(() => {
+      expect(seen.find(({ event }) => event.kind === "turn-inject")?.event).toMatchObject({ queueId: queued[0]!.id });
+    });
     expect(kinds(seen).filter((kind) => kind === "turn-start")).toHaveLength(1);
     expect(latestQueue(seen)).toHaveLength(0);
 

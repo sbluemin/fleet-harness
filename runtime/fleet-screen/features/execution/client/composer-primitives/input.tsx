@@ -53,9 +53,9 @@ export function syncComposerHighlight(
 
 /** 조합 중 Enter와 Shift+Enter는 입력에 남기고, 평문 Enter만 전송 키로 소비한다. */
 export function consumeComposerSubmitKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return false;
+  if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return false;
   event.preventDefault();
-  return true;
+  return !event.repeat;
 }
 
 export interface ComposerInputProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {

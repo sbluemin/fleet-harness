@@ -27,8 +27,12 @@ export function objectiveConversationActions(objective: Objective): GroupConvers
       if (target.kind === "all") return request<GroupWriteResult>("/conversation/broadcast", { objectiveId: objective.id, text });
       const memberId = target.kind === "member" ? target.objectiveId : null;
       const attached = attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {};
-      const result = await request<{ notified: boolean | null }>("/commander/message", { objectiveId: objective.id, memberId, text, ...attached });
-      return { targets: [{ targetId: memberId ?? objective.id, outcome: "sent" }], ...(result.notified !== null ? { commanderNotified: result.notified } : {}) };
+      const result = await request<{ notified: boolean | null; humanId?: string }>("/commander/message", { objectiveId: objective.id, memberId, text, ...attached });
+      return {
+        targets: [{ targetId: memberId ?? objective.id, outcome: "sent" }],
+        ...(result.humanId ? { humanId: result.humanId } : {}),
+        ...(result.notified !== null ? { commanderNotified: result.notified } : {}),
+      };
     },
     async stopAll() {
       const result = await request<{ targets: readonly { objectiveId: string; outcome: "interrupted" | "skipped" | "failed"; reason?: string }[] }>("/commander/stop", { objectiveId: objective.id });

@@ -52,7 +52,7 @@ describe("agent message delivery", () => {
 
     await harness.postMessage(sessionId, { text: "hello" });
 
-    expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true } });
+    expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true, queueId: expect.any(String) } });
   });
 
   it("delivers a dormant launch session as chat without starting a PTY", async () => {
@@ -62,7 +62,7 @@ describe("agent message delivery", () => {
 
     await harness.postMessage(sessionId, { text: "resume and summarize" });
 
-    expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true } });
+    expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true, queueId: expect.any(String) } });
   });
 });
 

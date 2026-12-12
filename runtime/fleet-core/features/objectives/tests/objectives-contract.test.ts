@@ -1999,6 +1999,7 @@ describe("Objectives contract", () => {
     ]);
     const original = deliveries.at(-2)!;
     expect(original.humanInput).toEqual({ id: expect.any(String), targetObjectiveId: member });
+    expect(toMember.value).toMatchObject({ humanId: original.humanInput!.id });
     expect(deliveries.at(-1)?.humanInput).toEqual({ ...original.humanInput, copy: true });
     expect(deliveries.at(-1)?.display).toBe(sent.at(-1)?.text);
     // 쉬는 채팅도 방송을 받는다.
@@ -2008,7 +2009,8 @@ describe("Objectives contract", () => {
     ] });
     activity.set(member, "idle");
     hostFault.sendError = "session_awaiting_input";
-    expect((await route("conversation/broadcast", { objectiveId: commander, text: "continue" })).value).toMatchObject({ targets: [
+    const partial = await route("conversation/broadcast", { objectiveId: commander, text: "continue" });
+    expect(partial.value).toMatchObject({ humanId: deliveries.at(-1)!.humanInput!.id, targets: [
       { targetId: commander, outcome: "failed", reason: "session_awaiting_input" }, { targetId: member, outcome: "sent" },
     ] });
     expect((await route("commander/message", { objectiveId: commander, memberId: null, text: "hold on" })).value).toMatchObject({ notified: null });

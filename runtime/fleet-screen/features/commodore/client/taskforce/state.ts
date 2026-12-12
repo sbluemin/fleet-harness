@@ -266,7 +266,7 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
   return run;
 }
 
-export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown): Promise<TaskforceState | undefined> {
+export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown, onEntry?: (entry: TaskforceLedgerEntry) => void): Promise<TaskforceState | undefined> {
   const { bucket, server } = resolveBucket();
   const owner = installedDeps;
   const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body);
@@ -274,7 +274,10 @@ export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUT
   if (result.taskforce) {
     const id = result.taskforce.id;
     if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
-    if (result.entry) rememberEntries(bucket, id, [result.entry]);
+    if (result.entry) {
+      rememberEntries(bucket, id, [result.entry]);
+      onEntry?.(result.entry);
+    }
   }
   if (result.deleted) forgetTaskforce(bucket, server, result.deleted);
   emitBucket(bucket, server);

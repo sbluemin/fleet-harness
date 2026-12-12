@@ -59,6 +59,7 @@ describe("agent chat mode socket wire contract", () => {
   it("parses an attachment-only dispatch frame without text", () => {
     expect(readChatJournalEvent(JSON.stringify(CHAT_MODE_VECTORS.attachmentOnlyDispatch))?.event).toMatchObject({
       kind: "dispatch",
+      queueId: "receipt-1",
       text: "",
       attachments: [{ id: "att-1" }],
     });

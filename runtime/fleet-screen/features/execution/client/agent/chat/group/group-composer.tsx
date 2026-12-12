@@ -12,6 +12,7 @@ import { composeQuotedPrompt, composerQuoteValues } from "@fleet-console/protoco
 import { createComposerAttachments } from "../../../composer-primitives/attachment-store.js";
 import { useComposerAttachmentInput, useComposerAttachmentSnapshot } from "../../../composer-primitives/attachment-input.js";
 import { SyncedTextarea, consumeComposerSubmitKey } from "../../../composer-primitives/input.js";
+import { SentBubbleContext } from "../../../composer-primitives/sent-bubble.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -242,6 +243,8 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const [popDismissed, setPopDismissed] = React.useState(false);
   const [stopOpen, setStopOpen] = React.useState(false);
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const capsuleRef = React.useRef<HTMLDivElement | null>(null);
+  const beginSend = React.useContext(SentBubbleContext);
   // 그룹 대화가 루트 본문을 대신할 때 보이는 입력창은 이쪽이다. 키보드 포커스 요청은 그 본문과 같은 계약이다.
   const focusRequestId = React.useSyncExternalStore(subscribeConsole, () => {
     const request = getState().keyboardFocusRequest;
@@ -572,10 +575,18 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     const groupTarget: GroupMessageTarget = !sentTo ? { kind: "commander" }
       : sentTo.kind === "member" ? { kind: "member", objectiveId: sentTo.speaker.objectiveId! }
         : sentTo.kind === "all" ? { kind: "all" } : { kind: "commodore" };
+    const accepted = beginSend(capsuleRef.current);
     setBusy(true);
     setNotice(null);
     try {
       const result = await actions.send(groupTarget, composeQuotedPrompt(sentText.trim(), composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined);
+      const notice = describeSend(result, sentTo);
+      // 방송은 전부 실패·건너뜀이어도 정상 응답이다. 이때는 다시 보낼 초안을 남긴다.
+      if (!result.targets.some((entry) => entry.outcome === "sent")) {
+        setNotice(notice);
+        return;
+      }
+      if (result.humanId) accepted(`human:${result.humanId}`);
       // 일부만 닿았어도 보낸 말이다 — 보낸 스냅샷만 걷고, 기다리는 동안 새로 쓴 말은 남긴다.
       const current = draft.read();
       draft.attachments.releaseSent(sentKeys);
@@ -583,7 +594,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       draft.update({
         ...(current.textRevision === sentRevision ? { text: "" } : {}),
         target: current.target === sentTo ? null : current.target,
-        notice: describeSend(result, sentTo),
+        notice,
       });
     } catch (error) {
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
@@ -791,6 +802,7 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       ) : null}
       {phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
+        ref={capsuleRef}
         className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
         onDragOver={attachmentInput.onDragOver}
         onDragLeave={attachmentInput.onDragLeave}

@@ -68,6 +68,7 @@
     "at": 1800000000000,
     "event": {
       "kind": "dispatch",
+      "queueId": "receipt-1",
       "text": "",
       "attachments": [
         {

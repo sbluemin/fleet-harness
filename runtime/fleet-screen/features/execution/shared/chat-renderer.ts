@@ -45,9 +45,9 @@ export interface AgentChatReferenceHost {
 
 export type AgentChatTranscriptEvent =
   /** Opens a turn. With `by` it is a plugin's line (origin row); without it the person's bubble. */
-  | { readonly kind: "dispatch"; readonly text: string; readonly format?: "markdown"; readonly references?: readonly AgentChatTranscriptReference[]; readonly attachments?: readonly AgentChatTranscriptAttachment[]; readonly at?: number; readonly by?: AgentChatTranscriptOrigin; readonly undelivered?: true }
+  | { readonly kind: "dispatch"; readonly queueId?: string; readonly text: string; readonly format?: "markdown"; readonly references?: readonly AgentChatTranscriptReference[]; readonly attachments?: readonly AgentChatTranscriptAttachment[]; readonly at?: number; readonly by?: AgentChatTranscriptOrigin; readonly undelivered?: true }
   /** A message a running turn picked up — stays inside that turn. */
-  | { readonly kind: "turn-inject"; readonly text: string; readonly format?: "markdown"; readonly references?: readonly AgentChatTranscriptReference[]; readonly attachments?: readonly AgentChatTranscriptAttachment[]; readonly at?: number; readonly by?: AgentChatTranscriptOrigin }
+  | { readonly kind: "turn-inject"; readonly queueId?: string; readonly text: string; readonly format?: "markdown"; readonly references?: readonly AgentChatTranscriptReference[]; readonly attachments?: readonly AgentChatTranscriptAttachment[]; readonly at?: number; readonly by?: AgentChatTranscriptOrigin }
   /** Another agent's words, rendered as the same received-message row as an execution ledger. */
   | { readonly kind: "received"; readonly id: string; readonly from: string; readonly text: string; readonly inTurn: boolean; readonly at?: number }
   | { readonly kind: "turn-start"; readonly at?: number }

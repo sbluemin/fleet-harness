@@ -32,7 +32,7 @@ import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSessio
 import { createMessageRecipientResolver } from "./message-recipient.js";
 import { consoleRuntimeHosts, loadRuntimeHistory } from "./runtime-port.js";
 import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
-import { maskChatText, neutralizeChatOriginTag, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
+import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
 import { resolveConsoleAiGatewayBaseUrl } from "../../../ai-gateway/host/gateway-url.js";
 import { createWorkspaceContextTracker } from "./workspace-context.js";
@@ -1096,6 +1096,9 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       reply(409, { error: "chat_not_active" });
       return true;
     }
+    // 세션을 다시 열어도 같은 좌표를 재발급하지 않는다. 정비 명령은 말풍선이 아닌 별도 줄이다.
+    const prompt = composeLaunchPromptWithAttachments(text.trim(), attachmentPaths) as string;
+    const receipt = !by && readChatCommandLaneName(prompt) === null ? { queueId: crypto.randomUUID() } : {};
     // 채팅은 언제나 같은 대화에 전달한다. 자식이 없어도 어댑터의 소유권은 유지된다.
     assertCurrent();
     try {
@@ -1111,8 +1114,8 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       assertCurrent();
       const shown = splitDisplayQuotes(presentation?.display ?? text.trim());
       chat.send(
-        composeLaunchPromptWithAttachments(text.trim(), attachmentPaths) as string,
-        { display: shown.text, ...(presentation?.format ? { format: presentation.format } : {}), attachments: [...attachmentIds.map((id) => ({ id })), ...shown.attachments] },
+        prompt,
+        { ...receipt, display: shown.text, ...(presentation?.format ? { format: presentation.format } : {}), attachments: [...attachmentIds.map((id) => ({ id })), ...shown.attachments] },
         onSettled,
         by,
       );
@@ -1123,7 +1126,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return true;
     }
     settleAttachments(true);
-    reply(200, { delivered: true, chat: true });
+    reply(200, { delivered: true, chat: true, ...receipt });
     return true;
     } catch (error) {
       // 처리되지 않은 throw가 예약을 영구 고착시키면 그 id는 어떤 재시도에도 실리지 못한다.

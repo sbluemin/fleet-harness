@@ -3,6 +3,8 @@ import * as React from "react";
 import { ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
+import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
+import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -192,6 +194,20 @@ export function CommanderFlowConversation({
   const pendingAnchorRef = React.useRef<{ readonly loopId: string; readonly offsetTop: number } | null>(null);
   const pendingFocusRestoreRef = React.useRef<string | null>(null);
 
+  const server = useOptionalActiveServerStore();
+  const hasMissionDock = renderMissionGraph !== undefined;
+  const motion = useSentBubble({
+    scope: commanderId ? `${server?.id ?? ""}:${commanderId}:${variant}:${hasMissionDock}` : null,
+    logRef,
+    findBubble: (log, entryId) => log.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(entryId)}"]`),
+    onStart: () => { pendingAnchorRef.current = null; },
+    onFinish: (log, arrived) => {
+      lastScrollTopRef.current = log.scrollTop;
+      nearBottomRef.current = arrived || log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+    },
+  });
+  const sending = motion.active;
+
   // 실시간 작업 중인 참여자들의 활동 문구("파일 읽는 중", "명령 실행 중" 등)를 구독한다.
   const objectiveParticipantIds = React.useMemo(
     () => snapshot.participants.map((p) => (p.speaker.kind !== "commodore" && p.speaker.kind !== "human" ? (p.speaker.objectiveId ?? null) : null)),
@@ -247,12 +263,12 @@ export function CommanderFlowConversation({
       const isLast = i === model.loops.length - 1;
       const forcedOpen = loop.status === "live" || loop.hasErrors || loop.status === "await";
       const isOpen = forcedOpen ? true : (toggledLoops[loop.id] ?? isLast);
-      if (isOpen || isLast || inspected?.loopId === loop.id || focusedLoopId === loop.id) {
+      if (isOpen || isLast || inspected?.loopId === loop.id || focusedLoopId === loop.id || motion.targetId === loop.triggerMessage?.id) {
         ids.add(loop.id);
       }
     }
     return ids;
-  }, [model.loops, toggledLoops, inspected, focusedLoopId]);
+  }, [model.loops, toggledLoops, inspected, focusedLoopId, motion.targetId]);
 
   const loopsRef = React.useRef(model.loops);
   loopsRef.current = model.loops;
@@ -261,7 +277,7 @@ export function CommanderFlowConversation({
 
   const captureViewportAnchor = React.useCallback(() => {
     const log = logRef.current;
-    if (!log || nearBottomRef.current) return;
+    if (!log || sending.current || nearBottomRef.current) return;
     const logRect = log.getBoundingClientRect();
     let bestId: string | null = null;
     let bestTop = Infinity;
@@ -278,7 +294,7 @@ export function CommanderFlowConversation({
     if (bestId !== null) {
       pendingAnchorRef.current = { loopId: bestId, offsetTop: bestTop - logRect.top };
     }
-  }, []);
+  }, [sending]);
 
   const reconcileModes = React.useCallback(() => {
     const loops = loopsRef.current;
@@ -307,8 +323,6 @@ export function CommanderFlowConversation({
     setVirtualTick((v) => v + 1);
   }, [captureViewportAnchor]);
 
-  const hasMissionDock = renderMissionGraph !== undefined;
-
   React.useEffect(() => {
     void hasMissionDock;
     const log = logRef.current;
@@ -328,7 +342,7 @@ export function CommanderFlowConversation({
         captureViewportAnchor();
         setContainerWidth(nextW);
       }
-      if (nearBottomRef.current) {
+      if (nearBottomRef.current && !sending.current) {
         log.scrollTop = log.scrollHeight;
         lastScrollTopRef.current = log.scrollTop;
       }
@@ -336,7 +350,7 @@ export function CommanderFlowConversation({
     observer.observe(column);
     observer.observe(log);
     return () => observer.disconnect();
-  }, [captureViewportAnchor, hasMissionDock]);
+  }, [captureViewportAnchor, hasMissionDock, sending]);
 
   React.useEffect(() => {
     void hasMissionDock;
@@ -535,7 +549,7 @@ export function CommanderFlowConversation({
       }}
       onScroll={(event) => {
         const log = event.currentTarget;
-        if (log.closest("[inert]") || log.clientHeight === 0) return;
+        if (sending.current || log.closest("[inert]") || log.clientHeight === 0) return;
         const top = log.scrollTop;
         // ⌘F·Home/PageUp·스크롤바 드래그·scrollIntoView 등 휠 이벤트 없이 위로 이동한 경우에도 바닥 고정을 해제한다.
         const scrolledUp = top < lastScrollTopRef.current - 2;
@@ -675,7 +689,11 @@ export function CommanderFlowConversation({
 
       <div ref={dockRef} className="group-chat-dock">
         {browserNotice ? <div className="commander-flow-browser-notice">{browserNotice}</div> : null}
-        {composer ? <div className="group-chat-dock-composer">{composer}</div> : null}
+        {composer ? (
+          <div className="group-chat-dock-composer">
+            <SentBubbleContext.Provider value={motion.begin}>{composer}</SentBubbleContext.Provider>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -1089,7 +1107,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
                 <span className="commander-flow-stage-meta">{formatStageClock(loop.startedAt, language)}</span>
               ) : null}
             </div>
-            <p className="commander-flow-directive">{loop.prompt}</p>
+            <p className="commander-flow-directive" data-entry-id={loop.triggerMessage?.id}>{loop.prompt}</p>
             {loop.triggerMessage?.attachments?.length ? (
               <div className="commander-flow-trigger-attachments">
                 <ChatDispatchAttachments attachments={loop.triggerMessage.attachments} language={language ?? "en"} />
@@ -1136,7 +1154,13 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
                   data-flow-waypoint-anchor="orchestration"
                   data-flow-waypoint-active={activeStageKey === "orchestration" ? "true" : undefined}
                 />
-                <span className="commander-flow-head-prompt" title={loop.prompt}>
+                {/* 분기가 열리면 발화는 위 지시문으로 옮겨 간다. 기존 발화 노드를 작업 제목으로 재사용하지 않는다. */}
+                <span
+                  key={showTriggerStage ? "orchestration" : "prompt"}
+                  className="commander-flow-head-prompt"
+                  title={loop.prompt}
+                  data-entry-id={showTriggerStage ? undefined : loop.triggerMessage?.id}
+                >
                   {showTriggerStage
                     ? `${t("group.flow.card.orchestration")} · ${loop.miniActors.map((actor) => actor.name).join(" → ")}`
                     : loop.prompt}
@@ -1206,7 +1230,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             >
               ✓
             </span>
-            <span className="commander-flow-ribbon-prompt">{loop.prompt}</span>
+            <span className="commander-flow-ribbon-prompt" data-entry-id={loop.triggerMessage?.id}>{loop.prompt}</span>
             <span className="commander-flow-ribbon-chain" aria-hidden="true">
               {loop.soloCommanderReply ? (
                 <SpeakerMark speaker={loop.miniActors[0]!} size="sm" />
@@ -1494,13 +1518,13 @@ function QuietThreadLoop({
     <>
       {mobileThread ? (
         <div className="commander-flow-thread-human">
-          <div className="commander-flow-thread-anchor">
+          <div className="commander-flow-thread-anchor" data-entry-id={loop.triggerMessage?.id}>
             <span className="commander-flow-thread-prompt">{loop.triggerMessage?.text || loop.prompt}</span>
           </div>
           {loop.durationLabel ? <span className="commander-flow-thread-meta">{loop.durationLabel}</span> : null}
         </div>
       ) : (
-        <div className="commander-flow-thread-anchor">
+        <div className="commander-flow-thread-anchor" data-entry-id={loop.triggerMessage?.id}>
           <span className="commander-flow-thread-prompt">{loop.triggerMessage?.text || loop.prompt}</span>
           {loop.durationLabel ? <span className="commander-flow-ribbon-meta">{loop.durationLabel}</span> : null}
         </div>

@@ -6,6 +6,7 @@ import { openOwnedObjectiveOnPhone } from "./board.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import { messageCommodore, useCommodoreName } from "./commodore-state.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { SentBubbleContext } from "../../execution/client/composer-primitives/sent-bubble.js";
 
 import type { AgentConversationEntry, AgentConversationProps } from "../../execution/shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../execution/shared/conversation/types.js";
@@ -42,7 +43,7 @@ import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
 import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
-import { CommodoreComposer, CommodoreDescription, CommodoreSessionSettings, fillCommodoreComposerDraft, type CommodorePendingMessage } from "./commodore-inbox-section.js";
+import { CommodoreComposer, CommodoreDescription, CommodoreSessionSettings, fillCommodoreComposerDraft, useCommodoreLogScroll, type CommodorePendingMessage } from "./commodore-inbox-section.js";
 import {
   commodoreConversationRenderer,
   commodoreLanguage,
@@ -655,13 +656,11 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
   const draftOpenUI = useCallback((text: string) => { fillCommodoreComposerDraft(theaterId, text); }, [theaterId]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [pending, setPending] = useState<CommodorePendingMessage | null>(null);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef, follow: pinned, programmaticTop, begin, active } = useCommodoreLogScroll(theaterId);
   // 입력 독은 기록 위에 떠 있다 — 기록이 독 뒤까지 내려가고 독 높이(`--m-dock-h`)만큼 아래를 비운다(스크롤 범위는 그대로).
   const fillRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   useChromeHeightProperty(dockRef, fillRef, "--m-dock-h");
-  const pinned = useRef(true);
-  const programmaticTop = useRef<number | null>(null);
   const olderAnchor = useRef<number | null>(null);
   const run = view?.run;
   const turn = run?.phase === "turn";
@@ -704,7 +703,7 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
   const onScroll = () => {
     const node = scrollRef.current;
     if (!node || node.clientHeight === 0) return;
-    if (node.scrollTop === programmaticTop.current) return;
+    if (active.current || node.scrollTop === programmaticTop.current) return;
     programmaticTop.current = null;
     pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
   };
@@ -748,7 +747,9 @@ function CommodoreMobileLog({ t, language, theaterId, view, entries, live, hasMo
       </div>
       {/* 입력 독 — 데스크톱 사령관·지휘관 대화와 같은 캡슐 입력창이다(첨부·「+」 메뉴·안내 줄). 폰에서 달라지는 것만 phone 으로 넘긴다. */}
       <div ref={dockRef} className="objectives-cm-dock">
-        <CommodoreComposer t={t} theaterId={theaterId} active={view?.boardReady === true && view.enabled} running={view?.run.phase === "turn"} phone={{ online, failure, onPending: setPending }} decisionDock={decision} onFail={onFail} onClear={onClear} cliGate cliModel={view?.state.model} cliFailure={commodoreCliFailure(entries)} />
+        <SentBubbleContext.Provider value={begin}>
+          <CommodoreComposer t={t} theaterId={theaterId} active={view?.boardReady === true && view.enabled} running={view?.run.phase === "turn"} phone={{ online, failure, onPending: setPending }} decisionDock={decision} onFail={onFail} onClear={onClear} cliGate cliModel={view?.state.model} cliFailure={commodoreCliFailure(entries)} />
+        </SentBubbleContext.Provider>
       </div>
     </div>
   );

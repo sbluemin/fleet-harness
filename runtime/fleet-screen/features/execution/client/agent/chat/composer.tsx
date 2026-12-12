@@ -7,6 +7,7 @@ import type { ObjectiveRenderContext } from "../../../shared/client-contract.js"
 import { AttachImageIcon } from "../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuItem, ComposerPlusButton } from "../../composer-primitives/attachment-surface.js";
 import { ComposerField, ComposerSubmitButton } from "../../composer-primitives/primitives.js";
+import { SentBubbleContext } from "../../composer-primitives/sent-bubble.js";
 import { ComposerQuoteTray, composerQuotePlaceholder } from "../../composer-primitives/quote-tray.js";
 import { ComposerInput, consumeComposerSubmitKey, syncComposerHighlight } from "../../composer-primitives/input.js";
 import { composerAttachmentNoticeText, composerT } from "../../composer-primitives/messages.js";
@@ -132,6 +133,8 @@ export function AgentChatComposer({
   const cli = useCliStatusProbe(`${cliScopeKey}:${readObjectiveLaunch(context.objectiveRecord).model ?? ""}`, !disabled, cliFailure, readCliStatus);
   const cliBlocked = !disabled && cliGateBlocks(cli.status);
   const composerRef = React.useRef<HTMLDivElement | null>(null);
+  const frameRef = React.useRef<HTMLDivElement>(null);
+  const beginSend = React.useContext(SentBubbleContext);
   useConversationDockHeight(composerRef);
   const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
   const draftState = getComposerDraft(context.objectiveId, activeServer ?? undefined);
@@ -224,15 +227,16 @@ export function AgentChatComposer({
     observer.observe(input);
     return () => observer.disconnect();
   }, [syncMirrorHighlight, highlightSpans.length]);
-  // HTTP promise에는 컴포넌트 클로저를 붙이지 않는다. 성공 결말은 지금 살아 있는 입력창만 구독한다.
-  const observedSentEpochRef = React.useRef(sentEpoch);
+  // 전송을 시작한 화면이 내려가도 초점은 지금 살아 있는 입력창이 돌려받는다.
+  const observedSend = React.useRef({ draftState, sentEpoch });
   React.useEffect(() => {
-    if (observedSentEpochRef.current === sentEpoch) return;
-    observedSentEpochRef.current = sentEpoch;
+    const previous = observedSend.current;
+    observedSend.current = { draftState, sentEpoch };
+    if (previous.draftState !== draftState || previous.sentEpoch === sentEpoch) return;
     setClearArmed(false);
     setConsoleNotice(null);
-    inputRef.current?.focus();
-  }, [sentEpoch]);
+    if (context.active && context.bodyLive !== false) inputRef.current?.focus({ preventScroll: true });
+  }, [draftState, sentEpoch, context.active, context.bodyLive]);
   // 팔레트·알림의 이동은 requestObjectiveKeyboardFocus로 온다. 주차된 본문(bodyLive false)은
   // 요청을 소비하지 않아, 가운데에 선 다른 컴포저가 같은 요청을 가져갈 수 있다.
   const keyboardFocusRequestId = context.keyboardFocusRequestId;
@@ -345,11 +349,7 @@ export function AgentChatComposer({
     if (disabled || cliBlocked || sending) return;
     // 문면이 비어도 첨부가 있으면 나간다 — 자식은 첨부 지시 줄만 받고, 말풍선은 첨부만 선다.
     // 업로드가 끝나지 않은 첨부는 아직 보낼 것이 아니므로 둘 다 없을 때와 같이 멈춘다.
-    if (text.length === 0) {
-      if ((attachments.length === 0 && quotes.length === 0) || attachments.some((attachment) => attachment.uploading)) return;
-      void draftState.send("");
-      return;
-    }
+    if (text.length === 0 && attachments.length === 0 && quotes.length === 0) return;
     // Console이 소유한 축은 여기서 갈라진다. 판정을 보내기 직전에 두는 이유는 `readConsoleCommand`에
     // 적혀 있다 — 덱으로 고르든 손으로 치든 같은 문면은 같은 곳으로 가야 한다.
     const routed = readConsoleCommand(text, catalog);
@@ -368,8 +368,12 @@ export function AgentChatComposer({
     }
     // 초안 저장소가 중복 발사·첨부 준비·성공/실패를 판정한다. 레이아웃 전환으로 이 입력창이
     // 내려가도 요청은 한 번만 끝나고, 돌아온 입력창이 같은 결말을 구독한다.
-    void draftState.send(text);
-  }, [disabled, cliBlocked, draft, attachments, quotes, sending, catalog, clearArmed, runConsoleCommand, t, draftState, setDraft]);
+    if (attachments.some((attachment) => attachment.uploading)) return;
+    const accepted = beginSend(frameRef.current);
+    void draftState.send(text).then((receipt) => {
+      if (receipt && receipt.queueId) accepted(receipt.queueId);
+    });
+  }, [disabled, cliBlocked, draft, attachments, quotes, sending, catalog, clearArmed, runConsoleCommand, t, draftState, setDraft, beginSend]);
 
   /**
    * 덱의 행 하나를 확정한다.
@@ -510,6 +514,7 @@ export function AgentChatComposer({
       )}
       {cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       <div
+        ref={frameRef}
         className={`agent-chat-composer-frame${dragOver ? " is-drag-over" : ""}${cliBlocked ? " is-cli-blocked" : ""}${highlightSpans.length > 0 ? " is-mirrored" : ""}`}
         onKeyDown={(event) => {
           // 도는 턴을 끊는 키. 프레임 안에서만 듣는다 — 문서 전역에 걸면 한 화면에 열린 다른

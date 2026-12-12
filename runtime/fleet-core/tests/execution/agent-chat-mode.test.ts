@@ -53,6 +53,7 @@ function normalizeChatModeFrame(
     ms !== undefined && ms >= windowStart && ms <= windowEnd ? FIXED_VECTOR_CLOCK : ms;
   const event: Record<string, unknown> = { ...parsed.event };
   if (typeof event.at === "number") event.at = pin(event.at);
+  if (typeof event.queueId === "string" && event.queueId in ids) event.queueId = ids[event.queueId];
   if (typeof event.recipientObjectiveId === "string" && event.recipientObjectiveId in ids) {
     event.recipientObjectiveId = ids[event.recipientObjectiveId];
   }
@@ -366,7 +367,11 @@ describe("agent chat mode routes", () => {
 
     await harness.post(sessionId, "message", { text: "", attachmentIds: [id] });
 
-    expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true } });
+    expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true, queueId: expect.any(String) } });
+    const { queueId } = harness.responses.at(-1)!.body as { queueId: string };
+    expect(frames.slice(replayed)).toContainEqual(expect.objectContaining({
+      event: { kind: "queue", entries: [{ id: queueId, text: "", attachments: 1 }] },
+    }));
     // 자식은 첨부 지시 줄만 받는다 — Console이 지어낸 문장은 없다.
     await vi.waitFor(() => expect(harness.sends.at(-1)).toMatch(new RegExp(`^${LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX}\\S+image\\.png$`)));
     const hostPath = harness.sends.at(-1)!.slice(LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX.length);
@@ -377,7 +382,7 @@ describe("agent chat mode routes", () => {
       return frame!;
     });
     expect(dispatch.event).toMatchObject({ kind: "dispatch", text: "", attachments: [{ id }] });
-    expect(normalizeChatModeFrame(dispatch.raw, windowStart, Date.now(), {}, id)).toEqual(CHAT_MODE_VECTORS.attachmentOnlyDispatch);
+    expect(normalizeChatModeFrame(dispatch.raw, windowStart, Date.now(), { [queueId]: "receipt-1" }, id)).toEqual(CHAT_MODE_VECTORS.attachmentOnlyDispatch);
     expect(frames.map(({ raw }) => raw).join("\n")).not.toContain(hostPath);
   });
 
