@@ -131,6 +131,17 @@ describe("quota route handlers", () => {
     await handleProviderLogin(allowed.req, allowed.res, allowed.ctx, "codex", "logout", gateway, allowed.service);
     expect(gateway.call).toHaveBeenCalledWith("codex", "logout", { body: {} });
     expect(allowed.writes[0]?.status).toBe(200);
+
+    // 잘못된 새 요청을 빈 요청으로 중계하면 엉뚱한 1번 계정이 해제된다.
+    gateway.call.mockClear();
+    const invalid = harness("POST", "/api/v1/quota/codex/logout", { id: "" });
+    await handleProviderLogin(invalid.req, invalid.res, invalid.ctx, "codex", "logout", gateway, invalid.service);
+    expect(invalid.writes[0]?.status).toBe(400);
+    expect(gateway.call).not.toHaveBeenCalled();
+    const select = harness("POST", "/api/v1/quota/codex/select", { id: "additional" });
+    await handleProviderLogin(select.req, select.res, select.ctx, "codex", "select", gateway, select.service);
+    expect(gateway.call).toHaveBeenCalledWith("codex", "select", { body: { id: "additional" } });
+    expect(select.service.getSummary).toHaveBeenCalledTimes(1);
   });
 
   it("forwards budget saves and clears to the gateway and returns the refreshed summary", async () => {

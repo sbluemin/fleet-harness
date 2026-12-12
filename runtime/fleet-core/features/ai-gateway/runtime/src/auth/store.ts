@@ -111,6 +111,10 @@ export function createProviderAuthService(deps: CreateProviderAuthServiceDeps): 
       return entry === undefined ? undefined : structuredClone(entry);
     },
 
+    async readDocument(): Promise<AuthStorageData> {
+      return structuredClone(load());
+    },
+
     async setEntry(providerId, entry): Promise<void> {
       const snapshot = structuredClone(entry);
       update((data) => ({ ...data, [providerId]: snapshot }));
@@ -124,6 +128,17 @@ export function createProviderAuthService(deps: CreateProviderAuthServiceDeps): 
         if (next === undefined) return undefined;
         written = true;
         return { ...data, [providerId]: structuredClone(next) };
+      });
+      return written;
+    },
+
+    async updateDocument(mutate): Promise<boolean> {
+      let written = false;
+      update((data) => {
+        const next = mutate(structuredClone(data));
+        if (next === undefined) return undefined;
+        written = true;
+        return structuredClone(next);
       });
       return written;
     },

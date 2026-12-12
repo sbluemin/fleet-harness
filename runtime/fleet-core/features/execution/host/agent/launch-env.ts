@@ -1,3 +1,5 @@
+import { stripCodexExecutionSlotHeader } from "@fleet-console/ai-gateway";
+
 /**
  * Console이 띄우는 에이전트 자식(Claude·Antigravity 공통)에 런타임 포트가 명시 주입하는
  * 비비밀 호출자 신원(Objective id 또는 `commodore:<id>`). 상속된 값은 아래 정리 함수에서
@@ -32,6 +34,9 @@ const CONSOLE_INTERNAL_ENV_KEYS = [
 export function stripConsoleInternalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...env };
   for (const key of CONSOLE_INTERNAL_ENV_KEYS) delete next[key];
+  const cleanedCustomHeaders = stripCodexExecutionSlotHeader(next.ANTHROPIC_CUSTOM_HEADERS);
+  if (cleanedCustomHeaders !== undefined) next.ANTHROPIC_CUSTOM_HEADERS = cleanedCustomHeaders;
+  else delete next.ANTHROPIC_CUSTOM_HEADERS;
   return next;
 }
 

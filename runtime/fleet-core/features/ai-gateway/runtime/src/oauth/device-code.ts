@@ -27,6 +27,8 @@ export type DevicePollResult =
     readonly refreshToken?: string;
     /** 공급자가 토큰과 함께 정한 계정(예: ChatGPT 워크스페이스). 저장 항목이 그대로 물려받는다. */
     readonly accountId?: string;
+    /** 선택 OIDC ID 토큰. 서버 메모리에서 정제된 표시 정보 추출에만 쓰고 공개 DTO·저장소에 원문을 남기지 않는다. */
+    readonly idToken?: string;
   };
 
 export class OAuthRequestError extends Error {

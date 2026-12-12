@@ -4,7 +4,8 @@ import { fetchClaudeUsage } from "../upstream/anthropic/quota.js";
 import { createCodexOAuth, type CodexOAuth } from "../oauth/codex/login.js";
 import { defaultCredentialDeps, type CredentialResolverDeps } from "../transport/credentials.js";
 import { deriveQuotaWindowRisk } from "./pressure.js";
-import { QUOTA_LAST_GOOD_PROVIDERS, type QuotaLastGoodProviderId, type QuotaLastGoodStore } from "./last-good.js";
+import type { CodexAccountsDto, CodexAccountView } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import { codexQuotaKey, isLastGoodKey, QUOTA_LAST_GOOD_PROVIDERS, type CodexQuotaKey, type QuotaLastGoodProviderId, type QuotaLastGoodStore } from "./last-good.js";
 import type { ProviderDto, ProviderResult, ProviderSuccess, QuotaSummaryDto } from "./types.js";
 import { sanitizeProviderError, type ProviderDeps } from "./windows.js";
 
@@ -16,19 +17,30 @@ export const QUOTA_CACHE_TTL_MS = 5 * 60_000;
 const STALE_TTL_MS = 1_800_000;
 
 type ProviderId = QuotaLastGoodProviderId | "gemini" | "anthropic";
+type CacheKey = ProviderId | CodexQuotaKey;
+type CodexPin = { readonly id: string; readonly connectionKey: string };
+interface CodexAccounts {
+  readonly revision: number;
+  readonly selectedId: string | null;
+  readonly rows: readonly (CodexAccountView & CodexPin)[];
+}
+
+type FetchCodex = (pin?: CodexPin) => Promise<ProviderResult>;
 
 /** status 서명에 세는 공급자 — 마지막 성공값을 저장하지 않는 Gemini도 키 저장·삭제가 메뉴에 닿아야 한다. */
 const STATUS_SIGNATURE_PROVIDERS: readonly ProviderId[] = [...QUOTA_LAST_GOOD_PROVIDERS, "gemini", "anthropic"];
 
 export interface QuotaService {
   peekSummary(): QuotaSummaryDto | undefined;
+  /** 캐시를 내주기 전에 연결 목록만 맞춘다. 변경 알림이면 직전 선택부터 즉시 무효화한다. */
+  syncCodexAccounts(changed?: boolean): Promise<void>;
   /** 로그인·로그아웃이 알려 준 확정값. 이전 진행 중 조회가 이 값을 되살리지 못한다. */
   record(id: ProviderId, value: ProviderResult): void;
   /**
    * 패널이 기다리지 않고 먼저 그릴 마지막 값. 나이 상한이 없다 — 사람은 "N분 전" 표시로
    * 나이를 판단한다. 다만 리셋이 지난 창과 만료된 크레딧은 이미 틀린 값이라 뺀다. 공급자 하나라도
-   * 캐시에 없거나 남을 창이 없으면 undefined이고, 그때는 `getSummary`를 기다려야 한다.
-   * `expired`는 TTL이 지난 공급자가 있어 다음 `getSummary`가 upstream을 부른다는 뜻이다.
+   * 캐시에 없거나 남을 창이 없으면 종전 단일 요약은 undefined다. 계정 목록이 있으면 선택은
+   * 즉시 알리고 아직 조회 중인 행을 표시한다. `expired`이면 `getSummary`로 갱신한다.
    */
   readCachedSummary(): { readonly summary: QuotaSummaryDto; readonly expired: boolean } | undefined;
   getSummary(options?: {
@@ -45,7 +57,8 @@ export interface QuotaService {
 export interface QuotaServiceDeps {
   readonly isClaudeConnected: () => Promise<boolean>;
   readonly fetchClaude: () => Promise<ProviderResult>;
-  readonly fetchCodex: () => Promise<ProviderResult>;
+  readonly fetchCodex: FetchCodex;
+  readonly listCodexAccounts?: () => Promise<CodexAccounts>;
   /**
    * Gemini — upstream 조회가 아니라 플릿이 센 누적 지출 원장과 키 보관 여부로 답한다.
    * 없으면 미로그인(`signed_out`)으로 둔다. 지출은 `windows`가 아닌 `spend`에 실린다.
@@ -77,14 +90,15 @@ export interface AiGatewayQuotaCollectorDeps {
   readonly authService: AuthService;
   readonly credentialDeps?: CredentialResolverDeps;
   /** Console 로그인 자격을 소유한 인스턴스. 추론 라우터와 같은 것을 넘겨야 갱신이 한 번에 묶인다. */
-  readonly codex?: Pick<CodexOAuth, "fetchUsage">;
+  readonly codex?: Pick<CodexOAuth, "fetchUsage"> & Partial<Pick<CodexOAuth, "listAccounts">>;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
 }
 
 export interface AiGatewayQuotaCollectors {
   readonly fetchClaude: () => Promise<ProviderResult>;
-  readonly fetchCodex: () => Promise<ProviderResult>;
+  readonly fetchCodex: FetchCodex;
+  readonly listCodexAccounts?: () => Promise<CodexAccounts>;
 }
 
 export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps): AiGatewayQuotaCollectors {
@@ -96,7 +110,8 @@ export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps
   const codex = deps.codex ?? createCodexOAuth(deps);
   return {
     fetchClaude: () => fetchClaudeUsage(providerDeps),
-    fetchCodex: () => codex.fetchUsage(),
+    fetchCodex: (pin) => codex.fetchUsage(pin),
+    ...(codex.listAccounts ? { listCodexAccounts: codex.listAccounts.bind(codex) } : {}),
   };
 }
 
@@ -119,11 +134,23 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     gemini: deps.fetchGemini ?? (async () => ({ status: "signed_out" })),
     anthropic: deps.fetchAnthropic ?? (async () => ({ status: "signed_out" })),
   };
-  const cache = new Map<ProviderId, CacheEntry>();
-  const lastGood = new Map<ProviderId, ProviderSuccess>();
+  const cache = new Map<CacheKey, CacheEntry>();
+  const lastGood = new Map<CacheKey, ProviderSuccess>();
+  let accounts: CodexAccounts | undefined;
+  let accountRead: Promise<void> | undefined;
+  const accountKeys = new Map<string, CodexQuotaKey>();
+  const selectedKey = () => accounts?.selectedId ? accountKeys.get(accounts.selectedId) : undefined;
   let statusSignature = "";
   const notifyStatus = (): void => {
-    const next = STATUS_SIGNATURE_PROVIDERS.map((id) => cache.get(id)?.value.status ?? "").join("|");
+    // 같은 상태 사이의 선택 변경도 알리되 폴링 자체가 다시 알림을 일으키지는 않는다.
+    const next = JSON.stringify([
+      ...STATUS_SIGNATURE_PROVIDERS.map((id) => cache.get(id)?.value.status),
+      accounts?.revision, accounts?.selectedId,
+      accounts?.rows.map(({ id }) => {
+        const key = accountKeys.get(id);
+        return [key, key && cache.get(key)?.value.status];
+      }),
+    ]);
     if (next === statusSignature) return;
     statusSignature = next;
     try {
@@ -135,75 +162,124 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   if (deps.lastGoodStore) {
     try {
       const saved = deps.lastGoodStore.read();
-      for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
-        const value = saved[id];
-        if (value) lastGood.set(id, value);
+      for (const [id, value] of Object.entries(saved)) {
+        if (value && isLastGoodKey(id)) lastGood.set(id, value);
       }
     } catch {
       // 깨진 저장소는 없는 것과 같다. 다음 성공이 파일을 다시 쓴다.
     }
   }
-  const inFlight = new Map<ProviderId, { readonly revision: number | undefined; readonly task: Promise<ProviderDto> }>();
+  const inFlight = new Map<CacheKey, { readonly revision: number | undefined; readonly task: Promise<ProviderDto> }>();
   /** 공급자별 마지막 추론 관측 시각. 그보다 먼저 시작한 조회는 관측값을 덮지 못한다. */
-  const observedAt = new Map<ProviderId, number>();
-  const revisions = new Map<ProviderId, number>();
+  const observedAt = new Map<CacheKey, number>();
+  const revisions = new Map<CacheKey, number>();
+
+  function adoptAccounts(next: CodexAccounts): void {
+    const retired = new Set<CacheKey>(accountKeys.values());
+    // 종전 단일 codex 값에는 귀속 정보가 없어 1번이라도 승계하지 않는다.
+    for (const key of lastGood.keys()) {
+      if (key === "codex" || key.startsWith("codex:")) retired.add(key);
+    }
+    accounts = next;
+    accountKeys.clear();
+    for (const row of next.rows) {
+      const key = codexQuotaKey(row.id, row.connectionKey);
+      accountKeys.set(row.id, key);
+      retired.delete(key);
+    }
+    let dirty = false;
+    for (const key of retired) {
+      inFlight.delete(key);
+      cache.delete(key);
+      observedAt.delete(key);
+      if (lastGood.delete(key)) dirty = true;
+    }
+    if (dirty) persist();
+  }
+
+  async function syncCodexAccounts(changed = false): Promise<void> {
+    const list = deps.listCodexAccounts;
+    if (!list) return;
+    if (changed) {
+      accounts = undefined;
+      accountRead = undefined;
+    }
+    if (!accountRead) {
+      const read: Promise<void> = Promise.resolve().then(list).then((next) => {
+        if (accountRead === read) adoptAccounts(next);
+      }).catch(() => {
+        // 저장소 오류를 빈 목록으로 확정해 정상 캐시를 지우지 않는다. 이전 선택도 내보내지 않는다.
+        if (accountRead === read) accounts = undefined;
+      }).finally(() => {
+        if (accountRead === read) accountRead = undefined;
+      });
+      accountRead = read;
+    }
+    // 읽는 도중 변경 통지가 왔다면 바뀐 목록까지 기다린다.
+    await waitForAccounts();
+    if (changed) notifyStatus();
+  }
+
+  async function waitForAccounts(): Promise<void> {
+    while (accountRead) await accountRead;
+  }
 
   /**
    * 조회가 시작된 뒤 추론 관측이 들어왔다면 그 관측값. 조회 응답은 시작 시점의 upstream 상태라,
    * 늦게 도착해도 더 새로운 관측(예: 추론 전의 빈 key 응답 대 추론 직후의 사용량)을 이기면 안 된다.
    */
-  function observationSince(id: ProviderId, startedAt: number): ProviderDto | undefined {
+  function observationSince(id: CacheKey, startedAt: number): ProviderDto | undefined {
     const at = observedAt.get(id);
     return at !== undefined && at > startedAt ? cache.get(id)?.value : undefined;
   }
 
-  async function load(id: ProviderId, force: boolean): Promise<ProviderDto> {
+  async function load(provider: ProviderId, force: boolean, pin?: CodexPin): Promise<ProviderDto> {
+    const id = pin ? codexQuotaKey(pin.id, pin.connectionKey) : provider;
     if (id === "claude" && !await deps.isClaudeConnected()) {
       const value: ProviderDto = { status: "not_connected", method: (deps.platform ?? process.platform) === "darwin" ? "keychain" : "file" };
       cache.set(id, { value, expiresAt: now() });
       forget(id);
       return value;
     }
+    // 계정 행의 강제 갱신 중에는 일반 읽기도 합류해야 stale=1 후속 읽기가 옛 값을 다시 싣지 않는다.
+    const pending = inFlight.get(id);
+    if (pin && pending) return pending.task;
     const cached = cache.get(id);
-    if (!force && cached && cached.expiresAt > now()) {
+    if (!force && cached && cached.expiresAt > now() && (!pin || withoutLapsed(cached.value, now()) !== null)) {
       const value = presentable(cached.value);
       if (value.status !== "error" || cached.value.status === "error") return value;
       cache.delete(id);
     }
-    const pending = inFlight.get(id);
     // record()가 revision을 올리면 진행 중 읽기는 자기 결과를 버린다. force가 그 읽기에
     // 합류하면 방금 무효화된 값이 캐시 TTL 동안 남는다. 그 경우에는 새 읽기를 시작한다.
     const invalidated = pending !== undefined && revisions.get(id) !== pending.revision;
     if (pending && !(force && invalidated)) return pending.task;
     const startedAt = now();
     const revision = revisions.get(id);
-    const currentMutation = () => revisions.get(id) !== revision ? cache.get(id)?.value : undefined;
-    const task = fetchers[id]()
-      .then((result) => {
-        const newer = currentMutation() ?? observationSince(id, startedAt);
-        if (newer) return newer;
-        const settledAt = now();
-        const value = applySettled(id, result, settledAt);
-        cache.set(id, {
-          value,
-          expiresAt: settledAt + QUOTA_CACHE_TTL_MS,
-        });
-        return value;
-      })
-      .catch((error: unknown) => {
-        const newer = currentMutation() ?? observationSince(id, startedAt);
-        if (newer) return newer;
-        const failedAt = now();
-        const value = staleOrError(id, sanitizeProviderError(error), failedAt);
-        cache.set(id, {
-          value,
-          expiresAt: failedAt + QUOTA_CACHE_TTL_MS,
-        });
-        return value;
-      })
-      .finally(() => {
-        if (inFlight.get(id)?.task === task) inFlight.delete(id);
-      });
+    const probe = async (): Promise<ProviderDto> => {
+      let result: ProviderResult;
+      try {
+        result = await (pin ? deps.fetchCodex(pin) : fetchers[provider]());
+      } catch (error) {
+        result = { status: "error", message: sanitizeProviderError(error) };
+      }
+      if (pin) {
+        await waitForAccounts();
+        // 삭제한 자리에는 현재 값조차 없으므로 cache.get()이 아니라 진행 중 조회 자체를 대조한다.
+        if (!accounts || accountKeys.get(pin.id) !== id || inFlight.get(id)?.task !== task) {
+          return { status: "not_connected" };
+        }
+      }
+      const newer = revisions.get(id) !== revision ? cache.get(id)?.value : observationSince(id, startedAt);
+      if (newer) return newer;
+      const settledAt = now();
+      const value = applySettled(id, result, settledAt);
+      cache.set(id, { value, expiresAt: settledAt + QUOTA_CACHE_TTL_MS });
+      return value;
+    };
+    const task = probe().finally(() => {
+      if (inFlight.get(id)?.task === task) inFlight.delete(id);
+    });
     inFlight.set(id, { revision, task });
     return task;
   }
@@ -219,10 +295,9 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   function persist(): void {
     const store = deps.lastGoodStore;
     if (!store) return;
-    const providers: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> = {};
-    for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
-      const value = lastGood.get(id);
-      if (value && value.windows.length > 0) providers[id] = stripDerived(value);
+    const providers: ReturnType<QuotaLastGoodStore["read"]> = {};
+    for (const [id, value] of lastGood) {
+      if (isLastGoodKey(id) && value.windows.length > 0) providers[id] = stripDerived(value);
     }
     try {
       store.write(providers);
@@ -232,7 +307,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   }
 
   /** 확정된 로그아웃·만료·구독 없음. 이전 계정 값이 파일에 남으면 재시작 뒤 되살아난다. */
-  function forget(id: ProviderId): void {
+  function forget(id: CacheKey): void {
     if (!lastGood.delete(id)) return;
     persist();
   }
@@ -241,7 +316,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
    * `observed`를 넘길 때만 관측 시각을 옮긴다. 요금제나 지난 창을 정리하려고 같은 값을
    * 다시 적는 경우에는 늦은 조회를 막는 시각을 과거로 되돌리지 않는다.
    */
-  function remember(id: ProviderId, value: ProviderSuccess, observed?: number): void {
+  function remember(id: CacheKey, value: ProviderSuccess, observed?: number): void {
     lastGood.set(id, stripDerived(value));
     if (observed !== undefined) observedAt.set(id, observed);
     persist();
@@ -251,7 +326,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
    * 창이 있는 성공은 마지막 값을 갈아 끼운다. 창이 없는 성공은 저장값을 지우거나 stale로
    * 바꾸지 않는다. 리셋 전인 창만 이번 조회 시각의 ok로 잇는다. 요금제는 새 응답에 있을 때만 갈아 끼운다.
    */
-  function applySettled(id: ProviderId, result: ProviderResult, at: number): ProviderDto {
+  function applySettled(id: CacheKey, result: ProviderResult, at: number): ProviderDto {
     if (isProviderSuccess(result) && result.windows.length > 0) {
       const previous = lastGood.get(id);
       const value: ProviderSuccess = {
@@ -276,7 +351,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
    * `fetchedAt`은 이번 조회 시각이다. 직전 창의 시각을 두면 배정이 관측 나이로 stale을 고른다.
    * 리셋이 지난 창은 뺀다.
    */
-  function presentEmptySuccess(id: ProviderId, result: ProviderSuccess, at: number): ProviderDto {
+  function presentEmptySuccess(id: CacheKey, result: ProviderSuccess, at: number): ProviderDto {
     const previous = lastGood.get(id);
     const plan = result.plan ?? previous?.plan;
     const method = result.method ?? previous?.method;
@@ -318,7 +393,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
    * 조회가 실패하면 마지막 성공값을 나이와 무관하게 잇는다. 단, 리셋 시각이 지난 창의 수치는
    * 이미 틀린 값이므로 뺀다. 읽을 창이 하나도 남지 않으면 오류다.
    */
-  function staleOrError(id: ProviderId, message: string | undefined, at: number): ProviderDto {
+  function staleOrError(id: CacheKey, message: string | undefined, at: number): ProviderDto {
     const previous = lastGood.get(id);
     const failure: ProviderDto = { status: "error", ...(message ? { message } : {}) };
     if (!previous) return failure;
@@ -365,8 +440,52 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     };
   }
 
+  async function loadCodex(force: boolean): Promise<ProviderDto | undefined> {
+    if (!deps.listCodexAccounts) return load("codex", force);
+    await syncCodexAccounts();
+    await Promise.all(accounts?.rows.map(({ id, connectionKey }) => load("codex", force, { id, connectionKey })) ?? []);
+    // 조회를 시작한 시점의 선택과 목록은 응답에 쓰지 않는다.
+    return undefined;
+  }
+
+  // 목록 변경 없이도 stale 조회와 갱신 완료 응답이 역순으로 도착할 수 있다.
+  let snapshotSeq = 0;
+  /** 화면에는 허용된 표시 필드만, 단일 공급자 자리에는 지금 선택한 한 행만 실린다. */
+  function projectCodex(at: number, legacy?: ProviderDto): {
+    readonly value: ProviderDto;
+    readonly accounts?: CodexAccountsDto;
+    readonly expired: boolean;
+  } {
+    if (legacy) return { value: withRisk(legacy), expired: false };
+    if (!accounts) return { value: { status: "error" }, expired: false };
+    const { revision, selectedId } = accounts;
+    let expired = false;
+    const rows = accounts.rows.map(({ id, primary, shortTag, email, workspace }) => {
+      const key = accountKeys.get(id)!;
+      const cached = cache.get(key);
+      const current = cached && withoutLapsed(cached.value, at);
+      const refreshing = !cached || !current || cached.expiresAt <= at || inFlight.has(key);
+      if (refreshing) expired = true;
+      return {
+        id, primary, shortTag,
+        ...(email ? { email } : {}),
+        ...(workspace ? { workspace } : {}),
+        ...(refreshing ? { refreshing: true } : {}),
+        quota: withRisk(current ?? staleOrError(key, undefined, at)),
+      };
+    });
+    return {
+      value: rows.find(({ id }) => id === selectedId)?.quota ?? { status: "not_connected" },
+      accounts: { revision, snapshotSeq: ++snapshotSeq, selectedId, rows },
+      expired,
+    };
+  }
+
   return {
+    syncCodexAccounts,
     record(id, value) {
+      // 연결 키 없는 단일 관측은 어느 계정에도 귀속시키지 않는다.
+      if (id === "codex" && deps.listCodexAccounts) return;
       revisions.set(id, (revisions.get(id) ?? 0) + 1);
       const at = now();
       const settled = applySettled(id, value, at);
@@ -377,16 +496,17 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       notifyStatus();
     },
     peekSummary() {
-      if (cache.size === 0) return undefined;
-      const read = (id: ProviderId): ProviderDto => {
+      if (cache.size === 0 && !accounts) return undefined;
+      const read = (id: CacheKey): ProviderDto => {
         const value = cache.get(id)?.value;
         if (!value || (typeof value.fetchedAt === "number" && now() - value.fetchedAt > STALE_TTL_MS)) {
           return { status: "error", message: "Quota has not been refreshed." };
         }
-        return withRisk(value);
+        return withRisk(id.startsWith("codex:") ? withoutLapsed(value, now()) ?? { status: "error" } : value);
       };
+      const key = deps.listCodexAccounts ? selectedKey() : "codex";
       return { providers: {
-        claude: read("claude"), codex: read("codex"),
+        claude: read("claude"), codex: key ? read(key) : { status: accounts ? "not_connected" : "error" },
         gemini: read("gemini"),
         anthropic: read("anthropic"),
       } };
@@ -405,26 +525,34 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         return value === null ? null : withRisk(value);
       };
       const claude = read("claude");
-      const codex = read("codex");
       const gemini = read("gemini");
       const anthropic = read("anthropic");
-      if (!claude || !codex || !gemini || !anthropic) return undefined;
+      const legacy = deps.listCodexAccounts ? null : read("codex");
+      if (!accounts && (!legacy || !claude || !gemini || !anthropic)) return undefined;
+      const codex = projectCodex(at, legacy ?? undefined);
+      const missing: ProviderDto = { status: "error" };
       return {
-        summary: { providers: { claude, codex, gemini, anthropic } },
-        expired,
+        summary: {
+          providers: { claude: claude ?? missing, codex: codex.value, gemini: gemini ?? missing, anthropic: anthropic ?? missing },
+          ...(codex.accounts ? { codexAccounts: codex.accounts } : {}),
+        },
+        expired: expired || codex.expired || !claude || !gemini || !anthropic,
       };
     },
     async getSummary(options = {}) {
-      const [claude, codex, gemini, anthropic] = await Promise.all([
+      const [claude, legacy, gemini, anthropic] = await Promise.all([
         load("claude", options.force === true || options.forceProvider === "claude"),
-        load("codex", options.force === true || options.forceProvider === "codex"),
+        loadCodex(options.force === true || options.forceProvider === "codex"),
         load("gemini", options.force === true || options.forceProvider === "gemini"),
         load("anthropic", options.force === true || options.forceProvider === "anthropic"),
       ]);
+      await waitForAccounts();
+      const codex = projectCodex(now(), legacy);
       const summary = {
+        ...(codex.accounts ? { codexAccounts: codex.accounts } : {}),
         providers: {
           claude: withRisk(claude),
-          codex: withRisk(codex),
+          codex: codex.value,
           gemini: withRisk(gemini),
           anthropic: withRisk(anthropic),
         },
@@ -433,9 +561,11 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       return summary;
     },
     expire(id) {
-      const cached = cache.get(id);
-      if (cached === undefined) return;
-      cache.set(id, { ...cached, expiresAt: now() });
+      const keys = id === "codex" && deps.listCodexAccounts ? accountKeys.values() : [id];
+      for (const key of keys) {
+        const cached = cache.get(key);
+        if (cached) cache.set(key, { ...cached, expiresAt: now() });
+      }
     },
   };
 }

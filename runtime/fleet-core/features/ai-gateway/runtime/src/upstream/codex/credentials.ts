@@ -13,6 +13,11 @@ export interface CodexCredentials {
    * `chatgpt-account-id` header treat that as no usable credential.
    */
   readonly accountId?: string;
+  /**
+   * Optional OIDC id token from Codex CLI's local auth file. Read-only for
+   * sanitized display claims; never persisted into Console's auth store.
+   */
+  readonly idToken?: string;
 }
 
 function optionalNonEmptyString(value: unknown): string | undefined {
@@ -39,7 +44,12 @@ export async function resolveCodexCredentials(deps: CredentialResolverDeps): Pro
     const accessToken = optionalNonEmptyString(tokens?.access_token);
     if (!accessToken) return null;
     const accountId = optionalNonEmptyString(tokens?.account_id);
-    return accountId === undefined ? { accessToken } : { accessToken, accountId };
+    const idToken = optionalNonEmptyString(tokens?.id_token);
+    return {
+      accessToken,
+      ...(accountId === undefined ? {} : { accountId }),
+      ...(idToken === undefined ? {} : { idToken }),
+    };
   } catch {
     return null;
   }

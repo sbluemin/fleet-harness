@@ -57,7 +57,7 @@ export async function startConsoleExecution(
     probes.set(home, probe);
     return probe;
   };
-  const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startAiGateway({
+  const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels, codexTurns } = startAiGateway({
     ...ctx,
     host: { ...ctx.host, storage: quota.storage },
     readAntigravityQuota: quota.readAntigravityQuota,
@@ -118,6 +118,7 @@ export async function startConsoleExecution(
       routePath: aiGatewayRoutePath,
       origin: () => ctx.host.server.origin(),
     },
+    codexTurns,
     // 턴이 멈추면(정상·중단 모두) 에이전트 사용 표식을 내린다. Computer Use 는 기기 소유도 함께 놓는다 — 표식만
     // 내리고 잡고 있으면 공유 화면이 조용히 살아 있는 셈이다. 세 호출 모두 멱등이라 겹쳐 불려도 된다.
     // 자식 세션은 루트의 사용 컨텍스트를 함께 쓴다 — 한 참가자의 턴 종료는 그 참가자의 호출·세션만 닫고, 브라우저 표식·기기는
@@ -147,6 +148,8 @@ export async function startConsoleExecution(
     readProviderStatuses,
     /** Gateway `enabled-models` 본문. 사령관·지휘관의 `fleet-ai-gateway` 도구가 읽는다. */
     readGatewayEnabledModels: readEnabledModels,
+    /** 논리 턴 단위 Codex 계정 고정기. 사령관 상주·격리 에이전트 호스트가 채팅과 같은 바인더를 공유한다. */
+    codexTurns,
     /** 첨부 보관소의 지난 실행 잔재 회수. 부트스트랩이 runtime lock을 쓴 직후에만 부른다. */
     reclaimAttachmentLeftovers: agent.reclaimAttachmentLeftovers,
     actions: agent.actions,

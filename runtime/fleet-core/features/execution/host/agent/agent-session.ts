@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeInput, RuntimeSession, RuntimeTurnResult } from "@fleet-console/agent-runtime/canonical";
 import { contextBreakdownOf, type ContextProvenance } from "./context-breakdown.js";
-import { CLAUDE_AUTO_COMPACT_RESERVE, claudeGatewayModelPolicy, compactThresholdTokens, findGatewayModel, type CompactCeiling } from "@fleet-console/ai-gateway";
+import {
+  AI_GATEWAY_MODEL_ENV,
+  CLAUDE_AUTO_COMPACT_RESERVE,
+  claudeGatewayModelPolicy,
+  compactThresholdTokens,
+  findGatewayModel,
+  type CodexExecutionSlot,
+  type CodexPinnedSelection,
+  type CompactCeiling,
+} from "@fleet-console/ai-gateway";
 import path from "node:path";
 import type { ClaudeGatewayExternalMcpServer, ClaudeGatewayLocalPlugin } from "@fleet-console/agent-runtime/claude";
 import type { AgentEvent, AgentInput, AgentSession, AgentSessionOptions, AgentToolGroup } from "../../shared/agent.js";
@@ -20,7 +29,15 @@ export interface AgentSessionHostDeps extends AgentRuntimeDeps {
 
 }
 
+export interface InternalAgentSendOptions {
+  /** 자동 재시도 턴이 이전 실패 턴의 Codex 계정 고정을 승계할 때 넘긴다. */
+  readonly codexTurnCarry?: CodexPinnedSelection;
+  /** 이 턴이 고정한 Codex 선택 상태를 호출자에게 알린다. */
+  readonly onCodexTurnBound?: (selection: CodexPinnedSelection) => void;
+}
+
 export interface InternalAgentSession extends AgentSession {
+  send(input: AgentInput, options?: InternalAgentSendOptions): Promise<void>;
   cancel(mode?: "close"): void;
   steer?(input: AgentInput, id: string): boolean;
 }
@@ -109,6 +126,14 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let closing: Promise<void> | null = null;
     let runtime: RuntimeSession | null = null;
     let reader: Promise<void> | null = null;
+    const codexSlot: CodexExecutionSlot | undefined = deps.codexTurns && runtimeOfModel(options.model) === "claude"
+      ? deps.codexTurns.issueSlot()
+      : undefined;
+    const isCodexTurn = (): boolean => {
+      if (!codexSlot) return false;
+      const override = process.env[AI_GATEWAY_MODEL_ENV]?.trim();
+      return findGatewayModel(override || options.model)?.provider === "codex";
+    };
 
     let computerConnection: ComputerUsePluginConnection | undefined;
     let browserConnection: BrowserPluginConnection | undefined;
@@ -223,7 +248,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       fleetMcpServers: [...(options.workspace?.contextProvenance?.fleetMcpServers ?? []), ...fleetMcpServers],
     });
     const session: InternalAgentSession = {
-      send(input) {
+      send(input, sendOptions) {
         // 호출자 입력을 Canonical 값으로 옮긴다. 큐 대기 중 호출자의 변경이 턴을 바꾸지 않는다.
         const content = runtimeContent(input);
         if (closed) return Promise.reject(new Error("Session disposed"));
@@ -238,8 +263,36 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           cancelled = false;
           // 턴의 중지 신호는 여기서 턴마다 새로 세운다.
           turnController = new AbortController();
-          try { await runTurn(content); }
-          finally { active = false; browserConnection?.endTurn(); computerConnection?.revoke(); turnController?.abort(); turnController = null; }
+          let turnBound = false;
+          try {
+            if (codexSlot && isCodexTurn()) {
+              const bound = await codexSlot.beginTurn(
+                sendOptions?.codexTurnCarry ? { selection: sendOptions.codexTurnCarry } : undefined,
+              );
+              if (closed) throw new Error("Session disposed");
+              if (cancelled || turnController.signal.aborted) {
+                codexSlot.cancelTurn({ draining: false });
+                if (interrupting) {
+                  interrupting = false;
+                  options.onEvent?.({ kind: "cancelled" });
+                }
+                return;
+              }
+              if (bound) {
+                turnBound = true;
+                sendOptions?.onCodexTurnBound?.(bound);
+              }
+            }
+            await runTurn(content);
+          } finally {
+            if (turnBound) codexSlot?.endTurn({ draining: false });
+            else codexSlot?.settleDraining();
+            active = false;
+            browserConnection?.endTurn();
+            computerConnection?.revoke();
+            turnController?.abort();
+            turnController = null;
+          }
         });
         tail = work.catch(() => undefined);
         return work;
@@ -277,6 +330,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           return;
         }
         cancelled = true;
+        codexSlot?.cancelTurn({ draining: true });
         browserConnection?.endTurn();
         computerConnection?.revoke();
         turnController?.abort();
@@ -287,6 +341,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       dispose() {
         if (closing) return closing;
         closed = true;
+        codexSlot?.revoke();
         lifetime.abort();
         browserConnection?.endTurn();
         turnController?.abort();
@@ -351,6 +406,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),
         ...(options.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: options.autoMemoryEnabled }),
         builtins: [...(options.tools?.builtins ?? [])],
+        ...(codexSlot ? { codexSlot } : {}),
         inputs: {
           embeddedToolGroups: (options.tools?.custom ?? []).map(guarded),
           embeddedServers,

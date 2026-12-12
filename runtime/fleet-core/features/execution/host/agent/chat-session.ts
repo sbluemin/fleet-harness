@@ -7,8 +7,16 @@ import { createReadStream, promises as fs } from "node:fs";
 import { createInterface } from "node:readline";
 import path from "node:path";
 
-import { compactThresholdTokens, type CompactCeiling } from "@fleet-console/ai-gateway";
-import { createChatSdkFactory, fallbackContextWindow, loadRuntimeHistory, openChatRuntime, providerSessionRecord, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
+import {
+  AI_GATEWAY_MODEL_ENV,
+  compactThresholdTokens,
+  findGatewayModel,
+  type CodexExecutionSlot,
+  type CodexPinnedSelection,
+  type CodexTurnBinder,
+  type CompactCeiling,
+} from "@fleet-console/ai-gateway";
+import { createChatSdkFactory, fallbackContextWindow, loadRuntimeHistory, openChatRuntime, providerSessionRecord, runtimeOfModel, runtimeToolName, type CreateChatSdk, type RuntimeHosts, type RuntimeInputsTarget, type RuntimeSessionInputs } from "./runtime-port.js";
 
 export { createChatSdkFactory, type CreateChatSdk };
 /** 세션 정책이 고르는 시스템 프롬프트 탑재 방식 — 정책 핸들이 같은 값을 싣는다. */
@@ -114,6 +122,8 @@ export interface AgentChatSessionSeed {
   readonly effort?: string;
   /** 사람이 그 모델에 고른 속도 — 자식 env의 게이트웨이 요청 헤더로 실린다. 그 모델 요청에만 AI Gateway 설정보다 앞선다. */
   readonly modelSpeed?: ModelSpeedChoice;
+  /** 호스트가 소유한 논리 턴 단위 Codex 계정 고정기. 없으면 슬롯 헤더를 주입하지 않는다. */
+  readonly codexTurns?: CodexTurnBinder;
   /**
    * 세션 도중 바꾼 모델의 카탈로그 창을 다시 읽는다. `contextWindow`와 같은 규칙이다 — 네이티브
    * Claude 모델과 카탈로그 밖 id는 `undefined`다.
@@ -1020,6 +1030,19 @@ class AgentChatSession {
   private readonly idleClosingSessions = new WeakSet<RuntimeSession>();
   /** 유휴 회수 닫기가 착지할 때까지의 비행. 새 ensureSession·dispose는 이것이 끝난 뒤 진행한다. */
   private childCloseFlight: Promise<void> | null = null;
+  /** 라이브 Claude 자식별 호스트 발급 Codex 슬롯. */
+  private readonly sessionSlots = new WeakMap<RuntimeSession, CodexExecutionSlot>();
+  /** 현재 열린 턴에 고정된 Codex 선택(자식 종료 뒤에도 closeTurn에서 실패 복구용으로 보존). */
+  private activeTurnCodexSelection: CodexPinnedSelection | null = null;
+  /** 직전 실패 턴의 종료 revision과 Codex 선택 — 지휘관 1회 자동 복구 재시도만 승계한다. */
+  private lastFailedTurnCodex: { readonly revision: number; readonly selection: CodexPinnedSelection } | null = null;
+  /** `armRecoveryRetry`로 무장된 지휘관 1회 복구 전송. 동기 `send()`가 일치할 때만 1회 소비한다. */
+  private armedRecoveryRetry: {
+    readonly token: string;
+    readonly revision: number;
+    readonly text: string;
+    readonly selection: CodexPinnedSelection;
+  } | null = null;
   /** 이 세션 인스턴스의 라이브 Claude 자식에서 실제로 관측한 최신 세션 id. */
   private observedClaudeSessionId: string | null = null;
   /** `/clear`로 문맥이 비워진 뒤 아직 새 Claude 전사록이 확인되지 않은 상태. 이전 좌표로 되돌아가지 않게 막는다. */
@@ -1096,6 +1119,41 @@ class AgentChatSession {
     this.idleTimer = handle;
   }
 
+  private activeSlot(): CodexExecutionSlot | undefined {
+    return this.session ? this.sessionSlots.get(this.session) : undefined;
+  }
+
+  private revokeSessionSlot(session: RuntimeSession): CodexPinnedSelection | null {
+    const slot = this.sessionSlots.get(session);
+    if (!slot) return null;
+    const selection = slot.currentSelection();
+    slot.revoke();
+    this.sessionSlots.delete(session);
+    return selection;
+  }
+
+  private isCodexTurnModel(): boolean {
+    if (!this.seed.codexTurns || runtimeOfModel(this.coordinates.model) !== "claude") return false;
+    const override = process.env[AI_GATEWAY_MODEL_ENV]?.trim();
+    return findGatewayModel(override || this.coordinates.model)?.provider === "codex";
+  }
+
+  /**
+   * 지휘관의 일시적 모델 오류 1회 자동 복구(`recoverCommander`)가 직전 실패 턴의
+   * Codex 계정 고정을 승계할 수 있도록 무장한다. 일치하는 복구 `send()` 1회에만 소비된다.
+   */
+  armRecoveryRetry(revision: number, text: string): () => void {
+    const failed = this.lastFailedTurnCodex;
+    const trimmed = text.trim();
+    if (this.disposed || !failed || failed.revision !== revision || !trimmed) return () => {};
+    const token = randomUUID();
+    const armed = { token, revision, text: trimmed, selection: failed.selection };
+    this.armedRecoveryRetry = armed;
+    return () => {
+      if (this.armedRecoveryRetry?.token === token) this.armedRecoveryRetry = null;
+    };
+  }
+
   /**
    * 유휴 런타임 자식만 회수하고 세션 셸(저널·라이브 구독자·최신 좌표)은 유지한다.
    * 검사 직후 같은 동기 턴에서 자식을 분리하고 `childCloseFlight`를 세워, 닫는 중 들어온 입력은
@@ -1106,6 +1164,7 @@ class AgentChatSession {
     if (!this.canEvictIdle()) return false;
     const session = this.session;
     if (!session) return false;
+    this.revokeSessionSlot(session);
     this.clearIdleTimer();
     const reader = this.readerDone;
     this.idleClosingSessions.add(session);
@@ -1421,6 +1480,25 @@ class AgentChatSession {
   send(text: string, presentation: ChatDispatchPresentation = {}, onSettled?: (outcome: "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin): void {
     if (this.disposed) { onSettled?.("unknown"); return; }
     this.clearIdleTimer();
+    let codexTurnCarry: CodexPinnedSelection | undefined;
+    const armed = this.armedRecoveryRetry;
+    const isRecoveryOrigin = by?.kind === "plugin" && by.humanInput === undefined;
+    if (
+      armed !== null
+      && isRecoveryOrigin
+      && !this.turnOpen
+      && !this.settlingStoppedTurn
+      && this.commandLane === null
+      && this.lastFailedTurnCodex?.revision === armed.revision
+      && this.readConsoleOutput().revision === armed.revision
+      && text.trim() === armed.text
+    ) {
+      codexTurnCarry = armed.selection;
+      this.armedRecoveryRetry = null;
+    } else {
+      this.armedRecoveryRetry = null;
+      this.lastFailedTurnCodex = null;
+    }
     const id = `q${++this.queueSeq}`;
     // 턴이 도는 동안 보낸 말은 그 턴이 집어간다 — Claude Code CLI와 같은 자리다. 앞 턴이 닫히기를
     // 기다리는 줄에 세우면 사용자가 방향을 고쳐 준 말이 이미 끝난 일에 대고 도착한다.
@@ -1442,7 +1520,7 @@ class AgentChatSession {
         // 시작한 지시는 더 이상 예약이 아니다. 화면의 칩은 여기서 내려가고, 그 자리는 도는 턴이 잇는다.
         this.pushQueue();
         const before = this.seq;
-        return this.dispatch(text, { display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by).then(() => {
+        return this.dispatch(text, { display: presentation.display ?? text, ...displayFormat(presentation), attachments: presentation.attachments ?? [] }, by, codexTurnCarry).then(() => {
           const endingKind = readChatCommandLaneName(text) === null ? "turn-end" : "command-end";
           const end = this.journal.findLast((entry) => entry.seq > before && entry.event.kind === endingKind)?.event;
           onSettled?.(end?.kind === "turn-end" ? end.stopped ? "interrupted" : end.ok ? "succeeded" : "failed" : end?.kind === "command-end" ? end.ok ? "succeeded" : "failed" : "unknown");
@@ -1783,6 +1861,10 @@ class AgentChatSession {
   async interruptForConsole(): Promise<boolean> {
     const session = this.session;
     if (!session || this.disposed || !this.turnOpen) return false;
+    this.activeSlot()?.cancelTurn({ draining: this.turnReachedChild });
+    this.lastFailedTurnCodex = null;
+    this.armedRecoveryRetry = null;
+    this.activeTurnCodexSelection = null;
     // UI의 낙관적 stop과 달리 MCP는 자식의 확인 전 완료를 보고하지 않는다.
     let wake!: () => void;
     const closed = new Promise<boolean>((resolve) => { wake = () => resolve(true); this.turnCloseWaiters.add(wake); });
@@ -1803,16 +1885,21 @@ class AgentChatSession {
     // 붙들린 권한 응답을 먼저 푼다. 남겨 두면 응답을 기다리는 promise 하나가 남아 자식이 그
     // 도구 호출에서 영영 멈춘다 — 턴 종료 경로가 비우는 그 맵을 여기서도 비워야 한다.
     this.abandonAsks("The turn was stopped before the question was answered.");
-    // 자식에게 중단을 알린다. 응답을 기다리지 않는 이유는 이 자리가 HTTP 요청 경계이기 때문이고,
-    // 실패해도 아래에서 턴은 이미 닫힌 것으로 그린다 — 그 뒤 도착하는 result는 닫힌 턴에 붙지
-    // 않는다(turnOpen이 false다).
-    void this.session?.interrupt().catch(() => undefined);
     // 자식은 이 턴의 결말을 곧 낸다. 화면은 지금 닫지만, 그 한 건이 다음 턴의 결말로 읽히지
     // 않도록 표시해 둔다 — 중지 직후의 새 메시지가 그것에 실려 나가는 것이 그 결함이다.
     //
     // 프롬프트가 아직 자식에 닿지 않았다면 기다릴 결말도 없다. 그때 표시를 세우면 오지 않을
     // 것을 기다리며 이후 모든 메시지가 막힌다.
-    if (this.turnOpen && this.turnReachedChild) this.settlingStoppedTurn = true;
+    const shouldDrain = this.turnOpen && this.turnReachedChild;
+    if (shouldDrain) this.settlingStoppedTurn = true;
+    this.activeSlot()?.cancelTurn({ draining: shouldDrain });
+    this.lastFailedTurnCodex = null;
+    this.armedRecoveryRetry = null;
+    this.activeTurnCodexSelection = null;
+    // 자식에게 중단을 알린다. 응답을 기다리지 않는 이유는 이 자리가 HTTP 요청 경계이기 때문이고,
+    // 실패해도 아래에서 턴은 이미 닫힌 것으로 그린다 — 그 뒤 도착하는 result는 닫힌 턴에 붙지
+    // 않는다(turnOpen이 false다).
+    void this.session?.interrupt().catch(() => undefined);
     this.closeTurn({ stopped: true });
     return true;
   }
@@ -1952,9 +2039,15 @@ class AgentChatSession {
     // 무기한 막는다. 살아 있던 백그라운드 작업도 자식과 함께 거둬진다 — 터미널 세션을 닫는 것과
     // 같은 결말이며, 원장은 아래 리더 종료 경로가 정직하게 닫는다.
     this.lifetime.abort();
+    this.lastFailedTurnCodex = null;
+    this.armedRecoveryRetry = null;
+    this.activeTurnCodexSelection = null;
     const session = this.session;
     this.session = null;
-    if (session) await session.close().catch(() => undefined);
+    if (session) {
+      this.revokeSessionSlot(session);
+      await session.close().catch(() => undefined);
+    }
     if (this.childCloseFlight) await this.childCloseFlight.catch(() => undefined);
     if (this.readerDone) await this.readerDone.catch(() => undefined);
     // 줄 서 있던 디스패치를 깨운다. 닫을 턴이 없어 closeTurn이 그냥 돌아가는 경로에서도 이들을
@@ -2718,6 +2811,9 @@ class AgentChatSession {
               throw error instanceof Error ? error : new Error("Fleet plugin session unavailable");
             });
           const policy = await this.resolveClaudeOpenPolicy(basePolicy);
+          const codexSlot = this.seed.codexTurns && runtimeOfModel(this.coordinates.model) === "claude"
+            ? this.seed.codexTurns.issueSlot()
+            : undefined;
           let session: RuntimeSession;
           try {
             session = await openChatRuntime({
@@ -2726,6 +2822,7 @@ class AgentChatSession {
               claudeConfigDir: this.seed.claudeConfigDir,
               ...(this.seed.compactCeiling === undefined ? {} : { compactCeiling: this.seed.compactCeiling }),
               ...(this.seed.modelSpeed ? { modelSpeed: this.seed.modelSpeed } : {}),
+              ...(codexSlot ? { codexSlot } : {}),
               ...(this.seed.resolveExecutablePath ? { resolveExecutablePath: this.seed.resolveExecutablePath } : {}),
               ...(this.seed.runtimes ? { runtimes: this.seed.runtimes } : {}),
               onUnavailable: (code) => this.push({ kind: "error", code }),
@@ -2756,15 +2853,18 @@ class AgentChatSession {
               signal: this.lifetime.signal,
             });
           } catch (error) {
+            codexSlot?.revoke();
             // 트리는 그대로 둔다 — 이 세션의 것이고, 다음 시도가 같은 자리를 다시 쓴다.
             this.claudeSession = null;
             throw error;
           }
           if (this.disposed) {
+            codexSlot?.revoke();
             await session.close().catch(() => undefined);
             throw new Error("chat session disposed");
           }
           this.session = session;
+          if (codexSlot) this.sessionSlots.set(session, codexSlot);
           this.pendingText = "";
           this.readerDone = this.readSession(session);
           this.primeCatalog(session);
@@ -3144,7 +3244,9 @@ class AgentChatSession {
 
   private async trackSentResult(callId: string, isError: boolean, output: unknown): Promise<ReadonlyMap<string, string>> {
     const recipients = new Map<string, string>();
-    if (this.pendingWakeCalls.delete(callId) && !isError && this.turnOpen) this.turnScheduledWake = true;
+    if (this.pendingWakeCalls.delete(callId) && !isError && this.turnOpen) {
+      this.turnScheduledWake = true;
+    }
     if (this.seed.resolveSessionMessageRecipient === undefined && this.seed.onSessionMessageSent === undefined) return recipients;
     if (this.pendingSentMessages.size === 0) return recipients;
     const sent = this.pendingSentMessages.get(callId);
@@ -3304,6 +3406,7 @@ class AgentChatSession {
       if (this.turnOpen) {
         this.closeTurn({ ok: event.ok, ...(event.durationMs === undefined ? {} : { durationMs: event.durationMs }), ...(event.answer === undefined ? {} : { answer: event.answer }), ...(event.failure ? { failure: event.failure } : {}) });
       } else if (settling) {
+        this.activeSlot()?.settleDraining();
         this.releaseTurnCloseWaiters();
         this.refreshIdleTimer();
       } else if (event.ok === false) {
@@ -3445,6 +3548,16 @@ class AgentChatSession {
       ...(end.answer === undefined ? {} : { answer: end.answer }),
       ...(end.failure ? { failure: end.failure } : {}),
     });
+    const activeSlot = this.activeSlot();
+    const endedSelection = activeSlot?.endTurn({ draining: end.stopped === true && this.settlingStoppedTurn })
+      ?? this.activeTurnCodexSelection;
+    this.activeTurnCodexSelection = null;
+    if (end.ok === false && !end.stopped && endedSelection !== null) {
+      this.lastFailedTurnCodex = { revision: this.seq, selection: endedSelection };
+    } else {
+      this.lastFailedTurnCodex = null;
+      this.armedRecoveryRetry = null;
+    }
     // 세션 간 메시지를 관측하는 세션만 보고를 싣는다 — 관측하지 않으면 빈 sentTo 는 "보내지 않았다"가 아니라 "모른다"다.
     const answer = end.ok !== false && end.stopped !== true ? this.turnRawAnswer ?? end.answer : undefined;
     this.turnRawAnswer = undefined;
@@ -3548,10 +3661,15 @@ class AgentChatSession {
     // 이미 정산한 자식이다(런타임이 바뀌는 좌표 변경이 먼저 접었다). 그 리더가 늦게 끝나도 지금 대화의 턴·잡·건넨 말은 다음 자식의
     // 것이므로 건드리지 않고 닫기만 한다.
     if (this.retiredSessions.has(session)) {
+      this.revokeSessionSlot(session);
       void session.close().catch(() => undefined);
       return;
     }
     this.retiredSessions.add(session);
+    const retiredSelection = this.revokeSessionSlot(session);
+    if (retiredSelection !== null && this.activeTurnCodexSelection === null) {
+      this.activeTurnCodexSelection = retiredSelection;
+    }
     if (this.session === session) {
       this.clearIdleTimer();
       this.session = null;
@@ -3600,7 +3718,12 @@ class AgentChatSession {
    * 기다리는 이유는 자식의 사정이 아니라 화면의 사정이다 — 자식은 자기 큐를 갖고 있어 턴 중에
    * 받아도 잃지 않지만, 원장은 턴 하나씩 그리므로 앞 턴이 닫힌 뒤 다음 디스패치를 세운다.
    */
-  private async dispatch(text: string, presentation: { readonly display: string; readonly format?: "markdown"; readonly attachments: readonly ChatAttachment[] }, by?: ChatOrigin): Promise<void> {
+  private async dispatch(
+    text: string,
+    presentation: { readonly display: string; readonly format?: "markdown"; readonly attachments: readonly ChatAttachment[] },
+    by?: ChatOrigin,
+    codexTurnCarry?: CodexPinnedSelection,
+  ): Promise<void> {
     if (this.disposed) return;
     // 이 턴이 자기 세대를 기억한다. 도중에 중지가 눌리면 세대가 어긋나고, 그 어긋남이 곧
     // "실패가 아니라 중지"라는 판정이다.
@@ -3671,6 +3794,17 @@ class AgentChatSession {
         this.closeTurn(stopped() ? { stopped: true } : { ok: false });
         return;
       }
+      const slot = this.sessionSlots.get(session);
+      if (slot && this.isCodexTurnModel()) {
+        const bound = await slot.beginTurn(codexTurnCarry ? { selection: codexTurnCarry } : undefined);
+        if (!bound || this.session !== session || stopped()) {
+          slot.endTurn({ draining: false });
+          this.endCommandLane({ ok: false });
+          this.closeTurn(stopped() ? { stopped: true } : { ok: false });
+          return;
+        }
+        this.activeTurnCodexSelection = bound;
+      }
       if (lane === null) this.requestContextSnapshot(session, "start");
       await session.send({ id: randomUUID(), content: tagChatOrigin(text, by, presentation.display, presentation.format) });
       // 이제부터 이 턴은 자식의 것이기도 하다 — 중지해도 자식이 결말을 낸다.
@@ -3705,6 +3839,10 @@ class AgentChatSession {
   }): void {
     if (!this.commandLane) return;
     this.commandLane = null;
+    this.activeSlot()?.endTurn({ draining: false });
+    this.activeTurnCodexSelection = null;
+    this.lastFailedTurnCodex = null;
+    this.armedRecoveryRetry = null;
     this.push({
       kind: "command-end",
       ok: end.ok,

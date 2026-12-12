@@ -6,6 +6,7 @@ import {
   createAiGatewaySettingsStore,
   createProviderAuthService,
   SUBSCRIPTION_SIGNED_OUT_ENTRY,
+  CODEX_ACCOUNTS_STORE_ID,
   CODEX_AUTH_PROVIDER_ID,
 } from "@fleet-console/ai-gateway";
 
@@ -122,6 +123,55 @@ describe("fleet gateway status credentials", () => {
       await authService.setEntry(CODEX_AUTH_PROVIDER_ID, { ...SUBSCRIPTION_SIGNED_OUT_ENTRY });
       await expect(states()).resolves.toEqual({ codex: "absent", gemini: "absent", anthropic: "absent" });
       expect(fs.readFileSync(path.join(codexHome, "auth.json"), "utf8")).toContain("cli-access");
+
+      // 1번이 로그아웃이어도 추가 계정이 선택돼 있으면 present, 명시 미선택(null)이면 absent다.
+      await authService.setEntry(CODEX_ACCOUNTS_STORE_ID, {
+        key: "",
+        type: "codex-accounts",
+        version: 1,
+        selectedId: "acc_extra",
+        primaryEpoch: 1,
+        order: ["acc_extra"],
+        accounts: {
+          acc_extra: {
+            id: "acc_extra",
+            key: "extra-access",
+            type: "oauth",
+            refreshToken: "extra-refresh",
+            accessExpiresAt: Date.now() + 3_600_000,
+            accountId: "acct-extra",
+            version: 1,
+            connectionKey: "conn-extra",
+            shortTag: "7K2F",
+            generation: 1,
+          },
+        },
+      });
+      await expect(states()).resolves.toEqual({ codex: "present", gemini: "absent", anthropic: "absent" });
+
+      await authService.setEntry(CODEX_ACCOUNTS_STORE_ID, {
+        key: "",
+        type: "codex-accounts",
+        version: 1,
+        selectedId: null,
+        primaryEpoch: 1,
+        order: ["acc_extra"],
+        accounts: {
+          acc_extra: {
+            id: "acc_extra",
+            key: "extra-access",
+            type: "oauth",
+            refreshToken: "extra-refresh",
+            accessExpiresAt: Date.now() + 3_600_000,
+            accountId: "acct-extra",
+            version: 1,
+            connectionKey: "conn-extra",
+            shortTag: "7K2F",
+            generation: 1,
+          },
+        },
+      });
+      await expect(states()).resolves.toEqual({ codex: "absent", gemini: "absent", anthropic: "absent" });
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

@@ -28,10 +28,10 @@ export const LOGIN_PROVIDERS = ["claude", "codex"] as const satisfies readonly P
 export type LoginProvider = (typeof LOGIN_PROVIDERS)[number];
 
 /** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Claude만 `paste`가 있고 `logout`이 없다. */
-export type LoginAction = "start" | "status" | "cancel" | "logout" | "paste";
+export type LoginAction = "start" | "status" | "cancel" | "logout" | "paste" | "select" | "discover-local";
 
 export function loginActionsOf(provider: LoginProvider): readonly LoginAction[] {
-  return provider === "claude" ? ["start", "status", "cancel", "paste"] : ["start", "status", "cancel", "logout"];
+  return provider === "claude" ? ["start", "status", "cancel", "paste"] : ["start", "status", "cancel", "logout", "select", "discover-local"];
 }
 
 export function isLoginProvider(value: unknown): value is LoginProvider {

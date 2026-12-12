@@ -2,7 +2,8 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 
 import type { ProviderDto, ProviderStatus, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { MODEL_ROSTER_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
@@ -51,7 +52,10 @@ let summaryHolds = 0;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let inFlight = false;
 let switchGeneration = 0;
-let antigravitySeq = 0;
+// 요약 요청이 시작될 때 읽는 로컬 순서. 서버 시각이나 프로세스별 순번과 비교하지 않는다.
+let summarySeq = 0;
+let reconnectSeq = 0;
+let awaitingCodexBaseline = false;
 let antigravityLatest: { readonly seq: number; readonly dto: ProviderDto } | null = null;
 
 function emit(next: QuotaSummarySnapshot): void {
@@ -117,7 +121,7 @@ export function mergeAntigravityDto(
 }
 
 export function getAntigravityRevision(): number {
-  return antigravitySeq;
+  return summarySeq;
 }
 
 /**
@@ -127,7 +131,18 @@ export function getAntigravityRevision(): number {
 export function reconcileSummaryWithAntigravity(
   incoming: QuotaSummaryDto,
   startedAtRevision: number,
-): QuotaSummaryDto {
+): QuotaSummaryDto | null {
+  // 이전 연결의 응답은 첫 목록이나 새 확인 시각으로도 게시하지 않는다.
+  if (startedAtRevision < reconnectSeq) return null;
+  const current = snapshot.data;
+  // 재기동하면 revision과 snapshotSeq가 모두 작아질 수 있다. 재연결 후 첫 목록부터 다시 비교한다.
+  const previous = awaitingCodexBaseline ? undefined : current?.codexAccounts;
+  const next = incoming.codexAccounts;
+  if (next) awaitingCodexBaseline = false;
+  if (current && previous && (!next || next.revision < previous.revision
+    || (next.revision === previous.revision && (next.snapshotSeq ?? 0) < (previous.snapshotSeq ?? 0)))) {
+    incoming = { ...incoming, codexAccounts: previous, providers: { ...incoming.providers, codex: current.providers.codex } };
+  }
   if (antigravityLatest === null) return incoming;
   if (startedAtRevision < antigravityLatest.seq) {
     return withAntigravityDto(incoming, antigravityLatest.dto);
@@ -141,11 +156,16 @@ export function reconcileSummaryWithAntigravity(
 
 registerConnectionSwitchReset("quota:summary", () => {
   switchGeneration += 1;
+  awaitingCodexBaseline = false;
   inFlight = false;
   antigravityLatest = null;
   antigravityState = IDLE_ANTIGRAVITY;
   emit({ data: null, checkedAt: 0 });
 });
+
+export function quotaServerGeneration(): number {
+  return switchGeneration;
+}
 
 export function getQuotaSummarySnapshot(): QuotaSummarySnapshot {
   return snapshot;
@@ -166,9 +186,18 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   emitApi();
   // 전환 reset 뒤 언마운트되지 않는 요약이 60초 폴링을 기다리지 않게 재연결 알림에서 바로 읽는다.
   const offReconnect = subscribeConsoleReconnect(() => {
-    if (api === next && summaryHolds > 0 && panelHolds === 0) void readSummary();
+    if (api !== next) return;
+    reconnectSeq = ++summarySeq;
+    awaitingCodexBaseline = true;
+    inFlight = false;
+    if (panelHolds) void refreshAccountSummary(next, false);
+    else if (summaryHolds) void readSummary();
+  });
+  const offRoster = subscribeConsoleChannel(MODEL_ROSTER_CHANGED_CHANNEL, () => {
+    if (api === next && (summaryHolds || panelHolds)) void refreshAccountSummary(next);
   });
   return () => {
+    offRoster();
     offReconnect();
     if (api !== next) return;
     api = null;
@@ -193,7 +222,7 @@ export function subscribeQuotaApi(listener: () => void): () => void {
 }
 
 /** 팝업 패널이 화면에 선 그대로를 싣는다. */
-export function publishQuotaSummary(data: QuotaSummaryDto, checkedAt: number): void {
+export function publishQuotaSummary(data: QuotaSummaryDto | null, checkedAt: number): void {
   if (!data || typeof data !== "object" || !data.providers || typeof data.providers !== "object") return;
   if (snapshot.data === data && snapshot.checkedAt === checkedAt) return;
   emit({ ...snapshot, data, checkedAt });
@@ -266,8 +295,8 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     if (!isValidProviderDto(raw)) throw new Error("antigravity_invalid_dto");
     const previous = snapshot.data?.providers.antigravity;
     const nextDto = mergeAntigravityDto(previous, raw);
-    antigravitySeq += 1;
-    antigravityLatest = { seq: antigravitySeq, dto: nextDto };
+    summarySeq += 1;
+    antigravityLatest = { seq: summarySeq, dto: nextDto };
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, nextDto) : snapshot.data;
     antigravityState = { inFlight: false, transportError: false };
     emit({ ...snapshot, data: nextData });
@@ -275,11 +304,31 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     const previous = snapshot.data?.providers.antigravity;
     const fallbackDto = mergeAntigravityDto(previous, undefined);
-    antigravitySeq += 1;
-    antigravityLatest = { seq: antigravitySeq, dto: fallbackDto };
+    summarySeq += 1;
+    antigravityLatest = { seq: summarySeq, dto: fallbackDto };
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, fallbackDto) : snapshot.data;
     antigravityState = { inFlight: false, transportError: true };
     emit({ ...snapshot, data: nextData });
+  }
+}
+
+/** 계정 변경 알림은 패널이 열려 있어도 공유 저장소에 바로 반영한다. */
+export async function refreshAccountSummary(capability: ClientApiCapability, stale = true): Promise<void> {
+  const origin = getActiveServer();
+  if (origin !== null && !isServerBootAuthorized(origin)) return;
+  const generation = switchGeneration;
+  const agyRevision = getAntigravityRevision();
+  try {
+    const response = await capability.fetch(stale ? "quota/summary?stale=1" : "quota/summary");
+    if (!response.ok) return;
+    const data = await response.json() as SummaryResponse;
+    if (generation !== switchGeneration || origin !== getActiveServer() || !data?.providers) return;
+    const reconciled = reconcileSummaryWithAntigravity(data, agyRevision);
+    if (!reconciled) return;
+    publishQuotaSummary(reconciled, data.revalidating ? snapshot.checkedAt : Date.now());
+    if (stale && data.revalidating) await refreshAccountSummary(capability, false);
+  } catch {
+    // 일시적인 조회 실패는 기존 폴링으로 복구한다.
   }
 }
 
@@ -289,7 +338,7 @@ async function readSummary(): Promise<void> {
   if (capability === null || inFlight || panelHolds > 0) return;
   if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   const capturedGeneration = switchGeneration;
-  const startedAtRevision = antigravitySeq;
+  const startedAtRevision = summarySeq;
   inFlight = true;
   let revalidating = false;
   try {
@@ -300,13 +349,14 @@ async function readSummary(): Promise<void> {
     if (!result || typeof result !== "object" || !result.providers || typeof result.providers !== "object") return;
     // 그사이 패널이 열렸거나 서버가 바뀌었으면 늦게 온 답을 버린다.
     if (panelHolds > 0 || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
-    revalidating = result.revalidating === true;
     const reconciled = reconcileSummaryWithAntigravity(result, startedAtRevision);
-    emit({ ...snapshot, data: reconciled, checkedAt: revalidating ? snapshot.checkedAt : Date.now() });
+    if (!reconciled) return;
+    revalidating = result.revalidating === true;
+    publishQuotaSummary(reconciled, revalidating ? snapshot.checkedAt : Date.now());
   } catch {
     // 요약은 곁눈의 신호다 — 실패는 다음 주기가 다시 묻는다. 오류 안내는 패널의 몫이다.
   } finally {
-    if (capturedGeneration === switchGeneration) inFlight = false;
+    if (capturedGeneration === switchGeneration && startedAtRevision >= reconnectSeq) inFlight = false;
   }
   // 만료된 캐시를 받았으면 Gateway가 뒤에서 갱신 중이다 — 곧바로 다시 물어 그 single-flight에 합류한다(패널과 같은 규칙).
   if (revalidating && capturedGeneration === switchGeneration && originStore === getActiveServer()) void readSummary();

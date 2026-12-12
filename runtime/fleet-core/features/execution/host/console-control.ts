@@ -89,6 +89,7 @@ export interface ConsoleExecutionAdapter {
   isNextOpenFresh?(objectiveId: string): boolean;
   consumeFreshNotice?(objectiveId: string): boolean;
   disposeChat?(objectiveId: string, options?: { readonly ifIdle?: boolean }): Promise<void>;
+  armRecoveryRetry?(objectiveId: string, generation: string, revision: number, text: string): () => void;
 }
 export interface ConsoleControlDeps {
   readonly directory: string;
@@ -506,6 +507,11 @@ export function createConsoleControl(deps: ConsoleControlDeps) {
       return had;
     },
     async disposeChat(objectiveId: string, options?: { readonly ifIdle?: boolean }): Promise<void> { await adapter?.disposeChat?.(objectiveId, options); },
+    armRecoveryRetry(caller: ConsoleCaller, objectiveId: string, generation: string, revision: number, text: string): () => void {
+      const op = node(objectiveId);
+      if (!op || !launchedByPlugin(caller, op) || !adapter?.armRecoveryRetry) return () => {};
+      return adapter.armRecoveryRetry(objectiveId, generation, revision, text);
+    },
     migrateLegacyAutomations,
     listAutomations(caller: ConsoleCaller) { return state.automations.filter((a) => sameCaller(a.caller, caller)); },
     pauseAutomation(id: string, caller: ConsoleCaller) { const item = state.automations.find((a) => a.id === id && sameCaller(a.caller, caller)); if (!item) fail("automation_not_found"); return updateAutomation(id, { status: "paused" }); },
