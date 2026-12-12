@@ -28,7 +28,7 @@ import {
 
 import type { ChromeBridgeClient, ChromeControl, ChromeSnapshot } from "../../../bridge/chrome.js";
 import { POPUP_LAYER_SLOT_DEFAULT_Z } from "../../../bridge/popups.js";
-import { AgentGlyph, PointerGlyph } from "../icons.js";
+import { AgentGlyph, MoreGlyph, PointerGlyph } from "../icons.js";
 import type { ChromeTranslator } from "../messages.js";
 import {
   activeTabOf,
@@ -82,6 +82,8 @@ export function ControlGuard({
   const [expanded, setExpanded] = useState(false);
   const [minimized, setMinimized] = useState(false);
   const detailsId = useId();
+  const disclosureRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
 
   const agent = control.holder === "agent";
   const attention = !agent ? (control.attention ?? null) : null;
@@ -89,12 +91,18 @@ export function ControlGuard({
   const hasCountdown = attention?.expiresAt !== undefined;
   const handoff = useMemo(() => deriveControlHandoffModel(state, control, t), [state, control, t]);
 
-  useEffect(() => {
-    if (!isAsked) {
-      setExpanded(false);
-      setMinimized(false);
+  // A new request must not inherit the previous request's minimized or open state.
+  useLayoutEffect(() => {
+    setExpanded(false);
+    setMinimized(false);
+  }, [isAsked, control.spaceId, attention?.requestedAt, attention?.tabId, attention?.reason, control.reason]);
+
+  useLayoutEffect(() => {
+    if (restoreFocus.current) {
+      restoreFocus.current = false;
+      disclosureRef.current?.focus();
     }
-  }, [isAsked, attention?.requestedAt, attention?.reason, control.reason]);
+  }, [minimized, expanded]);
 
   useEffect(() => {
     if (!hasCountdown) return;
@@ -227,23 +235,14 @@ export function ControlGuard({
     : null;
   const isLowTime = secondsLeft !== null && secondsLeft <= 30;
 
-  // C2: Show actual working actor + 1-line current action in agent mode; handoff reason + actor/tab + countdown in user mode.
+  // C2: Show actual working actor + 1-line current action in agent mode; keep handoff context behind the disclosure in user mode.
   const activeActorName = control.activeAction?.actor || pointer?.actor || displaySpaceName;
   const fullReason = attention?.reason ?? control.reason ?? "";
   const titleText = agent
     ? activeActorName
     : (fullReason || displaySpaceName);
-  const statusText = agent
-    ? formatActiveActionStatus(control.activeAction, t)
-    : isAsked
-      ? [
-          attention?.actor || displaySpaceName,
-          handoff.requestedTabLabel,
-          handoff.isDifferentTab ? t("control.differentTab") : null,
-          t("control.needsYou"),
-          secondsLeft !== null ? t("control.remaining", { time: formatCountdown(secondsLeft) }) : null,
-        ].filter(Boolean).join(" · ")
-      : t("control.user");
+  const statusText = agent ? formatActiveActionStatus(control.activeAction, t) : t("control.user");
+  const detailsLabel = t(expanded ? "control.detailsCollapse" : "control.detailsExpand");
 
   const primaryText = t(agent ? "control.take" : "control.return");
   const stopText = t("control.stop");
@@ -307,11 +306,17 @@ export function ControlGuard({
     setNudgeTick((prev) => prev + 1);
   };
 
+  const collapseDetails = (): void => {
+    // Restore after the passive layer has finished its own Escape handling.
+    restoreFocus.current = true;
+    setExpanded(false);
+  };
+
   const handlePillKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (isAsked && expanded && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      setExpanded(false);
+      collapseDetails();
     }
   };
 
@@ -326,7 +331,7 @@ export function ControlGuard({
       surfaceRef={guardRef}
       dismissOnOutsidePointer={false}
       dismissOnEscape={false}
-      onPassiveEscape={isAsked && expanded ? () => setExpanded(false) : undefined}
+      onPassiveEscape={isAsked && expanded ? collapseDetails : undefined}
     >
       <div
         ref={guardRef}
@@ -412,10 +417,14 @@ export function ControlGuard({
                 {t("control.returnCompleted")}
               </button>
               <button
+                ref={disclosureRef}
                 className="fc-guard-button is-expand"
                 type="button"
                 aria-expanded={false}
-                onClick={() => setMinimized(false)}
+                onClick={() => {
+                  restoreFocus.current = true;
+                  setMinimized(false);
+                }}
               >
                 {t("control.expand")}
               </button>
@@ -423,62 +432,20 @@ export function ControlGuard({
           ) : isAsked ? (
             <>
               <div className="fc-guard-header">
-                <span className="fc-guard-mark" aria-hidden="true">
-                  <PointerGlyph size={12} />
-                </span>
-                <span className="fc-guard-who">
-                  <span className="fc-guard-title-row">
-                    <strong className="fc-guard-title" title={fullReason}>
-                      {titleText}
-                    </strong>
-                    {secondsLeft !== null && (
-                      <span className={`fc-guard-countdown${isLowTime ? " is-low" : ""}`}>
-                        {formatCountdown(secondsLeft)}
-                      </span>
-                    )}
-                  </span>
-                  <small className="fc-guard-status">{statusText}</small>
-                </span>
+                <strong className="fc-guard-title" title={fullReason}>{titleText}</strong>
                 <button
+                  ref={disclosureRef}
                   className="fc-guard-button is-details"
                   type="button"
+                  title={detailsLabel}
+                  aria-label={detailsLabel}
                   aria-expanded={expanded}
-                  aria-controls={detailsId}
+                  aria-controls={expanded ? detailsId : undefined}
                   onClick={() => setExpanded((prev) => !prev)}
                 >
-                  {t(expanded ? "control.detailsCollapse" : "control.detailsExpand")}
-                </button>
-                <button
-                  className="fc-guard-button is-minimize"
-                  type="button"
-                  title={t("control.minimizeTitle")}
-                  aria-label={t("control.minimize")}
-                  onClick={() => {
-                    setExpanded(false);
-                    setMinimized(true);
-                  }}
-                >
-                  {t("control.minimize")}
+                  <MoreGlyph />
                 </button>
               </div>
-
-              {expanded && (
-                <div id={detailsId} className="fc-guard-details">
-                  <div className="fc-guard-detail-row">
-                    <span className="fc-guard-detail-label">{t("control.detailReason")}</span>
-                    <p className="fc-guard-detail-value">{fullReason}</p>
-                  </div>
-                  {handoff.requestedTabLabel && (
-                    <div className="fc-guard-detail-row">
-                      <span className="fc-guard-detail-label">{t("control.detailTarget")}</span>
-                      <p className="fc-guard-detail-value">
-                        {handoff.requestedTabLabel}
-                        {handoff.isDifferentTab ? ` · ${t("control.differentTab")}` : ""}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
 
               {handoff.sameSiteScopeText && (
                 <p className="fc-guard-scope" role="note">
@@ -486,50 +453,81 @@ export function ControlGuard({
                 </p>
               )}
 
+              {expanded && (
+                <div id={detailsId} className="fc-guard-details">
+                  <p className="fc-guard-detail-value">
+                    {attention?.actor || displaySpaceName}
+                    {handoff.requestedTabLabel && ` · ${t("control.detailTarget")}: ${handoff.requestedTabLabel}`}
+                  </p>
+                  <div className="fc-guard-actions">
+                    {handoff.isDifferentTab && handoff.requestedTabId && (
+                      <button
+                        className="fc-guard-button is-view-tab"
+                        type="button"
+                        onClick={() => {
+                          void actions.selectTab({
+                            surface: state.surface,
+                            tabId: handoff.requestedTabId!,
+                          });
+                        }}
+                      >
+                        {t("control.viewRequestedTab")}
+                      </button>
+                    )}
+                    {attention?.expiresAt !== undefined && (
+                      <button
+                        className="fc-guard-button is-extend"
+                        type="button"
+                        title={t("control.extendTitle")}
+                        onClick={() => {
+                          void actions.setControl({
+                            surface: state.surface,
+                            control: "extend",
+                            extendMs: HANDOFF_EXTEND_MS,
+                          });
+                        }}
+                      >
+                        {t("control.extend")}
+                      </button>
+                    )}
+                    <button
+                      className="fc-guard-button is-minimize"
+                      type="button"
+                      title={t("control.minimizeTitle")}
+                      onClick={() => {
+                        restoreFocus.current = true;
+                        setExpanded(false);
+                        setMinimized(true);
+                      }}
+                    >
+                      {t("control.minimize")}
+                    </button>
+                    <button
+                      className="fc-guard-button is-stop"
+                      type="button"
+                      onClick={() => {
+                        void actions.setControl({
+                          surface: state.surface,
+                          control: "stop",
+                        });
+                      }}
+                    >
+                      {stopText}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="fc-guard-actions">
-                {handoff.isDifferentTab && handoff.requestedTabId && (
-                  <button
-                    className="fc-guard-button is-view-tab"
-                    type="button"
-                    onClick={() => {
-                      void actions.selectTab({
-                        surface: state.surface,
-                        tabId: handoff.requestedTabId!,
-                      });
-                    }}
-                  >
-                    {t("control.viewRequestedTab")}
-                  </button>
-                )}
-                {attention?.expiresAt !== undefined && (
-                  <button
-                    className="fc-guard-button is-extend"
-                    type="button"
-                    title={t("control.extendTitle")}
-                    onClick={() => {
-                      void actions.setControl({
-                        surface: state.surface,
-                        control: "extend",
-                        extendMs: HANDOFF_EXTEND_MS,
-                      });
-                    }}
-                  >
-                    {t("control.extend")}
-                  </button>
-                )}
-                <button
-                  className="fc-guard-button is-return-primary"
-                  type="button"
-                  onClick={() => {
-                    void actions.setControl({
-                      surface: state.surface,
-                      control: "return",
-                      outcome: "completed",
-                    });
-                  }}
-                >
-                  {t("control.returnCompleted")}
-                </button>
+                <span className="fc-guard-state">
+                  {statusText}
+                  {handoff.isDifferentTab && ` · ${t("control.differentTab")}`}
+                  {secondsLeft !== null && (
+                    <span className={`fc-guard-countdown${isLowTime ? " is-low" : ""}`}>
+                      {t("control.remaining", { time: formatCountdown(secondsLeft) })}
+                    </span>
+                  )}
+                </span>
                 <button
                   className="fc-guard-button is-return-incomplete"
                   type="button"
@@ -544,16 +542,17 @@ export function ControlGuard({
                   {t("control.returnIncomplete")}
                 </button>
                 <button
-                  className="fc-guard-button is-stop"
+                  className="fc-guard-button is-return-primary"
                   type="button"
                   onClick={() => {
                     void actions.setControl({
                       surface: state.surface,
-                      control: "stop",
+                      control: "return",
+                      outcome: "completed",
                     });
                   }}
                 >
-                  {stopText}
+                  {t("control.returnCompleted")}
                 </button>
               </div>
             </>
