@@ -1428,15 +1428,22 @@ describe("route surface", () => {
   it("rejects an unknown id reserved for the gateway instead of leaking it to Anthropic", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     const router = createAiGatewayRouter({ fetch: fetchMock, readAuth });
-    const res = response();
-    await router.handle(ctx({
-      res,
-      token: ANTHROPIC_CRED,
-      model: "claude-gateway--codex--does-not-exist",
-    }));
+    try {
+      for (const model of ["claude-gateway--codex--does-not-exist", "unknown-provider--does-not-exist"]) {
+        const res = response();
+        await router.handle(ctx({
+          res,
+          token: ANTHROPIC_CRED,
+          model,
+        }));
 
-    expect(res.status).toBe(400);
-    expect(fetchMock).not.toHaveBeenCalled();
+        expect(res.status).toBe(400);
+        expect(res.body).toContain("Unknown AI gateway model");
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      router.dispose();
+    }
   });
 
   it("reports a content block the wire cannot translate as the client's 400, not a retryable fault", async () => {

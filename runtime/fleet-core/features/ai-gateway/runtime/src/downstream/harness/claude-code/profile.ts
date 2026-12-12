@@ -21,6 +21,13 @@ import {
 
 /** Claude Code가 claude.ai 구독으로 붙을 때 보내는 자격증명 접두. OAuth 토큰도 이 접두를 쓴다. */
 const ANTHROPIC_CREDENTIAL_PREFIX = "sk-ant-";
+/** `models.ts`의 카탈로그 예약 구분자(`<provider>--<model>`). */
+const GATEWAY_SCOPED_MODEL_SEPARATOR = "--";
+
+function isScopedGatewayModelId(id: string): boolean {
+  const separator = id.indexOf(GATEWAY_SCOPED_MODEL_SEPARATOR);
+  return separator > 0 && separator + GATEWAY_SCOPED_MODEL_SEPARATOR.length < id.length;
+}
 
 /**
  * Claude Code as a gateway client.
@@ -37,9 +44,10 @@ export const claudeCodeHarnessProfile: GatewayHarnessProfile = {
   probePaths: ["/api/hello"],
   acceptsCredential: (credential) => credential.startsWith(ANTHROPIC_CREDENTIAL_PREFIX),
   findModel: findClaudeGatewayModel,
-  // 접두가 붙은 id는 게이트웨이를 지목한 것이므로 카탈로그에 없으면 오타이고, 접두 없는 id는
-  // Claude Code가 자기 네이티브 모델을 부르는 표기다. 라우터가 갖고 있던 판정 그대로다.
-  relaysUnmatchedModel: (id) => !id.startsWith(GATEWAY_MODEL_ALIAS_PREFIX),
+  // 게이트웨이 접두(`claude-gateway--`)나 예약 구분자 `--`를 쓰는 `<provider>--<model>` 형식은
+  // 카탈로그에 없을 때 미등록 게이트웨이 id로 거절한다(별칭 문법 이전 저장 기본값 포함). 그 밖의
+  // 접두·구분자 없는 id는 Claude Code가 자기 네이티브 모델을 부르는 표기로 보아 중계한다.
+  relaysUnmatchedModel: (id) => !id.startsWith(GATEWAY_MODEL_ALIAS_PREFIX) && !isScopedGatewayModelId(id),
   buildModelList: (models: readonly GatewayModel[]) => buildAnthropicModelList(models),
   sanitizeRequest: (request: AnthropicMessagesRequest) => {
     // 하네스가 자기 Anthropic 계정의 한도 임박을 근거로 대화에 끼워 넣는 마무리 지시는 여기서 끊는다.
