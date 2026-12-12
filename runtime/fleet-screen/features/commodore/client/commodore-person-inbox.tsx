@@ -12,6 +12,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import type { CommodoreInboxKind } from "../../objectives/shared/commodore-board-client.js";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { extendObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, openObjectiveFromCluster, openObjectiveOnPhone, renderHandedFollowup, renderInboxDetail, renderInboxQuick, renderObjectiveAvatar, subscribeFinishedObjectivesStore, useObjectiveTheater } from "./board.js";
@@ -58,13 +60,23 @@ export interface CommodoreDecisionDock {
   readonly card: ReactNode;
 }
 
-export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, phone = false, compactOpen = !phone, leave, onEnded }: {
+/** 보드 등에서 명시한 사령관 질문 펼침 요청 — 요청 nonce당 한 번 해당 질문만 펼친다. */
+export interface CommodoreDecisionAskRequest {
+  readonly askId: string;
+  readonly nonce: number;
+}
+
+const EMPTY_IDS: readonly string[] = [];
+
+export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", language, phone = false, compactOpen = !phone, requestedAsk = null, leave, onEnded }: {
   readonly theaterId: string;
   readonly contextTheaterId?: string;
   readonly language: "en" | "ko";
   readonly phone?: boolean;
   /** 펼친 상태에서 결정 줄을 「‹ n/n › · 접기」로 줄일지 여부. 데스크톱은 줄이고, 폰은 기존 배치를 유지한다. */
   readonly compactOpen?: boolean;
+  /** 데스크톱 메인 대화에서 보드가 지정한 질문을 요청 nonce당 한 번 펼친다. */
+  readonly requestedAsk?: CommodoreDecisionAskRequest | null | undefined;
   readonly leave?: (run: () => void) => void;
   readonly onEnded?: (error: unknown) => void;
 }): CommodoreDecisionDock | null {
@@ -72,13 +84,19 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   const name = useCommodoreName(theaterId, t);
   const board = useObjectiveTheater(theaterId);
   const asks = openAsks(theaterId);
+  const serverId = useOptionalActiveServerStore()?.id ?? getActiveServer()?.id ?? "";
+  const scopeKey = `${serverId}\0${theaterId}`;
   const finished = useSyncExternalStore(subscribeFinishedObjectivesStore, () => finishedObjectives(theaterId), () => finishedObjectives(theaterId));
   useEffect(() => { if (theaterId && !finishedObjectivesLoaded(theaterId)) loadFinishedObjectives(theaterId); }, [theaterId]);
-  const [answered, setAnswered] = useState<readonly string[]>([]);
-  // 기본은 한 줄 바(접힘)다. 제목을 누를 때만 내용이 펼쳐지고, 새 결정이 도착해도 저절로 펼쳐지지 않는다.
-  const [detail, setDetail] = useState(false);
-  const [focus, setFocus] = useState<{ readonly id: string | null; readonly index: number }>({ id: null, index: 0 });
-  useEffect(() => { setAnswered([]); setDetail(false); setFocus({ id: null, index: 0 }); }, [theaterId]);
+  const [answeredState, setAnsweredState] = useState<{ readonly scope: string; readonly ids: readonly string[] }>({ scope: scopeKey, ids: EMPTY_IDS });
+  const answered = answeredState.scope === scopeKey ? answeredState.ids : EMPTY_IDS;
+  // 기본은 한 줄 바(접힘)다. 제목을 누를 때(또는 명시적 질문 요청 nonce당 1회)만 펼쳐지고, 새 결정이 도착해도 저절로 펼쳐지지 않는다.
+  const [focus, setFocus] = useState<{ readonly scope: string; readonly id: string | null; readonly index: number }>({ scope: scopeKey, id: null, index: 0 });
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  // 현재 요청 키 하나만 기억한다: applied는 1회 펼침 적용, manual은 수동 탐색·선택으로 요청 제어를 넘긴 상태.
+  const [appliedRequest, setAppliedRequest] = useState<string | null>(null);
+  const [manualRequest, setManualRequest] = useState<string | null>(null);
+  const activeFocus = focus.scope === scopeKey ? focus : { scope: scopeKey, id: null, index: 0 };
 
   const objectives = useMemo(() => {
     const seen = new Set(board.objectives.map((objective) => objective.id));
@@ -109,29 +127,63 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     return rows;
   }, [objectives, asks, answered, name, contextTheaterId]);
 
-  // 지금 보는 결정 — 같은 결정을 id로 따라가고, 사라졌으면(답함) 있던 자리의 다음 결정으로 간다. 새 결정이 도착해도 보던 결정은 그대로다.
-  const found = items.findIndex((item) => item.id === focus.id);
-  const index = items.length === 0 ? 0 : found >= 0 ? found : Math.min(focus.index, items.length - 1);
+  const requestKey = requestedAsk?.askId ? `${scopeKey}\0${requestedAsk.nonce}\0${requestedAsk.askId}` : null;
+  const requestedItemId = requestedAsk?.askId ? `ask:${requestedAsk.askId}` : null;
+  const requestedIndex = requestedItemId !== null ? items.findIndex((item) => item.id === requestedItemId) : -1;
+  const applyingRequest = requestKey !== null && appliedRequest !== requestKey && manualRequest !== requestKey && requestedIndex >= 0;
+  // 명시한 질문이 아직 도착하지 않았거나 소실됐고 수동 이동 전이면, 타 항목의 자동 펼침·즉답·범위 넓히기를 막는다.
+  const blockedTarget = requestKey !== null && manualRequest !== requestKey && requestedIndex < 0;
+
+  // 지금 보는 결정 — 명시적 요청 대상이 있으면 그 질문으로 한 번 맞추고, 평소에는 같은 결정을 id로 따라간다.
+  // 사라진 항목은 있던 자리의 다음 결정으로 옮기되 펼침은 따라가지 않는다.
+  const found = items.findIndex((item) => item.id === activeFocus.id);
+  const index = applyingRequest
+    ? requestedIndex
+    : items.length === 0
+      ? 0
+      : found >= 0
+        ? found
+        : Math.min(activeFocus.index, items.length - 1);
   const current = items[index] ?? null;
   const currentId = current?.id ?? null;
+  const currentKey = currentId !== null ? `${scopeKey}\0${currentId}` : null;
+  const open = applyingRequest || (!blockedTarget && currentKey !== null && openKey === currentKey);
+
   useEffect(() => {
-    if (currentId !== null && (focus.id !== currentId || focus.index !== index)) setFocus({ id: currentId, index });
-  }, [currentId, index, focus.id, focus.index]);
-  const empty = items.length === 0;
-  useEffect(() => { if (empty) setDetail(false); }, [empty]);
+    if (applyingRequest && currentId !== null && currentKey !== null && requestKey !== null) {
+      setFocus({ scope: scopeKey, id: currentId, index });
+      setOpenKey(currentKey);
+      setAppliedRequest(requestKey);
+      return;
+    }
+    if (!blockedTarget && currentId !== null && (focus.scope !== scopeKey || activeFocus.id !== currentId || activeFocus.index !== index)) {
+      setFocus({ scope: scopeKey, id: currentId, index });
+    }
+    if (openKey !== null && (blockedTarget || openKey !== currentKey)) {
+      setOpenKey(null);
+    }
+  }, [scopeKey, applyingRequest, blockedTarget, requestKey, currentId, currentKey, index, focus.scope, activeFocus.id, activeFocus.index, openKey]);
 
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
-  const markAnswered = useCallback((id: string) => setAnswered((list) => list.includes(id) ? list : [...list, id]), []);
+  const markAnswered = useCallback((id: string) => {
+    setAnsweredState((prev) => {
+      const list = prev.scope === scopeKey ? prev.ids : EMPTY_IDS;
+      return list.includes(id) ? prev : { scope: scopeKey, ids: [...list, id] };
+    });
+  }, [scopeKey]);
 
-  // 펼친 내용은 접힘 전환이 끝날 때까지 남겨 독이 부드럽게 줄어든다.
-  const open = detail && current !== null;
-  const [shown, setShown] = useState(false);
+  // 펼친 내용은 같은 키의 항목이 접히는 동안에만 남겨 독이 부드럽게 줄어든다.
+  // 항목 소실·전환·명시적 대상 대기 중에는 접힘 도중에도 다른 질문 카드를 그리지 않는다.
+  const [shownKey, setShownKey] = useState<string | null>(null);
   useEffect(() => {
-    if (open) { setShown(true); return; }
-    const timer = window.setTimeout(() => setShown(false), FOLD_MS);
+    if (open && currentKey !== null) { setShownKey(currentKey); return; }
+    if (blockedTarget || currentKey === null || shownKey !== currentKey) { setShownKey(null); return; }
+    const timer = window.setTimeout(() => setShownKey(null), FOLD_MS);
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [open, currentKey, blockedTarget, shownKey]);
+
+  const showCard = currentKey !== null && (open || (!blockedTarget && shownKey === currentKey));
 
   if (!current) return null;
 
@@ -145,8 +197,24 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     else run();
   };
   const go = (step: number) => {
-    const next = items[(index + step + items.length) % items.length];
-    if (next) setFocus({ id: next.id, index: items.indexOf(next) });
+    if (items.length === 0) return;
+    const nextIndex = (index + step + items.length) % items.length;
+    const next = items[nextIndex];
+    if (!next) return;
+    setFocus({ scope: scopeKey, id: next.id, index: nextIndex });
+    setOpenKey(open ? `${scopeKey}\0${next.id}` : null);
+    if (requestKey !== null) {
+      setAppliedRequest(requestKey);
+      setManualRequest(requestKey);
+    }
+  };
+  const toggleDetail = () => {
+    setFocus({ scope: scopeKey, id: current.id, index });
+    setOpenKey(open ? null : currentKey);
+    if (requestKey !== null) {
+      setAppliedRequest(requestKey);
+      if (current.id !== requestedItemId) setManualRequest(requestKey);
+    }
   };
 
   // 문항이 하나인 질문은 배경(reason) 대신 실제 질문 문구를 한 줄에 보여 주어 빠른 선택지의 뜻을 바로 읽을 수 있게 한다.
@@ -175,23 +243,23 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
         className={`commodore-decision-title${compact ? " is-compact" : ""}`}
         aria-expanded={open}
         aria-label={compact ? `${collapseLabel} — ${kindLabel} · ${title}` : showCriteria ? title : undefined}
-        onClick={() => setDetail((value) => !value)}
+        onClick={toggleDetail}
       >
         {showCriteria
           ? <CriteriaSummary title={current.title} reason={current.reason} />
           : <span className="commodore-decision-title-text">{compact ? collapseLabel : title}</span>}
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
-      {!open ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} phone={phone} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
-      <ExtendAction key={`extend:${current.id}`} item={current} theaterId={theaterId} language={language} onFailed={(error) => onEndedRef.current?.(error)} />
+      {!open && !blockedTarget ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} phone={phone} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
+      {!blockedTarget ? <ExtendAction key={`extend:${current.id}`} item={current} theaterId={theaterId} language={language} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
     </div>
   );
 
   const card = (
-    <div className={`commodore-decision-detail${open ? " is-open" : ""}`}>
+    <div className={`commodore-decision-detail${open ? " is-open" : ""}`} inert={!open} aria-hidden={!open || undefined}>
       <div className="commodore-decision-detail-in">
-        {shown ? (
-          <DecisionCard item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} phone={phone} leave={leave} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
+        {showCard ? (
+          <DecisionCard key={current.id} item={current} theaterId={theaterId} contextTheaterId={contextTheaterId} language={language} phone={phone} leave={leave} onEnded={onEnded} onAnswered={markAnswered} openObjective={() => openObjective(current)} />
         ) : null}
       </div>
     </div>

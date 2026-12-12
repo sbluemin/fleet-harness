@@ -27,7 +27,7 @@ import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { CommodoreClearButton, CommodoreComposer, fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import { readCommodoreList } from "./commodore-list.js";
 import { CommodorePeerLedger, commodoreParticipants } from "./commodore-peer-ledger.js";
-import { useCommodoreDecisionDock } from "./commodore-person-inbox.js";
+import { useCommodoreDecisionDock, type CommodoreDecisionAskRequest } from "./commodore-person-inbox.js";
 import { subscribeCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import {
@@ -72,6 +72,8 @@ export interface CommodoreChatPaneProps {
   readonly onBack?: (() => void) | undefined;
   readonly reveal?: { readonly at: number; readonly entryId?: string; readonly nonce: number } | null | undefined;
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
+  /** 목표 보드에서 지정해 들어온 사령관 질문 — 데스크톱 메인 대화에서만 요청 nonce당 한 번 결정 줄을 펼친다. */
+  readonly boardAsk?: CommodoreDecisionAskRequest | null | undefined;
   readonly openBoardAction?: AgentConversationProps["openBoardAction"] | undefined;
   readonly openUIOpen?: AgentConversationProps["openUIOpen"] | undefined;
   /** 진행 줄을 입력창 위 한 줄로 세운다 — 쓰기 가능한 대화만. */
@@ -117,6 +119,7 @@ export function CommodoreChatPane({
   onBack,
   reveal = null,
   onConsumeReveal,
+  boardAsk = null,
   openBoardAction = null,
   openUIOpen,
   inlineWorking = false,
@@ -330,7 +333,13 @@ export function CommodoreChatPane({
 
   // 데스크톱 대화 — 설정 묶음과 쿼터 링은 컨텍스트 레일이 싣고(입력창 위 줄은 일하는 동안의 진행 줄만 남는다), 결정은 입력창이 캡슐과 한 몸으로 세운다.
   // 폰은 지금 배치(입력창 위 줄의 설정 칩, 독 흐름의 결정 줄)를 그대로 쓴다.
-  const decision = useCommodoreDecisionDock({ theaterId: commodoreId, language, compactOpen: desktop, onEnded: fail });
+  const decision = useCommodoreDecisionDock({
+    theaterId: commodoreId,
+    language,
+    compactOpen: desktop,
+    requestedAsk: desktop && !readOnly ? boardAsk : null,
+    onEnded: fail,
+  });
   const dock = readOnly ? null : decision;
   const decisionShell = desktop && Conversation !== undefined && Conversation !== null;
   // 레일의 설정 묶음이 저장에 실패하면 이 대화의 실패 줄이 말한다.

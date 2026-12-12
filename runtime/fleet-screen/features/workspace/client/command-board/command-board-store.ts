@@ -5,6 +5,7 @@ import type { KeyValueStore, SubscribableKeyValueStore } from "../../../../core/
 import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-runtime.js";
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
+import type { DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
@@ -46,8 +47,14 @@ function writeSavedViewMode(mode: CommandBoardViewMode): void {
   }
 }
 
+interface ReviewOrigin extends DecisionPacketResume {
+  readonly mode: "list" | "packet";
+  readonly commodoreId: string;
+  readonly askId: string;
+}
+
 export type CommandBoardReturnTarget =
-  | { readonly kind: "surface"; readonly surfaceId: string; readonly nonce: number }
+  | { readonly kind: "surface"; readonly surfaceId: string; readonly nonce: number; readonly review?: ReviewOrigin & { readonly nonce: number } }
   | { readonly kind: "objective"; readonly objectiveId: string };
 
 export interface CommandBoardStoreState {
@@ -62,6 +69,7 @@ export interface CommandBoardStoreState {
   readonly collapsedLanes: ReadonlySet<string>;
   readonly selectedCardId: string | null;
   readonly returnTarget: CommandBoardReturnTarget | null;
+  readonly resumeReview: ReviewOrigin | null;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -88,6 +96,7 @@ interface CommandBoardBucket {
   collapsedLanes: ReadonlySet<string>;
   selectedCardId: string | null;
   returnTarget: CommandBoardReturnTarget | null;
+  resumeReview: ReviewOrigin | null;
   lastSurfaceNonce: number;
   snapshot: CommandBoardStoreState;
 }
@@ -103,6 +112,7 @@ interface CommandBoardBucketPatch {
   collapsedLanes?: ReadonlySet<string>;
   selectedCardId?: string | null;
   returnTarget?: CommandBoardReturnTarget | null;
+  resumeReview?: ReviewOrigin | null;
 }
 
 function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "lastSurfaceNonce" | "snapshot">): CommandBoardStoreState {
@@ -118,6 +128,7 @@ function makeSnapshot(bucket: Omit<CommandBoardBucket, "server" | "lastSurfaceNo
     collapsedLanes: bucket.collapsedLanes,
     selectedCardId: bucket.selectedCardId,
     returnTarget: bucket.returnTarget,
+    resumeReview: bucket.resumeReview,
   };
 }
 
@@ -133,6 +144,7 @@ function createBucket(server: ServerStore | null): CommandBoardBucket {
     collapsedLanes: EMPTY_SET,
     selectedCardId: null as string | null,
     returnTarget: null as CommandBoardReturnTarget | null,
+    resumeReview: null,
   };
   return {
     server,
@@ -153,6 +165,7 @@ function resetBucketFields(bucket: CommandBoardBucket): void {
   bucket.collapsedLanes = EMPTY_SET;
   bucket.selectedCardId = null;
   bucket.returnTarget = null;
+  bucket.resumeReview = null;
   bucket.snapshot = makeSnapshot(bucket);
 }
 
@@ -187,7 +200,11 @@ function updateBucket(
   bucket: CommandBoardBucket,
   patch: CommandBoardBucketPatch,
 ): void {
-  if (patch.open !== undefined) bucket.open = patch.open;
+  if (patch.open !== undefined) {
+    bucket.open = patch.open;
+    bucket.resumeReview = null;
+  }
+  if (patch.resumeReview !== undefined) bucket.resumeReview = patch.resumeReview;
   if (patch.selectedCommodores !== undefined) bucket.selectedCommodores = patch.selectedCommodores;
   if (patch.onlyAttention !== undefined) bucket.onlyAttention = patch.onlyAttention;
   if (patch.onlyDue !== undefined) bucket.onlyDue = patch.onlyDue;
@@ -214,6 +231,7 @@ commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
     if (bucket && (bucket.open || bucket.returnTarget !== null) && !isCommandBoardEnabledFor(nextStore)) {
       bucket.open = false;
       bucket.returnTarget = null;
+      bucket.resumeReview = null;
       bucket.snapshot = makeSnapshot(bucket);
     }
   }
@@ -303,6 +321,12 @@ export function useCommandBoardReturnTarget(): CommandBoardReturnTarget | null {
   return useSyncExternalStore(subscribeCommandBoard, getSnapshot, () => null);
 }
 
+/** 보드에서 질문을 골라 연 대화만 결정 줄을 펼친다. 다른 표면으로 전환하면 출발 표식과 함께 사라진다. */
+export function useCommandBoardAsk(commodoreId: string) {
+  const target = useCommandBoardReturnTarget();
+  return target?.kind === "surface" && target.review?.commodoreId === commodoreId ? target.review : null;
+}
+
 export function openCommandBoard(
   options?: { readonly commodoreId?: string; readonly clearCommodoreFilter?: boolean },
   targetServer?: ServerStore | null,
@@ -322,9 +346,16 @@ export function openCommandBoard(
     return true;
   }
   if (!bucket.open || bucket.returnTarget !== null) {
-    updateBucket(bucket, { open: true, returnTarget: null });
+    const resumeReview = bucket.returnTarget?.kind === "surface" ? bucket.returnTarget.review ?? null : null;
+    if (resumeReview) setCommandBoardViewMode("triage");
+    updateBucket(bucket, { open: true, returnTarget: null, resumeReview });
   }
   return true;
+}
+
+export function clearCommandBoardReview(targetServer?: ServerStore | null): void {
+  const bucket = resolveBucket(targetServer);
+  if (bucket.resumeReview) updateBucket(bucket, { resumeReview: null });
 }
 
 export function closeCommandBoard(targetServer?: ServerStore | null): void {
@@ -436,7 +467,7 @@ export function setCommandBoardSelectedCardId(selectedCardId: string | null, tar
  */
 export function enterConversationFromCommandBoard(
   navigate: () => void,
-  objectiveId?: string | null,
+  origin?: string | ReviewOrigin | null,
   targetServer?: ServerStore | null,
 ): void {
   const { server, bucket } = commandBoardBucket.resolve(targetServer);
@@ -447,13 +478,17 @@ export function enterConversationFromCommandBoard(
   const nextSurface = getConversationSurface(server);
   if (nextSurface !== null && nextSurface.nonce !== prevNonce) {
     updateBucket(bucket, {
-      returnTarget: { kind: "surface", surfaceId: nextSurface.surfaceId, nonce: nextSurface.nonce },
+      returnTarget: {
+        kind: "surface", surfaceId: nextSurface.surfaceId, nonce: nextSurface.nonce,
+        ...(origin && typeof origin !== "string" && origin.commodoreId === nextSurface.params.commodoreId
+          ? { review: { ...origin, nonce: nextSurface.nonce } } : {}),
+      },
     });
     return;
   }
-  if (nextSurface === null && objectiveId) {
+  if (nextSurface === null && typeof origin === "string" && origin) {
     updateBucket(bucket, {
-      returnTarget: { kind: "objective", objectiveId },
+      returnTarget: { kind: "objective", objectiveId: origin },
     });
   }
 }

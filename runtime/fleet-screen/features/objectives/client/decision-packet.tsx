@@ -72,6 +72,30 @@ export interface DecisionPacketAskEntry {
   readonly ask: CommodoreAsk;
 }
 
+export interface DecisionPacketResume {
+  readonly keys: readonly string[];
+  readonly index: number;
+  readonly resolvedCount: number;
+}
+
+/**
+ * 사령관 대화에서 보드로 복귀할 때 기존 스냅샷 순서(`keys[index]`부터 끝까지, 끝에서는 처음으로 순환)상
+ * 아직 살아 있는 첫 키를 고른다. 없으면 `undefined`를 반환해 호출자가 새 항목/빈 상태로 폴백한다.
+ */
+export function resumeReviewKey(
+  resume: DecisionPacketResume,
+  available: ReadonlySet<string>,
+): string | undefined {
+  const count = resume.keys.length;
+  if (count === 0 || available.size === 0) return undefined;
+  const start = Math.min(Math.max(0, resume.index), count - 1);
+  for (let offset = 0; offset < count; offset += 1) {
+    const key = resume.keys[(start + offset) % count]!;
+    if (available.has(key)) return key;
+  }
+  return undefined;
+}
+
 export interface DecisionPacketProps {
   /** 보드 검토 대기함(triageItems)의 순서를 그대로 전달받는다(별도 경쟁 정렬 없음). */
   readonly entries: readonly DecisionPacketObjectiveEntry[];
@@ -89,6 +113,8 @@ export interface DecisionPacketProps {
   readonly focusObjectiveId?: string | null;
   /** 같은 목표 id로 재진입할 때도 포커스를 갱신하기 위한 증가 카운터. */
   readonly focusNonce?: number;
+  /** 사령관 대화에서 복귀할 때 패킷 위치와 처리 건수를 복원하는 스냅샷(마운트 시에만 사용). */
+  readonly resume?: DecisionPacketResume;
   /** 선택적 사령관 아바타 렌더러(workspace/commodore 직접 import 회피). */
   readonly renderCommodoreMark?: (commodoreId: string) => ReactNode;
   /** 전체 카드 뒷면 시트 열기. */
@@ -96,7 +122,7 @@ export interface DecisionPacketProps {
   /** 지휘관 대화 열기. */
   readonly onOpenObjectiveChat: (commodoreId: string, objectiveId: string) => void;
   /** 사령관 대화 열기(열린 질문 딥링크). 없으면 commodore-host 경계로 폴백. */
-  readonly onOpenCommodoreChat?: (commodoreId: string, ask?: CommodoreAsk) => void;
+  readonly onOpenCommodoreChat?: (commodoreId: string, ask?: CommodoreAsk, resume?: DecisionPacketResume) => void;
   /** 대기 목록으로 돌아가기. */
   readonly onBackToList: () => void;
   /** 보드 전체 화면으로 돌아가기. */
@@ -110,6 +136,39 @@ export interface DecisionPacketProps {
 type PacketStep =
   | { readonly kind: "objective"; readonly key: string; readonly entry: DecisionPacketObjectiveEntry }
   | { readonly kind: "ask"; readonly key: string; readonly item: DecisionPacketAskEntry };
+
+function objectiveStepKey(objectiveId: string): string {
+  return `objective:${objectiveId}`;
+}
+
+function askStepKey(commodoreId: string, askId: string): string {
+  return `ask:${commodoreId}:${askId}`;
+}
+
+function resolveInitialSelection(
+  steps: readonly PacketStep[],
+  focusObjectiveId: string | null,
+  resume?: DecisionPacketResume,
+): { readonly activeKey: string | null; readonly lastIndex: number; readonly resolvedCount: number } {
+  if (focusObjectiveId) {
+    const nextKey = objectiveStepKey(focusObjectiveId);
+    const idx = steps.findIndex((step) => step.key === nextKey);
+    return { activeKey: nextKey, lastIndex: idx >= 0 ? idx : 0, resolvedCount: 0 };
+  }
+  if (resume) {
+    const available = new Set(steps.map((step) => step.key));
+    const selectedKey = resume.keys[resume.index];
+    const resolvedAsk = Boolean(selectedKey?.startsWith("ask:") && !available.has(selectedKey));
+    const resolvedCount = resume.resolvedCount + (resolvedAsk ? 1 : 0);
+    const matchedKey = resumeReviewKey(resume, available);
+    if (matchedKey !== undefined) {
+      const idx = steps.findIndex((step) => step.key === matchedKey);
+      return { activeKey: matchedKey, lastIndex: idx >= 0 ? idx : 0, resolvedCount };
+    }
+    return { activeKey: steps[0]?.key ?? null, lastIndex: 0, resolvedCount };
+  }
+  return { activeKey: steps[0]?.key ?? null, lastIndex: 0, resolvedCount: 0 };
+}
 
 const MAX_COMPACT_MISSIONS = 4;
 const MAX_COMPACT_CONSULTS = 3;
@@ -380,6 +439,7 @@ export function DecisionPacket({
   phone = false,
   focusObjectiveId = null,
   focusNonce = 0,
+  resume,
   renderCommodoreMark,
   onOpenCardSheet,
   onOpenObjectiveChat,
@@ -425,15 +485,14 @@ export function DecisionPacket({
 
   // 대기 큐 구성: 보드 triageItems 순서 그대로 + 열린 사령관 질문(openAsks) 단계
   const steps = useMemo<readonly PacketStep[]>(() => [
-    ...entries.map((entry): PacketStep => ({ kind: "objective", key: `objective:${entry.id}`, entry })),
-    ...askItems.map((item): PacketStep => ({ kind: "ask", key: `ask:${item.ask.id}`, item })),
+    ...entries.map((entry): PacketStep => ({ kind: "objective", key: objectiveStepKey(entry.id), entry })),
+    ...askItems.map((item): PacketStep => ({ kind: "ask", key: askStepKey(item.commodoreId, item.ask.id), item })),
   ], [askItems, entries]);
 
-  const [activeKey, setActiveKey] = useState<string | null>(() => (
-    focusObjectiveId ? `objective:${focusObjectiveId}` : steps[0]?.key ?? null
-  ));
-  const [lastIndex, setLastIndex] = useState(0);
-  const [resolvedCount, setResolvedCount] = useState(0);
+  const [initial] = useState(() => resolveInitialSelection(steps, focusObjectiveId, resume));
+  const [activeKey, setActiveKey] = useState<string | null>(initial.activeKey);
+  const [lastIndex, setLastIndex] = useState(initial.lastIndex);
+  const [resolvedCount, setResolvedCount] = useState(initial.resolvedCount);
   const [advancedNotice, setAdvancedNotice] = useState(false);
 
   const [showAllMissions, setShowAllMissions] = useState(false);
@@ -443,7 +502,7 @@ export function DecisionPacket({
   // 외부 카드 클릭으로 특정 목표 진입 시 포커스 반영
   useEffect(() => {
     if (!focusObjectiveId) return;
-    const nextKey = `objective:${focusObjectiveId}`;
+    const nextKey = objectiveStepKey(focusObjectiveId);
     const idx = steps.findIndex((step) => step.key === nextKey);
     setActiveKey(nextKey);
     if (idx >= 0) setLastIndex(idx);
@@ -637,11 +696,22 @@ export function DecisionPacket({
 
   const openCommodoreChat = useCallback((commodoreId: string, ask?: CommodoreAsk) => {
     if (onOpenCommodoreChat) {
-      onOpenCommodoreChat(commodoreId, ask);
+      if (ask) {
+        const keys = steps.map((step) => step.key);
+        const askIndex = keys.indexOf(askStepKey(commodoreId, ask.id));
+        const resumeSnapshot: DecisionPacketResume = {
+          keys,
+          index: askIndex >= 0 ? askIndex : Math.max(0, currentIndex),
+          resolvedCount,
+        };
+        onOpenCommodoreChat(commodoreId, ask, resumeSnapshot);
+      } else {
+        onOpenCommodoreChat(commodoreId);
+      }
       return;
     }
-    openCommodoreConversation(commodoreId, ask ? { ask: ask.id } : undefined);
-  }, [onOpenCommodoreChat]);
+    openCommodoreConversation(commodoreId);
+  }, [currentIndex, onOpenCommodoreChat, resolvedCount, steps]);
 
   const summaryMap = useMemo(
     () => new Map(objectiveSummaries.map((entry) => [entry.id, entry])),
@@ -744,7 +814,7 @@ export function DecisionPacket({
           <button
             type="button"
             className="objectives-packet-link-btn"
-            onClick={() => openCommodoreChat(commodoreId, ask)}
+            onClick={() => openCommodoreChat(commodoreId)}
           >
             <span>{t("objectives.packet.openCommodore")}</span>
             <ExternalGlyph />
@@ -980,7 +1050,7 @@ export function DecisionPacket({
 
           {/* 이 목표에 연결된 열린 사령관 질문이 있으면 답변 폼 없이 1줄 요약 + 딥링크만 표시 */}
           {linkedAsks.map((linked) => (
-            <div key={linked.ask.id} className="objectives-packet-linked-ask">
+            <div key={askStepKey(linked.commodoreId, linked.ask.id)} className="objectives-packet-linked-ask">
               <span className="objectives-packet-badge is-warn">{t("objectives.packet.askLinkedLabel")}</span>
               <span className="objectives-packet-linked-ask-text">
                 <LinkText text={askOneLineSummary(linked.ask)} />
