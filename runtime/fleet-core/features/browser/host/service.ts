@@ -4897,24 +4897,23 @@ const nearestRowOf = (node) => {
 };
 const ownCellText = (cell) => {
   if (!cell.checkVisibility({ visibilityProperty: true }) || isHiddenEl(cell) || (cell.closest && cell.closest('[hidden], [aria-hidden="true"]'))) return "";
+  // 인라인 경계는 공백이 아니다. 제외할 하위 영역이 없는 셀은 브라우저가 렌더링한 줄바꿈을 그대로 쓴다.
+  const exclude = 'table,tr,[role="table"],[role="grid"],[role="treegrid"],[role="row"],[aria-hidden="true"],[hidden],textarea,select,[contenteditable]';
+  if (!cell.shadowRoot && !cell.querySelector(exclude)) return normCellText(cell.innerText);
   const parts = [];
   const visit = (node) => {
     if (!node) return;
     if (node.nodeType === 3) { parts.push(node.nodeValue || ""); return; }
     if (node.nodeType !== 1) return;
-    if (node !== cell) {
-      if (isHiddenEl(node)) return;
-      const tag = node.tagName;
-      const role = ((node.getAttribute && node.getAttribute("role")) || "").trim().toLowerCase();
-      if (tag === "TEXTAREA" || tag === "SELECT" || node.isContentEditable || tag === "TABLE" || tag === "TR" || role === "table" || role === "grid" || role === "treegrid" || role === "row") return;
-    }
-    if (node.shadowRoot) {
-      for (let c = node.shadowRoot.firstChild; c; c = c.nextSibling) visit(c);
-    }
-    for (let c = node.firstChild; c; c = c.nextSibling) visit(c);
+    if (node !== cell && (isHiddenEl(node) || node.matches(exclude) || node.isContentEditable)) return;
+    const display = node.ownerDocument.defaultView.getComputedStyle(node).display;
+    const separate = node.tagName === 'BR' || (!display.startsWith('inline') && display !== 'contents');
+    if (separate) parts.push(' ');
+    for (let c = (node.shadowRoot || node).firstChild; c; c = c.nextSibling) visit(c);
+    if (separate) parts.push(' ');
   };
   visit(cell);
-  return normCellText(parts.join(" "));
+  return normCellText(parts.join(""));
 };
 const rowCellTexts = (row) => {
   const texts = new Set();
