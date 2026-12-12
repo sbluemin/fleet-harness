@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
 import { createDurableJsonStore } from "@fleet-console/infra";
@@ -10,8 +11,16 @@ import { isQuotaScope, titleCase } from "./windows.js";
  * 자격·토큰·key 응답 원본은 항목에 없다. 깨진 파일은 빈 스냅샷으로 읽는다.
  */
 export interface QuotaLastGoodStore {
-  read(): Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>>;
-  write(providers: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>>): void;
+  read(): LastGoodEntries;
+  write(providers: LastGoodEntries): void;
+}
+
+export type CodexQuotaKey = `codex:${string}`;
+type LastGoodEntries = Partial<Record<QuotaLastGoodProviderId | CodexQuotaKey, ProviderSuccess>>;
+
+/** 슬롯을 재연결하면 새 자리다. 파일 키에 연결 식별자나 표시 정보를 직접 쓰지 않는다. */
+export function codexQuotaKey(id: string, connectionKey: string): CodexQuotaKey {
+  return `codex:${createHash("sha256").update(JSON.stringify([id, connectionKey])).digest("hex")}`;
 }
 
 export const QUOTA_LAST_GOOD_PROVIDERS = [
@@ -136,6 +145,10 @@ function sanitizeSuccess(value: unknown): ProviderSuccess | undefined {
 
 const REGISTERED_PROVIDERS: ReadonlySet<string> = new Set(QUOTA_LAST_GOOD_PROVIDERS);
 
+export function isLastGoodKey(id: string): id is QuotaLastGoodProviderId | CodexQuotaKey {
+  return REGISTERED_PROVIDERS.has(id) || /^codex:[a-f0-9]{64}$/.test(id);
+}
+
 interface QuotaLastGoodDocument {
   readonly version: 1;
   readonly providers: Record<string, ProviderSuccess>;
@@ -151,15 +164,8 @@ function rawProvidersOf(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** 런타임에 노출할 등록 공급자만 추린다. 미등록 공급자는 디스크에만 남기고 반환하지 않는다. */
-function onlyRegistered(
-  providers: Record<string, ProviderSuccess>,
-): Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> {
-  const result: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> = {};
-  for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
-    const value = providers[id];
-    if (value) result[id] = value;
-  }
-  return result;
+function onlyRegistered(providers: Record<string, ProviderSuccess>): LastGoodEntries {
+  return Object.fromEntries(Object.entries(providers).filter(([id]) => isLastGoodKey(id)));
 }
 
 /**
@@ -168,20 +174,21 @@ function onlyRegistered(
  */
 function sanitizeStoredDocument(
   value: unknown,
-  registeredOverride?: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>>,
+  registeredOverride?: LastGoodEntries,
 ): QuotaLastGoodDocument {
   const raw = rawProvidersOf(value);
   const entries: Array<[string, ProviderSuccess]> = [];
   if (raw) {
     for (const [id, entry] of Object.entries(raw)) {
-      if (registeredOverride && REGISTERED_PROVIDERS.has(id)) continue;
+      if (registeredOverride && isLastGoodKey(id)) continue;
       const success = sanitizeSuccess(entry);
       if (success) entries.push([id, success]);
     }
   }
   if (registeredOverride) {
-    for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
-      const success = sanitizeSuccess(registeredOverride[id]);
+    for (const [id, value] of Object.entries(registeredOverride)) {
+      if (!isLastGoodKey(id)) continue;
+      const success = sanitizeSuccess(value);
       if (success) entries.push([id, success]);
     }
   }

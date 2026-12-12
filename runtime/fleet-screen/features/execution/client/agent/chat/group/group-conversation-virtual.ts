@@ -52,6 +52,8 @@ export function isRenderableVirtualItem(item: GroupConversationItem): boolean {
 /** 이전 기록 prepend·append 에도 변하지 않는 항목의 안정 React 키. */
 export function virtualItemKey(item: GroupConversationItem): string {
   if (item.kind === "dispatch-group") return `${item.group.hub.commodoreId ?? ""}:${item.id}`;
+  // 보고 글은 라이브에서 확정 줄로 바뀌어도 같은 말풍선과 펼침 동작을 이어 간다.
+  if (item.kind === "entry" && item.entry.kind === "message" && item.entry.report) return `report:${item.entry.report.blockId}`;
   if (item.kind === "entry") return item.entry.id;
   return item.id;
 }
@@ -136,8 +138,15 @@ export function estimateVirtualItemHeight(item: GroupConversationItem, options: 
             lines = Math.max(nl + 1, Math.ceil(text.length / charsPerLine) + Math.floor(nl * 0.5));
           }
           const attachmentsExtra = entry.attachments?.length ? 56 : 0;
+          const reportGoals = entry.speaker.kind === "commodore" && !entry.via ? entry.report?.objectives : undefined;
+          let reportExtra = 0;
+          if (reportGoals && reportGoals.length > 0) {
+            const totalChars = reportGoals.reduce((sum, goal) => sum + goal.title.length + 4, 0);
+            const reportLines = Math.max(1, Math.ceil(totalChars / Math.max(18, Math.floor(width / 10))));
+            reportExtra = reportLines * 22 + 6;
+          }
           const headerExtra = entry.speaker.kind === "human" ? 24 : 46;
-          const raw = headerExtra + attachmentsExtra + lines * 22;
+          const raw = headerExtra + reportExtra + attachmentsExtra + lines * 22;
           const cap = options.fold && entry.speaker.kind === "member" ? 370 : 1600;
           return Math.max(44, Math.round(Math.min(raw, cap))) + timeExtra;
         }
@@ -528,10 +537,11 @@ export function compensateAnchorScroll(
   anchorRef: { current: VisualAnchor | null },
   rowElements: ReadonlyMap<string, HTMLElement>,
   programmaticTop: { current: number | null },
+  allowClampedScrollTop = false,
 ): boolean {
   const anchor = anchorRef.current;
   if (!anchor) return false;
-  if (Math.abs(log.scrollTop - anchor.scrollTop) >= 1) return false;
+  if (!allowClampedScrollTop && Math.abs(log.scrollTop - anchor.scrollTop) >= 1) return false;
   const anchorEl = rowElements.get(anchor.key);
   if (!anchorEl?.isConnected) return false;
   const rect = anchorEl.getBoundingClientRect();
@@ -539,7 +549,8 @@ export function compensateAnchorScroll(
   if (rect.height <= 0 || logRect.height <= 0) return false;
   const delta = (rect.top - logRect.top) - anchor.offsetTop;
   if (Math.abs(delta) >= 0.5) {
-    log.scrollTop = Math.max(0, log.scrollTop + delta);
+    const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+    log.scrollTop = Math.min(maxScroll, Math.max(0, log.scrollTop + delta));
     programmaticTop.current = log.scrollTop;
     anchorRef.current = { key: anchor.key, offsetTop: anchor.offsetTop, scrollTop: log.scrollTop };
   }

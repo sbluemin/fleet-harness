@@ -143,7 +143,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
     }));
     return { commodoreId, theaterIds: hooks.theaterIds?.(commodoreId) ?? [], state, boardReady, enabled: settings.commodore, defaults: experimentAideSelection(settings, "commodore"), active, run: { ...run, totals: state.run ?? EMPTY_RUN_TOTALS }, asks: { open: asks.filter((ask) => !ask.settled).length, objectives } };
   };
-  const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>) => Promise<unknown> | unknown, persistLanguage = true): RouteHandler => async ({ req, res }) => {
+  const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>, req: http.IncomingMessage) => Promise<unknown> | unknown, persistLanguage = true): RouteHandler => async ({ req, res }) => {
     if (req.method !== "POST") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
     const body = await ctx.host.http.readJsonBody<unknown>(req);
@@ -153,7 +153,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       const { commodoreId, language } = parsed.data as { readonly commodoreId?: string; readonly language?: "en" | "ko" };
       if (commodoreId) hooks.assertWritable?.(commodoreId);
       if (persistLanguage && commodoreId && language && store.read(commodoreId)) store.setLanguage(commodoreId, language);
-      const value = await run(parsed.data);
+      const value = await run(parsed.data, req);
       ctx.host.http.writeJson(res, 200, value ?? { ok: true });
     } catch (error) { fail(res, error); }
     return true;
@@ -392,7 +392,8 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       return view(commodoreId, store.routineRemove(commodoreId, routineId, "person"));
     }) },
-    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings) or ready peer Commodores ({kind: commodore, id}); the current Commodore decides what to relay. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: z.array(z.union([ids, z.object({ kind: z.literal("commodore"), id: ids }).strict()])).min(1).max(MAX_COMMODORE_REFERENCES).optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }) => {
+    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings) or ready peer Commodores ({kind: commodore, id}); the current Commodore decides what to relay. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: z.array(z.union([ids, z.object({ kind: z.literal("commodore"), id: ids }).strict()])).min(1).max(MAX_COMMODORE_REFERENCES).optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
+      const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       read(commodoreId);
       // 서버가 권위다 — 종료·Clear 중이거나 보드가 없으면 기록에 남기기 전에 거절한다.
       if (!experiments().commodore) throw new CommodoreStoreError("commodore_disabled");
@@ -441,7 +442,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
         } catch { /* 전달용 원본의 수명은 감독자가 그대로 소유한다. */ }
       }
       try {
-        return { commodoreId, entry: store.transcriptAppend(commodoreId, { kind: "message", text, ...(attachmentIds.length ? { messageId, attachments: attachmentIds.map((id) => ({ id, ...(preview ? { preview: true as const } : {}) })), imageBytes } : {}), ...(objective ? { objective: { id: objective.id, title: objective.title } } : {}), ...(threadObjective ? { threadObjectiveId: threadObjective.id } : {}), ...(references.length ? { references } : {}) }) };
+        return { commodoreId, entry: store.transcriptAppend(commodoreId, { kind: "message", text, ...(attachmentIds.length ? { messageId, attachments: attachmentIds.map((id) => ({ id, ...(preview ? { preview: true as const } : {}) })), imageBytes } : {}), ...(objective ? { objective: { id: objective.id, title: objective.title } } : {}), ...(threadObjective ? { threadObjectiveId: threadObjective.id } : {}), ...(references.length ? { references } : {}) }, clientSendId) };
       } catch (error) {
         if (preview) { try { store.images.remove(commodoreId, messageId); } catch { /* 다음 정리 때 다시 거둔다. */ } }
         if (attachmentIds.length) ctx.host.attachments!.rollbackClaim(commodoreId, messageId);

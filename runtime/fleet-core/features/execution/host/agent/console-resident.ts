@@ -2,11 +2,12 @@ import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentContextBreakdown, AgentInput, AgentSession } from "../../shared/agent.js";
-import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSession, type InternalSessionOptions } from "./agent-session.js";
+import { createAgentSessionHost, type AgentSessionHostDeps, type InternalAgentSendOptions, type InternalAgentSession, type InternalSessionOptions } from "./agent-session.js";
 
-export { type AgentWorkspace, type WorkspaceBuiltin } from "./agent-session.js";
+export { type AgentWorkspace, type InternalAgentSendOptions, type WorkspaceBuiltin } from "./agent-session.js";
 
 export interface ConsoleResidentSession extends AgentSession {
+  send(input: AgentInput, options?: InternalAgentSendOptions): Promise<void>;
   cancel(mode?: "close"): void;
   steer(input: AgentInput, id: string): boolean;
   contextUsage?(): Promise<AgentContextBreakdown | null>;

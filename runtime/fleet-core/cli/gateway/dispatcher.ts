@@ -1,15 +1,12 @@
 import {
   createAiGatewaySettingsStore,
   createProviderAuthService,
-  codexCliSubscriptionPresent,
+  codexSubscriptionPresent,
   defaultCredentialDeps,
-  isSubscriptionSignedOutEntry,
   ANTHROPIC_AUTH_PROVIDER_ID,
-  CODEX_AUTH_PROVIDER_ID,
   GEMINI_AUTH_PROVIDER_ID,
   type AiGatewaySettingsStore,
   type AuthService,
-  type AuthStorageEntry,
   type CredentialResolverDeps,
 } from "@fleet-console/ai-gateway";
 import { getFleetDataDir } from "@fleet-console/infra";
@@ -137,8 +134,11 @@ export async function dispatchGatewayCommand(
 
 async function collectCredentials(deps: GatewayCommandDeps): Promise<readonly GatewayCredentialReport[]> {
   const readers = deps.readSubscriptions ?? {
-    // 저장 항목이 있으면 그것만 본다. 없을 때만 CLI 파일을 읽고, 어느 쪽도 갱신하지 않는다.
-    codex: () => readSubscriptionPresence(deps, CODEX_AUTH_PROVIDER_ID, codexCliPresent),
+    // 선택된 Codex 계정만 본다. 1번이 선택됐고 Fleet 항목이 없을 때만 CLI를 읽기 전용으로 확인한다.
+    codex: async () => (await codexSubscriptionPresent(
+      resolveAuthService(deps),
+      credentialDeps(deps.env ?? process.env),
+    ) ? true : null),
   };
   return [
     { provider: "codex", source: "subscription", state: await probe(readers.codex) },
@@ -157,22 +157,6 @@ async function collectCredentials(deps: GatewayCommandDeps): Promise<readonly Ga
 
 function credentialDeps(env: NodeJS.ProcessEnv): CredentialResolverDeps {
   return { ...defaultCredentialDeps, env };
-}
-
-/** 로그아웃 표식은 없는 상태다. Fleet 항목이 없을 때만 CLI를 읽기 전용으로 확인한다. */
-async function readSubscriptionPresence(
-  deps: GatewayCommandDeps,
-  providerId: string,
-  cliPresent?: (env: NodeJS.ProcessEnv) => Promise<boolean>,
-): Promise<AuthStorageEntry | { readonly source: "cli" } | null> {
-  const entry = await resolveAuthService(deps).getEntry(providerId);
-  if (entry !== undefined) return isSubscriptionSignedOutEntry(entry) ? null : entry;
-  if (cliPresent === undefined) return null;
-  return (await cliPresent(deps.env ?? process.env)) ? { source: "cli" } : null;
-}
-
-async function codexCliPresent(env: NodeJS.ProcessEnv): Promise<boolean> {
-  return codexCliSubscriptionPresent(credentialDeps(env));
 }
 
 async function probe(read: () => Promise<unknown>): Promise<"present" | "absent"> {

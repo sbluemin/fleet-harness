@@ -391,11 +391,11 @@ title: input.title});
   // fleet-objectives 는 objectiveId 입력을 받지 않는다. 호출자가 목표를 고르므로, 옛 인자로 남은 키는 도구에 넘기지 않는다.
   const call = async (name: string, args: Record<string, unknown>, objectiveId?: string) => await tools.find((tool) => tool.name === name)!.execute(Object.fromEntries(Object.entries(args).filter(([key]) => key !== "objectiveId")), { cwd: dir, ...(objectiveId ? { caller: { kind: "objectiveRecord" as const, objectiveId } } : {}) }) as { isError: boolean; structuredContent: Record<string, unknown> };
   const [consoleTool, consoleDetail] = createObjectiveConsoleTools(ctx, store, launch) as [ConsoleMcpTool, ConsoleMcpTool];
-  const route = async (name: string, body: Record<string, unknown>): Promise<{ status: number; value: Record<string, unknown> }> => {
+  const route = async (name: string, body: Record<string, unknown>, headers: Record<string, string> = {}): Promise<{ status: number; value: Record<string, unknown> }> => {
     routeBody = body;
     routeResult = { status: 0, value: null };
     const handler = createObjectiveRoutes(ctx, store, launch).find((entry) => entry.name === name)!.handler;
-    await handler({ req: { method: "POST" } as never, res: {} as never, pathname: name });
+    await handler({ req: { method: "POST", headers } as never, res: {} as never, pathname: name });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
   const resultFile = async (objectiveId: string, resultId: string, allow = true) => {
@@ -1991,7 +1991,8 @@ describe("Objectives contract", () => {
     store.setPlanning(commander, false);
     const member = ((await call("muster", { objectiveId: commander }, commander)).structuredContent.members as { id: string }[])[0]!.id;
     // 구성원에게는 말 그대로, 지휘관에게는 누구에게 말했는지와 그 말의 인용.
-    const toMember = await route("commander/message", { objectiveId: commander, memberId: member, text: "  use option A  " });
+    const directId = randomUUID();
+    const toMember = await route("commander/message", { objectiveId: commander, memberId: member, text: "  use option A  " }, { "x-fleet-client-send": directId });
     expect(toMember).toMatchObject({ status: 200, value: { notified: true } });
     expect(sent.slice(-2)).toEqual([
       { objectiveId: member, text: "use option A" },
@@ -1999,6 +2000,9 @@ describe("Objectives contract", () => {
     ]);
     const original = deliveries.at(-2)!;
     expect(original.humanInput).toEqual({ id: expect.any(String), targetObjectiveId: member });
+    expect(toMember.value).toMatchObject({ humanId: original.humanInput!.id });
+    expect(original.humanInput!.id).not.toBe(directId);
+    expect(deliveries.slice(-2).map((entry) => entry.clientSendId)).toEqual([directId, directId]);
     expect(deliveries.at(-1)?.humanInput).toEqual({ ...original.humanInput, copy: true });
     expect(deliveries.at(-1)?.display).toBe(sent.at(-1)?.text);
     // 쉬는 채팅도 방송을 받는다.
@@ -2008,10 +2012,14 @@ describe("Objectives contract", () => {
     ] });
     activity.set(member, "idle");
     hostFault.sendError = "session_awaiting_input";
-    expect((await route("conversation/broadcast", { objectiveId: commander, text: "continue" })).value).toMatchObject({ targets: [
+    const broadcastId = randomUUID();
+    const partial = await route("conversation/broadcast", { objectiveId: commander, text: "continue" }, { "x-fleet-client-send": broadcastId });
+    expect(deliveries.at(-1)?.clientSendId).toBe(broadcastId);
+    expect(partial.value).toMatchObject({ humanId: deliveries.at(-1)!.humanInput!.id, targets: [
       { targetId: commander, outcome: "failed", reason: "session_awaiting_input" }, { targetId: member, outcome: "sent" },
     ] });
-    expect((await route("commander/message", { objectiveId: commander, memberId: null, text: "hold on" })).value).toMatchObject({ notified: null });
+    expect((await route("commander/message", { objectiveId: commander, memberId: null, text: "hold on" }, { "x-fleet-client-send": "not-a-uuid" })).value).toMatchObject({ notified: null });
+    expect(deliveries.at(-1)?.clientSendId).toBeUndefined();
     expect(sent.at(-1)).toEqual({ objectiveId: commander, text: "hold on" });
     // 받는 이가 거절하면 그 사유가 돌아오고 지휘관에게 알리지도 않는다. 명단에 없는 구성원과 빈 말은 보내지 않는다.
     const sends = sent.length;
@@ -2402,6 +2410,7 @@ describe("Objectives contract", () => {
       { model: "opus[1m]", fast: false, efforts: ["high"], summary: "Opus" },
     ] };
     let routingStatus = 503;
+    let switchJudge = false;
     const routingBodies: string[] = [];
     const disposed: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
@@ -2412,6 +2421,7 @@ describe("Objectives contract", () => {
       if (target.endsWith("/api/v1/ai-gateway/routing-assign")) {
         routingBodies.push(String(init?.body ?? ""));
         if (routingStatus !== 200) return new Response("unavailable", { status: routingStatus });
+        if (switchJudge) running = { model: "antigravity--gemini-4-neon", effort: "low" };
         const body = JSON.parse(String(init?.body ?? "{}")) as { items?: { key: string }[] };
         return Response.json({ decisions: (body.items ?? []).map((item) => ({ key: item.key, model: "sonnet[1m]", effort: "low", via: "route", because: "fit" })) });
       }
@@ -2525,6 +2535,15 @@ describe("Objectives contract", () => {
     expect(objectiveRecords.get(routedId)!.session).toMatchObject({ model: "sonnet[1m]", effort: "low" });
     expect(JSON.parse(routingBodies[asked] ?? "{}")).toMatchObject({ objectiveId: routedId, judge, items: [expect.objectContaining({ key: routedId })] });
     expect(launches).toHaveLength(beforeRoute + 1);
+    // 사령관 모델이 판단 도중 바뀌면 도착한 이전 좌석을 적용하지 않는다. 다음 요청은 새 사령관 좌표로 보낸다.
+    const switching = await again({ action: "add", theaterId: "t1", title: "Switching judge" });
+    const switchingId = switching.structuredContent.objectiveId as string;
+    switchJudge = true;
+    expect((await again({ action: "plan", objectiveId: switchingId })).structuredContent.error).toBe("gateway_models_unavailable");
+    expect(objectiveRecords.has(switchingId)).toBe(false);
+    switchJudge = false;
+    expect((await again({ action: "plan", objectiveId: switchingId })).structuredContent).toMatchObject({ ok: true });
+    expect(JSON.parse(routingBodies.at(-1)!)).toMatchObject({ judge: { model: "antigravity--gemini-4-neon", effort: "low" } });
     // 세션이 없으면 해석된 좌표로 묻고, 지휘관 모델로는 돌아가지 않는다.
     running = null;
     const fallback = await again({ action: "add", theaterId: "t1", title: "Coordinates" });

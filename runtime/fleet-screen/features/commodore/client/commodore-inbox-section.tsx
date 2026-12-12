@@ -4,7 +4,8 @@ import { COMMODORE_SURFACE_ID, openCommodoreConversation, openCommodoreMap, open
 import { ChevronGlyph, PlusGlyph } from "@fleet-console/ui/react";
 import { getOwnerDocument, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { SentBubbleContext, useSentBubble } from "../../execution/client/composer-primitives/sent-bubble.js";
 
 import { CaptionTipHost } from "../../workspace/client/components/caption-actions.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
@@ -184,6 +185,7 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLElement | null>(null);
   useConversationDockHeight(dockRef);
+  const logScroll = useCommodoreLogScroll(tab === "log" ? commodoreId : null);
   const [failure, setFailure] = useState<string | null>(null);
   // 곁 칸에서 고른 시각 — 기록 칸이 그 시각의 턴을 드러낸다. 같은 줄을 다시 눌러도 다시 드러나게 nonce 가 오른다.
   const [reveal, setReveal] = useState<{ readonly at: number; readonly nonce: number } | null>(null);
@@ -272,7 +274,7 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
       <div ref={bodyRef} className={`objectives-commodore-body is-${tab}`}>
         {tab === "log" ? (
           <>
-            <CommodoreLog t={t} language={language} theaterId={commodoreId ?? ""} entries={entries} live={live} hasMore={hasMore} loaded={transcriptLoaded} reveal={reveal} />
+            <CommodoreLog scroll={logScroll} t={t} language={language} theaterId={commodoreId ?? ""} entries={entries} live={live} hasMore={hasMore} loaded={transcriptLoaded} reveal={reveal} />
             {compact ? null : (
               <CommodoreTrailSeam
                 label={t("commodore.trail.resize")}
@@ -291,7 +293,7 @@ function CommodoreInboxSection({ context }: { readonly context: TheaterInboxBody
         {tab === "settings" && view && visible ? <CommodoreSettings t={t} language={language} theaterId={commodoreId ?? ""} view={view} onFail={(error) => { fail(error); }} onClear={() => setFailure(null)} /> : null}
       </div>
       {tab !== "log" && (failure || transcriptError) ? <p className="objectives-commodore-failure" role="alert">{failure ?? t("commodore.failed", { code: transcriptError ?? "failed" })}</p> : null}
-      {tab === "log" ? <footer ref={dockRef} className="objectives-commodore-foot">{failure || transcriptError ? <p className="objectives-commodore-failure" role="alert">{failure ?? t("commodore.failed", { code: transcriptError ?? "failed" })}</p> : null}{commodoreId ? <ContextRailInlineChip scope={{ kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId } }} /> : null}<CommodoreComposer t={t} theaterId={commodoreId ?? ""} active={view?.boardReady === true && view.enabled} running={run?.phase === "turn"} decisionDock={commodoreId ? decision : null} onFail={fail} onClear={() => setFailure(null)} /></footer> : null}
+      {tab === "log" ? <footer ref={dockRef} className="objectives-commodore-foot">{failure || transcriptError ? <p className="objectives-commodore-failure" role="alert">{failure ?? t("commodore.failed", { code: transcriptError ?? "failed" })}</p> : null}{commodoreId ? <ContextRailInlineChip scope={{ kind: "surface", surfaceId: COMMODORE_SURFACE_ID, params: { commodoreId } }} /> : null}<SentBubbleContext.Provider value={logScroll.begin}><CommodoreComposer t={t} theaterId={commodoreId ?? ""} active={view?.boardReady === true && view.enabled} running={run?.phase === "turn"} decisionDock={commodoreId ? decision : null} onFail={fail} onClear={() => setFailure(null)} /></SentBubbleContext.Provider></footer> : null}
     </div>
   );
 }
@@ -358,11 +360,31 @@ export { CommodoreSessionSettings };
 /** 바닥에서 이만큼 안이면 새 줄을 따라 내려간다 — 위를 읽는 중이면 자리를 지킨다. */
 const FOLLOW_SLACK_PX = 48;
 
+/** 기록 탭의 입력 독과 턴 목록은 형제다. 같은 화면의 접수와 읽기 위치만 공유한다. */
+export function useCommodoreLogScroll(id: string | null) {
+  const server = useOptionalActiveServerStore();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const programmaticTop = useRef<number | null>(null);
+  const motion = useSentBubble({
+    scope: id && `${server?.id ?? ""}:${id}`,
+    logRef: scrollRef,
+    findBubble: (log, key) => log.querySelector<HTMLElement>(`[data-agent-queue-id="${CSS.escape(key)}"]`),
+    onStart: () => { follow.current = false; },
+    onScroll: (log) => { programmaticTop.current = log.scrollTop; },
+    onFinish: (log, arrived) => {
+      follow.current = arrived;
+      programmaticTop.current = log.scrollTop;
+    },
+  });
+  return { scrollRef, follow, programmaticTop, begin: motion.begin, active: motion.active };
+}
+
 /**
  * 사령관 기록 — Objective 채팅과 같은 턴 렌더러로 그린다. 진행 중인 턴과 마지막으로 끝난 턴만 펼치고,
  * 그 전 턴은 「출처 · 답 첫 줄 · 걸린 시간 · 시각」 한 줄로 접는다. 줄 자체가 버튼이고, 곁 칸에서 시각을 누르면 그 턴이 펼쳐진다.
  */
-export function CommodoreLog({ t, language, theaterId, entries, live, hasMore, loaded, reveal }: { readonly t: T; readonly language: "en" | "ko"; readonly theaterId: string; readonly entries: readonly CommodoreTranscriptEntry[]; readonly live: readonly CommodoreLiveEvent[]; readonly hasMore: boolean; readonly loaded: boolean; readonly reveal: { readonly at: number; readonly nonce: number } | null }) {
+function CommodoreLog({ scroll, t, language, theaterId, entries, live, hasMore, loaded, reveal }: { readonly scroll: ReturnType<typeof useCommodoreLogScroll>; readonly t: T; readonly language: "en" | "ko"; readonly theaterId: string; readonly entries: readonly CommodoreTranscriptEntry[]; readonly live: readonly CommodoreLiveEvent[]; readonly hasMore: boolean; readonly loaded: boolean; readonly reveal: { readonly at: number; readonly nonce: number } | null }) {
   const Transcript = commodoreTranscriptRenderer();
   // 답 단추는 같은 Theater의 사령관 메시지 API로 보낸다. 초안 단추는 보내지 않고 입력창에 채운다.
   const sendOpenUI = useCallback((text: string) => { void messageCommodore(theaterId, text).catch(() => {}); }, [theaterId]);
@@ -411,8 +433,7 @@ export function CommodoreLog({ t, language, theaterId, entries, live, hasMore, l
     });
   };
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const follow = useRef(true);
+  const { scrollRef, follow } = scroll;
   const anchor = useRef<number | null>(null);
   useLayoutEffect(() => {
     const node = scrollRef.current;
@@ -428,7 +449,12 @@ export function CommodoreLog({ t, language, theaterId, entries, live, hasMore, l
   };
   const empty = loaded && blocks.length === 0;
   return (
-    <div ref={scrollRef} className="objectives-commodore-log" onScroll={(event) => { const node = event.currentTarget; follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < FOLLOW_SLACK_PX; }}>
+    <div ref={scrollRef} className="objectives-commodore-log" onScroll={(event) => {
+      const node = event.currentTarget;
+      if (scroll.active.current || node.scrollTop === scroll.programmaticTop.current) return;
+      scroll.programmaticTop.current = null;
+      follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < FOLLOW_SLACK_PX;
+    }}>
       {empty ? <p className="objectives-commodore-empty">{t("commodore.log.empty")}</p> : null}
       {hasMore ? (
         <button type="button" className="objectives-commodore-text-button objectives-commodore-older" disabled={loadingOlder} onClick={older}>
@@ -445,7 +471,10 @@ export function CommodoreLog({ t, language, theaterId, entries, live, hasMore, l
         const line = turn.working ? null : (
           <CommodoreTurnLine t={t} turn={turn} open={open} onToggle={() => toggleTurn(turn)} />
         );
-        if (!open) return <div key={turn.id}>{line}</div>;
+        if (!open) {
+          const event = turn.entries[0]?.event;
+          return <div key={turn.id} data-agent-queue-id={event?.kind === "dispatch" ? event.queueId : undefined}>{line}</div>;
+        }
         const shown = turn.message || turn.working ? turn.entries : turn.entries.filter((entry) => entry.event.kind !== "dispatch");
         return (
           <div key={turn.id} className="objectives-commodore-turn-open" data-commodore-turn={turn.id}>
@@ -877,7 +906,7 @@ interface CommodoreComposerProps {
   readonly cliModel?: string;
   /** 대화의 최신 실패가 CLI 원인이면 그 원인 — 새로 바뀔 때 C1 상태 줄을 다시 읽는다. */
   readonly cliFailure?: "missing" | "signedout" | null;
-  readonly sender?: (input: { readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[] }) => Promise<void>;
+  readonly sender?: (input: { readonly clientSendId?: string; readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[] }) => Promise<void | { readonly entryId: string }>;
   /**
    * 초안 저장·포커스·수신함·메뉴 ID를 사령관 1:1 대화(`theaterId`)와 분리할 때 쓰는 선택 키(예: `card:<objectiveId>`, `board:<commodoreId>`).
    * 지정하면 전역 `registerComposerDraft`를 덮어쓰지 않고, 아바타 톤·`@` 참조 후보는 그대로 `theaterId`를 따른다.
@@ -919,6 +948,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   const setBudgetNotice = (value: string | null) => draft.update({ budgetNotice: value });
   const composing = useRef(false);
   const inputRef = useRef<CommodoreReferenceInputHandle | null>(null);
+  const capsuleRef = useRef<HTMLDivElement>(null);
+  const beginSend = useContext(SentBubbleContext);
   // 결정 한 줄의 「범위 넓히기」가 이 입력창의 글을 한마디로 가져간다 — 읽기·비우기·초점의 손잡이만 맡긴다.
   useEffect(() => {
     if (draftKey !== undefined) return;
@@ -1053,10 +1084,12 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     if (!usable || !message) return;
     // CLI가 없거나 로그인이 없으면 초안만 남긴다 — 상태 줄이 이유와 해결 동선을 이미 말한다.
     if (cliBlocked) return;
+    const { clientSendId, finish } = beginSend(capsuleRef.current);
     onClear(); setBudgetNotice(null); setMenuOpen(false);
     setSending(true);
-    // 보내는 동안의 말풍선은 토큰 대신 「@제목」 평문이다 — 확정 줄이 오면 기록이 같은 자리에 토큰을 세운다.
-    phone?.onPending({
+    // 전환을 맡은 화면에서는 접수 전까지 입력창이 초안과 첨부를 보여 준다.
+    // 임시 행까지 먼저 붙이면 목록이 두 번 움직인다. 독립 입력창만 기존 대기 행을 쓴다.
+    if (!clientSendId) phone?.onPending({
       key: Date.now(),
       text: referencePlainText(typed, sent.references.map(({ id, title }) => ({ id, label: title }))),
       at: Date.now(),
@@ -1065,21 +1098,25 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const ids = draft.attachments.ids();
     const references = sent.references.map((reference) => reference.kind === "commodore" ? { kind: "commodore" as const, id: reference.id } : reference.id);
     // 실패하면 쓴 말과 이미지는 남는다 — 입력창 위 안내 줄이 이유를 말한다. 만료만 칩을 걷는다.
-    const deliver = sender ? sender({ text: message, attachmentIds: ids, references }) : messageCommodore(theaterId, message, ids, references);
-    void deliver.then(() => finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key))).catch((error) => {
+    const deliver = sender ? sender({ text: message, attachmentIds: ids, references, clientSendId }) : messageCommodore(theaterId, message, ids, references, { clientSendId });
+    void deliver.then((receipt) => {
+      finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
+      finish(mounted.current && receipt ? receipt.entryId : undefined);
+    }).catch((error) => {
+      finish();
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       if (error instanceof Error && error.message === "attachment_budget_exceeded") setBudgetNotice(ct("composer.attach.commodoreBudget"));
       else if (mounted.current) onFail(error);
     }).finally(() => {
       setSending(false);
-      phone?.onPending(null);
+      if (!clientSendId) phone?.onPending(null);
       // 폰은 화면 키보드를 다시 올리지 않는다 — 보낸 뒤 기록을 읽는 자리다.
       if (mounted.current && !phone) inputRef.current?.focus({ preventScroll: true });
     });
   };
   const failure = phone?.failure ?? null;
   const capsule = (
-    <div className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${phone && !usable ? " is-disabled" : ""}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
+    <div ref={capsuleRef} className={`fc-composer-capsule objectives-commodore-composer${active ? "" : " is-inactive"}${phone && !usable ? " is-disabled" : ""}${attachments.length ? " has-attachments" : ""}${cliBlocked ? " is-cli-blocked" : ""}`} style={accent} onClick={(event) => { if (event.target === event.currentTarget) inputRef.current?.focus(); }}>
       <ComposerQuoteTray store={draft.quotes} t={ct} disabled={sending || clear.busy} onDone={() => inputRef.current?.focus()} />
       <ComposerAttachmentTray store={draft.attachments} t={ct} disabled={sending || clear.busy} />
       <div ref={plusRootRef} className="objectives-commodore-composer-plus-root">
@@ -1109,7 +1146,12 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         onChange={(next) => { setValue(next); clear.disarm(); if (draft.read().budgetNotice) setBudgetNotice(null); if (draft.attachments.read().notice) draft.attachments.clearNotice(); }}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; }}
-        onKeyDown={(event) => { if (isClear && !clearKey.down(event)) return; if (event.key === "Enter" && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && !(phone && touchFirst())) { event.preventDefault(); send(); } }}
+        onKeyDown={(event) => {
+          if (isClear && !clearKey.down(event)) return;
+          if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || (phone && touchFirst())) return;
+          event.preventDefault();
+          if (!event.repeat) send();
+        }}
         onKeyUp={clearKey.up}
         onBlur={() => { clearKey.up(); clear.disarm(); }}
       />
@@ -1122,7 +1164,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         /* 폰의 빈 원은 흐리지만 눌린다 — 누르면 입력칸으로 초점만 간다(FD-19). 올리는 중·보내는 중에는 잠긴다. */
         <ComposerSendButton
           className={armed ? undefined : "is-idle"}
-          aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
+          aria-busy={sending || undefined}
+          aria-label={phone && sending ? t("commodore.mobile.sending") : cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
           title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
           disabled={cliBlocked || (phone ? !usable || sending || uploading || clear.busy : !armed)}
           onKeyDown={(event) => { if (isClear) clearKey.down(event); }}

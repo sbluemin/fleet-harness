@@ -1,5 +1,6 @@
 import * as React from "react";
 
+import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import type { ContextRowOrigin } from "@fleet-console/protocol/features/workspace/shared/context-origin";
 import { useT } from "../../../../../core/client/src/i18n/index.js";
 import { ChevronGlyph, FeatureErrorBoundary } from "../../../../../foundation/ui/react.js";
@@ -9,9 +10,10 @@ import type { ContextRailExtraItem, ContextRailMeasure, ContextRailRow, ContextR
 import { useContextRailProviders } from "./registry.js";
 import { BrowserRailChip, useBrowserRailChip } from "./browser-chip.js";
 import {
-  CONTEXT_RAIL_EXTRA_PREFIX, contextRailExtraFlyoutId, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
+  contextRailExtraFlyoutId, getContextRailState, setContextFlyout, toggleContextCard, toggleContextDetail, useContextRailState,
   type ContextRailState,
 } from "./store.js";
+import "@fleet-console/ui/anchored-popover.css";
 import "./context-rail.css";
 
 export type Translate = ReturnType<typeof useT>;
@@ -27,8 +29,10 @@ const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='d
  * 3열 레이아웃(`채팅 본문 | 카드 레일 | 우측 인-패널`)의 가운데 레일 열로, 입력 독 높이와 무관하게
  * 전체 세로 높이를 쓰며 채팅 본문과 겹치지 않는다.
  */
-export function ContextRailHost({ scope, hidden, children }: {
+export function ContextRailHost({ scope, hidden, headerSessionId, children }: {
   readonly scope: ContextRailScope;
+  /** 머리에서 여는 세션도 같은 플라이아웃 상태와 닫기 경로를 쓴다. */
+  readonly headerSessionId?: string | undefined;
   /**
    * 참이면 제공자 칩을 그리지 않는다 — 본문을 통째로 쓰는 표면(지도)이 가릴 때 쓴다.
    */
@@ -42,7 +46,7 @@ export function ContextRailHost({ scope, hidden, children }: {
       {providers.map((Provider, index) => (
         <Provider key={index} scope={scope}>
           {(sessions, extras = EMPTY_EXTRAS, options) => (sessions.length > 0 || extras.length > 0 || options?.control != null || options?.settings != null || options?.quota === true)
-            ? <ContextRail sessions={sessions} extras={extras} control={options?.control} settings={options?.settings} accent={options?.accent} quota={options?.quota === true} hidden={hidden === true} />
+            ? <ContextRail sessions={sessions} headerSessionId={headerSessionId} extras={extras} control={options?.control} settings={options?.settings} accent={options?.accent} quota={options?.quota === true} hidden={hidden === true} />
             : null}
         </Provider>
       ))}
@@ -50,8 +54,9 @@ export function ContextRailHost({ scope, hidden, children }: {
   );
 }
 
-function ContextRail({ sessions, extras, control, settings, accent, quota, hidden }: {
+function ContextRail({ sessions, headerSessionId, extras, control, settings, accent, quota, hidden }: {
   readonly sessions: readonly ContextRailSession[];
+  readonly headerSessionId?: string | undefined;
   readonly extras: readonly ContextRailExtraItem[];
   readonly control?: React.ReactNode;
   readonly settings?: React.ReactNode;
@@ -62,11 +67,15 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
   const t = useT();
   const state = useContextRailState();
   // 보는 세션이 맨 위에 선다. 나머지는 제공자가 준 순서(지휘관, 구성원)를 지킨다.
-  const ordered = React.useMemo(() => [...sessions.filter((session) => session.focus), ...sessions.filter((session) => !session.focus)], [sessions]);
+  const ordered = React.useMemo(() => {
+    const chips = sessions.filter((session) => session.id !== headerSessionId);
+    return [...chips.filter((session) => session.focus), ...chips.filter((session) => !session.focus)];
+  }, [sessions, headerSessionId]);
   const overlayRef = React.useRef<HTMLDivElement | null>(null);
   const stackRef = React.useRef<HTMLDivElement | null>(null);
   const chipRefs = React.useRef(new Map<string, HTMLDivElement>());
-  const [flyTop, setFlyTop] = React.useState(0);
+  const [flyChip, setFlyChip] = React.useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
+  const [flyBounds, setFlyBounds] = React.useState({ top: 0, maxHeight: 0, maxWidth: 0 });
   const [bubbleTop, setBubbleTop] = React.useState(0);
   const [fade, setFade] = React.useState({ top: false, bottom: false });
   // 쿼터 링 열 — 데스크톱에서 제공자가 켜고 호스트가 요약을 주입했을 때만, 모든 카드의 맨 아래(브라우저 칩 바로 아래)에 이어 선다.
@@ -82,8 +91,17 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
   // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다.
   const browser = useBrowserRailChip();
   const showOverlay = !hidden;
-  const openSession = showSessions ? ordered.find((session) => session.id === state.flyout) ?? null : null;
-  const openExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === state.flyout) ?? null;
+  const flyoutId = state.flyout;
+  const item = ordered.find((session) => session.id === flyoutId)
+    ?? extras.find((extra) => !extra.onPress && contextRailExtraFlyoutId(extra.id) === flyoutId);
+  const { present, surfaceRef } = useAnchoredPopover<ContextRailSession | ContextRailExtraItem>({
+    active: showOverlay && item && flyChip?.id === flyoutId ? { ...flyChip, value: item } : null,
+    side: "right",
+    onSuperseded: () => {
+      if (getContextRailState().flyout === flyoutId) setContextFlyout(null);
+    },
+  });
+  const openExtra = present && "panelTitle" in present.value ? present.value : null;
   const bubbleSession = showSessions ? ordered.find((session) => session.id === bubbleId && session.id !== state.flyout) ?? null : null;
   const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== state.flyout) ?? null;
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
@@ -96,13 +114,12 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
     const reveal = state.reveal;
     if (!reveal || reveal.nonce === handled.current) return;
     handled.current = reveal.nonce;
-    if (ordered.some((session) => session.id === reveal.id) || extras.some((item) => contextRailExtraFlyoutId(item.id) === reveal.id)) {
+    if (sessions.some((session) => session.id === reveal.id) || extras.some((item) => !item.onPress && contextRailExtraFlyoutId(item.id) === reveal.id)) {
       setContextFlyout(reveal.id);
     }
-  }, [state.reveal, ordered, extras]);
+  }, [state.reveal, sessions, extras]);
 
   // 떠 있는 카드는 밖을 누르거나 Esc로 닫는다. 포털로 body에 띄운 하위 메뉴·대화상자 클릭과 Esc는 먼저 그쪽이 처리한다.
-  const flyoutId = state.flyout;
   React.useEffect(() => {
     if (!showOverlay || flyoutId === null) return;
     const onPointerDown = (event: PointerEvent) => {
@@ -113,14 +130,19 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
       setContextFlyout(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector(CHILD_MENU_SELECTOR)) return;
-      const nestedNodes = document.querySelectorAll(NESTED_OVERLAY_SELECTOR);
-      for (const node of nestedNodes) {
-        if (!overlayRef.current?.contains(node)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (getContextRailState().flyout !== flyoutId) return;
+      for (const node of document.querySelectorAll(NESTED_OVERLAY_SELECTOR)) {
+        if (node.closest("[inert]") || node.contains(overlayRef.current)) continue;
+        if (node.matches(CHILD_MENU_SELECTOR) || !overlayRef.current?.contains(node)) return;
       }
+      event.preventDefault();
       event.stopPropagation();
+      const trigger = flyoutId === headerSessionId
+        ? overlayRef.current?.closest(".conversation-column")?.querySelector<HTMLElement>("[data-context-header-trigger]")
+        : chipRefs.current.get(flyoutId)?.querySelector("button");
       setContextFlyout(null);
+      trigger?.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
@@ -128,14 +150,12 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [flyoutId, showOverlay]);
+  }, [flyoutId, headerSessionId, showOverlay]);
 
   React.useEffect(() => {
-    if (!showOverlay || state.flyout === null) return;
-    const validSession = showSessions && ordered.some((session) => session.id === state.flyout);
-    const validExtra = extras.some((item) => contextRailExtraFlyoutId(item.id) === state.flyout);
-    if (!validSession && !validExtra) setContextFlyout(null);
-  }, [ordered, extras, showSessions, showOverlay, state.flyout]);
+    if (!showOverlay || flyoutId === null || item) return;
+    if (!sessions.some((session) => session.id === flyoutId)) setContextFlyout(null);
+  }, [sessions, item, showOverlay, flyoutId]);
 
   const placeFloating = React.useCallback((scrollIntoView: boolean) => {
     const stack = stackRef.current;
@@ -144,28 +164,34 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
     const top = overflow && stack.scrollTop > 1;
     const bottom = overflow && stack.scrollTop + stack.clientHeight < stack.scrollHeight - 1;
     setFade((current) => current.top === top && current.bottom === bottom ? current : { top, bottom });
-    const id = state.flyout ?? bubbleId;
-    const node = id === null ? null : chipRefs.current.get(id) ?? null;
-    if (state.flyout !== null && node && scrollIntoView && broughtIntoView.current !== state.flyout) {
+    const node = flyoutId === null ? null : chipRefs.current.get(flyoutId);
+    if (flyoutId !== null && node && scrollIntoView && broughtIntoView.current !== flyoutId) {
       const top = node.offsetTop;
       const bottom = top + node.offsetHeight;
       if (top < stack.scrollTop) stack.scrollTop = top;
       else if (bottom > stack.scrollTop + stack.clientHeight) stack.scrollTop = bottom - stack.clientHeight;
-      broughtIntoView.current = state.flyout;
+      broughtIntoView.current = flyoutId;
     }
-    if (state.flyout === null) broughtIntoView.current = null;
-    const flyNode = state.flyout === null ? null : chipRefs.current.get(state.flyout) ?? null;
-    if (flyNode) {
-      const railHeight = overlayRef.current?.clientHeight || stack.clientHeight;
-      const rawTop = Math.max(0, flyNode.offsetTop - stack.scrollTop);
-      const minPanelHeight = state.flyout !== null && state.flyout.startsWith(CONTEXT_RAIL_EXTRA_PREFIX) ? Math.min(360, railHeight) : 0;
-      setFlyTop(minPanelHeight > 0 ? Math.max(0, Math.min(rawTop, railHeight - minPanelHeight)) : rawTop);
+    if (!node) broughtIntoView.current = null;
+    const overlay = overlayRef.current;
+    if (node && overlay) {
+      // 마지막 칩도 상세를 읽을 수 있도록 위로 당긴다. 폭은 창이 아니라 실제 대화 열로 제한한다.
+      const top = Math.max(0, Math.min(node.offsetTop - stack.scrollTop, overlay.clientHeight - 360));
+      const maxHeight = overlay.clientHeight - top;
+      const maxWidth = Math.max(0, overlay.offsetLeft - 22); // 레일 간격 14px + 왼쪽 여백 8px
+      setFlyBounds((prev) => prev.top === top && prev.maxWidth === maxWidth && prev.maxHeight === maxHeight ? prev : { top, maxHeight, maxWidth });
     }
     const bubbleNode = bubbleId === null ? null : chipRefs.current.get(bubbleId) ?? null;
     if (bubbleNode) setBubbleTop(Math.max(0, bubbleNode.offsetTop - stack.scrollTop + 6));
-  }, [state.flyout, bubbleId]);
+  }, [flyoutId, bubbleId]);
 
-  React.useLayoutEffect(() => { placeFloating(true); }, [placeFloating, ordered, extras, showSessions]);
+  React.useLayoutEffect(() => {
+    placeFloating(true);
+    // 첫 마운트에 이미 열린 요청도 실제 버튼이 붙은 뒤부터 전환한다.
+    const anchor = flyoutId && chipRefs.current.get(flyoutId)?.querySelector("button");
+    if (!anchor || !flyoutId) setFlyChip(null);
+    else if (flyChip?.anchor !== anchor || flyChip.id !== flyoutId) setFlyChip({ id: flyoutId, anchor });
+  }, [placeFloating, ordered, extras, flyChip, flyoutId, showOverlay]);
   // 창 높이 변화나 레일 내부 높이 변동에 맞춰 칩 줄의 넘침·페이드와 플라이아웃 위치를 다시 잰다.
   React.useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -173,10 +199,11 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
     const observer = new ResizeObserver(() => placeFloating(false));
     observer.observe(stack);
     if (overlayRef.current) observer.observe(overlayRef.current);
+    if (overlayRef.current?.parentElement) observer.observe(overlayRef.current.parentElement);
     // 링 열의 높이가 바뀌어도(공급자 추가·압박 필 펼침) 한 스크롤 상자의 넘침·페이드를 다시 잰다.
     if (quotaRef.current) observer.observe(quotaRef.current);
     return () => observer.disconnect();
-  }, [placeFloating, showQuota]);
+  }, [placeFloating, showQuota, showOverlay]);
 
   return (
     <>
@@ -193,6 +220,11 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
             ref={stackRef}
             className="context-rail-stack"
             onScroll={() => placeFloating(false)}
+            onKeyDown={(event) => {
+              if (event.key !== "Tab" || event.shiftKey || event.target !== present?.anchor || present.id !== flyoutId) return;
+              const next = surfaceRef.current?.querySelector<HTMLElement>("button:not(:disabled), [tabindex='0']");
+              if (next) { event.preventDefault(); next.focus(); }
+            }}
             {...(fade.top ? { "data-fade-top": "" } : {})}
             {...(fade.bottom ? { "data-fade-bottom": "" } : {})}
           >
@@ -297,43 +329,53 @@ function ContextRail({ sessions, extras, control, settings, accent, quota, hidde
               {bubbleExtra.bubbleDetail ? <span className="context-rail-bubble-plain">{bubbleExtra.bubbleDetail}</span> : null}
             </div>
           ) : null}
-          {openSession ? (
-            <div className="context-rail-fly" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
-              <ContextCard session={openSession} open forced state={state} t={t} />
-            </div>
-          ) : openExtra ? (
-            <div className="context-rail-fly is-panel" style={{ top: flyTop, maxHeight: `calc(100% - ${flyTop}px)` }} data-context-rail-keep>
-              <section className="context-rail-panel" aria-label={openExtra.panelTitle}>
-                <header className="context-rail-panel-head">
-                  <div className="context-rail-panel-title-group">
-                    <strong className="context-rail-panel-title">{openExtra.panelTitle}</strong>
-                    {openExtra.panelSubtitle ? <span className="context-rail-panel-sub">{openExtra.panelSubtitle}</span> : null}
-                  </div>
-                  <div className="context-rail-panel-actions">
-                    {openExtra.panelActions}
-                    <button
-                      type="button"
-                      className="context-rail-panel-close"
-                      aria-label={t("conversation.rail.closePanel")}
-                      title={t("conversation.rail.closePanel")}
-                      onClick={() => setContextFlyout(null)}
-                    >✕</button>
-                  </div>
-                </header>
-                <div className={`context-rail-panel-body${openExtra.panelFlush ? " is-flush" : ""}`}>
-                  {openExtra.render(() => setContextFlyout(null))}
+          {present ? (
+            <div
+              ref={surfaceRef}
+              className={`context-rail-fly anchored-popover${openExtra ? " is-panel" : ""}`}
+              style={flyBounds}
+              data-context-rail-keep
+            >
+              <div className="anchored-popover-window">
+                <div key={present.id} className="anchored-popover-content">
+                  {"panelTitle" in present.value
+                    ? <RailPanel item={present.value} t={t} />
+                    : <ContextCard session={present.value} open forced state={state} t={t} />}
                 </div>
-                {openExtra.panelFooter ? (
-                  <footer className="context-rail-panel-foot">
-                    {openExtra.panelFooter(() => setContextFlyout(null))}
-                  </footer>
-                ) : null}
-              </section>
+              </div>
             </div>
           ) : null}
         </div>
       ) : null}
     </>
+  );
+}
+
+function RailPanel({ item, t }: { readonly item: ContextRailExtraItem; readonly t: Translate }) {
+  const close = () => setContextFlyout(null);
+  return (
+    <section className="context-rail-panel" aria-label={item.panelTitle}>
+      <header className="context-rail-panel-head">
+        <div className="context-rail-panel-title-group">
+          <strong className="context-rail-panel-title">{item.panelTitle}</strong>
+          {item.panelSubtitle ? <span className="context-rail-panel-sub">{item.panelSubtitle}</span> : null}
+        </div>
+        <div className="context-rail-panel-actions">
+          {item.panelActions}
+          <button
+            type="button"
+            className="context-rail-panel-close"
+            aria-label={t("conversation.rail.closePanel")}
+            title={t("conversation.rail.closePanel")}
+            onClick={close}
+          >✕</button>
+        </div>
+      </header>
+      <div className={`context-rail-panel-body${item.panelFlush ? " is-flush" : ""}`}>
+        {item.render(close)}
+      </div>
+      {item.panelFooter ? <footer className="context-rail-panel-foot">{item.panelFooter(close)}</footer> : null}
+    </section>
   );
 }
 

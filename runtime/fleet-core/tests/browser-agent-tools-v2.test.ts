@@ -6,7 +6,7 @@ import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { BrowserPolicyError, BrowserService } from "../features/browser/host/service.js";
 import type { CdpEvent, CdpListener } from "../features/browser/host/cdp.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
-import { finalizeAmbiguousCandidates, filterAccessibilityLines } from "../features/browser/host/semantic.js";
+import { actOnBrowser, finalizeAmbiguousCandidates, filterAccessibilityLines } from "../features/browser/host/semantic.js";
 import { resolveBrowserAllowedUploadRoots } from "../core/host/bootstrap/server.js";
 
 const OBJECTIVE = "global";
@@ -111,6 +111,77 @@ describe("browser agent tools v2 (A1~A3, F1, C2 handoff schema)", () => {
     }, ctx) as { isError: boolean };
     expect(okBatch.isError).toBe(false);
     expect(clicks).toEqual(["ref_#slow-btn", "ref_#submit-btn"]);
+  });
+
+  it("compact_tabs: omits repeated tab lists unless a step fails or a popup opens", async () => {
+    const tabs = [
+      { tabId: "tab-1", url: "https://start.example/", title: "Start" },
+      { tabId: "tab-2", url: "https://other.example/", title: "Other" },
+    ];
+    let currentTabId: string | null = "tab-1";
+    const service = makeBaseService({
+      currentTabOf: () => currentTabId,
+      agentTab: (_id: string, _caller: unknown, tabId: string | null | undefined) => tabId ?? currentTabId ?? "tab-1",
+      agentTabs: () => ({
+        space: { id: "space-1", label: "Work" },
+        currentTabId,
+        tabs: tabs.map((t) => ({ ...t, ...(t.tabId === currentTabId ? { current: true as const } : {}) })),
+        viewport: { width: 1280, height: 800, preset: "responsive" },
+      }),
+      navigate: async (_id: string, url: string, _actor: string, tabId: string | null) => {
+        const targetId = tabId ?? currentTabId ?? "tab-1";
+        if (url === "https://fail.example/") return { ok: false, error: "net::ERR_FAILED", tab: { id: targetId, url, title: "Err" } };
+        const entry = tabs.find((t) => t.tabId === targetId)!;
+        entry.url = url;
+        entry.title = `Title ${url}`;
+        currentTabId = targetId;
+        if (url === "https://popup.example/") tabs.push({ tabId: "tab-popup", url: "https://popup.example/ad", title: "Popup" });
+        return { ok: true, error: null, tab: { id: entry.tabId, url: entry.url, title: entry.title } };
+      },
+    });
+    const batch = createBrowserToolSpecs({ service: service as never, screenshots: {} as never }).find((s) => s.id === "browser_batch")!;
+    const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+    const payloadsOf = (res: { content: { text: string }[] }) => res.content.filter((b) => b.text.startsWith("{")).map((b) => JSON.parse(b.text) as Record<string, unknown>);
+
+    // 1. Normal 3-navigate batch with compact_tabs: first 2 drop tabs/viewport without extra meta; 3rd keeps full tabs
+    const compact = await batch.execute({
+      compact_tabs: true,
+      actions: [
+        { name: "navigate", input: { url: "https://a.example/" } },
+        { name: "navigate", input: { url: "https://b.example/" } },
+        { name: "navigate", input: { url: "https://c.example/" } },
+      ],
+    }, ctx) as { isError: boolean; content: { text: string }[] };
+    expect(compact.isError).toBe(false);
+    const compactPayloads = payloadsOf(compact);
+    expect(compactPayloads).toHaveLength(3);
+    expect(compactPayloads[0]).toEqual({ ok: true, error: null, tab: { tabId: "tab-1", url: "https://a.example/", title: "Title https://a.example/" }, space: { id: "space-1", label: "Work" }, currentTabId: "tab-1" });
+    expect(compactPayloads[1]?.tabs).toBeUndefined();
+    expect(Array.isArray(compactPayloads[2]?.tabs)).toBe(true);
+
+    // 2. Subsequent failure preserves full original content of earlier steps too
+    const failed = await batch.execute({
+      compact_tabs: true,
+      actions: [
+        { name: "navigate", input: { url: "https://ok.example/" } },
+        { name: "navigate", input: { url: "https://fail.example/" } },
+      ],
+    }, ctx) as { isError: boolean; content: { text: string }[] };
+    expect(failed.isError).toBe(true);
+    expect(payloadsOf(failed).every((p) => Array.isArray(p.tabs))).toBe(true);
+
+    // 3. Unexpected popup preserves full original content of all steps
+    const popup = await batch.execute({
+      compact_tabs: true,
+      actions: [
+        { name: "navigate", input: { url: "https://pre.example/" } },
+        { name: "navigate", input: { url: "https://popup.example/" } },
+      ],
+    }, ctx) as { isError: boolean; content: { text: string }[] };
+    expect(popup.isError).toBe(false);
+    const popupPayloads = payloadsOf(popup);
+    expect(popupPayloads.every((p) => Array.isArray(p.tabs))).toBe(true);
+    expect((popupPayloads[1]?.tabs as { tabId: string }[]).map((t) => t.tabId)).toContain("tab-popup");
   });
 
   it("A2: matches exact numbered names (42, 57, 76) without colliding with ref IDs, and separates ref lookup", async () => {
@@ -233,6 +304,95 @@ describe("browser agent tools v2 (A1~A3, F1, C2 handoff schema)", () => {
     expect(retryStale.isError).toBe(true);
     expect(parseJson(retryStale).error).toBe("browser_ref_unknown");
     expect(clicked).toEqual(["ref_c1_2"]);
+  });
+
+  it("A1: target.within={role:'row',cells} validates shape, resolves via single-eval row + AX subtree without leaking cell text, and re-verifies before click", async () => {
+    let rowEvalResult: { objectId?: string; value?: unknown } = { objectId: "row-1" };
+    let rowButtonIds = [701];
+    let onPrep: (() => void) | null = null;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Runtime.evaluate" && String(params.expression ?? "").includes("matchingRowsForCells")) return { result: rowEvalResult };
+      if (method === "DOM.describeNode") return { node: { backendNodeId: 601 } };
+      if (method === "DOM.resolveNode") return { object: { objectId: `node-${params.backendNodeId}` } };
+      if (method === "Accessibility.getFullAXTree") {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2", "3"] },
+            { nodeId: "2", role: { value: "row" }, backendDOMNodeId: 601, childIds: rowButtonIds.map((id) => `b-${id}`) },
+            ...rowButtonIds.map((id) => ({ nodeId: `b-${id}`, role: { value: "button" }, name: { value: "승인" }, backendDOMNodeId: id })),
+            { nodeId: "3", role: { value: "row" }, backendDOMNodeId: 602, childIds: ["b-702"] },
+            { nodeId: "b-702", role: { value: "button" }, name: { value: "승인" }, backendDOMNodeId: 702 },
+          ],
+        };
+      }
+      if (method === "Runtime.callFunctionOn") {
+        const fn = String(params.functionDeclaration ?? "");
+        if (params.objectId === "node-601") return { result: { value: true } };
+        if (fn.includes("inView")) { onPrep?.(); onPrep = null; return { result: { value: { connected: true, scrolled: false, hasBox: true } } }; }
+        if (fn.includes("elementFromPoint")) return { result: { value: { ok: true, x: 40, y: 30, disabled: false, hit: { tag: "button", id: null, text: "승인", disabled: false, selector: "button" } } } };
+        return { result: { value: { tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null, value: null, text: "승인", attributes: {} } } };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      desktop: desktop as unknown as DesktopEngine, enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      defaultProfile: { read: () => null, write: () => undefined }, log: () => undefined,
+    });
+    const signal = new AbortController().signal;
+    const validTarget = { role: "button", name: "승인", within: { role: "row", cells: ["보류", "부산", "긴급"] } };
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { show: true });
+      for (const bad of [
+        { role: "row", cells: ["보류"] },
+        { role: "button", name: "승인", within: { cells: ["보류"] } },
+        { role: "button", name: "승인", within: { role: "row", name: "행", cells: ["보류"] } },
+        { role: "button", name: "승인", within: { role: "row", cells: [] } },
+        { role: "button", name: "승인", within: { role: "row", cells: ["보류", " "] } },
+        { role: "button", name: "승인", within: { role: "row", cells: ["비밀셀", " 비밀셀 "] } },
+        { role: "button", name: "승인", within: { role: "row", cells: Array.from({ length: 11 }, (_, i) => `c${i}`) } },
+      ]) {
+        const err = await service.targetRef(OBJECTIVE, bad, tab.id).catch((e) => e) as BrowserPolicyError;
+        expect(err).toMatchObject({ code: "browser_target_invalid" });
+        expect(err.message).not.toContain("비밀셀");
+      }
+
+      // Unique row + unique button clicks once and uses AX subtree (only resolves scope row, not other rows' buttons)
+      desktop.cdpCalls.length = 0;
+      desktop.dispatchBatches.length = 0;
+      expect(await actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal)).toMatchObject({ dispatched: true, ref: "ref_t701" });
+      expect(desktop.dispatchBatches).toHaveLength(1);
+      expect(desktop.cdpCalls.filter((c) => c.method === "DOM.resolveNode" && c.params.backendNodeId === 702)).toHaveLength(0);
+
+      // 0 rows / >1 rows / 0 buttons / >1 buttons -> structured errors without leaking raw cells, 0 clicks
+      desktop.dispatchBatches.length = 0;
+      rowEvalResult = { value: 0 };
+      const missRow = await actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal).catch((e) => e) as BrowserPolicyError;
+      expect(missRow).toMatchObject({ code: "browser_target_missing", detail: {} });
+      expect(missRow.message).not.toContain("보류");
+
+      rowEvalResult = { value: 2 };
+      const dupRow = await actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal).catch((e) => e) as BrowserPolicyError;
+      expect(dupRow).toMatchObject({ code: "browser_target_ambiguous", detail: { matches: 2 } });
+      expect(JSON.stringify(dupRow.detail)).not.toContain("보류");
+
+      rowEvalResult = { objectId: "row-1" };
+      rowButtonIds = [];
+      await expect(actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal)).rejects.toMatchObject({ code: "browser_target_missing" });
+      rowButtonIds = [701, 703];
+      await expect(actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal)).rejects.toMatchObject({ code: "browser_target_ambiguous" });
+
+      // Row/button change before hit-test aborts with 0 clicks
+      rowButtonIds = [701];
+      onPrep = () => { rowEvalResult = { value: 0 }; };
+      await expect(actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal)).rejects.toMatchObject({ code: "browser_target_missing" });
+      rowEvalResult = { objectId: "row-1" };
+      onPrep = () => { rowButtonIds = [799]; };
+      await expect(actOnBrowser(service, OBJECTIVE, { action: "click", target: validTarget, tabId: tab.id }, signal)).rejects.toMatchObject({ code: "browser_ref_unknown" });
+      expect(desktop.dispatchBatches).toHaveLength(0);
+    } finally {
+      await service.dispose();
+    }
   });
 
   it("F1: compares element state and page dimensions across two owned tabs in one call and enforces ownership/boundaries", async () => {
@@ -584,6 +744,22 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
     expect(dirtyAct.sideEffects).toEqual(nextSideEffects);
   });
 
+  it("compares one action by stable row name and never retries when the rows stop matching", async () => {
+    const before = { document: 1, rows: [{ key: "Pro", values: ["10", null] }, { key: "Team", values: ["20", null] }], summary: [] };
+    const after = { ...before, rows: [before.rows[1], { key: "Pro", values: ["15", null] }] };
+    const evaluate = vi.fn().mockResolvedValueOnce({ value: before }).mockResolvedValueOnce({ value: after })
+      .mockResolvedValueOnce({ value: before }).mockResolvedValueOnce({ value: { ...after, rows: [before.rows[1], { key: "New", values: ["25", null] }] } });
+    const clickRef = vi.fn(async () => ({ dispatched: true }));
+    const service = makeBaseService({ targetRef: async () => "ref_apply", clickRef, evaluate });
+    const act = createBrowserToolSpecs({ service: service as never, screenshots: {} as never }).find(s => s.id === "act")!;
+    const ctx = { sessionLabel: OBJECTIVE, signal: new AbortController().signal } as never;
+    const compare = { scope: "#plans", rows: "tr", key: "th", fields: [".price", "input"] };
+    const apply = async () => parseJson(await act.execute({ action: "click", target: { selector: "#apply" }, compare }, ctx) as { content: { type: string; text: string }[] });
+    expect((await apply()).comparison).toEqual({ comparable: true, changes: [{ row: "Pro", field: ".price", before: "10", after: "15" }] });
+    expect(await apply()).toMatchObject({ comparison: { comparable: false }, retryInput: false });
+    expect(clickRef).toHaveBeenCalledTimes(2);
+  });
+
   it("Fix #1, #2, #5, and C3 host: prefetches response bodies, reassigns currentTabId on close, skips rAF stall for in-view clickRef, and supports per-participant stop", async () => {
     let bodyReads = 0;
     let liveBodyEvicted = false;
@@ -873,6 +1049,68 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     }
   });
 
+  it("formErrors: collects validity and aria-invalid within scope without leaking values or error text, and truncates at cap", async () => {
+    const scope = { nodeType: 1, tagName: "FORM", parentNode: null, isConnected: true };
+    const mkAttr = (a: Record<string, string>) => (k: string) => (k in a ? a[k]! : null);
+    const labelWithNoise = {
+      nodeType: 1, tagName: "LABEL", getAttribute: mkAttr({}),
+      firstChild: {
+        nodeType: 3, nodeValue: "Email",
+        nextSibling: {
+          nodeType: 1, tagName: "SPAN", getAttribute: mkAttr({ role: "alert" }), firstChild: { nodeType: 3, nodeValue: "secret alert msg", nextSibling: null },
+          nextSibling: {
+            nodeType: 1, tagName: "SPAN", id: "err-email", getAttribute: mkAttr({}), firstChild: { nodeType: 3, nodeValue: "secret describedby msg", nextSibling: null },
+            nextSibling: {
+              nodeType: 1, tagName: "SPAN", hidden: true, getAttribute: mkAttr({}), firstChild: { nodeType: 3, nodeValue: "hidden secret", nextSibling: null },
+              nextSibling: { nodeType: 1, tagName: "DIV", isContentEditable: true, getAttribute: mkAttr({}), firstChild: { nodeType: 3, nodeValue: "editable secret", nextSibling: null }, nextSibling: null },
+            },
+          },
+        },
+      },
+    };
+    const field = (p: Record<string, unknown>, attrs: Record<string, string> = {}) => ({ nodeType: 1, tagName: "INPUT", isConnected: true, parentNode: scope, getAttribute: mkAttr(attrs), matches: () => false, closest: () => null, checkVisibility: () => true, ...p });
+    let list: Record<string, unknown>[] = [
+      field({ type: "email", value: "bad@secret.test", validationMessage: "Secret msg", willValidate: true, validity: { valid: false, typeMismatch: true }, labels: [labelWithNoise] }, { "aria-errormessage": "err-email" }),
+      field({ type: "password", value: "hunter2-secret", willValidate: true, validity: { valid: false, customError: true } }, { "aria-label": "Invalid: hunter2-secret", name: "password" }),
+      field({ tagName: "DIV" }, { role: "combobox", "aria-label": "Plan", "aria-invalid": "true" }),
+      field({ type: "text", value: "ok", willValidate: true, validity: { valid: true } }, { "aria-label": "Valid", "aria-invalid": "false" }),
+      field({ type: "hidden", value: "tok-secret" }, { name: "csrf", "aria-invalid": "true" }),
+      field({ parentNode: null, willValidate: true, validity: { valid: false, valueMissing: true } }, { "aria-label": "Outside" }),
+    ];
+    const doc = { querySelectorAll: (sel: string) => (sel === "*" ? [] : list), getElementById: () => null };
+    const win = { top: null as unknown, document: doc, getComputedStyle: () => ({ display: "block", visibility: "visible" }) };
+    win.top = win;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "DOM.resolveNode" && params.backendNodeId === 777) return { object: { objectId: "obj-scope" } };
+      if (method === "Runtime.evaluate") return { result: { value: new Function("window", "document", `return (${String(params.expression)});`)(win, doc) } };
+      if (method === "Runtime.callFunctionOn" && params.objectId === "obj-scope") {
+        const fn = new Function("window", "document", `return (${String(params.functionDeclaration)});`)(win, doc) as (...a: unknown[]) => unknown;
+        return { result: { value: fn.apply(scope, ((params.arguments as { value: unknown }[]) ?? []).map((a) => a.value)) } };
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true, availability: () => ({ available: true, reason: null, host: "manager" }), log: () => {},
+      desktop: desktop as unknown as DesktopEngine, defaultProfile: { read: () => null, write: () => {} },
+    });
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller: { participantId: "p1", spaceId: "commodore:c1", ownerId: "op-1" } });
+      (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { refs: Map<string, number> }> }> }).objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!.refs.set("ref_scope", 777);
+      const scoped = await service.formErrors(OBJECTIVE, { ref: "ref_scope" }, tab.id);
+      expect(scoped).toEqual({ errors: [{ label: "Email", reason: "typeMismatch" }, { label: "password", reason: "customError" }, { label: "Plan", reason: "aria-invalid" }] });
+      expect(JSON.stringify(scoped)).not.toMatch(/secret|Outside/i);
+      const unscoped = await service.formErrors(OBJECTIVE, undefined, tab.id);
+      expect(unscoped.errors.map((e) => e.label)).toEqual(["Email", "password", "Plan", "Outside"]);
+      expect(unscoped.truncated).toBeUndefined();
+      list = Array.from({ length: 25 }, (_, i) => field({ willValidate: true, validity: { valid: false, valueMissing: true } }, { "aria-label": `F${i}` }));
+      const capped = await service.formErrors(OBJECTIVE, undefined, tab.id);
+      expect(capped.errors).toHaveLength(20);
+      expect(capped.truncated).toBe(true);
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it("F1 + Fix #1: form_input rejects file inputs/exceptions and act(upload) enforces realpath root containment and symlink escape rejection", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-upload-test-"));
     const allowedDir = path.join(tmpRoot, "theater");
@@ -965,6 +1203,58 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     engine.relay("manager", { results: [{ id: cmd!.id, result: {} }] });
     await answerPromise;
     await engine.close();
+  });
+
+  it("reports a field change only to the requester after an actual return, not on timeout or stop", async () => {
+    let stallComparison = false;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Accessibility.getFullAXTree") return { nodes: [
+        { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"] },
+        { nodeId: "2", role: { value: "combobox" }, name: { value: "처리 등급" }, backendDOMNodeId: 42 },
+      ] };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      if (method === "DOM.resolveNode" && params.executionContextId === 7 && params.backendNodeId === 42) return { object: { objectId: "field" } };
+      if (method === "Runtime.callFunctionOn" && params.objectId === "field") return { result: { objectId: "comparison" } };
+      if (method === "Runtime.callFunctionOn" && params.objectId === "comparison") {
+        if (!String(params.functionDeclaration).includes("compare")) return { result: { value: "처리 등급" } };
+        if (stallComparison) return new Promise(() => {});
+        return { result: { value: "changed" } };
+      }
+    });
+    const service = new BrowserService({
+      enabled: () => true, availability: () => ({ available: true, reason: null, host: "manager" }),
+      desktop: desktop as unknown as DesktopEngine, log: () => {}, defaultProfile: { read: () => null, write: () => {} },
+    });
+    const caller = { participantId: "requester", spaceId: "commodore:c1", ownerId: "op-a" };
+    const signal = new AbortController().signal;
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", url: "https://example.com" } } });
+      const page = await service.readPage(OBJECTIVE, { tabId: tab.id });
+      const ref = page.text.match(/ref_\w+/)![0];
+      const handoff = createBrowserToolSpecs({ service, screenshots: {} as never }).find(s => s.id === "handoff")!;
+      const request = () => handoff.execute({ action: "request", reason: "선택해 주세요", ref, timeout_ms: 0 }, { ...caller, signal, sessionLabel: OBJECTIVE } as never);
+      const timedOut = parseJson(await request() as { content: { type: string; text: string }[] });
+      expect(timedOut).toMatchObject({ returned: false, outcome: null });
+      expect(timedOut).not.toHaveProperty("targetChange");
+      expect(service.state(OBJECTIVE).spaces.find(s => s.id === caller.spaceId)?.attention?.reason).toBe("처리 등급: 선택해 주세요");
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const wait = (participantId = caller.participantId) => service.handoff(OBJECTIVE, { ...caller, participantId }, { action: "wait" }, signal);
+      expect(await wait("other")).not.toHaveProperty("targetChange");
+      expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "changed" });
+      expect(await wait()).not.toHaveProperty("targetChange");
+      await request();
+      service.setControl(OBJECTIVE, caller.spaceId, "stop");
+      expect(await wait()).not.toHaveProperty("targetChange");
+
+      // 반환 직후 렌더러가 응답하지 않아도 참가자 중단은 비교 결과를 기다리지 않는다.
+      stallComparison = true;
+      await request();
+      service.setControl(OBJECTIVE, caller.spaceId, "return");
+      const pending = service.agentCall(OBJECTIVE, signal, inner => service.handoff(OBJECTIVE, caller, { action: "wait" }, inner), caller);
+      expect(service.interrupt(OBJECTIVE, caller.participantId)).toBe(1);
+      await expect(Promise.race([pending, new Promise(resolve => setImmediate(() => resolve("still pending")))])).rejects.toThrow("browser_call_interrupted");
+    } finally { await service.dispose(); }
   });
 
   it("C1 + C3: chatPreviews retains handoff card with expiresAt/reason while excluding ordinary takeover, and clears idle tab activeActor", async () => {

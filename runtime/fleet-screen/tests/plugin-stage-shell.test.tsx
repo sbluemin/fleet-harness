@@ -26,7 +26,7 @@ import { hydrateGlobalSettings } from "../features/settings/client/global-settin
 import { openCommanderConversation } from "../features/workspace/client/commander-tab/commander-navigation.js";
 import { __resetCommandBoardStoreForTests, isCommandBoardOpen, openCommandBoard } from "../features/workspace/client/command-board/command-board-store.js";
 import { registerContextRailProvider } from "../features/workspace/client/conversation/context-rail/registry.js";
-import { getContextRailState, setContextFlyout } from "../features/workspace/client/conversation/context-rail/store.js";
+import { getContextRailState } from "../features/workspace/client/conversation/context-rail/store.js";
 import { ConversationRightRail, ConversationShellHost, ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 import { __resetStageViewStoreForTests, isStageViewOpen, openStageView } from "../features/workspace/client/conversation/stage-view-store.js";
@@ -45,6 +45,10 @@ if (typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.scrollInt
 
 const SURFACE_WITH_RAIL_ID = "test-commodore-with-rail";
 const SURFACE_PLAIN_ID = "test-commodore-plain";
+const contextSession = {
+  id: "ctx-session-1", name: "Commodore", role: "commodore" as const, focus: true,
+  measure: { occupied: 1000, max: 10000, slices: [], memoryFiles: [], mcpTools: [], skills: [{ name: "proofread", tokens: 200 }] },
+};
 
 let root: Root | null = null;
 let mountNode: HTMLDivElement | null = null;
@@ -74,7 +78,11 @@ function createTestRegistry(base: FeatureRegistry, options: {
   const worldListeners = new Set<() => void>();
   const surfaceWithRail: ConversationSurfaceDescriptor = {
     id: SURFACE_WITH_RAIL_ID,
-    title: () => "Surface With Rail",
+    title: () => contextSession.name,
+    avatarHeader: ({ params }) => params.header ? {
+      lead: { key: "commodore:c1", role: "commodore", label: contextSession.name },
+      context: contextSession,
+    } : null,
     render: () => <div data-testid="surface-with-rail-body">Conversation With Rail</div>,
   };
   const surfacePlain: ConversationSurfaceDescriptor = {
@@ -186,16 +194,7 @@ function setupShellHarness() {
   // Register a lightweight context-rail provider for SURFACE_WITH_RAIL_ID so we observe ContextRail hide/restore.
   cleanups.push(registerContextRailProvider(({ scope, children }) => {
     if (scope.kind !== "surface" || scope.surfaceId !== SURFACE_WITH_RAIL_ID) return null;
-    return children(
-      [{
-        id: "ctx-session-1",
-        name: "Commodore",
-        role: "commodore",
-        focus: true,
-        measure: { occupied: 1000, max: 10000, slices: [], memoryFiles: [], mcpTools: [], skills: [] },
-      }],
-      [],
-    );
+    return children([contextSession]);
   }));
 
   popupHost = document.createElement("div");
@@ -320,7 +319,7 @@ describe("plugin stage shell integration", () => {
 
     // 1) Conversation with ContextRail OPEN and ConversationWorkbench OPEN.
     act(() => {
-      openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store);
+      openConversationSurface(SURFACE_WITH_RAIL_ID, { header: true }, store);
     });
     act(() => {
       openWorkbenchTile({ kind: "surface", surfaceId: "test-workbench-surface", params: {} }, {}, store);
@@ -328,7 +327,17 @@ describe("plugin stage shell integration", () => {
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
 
-    act(() => { setContextFlyout("ctx-session-1", store); });
+    // A header session replaces only its rail entry and keeps the original detail and dismissal paths.
+    const trigger = mountNode!.querySelector<HTMLButtonElement>("[data-context-header-trigger]")!;
+    expect(mountNode!.querySelector(".context-rail-chip .context-rail-pct")).toBeNull();
+    act(() => { trigger.click(); });
+    const detail = mountNode!.querySelector<HTMLButtonElement>(".context-rail-detail-head")!;
+    act(() => { detail.click(); });
+    expect(mountNode!.querySelector(".context-rail-origin-section")).not.toBeNull();
+    act(() => { detail.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(trigger);
+    expect(getContextRailState(store).flyout).toBeNull();
+    act(() => { trigger.click(); });
     expect(getContextRailState(store).flyout).toBe("ctx-session-1");
 
     // Enter Plugins -> ContextRail hidden, flyout cleared, ConversationWorkbench hidden.
@@ -344,6 +353,11 @@ describe("plugin stage shell integration", () => {
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, {}, store); });
     expect(mountNode!.querySelector(".context-rail-overlay")).not.toBeNull();
     expect(mountNode!.querySelector(".conversation-workbench")).not.toBeNull();
+
+    // Without the avatar header the same session must still be reachable through the rail.
+    const railChip = mountNode!.querySelector<HTMLButtonElement>(".context-rail-chip:has(.context-rail-pct)")!;
+    act(() => { railChip.click(); });
+    expect(getContextRailState(store).flyout).toBe(contextSession.id);
 
     // 2) Enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> ContextRail does NOT appear.
     act(() => { navBtn.click(); });

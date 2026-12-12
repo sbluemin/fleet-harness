@@ -158,6 +158,11 @@ export interface OpenAIResponsesAdapterOptions {
    * sets it: the Platform API surface replays nothing, and no surface replays another origin's blob.
    */
   reasoningReplayOrigin?: string;
+  /**
+   * Account/connection discriminator mixed into ChatGPT sticky-routing `session_id` and
+   * `prompt_cache_key` so separate Codex accounts or reconnected connections never share cache keys.
+   */
+  cacheAccountKey?: string;
 }
 
 export class OpenAIResponsesAdapter implements AiGatewayAdapter {
@@ -170,12 +175,14 @@ export class OpenAIResponsesAdapter implements AiGatewayAdapter {
   private readonly dropSamplingParams: boolean;
   private readonly asyncToolNames: ReadonlySet<string>;
   private readonly reasoningReplayOrigin: string | undefined;
+  protected readonly cacheAccountKey: string | undefined;
 
   constructor(options: OpenAIResponsesAdapterOptions = {}) {
     this.url = options.url ?? OPENAI_RESPONSES_URL;
     this.extraHeaders = options.headers ?? {};
     this.dropSamplingParams = options.dropSamplingParams ?? false;
     this.reasoningReplayOrigin = options.reasoningReplayOrigin;
+    this.cacheAccountKey = options.cacheAccountKey?.trim() || undefined;
     this.asyncToolNames = new Set(options.asyncToolNames);
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.maxBodyBytes = positiveInteger(
@@ -220,6 +227,7 @@ export class OpenAIResponsesAdapter implements AiGatewayAdapter {
       this.dropSamplingParams,
       this.reasoningReplayOrigin,
       this.strictToolsByDefault(),
+      this.cacheAccountKey,
     );
     if (this.dropSamplingParams && (request.model === "gpt-6.3-astra" || request.model === "gpt-6.2-astra")
       && request.parallel_tool_calls !== false && request.tool_choice !== "none") {
@@ -295,7 +303,7 @@ export class OpenAIResponsesAdapter implements AiGatewayAdapter {
         idleTimeoutMs: this.idleTimeoutMs,
         maxBodyBytes: this.maxBodyBytes,
         onClose: unlinkAbort
-      }, argumentDecoding(rewrittenTools))
+      }, argumentDecoding(rewrittenTools), this.reasoningReplayOrigin ?? CODEX_REASONING_ORIGIN)
     };
   }
 }
@@ -305,6 +313,8 @@ export interface CodexResponsesAdapterOptions {
   asyncToolNames?: readonly string[];
   /** ChatGPT subscription account id; sent as the `chatgpt-account-id` header. */
   accountId?: string;
+  /** Account/connection discriminator mixed into sticky routing and prompt cache keys. */
+  cacheAccountKey?: string;
   /** 구독 경로가 요구하는 추가 헤더(예: originator). */
   headers?: Readonly<Record<string, string>>;
   fetch?: FetchLike;
@@ -322,13 +332,17 @@ export interface CodexResponsesAdapterOptions {
  */
 export class CodexResponsesAdapter extends OpenAIResponsesAdapter {
   private readonly isMarkedFetchFailure: (error: unknown) => boolean;
+  private readonly reasoningOrigin: string;
 
   constructor(options: CodexResponsesAdapterOptions = {}) {
     const fetchFailureTracker = createCodexFetchFailureTracker(options.fetch ?? globalThis.fetch.bind(globalThis));
+    const cacheAccountKey = options.cacheAccountKey ?? options.accountId;
+    const reasoningOrigin = codexReasoningOrigin(cacheAccountKey);
     super({
       url: CHATGPT_CODEX_RESPONSES_URL,
       dropSamplingParams: true,
-      reasoningReplayOrigin: CODEX_REASONING_ORIGIN,
+      reasoningReplayOrigin: reasoningOrigin,
+      ...(cacheAccountKey ? { cacheAccountKey } : {}),
       ...(options.asyncToolNames ? { asyncToolNames: options.asyncToolNames } : {}),
       headers: {
         ...(options.accountId ? { "chatgpt-account-id": options.accountId } : {}),
@@ -340,6 +354,7 @@ export class CodexResponsesAdapter extends OpenAIResponsesAdapter {
       ...(options.idleTimeoutMs !== undefined ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
     });
     this.isMarkedFetchFailure = fetchFailureTracker.isMarkedFailure;
+    this.reasoningOrigin = reasoningOrigin;
   }
 
   /**
@@ -351,7 +366,7 @@ export class CodexResponsesAdapter extends OpenAIResponsesAdapter {
   }
 
   protected override perRequestHeaders(request: CanonicalResponseRequest): Record<string, string> {
-    const sessionId = codexSessionIdentity(request);
+    const sessionId = codexSessionIdentity(request, this.cacheAccountKey);
     return sessionId === undefined ? {} : { session_id: sessionId };
   }
 
@@ -399,8 +414,8 @@ export class CodexResponsesAdapter extends OpenAIResponsesAdapter {
     let response: AdapterResponse;
     try {
       response = await fetchWithSocketRetry(activeRequest);
-      if (!response.ok && replaysReasoning(activeRequest, CODEX_REASONING_ORIGIN) && isRefusedReasoningReplay(response)) {
-        activeRequest = withoutReplayedReasoning(activeRequest, CODEX_REASONING_ORIGIN);
+      if (!response.ok && replaysReasoning(activeRequest, this.reasoningOrigin) && isRefusedReasoningReplay(response)) {
+        activeRequest = withoutReplayedReasoning(activeRequest, this.reasoningOrigin);
         wireLog("codex.replay.dropped", { status: response.status, code: CODEX_REFUSED_REPLAY_CODE });
         response = await fetchWithSocketRetry(activeRequest);
       }
@@ -693,8 +708,9 @@ function forOpenAIResponsesBackend(
   dropSamplingParams: boolean,
   reasoningReplayOrigin: string | undefined,
   strictByDefault: boolean,
+  cacheAccountKey?: string,
 ): { payload: OpenAIResponsesWireRequest; rewrittenTools: OpenAIResponsesWireFunctionTool[] } {
-  const source = dropSamplingParams ? forChatGptBackend(request) : { ...request };
+  const source = dropSamplingParams ? forChatGptBackend(request, cacheAccountKey) : { ...request };
   const {
     tools: canonicalTools,
     tool_choice: canonicalToolChoice,
@@ -861,13 +877,34 @@ function withoutReplayedReasoning(request: CanonicalResponseRequest, origin: str
  * A caller that sends none keeps the un-pinned behavior rather than being handed a fresh identity per turn,
  * which would pin every turn to a different machine and be strictly worse than sending nothing.
  */
-function codexSessionIdentity(request: CanonicalResponseRequest): string | undefined {
+/**
+ * Account-scoped opaque reasoning origin conforming to `REASONING_ORIGIN` (`/^[a-z0-9-]+$/`).
+ * Bare adapters without an account boundary keep `"codex"` for backwards compatibility; scoped
+ * adapters emit `"codex-<16-char-sha256>"` so a resumed conversation on account B never replays
+ * account A's `reasoning_encrypted` blob and never exposes raw account or connection identifiers.
+ */
+function codexReasoningOrigin(cacheAccountKey?: string): string {
+  const scope = cacheAccountKey?.trim();
+  if (!scope) return CODEX_REASONING_ORIGIN;
+  const shortHash = createHash("sha256")
+    .update(JSON.stringify(["fleet:codex:reasoning-origin:v1", scope]))
+    .digest("hex")
+    .slice(0, 16);
+  return `${CODEX_REASONING_ORIGIN}-${shortHash}`;
+}
+
+function codexSessionIdentity(request: CanonicalResponseRequest, cacheAccountKey?: string): string | undefined {
   const userId = request.metadata?.user_id?.trim();
   if (!userId) return undefined;
-  const digest = createHash("sha256")
-    .update("fleet:codex:claude-session:")
-    .update(userId)
-    .digest("hex");
+  const accountScope = cacheAccountKey?.trim();
+  const digest = accountScope
+    ? createHash("sha256")
+      .update(JSON.stringify(["fleet:codex:claude-session:v2", accountScope, userId]))
+      .digest("hex")
+    : createHash("sha256")
+      .update("fleet:codex:claude-session:")
+      .update(userId)
+      .digest("hex");
   // UUID-shaped, as codex-rs's own `session_id` is. Deterministic, so the same conversation
   // reaches the same value across the per-request adapters a gateway constructs.
   return [
@@ -879,14 +916,14 @@ function codexSessionIdentity(request: CanonicalResponseRequest): string | undef
   ].join("-");
 }
 
-function forChatGptBackend(request: CanonicalResponseRequest): CanonicalResponseRequest {
+function forChatGptBackend(request: CanonicalResponseRequest, cacheAccountKey?: string): CanonicalResponseRequest {
   const copy: Record<string, unknown> = { ...request };
   for (const field of CHATGPT_UNSUPPORTED_FIELDS) {
     delete copy[field];
   }
   // Derived before `metadata` is dropped below: this backend rejects the field itself
   // ("Unsupported parameter"), but the caller identity inside it is what reaches the cache.
-  const sessionId = codexSessionIdentity(request);
+  const sessionId = codexSessionIdentity(request, cacheAccountKey);
   if (sessionId !== undefined) {
     copy.prompt_cache_key = sessionId;
   }
@@ -917,15 +954,20 @@ function parseOpenAIEventStream(
   body: ReadableStream<Uint8Array> | null,
   options: ReadOptions & { onClose: () => void },
   decoding: ArgumentDecoding,
+  reasoningOrigin = CODEX_REASONING_ORIGIN,
 ): AsyncGenerator<CanonicalResponseEvent> {
   return parseUpstreamSseStream(
     body,
     { ...options, missingBodyMessage: "OpenAI streaming response had no body" },
-    (frame) => parseEventFrame(frame, decoding),
+    (frame) => parseEventFrame(frame, decoding, reasoningOrigin),
   );
 }
 
-function parseEventFrame(frame: string, decoding: ArgumentDecoding): CanonicalResponseEvent | undefined {
+function parseEventFrame(
+  frame: string,
+  decoding: ArgumentDecoding,
+  reasoningOrigin: string,
+): CanonicalResponseEvent | undefined {
   const { event: eventName, data } = parseSseFrameFields(frame);
   if (data.length === 0 || data === "[DONE]") {
     return undefined;
@@ -944,10 +986,14 @@ function parseEventFrame(frame: string, decoding: ArgumentDecoding): CanonicalRe
   if (isRecord(parsed) && typeof parsed.type !== "string" && eventName !== undefined) {
     parsed = { ...parsed, type: eventName };
   }
-  return canonicalEvent(parsed, decoding);
+  return canonicalEvent(parsed, decoding, reasoningOrigin);
 }
 
-function canonicalEvent(value: unknown, decoding: ArgumentDecoding): CanonicalResponseEvent | undefined {
+function canonicalEvent(
+  value: unknown,
+  decoding: ArgumentDecoding,
+  reasoningOrigin: string,
+): CanonicalResponseEvent | undefined {
   if (!isRecord(value) || typeof value.type !== "string") {
     throw new UpstreamProtocolError("OpenAI SSE event was not an object with a type");
   }
@@ -997,7 +1043,7 @@ function canonicalEvent(value: unknown, decoding: ArgumentDecoding): CanonicalRe
       };
     case "response.output_item.added":
     case "response.output_item.done": {
-      const item = outputItem(value.item, decoding);
+      const item = outputItem(value.item, decoding, reasoningOrigin);
       if (item === undefined) {
         return undefined;
       }
@@ -1472,7 +1518,11 @@ function spellsNullArgument(schema: unknown): boolean {
     isRecord(branch) && Array.isArray(branch.enum) && branch.enum.length === 1 && branch.enum[0] === NULL_ARGUMENT);
 }
 
-function outputItem(value: unknown, decoding: ArgumentDecoding): CanonicalOutputItem | undefined {
+function outputItem(
+  value: unknown,
+  decoding: ArgumentDecoding,
+  reasoningOrigin: string,
+): CanonicalOutputItem | undefined {
   const item = record(value, "item");
   if (item.type === "message") {
     return {
@@ -1508,7 +1558,7 @@ function outputItem(value: unknown, decoding: ArgumentDecoding): CanonicalOutput
       id: typeof item.id === "string" ? item.id : "",
       type: "reasoning",
       encrypted_content: item.encrypted_content,
-      origin: CODEX_REASONING_ORIGIN,
+      origin: reasoningOrigin,
     };
   }
   if (item.type === "web_search_call") {

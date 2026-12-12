@@ -18,6 +18,7 @@ import { getViewModeSnapshot } from "../../../core/client/src/integration/view-m
 import { openSettingsSurface, closeSettingsModal } from "../../settings/client/settings-door.js";
 import { pluginSettingsSectionId } from "../../settings/client/settings-entry.js";
 import { QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID } from "./section-id.js";
+import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
@@ -398,8 +399,18 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   const placementClass = inCapsule ? " quota-toolbar-summary--capsule" : inRail ? " quota-toolbar-summary--rail" : "";
   const { toolbarProviders: shown, providerOrder, loaded } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const snapshot = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
-  const [open, setOpen] = useState(false);
-  const [spotlightProvider, setSpotlightProvider] = useState<ProviderId | null>(null);
+  const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
+  const [active, setActive] = useState<{ id: string; anchor: HTMLButtonElement; value: ProviderId | null } | null>(null);
+  const open = active !== null;
+  const { present, surfaceRef } = useAnchoredPopover({
+    active: inRail && loaded && api !== null ? active : null,
+    side: "right",
+    onSuperseded: () => setActive(null),
+  });
+  const popup = inRail ? present : active;
+  useLayoutEffect(() => {
+    if (inRail && (!loaded || !api)) setActive(null);
+  }, [inRail, loaded, api]);
   const [hoveredId, setHoveredId] = useState<ProviderId | null>(null);
   const [cardState, setCardState] = useState<{
     readonly providerId: ProviderId;
@@ -410,7 +421,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
 
   const summaryRef = useRef<HTMLElement | null>(null);
   const ringRefs = useRef(new Map<ProviderId, HTMLButtonElement>());
-  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
   const showTimerRef = useRef<number | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const hiddenAtRef = useRef(0);
@@ -693,17 +703,11 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   // 저장된 선호는 그대로 두고, 지원하는 공급자만 표시한다.
   const glyphOnly = shown.length === 0;
 
-  const togglePopoverFor = (providerId: ProviderId | null, trigger: HTMLButtonElement | null) => {
+  const togglePopoverFor = (providerId: ProviderId | null, trigger: HTMLButtonElement) => {
     hideHover(true);
-    lastTriggerRef.current = trigger;
-    setOpen((wasOpen) => {
-      if (wasOpen) {
-        setSpotlightProvider(null);
-        return false;
-      }
-      setSpotlightProvider(providerId);
-      return true;
-    });
+    if (inRail && !api) return;
+    // 모든 링은 한 창을 토글한다. 다른 링으로 닫아도 처음 연 링이 접힘의 기준이다.
+    setActive((current) => current ? null : { id: providerId ?? "summary", anchor: trigger, value: providerId });
   };
 
   const beginRailDrag = (event: ReactPointerEvent<HTMLButtonElement>, sourceId: ProviderId) => {
@@ -1007,7 +1011,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           ) : null}
         </div>
       )}
-      {!open && cardState !== null && activeHoverReading !== null ? (
+      {!popup && cardState !== null && activeHoverReading !== null ? (
         <QuotaHoverCard
           id={hoverCardId}
           anchor={cardState.anchor}
@@ -1021,24 +1025,24 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           side={inRail}
         />
       ) : null}
-      {open ? (
+      {popup && api ? (
         <QuotaPopover
+          api={api}
           id={popoverId}
           anchorRef={summaryRef}
           placementAnchorRef={popoverAnchorRef}
           inCapsule={inCapsule}
-          inRail={inRail}
+          railRef={inRail ? surfaceRef : null}
+          open={open}
           locale={locale}
           mobile={mobile}
-          spotlightProvider={spotlightProvider}
+          spotlightProvider={popup.value}
           onClose={(restoreFocus) => {
-            setOpen(false);
-            setSpotlightProvider(null);
-            const trigger = lastTriggerRef.current;
-            lastTriggerRef.current = null;
+            setActive(null);
             if (restoreFocus) {
-              const target = trigger?.isConnected ? trigger : summaryRef.current;
-              target?.focus();
+              const target = popup.anchor.isConnected ? popup.anchor : summaryRef.current?.querySelector("button") ?? summaryRef.current;
+              if (inRail) target?.focus({ preventScroll: true });
+              else target?.focus();
             }
           }}
         />
@@ -1315,7 +1319,8 @@ function placeRailPopover(
 ): PopoverPlacement {
   const width = Math.max(0, Math.min(POPOVER_WIDTH, anchor.left - POPOVER_GAP * 2 - VIEWPORT_MARGIN));
   const left = Math.max(VIEWPORT_MARGIN, anchor.left - POPOVER_GAP * 2 - width);
-  const edge = Math.max(VIEWPORT_MARGIN, Math.min(anchor.bottom, viewport.height - VIEWPORT_MARGIN));
+  // 레일을 위로 스크롤해도 머리·본문·바닥에 접근할 높이는 남긴다.
+  const edge = Math.min(viewport.height - VIEWPORT_MARGIN, Math.max(anchor.bottom, VIEWPORT_MARGIN + 360));
   return { left, width, maxHeight: Math.max(0, Math.min(POPOVER_MAX_HEIGHT, edge - VIEWPORT_MARGIN)), bottom: viewport.height - edge };
 }
 
@@ -1331,21 +1336,24 @@ function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readon
  * 자리는 호스트가 준 요약 줄의 화면 좌표로 잡고, 창 크기나 닻 상자가 바뀌면 다시 잡는다.
  * Console 어디든(팝업과 요약 자신은 빼고) 누르면 닫히고, Esc로 닫으면 포커스가 버튼으로 돌아간다.
  */
-function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = false, locale, mobile, spotlightProvider, onClose }: {
+function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, mobile, spotlightProvider, onClose }: {
+  readonly api: NonNullable<ReturnType<typeof getQuotaApi>>;
   readonly id: string;
   readonly anchorRef: RefObject<HTMLElement | null>;
   readonly placementAnchorRef: RefObject<HTMLElement | null>;
   readonly inCapsule: boolean;
   /** 레일 자리 — 레일 링 열의 왼쪽으로, 열 아래 끝에 맞춰 위로 연다. */
-  readonly inRail?: boolean;
+  readonly railRef: RefObject<HTMLDivElement | null> | null;
+  readonly open: boolean;
   readonly locale: ConsoleLocale;
   readonly mobile: boolean;
   readonly spotlightProvider: ProviderId | null;
   readonly onClose: (restoreFocus: boolean) => void;
 }) {
-  const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
   const layerId = usePopupLayerId();
-  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = railRef ?? localRef;
+  const inRail = railRef !== null;
   const computePlacement = (anchor: HTMLElement, win: Window): { readonly key: string; readonly placement: PopoverPlacement } => {
     const rect = measurePopoverAnchor(anchor, inCapsule);
     const area = getConsoleAreaRect(win);
@@ -1392,15 +1400,15 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = f
     };
     track();
     return () => win.cancelAnimationFrame(frame);
-  }, [anchorRef, placementAnchorRef, inCapsule, inRail]);
+  }, [anchorRef, placementAnchorRef, inCapsule, inRail, popoverRef]);
 
   const placed = placement !== null;
   useEffect(() => {
-    if (placed) popoverRef.current?.focus({ preventScroll: true });
-  }, [placed]);
+    if (placed && open) popoverRef.current?.focus({ preventScroll: true });
+  }, [placed, open, popoverRef]);
 
   usePopupDismiss({
-    open: api !== null,
+    open,
     layerId,
     surfaceRef: popoverRef,
     anchorRefs: [anchorRef],
@@ -1412,15 +1420,26 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = f
     const win = getOwnerWindow(popoverRef.current) ?? window;
     closeRef.current(false);
     openProviderConnections(win);
-  }, []);
+  }, [popoverRef]);
 
-  if (api === null) return null;
+  const panel = (
+    <QuotaPanel
+      api={api}
+      locale={locale}
+      labelId={labelId}
+      mobile={mobile}
+      spotlightProvider={spotlightProvider}
+      onOpenProviderModels={openProviderModels}
+    />
+  );
   return (
-    <PopupPortal open layerId={layerId} mode="modal">
+    <PopupPortal open layerId={layerId} mode={open ? "modal" : "passive"}>
       <div
         ref={popoverRef}
         id={id}
-        className={`quota-popover${placement?.bottom !== undefined ? " quota-popover--above" : ""}`}
+        className={`quota-popover${inRail ? " anchored-popover" : placement?.bottom !== undefined ? " quota-popover--above" : ""}`}
+        inert={!open}
+        aria-hidden={!open || undefined}
         role="dialog"
         aria-labelledby={labelId}
         tabIndex={-1}
@@ -1433,14 +1452,11 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = f
             ...(placement.top !== undefined ? { top: placement.top } : { bottom: placement.bottom }),
           }}
       >
-        <QuotaPanel
-          api={api}
-          locale={locale}
-          labelId={labelId}
-          mobile={mobile}
-          spotlightProvider={spotlightProvider}
-          onOpenProviderModels={openProviderModels}
-        />
+        {inRail ? (
+          <div className="anchored-popover-window">
+            <div className="anchored-popover-content">{panel}</div>
+          </div>
+        ) : panel}
       </div>
     </PopupPortal>
   );

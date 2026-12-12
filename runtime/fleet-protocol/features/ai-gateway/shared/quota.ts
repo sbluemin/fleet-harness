@@ -8,6 +8,9 @@ export type QuotaWindowPressure = "ok" | "elevated" | "critical";
  */
 export const QUOTA_PACE_ELEVATED = 1.1;
 
+/** The host's polling cadence is also the basis for routing freshness. */
+export const ANTIGRAVITY_POLL_INTERVAL_MS = 15 * 60_000;
+
 export interface QuotaWindowRisk {
   /** Normalized reset-length class; window ids like `cycle` do not name one. */
   readonly cadence?: QuotaCadence;
@@ -186,7 +189,27 @@ export interface ProviderDto {
   readonly message?: string;
 }
 
+/** Console-local handles only. Display labels are optional and never identify a subscription for routing. */
+export interface CodexAccountView {
+  readonly id: string;
+  readonly primary: boolean;
+  readonly shortTag: string;
+  readonly email?: string;
+  readonly workspace?: string;
+}
+
+export interface CodexAccountsDto {
+  readonly revision: number;
+  /** Orders quota responses within the same roster revision, including background refreshes. */
+  readonly snapshotSeq?: number;
+  /** No implicit fallback after disconnecting the selected account. */
+  readonly selectedId: string | null;
+  readonly rows: readonly (CodexAccountView & { readonly quota: ProviderDto; readonly refreshing?: boolean })[];
+}
+
 export interface QuotaSummaryDto {
+  /** Absent on older hosts. providers.codex remains the selected account, never a sum. */
+  readonly codexAccounts?: CodexAccountsDto;
   readonly providers: {
     /**
      * Anthropic API 키(크레딧) — 플릿이 응답 usage로 센 누적 지출과 마지막 거절 사유를 싣는다.
@@ -195,7 +218,7 @@ export interface QuotaSummaryDto {
     readonly anthropic: ProviderDto;
     /**
      * Antigravity CLI 사용량. Console 호스트가 실행 중 15분마다 자동으로, 그리고 수동 새로고침
-     * (`POST /api/v1/quota/antigravity/refresh`)으로 갱신한다. Gateway 조회·라우팅 대상이 아니다.
+     * (`POST /api/v1/quota/antigravity/refresh`)으로 갱신한다. 라우팅은 호스트의 관측을 읽기만 한다.
      */
     readonly antigravity?: ProviderDto;
     readonly claude: ProviderDto;

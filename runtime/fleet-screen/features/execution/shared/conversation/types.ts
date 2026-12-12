@@ -100,6 +100,13 @@ export interface ConversationConsultReply {
   readonly noAdvice?: true;
 }
 
+/** 감시자 응답이 명시적으로 보고하는 목표 목록 — 있으면 왼쪽 사령관 응답 첫 줄에 목표 문양과 이름을 세운다. */
+export interface ConversationMessageReport {
+  readonly blockId: string;
+  readonly objectives: readonly { readonly id: string; readonly title: string }[];
+  readonly receivedAt?: number;
+}
+
 type EntryCoordinate = { readonly id: string; readonly at: number | null };
 export type GroupTimelineEntry = EntryCoordinate & (
   /**
@@ -108,8 +115,9 @@ export type GroupTimelineEntry = EntryCoordinate & (
    * `pending` — 받는 쪽이 아직 이 말을 집어가지 않았다. 접수 직후의 표시이고, 처리가 시작되거나 취소되면 걷힌다.
    * `turn` — 그 말을 한 발화자 원장의 턴 좌표. 같은 값이면 한 턴(지시 하나에 대한 응답)이다. 턴 접기가 읽고, 없으면 그 말은 접지 않는다.
    * `references` — 사람이 문면 속 자리에 둔 참조(`./references.ts`). 평문 말풍선만 그 자리에 토큰을 세운다.
+   * `report` — 사령관이 명시적으로 보고하는 목표 목록. 왼쪽 사령관 응답 첫 줄에만 문양과 이름을 세운다.
    */
-  | { readonly kind: "message"; readonly objectiveId: string; readonly speaker: ConversationSpeaker; readonly text: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly ({ readonly id: string } | { readonly preview: { readonly id: string; readonly url: string } } | { readonly lapsed: true } | { readonly reference: string } | { readonly quote: ComposerQuote })[]; readonly streaming: boolean; readonly recipient?: ConversationSpeaker; readonly copied?: boolean; readonly via?: ConversationMessageVia; readonly undelivered?: true; readonly deliveryNote?: string; readonly pending?: true; readonly turn?: string }
+  | { readonly kind: "message"; readonly objectiveId: string; readonly speaker: ConversationSpeaker; readonly text: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly ({ readonly id: string } | { readonly preview: { readonly id: string; readonly url: string } } | { readonly lapsed: true } | { readonly reference: string } | { readonly quote: ComposerQuote })[]; readonly streaming: boolean; readonly recipient?: ConversationSpeaker; readonly copied?: boolean; readonly via?: ConversationMessageVia; readonly undelivered?: true; readonly deliveryNote?: string; readonly pending?: true; readonly turn?: string; readonly report?: ConversationMessageReport }
   /**
    * 사람·사령관의 말 없이 플러그인이 혼자 보낸 지시(구성원 실패·미보고 알림 등). 발화자가 아니라 출처이므로 말풍선이 아닌
    * 가운데 줄로 선다. `pluginId` 는 출처 이름·표식을 고르는 열쇠일 뿐 화면에 그대로 쓰지 않는다.
@@ -182,7 +190,7 @@ export interface GroupConversationActions {
    * `attachmentIds` 는 사람이 입력창에 올린 이미지(실행 기능의 런치 첨부 id)다. 지휘관 또는 구성원 한 명에게만 실린다 —
    * id 하나는 한 세션에만 묶이므로 「모두」·사령관 받는 이에는 입력창이 싣지 않는다.
    */
-  readonly send: (target: GroupMessageTarget, text: string, attachmentIds?: readonly string[]) => Promise<GroupWriteResult>;
+  readonly send: (target: GroupMessageTarget, text: string, attachmentIds?: readonly string[], clientSendId?: string) => Promise<GroupWriteResult>;
   readonly stopAll: () => Promise<GroupWriteResult>;
   /** 보드 동작 — 입력창 위 제안 줄. 보드가 없는 대화(목표가 아닌 채팅)에는 없다. */
   readonly board?: GroupBoardActions;

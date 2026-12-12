@@ -1,3 +1,5 @@
+import path from "node:path";
+import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { startAiGateway } from "../../../features/ai-gateway/host/start.js";
 
 import type { ConsoleRuntimeContext } from "../../../features/execution/host/context.js";
@@ -9,7 +11,7 @@ import { registerExperimentRoutes } from "../../../features/execution/host/agent
 import { registerAgentRoutes } from "../../../features/execution/host/agent/routes.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "../../../features/execution/host/agent/agent-cli-paths.js";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
-import { antigravityRuntimeHost, locateAgy, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
+import { antigravityRuntimeHost, locateAgy, openAgentRuntime, runtimeOfModel } from "../../../features/execution/host/agent/runtime-port.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
 import { createAgentChatTransport } from "../../../features/execution/host/agent/chat-transport.js";
 import { registerTerminalSettingsRoutes } from "../../../features/settings/host/execution-settings-routes.js";
@@ -21,7 +23,10 @@ const OBJECTIVE_DELETED_EVENT_CHANNEL = "objective:deleted";
 export async function startConsoleExecution(
   ctx: ConsoleRuntimeContext,
   organize: import("../../../features/execution/host/agent/routes.js").AgentOrganizeActions,
-  quotaStorage: import("../../../features/quota/host/storage.js").QuotaSettingsHost,
+  quota: {
+    readonly storage: import("../../../features/quota/host/storage.js").QuotaSettingsHost;
+    readonly readAntigravityQuota: () => ProviderDto;
+  },
   commodoreLaunch: {
     readonly commodoreSystemPrompts: CommodoreSystemPromptService;
     readonly commodorePluginDirs?: (commodoreId: string) => readonly string[];
@@ -52,9 +57,20 @@ export async function startConsoleExecution(
     probes.set(home, probe);
     return probe;
   };
-  const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels } = startAiGateway({
+  const { store: aiGatewayStore, wireLog, ensureClaudeNativeModels, onClaudeNativeModelsChanged, readProviderStatuses, subscribeProviderStatus, readEnabledModels, codexTurns } = startAiGateway({
     ...ctx,
-    host: { ...ctx.host, storage: quotaStorage },
+    host: { ...ctx.host, storage: quota.storage },
+    readAntigravityQuota: quota.readAntigravityQuota,
+    // 판단은 도구 없는 별도 대화다. agy의 로그인 환경은 유지하되 대화 기록은 목표별 임시 폴더에 둔다.
+    openAntigravity: (request) => {
+      if (runtimeOfModel(request.model) !== "antigravity") throw new Error("Invalid Antigravity judge");
+      return openAgentRuntime("", {
+        runtimes: { antigravity: { ...agy, geminiDir: path.join(request.cwd, "gemini") } },
+      }, {
+        ...request, resident: false, isolateTools: true, builtins: [], inputs: {},
+        continuation: "conversation", settlement: "result-required",
+      });
+    },
     // Claude alias의 버전은 런치가 쓰는 바로 그 실행 파일에게 묻는다.
     resolveClaudeExecutable,
   });
@@ -102,6 +118,7 @@ export async function startConsoleExecution(
       routePath: aiGatewayRoutePath,
       origin: () => ctx.host.server.origin(),
     },
+    codexTurns,
     // 턴이 멈추면(정상·중단 모두) 에이전트 사용 표식을 내린다. Computer Use 는 기기 소유도 함께 놓는다 — 표식만
     // 내리고 잡고 있으면 공유 화면이 조용히 살아 있는 셈이다. 세 호출 모두 멱등이라 겹쳐 불려도 된다.
     // 자식 세션은 루트의 사용 컨텍스트를 함께 쓴다 — 한 참가자의 턴 종료는 그 참가자의 호출·세션만 닫고, 브라우저 표식·기기는
@@ -131,6 +148,8 @@ export async function startConsoleExecution(
     readProviderStatuses,
     /** Gateway `enabled-models` 본문. 사령관·지휘관의 `fleet-ai-gateway` 도구가 읽는다. */
     readGatewayEnabledModels: readEnabledModels,
+    /** 논리 턴 단위 Codex 계정 고정기. 사령관 상주·격리 에이전트 호스트가 채팅과 같은 바인더를 공유한다. */
+    codexTurns,
     /** 첨부 보관소의 지난 실행 잔재 회수. 부트스트랩이 runtime lock을 쓴 직후에만 부른다. */
     reclaimAttachmentLeftovers: agent.reclaimAttachmentLeftovers,
     actions: agent.actions,

@@ -1,3 +1,4 @@
+import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaSettingsHost } from "../../quota/host/storage.js";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
@@ -16,6 +17,7 @@ import {
   createAnthropicSpendLedger,
   createGeminiSpendLedger,
   createCodexOAuth,
+  createCodexTurnBinder,
   createClaudeCliLogin,
   createAiGatewayQuotaCollectors,
   parseGatewayQuotaSnapshot,
@@ -60,12 +62,10 @@ interface GatewayStartContext {
   readonly resolveClaudeExecutable?: () => Promise<string | undefined>;
   /** Console's owned-process port. The Claude CLI queried for supported models must be a child the Console's deadline ends. */
   readonly spawnAgentProcess: ClaudeProcessSpawner;
-  /**
-   * 위임 실행의 의도를 담아 두는 장부. 호출 전 판정(execution host)이 쓰고 이 게이트웨이가 읽는다.
-   * 생략하면 가상 모델 id 요청은 구성 오류로 거절된다 — 선언 없이 기본 배정을 지어내지 않는다.
-   */
+  readonly readAntigravityQuota: () => ProviderDto;
+  readonly openAntigravity: OpenAntigravityJudge;
 }
-import { chooseRoutingModels, parseRoutingAssignRequest, releaseAllRoutingSessions, releaseRoutingSession, routingObjectiveId } from "./routing-model.js";
+import { chooseRoutingModels, parseRoutingAssignRequest, releaseAllRoutingSessions, releaseRoutingSession, routingAssignmentSignal, routingObjectiveId, type OpenAntigravityJudge } from "./routing-model.js";
 import { registerAiGatewayRoutes } from "./routes.js";
 import { registerTerminalModelAuthRoutes } from "./model-auth-routes.js";
 import { registerConsoleOAuthRoutes } from "./oauth-routes.js";
@@ -158,7 +158,11 @@ export function startAiGateway(ctx: GatewayStartContext) {
       && (settings as Record<string, unknown>)[`${provider}Connected`] === true;
   };
   // 추론과 quota가 같은 인스턴스를 써야 갱신이 한 번으로 묶인다.
-  const codex = createCodexOAuth({ authService, cliCredentials: defaultCredentialDeps, onQuota: (value) => quota.record("codex", value) });
+  const codex = createCodexOAuth({
+    authService,
+    cliCredentials: defaultCredentialDeps,
+    onAccountsChanged: () => { void quota.syncCodexAccounts(true); },
+  });
   ctx.host.lifecycle.registerCleanup(() => codex.dispose());
   registerConsoleOAuthRoutes(ctx, "codex", "Codex", codex);
   // Claude는 CLI가 로그인을 소유한다 — `claude auth login`을 사용자 기본 환경에서 돌릴 뿐 Console이 자격을 쓰지 않는다.
@@ -280,11 +284,19 @@ export function startAiGateway(ctx: GatewayStartContext) {
     // 계약이라 force와 함께 오면 무시한다. `revalidating`은 이 응답에만 실린다 — 호출자가 HTTP 너머라
     // 캐시에서 나온 값인지 알 길이 이것뿐이고, 공유 DTO는 넓히지 않는다. 진행 중인 갱신에는 다음
     // 일반 요청이 single-flight로 합류한다.
+    // 표시 정보는 계정 행을 요청한 화면에만 싣는다. CLI·배정은 단일 선택값만 본다.
+    const showAccounts = url.searchParams.get("codexAccounts") === "1";
+    const view = (value: Awaited<ReturnType<typeof quota.getSummary>>) => showAccounts ? value : { providers: value.providers };
     if (!force && provider === null && url.searchParams.get("stale") === "1") {
+      await quota.syncCodexAccounts();
       const cached = quota.readCachedSummary();
       if (cached?.expired === true) {
         void quota.getSummary().catch(() => undefined);
-        ctx.host.http.writeJson(res, 200, { ...cached.summary, revalidating: true });
+        ctx.host.http.writeJson(res, 200, { ...view(cached.summary), revalidating: true });
+        return true;
+      }
+      if (cached && showAccounts) {
+        ctx.host.http.writeJson(res, 200, cached.summary);
         return true;
       }
     }
@@ -292,13 +304,16 @@ export function startAiGateway(ctx: GatewayStartContext) {
       force,
       ...(provider === null ? {} : { forceProvider: provider as Exclude<typeof GATEWAY_PROVIDERS[number], "antigravity"> }),
     });
-    ctx.host.http.writeJson(res, 200, summary);
+    ctx.host.http.writeJson(res, 200, view(summary));
     return true;
   }, [{ method: "GET", path: "", summary: "Read or explicitly refresh the shared Gateway quota cache.", category: "Model Gateway", gate: "origin-write", transport: "http" }]);
   function currentExposure(): GatewayAssignmentExposure {
     const settings = aiGatewayStore.read();
     const selection = resolveAiGatewaySelection(settings);
-    const allowance = parseGatewayQuotaSnapshot(quota.peekSummary());
+    // 후보·판단 입력·배정 직전 재확인이 같은 캐시를 읽는다. agy 갱신은 Quota 호스트만 한다.
+    const allowance = parseGatewayQuotaSnapshot({
+      providers: { ...quota.peekSummary()?.providers, antigravity: ctx.readAntigravityQuota() },
+    });
     return {
       delegationModels: selection.delegationModels,
       ...(selection.effortExposure === undefined ? {} : { effortExposure: selection.effortExposure }),
@@ -352,21 +367,26 @@ export function startAiGateway(ctx: GatewayStartContext) {
     const controller = new AbortController();
     const abort = () => { if (!res.writableEnded) controller.abort(); };
     res.once("close", abort);
+    if (res.destroyed) controller.abort();
+    const assignmentSignal = routingAssignmentSignal(input.objectiveId, input.judge, controller.signal);
     try {
       const decisions = await decideGatewayRoutingBatch(input.items, currentExposure(), {
         choose: (question, signal) => chooseRoutingModels({
           ...question, ...(signal ? { signal } : {}), objectiveId: input.objectiveId, judge: input.judge,
+          codexTurns,
           baseUrl: `${ctx.host.server.origin()}${ctx.basePath}/ai-gateway`,
-          spawnProcess: ctx.spawnAgentProcess, readProviderStatuses,
+          spawnProcess: ctx.spawnAgentProcess, readProviderStatuses, openAntigravity: ctx.openAntigravity,
           ...(ctx.resolveClaudeExecutable ? { resolveExecutable: ctx.resolveClaudeExecutable } : {}),
         }),
         ...(input.commander ? { commanderAssignment: input.commander } : {}),
-        refreshExposure: currentExposure, signal: controller.signal,
+        refreshExposure: currentExposure, signal: assignmentSignal,
       });
-      if (!res.destroyed && !controller.signal.aborted) ctx.host.http.writeJson(res, 200, { decisions });
+      assignmentSignal.throwIfAborted();
+      if (!res.destroyed) ctx.host.http.writeJson(res, 200, { decisions });
     } catch (error) {
       if (res.destroyed || controller.signal.aborted) return true;
-      if (error instanceof NoEnabledGatewayModelsError) ctx.host.http.writeJson(res, 409, { error: "no_enabled_models" });
+      if (assignmentSignal.aborted) ctx.host.http.writeJson(res, 409, { error: "routing_session_disposed" });
+      else if (error instanceof NoEnabledGatewayModelsError) ctx.host.http.writeJson(res, 409, { error: "no_enabled_models" });
       else throw error;
     } finally { res.off("close", abort); }
     return true;
@@ -408,11 +428,17 @@ export function startAiGateway(ctx: GatewayStartContext) {
   // 대화 화면이 쿼터를 부르기 전에는 로그인 상태가 비어 메뉴가 전체 카탈로그로 열린다.
   // 자격 확인은 조회 함수가 로컬에서 끝내고, 로그인이 있을 때만 사용량 호출로 이어진다.
   void quota.getSummary().catch(() => undefined);
+  const codexTurns = createCodexTurnBinder({
+    readSelectedPin: codex.readSelectedPin,
+    readSubscription: codex.readSubscription,
+  });
+  ctx.host.lifecycle.registerCleanup(() => { codexTurns.dispose(); });
   registerAiGatewayRoutes(ctx, {
     ...(ensureClaudeNativeModels ? { ensureClaudeNativeModels } : {}),
     readAiGatewaySettings: aiGatewayStore.read,
     readProviderStatuses,
     readAuth: codex.readSubscription,
+    resolveCodexAuth: codexTurns.resolveAuth,
     readGeminiApiKey: () => authService.getApiKey(GEMINI_AUTH_PROVIDER_ID),
     readAnthropicApiKey: () => authService.getApiKey(ANTHROPIC_AUTH_PROVIDER_ID),
     // Anthropic 턴이 끝나거나 크레딧·한도로 거절될 때, 그리고 응답 헤더를 볼 때마다 부르는 지출 원장.
@@ -429,6 +455,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
     subscribeProviderStatus,
     readCandidates,
     readEnabledModels,
+    codexTurns,
   };
 }
 

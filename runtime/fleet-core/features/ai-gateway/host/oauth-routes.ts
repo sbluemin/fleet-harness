@@ -1,6 +1,7 @@
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { LoginStart, LoginStatus } from "@fleet-console/ai-gateway";
+import { parseCodexMutation, type CodexLoginIntent } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 
@@ -18,11 +19,13 @@ export type ConsoleOAuthProvider = "codex" | "claude";
 
 /** 공급자 로그인 모듈이 라우트에 내주는 면. 자격·device code는 이 면을 넘지 않는다. */
 export interface ConsoleOAuthRoutesTarget {
-  start(): Promise<LoginStart>;
+  start(intent?: CodexLoginIntent): Promise<LoginStart>;
+  select?(id: string): Promise<void>;
+  discoverLocal?(): Promise<void>;
   status(loginId: string): LoginStatus | undefined;
   cancel(loginId: string): LoginStatus | undefined;
   /** 없는 공급자는 로그아웃 라우트도 없다. Claude는 터미널 로그인까지 끊기므로 두지 않는다. */
-  logout?(): Promise<void>;
+  logout?(id?: string): Promise<void>;
   /**
    * 사람이 다른 기기에서 받은 코드를 진행 중인 로그인에 전한다. 코드가 없는 공급자는 이 라우트가 없다.
    * 코드는 응답·오류·로그에 싣지 않는다.
@@ -38,10 +41,15 @@ export function registerConsoleOAuthRoutes(
   oauth: ConsoleOAuthRoutesTarget,
 ): void {
   const mount = `ai-gateway/oauth/${provider}`;
+  const accounts = provider === "codex" && oauth.select && oauth.discoverLocal;
+  const accountRoutes: ApiCatalogEntry[] = accounts ? [
+    { method: "POST", path: "/select", summary: "Select the ChatGPT account for new turns.", category: "Model Gateway", gate: "origin-write", transport: "http" },
+    { method: "POST", path: "/discover-local", summary: "Find a local sign-in for the primary ChatGPT account.", category: "Model Gateway", gate: "origin-write", transport: "http" },
+  ] : [];
   ctx.registerRouter(mount, async ({ req, res, pathname }) => {
     const route = pathname.slice(`${ctx.basePath}/${mount}`.length);
     const routes = ["/start", "/status", "/cancel", ...(oauth.logout ? ["/logout"] : []), ...(oauth.paste ? ["/paste"] : [])];
-    if (!routes.includes(route)) return false;
+    if (!routes.includes(route) && !accountRoutes.some((entry) => entry.path === route)) return false;
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
     if (req.method !== (route === "/status" ? "GET" : "POST")) { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (route === "/status") {
@@ -73,16 +81,35 @@ export function registerConsoleOAuthRoutes(
       ctx.host.http.writeJson(res, status ? 200 : 404, status ?? { error: "login_not_found" });
       return true;
     }
-    if (fields.length !== 0) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
+    const mutation = accounts ? parseCodexMutation(route.slice(1), body as Record<string, unknown>) : null;
+    if (accounts ? !mutation : fields.length !== 0) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     try {
-      if (route === "/start") ctx.host.http.writeJson(res, 200, await oauth.start());
-      else { await oauth.logout!(); ctx.host.http.writeJson(res, 200, { signedIn: false }); }
-    } catch {
+      if (route === "/start") {
+        const intent = mutation?.action === "start" ? mutation.intent : undefined;
+        ctx.host.http.writeJson(res, 200, intent ? await oauth.start(intent) : await oauth.start());
+      } else if (mutation?.action === "select") {
+        await oauth.select!(mutation.id);
+        ctx.host.http.writeJson(res, 200, { selected: true });
+      } else if (mutation?.action === "discover-local") {
+        await oauth.discoverLocal!();
+        ctx.host.http.writeJson(res, 200, { connected: true });
+      } else {
+        if (mutation?.action === "logout" && mutation.id) await oauth.logout!(mutation.id);
+        else await oauth.logout!();
+        ctx.host.http.writeJson(res, 200, { signedIn: false });
+      }
+    } catch (error) {
+      if (accounts && error instanceof Error && ["account_conflict", "duplicate_account", "account_not_found", "local_not_found", "account_mismatch"].includes(error.message)) {
+        ctx.host.http.writeJson(res, 409, { error: error.message });
+        return true;
+      }
       // 공급자의 원문·토큰·저장소 경로를 일반 오류 응답에 싣지 않는다.
-      ctx.host.http.writeJson(res, 502, { error: route === "/start" ? "login_start_failed" : "logout_failed" });
+      const failure = route === "/start" ? "login_start_failed" : route === "/logout" ? "logout_failed" : "account_update_failed";
+      ctx.host.http.writeJson(res, 502, { error: failure });
     }
     return true;
   }, [
+    ...accountRoutes,
     { method: "POST", path: "/start", summary: `Start ${label} sign-in.`, category: "Model Gateway", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/status", summary: `Read ${label} sign-in progress.`, category: "Model Gateway", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/cancel", summary: `Cancel ${label} sign-in.`, category: "Model Gateway", gate: "origin-write", transport: "http" },

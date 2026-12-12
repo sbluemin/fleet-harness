@@ -92,7 +92,7 @@ export interface TaskforceStore {
   pending(taskforceId: string, commodoreId: string): readonly TaskforceLedgerEntry[];
   create(input: TaskforceCreateInput): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry };
   /** 사람·사령관의 말 — 원장에 덧붙이고 성원에게 알린다. */
-  append(taskforceId: string, input: TaskforceAppendInput): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry };
+  append(taskforceId: string, input: TaskforceAppendInput, clientSendId?: string): { readonly state: TaskforceState; readonly entry: TaskforceLedgerEntry };
   /** 판단 턴이 성공한 뒤 부른다 — 읽은 위치를 전진시킨다. */
   advanceReadSeq(taskforceId: string, commodoreId: string, through: number): TaskforceState;
   update(taskforceId: string, input: { readonly name?: string; readonly topic?: string; readonly chainLimit?: TaskforceChainLimit }): TaskforceState;
@@ -287,7 +287,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
    * 원장 append — seq를 찍어 덧붙이고 lastSeq·chain을 전진시킨 뒤
    * 원장 사건과 상태 사건(`ledger`)을 순서대로 낸다.
    */
-  const appendEntry = (taskforceId: string, input: TaskforceAppendInput): { state: TaskforceState; entry: TaskforceLedgerEntry } => {
+  const appendEntry = (taskforceId: string, input: TaskforceAppendInput, clientSendId?: string): { state: TaskforceState; entry: TaskforceLedgerEntry } => {
     const current = load(taskforceId);
     if (input.speaker.kind === "commodore" && !current.members.includes(input.speaker.commodoreId)) throw new TaskforceStoreError("invalid_request");
     if ((input.images ?? []).reduce((bytes, image) => bytes + image.size, 0) > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) throw new TaskforceStoreError("invalid_request");
@@ -321,7 +321,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     writeFileAtomic(stateFile(taskforceId), JSON.stringify(validated));
     states.set(taskforceId, validated);
     lastSeqs.set(taskforceId, validated.lastSeq);
-    broadcast({ op: "taskforce-ledger", taskforceId, entry: parsed.data });
+    broadcast({ op: "taskforce-ledger", taskforceId, entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
     broadcast({ op: "taskforce-state", taskforceId, state: validated, change: "ledger" });
     return { state: validated, entry: parsed.data };
   };
@@ -414,7 +414,7 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
       // 만드는 말(주제)이 곧 `created` 항목이다 — 모든 성원이 판단 대상이다.
       return { state: load(id), entry: appendSystem(id, "created", topic).entry };
     },
-    append: (taskforceId, input) => appendEntry(taskforceId, input),
+    append: appendEntry,
     advanceReadSeq(taskforceId, commodoreId, through) {
       const current = load(taskforceId);
       const next = Math.max(current.readSeq[commodoreId] ?? 0, Math.min(Math.floor(through), current.lastSeq));

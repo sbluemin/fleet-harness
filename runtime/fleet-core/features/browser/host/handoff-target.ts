@@ -1,0 +1,56 @@
+import type { CdpClient } from "./cdp.js";
+import { HANDOFF_FIELD_FUNCTION } from "./handoff-field.js";
+
+export type TargetChange = "changed" | "unchanged" | "unknown";
+export interface HandoffTarget {
+  label: string;
+  compare(): Promise<TargetChange>;
+  release(): void;
+}
+
+// 선택값은 페이지의 격리된 실행 문맥 안에서만 비교한다. 호스트로 꺼내는 것은 라벨과 판정뿐이다.
+export async function prepareHandoffTarget(client: CdpClient, sessionId: string, frameId: string, backendNodeId: number, current: () => boolean): Promise<HandoffTarget | null> {
+  const objectGroup = `handoff-${crypto.randomUUID()}`;
+  const release = () => { void client.send("Runtime.releaseObjectGroup", { objectGroup }, sessionId).catch(() => {}); };
+  try {
+    const { executionContextId } = await client.send<{ executionContextId: number }>("Page.createIsolatedWorld", { frameId, worldName: "fleet-handoff" }, sessionId);
+    if (!executionContextId || !current()) return null;
+    const { object } = await client.send<{ object: { objectId: string } }>("DOM.resolveNode", { backendNodeId, executionContextId, objectGroup }, sessionId);
+    if (object.objectId && current()) {
+      const { result } = await client.send<{ result: { objectId?: string } }>("Runtime.callFunctionOn", {
+        objectId: object.objectId, objectGroup,
+        functionDeclaration: `function(){
+          const read = (${HANDOFF_FIELD_FUNCTION}).bind(this);
+          const before = read(true);
+          if (!before) return null;
+          return { label: before.label, compare(){
+            const after = read(false);
+            if (!after || before.label !== after.label) return 'unknown';
+            return before.state === after.state ? 'unchanged' : 'changed';
+          }};
+        }`,
+      }, sessionId);
+      if (result.objectId && current()) {
+        const read = async (functionDeclaration: string) => {
+          const response = await client.send<{ result: { value?: unknown }; exceptionDetails?: unknown }>("Runtime.callFunctionOn", {
+            objectId: result.objectId, functionDeclaration, returnByValue: true,
+          }, sessionId);
+          return response.exceptionDetails ? undefined : response.result.value;
+        };
+        const label = await read("function(){ return this.label; }");
+        if (typeof label === "string" && label && current()) return {
+          label, release,
+          async compare() {
+            try {
+              const change = await read("function(){ return this.compare(); }");
+              return change === "changed" || change === "unchanged" ? change : "unknown";
+            } catch { return "unknown"; }
+            finally { release(); }
+          },
+        };
+      }
+    }
+  } catch { /* 참조가 사라져도 원래 부탁은 전달한다. */ }
+  release();
+  return null;
+}

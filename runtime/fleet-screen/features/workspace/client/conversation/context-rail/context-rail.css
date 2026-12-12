@@ -414,13 +414,26 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   position: absolute;
   z-index: 6;
   right: calc(100% + 10px + var(--context-rail-pad));
+  display: flex;
+  flex-direction: column;
+  width: min(300px, calc(100 * var(--console-vw) - 120px));
+  pointer-events: auto;
+}
+.context-rail-fly.is-inline {
   display: grid;
   gap: var(--space-2);
-  width: min(300px, calc(100 * var(--console-vw) - 120px));
   overflow-y: auto;
   border-radius: var(--popover-radius);
   box-shadow: var(--popover-surface-shadow);
-  pointer-events: auto;
+}
+.context-rail-fly .anchored-popover-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.context-rail-fly.anchored-popover .context-rail-card {
+  background: none;
+  border: 0;
 }
 
 /* 보조 엣지 칩(신경망·목표·루틴·브라우저 등) — 컨텍스트 링 칩(58px)과 같은 폭·재질·활성 시그니처로 쌓인다. */
@@ -561,11 +574,11 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 
 /* 보조 엣지 칩의 좌향 플라이아웃 —Console 공통 팝오버 표면(--popover-*)으로 목표·루틴 목록을 싣는다. */
 .context-rail-fly.is-panel {
+  width: min(352px, calc(100 * var(--console-vw) - 120px));
+}
+.context-rail-fly.is-panel .anchored-popover-content {
   display: flex;
   flex-direction: column;
-  width: min(352px, calc(100 * var(--console-vw) - 120px));
-  overflow: hidden;
-  background: var(--popover-face);
 }
 html[data-window-drag="true"] .context-rail-fly {
   -webkit-app-region: no-drag;

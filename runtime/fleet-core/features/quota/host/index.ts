@@ -32,6 +32,8 @@ const LOGIN_LABEL: Readonly<Record<LoginProvider, string>> = {
 };
 
 const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "GET" | "POST"; readonly summary: (label: string) => string }[] = [
+  { action: "select", method: "POST", summary: () => "Select a ChatGPT account for new turns." },
+  { action: "discover-local", method: "POST", summary: () => "Find the primary ChatGPT sign-in locally." },
   { action: "start", method: "POST", summary: (label) => `Start ${label} sign-in from the quota panel.` },
   { action: "status", method: "GET", summary: (label) => `Read ${label} sign-in progress for the quota panel.` },
   { action: "cancel", method: "POST", summary: (label) => `Cancel ${label} sign-in from the quota panel.` },
@@ -80,6 +82,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
       const origin = ctx.host.server.origin();
       if (!origin) throw new Error("Console is not listening");
       const url = new URL("/api/v1/ai-gateway/quota", origin);
+      url.searchParams.set("codexAccounts", "1");
       if (options.force) url.searchParams.set("force", "1");
       if (options.forceProvider) url.searchParams.set("forceProvider", options.forceProvider);
       if (options.stale) url.searchParams.set("stale", "1");
@@ -159,6 +162,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
   }
   return {
     routes,
+    readAntigravityQuota: antigravity.readForRouting,
     /** Console이 뜬 뒤 Antigravity 15분 자동 조회를 시작한다. */
     startAntigravityPoll: () => antigravity.start(),
     /** 자동 조회 타이머를 풀고 진행 중인 `agy` 조회를 중단해 끝내기를 기다린다. */

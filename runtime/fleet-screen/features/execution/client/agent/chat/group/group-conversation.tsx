@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
-import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
+import { useAvatarAccent, useAvatarToneOf } from "../../../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
@@ -20,7 +20,7 @@ import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
 import { getT } from "../../i18n/index.js";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationMessageReport, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
@@ -56,6 +56,8 @@ import {
 } from "./group-conversation-virtual.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
+import { SentBubbleContext, useSentBubble } from "../../../composer-primitives/sent-bubble.js";
+import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetContext, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
@@ -103,6 +105,7 @@ export interface GroupConversationProps {
   readonly composer?: React.ReactNode;
   /** 쓰기 가능한 사령관·그룹 대화에서만 진행 줄을 입력창 위 한 줄로 세운다. */
   readonly inlineWorking?: boolean;
+  readonly workingCapsule?: AgentConversationProps["workingCapsule"];
   /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
   readonly composerTopEntries?: boolean;
   /** 입력창 위 줄 왼쪽 끝에 세울 표면 소유 내용(사령관 설정 칩). 있으면 진행 줄이 그 줄 가운데로 간다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
@@ -174,7 +177,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -416,10 +419,43 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   ]);
   windowRangeRef.current = effectiveRange;
 
+  const { begin: beginSend, active: sendingToTail, targetId: sentId, cancel: cancelSendMotion } = useSentBubble({
+    scope: scrollBindingId,
+    logRef,
+    findBubble: (log, id) => log.querySelector<HTMLElement>(`.group-chat-human[data-entry-id="${CSS.escape(id)}"] > .group-chat-bubble`),
+    onStart: () => {
+      pendingScrollRestoreRef.current = null;
+      lastAnchorRef.current = null;
+      endPinUntilRef.current = -Infinity;
+      autoScrolling.current = false;
+      chatRef.current?.removeAttribute("data-reading");
+    },
+    onScroll: (log) => {
+      // 실시간 행이 접수보다 먼저 와도 실제 전환이 시작되기까지는 기존 창을 유지한다.
+      nearBottomRef.current = false;
+      programmaticTop.current = log.scrollTop;
+      syncWindowForScroll(log, false);
+    },
+    onFinish: (log, arrived) => {
+      programmaticTop.current = log.scrollTop;
+      lastAnchorRef.current = arrived ? null : readCurrentVisualAnchor(log);
+      setFollowing(log, arrived);
+      syncWindowForScroll(log, arrived);
+      saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, arrived);
+    },
+  });
+  const sentIndex = React.useMemo(() => sentId === null ? -1 : findItemIndexForEntryId(items, sentId), [items, sentId]);
+  // 이미 바닥을 보던 중에 접수를 기다리는 내 행 뒤로 다른 창의 발화나 응답이
+  // 들어오면 그 행까지는 평소처럼 따라간다. 과거 읽기와 전환 중에는 건너뛰지 않는다.
+  const hasLaterRow = React.useRef(false);
+  hasLaterRow.current = sentIndex >= 0 && sentIndex < layout.lastRenderable;
+  const sendOwnsScroll = React.useCallback(() =>
+    sendingToTail.current && !(nearBottomRef.current && hasLaterRow.current), [sendingToTail]);
   const pinnedIndices = React.useMemo<ReadonlySet<number>>(() => {
     if (!virtualized) return new Set<number>();
     const pinned = new Set<number>();
     if (pendingRevealIndex >= 0) pinned.add(pendingRevealIndex);
+    if (sentIndex >= 0) pinned.add(sentIndex);
     if (focusedItemKey) {
       const idx = keyToIndex.get(focusedItemKey);
       if (idx !== undefined) pinned.add(idx);
@@ -441,7 +477,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (idx !== undefined) pinned.add(idx);
     }
     return pinned;
-  }, [virtualized, pendingRevealIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, openUIInteractedKeys, selectionLockedKeys, keyToIndex]);
+  }, [virtualized, pendingRevealIndex, sentIndex, focusedItemKey, stickyRowKeys, detailsOpenKeys, openUIInteractedKeys, selectionLockedKeys, keyToIndex]);
 
   const segments = React.useMemo(
     () => buildMountedSegments(layout, effectiveRange, pinnedIndices, !virtualized),
@@ -831,6 +867,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     }
 
+    if (sendOwnsScroll()) {
+      placed.current = { first, height: log.scrollHeight };
+      return;
+    }
     if (pendingScrollRestoreRef.current === null && pendingRevealIndex < 0 && !log.closest("[inert]") && log.clientHeight > 0) {
       if (nearBottomRef.current) {
         height = log.scrollHeight;
@@ -871,8 +911,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     if (!log || !column || typeof ResizeObserver === "undefined") return;
     setFollowing(log, nearBottomRef.current);
 
+    const isPanelMotionActive = () => log.closest('[data-objective-panel-motion="true"]') !== null;
+
     const updateViewportMetrics = () => {
       if (log.closest("[inert]") || log.clientHeight === 0) return;
+      if (isPanelMotionActive()) return;
       const nextH = Math.round(log.clientHeight);
       const nextW = Math.round(log.clientWidth);
       const nextGap = readColumnGap(column);
@@ -896,6 +939,22 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     };
 
+    const stabilizeScrollOnResize = (panelMotion: boolean) => {
+      // 크기 측정은 계속하되 발신 중에는 패널 정착도 같은 프레임의 이동에 맡긴다.
+      if (sendOwnsScroll()) return;
+      if (nearBottomRef.current) {
+        const height = log.scrollHeight;
+        placed.current = { first: placed.current?.first, height };
+        log.scrollTop = height;
+        programmaticTop.current = log.scrollTop;
+        return;
+      }
+      if (lastAnchorRef.current === null) {
+        lastAnchorRef.current = readCurrentVisualAnchor(log);
+      }
+      compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop, panelMotion);
+    };
+
     updateViewportMetrics();
 
     const rowObserver = new ResizeObserver((observerEntries) => {
@@ -913,17 +972,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         }
       }
       if (!changed) return;
+      const panelMotion = isPanelMotionActive();
       if (pendingScrollRestoreRef.current === null && pendingRevealIndexRef.current < 0) {
-        if (nearBottomRef.current) {
-          const height = log.scrollHeight;
-          placed.current = { first: placed.current?.first, height };
-          log.scrollTop = height;
-          programmaticTop.current = log.scrollTop;
-        } else if (virtualizedRef.current) {
-          compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
-        }
+        stabilizeScrollOnResize(panelMotion);
       }
-      if (virtualizedRef.current) {
+      if (virtualizedRef.current && !panelMotion) {
         setLayoutVersion((v) => v + 1);
       }
     });
@@ -933,6 +986,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     const observer = new ResizeObserver(() => {
       // 산 채로 숨긴 대화의 배치는 읽기 위치나 따라가기 의도를 바꾸지 않는다.
       if (log.closest("[inert]") || log.clientHeight === 0) return;
+      const panelMotion = isPanelMotionActive();
       updateViewportMetrics();
       const height = log.scrollHeight;
       placed.current = { first: placed.current?.first, height };
@@ -940,15 +994,22 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         return;
       }
       if (pendingRevealIndexRef.current >= 0) return;
-      if (nearBottomRef.current) {
-        log.scrollTop = height;
-        programmaticTop.current = log.scrollTop;
-      } else if (virtualizedRef.current) {
-        compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
-      }
+      stabilizeScrollOnResize(panelMotion);
     });
     observer.observe(column);
     observer.observe(log);
+    const stage = log.closest<HTMLElement>(".conversation-stage");
+    const onPanelSettled = () => {
+      if (log.closest("[inert]") || log.clientHeight === 0) return;
+      updateViewportMetrics();
+      if (pendingScrollRestoreRef.current === null && pendingRevealIndexRef.current < 0) {
+        stabilizeScrollOnResize(true);
+      }
+      if (virtualizedRef.current) {
+        setLayoutVersion((v) => v + 1);
+      }
+    };
+    stage?.addEventListener("fleet:objective-panel-settled", onPanelSettled);
     // 새로 선 OpenUI 블록(흐르던 말풍선이 확정 줄로 바뀌는 턴 끝 등)은 첫 그림 전까지 비어 있다 — 그 사이 강제 레이아웃이
     // scrollTop 을 자르고 높이가 같은 크기로 돌아오면 RO 가 침묵해, 잘린 자리로 한 프레임이 그려진다. 블록 상태가 바뀐 직후
     // (마이크로태스크, 페인트 전) 따라가는 중이면 바닥을 다시 맞춘다. 위로 읽는 중이면 건드리지 않는다.
@@ -963,16 +1024,18 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     });
     drawn?.observe(column, { subtree: true, attributes: true, attributeFilter: ["data-openui-state"], attributeOldValue: true });
     return () => {
+      stage?.removeEventListener("fleet:objective-panel-settled", onPanelSettled);
       observer.disconnect();
       rowObserver.disconnect();
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
       drawn?.disconnect();
     };
-  }, [setFollowing, tryApplyPendingScrollRestore]);
+  }, [sendOwnsScroll, setFollowing, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
   React.useEffect(() => {
     if (!reveal || revealed.current === reveal.nonce) return;
+    cancelSendMotion();
     const nodes = Array.from(logRef.current?.querySelectorAll<HTMLElement>("[data-entry-id], [data-entry-ids]") ?? []);
     const target =
       nodes.find((node) => node.dataset.entryId === reveal.entryId)
@@ -1015,7 +1078,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     // 재실행은 이미 기록한 nonce 에서 돌아와 소비가 영영 빠진다.
     reveal.applied?.();
     return () => window.clearTimeout(timer);
-  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing]);
+  }, [reveal, growth, effectiveRange.start, effectiveRange.end, saveScrollSnapshot, setFollowing, cancelSendMotion]);
 
   // 상대가 하나뿐이면(사령관 채팅, 구성원 없는 지휘관) 말풍선 옆 아바타를 두지 않는다. 구성원이 명부에 서면 다시 붙는다.
   // 사령관 채팅은 전언 상대가 명부에 서도 말풍선의 화자는 하나라 대화가 직접 끈다.
@@ -1093,7 +1156,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     .filter((name): name is string => typeof name === "string");
   const renderedComposer = composer;
   const inlineWorking = Boolean(renderComposerWithWorking || (inlineWorkingRow && renderedComposer));
-  const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} commodoreActivity={commodoreActivity} />;
+  const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} workingCapsule={workingCapsule} commodoreActivity={commodoreActivity} />;
   // 데스크톱 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
   // 설정 칩·쿼터 링이 다시 그려지지 않는다. 폰은 이 줄에 설정·요약이 없어 지금처럼 결정 줄이 독의 한 줄이다.
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
@@ -1289,6 +1352,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         onScroll={(event) => {
           const log = event.currentTarget;
           if (log.closest("[inert]") || log.clientHeight === 0) return;
+          if (sendingToTail.current) return;
           if (autoScrolling.current) {
             lastAnchorRef.current = readCurrentVisualAnchor(log);
             syncWindowForScroll(log, false);
@@ -1319,6 +1383,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             // 다음 RO 를 기다리지 않고 여기서 바닥을 복구한다. 복귀·폭 전이의 축소와 원장 재생 성장도 같은 길이다.
             log.scrollTop = height;
             programmaticTop.current = log.scrollTop;
+            return;
+          }
+          // 목표 패널 폭 전환 중 사람 입력 없이 발생한 scroll(높이 축소 클램프 등)은
+          // 읽기 앵커와 비추종 상태를 덮어쓰지 않고 앵커 보정만 다시 맞춘다.
+          if (!gesture && log.closest('[data-objective-panel-motion="true"]') !== null) {
+            compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop, true);
             return;
           }
           // 위로 읽는 중이거나 사람 입력 뒤에는 지금 높이로만 잰다 — 위쪽 성장에 anchoring 된 좌표를 cached 높이와
@@ -1385,7 +1455,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       >
         {decision && !decisionInTop && !decisionInShell ? decision.card : null}
         {decision && !decisionInTop && !decisionInShell ? decision.line : null}
-        {renderComposerWithWorking ? renderComposerWithWorking(workingLine) : <>
+        {renderComposerWithWorking ? <SentBubbleContext.Provider value={beginSend}>{renderComposerWithWorking(workingLine)}</SentBubbleContext.Provider> : <>
           {decisionInShell
             ? null
             : decision && !decisionInTop
@@ -1394,7 +1464,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
                 ? (decision || topRowHere ? <ComposerTopEntries leading={decision ? <div className="group-chat-decision">{decision.card}{decision.line}</div> : workingLine} start={composerLead} omitEntries={!topEntriesHere} decision={decision !== null} /> : null)
                 : workingLine}
           {/* 플러그인이 준 입력 자리(입력창 또는 단추 하나)는 상자 없는 슬롯에 담는다 — 독 빈 자리의 포인터 통과 규칙이 그 루트를 가리지 않게(group-chat.css). */}
-          {renderedComposer ? <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>{renderedComposer}</div> : null}
+          {renderedComposer ? (
+            <div className="group-chat-dock-composer" {...(accessibleNames?.composer ? { role: "group", "aria-label": accessibleNames.composer } : {})}>
+              <SentBubbleContext.Provider value={beginSend}>{renderedComposer}</SentBubbleContext.Provider>
+            </div>
+          ) : null}
         </>}
       </div>
       <RelayConversation {...relay.layer} entries={entries} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} timeLabel={(at) => breakLabel(at, Date.now(), language)} />
@@ -1969,6 +2043,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // TF 테두리 원천 — 이름 인라인과 같은 단일 출처(`speakerNameStyle`)의 톤 vars를 행에 싣는다.
   // 이 행 attrs만으로는 보이는 것이 바뀌지 않는다(읽는 규칙은 `.taskforce-conversation` 아래에만 둔다).
   const rowTone = speakerTone(speaker);
+  const commodoreReport = speaker.kind === "commodore" && !entry.via && entry.report && entry.report.objectives.length > 0 ? entry.report : null;
   return (
     <div className={`group-chat-agent${continued ? " is-continued" : ""}${showMark ? "" : " is-solo"}`} data-entry-id={entry.id} data-defer-layout={canDeferLayout || undefined} data-speaker-tone={rowTone ?? undefined} style={speakerNameStyle(rowTone)}>
       {showMark ? (
@@ -1988,6 +2063,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         <div className={`group-chat-bubble is-agent is-markdown${clip.className}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
+            {commodoreReport ? <CommodoreReportGoals key={`${commodoreReport.blockId}:${commodoreReport.receivedAt ?? ""}`} report={commodoreReport} /> : null}
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {content?.body ?? (text.trim().length === 0
@@ -2004,6 +2080,60 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+const REPORT_GOAL_SETTLE_MS = 1120;
+const REPORT_GOAL_STAGGER_STEP_MS = 60;
+const REPORT_GOAL_STAGGER_MAX_MS = 120;
+
+function ReportGoalGlyph() {
+  return (
+    <svg className="group-chat-goal-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1" />
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 8 13.4 2.6" />
+      <path d="M10.9 2.6h2.5v2.5" />
+    </svg>
+  );
+}
+
+/**
+ * 사령관 응답 첫 줄의 명시적 보고 목표 표시 — 마운트 시 최종 이름 자리를 먼저 확보해 펼침 중 본문이 밀리지 않게 한다.
+ * `key={blockId:receivedAt}`와 최초 마운트 lazy `useState`로 경과 시간을 계산해 live → 확정 교체나 가상화 재마운트에서
+ * 애니메이션을 음수 `animationDelay`로 이어받고, 정착 상태는 CSS `animation-fill-mode: both`로 유지한다.
+ */
+function CommodoreReportGoals({ report }: { readonly report: ConversationMessageReport }) {
+  const toneOf = useAvatarToneOf();
+  const [elapsedMs] = React.useState<number | null>(() => (
+    typeof report.receivedAt === "number" && Number.isFinite(report.receivedAt)
+      ? Math.max(0, Date.now() - report.receivedAt)
+      : null
+  ));
+  const entering = elapsedMs !== null && elapsedMs < REPORT_GOAL_SETTLE_MS;
+  return (
+    <div className="group-chat-goal-row">
+      {report.objectives.map((objective, index) => {
+        const tone = toneOf(objectiveRecordAvatarKey(objective.id));
+        const delayStyle = entering
+          ? { animationDelay: `${Math.min(index * REPORT_GOAL_STAGGER_STEP_MS, REPORT_GOAL_STAGGER_MAX_MS) - elapsedMs}ms` }
+          : undefined;
+        return (
+          <span
+            key={objective.id}
+            className={`group-chat-goal-item is-tone-${tone}${entering ? " is-entering" : ""}`}
+          >
+            {entering ? <span className="group-chat-goal-bg" aria-hidden="true" style={delayStyle} /> : null}
+            <span className="group-chat-goal-glyph-wrap" aria-hidden="true" style={delayStyle}>
+              <ReportGoalGlyph />
+            </span>
+            <span className="group-chat-goal-label" style={delayStyle}>
+              {objective.title}
+            </span>
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -2236,7 +2366,7 @@ const WORKING_NAME_SLOT = "\u0000";
  * 계열이고, Objective 참여자는 그 세션의 계열을, 사령관은 대화가 넘긴 `commodoreActivity`를 읽는다. 아무의 계열도 모르면 예전
  * 낱말(「작업하는 중」) 그대로다.
  */
-export function GroupWorkingLine({ working, participants, language, onOpenLedger, computerActor = null, inline = false, commodoreActivity = null }: {
+export function GroupWorkingLine({ working, participants, language, onOpenLedger, computerActor = null, inline = false, workingCapsule, commodoreActivity = null }: {
   readonly working: readonly ConversationSpeaker[];
   readonly participants: readonly ConversationParticipant[];
   readonly language: ConsoleLocale | undefined;
@@ -2245,6 +2375,7 @@ export function GroupWorkingLine({ working, participants, language, onOpenLedger
   readonly computerActor?: string | null;
   /** 같은 줄에서는 빈 높이를 예약하지 않고, 좁아져 이름이 접혀도 표식으로 원장을 열 수 있다. */
   readonly inline?: boolean;
+  readonly workingCapsule?: AgentConversationProps["workingCapsule"];
   /** 일하는 사령관이 지금 하는 일의 계열(`run.step`). Objective 참여자의 계열은 여기서 세션으로 읽는다. */
   readonly commodoreActivity?: MongleActivity | null;
 }) {
@@ -2252,11 +2383,36 @@ export function GroupWorkingLine({ working, participants, language, onOpenLedger
   const ledgerOf = React.useContext(LedgerTargetContext);
   const objectiveActivities = useObjectiveMongleActivities(working.map((speaker) => (speaker.kind !== "commodore" && speaker.kind !== "human" ? speaker.objectiveId : null)));
   if (working.length === 0) return inline ? null : <div className="group-chat-working is-empty" aria-hidden="true" />;
-  const activities = working.map((speaker, index) => (speaker.kind === "commodore" ? commodoreActivity : objectiveActivities[index] ?? null));
   const coreT = getCoreT(language ?? "en");
-  const phrases = activities.some(Boolean) ? activities.map((activity) => conversationActivityPhrase(coreT, activity)) : null;
   const targets = working.map((speaker) => (onOpenLedger ? ledgerOf(speaker, participants) : null));
   const openLabel = (speaker: ConversationSpeaker) => t("group.speaker.openLedger", { name: speaker.name });
+  if (inline && workingCapsule) {
+    // TF가 보내는 것은 발언 예고가 아니라 판단 중인 성원 집합이다. 세 명부터 모양만 합치고 이름은 모두 읽는다.
+    const taskforce = workingCapsule === "taskforce";
+    const speaker = working[0]!;
+    const step = commodoreActivity === "background" ? null : commodoreActivity;
+    const glyph: WorkingGlyph = taskforce
+      ? working.length === 1 ? "one" : working.length === 2 ? "two" : "three"
+      : step ?? "work";
+    const label = taskforce
+      ? t("group.working.judging", { names: working.map((member) => member.name).join(" · ") })
+      : step ? t("group.working.activity", { name: speaker.name, activity: conversationActivityPhrase(coreT, step) })
+        : t("group.working.one", { name: speaker.name });
+    const target = taskforce ? null : targets[0];
+    const capsule = <WorkingCapsule glyph={glyph} />;
+    return (
+      <div className="group-chat-working is-inline is-capsule" role="status" aria-atomic="true">
+        <span className="agent-chat-sr-only">{label}</span>
+        {target && onOpenLedger ? (
+          <button type="button" className="group-chat-working-hit is-mark" data-ledger-speaker={speaker.kind} aria-label={openLabel(speaker)} onClick={() => onOpenLedger(target)}>
+            {capsule}
+          </button>
+        ) : capsule}
+      </div>
+    );
+  }
+  const activities = working.map((speaker, index) => (speaker.kind === "commodore" ? commodoreActivity : objectiveActivities[index] ?? null));
+  const phrases = activities.some(Boolean) ? activities.map((activity) => conversationActivityPhrase(coreT, activity)) : null;
   // 별도 줄의 표식은 마우스·터치용 복제다. 통합 줄은 이름이 0폭까지 접힐 수 있어 표식에도 원장 이름과 탭 정지를 둔다.
   const marks = working.map((speaker, index) => {
     const target = targets[index];

@@ -66,11 +66,11 @@ export function commodoreChatEntries(t: T, theaterId: string, entries: readonly 
         const { text, references, quotes } = quotedMessageWords(entry);
         const attachments = [...messageImages(theaterId, entry), ...quotes.map((quote) => ({ quote }))];
         const missed = undelivered.has(entry.seq) || skipped.has(entry.seq);
-        if (turnAt !== null && delivered.has(entry.seq)) push({ kind: "turn-inject", text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at }, entry.at);
-        else if (turnAt !== null) heldMessages.push({ event: { kind: "dispatch", text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at, ...(missed ? { undelivered: true as const } : {}) }, at: entry.at });
+        if (turnAt !== null && delivered.has(entry.seq)) push({ kind: "turn-inject", queueId: `c${entry.seq}`, text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at }, entry.at);
+        else if (turnAt !== null) heldMessages.push({ event: { kind: "dispatch", queueId: `c${entry.seq}`, text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at, ...(missed ? { undelivered: true as const } : {}) }, at: entry.at });
         else {
           // 쉬는 동안 받은 말은 말풍선 하나다 — 그 말이 깨운 턴은 뒤따르는 깨움 줄이 연다. 열린 채 두면 빈 턴이 「작업 중」으로 선다.
-          push({ kind: "dispatch", text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at, ...(missed ? { undelivered: true as const } : {}) }, entry.at);
+          push({ kind: "dispatch", queueId: `c${entry.seq}`, text, ...(references ? { references } : {}), ...(attachments?.length ? { attachments } : {}), at: entry.at, ...(missed ? { undelivered: true as const } : {}) }, entry.at);
           push({ kind: "turn-end", ok: true }, entry.at);
         }
         break;
@@ -260,7 +260,8 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       }
       case "text":
         if (entry.text.trim()) {
-          out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false });
+          out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false,
+            ...(entry.report ? { report: entry.report } : {}) });
         }
         break;
       case "tool": {
@@ -419,11 +420,25 @@ function withConsultations(t: T, out: readonly AgentConversationEntry[], commodo
   return merged;
 }
 
-/** 확정 투영은 그대로 두고 흐르는 말 하나만 붙인다 — 델타마다 지난 말풍선 객체를 다시 만들지 않는다. */
+/** 확정 투영은 그대로 두고 같은 보고 글의 델타만 이어 붙인다. 목표가 없는 글로 보고 대상을 넘기지 않는다. */
 export function commodoreConversationLiveEntries(t: T, entries: readonly CommodoreTranscriptEntry[], live: readonly CommodoreLiveEvent[], confirmed: readonly AgentConversationEntry[], name = t("commodore.name"), commodoreId?: string): readonly AgentConversationEntry[] {
+  if (!live.length) return confirmed;
   const boundary = entries.findLast((entry) => entry.kind === "wake" || entry.kind === "result" || entry.kind === "session" || entry.kind === "error");
-  const streamed = boundary?.kind === "wake" ? live.filter((event) => event.kind === "text-delta").map((event) => event.text).join("") : "";
-  return streamed ? [...confirmed, { kind: "message", id: "live", at: null, objectiveId: "", speaker: { kind: "commodore", name, ...(commodoreId ? { commodoreId } : {}) }, text: streamed, format: "markdown", streaming: true }] : confirmed;
+  if (boundary?.kind !== "wake") return confirmed;
+  const speaker: ConversationSpeaker = { kind: "commodore", name, ...(commodoreId ? { commodoreId } : {}) };
+  const messages: Extract<AgentConversationEntry, { kind: "message" }>[] = [];
+  for (const event of live) {
+    if (event.kind !== "text-delta" || !event.text) continue;
+    const { report, text } = event;
+    const last = messages.at(-1);
+    if (last && last.report?.blockId === report?.blockId) {
+      messages[messages.length - 1] = { ...last, text: last.text + text };
+    } else {
+      const id = report ? `live:${report.blockId}` : messages.length ? `live:${messages.length}` : "live";
+      messages.push({ kind: "message", id, at: null, objectiveId: "", speaker, text, format: "markdown", streaming: true, ...(report ? { report } : {}) });
+    }
+  }
+  return messages.length ? [...confirmed, ...messages] : confirmed;
 }
 
 /** 압축 구분선 — 같은 세션이 대화를 요약해 이어 갔다. 압축 전후의 문맥 크기를 함께 말한다. */

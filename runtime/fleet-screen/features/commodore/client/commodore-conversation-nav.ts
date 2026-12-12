@@ -241,7 +241,7 @@ export function openCommodoreConversation(commodoreId: string, options: Commodor
 export function openCommodoreTasksPanel(commodoreId: string): void {
   if (!isCommodoreConversationOpen(commodoreId) && !openCommodoreConversation(commodoreId)) return;
   if (getViewModeSnapshot().effective !== "mobile") {
-    setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout());
+    setObjectivePanelOpen(commodoreId, true, isCurrentObjectivePanelDrawerLayout(), { persist: false });
     return;
   }
   revealContextExtra("goals");

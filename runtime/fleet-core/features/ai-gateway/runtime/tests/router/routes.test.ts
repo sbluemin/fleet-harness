@@ -3,10 +3,16 @@ import { routingBatchInstructions, routingDifficulty } from "../../src/fleet/rou
 import { GatewayRoutingDistribution } from "../../src/fleet/routing-assignment.js";
 import {
   AnthropicMessagesGateway,
+  CodexResponsesAdapter,
   createClaudeCodexCompactionStore,
+  createCodexTurnBinder,
+  codexAccountScopeKey,
   ContextWindowExceededError,
   CLAUDE_COMPACT_CONTINUATION_MARKER,
   CLAUDE_COMPACT_PROMPT_MARKER,
+  decodeReasoningSignature,
+  encodeReasoningSignature,
+  FLEET_EXECUTION_SLOT_HEADER,
 } from "../../src/index.js";
 import type {
   AdapterResponse,
@@ -14,6 +20,8 @@ import type {
   AiGatewayStoredSettings,
   AnthropicMessagesRequest,
   CanonicalResponseRequest,
+  CodexTurnPin,
+  CodexTurnSubscriptionAuth,
 } from "../../src/index.js";
 import type { GatewayFailureRecord, GatewayRequestTimingRecord } from "../../src/index.js";
 import type { GatewayHttpHandlerContext } from "../../src/router/types.js";
@@ -33,12 +41,14 @@ import {
   createAiGatewayRouter as createCoreAiGatewayRouter,
   decideGatewayRoutingAssignment,
   evaluateGatewayCandidateModels,
+  evaluateModelAllowance,
   errorMessage,
   applyClaudeNativeModels,
   findGatewayModel,
   GATEWAY_MODELS,
   parseClaudeUsage,
   parseGatewayAssignmentRequest,
+  parseGatewayQuotaSnapshot,
   resolveAiGatewaySelection,
   FLEET_MODEL_SPEED_HEADER,
 } from "../../src/index.js";
@@ -869,6 +879,124 @@ describe("delegation assignment", () => {
       "fable[1m]",
     ]);
   });
+
+  it("evaluates Antigravity model and verified pool scopes with 16m freshness, period-less recovery, stale/reset/missing isolation, and critical precedence", () => {
+    const t0 = Date.parse("2026-12-12T10:00:00Z");
+    const min = 60_000;
+    const hour = 3_600_000;
+    const neon = requireGatewayModel("antigravity--gemini-4-neon");
+    const carbon = requireGatewayModel("antigravity--gemini-4-carbon");
+    const orchestrator = requireGatewayModel("antigravity--gemini-pro-orchestrator-neon");
+    const agyOpus = requireGatewayModel("antigravity--claude-opus-5-5");
+    const agyModels = [neon, carbon, orchestrator, agyOpus];
+
+    // 1) 모델별 소진(0%)·검증된 풀(pool:gemini, pool:claude-and-gpt-models)·미소속(Orchestrator) 격리 + 기간 없는 recovery
+    const freshSnap = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            { id: "session", scope: "pool:gemini", usedPercent: 30, resetsAt: t0 + hour },
+            { id: "model", scope: "model:gemini-4-neon", usedPercent: 100, resetsAt: t0 + 30 * min },
+            { id: "weekly", scope: "pool:claude-and-gpt-models", usedPercent: 85, resetsAt: t0 + 2 * hour },
+          ],
+        },
+      },
+    });
+    const at16m = t0 + 16 * min;
+    expect(buildGatewayCandidates({ delegationModels: agyModels, quota: freshSnap }, at16m).candidates.map((c) => [c.model, c.pressure])).toEqual([
+      ["antigravity--gemini-4-carbon", "ok"],
+      ["antigravity--claude-opus-5-5", "elevated"],
+      ["antigravity--gemini-pro-orchestrator-neon", "unknown"],
+    ]);
+    const freshLoadout = buildGatewayLoadout({ delegationModels: agyModels, quota: freshSnap }, at16m);
+    expect(freshLoadout.quotaPools["antigravity:pool:gemini"]).toEqual({
+      observation: "partial",
+      ageSeconds: 960,
+      remainingPercent: 70,
+      recovery: { inSeconds: 2640, remainingPercent: 100 },
+    });
+    expect(freshLoadout.quotaPools["antigravity:pool:claude-and-gpt-models"]).toEqual({
+      observation: "partial",
+      ageSeconds: 960,
+      remainingPercent: 15,
+      recovery: { inSeconds: 6240, remainingPercent: 100 },
+    });
+    expect(freshLoadout.quotaPools["antigravity:shared"]).toEqual({ observation: "unknown", ageSeconds: 960 });
+
+    // 2) 16분 초과(16m+1ms)와 scope-only stale 스냅샷은 배정·판단 여유 수치로 쓰지 않는다(미관측 모델은 unknown 유지).
+    const past16m = at16m + 1;
+    expect(buildGatewayCandidates({ delegationModels: [carbon], quota: freshSnap }, past16m).candidates[0]?.pressure).toBe("unknown");
+    expect(buildGatewayLoadout({ delegationModels: [carbon], quota: freshSnap }, past16m).quotaPools["antigravity:pool:gemini"]).toEqual({
+      observation: "stale",
+      ageSeconds: 960,
+    });
+    const staleScopeOnly = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: { status: "stale", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon" }] },
+      },
+    });
+    expect(staleScopeOnly?.antigravity?.windows).toEqual([{ id: "model", scope: "model:gemini-4-neon" }]);
+    const staleLoadout = buildGatewayLoadout({ delegationModels: [neon, carbon], quota: staleScopeOnly }, t0 + min);
+    expect(staleLoadout.quotaPools["antigravity:model:gemini-4-neon"]).toEqual({ observation: "stale", ageSeconds: 60 });
+    expect(staleLoadout.quotaPools["antigravity:pool:gemini"]).toEqual({ observation: "unknown", ageSeconds: 60 });
+
+    // 3) 애매한 그룹(pool:gemini-4, pool:claude-gpt)과 인증 단절(signed_out)은 매칭·노출하지 않는다.
+    const ambiguous = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            { id: "session", scope: "pool:gemini-4", usedPercent: 100, resetsAt: t0 + hour },
+            { id: "weekly", scope: "pool:claude-gpt", usedPercent: 100, resetsAt: t0 + hour },
+          ],
+        },
+      },
+    });
+    expect(buildGatewayCandidates({ delegationModels: agyModels, quota: ambiguous }, t0 + min).candidates.every((c) => c.pressure === "unknown")).toBe(true);
+    expect(buildGatewayCandidates({ delegationModels: agyModels, quota: parseGatewayQuotaSnapshot({ providers: { antigravity: { status: "signed_out" } } }) }, t0).candidates).toEqual([]);
+
+    // 4) 희소한 양수 잔여량(0.4%)은 0으로 뭉개지지 않으며, 리셋 후·결측 창은 unknown/stale, 별도 유효 critical은 우선한다.
+    const tinyRemaining = evaluateModelAllowance(
+      { status: "ok", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon", usedPercent: 99.6, resetsAt: t0 + hour }] },
+      { provider: "antigravity", quotaScopes: ["pool:gemini", "model:gemini-4-neon"] },
+      t0 + min,
+    );
+    expect(tinyRemaining).toMatchObject({ pressure: "critical", remainingPercent: 0.4 });
+    const postResetSnap = parseGatewayQuotaSnapshot({
+      providers: { antigravity: { status: "ok", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon", usedPercent: 100, resetsAt: t0 + 5 * min }] } },
+    });
+    expect(buildGatewayCandidates({ delegationModels: [neon], quota: postResetSnap }, t0 + 5 * min).candidates[0]?.pressure).toBe("unknown");
+    expect(buildGatewayLoadout({ delegationModels: [neon], quota: postResetSnap }, t0 + 5 * min).quotaPools["antigravity:model:gemini-4-neon"]).toEqual({
+      observation: "stale",
+      ageSeconds: 300,
+    });
+    const missingUsageSnap = parseGatewayQuotaSnapshot({
+      providers: { antigravity: { status: "ok", fetchedAt: t0, windows: [{ id: "model", scope: "model:gemini-4-neon", resetsAt: t0 + hour }] } },
+    });
+    expect(buildGatewayCandidates({ delegationModels: [neon], quota: missingUsageSnap }, t0 + min).candidates[0]?.pressure).toBe("unknown");
+    expect(buildGatewayLoadout({ delegationModels: [neon], quota: missingUsageSnap }, t0 + min).quotaPools["antigravity:model:gemini-4-neon"]).toEqual({
+      observation: "unknown",
+      ageSeconds: 60,
+    });
+    const mixedCriticalSnap = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            { id: "session", scope: "pool:gemini", resetsAt: t0 + hour },
+            { id: "model", scope: "model:gemini-4-neon", usedPercent: 100, resetsAt: t0 + hour },
+          ],
+        },
+      },
+    });
+    expect(buildGatewayCandidates({ delegationModels: [neon, carbon], quota: mixedCriticalSnap }, t0 + min).candidates.map((c) => [c.model, c.pressure])).toEqual([
+      ["antigravity--gemini-4-carbon", "unknown"],
+    ]);
+  });
 });
 
 describe("caller credential", () => {
@@ -1562,7 +1690,7 @@ function ctx(options: {
   readonly messages?: ReadonlyArray<Record<string, unknown>>;
   readonly tools?: ReadonlyArray<Record<string, unknown>>;
   readonly toolChoice?: Record<string, unknown>;
-  readonly headers?: Readonly<Record<string, string>>;
+  readonly headers?: Readonly<Record<string, string | readonly string[]>>;
   readonly rawBody?: unknown;
 }): GatewayHttpHandlerContext {
   const payload = JSON.stringify(options.rawBody ?? {
@@ -1669,5 +1797,237 @@ describe("upper-session routing batch", () => {
       signal: controller.signal, choose: async () => { controller.abort(new Error("caller closed")); throw controller.signal.reason; },
     })).rejects.toThrow("caller closed");
     expect(providerLoad.size).toBe(0);
+  });
+});
+
+describe("Codex logical-turn account pinning", () => {
+  const sse = (events: readonly unknown[]) =>
+    new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+      status: 200,
+      headers: { "content-type": "text/event-stream" },
+    });
+  const textTurn = (text: string, reasoning?: { readonly id: string; readonly encrypted: string }) => sse([
+    ...(reasoning ? [{ type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: reasoning.id, encrypted_content: reasoning.encrypted } }] : []),
+    { type: "response.output_text.delta", item_id: "msg_1", output_index: 1, content_index: 0, delta: text },
+    { type: "response.completed", response: { id: "resp_1", model: "gpt-6.2-sol", usage: { input_tokens: 10, output_tokens: 5 } } },
+  ]);
+  const makeAccountStore = () => {
+    const entries = new Map<string, { pin: CodexTurnPin; auth: CodexTurnSubscriptionAuth; connected: boolean }>([
+      ["primary", { pin: { id: "primary", connectionKey: "conn-p-1" }, auth: { accessToken: "tok-p-1", accountId: "acct-synth-p" }, connected: true }],
+      ["secondary", { pin: { id: "secondary", connectionKey: "conn-s-1" }, auth: { accessToken: "tok-s-1", accountId: "acct-synth-s" }, connected: true }],
+    ]);
+    let selected: string | null = "primary";
+    const readSelectedPin = async (): Promise<CodexTurnPin | null> => {
+      const entry = selected ? entries.get(selected) : undefined;
+      return entry?.connected ? { ...entry.pin } : null;
+    };
+    const readSubscription = async (pin?: CodexTurnPin): Promise<CodexTurnSubscriptionAuth | null> => {
+      const target = pin ?? await readSelectedPin();
+      const entry = target ? entries.get(target.id) : undefined;
+      return entry && entry.connected && entry.pin.connectionKey === target!.connectionKey ? { ...entry.auth } : null;
+    };
+    return {
+      readSelectedPin,
+      readSubscription,
+      select: (id: string | null) => { selected = id; },
+      refresh: (id: string, accessToken: string) => { const e = entries.get(id); if (e) e.auth = { ...e.auth, accessToken }; },
+      disconnect: (id: string) => { const e = entries.get(id); if (e) e.connected = false; },
+      reconnect: (id: string, connectionKey: string, accessToken: string) => {
+        const e = entries.get(id);
+        if (e) { e.connected = true; e.pin = { id, connectionKey }; e.auth = { ...e.auth, accessToken }; }
+      },
+    };
+  };
+
+  it("enforces trusted slots, pins active turns across switches/refresh/reconnect/429/cancel, and transitions A->B on the same slot", async () => {
+    const store = makeAccountStore();
+    const binder = createCodexTurnBinder({ readSelectedPin: store.readSelectedPin, readSubscription: store.readSubscription });
+    const calls: Array<{ auth: string | null; accountId: string | null; sessionId: string | null; body: Record<string, unknown> }> = [];
+    let overrideFetch: ((init?: RequestInit) => Promise<Response>) | null = null;
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+      const h = new Headers(init?.headers);
+      calls.push({ auth: h.get("authorization"), accountId: h.get("chatgpt-account-id"), sessionId: h.get("session_id"), body: JSON.parse(String(init?.body)) });
+      if (overrideFetch) { const fn = overrideFetch; overrideFetch = null; return fn(init); }
+      return textTurn("ok");
+    });
+    const router = createAiGatewayRouter({
+      resolveCodexAuth: binder.resolveAuth,
+      readProviderStatuses: () => ({ codex: "signed_out" }),
+      fetch: fetchMock,
+    });
+    const send = async (headers: Readonly<Record<string, string | readonly string[]>>) => {
+      const res = response();
+      await router.handle(ctx({ res, token: ANTHROPIC_CRED, headers }));
+      return res;
+    };
+    const slot = binder.issueSlot();
+    try {
+      // Forged / raw-id / duplicate slot headers fail closed with no global fallback.
+      for (const bad of ["forged-slot-0123456789abcdef0123456789", "primary", ["a-0123456789abcdef0123456789abcd", "b-0123456789abcdef0123456789abcd"]] as const) {
+        const res = await send({ [FLEET_EXECUTION_SLOT_HEADER]: bad, "chatgpt-account-id": "acct-synth-s" });
+        expect(res.status).toBe(403);
+        expect(res.headers["x-should-retry"]).toBe("false");
+      }
+      expect(calls).toHaveLength(0);
+
+      // Unselected at turn start stays refused even after selecting primary mid-turn; next turn on the same slot uses primary.
+      store.select(null);
+      expect(await slot.beginTurn()).toEqual({ kind: "unselected" });
+      store.select("primary");
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(403);
+      slot.endTurn();
+
+      // Turn A pinned to primary survives mid-turn switch to secondary, allows normal refresh, and preserves cache identity.
+      expect(await slot.beginTurn()).toEqual({ kind: "pinned", pin: { id: "primary", connectionKey: "conn-p-1" } });
+      store.select("secondary");
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(200);
+      store.refresh("primary", "tok-p-2");
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(200);
+      expect(calls.map((c) => [c.auth, c.accountId])).toEqual([
+        ["Bearer tok-p-1", "acct-synth-p"],
+        ["Bearer tok-p-2", "acct-synth-p"],
+      ]);
+      expect(calls[1]!.sessionId).toBe(calls[0]!.sessionId);
+      expect(calls[1]!.body.prompt_cache_key).toBe(calls[0]!.body.prompt_cache_key);
+
+      // 429 exhaustion passes through on primary without substituting secondary.
+      overrideFetch = async () => new Response(JSON.stringify({ error: { type: "rate_limit_error", message: "quota reached" } }), { status: 429 });
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(429);
+      expect(calls.at(-1)!.accountId).toBe("acct-synth-p");
+
+      // Disconnect & same-#1 reconnect with new connectionKey refuses active turn; never uses new credential.
+      store.disconnect("primary");
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(403);
+      store.reconnect("primary", "conn-p-2", "tok-p-reconnected");
+      const reconnected = await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token });
+      expect(reconnected.status).toBe(403);
+      expect(reconnected.headers["x-should-retry"]).toBe("false");
+      expect(calls.some((c) => c.auth === "Bearer tok-p-reconnected")).toBe(false);
+      slot.endTurn();
+
+      // Turn B on the same slot transitions cleanly to secondary with distinct cache identity,
+      // and cancel aborts in-flight calls and blocks delayed retries while draining.
+      expect(await slot.beginTurn()).toEqual({ kind: "pinned", pin: { id: "secondary", connectionKey: "conn-s-1" } });
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(200);
+      expect(calls.at(-1)!.accountId).toBe("acct-synth-s");
+      expect(calls.at(-1)!.sessionId).not.toBe(calls[0]!.sessionId);
+      expect(calls.at(-1)!.body.prompt_cache_key).not.toBe(calls[0]!.body.prompt_cache_key);
+
+      const aborted = new Promise<void>((resolve) => {
+        overrideFetch = async (init) => new Promise<Response>((_r, reject) => {
+          init?.signal?.addEventListener("abort", () => { resolve(); reject(init.signal?.reason ?? new Error("aborted")); }, { once: true });
+        });
+      });
+      const inFlight = send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token });
+      await vi.waitFor(() => expect(calls).toHaveLength(5));
+      slot.cancelTurn({ draining: true });
+      await aborted;
+      const cancelled = await inFlight;
+      expect(cancelled.status).toBe(403);
+      expect(cancelled.headers["x-should-retry"]).toBe("false");
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(403);
+      slot.revoke();
+    } finally {
+      router.dispose();
+      binder.dispose();
+    }
+  });
+
+  it("isolates compaction checkpoints and reasoning replay across same-slot A->B switches while preserving bare adapter origin", async () => {
+    const store = makeAccountStore();
+    const binder = createCodexTurnBinder({ readSelectedPin: store.readSelectedPin, readSubscription: store.readSubscription });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-turn-compact-"));
+    const inputs: string[] = [];
+    let mode: "reasoning" | "compact" | "summary" | "ok" = "reasoning";
+    const router = createAiGatewayRouter({
+      resolveCodexAuth: binder.resolveAuth,
+      compactionStore: createClaudeCodexCompactionStore({ directory: dir }),
+      fetch: vi.fn<typeof fetch>(async (_url, init) => {
+        inputs.push(JSON.stringify(JSON.parse(String(init?.body)).input));
+        if (mode === "reasoning") { mode = "ok"; return textTurn("p1", { id: "rs_p1", encrypted: "enc-primary" }); }
+        if (mode === "compact") {
+          mode = "summary";
+          return sse([
+            { type: "response.output_item.done", output_index: 0, item: { type: "compaction", encrypted_content: "compact-primary" } },
+            { type: "response.completed", response: { id: "c1", model: "gpt-6.2-sol", usage: { input_tokens: 10, output_tokens: 5 } } },
+          ]);
+        }
+        if (mode === "summary") { mode = "ok"; return textTurn("<summary>p-sum</summary>"); }
+        return textTurn("ok");
+      }),
+    });
+    const slot = binder.issueSlot();
+    const run = async (messages: ReadonlyArray<Record<string, unknown>>, thinking?: Record<string, unknown>) => {
+      const res = response();
+      await router.handle(ctx({ res, token: ANTHROPIC_CRED, headers: { [FLEET_EXECUTION_SLOT_HEADER]: slot.token }, messages, ...(thinking ? { thinking } : {}) }));
+      return res;
+    };
+    try {
+      const scopeHash = codexAccountScopeKey({ id: "primary", connectionKey: "conn-p-1" }, "acct-synth-p");
+      expect(scopeHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(scopeHash).not.toMatch(/acct-synth-p|conn-p-1|primary/);
+
+      await slot.beginTurn();
+      const firstP = await run([{ role: "user", content: "hi" }], { type: "enabled", budget_tokens: 1024 });
+      const sig = /"signature":"([^"]+)"/.exec(firstP.body)?.[1];
+      expect(decodeReasoningSignature(sig)?.origin).toMatch(/^codex-[a-f0-9]{16}$/);
+      expect(sig).not.toMatch(new RegExp(`acct-synth-p|conn-p-1|${slot.token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+
+      const replayMsgs = [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: sig }, { type: "text", text: "p1" }] },
+        { role: "user", content: "next" },
+      ];
+      await run(replayMsgs);
+      expect(inputs.at(-1)).toContain("enc-primary");
+
+      mode = "compact";
+      const compactRes = await run([
+        { role: "user", content: "hello" },
+        { role: "assistant", content: "noted" },
+        { role: "user", content: `${CLAUDE_COMPACT_PROMPT_MARKER}\n\nYour task is to create a detailed summary of the conversation so far.\n\nREMINDER: Do NOT call any tools.` },
+      ]);
+      const marker = /\[Fleet Codex checkpoint: [a-f0-9-]+\]/.exec(compactRes.body)?.[0];
+      expect(marker).toBeDefined();
+      const continuedMsgs = [{ role: "user", content: [
+        { type: "text", text: `${CLAUDE_COMPACT_CONTINUATION_MARKER} The summary below covers the earlier portion of the conversation.\n\nSummary:\np-sum\n\n${marker}\n\nIf you need specific details from before compaction, consult the transcript.` },
+        { type: "text", text: "Continue" },
+      ] }];
+      expect((await run(continuedMsgs)).status).toBe(200);
+      expect(inputs.at(-1)).toContain("compact-primary");
+      expect(inputs.at(-1)).not.toContain("Fleet Codex checkpoint");
+      slot.endTurn();
+
+      // Switch to secondary on the SAME slot: primary's encrypted reasoning and compaction checkpoint are dropped.
+      store.select("secondary");
+      await slot.beginTurn();
+      await run(replayMsgs);
+      expect(inputs.at(-1)).not.toContain("enc-primary");
+      expect((await run(continuedMsgs)).status).toBe(200);
+      expect(inputs.at(-1)).not.toContain("compact-primary");
+      expect(inputs.at(-1)).toContain("p-sum");
+
+      // Bare CodexResponsesAdapter preserves legacy "codex" reasoning origin.
+      const bareInputs: string[] = [];
+      const legacySig = encodeReasoningSignature("rs_legacy", "legacy-blob", "codex");
+      await new AnthropicMessagesGateway(new CodexResponsesAdapter({
+        fetch: vi.fn<typeof fetch>(async (_u, init) => { bareInputs.push(JSON.stringify(JSON.parse(String(init?.body)).input)); return textTurn("bare"); }),
+      })).stream({
+        model: "claude-gateway--codex--gpt-6.2-sol",
+        max_tokens: 64,
+        stream: true,
+        messages: [
+          { role: "user", content: "hi" },
+          { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: legacySig }, { type: "text", text: "a" }] },
+          { role: "user", content: "next" },
+        ],
+      } as never, { apiKey: "k", model: "gpt-6.2-sol" });
+      expect(bareInputs[0]).toContain("legacy-blob");
+    } finally {
+      slot.revoke();
+      router.dispose();
+      binder.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

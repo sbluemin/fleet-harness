@@ -7,9 +7,9 @@ import { openCommandBoard } from "../../workspace/client/command-board/command-b
 import { useCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
-import type { ContextRailExtraItem, ContextRailMeasure } from "../../workspace/shared/context-rail.js";
+import type { ContextRailExtraItem } from "../../workspace/shared/context-rail.js";
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import type { CommodoreRunStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import { commodoreContextSession, measureOf } from "./commodore-context.js";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { commodoreConsultationCutoff } from "./commodore-chat.js";
@@ -114,10 +114,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
     return false;
   }, [usesObjectivePanel, commodoreId, t, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff, panelState.readWatermarks]);
   if (commodoreId === null) return null;
-
-  const measure = measureOf(view?.run?.context);
-  // 사령관은 대화가 창의 일정 비율에 닿으면 요약해 같은 세션에서 이어 간다 — 그 정책은 그대로이고 꼬리 문구가 말한다.
-  const footnote = measure?.compactAt !== undefined ? t("commodore.context.foot", { percent: Math.round((measure.compactAt / measure.max) * 100) }) : undefined;
 
   const openGoals = allGoals.filter((objective) => objective.done === null);
   const activeGoals = openGoals.filter((objective) => objective.commenced || isRunningObjective(objective));
@@ -240,13 +236,8 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   });
 
   return <>{children([{
-    id: commodoreId,
-    name,
-    role: "commodore",
-    measure,
-    focus: true,
+    ...commodoreContextSession(commodoreId, name, view?.run?.context, t),
     avatar: <CommodoreAvatar commodoreId={commodoreId} state={railMongleState(view)} size={26} label="" decorative />,
-    ...(footnote ? { footnote } : {}),
   }], extras, {
     accent,
     control: <CommodoreMapToggle commodoreId={commodoreId} language={language} placement="rail" />,
@@ -322,25 +313,6 @@ function railMongleState(view: { readonly run: { readonly phase: string } } | nu
   if (view.run.phase === "error" || view.run.phase === "retrying") return "error";
   if (view.run.phase === "turn") return "running";
   return "idle";
-}
-
-/** 호스트가 알려 준 컨텍스트를 레일 카드의 측정으로. 내역을 얻지 못한 세션(창을 모르는 Gateway 모델 등)은 총량만 그린다. */
-export function measureOf(context: CommodoreRunStatus["context"]): ContextRailMeasure | null {
-  if (!context) return null;
-  const detail = context.detail;
-  // 내역이 있으면 카드의 합계와 칩·비율이 같은 수여야 한다 — 마지막 호출의 입력은 같은 창을 다른 자로 잰 값이다.
-  const occupied = detail ? detail.total : context.inputTokens;
-  if (context.window <= 0 || occupied <= 0) return null;
-  return {
-    occupied,
-    max: context.window,
-    ...(context.compactAt !== undefined ? { compactAt: context.compactAt } : {}),
-    ...(detail?.reserved !== undefined ? { reserved: detail.reserved } : {}),
-    slices: detail?.slices ?? [],
-    memoryFiles: detail?.memoryFiles ?? [],
-    mcpTools: detail?.mcpTools ?? [],
-    skills: detail?.skills ?? [],
-  };
 }
 
 export function registerCommodoreContextRail(): () => void {

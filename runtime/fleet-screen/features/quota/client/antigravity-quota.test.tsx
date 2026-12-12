@@ -9,7 +9,8 @@ import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/featu
 import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { QuotaPanel } from "./quota-panel.js";
-import { getAntigravityRefreshState, getQuotaSummarySnapshot, providerDtoOf } from "./summary-store.js";
+import * as events from "../../../core/client/src/integration/objective-records-sse.js";
+import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
 import { ringPresentationOf, toolbarReadings } from "./toolbar-summary.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -155,6 +156,108 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     const unknownReading = toolbarReadings(unknownOnly, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT).find((r) => r.id === "antigravity")!;
     expect(unknownReading.lines).toEqual([]);
     expect(ringPresentationOf(unknownReading, unknownOnly)).toMatchObject({ percent: null, disconnected: false, pillLines: [] });
+  });
+
+  it.each([true, false].flatMap((panel) => [
+    { panel, revision: 8, initial: false, oldFirst: false },
+    { panel, revision: 7, initial: false, oldFirst: false },
+    { panel, revision: 7, initial: true, oldFirst: true },
+    { panel, revision: 7, initial: true, oldFirst: false },
+  ]))("restarts Codex ordering on reconnect (panel=$panel, revision=$revision, initial=$initial, oldFirst=$oldFirst)", async ({ panel, revision, initial, oldFirst }) => {
+    const summary = (rev: number, snapshotSeq: number, usedPercent: number): QuotaSummaryDto => {
+      const codex: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent }] };
+      return {
+        providers: { ...baseSummary().providers, codex },
+        codexAccounts: { revision: rev, snapshotSeq, selectedId: "primary", rows: [
+          { id: "primary", primary: true, shortTag: "ABC2", quota: codex },
+        ] },
+      };
+    };
+    const pending: ((response: Response) => void)[] = [];
+    const api: ClientApiCapability = {
+      fetch: () => new Promise<Response>((resolve) => pending.push(resolve)),
+      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
+    };
+    const reconnect = vi.spyOn(events, "subscribeConsoleReconnect");
+    const disconnect = connectQuotaSummaryApi(api);
+    const release = panel ? undefined : holdQuotaSummary();
+    try {
+      if (panel) root = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" })).root;
+      const reply = async (index: number, data: QuotaSummaryDto) => {
+        await act(async () => { pending[index]!(jsonResponse(data)); });
+      };
+      if (!initial) {
+        await reply(0, summary(8, 90, 21));
+        await act(async () => { vi.advanceTimersByTime(60_000); });
+      }
+      const old = initial ? 0 : 1;
+      expect(pending).toHaveLength(old + 1); // 첫 조회 또는 이전 연결의 폴링이 아직 미완료다.
+      act(() => reconnect.mock.calls[0]![0]());
+      expect(pending).toHaveLength(old + 2);
+      const replyFromOldConnection = async () => {
+        const before = getQuotaSummarySnapshot();
+        vi.advanceTimersByTime(1000);
+        await reply(old, summary(8, 91, 22));
+        expect(getQuotaSummarySnapshot()).toEqual(before); // checkedAt도 이전 응답으로 바뀌지 않는다.
+      };
+      if (oldFirst) await replyFromOldConnection();
+      await reply(old + 1, summary(revision, 1, 46));
+      expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 1, 46));
+      if (!oldFirst) await replyFromOldConnection();
+      if (panel) expect(document.querySelector('[data-provider="codex"]')?.textContent).toContain("46%");
+      const older = refreshAccountSummary(api, false);
+      const newer = refreshAccountSummary(api, false);
+      await reply(old + 3, summary(revision, 3, 65));
+      await reply(old + 2, summary(revision, 2, 57));
+      await Promise.all([older, newer]);
+      expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 3, 65));
+    } finally {
+      release?.();
+      disconnect();
+      reconnect.mockRestore();
+    }
+  });
+
+  it("keeps the new Codex selection and refreshed Antigravity value when an older summary arrives last", async () => {
+    const { providers } = baseSummary({ status: "not_connected" });
+    const extra: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent: 72 }] };
+    const rows = [
+      { id: "primary", primary: true, shortTag: "ABC2", quota: providers.codex },
+      { id: "other", primary: false, shortTag: "DEF3", quota: extra },
+    ];
+    const initial = { providers, codexAccounts: { revision: 1, selectedId: "primary", rows } };
+    const selected = { providers: { ...providers, codex: extra }, codexAccounts: { revision: 2, selectedId: "other", rows } };
+    let finishRead!: (res: Response) => void;
+    let finishSwitch!: (res: Response) => void;
+    let first = true;
+    const api: ClientApiCapability = {
+      fetch: async (path) => {
+        if (path === "quota/codex/select") return new Promise<Response>((resolve) => { finishSwitch = resolve; });
+        if (path === "quota/antigravity/refresh") return jsonResponse({ status: "ok", fetchedAt: 2500 });
+        if (!first) return new Promise<Response>((resolve) => { finishRead = resolve; });
+        first = false;
+        return jsonResponse(initial);
+      },
+      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
+    };
+    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    root = mounted.root;
+    await flushMicrotasks();
+    const choose = () => mounted.host.querySelector<HTMLButtonElement>('[data-provider="codex"] button[aria-pressed="false"]')!.click();
+    act(() => { mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!.click(); choose(); });
+    await flushMicrotasks();
+    finishSwitch(jsonResponse(selected));
+    await flushMicrotasks();
+    finishRead(jsonResponse(initial));
+    await flushMicrotasks();
+    expect(getQuotaSummarySnapshot().data).toMatchObject({
+      codexAccounts: { selectedId: "other" }, providers: { codex: extra, antigravity: { fetchedAt: 2500 } },
+    });
+    act(choose);
+    act(() => { resetUnmigratedStoresForConnectionSwitch(); });
+    finishSwitch(jsonResponse(initial));
+    await flushMicrotasks();
+    expect(getQuotaSummarySnapshot().data).toBeNull();
   });
 
   it("preserves both summary and Antigravity updates across either response order, isolates GET failure, deduplicates in-flight POST, and drops late POST across server switch", async () => {

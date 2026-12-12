@@ -164,7 +164,7 @@ export interface TaskforceJudgingEvent extends TaskforceJudgingStatus {
 }
 export type TaskforceEvent =
   | { readonly op: "taskforce-state"; readonly taskforceId: string; readonly state: TaskforceState; readonly change: TaskforceStateChange }
-  | { readonly op: "taskforce-ledger"; readonly taskforceId: string; readonly entry: TaskforceLedgerEntry }
+  | { readonly op: "taskforce-ledger"; readonly clientSendId?: string; readonly taskforceId: string; readonly entry: TaskforceLedgerEntry }
   | TaskforceJudgingEvent
   | { readonly op: "taskforce-removed"; readonly taskforceId: string };
 

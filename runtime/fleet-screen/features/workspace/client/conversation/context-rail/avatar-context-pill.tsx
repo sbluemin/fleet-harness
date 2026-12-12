@@ -1,0 +1,108 @@
+import { useId, useLayoutEffect, useState } from "react";
+import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
+import { ChevronGlyph } from "../../../../../foundation/ui/react.js";
+import { useT } from "../../../../../core/client/src/i18n/index.js";
+import type { ContextRailSession } from "../../../shared/context-rail.js";
+import { useAvatarAccent } from "../../avatar-accent.js";
+import { ContextArc, ContextCard, chipLabel, percentOf, ratioOf, toneOf } from "./rail.js";
+import { getContextRailState, setContextFlyout, useContextRailState } from "./store.js";
+import "./avatar-context-pill.css";
+
+/** 이름표가 앵커다. 아바타의 실제 캔버스와 상단 도구는 열고 닫을 때도 옮기지 않는다. */
+export function AvatarContextPill({ session, avatarKey }: { readonly session: ContextRailSession; readonly avatarKey: string }) {
+  const accent = useAvatarAccent(avatarKey);
+  const t = useT();
+  const state = useContextRailState();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [hintDismissed, setHintDismissed] = useState(false);
+  const id = useId();
+  const open = state.flyout === session.id;
+  const { present, surfaceRef } = useAnchoredPopover({
+    side: "top",
+    active: open && anchor ? { id: session.id, anchor, value: session } : null,
+    onSuperseded: () => {
+      if (getContextRailState().flyout === session.id) setContextFlyout(null);
+    },
+  });
+  const visible = present !== null;
+  // 분할로 좁아진 대화 칸과 창의 양쪽 경계를 모두 지킨다. 이름표가 중앙에서 밀렸을 때만 면을 옮긴다.
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    const column = anchor?.closest(".conversation-column");
+    const win = anchor?.ownerDocument.defaultView;
+    const header = surface?.parentElement;
+    if (!visible || !anchor || !surface || !header || !column || !win) return;
+    const place = () => {
+      const area = column.getBoundingClientRect();
+      const pill = anchor.getBoundingClientRect();
+      const left = Math.max(0, area.left) + 12;
+      const right = Math.min(win.innerWidth, area.right) - 12;
+      const width = Math.min(334, Math.max(0, right - left));
+      const x = Math.min(right - width, Math.max(left, (pill.left + pill.right - width) / 2));
+      surface.style.width = `${width}px`;
+      surface.style.left = `${x - header.getBoundingClientRect().left}px`;
+      surface.style.maxHeight = `${Math.max(0, Math.min(area.bottom, win.innerHeight) - pill.top - 12)}px`;
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(column);
+    observer?.observe(anchor);
+    win.addEventListener("resize", place);
+    return () => {
+      observer?.disconnect();
+      win.removeEventListener("resize", place);
+    };
+  }, [anchor, visible, surfaceRef]);
+
+  const label = chipLabel(session, t);
+  const measure = session.measure;
+  const close = () => {
+    setContextFlyout(null);
+    anchor?.focus({ preventScroll: true });
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={`conversation-pill conversation-avatar-pill avatar-context-trigger${toneOf(measure)}`}
+        ref={setAnchor}
+        style={accent}
+        data-context-rail-keep=""
+        data-context-header-trigger=""
+        data-present={visible || undefined}
+        aria-label={`${t("conversation.rail.title")} · ${label}`}
+        aria-controls={visible ? id : undefined}
+        aria-expanded={open}
+        onClick={() => { setHintDismissed(true); setContextFlyout(open ? null : session.id); }}
+        onBlur={() => setHintDismissed(false)}
+        onPointerLeave={() => setHintDismissed(false)}
+        onKeyDown={(event) => { if (event.key === "Escape") setHintDismissed(true); }}
+      >
+        <span className="conversation-pill-details">
+          <span className="conversation-pill-title">{session.name}</span>
+          <span className="avatar-context-mode" aria-hidden="true">
+            <span className="avatar-context-meter">
+              <ContextArc ratio={ratioOf(measure)} size={14} />
+              {measure ? `${percentOf(measure)}%` : "—"}
+            </span>
+            <span className="avatar-context-title">{t("conversation.rail.shortTitle")}</span>
+          </span>
+          <ChevronGlyph direction="down" className="avatar-context-chevron" />
+        </span>
+      </button>
+      {!visible && !hintDismissed ? <span className="avatar-context-hint" aria-hidden="true">{label}</span> : null}
+      {present ? (
+        <div id={id} ref={surfaceRef} className="anchored-popover avatar-context-surface" data-context-rail-keep="" inert={!open} aria-hidden={!open}>
+          <div className="anchored-popover-window">
+            <div className="anchored-popover-content">
+              <button type="button" className="avatar-context-close" aria-label={t("conversation.rail.closePanel")} onClick={close}>✕</button>
+              <div className="avatar-context-scroll" tabIndex={0} role="region" aria-label={t("conversation.rail.title")}>
+                <ContextCard session={present.value} open forced state={state} t={t} />
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

@@ -77,10 +77,18 @@ export function useColumnSplitWidth({
     movedWidth?: number;
   } | null>(null);
 
-  // 저장소나 키가 바뀔 때 저장된 폭을 다시 읽는다.
+  // 저장소나 키가 바뀔 때 저장된 폭을 다시 읽고, 같은 탭·다른 인스턴스 쓰기를 구독한다.
   useEffect(() => {
-    setDesiredWidth(readColumnSplitWidth(widthStorage, spec));
+    const syncWidth = () => {
+      const next = readColumnSplitWidth(widthStorage, spec);
+      // 드래그 중 다른 창에서 저장한 폭을 포인터를 놓을 때 이전 값으로 덮어쓰지 않는다.
+      const drag = dragRef.current;
+      if (drag?.movedWidth !== undefined) drag.movedWidth = next;
+      setDesiredWidth((current) => (current === next ? current : next));
+    };
     setExpanded(false);
+    syncWidth();
+    return widthStorage?.subscribe?.(spec.storageKey, syncWidth);
   }, [widthStorage, spec]);
 
   // 닫았다가 다시 열 때는 임시 확장이 아닌 마지막 수동 조절 폭을 쓴다.

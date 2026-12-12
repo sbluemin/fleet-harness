@@ -1493,6 +1493,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isNextOpenFresh: (objectiveId) => consoleControl.isNextOpenFresh?.(objectiveId) ?? false,
     consumeFreshNotice: (objectiveId) => consoleControl.consumeFreshNotice?.(objectiveId) ?? false,
     disposeChat: async (objectiveId, options) => { await consoleControl.disposeChat?.(objectiveId, options); },
+    armRecoveryRetry: (objectiveId, generation, revision, text) => consoleControl.armRecoveryRetry({ kind: "plugin", pluginId }, objectiveId, generation, revision, text),
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
     const result: ObjectiveCatalogPlugin[] = [{ id: "agent", title: "Agent", kinds: await coreLaunchKinds() }];
@@ -3434,6 +3435,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       serverId = ensureConsoleServerId(durablePaths.dir);
       consoleSettingsStore.load();
       await rehydrateDurableState();
+      // 먼저 같은 캐시의 읽기 포트를 라우팅에 건넨다. 자동 조회는 여전히 기동 완료 뒤에만 시작한다.
+      const quotaProcesses = processesFor("feature:quota");
+      const quotaFeature = createQuotaFeature({
+        server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
+        antigravityCache: antigravityQuotaCache,
+        readAntigravityUsage: (signal) => readAntigravityUsage({ processes: quotaProcesses, signal }),
+        http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
+      });
+      featureCleanupCallbacks.add(() => quotaFeature.dispose());
       const execution = await startConsoleExecution(createConsoleRuntimeContext({
         consoleControl,
         isCommanderSession: (sessionId) => {
@@ -3446,7 +3456,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agentOptions,
         spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
         routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
-      }), consoleActions, consoleFeaturePorts.storage, {
+      }), consoleActions, { storage: consoleFeaturePorts.storage, readAntigravityQuota: quotaFeature.readAntigravityQuota }, {
         commodoreSystemPrompts,
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},
@@ -3626,6 +3636,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             return executable;
           },
           compactCeiling: () => readGatewayCompactCeiling?.(),
+          codexTurns: execution.codexTurns,
           // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
           runtimes: consoleRuntimeHosts({ dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
         },
@@ -3666,14 +3677,6 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         routeRegistry.register(routePath, (context) => context.pathname === routePath ? route.handler(context) : false);
         executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Objectives", gate: "origin-write", transport: "http" });
       }
-      const quotaProcesses = processesFor("feature:quota");
-      const quotaFeature = createQuotaFeature({
-        server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
-        antigravityCache: antigravityQuotaCache,
-        readAntigravityUsage: (signal) => readAntigravityUsage({ processes: quotaProcesses, signal }),
-        http: consoleFeaturePorts.http, security: consoleFeaturePorts.security,
-      });
-      featureCleanupCallbacks.add(() => quotaFeature.dispose());
       for (const route of quotaFeature.routes) {
         routeRegistry.register(route.path, route.handler);
         executionApiCatalog.push(...route.catalog);

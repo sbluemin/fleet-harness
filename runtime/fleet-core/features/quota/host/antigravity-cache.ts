@@ -3,19 +3,18 @@ import os from "node:os";
 import path from "node:path";
 
 import { createDurableJsonStore } from "@fleet-console/infra";
-import type {
-  ProviderDto,
-  ProviderStatus,
-  QuotaScope,
-  QuotaWindow,
-  WindowId,
+import {
+  ANTIGRAVITY_POLL_INTERVAL_MS,
+  type ProviderDto,
+  type ProviderStatus,
+  type QuotaScope,
+  type QuotaWindow,
+  type WindowId,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
 /** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
 export const ANTIGRAVITY_MAX_WINDOWS = 8;
-/** Console이 실행 중인 동안 호스트가 Antigravity CLI 사용량을 자동으로 다시 읽는 주기. */
-export const ANTIGRAVITY_POLL_INTERVAL_MS = 15 * 60_000;
 
 /**
  * CLI 조회기(`antigravity-usage.ts`)와 캐시 호스트가 공유하는 고정 오류 코드 화이트리스트.
@@ -51,6 +50,8 @@ export interface AntigravityQuotaCacheStore {
 export interface AntigravityQuotaCache {
   /** 순수 캐시 읽기. CLI를 절대 호출하지 않는다. */
   read(): ProviderDto;
+  /** 표시용 마지막 성공값과 달리, 이번 실행에서 관측한 유효한 수치만 배정에 쓴다. */
+  readForRouting(): ProviderDto;
   /**
    * CLI 조회. 자동 조회 주기와 수동 새로고침이 모두 이 길을 지나며, 동시 호출은 single-flight로 CLI를 한 번만 실행한다.
    * 끝나면 다음 자동 조회를 그 시점부터 한 주기 뒤로 다시 잡는다. `dispose()` 뒤에는 CLI를 부르지 않고 현재 값을 돌려준다.
@@ -324,6 +325,8 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
   }
 
   let current: ProviderDto = lastSuccess ?? INITIAL_ANTIGRAVITY_QUOTA;
+  // 디스크 키는 실행 환경만 가른다. 같은 환경에서 계정이 바뀌어도 복원값은 인증 근거가 아니다.
+  let observedHere = false;
   let inFlight: Promise<ProviderDto> | null = null;
   let writeChain: Promise<void> = Promise.resolve();
   // 수명 전체에 하나. `dispose()`가 중단하면 실행 중인 `agy` 자식이 끝나고, 이후 조회는 시작하지 않는다.
@@ -370,6 +373,7 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
           if (success) {
             lastSuccess = success;
             current = success;
+            observedHere = true;
             await persistLastGood(success);
             return current;
           }
@@ -394,6 +398,15 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
   return {
     read(): ProviderDto {
       return current;
+    },
+    readForRouting(): ProviderDto {
+      const { status, fetchedAt, windows } = current;
+      if (status === "ok" && observedHere) return current;
+      if ((status === "ok" || status === "stale" || status === "error") && fetchedAt !== undefined && windows) {
+        // 복원·조회 실패 시에는 어느 풀의 관측이 얼마나 오래됐는지만 남긴다.
+        return { status: "stale", fetchedAt, windows: windows.map(({ id, scope }) => ({ id, ...(scope ? { scope } : {}) })) };
+      }
+      return { status };
     },
     refresh,
     start(): void {

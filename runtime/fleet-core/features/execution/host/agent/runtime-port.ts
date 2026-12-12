@@ -16,7 +16,8 @@ import { resolveNativeClaudeModelAlias, SDK_CLAUDE_SKILL_OVERRIDES, type ClaudeS
 import {
   CLAUDE_AUTO_COMPACT_RESERVE, CLAUDE_COMPAT_CONTEXT_WINDOW, CLAUDE_DEFAULT_CONTEXT_WINDOW, claudeAutoCompactTarget, claudeAutoCompactWindowTokens,
   catalogModelRuntime, claudeGatewayModelPolicy, claudeModelAutoCompactWindows, findGatewayModel, GATEWAY_MODELS, hasClaudeOneMillionMarker,
-  modelSpeedLaunchEnv, runtimeNativeModel, type CompactCeiling, type ModelSpeedChoice,
+  modelSpeedLaunchEnv, runtimeNativeModel, withCodexExecutionSlotEnv,
+  type CodexExecutionSlot, type CodexTurnBinder, type CompactCeiling, type ModelSpeedChoice,
 } from "@fleet-console/ai-gateway";
 
 import { FLEET_BROWSER_MCP_SERVER } from "../../../browser/host/mcp.js";
@@ -259,14 +260,19 @@ export interface AgentRuntimeDeps {
   readonly resolveExecutablePath?: () => Promise<string>;
   readonly compactCeiling?: () => CompactCeiling | null | undefined;
   readonly runtimes?: RuntimeHosts;
+  readonly codexTurns?: CodexTurnBinder;
 }
 
 export interface AgentRuntimeRequest {
+  /** 열기가 끝날 때까지만 유효하다. 열린 세션의 턴 취소와 닫기는 호출자가 맡는다. */
+  readonly signal?: AbortSignal;
   readonly model: string;
   readonly effort?: string;
   readonly sessionName?: string;
   /** Console 내부 상주 세션(사령관)의 런타임 중립 호출자 신원. 비상주 에이전트는 생략한다. */
   readonly callerSessionId?: string;
+  /** 호스트가 이 Claude 자식에 발급한 Codex 턴 상관 슬롯. */
+  readonly codexSlot?: CodexExecutionSlot;
   /** 이 세션의 지시 전부 — 런타임 기본 프롬프트를 대신한다. */
   readonly instructions: string;
   readonly cwd: string;
@@ -303,6 +309,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
     try {
       const session = await openAntigravity(host, executable, {
         ...(profile ? { mainAgent: profile.name } : {}),
+        ...(request.signal ? { signal: request.signal } : {}),
         model: request.model,
         ...(request.effort ? { effort: request.effort } : {}),
         origin: () => ({ mode: "new" }),
@@ -337,6 +344,7 @@ export async function openAgentRuntime(baseUrl: string, deps: AgentRuntimeDeps, 
   const port = claudeAgentPort(baseUrl, deps, request);
   return claudeOnly(await port.open({
     origin: { mode: "new" },
+    ...(request.signal ? { signal: request.signal } : {}),
     model: request.model,
     ...(request.effort ? { effort: request.effort } : {}),
     cwd: request.cwd,
@@ -413,7 +421,10 @@ function claudeAgentPort(baseUrl: string, deps: AgentRuntimeDeps, request: Agent
     sdkOptions: async (): Promise<ClaudeGatewaySdkOptions> => {
       const baseEnv = { ...stripConsoleInternalEnv(process.env), ...inputs.env };
       delete baseEnv.FLEET_CONSOLE_SESSION_ID;
-      const env = withCallerSessionId(baseEnv, request.callerSessionId);
+      const env = withCodexExecutionSlotEnv(
+        withCallerSessionId(baseEnv, request.callerSessionId),
+        request.codexSlot?.token,
+      );
       const executablePath = await deps.resolveExecutablePath?.();
       if (request.resident && (typeof executablePath !== "string" || !executablePath.trim())) throw new Error("agent_cli_unavailable");
       const modelAutoCompactWindows = sessionModelAutoCompactWindows(request.model, request.compactAt, deps.compactCeiling?.() ?? null);
@@ -523,6 +534,7 @@ export interface ChatRuntimeHost {
   readonly claudeConfigDir: string;
   readonly compactCeiling?: CompactCeiling | null;
   readonly modelSpeed?: ModelSpeedChoice;
+  readonly codexSlot?: CodexExecutionSlot;
   readonly resolveExecutablePath?: () => Promise<string>;
   readonly runtimes?: RuntimeHosts;
   /** 세션을 열기 전에 이 실행기가 선다는 것을 확인할 수 없을 때. 저널에 남길 코드를 받는다. */
@@ -563,13 +575,16 @@ export async function openChatRuntime(host: ChatRuntimeHost, request: ChatRuntim
       // 조립하면 PTY 런치와 갈리고, 그 차이는 화면 어디에도 드러나지 않는다.
       ...request.policy.sdk?.options,
       ...(Object.keys(modelAutoCompactWindows).length > 0 ? { modelAutoCompactWindows } : {}),
-      env: withCallerSessionId({
-        ...chatChildEnv(process.env),
-        ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
-        // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
-        ...inputs.env,
-        ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
-      }, request.objectiveId),
+      env: withCodexExecutionSlotEnv(
+        withCallerSessionId({
+          ...chatChildEnv(process.env),
+          ...(inputs.additionalDirectories === undefined ? {} : { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: "1" }),
+          // 사령관 플러그인 MCP 의 `${VAR}` 키 — 자식이 플러그인 MCP 를 읽으며 이 환경으로 펼친다.
+          ...inputs.env,
+          ...(host.modelSpeed ? modelSpeedLaunchEnv(process.env, host.modelSpeed) : {}),
+        }, request.objectiveId),
+        host.codexSlot?.token,
+      ),
     },
     session: {
       ...(permissionMode ? { permissionMode } : {}),

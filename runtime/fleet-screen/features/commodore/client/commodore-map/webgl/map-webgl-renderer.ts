@@ -55,9 +55,17 @@ const FIT_MARGIN = 1.05;
 const Z_SCALE_MAX = 2.4;
 const STRETCH_MAX = 1.85;
 const STRETCH_Y_MAX = 1.25;
-/** 점 스프라이트 반지름 배율 — 0..0.42가 본체, 0.42..1.0이 고리·레티클·광환 몫이다. */
+/** 정규 반지름 1 안에 본체와 외곽 고리·레티클을 모두 담는다. */
 const SPRITE_K = 4.6;
 const BODY_NORM_R = 0.42;
+const CORE_NORM_R = 0.49;
+
+/** 장치 한계에 닿아도 핵·갈래·기억의 위계를 남긴다. GPU와 project/pick이 함께 쓴다. */
+function spriteLimit(kind: MapNode["kind"], maxPx: number): number {
+  if (kind === "core") return maxPx;
+  if (kind === "branch" || kind === "description") return maxPx * 0.86;
+  return maxPx * 0.60;
+}
 /** 설명 마름모의 수평 꼭짓점 반지름 배율(본체 R 대비). */
 const DESCRIPTION_DIAMOND_TIP = 1.22;
 const MAX_SPRITE_CSS = 84;
@@ -82,7 +90,9 @@ const EDGE_SEGMENTS = 12;
 
 // ── 셰이더 ───────────────────────────────────────────────────────────────────
 
-/** Layer 0a: 6갈래 구역 틴트 웨지 + 사령관 정체성 톤 중앙 광원(z=0 평면). */
+const SECTOR_BRANCHES: readonly MapBranchKey[] = ["description", "theater", "lessons", "crew", "person"];
+
+/** Layer 0a: 갈래별 성운과 사령관 정체성 톤 중앙 광원. */
 const BACKDROP_PLANE_VERTEX = /* glsl */ `
 varying vec2 vLocal;
 void main() {
@@ -97,36 +107,32 @@ uniform float uFocusDim;
 uniform float uTime;
 uniform float uMotion;
 uniform vec3 uCoreRgb;
-uniform vec3 uBranchRgb[6];
-uniform float uBranchAngle[6];
-uniform float uBranchActive[6];
+const int BRANCHES = ${SECTOR_BRANCHES.length};
+uniform vec3 uBranchRgb[BRANCHES];
+uniform vec2 uBranchDir[BRANCHES];
 varying vec2 vLocal;
 
-float angleDiff(float a, float b) {
-  float d = mod(a - b + 3.14159265, 6.2831853) - 3.14159265;
-  return abs(d);
-}
-
 void main() {
-  float r = length(vLocal) / max(uRadius, 1.0);
+  vec2 p = vLocal / uRadius;
+  float r = length(p);
   if (r > 1.25) discard;
-  float ang = atan(vLocal.y, vLocal.x);
+  // 좁은 중심광과 기울어진 먼 성운을 분리해 핵 주위의 암부를 남긴다.
+  float breath = uMotion > 0.5 ? 1.0 + 0.035 * sin(uTime * 1.15) : 1.0;
+  float glow = exp(-r * r * 38.0 / breath);
+  float band = p.x - 0.48 * p.y + 0.23 * p.y * p.y + 0.17;
+  float haze = exp(-band * band * 12.0) * (1.0 - smoothstep(0.15, 1.24, r));
+  float alpha = (0.17 * glow + 0.082 * haze) * mix(1.0, 0.39, uLight) * mix(1.0, 0.55, uFocusDim);
+  vec3 col = uCoreRgb * alpha;
 
-  // 1) 사령관 정체성 톤 중심 스포트라이트 광원(미세 호흡)
-  float breath = 1.0 + (uMotion > 0.5 ? 0.035 * sin(uTime * 1.15) : 0.0);
-  float coreFalloff = exp(-r * r * (3.1 / breath));
-  float coreAlpha = coreFalloff * mix(0.145, 0.075, uLight) * mix(1.0, 0.55, uFocusDim);
-  vec3 col = uCoreRgb * coreAlpha;
-  float alpha = coreAlpha;
-
-  // 2) 절제된 6갈래 구역 웨지 틴트(성도 B 요소)
-  float radialEnv = smoothstep(0.08, 0.36, r) * (1.0 - smoothstep(0.62, 1.12, r));
-  float wedgePeak = mix(0.075, 0.068, uLight) * mix(1.0, 0.35, uFocusDim);
-  for (int i = 0; i < 6; i++) {
-    if (uBranchActive[i] < 0.5) continue;
-    float da = angleDiff(ang, uBranchAngle[i]);
-    float angularEnv = smoothstep(0.47, 0.04, da);
-    float wa = radialEnv * angularEnv * wedgePeak;
+  // 각 갈래의 축을 따라 넓어지고 휘는 색 띠. 숨긴 갈래는 방향 벡터가 0이다.
+  float envelope = (1.0 - smoothstep(0.53, 1.22, r)) * mix(0.14, 0.064, uLight) * mix(1.0, 0.35, uFocusDim);
+  for (int i = 0; i < BRANCHES; i++) {
+    vec2 axis = uBranchDir[i];
+    float along = dot(p, axis);
+    float across = dot(p, vec2(-axis.y, axis.x)) + along * (along - 0.35) * 0.36;
+    float spread = 0.055 + r * 0.22;
+    float ridge = 1.0 - smoothstep(0.0, spread, abs(across));
+    float wa = envelope * smoothstep(0.08, 0.39, along) * ridge;
     col += uBranchRgb[i] * wa;
     alpha += wa;
   }
@@ -160,14 +166,16 @@ const DUST_VERTEX = /* glsl */ `
 attribute float aPhase;
 attribute float aSize;
 uniform float uPixelRatio;
+uniform float uFocus;
 uniform float uTime;
 uniform float uMotion;
 varying float vAlpha;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float tw = uMotion > 0.5 ? (0.5 + 0.5 * sin(uTime * 0.9 + aPhase)) : 0.5;
-  vAlpha = 0.05 + 0.09 * tw;
-  gl_PointSize = aSize * uPixelRatio;
+  float depthScale = clamp(uFocus / max(1.0, -mv.z), 0.68, 1.36);
+  vAlpha = (0.19 + 0.31 * smoothstep(1.5, 3.8, aSize) + 0.12 * tw) * depthScale;
+  gl_PointSize = aSize * uPixelRatio * depthScale;
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -179,7 +187,7 @@ void main() {
   if (uLight > 0.5) discard;
   float d = length(gl_PointCoord * 2.0 - 1.0);
   if (d > 1.0) discard;
-  float core = smoothstep(1.0, 0.2, d);
+  float core = 1.0 - smoothstep(0.08, 0.95, d);
   gl_FragColor = vec4(uColor, core * vAlpha);
 }`;
 
@@ -192,6 +200,7 @@ attribute float aDist;
 attribute float aWidth;
 attribute float aAlpha;
 attribute float aDash;
+attribute float aTrunk;
 attribute float aPulse;
 attribute float aPhase;
 attribute vec3 aColorA;
@@ -199,6 +208,8 @@ attribute vec3 aColorB;
 
 uniform vec2 uResolution;
 uniform float uLight;
+uniform float uFocus;
+uniform float uRange;
 
 varying float vSide;
 varying float vU;
@@ -216,8 +227,6 @@ void main() {
   vSide = aSide;
   vU = aU;
   vDist = aDist;
-  vWidth = aWidth;
-  vAlpha = aAlpha;
   vDash = aDash;
   vPulse = aPulse;
   vPhase = aPhase;
@@ -238,10 +247,15 @@ void main() {
   float dirLen = length(dirPx);
   vec2 normalPx = dirLen > 0.0001 ? vec2(-dirPx.y, dirPx.x) / dirLen : vec2(0.0, 1.0);
 
-  // 다크 줄기·링크·강조 선은 은은한 발광 피복(sheath)을 얹는다.
-  float sheathPx = (uLight < 0.5 && (aWidth >= 1.35 || aPulse > 0.5)) ? 2.6 : 0.0;
-  vSheath = sheathPx;
-  float halfPx = aWidth * 0.5 + 0.9 + sheathPx;
+  // 클립 w는 카메라에서 본 깊이. 멀어진 연결만 가늘고 어둡게 하되 강조 경로는 지킨다.
+  float relief = clamp((uFocus - clipPos.w) / uRange, -1.0, 1.0);
+  if (aPulse > 1.5) relief *= 0.22;
+  float taper = 1.0 - 0.48 * aTrunk * aU;
+  vWidth = aWidth * taper * (1.0 + relief * 0.23);
+  vAlpha = aAlpha * (1.0 + min(0.0, relief) * 0.48);
+  // 피복은 줄기·강조 경로에만 놓아 중립 링크가 겹쳐도 면으로 번지지 않게 한다.
+  vSheath = (aTrunk > 0.5 || aPulse > 1.5) ? mix(3.4, 1.3, uLight) : 0.0;
+  float halfPx = vWidth * 0.5 + 0.9 + vSheath;
   vec2 offsetNdc = normalPx * aSide * halfPx * (2.0 / uResolution);
   clipPos.xy += offsetNdc * clipPos.w;
   gl_Position = clipPos;
@@ -274,10 +288,6 @@ void main() {
 
   // 중심 섬유 안티앨리어싱
   float coreMask = 1.0 - smoothstep(max(0.0, halfCore - 0.35), halfCore + 0.65, distPx);
-  // 다크 발광 피복(가산 포화 없이 제어된 알파)
-  float sheathMask = vSheath > 0.01
-    ? exp(-pow(max(0.0, distPx - halfCore) / max(vSheath * 0.65, 0.5), 2.0)) * 0.28
-    : 0.0;
 
   // 목표·출처 점선 처리
   float dashMask = 1.0;
@@ -287,8 +297,18 @@ void main() {
   }
 
   vec3 baseCol = mix(vColorA, vColorB, vU);
-  float outAlpha = (coreMask * vAlpha + sheathMask * vAlpha) * dashMask;
+  float coverage = coreMask;
   vec3 outCol = baseCol;
+  if (vSheath > 0.0) {
+    // 단면 한쪽으로 치우친 가는 심선. 밝은 바탕에서는 반대쪽 유색 가장자리를 남긴다.
+    float across = vSide * halfTotal;
+    float strand = 1.0 - smoothstep(0.10, 0.72, abs(across + halfCore * 0.32));
+    float edge = smoothstep(-halfCore, halfCore, across);
+    float sheath = 1.0 - smoothstep(halfCore, halfCore + vSheath, distPx);
+    coverage = max(coreMask, sheath * mix(0.29, 0.12, uLight));
+    outCol = mix(baseCol * (1.0 - edge * 0.27), vec3(1.0), strand * mix(0.77, 0.47, uLight));
+  }
+  float outAlpha = coverage * vAlpha * dashMask;
 
   // 시냅스 펄스 — 줄기·명시 링크·호버 경로를 따라 흐르는 부드러운 신호 패킷
   if (vPulse > 0.5 && uMotion > 0.5) {
@@ -323,12 +343,12 @@ attribute float aActive;
 uniform float uScale;
 uniform float uFocus;
 uniform float uRange;
-uniform float uMaxPx;
+attribute float aMaxPx;
 uniform float uLight;
 
 varying vec3 vColor;
 varying float vAlpha;
-varying float vCoc;
+varying vec3 vKey;
 varying float vShape;
 varying float vFresh;
 varying float vStale;
@@ -337,19 +357,19 @@ varying float vActive;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   float depth = max(-mv.z, 1.0);
-  float coc = clamp(abs(depth - uFocus) / uRange, 0.0, 1.0);
-  vCoc = coc;
+  float farSide = smoothstep(0.0, uRange, depth - uFocus);
+  // 조명은 월드에 고정한다. gl_PointCoord는 카메라와 달리 아래가 +Y다.
+  vKey = mat3(viewMatrix) * normalize(vec3(-0.58, 0.64, 0.78));
+  vKey.y = -vKey.y;
   vShape = aShape;
   vColor = aColor;
   vFresh = aFresh;
   vStale = aStale;
   vActive = aActive;
 
-  // 제어된 심도 감쇠 — 멀어져도 흐릿한 비눗방울로 번지지 않고 대비만 부드럽게 물러난다.
-  float depthFade = mix(1.0, mix(0.68, 0.74, uLight), coc);
-  vAlpha = aAlpha * depthFade;
-  float spritePx = (aSize * uScale / depth) * (1.0 + coc * 0.14);
-  gl_PointSize = min(spritePx, uMaxPx);
+  // 앞쪽 외피는 뒤의 선을 차폐하고 멀어진 구슬만 물러난다. 선택점은 거리에 묻히지 않는다.
+  vAlpha = aAlpha * (1.0 - farSide * mix(0.42, 0.32, uLight) * (1.0 - step(0.5, aActive)));
+  gl_PointSize = min(aSize * uScale / depth, aMaxPx);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -364,7 +384,7 @@ uniform vec3 uStageRgb;
 
 varying vec3 vColor;
 varying float vAlpha;
-varying float vCoc;
+varying vec3 vKey;
 varying float vShape;
 varying float vFresh;
 varying float vStale;
@@ -372,32 +392,38 @@ varying float vActive;
 
 // 직선 점선 고리 마스크
 float ringMask(float d, float r, float halfW) {
-  return smoothstep(r + halfW + 0.025, r + halfW - 0.015, d)
-       * smoothstep(r - halfW - 0.025, r - halfW + 0.015, d);
+  return 1.0 - smoothstep(halfW - 0.015, halfW + 0.022, abs(d - r));
 }
 
-// 3D 광학 구슬(다크=생체 발광 핵, 라이트=광학 법랑 비드)
-vec4 shadeBead(vec2 p, float r, vec3 baseCol, float isMajor) {
-  float d = length(p);
-  float mask = smoothstep(r + 0.025, r - 0.025, d);
+// 정반사는 시선·월드 광원의 이등분선을, 안쪽으로 모인 빛은 그 반대쪽 곡면을 따른다.
+vec4 shadeBead(vec2 q, int shape) {
+  float d = length(q);
+  float mask = 1.0 - smoothstep(0.95, 1.05, d);
   if (mask <= 0.001) return vec4(0.0);
-  vec2 nxy = clamp(p / max(r, 0.001), -1.0, 1.0);
-  float nz = sqrt(max(0.0, 1.0 - dot(nxy, nxy)));
-  vec3 N = normalize(vec3(nxy, nz));
-  vec3 L = normalize(vec3(-0.42, -0.45, 0.78));
-  float ndl = max(dot(N, L), 0.0);
-  float spec = pow(ndl, 5.5);
-  float rim = pow(1.0 - nz, 2.2);
+  vec3 n = vec3(q, sqrt(max(0.0, 1.0 - dot(q, q))));
+  vec3 halfDir = normalize(vKey + vec3(0.0, 0.0, 1.01));
+  float facing = clamp(dot(n, vKey), 0.0, 1.0);
+  float reflection = clamp(dot(n, halfDir), 0.0, 1.0);
+  float glint = pow(reflection, 48.0);
+  float gloss = pow(reflection, 9.0);
+  float back = max(-dot(q, vKey.xy), 0.0);
+  float lens = ringMask(d, 0.78, 0.10) * back;
+  vec3 lit = vColor * (0.51 + 0.42 * facing + 0.15 * n.z);
+  lit = mix(lit, mix(vColor, vec3(1.0), 0.54), lens * 0.92);
 
-  // 소프트니 스페큘러 — 하이라이트는 선명하되 순백으로 타지 않는다.
-  vec3 lit = mix(baseCol * mix(0.66, 0.72, uLight), baseCol * 1.06, ndl);
-  lit = mix(lit, vec3(1.0), spec * mix(isMajor > 0.5 ? 0.56 : 0.44, isMajor > 0.5 ? 0.52 : 0.40, uLight));
-
-  // 외곽 미세 림 — 200개 밀집에서도 겹친 구슬 경계가 분리된다.
-  vec3 rimCol = uLight > 0.5
-    ? vec3(1.0)
-    : mix(baseCol, vec3(1.0), 0.38);
-  lit = mix(lit, rimCol, rim * mix(isMajor > 0.5 ? 0.52 : 0.30, 0.62, uLight));
+  if (shape == 1) {
+    // 유리 외피 속 진주 핵. 맥동은 광량만 바꿔 투영 반경과 클릭 경계를 고정한다.
+    float breath = uMotion > 0.5 ? 0.055 * sin(uTime * 2.1) : 0.0;
+    float pearl = 1.0 - smoothstep(0.30, 0.48, length(q + vKey.xy * 0.09));
+    lit *= 1.0 - 0.38 * ringMask(d, 0.61, 0.115);
+    lit = mix(lit, vColor, 0.28 * (1.0 - d));
+    lit = mix(lit, mix(vColor, vec3(1.0), 0.84 + breath), pearl);
+  }
+  // 라이트에서는 채색 테두리 안에 빛을 가두고 다크에서는 외피의 얇은 초승달을 드러낸다.
+  vec3 edge = mix(mix(vColor, vec3(1.0), 0.22 + facing * 0.56), vColor * 0.61, uLight);
+  lit = mix(lit, edge, smoothstep(0.86, 0.98, d));
+  float spec = shape == 0 ? 0.48 * gloss : 0.34 * gloss + 0.58 * glint;
+  lit = mix(lit, vec3(1.0), spec * smoothstep(-0.65, 0.15, vKey.z));
   return vec4(lit, mask);
 }
 
@@ -407,9 +433,9 @@ void main() {
   float d = length(p);
   if (d > 1.0) discard;
 
-  float R = ${BODY_NORM_R.toFixed(2)};
   float angle = atan(p.y, p.x);
   int shape = int(vShape + 0.5);
+  float R = shape == 1 ? ${CORE_NORM_R} : ${BODY_NORM_R};
 
   vec3 accCol = vec3(0.0);
   float accA = 0.0;
@@ -419,16 +445,16 @@ void main() {
   if (uLight < 0.5) {
     float isBig = (shape == 1 || shape == 2 || shape == 3) ? 1.0 : 0.0;
     float coronaK = shape == 1 ? 3.4 : (isBig > 0.5 ? 4.4 : 6.2);
-    float corona = exp(-d * d * coronaK) * smoothstep(1.0, 0.45, d);
-    float coronaA = corona * (shape == 1 ? 0.52 : isBig > 0.5 ? 0.36 : 0.24) * vAlpha;
+    float corona = exp(-d * d * coronaK) * (1.0 - smoothstep(0.45, 1.0, d));
+    float coronaA = corona * (shape == 1 ? 0.70 : isBig > 0.5 ? 0.46 : 0.18) * vAlpha;
     if (coronaA > 0.001) {
       accCol = vColor;
       accA = coronaA;
     }
   } else {
     // 라이트: 탁한 수채화 번짐 대신 선명한 접지 그림자 + 주요 허브의 맑은 틴트 링
-    float shadowD = length(p - vec2(0.0, 0.065));
-    float shadow = smoothstep(R * 1.18, R * 0.55, shadowD) * 0.14 * vAlpha;
+    float shadowD = length(p + vKey.xy * 0.09 - vec2(0.0, 0.045));
+    float shadow = (1.0 - smoothstep(R * 0.76, R * 1.31, shadowD)) * 0.27 * vAlpha;
     if (shadow > 0.001) {
       accCol = vec3(0.08, 0.11, 0.16);
       accA = shadow;
@@ -476,8 +502,7 @@ void main() {
     body = vec4(mix(vColor, vec3(1.0), dots * 0.25), mask * 0.94);
   } else {
     // 0(기억·주제·출처), 1(사령관 핵), 2(갈래 허브)
-    float isMajor = (shape == 1 || shape == 2) ? 1.0 : 0.0;
-    body = shadeBead(p, R, vColor, isMajor);
+    body = shadeBead(p / R, shape);
   }
 
   // 본체 합성
@@ -489,13 +514,12 @@ void main() {
 
   // 3) 핵·허브 구조 링 + 성도 나침반 눈금(A+B 핵심 정체성)
   if (shape == 1) {
-    float pulse = uMotion > 0.5 ? (0.5 + 0.5 * sin(uTime * 2.1)) : 0.5;
-    float innerRing = ringMask(d, R * (1.36 + pulse * 0.11), 0.026);
-    float dashOuter = step(0.0, sin(angle * 12.0));
-    float outerRing = ringMask(d, R * 1.82, 0.020) * dashOuter;
+    float innerRing = ringMask(d, R * 1.22, 0.020);
+    float dashOuter = smoothstep(-0.14, 0.14, sin(angle * 12.0));
+    float outerRing = ringMask(d, R * 1.51, 0.016) * dashOuter;
     // 4방위 미세 나침반 틱
-    float axisAlign = max(smoothstep(0.032, 0.008, abs(p.x)), smoothstep(0.032, 0.008, abs(p.y)));
-    float tickBand = smoothstep(R * 1.28, R * 1.32, d) * (1.0 - smoothstep(R * 1.98, R * 2.04, d));
+    float axisAlign = 1.0 - smoothstep(0.008, 0.032, min(abs(p.x), abs(p.y)));
+    float tickBand = smoothstep(R * 1.38, R * 1.43, d) * (1.0 - smoothstep(R * 1.82, R * 1.90, d));
     float ticks = axisAlign * tickBand * 0.55;
     float ringA = clamp(innerRing * 0.55 + outerRing * 0.26 + ticks * 0.45, 0.0, 1.0) * vAlpha;
     if (ringA > 0.001) {
@@ -610,15 +634,6 @@ function relativeLuminance(rgb: Rgb): number {
   return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
 }
 
-const SECTOR_BRANCHES: readonly MapBranchKey[] = ["description", "theater", "lessons", "crew", "person"];
-const FALLBACK_BRANCH_ANGLE: Record<MapBranchKey, number> = {
-  description: Math.PI / 2,
-  theater: Math.PI / 10,
-  lessons: (-3 * Math.PI) / 10,
-  crew: (-7 * Math.PI) / 10,
-  person: (9 * Math.PI) / 10,
-};
-
 interface EdgeRecord {
   readonly a: number;
   readonly b: number;
@@ -667,6 +682,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   private ids: string[] = [];
   private index = new Map<string, number>();
   private nodes: MapNode[] = [];
+  private crowd = 0;
   private wx = new Float32Array(0);
   private wy = new Float32Array(0);
   private bx = new Float32Array(0);
@@ -871,6 +887,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   setSelection(id: string | null): void {
     if (this.selection === id) return;
     this.selection = id;
+    this.depthDirty = true;
     if (this.hover !== null && this.hover !== id) this.hover = null;
     this.updateFocus();
     this.dataDirty = true;
@@ -1075,7 +1092,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
 
   private buildMaterials(renderer: WebGLRenderer): void {
     const maxPoint = (renderer.getContext().getParameter(renderer.getContext().ALIASED_POINT_SIZE_RANGE) as Float32Array)[1] ?? 64;
-    this.maxSpriteCss = Math.min(MAX_SPRITE_CSS, maxPoint / Math.max(1, this.pixelRatio));
+    this.maxSpriteCss = Math.min(MAX_SPRITE_CSS, maxPoint / this.pixelRatio);
     this.backdropMat = new ShaderMaterial({
       uniforms: {
         uRadius: { value: 420 },
@@ -1084,9 +1101,8 @@ class MapWebglRendererImpl implements MapWebglRenderer {
         uTime: { value: 0 },
         uMotion: { value: 1 },
         uCoreRgb: { value: new Vector3(0.55, 0.83, 0.81) },
-        uBranchRgb: { value: Array.from({ length: 6 }, () => new Vector3(0.6, 0.7, 0.8)) },
-        uBranchAngle: { value: new Float32Array(6) },
-        uBranchActive: { value: new Float32Array(6) },
+        uBranchRgb: { value: SECTOR_BRANCHES.map(() => new Vector3()) },
+        uBranchDir: { value: SECTOR_BRANCHES.map(() => new Vector2()) },
       },
       vertexShader: BACKDROP_PLANE_VERTEX,
       fragmentShader: BACKDROP_PLANE_FRAGMENT,
@@ -1106,6 +1122,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
         uColor: { value: new Vector3(0.84, 0.90, 0.96) },
         uLight: { value: 0 },
         uPixelRatio: { value: this.pixelRatio },
+        uFocus: { value: this.fitDist },
         uTime: { value: 0 },
         uMotion: { value: 1 },
       },
@@ -1116,6 +1133,8 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     this.ribbonMat = new ShaderMaterial({
       uniforms: {
         uResolution: { value: new Vector2(800, 600) },
+        uFocus: { value: this.fitDist },
+        uRange: { value: this.focusRange() },
         uTime: { value: 0 },
         uMotion: { value: 1 },
         uLight: { value: 0 },
@@ -1130,7 +1149,6 @@ class MapWebglRendererImpl implements MapWebglRenderer {
         uScale: { value: 1 },
         uFocus: { value: 1200 },
         uRange: { value: 360 },
-        uMaxPx: { value: Math.min(MAX_SPRITE_CSS * this.pixelRatio, maxPoint) },
         uLight: { value: 0 },
         uTime: { value: 0 },
         uMotion: { value: 1 },
@@ -1163,6 +1181,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     this.ids = nodes.map((node) => node.id);
     this.index = new Map(this.ids.map((id, i) => [id, i] as const));
     const n = nodes.length;
+    this.crowd = clamp((n - CROWD_FROM) / (CROWD_TO - CROWD_FROM), 0, 1);
     this.wx = new Float32Array(n);
     this.wy = new Float32Array(n);
     this.bx = new Float32Array(n);
@@ -1192,10 +1211,10 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       const isBranch = nodes[b]!.kind === "topic";
       let baseAlpha = 0.28;
       let baseWidth = 0.9;
-      if (edge.kind === "link") { baseAlpha = 0.56; baseWidth = 1.4; }
-      else if (edge.kind === "objective") { baseAlpha = 0.18; baseWidth = 0.9; }
-      else if (isTrunk) { baseAlpha = 0.64; baseWidth = 2.25; }
-      else if (isBranch) { baseAlpha = 0.44; baseWidth = 1.3; }
+      if (edge.kind === "link") { baseAlpha = lerp(0.50, 0.21, this.crowd); baseWidth = lerp(1.3, 0.91, this.crowd); }
+      else if (edge.kind === "objective") { baseAlpha = lerp(0.18, 0.12, this.crowd); baseWidth = 0.9; }
+      else if (isTrunk) { baseAlpha = 0.86; baseWidth = 3.1; }
+      else if (isBranch) { baseAlpha = 0.55; baseWidth = 1.3; }
       this.edgeList.push({ a, b, baseAlpha, baseWidth, kind: edge.kind, isTrunk, isBranch });
     }
     nodes.forEach((node, i) => {
@@ -1216,8 +1235,13 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     pointGeo.setAttribute("aSize", dynamic(new Float32Array(n), 1));
     pointGeo.setAttribute("aAlpha", dynamic(new Float32Array(n), 1));
     const shape = new Float32Array(n);
-    nodes.forEach((node, i) => { shape[i] = shapeCodeOf(node); });
+    const maxPx = new Float32Array(n);
+    nodes.forEach((node, i) => {
+      shape[i] = shapeCodeOf(node);
+      maxPx[i] = spriteLimit(node.kind, this.maxSpriteCss) * this.pixelRatio;
+    });
     pointGeo.setAttribute("aShape", new BufferAttribute(shape, 1));
+    pointGeo.setAttribute("aMaxPx", new BufferAttribute(maxPx, 1));
     pointGeo.setAttribute("aFresh", dynamic(new Float32Array(n), 1));
     pointGeo.setAttribute("aStale", dynamic(new Float32Array(n), 1));
     pointGeo.setAttribute("aActive", dynamic(new Float32Array(n), 1));
@@ -1239,11 +1263,13 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     const rU = new Float32Array(totalVerts);
     const rPhase = new Float32Array(totalVerts);
     const rDash = new Float32Array(totalVerts);
+    const rTrunk = new Float32Array(totalVerts);
     for (let e = 0; e < m; e += 1) {
       const edge = this.edgeList[e]!;
       const dash = edge.kind === "objective" ? 1 : 0;
       const phase = ((e * 0.371) % 1);
       const vBase = e * vertsPerEdge;
+      if (edge.isTrunk) rTrunk.fill(1, vBase, vBase + vertsPerEdge);
       for (let s = 0; s <= EDGE_SEGMENTS; s += 1) {
         const u = s / EDGE_SEGMENTS;
         const v0 = vBase + s * 2;
@@ -1259,6 +1285,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     ribbonGeo.setAttribute("aWidth", dynamic(new Float32Array(totalVerts), 1));
     ribbonGeo.setAttribute("aAlpha", dynamic(new Float32Array(totalVerts), 1));
     ribbonGeo.setAttribute("aDash", new BufferAttribute(rDash, 1));
+    ribbonGeo.setAttribute("aTrunk", new BufferAttribute(rTrunk, 1));
     ribbonGeo.setAttribute("aPulse", dynamic(new Float32Array(totalVerts), 1));
     ribbonGeo.setAttribute("aPhase", new BufferAttribute(rPhase, 1));
     ribbonGeo.setAttribute("aColorA", dynamic(new Float32Array(totalVerts * 3), 3));
@@ -1306,7 +1333,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     this.rebuildSpatialGuides();
   }
 
-  /** Layer 0 (성도 극좌표 눈금 · 6갈래 구역 틴트 평면 · 다크 심도 성진)을 현재 extent 기준으로 생성. */
+  /** Layer 0 (성도 극좌표 눈금 · 갈래별 성운 · 다크 심도 성진)을 현재 extent 기준으로 생성. */
   private rebuildSpatialGuides(): void {
     const coreX = this.coreIndex >= 0 ? this.wx[this.coreIndex]! : this.center.x;
     const coreY = this.coreIndex >= 0 ? this.wy[this.coreIndex]! : this.center.y;
@@ -1389,16 +1416,17 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     const dustPos = new Float32Array(dustCount * 3);
     const dustPhase = new Float32Array(dustCount);
     const dustSize = new Float32Array(dustCount);
-    const dustR = guideR * 1.45;
+    // 맞춤 화면 전체에 별을 흩고 깊이를 두 층으로 나눠 끌 때 시차를 만든다.
+    const focal = Math.max(1, this.focalPx());
     for (let i = 0; i < dustCount; i += 1) {
-      const theta = rand() * Math.PI * 2;
-      const phi = Math.acos(2 * rand() - 1);
-      const rad = dustR * (0.45 + 0.65 * Math.cbrt(rand()));
-      dustPos[i * 3] = coreX + rad * Math.sin(phi) * Math.cos(theta);
-      dustPos[i * 3 + 1] = coreY + rad * Math.sin(phi) * Math.sin(theta);
-      dustPos[i * 3 + 2] = rad * Math.cos(phi) * 0.65;
+      const near = i % 3 === 0;
+      const z = this.fitDist * (near ? 0.06 + 0.14 * rand() : -0.16 - 0.24 * rand());
+      const scale = (this.fitDist - z) / focal;
+      dustPos[i * 3] = this.center.x + ((rand() - 0.5) * this.width - this.viewShiftX) * scale;
+      dustPos[i * 3 + 1] = this.center.y + ((rand() - 0.5) * this.height + this.viewShiftY) * scale;
+      dustPos[i * 3 + 2] = z;
       dustPhase[i] = rand() * Math.PI * 2;
-      dustSize[i] = 1.6 + rand() * 1.5;
+      dustSize[i] = near ? 2.4 + rand() * 1.4 : 1.7 + rand() * 1.2;
     }
     const dustGeo = new BufferGeometry();
     dustGeo.setAttribute("position", new BufferAttribute(dustPos, 3));
@@ -1467,7 +1495,11 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     const insets = clampMapInsets(this.insets, width, height);
     const availW = Math.max(40, width - insets.left - insets.right);
     const availH = Math.max(40, height - insets.top - insets.bottom);
-    const fitW = Math.max(availW, Math.min(width, Math.max(220, width * 0.45)));
+    // 좁은 인스펙터 옆에서도 갈래의 선택 고리까지 실제 여백 안으로 맞춘다.
+    // 점이 밀집하면 최소 폭을 점차 복원해 이웃 기억의 중심 간격을 확보한다.
+    const crowd = this.crowd;
+    const minW = Math.min(width, Math.max(220, width * 0.45));
+    const fitW = lerp(availW, Math.max(availW, minW), crowd);
     const fitH = Math.max(availH, Math.min(height, Math.max(220, height * 0.45)));
     const f = this.focalPx();
     let halfW = 1;
@@ -1478,7 +1510,10 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     }
     const want = fitW / fitH / (halfW / halfH);
     const sx = want > 1 ? Math.min(want, STRETCH_MAX) : 1;
-    const sy = want < 1 ? Math.min(1 / want, STRETCH_Y_MAX) : 1;
+    // 오른쪽 패널로 최소 폭의 1/4까지 부족해질수록 남는 높이에 갈래와 선택 고리를 펼친다.
+    const squeeze = insets.right > insets.left ? clamp((minW - availW) / (minW * 0.25), 0, 1) : 0;
+    const maxY = lerp(STRETCH_Y_MAX, 2.10, squeeze);
+    const sy = want < 1 ? Math.min(1 / want, maxY) : 1;
     this.applyShape(sx, sy, this.zScale, false);
     let reach = 1;
     let flat = 1;
@@ -1643,7 +1678,9 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     for (let i = 0; i < n; i += 1) {
       depths[i] = -(m2 * this.wx[i]! + m6 * this.wy[i]! + m10 * this.wz[i]! + m14);
     }
-    // 깊은(큰 depth) 점부터 먼저 그린다.
+    // 먼 점부터 그리고 선택 표시만 맨 앞에 둔다. 실제 투영 좌표·고르기 순서는 그대로다.
+    const selected = this.selection === null ? undefined : this.index.get(this.selection);
+    if (selected !== undefined) depths[selected] = -Infinity;
     this.sortedIndices.sort((a, b) => depths[b]! - depths[a]!);
     this.indexBuf.needsUpdate = true;
   }
@@ -1665,14 +1702,14 @@ class MapWebglRendererImpl implements MapWebglRenderer {
 
   private visibleRadiusPx(i: number, depth: number): number {
     const size = this.dataDirty ? this.baseSize(i) : this.size[i]!;
-    const coc = clamp(Math.abs(depth - this.fitDist * this.zoom) / this.focusRange(), 0, 1);
-    const sprite = Math.min((size * SPRITE_K * this.focalPx() / depth) * (1 + coc * 0.14), this.maxSpriteCss);
-    return (sprite * 0.5) * BODY_NORM_R;
+    const kind = this.nodes[i]!.kind;
+    const sprite = Math.min(size * SPRITE_K * this.focalPx() / depth, spriteLimit(kind, this.maxSpriteCss));
+    return (sprite * 0.5) * (kind === "core" ? CORE_NORM_R : BODY_NORM_R);
   }
 
   private baseSize(i: number): number {
     const node = this.nodes[i]!;
-    const crowd = clamp((this.nodes.length - CROWD_FROM) / (CROWD_TO - CROWD_FROM), 0, 1);
+    const crowd = this.crowd;
     const crowdScale = node.kind === "core" ? 1 : lerp(1, 0.84, crowd);
     let s = this.radius[i]! * crowdScale * (node.kind === "topic" ? 0.84 : 1);
     if (node.id === this.hover || node.id === this.selection) s *= 1.32;
@@ -1713,7 +1750,6 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     if (changed || (this.pulse && now - this.lastDraw >= PULSE_FRAME_MS)) {
       this.lastDraw = now;
       if (this.dataDirty) { this.writeBuffers(); this.dataDirty = false; }
-      this.writePulse(now);
       this.viewDirty = false;
       this.placeCamera();
       if (this.depthDirty) { this.sortPointsByDepth(); this.depthDirty = false; }
@@ -1754,22 +1790,18 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       u.uMotion!.value = motionFlag;
       (u.uCoreRgb!.value as Vector3).set(rgb.core[0] / 255, rgb.core[1] / 255, rgb.core[2] / 255);
       const bRgb = u.uBranchRgb!.value as Vector3[];
-      const bAng = u.uBranchAngle!.value as Float32Array;
-      const bAct = u.uBranchActive!.value as Float32Array;
+      const directions = u.uBranchDir!.value as Vector2[];
       const coreX = this.coreIndex >= 0 ? this.wx[this.coreIndex]! : this.center.x;
       const coreY = this.coreIndex >= 0 ? this.wy[this.coreIndex]! : this.center.y;
-      bAct.fill(0);
       SECTOR_BRANCHES.forEach((branch, idx) => {
         const hubId = branch === "description" ? "desc" : `mem:${branch}`;
         const hi = this.index.get(hubId);
         const c = branch === "description" ? rgb.description : rgb[branch];
         bRgb[idx]!.set(c[0] / 255, c[1] / 255, c[2] / 255);
         if (hi !== undefined && this.isVisible(hubId)) {
-          bAng[idx] = Math.atan2(this.wy[hi]! - coreY, this.wx[hi]! - coreX);
-          bAct[idx] = 1;
+          directions[idx]!.set(this.wx[hi]! - coreX, this.wy[hi]! - coreY).normalize();
         } else {
-          bAng[idx] = FALLBACK_BRANCH_ANGLE[branch];
-          bAct[idx] = 0;
+          directions[idx]!.set(0, 0);
         }
       });
     }
@@ -1782,12 +1814,15 @@ class MapWebglRendererImpl implements MapWebglRenderer {
 
     if (this.dustMat) {
       this.dustMat.uniforms.uLight!.value = lightFlag;
+      this.dustMat.uniforms.uFocus!.value = this.fitDist * this.zoom;
       this.dustMat.uniforms.uTime!.value = tSec;
       this.dustMat.uniforms.uMotion!.value = motionFlag;
     }
 
     if (this.ribbonMat) {
       const u = this.ribbonMat.uniforms;
+      u.uFocus!.value = this.fitDist * this.zoom;
+      u.uRange!.value = this.focusRange();
       u.uTime!.value = tSec;
       u.uMotion!.value = motionFlag;
       u.uLight!.value = lightFlag;
@@ -1809,14 +1844,6 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     }
   }
 
-  private writePulse(now: number): void {
-    const size = this.pointGeo.getAttribute("aSize") as BufferAttribute | undefined;
-    if (!size || this.coreIndex < 0) return;
-    const pulse = this.pulse ? 0.5 + 0.5 * Math.sin(now / 900) : 0;
-    size.setX(this.coreIndex, this.isVisible("core") ? this.size[this.coreIndex]! * (1 + pulse * 0.08) : 0);
-    size.needsUpdate = true;
-  }
-
   private nodeRgb(i: number): Rgb {
     return this.rgb![paletteKeyOf(this.nodes[i]!)];
   }
@@ -1824,7 +1851,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
   private writeBuffers(): void {
     const rgb = this.rgb;
     if (!rgb) return;
-    const crowd = clamp((this.nodes.length - CROWD_FROM) / (CROWD_TO - CROWD_FROM), 0, 1);
+    const crowd = this.crowd;
     const alphaScale = lerp(1, 0.88, crowd);
     const focus = this.focus;
     const linkRgb = rgb.link;
@@ -1849,7 +1876,7 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       this.size[i] = this.baseSize(i);
       size.setX(i, visible ? this.size[i]! : 0);
       const isDim = focus !== null && focus[i] !== 1;
-      let a = 0.96 * alphaScale;
+      let a = node.kind === "core" || node.kind === "branch" || node.id === this.selection ? 0.99 : 0.96 * alphaScale;
       if (node.kind === "topic") a *= 0.78;
       if (node.kind === "objective" && focus === null) a *= 0.82;
       if (node.stale) a *= 0.62;
@@ -1883,13 +1910,11 @@ class MapWebglRendererImpl implements MapWebglRenderer {
       const touches = focusIndex !== undefined && (edge.a === focusIndex || edge.b === focusIndex);
       let ea = live ? edge.baseAlpha * lightMul : 0;
       if (live && focusIndex !== undefined) {
-        ea = touches ? Math.min(0.95, edge.baseAlpha * 1.9 + 0.30) : edge.baseAlpha * 0.11;
+        ea = touches ? clamp(edge.baseAlpha * 1.9 + 0.30, 0.78, 0.95) : edge.baseAlpha * 0.11;
       }
-      const ew = !live ? 0 : touches ? Math.max(edge.baseWidth * 1.45, 2.2) : edge.baseWidth;
-      const ep = !live ? 0
-        : touches ? 2
-          : (edge.isTrunk || (edge.kind === "link" && e % 2 === 0)) && focusIndex === undefined ? 1
-            : 0;
+      const ew = !live ? 0 : touches ? Math.max(edge.baseWidth * 1.22, 2.2) : edge.baseWidth;
+      const idlePulse = edge.isTrunk || (edge.kind === "link" && crowd === 0 && e % 2 === 0);
+      const ep = !live ? 0 : touches ? 2 : idlePulse && focusIndex === undefined ? 1 : 0;
 
       let colA: Rgb = colors[edge.a]!;
       let colB: Rgb = colors[edge.b]!;

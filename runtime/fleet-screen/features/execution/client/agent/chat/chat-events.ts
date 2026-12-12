@@ -162,9 +162,9 @@ export type AgentChatStreamEvent =
   | { readonly kind: "replay-end"; readonly turns: number }
   /** `undelivered`는 플러그인 기록(SDK 채팅 기록)만 싣는다 — 세션에 닿지 못한 사람의 말. 서버 스트림은 싣지 않는다. */
   /** `references`도 플러그인 기록만 싣는다 — 사람이 문면 속에 둔 참조(SDK `ConversationReference`). */
-  | { readonly kind: "dispatch"; readonly text: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly AgentChatAttachment[]; readonly at?: number; readonly by?: AgentChatOrigin; readonly undelivered?: true }
+  | { readonly kind: "dispatch"; readonly text: string; readonly queueId?: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly AgentChatAttachment[]; readonly at?: number; readonly by?: AgentChatOrigin; readonly undelivered?: true }
   /** 도는 턴이 사용자의 말 하나를 집어갔다 — 새 턴을 열지 않고 그 턴 안에 선다. */
-  | { readonly kind: "turn-inject"; readonly text: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly AgentChatAttachment[]; readonly at?: number; readonly by?: AgentChatOrigin }
+  | { readonly kind: "turn-inject"; readonly text: string; readonly queueId?: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly AgentChatAttachment[]; readonly at?: number; readonly by?: AgentChatOrigin }
   /**
    * 다른 세션이 이 세션에 보낸 메시지. 서버가 보낸 쪽의 성공한 도구 호출을 관측해 확정한다 —
    * `from`은 서버가 확정한 보낸 세션 이름, `text`는 서버가 가리고 자른 본문이다. `id`는 중복 없는 좌표다.
@@ -254,7 +254,7 @@ export type AgentChatStreamEvent =
     }
   | { readonly kind: "jobs"; readonly ids: readonly string[] }
   /** 아직 시작하지 않은 예약 지시의 전량 — `jobs`와 같은 REPLACE 시맨틱이고 라이브 전용이다. */
-  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[] }
+  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[]; readonly receipt?: { readonly clientSendId: string; readonly entryId: string } }
   /** 채팅 중 바꾼 모델·강도가 자식에 적용됐다. `effort`는 런치 어휘다(`null`은 모델 기본). */
   | {
       readonly kind: "coordinates";
@@ -346,15 +346,20 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
     }
     case "replay-end":
       return { ...journal, event: { kind: "replay-end", turns: numberOr(event.turns, 0) } };
-    case "dispatch": {
-      if (typeof event.text !== "string") return null;
-      const attachments = readChatAttachments(event.attachments);
-      return { ...journal, event: { kind: "dispatch", text: event.text, ...(event.format === "markdown" ? { format: "markdown" as const } : {}), ...(attachments.length > 0 ? { attachments } : {}), ...atField(event.at), ...(readChatOrigin(event.by) ? { by: readChatOrigin(event.by) } : {}) } };
-    }
+    case "dispatch":
     case "turn-inject": {
       if (typeof event.text !== "string") return null;
       const attachments = readChatAttachments(event.attachments);
-      return { ...journal, event: { kind: "turn-inject", text: event.text, ...(event.format === "markdown" ? { format: "markdown" as const } : {}), ...(attachments.length > 0 ? { attachments } : {}), ...atField(event.at), ...(readChatOrigin(event.by) ? { by: readChatOrigin(event.by) } : {}) } };
+      const by = readChatOrigin(event.by);
+      return { ...journal, event: {
+        kind: event.kind,
+        text: event.text,
+        ...(typeof event.queueId === "string" ? { queueId: event.queueId } : {}),
+        ...(event.format === "markdown" ? { format: "markdown" as const } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...atField(event.at),
+        ...(by ? { by } : {}),
+      } };
     }
     case "received":
       if (typeof event.id !== "string" || event.id.length === 0) return null;
@@ -550,7 +555,10 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
         const attachments = typeof candidate.attachments === "number" && Number.isInteger(candidate.attachments) && candidate.attachments > 0 ? candidate.attachments : undefined;
         entries.push({ id: candidate.id, text: candidate.text, ...(attachments ? { attachments } : {}), ...(by ? { by } : {}) });
       }
-      return { ...journal, event: { kind: "queue", entries } };
+      const echo = event.receipt as { clientSendId?: unknown; entryId?: unknown } | undefined;
+      const receipt = typeof echo?.clientSendId === "string" && typeof echo.entryId === "string"
+        ? { clientSendId: echo.clientSendId, entryId: echo.entryId } : undefined;
+      return { ...journal, event: { kind: "queue", entries, ...(receipt ? { receipt } : {}) } };
     }
     case "coordinates": {
       const to = readCoordinatePair(event);
@@ -768,6 +776,7 @@ export interface AgentChatTurnItem {
   readonly toolDetail?: AgentChatToolDetail;
   readonly outside?: boolean;
   readonly change?: AgentChatChange;
+  readonly queueId?: string;
   /** type="inject"의 문면 형식 — markdown 이면 본문을 마크다운으로 그린다. */
   readonly format?: "markdown";
   /** type="inject"가 함께 나른 이미지의 미리보기 좌표. */
@@ -791,7 +800,7 @@ export interface AgentChatCompact {
 }
 
 export interface AgentChatTurn {
-  readonly dispatch: { readonly text: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly AgentChatAttachment[]; readonly at?: number; readonly by?: AgentChatOrigin; readonly undelivered?: true } | null;
+  readonly dispatch: { readonly text: string; readonly queueId?: string; readonly format?: "markdown"; readonly references?: readonly ConversationReference[]; readonly attachments?: readonly AgentChatAttachment[]; readonly at?: number; readonly by?: AgentChatOrigin; readonly undelivered?: true } | null;
   readonly items: readonly AgentChatTurnItem[];
   /**
    * `stopped`가 `error`와 따로 있는 이유는 결말이 다르기 때문이다. 실패는 하려던 일이 안 된
@@ -1171,7 +1180,7 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
     }
     case "dispatch": {
       const turn: AgentChatTurn = {
-        dispatch: { text: event.text, ...(event.format ? { format: event.format } : {}), ...(event.references?.length ? { references: event.references } : {}), ...(event.attachments && event.attachments.length > 0 ? { attachments: event.attachments } : {}), ...(event.at !== undefined ? { at: event.at } : {}), ...(event.by ? { by: event.by } : {}), ...(event.undelivered ? { undelivered: true as const } : {}) },
+        dispatch: { text: event.text, ...(event.queueId ? { queueId: event.queueId } : {}), ...(event.format ? { format: event.format } : {}), ...(event.references?.length ? { references: event.references } : {}), ...(event.attachments && event.attachments.length > 0 ? { attachments: event.attachments } : {}), ...(event.at !== undefined ? { at: event.at } : {}), ...(event.by ? { by: event.by } : {}), ...(event.undelivered ? { undelivered: true as const } : {}) },
         items: [],
         // synthetic replay에서는 저널의 live dispatch 뒤에 같은 턴의 turn-start가 따라온다. 여기서
         // 미리 done으로 닫으면 그 start가 별도 턴을 만들므로, replay-end나 다음 dispatch가 닫게 둔다.
@@ -1188,6 +1197,7 @@ export function reduceAgentChatLog(state: AgentChatLogState, event: AgentChatClo
       return appendItem(wakeLastTurn(state, now), {
         type: "inject",
         text: event.text,
+        ...(event.queueId ? { queueId: event.queueId } : {}),
         ...(event.format ? { format: event.format } : {}),
         ...(event.references?.length ? { references: event.references } : {}),
         ...(event.attachments && event.attachments.length > 0 ? { attachments: event.attachments } : {}),

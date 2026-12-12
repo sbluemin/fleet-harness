@@ -48,4 +48,6 @@ export interface ConsoleControlHost {
   consumeFreshNotice?(objectiveId: string): boolean;
   /** 살아 있는 채팅 자식 인스턴스를 dispose한다. `ifIdle: true`이면 유휴 상태일 때만 원자적으로 회수한다. */
   disposeChat?(objectiveId: string, options?: { readonly ifIdle?: boolean }): Promise<void>;
+  /** 지휘관의 일시적 모델 오류 1회 자동 복구가 직전 실패 턴의 Codex 계정 고정을 승계하도록 무장한다. */
+  armRecoveryRetry?(objectiveId: string, generation: string, revision: number, text: string): () => void;
 }

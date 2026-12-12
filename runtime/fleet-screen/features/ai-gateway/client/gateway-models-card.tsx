@@ -7,9 +7,11 @@ import { fetchAgentState } from "../../execution/client/agent/api.js";
 import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index.js";
 import { hydrateAgentClis } from "../../execution/client/agent/store.js";
 import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
-import { disconnectQuotaProvider, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
+import { AccountIdentity, CodexAccounts } from "../../quota/client/codex-accounts.js";
+import type { CodexAccountsDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import { startLogin, disconnectQuotaProvider, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
 import { beginLogin, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
-import { getQuotaApi, getQuotaSummarySnapshot, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
+import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup } from "../../settings/client/preferences-context.js";
 import {
@@ -79,7 +81,13 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
 export function AiGatewayProviderList({ title, note }: { readonly title?: string; readonly note?: string } = {}): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const mobile = useMobileSettingsHost() !== null;
-  const t = getT(useTerminalLocale(), mobile);
+  const locale = useTerminalLocale();
+  const t = getT(locale, mobile);
+  const quotaT = getQuotaT(locale, mobile);
+  const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
+  const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
+  const accountsRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => holdQuotaSummary(), [activeServer]);
   const settings = useSystemPromptSettingsStore();
   const auth = useModelAuthStore();
   const { data: quota } = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
@@ -119,9 +127,22 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
             status={quota?.providers[provider.id]?.status ?? state.aiGatewayLogin[provider.id] ?? null}
             keyAuth={keyAuthOf(provider.id)}
             busy={auth.busyProvider === provider.id}
+            accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
+            showAccounts={() => {
+              const list = accountsRef.current;
+              list?.scrollIntoView({ block: "nearest" });
+              list?.querySelector<HTMLButtonElement>("button[aria-pressed=false]:enabled")?.focus();
+            }}
           />
         ))}
       </SettingsGroup>
+      {quota?.codexAccounts && quotaApi && providers.some((p) => p.id === "codex") && (
+        <div className="ai-gateway-codex-accounts" ref={accountsRef}>
+          <SettingsGroup title={`${quotaT("quota.accounts.title")} · ${quota.codexAccounts.rows.length}`} ariaLabel={quotaT("quota.accounts.title")}>
+            <CodexAccounts key={quotaServerGeneration()} accounts={quota.codexAccounts} api={quotaApi} t={quotaT} signingIn={logins.codex.phase !== "idle"} />
+          </SettingsGroup>
+        </div>
+      )}
     </div>
   );
 }
@@ -148,7 +169,9 @@ export function AiGatewayCompactCard(): React.ReactElement {
   );
 }
 
-function ProviderLoginRow({ provider, status, keyAuth, busy }: {
+function ProviderLoginRow({ provider, status, keyAuth, busy, accounts, showAccounts }: {
+  readonly accounts: CodexAccountsDto | undefined;
+  readonly showAccounts: () => void;
   readonly provider: AiGatewayCatalogProvider;
   readonly status: string | null;
   readonly keyAuth: ModelAuthProviderState | undefined;
@@ -165,6 +188,7 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
   const expired = status === "expired";
   const name = t(PROVIDER_LABEL[provider.id]);
   const kind = gatewayLoginKind(provider.id, status);
+  const selected = accounts?.rows.find((row) => row.id === accounts.selectedId);
   return (
     <div className="ai-gateway-login-row">
       <ProviderMark provider={provider.id} />
@@ -172,8 +196,16 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
         <span className="ai-gateway-provider-name">{name}</span>
         <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider.id])}</span>
       </span>
+      {selected && accounts && <button type="button" className="ai-gateway-codex-current" onClick={showAccounts}><AccountIdentity row={selected} rows={accounts.rows} t={quotaT} current /></button>}
       <span className="ai-gateway-login-control">
-        {provider.id === "antigravity" ? (
+        {accounts && quotaApi ? (
+          <>
+            {accounts.rows.length > 0 && <button type="button" className="ai-gateway-add-button" onClick={showAccounts}>{quotaT("quota.accounts.switch")}</button>}
+            {!active && <button type="button" className="ai-gateway-add-button" onClick={() => void startLogin(quotaApi, "codex", { mode: accounts.rows.length ? "add" : "primary" })}>
+              {accounts.rows.length ? `+ ${quotaT("quota.accounts.add")}` : quotaT("quota.login.action")}
+            </button>}
+          </>
+        ) : provider.id === "antigravity" ? (
           // Fleet은 Antigravity 로그인·토큰을 다루지 않는다. 설치된 agy가 앱 로그인을 그대로 쓴다.
           <span className="ai-gateway-login">{t("terminal.settings.aiGatewayAgySignIn")}</span>
         ) : keyAuth ? (

@@ -153,6 +153,32 @@ describe("provider auth storage", () => {
       [PRIMARY_PROVIDER_ID]: { key: "primary-token" },
     });
   });
+
+  it("atomically reads and updates multiple keys with readDocument and updateDocument without creating the file on no-op", async () => {
+    const authPath = createTempAuthPath();
+    const auth = createProviderAuthService({ authPath });
+
+    await expect(auth.readDocument?.()).resolves.toEqual({});
+    await expect(auth.updateDocument?.(() => undefined)).resolves.toBe(false);
+    expect(fs.existsSync(authPath)).toBe(false);
+
+    await expect(auth.updateDocument?.((current) => ({
+      ...current,
+      [PRIMARY_PROVIDER_ID]: { key: "primary-token" },
+      [SECONDARY_PROVIDER_ID]: { key: "", version: 1 },
+    }))).resolves.toBe(true);
+
+    const snapshot = await auth.readDocument?.();
+    expect(snapshot).toEqual({
+      [PRIMARY_PROVIDER_ID]: { key: "primary-token" },
+      [SECONDARY_PROVIDER_ID]: { key: "", version: 1 },
+    });
+    if (snapshot?.[PRIMARY_PROVIDER_ID]) snapshot[PRIMARY_PROVIDER_ID].key = "mutated";
+    expect(await auth.readDocument?.()).toEqual({
+      [PRIMARY_PROVIDER_ID]: { key: "primary-token" },
+      [SECONDARY_PROVIDER_ID]: { key: "", version: 1 },
+    });
+  });
 });
 
 function createTempAuthPath(): string {

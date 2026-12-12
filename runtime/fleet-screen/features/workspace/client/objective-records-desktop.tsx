@@ -193,7 +193,7 @@ export function ObjectiveRecordsDesktop({
     </p>
   ) : null;
   const toastRegion = (
-    <div className="objective-records-toast-region" style={{ left: conversationInsets.left, right: conversationInsets.right, bottom: conversationInsets.bottom }}>
+    <div className="objective-records-toast-region" style={{ left: `var(--objective-panel-sidebar-width, ${conversationInsets.left}px)`, right: conversationInsets.right, bottom: conversationInsets.bottom }}>
       <div className="app-toast-host">
         {deletionToast}
       </div>

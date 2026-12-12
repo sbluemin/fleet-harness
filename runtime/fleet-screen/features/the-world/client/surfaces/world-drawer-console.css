@@ -641,20 +641,26 @@
 .the-world-root .the-world-real-chat-host .context-rail-fly {
   width: min(300px, calc(100cqi - 82px));
   max-width: calc(100cqi - 82px);
-  border-radius: var(--popover-radius);
-  box-shadow: var(--popover-surface-shadow);
 }
 
 .the-world-root .the-world-real-chat-host .context-rail-fly.is-panel {
   width: min(352px, calc(100cqi - 82px));
-  max-width: calc(100cqi - 82px);
-  border: 1px solid var(--wdc-border);
-  background: var(--world-drawer-fly-bg);
+}
+
+/* 유리도 카드와 함께 접는다. 고정된 바깥 상자에는 잔상이 남지 않아야 한다. */
+.the-world-root .the-world-real-chat-host .context-rail-fly.anchored-popover {
+  --anchored-border: 1px solid var(--wdc-border);
+  --anchored-background: var(--world-drawer-fly-bg);
+}
+.the-world-root .the-world-real-chat-host .context-rail-fly.anchored-popover::before {
   backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
   -webkit-backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
 }
 
-.the-world-root .the-world-real-chat-host .context-rail-card {
+.the-world-root .the-world-real-chat-host .anchored-popover:has(.context-rail-card.is-focus) {
+  --anchored-border: 1px solid color-mix(in oklab, var(--context-rail-accent) 48%, var(--wdc-border));
+}
+.the-world-root .the-world-real-chat-host .context-rail-card:not(.anchored-popover *) {
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
   backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));
@@ -1796,8 +1802,8 @@
 
 @media (forced-colors: active) {
   .the-world-root .the-world-real-chat-host .context-rail-chip,
-  .the-world-root .the-world-real-chat-host .context-rail-card,
-  .the-world-root .the-world-real-chat-host .context-rail-fly.is-panel,
+  .the-world-root .the-world-real-chat-host .context-rail-card:not(.anchored-popover *),
+  .the-world-root .the-world-real-chat-host .context-rail-fly.anchored-popover::before,
   .the-world-root .the-world-real-chat-host .commodore-map-stage-panel,
   .the-world-root .the-world-real-chat-host .group-ledger-head {
     border: 1px solid ButtonText;

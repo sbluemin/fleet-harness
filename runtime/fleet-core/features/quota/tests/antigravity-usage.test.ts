@@ -121,9 +121,33 @@ describe("readAntigravityUsage (mock CLI)", () => {
       { name: "Pro", window: "weekly", remaining_fraction: null },
     ]), "", 0, 7);
     expect(partial).toEqual({ kind: "result", dto: { status: "ok", fetchedAt: 7, windows: [
-      { id: "session", usedPercent: 25, label: "G - 5 hour" },
-      { id: "weekly", label: "G - Weekly", resetsAt: Date.parse("2026-12-04T05:00:00Z") },
-      { id: "weekly", label: "G - Pro" },
+      { id: "session", usedPercent: 25, scope: "pool:g", label: "G - 5 hour" },
+      { id: "weekly", scope: "pool:g", label: "G - Weekly", resetsAt: Date.parse("2026-12-04T05:00:00Z") },
+      { id: "weekly", scope: "model:unknown", label: "G - Pro" },
+    ] } });
+    // Single non-generic groups retain pool scopes, exact model buckets take priority over group scope,
+    // and tiny positive remaining fractions never round up to 100% (exhausted).
+    const singleGroup = parseAntigravityUsageOutput(JSON.stringify({
+      command: { name: "usage", data: { groups: [{ name: "Claude and GPT models", buckets: [
+        { name: "Weekly", window: "7d", remaining_fraction: 0.004 },
+        { id: "claude-sonnet-5-5", name: "Sonnet 5.5", window: "5h", remaining_fraction: 1e-8 },
+        { name: "Claude-Opus-5.5", remaining_fraction: 0 },
+      ] }] } },
+    }), "", 0, 9);
+    expect(singleGroup).toEqual({ kind: "result", dto: { status: "ok", fetchedAt: 9, windows: [
+      { id: "weekly", usedPercent: 99.6, scope: "pool:claude-and-gpt-models", label: "Claude and GPT models - Weekly" },
+      { id: "session", usedPercent: 99.999999, scope: "model:claude-sonnet-5-5", label: "Claude and GPT models - Sonnet 5.5" },
+      { id: "model", usedPercent: 100, scope: "model:claude-opus-5-5", label: "Claude and GPT models - Claude-Opus-5.5" },
+    ] } });
+    const geminiModels = parseAntigravityUsageOutput(JSON.stringify({
+      command: { name: "usage", data: { groups: [
+        { name: "Gemini models", buckets: [{ name: "5 hour", window: "5h", remaining_fraction: 0.6 }] },
+        { name: "Gemini 4", buckets: [{ name: "Weekly", window: "7d", remaining_fraction: 0.2 }] },
+      ] } },
+    }), "", 0, 10);
+    expect(geminiModels).toEqual({ kind: "result", dto: { status: "ok", fetchedAt: 10, windows: [
+      { id: "session", usedPercent: 40, scope: "pool:gemini", label: "Gemini models - 5 hour" },
+      { id: "weekly", usedPercent: 80, scope: "pool:gemini-4", label: "Gemini 4 - Weekly" },
     ] } });
     for (const remaining_fraction of [1.2, -0.1, "0.5", true]) {
       const bad = parseAntigravityUsageOutput(wrap([{ name: "a", remaining_fraction: 0.5 }, { name: "b", remaining_fraction }]));

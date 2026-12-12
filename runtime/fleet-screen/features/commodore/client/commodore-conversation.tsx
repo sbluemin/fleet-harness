@@ -46,6 +46,7 @@ import {
   useCommodoreReveal,
 } from "./commodore-conversation-nav.js";
 import { getT } from "./i18n/index.js";
+import { commodoreContextSession } from "./commodore-context.js";
 import { ComputerScreenShare, type ComputerScreenShareActorTarget } from "../../computer-use/client/computer-screen-share.js";
 import { useGroupClusters } from "../../execution/client/agent/chat/group-timeline-store.js";
 import { BrowserTabPreviewCard } from "../../browser/client/browser-tab-preview.js";
@@ -637,13 +638,16 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   avatarHeader: (ctx) => {
     const params = readParams(ctx.params);
     if (!params || params.readOnly) return null;
-    const label = commodoreName(params.commodoreId, getT(ctx.language));
+    const t = getT(ctx.language);
+    const label = commodoreName(params.commodoreId, t);
+    const { view } = readCommodore(params.commodoreId);
     return {
+      context: commodoreContextSession(params.commodoreId, label, view?.run?.context, t),
       lead: {
         key: commodoreAvatarKey(params.commodoreId),
         role: "commodore",
         label,
-        state: commodoreMongleState(readCommodore(params.commodoreId).view, readTheater(params.commodoreId).objectives),
+        state: commodoreMongleState(view, readTheater(params.commodoreId).objectives),
       },
     };
   },

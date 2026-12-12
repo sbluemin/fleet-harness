@@ -17,6 +17,7 @@ import type { CommodoreStateView } from "@fleet-console/protocol/features/commod
 import type { CommodoreAsk, CommodoreEvent, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { chatCliGateStatus, type ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { post } from "./request.js";
+import { noteSentBubbleEcho } from "../../execution/client/composer-primitives/sent-bubble.js";
 import { publishCommodoreLifecycle, wasCommodoreRemoved } from "./commodore-delete-events.js";
 import { readCommodoreList, refreshCommodoreList, subscribeCommodoreList, waitForInflightCommodoreListRefresh } from "./commodore-list.js";
 import { clampCommodoreAlias } from "@fleet-console/protocol/features/commodore/shared/alias";
@@ -55,6 +56,8 @@ interface TheaterCommodore {
   readonly clearedAt: number | null;
   /** 마지막 확정 줄 뒤의 라이브 사건(글자 흐름·진행 중 도구) — 저장되지 않고, 확정 줄이 오면 그 몫을 걷는다. */
   readonly live: readonly CommodoreLiveEvent[];
+  /** 마지막 보고 글의 첫 수신 시각만 기억한다. 저장 이력에는 새 시각을 찍지 않는다. */
+  readonly reportStart?: { readonly blockId: string; readonly receivedAt: number };
 }
 
 const EMPTY: TheaterCommodore = { view: null, entries: [], hasMore: false, transcriptLoaded: false, transcriptError: null, clearedThrough: 0, clearedAt: null, live: [] };
@@ -64,7 +67,10 @@ const MAX_LIVE_TEXT = 60_000;
 /** 확정 줄이 도착하면 그 줄이 대신하는 라이브 몫을 걷는다 — 글은 글자 흐름을, 도구는 같은 이름의 첫 진행 줄을, 그 밖의 줄은 전부. */
 function settleLive(live: readonly CommodoreLiveEvent[], entry: CommodoreTranscriptEntry): readonly CommodoreLiveEvent[] {
   if (live.length === 0) return live;
-  if (entry.kind === "text" || entry.kind === "thinking") return live.filter((event) => event.kind !== "text-delta");
+  if (entry.kind === "text" || entry.kind === "thinking") {
+    const blockId = entry.kind === "text" ? entry.report?.blockId : undefined;
+    return live.filter((event) => event.kind !== "text-delta" || event.report?.blockId !== blockId);
+  }
   if (entry.kind === "tool") {
     const index = live.findIndex((event) => event.kind === "tool-start" && event.name === entry.name);
     return index < 0 ? live : [...live.slice(0, index), ...live.slice(index + 1)];
@@ -74,13 +80,16 @@ function settleLive(live: readonly CommodoreLiveEvent[], entry: CommodoreTranscr
   return [];
 }
 
-function sameLiveTurnMeta(a: CommodoreLiveEvent, b: CommodoreLiveEvent): boolean {
-  return a.turnId === b.turnId && a.source === b.source && a.threadObjectiveId === b.threadObjectiveId;
+type TextDelta = Extract<CommodoreLiveEvent, { kind: "text-delta" }>;
+
+/** 화면 프레임 합치기와 라이브 누적에 같은 글 경계를 쓴다. */
+function textStreamKey(delta: TextDelta): string {
+  return [delta.turnId, delta.source, delta.threadObjectiveId, delta.report?.blockId].join("\0");
 }
 
 function appendLive(live: readonly CommodoreLiveEvent[], event: CommodoreLiveEvent): readonly CommodoreLiveEvent[] {
   const last = live.at(-1);
-  if (event.kind === "text-delta" && last?.kind === "text-delta" && sameLiveTurnMeta(last, event)) {
+  if (event.kind === "text-delta" && last?.kind === "text-delta" && textStreamKey(last) === textStreamKey(event)) {
     return [...live.slice(0, -1), { ...last, text: (last.text + event.text).slice(0, MAX_LIVE_TEXT) }];
   }
   return [...live, event];
@@ -450,12 +459,25 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
       // 아직 서랍을 연 적 없는 Theater 의 기록은 붙들지 않는다 — 열 때 한 쪽을 읽는다.
       if (!current?.transcriptLoaded) return;
       if (current.entries.some((entry) => entry.seq === event.entry.seq)) return;
-      setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, event.entry].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, event.entry) }, false);
+      const { entry } = event;
+      if (entry.kind === "message") noteSentBubbleEcho(event.clientSendId, `c${entry.seq}`);
+      const confirmed = entry.kind === "text" && entry.report && current.reportStart?.blockId === entry.report.blockId
+        ? { ...entry, report: { ...entry.report, ...current.reportStart } }
+        : entry;
+      setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, confirmed].slice(-MAX_HELD_ENTRIES), live: settleLive(current.live, entry) }, false);
       return;
     }
     if (event.op === "live") {
       if (!current?.transcriptLoaded) return;
-      setTheaterInBucket(bucket, server, commodoreId, { live: appendLive(current.live, event.live) }, false);
+      const { live } = event;
+      if (live.kind === "text-delta" && live.report) {
+        const { blockId } = live.report;
+        const reportStart = current.reportStart?.blockId === blockId ? current.reportStart : { blockId, receivedAt: Date.now() };
+        const delta = { ...live, report: { ...live.report, ...reportStart } };
+        setTheaterInBucket(bucket, server, commodoreId, { reportStart, live: appendLive(current.live, delta) }, false);
+        return;
+      }
+      setTheaterInBucket(bucket, server, commodoreId, { live: appendLive(current.live, live) }, false);
       return;
     }
     if (!current?.view) {
@@ -480,12 +502,11 @@ export function installCommodoreState(ctx: CommodoreClientDeps): () => void {
   };
   const stream = createConversationStream<TaggedCommodoreEvent>({
     delta: (item) => item.event.op === "live" && item.event.live.kind === "text-delta"
-      ? { key: `${item.server?.id ?? ""}\0${item.event.commodoreId}`, text: item.event.live.text }
+      ? { key: `${item.server?.id ?? ""}\0${item.event.commodoreId}\0${textStreamKey(item.event.live)}`, text: item.event.live.text }
       : null,
-    withText: (item, text) => ({
-      server: item.server,
-      event: { op: "live", commodoreId: item.event.commodoreId, theaterIds: item.event.theaterIds, live: { kind: "text-delta", text } },
-    }),
+    withText: (item, text) => item.event.op === "live" && item.event.live.kind === "text-delta"
+      ? { ...item, event: { ...item.event, live: { ...item.event.live, text } } }
+      : item,
     apply: (items) => {
       const dirtyBuckets = new Map<CommodoreStateBucket, ServerStore | null>();
       for (const item of items) {
@@ -1164,7 +1185,7 @@ export async function messageCommodore(
   text: string,
   attachmentIds?: readonly string[],
   references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
-  options?: { readonly threadObjectiveId?: string },
+  options?: { readonly threadObjectiveId?: string; readonly clientSendId?: string },
 ): Promise<CommodoreMessageReceipt | undefined> {
   const client = api();
   const { bucket, server } = resolveBucket();
@@ -1179,12 +1200,14 @@ export async function messageCommodore(
       ...(references?.length ? { references } : {}),
       ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
     }),
+    undefined, options?.clientSendId,
   );
   if (bucket.disposed || result?.commodoreId !== commodoreId) return;
   const entry = result.entry;
   if (entry?.kind !== "message" || !Number.isSafeInteger(entry.seq) || entry.seq <= 0 || !Number.isSafeInteger(entry.at) || entry.at < 0) return;
   const current = bucket.theaters.get(commodoreId);
   if (current?.transcriptLoaded && !current.entries.some((candidate) => candidate.seq === entry.seq)) {
+    noteSentBubbleEcho(options?.clientSendId, `c${entry.seq}`);
     setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, entry].slice(-MAX_HELD_ENTRIES) });
   }
   // 스트림이 먼저 도착했거나 대화를 아직 열지 않았어도 이 요청의 접수 결과만 돌려준다.

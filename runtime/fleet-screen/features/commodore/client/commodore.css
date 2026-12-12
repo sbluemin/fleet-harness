@@ -796,9 +796,9 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
   transition: inline-size 380ms var(--ease-spring);
 }
-/* 창 크기 조절·분할선 드래그·모션 축소 중에는 대화 열 폭 전환을 꺼서 지터를 막는다. */
+/* 창 크기 조절·분할선 드래그·목표 패널 전환·모션 축소 중에는 대화 열 폭 전환을 꺼서 지터·이중 감속을 막는다. */
 html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock),
-:root:not([data-view-mode="mobile"]) .conversation-stage:has(.commodore-objective-panel-split.is-resizing) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
+:root:not([data-view-mode="mobile"]) .conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] :is(.group-chat-column, .group-chat-dock) {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1822,7 +1822,8 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
   --recommend-ink: color-mix(in oklch, var(--text-primary) 40%, var(--recommend-base));
 }
 .commodore-settings-popover.is-placed { transition: left 380ms var(--ease-spring); }
-.commodore-settings-popover.is-rail.is-placed { transition: top 380ms var(--ease-spring); }
+.commodore-settings-popover.is-rail { background: none; box-shadow: none; }
+.commodore-settings-popover.is-rail .commodore-settings-popover-title-in { animation: none; }
 .commodore-settings-popover.is-closing { pointer-events: none; }
 .commodore-settings-popover.is-flowing .commodore-composer-panel-body { overflow-y: hidden; }
 .commodore-settings-popover-clip { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: inherit; padding: var(--popover-pad); }

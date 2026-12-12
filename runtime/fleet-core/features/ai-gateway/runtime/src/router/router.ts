@@ -37,9 +37,15 @@ import {
 } from "../models.js";
 import type { GatewayModel } from "../models.js";
 import { FLEET_MODEL_SPEED_HEADER, readModelSpeedHeader } from "../fleet/model-speed.js";
+import {
+  FLEET_EXECUTION_SLOT_HEADER,
+  readExecutionSlotHeader,
+  type CodexTurnAuthRequest,
+  type CodexTurnAuthResolution,
+} from "../fleet/codex-turn-binding.js";
 import { visibleGatewayModels, type ProviderStatusMap } from "../catalog-access.js";
 import type { AiGatewayStoredSettings } from "../settings/index.js";
-import { findCauseCode } from "../transport/upstream-sse.js";
+import { findCauseCode, linkAbortSignal } from "../transport/upstream-sse.js";
 import { createUpstreamGate } from "../transport/upstream-gate.js";
 import type { UpstreamGateOriginStats } from "../transport/upstream-gate.js";
 import { failureDetail } from "../transport/failure-journal.js";
@@ -129,6 +135,13 @@ export interface AiGatewayRouteDeps {
   // 자격증명 조달은 호스트 관심사다. 이 패키지는 기본 조회를 갖지 않으며(환경·홈·키체인
   // 접근 금지), 각 호스트가 export된 reader를 명시 주입한다.
   readonly readAuth: () => CodexSubscriptionAuth | null | Promise<CodexSubscriptionAuth | null>;
+  /**
+   * 논리 턴 단위 Codex 계정 고정 해결기. 주입되면 호스트가 발급한 슬롯 상관 토큰과 턴 수명 경계를
+   * 기준으로 자격을 공급하고, 미등록 슬롯·미선택·단절·재연결 시 전역 폴백 없이 거절한다.
+   */
+  readonly resolveCodexAuth?: (
+    request: CodexTurnAuthRequest,
+  ) => CodexTurnAuthResolution | Promise<CodexTurnAuthResolution>;
   /** Console이 저장한 Gemini API 키. 미주입이거나 비어 있으면 Gemini 모델은 미로그인으로 거절된다. */
   readonly readGeminiApiKey?: () => string | undefined | Promise<string | undefined>;
   /** Gemini 턴의 사용량·402/429 차단을 받는 지출 원장. 미주입이면 플릿은 Gemini 지출을 세지 않는다. */
@@ -345,7 +358,10 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
     // 그 구독을 쓴다. env 오버라이드는 예외다 — 그 값을 세팅한 주체는 이 프로세스의 운영자이고
     // 호출자 입력과 같은 신뢰 등급이 아니다. Claude 공급자도 같은 규칙이다.
     // 이 거부는 켠 목록이 아니라 공급자 로그인이다. 문구에 "model:"을 넣지 않는다 — 아래 주석.
-    if (target && modelOverride === undefined && !isModelExposed(target)) {
+    // 턴 단위 Codex 고정 해결기가 주입된 호스트에서는 전역 노출 캐시 대신 턴 핀 기준 해결기가
+    // 최종 권한을 가진다(다른 계정이 해제돼도 기존 턴 계정이 살아 있으면 유지, 미선택 고정은 거절).
+    const codexTurnControlled = target?.provider === "codex" && deps.resolveCodexAuth !== undefined;
+    if (target && modelOverride === undefined && !codexTurnControlled && !isModelExposed(target)) {
       writeClientError(res, 403, "permission_error", `AI gateway provider is not signed in: ${requested}`);
       clock?.finish("error", 403);
       return true;
@@ -383,6 +399,8 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
 
     let credential = "";
     let chatgptAccountId = "";
+    let codexAccountScopeKey = "";
+    let codexTurnSignal: AbortSignal | undefined;
     // 공급자 로그인 거절만 하네스 상태로 나간다. 호출자 sk-ant·mod 토큰의 401은 위쪽에 그대로 둔다.
     // 403 permission_error 문구에 "model:"이 있으면 Claude Code가 모델 접근 거절로 분류하므로 넣지 않는다.
     const refuseProviderSignIn = (message: string): void => {
@@ -396,14 +414,33 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
       clock?.finish("error", status);
     };
     if (target?.provider === "codex") {
-      // 호스트가 넘긴 reader가 Console 로그인 또는, 그 항목이 없을 때만, Codex CLI 파일을 고른다.
-      const auth = await readAuth();
-      if (!auth) {
-        refuseProviderSignIn("No Codex sign-in was found. Sign in to Codex in Console first.");
-        return true;
+      if (deps.resolveCodexAuth) {
+        const rawSlotHeader = req.headers[FLEET_EXECUTION_SLOT_HEADER];
+        const slotHeaderPresent = rawSlotHeader !== undefined;
+        const slotToken = readExecutionSlotHeader(rawSlotHeader);
+        const resolved = await deps.resolveCodexAuth({
+          slotHeaderPresent,
+          ...(slotToken ? { slotToken } : {}),
+        });
+        if (resolved.status !== "ok") {
+          refuseProviderSignIn(resolved.message);
+          return true;
+        }
+        credential = resolved.auth.accessToken;
+        chatgptAccountId = resolved.auth.accountId;
+        codexAccountScopeKey = resolved.accountScopeKey;
+        codexTurnSignal = resolved.turnSignal;
+      } else {
+        // 호스트가 넘긴 reader가 Console 로그인 또는, 그 항목이 없을 때만, Codex CLI 파일을 고른다.
+        const auth = await readAuth();
+        if (!auth) {
+          refuseProviderSignIn("No Codex sign-in was found. Sign in to Codex in Console first.");
+          return true;
+        }
+        credential = auth.accessToken;
+        chatgptAccountId = auth.accountId;
+        codexAccountScopeKey = auth.accountId;
       }
-      credential = auth.accessToken;
-      chatgptAccountId = auth.accountId;
     } else if (target?.provider === "gemini") {
       const apiKey = await deps.readGeminiApiKey?.();
       if (!apiKey) {
@@ -426,6 +463,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
     // into a socket nobody reads, and the copy loop below waits on a `drain` that never comes.
     const clientDisconnected = new Error("client disconnected");
     const stopWatching = onClientDisconnect(req, res, () => controller.abort(clientDisconnected));
+    const unlinkTurnAbort = codexTurnSignal ? linkAbortSignal(codexTurnSignal, controller) : undefined;
     const startedAt = Date.now();
     const requestFetch = clock ? clock.wrapFetch(fetchImpl) : fetchImpl;
 
@@ -476,6 +514,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
       const codexAdapter = target.provider === "codex"
         ? new CodexResponsesAdapter({
             accountId: chatgptAccountId,
+            ...(codexAccountScopeKey ? { cacheAccountKey: codexAccountScopeKey } : {}),
             headers: { originator: deps.originator },
             fetch: requestFetch,
             ...(body.stream === true && harness.asyncToolNames
@@ -509,7 +548,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
       };
 
       const binding = checkpointStore && sessionId
-        ? compactBinding(target.id, chatgptAccountId, sessionId, compaction?.childIdentity(req.headers))
+        ? compactBinding(target.id, codexAccountScopeKey || chatgptAccountId, sessionId, compaction?.childIdentity(req.headers))
         : undefined;
       const continuation = binding && compaction?.readContinuation(body.messages);
       const candidate = binding && continuation ? checkpointStore?.readCheckpoint(binding, continuation.id) : undefined;
@@ -593,6 +632,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
       // Whatever surfaced first — the abort reason, an aborted read, a failed write — the cause
       // is the client leaving, and that is what the journal has to say.
       const disconnected = controller.signal.aborted && controller.signal.reason === clientDisconnected;
+      const codexTurnEnded = !disconnected && codexTurnSignal?.aborted === true;
       const invalidRequest = error instanceof UnsupportedReasoningEffortError
         || error instanceof ContextWindowExceededError
         // A content block this wire cannot translate is the client's malformed body, not a
@@ -638,19 +678,25 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
       } catch {
         // 기록 실패는 삼킨다 — 기록하지 못한 것이 응답을 바꾸는 이유가 되면 안 된다.
       }
-      clock?.finish(disconnected ? "disconnect" : "error", status);
       if (disconnected) {
+        clock?.finish("disconnect", status);
         // Nobody is left to read a status or an error frame; ending releases the socket.
         res.end();
+      } else if (codexTurnEnded && !res.headersSent) {
+        // 호스트가 턴을 취소·종료하거나 슬롯을 폐기한 뒤에는 503 재시도 대신 결정적 거절로 끝낸다.
+        refuseProviderSignIn("Codex turn has already ended and cannot accept delayed requests.");
       } else if (res.headersSent) {
+        clock?.finish("error", status);
         // 헤더를 보낸 뒤에는 상태 코드를 바꿀 수 없다. 그냥 끊으면 클라이언트는
         // 오류 문구 없는 잘린 스트림만 보므로, 종단 SSE error 프레임으로 사유를 남긴다.
         writeSseErrorFrame(res, type, message);
         res.end();
       } else {
+        clock?.finish("error", status);
         writeClientError(res, status, type, message);
       }
     } finally {
+      unlinkTurnAbort?.();
       stopWatching();
       clock?.finish("error");
     }

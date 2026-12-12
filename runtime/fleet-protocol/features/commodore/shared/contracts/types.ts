@@ -240,6 +240,12 @@ export interface CommodoreCoordinates {
   readonly speed?: "standard" | "fast" | "ultrafast";
 }
 
+/** 감시자 보고 한 글의 명시적 대상. 같은 글의 델타와 확정 줄은 식별자·제목·순서를 공유한다. */
+export interface CommodoreReport {
+  readonly blockId: string;
+  readonly objectives: readonly { readonly id: string; readonly title: string }[];
+}
+
 /**
  * 사령관 기록 한 줄. 세션의 onEvent 를 플러그인이 정제해 쌓는다 — 프로바이더 세션 id·원시 경로는 들어오지 않는다.
  * `seq` 는 Theater 안에서 단조 증가하고, 페이지 커서다.
@@ -254,7 +260,7 @@ export type CommodoreTranscriptEntry =
    * 읽기와 압축은 옛 줄을 그대로 살린다(기능 제거와 과거 기록 읽기 보존은 별개다).
    */
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "wake-scope"; readonly woke: readonly CommodoreScopeItem[]; readonly wokeMore?: number; readonly held?: readonly CommodoreScopeItem[]; readonly heldMore?: number }
-  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "text"; readonly text: string }
+  | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "text"; readonly text: string; readonly report?: CommodoreReport }
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "thinking"; readonly text: string }
   | CommodoreTranscriptBase & CommodoreTranscriptTurnMeta & { readonly kind: "tool"; readonly name: string; readonly summary?: string; readonly ok?: boolean; readonly action?: string; readonly objectiveId?: string; readonly title?: string; readonly commodoreId?: string; readonly alias?: string; readonly error?: string }
   /** `error`는 정규화된 실패 코드이고, `detail`은 원문을 가려 한 줄로 접은 요약이다. 옛 기록에는 `detail`이 없다. */
@@ -327,7 +333,7 @@ export interface CommodoreMessageReference { readonly id: string; readonly title
  * 도구는 이름만 싣는다(입력은 기록과 같이 싣지 않는다). 사고 내용은 싣지 않는다.
  */
 export type CommodoreLiveEvent =
-  | CommodoreTranscriptTurnMeta & { readonly kind: "text-delta"; readonly text: string }
+  | CommodoreTranscriptTurnMeta & { readonly kind: "text-delta"; readonly text: string; readonly report?: CommodoreReport }
   | CommodoreTranscriptTurnMeta & { readonly kind: "tool-start"; readonly name: string };
 
 /** 브라우저·감독자 양쪽으로 나가는 사건 — `commodore` 채널. */
@@ -337,7 +343,7 @@ export type CommodoreEvent =
   | { readonly op: "removed"; readonly commodoreId: string; readonly theaterIds: readonly string[] }
   | { readonly op: "live"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly live: CommodoreLiveEvent }
   | { readonly op: "state"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly state: CommodoreState; readonly change: CommodoreStateChange }
-  | { readonly op: "transcript"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly entry: CommodoreTranscriptEntry }
+  | { readonly op: "transcript"; readonly clientSendId?: string; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly entry: CommodoreTranscriptEntry }
   | { readonly op: "run"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly run: CommodoreRunStatus }
   /** fleet-memory 항목 하나가 바뀌었다 — 화면은 그 Theater 의 목록을 다시 읽는다. */
   | { readonly op: "memory"; readonly commodoreId: string; readonly theaterIds: readonly string[]; readonly change: "save" | "update" | "verify" | "delete"; readonly ref: string }

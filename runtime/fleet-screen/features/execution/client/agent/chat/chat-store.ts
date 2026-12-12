@@ -13,6 +13,17 @@ import {
 
 import { INITIAL_RECONNECT_DELAY_MS, nextReconnectDelay, waitForReconnectDelay } from "../../reconnect-delay.js";
 import { initialAgentChatLogState, readChatJournalEvent, reduceAgentChatLog, type AgentChatLogState } from "./chat-events.js";
+import { noteSentBubbleEcho } from "../../composer-primitives/sent-bubble.js";
+
+// HTTP 응답보다 먼저 도착한 접수증은 실제 행을 그리기 전에 연결한다. 기록 읽기에는 적용하지 않는다.
+export function readLiveChatJournalEvent(raw: string) {
+  const row = readChatJournalEvent(raw);
+  if (row?.event.kind === "queue" && row.event.receipt) {
+    const { clientSendId, entryId } = row.event.receipt;
+    noteSentBubbleEcho(clientSendId, entryId);
+  }
+  return row;
+}
 
 export type AgentChatConnection = "connecting" | "open" | "lost" | "idle";
 
@@ -83,7 +94,7 @@ export function useAgentChatStream(objectiveId: string, live = true): AgentChatV
         setConnection(next);
       },
       onEvent: (raw) => {
-        const entry = readChatJournalEvent(raw);
+        const entry = readLiveChatJournalEvent(raw);
         if (!entry) return;
         // 서버 원장 시각이 생각 공백의 권위다 — 재접속 snapshot이 한꺼번에 도착해도 원래
         // 간격을 복원한다. 옛 서버의 저널에는 at이 없으므로 그때만 수신 시각으로 보완한다.

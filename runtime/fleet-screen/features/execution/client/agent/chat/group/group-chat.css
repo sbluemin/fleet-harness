@@ -200,6 +200,129 @@
 .group-chat-md > :first-child { margin-top: 0; }
 .group-chat-md > :last-child { margin-bottom: 0; }
 
+/* 사령관 보고 목표 첫 줄 — 왼쪽 사령관 응답(`.is-agent`)에만 스코프를 제한한다.
+   정착 상태는 배경 없이 작은 문양과 목표별 일관된 구분색 이름만 남기고, 실시간 등장 시에만
+   약 600ms 스프링 펼침과 1.12s 이내 배경 강조 소거를 수행하며 본문 좌표를 0px 고정한다. */
+.group-chat-bubble.is-agent .group-chat-goal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item {
+  --group-chat-goal-tone: var(--id-teal);
+  --group-chat-goal-face: var(--mongle-teal);
+  --group-chat-goal-ink: color-mix(in oklch, var(--group-chat-goal-tone) 35%, var(--group-chat-goal-face));
+  --group-chat-goal-highlight: color-mix(in oklch, var(--group-chat-goal-face) 16%, transparent);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--group-chat-goal-ink);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-crimson { --group-chat-goal-tone: var(--id-crimson); --group-chat-goal-face: var(--mongle-crimson); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-teal { --group-chat-goal-tone: var(--id-teal); --group-chat-goal-face: var(--mongle-teal); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-indigo { --group-chat-goal-tone: var(--id-indigo); --group-chat-goal-face: var(--mongle-indigo); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-cerulean { --group-chat-goal-tone: var(--id-cerulean); --group-chat-goal-face: var(--mongle-cerulean); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-plum { --group-chat-goal-tone: var(--id-plum); --group-chat-goal-face: var(--mongle-plum); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-moss { --group-chat-goal-tone: var(--id-moss); --group-chat-goal-face: var(--mongle-moss); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-rose { --group-chat-goal-tone: var(--id-rose); --group-chat-goal-face: var(--mongle-rose); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-amber { --group-chat-goal-tone: var(--id-amber); --group-chat-goal-face: var(--mongle-amber); }
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .group-chat-bubble.is-agent .group-chat-goal-item,
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-bubble.is-agent .group-chat-goal-item {
+  --group-chat-goal-ink: color-mix(in oklch, var(--group-chat-goal-tone) 82%, var(--text-primary));
+  --group-chat-goal-highlight: color-mix(in oklch, var(--group-chat-goal-tone) 13%, transparent);
+}
+.group-chat-bubble.is-agent .group-chat-goal-bg {
+  position: absolute;
+  inset: -1px -6px;
+  z-index: 0;
+  border-radius: var(--radius-md);
+  background: var(--group-chat-goal-highlight);
+  pointer-events: none;
+}
+.group-chat-bubble.is-agent .group-chat-goal-glyph-wrap {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+.group-chat-bubble.is-agent .group-chat-goal-glyph {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+.group-chat-bubble.is-agent .group-chat-goal-label {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-bg {
+  animation: group-chat-goal-bg-highlight 1000ms var(--ease-spring) both;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-glyph-wrap {
+  animation: group-chat-goal-glyph-in 320ms var(--ease-spring) both;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-label {
+  animation: group-chat-goal-label-unfold 600ms ease-in-out both;
+}
+@keyframes group-chat-goal-glyph-in {
+  0% { opacity: 0.45; transform: scale(0.76); }
+  65% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes group-chat-goal-label-unfold {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    clip-path: inset(0 100% 0 0);
+  }
+  18% { opacity: 1; }
+  60% { transform: translateX(1px); clip-path: inset(-2px); }
+  82% { transform: translateX(-0.25px); }
+  100% { opacity: 1; transform: none; clip-path: none; }
+}
+@keyframes group-chat-goal-bg-highlight {
+  0% {
+    opacity: 0.95;
+    clip-path: inset(0 calc(100% - 24px) calc(100% - 22px) 0 round var(--radius-md));
+  }
+  58% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+  72% {
+    opacity: 0.92;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+}
+@container group-chat (max-width: 420px) {
+  .group-chat-bubble.is-agent .group-chat-goal-row {
+    gap: 4px 10px;
+  }
+}
+
 /* 말풍선 안의 넓은 표·OpenUI — 채팅 공용 표는 내용 폭(fit-content)이라 말풍선보다 좁고,
    OpenUI 카드는 36em 에 고정된다. 둘 다 말풍선 내용 폭까지 넓히고, 그보다 넓은 내용은
    조상의 overflow 에 잘리지 않게 상자 안에서 가로로 흐르게 한다.
@@ -898,6 +1021,14 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-composer-top.is-unified:has(.group-composer-suggest-note) .group-composer-suggest-hint { flex-shrink: 1000000000000; }
 .group-chat-working.is-inline { --group-working-marks: 32px; flex: 0 1000000 auto; min-width: calc(var(--group-working-marks) + 2 * var(--space-2)); padding-inline: 0; }
 .group-chat-working.is-inline .group-chat-working-tool { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 캡슐의 바탕까지 캔버스가 그린다. 좁은 가운데 칸에서는 양끝의 설정과 요약을 밀지 않는다. */
+.group-chat-working.is-inline.is-capsule { flex: 0 1 81px; min-width: 0; padding: 0; }
+.group-chat-working.is-capsule .group-chat-working-hit { min-width: 0; border-radius: var(--radius-pill); }
+/* 사령관의 원장 단추와 입력창이 맞닿지 않게 한다. 폰과 태스크포스는 입력부 쪽에 이미 간격이 있다. */
+:root:not([data-view-mode="mobile"]) .group-chat-working.is-capsule > .group-chat-working-hit { margin-bottom: 6px; }
+.group-chat-working-canvas { display: block; width: 81px; height: 36px; max-width: 100%; object-fit: contain; }
+:root[data-view-mode="mobile"] .group-chat-working.is-inline.is-capsule { flex-basis: 90px; }
+:root[data-view-mode="mobile"] .group-chat-working-canvas { width: 90px; height: 40px; }
 /* 요약은 진행 줄 오른쪽 끝에 붙는다. 진행 줄은 왼쪽에서 시작한다. */
 .conversation-composer-top.is-unified > .conversation-composer-top-content { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow-x: auto; }
 /* 마지막 수단인 요약 스크롤도 같은 36px 안에서만 움직인다. OS 스크롤바가 줄 높이를 늘리지 않는다. */
@@ -1454,13 +1585,13 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-ledger > .group-ledger-operators { position: relative; z-index: 2; margin-top: var(--group-ledger-inset); }
 :root[data-view-mode="mobile"] .group-ledger-operators > span { min-width: 0; }
 :root[data-view-mode="mobile"] .group-ledger:has(> .group-ledger-operators) > .group-ledger-body { position: relative; --m-chrome-top: 0px; }
-:root[data-view-mode="mobile"] .group-chat-working { min-height: 36px; padding: 4px 16px; }
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-working:where(:not(.is-capsule)) { min-height: 36px; padding: 4px 16px; }
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty, .is-capsule) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
 :root[data-view-mode="mobile"] .group-chat-working.is-inline:not(.is-empty) { margin: 0; }
 /* 알약 안 자식은 바탕색만 지운다 — `background` 단축 속성은 진행 낱말(.agent-chat-live-text)의 물결 그림과 글자 클립까지 되돌려
    `color: transparent` 글자가 통째로 사라진다. */
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) > * { border-radius: 0; background-color: transparent; }
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) > * { border-radius: 0; background-color: transparent; }
 :root[data-view-mode="mobile"] .group-chat-log::-webkit-scrollbar { display: none; }
 :root[data-view-mode="mobile"] .group-chat-agent { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; max-width: none; }
 :root[data-view-mode="mobile"] .group-chat-agent.is-continued { margin-top: -6px; }

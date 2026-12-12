@@ -2,12 +2,15 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RuntimeEvent, RuntimeModelSelection, RuntimeTurn } from "@fleet-console/agent-runtime/canonical";
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import {
   chooseRoutingModels,
   parseRoutingAssignRequest,
   releaseAllRoutingSessions,
   releaseRoutingSession,
+  routingAssignmentSignal,
+  type OpenAntigravityJudge,
 } from "./routing-model.js";
 
 const A = "11111111-1111-4111-8111-111111111111";
@@ -72,7 +75,7 @@ function harness(options?: { readonly fail?: () => boolean; readonly holdFirst?:
         homeKind: sdkOptions.home?.kind ?? "", configDir: sdkOptions.home?.configDir ?? "",
       });
       if (hold && entered === 1) await hold;
-      if (options?.fail?.()) throw new Error("judge broke");
+      if (options?.fail?.()) throw new Error("judge broke: SECRET-PROMPT-BODY");
       return {
         async *[Symbol.asyncIterator]() {
           yield { type: "result" as const, subtype: "success" as const, structured_output: { t0: "c0", t0_difficulty: "low" } };
@@ -82,14 +85,40 @@ function harness(options?: { readonly fail?: () => boolean; readonly holdFirst?:
     },
     async dispose() {},
   }));
-  const choose = (objectiveId: string, model = "opus[1m]", effort = "high") => chooseRoutingModels({
+  const request = (objectiveId: string, model = "opus[1m]", effort = "high") => ({
     objectiveId, baseUrl: "http://127.0.0.1:9/ai-gateway", judge: { model, effort },
     instructions: ["Role: assign."],
     state: { marker: objectiveId, secret: "SECRET-PROMPT-BODY" },
     criteria: { c0: "opus[1m]" }, difficulty, tasks: ["t0"], spawnProcess,
     createSdk: createSdk as never,
   });
-  return { turns, choose, entered: () => entered };
+  const choose = (...args: Parameters<typeof request>) => chooseRoutingModels(request(...args));
+  return { turns, choose, request, createSdk };
+}
+
+const NEON = "antigravity--gemini-4-neon";
+
+function nativeHarness(answer: (turn: RuntimeTurn) => Promise<string>) {
+  const { request, createSdk } = harness();
+  const turns: RuntimeTurn[] = [];
+  const configure = vi.fn(async (_selection: RuntimeModelSelection) => {});
+  const close = vi.fn(async () => {});
+  const openAntigravity = vi.fn<OpenAntigravityJudge>(async (): ReturnType<OpenAntigravityJudge> => ({
+    id: { runtime: "antigravity", id: "native" }, capabilities: {},
+    configure, close, async interrupt() {}, async respondToPermission() {},
+    async send(turn) { turns.push(turn); },
+    events: (async function* (): AsyncGenerator<RuntimeEvent> {
+      let sequence = 0;
+      while (true) {
+        const turn = turns.at(-1)!;
+        const stale = JSON.stringify({ t0: "c0", t0_difficulty: "medium" });
+        yield { sequence: ++sequence, kind: "turn-ended", turnId: "previous", result: { status: "success", answer: stale } };
+        yield { sequence: ++sequence, kind: "text", turnId: turn.id, text: stale };
+        yield { sequence: ++sequence, kind: "turn-ended", turnId: turn.id, result: { status: "success", answer: await answer(turn) } };
+      }
+    })(),
+  }));
+  return { turns, configure, close, createSdk, input: { ...request(A, NEON, "low"), openAntigravity } };
 }
 
 describe("objective routing sessions", () => {
@@ -144,7 +173,7 @@ describe("objective routing sessions", () => {
     expect(turns[1]!.sessionId).not.toBe(turns[0]!.sessionId);
     expect(turns[1]!.resume).toBeUndefined();
     fail = true;
-    await expect(choose(C, "sonnet[1m]", "high")).rejects.toThrow("judge broke");
+    await expect(choose(C, "sonnet[1m]", "high")).rejects.toThrow("Routing judgment failed");
     const failedHome = path.dirname(turns[2]!.configDir);
     expect(existsSync(failedHome)).toBe(false);
     fail = false;
@@ -156,6 +185,80 @@ describe("objective routing sessions", () => {
     expect(events.some((event) => event.disposeReason === "model_change")).toBe(true);
     expect(events.some((event) => event.disposeReason === "failure" && event.ok === false)).toBe(true);
     expect(chunks.join("")).not.toContain("SECRET-PROMPT-BODY");
+  });
+
+  it("uses one native judge for single and batch requests, resetting effort and validating the current schema", async () => {
+    const answers = [
+      { t0: "c1", t0_difficulty: "low" },
+      { t0: "c0", t0_difficulty: "high", t1: "c1", t1_difficulty: "low" },
+    ];
+    const { input, turns, configure, close, createSdk } = nativeHarness(async () => JSON.stringify(answers.shift()));
+    const first = await chooseRoutingModels({
+      ...input, judge: { model: `claude-gateway--${NEON}[1m]`, effort: "low" }, criteria: { ...input.criteria, c1: NEON },
+    });
+    expect(first).toEqual({ t0: { seat: "c1", difficulty: "low" } });
+    const state = { tasks: [{ id: "t0", prompt: "new" }, { id: "t1", prompt: "next" }] };
+    const batch = await chooseRoutingModels({ ...input, judge: { model: NEON }, state, tasks: ["t0", "t1"] });
+    expect(batch).toEqual({ t0: { seat: "c0", difficulty: "high" } });
+    expect(input.openAntigravity).toHaveBeenCalledTimes(1);
+    expect(input.openAntigravity).toHaveBeenCalledWith(expect.objectContaining({ model: NEON, effort: "low" }));
+    expect(configure).toHaveBeenCalledWith({ model: NEON, effort: "high" });
+    expect(turns[1]!.id).not.toBe(turns[0]!.id);
+    expect(JSON.parse(String(turns[1]!.content))).toEqual({
+      state, candidates: input.criteria,
+      schema: expect.objectContaining({
+        required: ["t0", "t0_difficulty", "t1", "t1_difficulty"],
+        properties: expect.objectContaining({ t1: { type: "string", enum: ["c0"] } }),
+      }),
+    });
+    expect(close).toHaveBeenCalledOnce();
+    expect(createSdk).not.toHaveBeenCalled();
+  });
+
+  it("discards invalid native replies and reports failures without leaking the answer or invoking Claude", async () => {
+    const chunks = watchStderr();
+    const { input, close, createSdk } = nativeHarness(async () => "SECRET-PROMPT-BODY is not JSON");
+    await expect(chooseRoutingModels(input)).rejects.toThrow(/^Routing judgment failed$/);
+    expect(close).toHaveBeenCalledOnce();
+    expect(existsSync(input.openAntigravity.mock.calls[0]![0].cwd)).toBe(false);
+    input.openAntigravity.mockRejectedValueOnce(new Error("SECRET-PROMPT-BODY"));
+    await expect(chooseRoutingModels(input)).rejects.toThrow(/^Routing judgment failed$/);
+    expect(chunks.join("")).not.toContain("SECRET-PROMPT-BODY");
+    expect(createSdk).not.toHaveBeenCalled();
+  });
+
+  it("invalidates running and queued judgments even when the new model needs no AI judgment", async () => {
+    const hold = new Promise<void>(resolve => { releaseHold = resolve; });
+    const { input, turns, close } = nativeHarness(async () => {
+      await hold;
+      return JSON.stringify({ t0: "c0", t0_difficulty: "low" });
+    });
+    const signal = routingAssignmentSignal(A, input.judge, new AbortController().signal);
+    const pending = Promise.allSettled([chooseRoutingModels({ ...input, signal }), chooseRoutingModels({ ...input, signal })]);
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    const next = routingAssignmentSignal(A, { model: "opus[1m]" }, new AbortController().signal);
+    expect(signal.aborted).toBe(true);
+    expect(next.aborted).toBe(false);
+    releaseHold();
+    expect((await pending).map(result => result.status)).toEqual(["rejected", "rejected"]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]!.signal?.aborted).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(existsSync(input.openAntigravity.mock.calls[0]![0].cwd)).toBe(false);
+  });
+
+  it("closes a session that finishes opening after a caller cancellation, without sending a turn", async () => {
+    const { input, turns, close } = nativeHarness(async () => "{}");
+    const open = input.openAntigravity.getMockImplementation()!;
+    const controller = new AbortController();
+    input.openAntigravity.mockImplementationOnce(async options => {
+      controller.abort();
+      return open(options);
+    });
+    await expect(chooseRoutingModels({ ...input, signal: controller.signal })).rejects.toThrow();
+    expect(input.openAntigravity.mock.calls[0]![0].signal.aborted).toBe(true);
+    expect(turns).toHaveLength(0);
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("removes the temp home on archive and on shutdown", async () => {

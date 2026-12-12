@@ -1,7 +1,7 @@
 import { BrowserPolicyError, type BrowserCaller, type BrowserService } from "./service.js";
 
 /** 대상은 정확히 한 가지 방식으로 고른다. 범위도 유일해야 하며 첫 일치로 추측하지 않는다. */
-export interface BrowserTarget { ref?: string; role?: string; name?: string; exact?: boolean; selector?: string; within?: Omit<BrowserTarget, "within"> }
+export interface BrowserTarget { ref?: string; role?: string; name?: string; exact?: boolean; selector?: string; cells?: readonly string[]; within?: Omit<BrowserTarget, "within"> }
 export interface BrowserCondition {
   target?: BrowserTarget;
   state?: "visible" | "hidden" | "enabled" | "disabled" | "checked" | "unchecked";
@@ -163,6 +163,17 @@ export async function actOnBrowser(
   if (signal.aborted) throw new Error("browser_call_interrupted");
   const state = await service.elementState(objectiveId, ref, [], input.tabId);
   if (!state.connected) throw new BrowserPolicyError("browser_ref_unknown", "Element was detached; observe again.");
+  const verifyTarget = input.target.within?.role === "row" && Array.isArray(input.target.within.cells) && input.target.within.cells.length > 0
+    ? input.target
+    : undefined;
+  const reverifyTarget = async () => {
+    if (!verifyTarget) return;
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    const freshRef = await service.targetRef(objectiveId, verifyTarget, input.tabId);
+    if (freshRef !== ref) {
+      throw new BrowserPolicyError("browser_ref_unknown", "Target changed before action dispatch; observe again and retry.", { ref });
+    }
+  };
   if (input.action === "upload") {
     if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.");
     if (state.tag !== "input" || state.type !== "file") {
@@ -174,17 +185,22 @@ export async function actOnBrowser(
     if (!input.caller) {
       throw new BrowserPolicyError("browser_upload_path_denied", "Upload caller context is unavailable.");
     }
+    await reverifyTarget();
     if (signal.aborted) throw new Error("browser_call_interrupted");
     return service.uploadFiles(objectiveId, input.caller, ref, input.files, input.tabId);
   }
   // 고칠 것 #2: click·hover 경로에서도 DOM.getBoxModel 호출 전에 가시성을 검사해 display:none 요소에 구조화 오류를 반환한다.
   if (!state.visible) throw new BrowserPolicyError("browser_ref_not_visible", "Element is not visible.", { ref });
-  if (input.action === "click") return service.clickRef(objectiveId, ref, { signal }, input.tabId);
-  if (input.action === "hover") return service.hoverRef(objectiveId, ref, { signal }, input.tabId);
+  if (input.action === "click") return service.clickRef(objectiveId, ref, { signal, ...(verifyTarget ? { verifyTarget } : {}) }, input.tabId);
+  if (input.action === "hover") {
+    await reverifyTarget();
+    return service.hoverRef(objectiveId, ref, { signal }, input.tabId);
+  }
   if (!state.enabled) throw new BrowserPolicyError("browser_ref_disabled", "Element is disabled.");
   if (input.action === "press") {
     const key = typeof input.value === "string" ? input.value.trim() : "";
     if (!key) throw new BrowserPolicyError("browser_value_required", "value (key name or chord, e.g. Enter) is required for press.");
+    await reverifyTarget();
     if (signal.aborted) throw new Error("browser_call_interrupted");
     await service.focusRef(objectiveId, ref, input.tabId);
     if (signal.aborted) throw new Error("browser_call_interrupted");
@@ -196,12 +212,13 @@ export async function actOnBrowser(
     const desired = input.action === "check";
     if (!desired && state.type === "radio" && state.checked) throw new BrowserPolicyError("browser_control_invalid", "A radio cannot be unchecked by clicking it; choose another option.");
     if (state.checked === desired) return { dispatched: false, unchanged: true, ref };
-    return service.clickRef(objectiveId, ref, { signal }, input.tabId);
+    return service.clickRef(objectiveId, ref, { signal, ...(verifyTarget ? { verifyTarget } : {}) }, input.tabId);
   }
   if (input.action !== "fill" && input.action !== "select") throw new BrowserPolicyError("browser_action_invalid", "Use click, fill, select, check, uncheck, hover, press, or upload.");
   if (input.action === "select" && state.tag !== "select") throw new BrowserPolicyError("browser_control_invalid", "select requires a select element.");
   if (input.action === "fill" && !(state.editable || state.tag === "textarea" || (state.tag === "input" && !["checkbox", "radio", "file", "button", "submit", "reset", "image"].includes(state.type ?? "")))) throw new BrowserPolicyError("browser_control_invalid", "fill requires an editable text control.");
   if (input.value === undefined) throw new BrowserPolicyError("browser_value_required", "value is required.");
+  await reverifyTarget();
   if (signal.aborted) throw new Error("browser_call_interrupted");
   const result = await service.formInput(objectiveId, ref, input.value, input.tabId);
   if (!/^(set|selected )/.test(result)) throw new BrowserPolicyError("browser_control_invalid", result);
@@ -478,6 +495,77 @@ export function finalizeAmbiguousCandidates(
 }
 
 /** F1: 두 소유 탭 상태·치수 비교 항목과 판정. 원자적 동시성·쿠키 원문·민감 속성·타 스페이스는 제외한다. */
+/** 한 번의 act 안에서만 보관한다. 행 번호가 아니라 지정한 표시 이름으로 짝을 맞춘다. */
+export interface ActionComparison {
+  scope: string;
+  rows: string;
+  key: string;
+  fields: string[];
+  summary?: string[];
+}
+
+type ActionSnapshot = {
+  document: number;
+  rows: { key: string; values: (string | null)[] }[];
+  summary: (string | null)[];
+};
+
+export async function readActionSnapshot(service: BrowserService, objectiveId: string, tabId: string, plan: ActionComparison) {
+  // 입력칸 및 이를 포함하는 영역은 페이지 안에서 제외한다. 잘린 이름·값으로는 비교하지 않는다.
+  const { value } = await service.evaluate<ActionSnapshot>(objectiveId, `(() => {
+    const { scope, rows, key, fields, summary = [] } = ${JSON.stringify(plan)};
+    const one = (root, selector) => {
+      const matches = root.querySelectorAll(selector);
+      if (matches.length !== 1) throw new Error('not unique');
+      return matches[0];
+    };
+    const controls = 'input,textarea,select,[contenteditable],[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
+    let remaining = 24000;
+    const read = (root, selector) => {
+      const el = one(root, selector);
+      if (el.closest(controls) || el.querySelector(controls)) return null;
+      if (!el.checkVisibility({ visibilityProperty: true }) || typeof el.innerText !== 'string') throw new Error('not visible');
+      const text = el.innerText.trim();
+      remaining -= text.length;
+      if (remaining < 0 || text.length > 1000) throw new Error('too large');
+      return text;
+    };
+    const region = one(document, scope);
+    const items = region.querySelectorAll(rows);
+    if (!items.length || items.length > 200) return null;
+    const seen = new Set();
+    const result = [];
+    for (const row of items) {
+      const name = read(row, key);
+      if (!name || name.length > 120 || seen.has(name)) return null;
+      seen.add(name);
+      result.push({ key: name, values: fields.map(field => read(row, field)) });
+    }
+    return { document: performance.timeOrigin, rows: result, summary: summary.map(field => read(region, field)) };
+  })()`, tabId);
+  return value ?? null;
+}
+
+export function compareActionSnapshots(plan: ActionComparison, before: ActionSnapshot | null, after: ActionSnapshot | null) {
+  const unavailable = { comparable: false } as const;
+  if (!before || !after || before.document !== after.document || before.rows.length !== after.rows.length) return unavailable;
+  const prior = new Map(before.rows.map(row => [row.key, row.values]));
+  const changes: { row?: string; field: string; before: string; after: string }[] = [];
+  const compare = (fields: string[], left: (string | null)[], right: (string | null)[], row?: string) => {
+    fields.forEach((field, i) => {
+      const a = left[i], b = right[i];
+      if (typeof a === 'string' && typeof b === 'string' && a !== b) changes.push({ row, field, before: a, after: b });
+    });
+  };
+  for (const row of after.rows) {
+    const values = prior.get(row.key);
+    if (!values) return unavailable;
+    compare(plan.fields, values, row.values, row.key);
+  }
+  compare(plan.summary ?? [], before.summary, after.summary);
+  return { comparable: true, changes } as const;
+}
+
 export type BrowserCompareKind = "element_state" | "page_dimensions";
 export type BrowserCompareExpect = "equal" | "different";
 

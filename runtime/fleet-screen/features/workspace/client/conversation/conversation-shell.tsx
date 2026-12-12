@@ -87,7 +87,10 @@ import { ConversationDockHost } from "./conversation-dock-height.js";
 import {
   CONVERSATION_MIN_WIDTH,
   CONVERSATION_RESERVED_ARENA_WIDTH,
+  CONVERSATION_SIDE_PANEL_DRAWER_PX,
+  CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX,
   CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
+  conversationSidePanelDockMinStagePx,
 } from "./conversation-layout.js";
 import "./conversation.css";
 
@@ -715,8 +718,10 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       surfaceSidePanelOpen = false;
     }
   }
+  const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
+  const splitBottom = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
   const hasSurfaceSidePanel = !commandBoardOpen && !worldActive && !stageViewOpen && surfaceDescriptor?.sidePanel !== undefined && surface !== null;
-  useConversationSidebarCompact(stageElement, viewport, insets.right, surfaceSidePanelOpen);
+  useConversationSidebarCompact(stageElement, viewport, insets.right, splitRight, surfaceSidePanelOpen);
   // 보드에서 지휘관 대화로 들어온 뒤 사이드바 등 다른 경로로 다른 목표로 전환하면 복귀 표식을 즉시 걷는다.
   useEffect(() => {
     if (commandBoardReturnTarget?.kind !== "objective") return;
@@ -727,16 +732,13 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
   }, [commandBoardReturnTarget, stageSubject, surfaceDescriptor]);
   const tools = (lead: ReactNode = null, tail: ReactNode = null) => <ConversationToolbar context={scopedToolContext} lead={lead} tail={tail} band={band} />;
 
-  const splitRight = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationRight;
-  const splitBottom = stageConnectionStopped || commandBoardOpen || worldActive || stageViewOpen ? 0 : geometry.conversationBottom;
-
   if (stageConnectionStopped && activeServer !== null) {
     const opaque = activeServerStatus === "unauthorized" || !activeServerBoot.everOpened;
     return (
       <section
         ref={setStageElement}
         className="conversation-stage"
-        style={{ left: insets.left, right: insets.right, bottom: 0, "--conversation-split-right": "0px" } as CSSProperties}
+        style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right, bottom: 0, "--conversation-split-right": "0px" } as CSSProperties}
         aria-label={t("conversation.stage.aria")}
       >
         <section
@@ -760,7 +762,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       ref={setBand}
       className="conversation-band"
       style={{
-        left: insets.left,
+        left: `var(--objective-panel-sidebar-width, ${insets.left}px)`,
         right: insets.right,
         ...(worldActive ? { visibility: "hidden", pointerEvents: "none" } : {}),
       }}
@@ -770,7 +772,7 @@ export function ConversationStage({ state, insets, language, objectiveRecordKind
       className={`conversation-stage${worldActive ? " is-the-world-open" : ""}${hasSurfaceSidePanel ? " has-side-panel" : ""}`}
       // 세 열은 창 높이 전체를 쓰고 서로 붙는다 — 사이드바의 실제 폭이 곧 이 칸의 좌우다. 도구 분할이 서면 그 폭(오른쪽)과
       // 대화 아래 줄 높이(아래)만큼 더 비킨다. 비킨 폭은 머리 pill 줄이 그만큼 오른쪽으로 더 뻗어 맨 위 줄 전체에 걸칠 때 쓴다.
-      style={{ left: insets.left, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
+      style={{ left: `var(--objective-panel-sidebar-width, ${insets.left}px)`, right: insets.right + splitRight, bottom: splitBottom, "--conversation-split-right": `${splitRight}px` } as CSSProperties}
       aria-label={t("conversation.stage.aria")}
     >
       <ConversationDockHost.Provider value={stageElement}>
@@ -876,19 +878,22 @@ function useConversationSidebarCompact(
   stage: HTMLElement | null,
   viewport: { readonly width: number; readonly height: number },
   railWidth: number,
+  splitRight: number,
   surfaceSidePanelOpen: boolean,
 ): void {
   const panelId = useRailActivePanelId();
   const sideBar = useSideBarState();
   useLayoutEffect(() => {
     const panelOpen = panelId !== null;
+    const dockStageAfterCompact = viewport.width - sideBar.compactWidth - railWidth - splitRight;
     const sidePanelNeedsCompact = surfaceSidePanelOpen
       && !sideBar.viewportCompact
       && !sideBar.manualCompact
-      && viewport.width > 0
-      && viewport.width < CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
+      && viewport.width >= CONVERSATION_SIDE_PANEL_DRAWER_PX
+      && viewport.width < CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX
+      && dockStageAfterCompact >= conversationSidePanelDockMinStagePx(CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX);
     if (!stage || (!panelOpen && !sidePanelNeedsCompact)) {
-      setSideBarConversationCompact(false);
+      setSideBarConversationCompact(false, { rail: false, sidePanel: false });
       return;
     }
     // RightRail은 대화 최소 폭을 예약하되 패널 하한(240px) 아래로는 줄지 않는다. 그 하한이 예약을 침범할 때만 물러난다.
@@ -898,9 +903,12 @@ function useConversationSidebarCompact(
       && !sideBar.manualCompact
       && railWidth > 0
       && viewport.width - sideBar.width - MIN_PANEL_WIDTH < CONVERSATION_MIN_WIDTH;
-    setSideBarConversationCompact(sidePanelNeedsCompact || railNeedsCompact);
-  }, [stage, panelId, sideBar, viewport.width, viewport.height, railWidth, surfaceSidePanelOpen]);
-  useLayoutEffect(() => () => setSideBarConversationCompact(false), []);
+    setSideBarConversationCompact(sidePanelNeedsCompact || railNeedsCompact, {
+      rail: railNeedsCompact,
+      sidePanel: sidePanelNeedsCompact,
+    });
+  }, [stage, panelId, sideBar, viewport.width, viewport.height, railWidth, splitRight, surfaceSidePanelOpen]);
+  useLayoutEffect(() => () => setSideBarConversationCompact(false, { rail: false, sidePanel: false }), []);
 }
 
 /** 플러그인 대화의 params 를 대화 키로 — 키 순서와 무관하게 같은 값이면 같은 키다. 너무 길면 해시로 줄인다. */
@@ -1021,8 +1029,10 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
     // 도구를 다 걷은 뒤에는 이름의 말줄임을 허용하고 실제 배치만 검사한다.
     // 정수로 반올림한 clientWidth·scrollWidth 는 1px 밑의 말줄임을 놓친다 — 이름은 글자 범위의 실제 폭과, 줄은 상자의 실제 폭과 견준다.
     const range = typeof document === "undefined" ? null : document.createRange();
+    // 컨텍스트 이름표는 열린 면 양쪽에 닫기 단추 여백을 남긴다. 긴 이름 탓에 옆 도구를 불필요하게 걷지 않는다.
+    let titleCap = PILL_TITLE_CAP;
     const fits = (row: HTMLElement, pill: HTMLElement | null, title: HTMLElement | null, allowTitleEllipsis = false) => {
-      if (!allowTitleEllipsis && title !== null && pill !== null && range !== null && pill.getBoundingClientRect().width < PILL_TITLE_CAP - 0.5) {
+      if (!allowTitleEllipsis && title !== null && pill !== null && range !== null && pill.getBoundingClientRect().width < titleCap - 0.5) {
         range.selectNodeContents(title);
         if (range.getBoundingClientRect().width > title.getBoundingClientRect().width + 0.01) return false;
       }
@@ -1106,6 +1116,9 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       const pill = headerHost === null ? null : isAvatarHeader ? headerHost.querySelector<HTMLElement>(":scope > .conversation-pill") : headerHost;
       pill?.removeAttribute("data-compact");
       const title = pill?.querySelector<HTMLElement>(".conversation-pill-title") ?? null;
+      titleCap = pill?.hasAttribute("data-context-header-trigger")
+        ? Number.parseFloat(getComputedStyle(pill).getPropertyValue("--context-pill-cap")) || PILL_TITLE_CAP
+        : PILL_TITLE_CAP;
       const textWidth = (element: HTMLElement) => {
         element.style.minWidth = "";
         if (range === null) return element.scrollWidth;
@@ -1117,7 +1130,7 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
       }
       // 묶는 폭은 pill 상한(620px) 안이다 — 상한보다 긴 이름은 상한 때문에 말줄임되는 것이 맞다.
       const titleNatural = title === null || pill === null ? 0
-        : Math.min(Math.ceil(textWidth(title)), Math.max(TITLE_FLOOR, Math.floor(PILL_TITLE_CAP - (pill.getBoundingClientRect().width - title.getBoundingClientRect().width))));
+        : Math.min(Math.ceil(textWidth(title)), Math.max(TITLE_FLOOR, Math.floor(titleCap - (pill.getBoundingClientRect().width - title.getBoundingClientRect().width))));
       if (title !== null) title.style.minWidth = `${titleNatural}px`;
       // 모든 도구를 세운 뒤, 이름이 제 폭을 지킬 때까지 오른쪽 끝부터 걷는다.
       const next: HiddenTool[] = [];
@@ -1412,6 +1425,8 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const sidePanel = !suppressContextRail && descriptor.sidePanel ? descriptor.sidePanel(context) : null;
   const surfaceHeaderConfig = avatarHeader === null ? null : {
     ...avatarHeader,
+    // 전언처럼 이름표를 빌려 쓰는 동안에는 레일에 기존 진입점을 그대로 둔다.
+    context: suppressContextRail || hideContextRail || pill.takeover ? undefined : avatarHeader.context,
     members: avatarHeader.members?.map((member) => ({
       ...member,
       ariaLabel: member.ariaLabel ?? t("conversation.pill.memberCrewAria", { name: member.name }),
@@ -1459,7 +1474,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
           onClose={closeProfile}
         />
       ) : null}
-      <ContextRailHost scope={railScope} hidden={hideContextRail || suppressContextRail}>
+      <ContextRailHost scope={railScope} hidden={hideContextRail || suppressContextRail} headerSessionId={surfaceHeaderConfig?.context?.id}>
         <div className="conversation-body is-surface">
           <ConversationPillContext.Provider value={pill.port}><FeatureErrorBoundary fallback={null}>{descriptor.render(context)}</FeatureErrorBoundary></ConversationPillContext.Provider>
         </div>

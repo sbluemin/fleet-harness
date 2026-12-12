@@ -1,0 +1,252 @@
+import { createContext, useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+
+/** 발신자가 실제로 접수한 행만 연결한다. 수신·기록 복원·다른 창의 같은 본문은 대상이 아니다. */
+type BeginSend = (capsule: HTMLElement | null) => { clientSendId?: string; finish: (entryId?: string) => void };
+const noMotion = { finish: () => {} };
+export const SentBubbleContext = createContext<BeginSend>(() => noMotion);
+
+// 실시간 통지가 HTTP 응답을 앞지를 수 있다. 한 요청에 한 번만, 보낸 화면에서만
+// 해당 행을 잠시 가린다. 저장·재생·중복 제거에는 서버의 기존 행 ID만 쓴다.
+const pendingEchoes = new Map<string, (entryId: string) => void>();
+export function noteSentBubbleEcho(clientSendId: string | undefined, entryId: string): void {
+  if (!clientSendId) return;
+  const accept = pendingEchoes.get(clientSendId);
+  pendingEchoes.delete(clientSendId);
+  accept?.(entryId);
+}
+
+interface SendSurface {
+  readonly scope: string | null;
+  readonly logRef: RefObject<HTMLElement | null>;
+  readonly findBubble: (log: HTMLElement, entryId: string) => HTMLElement | null;
+  readonly onStart?: (log: HTMLElement) => void;
+  readonly onScroll?: (log: HTMLElement) => void;
+  readonly onFinish: (log: HTMLElement, arrived: boolean) => void;
+}
+
+interface Departure {
+  readonly capsule: HTMLElement;
+  readonly box: DOMRect;
+  readonly background: string;
+  readonly radius: number;
+  readonly inset: number;
+  readonly entryId: string;
+}
+
+const duration = 470;
+// 임계 감쇠의 단위 계단 응답. 두 끝을 정확히 맞추고 입력창·말풍선·목록에 같은 시계를 쓴다.
+function response(t: number): number {
+  const u = 9 * t;
+  return (1 - (1 + u) * Math.exp(-u)) / (1 - 10 * Math.exp(-9));
+}
+
+function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, surface: RefObject<SendSurface>, finish: (arrived: boolean) => void): () => void {
+  const { capsule, box } = origin;
+  const view = log.ownerDocument.defaultView!;
+  const startTop = log.scrollTop;
+  let style = view.getComputedStyle(target);
+  const naturalHeight = capsule.getBoundingClientRect().height;
+  const previousMin = capsule.style.minHeight;
+  let previousOpacity = target.style.opacity;
+  let arrivalOpacity = Number(style.opacity);
+  const previousAnchor = log.style.overflowAnchor;
+  log.style.overflowAnchor = "none";
+
+  // 목록의 실제 행은 배치·접근성의 기준으로 남긴다. 사본은 대화 안에서만 그리고
+  // 글자와 그림을 비등방 확대하지 않도록 외곽과 들여쓰기만 보간한다.
+  const layer = log.ownerDocument.createElement("div");
+  layer.dataset.sentBubble = "";
+  layer.inert = true;
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText = "position:absolute;inset:0;pointer-events:none;overflow:clip;z-index:4;contain:strict";
+  function copyFace() {
+    const copy = target.cloneNode(true) as HTMLElement;
+    copy.removeAttribute("id");
+    copy.removeAttribute("data-entry-id");
+    copy.removeAttribute("data-agent-queue-id");
+    copy.querySelectorAll("[id]").forEach((child) => child.removeAttribute("id"));
+    Object.assign(copy.style, {
+      position: "absolute", top: "0", left: "0", margin: "0", boxSizing: "border-box", maxWidth: "none", maxHeight: "none",
+      overflow: "hidden", pointerEvents: "none", transition: "none", font: style.font, color: style.color, lineHeight: style.lineHeight,
+    });
+    layer.replaceChildren(copy);
+    target.style.opacity = "0";
+    return copy;
+  }
+  let face = copyFace();
+  let host = log.parentElement!;
+  while (host.parentElement && !host.contains(capsule)) host = host.parentElement;
+  host.append(layer);
+  let frame = 0;
+  const start = view.performance.now();
+  function draw(time: number) {
+    if (!log.isConnected || !capsule.isConnected || !log.clientHeight || log.closest("[inert]")) {
+      finish(false);
+      return;
+    }
+    // 대기 줄이 확정 말풍선으로 바뀌어도 같은 접수 건의 남은 시간만 잇는다.
+    if (!target.isConnected) {
+      const next = surface.current.findBubble(log, origin.entryId);
+      if (!next) {
+        if (time - start < duration) frame = view.requestAnimationFrame(draw);
+        else finish(false);
+        return;
+      }
+      target.style.opacity = previousOpacity;
+      target = next;
+      previousOpacity = next.style.opacity;
+      style = view.getComputedStyle(next);
+      arrivalOpacity = Number(style.opacity);
+      face = copyFace();
+    }
+    const background = style.backgroundColor;
+    const inset = parseFloat(style.paddingLeft);
+    const corners = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius].map(parseFloat);
+    const t = Math.max(0, Math.min(1, (time - start) / duration));
+    const p = response(t);
+    const mix = (a: number, b: number) => a + (b - a) * p;
+    const end = target.getBoundingClientRect();
+    const base = layer.getBoundingClientRect();
+    const excess = Math.max(0, capsule.getBoundingClientRect().height - naturalHeight);
+    const bottom = Math.max(0, log.scrollHeight - log.clientHeight - excess);
+    const left = mix(box.left, end.left) - base.left;
+    const top = mix(box.top, end.top - (bottom - log.scrollTop)) - base.top;
+    face.style.transform = `translate3d(${left}px,${top}px,0)`;
+    face.style.width = `${mix(box.width, end.width)}px`;
+    face.style.height = `${mix(box.height, end.height)}px`;
+    face.style.paddingLeft = `${mix(origin.inset, inset)}px`;
+    face.style.borderRadius = corners.map((r) => `${mix(origin.radius, r)}px`).join(" ");
+    // 대기 중인 반투명 말풍선도 이동 중에는 뒤의 대화와 글자가 겹치지 않게 한다.
+    // 도착점에 거의 붙은 뒤에만 바탕을 걷고 실제 행의 투명도를 돌려준다.
+    const backing = Math.min(1, (1 - t) * 3);
+    const fill = `color-mix(in srgb, ${origin.background}, ${background} ${p * 100}%)`;
+    face.style.backgroundImage = `linear-gradient(${fill}, ${fill})`;
+    face.style.backgroundColor = `color-mix(in srgb, var(--surface-panel) ${backing * 100}%, transparent)`;
+    face.style.opacity = String(arrivalOpacity + (1 - arrivalOpacity) * backing);
+    if (box.height > naturalHeight) capsule.style.minHeight = `${mix(box.height, naturalHeight)}px`;
+    log.scrollTop = mix(startTop, bottom);
+    surface.current.onScroll?.(log);
+    if (t === 1) finish(true);
+    else frame = view.requestAnimationFrame(draw);
+  }
+  // 첫 프레임 전에도 확정 행이 보였다가 사라지지 않게 출발 위치부터 그린다.
+  draw(start);
+  return () => {
+    view.cancelAnimationFrame(frame);
+    layer.remove();
+    target.style.opacity = previousOpacity;
+    capsule.style.minHeight = previousMin;
+    log.style.overflowAnchor = previousAnchor;
+  };
+}
+
+/** 화면 하나가 발신 수명 하나를 소유한다. 요청 중 개입과 화면 이탈도 늦은 접수보다 우선한다. */
+export function useSentBubble(surface: SendSurface) {
+  const { logRef, scope } = surface;
+  const current = useRef(surface);
+  const active = useRef(false);
+  const request = useRef<{ clientSendId?: string } | null>(null);
+  const forget = useCallback(() => {
+    if (request.current?.clientSendId) pendingEchoes.delete(request.current.clientSendId);
+    request.current = null;
+  }, []);
+  const phase = useRef<{ waiting: boolean; restore: () => void } | null>(null);
+  const [departure, setDeparture] = useState<(Departure & { ready: boolean }) | null>(null);
+  const finish = useCallback((arrived: boolean) => {
+    if (!arrived) forget();
+    if (!active.current) return;
+    active.current = false;
+    phase.current?.restore();
+    phase.current = null;
+    setDeparture(null);
+    const log = logRef.current;
+    if (!log) return;
+    if (arrived) log.scrollTop = log.scrollHeight;
+    current.current.onFinish(log, arrived);
+  }, [forget, logRef]);
+  const cancel = useCallback(() => finish(false), [finish]);
+  const begin = useCallback<BeginSend>((capsule) => {
+    const log = logRef.current;
+    if (!capsule || !log?.clientHeight || !capsule.isConnected) return noMotion;
+    forget();
+    const ticket = { clientSendId: globalThis.crypto?.randomUUID?.() };
+    request.current = ticket;
+    const box = capsule.getBoundingClientRect();
+    const field = capsule.querySelector<HTMLElement>("textarea, [contenteditable=true]");
+    const inset = field ? field.getBoundingClientRect().left - box.left : 0;
+    const style = getComputedStyle(capsule);
+    const radius = parseFloat(style.borderTopLeftRadius);
+    const background = style.backgroundColor;
+    let echoed: string | undefined;
+    const claim = (entryId: string | undefined, ready: boolean) => {
+      if (request.current !== ticket) return;
+      if (ready) forget();
+      if (!entryId || log !== logRef.current || !log.clientHeight || !capsule.isConnected || log.closest("[inert]") || (echoed && entryId !== echoed)) {
+        if (echoed) cancel();
+        return;
+      }
+      if (!echoed) {
+        // 구형 서버가 상관키 없이 먼저 보여 준 행은 입력창으로 되돌리지 않는다.
+        if (ready) {
+          const row = current.current.findBubble(log, entryId)?.getBoundingClientRect();
+          if (row?.height && row.bottom > log.getBoundingClientRect().top && row.top < box.top) return;
+        }
+        phase.current?.restore();
+        // 초안이 비워져도 행이 올 때까지 출발 높이를 지킨다.
+        const previousMin = capsule.style.minHeight;
+        capsule.style.minHeight = `${box.height}px`;
+        phase.current = { waiting: true, restore: () => { capsule.style.minHeight = previousMin; } };
+        active.current = true;
+        current.current.onStart?.(log);
+      }
+      if (!ready) echoed = entryId;
+      setDeparture({ entryId, capsule, box, inset, radius, background, ready });
+    };
+    if (ticket.clientSendId) pendingEchoes.set(ticket.clientSendId, (id) => claim(id, false));
+    return { ...ticket, finish: (id) => claim(id, true) };
+  }, [cancel, forget, logRef]);
+
+  useLayoutEffect(() => {
+    const log = logRef.current;
+    const key = (event: KeyboardEvent) => {
+      if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) cancel();
+    };
+    log?.addEventListener("wheel", cancel, { passive: true });
+    log?.addEventListener("touchstart", cancel, { passive: true });
+    log?.addEventListener("pointerdown", cancel);
+    log?.addEventListener("keydown", key);
+    return () => {
+      log?.removeEventListener("wheel", cancel);
+      log?.removeEventListener("touchstart", cancel);
+      log?.removeEventListener("pointerdown", cancel);
+      log?.removeEventListener("keydown", key);
+      forget();
+      active.current = false;
+      phase.current?.restore();
+      phase.current = null;
+      setDeparture(null);
+    };
+  }, [cancel, forget, logRef, scope]);
+  useLayoutEffect(() => {
+    current.current = surface;
+    const log = logRef.current;
+    if (!log || !departure || !phase.current?.waiting) return;
+    if (!departure.capsule.isConnected || !log.clientHeight || log.closest("[inert]")) { cancel(); return; }
+    const target = surface.findBubble(log, departure.entryId);
+    if (!target) return;
+    if (!departure.ready) {
+      const opacity = target.style.opacity;
+      target.style.opacity = "0";
+      return () => { target.style.opacity = opacity; };
+    }
+    phase.current.restore();
+    phase.current = { waiting: false, restore: animateSend(log, target, departure, current, finish) };
+  });
+  // 접수와 실제 행의 커밋 순서는 정해져 있지 않다. 이미 사라진 행을 나중에 재생하지 않는다.
+  useLayoutEffect(() => {
+    if (!departure) return;
+    const timer = setTimeout(() => { if (phase.current?.waiting) cancel(); }, 3000);
+    return () => clearTimeout(timer);
+  }, [departure, cancel]);
+  return { begin, active, cancel, targetId: departure?.entryId ?? null };
+}
