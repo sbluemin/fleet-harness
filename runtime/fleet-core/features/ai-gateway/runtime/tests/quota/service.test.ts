@@ -198,6 +198,12 @@ describe("quota service", () => {
       lastGoodStore: createQuotaLastGoodStore({ filePath }),
     });
     try {
+      const retiredEntry = {
+        status: "ok",
+        fetchedAt: now,
+        plan: "Pro",
+        windows: [{ id: "weekly", usedPercent: 5, resetsAt: liveReset }],
+      };
       // 정상 현재 형식의 혼합 캐시(미등록 공급자 포함, 키 순서 무관)는 기동만으로 덮어쓰지 않는다.
       const cleanMixed = JSON.stringify({
         providers: {
@@ -207,12 +213,7 @@ describe("quota service", () => {
             plan: "Old",
             status: "ok",
           },
-          retired: {
-            status: "ok",
-            fetchedAt: now,
-            plan: "Pro",
-            windows: [{ id: "weekly", usedPercent: 5, resetsAt: liveReset }],
-          },
+          retired: retiredEntry,
         },
         version: 1,
       });
@@ -220,6 +221,7 @@ describe("quota service", () => {
       open();
       expect(fs.readFileSync(filePath, "utf8")).toBe(cleanMixed);
 
+      // 민감·깨진 필드가 있는 혼합 캐시는 정제 저장하되 유효한 미등록 항목은 함께 보존한다.
       fs.writeFileSync(filePath, JSON.stringify({
         version: 1,
         providers: {
@@ -231,10 +233,13 @@ describe("quota service", () => {
             accessToken: "secret-token",
             windows: [{ id: "weekly", usedPercent: 1, resetsAt: liveReset, apiKey: "secret-window" }],
           },
+          retired: { ...retiredEntry, apiKey: "secret-retired" },
         },
       }));
       const service = open();
-      expect(fs.readFileSync(filePath, "utf8")).not.toMatch(/secret-key|secret-token|secret-window|apiKey|accessToken/);
+      const scrubbed = fs.readFileSync(filePath, "utf8");
+      expect(scrubbed).not.toMatch(/secret-key|secret-token|secret-window|secret-retired|apiKey|accessToken/);
+      expect(JSON.parse(scrubbed).providers.retired).toEqual(retiredEntry);
 
       const fetched = (await service.getSummary()).providers.xai;
       expect(fetched).toMatchObject({ status: "ok", plan: "Pro" });
@@ -300,7 +305,9 @@ describe("quota service", () => {
       });
 
       open().record("xai", { status: "not_connected" });
-      expect(JSON.parse(fs.readFileSync(filePath, "utf8")).providers.xai).toBeUndefined();
+      const afterLogout = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      expect(afterLogout.providers.xai).toBeUndefined();
+      expect(afterLogout.providers.retired).toEqual(retiredEntry);
 
       fs.writeFileSync(filePath, "{not json");
       const ignored = (await open().getSummary()).providers.xai;

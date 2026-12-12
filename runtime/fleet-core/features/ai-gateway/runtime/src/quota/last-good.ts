@@ -135,44 +135,64 @@ function sanitizeSuccess(value: unknown): ProviderSuccess | undefined {
   };
 }
 
+const REGISTERED_PROVIDERS: ReadonlySet<string> = new Set(QUOTA_LAST_GOOD_PROVIDERS);
+
 interface QuotaLastGoodDocument {
   readonly version: 1;
-  readonly providers: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>>;
+  readonly providers: Record<string, ProviderSuccess>;
 }
 
-function sanitizeDocument(value: unknown): QuotaLastGoodDocument {
-  const empty: QuotaLastGoodDocument = { version: 1, providers: {} };
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return empty;
+function rawProvidersOf(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const root = value as Record<string, unknown>;
   if (root.version !== 1 || typeof root.providers !== "object" || root.providers === null || Array.isArray(root.providers)) {
-    return empty;
+    return undefined;
   }
-  const providers: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> = {};
-  const raw = root.providers as Record<string, unknown>;
+  return root.providers as Record<string, unknown>;
+}
+
+/** 런타임에 노출할 등록 공급자만 추린다. 미등록 공급자는 디스크에만 남기고 반환하지 않는다. */
+function onlyRegistered(
+  providers: Record<string, ProviderSuccess>,
+): Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> {
+  const result: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> = {};
   for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
-    const success = sanitizeSuccess(raw[id]);
-    if (success) providers[id] = success;
+    const value = providers[id];
+    if (value) result[id] = value;
   }
-  return { version: 1, providers };
+  return result;
 }
 
 /**
- * 읽은 원본에 정제 대상(비밀·깨진·알 수 없는 필드)이 실제로 있는가.
- * 현재 형식에 맞는 미등록 공급자 항목은 정제 사유가 아니므로 기동 시 파일을 덮어쓰지 않는다.
+ * 디스크 저장용 전체 정제 문서. 등록 여부와 무관하게 유효한 항목만 기존 정제 규칙으로 보존하고,
+ * `registeredOverride`가 주어지면 등록 공급자 키만 그 값으로 교체한다.
  */
-function shouldRewriteSanitized(raw: unknown, sanitized: QuotaLastGoodDocument): boolean {
-  if (Object.keys(sanitized.providers).length === 0) return false;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
-  const root = raw as Record<string, unknown>;
-  if (root.version !== 1 || typeof root.providers !== "object" || root.providers === null || Array.isArray(root.providers)) {
-    return false;
+function sanitizeStoredDocument(
+  value: unknown,
+  registeredOverride?: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>>,
+): QuotaLastGoodDocument {
+  const raw = rawProvidersOf(value);
+  const entries: Array<[string, ProviderSuccess]> = [];
+  if (raw) {
+    for (const [id, entry] of Object.entries(raw)) {
+      if (registeredOverride && REGISTERED_PROVIDERS.has(id)) continue;
+      const success = sanitizeSuccess(entry);
+      if (success) entries.push([id, success]);
+    }
   }
-  if (Object.keys(root).some((key) => key !== "version" && key !== "providers")) return true;
-  for (const entry of Object.values(root.providers as Record<string, unknown>)) {
-    const clean = sanitizeSuccess(entry);
-    if (!clean || !isDeepStrictEqual(entry, clean)) return true;
+  if (registeredOverride) {
+    for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
+      const success = sanitizeSuccess(registeredOverride[id]);
+      if (success) entries.push([id, success]);
+    }
   }
-  return false;
+  return { version: 1, providers: Object.fromEntries(entries) };
+}
+
+/** 읽은 원본에 정제 대상(비밀·깨진·알 수 없는 필드)이 실제로 있는지 판정한다. */
+function needsSanitizeRewrite(raw: unknown, cleaned: QuotaLastGoodDocument): boolean {
+  if (rawProvidersOf(raw) === undefined || Object.keys(cleaned.providers).length === 0) return false;
+  return !isDeepStrictEqual(raw, cleaned);
 }
 
 export function createQuotaLastGoodStore(deps: { readonly filePath: string }): QuotaLastGoodStore {
@@ -187,23 +207,26 @@ export function createQuotaLastGoodStore(deps: { readonly filePath: string }): Q
   return {
     read() {
       const raw = store.load();
-      const loaded = sanitizeDocument(raw);
+      const cleaned = sanitizeStoredDocument(raw);
       // 읽기에서 걸러 낸 비밀·깨진 필드가 실제로 있을 때만 잠금 아래 최신 원본을 다시 확인해 정제 저장한다.
-      if (shouldRewriteSanitized(raw, loaded)) {
+      if (needsSanitizeRewrite(raw, cleaned)) {
         try {
           const updated = store.update((current) => {
-            const next = sanitizeDocument(current);
-            return shouldRewriteSanitized(current, next) ? next : undefined;
+            const next = sanitizeStoredDocument(current);
+            return needsSanitizeRewrite(current, next) ? next : undefined;
           });
-          return sanitizeDocument(updated).providers;
+          return onlyRegistered(sanitizeStoredDocument(updated).providers);
         } catch {
           // 디스크가 거절해도 읽은 스냅샷은 메모리에 남긴다.
         }
       }
-      return loaded.providers;
+      return onlyRegistered(cleaned.providers);
     },
     write(providers) {
-      store.save({ version: 1, providers });
+      store.update((current) => {
+        const next = sanitizeStoredDocument(current, providers);
+        return isDeepStrictEqual(current, next) ? undefined : next;
+      });
     },
   };
 }
