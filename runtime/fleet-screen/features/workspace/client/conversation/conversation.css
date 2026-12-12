@@ -2229,9 +2229,26 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   transition: none;
 }
 
-/* 목표 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
-.conversation-stage[data-objective-panel-motion="true"] .group-chat-log {
+/* 목표·브라우저 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
+.conversation-stage[data-objective-panel-motion="true"] .group-chat-log,
+.console-layout-frame[data-browser-panel-motion="true"] .group-chat-log {
   overflow-anchor: none;
+}
+
+/* 브라우저 패널 동반 축소·확장 중에는 비상속 --side-bar-width(0px) 대신 확장 폭 변수를 고정해
+   사이드바 내부 라벨(모델·플러그인 등)이 세로로 꺾이지 않고 부드럽게 클리핑되게 한다.
+   축소(.is-compact) 상태에서는 width: auto로 복원해 아이콘·사령관 칩이 0px로 찌그러지지 않게 한다. */
+.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar:not(.is-compact) > :is(.side-bar-nav-wrap, .side-bar-wide) {
+  width: var(--browser-panel-sidebar-expanded-width, 280px);
+}
+.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar:not(.is-compact) > .side-bar-top-strip {
+  width: calc(var(--browser-panel-sidebar-expanded-width, 280px) - 2 * var(--space-1));
+}
+.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar.is-compact > :is(.side-bar-top-strip, .side-bar-nav-wrap, .side-bar-wide) {
+  width: auto;
+}
+.console-layout-frame[data-browser-panel-motion="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar:not(.is-compact) :is(.side-bar-nav-wrap, .side-bar-wide) {
+  white-space: nowrap;
 }
 
 .side-bar-cluster-row-line .side-bar-cluster-row-preview { flex: 0 1 auto; line-height: 1.4; font-weight: var(--weight-regular); }

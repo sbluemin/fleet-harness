@@ -407,8 +407,9 @@ export function useBrowserSurface(): DesktopBrowserSurface | null {
   const store = pages !== null ? activeStore : null;
 
   const presentation = usePagePresentation(pages, store?.surface ?? null);
+  const columnOpen = useBrowserColumnOpen(store?.surface ?? null);
   if (pages === null || store === null) return null;
-  if (presentation === "attached") return store.paneSurface;
+  if (presentation === "attached") return columnOpen ? store.paneSurface : null;
   if (presentation === "detached") return store.windowSurface;
   return null;
 }
@@ -506,7 +507,7 @@ export function openBrowserPane(): void {
     pages.focusWindow(surface);
     return;
   }
-  if (presentation === "attached") return;
+  if (presentation === "attached" && isBrowserColumnOpen(surface)) return;
   setBrowserColumnOpen(surface, true);
 }
 
@@ -525,8 +526,13 @@ export function toggleBrowserPane(): void {
   const pages = getScreenSlots()?.pages ?? null;
   const surface = resolveActiveBrowserPageSurface();
   if (pages === null || surface === null) return;
-  if (pages.presentation(surface).get() === "none" && isBrowserColumnOpen(surface)) {
+  const presentation = pages.presentation(surface).get();
+  if (presentation === "none" && isBrowserColumnOpen(surface)) {
     setBrowserColumnOpen(surface, false);
+    return;
+  }
+  if (presentation === "attached" && !isBrowserColumnOpen(surface)) {
+    setBrowserColumnOpen(surface, true);
     return;
   }
   triggerBrowserSurfaceAction(pages, surface, {

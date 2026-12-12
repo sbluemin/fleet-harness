@@ -53,8 +53,8 @@ function boundsEqual(a: BridgePageBounds | null, b: BridgePageBounds | null): bo
 function measureElementBounds(element: HTMLElement): BridgePageBounds {
   const rect = element.getBoundingClientRect();
   return {
-    x: Math.round(rect.left),
-    y: Math.round(rect.top),
+    x: Math.max(0, Math.round(rect.left)),
+    y: Math.max(0, Math.round(rect.top)),
     width: Math.max(0, Math.round(rect.width)),
     height: Math.max(0, Math.round(rect.height)),
   };
@@ -271,16 +271,22 @@ export function createPageSlot(
         emitBoundsIfChanged(currentPageArea);
       };
 
-      // Same-frame ResizeObserver preserves a 0px divider-drag gap even if layout updates after our
-      // rAF callback within the same frame; `boundsEqual` guarantees zero duplicate IPCs.
+      // Same-frame ResizeObserver preserves a 0px divider-drag and split-spring gap even if layout
+      // updates after our rAF callback within the same frame; `boundsEqual` guarantees zero duplicate IPCs.
       const resizeObserver = typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => syncImmediately())
         : null;
       resizeObserver?.observe(host);
+      const splitContainer = host.closest<HTMLElement>(".browser-column-split");
+      if (splitContainer && splitContainer !== host) {
+        resizeObserver?.observe(splitContainer);
+      }
 
       doc.addEventListener("visibilitychange", onVisibilityChange);
       win?.addEventListener("resize", syncImmediately);
       win?.addEventListener("scroll", syncImmediately, true);
+
+      host.dataset.browserChromeReady = "pending";
 
       const onPageAreaElement = (element: HTMLElement | null): void => {
         if (detached) return;
@@ -290,10 +296,12 @@ export function createPageSlot(
         currentPageArea = element;
         if (element) {
           resizeObserver?.observe(element);
+          host.dataset.browserChromeReady = "true";
           if (attachedSent) {
             emitBoundsIfChanged(element);
             scheduleBoundsFrame();
           }
+          host.dispatchEvent(new CustomEvent("fleet:browser-chrome-ready", { bubbles: true }));
         } else {
           stopBoundsLoop();
         }
@@ -346,6 +354,7 @@ export function createPageSlot(
       const teardown = (): void => {
         if (detached) return;
         detached = true;
+        delete host.dataset.browserChromeReady;
         currentPageArea = null;
         stopBoundsLoop();
         resizeObserver?.disconnect();

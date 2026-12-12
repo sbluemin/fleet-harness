@@ -35,8 +35,9 @@ export function mountBrowserChrome(host: HTMLElement, deps: MountBrowserChromeDe
   let area: HTMLElement | null = null;
   const Observer = host.ownerDocument.defaultView?.PerformanceObserver;
   if (deps.waitForDockPaint && Observer?.supportedEntryTypes.includes("element")) {
-    // Element Timing fires after Chromium presents the address bar's visible close glyph.
-    // A committed ref (or a rAF before paint) alone can still put the page over the old screen.
+    // Element Timing fires as soon as Chromium presents the address bar's leading visible glyph
+    // (entering first during the dock slide-in) or fallback close glyph, so the native page view
+    // never flashes over the old screen yet begins tracking bounds on frame 1 of the slide-in.
     observer = new Observer((list) => {
       if (unmounted || !list.getEntries().some((entry) => {
         const paint = entry as PerformanceEntry & { identifier: string; element: Element | null };

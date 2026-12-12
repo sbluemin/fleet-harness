@@ -21,6 +21,23 @@
   initial-value: -400px;
 }
 
+.fc-chrome {
+  position: relative;
+}
+
+.fc-dock-paint-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 12px;
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.01;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 .fc-chrome,
 .fc-popup-layer-item {
   --fc-strip: 52px;

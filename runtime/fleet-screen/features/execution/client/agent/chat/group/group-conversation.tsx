@@ -912,7 +912,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     if (!log || !column || typeof ResizeObserver === "undefined") return;
     setFollowing(log, nearBottomRef.current);
 
-    const isPanelMotionActive = () => log.closest('[data-objective-panel-motion="true"]') !== null;
+    const isPanelMotionActive = () => log.closest('[data-objective-panel-motion="true"], [data-browser-panel-motion="true"]') !== null;
 
     const updateViewportMetrics = () => {
       if (log.closest("[inert]") || log.clientHeight === 0) return;
@@ -1011,6 +1011,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     };
     stage?.addEventListener("fleet:objective-panel-settled", onPanelSettled);
+    stage?.addEventListener("fleet:browser-panel-settled", onPanelSettled);
     // 새로 선 OpenUI 블록(흐르던 말풍선이 확정 줄로 바뀌는 턴 끝 등)은 첫 그림 전까지 비어 있다 — 그 사이 강제 레이아웃이
     // scrollTop 을 자르고 높이가 같은 크기로 돌아오면 RO 가 침묵해, 잘린 자리로 한 프레임이 그려진다. 블록 상태가 바뀐 직후
     // (마이크로태스크, 페인트 전) 따라가는 중이면 바닥을 다시 맞춘다. 위로 읽는 중이면 건드리지 않는다.
@@ -1026,6 +1027,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     drawn?.observe(column, { subtree: true, attributes: true, attributeFilter: ["data-openui-state"], attributeOldValue: true });
     return () => {
       stage?.removeEventListener("fleet:objective-panel-settled", onPanelSettled);
+      stage?.removeEventListener("fleet:browser-panel-settled", onPanelSettled);
       observer.disconnect();
       rowObserver.disconnect();
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
@@ -1387,9 +1389,9 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             programmaticTop.current = log.scrollTop;
             return;
           }
-          // 목표 패널 폭 전환 중 사람 입력 없이 발생한 scroll(높이 축소 클램프 등)은
+          // 목표·브라우저 패널 폭 전환 중 사람 입력 없이 발생한 scroll(높이 축소 클램프 등)은
           // 읽기 앵커와 비추종 상태를 덮어쓰지 않고 앵커 보정만 다시 맞춘다.
-          if (!gesture && log.closest('[data-objective-panel-motion="true"]') !== null) {
+          if (!gesture && log.closest('[data-objective-panel-motion="true"], [data-browser-panel-motion="true"]') !== null) {
             compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop, true);
             return;
           }

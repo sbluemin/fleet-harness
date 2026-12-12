@@ -44,10 +44,10 @@ function readCompactWidth(): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : COMPACT_SIDE_BAR_PX;
 }
 /** 이 폭 이하의 Console 영역에서 사이드바가 좁은 열로 물러난다 — 대화(360)와 도구 한 열(300)을 남기려는 무렵이다. */
-const COMPACT_VIEWPORT_MAX_PX = 800;
+export const SIDE_BAR_COMPACT_VIEWPORT_MAX_PX = 800;
 
 function isCompactAreaWidth(areaWidth: number): boolean {
-  return areaWidth > 0 && areaWidth <= COMPACT_VIEWPORT_MAX_PX;
+  return areaWidth > 0 && areaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX;
 }
 
 function readCompact(): boolean {
@@ -106,16 +106,20 @@ if (typeof window !== "undefined") {
   }
   subscribeConsoleAreaResize((rect) => {
     const nextWidth = rect.width;
+    const browserPanelMotion = typeof document !== "undefined"
+      && document.documentElement.dataset.browserPanelMotion === "true";
     if (nextWidth !== lastResizeWidth) {
       lastResizeWidth = nextWidth;
-      document.documentElement.dataset.viewportResizing = "true";
-      cancelAnimationFrame(resizeFrameA);
-      cancelAnimationFrame(resizeFrameB);
-      resizeFrameA = requestAnimationFrame(() => {
-        resizeFrameB = requestAnimationFrame(() => {
-          delete document.documentElement.dataset.viewportResizing;
+      if (!browserPanelMotion) {
+        document.documentElement.dataset.viewportResizing = "true";
+        cancelAnimationFrame(resizeFrameA);
+        cancelAnimationFrame(resizeFrameB);
+        resizeFrameA = requestAnimationFrame(() => {
+          resizeFrameB = requestAnimationFrame(() => {
+            delete document.documentElement.dataset.viewportResizing;
+          });
         });
-      });
+      }
     }
     const viewportCompact = isCompactAreaWidth(nextWidth);
     if (sideBarState.viewportCompact === viewportCompact) return;

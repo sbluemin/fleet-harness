@@ -8,6 +8,51 @@
   min-width: 0;
 }
 
+.browser-column-split.is-animating {
+  overflow: clip;
+  will-change: width;
+}
+
+/* 열기 직전 크롬 첫 페인트(DOCK_CHROME_PAINT) 대기 상태: Console 폭은 0px 유지하고
+   호스트 좌측 끝 페인트 프로브(4×12px)만 뷰포트 우단(opacity 0.01)에 걸쳐 페인트 완료를 감지한다. */
+.browser-column-split[data-preparing="true"],
+.browser-column-split.is-animating[data-preparing="true"] {
+  width: 0px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.browser-column-split[data-preparing="true"] .browser-column-split-track {
+  transform: translate3d(-8px, 0, 0);
+  opacity: 0.01;
+}
+
+.browser-column-split.is-resizing {
+  user-select: none;
+}
+
+.browser-column-split[data-closing="true"] {
+  pointer-events: none;
+}
+
+.browser-column-split[data-opening-guard="true"] .browser-column-split-track {
+  pointer-events: none;
+}
+
+.browser-column-split-track {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+.browser-column-split.is-animating .browser-column-split-track {
+  will-change: opacity;
+}
+
 .browser-column-host {
   flex: 0 0 auto;
   height: 100%;
@@ -16,4 +61,12 @@
   position: relative;
   overflow: hidden;
   background: var(--surface-panel);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-column-split,
+  .browser-column-split-track {
+    transition: none;
+    animation: none;
+  }
 }

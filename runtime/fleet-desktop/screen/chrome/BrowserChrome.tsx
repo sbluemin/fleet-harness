@@ -65,6 +65,7 @@ import type {
   PopupLayerSlot,
   RemoteFrameSource,
 } from "./types.js";
+import { DOCK_CHROME_PAINT } from "./types.js";
 import "./chrome.css";
 
 const HOVER_LEAVE_MS = 160;
@@ -661,6 +662,15 @@ function BrowserChromeInner({
       data-remote-control={state.viewOnly?.control === true ? "true" : "false"}
       data-agent-locked={agentLocked ? "true" : "false"}
     >
+      {state.mode === "pane" && (
+        <span
+          {...{ elementtiming: DOCK_CHROME_PAINT }}
+          className="fc-dock-paint-probe"
+          aria-hidden="true"
+        >
+          .
+        </span>
+      )}
       {horizontal ? (
         <>
           <TabStrip

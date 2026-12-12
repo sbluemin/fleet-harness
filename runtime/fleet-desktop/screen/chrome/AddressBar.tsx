@@ -379,6 +379,7 @@ export function AddressBar({
         {!model.viewLocked && !effectiveOverflow.collapseBackForward && (
           <>
             <button
+              {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
               className="fc-icon"
               type="button"
               disabled={model.backDisabled}
@@ -422,7 +423,12 @@ export function AddressBar({
 
         {model.viewing && model.viewBadge !== null && model.viewPlace !== null && (
           <span className="fc-view-mark" title={`${model.viewBadge} · ${model.viewPlace}`}>
-            <span className="fc-view-mark-badge">{model.viewBadge}</span>
+            <span
+              {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
+              className="fc-view-mark-badge"
+            >
+              {model.viewBadge}
+            </span>
             <span className="fc-view-mark-place">{model.viewPlace}</span>
           </span>
         )}
@@ -438,7 +444,12 @@ export function AddressBar({
               <span className="fc-url-display" aria-hidden="true">
                 {displayParts && (
                   <>
-                    <span className="fc-url-host">{displayParts.host}</span>
+                    <span
+                      {...(state.mode === "pane" ? { elementtiming: DOCK_CHROME_PAINT } : {})}
+                      className="fc-url-host"
+                    >
+                      {displayParts.host}
+                    </span>
                     {displayParts.rest && <span className="fc-url-rest">{displayParts.rest}</span>}
                   </>
                 )}
