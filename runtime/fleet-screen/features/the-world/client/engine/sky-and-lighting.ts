@@ -61,6 +61,7 @@ out vec4 fragColor;
 uniform vec3 uSkyTop;
 uniform vec3 uSkyHorizon;
 uniform vec3 uSunDir;
+uniform float uOvercast;
 uniform float uNight;
 uniform float uTime;
 
@@ -104,16 +105,18 @@ void main() {
   float h = clamp(dir.y * 0.88 + 0.12, 0.0, 1.0);
   vec3 col = mix(uSkyHorizon, uSkyTop, pow(h, mix(0.62, 0.48, uNight)));
   // 야간 지평선 경계가 어두운 남색 띠로 단절되지 않도록 부드러운 달빛 대기 미스트 블렌딩
-  float horizonMist = smoothstep(0.20, -0.02, dir.y) * uNight;
+  float horizonMist = (1.0 - smoothstep(-0.02, 0.20, dir.y)) * uNight;
   col = mix(col, uSkyHorizon * 1.12 + vec3(0.03, 0.05, 0.06), horizonMist * 0.55);
-  float sunset = clamp(1.0 - abs(uNight - 0.38) * 2.55, 0.0, 1.0);
+  float sunset = smoothstep(0.0, 0.38, uNight) * (1.0 - smoothstep(0.38, 0.82, uNight));
 
-  // 태양 및 황혼 코로나
+  // 해 쪽은 살구빛, 반대쪽은 연보랏빛으로 이어지는 얇은 황혼층
   float sunDot = dot(dir, sun);
-  col += vec3(1.0, 0.90, 0.60) * pow(max(sunDot, 0.0), 28.0) * 0.48 * (1.0 - uNight * 0.78);
-  if (sunDot > 0.9965 && uNight < 0.72) {
-    col = mix(col, vec3(1.25, 1.20, 1.05), 0.95);
-  }
+  float clearSky = 1.0 - uOvercast * 0.86;
+  float afterglow = sunset * (1.0 - smoothstep(0.08, 0.54, dir.y)) * clearSky;
+  col = mix(col, mix(vec3(0.54, 0.32, 0.65), vec3(1.18, 0.53, 0.19), sunDot * 0.5 + 0.5), afterglow * 0.55);
+  float sunlight = (1.0 - smoothstep(0.38, 0.72, uNight)) * clearSky;
+  col += vec3(1.0, 0.90, 0.60) * pow(max(sunDot, 0.0), 28.0) * 0.48 * sunlight;
+  col = mix(col, vec3(1.25, 1.20, 1.05), smoothstep(0.9962, 0.9968, sunDot) * sunlight);
 
   // 밤하늘 초승달 & 둥글게 반짝이는 별자리 (격자 사각형 아티팩트 방지)
   vec3 moonDir = normalize(vec3(-0.52, 0.66, -0.54));
@@ -124,13 +127,13 @@ void main() {
     if (st > 0.9915) {
       vec3 starCenter = normalize(sg + vec3(0.5));
       float dStar = length(dir - starCenter) * 155.0;
-      float starDisc = smoothstep(0.36, 0.05, dStar);
+      float starDisc = (1.0 - smoothstep(0.05, 0.36, dStar)) * clearSky;
       float tw = 0.55 + 0.45 * sin(uTime * 3.1 + st * 90.0);
       col += vec3(1.25, 1.22, 1.10) * starDisc * tw * (uNight - 0.30) * 1.55 * smoothstep(0.02, 0.22, dir.y);
     }
-    col += vec3(0.50, 0.68, 1.0) * pow(max(moonDot, 0.0), 42.0) * 0.42 * uNight;
+    col += vec3(0.50, 0.68, 1.0) * pow(max(moonDot, 0.0), 42.0) * 0.42 * uNight * clearSky;
     if (moonDot > 0.9972) {
-      col = mix(col, vec3(1.30, 1.26, 1.06), smoothstep(0.9972, 0.9978, moonDot) * uNight);
+      col = mix(col, vec3(1.30, 1.26, 1.06), smoothstep(0.9972, 0.9978, moonDot) * uNight * clearSky);
     }
   }
 
@@ -140,9 +143,9 @@ void main() {
     vec2 drift = vec2(uTime * 0.011, uTime * 0.005);
     float cBase = fbmCloud(cloudUv * 0.85 + drift);
     float cDetail = fbmCloud(cloudUv * 1.95 - drift * 1.35 + vec2(4.2, 9.1));
-    float density = smoothstep(0.47, 0.78, cBase * 0.76 + cDetail * 0.34);
-    float horizonFade = smoothstep(0.05, 0.23, dir.y) * smoothstep(0.98, 0.55, dir.y);
-    float cloudAlpha = density * horizonFade * mix(0.84, 0.28, uNight);
+    float density = smoothstep(0.47, 0.78, cBase * 0.76 + cDetail * 0.34 + uOvercast * 0.16);
+    float horizonFade = smoothstep(0.05, 0.23, dir.y) * (1.0 - smoothstep(0.55, 0.98, dir.y));
+    float cloudAlpha = density * horizonFade * mix(0.92, 0.36, uNight);
 
     if (cloudAlpha > 0.004) {
       // 태양 방향 샘플링으로 구름 윗면(하이라이트)과 아랫면(파스텔 그림자) 입체감 부여
@@ -150,7 +153,7 @@ void main() {
       float shade = clamp(0.55 + (cBase - cLit) * 2.4 + max(sunDot, 0.0) * 0.25, 0.0, 1.0);
 
       vec3 dayTop = vec3(1.00, 0.99, 0.96);
-      vec3 dayUnder = vec3(0.76, 0.89, 0.99);
+      vec3 dayUnder = vec3(0.58, 0.75, 0.94);
       vec3 setTop = vec3(1.00, 0.82, 0.58);
       vec3 setUnder = vec3(0.68, 0.44, 0.58);
       vec3 nightTop = vec3(0.32, 0.43, 0.66);
@@ -158,9 +161,12 @@ void main() {
 
       vec3 cTop = mix(mix(dayTop, setTop, sunset), nightTop, smoothstep(0.45, 0.92, uNight));
       vec3 cUnder = mix(mix(dayUnder, setUnder, sunset), nightUnder, smoothstep(0.45, 0.92, uNight));
-      vec3 cloudCol = mix(cUnder, cTop, shade);
+      // 비구름은 아래가 두껍고, 가장자리만 얇게 빛을 통과시킨다.
+      float rim = 4.0 * density * (1.0 - density);
+      vec3 cloudCol = mix(cUnder, cTop, smoothstep(0.06, 0.98, shade + rim * 0.12));
+      cloudCol *= 1.0 - uOvercast * (0.46 - 0.18 * shade);
       // 태양 주변 황금 은테
-      cloudCol += vec3(1.0, 0.86, 0.62) * pow(max(sunDot, 0.0), 10.0) * 0.28 * (1.0 - uNight * 0.85);
+      cloudCol += vec3(1.0, 0.86, 0.62) * pow(max(sunDot, 0.0), 10.0) * (0.16 + 0.38 * rim) * sunlight;
       col = mix(col, cloudCol, cloudAlpha);
     }
   }
@@ -175,21 +181,21 @@ void main() {
       + 0.020 * sin(az * 7.0 - 1.1)
       + 0.011 * cos(az * 13.0 + 2.3)
       + 0.005 * sin(az * 23.0 + 0.4);
-    float mFar = smoothstep(hFar + 0.0035, hFar - 0.0035, dir.y);
+    float mFar = 1.0 - smoothstep(hFar - 0.0035, hFar + 0.0035, dir.y);
 
     // 2겹 (중원경 완만한 산줄기)
     float hMid = 0.056
       + 0.022 * sin(az * 4.0 + 2.2)
       + 0.013 * cos(az * 9.0 + 0.5)
       + 0.007 * sin(az * 17.0 - 1.4);
-    float mMid = smoothstep(hMid + 0.0032, hMid - 0.0032, dir.y);
+    float mMid = 1.0 - smoothstep(hMid - 0.0032, hMid + 0.0032, dir.y);
 
     // 3겹 (근원경 숲 언덕 능선)
     float hNear = 0.030
       + 0.013 * sin(az * 5.0 - 0.9)
       + 0.008 * cos(az * 11.0 + 1.8)
       + 0.004 * sin(az * 21.0 + 0.7);
-    float mNear = smoothstep(hNear + 0.0028, hNear - 0.0028, dir.y);
+    float mNear = 1.0 - smoothstep(hNear - 0.0028, hNear + 0.0028, dir.y);
 
     vec3 farDay = mix(vec3(0.56, 0.76, 0.92), uSkyHorizon, 0.58);
     vec3 farSet = mix(vec3(0.68, 0.50, 0.64), uSkyHorizon, 0.52);
@@ -211,9 +217,9 @@ void main() {
 
     // 산기슭 대기 원근 안개 그라데이션 (176m 외곽 3D 언덕의 대기 원근과 자연스럽게 이어지도록 부드럽게 블렌딩)
     float nightBlendBoost = smoothstep(0.45, 0.95, uNight) * 0.16;
-    float baseMistFar = smoothstep(0.085, -0.01, dir.y) * (0.58 + nightBlendBoost);
-    float baseMistMid = smoothstep(0.060, -0.01, dir.y) * (0.48 + nightBlendBoost);
-    float baseMistNear = smoothstep(0.030, -0.02, dir.y) * (0.46 + nightBlendBoost * 0.60);
+    float baseMistFar = (1.0 - smoothstep(-0.01, 0.085, dir.y)) * (0.58 + nightBlendBoost);
+    float baseMistMid = (1.0 - smoothstep(-0.01, 0.060, dir.y)) * (0.48 + nightBlendBoost);
+    float baseMistNear = (1.0 - smoothstep(-0.02, 0.030, dir.y)) * (0.46 + nightBlendBoost * 0.60);
 
     col = mix(col, mix(cFar, uSkyHorizon, baseMistFar), mFar);
     col = mix(col, mix(cMid, uSkyHorizon, baseMistMid), mMid);
@@ -534,7 +540,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
   const uSkyTop = new Color(0x3fa4f8);
   const uSkyHorizon = new Color(0xd8f2ff);
-  const sunDir = new Vector3(0.50, 0.84, 0.46).normalize();
+  const sunDir = new Vector3(0.64, 0.84, 0.38).normalize();
   const avatarWorldTint = new Vector3(1.02, 1.01, 0.99);
 
   const skyGeo = new SphereGeometry(760, 24, 14);
@@ -546,6 +552,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     uniforms: {
       uSkyTop: { value: uSkyTop },
       uSkyHorizon: { value: uSkyHorizon },
+      uOvercast: { value: 0 },
       uSunDir: { value: sunDir },
       uNight: { value: 0 },
       uTime: { value: 0 },
@@ -554,6 +561,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     fragmentShader: SKY_FRAGMENT,
   });
   const skyMesh = new Mesh(skyGeo, skyMat);
+  // 불투명 지형 뒤에 그려 가려진 픽셀은 구름 노이즈 계산 전에 깊이 검사로 거른다.
+  skyMesh.renderOrder = 10;
   skyMesh.frustumCulled = false;
   group.add(skyMesh);
 
@@ -794,8 +803,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       const glow = ctx.createRadialGradient(64, 64, 2, 64, 64, 52);
       glow.addColorStop(0, "rgba(255, 255, 255, 0.72)");
       glow.addColorStop(0.28, "rgba(240, 249, 255, 0.34)");
-      glow.addColorStop(0.62, "rgba(205, 232, 255, 0.10)");
-      glow.addColorStop(1, "rgba(205, 232, 255, 0.0)");
+      glow.addColorStop(0.62, "rgba(148, 190, 238, 0.21)");
+      glow.addColorStop(1, "rgba(148, 190, 238, 0.0)");
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, 128, 128);
 
@@ -1021,6 +1030,12 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       outer.addColorStop(1.0, "rgba(202, 232, 248, 0)");
       ctx.fillStyle = outer;
       ctx.fillRect(0, 0, 64, 64);
+      // 충돌점 뒤로 얇게 번지는 두 번째 물결
+      ctx.strokeStyle = "rgba(230, 247, 255, 0.42)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(32, 32, 15, 0.24, Math.PI * 1.68);
+      ctx.stroke();
       // 중심 미세 물방울 번짐
       const inner = ctx.createRadialGradient(32, 32, 0, 32, 32, 8);
       inner.addColorStop(0.0, "rgba(236, 248, 255, 0.32)");
@@ -1063,7 +1078,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const weatherSeeds = Array.from({ length: MAX_WEATHER_PARTICLES }, (_, i) => ({
     ox: (((i * 0.7548776662) % 1) - 0.5) * WEATHER_WRAP_SPAN,
     oy: ((i * 0.5698402910) % 1) * WEATHER_HEIGHT_SPAN,
-    oz: (((i * 0.4301597090) % 1) - 0.5) * WEATHER_WRAP_SPAN,
+    oz: (((i * 0.438579021) % 1) - 0.5) * WEATHER_WRAP_SPAN,
     phase: i * 1.37,
     speed: 0.74 + ((i * 29) % 10) * 0.055,
     sway: 0.65 + ((i * 17) % 8) * 0.14,
@@ -1083,6 +1098,17 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   weatherInstanced.setColorAt(0, wColor.setHex(0xffffff));
   if (weatherInstanced.instanceColor) weatherInstanced.instanceColor.needsUpdate = true;
   const wZAxis = new Vector3(0, 0, 1);
+  // 빗줄기의 긴 축을 실제 낙하 궤적에 맞추고 폭만 카메라 쪽으로 돌린다.
+  const rainWindX = 1.95;
+  const rainWindZ = 0.68;
+  const rainLayers = [13.8, 16.4, 18.4].map((speed) => ({
+    speed,
+    up: new Vector3(-rainWindX, speed, -rainWindZ).normalize(),
+    rotation: new Quaternion(),
+  }));
+  const rainView = new Vector3();
+  const rainRight = new Vector3();
+  const rainFront = new Vector3();
   let currentWeather: WorldWeatherMode = "clear";
 
   const applyWeatherPalette = (mode: WorldWeatherMode) => {
@@ -1092,6 +1118,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
     const snowCols = [0xffffff, 0xf2f8ff, 0xe8f3ff, 0xf7fbff] as const;
     const palette = mode === "sakura" ? sakuraCols : mode === "rain" ? rainCols : snowCols;
     weatherInstanced.geometry = mode === "sakura" ? petalWeatherGeo : billboardWeatherGeo;
+    // 평면 눈·비는 뒷면을 별도 패스로 그릴 필요가 없다. 굽은 꽃잎은 양면 순서를 유지한다.
+    weatherMat.forceSinglePass = mode !== "sakura";
     weatherMat.map = mode === "sakura" ? sakuraTex : mode === "rain" ? rainTex : snowTex;
     weatherMat.opacity = mode === "rain" ? 0.60 : mode === "sakura" ? 0.96 : 0.78;
     for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
@@ -1274,7 +1302,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const cSnowSun = new Color(0xeef6ff);
   const cSnowDayGndAmb = new Color(0x9bb6c9);
   const cSnowNightGndAmb = new Color(0x284062);
-  const cSnowNightSkyAmb = new Color(0x3a588a);
+  const cSnowNightSkyAmb = new Color(0x48669b);
+  const snowBounce = new Color();
   const cSakuraHor = new Color(0xffe9f3);
   const cSakuraSun = new Color(0xfff1f0);
 
@@ -1282,17 +1311,17 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
   const cSunsetSun = new Color(0xff8e4f);
   const cNightMoon = new Color(0x6486cc);
 
-  const cDaySkyAmb = new Color(0xa4d8ff);
-  const cSunsetSkyAmb = new Color(0x9b6e96);
-  const cNightSkyAmb = new Color(0x223663);
+  const cDaySkyAmb = new Color(0xb4deff);
+  const cSunsetSkyAmb = new Color(0xad92bf);
+  const cNightSkyAmb = new Color(0x354c7c);
 
-  const cDayGndAmb = new Color(0x58a856);
+  const cDayGndAmb = new Color(0x84ab70);
   const cSunsetGndAmb = new Color(0x594246);
-  const cNightGndAmb = new Color(0x0f1b2e);
+  const cNightGndAmb = new Color(0x232642);
 
-  const vDayDir = new Vector3(0.50, 0.84, 0.46).normalize();
+  const vDayDir = sunDir.clone();
   const vSunsetDir = new Vector3(0.84, 0.28, 0.36).normalize();
-  const vNightDir = new Vector3(-0.46, 0.72, -0.46).normalize();
+  const vNightDir = new Vector3(-0.52, 0.66, -0.54).normalize();
   const vRainAvatarTint = new Vector3(0.90, 0.94, 1.02);
 
   const rig: SkyAndLightingRig = {
@@ -1372,7 +1401,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         hemiLight.groundColor.copy(cDayGndAmb).lerp(cSunsetGndAmb, k);
         hemiLight.intensity = 0.92 - k * 0.14;
         sunDir.copy(vDayDir).lerp(vSunsetDir, k).normalize();
-        avatarWorldTint.set(1.01, 1.00 - k * 0.12, 0.98 - k * 0.18);
+        avatarWorldTint.set(1.01, 1.00 - k * 0.08, 0.98 - k * 0.12);
         night = k * 0.38;
       } else {
         const k = (blend - 0.5) * 2;
@@ -1384,7 +1413,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         hemiLight.groundColor.copy(cSunsetGndAmb).lerp(cNightGndAmb, k);
         hemiLight.intensity = 0.78 - k * 0.34;
         sunDir.copy(vSunsetDir).lerp(vNightDir, k).normalize();
-        avatarWorldTint.set(1.01 - k * 0.28, 0.88 - k * 0.12, 0.80 + k * 0.18);
+        avatarWorldTint.set(1.01 - k * 0.23, 0.92 - k * 0.11, 0.86 + k * 0.12);
         night = 0.38 + k * 0.62;
       }
 
@@ -1397,8 +1426,8 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
 
       const dayWeight = 1.0 - night * 0.65;
       if (rainMix > 0.004) {
-        uSkyTop.lerp(cRainTop, rainMix * 0.52 * dayWeight);
-        uSkyHorizon.lerp(cRainHor, rainMix * 0.56 * dayWeight);
+        uSkyTop.lerp(cRainTop, rainMix * 0.78 * dayWeight);
+        uSkyHorizon.lerp(cRainHor, rainMix * 0.72 * dayWeight);
         dirLight.color.lerp(cRainSun, rainMix * 0.45);
         dirLight.intensity *= 1.0 - rainMix * 0.30;
         hemiLight.intensity *= 1.0 - rainMix * 0.14;
@@ -1412,7 +1441,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         // 설원 지면의 은은한 반사광(낮: 차가운 설원 반사, 밤: 부드러운 달빛 설경 반사 — 맑음/노을/비 snowMix=0 불변)
         const nightSnowW = smoothstep01((night - 0.36) / 0.58);
         hemiLight.groundColor.lerp(
-          nightSnowW > 0.5 ? cSnowNightGndAmb : cSnowDayGndAmb,
+          snowBounce.copy(cSnowDayGndAmb).lerp(cSnowNightGndAmb, nightSnowW),
           snowMix * (0.58 + nightSnowW * 0.16),
         );
         if (nightSnowW > 0.005) {
@@ -1435,8 +1464,9 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
       fog.color.copy(uSkyHorizon);
       // 176m 외곽 마을·산맥 실루엣이 은은한 대기 원근감을 유지하면서도 선명히 읽히도록 안개 농도 조율
       const sunsetBoost = Math.max(0, 1 - Math.abs(night - 0.38) * 2.5) * 0.00028;
-      fog.density = 0.00135 - night * 0.00010 + sunsetBoost + rainMix * 0.0016 + snowMix * 0.0006;
+      fog.density = 0.00185 - night * 0.00032 + sunsetBoost + rainMix * 0.0021 + snowMix * 0.00085;
       skyMat.uniforms["uNight"]!.value = night;
+      skyMat.uniforms["uOvercast"]!.value = rainMix + snowMix * 0.48;
       skyMat.uniforms["uTime"]!.value = elapsed;
 
       const twilightWarmth = smoothstep01((night - 0.10) / 0.32);
@@ -1601,25 +1631,35 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
         weatherBounds.center.set(cx, cy, cz);
         weatherBounds.radius = Math.hypot(wrapSpan * 0.5, heightSpan * 0.5, wrapSpan * 0.5) + 2.5;
 
+        if (currentWeather === "rain") {
+          rainView.set(0, 0, 1);
+          if (cameraQuat) rainView.applyQuaternion(cameraQuat);
+          for (const layer of rainLayers) {
+            rainRight.crossVectors(layer.up, rainView);
+            if (rainRight.lengthSq() < 0.0001) rainRight.crossVectors(layer.up, wZAxis);
+            rainRight.normalize();
+            rainFront.crossVectors(rainRight, layer.up);
+            layer.rotation.setFromRotationMatrix(wMat4.makeBasis(rainRight, layer.up, rainFront));
+          }
+        }
+
         for (let i = 0; i < MAX_WEATHER_PARTICLES; i += 1) {
           const s = weatherSeeds[i]!;
           let wx: number;
           let wy: number;
           let wz: number;
           if (currentWeather === "rain") {
-            const layerFall = s.layer === 0 ? 13.8 : s.layer === 1 ? 16.4 : 18.4;
-            const fall = elapsed * layerFall * s.speed;
+            const layer = rainLayers[s.layer]!;
+            const fall = elapsed * layer.speed * s.speed;
             const worldY = s.oy - fall;
             wy = worldY - Math.round((worldY - cy) / heightSpan) * heightSpan;
-            const worldX = s.ox * 0.65 + elapsed * 1.95 * s.speed;
-            const worldZ = s.oz * 0.65 + elapsed * 0.68 * s.speed;
+            const worldX = s.ox * 0.65 + elapsed * rainWindX * s.speed;
+            const worldZ = s.oz * 0.65 + elapsed * rainWindZ * s.speed;
             wx = worldX - Math.round((worldX - cx) / wrapSpan) * wrapSpan;
             wz = worldZ - Math.round((worldZ - cz) / wrapSpan) * wrapSpan;
-            const yawToCam = Math.atan2(camX - wx, camZ - wz);
-            wEuler.set(0.03, yawToCam, -0.125, "YXZ");
-            wQuat.setFromEuler(wEuler);
-            const dropW = s.layer === 0 ? 0.022 : s.layer === 1 ? 0.028 : 0.035;
-            const dropH = s.layer === 0 ? 0.84 : s.layer === 1 ? 1.08 : 1.34;
+            wQuat.copy(layer.rotation);
+            const dropW = s.layer === 0 ? 0.026 : s.layer === 1 ? 0.038 : 0.052;
+            const dropH = s.layer === 0 ? 0.58 : s.layer === 1 ? 0.87 : 1.18;
             wScale.set(dropW * s.size, dropH * s.size, 1);
           } else if (currentWeather === "sakura") {
             const fall = elapsed * 1.15 * s.speed;
@@ -1696,7 +1736,7 @@ export function createSkyAndLighting(scene: Scene): SkyAndLightingRig {
             const wx = rx - Math.round((rx - cx) / rippleSpan) * rippleSpan;
             const wz = rz - Math.round((rz - cz) / rippleSpan) * rippleSpan;
             const env = Math.sin(cycle * Math.PI);
-            const rScale = (0.28 + cycle * 1.12) * Math.min(1, env * 2.2);
+            const rScale = (0.28 + cycle * (1.84 - cycle * 0.72)) * Math.min(1, env * 3.4);
             const rGroundY = Math.max(0.05, sampleGroundHeight(wx, wz));
             wPos.set(wx, rGroundY + 0.062, wz);
             wScale.set(rScale, 1, rScale);
