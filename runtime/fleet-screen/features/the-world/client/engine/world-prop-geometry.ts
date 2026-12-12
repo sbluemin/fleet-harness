@@ -115,7 +115,8 @@ function appendOrganicBoulderBlob(
       yShaped = yShaped * (1.0 - opts.flattenBottom * Math.min(1, -yShaped * 1.15));
     }
     // 윗부분을 살짝 비대칭으로 기울여 손으로 빚은 동화풍 실루엣 생성
-    const shoulder = 1.0 - 0.08 * Math.max(0, yShaped);
+    // 한쪽 어깨가 더 깎인 층리와 얕은 지층 음영을 기존 정점에만 굽는다.
+    const shoulder = 1 - Math.max(0, yShaped) * (0.13 + ux * 0.12);
 
     const px = opts.cx + ux * opts.rx * radial * shoulder;
     const py = Math.max(0.0, opts.cy + yShaped * opts.ry * radial);
@@ -159,12 +160,13 @@ function appendOrganicBoulderBlob(
     }
 
     if (mossCol && mossStrength > 0) {
-      const patch = 0.5 + 0.5 * Math.sin(px * 3.1 + pz * 2.7 + s);
-      const blend = smoothstep(0.38, 0.86, ny) * smoothstep(0.32, 0.78, hNorm) * (0.45 + 0.55 * patch) * mossStrength;
+      const patch = 0.5 + 0.5 * Math.sin(px * 5.1 + pz * 3.7 + s + Math.sin(pz * 7));
+      const blend = smoothstep(0.14, 0.74, ny) * smoothstep(0.24, 0.70, hNorm) * (0.32 + 0.82 * patch) * mossStrength;
       TMP_COL_MIX.lerp(mossCol, clamp01(blend));
     }
 
-    const aoScale = 0.76 + 0.24 * groundAo;
+    const seam = Math.sin(py * 18 + px * 2.8 - pz * 1.7 + s);
+    const aoScale = (0.68 + 0.32 * groundAo) * (1 + 0.14 * seam * (1 - upMask));
     target.colors.push(TMP_COL_MIX.r * aoScale, TMP_COL_MIX.g * aoScale, TMP_COL_MIX.b * aoScale);
     target.sways.push(0);
   }
@@ -489,10 +491,11 @@ function appendPainterlyBlossom(
 
     const rBase = r * 0.15;
     const rMid = r * 0.68;
-    const rTip = r * 0.96;
-    const halfW = r * 0.56;
-    const cupMidY = r * 0.26;
-    const cupTipY = r * 0.22;
+    const bloom = Math.cos(opts.rotY * 3);
+    const rTip = r * (1.02 + 0.095 * Math.sin(a * 2));
+    const halfW = r * (0.45 + 0.09 * bloom);
+    const cupMidY = r * (0.22 - 0.09 * bloom);
+    const cupTipY = r * (0.30 - 0.21 * bloom + 0.11 * Math.cos(a));
 
     const vBase = pushVert(
       toPos(ca * rBase, r * 0.04, sa * rBase),
@@ -702,8 +705,9 @@ function appendPainterlyFernFrond(
     const env = t < 0.34
       ? 0.34 + (t / 0.34) * 0.66
       : Math.max(0.18, Math.pow(1.0 - (t - 0.34) / 0.66, 0.85));
-    const halfW = opts.width * 0.5 * env;
-    const cupLift = halfW * 0.24;
+    // 잎 끝이 주맥 양옆에서 번갈아 접히도록 기존 네 단의 폭과 높이를 바꾼다.
+    const halfW = opts.width * env * (s % 2 ? 0.68 : 0.39);
+    const cupLift = halfW * (0.30 + Math.sin(opts.yaw) * 0.17);
 
     const cx = opts.ox + cosY * along + perpX * sideBend;
     const cy = Math.max(0.015, opts.oy + h);
@@ -734,7 +738,7 @@ function appendPainterlyFernFrond(
     // 중앙 잎맥 (약간 깊고 은은한 명암)
     target.positions.push(cx, cy, cz);
     target.normals.push(nMid.x, nMid.y, nMid.z);
-    target.colors.push(TMP_COL_MIX.r * 0.93, TMP_COL_MIX.g * 0.95, TMP_COL_MIX.b * 0.93);
+    target.colors.push(TMP_COL_MIX.r * 0.68, TMP_COL_MIX.g * 0.80, TMP_COL_MIX.b * 0.70);
     target.sways.push(sway);
 
     // 우측 가장자리
