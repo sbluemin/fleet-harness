@@ -461,8 +461,19 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       const rectOf = (x: number, y: number, w: number, pad = 2): { x0: number; y0: number; x1: number; y1: number } => (
         { x0: x - pad, y0: y - 10 - pad * 0.5, x1: x + w + pad, y1: y + 10 + pad * 0.5 }
       );
-      const near = (rect: { x0: number; y0: number; x1: number; y1: number }): boolean =>
-        shown.some((spot) => rect.x0 < spot.x1 && spot.x0 < rect.x1 && rect.y0 < spot.y1 && spot.y0 < rect.y1);
+      // 좁은 패널 옆에서는 호버가 다른 점으로 옮겨도 실제 선택 고리까지 이웃 이름표가 피한다.
+      const selectionId = effectiveCanvasSelectionRef.current;
+      const ring = selectionId !== null && panelW > 0 && stageW < NARROW_STAGE_PX && containerRef.current?.dataset.renderer === "webgl"
+        ? spots.get(selectionId) : undefined;
+      const near = (id: string, rect: ReturnType<typeof rectOf>): boolean => {
+        if (ring && id !== selectionId) {
+          const dx = Math.max(rect.x0 - ring.x, ring.x - rect.x1, 0);
+          const dy = Math.max(rect.y0 - ring.y, ring.y - rect.y1, 0);
+          // 레티클 중심선 1.76배에 획과 안티앨리어싱 폭을 포함한 외곽선.
+          if (Math.hypot(dx, dy) < ring.r * 1.90) return true;
+        }
+        return shown.some((spot) => rect.x0 < spot.x1 && spot.x0 < rect.x1 && rect.y0 < spot.y1 && spot.y0 < rect.y1);
+      };
       const hitsHubOrb = (id: string, rect: { x0: number; y0: number; x1: number; y1: number }): boolean => {
         for (const hub of hubOrbs) {
           if (hub.id === id) continue;
@@ -505,7 +516,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         let chosenRect: { x0: number; y0: number; x1: number; y1: number } | null = null;
         for (const candidateX of candidates) {
           const rect = rectOf(candidateX, point.y, w, pad);
-          const blocked = near(rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect));
+          const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect));
           if (!blocked) {
             chosenX = candidateX;
             chosenRect = rect;
