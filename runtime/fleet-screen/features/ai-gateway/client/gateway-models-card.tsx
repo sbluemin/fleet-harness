@@ -7,7 +7,7 @@ import { getT, useTerminalLocale } from "../../execution/client/agent/i18n/index
 import { hydrateAgentClis } from "../../execution/client/agent/store.js";
 import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
 import { CodexAccounts, CurrentAccount } from "../../quota/client/codex-accounts.js";
-import type { CodexAccountsDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { CodexAccountsDto, ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { startLogin, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
 import { CliAuthControls, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
@@ -104,6 +104,7 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
             provider={provider}
             // 모델 가용성의 ok는 Claude 사용량 조회 동의를 뜻하지 않는다.
             status={quota?.providers[provider.id]?.status ?? (provider.id === "codex" ? state.aiGatewayLogin.codex : null) ?? null}
+            quotaProvider={quota?.providers[provider.id]}
             keyAuth={keyAuthOf(provider.id)}
             busy={auth.busyProvider === provider.id}
             accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
@@ -136,10 +137,11 @@ export function AiGatewayCompactCard(): React.ReactElement {
   );
 }
 
-function ProviderLoginRow({ provider, status, keyAuth, busy, accounts }: {
+function ProviderLoginRow({ provider, status, quotaProvider, keyAuth, busy, accounts }: {
   readonly accounts: CodexAccountsDto | undefined;
   readonly provider: AiGatewayCatalogProvider;
   readonly status: string | null;
+  readonly quotaProvider: ProviderDto | undefined;
   readonly keyAuth: ModelAuthProviderState | undefined;
   readonly busy: boolean;
 }): React.ReactElement {
@@ -175,7 +177,14 @@ function ProviderLoginRow({ provider, status, keyAuth, busy, accounts }: {
         </span>
       </>}
       {provider.id === "claude" || provider.id === "antigravity" ? (
-        <CliAuthControls provider={provider.id} api={quotaApi} status={status} t={quotaT} />
+        <CliAuthControls
+          provider={provider.id}
+          api={quotaApi}
+          status={status}
+          {...(quotaProvider !== undefined ? { quota: quotaProvider } : {})}
+          layout="models"
+          t={quotaT}
+        />
       ) : <span className="ai-gateway-login-control">
         {accounts && quotaApi ? (
           <>

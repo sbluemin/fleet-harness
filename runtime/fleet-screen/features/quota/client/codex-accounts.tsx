@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
-import type { CodexAccountsDto, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { CodexAccountsDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import type { getT, QuotaMessageKey } from "./i18n/index.js";
 import { startLogin } from "./provider-login.js";
@@ -30,7 +30,7 @@ export function CurrentAccount({ accounts, t }: { accounts: CodexAccountsDto; t:
   </span>;
 }
 
-function AccountIdentity({ label, detail, primary }: {
+export function AccountIdentity({ label, detail, primary }: {
   readonly label: string;
   readonly detail: string;
   readonly primary: boolean;
@@ -83,6 +83,25 @@ function ChoiceTip({ anchor, text, id }: { anchor: HTMLButtonElement; text: stri
     };
   }, [anchor]);
   return <PopupPortal open mode="passive"><span ref={ref} id={id} role="tooltip" className="quota-account-tip">{text}</span></PopupPortal>;
+}
+
+export function AccountUsagePreview({ windows, t }: { readonly windows: readonly QuotaWindow[]; readonly t: T }) {
+  if (windows.length === 0) return <span className="quota-account-preview" aria-hidden="true" />;
+  return <span className="quota-account-preview">{windows.map((window, index) => {
+    const value = typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent) ? window.usedPercent : undefined;
+    const pct = value === undefined ? undefined : clampPercent(value);
+    const label = window.label ?? t(window.id === "session" ? "quota.meter.session" : window.id === "cycle" ? "quota.meter.cycle" : "quota.meter.weekly");
+    const severity = pct === undefined ? undefined
+      : window.risk?.pressure === "critical" ? "critical"
+      : window.risk?.pressure === "elevated" ? "warning"
+      : window.risk?.pressure === "ok" ? undefined
+      : localPercentSeverity(pct);
+    return <span key={`${window.id}-${window.scope ?? window.label ?? index}`} data-severity={severity}>
+      <span className="quota-account-preview-label" title={label}>{label}</span>
+      <b>{pct === undefined ? "–" : `${Math.round(pct)}%`}</b>
+      <span className="quota-account-track" aria-hidden="true">{pct !== undefined && <span style={{ width: `${pct}%` }} />}</span>
+    </span>;
+  })}</span>;
 }
 
 function UsagePreview({ row, t, compact = false }: { readonly row: Row; readonly t: T; readonly compact?: boolean }) {
