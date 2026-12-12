@@ -3,6 +3,7 @@ import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gatewa
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity } from "./summary-store.js";
 
@@ -40,7 +41,7 @@ function idleStates(): LoginStates {
   return Object.fromEntries(LOGIN_PROVIDERS.map((provider) => [provider, IDLE])) as LoginStates;
 }
 
-/* 팝업은 닫히면 언마운트된다 — 승인하러 브라우저에 다녀온 사이 코드가 사라지지 않도록 상태는 번들에 둔다.
+/* 승인하러 브라우저에 다녀오거나 공급자 탭을 다시 열어도 코드가 사라지지 않도록 상태는 번들에 둔다.
    폴링은 코드의 유효 시간이 끝나면 멈추므로 화면이 없어도 무한히 돌지 않는다. 공급자마다 독립이다. */
 let states: LoginStates = idleStates();
 const generations = new Map<LoginProvider, number>();
@@ -89,9 +90,16 @@ export function safeExternalUrl(value: unknown): string | null {
   }
 }
 
-/** 새 탭(브라우저) 또는 시스템 브라우저(Desktop)로 연다. */
+/** 새 탭(브라우저) 또는 시스템 브라우저(Desktop·Mobile)로 연다. */
 export function openExternal(url: string): void {
-  window.open(url, "_blank", "noopener,noreferrer");
+  const safe = safeExternalUrl(url);
+  if (safe === null) return;
+  const slotOpen = getScreenSlots()?.shell.openExternal;
+  if (slotOpen) {
+    slotOpen(safe);
+    return;
+  }
+  window.open(safe, "_blank", "noopener,noreferrer");
 }
 
 function schedulePoll(api: ClientApiCapability, provider: LoginProvider, captured: number): void {

@@ -4,7 +4,6 @@ import { PopupPortal } from "@fleet-console/ui/popup-layer";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
-import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type AiGatewayCatalogModel, type AiGatewayCatalogProvider, type AiGatewayProviderId } from "../../settings/client/execution-settings.js";
 import { getT as getCommodoreT, type CommodoreMessageKey } from "../../commodore/client/i18n/index.js";
 import { useCommodoreRoster } from "../../commodore/client/commodore-state.js";
@@ -325,7 +324,7 @@ function PoolRow({ t, ct, pool, item, onRemove }: {
           {item.status.kind === "wait" ? (
             <span className="models-pool-substate">
               {ct("commodore.pool.detailWait", { provider: launchProviderCaption(item.provider) })}
-              <button type="button" className="commodore-pool-link-btn" onClick={() => requestQuotaPanelOpen()}>{ct("commodore.pool.detailWaitAction")}</button>
+              <button type="button" className="commodore-pool-link-btn" onClick={() => openModelsPage("providers")}>{ct("commodore.pool.detailWaitAction")}</button>
             </span>
           ) : item.status.kind === "rest" ? (
             <span className="models-pool-substate">{item.status.resetAtText ? ct("commodore.pool.detailRest", { time: item.status.resetAtText }) : ct("commodore.pool.detailRestNoTime")}</span>
@@ -494,7 +493,7 @@ export function MobileModelsScreen() {
       </div>
       <div role="tabpanel" id={`${idBase}-panel-${tab}`} aria-labelledby={`${idBase}-tab-${tab}`}>
         {tab === "pool"
-          ? <RoutingPoolPanel t={ct} pool={pool} showHelp={showHelp} onCloseHelp={() => setShowHelp(false)} onOpenQuota={() => requestQuotaPanelOpen()} mobile />
+          ? <RoutingPoolPanel t={ct} pool={pool} showHelp={showHelp} onCloseHelp={() => setShowHelp(false)} onOpenProviders={() => setTab("providers")} mobile />
           : <AiGatewayProviderList title={t("models.providersHead")} note={t("models.providersNote")} />}
       </div>
     </div>

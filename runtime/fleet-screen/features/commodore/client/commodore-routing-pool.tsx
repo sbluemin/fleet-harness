@@ -12,7 +12,6 @@ import { prettyModelId } from "../../ai-gateway/client/components/model-coordina
 import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { formatResetInstant, isMeasuredWindow, meterSeverity } from "../../quota/client/quota-panel.js";
 import { getQuotaSummarySnapshot, holdQuotaSummary, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
-import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 import {
   getSystemPromptSettingsStoreState,
   loadSystemPromptSettings,
@@ -454,12 +453,12 @@ export function RoutingPoolHelpButton({ pressed, label, title, onClick }: {
   );
 }
 
-export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, mobile = false }: {
+export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenProviders, mobile = false }: {
   readonly t: T;
   readonly pool: RoutingPoolData;
   readonly showHelp: boolean;
   readonly onCloseHelp: () => void;
-  readonly onOpenQuota: () => void;
+  readonly onOpenProviders: () => void;
   readonly mobile?: boolean;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -629,7 +628,7 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
           saving={pool.saving}
           onToggleEffort={(level) => pool.toggleEffort(expandedView, level)}
           onToggleSpeed={(speed) => pool.toggleSpeed(expandedView, speed)}
-          onOpenQuota={onOpenQuota}
+          onOpenProviders={onOpenProviders}
         />
       ) : null}
 
@@ -729,14 +728,14 @@ export function RoutingPoolPanel({ t, pool, showHelp, onCloseHelp, onOpenQuota, 
   );
 }
 
-function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggleSpeed, onOpenQuota }: {
+function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggleSpeed, onOpenProviders }: {
   readonly t: T;
   readonly view: PoolEntryView;
   readonly leadThreshold: number | null;
   readonly saving: boolean;
   readonly onToggleEffort: (level: string) => void;
   readonly onToggleSpeed: (speed: "standard" | "fast" | "ultrafast") => void;
-  readonly onOpenQuota: () => void;
+  readonly onOpenProviders: () => void;
 }) {
   const exposed = view.entry.efforts ?? view.ladder;
   return (
@@ -745,7 +744,7 @@ function PoolDetailBox({ t, view, leadThreshold, saving, onToggleEffort, onToggl
         <div className="commodore-pool-state-line">
           <span className="commodore-pool-sdot is-wait" aria-hidden="true" />
           <span>{t("commodore.pool.detailWait", { provider: launchProviderCaption(view.provider) })}</span>
-          <button type="button" className="commodore-pool-link-btn" onClick={onOpenQuota}>{t("commodore.pool.detailWaitAction")}</button>
+          <button type="button" className="commodore-pool-link-btn" onClick={onOpenProviders}>{t("commodore.pool.detailWaitAction")}</button>
         </div>
       ) : null}
       {view.status.kind === "rest" ? (

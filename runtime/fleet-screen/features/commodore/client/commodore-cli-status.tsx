@@ -179,7 +179,7 @@ export function openClaudeInstallGuide(): void {
 
 /**
  * Quota의 Claude 로그인 카드 — 사령관·지휘관 채팅의 C1·C2 「로그인」이 같은 자리에 닿는다. 터미널 claude와 같은 로그인을
- * 찾고(CLI 기본 로그인) 없으면 `claude auth login` 카드를 시작한 뒤, 그 카드가 서는 Quota 패널을 연다. 번들 스토어라
+ * 찾고(CLI 기본 로그인) 없으면 `claude auth login` 카드를 시작한 뒤, 공급자 연결 또는 전용 로그인 패널을 연다. 번들 스토어라
  * 패널이 늦게 열려도 같은 카드가 선다. 성공(signed_in)은 `useCliStatusProbe`가 보고 cli-status를 다시 읽는다.
  */
 export function openCommodoreLoginCard(): void {

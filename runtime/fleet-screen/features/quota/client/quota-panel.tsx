@@ -546,8 +546,76 @@ function ResetGlyph() {
 }
 
 /**
- * Console 로그인 카드 — 연결 카드와 같은 문법(머리 · 설명 · 1차 단추)으로 로그인을 끝까지 안내한다.
+ * Console 로그인 진행 본문(`finding`~`signed_in`) — `LoginCard`와 모델 › 공급자 행이 같은 상태 UI를 공유한다.
  * 코드와 승인 링크는 서버가 받아 온 것을 보여 줄 뿐이고, 승인 여부는 서버가 확인한다.
+ */
+export function LoginProgress({
+  api,
+  provider,
+  now,
+  t,
+  login,
+}: {
+  readonly api: ClientApiCapability;
+  readonly provider: LoginProvider;
+  readonly now: number;
+  readonly t: T;
+  readonly login: LoginState;
+}) {
+  const name = PROVIDER_NAME[provider];
+  const retry = () => {
+    resetLogin(provider);
+    void startLogin(api, provider);
+  };
+  if (login.phase === "finding") {
+    return <p className="quota-connect-hint" role="status">{t("quota.login.finding")}</p>;
+  }
+  if (login.phase === "starting") {
+    return <p role="status">{t("quota.login.starting")}</p>;
+  }
+  if (login.phase === "pending") {
+    return (
+      <>
+        <p>{t(loginPendingKey(login))}</p>
+        {login.userCode !== "" ? (
+          <div className="quota-login-code">
+            <span className="quota-login-code__label">{t("quota.login.code")}</span>
+            <strong className="quota-login-code__value">{login.userCode}</strong>
+          </div>
+        ) : null}
+        <p className="quota-connect-card__hint" role="status">
+          {t("quota.login.pending.wait", { t: formatCountdown(login.expiresAt, now) })}
+        </p>
+        <div className="quota-connect-card__actions">
+          <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.url)}>{t("quota.login.open")}</button>
+          <button type="button" className="quota-button" onClick={() => cancelLogin(api, provider)}>{t("quota.login.cancel")}</button>
+        </div>
+        {provider === "claude" ? <LoginPasteForm api={api} provider={provider} t={t} /> : null}
+      </>
+    );
+  }
+  if (login.phase === "failed") {
+    return (
+      <>
+        <p role="alert">{t(LOGIN_FAILURE_KEY[login.reason], { provider: name })}</p>
+        <div className="quota-connect-card__actions">
+          {login.reason === "entitlement_required" && login.actionUrl !== undefined ? (
+            <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.actionUrl!)}>{t("quota.login.entitlement.action")}</button>
+          ) : null}
+          <button type="button" className={`quota-button${login.reason === "entitlement_required" && login.actionUrl !== undefined ? "" : " quota-button--primary"}`} onClick={retry}>{t("quota.login.retry")}</button>
+        </div>
+      </>
+    );
+  }
+  if (login.phase === "signed_in") {
+    return <p role="status">{t("quota.login.signedIn")}</p>;
+  }
+  return null;
+}
+
+/**
+ * Console 로그인 카드 — 연결 카드와 같은 문법(머리 · 설명 · 1차 단추)으로 로그인을 끝까지 안내한다.
+ * `onOpenProviderModels`가 주어지면(팝오버) 머리줄 단추로 모델 › 공급자 탭으로만 이동하고 진행 상태 UI는 그리지 않는다.
  */
 function LoginCard({
   api,
@@ -556,6 +624,7 @@ function LoginCard({
   spotlight,
   now,
   t,
+  onOpenProviderModels,
 }: {
   readonly api: ClientApiCapability;
   readonly provider: LoginProvider;
@@ -563,53 +632,28 @@ function LoginCard({
   readonly spotlight: boolean;
   readonly now: number;
   readonly t: T;
+  readonly onOpenProviderModels?: () => void;
 }) {
   const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
   const name = PROVIDER_NAME[provider];
-  const retry = () => {
-    resetLogin(provider);
-    void startLogin(api, provider);
-  };
+  const showAction = onOpenProviderModels !== undefined || login.phase === "idle";
   return (
     <section className={`quota-connect-card${spotlight ? " quota-provider--spotlight" : ""}`} data-provider={provider}>
       <header className="quota-provider__header">
         <span className={`quota-provider__mark quota-provider__mark--${provider}`}>{providerGlyph(provider)}</span>
         <h3>{name}</h3>
-        {login.phase === "finding" ? <span className="quota-connect-hint" role="status">{t("quota.login.finding")}</span> : null}
-        {login.phase === "idle" ? <button type="button" className="quota-button quota-button--primary" title={expired ? loginExpiredBody(provider, t) : t(LOGIN_BODY_KEY[provider])} onClick={() => beginLogin(api, provider, expired)}>{t(expired ? "quota.login.action.again" : "quota.login.action")}</button> : null}
+        {showAction ? (
+          <button
+            type="button"
+            className="quota-button quota-button--primary"
+            title={expired ? loginExpiredBody(provider, t) : t(LOGIN_BODY_KEY[provider])}
+            onClick={onOpenProviderModels ?? (() => beginLogin(api, provider, expired))}
+          >
+            {t(expired ? "quota.login.action.again" : "quota.login.action")}
+          </button>
+        ) : null}
       </header>
-      {login.phase === "starting" ? <p role="status">{t("quota.login.starting")}</p> : null}
-      {login.phase === "pending" ? (
-        <>
-          <p>{t(loginPendingKey(login))}</p>
-          {login.userCode !== "" ? (
-            <div className="quota-login-code">
-              <span className="quota-login-code__label">{t("quota.login.code")}</span>
-              <strong className="quota-login-code__value">{login.userCode}</strong>
-            </div>
-          ) : null}
-          <p className="quota-connect-card__hint" role="status">
-            {t("quota.login.pending.wait", { t: formatCountdown(login.expiresAt, now) })}
-          </p>
-          <div className="quota-connect-card__actions">
-            <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.url)}>{t("quota.login.open")}</button>
-            <button type="button" className="quota-button" onClick={() => cancelLogin(api, provider)}>{t("quota.login.cancel")}</button>
-          </div>
-          {provider === "claude" ? <LoginPasteForm api={api} provider={provider} t={t} /> : null}
-        </>
-      ) : null}
-      {login.phase === "failed" ? (
-        <>
-          <p role="alert">{t(LOGIN_FAILURE_KEY[login.reason], { provider: name })}</p>
-          <div className="quota-connect-card__actions">
-            {login.reason === "entitlement_required" && login.actionUrl !== undefined ? (
-              <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.actionUrl!)}>{t("quota.login.entitlement.action")}</button>
-            ) : null}
-            <button type="button" className={`quota-button${login.reason === "entitlement_required" && login.actionUrl !== undefined ? "" : " quota-button--primary"}`} onClick={retry}>{t("quota.login.retry")}</button>
-          </div>
-        </>
-      ) : null}
-      {login.phase === "signed_in" ? <p role="status">{t("quota.login.signedIn")}</p> : null}
+      {onOpenProviderModels === undefined ? <LoginProgress api={api} provider={provider} now={now} t={t} login={login} /> : null}
     </section>
   );
 }
@@ -675,6 +719,7 @@ function ProviderCard({
   api,
   saveBudget,
   manualRefreshing = false,
+  onOpenProviderModels,
 }: {
   readonly id: ProviderId;
   readonly mobile: boolean;
@@ -686,6 +731,7 @@ function ProviderCard({
   readonly api: ClientApiCapability;
   readonly saveBudget: (provider: SpendProvider, usd: string | null) => Promise<boolean>;
   readonly manualRefreshing?: boolean;
+  readonly onOpenProviderModels?: () => void;
 }) {
   const name = providerName(id, mobile);
   const hostRead = isHostQuotaProvider(id);
@@ -697,7 +743,17 @@ function ProviderCard({
   const budgetEditor = useBudgetEditor(provider.spend?.budget, (usd) =>
     spendProvider === undefined ? Promise.resolve(false) : saveBudget(spendProvider, usd));
   if (needsConsoleLogin(id, provider.status)) {
-    return <LoginCard api={api} provider={id} expired={provider.status === "expired"} spotlight={spotlight} now={now} t={t} />;
+    return (
+      <LoginCard
+        api={api}
+        provider={id}
+        expired={provider.status === "expired"}
+        spotlight={spotlight}
+        now={now}
+        t={t}
+        {...(onOpenProviderModels !== undefined ? { onOpenProviderModels } : {})}
+      />
+    );
   }
   return (
     <section className={`quota-provider${spotlight ? " quota-provider--spotlight" : ""}`} data-provider={id}>
@@ -995,13 +1051,15 @@ export function useQuotaData(api: ClientApiCapability) {
  */
 const SPOTLIGHT_DURATION_MS = 900;
 
-export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProvider = null }: {
+export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProvider = null, onOpenProviderModels }: {
   readonly api: ClientApiCapability;
   readonly locale: ConsoleLocale;
   readonly labelId: string;
   readonly mobile?: boolean;
   /** 상단 요약 링 클릭으로 열렸을 때 해당 공급자 구역으로 부드럽게 스크롤하고 은은히 강조한다. */
   readonly spotlightProvider?: ProviderId | null;
+  /** 주어지면 직접 로그인 카드 대신 모델 › 공급자 탭으로 이동하는 단추만 둔다(팝오버 전용). */
+  readonly onOpenProviderModels?: () => void;
 }) {
   const t = useMemo(() => getT(locale, mobile), [locale, mobile]);
   const { data, checkedAt, now, requestError, refresh, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
@@ -1025,7 +1083,8 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   };
   const connectedIds = data ? providerOrder.filter((id) => !disconnected(id)) : [];
   const disconnectedIds = data ? providerOrder.filter((id) => disconnected(id)) : [];
-  const hasActiveDisconnectedLogin = disconnectedIds.some((id) => isLoginProvider(id) && logins[id].phase !== "idle");
+  const hasActiveDisconnectedLogin =
+    onOpenProviderModels === undefined && disconnectedIds.some((id) => isLoginProvider(id) && logins[id].phase !== "idle");
   const spotlightInDisconnected = spotlightProvider !== null && disconnectedIds.includes(spotlightProvider);
   const showDisconnected = disconnectedOpen || hasActiveDisconnectedLogin || spotlightInDisconnected || connectedIds.length === 0;
 
@@ -1070,6 +1129,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
       api={api}
       saveBudget={saveBudget}
       {...(isHostQuotaProvider(id) ? { manualRefreshing: antigravityRefreshing } : {})}
+      {...(onOpenProviderModels !== undefined ? { onOpenProviderModels } : {})}
     />
   );
   return (

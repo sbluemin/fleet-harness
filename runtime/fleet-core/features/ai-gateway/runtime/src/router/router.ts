@@ -444,7 +444,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
     } else if (target?.provider === "muse-code") {
       const auth = await deps.readMuseCodeAuth?.();
       if (auth?.status !== "ok" || !auth.credentials.apiKey) {
-        refuseProviderSignIn("Sign in to Muse Code in the Console quota panel, then retry.");
+        refuseProviderSignIn("Sign in to Muse Code in Console Models › Provider connections, then retry.");
         return true;
       }
       credential = auth.credentials.apiKey;

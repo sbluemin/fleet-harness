@@ -112,29 +112,34 @@ describe("composer quota summary", () => {
     expect(quotaClient.composerTopEntries?.map((entry) => entry.id)).toEqual(["summary"]);
   });
 
-  it("opens the popover from the visible composer summary after closing the settings modal", () => {
-    const composer = summary(true);
-    const onComposer = vi.fn();
-    composer.addEventListener("fleet:quota-toolbar-open", onComposer);
-    requestQuotaPanelOpen();
-    expect(closeSettingsModal).toHaveBeenCalledOnce();
-    vi.runAllTimers();
-    expect(onComposer).toHaveBeenCalledOnce();
+  it("continues a composer sign-in under Models > Provider connections", () => {
+    summary(true);
+    const onModels = vi.fn();
+    window.addEventListener("fleet:open-models-page", onModels);
+    try {
+      requestQuotaPanelOpen();
+      expect(closeSettingsModal).toHaveBeenCalledOnce();
+      vi.runAllTimers();
+    } finally {
+      window.removeEventListener("fleet:open-models-page", onModels);
+    }
+    expect(onModels).toHaveBeenCalledWith(expect.objectContaining({ detail: { section: "providers" } }));
   });
 
   it("falls back to the centered sign-in panel when no summary is visible", () => {
-    const hidden = summary(false);
-    const onHidden = vi.fn();
+    summary(false);
+    const onModels = vi.fn();
     const onPanel = vi.fn();
-    hidden.addEventListener("fleet:quota-toolbar-open", onHidden);
+    window.addEventListener("fleet:open-models-page", onModels);
     window.addEventListener(QUOTA_PANEL_OPEN_EVENT, onPanel);
     try {
       requestQuotaPanelOpen();
       vi.runAllTimers();
     } finally {
+      window.removeEventListener("fleet:open-models-page", onModels);
       window.removeEventListener(QUOTA_PANEL_OPEN_EVENT, onPanel);
     }
-    expect(onHidden).not.toHaveBeenCalled();
+    expect(onModels).not.toHaveBeenCalled();
     expect(onPanel).toHaveBeenCalledOnce();
   });
 

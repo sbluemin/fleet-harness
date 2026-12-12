@@ -1557,7 +1557,7 @@ describe("Muse Code routing", () => {
       expect(signedOutRes.status).toBe(403);
       expect(signedOutRes.headers["x-should-retry"]).toBe("false");
       expect(signedOutRes.body).not.toContain("model:");
-      expect(signedOutRes.body).toContain("Console quota panel");
+      expect(signedOutRes.body).toContain("Models › Provider connections");
 
       await authService.setEntry(MUSE_CODE_AUTH_PROVIDER_ID, {
         key: MUSE_KEY, type: "oauth-device", accessToken: "account-token", mintedAt: Date.now(), version: 1,
@@ -1579,7 +1579,7 @@ describe("Muse Code routing", () => {
       expect(refusedRes.status).toBe(403);
       expect(refusedRes.headers["x-should-retry"]).toBe("false");
       expect(refusedRes.body).not.toContain("model:");
-      expect(refusedRes.body).toContain("Console quota panel");
+      expect(refusedRes.body).toContain("Models › Provider connections");
       expect(refusedRes.body).not.toContain(MUSE_KEY);
       router.dispose();
     } finally {

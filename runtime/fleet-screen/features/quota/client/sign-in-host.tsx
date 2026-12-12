@@ -17,7 +17,7 @@ import { QUOTA_PANEL_OPEN_EVENT } from "./toolbar-summary.js";
 
 /**
  * 대화 컴포저(사용량 단추)가 없는 화면에서 로그인 패널을 연다.
- * 단추가 있으면 `requestQuotaPanelOpen`이 그 팝오버를 열고 이 이벤트는 보내지 않는다.
+ * 단추가 보이면 `requestQuotaPanelOpen`이 모델 › 공급자 연결로 이동하고 이 이벤트는 보내지 않는다.
  */
 export function QuotaSignInHost(): React.ReactElement | null {
   const [open, setOpen] = useState(false);

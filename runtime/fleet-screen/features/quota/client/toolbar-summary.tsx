@@ -355,20 +355,13 @@ function currentLocale(): ConsoleLocale {
   return document.documentElement.lang === "ko" ? "ko" : "en";
 }
 
-/**
- * 요약이 화면에 없을 때 설정이 로그인 패널을 대신 연다.
- * 요약이 있으면 그 요약이 소유한 팝오버를 연다.
- */
 export const QUOTA_PANEL_OPEN_EVENT = "fleet:quota-panel-open";
-const QUOTA_TOOLBAR_OPEN_EVENT = "fleet:quota-toolbar-open";
 
-/**
- * 어떤 화면에서 눌러도 로그인 자리에 닿게 한다.
- *
- * 폰은 설정 › 사용량이 로그인 자리다. 데스크톱은 설정 모달이 컴포저를 덮으므로 모달을 닫고,
- * 대화 위 사용량 요약이 보이면 그 팝오버를 연다. 대화가 없어 요약이 없거나 보이지 않으면 상주 호스트가
- * 같은 패널을 화면 가운데 연다.
- */
+function openProviderConnections(win: Window): void {
+  win.dispatchEvent(new CustomEvent("fleet:open-models-page", { detail: { section: "providers" } }));
+}
+
+/** 채팅에서 시작한 로그인은 공급자 연결에서 이어간다. 폰은 사용량 설정, 요약이 없는 창은 상주 로그인 패널을 쓴다. */
 export function requestQuotaPanelOpen(): void {
   if (getViewModeSnapshot().effective === "mobile") {
     openSettingsSurface(pluginSettingsSectionId(QUOTA_PLUGIN_ID, QUOTA_USAGE_SECTION_ID));
@@ -379,7 +372,7 @@ export function requestQuotaPanelOpen(): void {
     const visible = (element: HTMLElement | null): element is HTMLElement => element !== null && element.getClientRects().length > 0;
     const summary = document.querySelector<HTMLElement>(".quota-toolbar-summary");
     if (visible(summary)) {
-      summary.dispatchEvent(new CustomEvent(QUOTA_TOOLBAR_OPEN_EVENT));
+      openProviderConnections(window);
       return;
     }
     window.dispatchEvent(new Event(QUOTA_PANEL_OPEN_EVENT));
@@ -493,19 +486,6 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
       showNow();
     }, HOVER_SHOW_DELAY_MS);
   }, [open, clearHoverTimers]);
-
-  // 외부 요청(`requestQuotaPanelOpen`)으로 팝오버를 열 때는 특정 공급자 강조 없이 전체 목록을 연다.
-  useEffect(() => {
-    const element = summaryRef.current;
-    if (element === null) return;
-    const onHostOpen = () => {
-      hideHover(true);
-      setSpotlightProvider(null);
-      setOpen(true);
-    };
-    element.addEventListener(QUOTA_TOOLBAR_OPEN_EVENT, onHostOpen);
-    return () => element.removeEventListener(QUOTA_TOOLBAR_OPEN_EVENT, onHostOpen);
-  }, [loaded, shown.length, hideHover]);
 
   // 뷰포트 변화·창 블러·Escape에서는 떠 있는 호버 카드를 즉시 거둔다.
   useEffect(() => {
@@ -1428,6 +1408,12 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = f
     onDismiss: (reason) => closeRef.current(reason === "escape"),
   });
 
+  const openProviderModels = useCallback(() => {
+    const win = getOwnerWindow(popoverRef.current) ?? window;
+    closeRef.current(false);
+    openProviderConnections(win);
+  }, []);
+
   if (api === null) return null;
   return (
     <PopupPortal open layerId={layerId} mode="modal">
@@ -1447,7 +1433,14 @@ function QuotaPopover({ id, anchorRef, placementAnchorRef, inCapsule, inRail = f
             ...(placement.top !== undefined ? { top: placement.top } : { bottom: placement.bottom }),
           }}
       >
-        <QuotaPanel api={api} locale={locale} labelId={labelId} mobile={mobile} spotlightProvider={spotlightProvider} />
+        <QuotaPanel
+          api={api}
+          locale={locale}
+          labelId={labelId}
+          mobile={mobile}
+          spotlightProvider={spotlightProvider}
+          onOpenProviderModels={openProviderModels}
+        />
       </div>
     </PopupPortal>
   );
