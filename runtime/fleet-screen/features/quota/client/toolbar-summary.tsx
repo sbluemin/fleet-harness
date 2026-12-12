@@ -23,6 +23,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { isHostQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { accountLabels } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import { blockMessage, formatSpendSummary, isSpendProvider, spendSeverity } from "./spend-section.js";
@@ -86,6 +87,7 @@ interface PillLine {
 }
 
 export interface QuotaToolbarReading {
+  readonly account?: { readonly id: string; readonly name: string; readonly quota: ProviderDto; readonly selected: boolean };
   readonly id: ProviderId;
   /**
    * 사용률을 아는 창만 싣는다. 비어 있으면 아직 읽지 못했거나 읽을 수 없거나 모든 창의 사용률을 모르는
@@ -184,7 +186,10 @@ function computeDragTargetIndex(
   let target = 0;
   for (let index = 0; index < slots.length; index += 1) {
     if (index === fromIndex) continue;
-    if (slots[index]!.centerY < dragCenterY) target += 1;
+    // 여러 계정이 한 슬롯이면 슬롯 높이가 다르다. 작은 이웃을 통과할 때 긴 슬롯의 반대 끝까지 끌 필요는 없다.
+    const other = slots[index]!;
+    const offset = Math.max(0, slots[fromIndex]!.height - other.height) / 2;
+    if (other.centerY < dragCenterY + (index > fromIndex ? offset : -offset)) target += 1;
   }
   return target;
 }
@@ -293,7 +298,7 @@ export function ringPresentationOf(
   data: QuotaSummaryDto | null,
   placement: QuotaSummaryPlacement = "top",
 ): RingPresentation {
-  const provider = providerDtoOf(data, reading.id);
+  const provider = reading.account?.quota ?? providerDtoOf(data, reading.id);
   const loading = data === null;
   const status = provider?.status;
   const readable = !loading && hasReadableWindows(reading.id, provider);
@@ -339,7 +344,7 @@ function readingAriaLabel(
   mobile: boolean,
   t: T,
 ): string {
-  const name = providerName(reading.id, mobile);
+  const name = reading.account?.name ?? providerName(reading.id, mobile);
   if (data === null) return `${name} · ${t("quota.toolbar.empty")}`;
   if (isUnqueriedHostProvider(reading.id, providerDtoOf(data, reading.id))) {
     return `${name} · ${t("quota.toolbar.antigravity.unqueried")}`;
@@ -400,7 +405,11 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   const { toolbarProviders: shown, providerOrder, loaded } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const snapshot = useStoreSnapshot(subscribeQuotaSummary, getQuotaSummarySnapshot);
   const api = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
-  const [active, setActive] = useState<{ id: string; anchor: HTMLButtonElement; value: ProviderId | null } | null>(null);
+  const [active, setActive] = useState<{
+    id: string;
+    anchor: HTMLButtonElement;
+    value: { providerId: ProviderId | null; accountId: string | null };
+  } | null>(null);
   const open = active !== null;
   const { present, surfaceRef } = useAnchoredPopover({
     active: inRail && loaded && api !== null ? active : null,
@@ -411,16 +420,16 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   useLayoutEffect(() => {
     if (inRail && (!loaded || !api)) setActive(null);
   }, [inRail, loaded, api]);
-  const [hoveredId, setHoveredId] = useState<ProviderId | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [cardState, setCardState] = useState<{
-    readonly providerId: ProviderId;
+    readonly ringKey: string;
     readonly anchor: HTMLButtonElement;
     readonly visible: boolean;
     readonly gliding: boolean;
   } | null>(null);
 
   const summaryRef = useRef<HTMLElement | null>(null);
-  const ringRefs = useRef(new Map<ProviderId, HTMLButtonElement>());
+  const ringRefs = useRef(new Map<ProviderId, HTMLElement>());
   const showTimerRef = useRef<number | null>(null);
   const exitTimerRef = useRef<number | null>(null);
   const hiddenAtRef = useRef(0);
@@ -473,7 +482,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
     }, HOVER_EXIT_UNMOUNT_MS);
   }, [clearHoverTimers]);
 
-  const requestHover = useCallback((id: ProviderId, anchor: HTMLButtonElement, immediate = false) => {
+  const requestHover = useCallback((id: string, anchor: HTMLButtonElement, immediate = false) => {
     if (open) return;
     clearHoverTimers();
     setHoveredId(id);
@@ -481,10 +490,10 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
     const withinGrace = performance.now() - hiddenAtRef.current < HOVER_HANDOFF_GRACE_MS;
     const showNow = () => {
       setCardState((current) => ({
-        providerId: id,
+        ringKey: id,
         anchor,
         visible: true,
-        gliding: current !== null && current.visible && current.providerId !== id,
+        gliding: current !== null && current.visible && current.ringKey !== id,
       }));
     };
     if (immediate || alreadyVisible || withinGrace) {
@@ -655,8 +664,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
       flipFrameRef.current = null;
     }
     const reduced = prefersReducedMotion(summaryRef.current);
-    const nodes: HTMLButtonElement[] = [];
-    const inverted: Array<{ readonly node: HTMLButtonElement; readonly transform: string }> = [];
+    const nodes: HTMLElement[] = [];
+    const inverted: Array<{ readonly node: HTMLElement; readonly transform: string }> = [];
     for (const [id] of pending.tops) {
       const node = ringRefs.current.get(id);
       if (!node) continue;
@@ -703,11 +712,15 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
   // 저장된 선호는 그대로 두고, 지원하는 공급자만 표시한다.
   const glyphOnly = shown.length === 0;
 
-  const togglePopoverFor = (providerId: ProviderId | null, trigger: HTMLButtonElement) => {
+  const togglePopoverFor = (providerId: ProviderId | null, trigger: HTMLButtonElement, accountId: string | null = null) => {
     hideHover(true);
     if (inRail && !api) return;
     // 모든 링은 한 창을 토글한다. 다른 링으로 닫아도 처음 연 링이 접힘의 기준이다.
-    setActive((current) => current ? null : { id: providerId ?? "summary", anchor: trigger, value: providerId });
+    setActive((current) => current ? null : {
+      id: accountId ? `codex:${accountId}` : providerId ?? "summary",
+      anchor: trigger,
+      value: { providerId, accountId },
+    });
   };
 
   const beginRailDrag = (event: ReactPointerEvent<HTMLButtonElement>, sourceId: ProviderId) => {
@@ -829,14 +842,33 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
       ? t("quota.toolbar.empty")
       : readings.map((reading) => readingAriaLabel(reading, snapshot.data, mobile, t)).join(" / ");
 
-  const activeHoverReading = cardState !== null
-    ? readings.find((reading) => reading.id === cardState.providerId) ?? null
-    : null;
-
-  const presentations = readings.map((reading) => ({
-    reading,
-    ring: ringPresentationOf(reading, snapshot.data, placement),
-  }));
+  // 계정은 공급자 한 칸으로 함께 이동하지만 링·말풍선·사용 한도 진입점은 같은 계정의 자료를 쓴다.
+  const accounts = inRail ? snapshot.data?.codexAccounts : undefined;
+  const groups = readings.map((reading) => {
+    const rows = reading.id === "codex" ? accounts?.rows : undefined;
+    const entries: QuotaToolbarReading[] = rows?.length
+      ? [...rows].sort((a, b) => Number(b.id === accounts?.selectedId) - Number(a.id === accounts?.selectedId)).map((row) => {
+          const selected = row.id === accounts?.selectedId;
+          const identity = accountLabels(row, t, rows).name;
+          const state = selected ? t("quota.accounts.using") : !accounts?.selectedId ? t("quota.accounts.none") : null;
+          const name = [providerName("codex", mobile), identity, state].filter(Boolean).join(" · ");
+          return {
+            id: "codex", account: { id: row.id, name, quota: row.quota, selected },
+            lines: summaryLines(readableWindows("codex", row.quota)),
+          };
+        })
+      : [reading];
+    return {
+      id: reading.id,
+      entries: entries.map((entry) => ({
+        key: entry.account ? `codex:${entry.account.id}` : entry.id,
+        reading: entry,
+        ring: ringPresentationOf(entry, snapshot.data, placement),
+      })),
+    };
+  });
+  const presentations = groups.flatMap((group) => group.entries);
+  const activeHoverReading = presentations.find((entry) => entry.key === cardState?.ringKey)?.reading ?? null;
   const peakEntry = presentations
     .filter(({ ring }) => !ring.disconnected && !ring.loading && ring.percent !== null)
     .sort((a, b) => (SEVERITY_RANK[b.ring.severity] - SEVERITY_RANK[a.ring.severity]) || ((b.ring.percent ?? 0) - (a.ring.percent ?? 0)))[0] ?? null;
@@ -923,75 +955,88 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
             if (hoveredId !== null || cardState !== null) hideHover(false);
           }}
         >
-          {presentations.map(({ reading, ring }, index) => {
-            const ariaLabel = readingAriaLabel(reading, snapshot.data, mobile, t);
-            const hovered = hoveredId === reading.id;
-            const isDragging = reordering && dragSession.sourceId === reading.id;
-            const shiftY = !isDragging ? siblingShifts?.get(reading.id) : undefined;
+          {groups.map(({ id, entries }, index) => {
+            const grouped = Boolean(entries[0]?.reading.account);
+            const isDragging = reordering && dragSession.sourceId === id;
+            const shiftY = !isDragging ? siblingShifts?.get(id) : undefined;
             const ringStyle: CSSProperties | undefined = isDragging
               ? { transform: dragTransformOf(dragSessionRef.current?.dragY ?? dragSession.dragY, reducedMotion) }
               : shiftY !== undefined
                 ? { transform: `translate3d(0, ${shiftY}px, 0)` }
                 : undefined;
-            const ringClassName = [
-              "quota-toolbar-summary__ring",
-              ring.elevated ? "quota-toolbar-summary__ring--elevated" : "",
-              ring.showPercent && !ring.elevated ? "quota-toolbar-summary__ring--percent" : "",
-              ring.disconnected || ring.loading ? "quota-toolbar-summary__ring--muted" : "",
-              ring.stale ? "quota-toolbar-summary__ring--stale" : "",
-              hovered ? "is-hovered" : "",
-              isDragging ? "is-dragging" : "",
-            ].filter(Boolean).join(" ");
-            return (
-              <Fragment key={reading.id}>
-              {inRail && index > 0 ? <hr className="quota-toolbar-summary__divider" aria-hidden="true" /> : null}
-              <button
-                ref={(node) => {
-                  if (node) ringRefs.current.set(reading.id, node);
-                  else ringRefs.current.delete(reading.id);
-                }}
-                type="button"
-                data-provider={reading.id}
-                className={ringClassName}
-                style={ringStyle}
-                aria-haspopup="dialog"
-                aria-expanded={open}
-                aria-controls={open ? popoverId : undefined}
-                aria-describedby={cardState?.visible && cardState.providerId === reading.id ? hoverCardId : undefined}
-                aria-label={ariaLabel}
-                onPointerEnter={(event) => {
-                  if (event.pointerType === "touch" || dragSessionRef.current !== null) return;
-                  requestHover(reading.id, event.currentTarget, false);
-                }}
-                onPointerDown={(event) => beginRailDrag(event, reading.id)}
-                onFocus={(event) => {
-                  if (dragSessionRef.current !== null || !event.currentTarget.matches(":focus-visible")) return;
-                  requestHover(reading.id, event.currentTarget, true);
-                }}
-                onBlur={() => {
-                  if (hoveredId === reading.id) hideHover(false);
-                }}
-                onClick={(event) => {
-                  if (suppressClickRef.current) {
-                    clearSuppressClick();
-                    event.preventDefault();
-                    event.stopPropagation();
-                    return;
-                  }
-                  togglePopoverFor(reading.id, event.currentTarget);
-                }}
-              >
-                {renderDial(reading.id, ring)}
-                <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">
-                  <span className="quota-toolbar-summary__pill-lines">
-                    {ring.pillLines.map((line, index) => (
-                      <span key={index} className={`quota-toolbar-summary__pct quota-toolbar-summary__pct--${line.severity}`}>
-                        {line.percent}%
-                      </span>
-                    ))}
+            const slotRef = (node: HTMLElement | null) => {
+              if (node) ringRefs.current.set(id, node);
+              else ringRefs.current.delete(id);
+            };
+            const buttons = entries.map(({ key, reading, ring }) => {
+              const ariaLabel = readingAriaLabel(reading, snapshot.data, mobile, t);
+              const hovered = hoveredId === key;
+              const ringClassName = [
+                "quota-toolbar-summary__ring",
+                reading.account && !reading.account.selected ? "quota-toolbar-summary__ring--child" : "",
+                ring.elevated ? "quota-toolbar-summary__ring--elevated" : "",
+                ring.showPercent && !ring.elevated ? "quota-toolbar-summary__ring--percent" : "",
+                ring.disconnected || ring.loading ? "quota-toolbar-summary__ring--muted" : "",
+                ring.stale ? "quota-toolbar-summary__ring--stale" : "",
+                hovered ? "is-hovered" : "",
+                isDragging ? "is-dragging" : "",
+              ].filter(Boolean).join(" ");
+              return (
+                <button
+                  key={key}
+                  ref={grouped ? undefined : slotRef}
+                  type="button"
+                  data-provider={reading.id}
+                  className={ringClassName}
+                  style={grouped ? undefined : ringStyle}
+                  aria-haspopup="dialog"
+                  aria-expanded={open}
+                  aria-controls={open ? popoverId : undefined}
+                  aria-describedby={cardState?.visible && cardState.ringKey === key ? hoverCardId : undefined}
+                  aria-label={ariaLabel}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === "touch" || dragSessionRef.current !== null) return;
+                    requestHover(key, event.currentTarget, false);
+                  }}
+                  onPointerDown={(event) => beginRailDrag(event, reading.id)}
+                  onFocus={(event) => {
+                    if (dragSessionRef.current !== null || !event.currentTarget.matches(":focus-visible")) return;
+                    requestHover(key, event.currentTarget, true);
+                  }}
+                  onBlur={() => {
+                    if (hoveredId === key) hideHover(false);
+                  }}
+                  onClick={(event) => {
+                    if (suppressClickRef.current) {
+                      clearSuppressClick();
+                      event.preventDefault();
+                      event.stopPropagation();
+                      return;
+                    }
+                    togglePopoverFor(reading.id, event.currentTarget, reading.account?.id);
+                  }}
+                >
+                  {renderDial(reading.id, ring)}
+                  <span className="quota-toolbar-summary__pill-slot" aria-hidden="true">
+                    <span className="quota-toolbar-summary__pill-lines">
+                      {ring.pillLines.map((line, index) => (
+                        <span key={index} className={`quota-toolbar-summary__pct quota-toolbar-summary__pct--${line.severity}`}>
+                          {line.percent}%
+                        </span>
+                      ))}
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+              );
+            });
+            return (
+              <Fragment key={id}>
+                {inRail && index > 0 ? <hr className="quota-toolbar-summary__divider" aria-hidden="true" /> : null}
+                {grouped ? (
+                  <div ref={slotRef} style={ringStyle} className={`quota-toolbar-summary__accounts${isDragging ? " is-dragging" : ""}`}>
+                    {buttons}
+                  </div>
+                ) : buttons}
               </Fragment>
             );
           })}
@@ -1036,7 +1081,8 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           open={open}
           locale={locale}
           mobile={mobile}
-          spotlightProvider={popup.value}
+          spotlightProvider={popup.value.providerId}
+          spotlightAccount={popup.value.accountId}
           onClose={(restoreFocus) => {
             setActive(null);
             if (restoreFocus) {
@@ -1085,7 +1131,7 @@ function QuotaHoverCard({
   const [now, setNow] = useState(Date.now());
   const ring = ringPresentationOf(reading, data);
   const provider = ring.provider;
-  const name = providerName(reading.id, mobile);
+  const name = reading.account?.name ?? providerName(reading.id, mobile);
   const hostRead = isHostQuotaProvider(reading.id);
 
   useEffect(() => {
@@ -1283,7 +1329,6 @@ function QuotaSummaryHold() {
 }
 
 const POPOVER_WIDTH = 364;
-const POPOVER_MAX_HEIGHT = 470;
 const POPOVER_GAP = 6;
 const VIEWPORT_MARGIN = 8;
 
@@ -1309,19 +1354,20 @@ export function placePopover(
   const preferredLeft = align === "end" ? anchor.left + anchor.width - width : anchor.left;
   const left = Math.max(VIEWPORT_MARGIN, Math.min(preferredLeft, viewport.width - width - VIEWPORT_MARGIN));
   const edge = Math.max(VIEWPORT_MARGIN, Math.min(anchor.top - POPOVER_GAP, viewport.height - VIEWPORT_MARGIN));
-  return { left, width, maxHeight: Math.max(0, Math.min(POPOVER_MAX_HEIGHT, edge - VIEWPORT_MARGIN)), bottom: viewport.height - edge };
+  return { left, width, maxHeight: Math.max(0, edge - VIEWPORT_MARGIN), bottom: viewport.height - edge };
 }
 
-/** 레일 자리 — 링 열 왼쪽에 띄우고 아래 끝을 열의 아래 끝에 맞춘다. 높이는 뷰포트 위쪽 여백까지 쓴다. */
+/** 레일 옆에서는 위아래 여백 사이를 모두 쓴다. 내용이 길어질 때만 열의 아래 끝을 넘긴다. */
 function placeRailPopover(
   anchor: { readonly left: number; readonly width: number; readonly top: number; readonly bottom: number },
   viewport: { readonly width: number; readonly height: number },
+  panelHeight: number,
 ): PopoverPlacement {
   const width = Math.max(0, Math.min(POPOVER_WIDTH, anchor.left - POPOVER_GAP * 2 - VIEWPORT_MARGIN));
   const left = Math.max(VIEWPORT_MARGIN, anchor.left - POPOVER_GAP * 2 - width);
-  // 레일을 위로 스크롤해도 머리·본문·바닥에 접근할 높이는 남긴다.
-  const edge = Math.min(viewport.height - VIEWPORT_MARGIN, Math.max(anchor.bottom, VIEWPORT_MARGIN + 360));
-  return { left, width, maxHeight: Math.max(0, Math.min(POPOVER_MAX_HEIGHT, edge - VIEWPORT_MARGIN)), bottom: viewport.height - edge };
+  // 레일을 위로 스크롤해도 내용이 들어갈 만큼 닻 아래로 내려서 머리와 본문을 모두 보인다.
+  const edge = Math.min(viewport.height - VIEWPORT_MARGIN, Math.max(anchor.bottom, VIEWPORT_MARGIN + panelHeight));
+  return { left, width, maxHeight: Math.max(0, viewport.height - VIEWPORT_MARGIN * 2), bottom: viewport.height - edge };
 }
 
 function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readonly left: number; readonly width: number; readonly height: number; readonly top: number; readonly bottom: number } {
@@ -1336,7 +1382,7 @@ function measurePopoverAnchor(anchor: HTMLElement, inCapsule: boolean): { readon
  * 자리는 호스트가 준 요약 줄의 화면 좌표로 잡고, 창 크기나 닻 상자가 바뀌면 다시 잡는다.
  * Console 어디든(팝업과 요약 자신은 빼고) 누르면 닫히고, Esc로 닫으면 포커스가 버튼으로 돌아간다.
  */
-function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, mobile, spotlightProvider, onClose }: {
+function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railRef, open, locale, mobile, spotlightProvider, spotlightAccount, onClose }: {
   readonly api: NonNullable<ReturnType<typeof getQuotaApi>>;
   readonly id: string;
   readonly anchorRef: RefObject<HTMLElement | null>;
@@ -1348,6 +1394,7 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
   readonly locale: ConsoleLocale;
   readonly mobile: boolean;
   readonly spotlightProvider: ProviderId | null;
+  readonly spotlightAccount: string | null;
   readonly onClose: (restoreFocus: boolean) => void;
 }) {
   const layerId = usePopupLayerId();
@@ -1364,11 +1411,12 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
       bottom: rect.bottom - area.top,
       width: rect.width,
     };
+    const panelHeight = inRail ? popoverRef.current?.offsetHeight ?? 0 : 0;
     const placed = inRail
-      ? placeRailPopover(localAnchor, { width: area.width, height: area.height })
+      ? placeRailPopover(localAnchor, { width: area.width, height: area.height }, panelHeight)
       : placePopover(localAnchor, { width: area.width, height: area.height }, "end");
     return {
-      key: `${rect.left},${rect.top},${rect.width},${rect.height},${area.left},${area.top},${area.width},${area.height},${origin.x},${origin.y}`,
+      key: `${rect.left},${rect.top},${rect.width},${rect.height},${area.left},${area.top},${area.width},${area.height},${origin.x},${origin.y},${panelHeight}`,
       placement: { ...placed, left: placed.left + area.left - origin.x },
     };
   };
@@ -1429,6 +1477,7 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
       labelId={labelId}
       mobile={mobile}
       spotlightProvider={spotlightProvider}
+      spotlightAccount={spotlightAccount}
       onOpenProviderModels={openProviderModels}
     />
   );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
@@ -15,7 +15,7 @@ import {
   type ResetCredits,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { isLoginProvider, isHostQuotaProvider, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { CodexAccounts } from "./codex-accounts.js";
+import { CodexAccounts, CurrentAccount } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
@@ -1060,13 +1060,14 @@ export function useQuotaData(api: ClientApiCapability) {
  */
 const SPOTLIGHT_DURATION_MS = 900;
 
-export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProvider = null, onOpenProviderModels }: {
+export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProvider = null, spotlightAccount = null, onOpenProviderModels }: {
   readonly api: ClientApiCapability;
   readonly locale: ConsoleLocale;
   readonly labelId: string;
   readonly mobile?: boolean;
   /** 상단 요약 링 클릭으로 열렸을 때 해당 공급자 구역으로 부드럽게 스크롤하고 은은히 강조한다. */
   readonly spotlightProvider?: ProviderId | null;
+  readonly spotlightAccount?: string | null;
   /** 주어지면 직접 로그인 카드 대신 모델 › 공급자 탭으로 이동하는 단추만 둔다(팝오버 전용). */
   readonly onOpenProviderModels?: () => void;
 }) {
@@ -1076,6 +1077,8 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [activeSpotlight, setActiveSpotlight] = useState<ProviderId | null>(null);
+  const [accountsOpen, setAccountsOpen] = useState(true);
+  const accountsId = useId();
   const [disconnectedOpen, setDisconnectedOpen] = useState(false);
   const hasData = data !== null;
 
@@ -1104,9 +1107,11 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
 
   useEffect(() => {
     if (spotlightProvider === null || !hasData) return;
+    if (spotlightAccount !== null) setAccountsOpen(true);
     setActiveSpotlight(spotlightProvider);
     const frame = window.requestAnimationFrame(() => {
-      const target = bodyRef.current?.querySelector<HTMLElement>(`[data-provider="${spotlightProvider}"]`);
+      const section = bodyRef.current?.querySelector<HTMLElement>(`[data-provider="${spotlightProvider}"]`);
+      const target = section?.querySelector<HTMLElement>(".quota-account[data-spotlight]") ?? section;
       if (target) {
         const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
         target.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
@@ -1119,7 +1124,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [spotlightProvider, hasData]);
+  }, [spotlightProvider, spotlightAccount, hasData]);
 
   const handleRefresh = () => {
     refresh(true);
@@ -1129,15 +1134,24 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const renderProvider = (id: ProviderId) => id === "codex" && data?.codexAccounts?.rows.length ? (
     <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
       <header className="quota-provider__header">
-        <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
-        <h3>{providerName(id, mobile)}</h3>
-        <span className="quota-plan">ChatGPT · {data.codexAccounts.rows.length}</span>
+        <h3>
+          <button type="button" className="quota-account-toggle" aria-expanded={accountsOpen} aria-controls={accountsId}
+            onClick={() => setAccountsOpen(!accountsOpen)}>
+            <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
+            {providerName(id, mobile)}
+            <span className="quota-plan">ChatGPT · {data.codexAccounts.rows.length}</span>
+            <span aria-hidden="true" className="quota-account-chevron" />
+          </button>
+        </h3>
         {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.title")}</button>}
       </header>
-      <CodexAccounts key={quotaServerGeneration()} accounts={data.codexAccounts} api={api} t={t} meters={({ quota }) => <>
-        {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: "Codex", t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
-        {hasReadableWindows("codex", quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
-      </>} />
+      {!accountsOpen && <CurrentAccount accounts={data.codexAccounts} t={t} />}
+      <div id={accountsId} hidden={!accountsOpen}>
+        <CodexAccounts key={quotaServerGeneration()} accounts={data.codexAccounts} api={api} t={t} spotlightAccount={spotlightAccount} meters={({ quota }) => <>
+          {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: "Codex", t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
+          {hasReadableWindows("codex", quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
+        </>} />
+      </div>
     </section>
   ) : (
     <ProviderCard

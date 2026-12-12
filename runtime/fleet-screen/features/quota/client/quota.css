@@ -8,7 +8,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   border: 0;
   border-radius: var(--popover-radius);
   background: var(--popover-face);
@@ -28,7 +28,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
 @keyframes quota-popover-in {
@@ -673,6 +673,21 @@
   height: auto;
   padding: 2px 0;
 }
+.quota-toolbar-summary__accounts {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  transition: transform var(--duration-base) var(--ease-spring);
+}
+.quota-toolbar-summary__accounts.is-dragging { z-index: 2; transition: none; }
+/* 수치가 없거나 100%가 돼도 같은 계층의 닻이 좌우로 움직이지 않는다. */
+.quota-toolbar-summary__accounts .quota-toolbar-summary__ring { justify-content: flex-start; margin-left: 2px; }
+.quota-toolbar-summary__accounts .quota-toolbar-summary__ring--child { margin-left: 8px; }
+.quota-toolbar-summary__ring--child .quota-toolbar-summary__dial { width: 17px; height: 17px; }
+.quota-toolbar-summary__ring--child .quota-toolbar-summary__glyph svg { width: 9px; height: 9px; }
 .quota-toolbar-summary--rail.is-open { background: none; }
 /* 레일 폭(--context-rail-chip-width: 58px) 안에서 3자리(100%)·2줄 %도 잘리지 않고 링 열이 곧게 서게 폭을 조인다. */
 .quota-toolbar-summary--rail .quota-toolbar-summary__ring {
@@ -1138,6 +1153,8 @@
 }
 
 .quota-hover-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin-right: auto;
   color: var(--text-primary);
   font-size: var(--t-md);
@@ -1350,6 +1367,7 @@
   .quota-provider::before,
   .quota-connect-card::before,
   .quota-toolbar-summary,
+  .quota-toolbar-summary__accounts,
   .quota-toolbar-summary__ring,
   .quota-toolbar-summary--rail .quota-toolbar-summary__ring,
   .quota-toolbar-summary--rail .quota-toolbar-summary__ring.is-dragging,
@@ -1366,6 +1384,7 @@
 }
 
 /* Console '동작 줄이기' 설정(:root[data-state-motion="stepped"])에서도 레일 링 재배열 미끄러짐을 끈다. */
+:root[data-state-motion="stepped"] .quota-toolbar-summary__accounts,
 :root[data-state-motion="stepped"] .quota-toolbar-summary--rail .quota-toolbar-summary__ring,
 :root[data-state-motion="stepped"] .quota-toolbar-summary--rail .quota-toolbar-summary__ring.is-dragging {
   transition: none;
