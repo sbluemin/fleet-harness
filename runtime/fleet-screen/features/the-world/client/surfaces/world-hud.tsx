@@ -346,6 +346,9 @@ export const WorldHud = memo(function WorldHud({
   const effectiveAttentionCount = attentionItemsCount !== undefined
     ? Math.max(0, attentionItemsCount)
     : Math.max(0, (urgentQuestCount ?? snapshot.attentionCount) - effectiveApprovalsCount);
+  const attentionCountLabel = effectiveAttentionCount === 1
+    ? t("theWorld.hud.attentionCountOne")
+    : t("theWorld.hud.attentionCount", { count: effectiveAttentionCount });
   const effectiveStandupBadgeCount = standupAgendaCount !== undefined
     ? Math.max(0, standupAgendaCount)
     : effectiveAttentionCount;
@@ -550,8 +553,8 @@ export const WorldHud = memo(function WorldHud({
                   type="button"
                   className="the-world-btn is-attention"
                   data-hud-entry="attention"
-                  aria-label={t("theWorld.hud.attentionBadgeAria", { count: effectiveAttentionCount })}
-                  title={t("theWorld.hud.attentionBadgeTitle", { count: effectiveAttentionCount })}
+                  aria-label={t("theWorld.hud.attentionBadgeAria", { count: attentionCountLabel })}
+                  title={t("theWorld.hud.attentionBadgeTitle", { count: attentionCountLabel })}
                   onClick={(e) => {
                     blurIfPointerClick(e);
                     if (!guardDrawerDraftBeforeSwitch()) return;
@@ -568,7 +571,7 @@ export const WorldHud = memo(function WorldHud({
                       ? t("theWorld.hud.attentionActor", { name: attentionActor.name })
                       : t("theWorld.hud.attentionBadge")}
                   </span>
-                  <span className="the-world-hud-badge">{effectiveAttentionCount}</span>
+                  <span className="the-world-hud-badge">{attentionCountLabel}</span>
                 </button>
               ) : null}
 

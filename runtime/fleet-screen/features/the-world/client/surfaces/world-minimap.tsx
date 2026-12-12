@@ -1,6 +1,6 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
-import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { IdentityTone } from "@fleet-console/protocol/features/workspace/shared/identity-tones";
 import { isCommodoreActivelyWorking } from "../../shared/commodore-status-projection.js";
@@ -802,6 +802,38 @@ export const WorldMinimap = memo(
       return { approvalCount: appr, attentionCount: attn, workingCount: work, matchedVillageIds: matched };
     }, [mappedVillages, statusFilter, selectedSharedTheater, selectedSharedVillageIds]);
 
+    const labelMaskId = useId();
+    const pickerCutoutRef = useRef<SVGRectElement>(null);
+    const pickerVisible = visible && expanded && sharedPickerOpen && sharedTheaterOptions.length > 0;
+    useLayoutEffect(() => {
+      if (!pickerVisible) return;
+      const picker = sharedPickerPopoverRef.current;
+      const cutout = pickerCutoutRef.current;
+      const svg = cutout?.ownerSVGElement;
+      if (!picker || !cutout || !svg) return;
+
+      // 검색 결과로 목록 높이가 바뀌어도 실제로 가려진 이름표 영역만 약하게 표시한다.
+      const syncCutout = () => {
+        const matrix = svg.getScreenCTM();
+        if (!matrix) return;
+        const bounds = picker.getBoundingClientRect();
+        const inverse = matrix.inverse();
+        const start = new DOMPoint(bounds.left, bounds.top).matrixTransform(inverse);
+        const end = new DOMPoint(bounds.right, bounds.bottom).matrixTransform(inverse);
+        cutout.x.baseVal.value = start.x;
+        cutout.y.baseVal.value = start.y;
+        cutout.width.baseVal.value = end.x - start.x;
+        cutout.height.baseVal.value = end.y - start.y;
+      };
+      const observer = new ResizeObserver(syncCutout);
+      observer.observe(picker);
+      observer.observe(svg);
+      return () => observer.disconnect();
+    }, [pickerVisible]);
+
+    const attentionCountLabel = attentionCount === 1
+      ? t("theWorld.minimap.filterAttentionCountOne")
+      : t("theWorld.minimap.filterAttentionCount", { count: attentionCount });
     const hasActiveFilter = expanded && (statusFilter !== "all" || selectedSharedTheater !== null);
 
     const filteredSharedTheaterOptions = useMemo(() => {
@@ -956,6 +988,12 @@ export const WorldMinimap = memo(
           <clipPath id={clipId}>
             <circle cx={metrics.center} cy={metrics.center} r={metrics.drawRadius + (expanded ? 22 : 4)} />
           </clipPath>
+          {pickerVisible ? (
+            <mask id={labelMaskId} maskUnits="userSpaceOnUse" x="0" y="0" width={metrics.svgSize} height={metrics.svgSize}>
+              <rect width={metrics.svgSize} height={metrics.svgSize} fill="white" />
+              <rect ref={pickerCutoutRef} className="the-world-minimap-picker-cutout" fill="black" fillOpacity={0} />
+            </mask>
+          ) : null}
         </defs>
 
         {/* 외곽 브라스 나침반 이중 베젤 & 방위 미세 눈금 */}
@@ -1296,7 +1334,7 @@ export const WorldMinimap = memo(
 
         {/* 확장 전술 지도: 외곽 축 1/2/3링 표식 & 비겹침 마을 이름표 레이어(원형 클립 밖에서 여유 배치) */}
         {expanded ? (
-          <g className="the-world-minimap-labels" pointerEvents="none">
+          <g pointerEvents="none">
             {ringLabelCoords.map((tag) => (
               <text
                 key={`ring-tag-${tag.index}`}
@@ -1308,6 +1346,10 @@ export const WorldMinimap = memo(
                 {t("theWorld.minimap.ringLabel", { n: tag.index })}
               </text>
             ))}
+          </g>
+        ) : null}
+        {expanded ? (
+          <g className="the-world-minimap-labels" pointerEvents="none" mask={pickerVisible ? `url(#${labelMaskId})` : undefined}>
             {mappedVillages.map(({ village: v, mx, my, hasPendingApproval, isAttention }) => {
               const pos = expandedLabels.get(v.id);
               if (!pos) return null;
@@ -1421,6 +1463,7 @@ export const WorldMinimap = memo(
                     key={item.id}
                     type="button"
                     className={`the-world-minimap-filter-btn${active ? " is-active" : ""}${isApprovalBtn ? " is-approval" : ""}${isApprovalBtn && item.count > 0 ? " has-approval" : ""}${item.id === "attention" && item.count > 0 ? " has-attention" : ""}`}
+                    aria-label={item.id === "attention" ? t("theWorld.minimap.filterAttentionAria", { count: attentionCountLabel }) : undefined}
                     aria-pressed={active}
                     data-filter-id={item.id}
                     onClick={() => setStatusFilter(item.id)}
@@ -1429,7 +1472,9 @@ export const WorldMinimap = memo(
                       <span className="the-world-minimap-filter-approval-dot" aria-hidden="true" />
                     ) : null}
                     <span>{item.label}</span>
-                    <span className="the-world-minimap-filter-count">{item.count}</span>
+                    <span className="the-world-minimap-filter-count">
+                      {item.id === "attention" ? attentionCountLabel : item.count}
+                    </span>
                   </button>
                 );
               })}
