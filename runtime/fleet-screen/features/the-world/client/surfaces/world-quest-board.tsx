@@ -49,6 +49,7 @@ function matchesSearchTokens(fields: readonly (string | null | undefined)[], tok
 interface QuestBoardSelectProps {
   readonly value: string;
   readonly options: readonly SelectOption[];
+  readonly triggerLabel?: string | undefined;
   readonly ariaLabel: string;
   readonly testId: string;
   readonly optionTestIdPrefix: string;
@@ -58,6 +59,7 @@ interface QuestBoardSelectProps {
 function QuestBoardSelect({
   value,
   options,
+  triggerLabel,
   ariaLabel,
   testId,
   optionTestIdPrefix,
@@ -69,7 +71,7 @@ function QuestBoardSelect({
     compact: true,
     onChange,
   });
-  const currentLabel = options.find((opt) => opt.value === value)?.label ?? "";
+  const currentLabel = triggerLabel ?? options.find((opt) => opt.value === value)?.label ?? "";
   return (
     <div {...select.rootProps} className={`${select.rootProps.className} fc-select--compact the-world-qb-select-wrap`.trim()}>
       <button
@@ -393,6 +395,10 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
     [data.reviewMissions, effectiveUrgentCommodoreId, urgentSearchTokens],
   );
   const scopedUrgentTotal = scopedApprovalsCount + scopedAsksCount + scopedReviewMissions.length;
+  const isDefaultUrgentView =
+    urgentTypeFilter === "all"
+    && effectiveUrgentCommodoreId === null
+    && urgentSearchTokens.length === 0;
 
   const urgentTypeOptions: readonly SelectOption[] = useMemo(
     () => [
@@ -726,6 +732,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                   <QuestBoardSelect
                     value={urgentTypeFilter}
                     options={urgentTypeOptions}
+                    triggerLabel={isDefaultUrgentView ? t("theWorld.questBoard.urgentFilterAll") : undefined}
                     ariaLabel={t("theWorld.questBoard.urgentFilterTypeAria")}
                     testId="world-quest-filter-type"
                     optionTestIdPrefix="world-quest-filter-type"
@@ -739,6 +746,7 @@ export const WorldQuestBoardModal = memo(function WorldQuestBoardModal({
                     <QuestBoardSelect
                       value={effectiveUrgentCommodoreId ?? "all"}
                       options={urgentCommodoreOptions}
+                      triggerLabel={isDefaultUrgentView ? t("theWorld.questBoard.urgentFilterAllCommodores") : undefined}
                       ariaLabel={t("theWorld.questBoard.urgentFilterCommodoreAria")}
                       testId="world-quest-filter-commodore"
                       optionTestIdPrefix="world-quest-filter-commodore"

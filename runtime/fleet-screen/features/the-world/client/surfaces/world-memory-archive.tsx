@@ -642,6 +642,7 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
     selectedCommodoreId !== "all"
       ? commodoreById.get(selectedCommodoreId) ?? null
       : null;
+  const isSingleCommodoreFiltered = toolbarConsolidateTarget !== null;
 
   const feedbackView = consolidateFeedback
     ? resolveFeedbackPresentation(consolidateFeedback, t)
@@ -1028,8 +1029,8 @@ export const WorldMemoryArchiveContent = memo(function WorldMemoryArchiveContent
                 item.commodoreTone,
                 item.entry,
                 {
-                  showCommodoreChip: true,
-                  showConsolidateAction: true,
+                  showCommodoreChip: !isSingleCommodoreFiltered,
+                  showConsolidateAction: !isSingleCommodoreFiltered,
                   allowAvatar: idx < MEMORY_CARD_AVATAR_CAP,
                 },
               ),
