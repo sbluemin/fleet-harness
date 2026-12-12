@@ -322,35 +322,36 @@ export function CommodoreObjectivePanel({
   const paintProgress = useCallback((progress: number, active: boolean) => {
     const { isDrawerViewport: drawer, settledSplitWidth: splitWidth } = latestLayoutRef.current;
     const opacity = objectivePanelOpacity(progress);
+    const holdClosed = !active && progress <= 0;
     if (drawer) {
       const columnEl = drawerColumnRef.current;
       const scrimEl = scrimRef.current;
       if (columnEl) {
-        columnEl.classList.toggle("is-animating", active);
-        if (active) {
+        columnEl.classList.toggle("is-animating", active || holdClosed);
+        if (active || holdClosed) {
           const drawerWidth = columnEl.offsetWidth;
           columnEl.style.transform = drawerWidth > 0
             ? `translate3d(${(1 - progress) * drawerWidth}px, 0, 0)`
             : `translate3d(${(1 - progress) * 100}%, 0, 0)`;
-          columnEl.style.opacity = String(opacity);
+          columnEl.style.opacity = holdClosed ? "0" : String(opacity);
         } else {
           columnEl.style.transform = "";
           columnEl.style.opacity = "";
         }
       }
       if (scrimEl) {
-        scrimEl.classList.toggle("is-animating", active);
-        scrimEl.style.opacity = active ? String(progress) : "";
+        scrimEl.classList.toggle("is-animating", active || holdClosed);
+        scrimEl.style.opacity = active ? String(progress) : (holdClosed ? "0" : "");
       }
     } else {
       const splitEl = splitRef.current;
       const trackEl = trackRef.current;
       if (splitEl) {
-        splitEl.classList.toggle("is-animating", active);
-        splitEl.style.width = active ? `${progress * splitWidth}px` : "";
+        splitEl.classList.toggle("is-animating", active || holdClosed);
+        splitEl.style.width = active ? `${progress * splitWidth}px` : (holdClosed ? "0px" : "");
       }
       if (trackEl) {
-        trackEl.style.opacity = active ? String(opacity) : "";
+        trackEl.style.opacity = active ? String(opacity) : (holdClosed ? "0" : "");
       }
     }
     const sync = springRef.current.sidebarSync;
@@ -879,12 +880,15 @@ export function CommodoreObjectivePanel({
         : t("commodore.panel.filterWaiting")
   );
 
-  const drawerStyle: CSSProperties | undefined = isDrawerViewport && renderAnimating
+  const holdClosedRender = closing && !renderAnimating && renderP <= 0;
+  const lockMotionRender = renderAnimating || holdClosedRender;
+
+  const drawerStyle: CSSProperties | undefined = isDrawerViewport && lockMotionRender
     ? {
       transform: drawerColumnRef.current && drawerColumnRef.current.offsetWidth > 0
         ? `translate3d(${(1 - renderP) * drawerColumnRef.current.offsetWidth}px, 0, 0)`
         : `translate3d(${(1 - renderP) * 100}%, 0, 0)`,
-      opacity: objectivePanelOpacity(renderP),
+      opacity: holdClosedRender ? 0 : objectivePanelOpacity(renderP),
     }
     : undefined;
   const columnStyle: CSSProperties | undefined = isDrawerViewport
@@ -894,7 +898,7 @@ export function CommodoreObjectivePanel({
   const panelElement = (
     <div
       ref={isDrawerViewport ? drawerColumnRef : undefined}
-      className={`commodore-objective-panel-column${isDrawerViewport ? " is-drawer" : ""}${isDrawerViewport && renderAnimating ? " is-animating" : ""}`}
+      className={`commodore-objective-panel-column${isDrawerViewport ? " is-drawer" : ""}${isDrawerViewport && lockMotionRender ? " is-animating" : ""}`}
       style={columnStyle}
       data-objective-panel-column=""
       data-drawer={isDrawerViewport ? "true" : undefined}
@@ -1050,14 +1054,22 @@ export function CommodoreObjectivePanel({
 
   const splitStyle: CSSProperties | undefined = renderAnimating
     ? { width: `${renderP * settledSplitWidth}px` }
-    : undefined;
+    : holdClosedRender
+      ? { width: "0px" }
+      : undefined;
   const trackStyle: CSSProperties = {
     width: `${settledSplitWidth}px`,
-    ...(renderAnimating ? { opacity: objectivePanelOpacity(renderP) } : {}),
+    ...(renderAnimating
+      ? { opacity: objectivePanelOpacity(renderP) }
+      : holdClosedRender
+        ? { opacity: 0 }
+        : {}),
   };
   const scrimStyle: CSSProperties | undefined = renderAnimating
     ? { opacity: renderP }
-    : undefined;
+    : holdClosedRender
+      ? { opacity: 0 }
+      : undefined;
 
   return (
     <OpenUIPluginBoundary port={openUIOpen} language={language}>
@@ -1066,7 +1078,7 @@ export function CommodoreObjectivePanel({
           <>
             <div
               ref={scrimRef}
-              className={`commodore-objective-panel-scrim${renderAnimating ? " is-animating" : ""}`}
+              className={`commodore-objective-panel-scrim${lockMotionRender ? " is-animating" : ""}`}
               style={scrimStyle}
               data-closing={closing ? "true" : undefined}
               aria-hidden="true"
@@ -1078,7 +1090,7 @@ export function CommodoreObjectivePanel({
         ) : (
           <div
             ref={splitRef}
-            className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}${renderAnimating ? " is-animating" : ""}`}
+            className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}${lockMotionRender ? " is-animating" : ""}`}
             style={splitStyle}
             data-objective-panel-split=""
             data-closing={closing ? "true" : undefined}
