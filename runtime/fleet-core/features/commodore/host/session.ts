@@ -499,9 +499,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       const note = [
         ...(input.replacementSummary ? [replacementNote(input.replacementSummary)] : []),
         wakeNote(new Date(now()), input.sentences ?? input.reasons),
-        ...(reportLine ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
         ...(input.openUIFeedback ? [input.openUIFeedback] : []),
         ...(input.board ? [input.board] : []),
+        ...(reportLine ? ["This turn only: start each report with a line [[report:id1,id2]] naming only reported objectives."] : []),
         memoryNote(input.quietText ? "" : readMemoryIndex(), { omit: !!input.quietText }),
         `Current added Theaters: ${JSON.stringify(options.theaters?.().map(({ theaterId, label, root }) => ({ theaterId, label, ...(root ? { root } : { available: false }) })) ?? [])}`,
         aliasNote(options.store.read(options.commodoreId)?.alias),
