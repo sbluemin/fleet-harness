@@ -15,7 +15,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { loadBoard, objectivesApi, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
-import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
+import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold, type PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useClusterIndex } from "../objective-clusters.js";
@@ -39,6 +39,11 @@ export interface CommandBoardPreset {
   readonly promptKey: CoreMessageKey;
 }
 
+/** 사람 차례(personHold) 판단 대상에 대응하는 i18n 라벨 키를 반환한다. */
+export function decisionLabelKey(target: PersonHoldTarget) {
+  return `commandBoard.decision.${target}` as const;
+}
+
 /** 컬럼별 의도 프리셋 — 구상·개시 같은 내부 절차 대신 결과·의도만 전달하면 사령관이 자율 수행한다. */
 export const COMMAND_BOARD_PRESETS: Readonly<Record<CommandBoardColumnId, readonly CommandBoardPreset[]>> = {
   fresh: [
@@ -60,6 +65,19 @@ export const COMMAND_BOARD_PRESETS: Readonly<Record<CommandBoardColumnId, readon
     { id: "archive", labelKey: "commandBoard.preset.done.archive", promptKey: "commandBoard.preset.done.archivePrompt" },
   ],
 };
+
+/** 카드 상태에 맞는 프리셋 목록을 돌려준다. 검토 대기 중 사람 차례(personHold)가 있으면 완료 프리셋을 대상별 판단 프리셋으로 치환한다. */
+export function commandBoardPresets(item: CommandBoardCardItem) {
+  const base = COMMAND_BOARD_PRESETS[item.column];
+  const decisions =
+    item.column === "review"
+      ? item.personHolds.map(({ target }) => ({ id: `decision-${target}`, target, labelKey: decisionLabelKey(target) } as const))
+      : [];
+  if (decisions.length === 0) return base as readonly (CommandBoardPreset | (typeof decisions)[number])[];
+  return base.flatMap<CommandBoardPreset | (typeof decisions)[number]>((preset) =>
+    preset.id === "complete" ? decisions : [preset],
+  );
+}
 
 /** 프리셋 문구가 `": "`로 끝나면 사용자가 내용을 덧붙여야 하는 추가 입력형, 아니면 그대로 보내도 되는 완결형이다. */
 export function isCommandBoardPresetComplete(prompt: string): boolean {
@@ -572,10 +590,10 @@ export function useCommandBoardCounts(): CommandBoardCounts {
 }
 
 /** 단일 목표를 @참조로 붙여 소유 사령관에게 지시를 전송한다. */
-export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, rawText: string): Promise<void> {
+export async function dispatchObjectivePrompt(commodoreId: string, objectiveId: string, rawText: string) {
   const clean = rawText.split(CONVERSATION_REFERENCE_MARK).join("").trim();
   if (!clean) throw new Error("empty_prompt");
-  await messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined, [objectiveId]);
+  return messageCommodore(commodoreId, `${CONVERSATION_REFERENCE_MARK} ${clean}`, undefined, [objectiveId]);
 }
 
 /** 완료 목표 여러 건을 사령관별로 묶어 참조 상한(MAX_COMMODORE_REFERENCES) 단위로 정리 지시를 전송한다. */

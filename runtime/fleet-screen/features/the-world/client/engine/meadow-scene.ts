@@ -68,7 +68,15 @@ import {
 } from "./facility-geometry.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
-import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
+import {
+  applyPainterlyClothShader,
+  buildStarShellGeometry,
+  createFlagClothGeometry,
+  paintAquaticGeometry,
+  paintIceHole,
+  paintWaterRipple,
+  sculptAquaticFauna,
+} from "./world-prop-geometry.js";
 import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
 import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "./trophy-monument-ornament.js";
 import {
@@ -105,6 +113,7 @@ import {
 import {
   createWorldAssetRegistry,
   type InstancedSlotTransform,
+  type WorldModelInstance,
   type WorldModelSlot,
 } from "./world-asset-registry.js";
 import { createWorldNavGrid, type WorldNavGrid } from "./world-nav-grid.js";
@@ -513,6 +522,18 @@ function hash2(x: number, z: number): number {
   return s - Math.floor(s);
 }
 
+// 멀리서 풀잎이 작아져도 군락의 밝은 면과 그늘이 같은 자리에 남도록 지면과 포기가 공유한다.
+function meadowSunPatch(x: number, z: number): number {
+  const drift = Math.cos(z * 0.10) * 1.6;
+  const sweep = Math.sin(x * 0.12 + drift);
+  const fringe = Math.sin(x * 0.36 - z * 0.17 + drift * 2.4);
+  return smoothstep(-0.85, 0.92, sweep * 0.72 + fringe * 0.38);
+}
+
+function roadRibbonHalfWidth(width: number): number {
+  return Math.max(1.52, width * 1.16);
+}
+
 function isInBrookChannel(x: number, z: number, margin = 0): boolean {
   if (Math.abs(x) >= BROOK_SPAN_HALF_X + 1.5) return false;
   const bp = brookProfile(x);
@@ -651,11 +672,13 @@ mat3 twNormalMat3(mat3 m) {
             float upMask = smoothstep(${opts.normalMin.toFixed(2)}, ${opts.normalMax.toFixed(2)}, vStoneSnowNormalY);
             float driftA = sin(vStoneSnowPos.x * 0.28 + cos(vStoneSnowPos.z * 0.24) * 1.5) * 0.5 + 0.5;
             float driftB = cos(vStoneSnowPos.x * 0.92 - vStoneSnowPos.z * 0.84) * 0.5 + 0.5;
-            float drift = clamp(driftA * 0.65 + driftB * 0.35, 0.0, 1.0);
             float sLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            float crevice = 1.0 - smoothstep(0.42, 0.74, sLuma);
-            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.72 + 0.28 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.72);
-            vec3 frostCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.68, 0.78, 0.91), uNight);
+            // 돌의 기존 명암을 따라 틈새에 눈이 먼저 고이고, 얇은 경계는 푸르게 그늘진다.
+            float crevice = 1.0 - smoothstep(0.12, 0.52, sLuma);
+            float drift = smoothstep(0.26, 0.74, driftA * 0.56 + driftB * 0.34 + crevice * 0.10);
+            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.64 + 0.68 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.84);
+            vec3 frostCol = mix(vec3(0.94, 0.97, 1.0), vec3(0.71, 0.82, 0.97), uNight);
+            frostCol *= mix(vec3(0.68, 0.81, 0.96), vec3(1.0), drift);
             vec3 coolStone = mix(diffuseColor.rgb, vec3(sLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.80, 0.88, 0.98), uNight), uSnow * upMask * 0.32);
             diffuseColor.rgb = mix(coolStone, frostCol, frostWeight);
           }
@@ -729,6 +752,13 @@ mat3 twNormalMat3(mat3 m) {
     vertexShader: FOUNTAIN_WATER_VERTEX,
     fragmentShader: FOUNTAIN_WATER_FRAGMENT,
   }));
+
+  // 우물 본체와 분리된 Water 원판에만 분수와 같은 수면을 입힌다. 원본 템플릿은 유지한다.
+  function bindWellWater({ root }: WorldModelInstance): void {
+    root.traverse((child) => {
+      if (child instanceof Mesh && child.material.name === "Water") child.material = matWaterTile;
+    });
+  }
 
   // 지붕 8색·나뭇잎 7색·깃발/꽃 색상을 instanceColor로 1 draw call 배칭하기 위한 백색 베이스 머티리얼
   const matRoofBase = ownMat(new MeshStandardMaterial({
@@ -1535,8 +1565,9 @@ mat3 twNormalMat3(mat3 m) {
     roughness: 0.90,
     metalness: 0.02,
   });
-  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v5";
+  terrainMat.customProgramCacheKey = () => "the-world-terrain-atmo-v6";
   terrainMat.onBeforeCompile = (shader) => {
+    shader.uniforms["uPlazaStone"] = { value: textures.villageFlagstoneMap };
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uSunset"] = meadowSunsetUniform;
@@ -1551,11 +1582,22 @@ mat3 twNormalMat3(mat3 m) {
         vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
         `,
       );
-    shader.fragmentShader = `uniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.fragmentShader
+    shader.fragmentShader = `uniform sampler2D uPlazaStone;\nuniform float uNight;\nuniform float uSnow;\nuniform float uSunset;\nuniform vec3 uAtmoColor;\nuniform vec3 uAtmoHighColor;\nvarying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n` + shader.fragmentShader
       .replace(
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
+        // 중앙 광장은 별도 바닥 메시 없이 마을 판석을 재사용하고 디딤돌 링에서 흙길로 이어진다.
+        vec2 plazaXZ = vTerrainWorldPos.xz - vec2(0.0, -1.6);
+        float plazaR2 = dot(plazaXZ, plazaXZ);
+        vec2 plazaUV = plazaXZ * 0.20;
+        vec2 plazaDx = dFdx(plazaUV);
+        vec2 plazaDy = dFdy(plazaUV);
+        if (plazaR2 < 5.2 * 5.2) {
+          vec3 paving = textureGrad(uPlazaStone, plazaUV, plazaDx, plazaDy).rgb;
+          float pavingWeight = 1.0 - smoothstep(3.8 * 3.8, 5.2 * 5.2, plazaR2);
+          diffuseColor.rgb *= mix(vec3(1.0), paving * 1.6, pavingWeight);
+        }
         // 176m 외곽 언덕: 고도별 3단 능선 음영·주름 변주를 더해 단색 원뿔 벽 느낌을 완화
         float outerDistColor = length(vTerrainWorldPos.xz);
         float hillMask = smoothstep(166.0, 208.0, outerDistColor);
@@ -1581,22 +1623,29 @@ mat3 twNormalMat3(mat3 m) {
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
-          float sDrift1 = sin(vTerrainWorldPos.x * 0.11 + cos(vTerrainWorldPos.z * 0.095) * 1.6) * 0.5 + 0.5;
-          float sDrift2 = cos((vTerrainWorldPos.x * 0.24 - vTerrainWorldPos.z * 0.19) + sin(vTerrainWorldPos.x * 0.07)) * 0.5 + 0.5;
-          float sMicro = sin(vTerrainWorldPos.x * 0.92 + vTerrainWorldPos.z * 0.78) * 0.5 + 0.5;
-          float snowPatch = clamp(sDrift1 * 0.54 + sDrift2 * 0.32 + sMicro * 0.14, 0.0, 1.0);
+          float sDrift1 = sin(vTerrainWorldPos.x * 0.19 + cos(vTerrainWorldPos.z * 0.37) * 1.6 - 1.2) * 0.5 + 0.5;
+          float sDrift2 = cos(vTerrainWorldPos.x * 0.69 - vTerrainWorldPos.z * 0.54 + sin(vTerrainWorldPos.x * 0.53) * 1.6 + 0.7) * 0.5 + 0.5;
+          // 지면에서 이미 읽은 붓결을 눈 입자로 재사용한다. 밉맵이 원경의 잔결을 자연스럽게 거른다.
+          float grain = 0.0;
+          #ifdef USE_MAP
+            grain = clamp((sampledDiffuseColor.g - 0.83) * 4.0, -0.5, 0.5);
+          #endif
+          float sMicro = sin(vTerrainWorldPos.x * 1.48 + vTerrainWorldPos.z * 0.82 + sDrift2 * 3.0 + sDrift1 * 4.0) * 0.5 + 0.5;
+          float snowPatch = smoothstep(0.23, 0.77, sDrift1 * 0.38 + sDrift2 * 0.36 + sMicro * 0.26 + grain * 0.14);
           float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
           // 광장 돌바닥·시냇물 수변 경계까지 포근한 겨울 눈이 이어지도록 커버리지 확장 (uSnow=0 완전 불변)
           float plazaSoft = smoothstep(1.8, 5.0, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
           float bankMask = smoothstep(-0.10, 0.14, vTerrainWorldPos.y + (sMicro - 0.5) * 0.09);
           float dampEdge = smoothstep(-0.14, 0.06, vTerrainWorldPos.y) * (1.0 - smoothstep(0.05, 0.24, vTerrainWorldPos.y));
           diffuseColor.rgb *= mix(1.0, 0.92 + sMicro * 0.06, dampEdge * 0.35);
-          float snowCovDay = clamp((mix(0.68, 0.90, snowPatch) + elevBoost) * mix(0.78, 1.0, plazaSoft) * bankMask, 0.0, 0.93);
-          float snowCovNight = clamp((mix(0.62, 0.88, snowPatch) + elevBoost) * mix(0.76, 1.0, plazaSoft) * bankMask, 0.0, 0.90);
-          float snowCov = mix(snowCovDay, snowCovNight, uNight);
-          vec3 snowGroundDay = mix(vec3(0.88, 0.93, 0.97), vec3(0.95, 0.98, 1.00), snowPatch);
-          vec3 snowGroundNight = mix(vec3(0.58, 0.68, 0.82), vec3(0.74, 0.83, 0.94), snowPatch);
-          vec3 snowTint = mix(snowGroundDay, snowGroundNight, uNight);
+          float snowCov = min(0.96, (mix(0.74, 0.94, snowPatch) + elevBoost) * mix(0.78, 1.0, plazaSoft) * bankMask);
+          // 바람에 말린 눈턱은 푸른 골과 밝은 마루가 짝을 이루고, 노을 때만 윗면에 살구색이 번진다.
+          float lip = smoothstep(0.39, 0.58, snowPatch);
+          float hollow = smoothstep(0.12, 0.39, snowPatch) * (1.0 - lip);
+          vec3 powder = mix(vec3(0.99, 0.99, 1.0), vec3(0.79, 0.88, 1.0), uNight);
+          powder *= mix(vec3(1.0), vec3(1.0, 0.91, 0.86), uSunset);
+          vec3 snowTint = mix(vec3(0.65, 0.78, 0.94), powder, 0.27 * snowPatch + 0.73 * lip);
+          snowTint *= 1.0 + grain * 0.24 - hollow * 0.085;
           // 짙은 여름 초록의 과채도를 먼저 가라앉힌 뒤 달빛·주간 설경 베일을 합성 (야간 청녹 침강 해소)
           float tLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 cooledBase = mix(
@@ -1719,6 +1768,7 @@ mat3 twNormalMat3(mat3 m) {
       uNight: { value: 0 },
       uSnow: meadowSnowUniform,
       uSunDir: { value: new Vector3(0.5, 0.85, 0.4) },
+      uRoadGravel: { value: textures.villageGravelBump },
     },
     vertexShader: ROAD_RIBBON_VERTEX,
     fragmentShader: ROAD_RIBBON_FRAGMENT,
@@ -2596,7 +2646,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondJellyBellGeo = markSharedGeometry(new SphereGeometry(0.125, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58));
   const pondJellyTendrilGeo = markSharedGeometry(new CylinderGeometry(0.01, 0.005, 0.22, 5));
   pondJellyTendrilGeo.translate(0, -0.11, 0);
-  const pondShellGeo = markSharedGeometry(new CylinderGeometry(0.13, 0.05, 0.048, 7));
+  const pondShellGeo = markSharedGeometry(buildStarShellGeometry(0.13, 0.048));
+  sculptAquaticFauna(pondFishBodyGeo, "fish");
+  sculptAquaticFauna(pondJellyBellGeo, "jelly");
+  paintAquaticGeometry(pondFishTailGeo, 0xf79c79, 0xfffbe1, (p) => p.y > 0 ? 1 : 0);
+  paintAquaticGeometry(pondJellyTendrilGeo, 0x9584ea, 0xfffaff, (p) => -p.y / 0.22);
   const pondBottleGeo = markSharedGeometry(turnedProfile(8, [
     [0, -0.11], [0.064, -0.11], [0.072, -0.085], [0.067, 0.044], [0.035, 0.081],
     [0.034, 0.098], [0.043, 0.105], [0.04, 0.119], [0.027, 0.119],
@@ -2604,6 +2658,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondBottleCorkGeo = markSharedGeometry(new CylinderGeometry(0.032, 0.028, 0.055, 6));
   const pondRippleGeo = markSharedGeometry(new RingGeometry(0.16, 0.24, 24));
   pondRippleGeo.rotateX(-Math.PI * 0.5);
+  paintWaterRipple(pondRippleGeo);
 
   const POND_SPECIES_VISUALS: Readonly<Record<string, { readonly kind: "fish" | "jelly" | "shell" | "bottle"; readonly hex: number; readonly finHex: number; readonly scale: number }>> = {
     meadow_minnow: { kind: "fish", hex: 0x38bdf8, finHex: 0xe0f2fe, scale: 0.92 },
@@ -2635,7 +2690,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   const pondJellyMat = ownMat(new MeshStandardMaterial({
-    color: 0xd8b4fe,
+    vertexColors: true,
+    color: 0xefdafe,
     emissive: 0x9333ea,
     emissiveIntensity: 0.72,
     roughness: 0.22,
@@ -2644,7 +2700,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     side: DoubleSide,
   }));
   const pondShellMat = ownMat(new MeshStandardMaterial({
-    color: 0xfcd34d,
+    vertexColors: true,
+    color: 0xffdf85,
     emissive: 0xd97706,
     emissiveIntensity: 0.42,
     roughness: 0.28,
@@ -2659,14 +2716,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     opacity: 0.72,
   }));
   const pondCorkMat = ownMat(new MeshStandardMaterial({ color: 0xb47843, roughness: 0.84 }));
-  const pondRippleMat = ownMat(new MeshBasicMaterial({
-    color: 0xe0f2fe,
-    transparent: true,
-    opacity: 0.42,
-    side: DoubleSide,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  }));
 
   const pondSlots: PondFishSlot[] = [];
   for (let i = 0; i < MAX_POND_FISH; i += 1) {
@@ -2674,6 +2723,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     slotRoot.visible = false;
 
     const fishMat = ownMat(new MeshStandardMaterial({
+      vertexColors: true,
       color: 0x38bdf8,
       emissive: 0x0c4a6e,
       emissiveIntensity: 0.34,
@@ -2681,6 +2731,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       metalness: 0.14,
     }));
     const finMat = ownMat(new MeshStandardMaterial({
+      vertexColors: true,
       color: 0xfef08a,
       emissive: 0x78350f,
       emissiveIntensity: 0.24,
@@ -2761,9 +2812,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     });
   }
 
-  const pondRippleMeshes: Mesh[] = [];
+  const pondRippleMeshes: Mesh<RingGeometry, MeshBasicMaterial>[] = [];
   for (let i = 0; i < 2; i += 1) {
-    const rm = new Mesh(pondRippleGeo, pondRippleMat);
+    // 두 파문의 위상이 반 주기씩 달라 각자 번질 때 서서히 사라지도록 한다.
+    const rm = new Mesh(pondRippleGeo, ownMat(new MeshBasicMaterial({
+      color: 0xc6edff,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    })));
     rm.renderOrder = 5;
     pondFishGroup.add(rm);
     pondRippleMeshes.push(rm);
@@ -2780,12 +2840,36 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   duckBeakGeo.rotateX(Math.PI * 0.5);
   const duckWingGeo = markSharedGeometry(new SphereGeometry(0.11, 8, 6));
   const duckEyeGeo = markSharedGeometry(new SphereGeometry(0.022, 6, 5));
-  const matDuckWhite = ownMat(new MeshStandardMaterial({ color: 0xfffef8, roughness: 0.55 }));
-  const matDucklingYellow = ownMat(new MeshStandardMaterial({ color: 0xfde047, roughness: 0.52 }));
-  const matDuckBeak = ownMat(new MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 }));
-  const matDuckEye = ownMat(new MeshBasicMaterial({ color: 0x0f172a }));
+  // 등에서 꼬리로 갈수록 가늘게 솟는 깃털과 볼록한 뺨, 납작한 부리.
+  paintAquaticGeometry(duckBodyGeo, 0x9cb7cd, 0xfff9e8, (p, ny) => {
+    const tail = 1 - smoothstep(-0.18, -0.02, p.z);
+    p.x *= 1 - 0.26 * tail;
+    p.y += 0.055 * tail;
+    return smoothstep(-0.85, 0.42, ny);
+  });
+  paintAquaticGeometry(duckWingGeo, 0xa2bada, 0xfff3d8, (p, ny) => {
+    const tip = 1 - smoothstep(-0.11, 0.01, p.z);
+    p.y = p.y * (1 - tip * 0.45) + tip * 0.037;
+    p.z -= tip * 0.022;
+    return smoothstep(-0.96, 0.7, ny);
+  });
+  paintAquaticGeometry(duckHeadGeo, 0xf1c7a5, 0xffffff, (p, ny) => {
+    p.x *= 1 + 0.12 * smoothstep(0, 0.6, -ny);
+    return smoothstep(-0.98, 0.16, ny);
+  });
+  paintAquaticGeometry(duckBeakGeo, 0xf7a473, 0xfff5d6, (p) => {
+    p.y *= 0.54;
+    p.x *= 1.26;
+    return smoothstep(-0.06, 0.05, p.z);
+  });
+  paintAquaticGeometry(duckEyeGeo, 0x142139, 0xe4fbff, (p, ny) => ny > 0.7 && p.x < 0 && p.z > 0.008 ? 1 : 0);
+  const matDuckWhite = ownMat(new MeshStandardMaterial({ vertexColors: true, color: 0xfffef8, roughness: 0.55 }));
+  const matDucklingYellow = ownMat(new MeshStandardMaterial({ vertexColors: true, color: 0xffe663, roughness: 0.52 }));
+  const matDuckBeak = ownMat(new MeshStandardMaterial({ vertexColors: true, color: 0xff9225, roughness: 0.45 }));
+  const matDuckEye = ownMat(new MeshBasicMaterial({ vertexColors: true }));
   const matDuckWake = ownMat(new MeshBasicMaterial({
     color: 0xe0f2fe,
+    vertexColors: true,
     transparent: true,
     opacity: 0.44,
     side: DoubleSide,
@@ -3173,54 +3257,47 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const MAX_FLOWERS = 5400;
   const MAX_FLOWERS_PER_CHUNK = 360;
   const MAX_FIREFLIES = 128;
-  const grassMaxHeightUniform = { value: 0.45 };
 
   function createGrassTuftGeometry(): BufferGeometry {
     const positions: number[] = [];
     const normals: number[] = [];
-    // 6가닥 2단 굴곡 지브리풍 풀잎 터프트 (터프트당 18삼각형 — 70삼각형 GLB 대비 삼각형 수 74% 절감, 자연스러운 바람 휨 유지)
-    const blades: readonly [number, number, number, number, number][] = [
-      [-0.14, 0.30, -0.07, 0.044, -0.35],
-      [-0.06, 0.40, 0.06, 0.046, 0.42],
-      [0.01, 0.45, -0.02, 0.048, -0.12],
-      [0.08, 0.38, 0.07, 0.046, 0.65],
-      [0.15, 0.29, -0.05, 0.042, -0.78],
-      [-0.02, 0.33, -0.11, 0.042, 1.15],
-    ];
-    for (const [tipX, tipY, tipZ, halfW, yaw] of blades) {
-      const baseX = tipX * 0.22;
-      const baseZ = tipZ * 0.22;
-      const midX = (baseX + tipX) * 0.46;
-      const midY = tipY * 0.54;
-      const midZ = (baseZ + tipZ) * 0.46;
-      const midHalfW = halfW * 0.56;
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const bxL = baseX - cosY * halfW;
-      const bzL = baseZ - sinY * halfW;
-      const bxR = baseX + cosY * halfW;
-      const bzR = baseZ + sinY * halfW;
-      const mxL = midX - cosY * midHalfW;
-      const mzL = midZ - sinY * midHalfW;
-      const mxR = midX + cosY * midHalfW;
-      const mzR = midZ + sinY * midHalfW;
-      // 하단 쿼드 (2 tris) + 상단 뾰족 끝 (1 tri) = 가닥당 3 tris
-      positions.push(
-        bxL, 0, bzL,
-        bxR, 0, bzR,
-        mxR, midY, mzR,
-        bxL, 0, bzL,
-        mxR, midY, mzR,
-        mxL, midY, mzL,
-        mxL, midY, mzL,
-        mxR, midY, mzR,
-        tipX, tipY, tipZ,
-      );
-      for (let k = 0; k < 9; k += 1) normals.push(0, 1, 0);
+    const bladeData: number[] = [];
+    const indices: number[] = [];
+    // 잎끝 x·높이·z, 반폭, 밑동 방향, 잎허리 비틀림. 바깥 잎은 낮게 젖히고 속잎은 길게 세운다.
+    const blades = [
+      [-0.24, 0.24, -0.08, 0.053, -0.62, 0.44],
+      [-0.11, 0.41, 0.15, 0.044, 0.76, -0.35],
+      [0.04, 0.50, -0.04, 0.047, -0.28, 0.52],
+      [0.16, 0.36, 0.13, 0.052, -1.08, -0.42],
+      [0.23, 0.21, -0.12, 0.057, 0.48, 0.38],
+      [-0.05, 0.32, -0.21, 0.040, 1.32, -0.56],
+    ] as const;
+    for (const [tipX, tipY, tipZ, halfW, yaw, twist] of blades) {
+      const first = positions.length / 3;
+      // 밑동과 허리의 양쪽 모서리가 법선을 달리 받아, 정면에서도 접힌 잎의 빛과 그늘이 갈린다.
+      for (const h of [0, 0.62]) {
+        const angle = yaw + (h === 0 ? 0 : twist);
+        const dx = Math.cos(angle);
+        const dz = Math.sin(angle);
+        const spread = h === 0 ? 0.23 : 0.49;
+        const width = h === 0 ? halfW : halfW * 0.68;
+        for (const side of [-1, 1]) {
+          positions.push(tipX * spread + side * dx * width, tipY * h, tipZ * spread + side * dz * width);
+          normals.push(side * dx * 0.32, 1, side * dz * 0.32);
+          bladeData.push(h, twist);
+        }
+      }
+      positions.push(tipX, tipY, tipZ);
+      normals.push(tipX, 1, tipZ);
+      bladeData.push(1, twist);
+      // 잎마다 정점 5개를 공유하며 기존 3삼각형을 유지한다.
+      indices.push(first, first + 1, first + 3, first, first + 3, first + 2, first + 2, first + 3, first + 4);
     }
     const geo = new BufferGeometry();
+    geo.setIndex(indices);
     geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
     geo.setAttribute("normal", new BufferAttribute(new Float32Array(normals), 3));
+    geo.setAttribute("aBlade", new BufferAttribute(new Float32Array(bladeData), 2));
     geo.computeBoundingSphere();
     return geo;
   }
@@ -3232,29 +3309,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     metalness: 0.0,
     side: DoubleSide,
   });
-  grassMat.customProgramCacheKey = () => "the-world-grass-v4";
+  grassMat.customProgramCacheKey = () => "the-world-grass-v5";
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms["uWindTime"] = windTimeUniform;
-    shader.uniforms["uGrassMaxH"] = grassMaxHeightUniform;
     shader.uniforms["uNight"] = meadowNightUniform;
     shader.uniforms["uSnow"] = meadowSnowUniform;
     shader.uniforms["uCustClearSeg"] = customizerClearSegUniform;
     shader.uniforms["uCustClearActive"] = customizerClearActiveUniform;
-    shader.vertexShader = `uniform float uWindTime;\nuniform float uGrassMaxH;\nuniform float uSnow;\nuniform vec4 uCustClearSeg;\nuniform float uCustClearActive;\nvarying float vBladeH;\nvarying float vGust;\n` + shader.vertexShader
-      .replace(
-        "#include <beginnormal_vertex>",
-        /* glsl */ `
-        #include <beginnormal_vertex>
-        // 지브리/야숨풍 잔디 쉐이딩: 3D V-fold 굴곡은 25% 남기고 나머지는 상향 법선으로 부드럽게 통합
-        objectNormal = normalize(mix(objectNormal, vec3(0.0, 1.0, 0.0), 0.75));
-        `,
-      )
-      .replace(
-        "#include <begin_vertex>",
+    shader.vertexShader = /* glsl */ `
+      attribute vec2 aBlade;
+      uniform float uWindTime;
+      uniform float uSnow;
+      uniform vec4 uCustClearSeg;
+      uniform float uCustClearActive;
+      varying float vBladeH;
+      varying float vGust;
+    ` + shader.vertexShader.replace(
+      "#include <begin_vertex>",
       /* glsl */ `
       #include <begin_vertex>
-      float bend = clamp(position.y / max(0.08, uGrassMaxH), 0.0, 1.0);
-      vBladeH = bend;
+      vBladeH = aBlade.x;
       vGust = 0.0;
       if (uSnow > 0.005) {
         // 눈에 눌려 차분히 가라앉은 설원 풀 포기 실루엣 (맑음·비 uSnow=0 완전 불변)
@@ -3266,13 +3340,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         float gustWave = sin(uWindTime * 1.15 - instPos.x * 0.085 - instPos.z * 0.065) * 0.5 + 0.5;
         float gust = smoothstep(0.28, 0.96, gustWave);
         vGust = gust;
-        float flutter = sin(uWindTime * 2.2 + instPos.x * 0.34 + instPos.z * 0.28) * 0.12
-                      + cos(uWindTime * 3.5 + instPos.x * 0.65) * 0.04;
-        float snowCalm = mix(1.0, 0.25, uSnow);
-        float sway = (flutter + gust * 0.16) * snowCalm;
-        transformed.x += sway * bend * bend;
-        transformed.z += (sway * 0.58 + gust * 0.06 * snowCalm) * bend * bend;
-        transformed.y -= gust * 0.045 * snowCalm * bend * bend;
+        // 포기마다 무작위로 회전한 로컬 축에 같은 월드 바람을 투영한다. 잎끝만 조금씩 뒤늦게 따라온다.
+        vec2 wind = vec2(0.8, 0.6);
+        vec2 localWind = normalize(vec2(dot(instanceMatrix[0].xz, wind), dot(instanceMatrix[2].xz, wind)));
+        float flutter = sin(uWindTime * 2.6 - dot(instPos.xz, wind) * 0.74 + aBlade.y - vBladeH * 0.65);
+        float sway = 0.06 + gust * 0.32 + flutter * 0.12;
+        float bend = position.y * vBladeH * mix(1.0, 0.25, uSnow);
+        transformed.xz += localWind * (sway * bend);
+        transformed.y -= 0.5 * sway * sway * bend;
         if (uCustClearActive > 0.005) {
           vec2 subjXZ = uCustClearSeg.xy;
           vec2 camXZ = uCustClearSeg.zw;
@@ -3293,7 +3368,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         "#include <color_fragment>",
         /* glsl */ `
         #include <color_fragment>
-        vec3 bladeGrad = mix(vec3(0.74, 0.84, 0.70), vec3(1.16, 1.20, 0.94), smoothstep(0.0, 1.0, vBladeH));
+        vec3 bladeGrad = mix(vec3(0.50, 0.69, 0.62), vec3(1.04, 1.08, 0.94), vBladeH);
+        bladeGrad += vec3(0.50, 0.20, 0.04) * smoothstep(0.52, 1.0, vBladeH);
         // 바람이 스칠 때 잎끝이 햇살을 머금고 연둣빛으로 반짝이는 효과 (밤에는 차분하게 억제)
         bladeGrad *= mix(1.0, 1.10, vGust * vBladeH * (1.0 - uNight * 0.75));
         diffuseColor.rgb *= bladeGrad;
@@ -3981,13 +4057,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   dockIceHoleRimGeo.rotateX(-Math.PI * 0.5);
   const dockIceHoleRidgeGeo = markSharedGeometry(new TorusGeometry(0.56, 0.062, 8, 24));
   dockIceHoleRidgeGeo.rotateX(Math.PI * 0.5);
+  paintIceHole(dockIceHoleWaterGeo, dockIceHoleRimGeo, dockIceHoleRidgeGeo);
   const matDockIceHoleWater = ownMat(new MeshStandardMaterial({
-    color: 0x15435d,
-    roughness: 0.16,
+    vertexColors: true,
+    roughness: 0.24,
     metalness: 0.12,
   }));
   const matDockIceHoleFrost = ownMat(new MeshStandardMaterial({
-    color: 0xeaf4fc,
+    vertexColors: true,
     roughness: 0.74,
     metalness: 0.04,
   }));
@@ -4120,7 +4197,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const rimT = smoothstep(WORLD_PLAY_RADIUS, 348, rCenter);
       const ang = Math.atan2(z, x);
       const ridge = 1.0 + 0.46 * Math.sin(ang * 5.0 + 0.7) + 0.26 * Math.cos(ang * 9.0);
-      h += rimT * rimT * 42.0 * ridge;
+      // 앞 언덕의 둥근 어깨와 뒤 능선의 안부를 엇갈리게 배치한다. 플레이 반경 안쪽은 그대로 둔다.
+      const fold = Math.sin(ang * 13 + Math.cos(ang * 4) * 1.5);
+      const shoulder = smoothstep(WORLD_PLAY_RADIUS + 12, 241, rCenter + fold * 12) * (1 - smoothstep(241, 298, rCenter));
+      h += shoulder * (6 + fold * 4) + rimT * rimT * (42 * ridge - fold * 4);
     }
 
     // 광장 · 정원 · 아웃포스트 평탄화 테라스
@@ -4399,6 +4479,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondWaterGeo = new CylinderGeometry(1.56, 1.56, 0.04, 36);
   const pondWaterMat = new ShaderMaterial({
     glslVersion: GLSL3,
+    transparent: true,
+    depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
       uNight: { value: 0 },
@@ -4426,32 +4508,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         vec2 p = vLocalPos.xz;
         float r = length(p) / 1.56;
         // 깊이감: 중심부는 에메랄드 청록, 가장자리는 맑은 얕은 물빛
-        vec3 dayCenter = vec3(0.20, 0.56, 0.68);
-        vec3 dayEdge = vec3(0.42, 0.78, 0.84);
-        vec3 nightCenter = vec3(0.08, 0.20, 0.36);
-        vec3 nightEdge = vec3(0.18, 0.36, 0.54);
-        vec3 baseCol = mix(mix(dayCenter, dayEdge, smoothstep(0.18, 0.96, r)), mix(nightCenter, nightEdge, smoothstep(0.18, 0.96, r)), uNight);
+        vec3 deep = mix(vec3(0.035, 0.235, 0.37), vec3(0.015, 0.052, 0.14), uNight);
+        vec3 shallow = mix(vec3(0.18, 0.68, 0.56), vec3(0.042, 0.18, 0.24), uNight);
+        float w1 = sin(p.x * 4.6 + uTime * 1.15 + sin(p.y * 3.7 - uTime * 0.85));
+        float w2 = cos(p.y * 10.8 - uTime * 1.45 + w1 * 1.3);
+        float ring = sin(r * 21.0 - uTime * 2.1 + 1.5 * w1);
+        float depth = smoothstep(0.18, 0.91, r + 0.042 * w1);
+        vec3 baseCol = mix(deep, shallow, depth);
+        baseCol *= 1.0 + 0.09 * w2 - 0.23 * smoothstep(0.82, 0.99, r);
 
-        // 유기적 수면 물결 & 카우스틱 반짝임
-        float w1 = sin(p.x * 5.2 + uTime * 1.15 + sin(p.y * 4.4 - uTime * 0.85));
-        float w2 = cos(p.y * 5.8 - uTime * 0.95 + cos(p.x * 4.9 + uTime * 0.72));
-        float caustic = smoothstep(0.42, 0.96, (w1 + w2) * 0.5 + 0.5);
-        float rippleRing = sin(r * 18.0 - uTime * 1.8) * 0.5 + 0.5;
-        float shoreRing = smoothstep(0.74, 0.95, r) * (0.45 + 0.55 * rippleRing);
-
-        vec3 shimmerCol = mix(vec3(0.76, 0.96, 1.0), vec3(0.62, 0.82, 1.0), uNight);
-        baseCol += shimmerCol * caustic * mix(0.18, 0.24, uNight);
-        baseCol += vec3(0.84, 0.97, 1.0) * shoreRing * mix(0.14, 0.10, uNight);
-
-        // 야간 석등 따뜻한 수면 반사 (북동쪽 1.15, -1.15 근처)
-        float lanternDist = length(p - vec2(1.08, -1.08));
-        float lanternRefl = exp(-lanternDist * lanternDist * 2.4) * (0.22 + 0.78 * uNight);
-        baseCol += vec3(1.0, 0.82, 0.44) * lanternRefl * 0.36;
-
-        // 은은한 별빛 반짝이 점
-        float sp = sin(p.x * 19.0 + uTime * 2.1) * cos(p.y * 21.0 - uTime * 1.7);
-        float sparkle = smoothstep(0.92, 0.995, sp) * smoothstep(0.95, 0.15, r);
-        baseCol += vec3(1.0, 0.98, 0.88) * sparkle * mix(0.24, 0.65, uNight);
+        // 잔물결에 흩어지는 하늘과 석등 반사. 등 아래에서 연못 안쪽으로 노란 빛이 길게 번진다.
+        float crest = smoothstep(0.32, 0.94, 0.72 * w2 + 0.28 * w1);
+        float caustic = smoothstep(0.52, 0.96, ring) * (0.5 + 0.5 * w1);
+        float lip = 1.0 - smoothstep(0.0, 0.048, abs(r - 0.87 - 0.025 * w2));
+        vec3 sky = mix(vec3(0.76, 0.96, 1.0), vec3(0.30, 0.52, 0.82), uNight);
+        baseCol = mix(baseCol, sky, 0.22 * crest + 0.18 * caustic * depth + 0.24 * lip);
+        vec2 delta = p - vec2(1.08 + 0.095 * w2, -1.08);
+        float lantern = exp(-dot(delta * vec2(9.0, 1.65), delta)) * (0.32 + crest * 0.68);
+        baseCol = mix(baseCol, vec3(1.0, 0.65, 0.24), lantern * (0.08 + 0.60 * uNight));
 
         // 비 날씨(uRain > 0): 시냇물과 결을 맞춘 잔잔한 동심원 빗방울 파문 (명암 골+마루 대비로 낮에도 또렷하되 은은하게)
         if (uRain > 0.01) {
@@ -4488,7 +4562,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           baseCol = mix(baseCol, rippleCol, crestMask * 0.78);
         }
 
-        fragColor = vec4(baseCol, 1.0);
+        fragColor = vec4(baseCol, mix(0.78, 0.94, depth));
 ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     `,
@@ -4893,17 +4967,50 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     );
   }
 
+  const houseTint = { plaster: 0xffe9cb, footing: 0xc9dbfa, tower: 0xbccff6 };
+
+  // 건물 박공은 벽 폭에서 경사를 정하고 그 선을 처마 끝까지 연장한다. 시설 차양과 같은 6개 인스턴스만 사용한다.
+  function addHouseRoof(
+    b: InstancedBucketBuilder,
+    gable: MeshStandardMaterial,
+    { x = 0, y, z = 0, width, depth, rise, eave, color }: {
+      x?: number; y: number; z?: number; width: number; depth: number; rise: number; eave: number; color: number;
+    },
+  ): void {
+    const run = width / 2 + eave;
+    const drop = rise * run / (width / 2);
+    const pitch = Math.atan2(drop, run);
+    const slope = Math.hypot(run, drop);
+    const ridgeY = y + rise;
+    const span = depth + 2 * Math.max(0.16, eave);
+    const shadow = { castShadow: true, receiveShadow: true };
+    b.add("gableWall", gable, [x, y, z], [width, rise, depth], undefined, shadow);
+    b.addBox(matTimber, [x, ridgeY, z], [0.21, 0.22, span + 0.12], undefined, { castShadow: true });
+    for (const side of [-1, 1]) {
+      b.addBox(matTimber, [x, y + rise * 0.46, z + side * depth / 2], [0.13, rise * 0.94, 0.12]);
+      // 상면 UV의 +V(-Z)가 양쪽 모두 용마루를 향해야 기와 단이 물매를 따라 겹친다.
+      b.withFrame(x, ridgeY, z, side * Math.PI / 2, 1, () => {
+        b.addBox(matRoofBase, [0, -drop / 2, run / 2], [span, 0.14, slope], [pitch, 0, 0], { ...shadow, color });
+      });
+    }
+  }
+
+  function addWindowLattice(b: InstancedBucketBuilder, glass: MeshStandardMaterial): void {
+    // 창틀·유리·세로살·가로살의 전면 깊이를 달리해 비스듬히 보아도 빛과 격자가 겹치지 않는다.
+    b.addBox(matTimber, [0, 0, 0], [0.78, 0.88, 0.14]);
+    b.addBox(glass, [0, 0, 0.06], [0.61, 0.71, 0.06]);
+    b.addBox(matTimber, [0, 0, 0.09], [0.055, 0.74, 0.06]);
+    b.addBox(matTimber, [0, 0.09, 0.09], [0.64, 0.06, 0.08]);
+  }
+
   function addFramedWindow(b: InstancedBucketBuilder, wx: number, wy: number, wz: number, rotY = 0, scale = 1, withFlowerBox = true): void {
     b.withFrame(wx, wy, wz, rotY, scale, () => {
-      b.addBox(matTimber, [0, 0, 0], [0.68, 0.72, 0.08]);
-      b.addBox(matWindow, [0, 0, 0.005], [0.54, 0.58, 0.09]);
-      b.addBox(matTimber, [0, 0, 0.01], [0.045, 0.58, 0.11]);
-      b.addBox(matTimber, [0, 0, 0.01], [0.54, 0.045, 0.11]);
+      addWindowLattice(b, matWindow);
       if (withFlowerBox) {
-        b.addBox(matWood, [0, -0.40, 0.08], [0.72, 0.14, 0.18]);
+        b.addBox(matWood, [0, -0.46, 0.11], [0.84, 0.15, 0.23]);
         const flowerColors = [0xf4b6c8, 0xf6e29c, 0xd4c4f4];
         flowerColors.forEach((hex, idx) => {
-          b.addDodeca(matBlossomBase, [(idx - 1) * 0.20, -0.28, 0.11], [0.18, 0.14, 0.18], undefined, { color: hex, flat: true });
+          b.addDodeca(matBlossomBase, [(idx - 1) * 0.23, idx === 1 ? -0.31 : -0.34, 0.16], [0.22, 0.18, 0.20], undefined, { color: hex, flat: true });
         });
       }
     });
@@ -5765,24 +5872,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.withFrame(hx, gy, hz, 0, 1, () => {
         b.addBox(matStone, [0, 0.18, 0], [5.4, 0.36, 3.8], undefined, { castShadow: true, receiveShadow: true });
         b.addBox(matStoneDark, [0, 0.09, 2.12], [1.75, 0.18, 0.55], undefined, { receiveShadow: true });
-        b.addBox(matPlaster, [0, 1.58, 0], [4.8, 2.45, 3.3], undefined, { castShadow: true, receiveShadow: true });
+        b.addBox(matPlaster, [0, 1.58, 0], [4.8, 2.45, 3.3], undefined, { castShadow: true, receiveShadow: true, color: houseTint.plaster });
 
         for (const cx of [-2.38, -0.82, 0.82, 2.38]) {
           for (const cz of [-1.64, 1.64]) {
-            b.addBox(matTimber, [cx, 1.58, cz], [0.13, 2.48, 0.13]);
+            b.addBox(matTimber, [cx, 1.58, cz], [2.48, 0.18, 0.18], [0, 0, Math.PI / 2]);
           }
         }
         for (const by of [0.42, 1.55, 2.76]) {
-          b.addBox(matTimber, [0, by, 1.65], [4.92, 0.11, 0.10]);
-          b.addBox(matTimber, [0, by, -1.65], [4.92, 0.11, 0.10]);
+          b.addBox(matTimber, [0, by, 1.65], [4.95, 0.14, 0.13]);
+          b.addBox(matTimber, [0, by, -1.65], [4.95, 0.14, 0.13]);
         }
 
         b.addBox(matTimber, [0, 1.15, 1.66], [1.16, 1.58, 0.12]);
-        b.addBox(matWood, [0, 1.12, 1.67], [0.96, 1.44, 0.14]);
+        b.addBox(matWood, [0, 1.12, 1.69], [1.44, 0.96, 0.16], [0, 0, Math.PI / 2]);
         b.addSphere(matBrass, [-0.10, 1.08, 1.76], [0.09, 0.09, 0.09]);
         b.addSphere(matBrass, [0.10, 1.08, 1.76], [0.09, 0.09, 0.09]);
 
-        b.addBox(matRoofBase, [0, 2.08, 2.04], [1.88, 0.12, 0.92], [0.22, 0, 0], { color: TONE_ROOF_HEX.amber, castShadow: true });
+        b.addBox(matRoofBase, [0, 2.08, 2.04], [2.08, 0.14, 1.10], [0.22, 0, 0], { color: TONE_ROOF_HEX.amber, castShadow: true });
         for (const px of [-0.78, 0.78]) {
           b.addCylinder(matTimber, [px, 1.18, 2.36], [0.14, 1.68, 0.14], undefined, { tapered: true });
         }
@@ -5790,15 +5897,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         addFramedWindow(b, -1.58, 1.68, 1.66, 0, 1, true);
         addFramedWindow(b, 1.58, 1.68, 1.66, 0, 1, true);
 
-        b.addPitchedRoof(matRoofBase, matPlaster, matTimber, {
-          y: 2.80,
-          width: 4.9,
-          height: 1.65,
-          depth: 3.45,
-          roofColor: TONE_ROOF_HEX.moss,
-          castShadow: true,
-          receiveShadow: true,
-        });
+        addHouseRoof(b, matPlaster, { y: 2.80, width: 4.80, depth: 3.30, rise: 1.80, eave: 0.44, color: TONE_ROOF_HEX.moss });
 
         b.addBox(matStoneDark, [-1.85, 3.55, -0.65], [0.56, 1.85, 0.56], undefined, { castShadow: true });
         b.addBox(matStone, [-1.85, 4.50, -0.65], [0.68, 0.14, 0.68]);
@@ -5854,10 +5953,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     } else {
       b.withFrame(mx, mgy, mz, 0, 1, () => {
         b.addCylinder(matStone, [0, 0.47, 0], [2.65, 0.95, 2.65], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(matPlaster, [0, 2.42, 0], [2.20, 3.05, 2.20], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-        b.addCylinder(matWood, [0, 1.15, 0], [2.52, 0.12, 2.52]);
-        b.addCone(matRoofBase, [0, 4.55, 0], [2.16, 1.28, 2.16], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
-        b.addSphere(matBrass, [0, 5.24, 0], [0.24, 0.24, 0.24]);
+        b.addCylinder(matPlaster, [0, 2.42, 0], [2.20, 3.05, 2.20], undefined, { tapered: true, castShadow: true, receiveShadow: true, color: houseTint.plaster });
+        b.addCylinder(matWood, [0, 0.95, 0], [2.48, 0.21, 2.48]);
+        b.addCone(matRoofBase, [0, 4.65, 0], [2.32, 1.48, 2.32], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
+        b.addSphere(matBrass, [0, 5.42, 0], [0.22, 0.30, 0.22]);
         addFramedWindow(b, 0, 2.35, 1.02, 0, 0.76, false);
         b.addCylinder(matTimber, [0, 3.55, 0.96], [0.20, 0.65, 0.20], [Math.PI * 0.5, 0, 0]);
       });
@@ -5931,6 +6030,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       assetRegistry.mountSlot({
         slot: "well",
         container: wellGroup,
+        onMounted: bindWellWater,
         targetHeight: 2.45,
         mountFallback: () => {},
       });
@@ -5940,7 +6040,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matStoneDark, [0, 0.09, 0], [1.84, 0.18, 1.84], undefined, { tapered: true, receiveShadow: true });
         b.addCylinder(matStone, [0, 0.44, 0], [1.50, 0.68, 1.50], undefined, { castShadow: true, receiveShadow: true });
         b.addTorus(matStoneDark, [0, 0.78, 0], [1.42, 1.42, 1.42]);
-        b.addCylinder(matWaterTile, [0, 0.66, 0], [1.20, 0.05, 1.20]);
+        // 중심 좌표는 유지하고 수면 윗면만 석재 마개(0.78) 위로 드러낸다.
+        b.addCylinder(matWaterTile, [0, 0.66, 0], [1.20, 0.26, 1.20]);
         for (const px of [-0.66, 0.66]) {
           b.addBox(matTimber, [px, 1.12, 0], [0.11, 1.35, 0.11]);
         }
@@ -6375,15 +6476,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matStoneDark, [0, 0.55, 0], [5.8, 1.10, 5.8], undefined, { tapered: true, receiveShadow: true });
         b.addCylinder(matStone, [0, 1.45, 0], [4.5, 0.90, 4.5], undefined, { tapered: true, receiveShadow: true });
         b.addBox(matPlaster, [2.15, 2.05, 0], [2.4, 1.85, 2.2], undefined, { receiveShadow: true });
-        b.addPitchedRoof(matRoofBase, matPlasterWarm, matTimber, {
-          y: 2.98,
-          x: 2.15,
-          width: 2.65,
-          height: 0.92,
-          depth: 2.45,
-          roofColor: TONE_ROOF_HEX.crimson,
-          includeGableWall: true,
-        });
+        addHouseRoof(b, matPlasterWarm, { x: 2.15, y: 2.975, width: 2.40, depth: 2.20, rise: 1.14, eave: 0.35, color: TONE_ROOF_HEX.crimson });
         // 흰색·크림슨 띠 원통 등대탑 (5단 교차)
         b.addCylinder(matPlaster, [0, 2.95, 0], [3.15, 2.25, 3.15], undefined, { tapered: true });
         b.addCylinder(matRoofBase, [0, 4.95, 0], [2.78, 1.85, 2.78], undefined, { tapered: true, color: TONE_ROOF_HEX.crimson });
@@ -6399,7 +6492,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
         // 발광 유리 등실 + 크림슨 돔 지붕 + 황금 피뢰침
         b.addCylinder(matLanternGlass, [0, 11.75, 0], [1.72, 1.68, 1.72]);
-        b.addCone(matRoofBase, [0, 13.35, 0], [2.25, 1.65, 2.25], undefined, { color: TONE_ROOF_HEX.crimson });
+        b.addCone(matRoofBase, [0, 13.35, 0], [2.68, 1.65, 2.68], undefined, { color: TONE_ROOF_HEX.crimson });
         b.addSphere(matBrass, [0, 14.28, 0], [0.36, 0.36, 0.36]);
         b.addCylinder(matBrass, [0, 14.85, 0], [0.09, 1.05, 0.09]);
       });
@@ -6433,7 +6526,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
           const cx = Math.cos(a) * colR;
           const cz = Math.sin(a) * colR;
-          b.addCylinder(matTimber, [cx, 2.75, cz], [0.24, 3.05, 0.24], undefined, { tapered: true });
+          b.addCylinder(matTimber, [cx, 2.75, cz], [0.32, 3.05, 0.32], undefined, { tapered: true });
           if (i !== 0) {
             const aNext = ((i + 1) / 6) * Math.PI * 2 + Math.PI / 6;
             const nx = Math.cos(aNext) * colR;
@@ -6447,9 +6540,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           }
         }
         // 상단 횡보 + 2단 뾰족한 청록 지브리 지붕 + 황금 첨탑
-        b.addCylinder(matWood, [0, 4.30, 0], [5.15, 0.22, 5.15]);
-        b.addCone(matRoofBase, [0, 5.25, 0], [6.35, 1.75, 6.35], undefined, { color: TONE_ROOF_HEX.teal });
-        b.addCone(matRoofBase, [0, 6.45, 0], [3.55, 1.45, 3.55], undefined, { color: TONE_ROOF_HEX.amber });
+        b.addCylinder(matWood, [0, 4.30, 0], [5.30, 0.30, 5.30]);
+        b.addCone(matRoofBase, [0, 5.18, 0], [6.62, 1.60, 6.62], undefined, { color: TONE_ROOF_HEX.teal });
+        b.addCone(matRoofBase, [0, 6.35, 0], [3.28, 1.70, 3.28], undefined, { color: TONE_ROOF_HEX.amber });
         b.addSphere(matBrass, [0, 7.28, 0], [0.34, 0.34, 0.34]);
         b.addCylinder(matBrass, [0, 7.68, 0], [0.08, 0.72, 0.08]);
         // 중앙 걸이 등불 (야간 자동 점등) + 석조 원형 벤치
@@ -6973,9 +7066,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const hasCustomDistrict = Boolean(districtSlot);
 
     // Tier 2~5 마을 굴뚝 연기 (1 draw call InstancedMesh 풀 공유, 최대 96개 퍼프 이내)
+    const chimLocalX = variantIdx === 1 ? 0.62 : -0.78;
+    const chimLocalZ = -0.46;
     if (d.tier >= 2 && d.tier <= 5 && smokePuffs.length + 3 <= MAX_SMOKE_PUFFS) {
-      const chimLocalX = variantIdx === 1 ? 0.62 : -0.78;
-      const chimLocalZ = -0.46;
       const cosR = Math.cos(d.rotationY);
       const sinR = Math.sin(d.rotationY);
       const chimWorldX = d.x + (chimLocalX * cosR + chimLocalZ * sinR) * fitScale;
@@ -7020,8 +7113,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const corner = 1.65;
         for (const cx of [-corner, corner]) {
           for (const cz of [-corner, corner]) {
-            b.addCylinder(matBark, [cx, 0.30, cz], [0.12, 0.62, 0.12], undefined, { tapered: true, castShadow: true });
-            b.addTorus(matBellRope, [cx, 0.50, cz], [0.13, 0.16, 0.13]);
+            b.addCylinder(matBark, [cx, 0.34, cz], [0.16, 0.70, 0.16], undefined, { tapered: true, castShadow: true });
+            b.addTorus(matBellRope, [cx, 0.50, cz], [0.15, 0.22, 0.15]);
           }
         }
         // 4개 말뚝을 잇는 자연스러운 처짐 경계 로프 (정면 +Z 중앙만 개방해 진입 가능한 확장 예정지 연출)
@@ -7034,8 +7127,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const slope = Math.atan2(sag, halfLen);
           const lenSeg = Math.hypot(halfLen, sag) + 0.03;
           // 전반부(하강) + 후반부(상승) 2단 로프 처짐
-          b.addBox(matBellRope, [(ax + midX) * 0.5, 0.50 - sag * 0.5, (az + midZ) * 0.5], [0.036, 0.036, lenSeg], [slope, segYaw, 0]);
-          b.addBox(matBellRope, [(midX + bx) * 0.5, 0.50 - sag * 0.5, (midZ + bz) * 0.5], [0.036, 0.036, lenSeg], [-slope, segYaw, 0]);
+          b.withFrame(midX, 0.50 - sag * 0.5, midZ, segYaw, 1, () => {
+            b.addBox(matBellRope, [0, 0, -halfLen / 2], [0.045, 0.045, lenSeg], [slope, 0, 0]);
+            b.addBox(matBellRope, [0, 0, halfLen / 2], [0.045, 0.045, lenSeg], [-slope, 0, 0]);
+          });
         };
         addRopeSpan(-corner, corner, -corner, -corner); // 좌측
         addRopeSpan(-corner, -corner, corner, -corner); // 후면
@@ -7068,20 +7163,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
       if (d.tier === 1) {
         // Tier 1 (개척 캠프): 사령관 색 줄무늬 삼각 천막 + 모닥불(천막과 충분한 간격) + 나무 표지판 + 통나무 의자
-        b.addPitchedRoof(matRoofBase, matCanvas, matTimber, {
-          x: -0.22,
-          y: 0.02,
-          z: -0.42,
-          width: 2.02,
-          height: 1.48,
-          depth: 1.92,
-          roofColor: districtRoofHex,
-          includeGableWall: true,
-          castShadow: true,
-          receiveShadow: true,
-        });
+        addHouseRoof(b, matCanvas, { x: -0.22, y: 0.02, z: -0.42, width: 2.18, depth: 1.92, rise: 1.60, eave: 0, color: districtRoofHex });
         // 천막 입구 개구부
-        b.addBox(matTimber, [-0.22, 0.55, 0.56], [0.64, 1.04, 0.08]);
+        b.addBox(matTimber, [-0.22, 0.55, 0.57], [0.68, 1.06, 0.11], undefined, { color: 0xab8193 });
         // 나무 표지판 (좌전면)
         b.addCylinder(matBark, [-1.22, 0.58, 0.96], [0.11, 1.18, 0.11], undefined, { tapered: true });
         b.addBox(matWoodLight, [-1.05, 0.96, 0.96], [0.68, 0.20, 0.06], [0, 0.24, 0]);
@@ -7101,28 +7185,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (d.tier === 2) {
         // Tier 2 (작은 공방 마을): 1층 하프팀버 오두막 + L자 나무 울타리 + 화분 + 오크통
         b.addBox(matStone, [0, 0.11, -0.25], [2.25, 0.22, 1.88], undefined, { receiveShadow: true });
-        b.addBox(matPlaster, [0, 0.88, -0.25], [2.04, 1.36, 1.68], undefined, { castShadow: true, receiveShadow: true });
+        b.addBox(matPlaster, [0, 0.88, -0.25], [2.04, 1.36, 1.68], undefined, { castShadow: true, receiveShadow: true, color: houseTint.plaster });
         for (const cx of [-1.00, 1.00]) {
           for (const cz of [-1.08, 0.58]) {
-            b.addBox(matTimber, [cx, 0.88, cz], [0.10, 1.38, 0.10]);
+            b.addBox(matTimber, [cx, 0.88, cz], [1.36, 0.15, 0.15], [0, 0, Math.PI / 2]);
           }
         }
-        b.addBox(matTimber, [0, 1.54, -0.25], [2.10, 0.09, 1.74]);
-        b.addBox(matWood, [-0.40, 0.68, 0.60], [0.54, 0.96, 0.09]);
-        b.addSphere(matBrass, [-0.22, 0.66, 0.66], [0.06, 0.06, 0.06]);
+        b.addBox(matTimber, [0, 1.52, -0.25], [2.19, 0.14, 1.84]);
+        b.addBox(matWood, [-0.40, 0.74, 0.60], [1.08, 0.62, 0.11], [0, 0, Math.PI / 2]);
+        b.addSphere(matBrass, [-0.19, 0.68, 0.67], [0.08, 0.08, 0.08]);
         b.addBox(matStoneDark, [-0.40, 0.06, 0.82], [0.72, 0.12, 0.36]);
         addFramedWindow(b, 0.44, 0.92, 0.60, 0, 0.72, true);
-        b.addPitchedRoof(matRoofBase, matPlaster, matTimber, {
-          y: 1.56,
-          z: -0.25,
-          width: 2.18,
-          height: 0.98,
-          depth: 1.80,
-          roofColor: districtRoofHex,
-          castShadow: true,
-          receiveShadow: true,
-        });
-        b.addBox(matStoneDark, [0.64, 2.02, -0.62], [0.34, 0.92, 0.34], undefined, { castShadow: true });
+        addHouseRoof(b, matPlaster, { y: 1.56, z: -0.25, width: 2.04, depth: 1.68, rise: 1.08, eave: 0.32, color: districtRoofHex });
+        b.addBox(matStoneDark, [chimLocalX, 2.16, chimLocalZ], [0.34, 1.30, 0.34], undefined, { castShadow: true });
 
         // L자 나무 울타리
         for (const fx of [-1.55, -0.92, -0.28]) {
@@ -7148,20 +7223,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         // 조약돌 바닥 패드
         b.addBox(matStone, [0, 0.03, 0.15], [3.55, 0.06, 3.35], undefined, { receiveShadow: true });
         // 1층 석조 작업실
-        b.addBox(matStoneDark, [0, 0.60, -0.28], [2.25, 1.12, 1.85], undefined, { castShadow: true, receiveShadow: true });
+        b.addBox(matStoneDark, [0, 0.60, -0.28], [2.25, 1.12, 1.85], undefined, { castShadow: true, receiveShadow: true, color: houseTint.footing });
         // 2층 돌출 하프팀버 공방
         b.addBox(matPlasterWarm, [0, 1.72, -0.28], [2.48, 1.16, 2.05], undefined, { castShadow: true, receiveShadow: true });
         for (const cx of [-1.22, 0, 1.22]) {
           for (const cz of [-1.29, 0.73]) {
-            b.addBox(matTimber, [cx, 1.72, cz], [0.10, 1.18, 0.10]);
+            b.addBox(matTimber, [cx, 1.72, cz], [1.15, 0.14, 0.14], [0, 0, Math.PI / 2]);
           }
         }
-        b.addBox(matTimber, [0, 1.16, -0.28], [2.56, 0.11, 2.12]);
-        b.addBox(matTimber, [0, 2.28, -0.28], [2.56, 0.10, 2.12]);
+        b.addBox(matTimber, [0, 1.16, -0.28], [2.66, 0.16, 2.21]);
+        b.addBox(matTimber, [0, 2.28, -0.28], [2.66, 0.15, 2.21]);
 
         // 1층 공방 정문 + 차양
-        b.addBox(matWood, [-0.36, 0.56, 0.66], [0.64, 1.02, 0.09]);
-        b.addBox(matRoofBase, [-0.36, 1.16, 0.92], [1.10, 0.08, 0.54], [0.24, 0, 0], { color: districtRoofHex });
+        b.addBox(matWood, [-0.36, 0.56, 0.66], [1.02, 0.72, 0.12], [0, 0, Math.PI / 2]);
+        b.addBox(matRoofBase, [-0.36, 1.16, 0.98], [1.19, 0.12, 0.69], [0.24, 0, 0], { color: districtRoofHex });
 
         // 2층 쌍둥이 격자 창문
         addFramedWindow(b, -0.60, 1.76, 0.76, 0, 0.68, true);
@@ -7169,17 +7244,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         addFramedWindow(b, 0.58, 0.68, 0.66, 0, 0.64, false);
 
         // 박공지붕 + 돌 굴뚝
-        b.addPitchedRoof(matRoofBase, matPlasterWarm, matTimber, {
-          y: 2.30,
-          z: -0.28,
-          width: 2.58,
-          height: 1.08,
-          depth: 2.18,
-          roofColor: districtRoofHex,
-          castShadow: true,
-          receiveShadow: true,
-        });
-        b.addBox(matStoneDark, [-0.88, 2.86, -0.78], [0.40, 1.25, 0.40], undefined, { castShadow: true });
+        addHouseRoof(b, matPlasterWarm, { y: 2.30, z: -0.28, width: 2.48, depth: 2.05, rise: 1.27, eave: 0.34, color: districtRoofHex });
+        b.addBox(matStoneDark, [chimLocalX, 3.04, chimLocalZ], [0.40, 1.54, 0.40], undefined, { castShadow: true });
 
         // 적재된 화물상자 & 오크통 & 소형 모루
         b.addBox(matWood, [-1.32, 0.25, 0.98], [0.50, 0.46, 0.46]);
@@ -7197,45 +7263,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addBox(matMarble, [0, 0.08, 1.12], [2.40, 0.06, 1.40], undefined, { receiveShadow: true });
 
         // 본관 복층 석조 건물
-        b.addBox(matStone, [-0.22, 0.62, -0.42], [2.42, 1.14, 1.78], undefined, { castShadow: true, receiveShadow: true });
+        b.addBox(matStone, [-0.22, 0.62, -0.42], [2.42, 1.14, 1.78], undefined, { castShadow: true, receiveShadow: true, color: houseTint.footing });
         b.addBox(matPlaster, [-0.22, 1.78, -0.42], [2.36, 1.24, 1.72], undefined, { castShadow: true, receiveShadow: true });
-        b.addBox(matStoneDark, [-0.22, 1.18, -0.42], [2.52, 0.12, 1.88]);
-        b.addBox(matStoneDark, [-0.22, 2.38, -0.42], [2.52, 0.11, 1.88]);
+        b.addBox(matStoneDark, [-0.22, 1.18, -0.42], [2.58, 0.16, 1.93]);
+        b.addBox(matStoneDark, [-0.22, 2.38, -0.42], [2.54, 0.14, 1.90]);
 
         // 석조 아치 입구
         b.addBox(matStoneDark, [-0.22, 0.64, 0.50], [0.96, 1.12, 0.16]);
-        b.addBox(matWood, [-0.22, 0.58, 0.54], [0.70, 0.98, 0.12]);
+        b.addBox(matWood, [-0.22, 0.58, 0.56], [0.98, 0.72, 0.13], [0, 0, Math.PI / 2]);
         addFramedWindow(b, -0.96, 0.70, 0.48, 0, 0.58, false);
         addFramedWindow(b, 0.52, 0.70, 0.48, 0, 0.58, false);
         addFramedWindow(b, -0.88, 1.80, 0.46, 0, 0.66, true);
         addFramedWindow(b, -0.22, 1.80, 0.46, 0, 0.66, true);
         addFramedWindow(b, 0.44, 1.80, 0.46, 0, 0.66, true);
 
-        b.addPitchedRoof(matRoofBase, matPlaster, matTimber, {
-          x: -0.22,
-          y: 2.40,
-          z: -0.42,
-          width: 2.48,
-          height: 1.02,
-          depth: 1.86,
-          roofColor: districtRoofHex,
-          castShadow: true,
-          receiveShadow: true,
-        });
+        addHouseRoof(b, matPlaster, { x: -0.22, y: 2.40, z: -0.42, width: 2.36, depth: 1.72, rise: 1.70, eave: 0.22, color: districtRoofHex });
 
         // 우측 미니 시계탑
-        b.addBox(matStone, [1.20, 1.72, -0.48], [0.88, 3.35, 0.88], undefined, { castShadow: true, receiveShadow: true });
-        b.addBox(matStoneDark, [1.20, 3.38, -0.48], [0.98, 0.12, 0.98]);
-        b.addCone(matRoofBase, [1.20, 4.02, -0.48], [1.14, 1.18, 1.14], [0, Math.PI * 0.25, 0], { color: districtRoofHex, castShadow: true });
-        b.addSphere(matBrass, [1.20, 4.64, -0.48], [0.16, 0.16, 0.16]);
+        b.addBox(matStone, [1.20, 1.72, -0.48], [0.88, 3.35, 0.88], undefined, { castShadow: true, receiveShadow: true, color: houseTint.tower });
+        b.addBox(matStoneDark, [1.20, 3.38, -0.48], [1.04, 0.19, 1.04]);
+        b.addCone(matRoofBase, [1.20, 4.18, -0.48], [1.40, 1.48, 1.40], [0, Math.PI * 0.25, 0], { color: districtRoofHex, castShadow: true });
+        b.addSphere(matBrass, [1.20, 4.95, -0.48], [0.17, 0.22, 0.17]);
         // 시계판 (발광)
-        b.addCylinder(matLanternGlass, [1.20, 2.86, -0.02], [0.46, 0.06, 0.46], [Math.PI * 0.5, 0, 0]);
-        b.addTorus(matBrass, [1.20, 2.86, -0.01], [0.50, 0.50, 0.50], [Math.PI * 0.5, 0, 0]);
+        b.addCylinder(matLanternGlass, [1.20, 2.86, -0.02], [0.54, 0.06, 0.54], [Math.PI * 0.5, 0, 0]);
+        b.addTorus(matBrass, [1.20, 2.86, -0.01], [0.60, 0.50, 0.60], [Math.PI * 0.5, 0, 0]);
 
         // 전면 광장 원형 석조 분수
         b.addCylinder(matStoneDark, [-0.15, 0.18, 1.26], [1.18, 0.26, 1.18], undefined, { receiveShadow: true });
         b.addTorus(matMarble, [-0.15, 0.32, 1.26], [1.12, 1.12, 1.12]);
-        b.addCylinder(matWaterTile, [-0.15, 0.28, 1.26], [0.98, 0.05, 0.98]);
+        b.addCylinder(matWaterTile, [-0.15, 0.28, 1.26], [0.98, 0.08, 0.98]);
         b.addCylinder(matMarble, [-0.15, 0.52, 1.26], [0.22, 0.52, 0.22], undefined, { tapered: true });
         b.addCylinder(matWaterTile, [-0.15, 0.82, 1.26], [0.34, 0.08, 0.34]);
 
@@ -7264,23 +7320,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.addBox(matMarble, [0, 0.20, 0.04], [3.62, 0.14, 3.42], undefined, { receiveShadow: true });
 
       // 본성 홀
-      b.addBox(matStone, [0, 1.02, -0.25], [2.62, 1.56, 2.08], undefined, { castShadow: true, receiveShadow: true });
-      b.addBox(matMarble, [0, 1.82, -0.25], [2.76, 0.14, 2.22]);
+      b.addBox(matStone, [0, 1.02, -0.25], [2.62, 1.56, 2.08], undefined, { castShadow: true, receiveShadow: true, color: houseTint.footing });
+      b.addBox(matMarble, [0, 1.82, -0.25], [2.84, 0.18, 2.28]);
       b.addBox(matPlaster, [0, 2.38, -0.25], [2.12, 1.02, 1.66], undefined, { castShadow: true, receiveShadow: true });
-      b.addPitchedRoof(matRoofBase, matMarble, matTimber, {
-        y: 2.88,
-        z: -0.25,
-        width: 2.22,
-        height: 0.78,
-        depth: 1.76,
-        roofColor: districtRoofHex,
-        castShadow: true,
-        receiveShadow: true,
-      });
+      addHouseRoof(b, matMarble, { y: 2.89, z: -0.25, width: 2.12, depth: 1.66, rise: 1.03, eave: 0.23, color: districtRoofHex });
 
       // 중앙 다층 첨탑 (크리스탈 등대 받침)
       b.addCylinder(matMarble, [0, 3.45, -0.25], [1.12, 2.35, 1.12], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-      b.addCylinder(matStoneDark, [0, 4.58, -0.25], [1.22, 0.14, 1.22]);
+      b.addCylinder(matStoneDark, [0, 4.58, -0.25], [1.32, 0.17, 1.32]);
       // 등대 받침 기둥 4개
       for (let k = 0; k < 4; k += 1) {
         const a = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
@@ -7290,10 +7337,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       // 코너 뾰족탑 4기
       for (const tx of [-1.36, 1.36]) {
         for (const tz of [-1.26, 0.76]) {
-          b.addCylinder(matStone, [tx, 1.48, tz], [0.66, 2.62, 0.66], undefined, { castShadow: true, receiveShadow: true });
-          b.addCylinder(matMarble, [tx, 2.82, tz], [0.76, 0.12, 0.76]);
-          b.addCone(matRoofBase, [tx, 3.44, tz], [0.84, 1.14, 0.84], undefined, { color: districtRoofHex, castShadow: true });
-          b.addSphere(matBrass, [tx, 4.04, tz], [0.13, 0.13, 0.13]);
+          b.addCylinder(matStone, [tx, 1.48, tz], [0.70, 2.62, 0.70], undefined, { castShadow: true, receiveShadow: true, color: houseTint.tower });
+          b.addCylinder(matMarble, [tx, 2.82, tz], [0.84, 0.16, 0.84]);
+          b.addCone(matRoofBase, [tx, 3.54, tz], [1.00, 1.36, 1.00], undefined, { color: districtRoofHex, castShadow: true });
+          b.addSphere(matBrass, [tx, 4.23, tz], [0.15, 0.21, 0.15]);
         }
       }
 
@@ -7310,7 +7357,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matLanternGlass, [gx, 1.78, 1.48], [0.18, 0.24, 0.18]);
       }
       b.addBox(matStoneDark, [0, 1.42, 1.48], [1.56, 0.28, 0.42], undefined, { castShadow: true });
-      b.addBox(matRoofBase, [0, 1.66, 1.48], [1.72, 0.16, 0.52], undefined, { color: districtRoofHex });
+      b.addBox(matRoofBase, [0, 1.66, 1.48], [1.90, 0.16, 0.64], undefined, { color: districtRoofHex });
     });
 
     // 프레임 바깥 월드 좌표 기반 동적 소품 등록 (깃발 · 불꽃 · 가로등 · 크리스탈 등대 · Tier 0 청사진)
@@ -7321,6 +7368,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       y: gy + ly * fitScale,
       z: d.z + (-lx * sinY + lz * cosY) * fitScale,
     });
+
+    // 폴백은 본관 용마루와 앞쪽 두 망루에 깃대를 고정하고, 상태 깃발도 같은 좌표를 쓴다.
+    const ridgeX = hasCustomDistrict ? 0 : -0.22;
+    const isClassicCitadel = !hasCustomDistrict || districtSlot === "district-tier5";
+    const spX = !hasCustomDistrict ? 1.36 : isClassicCitadel ? 1.12 : 1.18;
+    const spBaseY = isClassicCitadel ? 4.18 : 3.32;
+    const spZ = !hasCustomDistrict ? 0.76 : isClassicCitadel ? 0.90 : 0.96;
+    const spH = isClassicCitadel ? 0.96 : 1.18;
 
     if (d.tier === 0 && !hasCustomDistrict) {
       const fPos = toWorld(0.58, 1.68, -0.42);
@@ -7360,23 +7415,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       // Tier 1 캠프·마차 디테일 보강: 천 주름·따뜻한 걸이 랜턴·목재 보급 소품 (추가 draw call 0)
       const isWagonVariant = districtSlot === "district-tier1-b" || districtSlot === "district-tier1-c";
-      const mutedAccentCol = new Color(toneHex).lerp(new Color(0xc8beab), 0.42).getHex();
+      const mutedAccentCol = new Color(toneHex).lerp(new Color(0xe1af81), 0.22).getHex();
       const propOriginX = isWagonVariant ? -1.56 : -1.32;
       const propOriginZ = isWagonVariant ? 0.92 : 0.78;
       // 천 주름이 잡힌 측면 린넨 차양 + 말아 둔 천 묶음
       const drapeP = toWorld(propOriginX, 0, propOriginZ);
       b.withFrame(drapeP.x, getTerrainBaseHeight(drapeP.x, drapeP.z), drapeP.z, d.rotationY + 0.18, fitScale, () => {
-        b.addCylinder(matTimber, [-0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
-        b.addCylinder(matTimber, [0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
-        b.addCylinder(matTimber, [0.0, 1.12, 0.0], [0.055, 0.94, 0.055], [0, 0, Math.PI * 0.5]);
-        // 3겹 물결 주름 천막 차양
+        b.addCylinder(matTimber, [-0.42, 0.58, 0.0], [0.08, 1.16, 0.08], undefined, { castShadow: true });
+        b.addCylinder(matTimber, [0.42, 0.58, 0.0], [0.08, 1.16, 0.08], undefined, { castShadow: true });
+        b.addCylinder(matTimber, [0.0, 1.12, 0.0], [0.08, 1.10, 0.08], [0, 0, Math.PI * 0.5]);
+        // 3겹 물결 주름 천막 차양을 횡목 위에 걸쳐 양옆으로 늘어뜨린다.
         for (let fi = -1; fi <= 1; fi += 1) {
           b.addBox(
             fi === 0 ? matRoofBase : matCanvas,
-            [fi * 0.28, 0.94 + (fi === 0 ? 0.025 : -0.015), 0.14],
-            [0.30, 0.045, 0.62],
-            [0.34, 0, fi * 0.08],
-            { color: fi === 0 ? mutedAccentCol : undefined, castShadow: true, receiveShadow: true },
+            [fi * 0.33, fi === 0 ? 1.08 : 1.055, 0.18],
+            [0.35, 0.05, 0.77],
+            [0.40, 0, -fi * 0.16],
+            { color: fi === 0 ? mutedAccentCol : 0xffebc9, castShadow: true, receiveShadow: true },
           );
         }
         // 두 꾸러미의 축을 분리하고 각 끈을 해당 축과 직각으로 감는다.
@@ -7425,12 +7480,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       addHangingStreetlamp(b, lp.x, lp.z, d.rotationY - 0.6, false);
     } else if (d.tier === 4) {
       // Tier 4 상급 건물 첨탑 배너 (기존 InstancedBucket + bannerInstanced 풀 재사용, 추가 draw call 0)
-      const spireP = toWorld(0, 4.10, 0.08);
+      const spireP = toWorld(ridgeX, 4.10, 0.08);
       b.withFrame(spireP.x, spireP.y, spireP.z, d.rotationY, fitScale, () => {
         b.addCylinder(matBrass, [0, 0.44, 0], [0.042, 0.88, 0.042], undefined, { tapered: true });
         b.addOctahedron(matBrass, [0, 0.90, 0], [0.10, 0.146, 0.10]);
       });
-      const banP = toWorld(0, 4.86, 0.08);
+      const banP = toWorld(ridgeX, 4.86, 0.08);
       registerBanner(banP.x, banP.y, banP.z, d.rotationY + 0.25, toneHex, 0.64 * fitScale, 0.28 * fitScale);
     } else if (d.tier === 5) {
       // district-tier5.glb 중앙 등대 기단 상단(5.60m, z=-0.18) 위로 부유 크리스탈 배치
@@ -7439,11 +7494,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       // 성채 중앙 등대는 야간 PointLight 앵커로도 활용
       streetlampAnchors.push(new Vector3(cp.x, gy + 2.8, cp.z));
       // Tier 5 성채 좌우 전면 첨탑/난간 황금 피니얼 + 깃발 배너 (바리에이션별 지붕 높이에 밀착 배치, 추가 draw call 0)
-      const isClassicCitadel = !hasCustomDistrict || districtSlot === "district-tier5";
-      const spX = isClassicCitadel ? 1.12 : 1.18;
-      const spBaseY = isClassicCitadel ? 4.18 : 3.32;
-      const spZ = isClassicCitadel ? 0.90 : 0.96;
-      const spH = isClassicCitadel ? 0.96 : 1.18;
       for (const side of [-1, 1] as const) {
         const spBase = toWorld(side * spX, spBaseY, spZ);
         b.withFrame(spBase.x, spBase.y, spBase.z, d.rotationY, fitScale, () => {
@@ -7515,7 +7565,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
     if (!recordedGitAnchor) {
       if (d.tier === 4) {
-        const banP = toWorld(0, 4.86, 0.08);
+        const banP = toWorld(ridgeX, 4.86, 0.08);
         districtGitFlagAnchors.set(d.id, {
           x: banP.x,
           z: banP.z,
@@ -7527,11 +7577,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           hasExistingPole: true,
         });
       } else if (d.tier === 5) {
-        const isClassicCitadel = !hasCustomDistrict || districtSlot === "district-tier5";
-        const spX = isClassicCitadel ? 1.12 : 1.18;
-        const spBaseY = isClassicCitadel ? 4.18 : 3.32;
-        const spZ = isClassicCitadel ? 0.90 : 0.96;
-        const spH = isClassicCitadel ? 0.96 : 1.18;
         const spBan = toWorld(spX, spBaseY + spH - 0.44, spZ);
         districtGitFlagAnchors.set(d.id, {
           x: spBan.x,
@@ -7787,7 +7832,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           masonry.receiveShadow = true;
           parent.add(masonry);
           b.withFrame(lmx, lmy, lmz, gateFaceYaw, 1.0, () => {
-            b.addCylinder(matWaterTile, [0, 0.28, 0], [1.72, 0.06, 1.72]);
+            b.addCylinder(matWaterTile, [0, 0.28, 0], [1.72, 0.10, 1.72]);
             b.addCylinder(matWaterTile, [0, 1.25, 0], [0.84, 0.05, 0.84]);
             b.addCylinder(matBrass, [0, 1.30, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
             b.addCylinder(matBrass, [0, 1.54, 0], [0.16, 0.42, 0.16], undefined, { tapered: true });
@@ -7808,17 +7853,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           addCameraOccluder(lmx, lmz, 1.1, 3.1, 0, "prop");
         } else if (chosenLandmark === "clocktower") {
           b.withFrame(lmx, lmy, lmz, gateFaceYaw, 1.0, () => {
-            b.addBox(matStoneDark, [0, 0.18, 0], [1.26, 0.36, 1.26], undefined, { receiveShadow: true, castShadow: true });
-            b.addBox(matMarble, [0, 1.32, 0], [0.92, 2.02, 0.92], undefined, { castShadow: true, receiveShadow: true });
-            b.addBox(matStone, [0, 2.38, 0], [1.08, 0.14, 1.08]);
-            // 사면 발광 시계판 + 황동 테두리
+            b.addBox(matStoneDark, [0, 0.18, 0], [1.26, 0.36, 1.26], undefined, { receiveShadow: true, castShadow: true, color: houseTint.tower });
+            b.addBox(matMarble, [0, 1.26, 0], [0.88, 1.88, 0.88], undefined, { castShadow: true, receiveShadow: true });
+            b.addBox(matStone, [0, 2.24, 0], [1.02, 0.16, 1.02], undefined, { color: houseTint.tower });
+            // 사면 발광 시계판 + 황동 테두리: 원판을 세운 뒤 벽마다 바깥쪽으로 향하게 한다.
             for (let fi = 0; fi < 4; fi += 1) {
-              const fa = (fi * Math.PI) * 0.5;
-              b.addCylinder(matBrass, [Math.sin(fa) * 0.47, 1.94, Math.cos(fa) * 0.47], [0.50, 0.08, 0.50], [Math.PI * 0.5, fa, 0]);
-              b.addCylinder(matLanternGlass, [Math.sin(fa) * 0.49, 1.94, Math.cos(fa) * 0.49], [0.40, 0.06, 0.40], [Math.PI * 0.5, fa, 0]);
+              b.withFrame(0, 1.79, 0, fi * Math.PI / 2, 1, () => {
+                b.addCylinder(matBrass, [0, 0, 0.46], [0.62, 0.09, 0.62], [Math.PI / 2, 0, 0]);
+                b.addCylinder(matLanternGlass, [0, 0, 0.50], [0.50, 0.06, 0.50], [Math.PI / 2, 0, 0]);
+              });
             }
-            b.addCone(matRoofBase, [0, 2.95, 0], [1.14, 1.08, 1.14], undefined, { color: toneHex, castShadow: true });
-            b.addSphere(matBrass, [0, 3.55, 0], [0.16, 0.16, 0.16]);
+            b.addCone(matRoofBase, [0, 2.90, 0], [1.42, 1.24, 1.42], undefined, { color: toneHex, castShadow: true });
+            b.addSphere(matBrass, [0, 3.54, 0], [0.17, 0.23, 0.17]);
           });
           streetlampAnchors.push(new Vector3(lmx, lmy + 2.2, lmz));
           colliders.push({ x: lmx, z: lmz, r: 0.85 });
@@ -7854,6 +7900,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const segCount = Math.max(10, Math.round((boundaryR * arcSpan) / 2.2));
     const isStoneWall = isCitadelBiome || v.overallTier >= 3;
     const isGrandWall = isCitadelBiome || v.overallTier >= 4;
+    const wallShade = isSnowTheme || isCitadelBiome ? 0xaac6ee : 0xcddbf4;
 
     for (let i = 0; i <= segCount; i += 1) {
       const a0 = v.gateAngle + gapHalf + (i / segCount) * arcSpan;
@@ -7865,9 +7912,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const tangYaw = Math.atan2(-Math.sin(a0), Math.cos(a0));
       if (isStoneWall) {
         if (i % 2 === 0 || i === segCount) {
-          b.addBox(isGrandWall ? matMarble : matStone, [px, py + 0.50, pz], [0.34, 1.0, 0.34], [0, tangYaw, 0]);
+          b.addBox(isGrandWall ? matMarble : matStone, [px, py + 0.50, pz], [0.42, 1.0, 0.42], [0, tangYaw, 0]);
           if (isGrandWall) {
-            b.addSphere(matBrass, [px, py + 1.06, pz], [0.16, 0.16, 0.16]);
+            b.addSphere(matBrass, [px, py + 1.06, pz], [0.21, 0.24, 0.21]);
           }
           addCameraOccluder(px, pz, 0.46, 1.45, 0, "wall");
           colliders.push({ x: px, z: pz, r: 0.28 });
@@ -7887,9 +7934,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const segYaw = Math.atan2(nx - px, nz - pz);
 
         if (isStoneWall) {
-          b.addBox(isGrandWall ? matStone : matStoneDark, [mx, my + 0.30, mz], [0.22, 0.60, segLen + 0.08], [0, segYaw, 0], { receiveShadow: true });
+          b.addBox(isGrandWall ? matStone : matStoneDark, [mx, my + 0.30, mz], [0.27, 0.60, segLen + 0.08], [0, segYaw, 0], { color: wallShade, receiveShadow: true });
           if (isGrandWall) {
-            b.addBox(matMarble, [mx, my + 0.63, mz], [0.28, 0.08, segLen + 0.10], [0, segYaw, 0]);
+            b.addBox(matMarble, [mx, my + 0.63, mz], [0.36, 0.11, segLen + 0.10], [0, segYaw, 0]);
           }
           addCameraOccluder(mx, mz, 0.42, 1.15, 0, "wall");
           colliders.push({ x: mx, z: mz, r: 0.24 });
@@ -7948,10 +7995,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         if (py < 0.05) continue;
 
         if (isStoneWall) {
-          b.addBox(isGrandWall ? matMarble : matStone, [px, py + 1.05, pz], [0.56, 2.1, 0.56], [0, gateFaceYaw, 0], { castShadow: true, receiveShadow: true });
-          b.addBox(matStoneDark, [px, py + 2.15, pz], [0.68, 0.16, 0.68], [0, gateFaceYaw, 0]);
+          b.addBox(isGrandWall ? matMarble : matStone, [px, py + 1.05, pz], [0.61, 2.1, 0.61], [0, gateFaceYaw, 0], { castShadow: true, receiveShadow: true, color: wallShade });
+          b.addBox(matStoneDark, [px, py + 2.15, pz], [0.78, 0.19, 0.78], [0, gateFaceYaw, 0]);
         } else {
-          b.addCylinder(matTimber, [px, py + 0.92, pz], [0.26, 1.85, 0.26], undefined, { tapered: true, castShadow: true });
+          b.addCylinder(matTimber, [px, py + 0.92, pz], [0.34, 1.85, 0.34], undefined, { tapered: true, castShadow: true });
         }
         // 깃대 + 사령관 테마 색 깃발
         const poleH = isStoneWall ? 3.55 : 2.95;
@@ -7963,7 +8010,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       // Tier 3+ 마을 입구 아치 횡목 / 석조 아치 상인방
       if (isStoneWall) {
         b.addBox(isGrandWall ? matMarble : matTimber, [gx, gpy + 2.26, gz], [gateHalfW * 2 + 0.72, 0.26, 0.38], [0, gateFaceYaw, 0], { castShadow: true });
-        b.addBox(matRoofBase, [gx, gpy + 2.48, gz], [gateHalfW * 2 + 0.94, 0.18, 0.54], [0, gateFaceYaw, 0], { color: toneHex });
+        b.addBox(matRoofBase, [gx, gpy + 2.48, gz], [gateHalfW * 2 + 1.24, 0.22, 0.86], [0, gateFaceYaw, 0], { color: toneHex });
       }
     }
 
@@ -8185,26 +8232,23 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (my >= 0.05) {
         const millYaw = gateFaceYaw;
         b.withFrame(mx, my, mz, millYaw, 1, () => {
-          b.addCylinder(matStone, [0, 0.34, 0], [1.56, 0.68, 1.56], undefined, { tapered: true, castShadow: true, receiveShadow: true });
+          b.addCylinder(matStone, [0, 0.34, 0], [1.61, 0.68, 1.61], undefined, { tapered: true, castShadow: true, receiveShadow: true, color: wallShade });
           b.addCylinder(matPlasterWarm, [0, 1.48, 0], [1.24, 1.72, 1.24], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-          b.addCylinder(matWood, [0, 0.72, 0], [1.44, 0.10, 1.44]);
-          b.addCone(matRoofBase, [0, 2.74, 0], [1.38, 0.92, 1.38], undefined, { color: toneHex, castShadow: true });
-          b.addSphere(matBrass, [0, 3.24, 0], [0.16, 0.16, 0.16]);
+          b.addCylinder(matWood, [0, 0.68, 0], [1.42, 0.16, 1.42], undefined, { color: 0xe0b59b });
+          b.addCone(matRoofBase, [0, 2.78, 0], [1.48, 1.00, 1.48], undefined, { color: toneHex, castShadow: true });
+          b.addSphere(matBrass, [0, 3.30, 0], [0.16, 0.20, 0.16]);
           // 외벽(y=1.42 기준 반경 ~0.54m) 밖으로 돌출되는 4면 격자 창(matLanternGlass) + 처마 걸이 등불
           // 정면(+Z) 날개 회전면(z=0.82)과 충분한 여유를 두고 전방·측면·후면 모두에서 야간 창빛이 켜지도록 배치한다.
           const winAngles = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
           const winY = 1.42;
-          const winR = 0.575;
+          const winR = 0.54;
           for (let wi = 0; wi < winAngles.length; wi += 1) {
             const wa = winAngles[wi]!;
             const sinA = Math.sin(wa);
             const cosA = Math.cos(wa);
-            b.withFrame(sinA * winR, winY, cosA * winR, wa, 1, () => {
-              b.addBox(matTimber, [0, 0, -0.015], [0.34, 0.42, 0.12]);
-              b.addBox(matLanternGlass, [0, 0, 0.015], [0.25, 0.33, 0.095]);
-              b.addBox(matTimber, [0, 0, 0.056], [0.032, 0.33, 0.024]);
-              b.addBox(matTimber, [0, 0, 0.056], [0.25, 0.032, 0.024]);
-              b.addBox(matWood, [0, -0.225, 0.022], [0.39, 0.048, 0.14]);
+            b.withFrame(sinA * winR, winY, cosA * winR, wa, 0.54, () => {
+              addWindowLattice(b, matLanternGlass);
+              b.addBox(matWood, [0, -0.46, 0.04], [0.91, 0.12, 0.33]);
             });
           }
           for (const eaveSide of [-1, 1]) {
@@ -8454,11 +8498,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matStone, [0, 0.26, 0], [4.45, 0.24, 4.45], undefined, { tapered: true, receiveShadow: true });
         for (let k = 0; k < 6; k += 1) {
           const a = (k / 6) * Math.PI * 2 + 0.26;
-          b.addCylinder(matPlaster, [Math.cos(a) * 1.72, 1.28, Math.sin(a) * 1.72], [0.24, 1.85, 0.24], undefined, { castShadow: true });
+          b.addCylinder(matPlaster, [Math.cos(a) * 1.72, 1.28, Math.sin(a) * 1.72], [0.30, 1.85, 0.30], undefined, { castShadow: true, color: houseTint.plaster });
         }
-        b.addCylinder(matWood, [0, 2.24, 0], [3.92, 0.16, 3.92]);
-        b.addCone(matRoofBase, [0, 2.75, 0], [4.84, 0.92, 4.84], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
-        b.addCone(matRoofBase, [0, 3.32, 0], [2.76, 0.72, 2.76], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
+        b.addCylinder(matWood, [0, 2.24, 0], [4.04, 0.22, 4.04]);
+        b.addCone(matRoofBase, [0, 2.75, 0], [5.02, 0.92, 5.02], undefined, { color: 0x386799, castShadow: true });
+        b.addCone(matRoofBase, [0, 3.30, 0], [2.68, 0.84, 2.68], undefined, { color: TONE_ROOF_HEX.cerulean, castShadow: true });
         b.addSphere(matBrass, [0, 3.74, 0], [0.26, 0.26, 0.26]);
       });
       addContactShadow(b, zone.x, zone.z, 3.05, 3.05);
@@ -8556,28 +8600,21 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const cgy = getTerrainBaseHeight(cx, cz);
     const faceYaw = Math.atan2(-cx, -cz) * 0.25 + 0.22;
     b.withFrame(cx, cgy, cz, faceYaw, 1, () => {
-      b.addBox(matStone, [0, 0.12, 0], [2.95, 0.24, 2.45], undefined, { receiveShadow: true });
-      b.addBox(matPlaster, [0, 1.10, 0], [2.68, 1.75, 2.18], undefined, { castShadow: true, receiveShadow: true });
+      b.addBox(matStone, [0, 0.12, 0], [2.95, 0.24, 2.45], undefined, { receiveShadow: true, color: houseTint.footing });
+      b.addBox(matPlaster, [0, 1.10, 0], [2.68, 1.75, 2.18], undefined, { castShadow: true, receiveShadow: true, color: houseTint.plaster });
       for (const px of [-1.33, 1.33]) {
         for (const pz of [-1.08, 1.08]) {
-          b.addBox(matTimber, [px, 1.10, pz], [0.11, 1.78, 0.11]);
+          b.addBox(matTimber, [px, 1.10, pz], [1.76, 0.17, 0.17], [0, 0, Math.PI / 2]);
         }
       }
-      b.addBox(matTimber, [0, 1.96, 0], [2.74, 0.10, 2.24]);
-      b.addBox(matWood, [-0.48, 0.84, 1.10], [0.68, 1.22, 0.10]);
-      b.addSphere(matBrass, [-0.24, 0.82, 1.17], [0.08, 0.08, 0.08]);
-      b.addBox(matStoneDark, [-0.48, 0.07, 1.32], [0.88, 0.14, 0.42]);
-      addFramedWindow(b, 0.56, 1.16, 1.10, 0, 0.82, true);
-      b.addPitchedRoof(matRoofBase, matPlaster, matTimber, {
-        y: 1.98,
-        width: 2.82,
-        height: 1.18,
-        depth: 2.32,
-        roofColor: toneHex,
-        castShadow: true,
-        receiveShadow: true,
-      });
-      b.addBox(matStoneDark, [0.85, 2.55, -0.45], [0.42, 1.25, 0.42], undefined, { castShadow: true });
+      // 가로보 양 끝이 경사진 기와를 뚫지 않도록 보 윗면을 박공 시작점 아래에 둔다.
+      b.addBox(matTimber, [0, 1.90, 0], [2.81, 0.15, 2.38]);
+      b.addBox(matWood, [-0.48, 0.94, 1.10], [1.42, 0.81, 0.15], [0, 0, Math.PI / 2]);
+      b.addSphere(matBrass, [-0.21, 0.88, 1.19], [0.11, 0.11, 0.11]);
+      b.addBox(matStoneDark, [-0.48, 0.08, 1.32], [1.04, 0.16, 0.49]);
+      addFramedWindow(b, 0.56, 1.16, 1.10);
+      addHouseRoof(b, matPlaster, { y: 1.98, width: 2.68, depth: 2.18, rise: 1.31, eave: 0.36, color: toneHex });
+      b.addBox(matStoneDark, [0.85, 2.64, -0.45], [0.40, 1.46, 0.40], undefined, { castShadow: true });
     });
     addContactShadow(b, cx, cz, 2.05, 1.85);
     addLocalClear(cx, cz, 2.25);
@@ -9814,7 +9851,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (seg.isBridgeDeck) continue;
       const segLen = Math.hypot(seg.bx - seg.ax, seg.bz - seg.az);
       if (segLen < 0.4) continue;
-      const halfW = Math.max(1.52, seg.width * 1.16);
+      const halfW = roadRibbonHalfWidth(seg.width);
       const samples = Math.max(4, Math.ceil(segLen / 0.90));
       const xs = new Float32Array(samples + 1);
       const zs = new Float32Array(samples + 1);
@@ -10317,12 +10354,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const vy = getTerrainBaseHeight(vx, vz);
       posAttr.setY(i, vy);
 
-      const patch = Math.sin(vx * 0.12 + Math.cos(vz * 0.10) * 1.6) * 0.5 + 0.5;
+      const patch = meadowSunPatch(vx, vz);
       const sunHill = smoothstep(0.56, 1.05, vy);
-      tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * 0.62);
-      tmpCol.lerp(cGrassGold, sunHill * 0.34 * patch);
+      tmpCol.copy(cGrassRich).lerp(cGrassSun, patch * 0.78);
+      tmpCol.lerp(cGrassGold, sunHill * 0.46 * patch);
       const shadePatch = Math.cos((vx - vz) * 0.075 + Math.sin(vx * 0.04) * 1.4) * 0.5 + 0.5;
-      tmpCol.lerp(cGrassDeep, shadePatch * 0.34);
+      tmpCol.lerp(cGrassDeep, shadePatch * (0.50 - patch * 0.32));
 
       // 오솔길 & 광장 석재 바닥 블렌딩 (시냇물 수로 외부에서는 저지대 절단 없이 100% 연속 유지; 석재 포장 광장 내부 맨흙 배어남 억제)
       const roadInfo = minRoadDistance(vx, vz);
@@ -10347,9 +10384,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           }
         }
         if (roadMask > 0.004) {
-          const rw = (1 - smoothstep(roadInfo.halfWidth * 0.62, roadInfo.halfWidth + 1.05, roadInfo.dist)) * roadMask;
+          // 리본의 닳은 가장자리 아래로 풀빛이 비치게 하고, 길 바깥에 균일한 황토 띠가 남지 않게 한다.
+          const edge = roadInfo.dist / roadRibbonHalfWidth(roadInfo.halfWidth);
+          const undercoat = 1 - smoothstep(0.38, 0.90 + patch * 0.12, edge);
           const isPlazaCore = Math.hypot(vx, vz + 1.6) < 5.0;
-          tmpCol.lerp(isPlazaCore ? cCobble : cPath, rw * 0.88);
+          tmpCol.lerp(isPlazaCore ? cCobble : cPath, undercoat * roadMask * 0.88);
         }
       }
 
@@ -10655,8 +10694,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         bucketBuilder.withFrame(wx, wgy, wz, wyaw, 0.92, () => {
           bucketBuilder.addCylinder(matStone, [0, 0.47, 0], [2.65, 0.95, 2.65], undefined, { tapered: true, castShadow: true, receiveShadow: true });
           bucketBuilder.addCylinder(matPlasterWarm, [0, 2.42, 0], [2.20, 3.05, 2.20], undefined, { tapered: true, castShadow: true, receiveShadow: true });
-          bucketBuilder.addCone(matRoofBase, [0, 4.55, 0], [2.16, 1.28, 2.16], undefined, { color: TONE_ROOF_HEX.amber, castShadow: true });
-          bucketBuilder.addSphere(matBrass, [0, 5.24, 0], [0.24, 0.24, 0.24]);
+          bucketBuilder.addCone(matRoofBase, [0, 4.65, 0], [2.32, 1.48, 2.32], undefined, { color: TONE_ROOF_HEX.amber, castShadow: true });
+          bucketBuilder.addSphere(matBrass, [0, 5.42, 0], [0.22, 0.30, 0.22]);
         });
       }
       addContactShadow(bucketBuilder, wx, wz, 2.1, 2.1);
@@ -10717,13 +10756,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const wellGrp = new Group();
           wellGrp.position.set(gx, gy, gz);
           wellGrp.rotation.y = faceYaw;
-          assetRegistry.mountSlot({ slot: "well", container: wellGrp, targetHeight: 2.35, mountFallback: () => {} });
+          assetRegistry.mountSlot({ slot: "well", container: wellGrp, targetHeight: 2.35, onMounted: bindWellWater, mountFallback: () => {} });
           worldEpochGroup.add(wellGrp);
         } else {
           bucketBuilder.withFrame(gx, gy, gz, faceYaw, 0.92, () => {
             bucketBuilder.addCylinder(matStoneDark, [0, 0.09, 0], [1.80, 0.18, 1.80], undefined, { tapered: true, receiveShadow: true });
             bucketBuilder.addCylinder(matStone, [0, 0.44, 0], [1.46, 0.68, 1.46], undefined, { castShadow: true, receiveShadow: true });
-            bucketBuilder.addCylinder(matWaterTile, [0, 0.66, 0], [1.16, 0.05, 1.16]);
+            bucketBuilder.addCylinder(matWaterTile, [0, 0.66, 0], [1.16, 0.26, 1.16]);
             bucketBuilder.addPitchedRoof(matRoofBase, matPlaster, matTimber, {
               y: 1.72,
               width: 1.58,
@@ -11097,7 +11136,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // (c) 광장 외곽 이끼 바위(mossy-boulder.glb) + 수변 징검다리(stepping-stones.glb — 수면 위 또렷이 노출)
+    // (c) 광장 외곽 이끼 바위(mossy-boulder.glb) + 강폭에 맞춘 절차형 수변 징검다리
     if (assetRegistry.hasCustomModel("mossy-boulder")) {
       const heroBoulders: readonly [number, number, number][] = [
         [15.4, 6.0, 0.96],
@@ -11148,24 +11187,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             [0, bedY + wetH * 0.48, 0],
             [rx * 2.38, wetH * 1.15, rz * 2.38],
             undefined,
-            { receiveShadow: true },
+            { color: 0xb0d0dc, receiveShadow: true },
           );
-          // 수면 위로 은은하게 드러나는 매끈하고 납작한 자연 강돌 본체
+          // 물에 젖은 사면과 마른 윗면을 기존 인스턴스 버킷의 색으로 구분한다.
           const stoneMat = si % 3 === 1 ? matSteppingWet : matSteppingStone;
+          const warm = rx > 0.425;
+          const shoulder = 0.08 * Math.cos(yaw * 2);
           bucketBuilder.addSphere(
             stoneMat,
             [0, topY - 0.105, 0],
-            [rx * 2.12, 0.21, rz * 2.12],
+            [rx * (2.12 + shoulder), 0.21, rz * (2.12 - shoulder)],
             undefined,
-            { receiveShadow: true },
+            { color: warm ? 0xe4d5c4 : 0xbacee1, receiveShadow: true },
           );
-          // 햇살 받는 평탄한 윗면 하이라이트 캡
+          // 윗면 가장자리는 사면 안으로 잠기도록 한다.
           bucketBuilder.addSphere(
             matSteppingStone,
             [0, topY - 0.024, 0],
-            [rx * 1.66, 0.052, rz * 1.66],
+            [rx * (1.23 + shoulder), 0.063, rz * (1.23 - shoulder)],
             undefined,
-            { receiveShadow: true },
+            { color: warm ? 0xfff1d9 : 0xe2f1ff, receiveShadow: true },
           );
         });
       }
@@ -11783,7 +11824,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       dummy.updateMatrix();
       const chunk = grassChunks[cIdx]!;
       chunk.setMatrixAt(curInChunk, dummy.matrix);
-      chunk.setColorAt(curInChunk, grassColors[attempt % grassColors.length]!);
+      const patch = meadowSunPatch(gx, gz);
+      tmpCol.copy(cGrassDeep).lerp(cGrassGold, patch).lerp(grassColors[attempt % grassColors.length]!, 0.56);
+      chunk.setColorAt(curInChunk, tmpCol);
       tempGrassPosXZ[cIdx]!.push(gx, gz);
       chunkCounts[cIdx] = curInChunk + 1;
       gCount += 1;
@@ -13315,8 +13358,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const sc = 0.85 + rT * 4.4;
           rm.position.set(pondCx + (i === 0 ? -0.25 : 0.32), pondWaterSurfaceY + 0.015, pondCz + (i === 0 ? 0.18 : -0.22));
           rm.scale.set(sc, 1, sc);
+          rm.material.opacity = (0.15 - nightFactor * 0.04) * smoothstep(0, 0.14, rT) * (1 - rT);
         }
-        pondRippleMat.opacity = 0.24 + nightFactor * 0.18;
       }
 
       // 살아있는 생태계 3: 시냇물 오리 가족·연잎·얼음 구멍 결빙 전환 (눈 날씨 결빙 시 오리·연잎 숨기고 얼음낚시 구멍 노출, 해빙 시 복원)

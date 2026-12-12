@@ -22,9 +22,7 @@ import { useAvatarClaims, KeyedAvatar } from "../../../../../features/workspace/
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
-import { CommandBoardGlyph } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardEnabled } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
-import { useCommandBoardCounts } from "../../../../../features/workspace/client/command-board/command-board-data.js";
 import { isNotStartedRow } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
 import type { ObjectiveCluster } from "../../../../../features/objectives/shared/objective-clusters.js";
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
@@ -133,7 +131,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
   const clusters = useObjectiveClusters();
-  const boardCounts = useCommandBoardCounts();
   const commandBoardEnabled = useCommandBoardEnabled();
   const attentionRows = useMobileAttentionRows();
   const bindings = useRailEntries();
@@ -295,12 +292,11 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
     return found ? commodoreSectionLabel(found, fallbackName) : fallbackName;
   };
 
-  // 첨부 1 요약 카드: 실제 확인 필요 → 진행·검토 목표 → 지휘판 → 선택된 사령관 요약 순으로 1장을 올린다.
+  // 첨부 1 요약 카드: 실제 확인 필요 → 진행·검토 목표 → 선택된 사령관 요약 순으로 1장을 올린다.
   // 선택하지 않은 사령관에게 임의 발신하거나 자동 선택하지 않는다.
   const topAttention = attentionRows[0] ?? null;
   const remainingAttention = attentionRows.slice(1, HOME_ATTENTION_LIMIT + 1);
   const topActiveChip = allActiveChips[0] ?? null;
-  let boardInSummary = false;
   let summaryCard: ReactNode = null;
 
   if (topAttention) {
@@ -332,23 +328,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
             <span className="mobile-home-summary-title">{topActiveChip.cluster.title}</span>
             <span className="mobile-home-summary-sub">{subParts}</span>
           </span>
-          <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-        </button>
-      </div>
-    );
-  } else if (commandBoardEnabled) {
-    boardInSummary = true;
-    summaryCard = (
-      <div className="mobile-home-summary-wrap">
-        <button type="button" data-press="r1" className="mobile-home-summary-card" onClick={() => setMobileDestination({ kind: "command-board" })}>
-          <span className="mobile-home-summary-badge" aria-hidden="true"><CommandBoardGlyph size={20} /></span>
-          <span className="mobile-home-summary-copy">
-            <span className="mobile-home-summary-title">{t("commandBoard.title")}</span>
-            <span className="mobile-home-summary-sub">
-              {t("commandBoard.mobileEntrySummary", { fresh: boardCounts.fresh, active: boardCounts.active, review: boardCounts.review, done: boardCounts.done })}
-            </span>
-          </span>
-          {boardCounts.review > 0 ? <span className="mobile-home-summary-meta">{boardCounts.review}</span> : null}
           <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
         </button>
       </div>
@@ -492,31 +471,22 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
             </div>
           </section>
         ) : null}
-        {commandBoardEnabled && !boardInSummary ? (
-          <button
-            type="button"
-            data-press="r1"
-            className="mobile-home-board-entry"
-            onClick={() => setMobileDestination({ kind: "command-board" })}
-          >
-            <span className="mobile-home-board-entry-icon" aria-hidden="true"><CommandBoardGlyph size={18} /></span>
-            <span className="mobile-home-board-entry-copy">
-              <span className="mobile-home-board-entry-title">{t("commandBoard.title")}</span>
-              <span className="mobile-home-board-entry-sub">
-                {t("commandBoard.mobileEntrySummary", { fresh: boardCounts.fresh, active: boardCounts.active, review: boardCounts.review, done: boardCounts.done })}
-              </span>
-            </span>
-            {boardCounts.review > 0 ? (
-              <span className="mobile-home-board-entry-badge is-review">{t("commandBoard.sidebarReview", { n: boardCounts.review })}</span>
-            ) : null}
-            <MobileIcon name="right" size={16} className="mobile-home-chip-caret" />
-          </button>
-        ) : null}
         {sections.error ? <p className="mobile-home-section-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
         <div className="mobile-home-roster">
-          {faces.length > 0 && sections.layout.sections.length === 0 ? (
+          {commandBoardEnabled || (faces.length > 0 && sections.layout.sections.length === 0) ? (
             <div className="mobile-home-roster-head">
               <span>{t("mobile.search.kind.commodore")}</span>
+              {commandBoardEnabled ? (
+                <button
+                  type="button"
+                  data-press="r1"
+                  className="mobile-home-all-objectives"
+                  onClick={() => setMobileDestination({ kind: "command-board" })}
+                >
+                  {t("commandBoard.mobileAllObjectives")}
+                  <MobileIcon name="right" size={14} />
+                </button>
+              ) : null}
             </div>
           ) : null}
           <MobileConsoleHomeList scrollRef={scrollRef} local={<>

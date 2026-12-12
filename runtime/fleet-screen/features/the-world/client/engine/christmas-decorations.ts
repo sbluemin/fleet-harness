@@ -1,6 +1,11 @@
 import {
+  BufferAttribute,
+  BufferGeometry,
   Color,
+  ConeGeometry,
+  DoubleSide,
   Group,
+  InstancedMesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Scene,
@@ -19,7 +24,6 @@ import {
   createInstancedBucketBuilder,
   disposeObjectTree,
   markSharedMaterial,
-  type InstancedBucketBuilder,
 } from "./instanced-buckets.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StreetlampPoleAnchor } from "./meadow-scene.js";
@@ -184,6 +188,42 @@ function isNearBridge(x: number, z: number, margin: number): boolean {
   return false;
 }
 
+/** 팔면체와 같은 8면 예산으로 접은 금박 별의 네 갈래를 만든다. 두 장을 비스듬히 겹친다. */
+function foldedStar(): BufferGeometry {
+  const positions = [0, 0, 0.5];
+  const colors = [1.6, 1.5, 1.35];
+  const indices: number[] = [];
+  for (let i = 0; i < 8; i += 1) {
+    const angle = i * Math.PI * 0.25;
+    const tip = i % 2 === 0;
+    const r = tip ? 0.5 : 0.17;
+    positions.push(Math.cos(angle) * r, Math.sin(angle) * r, tip ? 0 : -0.18);
+    colors.push(1, tip ? 0.85 : 0.37, tip ? 0.55 : 0.12);
+    indices.push(0, i + 1, (i + 1) % 8 + 1);
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/** 공용 풀을 변형하지 않고, 장식 전용 원뿔의 끝자락만 한 칸씩 늘어뜨린다. */
+function drapedCone(source: ConeGeometry): BufferGeometry {
+  const geo = new BufferGeometry().copy(source);
+  geo.userData = {}; // 공유 플래그를 물려받지 않아야 리빌드 때 disposeObjectTree가 해제한다.
+  const pos = geo.getAttribute("position");
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    if (pos.getY(i) < 0 && Math.abs(x * z) > 0.1) {
+      pos.setXYZ(i, x * 0.95, -0.42, z * 0.95);
+    }
+  }
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 export function createChristmasDecorations(
   scene: Scene,
   getGroundHeight: (x: number, z: number) => number,
@@ -203,12 +243,21 @@ export function createChristmasDecorations(
       metalness: 0.04,
     }),
   );
+  // 정점의 로컬 높이로 가지·상자 밑단의 차가운 음영과 윗면의 반사광을 기존 색에 합친다.
+  matMatte.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace("#include <color_vertex>", `
+      #include <color_vertex>
+      #ifdef USE_INSTANCING_COLOR
+        vColor.rgb *= mix(vec3(0.60, 0.67, 0.76), vec3(1.18, 1.15, 1.08), position.y + 0.5);
+      #endif
+    `);
+  };
   const matOrnament = markSharedMaterial(
     new MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.24,
-      metalness: 0.62,
-      emissive: new Color(0x281c10),
+      roughness: 0.29,
+      metalness: 0.34,
+      emissive: new Color(0x573113),
       emissiveIntensity: 0.14,
     }),
   );
@@ -233,9 +282,21 @@ export function createChristmasDecorations(
       toneMapped: false,
     }),
   );
+  // 전구의 유리 하이라이트는 두 위상 모두 같은 정점 프로그램에서 처리한다.
+  matBulbA.onBeforeCompile = matBulbB.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace("#include <color_vertex>", `
+      #include <color_vertex>
+      #ifdef USE_INSTANCING_COLOR
+        float gleam = max(0.0, position.y * 1.7 - position.x * 0.8);
+        vColor.rgb = vColor.rgb * (0.86 + position.y * 0.9) + gleam * gleam * 0.62;
+      #endif
+    `);
+  };
   const matStar = markSharedMaterial(
     new MeshBasicMaterial({
       color: 0xffe484,
+      side: DoubleSide,
+      vertexColors: true,
       toneMapped: false,
     }),
   );
@@ -350,14 +411,14 @@ export function createChristmasDecorations(
           const mz = (prevZ + pz) * 0.5;
           const segLen = Math.hypot(px - prevX, py - prevY, pz - prevZ);
           if (segLen > 0.02) {
-            const yaw = Math.atan2(px - prevX, pz - prevZ);
-            const horiz = Math.hypot(px - prevX, pz - prevZ);
-            const pitch = Math.atan2(py - prevY, horiz);
+            // XYZ 회전의 로컬 +Y축을 두 전구 사이의 선분과 일치시킨다.
+            const tilt = Math.atan2(pz - prevZ, py - prevY);
+            const roll = Math.atan2(prevX - px, Math.hypot(py - prevY, pz - prevZ));
             b.addCylinder(
               matWire,
               [mx, my, mz],
               [0.024, segLen + 0.02, 0.024],
-              [Math.PI * 0.5 - pitch, yaw, 0],
+              [tilt, 0, roll],
             );
           }
         }
@@ -388,7 +449,7 @@ export function createChristmasDecorations(
         receiveShadow: true,
       });
       // 상단 리본 매듭 + 양쪽 꼬리
-      b.addBox(matMatte, [x, y + 0.28 * scale, z + 0.05 * scale], [0.22 * scale, 0.11 * scale, 0.07 * scale], undefined, {
+      b.addBox(matMatte, [x, y + 0.28 * scale, z + 0.09 * scale], [0.25 * scale, 0.12 * scale, 0.08 * scale], undefined, {
         color: accentHex,
         receiveShadow: true,
       });
@@ -413,8 +474,8 @@ export function createChristmasDecorations(
         const by = y + Math.sin(ang) * 0.27 * scale;
         b.addSphere(
           matOrnament,
-          [bx, by, z + 0.06 * scale],
-          [0.08 * scale, 0.08 * scale, 0.08 * scale],
+          [bx, by, z + 0.085 * scale],
+          [0.096 * scale, 0.096 * scale, 0.096 * scale],
           undefined,
           { color: bi % 2 === 0 ? 0xf6c945 : 0xe53e3e },
         );
@@ -422,6 +483,8 @@ export function createChristmasDecorations(
       wreathCount += 1;
     }
 
+    const wrapShade = new Color();
+    const wrapShadeWhite = new Color(0xfff5df);
     /** 리본 십자 묶음이 있는 선물 상자 1개. */
     function addGiftBox(
       wx: number,
@@ -435,38 +498,30 @@ export function createChristmasDecorations(
       ribbonHex: number,
     ): void {
       b.withFrame(wx, wy, wz, rotY, 1, () => {
-        // 상자 본체 + 살짝 넓은 뚜껑
-        b.addBox(matMatte, [0, height * 0.48, 0], [width, height * 0.94, depth], undefined, {
-          color: wrapHex,
+        // 포장지 몸통보다 한 톤 밝은 뚜껑. 밝은 상자에는 진홍 리본으로 대비를 남긴다.
+        const ribbon = wrapHex === 0xf5efe2 || wrapHex === 0xe0a229 ? 0xe12c48 : ribbonHex;
+        b.addBox(matMatte, [0, height * 0.40, 0], [width, height * 0.80, depth], undefined, {
+          color: wrapShade.setHex(wrapHex).multiplyScalar(0.72),
           receiveShadow: true,
         });
-        b.addBox(
-          matMatte,
-          [0, height * 0.90, 0],
-          [width * 1.06, Math.max(0.06, height * 0.20), depth * 1.06],
-          undefined,
-          { color: wrapHex, receiveShadow: true },
-        );
-        // 십자 리본 밴드 2줄
-        const rw = Math.max(0.06, Math.min(width, depth) * 0.20);
-        b.addBox(matMatte, [0, height * 0.51, 0], [width * 1.09, height * 1.01, rw], undefined, {
-          color: ribbonHex,
+        b.addBox(matMatte, [0, height * 0.89, 0], [width * 1.09, height * 0.22, depth * 1.09], undefined, {
+          color: wrapShade.setHex(wrapHex).lerp(wrapShadeWhite, 0.14),
           receiveShadow: true,
         });
-        b.addBox(matMatte, [0, height * 0.51, 0], [rw, height * 1.01, depth * 1.09], undefined, {
-          color: ribbonHex,
-          receiveShadow: true,
+        // 십자 밴드의 윗면을 살짝 어긋나게 해 겹침 깜빡임을 막는다.
+        const rw = Math.min(width, depth) * 0.19;
+        b.addBox(matMatte, [0, height * 0.51, 0], [width * 1.11, height * 1.01, rw], undefined, {
+          color: ribbon, receiveShadow: true,
         });
-        // 상단 리본 매듭
-        const bowS = Math.max(0.11, Math.min(width, depth) * 0.34);
-        b.addSphere(matMatte, [-bowS * 0.42, height + bowS * 0.28, 0], [bowS, bowS * 0.62, bowS * 0.68], [0, 0, 0.25], {
-          color: ribbonHex,
-          receiveShadow: true,
+        b.addBox(matMatte, [0, height * 0.52, 0], [rw, height * 1.03, depth * 1.11], undefined, {
+          color: ribbon, receiveShadow: true,
         });
-        b.addSphere(matMatte, [bowS * 0.42, height + bowS * 0.28, 0], [bowS, bowS * 0.62, bowS * 0.68], [0, 0, -0.25], {
-          color: ribbonHex,
-          receiveShadow: true,
-        });
+        // 유광 방울 버킷을 써서 양 끝이 들린 새틴 매듭 표현
+        const bow = Math.min(width, depth) * 0.43;
+        for (const side of [-1, 1]) {
+          b.addSphere(matOrnament, [side * bow * 0.40, height + bow * 0.29, 0],
+            [bow, bow * 0.49, bow * 0.65], [0, 0.22, side * 0.51], { color: ribbon });
+        }
       });
       giftCount += 1;
     }
@@ -507,7 +562,7 @@ export function createChristmasDecorations(
       }
     }
 
-    /** 눈 덮인 크리스마스 트리 (대형/중형/보조 공용, 별 탑퍼·오너먼트·나선형 전구·트리 스커트). */
+    /** 눈 덮인 크리스마스 트리 (대형/중형/보조 공용, 별 탑퍼·오너먼트·층별 전구 띠·트리 스커트). */
     function addChristmasTree(
       tx: number,
       tz: number,
@@ -540,26 +595,12 @@ export function createChristmasDecorations(
         });
 
         // 4단 전나무 수관 + 각 단 눈 덮임 레이어 (단일 cone 버킷 공유, 그림자 투사)
-        const tiers: readonly { readonly y: number; readonly r: number; readonly h: number; readonly hex: number }[] = [
-          { y: 1.72, r: 2.95, h: 1.85, hex: 0x1b5e36 },
-          { y: 2.86, r: 2.38, h: 1.65, hex: 0x206b3d },
-          { y: 3.88, r: 1.76, h: 1.44, hex: 0x247544 },
-          { y: 4.74, r: 1.12, h: 1.16, hex: 0x2a804b },
+        const tiers = [
+          { y: 1.72, r: 2.95, h: 1.85, hex: 0x116247, bulbs: isHero ? 14 : 6, baubles: isHero ? 9 : 4 },
+          { y: 2.84, r: 2.44, h: 1.70, hex: 0x147a50, bulbs: isHero ? 11 : 5, baubles: isHero ? 7 : 3 },
+          { y: 3.86, r: 1.85, h: 1.48, hex: 0x198954, bulbs: isHero ? 9 : 4, baubles: isHero ? 6 : 3 },
+          { y: 4.72, r: 1.22, h: 1.16, hex: 0x22975b, bulbs: isHero ? 6 : 3, baubles: isHero ? 4 : 2 },
         ];
-        const surfaceRadiusAt = (y: number): number => {
-          let maxR = 0.16;
-          for (let ti = 0; ti < tiers.length; ti += 1) {
-            const tier = tiers[ti]!;
-            const bottom = tier.y - tier.h * 0.5;
-            const top = tier.y + tier.h * 0.5;
-            if (y >= bottom && y <= top) {
-              const frac = (y - bottom) / tier.h;
-              const rad = tier.r * 0.5 * (1 - frac);
-              if (rad > maxR) maxR = rad;
-            }
-          }
-          return maxR;
-        };
 
         for (let ti = 0; ti < tiers.length; ti += 1) {
           const tier = tiers[ti]!;
@@ -571,46 +612,36 @@ export function createChristmasDecorations(
           // 눈 쌓인 상단 캡 (각 단 윗면 하얀 눈 덮임)
           b.addCone(
             matMatte,
-            [0, tier.y + tier.h * 0.22, 0],
-            [tier.r * 0.66, tier.h * 0.54, tier.r * 0.66],
-            [0, ti * 0.42 + 0.2, 0],
-            { color: 0xf1f6fc, castShadow: true, receiveShadow: true },
+            [0, tier.y + tier.h * 0.19, 0],
+            [tier.r * 0.74, tier.h * 0.68, tier.r * 0.74],
+            [0, ti * 0.42 + 0.12, 0],
+            { color: 0xecf7ff, castShadow: true, receiveShadow: true },
           );
+
+          // 눈턱 밑을 따라 처지는 전구 띠와 그 아래 엇갈린 유리 방울. 팔각 단면의 평균 반경에 맞춘다.
+          const start = ti * 1.18 + seed * 0.7;
+          for (let bi = 0; bi < tier.bulbs; bi += 1) {
+            const ang = start + bi * Math.PI * 2 / tier.bulbs;
+            const lift = 0.24 + 0.056 * Math.cos(ang * 3);
+            const r = tier.r * 0.485 * (1 - lift) + 0.035;
+            const y = tier.y + tier.h * (lift - 0.5);
+            const phase = seed + ti * 3 + bi;
+            addBulb([Math.cos(ang) * r, y, Math.sin(ang) * r], 0.135, BULB_PALETTE[phase % BULB_PALETTE.length]!, phase);
+          }
+          for (let oi = 0; oi < tier.baubles; oi += 1) {
+            const ang = start + (oi + 0.5) * Math.PI * 2 / tier.baubles;
+            const r = tier.r * 0.435 + 0.054;
+            const y = tier.y - tier.h * 0.4;
+            const color = oi % 5 === 0 ? accentHex : ORNAMENT_PALETTE[(seed + ti + oi) % ORNAMENT_PALETTE.length]!;
+            const os = (oi % 2 ? 0.22 : 0.25) - ti * 0.018;
+            b.addSphere(matOrnament, [Math.cos(ang) * r, y, Math.sin(ang) * r], [os, os, os], undefined, { color });
+          }
         }
 
-        // 꼭대기 8각 금빛 별 탑퍼 (교차 Octahedron 2개)
-        const starY = 5.44;
-        b.addOctahedron(matStar, [0, starY, 0], [0.62, 0.62, 0.22], [0, 0, 0], { color: 0xffe484 });
-        b.addOctahedron(matStar, [0, starY, 0], [0.48, 0.48, 0.22], [0, 0, Math.PI * 0.25], { color: 0xfff0aa });
-
-        // 나선형 꼬마전구 + 빛나는 오너먼트 방울 (각 단 콘 외곽 표면에 정확히 밀착)
-        const spiralTurns = isHero ? 4.4 : 3.2;
-        const bulbSteps = isHero ? 40 : 18;
-        for (let bi = 0; bi < bulbSteps; bi += 1) {
-          const t = bi / Math.max(1, bulbSteps - 1);
-          const y = 0.96 + t * 3.96;
-          const r = surfaceRadiusAt(y) + 0.04;
-          const ang = t * Math.PI * 2 * spiralTurns;
-          const bx = Math.cos(ang) * r;
-          const bz = Math.sin(ang) * r;
-          const bColor = BULB_PALETTE[(seed + bi) % BULB_PALETTE.length]!;
-          addBulb([bx, y, bz], isHero ? 0.115 : 0.12, bColor, seed + bi);
-        }
-
-        const ornamentCount = isHero ? 26 : 12;
-        for (let oi = 0; oi < ornamentCount; oi += 1) {
-          const t = (oi + 0.35) / ornamentCount;
-          const y = 1.02 + t * 3.82;
-          const r = surfaceRadiusAt(y) + 0.05;
-          const ang = oi * 2.39996 + seed * 0.7; // golden angle 분포
-          const ox = Math.cos(ang) * r;
-          const oz = Math.sin(ang) * r;
-          const ornHex = oi % 5 === 0
-            ? accentHex
-            : ORNAMENT_PALETTE[(seed + oi) % ORNAMENT_PALETTE.length]!;
-          const os = isHero ? 0.19 : 0.20;
-          b.addSphere(matOrnament, [ox, y, oz], [os, os, os], undefined, { color: ornHex });
-        }
+        // 각 트리의 정면이 광장을 향하도록 금박 별을 겹친다.
+        const starYaw = Math.atan2(-tx, -tz) - hash2(tx, tz) * Math.PI * 2;
+        b.addOctahedron(matStar, [0, 5.44, 0], [0.68, 0.66, 0.24], [0, starYaw, 0], { color: 0xffeb94 });
+        b.addOctahedron(matStar, [0, 5.44, 0], [0.52, 0.52, 0.15], [0, starYaw, Math.PI * 0.25], { color: 0xffb63e });
       });
 
       const ringGifts = options.giftRingCount ?? 0;
@@ -1089,6 +1120,13 @@ export function createChristmasDecorations(
     }
 
     compiledGroup = b.build("christmas-decorations-instanced");
+    for (const mesh of compiledGroup.children) {
+      if (!(mesh instanceof InstancedMesh)) continue;
+      if (mesh.material === matStar) mesh.geometry = foldedStar();
+      else if (mesh.geometry instanceof ConeGeometry) mesh.geometry = drapedCone(mesh.geometry);
+      else continue;
+      mesh.computeBoundingSphere();
+    }
     rootGroup.add(compiledGroup);
 
     const bucketStats = b.getStats();
@@ -1117,12 +1155,10 @@ export function createChristmasDecorations(
     if (disposed || !rootGroup.visible) return;
     const night = Math.max(0, Math.min(1, nightFactor));
     // 낮에는 선명한 원색(블룸 임계값 이하), 밤에는 UnrealBloom 임계값(~1.08) 위로 올려 따뜻한 발광+교대 반짝임
-    const baseGlow = 0.90 + night * 1.15;
-    const twinkleAmp = 0.05 + night * 0.28;
-    const waveA = baseGlow + Math.sin(elapsed * 2.6) * twinkleAmp;
-    const waveB = baseGlow + Math.sin(elapsed * 2.6 + Math.PI) * twinkleAmp;
-    matBulbA.color.setScalar(waveA);
-    matBulbB.color.setScalar(waveB);
+    const baseGlow = 0.86 + night * 1.16;
+    const pulse = Math.sin(elapsed * 2.2) * (0.04 + night * 0.22);
+    matBulbA.color.setScalar(baseGlow + pulse);
+    matBulbB.color.setScalar(baseGlow - pulse);
 
     const starBoost = 0.95 + night * 1.18 + Math.sin(elapsed * 2.0) * (0.04 + night * 0.14);
     matStar.color.setRGB(starBoost, 0.89 * starBoost, 0.50 * starBoost);

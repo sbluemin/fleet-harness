@@ -11,6 +11,7 @@ import {
   type ObjectiveCriterionProposal,
   type ObjectiveMission,
   type ObjectiveResult,
+  type PersonHoldTarget,
 } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 
@@ -20,10 +21,12 @@ import { getActiveServer } from "../../../../core/client/src/runtime/server-buck
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { CommodoreComposer, fillCommodoreComposerDraft } from "../../../commodore/client/commodore-inbox-section.js";
+import { CommodoreComposer, fillCommodoreComposerDraft, hasCommodoreComposerDraft } from "../../../commodore/client/commodore-inbox-section.js";
+import { cardDraftKey, getQuickDraft } from "./command-board-store.js";
 import { MAX_COMMODORE_REFERENCES } from "../../../commodore/client/commodore-reference-input.js";
 import { messageCommodore } from "../../../commodore/client/commodore-state.js";
 import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import { prefersReducedMotion } from "../../../commodore/client/motion.js";
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
 import { actorDid, criterionApproval } from "../../../objectives/client/actors.js";
 import { NoteAttachments } from "../../../objectives/client/attachments.js";
@@ -67,7 +70,8 @@ import { useSharedFolder } from "../../../objectives/client/shared-folder-count.
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import {
   COMMAND_BOARD_COLUMNS,
-  COMMAND_BOARD_PRESETS,
+  commandBoardPresets,
+  decisionLabelKey,
   formatRelativeTime,
   formatShortDueDate,
   type CommandBoardCardItem,
@@ -151,15 +155,6 @@ const FOCUSABLE_SELECTOR = [
   "[contenteditable='true']",
   "[tabindex]:not([tabindex='-1'])",
 ].join(", ");
-
-type SheetSectionId =
-  | "brief"
-  | "criteria"
-  | "missions"
-  | "members"
-  | "consultations-decisions"
-  | "evidence-shared"
-  | "followup-retro";
 
 type InlinePreview =
   | { readonly kind: "result"; readonly id: string }
@@ -362,6 +357,7 @@ export interface CommandBoardCardSheetProps {
   readonly language: "en" | "ko";
   readonly phone?: boolean;
   readonly autoFocusClose?: boolean;
+  readonly decisionTarget?: PersonHoldTarget;
   readonly topSlot?: ReactNode;
   readonly headerAction?: ReactNode;
   readonly onClose: () => void;
@@ -383,6 +379,7 @@ export function CommandBoardCardSheet({
   language,
   phone = false,
   autoFocusClose = false,
+  decisionTarget,
   topSlot,
   headerAction,
   onClose,
@@ -431,7 +428,17 @@ export function CommandBoardCardSheet({
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
 
-  const draftKey = `card:${objective.id}`;
+  const draftKey = cardDraftKey(commodore.id, objective.id);
+  const draftServer = activeServer ?? getActiveServer();
+  useLayoutEffect(() => {
+    // 입력기가 선 뒤 빈 상세로만 한 번 옮긴다. 전송 중이거나 상세에 글·참조·첨부가 있으면 둘 다 둔다.
+    if (draftServer !== getActiveServer() || hasCommodoreComposerDraft(draftKey, draftServer)) return;
+    const quick = getQuickDraft(draftKey, draftServer);
+    const source = quick.read();
+    if (source.sending || !source.text.trim()) return;
+    fillCommodoreComposerDraft(draftKey, source.text);
+    if (quick.read() === source && hasCommodoreComposerDraft(draftKey, draftServer)) quick.edit("");
+  }, [draftKey, draftServer]);
 
   useEffect(() => {
     setExpandedMissionRecords(new Set());
@@ -442,10 +449,6 @@ export function CommandBoardCardSheet({
     setPickedPresetId(null);
     setComposerError(null);
   }, [item.id]);
-
-  useEffect(() => {
-    if (autoFocusClose) requestAnimationFrame(() => closeRef.current?.focus());
-  }, [autoFocusClose]);
 
   const summaryMap = useMemo(
     () => new Map(objectiveSummaries.map((entry) => [entry.id, entry])),
@@ -521,7 +524,7 @@ export function CommandBoardCardSheet({
   const evidenceTotalCount = results.length + sharedEntries.length;
 
   const colMeta = COMMAND_BOARD_COLUMNS.find((c) => c.id === item.column);
-  const presets = COMMAND_BOARD_PRESETS[item.column];
+  const presets = commandBoardPresets({ ...item, personHolds: activeHolds });
   const launchLabels = useMemo(
     () => ({ auto: ot("objectives.commander.effortAuto"), fallback: ot("objectives.launch.default") }),
     [ot],
@@ -532,10 +535,25 @@ export function CommandBoardCardSheet({
     "--cb-tone-body": `var(--mongle-${tone})`,
   } as CSSProperties;
 
-  const scrollToSection = useCallback((sectionId: SheetSectionId) => {
-    const target = mainScrollRef.current?.querySelector<HTMLElement>(`[data-sheet-section="${sectionId}"]`);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // 실제 live personHold DOM이 있을 때만 해당 기존 결정 위치로 스크롤하고 비파괴 포커스를 옮긴다.
+  const focusDecisionTarget = useCallback((target: PersonHoldTarget): boolean => {
+    const targetEl = mainScrollRef.current?.querySelector<HTMLElement>(`[data-sheet-decision="${target}"]`);
+    if (!targetEl) return false;
+    targetEl.scrollIntoView?.({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      block: target === "review" ? "nearest" : "start",
+    });
+    targetEl.focus?.({ preventScroll: true });
+    return true;
   }, []);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      if (decisionTarget && focusDecisionTarget(decisionTarget)) return;
+      if (autoFocusClose) closeRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [autoFocusClose, decisionTarget, focusDecisionTarget]);
 
   const handleOpenChat = useCallback(() => {
     if (onOpenObjective) onOpenObjective();
@@ -1146,25 +1164,29 @@ export function CommandBoardCardSheet({
           {/* 사람 차례 요약 띠 + review personHold 제자리 처리 */}
           {activeHolds.length > 0 ? (
             <div className={`command-board-sheet-hold-banner${reviewHold ? " is-review" : ""}`} role="region" aria-label={t("commandBoard.sheet.personTurn")}>
-              <div className="command-board-sheet-hold-head">
-                <span className="command-board-sheet-badge is-warn">{t("commandBoard.sheet.personTurn")}</span>
-                {activeHolds[0]?.reason ? (
-                  <span className="command-board-sheet-hold-reason">
-                    <LinkText text={activeHolds[0].reason} />
+              {activeHolds.map((hold) => (
+                <div key={hold.target} className="command-board-sheet-hold-head">
+                  <span className="command-board-sheet-badge is-warn">
+                    {t("commandBoard.decision.turn", { label: t(decisionLabelKey(hold.target)) })}
                   </span>
-                ) : null}
-                {!reviewHold ? (
-                  <button
-                    type="button"
-                    className="command-board-link-btn"
-                    onClick={() => scrollToSection(criteriaHold ? "criteria" : "followup-retro")}
-                  >
-                    {t("commandBoard.sheet.jumpAction")}
-                  </button>
-                ) : null}
-              </div>
+                  {hold.reason ? (
+                    <span className="command-board-sheet-hold-reason">
+                      <LinkText text={hold.reason} />
+                    </span>
+                  ) : null}
+                  {hold.target !== "review" ? (
+                    <button
+                      type="button"
+                      className="command-board-link-btn"
+                      onClick={() => focusDecisionTarget(hold.target)}
+                    >
+                      {t("commandBoard.sheet.jumpAction")}
+                    </button>
+                  ) : null}
+                </div>
+              ))}
               {reviewHold ? (
-                <div className="command-board-sheet-hold-inline">
+                <div className="command-board-sheet-hold-inline" data-sheet-decision="review" tabIndex={-1}>
                   <HandedInboxDetail objectiveId={objective.id} kind="review" language={language} phone={phone} />
                 </div>
               ) : null}
@@ -1405,7 +1427,7 @@ export function CommandBoardCardSheet({
               ) : null}
 
               {criteriaHold ? (
-                <div className="command-board-sheet-hold-box">
+                <div className="command-board-sheet-hold-box" data-sheet-decision="criteria" tabIndex={-1}>
                   {criteriaHold.reason ? (
                     <div className="group-card-handed">
                       <span className="group-card-handed-label">{ot("objectives.decision.handed")}</span>
@@ -1637,7 +1659,7 @@ export function CommandBoardCardSheet({
 
               {/* 사람 차례 후속 승격(1클릭 채택·폐기·돌려주기 제자리 처리) */}
               {followupHold ? (
-                <div className="command-board-sheet-subblock">
+                <div className="command-board-sheet-subblock" data-sheet-decision="followup" tabIndex={-1}>
                   <HandedFollowupCard
                     objectiveId={objective.id}
                     language={language}
@@ -1743,21 +1765,38 @@ export function CommandBoardCardSheet({
             </div>
 
             <div className="command-board-presets" role="group" aria-label={t("commandBoard.card.presetsAria")}>
-              {presets.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`command-board-preset-chip${pickedPresetId === preset.id ? " is-picked" : ""}`}
-                  onClick={() => {
-                    const text = t(preset.promptKey);
-                    setPickedPresetId(preset.id);
-                    setComposerError(null);
-                    fillCommodoreComposerDraft(draftKey, text);
-                  }}
-                >
-                  {t(preset.labelKey)}
-                </button>
-              ))}
+              {presets.map((preset) => {
+                if ("target" in preset) {
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="command-board-preset-chip is-decision"
+                      data-command-board-decision-preset={preset.target}
+                      onClick={() => {
+                        focusDecisionTarget(preset.target);
+                      }}
+                    >
+                      {t("commandBoard.decision.open", { label: t(preset.labelKey) })}
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`command-board-preset-chip${pickedPresetId === preset.id ? " is-picked" : ""}`}
+                    onClick={() => {
+                      const text = t(preset.promptKey);
+                      setPickedPresetId(preset.id);
+                      setComposerError(null);
+                      fillCommodoreComposerDraft(draftKey, text);
+                    }}
+                  >
+                    {t(preset.labelKey)}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

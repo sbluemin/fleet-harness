@@ -35,8 +35,10 @@ import { replaceCommodoreList } from "../features/commodore/client/commodore-lis
 import { hydrateGlobalSettings } from "../features/settings/client/global-settings-store.js";
 import { CommandBoardStage } from "../features/workspace/client/command-board/command-board.js";
 import {
+  cardDraftKey,
   enterConversationFromCommandBoard,
   getCommandBoardState,
+  getQuickDraft,
   isCommandBoardOpen,
   openCommandBoard,
   setCommandBoardOnlyAttention,
@@ -583,6 +585,27 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
       expect(openCommandBoard({ clearCommodoreFilter: true })).toBe(true);
     });
     expect(boardProbe.current().selectedCommodores.size).toBe(0);
+  });
+
+  it("only consumes the submitted card draft on its own server, even after retyping identical text", async () => {
+    const serverA = makeServer("srv-a");
+    const serverB = makeServer("srv-b");
+    const key = cardDraftKey("comm", "objective");
+    const draft = getQuickDraft(key, serverA);
+    draft.edit("resume");
+    const pending = draft.send(async () => {});
+    expect(getQuickDraft(key, serverB).read().text).toBe("");
+    expect(getQuickDraft(cardDraftKey("other", "objective"), serverA).read().text).toBe("");
+    getQuickDraft(key, serverB).edit("another server");
+    draft.edit("");
+    draft.edit("resume");
+    await pending;
+    expect(getQuickDraft(key, serverA).read().text).toBe("resume");
+    await expect(draft.send(async () => { throw new Error("offline"); })).rejects.toThrow("offline");
+    expect(draft.read().text).toBe("resume");
+    await draft.send(async () => {});
+    expect(draft.read().text).toBe("");
+    expect(getQuickDraft(key, serverB).read().text).toBe("another server");
   });
 
   it("dismisses CommandBoard filter popover and create modal when PopupLayerController.dismissAllLayers() runs", () => {

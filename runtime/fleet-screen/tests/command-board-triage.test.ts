@@ -3,9 +3,11 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
+import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
 import { buildCardDispatchPayload } from "../features/workspace/client/command-board/command-board-card-sheet.js";
 import {
   computeCommandBoardCounts,
+  dispatchObjectivePrompt,
   selectTriageItems,
   selectTriageOpenAsks,
   type CommandBoardCardItem,
@@ -174,5 +176,31 @@ describe("command board unified triage contract", () => {
     const threeOthers = buildCardDispatchPayload("obj-self", `Compare ${M}, ${M}, and ${M}`, ["obj-1", "obj-2", { kind: "commodore", id: "comm-3" }]);
     expect(threeOthers.references).toEqual(["obj-self", "obj-1", "obj-2"]);
     expect(threeOthers.body.split(M).length - 1).toBe(threeOthers.references.length);
+  });
+  it("returns exact turn receipts across out-of-order same-text dispatches and undefined when missing", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    const cleanup = installCommodoreState({
+      api: {
+        fetch: (path: string) => {
+          expect(path).toBe("/commodore/message");
+          return new Promise<Response>((resolve) => { pending.push(resolve); });
+        },
+      },
+      consoleEvents: { subscribe: () => () => undefined },
+      experiments: { read: () => null, subscribe: () => () => undefined },
+    } as never);
+    try {
+      const first = dispatchObjectivePrompt("comm-a", "obj-1", "동일 지시");
+      const second = dispatchObjectivePrompt("comm-a", "obj-2", "동일 지시");
+      const missing = dispatchObjectivePrompt("comm-a", "obj-3", "누락");
+      pending[1]?.(Response.json({ commodoreId: "comm-a", entry: { kind: "message", seq: 42, at: 20_000, text: "동일 지시" } }));
+      pending[0]?.(Response.json({ commodoreId: "comm-a", entry: { kind: "message", seq: 41, at: 10_000, text: "동일 지시" } }));
+      pending[2]?.(Response.json({ commodoreId: "comm-a" }));
+      expect(await first).toEqual({ entryId: "c41", at: 10_000 });
+      expect(await second).toEqual({ entryId: "c42", at: 20_000 });
+      expect(await missing).toBeUndefined();
+    } finally {
+      cleanup();
+    }
   });
 });

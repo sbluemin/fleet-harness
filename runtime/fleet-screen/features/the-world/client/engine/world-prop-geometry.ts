@@ -6,7 +6,7 @@
  * - mossy-boulder: ≤ 700 tris (실제 576 tris, 단일 병합 버텍스 컬러 메시, +0 draw call)
  * - wildflower-cluster: ≤ 650 tris (실제 597 tris, 단일 병합 버텍스 컬러 메시, +0 draw call)
  * - village flag cloth (`bannerInstGeo`): ≤ 72 tris (실제 48 tris, 단일 InstancedMesh, +0 draw call)
- * - market awning (`district-tier1-b` RoofTint): ≤ 400 tris (실제 216 tris, +0 draw call)
+ * - market awning (`district-tier1-b` RoofTint): ≤ 400 tris (실제 212 tris, +0 draw call)
  * - 깃발·시장 천막 모두 동일 `the-world-painterly-cloth-v1` WebGL 프로그램 공유.
  */
 
@@ -19,6 +19,7 @@ import {
   SphereGeometry,
   Vector3,
   type MeshStandardMaterial,
+  type RingGeometry,
 } from "three";
 
 interface MeshBuilderData {
@@ -870,6 +871,210 @@ export function buildSmoothFernClusterGeometry(): BufferGeometry {
   return finalizeOrganicGeometry(data);
 }
 
+/** 생성 시 한 번만 원래 정점에 윤곽과 물빛 그라데이션을 굽는다. 기존 인덱스와 부드러운 법선은 유지한다. */
+export function paintAquaticGeometry(
+  geo: BufferGeometry,
+  shade: number,
+  light: number,
+  sculpt: (p: Vector3, normalY: number) => number,
+  modelMatrix?: Matrix4,
+): void {
+  const src = geo.getAttribute("position");
+  const normal = geo.getAttribute("normal");
+  // GLB의 정규화된 정수 좌표는 원래 바운드 밖의 꽃잎·지느러미 끝을 담을 수 없다.
+  const pos = new BufferAttribute(new Float32Array(src.count * 3), 3);
+  const colors = new BufferAttribute(new Float32Array(src.count * 3), 3);
+  const inv = modelMatrix?.clone().invert();
+  const p = new Vector3();
+  const low = new Color(shade);
+  const high = new Color(light);
+  const tint = new Color();
+  for (let i = 0; i < src.count; i += 1) {
+    p.fromBufferAttribute(src, i);
+    if (modelMatrix) p.applyMatrix4(modelMatrix);
+    tint.copy(low).lerp(high, clamp01(sculpt(p, normal.getY(i))));
+    if (inv) p.applyMatrix4(inv);
+    pos.setXYZ(i, p.x, p.y, p.z);
+    colors.setXYZ(i, tint.r, tint.g, tint.b);
+  }
+  geo.setAttribute("position", pos);
+  geo.setAttribute("color", colors);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+}
+
+/** 고리 안쪽은 가늘게 사라지고 바깥쪽은 물결을 따라 이어지는 포말. */
+export function paintWaterRipple(ring: RingGeometry): void {
+  const { innerRadius, outerRadius } = ring.parameters;
+  paintAquaticGeometry(ring, 0x142c42, 0xffffff, (p) => {
+    const angle = Math.atan2(p.z, p.x);
+    const crest = 0.70 + 0.30 * Math.cos(3 * angle + 0.7);
+    const outer = p.length() > (innerRadius + outerRadius) * 0.5;
+    if (!outer) p.multiplyScalar(1.12 + 0.15 * (1 - crest));
+    return outer ? crest : 0.08;
+  });
+}
+
+/** 고정 낚시터와 찌 주변의 얼음 구멍에 같은 깊이색과 깎인 서리 단면을 입힌다. */
+export function paintIceHole(water: BufferGeometry, rim: RingGeometry, ridge: BufferGeometry): void {
+  paintAquaticGeometry(water, 0x09304a, 0x307e88, (p) => p.length() > 0 ? 0.78 + 0.22 * Math.sin(12 * p.x) : 0);
+  const { innerRadius, outerRadius } = rim.parameters;
+  paintAquaticGeometry(rim, 0x87b4c9, 0xeaf8ff, (p) => {
+    const a = Math.atan2(p.z, p.x);
+    const edge = 0.5 + 0.5 * Math.cos(7 * a + Math.sin(3 * a));
+    if (p.length() > (innerRadius + outerRadius) * 0.5) p.multiplyScalar(0.91 + 0.12 * edge);
+    return 0.24 + 0.66 * edge;
+  });
+  paintAquaticGeometry(ridge, 0x699eb8, 0xf5fcff, (p, ny) => {
+    p.y *= 0.82 + 0.24 * Math.sin(5 * Math.atan2(p.z, p.x));
+    return 0.33 + 0.67 * ny;
+  });
+}
+
+/** 포획 연출과 방생 풀은 반경·분할 수가 달라도 같은 비율로 다듬는다. 어종 색은 재질에 남긴다. */
+export function sculptAquaticFauna(geo: SphereGeometry, kind: "fish" | "jelly"): void {
+  const { radius, widthSegments } = geo.parameters;
+  if (kind === "fish") {
+    paintAquaticGeometry(geo, 0x80a4c4, 0xfff9e6, (p, ny) => {
+      const tail = 1 - smoothstep(-1, 0.35, p.z / radius);
+      p.x *= 1.06 - 0.51 * tail;
+      p.y *= 1.02 - 0.34 * tail;
+      return 1 - smoothstep(-0.24, 0.93, ny) * 0.84;
+    });
+  } else {
+    paintAquaticGeometry(geo, 0x9584ea, 0xfffaff, (p, ny) => {
+      const rim = 1 - smoothstep(-0.24, 0.38, ny);
+      const flute = Math.cos(Math.atan2(p.z, p.x) * widthSegments * 0.5);
+      p.x *= 1 + rim * 0.12;
+      p.z *= 1 + rim * 0.12;
+      p.y += radius * rim * flute * 0.1;
+      return 0.24 + smoothstep(0, 0.94, ny) * 0.76 + rim * flute * 0.23;
+    });
+  }
+}
+
+/** 기존 7각 절두체와 같은 28개 삼각형으로 진주를 받치는 일곱 갈래 부챗살을 만든다. */
+export function buildStarShellGeometry(radius: number, depth: number): BufferGeometry {
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  for (const side of [1, -1]) {
+    const center = positions.length / 3;
+    positions.push(0, side * depth * 0.5, -radius * 0.36);
+    colors.push(1, 0.53, 0.36);
+    for (let i = 0; i < 14; i += 1) {
+      const angle = i * Math.PI / 7;
+      const ridge = i % 2 === 0;
+      const r = radius * (ridge ? 1 : 0.86);
+      const z = Math.cos(angle);
+      positions.push(Math.sin(angle) * r * (1 + 0.24 * z), depth * (ridge ? 0.23 : -0.07), z * r);
+      colors.push(1, ridge ? 1 : 0.7, ridge ? 1 : 0.5);
+      const a = center + 1 + i;
+      const b = center + 1 + (i + 1) % 14;
+      if (side === 1) indices.push(center, a, b);
+      else indices.push(center, b, a);
+    }
+  }
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute("color", new BufferAttribute(new Float32Array(colors), 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** 수변 GLB의 원본 모델 좌표 기준. 정적 색상 병합과 연못 전용 날씨 재질 모두 같은 채색을 쓴다. */
+export function polishAquaticProp(geo: BufferGeometry, mat: MeshStandardMaterial, modelMatrix: Matrix4): void {
+  if (mat.map || geo.hasAttribute("color") || !geo.hasAttribute("normal")) return;
+  const paint = (shade: number, light: number, sculpt: (p: Vector3, normalY: number) => number): void => {
+    paintAquaticGeometry(geo, shade, light, sculpt, modelMatrix);
+    mat.color.setHex(0xffffff);
+    mat.vertexColors = true;
+  };
+  switch (mat.name) {
+    case "KoiWhite":
+    case "KoiOrange": {
+      // 흰 배와 주홍 무늬가 만나는 경계도 똑같이 부풀려 이음새가 벌어지지 않게 한다.
+      const red = mat.name === "KoiOrange";
+      paint(red ? 0xc73229 : 0x93bbc4, red ? 0xff8538 : 0xfff6dc, (p) => {
+        const shoulder = 1 - smoothstep(0.02, 0.14, Math.abs(p.z - 0.12));
+        p.x *= 1 + 0.15 * shoulder;
+        p.y += 0.009 * shoulder * smoothstep(-0.02, 0.04, p.y);
+        return smoothstep(red ? -0.035 : -0.09, red ? 0.06 : 0.005, p.y);
+      });
+      break;
+    }
+    case "KoiFin":
+      paint(0xe07842, 0xffefbe, (p) => {
+        const fan = smoothstep(0.08, 0.16, Math.abs(p.x));
+        const fork = smoothstep(0.25, 0.355, -p.z);
+        p.x *= 1 + 0.15 * fan;
+        p.z -= 0.036 * fan + 0.03 * fork;
+        p.y += 0.024 * fan + (p.y + 0.021) * fork * 0.23;
+        return Math.max(fan, fork, smoothstep(0.035, 0.1, p.y));
+      });
+      break;
+    case "LeafOakMid":
+    case "LeafOakTop": {
+      const small = mat.name === "LeafOakTop";
+      paint(0x23675b, small ? 0xb2d66a : 0x8fc855, (p, ny) => {
+        const x = p.x - (small ? 0.291 : -0.19);
+        const z = p.z - (small ? 0.138 : -0.049);
+        const rim = smoothstep(0.04, 0.17, Math.hypot(x, z));
+        const curl = Math.sin(3 * Math.atan2(z, x) + 0.7);
+        p.y += rim * (0.009 + 0.012 * curl);
+        return (0.36 + 0.5 * rim + 0.13 * curl) * smoothstep(-0.45, 0.95, ny);
+      });
+      break;
+    }
+    case "BlossomMid":
+    case "BlossomLight":
+      paint(0xc44476, mat.name === "BlossomLight" ? 0xfff2e3 : 0xffb5c2, (p) => {
+        const tip = smoothstep(0.04, 0.18, p.y);
+        p.x += (p.x + 0.21) * tip * 0.2;
+        p.z += (p.z + 0.069) * tip * 0.2;
+        return tip;
+      });
+      break;
+    case "StoneMid":
+    case "StoneLight":
+    case "StoneDark":
+    case "PondStoneDark":
+    case "PondStoneWarm":
+    case "PondStoneCool": {
+      const pond = mat.name.startsWith("Pond");
+      const top = mat.color.clone().lerp(new Color(0xffeed0), 0.16);
+      paint(0x455866, top.getHex(), (p, ny) => {
+        const grain = Math.sin(p.x * 11 + p.z * 6) * Math.cos(p.z * 9 - p.x * 3);
+        // 돌 테두리 위쪽의 석등은 변형하지 않는다.
+        const crown = smoothstep(0.07, pond ? 0.32 : 0.42, p.y);
+        p.y += 0.026 * grain * crown * (1 - smoothstep(0.32, 0.52, p.y));
+        return 0.56 * crown + 0.44 * smoothstep(-0.5, 0.81, ny) + 0.09 * grain;
+      });
+      break;
+    }
+    case "Moss":
+    case "PondMoss":
+      paint(0x34634a, 0xa6c85f, (_p, ny) => smoothstep(-0.4, 1, ny));
+      break;
+    case "LilyPadGreen":
+      paint(0x207060, 0xa2ce65, (p, ny) => {
+        p.y += 0.008 * Math.sin(p.x * 18 + p.z * 11);
+        return smoothstep(-0.22, 1, ny);
+      });
+      break;
+    case "LotusInner":
+    case "LotusPink":
+    case "LotusGold":
+      paint(mat.name === "LotusGold" ? 0xe48a24 : 0xd85d90, mat.name === "LotusGold" ? 0xffed82 : 0xffe2e4, (p) => {
+        const tip = smoothstep(0.175, 0.25, p.y);
+        p.y += 0.028 * tip;
+        return tip;
+      });
+      break;
+  }
+}
+
 /**
  * 수변 갈대 잎 리본(4단 가느다란 곡선 + 뾰족한 끝 = 7 tris)을 빌더에 추가한다.
  */
@@ -899,11 +1104,12 @@ function appendCurvedReedBlade(
   const rowStarts: number[] = [];
   for (let s = 0; s < segs; s += 1) {
     const t = s / segs;
-    const bend = Math.pow(t, 1.75) * opts.leanDist;
-    const cx = opts.bx + cosY * bend;
-    const cy = Math.sin(t * Math.PI * 0.54) * opts.height;
-    const cz = opts.bz + sinY * bend;
-    const halfW = opts.width * 0.5 * (1.0 - t * 0.68);
+    const bend = Math.pow(t, 1.9) * opts.leanDist;
+    const curl = Math.sin(opts.yaw * 3) * Math.sin(t * Math.PI) * 0.041;
+    const cx = opts.bx + cosY * bend + perpX * curl;
+    const cy = Math.sin(t * Math.PI * 0.59) * opts.height;
+    const cz = opts.bz + sinY * bend + perpZ * curl;
+    const halfW = opts.width * 0.5 * (0.8 + 0.33 * Math.sin(Math.PI * t) - 0.61 * t);
     const sway = 0.08 + smoothstep(0.05, 1.0, t) * (opts.swayTip - 0.08);
 
     TMP_COL_MIX.copy(TMP_COL_A).lerp(TMP_COL_B, t);
@@ -913,12 +1119,14 @@ function appendCurvedReedBlade(
     const rowIdx = target.positions.length / 3;
     rowStarts.push(rowIdx);
 
-    target.positions.push(cx - perpX * halfW, cy, cz - perpZ * halfW);
+    // 잎 한쪽을 비틀고 반대쪽에 가는 햇빛 띠를 남긴다.
+    const roll = halfW * Math.sin(t * 3.8 + opts.yaw) * t;
+    target.positions.push(cx - perpX * halfW, cy - roll, cz - perpZ * halfW);
     target.normals.push(nL.x, nL.y, nL.z);
-    target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
+    target.colors.push(TMP_COL_MIX.r * 0.66, TMP_COL_MIX.g * 0.78, TMP_COL_MIX.b * 0.9);
     target.sways.push(sway);
 
-    target.positions.push(cx + perpX * halfW, cy, cz + perpZ * halfW);
+    target.positions.push(cx + perpX * halfW, cy + roll, cz + perpZ * halfW);
     target.normals.push(nR.x, nR.y, nR.z);
     target.colors.push(TMP_COL_MIX.r, TMP_COL_MIX.g, TMP_COL_MIX.b);
     target.sways.push(sway);
@@ -986,9 +1194,9 @@ function appendCattailSpike(
   const sides = 6;
   const rings: readonly { readonly yFrac: number; readonly rFrac: number; readonly ny: number; readonly colT: number }[] = [
     { yFrac: -0.50, rFrac: 0.35, ny: -0.65, colT: 0.0 },
-    { yFrac: -0.32, rFrac: 0.94, ny: -0.15, colT: 0.25 },
-    { yFrac: 0.22, rFrac: 1.00, ny: 0.15, colT: 0.65 },
-    { yFrac: 0.48, rFrac: 0.42, ny: 0.72, colT: 1.0 },
+    { yFrac: -0.37, rFrac: 1.09, ny: -0.15, colT: 0.12 },
+    { yFrac: 0.32, rFrac: 1.14, ny: 0.15, colT: 0.46 },
+    { yFrac: 0.44, rFrac: 0.35, ny: 0.72, colT: 1.0 },
   ];
 
   const ringStarts: number[] = [];
@@ -1057,9 +1265,9 @@ export function buildSmoothReedsGeometry(): BufferGeometry {
       yaw,
       height: isOuter ? 0.46 + (i % 4) * 0.085 : 0.66 + (i % 3) * 0.095,
       leanDist: isOuter ? 0.18 + (i % 3) * 0.05 : 0.11 + (i % 2) * 0.04,
-      width: isOuter ? 0.046 : 0.038,
-      baseHex: i % 2 === 0 ? 0x2b5634 : 0x32603a,
-      tipHex: i % 2 === 0 ? 0x679853 : 0x77a75e,
+      width: isOuter ? 0.064 : 0.052,
+      baseHex: i % 2 === 0 ? 0x23594c : 0x316744,
+      tipHex: i % 2 === 0 ? 0x86b961 : 0xb0c966,
       swayTip: isOuter ? 0.86 : 0.96,
     });
   }
@@ -1107,8 +1315,8 @@ export function buildSmoothReedsGeometry(): BufferGeometry {
       tiltZ: tip.tiltZ,
       radius: sp.spikeRad,
       length: sp.spikeLen,
-      baseHex: 0x4b301f,
-      topHex: 0x6f4b32,
+      baseHex: 0x603324,
+      topHex: i % 2 === 0 ? 0xd18a47 : 0xbe7544,
       sway: 0.96,
     });
   }
@@ -1173,10 +1381,10 @@ export function createFlagClothGeometry(compact = false): BufferGeometry {
 
 /**
  * V-추가1 — `district-tier1-b` 시장 노점의 평면 단색 천막을
- * 부드러운 늘어짐 곡면 + 스캘럽 처마 플랩 + 펄럭이는 모서리 깃발(총 264 tris, 예산 ≤ 400 tris)로 교체한다.
+ * 부드러운 늘어짐 곡면 + 스캘럽 처마 플랩 + 펄럭이는 모서리 깃발(총 212 tris, 예산 ≤ 400 tris)로 교체한다.
  *
- * 좌표는 `district-tier1-b` 루트 월드 기준(`x ∈ [-1.35, 1.35]`, `z ∈ [-1.13, 1.13]`,
- * 뒤 `y = 1.62` → 앞 `y = 2.00`, 모서리 깃발 `x ∈ [-1.14, -0.60], y ∈ [2.38, 2.66], z = 0.95`)으로 생성한 뒤
+ * 좌표는 `district-tier1-b` 루트 월드 기준(`x ∈ [-1.36, 1.36]`, `z ∈ [-1.14, 1.14]`,
+ * 뒤 `y = 1.57` → 앞 `y = 1.96`, 모서리 깃발 `x ∈ [-1.14, -0.60], y ∈ [2.38, 2.66], z = 0.95`)으로 생성한 뒤
  * 대상 노드의 역행렬(`invNodeMatrix`)로 변환해 기존 `sub.localMatrix`와 정확히 정합한다.
  */
 export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometry {
@@ -1185,8 +1393,8 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
   const clothFlex: number[] = [];
   const indices: number[] = [];
 
-  const minX = -1.36;
-  const maxX = 1.36;
+  // x = ±0.38, ±1.15의 네 서까래 바로 위에 봉제선을 둔다. 양 끝은 짧은 돌출부다.
+  const ribs = [-1.36, -1.15, -0.9, -0.64, -0.38, -0.19, 0, 0.19, 0.38, 0.64, 0.9, 1.15, 1.36];
   const minZ = -1.14;
   const maxZ = 1.14;
   // district-tier1-b 전체 메시가 바닥판 제거 보정으로 -0.055 하강한 기둥 높이에 정확히 밀착
@@ -1196,7 +1404,7 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
   const slopeY = (tz: number): number => backY + tz * (frontY - backY);
 
   // 1. 천막 지붕 본체 (12 × 5 = 120 tris): 서까래 사이 미세한 처짐 + 앞뒤 완만한 천 곡선
-  const segX = 12;
+  const segX = ribs.length - 1;
   const segZ = 5;
   const roofBase = 0;
   for (let iz = 0; iz <= segZ; iz += 1) {
@@ -1204,18 +1412,15 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
     const z = minZ + tz * (maxZ - minZ);
     const beamWeight = Math.sin(tz * Math.PI); // 앞뒤 보(tz=0,1)에서는 0, 중앙에서 1
     for (let ix = 0; ix <= segX; ix += 1) {
-      const tx = ix / segX;
-      const x = minX + tx * (maxX - minX);
-      const sideWeight = Math.sin(tx * Math.PI);
-      // 6개 스트라이프 베이 사이 부드러운 천 늘어짐
-      const ribWave = Math.sin(tx * Math.PI * 6.0);
-      const ribSag = -0.024 * ribWave * ribWave * (0.35 + 0.65 * beamWeight);
-      const catenarySag = -0.032 * beamWeight * (0.45 + 0.55 * sideWeight);
-      const y = slopeY(tz) + ribSag + catenarySag;
-
+      const x = ribs[ix]!;
+      const tx = (x + 1.36) / 2.72;
+      // 지지선에서는 고정하고, 지지선 사이만 처지게 해 바람이 불어도 들보가 천을 뚫지 않는다.
+      const bay = Math.abs(x) < 0.38 ? (x + 0.38) / 0.76 : (Math.abs(x) - 0.38) / 0.77;
+      const slack = Math.sin(Math.PI * Math.min(1, bay));
+      const y = slopeY(tz) + 0.028 - slack * (0.012 + 0.064 * beamWeight);
       positions.push(x, y, z);
       uvs.push(tx, tz * 0.84);
-      clothFlex.push(0.18 + 0.34 * beamWeight * sideWeight);
+      clothFlex.push(0.48 * beamWeight * slack);
     }
   }
   const strideX = segX + 1;
@@ -1229,82 +1434,32 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
     }
   }
 
-  // 2. 4면 부드러운 스캘럽 천막 처마(Valance skirt) — 총 (12+12+6+6)*2 = 72 tris? 12*2*2 + 6*2*2 = 72 -> 2단 분할 없이 1단 스캘럽 72 tris + 측면 보강 = 120 tris
-  const appendSkirt = (
-    steps: number,
-    scallops: number,
-    sampleEdge: (t: number) => { x: number; y: number; z: number; nx: number; nz: number; u: number },
-  ): void => {
+  // 2. 지붕의 바깥 고리를 그대로 따라가서 주름이 깊어져도 처마와 지붕 사이에 틈이 나지 않게 한다.
+  const appendSkirt = (start: number, step: number, count: number, nx: number, nz: number): void => {
     const base = positions.length / 3;
-    for (let i = 0; i <= steps; i += 1) {
-      const t = i / steps;
-      const e = sampleEdge(t);
-      const scallopDrop = 0.14 + 0.048 * Math.abs(Math.sin(t * Math.PI * scallops));
-      const flare = 0.028;
-
-      // 상단 부착선 (지붕 가장자리)
-      positions.push(e.x, e.y, e.z);
-      uvs.push(e.u, 0.85);
-      clothFlex.push(0.12);
-
-      // 하단 스캘럽 끝선 (바람에 잔잔히 흔들림)
-      positions.push(e.x + e.nx * flare, e.y - scallopDrop, e.z + e.nz * flare);
-      uvs.push(e.u, 1.0);
-      clothFlex.push(0.88);
+    for (let i = 0; i <= count; i += 1) {
+      const edge = start + step * i;
+      const x = positions[edge * 3]!;
+      const y = positions[edge * 3 + 1]!;
+      const z = positions[edge * 3 + 2]!;
+      const u = nz !== 0 ? uvs[edge * 2]! : (z - minZ) / (maxZ - minZ);
+      const fold = Math.abs(Math.sin((i / count) * Math.PI * (nz !== 0 ? 6 : 2)));
+      const flare = 0.048 * fold;
+      positions.push(x, y, z, x + nx * flare, y - 0.135 - 0.094 * fold, z + nz * flare);
+      uvs.push(u, 0.85, u, 1.0);
+      clothFlex.push(clothFlex[edge]!, 0.88);
     }
-    for (let i = 0; i < steps; i += 1) {
+    for (let i = 0; i < count; i += 1) {
       const a = base + i * 2;
       const b = a + 2;
       indices.push(a, a + 1, b, b, a + 1, b + 1);
     }
   };
-
-  // 앞쪽(높은 처마 z = maxZ, 12분할 = 24 tris)
-  appendSkirt(12, 6, (t) => {
-    const ribWave = Math.sin(t * Math.PI * 6.0);
-    return {
-      x: minX + t * (maxX - minX),
-      y: frontY - 0.008 * ribWave * ribWave,
-      z: maxZ,
-      nx: 0,
-      nz: 1,
-      u: t,
-    };
-  });
-  // 뒤쪽(낮은 처마 z = minZ, 12분할 = 24 tris)
-  appendSkirt(12, 6, (t) => {
-    const u = 1.0 - t;
-    const ribWave = Math.sin(u * Math.PI * 6.0);
-    return {
-      x: maxX - t * (maxX - minX),
-      y: backY - 0.008 * ribWave * ribWave,
-      z: minZ,
-      nx: 0,
-      nz: -1,
-      u,
-    };
-  });
-  // 오른쪽(x = maxX, 6분할 = 12 tris)
-  appendSkirt(6, 4, (t) => ({
-    x: maxX,
-    y: slopeY(t) - 0.014 * Math.sin(t * Math.PI),
-    z: minZ + t * (maxZ - minZ),
-    nx: 1,
-    nz: 0,
-    u: t,
-  }));
-  // 왼쪽(x = minX, 6분할 = 12 tris)
-  appendSkirt(6, 4, (t) => {
-    const tz = 1.0 - t;
-    return {
-      x: minX,
-      y: slopeY(tz) - 0.014 * Math.sin(tz * Math.PI),
-      z: maxZ - t * (maxZ - minZ),
-      nx: -1,
-      nz: 0,
-      u: tz,
-    };
-  });
+  const front = roofBase + segZ * strideX;
+  appendSkirt(front, 1, segX, 0, 1);
+  appendSkirt(roofBase + segX, -1, segX, 0, -1);
+  appendSkirt(front + segX, -strideX, segZ, 1, 0);
+  appendSkirt(roofBase, strideX, segZ, -1, 0);
 
   // 3. 노점 모서리 미니 깃발 (6 × 2 = 24 tris): 기존 깃대(-1.14, 2.38..2.66, 0.95)에 부착
   const flagSegX = 6;
