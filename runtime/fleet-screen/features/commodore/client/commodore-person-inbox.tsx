@@ -156,6 +156,7 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
     || ((open || (current.kind === "ask" && !current.objectiveId)) && current.reason
       ? current.reason
       : `${current.title} · ${current.reason}`);
+  const showCriteria = !open && current.kind === "criteria" && !!current.reason;
   const compact = open && compactOpen;
   const collapseLabel = t("commodore.decision.collapse");
   const kindLabel = t(KIND_KEY[current.kind]);
@@ -173,10 +174,12 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
         type="button"
         className={`commodore-decision-title${compact ? " is-compact" : ""}`}
         aria-expanded={open}
-        aria-label={compact ? `${collapseLabel} — ${kindLabel} · ${title}` : undefined}
+        aria-label={compact ? `${collapseLabel} — ${kindLabel} · ${title}` : showCriteria ? title : undefined}
         onClick={() => setDetail((value) => !value)}
       >
-        <span className="commodore-decision-title-text">{compact ? collapseLabel : title}</span>
+        {showCriteria
+          ? <CriteriaSummary title={current.title} reason={current.reason} />
+          : <span className="commodore-decision-title-text">{compact ? collapseLabel : title}</span>}
         <ChevronGlyph direction="up" className="commodore-decision-title-chev" />
       </button>
       {!open ? <QuickAnswer key={current.id} item={current} theaterId={theaterId} language={language} phone={phone} onAnswered={markAnswered} onFailed={(error) => onEndedRef.current?.(error)} /> : null}
@@ -195,6 +198,28 @@ export function useCommodoreDecisionDock({ theaterId, contextTheaterId = "", lan
   );
 
   return { line, card };
+}
+
+/** 사유까지 넘치면 앞의 대상과 끝의 행동을 남기고 가운데를 줄인다. 실제 생략 여부는 줄의 남은 폭으로 정한다. */
+function CriteriaSummary({ title, reason }: Pick<InboxItem, "title" | "reason">) {
+  const [start, end] = useMemo(() => {
+    const text = reason.replace(/\s+/gu, " ");
+    const chars = typeof Intl.Segmenter === "function"
+      ? Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment)
+      : Array.from(text);
+    const split = chars.length - Math.min(6, Math.floor(chars.length / 3));
+    return [chars.slice(0, split).join(""), chars.slice(split).join("")];
+  }, [reason]);
+  return (
+    <span className="commodore-decision-criteria">
+      <span className="commodore-decision-title-text">{title}</span>
+      <span> · </span>
+      <span className="commodore-decision-reason">
+        <span className="commodore-decision-title-text">{start}</span>
+        <span className="commodore-decision-title-text">{end}</span>
+      </span>
+    </span>
+  );
 }
 
 /**
