@@ -492,6 +492,7 @@ export function CommodoreChatPane({
                   decisionInComposer={decisionShell}
                   composer={renderComposer()}
                   inlineWorking={inlineWorking}
+                  workingCapsule="commodore"
                   composerTopEntries={composerTopEntries}
                   composerLead={settingsChips}
                   {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}

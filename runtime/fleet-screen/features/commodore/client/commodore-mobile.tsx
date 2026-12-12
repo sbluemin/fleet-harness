@@ -610,6 +610,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           decision={decision}
           composer={composer}
           inlineWorking
+          workingCapsule="commodore"
           onOpenUISend={sendOpenUI}
           onOpenUIDraft={draftOpenUI}
         />

@@ -181,6 +181,8 @@ export interface AgentConversationProps {
   readonly composer?: ReactNode;
   /** Seat the working line as one row directly above the composer. Omitted on read-only records. */
   readonly inlineWorking?: boolean;
+  /** Replace only the inline working line with the turn activity or the TaskForce judging roster. */
+  readonly workingCapsule?: "commodore" | "taskforce";
   /** Opt this conversation into the host's plugin summaries (the quota ring) in the row above the composer. Desktop conversations seat them at the bottom of the context rail instead, so the row never shows them there. Omitted on read-only records. */
   readonly composerTopEntries?: boolean;
   /**
