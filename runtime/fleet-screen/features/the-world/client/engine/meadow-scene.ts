@@ -65,6 +65,10 @@ import {
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
 import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
+import {
+  compassInlay, directionBoard, foldedPaper, fountainMasonry, gateDrape, mailboxSignal,
+  roundtableJoinery, signHardware, signPost, turnedProfile,
+} from "./facility-geometry.js";
 import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
 import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "./trophy-monument-ornament.js";
 import {
@@ -1331,7 +1335,6 @@ mat3 twNormalMat3(mat3 m) {
   const matFishingSign = ownMat(new MeshStandardMaterial({
     map: textures.fishingSignMap,
     roughness: 0.68,
-    side: DoubleSide,
   }));
   const matBlueprintEasel = ownMat(new MeshStandardMaterial({
     map: textures.blueprintEaselMap,
@@ -1340,22 +1343,18 @@ mat3 twNormalMat3(mat3 m) {
   const matPlazaSignRight = ownMat(new MeshStandardMaterial({
     map: textures.plazaSignRightMap,
     roughness: 0.74,
-    side: DoubleSide,
   }));
   const matPlazaSignLeft = ownMat(new MeshStandardMaterial({
     map: textures.plazaSignLeftMap,
     roughness: 0.74,
-    side: DoubleSide,
   }));
   const matRoadSignRight = ownMat(new MeshStandardMaterial({
     map: textures.roadSignRightMap,
     roughness: 0.74,
-    side: DoubleSide,
   }));
   const matRoadSignLeft = ownMat(new MeshStandardMaterial({
     map: textures.roadSignLeftMap,
     roughness: 0.74,
-    side: DoubleSide,
   }));
   const matInvisibleHit = ownMat(new MeshBasicMaterial({ visible: false }));
 
@@ -1396,7 +1395,17 @@ mat3 twNormalMat3(mat3 m) {
   const stoneGatePlaqueGeo = createBackToBackPlaqueGeometry(0.80);
   const woodGatePlaqueGeo = createBackToBackPlaqueGeometry(0.119);
   const fallbackStoneGatePlaqueGeo = createBackToBackPlaqueGeometry(0.42);
-  const woodGateBannerGeo = createBackToBackPlaqueGeometry(0.102);
+  const woodGateBannerGeo = markSharedGeometry(gateDrape(0.102));
+  const stoneGateBannerGeo = markSharedGeometry(gateDrape(0.145));
+  const directionPlaqueGeo = createBackToBackPlaqueGeometry(0.072);
+  const fishingPlaqueGeo = createBackToBackPlaqueGeometry(0.064);
+  const signPostGeo = markSharedGeometry(signPost());
+  const signHardwareGeo = markSharedGeometry(signHardware());
+  const topArmGeo = markSharedGeometry(directionBoard(0.94, 1));
+  const botArmGeo = markSharedGeometry(directionBoard(0.86, -1));
+  const roundtableWoodGeo = markSharedGeometry(roundtableJoinery());
+  const compassGeo = markSharedGeometry(compassInlay());
+  const fountainGeo = markSharedGeometry(fountainMasonry());
   const districtHitGeo = markSharedGeometry(new CylinderGeometry(1, 1, 1, 10));
   districtHitGeo.translate(0, 0.5, 0);
   const dynamicSignTextures: CanvasTexture[] = [];
@@ -1940,7 +1949,7 @@ mat3 twNormalMat3(mat3 m) {
   gitPulsePoleInst.frustumCulled = false;
   gitPulsePoleInst.count = 0;
   gitPulsePoleInst.visible = false;
-  const gitPulseFinialInst = new InstancedMesh(unitGeos.sphere, matBrass, MAX_GIT_PULSE_POLES);
+  const gitPulseFinialInst = new InstancedMesh(unitGeos.octahedron, matBrass, MAX_GIT_PULSE_POLES);
   gitPulseFinialInst.frustumCulled = false;
   gitPulseFinialInst.count = 0;
   gitPulseFinialInst.visible = false;
@@ -2137,8 +2146,7 @@ mat3 twNormalMat3(mat3 m) {
   const MAX_DISPATCH_FLAGS = 32;
   const dispatchPoleGeo = markSharedGeometry(new CylinderGeometry(0.055, 0.075, 2.75, 8));
   dispatchPoleGeo.translate(0, 1.375, 0);
-  const dispatchPennantGeo = markSharedGeometry(new BoxGeometry(1.22, 0.66, 0.05));
-  dispatchPennantGeo.translate(0.61, 0, 0);
+  const dispatchPennantGeo = markSharedGeometry(createFlagClothGeometry(true).scale(1.22, 0.66, 1));
   const matDispatchPennant = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xffe49e,
@@ -2179,7 +2187,7 @@ mat3 twNormalMat3(mat3 m) {
 
   // 제독 구역 메모 핀 풀 (메모가 있는 Theater 구역 상단에 은은하게 회전 부유, 씬 리빌드 0)
   const MAX_NOTE_PINS = 48;
-  const notePinGeo = markSharedGeometry(new BoxGeometry(0.42, 0.48, 0.09));
+  const notePinGeo = markSharedGeometry(foldedPaper(false));
   const matNotePin = ownMat(new MeshStandardMaterial({
     color: 0xfef08a,
     emissive: 0xf59e0b,
@@ -2246,8 +2254,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 
-  const holoTableBaseGeo = markSharedGeometry(new CylinderGeometry(0.24, 0.34, 0.54, 8));
-  holoTableBaseGeo.translate(0, 0.27, 0);
+  const holoTableBaseGeo = markSharedGeometry(turnedProfile(8, [
+    [0.34, 0], [0.34, 0.073], [0.232, 0.138], [0.179, 0.415], [0.26, 0.475], [0.251, 0.54], [0, 0.54],
+  ]));
   const holoRingGeo = markSharedGeometry(new PlaneGeometry(1.05, 1.05));
   holoRingGeo.rotateX(-Math.PI * 0.5);
   const matHoloRing = markSharedMaterial(new ShaderMaterial({
@@ -2469,7 +2478,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     depthWrite: false,
   }));
   const questAlertGroup = new Group();
-  const questAlertCrystal = new Mesh(unitGeos.octahedron, matQuestAlertCrystal);
+  const questAlertGeo = markSharedGeometry(turnedProfile(6, [
+    [0, -0.5], [0.5, 0.03], [0.367, 0.333], [0, 0.5],
+  ]).toNonIndexed());
+  questAlertGeo.computeVertexNormals();
+  const questAlertCrystal = new Mesh(questAlertGeo, matQuestAlertCrystal);
   questAlertCrystal.scale.set(0.36, 0.58, 0.36);
   const questAlertRing = new Mesh(unitGeos.torusXZ, matQuestAlertRing);
   questAlertRing.scale.set(0.95, 0.45, 0.95);
@@ -2482,9 +2495,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   // 중앙 광장 「함대 소집 종 (Parade Bell)」 동적 회전 청동 종 (공유 지오메트리 + 부드러운 진자 감쇠)
   const paradeBellMountGroup = new Group();
   const paradeBellSwingPivot = new Group();
-  const bellCrownGeo = markSharedGeometry(new SphereGeometry(0.18, 12, 8));
-  const bellBodyGeo = markSharedGeometry(new CylinderGeometry(0.15, 0.34, 0.42, 16));
-  const bellRimGeo = markSharedGeometry(new CylinderGeometry(0.36, 0.38, 0.08, 16));
+  // 종 어깨와 허리를 한 번에 주조하고, 안쪽으로 말린 입술 아래로 추를 드러낸다.
+  const bellBodyGeo = markSharedGeometry(turnedProfile(16, [
+    [0.35, -0.47], [0.25, -0.39], [0.19, -0.23], [0.175, -0.12],
+    [0.15, -0.052], [0.075, -0.005], [0.066, 0.085], [0, 0.09],
+  ]));
+  const bellRimGeo = markSharedGeometry(turnedProfile(16, [
+    [0.29, 0.035], [0.33, -0.04], [0.38, -0.035], [0.37, 0.006], [0.31, 0.052],
+  ]));
   const bellClapperGeo = markSharedGeometry(new SphereGeometry(0.085, 8, 6));
   const bellRopeGeo = markSharedGeometry(new CylinderGeometry(0.018, 0.018, 0.88, 8));
   const bellTasselGeo = markSharedGeometry(new SphereGeometry(0.055, 8, 6));
@@ -2496,11 +2514,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     roughness: 0.24,
     metalness: 0.78,
   }));
-  const bellCrown = new Mesh(bellCrownGeo, matBronzeBell);
-  bellCrown.position.y = -0.06;
-  bellCrown.castShadow = true;
   const bellBody = new Mesh(bellBodyGeo, matBronzeBell);
-  bellBody.position.y = -0.28;
   bellBody.castShadow = true;
   const bellRim = new Mesh(bellRimGeo, matBrass);
   bellRim.position.y = -0.49;
@@ -2510,7 +2524,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   bellRope.position.set(0.26, -0.56, 0.08);
   const bellTassel = new Mesh(bellTasselGeo, matBronzeBell);
   bellTassel.position.set(0.26, -1.02, 0.08);
-  paradeBellSwingPivot.add(bellCrown, bellBody, bellRim, bellClapper, bellRope, bellTassel);
+  paradeBellSwingPivot.add(bellBody, bellRim, bellClapper, bellRope, bellTassel);
   paradeBellMountGroup.add(paradeBellSwingPivot);
   root.add(paradeBellMountGroup);
   let paradeBellRingRemaining = 0;
@@ -2520,11 +2534,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const mailboxAnimGroup = new Group();
   const mailboxFlagPivot = new Group();
   mailboxFlagPivot.position.set(0.28, 1.06, 0.04);
-  const mailboxFlagArmGeo = markSharedGeometry(new BoxGeometry(0.032, 0.34, 0.032));
-  mailboxFlagArmGeo.translate(0, 0.17, 0);
-  const mailboxFlagTabGeo = markSharedGeometry(new BoxGeometry(0.036, 0.12, 0.17));
-  const mailboxEnvelopeGeo = markSharedGeometry(new BoxGeometry(0.32, 0.21, 0.045));
-  const mailboxSealGeo = markSharedGeometry(new SphereGeometry(0.044, 8, 6));
+  const mailboxSignalGeo = markSharedGeometry(mailboxSignal());
+  const mailboxEnvelopeGeo = markSharedGeometry(foldedPaper(true));
+  const mailboxSealGeo = markSharedGeometry(turnedProfile(8, [
+    [0.04, -0.009], [0.047, 0], [0.038, 0.016], [0.03, 0.011], [0, 0.014],
+  ]).rotateX(Math.PI / 2));
   const mailboxSparkGeo = markSharedGeometry(new SphereGeometry(0.042, 6, 5));
   const matMailboxFlag = ownMat(new MeshStandardMaterial({
     color: 0xe63946,
@@ -2547,10 +2561,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     blending: AdditiveBlending,
     depthWrite: false,
   }));
-  const mailboxFlagArm = new Mesh(mailboxFlagArmGeo, matMailboxFlag);
-  const mailboxFlagTab = new Mesh(mailboxFlagTabGeo, matMailboxFlag);
-  mailboxFlagTab.position.set(0, 0.29, 0.085);
-  mailboxFlagPivot.add(mailboxFlagArm, mailboxFlagTab);
+  mailboxFlagPivot.add(new Mesh(mailboxSignalGeo, matMailboxFlag));
   mailboxFlagPivot.rotation.x = Math.PI * 0.46;
   mailboxAnimGroup.add(mailboxFlagPivot);
 
@@ -2558,7 +2569,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   mailboxUnreadGroup.visible = false;
   const mailboxEnvelopeMesh = new Mesh(mailboxEnvelopeGeo, matMailboxEnvelope);
   const mailboxSealMesh = new Mesh(mailboxSealGeo, matMailboxFlag);
-  mailboxSealMesh.position.set(0, 0, 0.026);
+  mailboxSealMesh.position.set(0, 0, 0.038);
   const mailboxEnvelopeWrap = new Group();
   mailboxEnvelopeWrap.add(mailboxEnvelopeMesh, mailboxSealMesh);
   mailboxUnreadGroup.add(mailboxEnvelopeWrap);
@@ -2586,7 +2597,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   const pondJellyTendrilGeo = markSharedGeometry(new CylinderGeometry(0.01, 0.005, 0.22, 5));
   pondJellyTendrilGeo.translate(0, -0.11, 0);
   const pondShellGeo = markSharedGeometry(new CylinderGeometry(0.13, 0.05, 0.048, 7));
-  const pondBottleGeo = markSharedGeometry(new CylinderGeometry(0.062, 0.072, 0.22, 8));
+  const pondBottleGeo = markSharedGeometry(turnedProfile(8, [
+    [0, -0.11], [0.064, -0.11], [0.072, -0.085], [0.067, 0.044], [0.035, 0.081],
+    [0.034, 0.098], [0.043, 0.105], [0.04, 0.119], [0.027, 0.119],
+  ]));
   const pondBottleCorkGeo = markSharedGeometry(new CylinderGeometry(0.032, 0.028, 0.055, 6));
   const pondRippleGeo = markSharedGeometry(new RingGeometry(0.16, 0.24, 24));
   pondRippleGeo.rotateX(-Math.PI * 0.5);
@@ -5508,28 +5522,40 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     addGrassClearZone(bx, bz, 0.96 * scale);
   }
 
-  function addFenceRun(b: InstancedBucketBuilder, ax: number, az: number, bx: number, bz: number, posts: number): void {
-    const yaw = Math.atan2(bx - ax, bz - az);
-    const totalLen = Math.hypot(bx - ax, bz - az);
-    const segLen = totalLen / Math.max(1, posts - 1);
+  function addPicket(b: InstancedBucketBuilder, x: number, y: number, z: number, yaw: number): void {
+    b.addBox(matWood, [x, y + 0.33, z], [0.137, 0.728, 0.137], [0, yaw, 0]);
+    // 덮개 아래쪽은 기둥 안에 묻혀 작은 박공만 보인다.
+    b.addBox(matWoodLight, [x, y + 0.69, z], [0.119, 0.119, 0.165], [0, yaw, Math.PI / 4], { color: 0xdac4ad });
+  }
 
+  function addFenceRails(b: InstancedBucketBuilder, ax: number, ay: number, az: number, bx: number, bz: number): void {
+    // 중앙 지면 높이를 쓰면 경사면에서 가로대가 빠진다. 양쪽 장부 높이에 끝을 맞춘다.
+    const by = getTerrainBaseHeight(bx, bz);
+    const span = Math.hypot(bx - ax, bz - az);
+    const yaw = Math.atan2(bx - ax, bz - az);
+    const pitch = Math.atan2(ay - by, span);
+    const length = Math.hypot(span, by - ay);
+    b.withFrame((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, yaw, 1, () => {
+      b.addBox(matWoodLight, [0, 0.28, 0], [0.075, 0.083, length], [pitch, 0, 0], { color: 0xe7d7c2 });
+      b.addBox(matWoodLight, [0, 0.54, 0], [0.082, 0.108, length], [pitch, 0, 0]);
+    });
+  }
+
+  function addFenceRun(
+    b: InstancedBucketBuilder, ax: number, az: number, bx: number, bz: number, posts: number,
+    clear: (x: number, z: number, r: number) => void = addGrassClearZone,
+  ): void {
+    const yaw = Math.atan2(bx - ax, bz - az);
+    const dx = (bx - ax) / Math.max(1, posts - 1);
+    const dz = (bz - az) / Math.max(1, posts - 1);
     for (let i = 0; i < posts; i += 1) {
-      const t = posts === 1 ? 0 : i / (posts - 1);
-      const px = ax + (bx - ax) * t;
-      const pz = az + (bz - az) * t;
+      const px = ax + dx * i;
+      const pz = az + dz * i;
       const py = getTerrainBaseHeight(px, pz);
       if (py < 0.05) continue;
-
-      b.addBox(matWood, [px, py + 0.36, pz], [0.12, 0.78, 0.12], [0, yaw, 0]);
-      addGrassClearZone(px, pz, 0.42);
-      if (i < posts - 1) {
-        const mx = ax + (bx - ax) * ((i + 0.5) / (posts - 1));
-        const mz = az + (bz - az) * ((i + 0.5) / (posts - 1));
-        const my = getTerrainBaseHeight(mx, mz);
-        for (const ry of [0.28, 0.54]) {
-          b.addBox(matWoodLight, [mx, my + ry, mz], [0.07, 0.08, segLen + 0.06], [0, yaw, 0]);
-        }
-      }
+      addPicket(b, px, py, pz, yaw);
+      clear(px, pz, 0.42);
+      if (i < posts - 1) addFenceRails(b, px, py, pz, px + dx, pz + dz);
     }
   }
 
@@ -5620,28 +5646,21 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     signGroup.position.set(sx, sy, sz);
     signGroup.rotation.y = yaw;
 
-    const post = new Mesh(unitGeos.cylinderTapered, matBark);
-    post.position.set(0, 0.88, 0);
-    post.scale.set(0.17, 1.78, 0.17);
+    const post = new Mesh(signPostGeo, matBark);
     post.castShadow = true;
     signGroup.add(post);
 
-    const topArm = new Mesh(unitGeos.box, matWoodLight);
+    const topArm = new Mesh(topArmGeo, matWoodLight);
     topArm.position.set(0.22, 1.50, 0);
-    topArm.scale.set(0.94, 0.20, 0.06);
     topArm.rotation.y = 0.34;
     signGroup.add(topArm);
 
-    const botArm = new Mesh(unitGeos.box, matWood);
+    const botArm = new Mesh(botArmGeo, matWood);
     botArm.position.set(-0.20, 1.22, 0);
-    botArm.scale.set(0.86, 0.20, 0.06);
     botArm.rotation.y = -0.44;
     signGroup.add(botArm);
 
-    const finial = new Mesh(unitGeos.sphere, matBrass);
-    finial.position.set(0, 1.80, 0);
-    finial.scale.set(0.14, 0.14, 0.14);
-    signGroup.add(finial);
+    signGroup.add(new Mesh(signHardwareGeo, matBrass));
 
     // 빈 나무 판자 방지: 양쪽 방향 화살표 안내 캔버스 텍스처 부착
     const topMat = isPlaza ? matPlazaSignRight : matRoadSignRight;
@@ -5649,8 +5668,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const placeArmDecals = (lx: number, ly: number, width: number, armRotY: number, mat: MeshStandardMaterial) => {
       const nX = Math.sin(armRotY) * 0.036;
       const nZ = Math.cos(armRotY) * 0.036;
-      mountTexturedPlaque(signGroup, mat, lx + nX, ly, nZ, width, 0.17, armRotY);
-      mountTexturedPlaque(signGroup, mat, lx - nX, ly, -nZ, width, 0.17, armRotY + Math.PI);
+      mountTexturedPlaque(signGroup, mat, lx + nX, ly, nZ, width, 0.17, armRotY, 0, directionPlaqueGeo);
     };
     placeArmDecals(0.22, 1.50, 0.88, 0.34, topMat);
     placeArmDecals(-0.20, 1.22, 0.80, -0.44, botMat);
@@ -6209,28 +6227,35 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const rtx = WORLD_ROUNDTABLE_POS.x;
     const rtz = WORLD_ROUNDTABLE_POS.z;
     const rty = getTerrainBaseHeight(rtx, rtz);
+    // 처마와 상판의 장부, 기단·상판 나침반 상감은 재료별로 한 번씩 그린다.
+    const roundtableTrim = new Group();
+    roundtableTrim.position.set(rtx, rty, rtz);
+    roundtableTrim.rotation.y = 0.35;
+    const timberTrim = new Mesh(roundtableWoodGeo, matTimber);
+    timberTrim.receiveShadow = true;
+    roundtableTrim.add(timberTrim, new Mesh(compassGeo, matBrass));
+    parent.add(roundtableTrim);
     b.withFrame(rtx, rty, rtz, 0.35, 1, () => {
-      // 2단 석조 원형 기단 + 가장자리 석재 경계석 12개
+      // 2단 석조 원형 기단
       b.addCylinder(matStoneDark, [0, 0.08, 0], [4.65, 0.16, 4.65], undefined, { receiveShadow: true });
       b.addCylinder(matStone, [0, 0.20, 0], [4.08, 0.10, 4.08], undefined, { receiveShadow: true });
-      b.addTorus(matBrass, [0, 0.255, 0], [3.95, 0.05, 3.95]);
       // 중앙 원목 작전 원탁 + 양피지 전략 지도 + 황금 나침반 링 + 발광 크리스털
       b.addCylinder(matStoneDark, [0, 0.30, 0], [0.76, 0.10, 0.76], undefined, { receiveShadow: true });
       b.addCylinder(matTimber, [0, 0.60, 0], [0.46, 0.58, 0.46], undefined, { castShadow: true, receiveShadow: true });
       b.addCylinder(matWood, [0, 0.93, 0], [1.82, 0.13, 1.82], undefined, { castShadow: true, receiveShadow: true });
-      b.addTorus(matTimber, [0, 0.93, 0], [1.84, 0.08, 1.84]);
       b.addCylinder(matPlasterWarm, [0, 1.005, 0], [1.34, 0.025, 1.34], undefined, { receiveShadow: true });
-      b.addTorus(matBrass, [0, 1.025, 0], [0.88, 0.035, 0.88]);
       b.addCylinder(matBrass, [0, 1.045, 0], [0.34, 0.06, 0.34]);
-      b.addSphere(matLanternGlass, [0, 1.24, 0], [0.20, 0.26, 0.20]);
+      b.addOctahedron(matLanternGlass, [0, 1.196, 0], [0.254, 0.302, 0.254]);
       // 6인용 원탁 쿠션 의자
       for (let i = 0; i < 6; i += 1) {
         const a = (i / 6) * Math.PI * 2;
         const sx = Math.cos(a) * 1.34;
         const sz = Math.sin(a) * 1.34;
-        b.addCylinder(matTimber, [sx, 0.41, sz], [0.30, 0.32, 0.30], undefined, { castShadow: true });
+        b.addCylinder(matTimber, [sx, 0.41, sz], [0.30, 0.32, 0.30], undefined, { tapered: true, castShadow: true });
         b.addCylinder(matWood, [sx, 0.56, sz], [0.38, 0.06, 0.38], undefined, { castShadow: true });
-        b.addCylinder(matRoofBase, [sx, 0.61, sz], [0.34, 0.07, 0.34], undefined, {
+        // 쿠션의 윗면이 좌판 안쪽에서 둥글게 좁아지도록 마감한다.
+        b.addCylinder(matRoofBase, [sx, 0.62, sz], [0.355, 0.098, 0.355], undefined, {
+          tapered: true,
           color: i % 2 === 0 ? TONE_ROOF_HEX.cerulean : TONE_ROOF_HEX.amber,
           castShadow: true,
         });
@@ -6242,13 +6267,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const pz = Math.sin(a) * 1.76;
         b.addCylinder(matStoneDark, [px, 0.36, pz], [0.34, 0.26, 0.34], undefined, { tapered: true, castShadow: true });
         b.addCylinder(matTimber, [px, 1.54, pz], [0.16, 2.24, 0.16], undefined, { castShadow: true });
-        b.addBox(matWood, [px * 0.88, 2.52, pz * 0.88], [0.10, 0.42, 0.10], [0, -a, 0.48], { castShadow: true });
+        b.addCylinder(matBrass, [px, 0.526, pz], [0.215, 0.076, 0.215]);
+        b.addBox(matWood, [px, 2.53, pz], [0.27, 0.135, 0.27], [0, -a, 0], { castShadow: true });
+        // 기둥에서 양쪽으로 뻗은 까치발이 처마 하단을 받친다.
+        for (const side of [-1, 1]) {
+          const tangent = side * 0.228;
+          b.addBox(matWood, [px - tangent * Math.sin(a), 2.43, pz + tangent * Math.cos(a)],
+            [0.09, 0.623, 0.087], [0, -a - Math.PI / 2, -side * 0.828], { castShadow: true });
+        }
         b.addBox(matIron, [px * 0.90, 2.58, pz * 0.90], [0.05, 0.18, 0.05]);
         b.addSphere(matLanternGlass, [px * 0.90, 2.42, pz * 0.90], [0.13, 0.16, 0.13]);
       }
       // 처마 목재 링 + 기와 지붕 + 8개 목재 지붕 리브 + 황금 첨탑 피니얼
-      b.addTorus(matTimber, [0, 2.66, 0], [3.95, 0.14, 3.95]);
-      b.addTorus(matWood, [0, 2.74, 0], [4.26, 0.10, 4.26]);
       b.addCone(matRoofBase, [0, 3.30, 0], [4.46, 1.24, 4.46], undefined, {
         color: TONE_ROOF_HEX.cerulean,
         castShadow: true,
@@ -6258,10 +6288,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const a = (i / 8) * Math.PI * 2;
         const rx = Math.cos(a) * 1.15;
         const rz = Math.sin(a) * 1.15;
-        b.addBox(matTimber, [rx, 3.30, rz], [0.07, 2.38, 0.07], [0, -a, 1.063], { castShadow: true });
+        b.addBox(matTimber, [rx, 3.322, rz], [0.084, 2.485, 0.088], [0, -a, 1.063], { castShadow: true });
       }
       b.addCylinder(matBrass, [0, 3.98, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
-      b.addSphere(matBrass, [0, 4.16, 0], [0.18, 0.18, 0.18]);
+      b.addOctahedron(matBrass, [0, 4.151, 0], [0.226, 0.253, 0.226]);
       b.addCylinder(matBrass, [0, 4.42, 0], [0.045, 0.46, 0.045]);
     });
     animatedCrystals.push({
@@ -6843,8 +6873,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const pz = fz - pLocalX * sinY + pLocalZ * cosY;
       const nX = sinY * 0.032;
       const nZ = cosY * 0.032;
-      mountTexturedPlaque(parent, matFishingSign, px + nX, fy + 1.38, pz + nZ, 0.68, 0.42, signYaw);
-      mountTexturedPlaque(parent, matFishingSign, px - nX, fy + 1.38, pz - nZ, 0.68, 0.42, signYaw + Math.PI);
+      mountTexturedPlaque(parent, matFishingSign, px + nX, fy + 1.38, pz + nZ, 0.68, 0.42, signYaw, 0, fishingPlaqueGeo);
 
       addContactShadow(b, fx, fz - 0.35 * bankSide, 0.95, 0.78, signYaw);
       addGrassClearZone(fx, fz, 1.65);
@@ -6873,6 +6902,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   // ─── 심시티 스타일 사령관 마을(Village) & Theater 구역(District Tier 0~5) 빌더 ──
+
+  // 마차 야영지와 중정의 보급품. 상자 뚜껑과 빗장은 상자와 같은 축을 쓴다.
+  function addWorkshopSupplies(b: InstancedBucketBuilder, courtyard: boolean): void {
+    const x = courtyard ? -0.22 : -0.26;
+    const z = courtyard ? 0 : 0.04;
+    b.addCylinder(matWood, [x, 0.28, z], [0.36, 0.56, 0.36], undefined, { castShadow: true, receiveShadow: true });
+    for (const y of [0.105, 0.451]) {
+      b.addCylinder(matIron, [x, y, z], [0.389, 0.041, 0.389]);
+    }
+    b.addBox(matTimber, [x, 0.568, z], [0.29, 0.019, 0.041], [0, 0.28, 0]);
+    const h = courtyard ? 0.48 : 0.44;
+    b.withFrame(courtyard ? 0.26 : 0.24, 0, courtyard ? 0.12 : -0.06, courtyard ? 0.25 : 0.22, 1, () => {
+      b.addBox(matWoodLight, [0, h / 2, 0], [0.46, h, 0.42], undefined, { castShadow: true, receiveShadow: true });
+      b.addBox(matTimber, [0, h, 0], [0.49, 0.04, 0.45]);
+      b.addBox(matTimber, [0, 0.045, 0], [0.478, 0.048, 0.448]);
+      b.addBox(matTimber, [0, h / 2 + 0.016, 0.213], [0.527, 0.046, 0.03], [0, 0, 0.737]);
+    });
+  }
 
   function buildDistrict(
     b: InstancedBucketBuilder,
@@ -7311,7 +7358,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           { flat: true, receiveShadow: true },
         );
       }
-      // Tier 1 캠프·마차 디테일 보강: 천 주름·따뜻한 걸이 랜턴·목재 보급 소품 (추가 draw call 0)
+      // Tier 1 캠프·마차 디테일 보강: 천 주름·따뜻한 걸이 랜턴·목재 보급 소품
       const isWagonVariant = districtSlot === "district-tier1-b" || districtSlot === "district-tier1-c";
       const mutedAccentCol = new Color(toneHex).lerp(new Color(0xc8beab), 0.42).getHex();
       const propOriginX = isWagonVariant ? -1.56 : -1.32;
@@ -7322,21 +7369,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matTimber, [-0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
         b.addCylinder(matTimber, [0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
         b.addCylinder(matTimber, [0.0, 1.12, 0.0], [0.055, 0.94, 0.055], [0, 0, Math.PI * 0.5]);
-        // 3겹 물결 주름 천막 차양
+        // 가로대에서 내린 세 폭의 줄무늬 천과 반대 방향으로 말아 올린 끝단.
         for (let fi = -1; fi <= 1; fi += 1) {
-          b.addBox(
-            fi === 0 ? matRoofBase : matCanvas,
-            [fi * 0.28, 0.94 + (fi === 0 ? 0.025 : -0.015), 0.14],
-            [0.30, 0.045, 0.62],
-            [0.34, 0, fi * 0.08],
-            { color: fi === 0 ? mutedAccentCol : undefined, castShadow: true, receiveShadow: true },
-          );
+          const cloth = fi === 0 ? matRoofBase : matCanvas;
+          const opts = { color: fi === 0 ? mutedAccentCol : undefined, castShadow: true, receiveShadow: true };
+          b.addBox(cloth, [fi * 0.28, 1.014, 0.284], [0.285, 0.034, 0.641], [0.39, 0, -fi * 0.042], opts);
+          b.addBox(cloth, [fi * 0.28, 0.84, 0.588], [0.278, 0.119 - Math.abs(fi) * 0.018, 0.029], [-0.17, 0, 0], opts);
         }
-        // 목재 받침 위 말아 둔 린넨 천 묶음 + 묶음 끈
+        // 두 꾸러미의 축을 분리하고 각 끈을 해당 축과 직각으로 감는다.
         b.addBox(matWood, [0.0, 0.08, 0.12], [0.78, 0.10, 0.46], undefined, { receiveShadow: true });
-        b.addCylinder(matCanvas, [-0.12, 0.22, 0.12], [0.16, 0.56, 0.16], [0, 0.12, Math.PI * 0.5], { castShadow: true });
-        b.addCylinder(matRoofBase, [0.14, 0.22, 0.18], [0.14, 0.48, 0.14], [0, -0.08, Math.PI * 0.5], { color: mutedAccentCol, castShadow: true });
-        b.addTorus(matBellRope, [-0.12, 0.22, 0.12], [0.17, 0.04, 0.17], [0, Math.PI * 0.5, 0]);
+        b.addCylinder(matCanvas, [-0.086, 0.21, 0.024], [0.16, 0.56, 0.16], [0, 0, Math.PI / 2], { castShadow: true });
+        b.addCylinder(matRoofBase, [0.124, 0.20, 0.198], [0.14, 0.48, 0.14], [0, 0, Math.PI / 2], { color: mutedAccentCol, castShadow: true });
+        b.addCylinder(matBellRope, [-0.16, 0.21, 0.024], [0.176, 0.034, 0.176], [0, 0, Math.PI / 2]);
+        b.addCylinder(matBellRope, [0.18, 0.20, 0.198], [0.154, 0.034, 0.154], [0, 0, Math.PI / 2]);
       });
       addContactShadow(b, drapeP.x, drapeP.z, 0.72 * fitScale, 0.56 * fitScale, d.rotationY + 0.18);
 
@@ -7363,16 +7408,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const crateGy = getTerrainBaseHeight(crateP.x, crateP.z);
       if (crateGy >= 0.05) {
         b.withFrame(crateP.x, crateGy, crateP.z, d.rotationY + 0.42, fitScale, () => {
-          b.addCylinder(matWood, [-0.26, 0.28, 0.04], [0.36, 0.56, 0.36], undefined, { castShadow: true, receiveShadow: true });
-          b.addCylinder(matIron, [-0.26, 0.42, 0.04], [0.38, 0.04, 0.38]);
-          b.addCylinder(matIron, [-0.26, 0.16, 0.04], [0.38, 0.04, 0.38]);
-          b.addBox(matWoodLight, [0.24, 0.22, -0.06], [0.46, 0.44, 0.42], [0, 0.22, 0], { castShadow: true, receiveShadow: true });
-          b.addBox(matTimber, [0.24, 0.45, -0.06], [0.49, 0.04, 0.45], [0, 0.22, 0]);
-          // 소형 장작 묶음 3개
-          for (let li = 0; li < 3; li += 1) {
-            const lx = -0.06 + (li - 1) * 0.09;
-            const ly = li === 1 ? 0.16 : 0.08;
-            b.addCylinder(matBark, [lx, ly, 0.36], [0.09, 0.44, 0.09], [0, 0.15, Math.PI * 0.5], { castShadow: true });
+          addWorkshopSupplies(b, false);
+          // 장작 두 개 사이에 세 번째를 얹어 단면과 껍질이 겹치지 않게 한다.
+          for (let li = -1; li <= 1; li += 1) {
+            const ly = li === 0 ? 0.122 : 0.045;
+            b.addCylinder(matBark, [-0.06 + li * 0.024, ly, 0.356 + li * 0.046], [0.09, 0.44, 0.09], [0, 0.15, Math.PI * 0.5], { castShadow: true });
           }
         });
         addContactShadow(b, crateP.x, crateP.z, 0.68 * fitScale, 0.56 * fitScale, d.rotationY + 0.42);
@@ -7385,7 +7425,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const spireP = toWorld(0, 4.10, 0.08);
       b.withFrame(spireP.x, spireP.y, spireP.z, d.rotationY, fitScale, () => {
         b.addCylinder(matBrass, [0, 0.44, 0], [0.042, 0.88, 0.042], undefined, { tapered: true });
-        b.addSphere(matBrass, [0, 0.90, 0], [0.09, 0.09, 0.09]);
+        b.addOctahedron(matBrass, [0, 0.90, 0], [0.10, 0.146, 0.10]);
       });
       const banP = toWorld(0, 4.86, 0.08);
       registerBanner(banP.x, banP.y, banP.z, d.rotationY + 0.25, toneHex, 0.64 * fitScale, 0.28 * fitScale);
@@ -7405,7 +7445,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const spBase = toWorld(side * spX, spBaseY, spZ);
         b.withFrame(spBase.x, spBase.y, spBase.z, d.rotationY, fitScale, () => {
           b.addCylinder(matBrass, [0, spH * 0.5, 0], [0.045, spH, 0.045], undefined, { tapered: true });
-          b.addSphere(matBrass, [0, spH + 0.02, 0], [0.10, 0.10, 0.10]);
+          b.addOctahedron(matBrass, [0, spH + 0.02, 0], [0.11, 0.153, 0.11]);
         });
         const spBan = toWorld(side * spX, spBaseY + spH - 0.14, spZ);
         registerBanner(
@@ -7434,8 +7474,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           b.addCylinder(matStoneDark, [0, 0.10, 0], [0.36, 0.20, 0.36], undefined, { tapered: true, receiveShadow: true });
           b.addCylinder(matBrass, [0, 0.23, 0], [0.22, 0.07, 0.22]);
           b.addCylinder(matIron, [0, poleH * 0.5 + 0.12, 0], [0.052, poleH, 0.052], undefined, { tapered: true, castShadow: true });
-          b.addTorus(matBrass, [0, poleH + 0.04, 0], [0.10, 0.04, 0.10], [Math.PI * 0.5, 0, 0]);
-          b.addSphere(matBrass, [0, poleH + 0.16, 0], [0.11, 0.11, 0.11]);
+          b.addCylinder(matBrass, [0, poleH + 0.067, 0], [0.095, 0.082, 0.095]);
+          b.addOctahedron(matBrass, [0, poleH + 0.16, 0], [0.11, 0.15, 0.11]);
           for (let fi = 0; fi < flagCount; fi += 1) {
             const bandY = poleH - 0.18 - fi * 0.31;
             b.addCylinder(matBrass, [0, bandY + 0.11, 0], [0.075, 0.035, 0.075]);
@@ -7736,14 +7776,19 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const lmy = getTerrainBaseHeight(lmx, lmz);
       if (lmy >= 0.05) {
         if (chosenLandmark === "fountain") {
+          // 사발의 안쪽을 비워 기존 수면을 가리지 않고, 꼭대기 노즐 하단은 받침에 끼운다.
+          const masonry = new Mesh(fountainGeo, matMarble);
+          masonry.position.set(lmx, lmy, lmz);
+          masonry.rotation.y = gateFaceYaw;
+          masonry.castShadow = true;
+          masonry.receiveShadow = true;
+          parent.add(masonry);
           b.withFrame(lmx, lmy, lmz, gateFaceYaw, 1.0, () => {
-            b.addCylinder(matMarble, [0, 0.16, 0], [2.10, 0.32, 2.10], undefined, { receiveShadow: true, castShadow: true });
             b.addCylinder(matWaterTile, [0, 0.28, 0], [1.72, 0.06, 1.72]);
-            b.addCylinder(matMarble, [0, 0.68, 0], [0.46, 0.92, 0.46], undefined, { tapered: true, castShadow: true });
-            b.addCylinder(matMarble, [0, 1.18, 0], [1.08, 0.18, 1.08], undefined, { castShadow: true });
             b.addCylinder(matWaterTile, [0, 1.25, 0], [0.84, 0.05, 0.84]);
+            b.addCylinder(matBrass, [0, 1.30, 0], [0.28, 0.14, 0.28], undefined, { tapered: true });
             b.addCylinder(matBrass, [0, 1.54, 0], [0.16, 0.42, 0.16], undefined, { tapered: true });
-            b.addSphere(matAccentBase, [0, 1.82, 0], [0.22, 0.22, 0.22], undefined, { color: toneHex });
+            b.addOctahedron(matAccentBase, [0, 1.82, 0], [0.25, 0.283, 0.25], undefined, { color: toneHex });
           });
           colliders.push({ x: lmx, z: lmz, r: 1.12 });
           addCameraOccluder(lmx, lmz, 0.95, 1.9, 0, "prop");
@@ -7825,7 +7870,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           colliders.push({ x: px, z: pz, r: 0.28 });
         }
       } else {
-        b.addBox(matWood, [px, py + 0.36, pz], [0.13, 0.76, 0.13], [0, tangYaw, 0]);
+        addPicket(b, px, py, pz, tangYaw);
       }
 
       if (i < segCount) {
@@ -7846,8 +7891,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           addCameraOccluder(mx, mz, 0.42, 1.15, 0, "wall");
           colliders.push({ x: mx, z: mz, r: 0.24 });
         } else {
-          b.addBox(matWoodLight, [mx, my + 0.52, mz], [0.07, 0.08, segLen + 0.06], [0, segYaw, 0]);
-          b.addBox(matWoodLight, [mx, my + 0.28, mz], [0.07, 0.08, segLen + 0.06], [0, segYaw, 0]);
+          addFenceRails(b, px, py, pz, nx, nz);
         }
       }
     }
@@ -7948,9 +7992,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         );
         for (const side of [-1, 1]) {
           const bFront = toGateWorld(gx, gpy, gz, side * 2.22, 1.82, 0.005);
-          mountTexturedPlaque(parent, gateBannerMat, bFront.x, bFront.y, bFront.z, 0.38, 1.18, gateFaceYaw);
-          const bBack = toGateWorld(gx, gpy, gz, side * 2.22, 1.82, -0.14);
-          mountTexturedPlaque(parent, gateBannerMat, bBack.x, bBack.y, bBack.z, 0.38, 1.18, gateFaceYaw + Math.PI);
+          mountTexturedPlaque(parent, gateBannerMat, bFront.x, bFront.y, bFront.z, 0.38, 1.18, gateFaceYaw, 0, stoneGateBannerGeo);
         }
       } else if (hasCustomGate && !isStoneWall) {
         // village-gate-wood.glb CenterPlaque 정면(z=+0.205) & 뒷면(z=+0.086) 정방향 양면 현판 + 좌우 목재 문주 양면 배너
@@ -8267,7 +8309,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.withFrame(px, py, pz, faceCenterYaw, 1.0, () => {
           b.addBox(matMarble, [0, 0.10, 0], [0.64, 0.20, 0.64], undefined, { receiveShadow: true });
           b.addCylinder(matStone, [0, 0.48, 0], [0.38, 0.58, 0.38], undefined, { tapered: true, castShadow: true });
-          b.addCylinder(matBrass, [0, 0.80, 0], [0.54, 0.12, 0.54]);
+          b.addCylinder(matBrass, [0, 0.80, 0], [0.54, 0.12, 0.54], [Math.PI, 0, 0], { tapered: true });
+          b.addCylinder(matIron, [0, 0.857, 0], [0.557, 0.042, 0.557]);
           b.addSphere(matLanternGlass, [0, 0.94, 0], [0.28, 0.22, 0.28]);
         });
         addContactShadow(b, px, pz, 0.44, 0.44);
@@ -8275,9 +8318,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       } else {
         // Tier 1~3: 공방 나무 통 + 보급 상자 + 꽃 화분 클러스터
         b.withFrame(px, py, pz, faceCenterYaw, 1.0, () => {
-          b.addCylinder(matWood, [-0.22, 0.28, 0], [0.36, 0.56, 0.36], undefined, { castShadow: true, receiveShadow: true });
-          b.addCylinder(matIron, [-0.22, 0.40, 0], [0.38, 0.05, 0.38]);
-          b.addBox(matWoodLight, [0.26, 0.24, 0.12], [0.46, 0.48, 0.44], [0, 0.25, 0], { castShadow: true, receiveShadow: true });
+          addWorkshopSupplies(b, true);
         });
         addContactShadow(b, px, pz, 0.64, 0.56);
         colliders.push({ x: px, z: pz, r: 0.48 });
@@ -8545,7 +8586,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const fz = zone.z - 2.45;
     const fgy = getTerrainBaseHeight(fx, fz);
     b.addCylinder(matWood, [fx, fgy + 1.42, fz], [0.13, 2.85, 0.13], undefined, { tapered: true });
-    b.addSphere(matBrass, [fx, fgy + 2.88, fz], [0.20, 0.20, 0.20]);
+    b.addOctahedron(matBrass, [fx, fgy + 2.88, fz], [0.207, 0.273, 0.207]);
     localBanners.push({
       x: fx,
       y: fgy + 2.52,
@@ -8568,7 +8609,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const la = (l / 4) * Math.PI * 2 + Math.PI * 0.25;
         b.addCylinder(matTimber, [Math.cos(la) * 0.62, 0.31, Math.sin(la) * 0.62], [0.12, 0.62, 0.12]);
       }
-      b.addBox(matParchment, [0, 0.70, 0], [1.02, 0.03, 0.76], [0, 0.18, 0]);
+      b.withFrame(0, 0.7, 0, 0.18, 1, () => {
+        b.addBox(matParchment, [0, 0, 0], [1.02, 0.03, 0.76]);
+        for (const end of [-1, 1]) {
+          b.addCylinder(matParchment, [end * 0.506, 0.03, 0], [0.082, 0.768, 0.082], [Math.PI / 2, 0, 0]);
+        }
+      });
       b.addCone(matAccentBase, [-0.18, 0.78, 0.08], [0.11, 0.14, 0.11], undefined, { color: toneHex });
       b.addCylinder(matBrass, [0.22, 0.76, -0.12], [0.09, 0.11, 0.09]);
       b.addCylinder(matLanternGlass, [-0.52, 0.78, -0.35], [0.16, 0.18, 0.16]);
@@ -8584,7 +8630,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.withFrame(ax, agy, az, 0.38, 1, () => {
         b.addCylinder(matWood, [0, 0.26, 0], [0.96, 0.52, 0.96], undefined, { tapered: true });
         b.addBox(matIron, [0, 0.58, 0], [0.48, 0.12, 0.30]);
-        b.addBox(matIron, [0, 0.70, 0], [0.32, 0.14, 0.22]);
+        b.addBox(matIron, [0, 0.70, 0], [0.263, 0.14, 0.22]);
+        for (const side of [-1, 1]) {
+          b.addBox(matIron, [side * 0.148, 0.765, 0], [0.13, 0.094, 0.224], [0, 0, side * 0.697]);
+        }
         b.addBox(matIron, [0, 0.82, 0], [0.56, 0.14, 0.26]);
         b.addCone(matIron, [0.42, 0.82, 0], [0.22, 0.34, 0.22], [0, 0, -Math.PI * 0.5]);
       });
@@ -8604,6 +8653,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addBox(matStone, [0, 0.92, -0.06], [0.66, 0.54, 0.46]);
         b.addBox(matScreen, [0, 0.93, 0.16], [0.52, 0.38, 0.05]);
         b.addBox(matIron, [0, 0.68, 0.22], [0.48, 0.04, 0.18]);
+        for (let row = 0; row < 3; row += 1) {
+          b.addBox(matStone, [0, 0.704, 0.198 + row * 0.043], [0.394 - row * 0.019, 0.011, 0.027]);
+        }
+        b.addBox(matIron, [0, 0.932, 0.16], [0.557, 0.414, 0.035]);
       });
       localColliders.push({ x: rx, z: rz, r: 0.72 });
       addLocalClear(rx, rz, 1.05);
@@ -8616,9 +8669,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const ka = (k / 3) * Math.PI * 2;
           b.addCylinder(matTimber, [Math.cos(ka) * 0.22, 0.48, Math.sin(ka) * 0.22], [0.06, 1.05, 0.06], [-Math.sin(ka) * 0.26, 0, Math.cos(ka) * 0.26]);
         }
-        b.addSphere(matIron, [0, 0.98, 0], [0.22, 0.22, 0.22]);
-        b.addCylinder(matBrass, [0, 1.12, 0.05], [0.22, 1.08, 0.22], [-1.05, 0, 0], { tapered: true });
-        b.addCylinder(matScreen, [0, 1.38, 0.50], [0.27, 0.08, 0.27], [-1.05, 0, 0]);
+        // 삼각대 머리, 경통과 대물렌즈를 하나의 광축으로 연결한다.
+        b.addCylinder(matIron, [0, 0.967, 0], [0.261, 0.16, 0.261]);
+        const tilt = 1.05;
+        b.addCylinder(matBrass, [0, 1.12, 0.05], [0.244, 1.08, 0.244], [tilt + Math.PI, 0, 0], { tapered: true });
+        b.addCylinder(matIron, [0, 1.36, 0.468], [0.28, 0.131, 0.28], [tilt, 0, 0]);
+        b.addCylinder(matScreen, [0, 1.397, 0.532], [0.235, 0.028, 0.235], [tilt, 0, 0]);
         b.addBox(matWood, [-0.78, 0.21, 0.22], [0.58, 0.42, 0.48]);
         b.addBox(matAccentBase, [-0.78, 0.46, 0.22], [0.32, 0.08, 0.24], undefined, { color: toneHex });
       });
@@ -8632,27 +8688,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const fAz = zone.z - 4.1;
       const fBx = zone.x + 1.4;
       const fBz = zone.z - 4.4;
-      const posts = 4;
-      const fYaw = Math.atan2(fBx - fAx, fBz - fAz);
-      const totalLen = Math.hypot(fBx - fAx, fBz - fAz);
-      const segLen = totalLen / Math.max(1, posts - 1);
-      for (let i = 0; i < posts; i += 1) {
-        const t = i / (posts - 1);
-        const px = fAx + (fBx - fAx) * t;
-        const pz = fAz + (fBz - fAz) * t;
-        const py = getTerrainBaseHeight(px, pz);
-        if (py < 0.05) continue;
-        b.addBox(matWood, [px, py + 0.36, pz], [0.12, 0.78, 0.12], [0, fYaw, 0]);
-        addLocalClear(px, pz, 0.42);
-        if (i < posts - 1) {
-          const mx = fAx + (fBx - fAx) * ((i + 0.5) / (posts - 1));
-          const mz = fAz + (fBz - fAz) * ((i + 0.5) / (posts - 1));
-          const my = getTerrainBaseHeight(mx, mz);
-          for (const ry of [0.28, 0.54]) {
-            b.addBox(matWoodLight, [mx, my + ry, mz], [0.07, 0.08, segLen + 0.06], [0, fYaw, 0]);
-          }
-        }
-      }
+      addFenceRun(b, fAx, fAz, fBx, fBz, 4, addLocalClear);
     }
 
     {
@@ -8894,8 +8930,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       b.withFrame(tx, ty, tz, gateFaceYaw, monumentScale, () => {
         b.addBox(matStoneDark, [0, 0.10, 0], [0.68, 0.20, 0.68], undefined, { receiveShadow: true });
         b.addBox(matMarble, [0, 0.28, 0], [0.52, 0.18, 0.52], undefined, { receiveShadow: true });
-        b.addCylinder(matBrass, [0, 0.88, 0], [0.30, 1.05, 0.30], undefined, { tapered: true, castShadow: true });
-        b.addTorus(matLanternGlass, [0, 1.40, 0], [0.32, 0.32, 0.32]);
+        // 기단의 굽과 기둥머리를 같은 황동으로 잇고 유리 받침 안에 원석을 끼운다.
+        b.addCylinder(matBrass, [0, 0.432, 0], [0.469, 0.145, 0.469], undefined, { tapered: true, castShadow: true });
+        b.addCylinder(matBrass, [0, 0.882, 0], [0.293, 0.822, 0.293], undefined, { tapered: true, castShadow: true });
+        b.addCylinder(matBrass, [0, 1.286, 0], [0.379, 0.128, 0.379], [Math.PI, 0, 0], { tapered: true, castShadow: true });
+        b.addCylinder(matLanternGlass, [0, 1.406, 0], [0.36, 0.119, 0.36], undefined, { tapered: true });
         b.addOctahedron(matAccentBase, [0, 1.64, 0], [0.28, 0.42, 0.28], undefined, { color: toneHex });
       });
       addContactShadow(b, tx, tz, 0.46 * monumentScale, 0.46 * monumentScale);
@@ -10517,7 +10556,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     }
 
-    // 4a-2. 주요 갈림길 나무 방향 이정표 (0 추가 draw call)
+    // 4a-2. 주요 갈림길 나무 방향 이정표
     const crossroadSigns: readonly [number, number, number][] = [
       [3.2, -17.8, 0.18],
       [-17.8, -14.5, -0.52],
@@ -13670,14 +13709,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       bladeSparGeo.dispose();
       bladeSailGeo.dispose();
       bladeRibGeo.dispose();
-      bellCrownGeo.dispose();
       bellBodyGeo.dispose();
       bellRimGeo.dispose();
       bellClapperGeo.dispose();
       bellRopeGeo.dispose();
       bellTasselGeo.dispose();
-      mailboxFlagArmGeo.dispose();
-      mailboxFlagTabGeo.dispose();
+      questAlertGeo.dispose();
+      mailboxSignalGeo.dispose();
       mailboxEnvelopeGeo.dispose();
       mailboxSealGeo.dispose();
       mailboxSparkGeo.dispose();
@@ -13725,6 +13763,16 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       woodGatePlaqueGeo.dispose();
       fallbackStoneGatePlaqueGeo.dispose();
       woodGateBannerGeo.dispose();
+      stoneGateBannerGeo.dispose();
+      directionPlaqueGeo.dispose();
+      fishingPlaqueGeo.dispose();
+      signPostGeo.dispose();
+      signHardwareGeo.dispose();
+      topArmGeo.dispose();
+      botArmGeo.dispose();
+      roundtableWoodGeo.dispose();
+      compassGeo.dispose();
+      fountainGeo.dispose();
       districtHitGeo.dispose();
       hoverAuraGeo.dispose();
       highlightGeo.dispose();

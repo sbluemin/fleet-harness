@@ -11,7 +11,6 @@
 
 import {
   AdditiveBlending,
-  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
@@ -24,11 +23,13 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   RingGeometry,
+  Path,
   ShaderMaterial,
   Shape,
   SRGBColorSpace,
 } from "three";
 
+import { chasedRelief, joinParts } from "./facility-geometry.js";
 import { markSharedGeometry, markSharedMaterial } from "./instanced-buckets.js";
 
 export type TrophyMonumentRank = 1 | 2 | 3 | 4 | 5;
@@ -92,12 +93,8 @@ const PLAQUE_H = 0.192;
 
 interface SharedOrnamentGeos {
   readonly plaquePlate: PlaneGeometry;
-  readonly plaqueBezelTop: BoxGeometry;
-  readonly plaqueBezelSide: BoxGeometry;
-  readonly starRelief: BufferGeometry;
-  readonly crestBar: BoxGeometry;
+  readonly brassByRank: Map<TrophyMonumentRank, BufferGeometry>;
   readonly crestGem: CylinderGeometry;
-  readonly shoulderLeaf: BufferGeometry;
   readonly baseFillet: RingGeometry;
   readonly puckBody: CylinderGeometry;
   readonly puckLens: CylinderGeometry;
@@ -118,47 +115,70 @@ function disposeCanvasTexture(tex: CanvasTexture | null | undefined): void {
   tex.dispose();
 }
 
-function createStarReliefGeometry(): BufferGeometry {
-  const shape = new Shape();
-  const points = 5;
-  const outerR = 1.0;
-  const innerR = 0.44;
-  for (let i = 0; i < points * 2; i += 1) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const ang = (i * Math.PI) / points + Math.PI * 0.5;
-    const x = Math.cos(ang) * r;
-    const y = Math.sin(ang) * r;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
+/** 등급별로 황동 장식 전체를 한 번만 세공한다. 별과 잎의 한가운데 능선이 빛을 받는다. */
+function getBrassOrnament(geos: SharedOrnamentGeos, rank: TrophyMonumentRank): BufferGeometry {
+  const cached = geos.brassByRank.get(rank);
+  if (cached) return cached;
+  const w = PLAQUE_W * 0.5;
+  const h = PLAQUE_H * 0.5;
+  const frame = new Shape();
+  frame.moveTo(-w - 0.008, -h - 0.008);
+  frame.lineTo(-w - 0.008, h + 0.008);
+  if (rank >= 2) {
+    const span = rank >= 3 ? 0.09 : 0.069;
+    frame.lineTo(-span, h + 0.008);
+    frame.lineTo(-span + 0.017, h + 0.022);
+    frame.lineTo(0, h + 0.031);
+    frame.lineTo(span - 0.017, h + 0.022);
+    frame.lineTo(span, h + 0.008);
   }
-  shape.closePath();
-  const geo = new ExtrudeGeometry(shape, {
-    depth: 0.24,
-    bevelEnabled: true,
-    bevelThickness: 0.09,
-    bevelSize: 0.08,
-    bevelSegments: 2,
-    curveSegments: 4,
+  frame.lineTo(w + 0.008, h + 0.008);
+  frame.lineTo(w + 0.008, -h - 0.008);
+  frame.closePath();
+  const inset = new Path();
+  inset.moveTo(-w, -h);
+  inset.lineTo(w, -h);
+  inset.lineTo(w, h);
+  inset.lineTo(-w, h);
+  inset.closePath();
+  frame.holes.push(inset);
+  const bezel = new ExtrudeGeometry(frame, {
+    depth: 0.008, bevelEnabled: true, bevelSize: 0.002, bevelThickness: 0.003, bevelSegments: 1,
   });
-  geo.center();
-  return markSharedGeometry(geo);
-}
-
-function createShoulderLeafGeometry(): BufferGeometry {
-  const shape = new Shape();
-  shape.moveTo(0, 0);
-  shape.quadraticCurveTo(0.036, 0.018, 0.072, 0.004);
-  shape.quadraticCurveTo(0.038, -0.016, 0, 0);
-  const geo = new ExtrudeGeometry(shape, {
-    depth: 0.012,
-    bevelEnabled: true,
-    bevelThickness: 0.003,
-    bevelSize: 0.003,
-    bevelSegments: 1,
-    curveSegments: 6,
-  });
-  geo.center();
-  return markSharedGeometry(geo);
+  bezel.translate(PLAQUE_CX, PLAQUE_CY, PLAQUE_FRONT_Z - 0.002);
+  const parts: BufferGeometry[] = [bezel.deleteAttribute("uv")];
+  const star: [number, number][] = [];
+  for (let i = 0; i < 10; i += 1) {
+    const r = i % 2 === 0 ? 1 : 0.46;
+    const a = i * Math.PI / 5 + Math.PI / 2;
+    star.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  const spacing = rank >= 5 ? 0.036 : rank === 4 ? 0.041 : rank === 3 ? 0.048 : 0.054;
+  for (let i = 0; i < rank; i += 1) {
+    const offset = i - (rank - 1) * 0.5;
+    const size = rank >= 3 && offset === 0 ? 0.022 : 0.0185;
+    const drop = rank >= 3 ? Math.abs(offset) * 0.0055 : 0;
+    parts.push(chasedRelief(star, 0.009).scale(size, size, 1).translate(
+      PLAQUE_CX + offset * spacing, PLAQUE_CY + 0.026 - drop, PLAQUE_FRONT_Z + 0.002,
+    ));
+  }
+  if (rank >= 3) {
+    const count = rank >= 4 ? 4 : 3;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < count; i += 1) {
+        const angle = side * (0.2 + i * 0.19);
+        const size = 1 + (count - i) * 0.07;
+        const leaf = chasedRelief([
+          [-0.037, 0], [-0.012, -0.011], [0.012, -0.009], [0.037, 0.003], [0.006, 0.011], [-0.015, 0.009],
+        ], 0.012);
+        leaf.scale(size, size, size).rotateZ(side * (0.28 + i * 0.08)).rotateY(angle);
+        parts.push(leaf.translate(PLAQUE_CX + Math.sin(angle) * 0.455, 1.198 + i * 0.012, Math.cos(angle) * 0.455));
+      }
+    }
+  }
+  const geo = markSharedGeometry(joinParts(parts));
+  geos.brassByRank.set(rank, geo);
+  return geo;
 }
 
 /**
@@ -214,19 +234,11 @@ function acquireSharedGeos(): SharedOrnamentGeos {
   if (sharedGeos) return sharedGeos;
   const groundPool = new PlaneGeometry(2.55, 2.55);
   groundPool.rotateX(-Math.PI * 0.5);
-  const baseFillet = new RingGeometry(0.71, 0.76, 8);
-  baseFillet.rotateX(-Math.PI * 0.5);
-  baseFillet.rotateY(Math.PI / 8);
-
   sharedGeos = {
     plaquePlate: markSharedGeometry(new PlaneGeometry(PLAQUE_W, PLAQUE_H)),
-    plaqueBezelTop: markSharedGeometry(new BoxGeometry(PLAQUE_W + 0.016, 0.011, 0.012)),
-    plaqueBezelSide: markSharedGeometry(new BoxGeometry(0.011, PLAQUE_H + 0.010, 0.012)),
-    starRelief: createStarReliefGeometry(),
-    crestBar: markSharedGeometry(new BoxGeometry(0.155, 0.016, 0.014)),
+    brassByRank: new Map(),
+    baseFillet: markSharedGeometry(new RingGeometry(0.71, 0.76, 8).rotateX(-Math.PI / 2).rotateY(Math.PI / 8)),
     crestGem: markSharedGeometry(new CylinderGeometry(0.018, 0.022, 0.012, 8)),
-    shoulderLeaf: createShoulderLeafGeometry(),
-    baseFillet: markSharedGeometry(baseFillet),
     puckBody: markSharedGeometry(new CylinderGeometry(0.056, 0.068, 0.044, 10)),
     puckLens: markSharedGeometry(new CylinderGeometry(0.042, 0.044, 0.016, 10)),
     groundPool: markSharedGeometry(groundPool),
@@ -238,12 +250,8 @@ function acquireSharedGeos(): SharedOrnamentGeos {
 function disposeSharedGeosPool(): void {
   if (!sharedGeos) return;
   sharedGeos.plaquePlate.dispose();
-  sharedGeos.plaqueBezelTop.dispose();
-  sharedGeos.plaqueBezelSide.dispose();
-  sharedGeos.starRelief.dispose();
-  sharedGeos.crestBar.dispose();
+  for (const geo of sharedGeos.brassByRank.values()) geo.dispose();
   sharedGeos.crestGem.dispose();
-  sharedGeos.shoulderLeaf.dispose();
   sharedGeos.baseFillet.dispose();
   sharedGeos.puckBody.dispose();
   sharedGeos.puckLens.dispose();
@@ -850,45 +858,11 @@ export function createTrophyMonumentOrnament(
   const brassPoolHandle = acquireSharedBrassTrim(rank);
   const brassTrimMat = brassPoolHandle.mat;
 
-  const topBezel = new Mesh(geos.plaqueBezelTop, brassTrimMat);
-  topBezel.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.003, PLAQUE_FRONT_Z + 0.003);
-  const botBezel = new Mesh(geos.plaqueBezelTop, brassTrimMat);
-  botBezel.position.set(PLAQUE_CX, PLAQUE_CY - PLAQUE_H * 0.5 - 0.003, PLAQUE_FRONT_Z + 0.003);
-  const leftBezel = new Mesh(geos.plaqueBezelSide, brassTrimMat);
-  leftBezel.position.set(PLAQUE_CX - PLAQUE_W * 0.5 - 0.003, PLAQUE_CY, PLAQUE_FRONT_Z + 0.003);
-  const rightBezel = new Mesh(geos.plaqueBezelSide, brassTrimMat);
-  rightBezel.position.set(PLAQUE_CX + PLAQUE_W * 0.5 + 0.003, PLAQUE_CY, PLAQUE_FRONT_Z + 0.003);
-  root.add(topBezel, botBezel, leftBezel, rightBezel);
+  root.add(new Mesh(getBrassOrnament(geos, rank), brassTrimMat));
 
-  // 실제 3D 양각 5각 별표 릴리프 (명판 상단 아치 정렬)
-  const starSpacing = rank >= 5 ? 0.036 : rank === 4 ? 0.041 : rank === 3 ? 0.048 : rank === 2 ? 0.054 : 0;
-  const starBaseY = PLAQUE_CY + 0.026;
-  for (let i = 0; i < rank; i += 1) {
-    const centered = i - (rank - 1) * 0.5;
-    const isCenterHero = rank % 2 === 1 && Math.abs(centered) < 0.01 && rank >= 3;
-    const starScale = isCenterHero ? 0.022 : 0.0185;
-    const archDrop = Math.abs(centered) * (rank >= 3 ? 0.0055 : 0);
-    const starMesh = new Mesh(geos.starRelief, brassTrimMat);
-    starMesh.position.set(
-      PLAQUE_CX + centered * starSpacing,
-      starBaseY - archDrop,
-      PLAQUE_FRONT_Z + 0.0072,
-    );
-    starMesh.scale.set(starScale, starScale, 0.015);
-    starMesh.castShadow = false;
-    starMesh.receiveShadow = false;
-    root.add(starMesh);
-  }
-
-  // 3. 등급별 차별화 장식 (Rank 2+: 상단 크레스트 바 / Rank 3+: 사령관 톤 법랑 문장 + 기단 숄더 월계 릴리프 / Rank 5: 하단 금테)
+  // 3. 사령관 톤 법랑 문장
   let gemMat: MeshStandardMaterial | null = null;
   let gemToneKey: number | null = null;
-  if (rank >= 2) {
-    const crestBar = new Mesh(geos.crestBar, brassTrimMat);
-    crestBar.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.016, PLAQUE_FRONT_Z + 0.001);
-    crestBar.scale.set(rank >= 3 ? 1.15 : 0.88, 1, 1);
-    root.add(crestBar);
-  }
   if (rank >= 3) {
     gemToneKey = options.toneHex;
     gemMat = acquireSharedGemMat(gemToneKey);
@@ -896,29 +870,14 @@ export function createTrophyMonumentOrnament(
     gemMesh.rotation.x = Math.PI * 0.5;
     gemMesh.position.set(PLAQUE_CX, PLAQUE_CY + PLAQUE_H * 0.5 + 0.019, PLAQUE_FRONT_Z + 0.008);
     root.add(gemMesh);
-
-    // 상단 기단 턱(y≈1.195) 정면 좌우 은은한 금빛 월계 잎 장식 (3쌍 / Rank 4+ 4쌍)
-    const pairCount = rank >= 4 ? 4 : 3;
-    for (const side of [-1, 1] as const) {
-      for (let li = 0; li < pairCount; li += 1) {
-        const ang = side * (0.20 + li * 0.19);
-        const leaf = new Mesh(geos.shoulderLeaf, brassTrimMat);
-        const r = 0.458;
-        leaf.position.set(
-          PLAQUE_CX + Math.sin(ang) * r,
-          1.198 + li * 0.012,
-          Math.cos(ang) * r,
-        );
-        leaf.rotation.set(0.18, ang, side * (0.28 + li * 0.08));
-        leaf.scale.setScalar(1.0 + (pairCount - li) * 0.07);
-        root.add(leaf);
-      }
-    }
   }
+
   if (rank >= 5) {
-    const baseFilletMesh = new Mesh(geos.baseFillet, brassTrimMat);
-    baseFilletMesh.position.set(PLAQUE_CX, 0.204, 0);
-    root.add(baseFilletMesh);
+    // 수평 금테만 바닥 그림자를 받는다. 정면 양각과는 별개의 공유 팔각 띠.
+    const baseFillet = new Mesh(geos.baseFillet, brassTrimMat);
+    baseFillet.position.set(PLAQUE_CX, 0.204, 0);
+    baseFillet.receiveShadow = true;
+    root.add(baseFillet);
   }
 
   // 4. 은은한 야간 받침 업라이트 (전 기념비 공통 공유 머티리얼 풀)
