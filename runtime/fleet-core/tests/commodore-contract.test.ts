@@ -300,6 +300,17 @@ it("keeps one sidebar row order for Commodores and TaskForces", async () => {
     await feature.dispose(); settings = createConsoleSettingsStore({ paths }); feature = create();
     expect((await call("commodore/list")).value.order).toEqual([b, a, tf]);
     expect((await call("commodore/list")).value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
+    // 첫 TF 열거가 일시 실패해도 저장된 TF 선두 순서([tf, b, a])와 섹션 소속을 유지한다.
+    expect((await call("commodore/order", { commodoreIds: [tf, b, a] })).status).toBe(200);
+    const tfSpy = vi.spyOn(feature.taskforce, "availableTaskforces").mockImplementationOnce(() => { throw new Error("transient_tf_enum_error"); });
+    try {
+      const recovered = await call("commodore/list");
+      expect(recovered.value.order).toEqual([tf, b, a]);
+      expect(recovered.value.sidebarLayout.membership).toEqual({ [a]: section, [tf]: section });
+    } finally {
+      tfSpy.mockRestore();
+      settings.update((current) => ({ ...current, commodoreOrder: [stale, b, a, tf] }));
+    }
     // TF 삭제는 순서와 소속에서 빠진다. 알 수 없는 id는 저장에 남고 읽을 때 버린다.
     expect((await call("taskforce/delete", { taskforceId: tf })).status).toBe(200);
     expect(settings.load().commodoreOrder).toEqual([stale, b, a]);

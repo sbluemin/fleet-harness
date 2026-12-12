@@ -254,11 +254,11 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     },
   };
   const context = { host: { experiments: deps.experiments, attachments: deps.attachments, http: deps.http, security: deps.security } };
-  const summary = (commodoreId: string): ConsoleCommodoreSummary => {
+  const summary = (commodoreId: string, isEnabled?: () => boolean): ConsoleCommodoreSummary => {
     const state = store.read(commodoreId);
     if (!state) throw new CommodoreStoreError("commodore_unavailable");
     const theaters = ownership.theaterSummaries(commodoreId);
-    const active = board !== null && commodoreActive(context, store, commodoreId);
+    const active = board !== null && (isEnabled ? isEnabled() : commodoreActive(context, store, commodoreId));
     const last = store.transcriptLast(commodoreId);
     const lastResponse = store.transcriptLast(commodoreId, "commodore");
     return { commodoreId, ...(state.alias ? { alias: state.alias } : {}), label: state.alias ?? theaters[0]?.label ?? "Commodore", theaters, active, run: { ...(supervisor.status(commodoreId) ?? { phase: active ? "idle" : "off" }), totals: state.run ?? EMPTY_RUN_TOTALS }, ...(last ? { last } : {}), ...(lastResponse ? { lastResponse } : {}) };
@@ -268,16 +268,15 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
    * 함께 들고, 저장에 없는 행(새로 생긴·복원된)은 사령관 먼저·TF 나중으로 뒤에 붙는다.
    * 기존 저장(사령관만)은 그대로 읽히고, 알 수 없는 id는 읽을 때 버린다.
    */
-  const taskforceIds = (): readonly string[] => {
-    try { return taskforce.store.availableTaskforces(); }
-    catch { return []; }
+  const taskforceIds = (onSkipped?: () => void): readonly string[] | undefined => {
+    try { return taskforce.store.availableTaskforces(onSkipped); }
+    catch { return undefined; }
   };
-  const knownRowIds = (): Set<string> => new Set([...entities.ids(), ...taskforceIds()]);
-  const orderedIds = (): readonly string[] => {
-    const known = knownRowIds();
+  const knownRowIds = (tfIds: readonly string[] = taskforceIds() ?? []): Set<string> => new Set([...entities.ids(), ...tfIds]);
+  const orderedIds = (known: Set<string> = knownRowIds(), tfIds?: readonly string[]): readonly string[] => {
     const stored = (deps.order?.read() ?? []).filter((id) => known.has(id));
     const missingCommodores = entities.ids().filter((id) => !stored.includes(id));
-    const missingTaskforces = [...taskforceIds()]
+    const missingTaskforces = [...(tfIds ?? taskforceIds() ?? [])]
       .filter((id) => !stored.includes(id) && !missingCommodores.includes(id))
       .sort((a, b) => {
         let at = 0; let bt = 0;
@@ -318,7 +317,22 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     ...(deps.models ? { models: deps.models } : {}),
     sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: (id) => deps.readCliStatus!(supervisor.coordinates(id)?.model ?? "") } : {}),
-    theaterIds, summary, list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map(summary),
+    theaterIds, summary,
+    list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => summary(id)),
+    listSnapshot: () => {
+      // 첫 TF 열거가 throw했거나 개별 항목이 빠진 부분 스캔이면 재사용하지 않고 원래 재열거 경로로 회복한다.
+      let skipped = false;
+      const scannedTfIds = taskforceIds(() => { skipped = true; });
+      const reusableTfIds = scannedTfIds && !skipped ? scannedTfIds : undefined;
+      const known = knownRowIds(scannedTfIds ?? []);
+      const firstOrder = orderedIds(known, reusableTfIds);
+      let enabled: boolean | undefined;
+      const isEnabled = () => enabled ??= (deps.experiments?.read() ?? DEFAULT_EXPERIMENT_SETTINGS).commodore;
+      const commodores = firstOrder.filter((id) => entities.dirOf(id) !== null).map((id) => summary(id, isEnabled));
+      const order = reusableTfIds ? firstOrder : orderedIds();
+      const sidebarLayout = reusableTfIds ? sidebar.read(known) : sidebar.read();
+      return { commodores, order, sidebarLayout };
+    },
     order: orderedIds,
     roster: () => {
       const layout = sidebar.read();

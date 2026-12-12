@@ -1,4 +1,4 @@
-import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
+import type { CommodoreListResponse, ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
 import { CONSOLE_ROSTER_MAX_COMMANDERS, CONSOLE_ROSTER_MAX_COMMODORES, CONSOLE_ROSTER_PATH, type ConsoleRosterCommodore, type ConsoleRosterCommander, type ConsoleRosterSummary } from "@fleet-console/protocol/desktop/console-section";
 import { consoleRosterLook, consoleRosterPreview, consoleRosterSections, consoleRosterTitle } from "./roster.js";
 import { commodoreSidebarCommandSchema } from "./schemas/sidebar-layout.js";
@@ -69,6 +69,7 @@ export interface CommodoreRouteHooks {
   readonly assertWritable?: (commodoreId: string) => void;
   readonly create?: (alias: string) => string;
   readonly list?: () => readonly ConsoleCommodoreSummary[];
+  readonly listSnapshot?: () => CommodoreListResponse;
   readonly roster?: () => readonly ConsoleRosterCommodore[];
   readonly sidebar?: ReturnType<typeof createCommodoreSidebar>;
   readonly setOrder?: (commodoreIds: readonly string[]) => void;
@@ -255,7 +256,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       ctx.host.http.writeJson(res, 200, summary());
       return true;
     } },
-    { name: "commodore/list", method: "POST", summary: "List Commodores independently of registered Theaters.", handler: json(z.object({}).strict(), () => ({ commodores: hooks.list?.() ?? [], order: hooks.order?.() ?? [], sidebarLayout: hooks.sidebar?.read() })) },
+    { name: "commodore/list", method: "POST", summary: "List Commodores independently of registered Theaters.", handler: json(z.object({}).strict(), () => hooks.listSnapshot?.() ?? ({ commodores: hooks.list?.() ?? [], order: hooks.order?.() ?? [], sidebarLayout: hooks.sidebar?.read() })) },
     { name: "commodore/sidebar", method: "POST", summary: "Manage shared sidebar sections without changing Commodore ownership.", handler: json(commodoreSidebarCommandSchema, (command) => {
       if (!hooks.sidebar) throw new CommodoreStoreError("commodore_unavailable");
       const result = hooks.sidebar.update(command);
