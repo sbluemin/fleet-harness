@@ -69,9 +69,15 @@ export function useColumnSplitWidth({
   const widthRef = useRef(desiredWidth);
   widthRef.current = desiredWidth;
 
-  // 저장소나 키가 바뀔 때 저장된 폭을 다시 읽는다.
+  // 저장소나 키가 바뀔 때 저장된 폭을 다시 읽고, 같은 탭·다른 인스턴스 쓰기를 구독한다.
   useEffect(() => {
-    setDesiredWidth(readColumnSplitWidth(widthStorage, spec));
+    const syncWidth = () => {
+      const next = readColumnSplitWidth(widthStorage, spec);
+      widthRef.current = next;
+      setDesiredWidth((current) => (current === next ? current : next));
+    };
+    syncWidth();
+    return widthStorage?.subscribe?.(spec.storageKey, syncWidth);
   }, [widthStorage, spec]);
 
   // 분할 칸이 닫히거나 비활성화되면 진행 중인 드래그 표식을 정리한다.

@@ -429,7 +429,7 @@ export function ObjectivePanelIntroLink({ onLeave }: FeatureCardLinkProps): Reac
       : (list[0]?.commodoreId ?? targetId);
     onLeave();
     openCommodoreConversation(id);
-    setObjectivePanelOpen(id, true, isCurrentObjectivePanelDrawerLayout());
+    setObjectivePanelOpen(id, true, isCurrentObjectivePanelDrawerLayout(), { persist: false });
   };
 
   return (

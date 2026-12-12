@@ -14,18 +14,22 @@ export function useConversationDockHeight(dock: RefObject<HTMLElement | null>): 
   });
 }
 
-/** 대화 스테이지(`.conversation-stage`)의 현재 폭(CSS px). 사이드 작업대·사이드바 등으로 좁아지면 즉시 반영된다. */
-export function useConversationStageWidth(): number {
+/** 대화 스테이지(`.conversation-stage`)의 현재 폭·좌측 오프셋(CSS px). 사이드바 동반 축소·작업대 등으로 바뀌면 즉시 반영된다. */
+export function useConversationStageGeometry(): { readonly width: number; readonly left: number } {
   const host = useContext(ConversationDockHost);
-  const [width, setWidth] = useState<number>(() => Math.round(host?.clientWidth ?? 0));
+  const [geometry, setGeometry] = useState<{ readonly width: number; readonly left: number }>(() => ({
+    width: Math.round(host?.clientWidth ?? 0),
+    left: Math.round(host?.offsetLeft ?? 0),
+  }));
   useLayoutEffect(() => {
     if (!host) {
-      setWidth(0);
+      setGeometry((current) => (current.width === 0 && current.left === 0 ? current : { width: 0, left: 0 }));
       return;
     }
     const measure = () => {
-      const next = Math.round(host.clientWidth);
-      setWidth((current) => (current === next ? current : next));
+      const width = Math.round(host.clientWidth);
+      const left = Math.round(host.offsetLeft);
+      setGeometry((current) => (current.width === width && current.left === left ? current : { width, left }));
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -33,11 +37,22 @@ export function useConversationStageWidth(): number {
     observer.observe(host);
     return () => observer.disconnect();
   }, [host]);
-  return width;
+  return geometry;
+}
+
+/** 대화 스테이지(`.conversation-stage`)의 현재 폭(CSS px). 사이드 작업대·사이드바 등으로 좁아지면 즉시 반영된다. */
+export function useConversationStageWidth(): number {
+  return useConversationStageGeometry().width;
 }
 
 /** React 바깥(명령 팔레트·온보딩 등)에서 현재 대화 스테이지 폭(CSS px)을 읽는다. 마운트 전이면 `0`. */
 export function getConversationStageWidth(): number {
   if (typeof document === "undefined") return 0;
   return Math.round(document.querySelector<HTMLElement>(".conversation-stage")?.clientWidth ?? 0);
+}
+
+/** React 바깥에서 현재 대화 스테이지 좌측 오프셋(CSS px)을 읽는다. 마운트 전이면 `0`. */
+export function getConversationStageLeft(): number {
+  if (typeof document === "undefined") return 0;
+  return Math.round(document.querySelector<HTMLElement>(".conversation-stage")?.offsetLeft ?? 0);
 }
