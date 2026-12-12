@@ -1870,11 +1870,12 @@ describe("Codex logical-turn account pinning", () => {
       const marker = /\[Fleet Codex checkpoint: [a-f0-9-]+\]/.exec(compactRes.body)?.[0];
       expect(marker).toBeDefined();
       const continuedMsgs = [{ role: "user", content: [
-        { type: "text", text: `${CLAUDE_COMPACT_CONTINUATION_MARKER}\n\nSummary:\np-sum\n\n${marker}` },
+        { type: "text", text: `${CLAUDE_COMPACT_CONTINUATION_MARKER} The summary below covers the earlier portion of the conversation.\n\nSummary:\np-sum\n\n${marker}\n\nIf you need specific details from before compaction, consult the transcript.` },
         { type: "text", text: "Continue" },
       ] }];
-      await run(continuedMsgs);
+      expect((await run(continuedMsgs)).status).toBe(200);
       expect(inputs.at(-1)).toContain("compact-primary");
+      expect(inputs.at(-1)).not.toContain("Fleet Codex checkpoint");
       slot.endTurn();
 
       // Switch to secondary on the SAME slot: primary's encrypted reasoning and compaction checkpoint are dropped.
@@ -1882,8 +1883,9 @@ describe("Codex logical-turn account pinning", () => {
       await slot.beginTurn();
       await run(replayMsgs);
       expect(inputs.at(-1)).not.toContain("enc-primary");
-      await run(continuedMsgs);
+      expect((await run(continuedMsgs)).status).toBe(200);
       expect(inputs.at(-1)).not.toContain("compact-primary");
+      expect(inputs.at(-1)).toContain("p-sum");
 
       // Bare CodexResponsesAdapter preserves legacy "codex" reasoning origin.
       const bareInputs: string[] = [];

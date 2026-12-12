@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ClaudeGatewayMessage, ClaudeGatewaySdk, ClaudeGatewaySdkOptions } from "@fleet-console/agent-runtime/claude";
+import { createEmbeddedMcpServer, type ClaudeGatewayMessage, type ClaudeGatewaySdk, type ClaudeGatewaySdkOptions } from "@fleet-console/agent-runtime/claude";
 import { SDK_CLAUDE_SKILL_OVERRIDES, type ClaudeSessionHandle } from "@fleet-console/agent-runtime/fleet";
 import {
   FLEET_EXECUTION_SLOT_HEADER,
@@ -291,6 +291,13 @@ describe("Codex logical-turn account pinning on long-lived sessions", () => {
     const agent = createConsoleResidentAgentHost({
       baseUrl: () => "http://127.0.0.1:9/api/v1/ai-gateway",
       resolveExecutablePath: async () => "/synthetic/claude",
+      // The resident host requires a browser port even when no browser tools are used.
+      browserMcp: {
+        connectPlugin: () => ({
+          embeddedServer: createEmbeddedMcpServer({ name: "test-browser", tools: [] }),
+          tools: [], toolNames: [], endTurn() {}, async dispose() {},
+        }),
+      },
       codexTurns: binder,
       createSdk,
     });
@@ -313,8 +320,12 @@ describe("Codex logical-turn account pinning on long-lived sessions", () => {
 
     try {
       // 1) MSG-ONE fails on primary; switch to secondary + enqueue MSG-TWO -> retry stays on primary, then MSG-TWO uses secondary on the SAME child.
+      supervisor.sync("restart");
       cStore.transcriptAppend("c1", { kind: "message", text: "MSG-ONE" });
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
+      // Opening the resident session awaits an actual lstat of the temporary cwd, not a timer.
+      await vi.waitFor(() => expect(supervisor.status("c1")).toMatchObject({ phase: "retrying", reason: "upstream_error" }));
+      expect(turns).toHaveLength(1);
       store.select("secondary");
       cStore.transcriptAppend("c1", { kind: "message", text: "MSG-TWO" });
       await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + 10);
