@@ -34,23 +34,22 @@ describe("quota service", () => {
 
   it("does not let a forced refresh join a read that a record invalidated", async () => {
     const gates: Array<(value: ProviderResult) => void> = [];
-    const fetchXai = vi.fn(() => new Promise<ProviderResult>((resolve) => { gates.push(resolve); }));
+    const fetchCodex = vi.fn(() => new Promise<ProviderResult>((resolve) => { gates.push(resolve); }));
     const service = createQuotaService({
       isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
-      fetchCodex: async () => ({ status: "signed_out" }),
-      fetchXai,
+      fetchCodex,
     });
-    const first = service.getSummary({ forceProvider: "xai" });
+    const first = service.getSummary({ forceProvider: "codex" });
     await Promise.resolve();
     expect(gates).toHaveLength(1);
-    service.record("xai", { status: "not_connected" });
-    const second = service.getSummary({ forceProvider: "xai" });
+    service.record("codex", { status: "not_connected" });
+    const second = service.getSummary({ forceProvider: "codex" });
     expect(gates).toHaveLength(2);
     gates[0]?.({ status: "ok", windows: [{ id: "session", usedPercent: 1 }], fetchedAt: 1 });
     gates[1]?.({ status: "ok", windows: [{ id: "session", usedPercent: 4 }], fetchedAt: 2 });
-    expect((await first).providers.xai.status).toBe("not_connected");
-    expect((await second).providers.xai).toMatchObject({ status: "ok", windows: [{ usedPercent: 4 }] });
+    expect((await first).providers.codex.status).toBe("not_connected");
+    expect((await second).providers.codex).toMatchObject({ status: "ok", windows: [{ usedPercent: 4 }] });
   });
 
   it("uses a five-minute cache, serves an expired one without lapsed windows, supports force bypass, and single-flights", async () => {
@@ -102,25 +101,20 @@ describe("quota service", () => {
   it("force-loads only the selected provider and preserves other cached snapshots", async () => {
     let claudeCount = 0;
     let codexCount = 0;
-    let xaiCount = 0;
     const fetchClaude = vi.fn(async () => ok(1, 10 + ++claudeCount));
     const fetchCodex = vi.fn(async () => ok(1, 20 + ++codexCount));
-    const fetchXai = vi.fn(async () => ok(1, 40 + ++xaiCount));
     const service = createQuotaService({
       now: () => 1_000,
       isClaudeConnected: async () => true,
       fetchClaude,
       fetchCodex,
-      fetchXai,
     });
     const cached = await service.getSummary();
-    const refreshed = await service.getSummary({ forceProvider: "xai" });
+    const refreshed = await service.getSummary({ forceProvider: "codex" });
     expect(fetchClaude).toHaveBeenCalledTimes(1);
-    expect(fetchCodex).toHaveBeenCalledTimes(1);
-    expect(fetchXai).toHaveBeenCalledTimes(2);
+    expect(fetchCodex).toHaveBeenCalledTimes(2);
     expect(refreshed.providers.claude).toEqual(cached.providers.claude);
-    expect(refreshed.providers.codex).toEqual(cached.providers.codex);
-    expect(refreshed.providers.xai.windows?.[0]?.usedPercent).toBe(42);
+    expect(refreshed.providers.codex.windows?.[0]?.usedPercent).toBe(22);
   });
 
   it("keeps last-good data as stale after any failure until its windows reset, but not for routing", async () => {
@@ -183,18 +177,17 @@ describe("quota service", () => {
       { id: "weekly", usedPercent: 30, resetsAt: liveReset },
     ];
     let plan = "Pro";
-    const fetchXai = vi.fn(async (): Promise<ProviderSuccess> => ({
+    const fetchCodex = vi.fn(async (): Promise<ProviderSuccess> => ({
       status: "ok",
       plan,
       fetchedAt: now,
       windows,
     }));
-    const open = () => createQuotaService({
+    const open = (codexFetcher: () => Promise<ProviderResult> = fetchCodex) => createQuotaService({
       now: () => now,
       isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
-      fetchCodex: async () => ({ status: "signed_out" }),
-      fetchXai,
+      fetchCodex: codexFetcher,
       lastGoodStore: createQuotaLastGoodStore({ filePath }),
     });
     try {
@@ -202,12 +195,34 @@ describe("quota service", () => {
         status: "ok",
         fetchedAt: now,
         plan: "Pro",
-        windows: [{ id: "weekly", usedPercent: 5, resetsAt: liveReset }],
+        windows: [{
+          id: "weekly",
+          usedPercent: 5,
+          resetsAt: liveReset,
+          period: {
+            durationMs: 7 * 86_400_000,
+            durationBasis: "upstream",
+            startsAt: now,
+            startsAtBasis: "upstream",
+          },
+        }],
       };
+      // 미등록 공급자만 담긴 정상 기존 파일은 기동·조회만으로 자동 재저장·삭제하지 않고 런타임에도 노출하지 않는다.
+      const standaloneInactive = JSON.stringify({
+        providers: { retired: retiredEntry },
+        version: 1,
+      });
+      fs.writeFileSync(filePath, standaloneInactive);
+      const signedOutService = open(async () => ({ status: "signed_out" }));
+      expect(fs.readFileSync(filePath, "utf8")).toBe(standaloneInactive);
+      const signedOutSummary = await signedOutService.getSummary();
+      expect(Object.keys(signedOutSummary.providers).sort()).toEqual(["anthropic", "claude", "codex", "gemini"]);
+      expect(fs.readFileSync(filePath, "utf8")).toBe(standaloneInactive);
+
       // 정상 현재 형식의 혼합 캐시(미등록 공급자 포함, 키 순서 무관)는 기동만으로 덮어쓰지 않는다.
       const cleanMixed = JSON.stringify({
         providers: {
-          xai: {
+          codex: {
             windows: [{ resetsAt: liveReset, usedPercent: 1, id: "weekly" }],
             fetchedAt: now,
             plan: "Old",
@@ -225,7 +240,7 @@ describe("quota service", () => {
       fs.writeFileSync(filePath, JSON.stringify({
         version: 1,
         providers: {
-          xai: {
+          codex: {
             status: "ok",
             plan: "Old",
             fetchedAt: now,
@@ -241,14 +256,17 @@ describe("quota service", () => {
       expect(scrubbed).not.toMatch(/secret-key|secret-token|secret-window|secret-retired|apiKey|accessToken/);
       expect(JSON.parse(scrubbed).providers.retired).toEqual(retiredEntry);
 
-      const fetched = (await service.getSummary()).providers.xai;
+      const summary = await service.getSummary();
+      expect(Object.keys(summary.providers).sort()).toEqual(["anthropic", "claude", "codex", "gemini"]);
+      const fetched = summary.providers.codex;
       expect(fetched).toMatchObject({ status: "ok", plan: "Pro" });
       expect(fetched.windows?.map((window) => window.id)).toEqual(["session", "weekly"]);
+      expect(JSON.parse(fs.readFileSync(filePath, "utf8")).providers.retired).toEqual(retiredEntry);
 
       windows = [];
       plan = "Power";
       now += 300_000;
-      const emptied = (await service.getSummary()).providers.xai;
+      const emptied = (await service.getSummary()).providers.codex;
       expect(emptied).toMatchObject({
         status: "ok",
         plan: "Power",
@@ -256,7 +274,7 @@ describe("quota service", () => {
         windows: [{ id: "weekly", usedPercent: 30 }],
       });
       expect(JSON.stringify(emptied)).not.toMatch(/secret/);
-      expect(service.peekSummary()?.providers.xai).toMatchObject({ status: "ok", fetchedAt: now });
+      expect(service.peekSummary()?.providers.codex).toMatchObject({ status: "ok", fetchedAt: now });
       expect(normalizeRoutingQuota(emptied, undefined, now)).toEqual({
         observation: "partial",
         ageSeconds: 0,
@@ -264,7 +282,7 @@ describe("quota service", () => {
       });
 
       const sessionReset = now + 5 * 3_600_000;
-      service.record("xai", {
+      service.record("codex", {
         status: "ok",
         fetchedAt: now,
         windows: [
@@ -273,7 +291,7 @@ describe("quota service", () => {
         ],
       });
       now += 300_000;
-      const afterStream = (await service.getSummary()).providers.xai;
+      const afterStream = (await service.getSummary()).providers.codex;
       expect(afterStream).toMatchObject({
         status: "ok",
         plan: "Power",
@@ -284,7 +302,7 @@ describe("quota service", () => {
         ],
       });
 
-      const restarted = (await open().getSummary()).providers.xai;
+      const restarted = (await open().getSummary()).providers.codex;
       expect(restarted).toMatchObject({
         status: "ok",
         plan: "Power",
@@ -297,20 +315,20 @@ describe("quota service", () => {
 
       // 리셋이 지난 창은 빼고, 남은 창이 없으면 빈 성공으로 답한다.
       now = liveReset + 1;
-      const lapsed = (await open().getSummary({ force: true })).providers.xai;
+      const lapsed = (await open().getSummary({ force: true })).providers.codex;
       expect(lapsed).toMatchObject({
         status: "ok",
         fetchedAt: now,
         windows: [],
       });
 
-      open().record("xai", { status: "not_connected" });
+      open().record("codex", { status: "not_connected" });
       const afterLogout = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      expect(afterLogout.providers.xai).toBeUndefined();
+      expect(afterLogout.providers.codex).toBeUndefined();
       expect(afterLogout.providers.retired).toEqual(retiredEntry);
 
       fs.writeFileSync(filePath, "{not json");
-      const ignored = (await open().getSummary()).providers.xai;
+      const ignored = (await open().getSummary()).providers.codex;
       expect(ignored).toMatchObject({
         status: "ok",
         plan: "Power",
@@ -330,7 +348,7 @@ describe("quota service", () => {
       fs.writeFileSync(filePath, JSON.stringify({
         version: 1,
         providers: {
-          xai: {
+          codex: {
             status: "ok",
             fetchedAt: now,
             windows: [
@@ -351,7 +369,7 @@ describe("quota service", () => {
       }));
       // 은퇴한 풀의 창이 scope 없이 살아남으면 Auto 모델의 공유 제한으로 읽혀 배정을 그르친다.
       const read = createQuotaLastGoodStore({ filePath }).read();
-      expect(read.xai?.windows).toEqual([
+      expect(read.codex?.windows).toEqual([
         { id: "cycle", scope: "auto", label: "Auto", usedPercent: 10, resetsAt },
       ]);
       expect(read.claude?.windows).toEqual([

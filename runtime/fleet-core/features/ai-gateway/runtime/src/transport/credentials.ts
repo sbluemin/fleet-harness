@@ -1,7 +1,7 @@
 /**
  * Mechanics for reading a credential another CLI left on this machine.
  *
- * Claude Code (quota only) still reads a vendor store here. Codex and xAI read a
+ * Claude Code (quota only) still reads a vendor store here. Codex reads a
  * vendor CLI file only when the Console slot has no entry for that provider
  * (`src/upstream/<provider>/credentials.ts`); that read never writes.
  *

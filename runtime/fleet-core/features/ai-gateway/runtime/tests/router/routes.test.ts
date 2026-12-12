@@ -29,8 +29,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   MAX_GATEWAY_REQUEST_BODY_BYTES,
-  XAI_CLI_RESPONSES_URL,
-  XAI_RESPONSES_URL,
   buildAnthropicModelList,
   createAiGatewayRouter as createCoreAiGatewayRouter,
   decideGatewayRoutingAssignment,
@@ -282,7 +280,7 @@ describe("delegation assignment", () => {
     const exposure: GatewayAssignmentExposure = {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-4.7"),
+        requireGatewayModel("anthropic--sonnet-1m"),
         requireGatewayModel("gemini--gemini-4-hydrogen"),
         requireGatewayModel("claude--sonnet-1m"),
       ],
@@ -294,7 +292,7 @@ describe("delegation assignment", () => {
           windows: [{ id: "session", usedPercent: 96, resetsAt: now + hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
         // elevated: 84% 사용, 경과 70%(남은 기간 30%) → paceRatio 1.2 < 1.5, sustainableHeadroom = 0.16 / 0.3 = 0.533333
-        xai: {
+        anthropic: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 84, resetsAt: now + 1.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
@@ -312,7 +310,7 @@ describe("delegation assignment", () => {
     const evaluated = evaluateGatewayCandidateModels(exposure, now);
     expect(evaluated.map((entry) => [entry.model.provider, entry.allowance.pressure])).toEqual([
       ["gemini", "ok"],
-      ["xai", "elevated"],
+      ["anthropic", "elevated"],
       ["claude", "unknown"],
     ]);
 
@@ -338,7 +336,7 @@ describe("delegation assignment", () => {
     const evaluated = evaluateGatewayCandidateModels({
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-4.7"),
+        requireGatewayModel("antigravity--gemini-4-neon"),
         requireGatewayModel("claude--sonnet-1m"),
         requireGatewayModel("anthropic--sonnet-1m"),
         requireGatewayModel("gemini--gemini-4-hydrogen"),
@@ -350,9 +348,9 @@ describe("delegation assignment", () => {
           fetchedAt: now,
           windows: [{ id: "weekly", usedPercent: 35, resetsAt: now + 3.5 * day, period: { durationMs: 7 * day, durationBasis: "upstream" } }],
         },
-        // xai(5시간): used 40%(remaining 60% < 65%), 남은 기간 1/5시간(elapsed 0.8, paceRatio 0.5 → ok) → sustainableHeadroom = 0.60 / 0.2 = 3.0
-        // remainingPercent는 codex(65%)가 크지만 sustainableHeadroom은 xai(3.0 > 1.3)가 크므로 xai가 앞서야 한다.
-        xai: {
+        // antigravity(5시간): used 40%(remaining 60% < 65%), 남은 기간 1/5시간(elapsed 0.8, paceRatio 0.5 → ok) → sustainableHeadroom = 0.60 / 0.2 = 3.0
+        // remainingPercent는 codex(65%)가 크지만 sustainableHeadroom은 antigravity(3.0 > 1.3)가 크므로 antigravity가 앞서야 한다.
+        antigravity: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 40, resetsAt: now + 1 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
@@ -374,7 +372,7 @@ describe("delegation assignment", () => {
     }, now);
 
     expect(evaluated.map((entry) => entry.model.provider)).toEqual([
-      "xai",
+      "antigravity",
       "codex",
       "anthropic",
       "claude",
@@ -389,7 +387,7 @@ describe("delegation assignment", () => {
         requireGatewayModel("claude--sonnet-1m"),
         requireGatewayModel("gemini--gemini-4-hydrogen"),
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-4.7"),
+        requireGatewayModel("anthropic--sonnet-1m"),
       ],
       quota: {
         // claude: 시계 없는 창(sustainableHeadroom 없음), used 40%(remaining 60%)
@@ -410,8 +408,8 @@ describe("delegation assignment", () => {
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 50, resetsAt: now + 2.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
-        // xai: used 20%(remaining 80% > 50%), 남은 기간 4/5시간 → sustainableHeadroom = 1.0 (codex와 동률이므로 codex 뒤 유지)
-        xai: {
+        // anthropic: used 20%(remaining 80% > 50%), 남은 기간 4/5시간 → sustainableHeadroom = 1.0 (codex와 동률이므로 codex 뒤 유지)
+        anthropic: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 20, resetsAt: now + 4 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
@@ -420,7 +418,7 @@ describe("delegation assignment", () => {
     }, now);
     expect(tiedAndClockless.map((entry) => entry.model.provider)).toEqual([
       "codex",
-      "xai",
+      "anthropic",
       "gemini",
       "claude",
     ]);
@@ -464,12 +462,12 @@ describe("delegation assignment", () => {
     const spread = {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-composer-2.5-fast"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
       ],
-      // xai는 소진 직전이다. critical은 후보에서 제외된다.
+      // gemini는 소진 직전이다. critical은 후보에서 제외된다.
       quota: {
         codex: { status: "ok", fetchedAt: now, windows: [{ id: "cycle", usedPercent: 4, resetsAt: now + 1_296_000_000, period: { durationMs: 2_592_000_000, durationBasis: "catalog", startsAt: now - 1_296_000_000 } }] },
-        xai: { status: "ok", fetchedAt: now, windows: [{ id: "cycle", usedPercent: 99, resetsAt: now + 1_296_000_000, period: { durationMs: 2_592_000_000, durationBasis: "catalog", startsAt: now - 1_296_000_000 } }] },
+        gemini: { status: "ok", fetchedAt: now, windows: [{ id: "cycle", usedPercent: 99, resetsAt: now + 1_296_000_000, period: { durationMs: 2_592_000_000, durationBasis: "catalog", startsAt: now - 1_296_000_000 } }] },
       },
       providerLoad,
     } satisfies GatewayAssignmentExposure;
@@ -481,7 +479,7 @@ describe("delegation assignment", () => {
 
     expect(carried.every((model) => model === "claude-gateway--codex--gpt-6.1-terra[1m]")).toBe(true);
     expect(providerLoad.get("codex")).toBe(4);
-    expect(providerLoad.get("xai")).toBeUndefined();
+    expect(providerLoad.get("gemini")).toBeUndefined();
   });
 
   it("alternates between providers whose allowances read the same", async () => {
@@ -490,11 +488,11 @@ describe("delegation assignment", () => {
     const even = {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-composer-2.5-fast"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
       ],
       quota: {
         codex: { status: "ok", fetchedAt: now, windows: [{ id: "cycle", usedPercent: 4, resetsAt: now + 1_296_000_000, period: { durationMs: 2_592_000_000, durationBasis: "catalog", startsAt: now - 1_296_000_000 } }] },
-        xai: { status: "ok", fetchedAt: now, windows: [{ id: "cycle", usedPercent: 4, resetsAt: now + 1_296_000_000, period: { durationMs: 2_592_000_000, durationBasis: "catalog", startsAt: now - 1_296_000_000 } }] },
+        gemini: { status: "ok", fetchedAt: now, windows: [{ id: "cycle", usedPercent: 4, resetsAt: now + 1_296_000_000, period: { durationMs: 2_592_000_000, durationBasis: "catalog", startsAt: now - 1_296_000_000 } }] },
       },
       providerLoad,
     } satisfies GatewayAssignmentExposure;
@@ -508,13 +506,13 @@ describe("delegation assignment", () => {
 
     // 넷을 둘로 나눈다. 한 공급자가 다른 쪽보다 한 갈래 넘게 앞서지 않는다.
     expect(providerLoad.get("codex")).toBe(2);
-    expect(providerLoad.get("xai")).toBe(2);
+    expect(providerLoad.get("gemini")).toBe(2);
   });
 
   it("never assigns a model the user reserved for the host, whatever the dispatch carries", async () => {
     // 호스트 전용은 "위임에 주지 말라"는 뜻이다. 후보 목록에서 빼는 것만으로는 지켜지지
     // 않는다 — 실려 온 모델을 그대로 돌려주는 길이 그 옆에 있으면 거기로 샌다.
-    const reserved = "claude-gateway--xai--grok-4.6";
+    const reserved = "claude-gateway--gemini--gemini-4-hydrogen";
     const hostOnly = {
       delegationModels: [requireGatewayModel("codex--gpt-6.1-terra")],
     } satisfies GatewayAssignmentExposure;
@@ -639,7 +637,7 @@ describe("delegation assignment", () => {
       effortExposure: { "codex--gpt-6.1-terra": ["low", "medium", "high"] },
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-composer-2.5-fast"),
+        requireGatewayModel("antigravity--gemini-pro-orchestrator-neon"),
         requireGatewayModel("claude--opus-1m"),
       ],
     }, now);
@@ -653,7 +651,7 @@ describe("delegation assignment", () => {
     expect(Object.keys(data)).toEqual(["candidates"]);
     expect(data.candidates.map((candidate) => candidate.model)).toEqual([
       "codex--gpt-6.1-terra",
-      "xai--grok-composer-2.5-fast",
+      "antigravity--gemini-pro-orchestrator-neon",
     ]);
     expect(data.candidates[0]).toEqual({
       model: "codex--gpt-6.1-terra",
@@ -663,11 +661,11 @@ describe("delegation assignment", () => {
       summary: "Balanced coding and implementation model.",
     });
     expect(data.candidates[1]).toEqual({
-      model: "xai--grok-composer-2.5-fast",
-      fast: true,
+      model: "antigravity--gemini-pro-orchestrator-neon",
+      fast: false,
       efforts: [],
       pressure: "unknown",
-      summary: "Code editing and implementation model.",
+      summary: "Antigravity multi-agent orchestrator on Gemini 4 Neon.",
     });
 
     // 리셋이 지난 창이나 미래 시각 관측은 ok로 오인하지 않고 unknown으로 처리한다.
@@ -692,17 +690,17 @@ describe("delegation assignment", () => {
         label: "composer",
       },
       {
-        model: "claude-gateway--xai--grok-composer-2.5-fast",
-        provider: "xai" as const,
-        label: "grok",
+        model: "claude-gateway--gemini--gemini-4-hydrogen",
+        provider: "gemini" as const,
+        label: "gemini",
       },
     ];
     const exposure: GatewayAssignmentExposure = {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-composer-2.5-fast"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
       ],
-      providerPriority: ["codex", "xai"],
+      providerPriority: ["codex", "gemini"],
       quota: {
         codex: {
           status: "ok",
@@ -711,14 +709,14 @@ describe("delegation assignment", () => {
       },
     };
 
-    // critical인 codex는 제외되고 xai가 선택된다.
+    // critical인 codex는 제외되고 gemini가 선택된다.
     const seat = pickSeat(reachable, exposure);
-    expect(seat?.model.provider).toBe("xai");
+    expect(seat?.model.provider).toBe("gemini");
 
     // 전부 critical이면 critical로 폴백하지 않고 배정하지 않는다.
     const allCriticalExposure: GatewayAssignmentExposure = {
       ...exposure,
-      quota: { ...exposure.quota, xai: { status: "ok", windows: [{ id: "monthly", usedPercent: 100 }] } },
+      quota: { ...exposure.quota, gemini: { status: "ok", windows: [{ id: "monthly", usedPercent: 100 }] } },
     };
     expect(pickSeat(reachable, allCriticalExposure)).toBeUndefined();
     const unassignedCritical = decideGatewayRoutingAssignment({ surface: "agent" }, allCriticalExposure);
@@ -729,11 +727,11 @@ describe("delegation assignment", () => {
     const allHiddenExposure: GatewayAssignmentExposure = {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
-        requireGatewayModel("xai--grok-composer-2.5-fast"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
       ],
       quota: {
         codex: { status: "not_connected" },
-        xai: { status: "signed_out" },
+        gemini: { status: "signed_out" },
       },
     };
     expect(evaluateGatewayCandidateModels(allHiddenExposure)).toEqual([]);

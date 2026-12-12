@@ -59,11 +59,6 @@ function makeQuotaData(overrides: Partial<Record<ProviderId, ProviderDto>> = {})
       windows: [{ id: "session", usedPercent: 86 }],
       fetchedAt: 1_000,
     },
-    xai: {
-      status: "ok",
-      windows: [{ id: "session", usedPercent: 98 }],
-      fetchedAt: 1_000,
-    },
     gemini: { status: "signed_out" },
     antigravity: { status: "not_connected" },
     ...overrides,
@@ -185,8 +180,14 @@ describe("rail quota ring percent and reorder contracts", () => {
   });
 
   it("always shows percent for readable rail rings without elevating normal rings, while leaving top/capsule and unreadable rings unchanged", () => {
-    const data = makeQuotaData();
-    const shown: readonly ProviderId[] = ["claude", "codex", "xai", "gemini"];
+    const data = makeQuotaData({
+      antigravity: {
+        status: "ok",
+        windows: [{ id: "session", usedPercent: 98 }],
+        fetchedAt: 1_000,
+      },
+    });
+    const shown: readonly ProviderId[] = ["claude", "codex", "antigravity", "gemini"];
     const readings = toolbarReadings(data, shown, PROVIDER_ORDER_DEFAULT);
     const byId = (id: ProviderId) => readings.find((r) => r.id === id)!;
 
@@ -202,9 +203,9 @@ describe("rail quota ring percent and reorder contracts", () => {
     const codexRail = ringPresentationOf(byId("codex"), data, "rail");
     expect(codexRail.elevated).toBe(true);
     expect(codexRail.showPercent).toBe(true);
-    const xaiRail = ringPresentationOf(byId("xai"), data, "rail");
-    expect(xaiRail.elevated).toBe(true);
-    expect(xaiRail.showPercent).toBe(true);
+    const antigravityRail = ringPresentationOf(byId("antigravity"), data, "rail");
+    expect(antigravityRail.elevated).toBe(true);
+    expect(antigravityRail.showPercent).toBe(true);
 
     // Disconnected and loading rings never show percent or placeholders in rail.
     const geminiRail = ringPresentationOf(byId("gemini"), data, "rail");
@@ -222,32 +223,29 @@ describe("rail quota ring percent and reorder contracts", () => {
       "claude",
       "anthropic",
       "codex",
-      "xai",
       "gemini",
       "antigravity",
     ];
-    // Hidden: anthropic (1), antigravity (5)
-    const visible: readonly ProviderId[] = ["claude", "codex", "xai", "gemini"];
+    // Hidden: anthropic (1), antigravity (4)
+    const visible: readonly ProviderId[] = ["claude", "codex", "gemini"];
 
-    // Forward move: claude (visible 0) -> visible 2 (after xai)
+    // Forward move: claude (visible 0) -> visible 2 (after gemini)
     const movedForward = reorderVisibleProviders(fullOrder, visible, "claude", 2);
     expect(movedForward).toEqual([
       "codex",
       "anthropic",
-      "xai",
-      "claude",
       "gemini",
+      "claude",
       "antigravity",
     ]);
 
-    // Backward move: gemini (visible 3) -> visible 0
+    // Backward move: gemini (visible 2) -> visible 0
     const movedBackward = reorderVisibleProviders(fullOrder, visible, "gemini", 0);
     expect(movedBackward).toEqual([
       "gemini",
       "anthropic",
       "claude",
       "codex",
-      "xai",
       "antigravity",
     ]);
 
@@ -255,7 +253,6 @@ describe("rail quota ring percent and reorder contracts", () => {
     expect(reorderVisibleProviders(fullOrder, visible, "claude", 99)).toEqual([
       "codex",
       "anthropic",
-      "xai",
       "gemini",
       "claude",
       "antigravity",
@@ -325,20 +322,19 @@ describe("rail quota ring percent and reorder contracts", () => {
       "claude",
       "anthropic",
       "codex",
-      "xai",
       "gemini",
       "antigravity",
     ];
     const { host, writes, mockSlotRects } = await mountRail({
-      shown: ["claude", "codex", "xai", "gemini"],
+      shown: ["claude", "codex", "gemini"],
       providerOrder: fullOrder,
     });
 
     const buttons = mockSlotRects();
-    expect(buttons.map((b) => b.dataset.provider)).toEqual(["claude", "codex", "xai", "gemini"]);
+    expect(buttons.map((b) => b.dataset.provider)).toEqual(["claude", "codex", "gemini"]);
 
     const claudeBtn = buttons[0]!;
-    // Drag claude (slot 0, center 112) down past xai (slot 2, center 178) to center 190
+    // Drag claude (slot 0, center 112) down past gemini (slot 2, center 178) to center 190
     act(() => {
       claudeBtn.dispatchEvent(pointerEvent("pointerdown", { pointerId: 7, clientX: 20, clientY: 112 }));
     });
@@ -353,18 +349,17 @@ describe("rail quota ring percent and reorder contracts", () => {
     });
     await flushMicrotasks();
 
-    // Persisted order preserves hidden providers (anthropic@1, antigravity@5)
+    // Persisted order preserves hidden providers (anthropic@1, antigravity@4)
     expect(writes).toHaveLength(1);
     expect(writes[0]?.providerOrder).toEqual([
       "codex",
       "anthropic",
-      "xai",
-      "claude",
       "gemini",
+      "claude",
       "antigravity",
     ]);
     const reordered = [...host.querySelectorAll<HTMLButtonElement>(".quota-toolbar-summary__ring")].map((b) => b.dataset.provider);
-    expect(reordered).toEqual(["codex", "xai", "claude", "gemini"]);
+    expect(reordered).toEqual(["codex", "gemini", "claude"]);
 
     // Trailing browser click after drop must NOT open the quota popover
     act(() => { claudeBtn.click(); });
@@ -376,12 +371,11 @@ describe("rail quota ring percent and reorder contracts", () => {
       "claude",
       "anthropic",
       "codex",
-      "xai",
       "gemini",
       "antigravity",
     ];
     const { host, writes, mockSlotRects } = await mountRail({
-      shown: ["claude", "codex", "xai"],
+      shown: ["claude", "codex", "gemini"],
       providerOrder: fullOrder,
     });
 

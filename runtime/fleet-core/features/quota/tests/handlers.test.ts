@@ -117,19 +117,19 @@ describe("quota route handlers", () => {
     // 프록시는 서버 자신의 Origin으로 Gateway를 부른다 — 브라우저 호출자를 거르는 문은 이 라우트뿐이다.
     const gateway = { call: vi.fn(async () => ({ status: 200, payload: { signedIn: false } })) } satisfies LoginGateway;
     for (const [method, url, action] of [
-      ["POST", "/api/v1/quota/xai/logout", "logout"],
+      ["POST", "/api/v1/quota/codex/logout", "logout"],
       ["GET", "/api/v1/quota/codex/status?loginId=abc", "status"],
     ] as const) {
       const denied = harness(method, url, {});
       (denied.ctx.host.security as unknown as { isTerminalAuthorized: () => boolean }).isTerminalAuthorized = () => false;
-      await handleProviderLogin(denied.req, denied.res, denied.ctx, "xai", action, gateway, denied.service);
+      await handleProviderLogin(denied.req, denied.res, denied.ctx, "codex", action, gateway, denied.service);
       expect(denied.writes).toEqual([{ status: 401, payload: { error: "unauthorized" } }]);
     }
     expect(gateway.call).not.toHaveBeenCalled();
 
-    const allowed = harness("POST", "/api/v1/quota/xai/logout", {});
-    await handleProviderLogin(allowed.req, allowed.res, allowed.ctx, "xai", "logout", gateway, allowed.service);
-    expect(gateway.call).toHaveBeenCalledWith("xai", "logout", { body: {} });
+    const allowed = harness("POST", "/api/v1/quota/codex/logout", {});
+    await handleProviderLogin(allowed.req, allowed.res, allowed.ctx, "codex", "logout", gateway, allowed.service);
+    expect(gateway.call).toHaveBeenCalledWith("codex", "logout", { body: {} });
     expect(allowed.writes[0]?.status).toBe(200);
   });
 
@@ -177,7 +177,6 @@ describe("provider order", () => {
       "claude",
       "anthropic",
       "codex",
-      "xai",
       "antigravity",
     ]);
     expect(sanitizeProviderOrder(undefined)).toEqual([...PROVIDER_ORDER_DEFAULT]);
@@ -190,7 +189,6 @@ describe("provider order", () => {
       "claude",
       "codex",
       "anthropic",
-      "xai",
       "antigravity",
     ]);
     expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "claude", -1)).toEqual([...PROVIDER_ORDER_DEFAULT]);

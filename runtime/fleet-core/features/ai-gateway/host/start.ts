@@ -16,7 +16,6 @@ import {
   createAnthropicSpendLedger,
   createGeminiSpendLedger,
   createCodexOAuth,
-  createXaiOAuth,
   createClaudeCliLogin,
   createAiGatewayQuotaCollectors,
   parseGatewayQuotaSnapshot,
@@ -162,9 +161,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
   const codex = createCodexOAuth({ authService, cliCredentials: defaultCredentialDeps, onQuota: (value) => quota.record("codex", value) });
   ctx.host.lifecycle.registerCleanup(() => codex.dispose());
   registerConsoleOAuthRoutes(ctx, "codex", "Codex", codex);
-  const xai = createXaiOAuth({ authService, cliCredentials: defaultCredentialDeps, onQuota: (value) => quota.record("xai", value) });
-  ctx.host.lifecycle.registerCleanup(() => xai.dispose());
-  registerConsoleOAuthRoutes(ctx, "xai", "xAI", xai);
   // Claude는 CLI가 로그인을 소유한다 — `claude auth login`을 사용자 기본 환경에서 돌릴 뿐 Console이 자격을 쓰지 않는다.
   // 사령관이 쓰는 CLI를 먼저 쓰고, 없으면 SDK 동봉 바이너리다. 끝나면 그 공급자만 사용량을 다시 읽는다.
   const claudeLogin = createClaudeCliLogin({
@@ -194,7 +190,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
     onProviderStatusChanged: () => {
       for (const listener of providerStatusListeners) listener();
     },
-    ...createAiGatewayQuotaCollectors({ authService, codex, xai }),
+    ...createAiGatewayQuotaCollectors({ authService, codex }),
     // 마지막 성공 사용량. Console 슬롯(격리 실행이면 격리 루트) 아래. 키·토큰은 넣지 않는다.
     lastGoodStore: createQuotaLastGoodStore({
       filePath: path.join(ctx.host.paths.consoleDataDir, "ai-gateway", "quota-last-good.json"),
@@ -318,7 +314,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
     return {
       claude: summary.providers.claude.status,
       codex: summary.providers.codex.status,
-      xai: summary.providers.xai.status,
       // Gemini 키의 유무가 모델 메뉴와 설정의 로그인 표시를 가른다.
       gemini: summary.providers.gemini.status,
       // Anthropic 키의 유무가 크레딧 모델의 메뉴 노출을 가른다.
@@ -418,7 +413,6 @@ export function startAiGateway(ctx: GatewayStartContext) {
     readAiGatewaySettings: aiGatewayStore.read,
     readProviderStatuses,
     readAuth: codex.readSubscription,
-    readXaiToken: xai.readSubscriptionToken,
     readGeminiApiKey: () => authService.getApiKey(GEMINI_AUTH_PROVIDER_ID),
     readAnthropicApiKey: () => authService.getApiKey(ANTHROPIC_AUTH_PROVIDER_ID),
     // Anthropic 턴이 끝나거나 크레딧·한도로 거절될 때, 그리고 응답 헤더를 볼 때마다 부르는 지출 원장.

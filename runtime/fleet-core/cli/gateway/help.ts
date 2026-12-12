@@ -23,7 +23,7 @@ export function buildGatewayHelpText(options: BuildGatewayHelpTextOptions = {}):
     ...paintFleetHelpBanner(colorEnabled),
     dim(`Fleet Model Gateway · ${release.version} · ${release.channel}`, colorEnabled),
     "",
-    dim("One Anthropic-compatible endpoint over your Codex and xAI subscriptions", colorEnabled),
+    dim("One Anthropic-compatible endpoint over your Codex subscription", colorEnabled),
     dim("and your Gemini or Anthropic API key. Same configuration the Console screen edits.", colorEnabled),
     "",
     section("USAGE", colorEnabled),

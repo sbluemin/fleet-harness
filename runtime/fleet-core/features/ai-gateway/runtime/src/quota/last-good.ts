@@ -17,7 +17,6 @@ export interface QuotaLastGoodStore {
 export const QUOTA_LAST_GOOD_PROVIDERS = [
   "claude",
   "codex",
-  "xai",
 ] as const;
 
 export type QuotaLastGoodProviderId = (typeof QUOTA_LAST_GOOD_PROVIDERS)[number];

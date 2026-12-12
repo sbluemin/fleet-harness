@@ -22,9 +22,9 @@ describe("Claude gateway model discovery cache", () => {
     const selection = resolveAiGatewaySelection({
       version: 1,
       models: [
-        { id: "xai--grok-composer-2.5-fast" },
+        { id: "gemini--gemini-4-hydrogen" },
         { id: "codex--gpt-6.2-sol" },
-        { id: "xai--grok-4.7" },
+        { id: "gemini--gemini-4-carbon" },
         { id: "codex--gpt-6-luna" },
       ],
     });
@@ -42,8 +42,8 @@ describe("Claude gateway model discovery cache", () => {
     expect(cache.models.map((model) => model.id)).toEqual([
       "claude-gateway--codex--gpt-6.2-sol[1m]",
       "claude-gateway--codex--gpt-6-luna[1m]",
-      "claude-gateway--xai--grok-4.7[1m]",
-      "claude-gateway--xai--grok-composer-2.5-fast[1m]",
+      "claude-gateway--gemini--gemini-4-carbon[1m]",
+      "claude-gateway--gemini--gemini-4-hydrogen[1m]",
     ]);
   });
 

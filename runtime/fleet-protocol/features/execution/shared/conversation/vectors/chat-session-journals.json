@@ -274,7 +274,7 @@
             "title": "Measure",
             "agents": [
               {
-                "label": "grok-run",
+                "label": "codex-run",
                 "state": "done",
                 "tokens": 12,
                 "tools": 1,
@@ -323,12 +323,12 @@
             "title": "Measure",
             "agents": [
               {
-                "label": "grok-run",
+                "label": "codex-run",
                 "state": "done",
                 "tokens": 12,
                 "tools": 1,
                 "durationMs": 40,
-                "model": "claude-gateway--xai--grok-4.7"
+                "model": "claude-gateway--codex--gpt-6.3-astra"
               },
               {
                 "label": "pending-run",
@@ -471,7 +471,7 @@
               {
                 "label": "huge-run",
                 "state": "done",
-                "model": "claude-gateway--xai--grok-4.7"
+                "model": "claude-gateway--codex--gpt-6.3-astra"
               }
             ]
           }
@@ -1425,322 +1425,322 @@
               {
                 "label": "run-0",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-0"
+                "model": "claude-gateway--codex--observed-0"
               },
               {
                 "label": "run-1",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-1"
+                "model": "claude-gateway--codex--observed-1"
               },
               {
                 "label": "run-2",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-2"
+                "model": "claude-gateway--codex--observed-2"
               },
               {
                 "label": "run-3",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-3"
+                "model": "claude-gateway--codex--observed-3"
               },
               {
                 "label": "run-4",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-4"
+                "model": "claude-gateway--codex--observed-4"
               },
               {
                 "label": "run-5",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-5"
+                "model": "claude-gateway--codex--observed-5"
               },
               {
                 "label": "run-6",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-6"
+                "model": "claude-gateway--codex--observed-6"
               },
               {
                 "label": "run-7",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-7"
+                "model": "claude-gateway--codex--observed-7"
               },
               {
                 "label": "run-8",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-8"
+                "model": "claude-gateway--codex--observed-8"
               },
               {
                 "label": "run-9",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-9"
+                "model": "claude-gateway--codex--observed-9"
               },
               {
                 "label": "run-10",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-10"
+                "model": "claude-gateway--codex--observed-10"
               },
               {
                 "label": "run-11",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-11"
+                "model": "claude-gateway--codex--observed-11"
               },
               {
                 "label": "run-12",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-12"
+                "model": "claude-gateway--codex--observed-12"
               },
               {
                 "label": "run-13",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-13"
+                "model": "claude-gateway--codex--observed-13"
               },
               {
                 "label": "run-14",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-14"
+                "model": "claude-gateway--codex--observed-14"
               },
               {
                 "label": "run-15",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-15"
+                "model": "claude-gateway--codex--observed-15"
               },
               {
                 "label": "run-16",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-16"
+                "model": "claude-gateway--codex--observed-16"
               },
               {
                 "label": "run-17",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-17"
+                "model": "claude-gateway--codex--observed-17"
               },
               {
                 "label": "run-18",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-18"
+                "model": "claude-gateway--codex--observed-18"
               },
               {
                 "label": "run-19",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-19"
+                "model": "claude-gateway--codex--observed-19"
               },
               {
                 "label": "run-20",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-20"
+                "model": "claude-gateway--codex--observed-20"
               },
               {
                 "label": "run-21",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-21"
+                "model": "claude-gateway--codex--observed-21"
               },
               {
                 "label": "run-22",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-22"
+                "model": "claude-gateway--codex--observed-22"
               },
               {
                 "label": "run-23",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-23"
+                "model": "claude-gateway--codex--observed-23"
               },
               {
                 "label": "run-24",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-24"
+                "model": "claude-gateway--codex--observed-24"
               },
               {
                 "label": "run-25",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-25"
+                "model": "claude-gateway--codex--observed-25"
               },
               {
                 "label": "run-26",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-26"
+                "model": "claude-gateway--codex--observed-26"
               },
               {
                 "label": "run-27",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-27"
+                "model": "claude-gateway--codex--observed-27"
               },
               {
                 "label": "run-28",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-28"
+                "model": "claude-gateway--codex--observed-28"
               },
               {
                 "label": "run-29",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-29"
+                "model": "claude-gateway--codex--observed-29"
               },
               {
                 "label": "run-30",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-30"
+                "model": "claude-gateway--codex--observed-30"
               },
               {
                 "label": "run-31",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-31"
+                "model": "claude-gateway--codex--observed-31"
               },
               {
                 "label": "run-32",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-32"
+                "model": "claude-gateway--codex--observed-32"
               },
               {
                 "label": "run-33",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-33"
+                "model": "claude-gateway--codex--observed-33"
               },
               {
                 "label": "run-34",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-34"
+                "model": "claude-gateway--codex--observed-34"
               },
               {
                 "label": "run-35",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-35"
+                "model": "claude-gateway--codex--observed-35"
               },
               {
                 "label": "run-36",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-36"
+                "model": "claude-gateway--codex--observed-36"
               },
               {
                 "label": "run-37",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-37"
+                "model": "claude-gateway--codex--observed-37"
               },
               {
                 "label": "run-38",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-38"
+                "model": "claude-gateway--codex--observed-38"
               },
               {
                 "label": "run-39",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-39"
+                "model": "claude-gateway--codex--observed-39"
               },
               {
                 "label": "run-40",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-40"
+                "model": "claude-gateway--codex--observed-40"
               },
               {
                 "label": "run-41",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-41"
+                "model": "claude-gateway--codex--observed-41"
               },
               {
                 "label": "run-42",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-42"
+                "model": "claude-gateway--codex--observed-42"
               },
               {
                 "label": "run-43",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-43"
+                "model": "claude-gateway--codex--observed-43"
               },
               {
                 "label": "run-44",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-44"
+                "model": "claude-gateway--codex--observed-44"
               },
               {
                 "label": "run-45",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-45"
+                "model": "claude-gateway--codex--observed-45"
               },
               {
                 "label": "run-46",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-46"
+                "model": "claude-gateway--codex--observed-46"
               },
               {
                 "label": "run-47",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-47"
+                "model": "claude-gateway--codex--observed-47"
               },
               {
                 "label": "run-48",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-48"
+                "model": "claude-gateway--codex--observed-48"
               },
               {
                 "label": "run-49",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-49"
+                "model": "claude-gateway--codex--observed-49"
               },
               {
                 "label": "run-50",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-50"
+                "model": "claude-gateway--codex--observed-50"
               },
               {
                 "label": "run-51",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-51"
+                "model": "claude-gateway--codex--observed-51"
               },
               {
                 "label": "run-52",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-52"
+                "model": "claude-gateway--codex--observed-52"
               },
               {
                 "label": "run-53",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-53"
+                "model": "claude-gateway--codex--observed-53"
               },
               {
                 "label": "run-54",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-54"
+                "model": "claude-gateway--codex--observed-54"
               },
               {
                 "label": "run-55",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-55"
+                "model": "claude-gateway--codex--observed-55"
               },
               {
                 "label": "run-56",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-56"
+                "model": "claude-gateway--codex--observed-56"
               },
               {
                 "label": "run-57",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-57"
+                "model": "claude-gateway--codex--observed-57"
               },
               {
                 "label": "run-58",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-58"
+                "model": "claude-gateway--codex--observed-58"
               },
               {
                 "label": "run-59",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-59"
+                "model": "claude-gateway--codex--observed-59"
               },
               {
                 "label": "run-60",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-60"
+                "model": "claude-gateway--codex--observed-60"
               },
               {
                 "label": "run-61",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-61"
+                "model": "claude-gateway--codex--observed-61"
               },
               {
                 "label": "run-62",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-62"
+                "model": "claude-gateway--codex--observed-62"
               },
               {
                 "label": "run-63",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-63"
+                "model": "claude-gateway--codex--observed-63"
               }
             ]
           },
@@ -1750,322 +1750,322 @@
               {
                 "label": "run-64",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-64"
+                "model": "claude-gateway--codex--observed-64"
               },
               {
                 "label": "run-65",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-65"
+                "model": "claude-gateway--codex--observed-65"
               },
               {
                 "label": "run-66",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-66"
+                "model": "claude-gateway--codex--observed-66"
               },
               {
                 "label": "run-67",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-67"
+                "model": "claude-gateway--codex--observed-67"
               },
               {
                 "label": "run-68",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-68"
+                "model": "claude-gateway--codex--observed-68"
               },
               {
                 "label": "run-69",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-69"
+                "model": "claude-gateway--codex--observed-69"
               },
               {
                 "label": "run-70",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-70"
+                "model": "claude-gateway--codex--observed-70"
               },
               {
                 "label": "run-71",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-71"
+                "model": "claude-gateway--codex--observed-71"
               },
               {
                 "label": "run-72",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-72"
+                "model": "claude-gateway--codex--observed-72"
               },
               {
                 "label": "run-73",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-73"
+                "model": "claude-gateway--codex--observed-73"
               },
               {
                 "label": "run-74",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-74"
+                "model": "claude-gateway--codex--observed-74"
               },
               {
                 "label": "run-75",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-75"
+                "model": "claude-gateway--codex--observed-75"
               },
               {
                 "label": "run-76",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-76"
+                "model": "claude-gateway--codex--observed-76"
               },
               {
                 "label": "run-77",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-77"
+                "model": "claude-gateway--codex--observed-77"
               },
               {
                 "label": "run-78",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-78"
+                "model": "claude-gateway--codex--observed-78"
               },
               {
                 "label": "run-79",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-79"
+                "model": "claude-gateway--codex--observed-79"
               },
               {
                 "label": "run-80",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-80"
+                "model": "claude-gateway--codex--observed-80"
               },
               {
                 "label": "run-81",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-81"
+                "model": "claude-gateway--codex--observed-81"
               },
               {
                 "label": "run-82",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-82"
+                "model": "claude-gateway--codex--observed-82"
               },
               {
                 "label": "run-83",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-83"
+                "model": "claude-gateway--codex--observed-83"
               },
               {
                 "label": "run-84",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-84"
+                "model": "claude-gateway--codex--observed-84"
               },
               {
                 "label": "run-85",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-85"
+                "model": "claude-gateway--codex--observed-85"
               },
               {
                 "label": "run-86",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-86"
+                "model": "claude-gateway--codex--observed-86"
               },
               {
                 "label": "run-87",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-87"
+                "model": "claude-gateway--codex--observed-87"
               },
               {
                 "label": "run-88",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-88"
+                "model": "claude-gateway--codex--observed-88"
               },
               {
                 "label": "run-89",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-89"
+                "model": "claude-gateway--codex--observed-89"
               },
               {
                 "label": "run-90",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-90"
+                "model": "claude-gateway--codex--observed-90"
               },
               {
                 "label": "run-91",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-91"
+                "model": "claude-gateway--codex--observed-91"
               },
               {
                 "label": "run-92",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-92"
+                "model": "claude-gateway--codex--observed-92"
               },
               {
                 "label": "run-93",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-93"
+                "model": "claude-gateway--codex--observed-93"
               },
               {
                 "label": "run-94",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-94"
+                "model": "claude-gateway--codex--observed-94"
               },
               {
                 "label": "run-95",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-95"
+                "model": "claude-gateway--codex--observed-95"
               },
               {
                 "label": "run-96",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-96"
+                "model": "claude-gateway--codex--observed-96"
               },
               {
                 "label": "run-97",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-97"
+                "model": "claude-gateway--codex--observed-97"
               },
               {
                 "label": "run-98",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-98"
+                "model": "claude-gateway--codex--observed-98"
               },
               {
                 "label": "run-99",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-99"
+                "model": "claude-gateway--codex--observed-99"
               },
               {
                 "label": "run-100",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-100"
+                "model": "claude-gateway--codex--observed-100"
               },
               {
                 "label": "run-101",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-101"
+                "model": "claude-gateway--codex--observed-101"
               },
               {
                 "label": "run-102",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-102"
+                "model": "claude-gateway--codex--observed-102"
               },
               {
                 "label": "run-103",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-103"
+                "model": "claude-gateway--codex--observed-103"
               },
               {
                 "label": "run-104",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-104"
+                "model": "claude-gateway--codex--observed-104"
               },
               {
                 "label": "run-105",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-105"
+                "model": "claude-gateway--codex--observed-105"
               },
               {
                 "label": "run-106",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-106"
+                "model": "claude-gateway--codex--observed-106"
               },
               {
                 "label": "run-107",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-107"
+                "model": "claude-gateway--codex--observed-107"
               },
               {
                 "label": "run-108",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-108"
+                "model": "claude-gateway--codex--observed-108"
               },
               {
                 "label": "run-109",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-109"
+                "model": "claude-gateway--codex--observed-109"
               },
               {
                 "label": "run-110",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-110"
+                "model": "claude-gateway--codex--observed-110"
               },
               {
                 "label": "run-111",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-111"
+                "model": "claude-gateway--codex--observed-111"
               },
               {
                 "label": "run-112",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-112"
+                "model": "claude-gateway--codex--observed-112"
               },
               {
                 "label": "run-113",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-113"
+                "model": "claude-gateway--codex--observed-113"
               },
               {
                 "label": "run-114",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-114"
+                "model": "claude-gateway--codex--observed-114"
               },
               {
                 "label": "run-115",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-115"
+                "model": "claude-gateway--codex--observed-115"
               },
               {
                 "label": "run-116",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-116"
+                "model": "claude-gateway--codex--observed-116"
               },
               {
                 "label": "run-117",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-117"
+                "model": "claude-gateway--codex--observed-117"
               },
               {
                 "label": "run-118",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-118"
+                "model": "claude-gateway--codex--observed-118"
               },
               {
                 "label": "run-119",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-119"
+                "model": "claude-gateway--codex--observed-119"
               },
               {
                 "label": "run-120",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-120"
+                "model": "claude-gateway--codex--observed-120"
               },
               {
                 "label": "run-121",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-121"
+                "model": "claude-gateway--codex--observed-121"
               },
               {
                 "label": "run-122",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-122"
+                "model": "claude-gateway--codex--observed-122"
               },
               {
                 "label": "run-123",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-123"
+                "model": "claude-gateway--codex--observed-123"
               },
               {
                 "label": "run-124",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-124"
+                "model": "claude-gateway--codex--observed-124"
               },
               {
                 "label": "run-125",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-125"
+                "model": "claude-gateway--codex--observed-125"
               },
               {
                 "label": "run-126",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-126"
+                "model": "claude-gateway--codex--observed-126"
               },
               {
                 "label": "run-127",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-127"
+                "model": "claude-gateway--codex--observed-127"
               }
             ]
           },
@@ -2075,322 +2075,322 @@
               {
                 "label": "run-128",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-128"
+                "model": "claude-gateway--codex--observed-128"
               },
               {
                 "label": "run-129",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-129"
+                "model": "claude-gateway--codex--observed-129"
               },
               {
                 "label": "run-130",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-130"
+                "model": "claude-gateway--codex--observed-130"
               },
               {
                 "label": "run-131",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-131"
+                "model": "claude-gateway--codex--observed-131"
               },
               {
                 "label": "run-132",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-132"
+                "model": "claude-gateway--codex--observed-132"
               },
               {
                 "label": "run-133",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-133"
+                "model": "claude-gateway--codex--observed-133"
               },
               {
                 "label": "run-134",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-134"
+                "model": "claude-gateway--codex--observed-134"
               },
               {
                 "label": "run-135",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-135"
+                "model": "claude-gateway--codex--observed-135"
               },
               {
                 "label": "run-136",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-136"
+                "model": "claude-gateway--codex--observed-136"
               },
               {
                 "label": "run-137",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-137"
+                "model": "claude-gateway--codex--observed-137"
               },
               {
                 "label": "run-138",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-138"
+                "model": "claude-gateway--codex--observed-138"
               },
               {
                 "label": "run-139",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-139"
+                "model": "claude-gateway--codex--observed-139"
               },
               {
                 "label": "run-140",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-140"
+                "model": "claude-gateway--codex--observed-140"
               },
               {
                 "label": "run-141",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-141"
+                "model": "claude-gateway--codex--observed-141"
               },
               {
                 "label": "run-142",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-142"
+                "model": "claude-gateway--codex--observed-142"
               },
               {
                 "label": "run-143",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-143"
+                "model": "claude-gateway--codex--observed-143"
               },
               {
                 "label": "run-144",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-144"
+                "model": "claude-gateway--codex--observed-144"
               },
               {
                 "label": "run-145",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-145"
+                "model": "claude-gateway--codex--observed-145"
               },
               {
                 "label": "run-146",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-146"
+                "model": "claude-gateway--codex--observed-146"
               },
               {
                 "label": "run-147",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-147"
+                "model": "claude-gateway--codex--observed-147"
               },
               {
                 "label": "run-148",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-148"
+                "model": "claude-gateway--codex--observed-148"
               },
               {
                 "label": "run-149",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-149"
+                "model": "claude-gateway--codex--observed-149"
               },
               {
                 "label": "run-150",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-150"
+                "model": "claude-gateway--codex--observed-150"
               },
               {
                 "label": "run-151",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-151"
+                "model": "claude-gateway--codex--observed-151"
               },
               {
                 "label": "run-152",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-152"
+                "model": "claude-gateway--codex--observed-152"
               },
               {
                 "label": "run-153",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-153"
+                "model": "claude-gateway--codex--observed-153"
               },
               {
                 "label": "run-154",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-154"
+                "model": "claude-gateway--codex--observed-154"
               },
               {
                 "label": "run-155",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-155"
+                "model": "claude-gateway--codex--observed-155"
               },
               {
                 "label": "run-156",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-156"
+                "model": "claude-gateway--codex--observed-156"
               },
               {
                 "label": "run-157",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-157"
+                "model": "claude-gateway--codex--observed-157"
               },
               {
                 "label": "run-158",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-158"
+                "model": "claude-gateway--codex--observed-158"
               },
               {
                 "label": "run-159",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-159"
+                "model": "claude-gateway--codex--observed-159"
               },
               {
                 "label": "run-160",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-160"
+                "model": "claude-gateway--codex--observed-160"
               },
               {
                 "label": "run-161",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-161"
+                "model": "claude-gateway--codex--observed-161"
               },
               {
                 "label": "run-162",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-162"
+                "model": "claude-gateway--codex--observed-162"
               },
               {
                 "label": "run-163",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-163"
+                "model": "claude-gateway--codex--observed-163"
               },
               {
                 "label": "run-164",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-164"
+                "model": "claude-gateway--codex--observed-164"
               },
               {
                 "label": "run-165",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-165"
+                "model": "claude-gateway--codex--observed-165"
               },
               {
                 "label": "run-166",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-166"
+                "model": "claude-gateway--codex--observed-166"
               },
               {
                 "label": "run-167",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-167"
+                "model": "claude-gateway--codex--observed-167"
               },
               {
                 "label": "run-168",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-168"
+                "model": "claude-gateway--codex--observed-168"
               },
               {
                 "label": "run-169",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-169"
+                "model": "claude-gateway--codex--observed-169"
               },
               {
                 "label": "run-170",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-170"
+                "model": "claude-gateway--codex--observed-170"
               },
               {
                 "label": "run-171",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-171"
+                "model": "claude-gateway--codex--observed-171"
               },
               {
                 "label": "run-172",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-172"
+                "model": "claude-gateway--codex--observed-172"
               },
               {
                 "label": "run-173",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-173"
+                "model": "claude-gateway--codex--observed-173"
               },
               {
                 "label": "run-174",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-174"
+                "model": "claude-gateway--codex--observed-174"
               },
               {
                 "label": "run-175",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-175"
+                "model": "claude-gateway--codex--observed-175"
               },
               {
                 "label": "run-176",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-176"
+                "model": "claude-gateway--codex--observed-176"
               },
               {
                 "label": "run-177",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-177"
+                "model": "claude-gateway--codex--observed-177"
               },
               {
                 "label": "run-178",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-178"
+                "model": "claude-gateway--codex--observed-178"
               },
               {
                 "label": "run-179",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-179"
+                "model": "claude-gateway--codex--observed-179"
               },
               {
                 "label": "run-180",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-180"
+                "model": "claude-gateway--codex--observed-180"
               },
               {
                 "label": "run-181",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-181"
+                "model": "claude-gateway--codex--observed-181"
               },
               {
                 "label": "run-182",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-182"
+                "model": "claude-gateway--codex--observed-182"
               },
               {
                 "label": "run-183",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-183"
+                "model": "claude-gateway--codex--observed-183"
               },
               {
                 "label": "run-184",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-184"
+                "model": "claude-gateway--codex--observed-184"
               },
               {
                 "label": "run-185",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-185"
+                "model": "claude-gateway--codex--observed-185"
               },
               {
                 "label": "run-186",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-186"
+                "model": "claude-gateway--codex--observed-186"
               },
               {
                 "label": "run-187",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-187"
+                "model": "claude-gateway--codex--observed-187"
               },
               {
                 "label": "run-188",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-188"
+                "model": "claude-gateway--codex--observed-188"
               },
               {
                 "label": "run-189",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-189"
+                "model": "claude-gateway--codex--observed-189"
               },
               {
                 "label": "run-190",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-190"
+                "model": "claude-gateway--codex--observed-190"
               },
               {
                 "label": "run-191",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-191"
+                "model": "claude-gateway--codex--observed-191"
               }
             ]
           },
@@ -2400,47 +2400,47 @@
               {
                 "label": "run-192",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-192"
+                "model": "claude-gateway--codex--observed-192"
               },
               {
                 "label": "run-193",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-193"
+                "model": "claude-gateway--codex--observed-193"
               },
               {
                 "label": "run-194",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-194"
+                "model": "claude-gateway--codex--observed-194"
               },
               {
                 "label": "run-195",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-195"
+                "model": "claude-gateway--codex--observed-195"
               },
               {
                 "label": "run-196",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-196"
+                "model": "claude-gateway--codex--observed-196"
               },
               {
                 "label": "run-197",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-197"
+                "model": "claude-gateway--codex--observed-197"
               },
               {
                 "label": "run-198",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-198"
+                "model": "claude-gateway--codex--observed-198"
               },
               {
                 "label": "run-199",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-199"
+                "model": "claude-gateway--codex--observed-199"
               },
               {
                 "label": "run-200",
                 "state": "done",
-                "model": "claude-gateway--xai--observed-200"
+                "model": "claude-gateway--codex--observed-200"
               }
             ]
           }

@@ -29,7 +29,6 @@ import { compactCodexConversation } from "../upstream/codex/compaction.js";
 import type { ClaudeCodexCompactionStore } from "../upstream/codex/compaction-store.js";
 import { createGeminiAdapter } from "../upstream/gemini/adapter.js";
 import type { GeminiUsagePort } from "../quota/gemini-usage.js";
-import { XaiResponsesAdapter } from "../upstream/xai/responses/adapter.js";
 import {
   GATEWAY_MODELS,
   isRuntimeGatewayProvider,
@@ -39,8 +38,7 @@ import {
 import type { GatewayModel } from "../models.js";
 import { FLEET_MODEL_SPEED_HEADER, readModelSpeedHeader } from "../fleet/model-speed.js";
 import { visibleGatewayModels, type ProviderStatusMap } from "../catalog-access.js";
-import { DEFAULT_XAI_ENDPOINT_PREFERENCE } from "../settings/index.js";
-import type { AiGatewayStoredSettings, XaiEndpointPreference } from "../settings/index.js";
+import type { AiGatewayStoredSettings } from "../settings/index.js";
 import { findCauseCode } from "../transport/upstream-sse.js";
 import { createUpstreamGate } from "../transport/upstream-gate.js";
 import type { UpstreamGateOriginStats } from "../transport/upstream-gate.js";
@@ -118,7 +116,7 @@ export interface AiGatewayRouteDeps {
    * 헤더 스니핑을 쓰지 않는 이유가 이것이다: 스니핑은 라우터에 클라이언트 조건을 되돌려 놓는다.
    */
   readonly harnesses?: Readonly<Record<string, GatewayHarnessProfile>>;
-  /** 압축 한도·xAI 엔드포인트 등 게이트웨이 설정을 읽는다. 모델 노출 목록은 여기서 고르지 않는다. */
+  /** 압축 한도 등 게이트웨이 설정을 읽는다. 모델 노출 목록은 여기서 고르지 않는다. */
   readonly readAiGatewaySettings?: () => AiGatewayStoredSettings;
   /**
    * 공급자 로그인 상태. 미주입·읽기 실패·빈 결과는 미상으로 보아 카탈로그 전체를 노출한다.
@@ -131,7 +129,6 @@ export interface AiGatewayRouteDeps {
   // 자격증명 조달은 호스트 관심사다. 이 패키지는 기본 조회를 갖지 않으며(환경·홈·키체인
   // 접근 금지), 각 호스트가 export된 reader를 명시 주입한다.
   readonly readAuth: () => CodexSubscriptionAuth | null | Promise<CodexSubscriptionAuth | null>;
-  readonly readXaiToken?: () => string | null | Promise<string | null>;
   /** Console이 저장한 Gemini API 키. 미주입이거나 비어 있으면 Gemini 모델은 미로그인으로 거절된다. */
   readonly readGeminiApiKey?: () => string | undefined | Promise<string | undefined>;
   /** Gemini 턴의 사용량·402/429 차단을 받는 지출 원장. 미주입이면 플릿은 Gemini 지출을 세지 않는다. */
@@ -241,16 +238,6 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
   const isModelExposed = (model: GatewayModel): boolean => (
     visibleGatewayModels(providerStatuses()).some((entry) => entry.id === model.id)
   );
-  const xaiEndpoint = (): XaiEndpointPreference => {
-    if (!deps.readAiGatewaySettings) return DEFAULT_XAI_ENDPOINT_PREFERENCE;
-    try {
-      return deps.readAiGatewaySettings().xaiEndpoint ?? DEFAULT_XAI_ENDPOINT_PREFERENCE;
-    } catch {
-      // A settings read that fails must not decide the endpoint for the user; fall back to the
-      // documented default rather than to whichever branch happens to be cheaper.
-      return DEFAULT_XAI_ENDPOINT_PREFERENCE;
-    }
-  };
 
   const handle: GatewayHttpHandler = async ({ req, res, pathname }) => {
     const harness = harnessForPath(pathname);
@@ -417,13 +404,6 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
       }
       credential = auth.accessToken;
       chatgptAccountId = auth.accountId;
-    } else if (target?.provider === "xai") {
-      const xaiToken = await deps.readXaiToken?.();
-      if (!xaiToken) {
-        refuseProviderSignIn("No xAI sign-in was found. Sign in to xAI in Console first.");
-        return true;
-      }
-      credential = xaiToken;
     } else if (target?.provider === "gemini") {
       const apiKey = await deps.readGeminiApiKey?.();
       if (!apiKey) {
@@ -504,12 +484,7 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
           })
         : undefined;
       const gateway = deps.gateway
-        ?? (target.provider === "xai"
-          ? new AnthropicMessagesGateway(new XaiResponsesAdapter({
-            fetch: requestFetch,
-            endpoint: xaiEndpoint(),
-          }))
-          : target.provider === "gemini"
+        ?? (target.provider === "gemini"
           // 무상태 어댑터. 사용량·402/429 보고는 어댑터가 와이어에서 읽은 값으로 원장 포트에 직접 한다.
           ? new AnthropicMessagesGateway(createGeminiAdapter({
             fetch: requestFetch,

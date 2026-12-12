@@ -299,11 +299,6 @@
   color: var(--provider-codex);
 }
 
-
-.quota-provider__mark--xai {
-  color: var(--provider-xai);
-}
-
 .quota-provider__mark--gemini {
   color: var(--provider-gemini);
 }

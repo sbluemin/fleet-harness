@@ -24,7 +24,7 @@ Options:
   --operations <count>     Positive integer, default ${DEFAULT_OPERATIONS}, maximum ${MAX_OPERATIONS}
   --trials <count>         Positive integer, default ${DEFAULT_TRIALS}, maximum ${MAX_TRIALS}
   --timeout-ms <count>     Positive integer, default ${DEFAULT_TIMEOUT_MS}, maximum ${MAX_TIMER_MS}
-  --auth-path <path>       Console slot auth.json holding the Codex/xAI sign-in; required for those models
+  --auth-path <path>       Console slot auth.json holding the Codex sign-in; required for those models
   ${CONFIRM_LIVE_PROVIDER}  Required explicit consent to spend live provider quota
   --help                   Show this help before loading build artifacts or credentials
 
@@ -366,7 +366,7 @@ function validateTarget(gateway, options) {
     }
   }
   // The auth store never guesses a data root, so Console sign-ins require the slot's file.
-  if (["codex", "xai"].includes(target.provider) && options.authPath === null) {
+  if (target.provider === "codex" && options.authPath === null) {
     throw new UsageError(`--auth-path is required for ${target.provider} models`);
   }
   return target;
@@ -412,11 +412,9 @@ async function runTrialWithLifecycle({ gateway, options, target }) {
     ? null
     : gateway.createProviderAuthService({ authPath: options.authPath });
   const codex = authService === null ? null : gateway.createCodexOAuth({ authService });
-  const xai = authService === null ? null : gateway.createXaiOAuth({ authService });
   const router = gateway.createAiGatewayRouter({
     originator: "core-ai-gateway-provider-loop-e2e",
     readAuth: async () => (await codex?.readSubscription()) ?? null,
-    readXaiToken: async () => (await xai?.readSubscriptionToken()) ?? null,
   });
   const server = createTrialServer(router);
   let serverClosed = false;
@@ -433,7 +431,6 @@ async function runTrialWithLifecycle({ gateway, options, target }) {
     return metrics;
   } finally {
     codex?.dispose();
-    xai?.dispose();
     if (!serverClosed) {
       router.dispose();
       await closeServer(server);

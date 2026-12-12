@@ -54,11 +54,11 @@ describe("ai-gateway settings store", () => {
     // 읽기만으로는 파일이 생기지 않는다 — 미구성과 "빈 설정을 저장함"은 다른 상태다.
     expect(existsSync(store.path)).toBe(false);
 
-    store.write({ models: [{ id: "xai--grok-4.7" }] });
+    store.write({ models: [{ id: "codex--gpt-6.2-sol" }] });
     expect(JSON.parse(readFileSync(store.path, "utf-8"))).toEqual({
       version: 1,
       effortSelectionVersion: 1,
-      models: [{ id: "xai--grok-4.7" }],
+      models: [{ id: "codex--gpt-6.2-sol" }],
     });
   });
 
@@ -107,27 +107,6 @@ describe("ai-gateway settings store", () => {
     });
   });
 
-  it("persists xaiEndpoint independently of models", () => {
-    const store = createAiGatewaySettingsStore({ dataDir: createDataDir() });
-    store.write({ models: [{ id: "codex--gpt-6-luna" }] });
-    store.writeXaiEndpoint("cli-proxy");
-    expect(store.read()).toEqual({
-      version: 1,
-      effortSelectionVersion: 1,
-      models: [{ id: "codex--gpt-6-luna" }],
-      xaiEndpoint: "cli-proxy",
-    });
-    // A models-only save must not silently move the endpoint back to the default.
-    store.write({ models: [{ id: "codex--gpt-6.2-sol" }] });
-    expect(store.read()?.xaiEndpoint).toBe("cli-proxy");
-    store.writeXaiEndpoint(undefined);
-    expect(store.read()).toEqual({
-      version: 1,
-      effortSelectionVersion: 1,
-      models: [{ id: "codex--gpt-6.2-sol" }],
-    });
-  });
-
   it("keeps the wire-log choice independent of model selection", () => {
     const store = createAiGatewaySettingsStore({ dataDir: createDataDir() });
     store.write({ models: [{ id: "codex--gpt-6-luna" }] });
@@ -143,7 +122,7 @@ describe("ai-gateway settings store", () => {
     const dataDir = createDataDir();
     const legacyDir = seedLegacySettings(dataDir, {
       version: 1,
-      models: [{ id: "xai--grok-4.7", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
+      models: [{ id: "gemini--gemini-4-hydrogen", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
       defaultModel: "codex--gpt-6.2-sol",
       wireLogEnabled: false,
     });
@@ -152,7 +131,7 @@ describe("ai-gateway settings store", () => {
     // 레거시 defaultModel은 승계 시 조용히 버린다.
     expect(store.read()).toEqual({
       version: 1,
-      models: [{ id: "xai--grok-4.7", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
+      models: [{ id: "gemini--gemini-4-hydrogen", efforts: ["high"] }, { id: "codex--gpt-6.2-sol" }],
       wireLogEnabled: false,
     });
     // 승계는 새 축에 실제로 안착해야 한다 — 매 부팅 과거 파일을 다시 읽는 상태로 남으면 안 된다.
@@ -342,7 +321,6 @@ describe("ai-gateway settings store", () => {
       models: [
         { id: "codex--gpt-6.2-sol", efforts: ["medium"] },
         { id: "codex--gpt-6.2-sol-1m-fast", hostOnly: true, efforts: ["max"] },
-        { id: "xai--grok-4.7", hostOnly: true },
         { id: "claude--opus-1m", efforts: ["xhigh", "max"] },
         { id: "gemini--gemini-4-hydrogen", efforts: ["high"] },
       ],
@@ -468,10 +446,10 @@ describe("ai-gateway settings store", () => {
   // **않는** 축이 승계된 값 그대로인지가 판정 기준이다.
   it("adopts remaining provider settings before a partial wire-log update", () => {
     const dataDir = createDataDir();
-    const legacyDir = seedLegacySettings(dataDir, { version: 1, xaiEndpoint: "direct" });
+    const legacyDir = seedLegacySettings(dataDir, { version: 1, compactCeiling: "early" });
     const store = createAiGatewaySettingsStore({ dataDir, legacyDirs: [legacyDir] });
     store.writeWireLogEnabled(true);
-    expect(store.read()).toEqual({ version: 1, xaiEndpoint: "direct", wireLogEnabled: true });
+    expect(store.read()).toEqual({ version: 1, compactCeiling: "early", wireLogEnabled: true });
     expect(JSON.parse(readFileSync(store.path, "utf-8"))).toEqual(store.read());
     expect(existsSync(path.join(legacyDir, "ai-gateway.json"))).toBe(false);
   });

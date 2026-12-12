@@ -173,7 +173,6 @@ describe("claude auth page fixture with the real Console client", () => {
     const expected: QuotaSummaryDto = {
       providers: {
         anthropic: { status: "not_connected" }, claude: { status: "signed_out" }, codex: { status: "not_connected" }, gemini: { status: "not_connected" },
-        xai: { status: "not_connected" },
       },
     };
     expect(connect.json).toEqual(expected);
@@ -194,7 +193,7 @@ describe("claude auth page fixture with the real Console client", () => {
       ["POST", "/api/v1/ai-gateway/oauth/claude/paste", { loginId: "x", code: "a#b" }],
       ["GET", "/api/v1/ai-gateway/oauth/claude/status?loginId=x"],
       ["POST", "/api/v1/ai-gateway/oauth/codex/start", {}],
-      ["POST", "/api/v1/ai-gateway/oauth/xai/logout", {}],
+      ["POST", "/api/v1/ai-gateway/oauth/codex/logout", {}],
       ["GET", "/api/v1/ai-gateway/quota?force=1"],
       ["GET", "/api/v1/ai-gateway/quota?forceProvider=claude"],
       ["POST", "/api/v1/ai-gateway/quota/gemini-budget", { usd: "1" }],

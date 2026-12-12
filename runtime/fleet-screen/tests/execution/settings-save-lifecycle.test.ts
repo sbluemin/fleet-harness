@@ -7,7 +7,6 @@ const BASE: SystemPromptSettingsState = {
   aiGatewayCatalog: { providers: [] },
   wireLogEnabled: false,
   compactCeiling: null,
-  xaiEndpoint: "cli-proxy",
   aiGatewayLogin: {},
 };
 

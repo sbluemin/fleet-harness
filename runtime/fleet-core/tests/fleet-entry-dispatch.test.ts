@@ -7,7 +7,6 @@ import {
   createProviderAuthService,
   SUBSCRIPTION_SIGNED_OUT_ENTRY,
   CODEX_AUTH_PROVIDER_ID,
-  XAI_AUTH_PROVIDER_ID,
 } from "@fleet-console/ai-gateway";
 
 import { dispatchGatewayCommand } from "../cli/gateway/dispatcher.js";
@@ -94,27 +93,18 @@ describe("dual-entry dispatch", () => {
 });
 
 describe("fleet gateway status credentials", () => {
-  it("reports a CLI-only Codex or Grok sign-in and not a signed-out marker", async () => {
+  it("reports a CLI-only Codex sign-in and not a signed-out marker", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-gateway-status-"));
     const codexHome = path.join(directory, "codex");
-    const grokHome = path.join(directory, "grok");
     const dataDir = path.join(directory, "console");
     fs.mkdirSync(codexHome);
-    fs.mkdirSync(grokHome);
     fs.mkdirSync(dataDir);
     fs.writeFileSync(path.join(codexHome, "auth.json"), `${JSON.stringify({
       tokens: { access_token: "cli-access", account_id: "acct-cli" },
     })}\n`);
-    fs.writeFileSync(path.join(grokHome, "auth.json"), `${JSON.stringify({
-      "https://auth.x.ai::client": {
-        oidc_issuer: "https://auth.x.ai",
-        key: "grok-access",
-        expires_at: "2099-01-01T00:00:00.000Z",
-      },
-    })}\n`);
     const authService = createProviderAuthService({ dataDir });
     const store = createAiGatewaySettingsStore({ dataDir });
-    const env = { CODEX_HOME: codexHome, GROK_HOME: grokHome };
+    const env = { CODEX_HOME: codexHome };
     async function states(): Promise<Record<string, string>> {
       const io = createIo();
       const status = await dispatchGatewayCommand(["status", "--json"], io, {
@@ -128,12 +118,10 @@ describe("fleet gateway status credentials", () => {
       return Object.fromEntries(report.credentials.map((item) => [item.provider, item.state]));
     }
     try {
-      await expect(states()).resolves.toEqual({ codex: "present", xai: "present", gemini: "absent", anthropic: "absent" });
+      await expect(states()).resolves.toEqual({ codex: "present", gemini: "absent", anthropic: "absent" });
       await authService.setEntry(CODEX_AUTH_PROVIDER_ID, { ...SUBSCRIPTION_SIGNED_OUT_ENTRY });
-      await authService.setEntry(XAI_AUTH_PROVIDER_ID, { ...SUBSCRIPTION_SIGNED_OUT_ENTRY });
-      await expect(states()).resolves.toEqual({ codex: "absent", xai: "absent", gemini: "absent", anthropic: "absent" });
+      await expect(states()).resolves.toEqual({ codex: "absent", gemini: "absent", anthropic: "absent" });
       expect(fs.readFileSync(path.join(codexHome, "auth.json"), "utf8")).toContain("cli-access");
-      expect(fs.readFileSync(path.join(grokHome, "auth.json"), "utf8")).toContain("grok-access");
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

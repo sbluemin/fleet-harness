@@ -29,7 +29,6 @@ import {
 const LOGIN_LABEL: Readonly<Record<LoginProvider, string>> = {
   claude: "Claude",
   codex: "Codex",
-  xai: "xAI",
 };
 
 const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "GET" | "POST"; readonly summary: (label: string) => string }[] = [

@@ -114,32 +114,6 @@ export interface AiGatewayStoredSettings {
    * A number is a Custom percent, 70–99.
    */
   readonly compactCeiling?: CompactCeiling;
-  /**
-   * Which xAI endpoint every subscription turn uses. Absent is
-   * {@link DEFAULT_XAI_ENDPOINT_PREFERENCE}.
-   *
-   * Both endpoints serve the same subscription and the same credential, and a turn never
-   * crosses between them: they do not share a prompt cache, so a crossing re-prefills the whole
-   * conversation. `direct` answers a warm request slightly faster but is the shared
-   * standard-tier pool — measured 2026-08-20 it refused outright with `"The model is currently
-   * at capacity"` and, on other samples, parked 10.6s and 68.7s before `response.created`.
-   * `cli-proxy` is the Grok CLI's own pool, whose worst sample in the same run was 1.5s, which
-   * is why it is the default.
-   */
-  readonly xaiEndpoint?: XaiEndpointPreference;
-}
-
-/** Where an xAI subscription turn is sent first. */
-export type XaiEndpointPreference = "direct" | "cli-proxy";
-
-export const XAI_ENDPOINT_PREFERENCES: readonly XaiEndpointPreference[] = ["direct", "cli-proxy"];
-
-export const DEFAULT_XAI_ENDPOINT_PREFERENCE: XaiEndpointPreference = "cli-proxy";
-
-function sanitizeXaiEndpoint(value: unknown): XaiEndpointPreference | undefined {
-  return typeof value === "string" && XAI_ENDPOINT_PREFERENCES.includes(value as XaiEndpointPreference)
-    ? value as XaiEndpointPreference
-    : undefined;
 }
 
 export interface AiGatewayUpdateValue {
@@ -168,9 +142,6 @@ export function normalizeAiGatewaySettings(value: unknown): AiGatewayStoredSetti
   // 레거시 defaultModel 키는 조용히 버린다 — 저장하지도, 보존하지도 않는다.
   const providerPriority = sanitizeProviderPriority(value.providerPriority);
   const compactCeiling = normalizeCompactCeiling(value.compactCeiling);
-  // The default value is kept rather than folded away: absence means "never chosen", and a
-  // later default change must not silently move an installation the user deliberately pinned.
-  const xaiEndpoint = sanitizeXaiEndpoint(value.xaiEndpoint);
   return {
     version: 1,
     // 빈 배열도 보존한다 — 「모델을 모두 껐다」는 사용자의 선택이고, 키 부재(한 번도 고른 적 없음)와 달리
@@ -182,7 +153,6 @@ export function normalizeAiGatewaySettings(value: unknown): AiGatewayStoredSetti
     // 옛 위임 라우팅 키(delegationRouting*)는 옮겨 적지 않는다 — 읽을 때 무시되고 다음 저장에서 사라진다.
     ...(providerPriority ? { providerPriority: [...providerPriority] } : {}),
     ...(compactCeiling !== undefined ? { compactCeiling } : {}),
-    ...(xaiEndpoint !== undefined ? { xaiEndpoint } : {}),
   };
 }
 

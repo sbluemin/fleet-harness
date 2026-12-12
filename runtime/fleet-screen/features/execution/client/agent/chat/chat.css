@@ -2473,7 +2473,6 @@
 .agent-chat-coord-pop-provider { margin-left: 2px; }
 .agent-chat-coord-pop-provider.is-claude { --launch-provider-tone: var(--provider-claude); }
 .agent-chat-coord-pop-provider.is-codex { --launch-provider-tone: var(--provider-codex); }
-.agent-chat-coord-pop-provider.is-xai { --launch-provider-tone: var(--provider-xai); }
 .agent-chat-coord-pop-provider.is-gemini { --launch-provider-tone: var(--provider-gemini); }
 .agent-chat-coord-pop-provider.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
 .agent-chat-coord-pop-provider.is-anthropic { --launch-provider-tone: var(--provider-anthropic); }

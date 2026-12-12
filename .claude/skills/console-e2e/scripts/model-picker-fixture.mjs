@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Write an agent-browser --init-script that synthesizes Codex and xAI
- * groups into the page's GET /api/v1/models/roster responses (references/agent-browser.md,
+ * Write an agent-browser --init-script that synthesizes the Codex
+ * group into the page's GET /api/v1/models/roster responses (references/agent-browser.md,
  * "Mock page API responses before navigation").
  *
  *   node model-picker-fixture.mjs --out <absolute-path.js>
@@ -25,7 +25,7 @@ import { pathToFileURL } from 'node:url';
 const ROSTER_SOURCE = 'runtime/fleet-core/features/ai-gateway/host/model-roster.ts';
 const TSX_REGISTER = 'runtime/fleet-core/node_modules/tsx/dist/esm/index.mjs';
 const GATEWAY_SRC = 'runtime/fleet-core/features/ai-gateway/runtime/src';
-const SYNTHETIC_IDS = ['gateway:codex', 'gateway:xai'];
+const SYNTHETIC_IDS = ['gateway:codex'];
 
 function fail(message) {
   process.stderr.write(`model-picker-fixture: ${message}\n`);
@@ -79,7 +79,7 @@ function catalogGroups(root) {
     import { register } from 'node:module';
     register(${JSON.stringify(hookUrl)});
     const { buildModelRoster } = await import(${JSON.stringify(pathToFileURL(rosterFile).href)});
-    const statuses = { claude: 'ok', codex: 'ok', xai: 'ok' };
+    const statuses = { claude: 'ok', codex: 'ok' };
     const want = new Set(${JSON.stringify(SYNTHETIC_IDS)});
     const pick = (target) => buildModelRoster(target, statuses).filter((group) => want.has(group.id));
     process.stdout.write(JSON.stringify({ launch: pick('launch'), agent: pick('agent') }));
@@ -117,8 +117,8 @@ function catalogGroups(root) {
 function initScript(groups) {
   const embedded = JSON.stringify(groups);
   return `/* SYNTHETIC page fixture — not a provider login.
-   Codex and xAI groups below were copied from the product catalog
-   (buildModelRoster with those providers marked ok) and are merged into this
+   The Codex group below was copied from the product catalog
+   (buildModelRoster with Codex marked ok) and is merged into this
    page's GET /api/v1/models/roster responses only. The live host is still called.
    A merged row does not block a real provider call: do not launch on one.
    window.__fleetModelPickerFixture.synthetic is the same marker. */
@@ -128,7 +128,7 @@ function initScript(groups) {
   const hits = (window.__fleetE2EMockHits = []);
   window.__fleetModelPickerFixture = {
     synthetic: true,
-    providers: ['codex', 'xai'],
+    providers: ['codex'],
     note: 'page response merge only; not a login and not safe to launch',
   };
   window.fetch = async (input, init) => {

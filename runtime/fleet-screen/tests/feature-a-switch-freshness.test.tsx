@@ -186,7 +186,6 @@ function makeQuotaSummaryPayload(claudeUsedPercent: number) {
       },
       codex: emptyProvider,
       gemini: emptyProvider,
-      xai: emptyProvider,
     },
   };
 }

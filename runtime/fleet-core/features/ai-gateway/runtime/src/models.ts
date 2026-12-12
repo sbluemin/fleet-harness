@@ -6,7 +6,7 @@ import { GATEWAY_MODEL_SUCCESSORS, recommendedRole, type AiGatewaySpeed } from "
 import type { QuotaScope } from "./quota/types.js";
 import { isQuotaScope, modelQuotaScope } from "./quota/windows.js";
 
-export const GATEWAY_PROVIDERS = ["codex", "xai", "gemini", "antigravity", "anthropic", "claude"] as const;
+export const GATEWAY_PROVIDERS = ["codex", "gemini", "antigravity", "anthropic", "claude"] as const;
 export type GatewayProvider = typeof GATEWAY_PROVIDERS[number];
 
 /**
@@ -39,13 +39,6 @@ type DeclaredProviderRuntime = Exclude<CatalogModelRuntime, "claude">;
 
 /** Providers whose models.json entries are their own (everything but the derived one). */
 const DECLARING_PROVIDERS: readonly (RegistryProvider | typeof NATIVE_PROVIDER)[] = [...REGISTRY_PROVIDERS, NATIVE_PROVIDER];
-
-/**
- * The upstream wire protocol a model is served over. xAI declares
- * `responses` so routing never falls back to Anthropic. Omission means `anthropic`.
- */
-const GATEWAY_MODEL_WIRES = ["anthropic", "responses"] as const;
-export type GatewayModelWire = typeof GATEWAY_MODEL_WIRES[number];
 
 export const GATEWAY_REASONING_EFFORTS = [
   "low",
@@ -95,10 +88,7 @@ const GatewayModelEntrySchema = z.object({
   fastSupported: z.boolean().optional(),
   /** Whether this model also offers the Ultrafast service tier. Codex only. */
   ultrafastSupported: z.boolean().optional(),
-  fastUpstreamId: z.string().min(1).optional(),
-  fast: z.boolean().optional(),
   quotaScope: z.string().refine(isQuotaScope, { message: "invalid quotaScope" }).optional(),
-  wire: z.enum(GATEWAY_MODEL_WIRES).optional(),
   aliases: z.array(z.string().min(1)).optional(),
   contextWindow: z.number().int().positive().optional(),
   effort: GatewayModelEffortSchema.optional(),
@@ -146,7 +136,6 @@ const GatewayModelsRegistrySchema = z.object({
   roleThresholds: GatewayRoleThresholdsSchema,
   providers: z.object({
     codex: GatewayProviderSchema,
-    xai: GatewayProviderSchema,
     gemini: GatewayProviderSchema,
     antigravity: GatewayProviderSchema,
     anthropic: GatewayDerivedProviderSchema,
@@ -181,7 +170,6 @@ export interface GatewayModel {
   readonly fastSupported?: boolean;
   /** Whether this model also offers the Ultrafast service tier (catalog flag; Codex only). */
   readonly ultrafastSupported?: boolean;
-  readonly fastUpstreamId?: string;
   /** Selected service tier; never a separate model identity. */
   readonly fast?: boolean;
   /**
@@ -190,8 +178,6 @@ export interface GatewayModel {
    * the entry either way — see {@link resolveModelQuotaScopes}.
    */
   readonly quotaScope?: GatewayQuotaScope;
-  /** 공급자가 선언한 업스트림 와이어 프로토콜. 생략하면 `anthropic`이다. */
-  readonly wire?: GatewayModelWire;
   readonly description?: string;
   /** Authoritative input context window reported by the provider/reference catalog. */
   readonly contextWindow?: number;
@@ -576,17 +562,14 @@ export function findGatewayModel(
  *
  * `fast` and `ultrafast` are service tiers, not model ids: Fast rides Codex's
  * `priority` tier, Ultrafast its `ultrafast` tier (`standard` omits the field).
- * A catalog `fast: true` entry is permanently fast and ignores the argument.
  * A tier the model does not declare is dropped rather than forwarded.
  */
 export function withGatewayModelSpeed(model: GatewayModel, selected: AiGatewaySpeed | undefined): GatewayModel {
-  const forcedFast = model.fast === true;
-  const fast = forcedFast || (selected === "fast" && model.fastSupported === true);
-  const ultrafast = fast ? false : selected === "ultrafast" && model.ultrafastSupported === true;
+  const fast = selected === "fast" && model.fastSupported === true;
+  const ultrafast = selected === "ultrafast" && model.ultrafastSupported === true;
   return {
     ...model,
     fast,
-    ...(fast && model.fastUpstreamId ? { upstreamId: model.fastUpstreamId } : {}),
     ...(ultrafast ? { serviceTier: "ultrafast" as const } : fast && model.provider === "codex" ? { serviceTier: "priority" as const } : {}),
   };
 }
@@ -775,10 +758,7 @@ function toGatewayModel(
     upstreamId: entry.providerModelId ?? entry.modelId,
     ...(entry.fastSupported ? { fastSupported: true } : {}),
     ...(entry.ultrafastSupported ? { ultrafastSupported: true } : {}),
-    ...(entry.fastUpstreamId ? { fastUpstreamId: entry.fastUpstreamId } : {}),
-    ...(entry.fast ? { fast: true } : {}),
     ...(entry.quotaScope ? { quotaScope: entry.quotaScope as GatewayQuotaScope } : {}),
-    ...(entry.wire ? { wire: entry.wire } : {}),
     ...(entry.description ? { description: entry.description } : {}),
     ...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
     effort: freezeGatewayModelEffort(entry.effort),
@@ -815,8 +795,8 @@ function validateRegistry(value: GatewayModelsRegistry): void {
     nativeIds.add(alias);
     // A native entry is judgment data for an alias the CLI resolves; serving fields would never be read.
     if (
-      family.providerModelId || family.fastSupported || family.ultrafastSupported || family.fastUpstreamId || family.fast
-      || family.quotaScope || family.wire || family.aliases || (family.effort?.supported && family.effort.default)
+      family.providerModelId || family.fastSupported || family.ultrafastSupported
+      || family.quotaScope || family.aliases || (family.effort?.supported && family.effort.default)
     ) {
       throw new Error(`Native gateway model declares a serving field: ${owner}`);
     }
@@ -859,13 +839,13 @@ function validateRegistry(value: GatewayModelsRegistry): void {
       // A runtime provider's entry is the runtime's own model value; serving fields belong to the gateway's upstream.
       if (
         runtime
-        && (model.providerModelId || model.fastSupported || model.ultrafastSupported || model.fastUpstreamId || model.fast
-          || model.quotaScope || model.wire)
+        && (model.providerModelId || model.fastSupported || model.ultrafastSupported
+          || model.quotaScope)
       ) {
         throw new Error(`Runtime gateway model declares a serving field: ${provider}/${model.modelId}`);
       }
-      if (model.fastSupported && provider !== "codex" && provider !== "xai") {
-        throw new Error(`Gateway fast selection is only supported by Codex and xAI: ${provider}/${model.modelId}`);
+      if (model.fastSupported && provider !== "codex") {
+        throw new Error(`Gateway fast selection is only supported by Codex: ${provider}/${model.modelId}`);
       }
       if (model.ultrafastSupported) {
         if (provider !== "codex") {
@@ -874,10 +854,6 @@ function validateRegistry(value: GatewayModelsRegistry): void {
         if (!model.fastSupported) {
           throw new Error(`Gateway ultrafast selection requires the fast tier: ${provider}/${model.modelId}`);
         }
-      }
-      // xAI Grok CLI 구독은 Responses 고정이지만 라우팅이 Anthropic으로 떨어지지 않도록 명시한다.
-      if (model.wire && provider !== "xai") {
-        throw new Error(`Gateway model wire is not supported by provider: ${provider}/${model.modelId}`);
       }
       if (model.intelligence) {
         const levels = model.effort?.supported ? model.effort.levels : [];

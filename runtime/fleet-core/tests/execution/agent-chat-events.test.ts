@@ -220,7 +220,7 @@ describe("chat SDK job mapping", () => {
         type: "workflow_agent",
         label: "composer-run",
         phaseTitle: "Measure",
-        model: "claude-gateway--xai--grok-4",
+        model: "claude-gateway--codex--gpt-6",
         agentId: "a1b2c3d4e5f6a7b8",
         state: "done",
       }],

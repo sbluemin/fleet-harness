@@ -30,7 +30,7 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "gemini", "antigravity"];
+const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "gemini", "antigravity"];
 export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
@@ -46,8 +46,6 @@ const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   "gpt-6.2-sol": "commodore.pool.sub.gpt-6.2-sol",
   "gpt-6-luna": "commodore.pool.sub.gpt-6-luna",
   "gpt-6.1-terra": "commodore.pool.sub.gpt-6.1-terra",
-  "grok-4.7": "commodore.pool.sub.grok-4.7",
-  "grok-composer-2.5-fast": "commodore.pool.sub.grok-composer-2.5-fast",
   "gemini-4-carbon": "commodore.pool.sub.gemini-4-carbon",
   "gemini-4-hydrogen": "commodore.pool.sub.gemini-4-hydrogen",
   "gemini-4-neon": "commodore.pool.sub.gemini-4-neon",

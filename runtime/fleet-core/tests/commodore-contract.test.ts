@@ -3135,8 +3135,8 @@ describe("commodore supervisor", () => {
       expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
       expect(createCommodore).not.toHaveBeenCalled();
       // 턴 중의 말 — 다음 턴을 기다리지 않고 도는 턴에 건넨다. 그 턴이 집으면 「전달됨」이 남고 다음 턴은 서지 않는다.
-      const read = h.store.transcriptAppend("t1", { kind: "message", text: "Use Grok 4.2 for new commanders." });
-      expect(sessions[0]!.steered).toEqual([{ text: expect.stringContaining("Use Grok 4.2 for new commanders."), id: `m${read.seq}` }]);
+      const read = h.store.transcriptAppend("t1", { kind: "message", text: "Use GPT-6.2 for new commanders." });
+      expect(sessions[0]!.steered).toEqual([{ text: expect.stringContaining("Use GPT-6.2 for new commanders."), id: `m${read.seq}` }]);
       expect(hasPersonMessage!()).toBe(false);
       expect(await callCreate()).toMatchObject({ isError: true, structuredContent: { error: "person_message_required" } });
       sessions[0]!.emit({ kind: "input-started", id: `m${read.seq}` });
@@ -3155,7 +3155,7 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       expect(sessions[0]!.sent).toHaveLength(2);
       expect(sessions[0]!.sent[1]).toContain("And check the roster.");
-      expect(sessions[0]!.sent[1]).not.toContain("Use Grok 4.2");
+      expect(sessions[0]!.sent[1]).not.toContain("Use GPT-6.2");
       expect(hasPersonMessage!()).toBe(true);
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);

@@ -619,12 +619,12 @@ describe("AgentChatRegistry — background jobs", () => {
       JSON.stringify({
         type: "assistant",
         message: {
-          model: "claude-gateway--xai--grok-4.7",
+          model: "claude-gateway--codex--gpt-6.3-astra",
           content: [{ type: "text", text: "done" }],
         },
       }),
     ].join("\n"));
-    const requested = "claude-gateway--xai--grok-4";
+    const requested = "claude-gateway--codex--gpt-6";
     const { factory } = createFakeSdkFactory([{
       messages: [
         {
@@ -646,7 +646,7 @@ describe("AgentChatRegistry — background jobs", () => {
             {
               type: "workflow_agent",
               index: 1,
-              label: "grok-run",
+              label: "codex-run",
               phaseTitle: "Measure",
               agentId,
               model: requested,
@@ -690,7 +690,7 @@ describe("AgentChatRegistry — background jobs", () => {
         stages: [{
           title: "Measure",
           agents: [
-            { label: "grok-run", model: "claude-gateway--xai--grok-4.7", state: "done" },
+            { label: "codex-run", model: "claude-gateway--codex--gpt-6.3-astra", state: "done" },
             { label: "pending-run", state: "start" },
           ],
         }],
@@ -713,7 +713,7 @@ describe("AgentChatRegistry — background jobs", () => {
       kind: "job-progress",
       stages: [{
         agents: [
-          { label: "grok-run", model: "claude-gateway--xai--grok-4.7" },
+          { label: "codex-run", model: "claude-gateway--codex--gpt-6.3-astra" },
           { label: "pending-run", state: "start" },
         ],
       }],
@@ -732,7 +732,7 @@ describe("AgentChatRegistry — background jobs", () => {
     mkdirSync(path.dirname(childFile), { recursive: true });
     writeFileSync(childFile, `${JSON.stringify({
       type: "assistant",
-      message: { model: "claude-gateway--xai--grok-4.7", content: [{ type: "text", text: "first" }] },
+      message: { model: "claude-gateway--codex--gpt-6.3-astra", content: [{ type: "text", text: "first" }] },
     })}\n`);
     const progress = {
       type: "system",
@@ -746,7 +746,7 @@ describe("AgentChatRegistry — background jobs", () => {
         label: "fallback-run",
         phaseTitle: "Measure",
         agentId,
-        model: "claude-gateway--xai--grok-4",
+        model: "claude-gateway--codex--gpt-6",
         state: "running",
       }],
     };
@@ -767,7 +767,7 @@ describe("AgentChatRegistry — background jobs", () => {
       const progressEvent = [...seen].reverse().find((entry) => entry.event.kind === "job-progress");
       expect(progressEvent?.event).toMatchObject({
         kind: "job-progress",
-        stages: [{ agents: [{ model: "claude-gateway--xai--grok-4.7" }] }],
+        stages: [{ agents: [{ model: "claude-gateway--codex--gpt-6.3-astra" }] }],
       });
     });
 
@@ -779,7 +779,7 @@ describe("AgentChatRegistry — background jobs", () => {
         index: 1,
         label: "fallback-run",
         phaseTitle: "Measure",
-        model: "claude-gateway--xai--grok-4",
+        model: "claude-gateway--codex--gpt-6",
         state: "start",
         tokens: 3,
         toolCalls: 0,
@@ -789,7 +789,7 @@ describe("AgentChatRegistry — background jobs", () => {
       const progressEvent = [...seen].reverse().find((entry) => entry.event.kind === "job-progress");
       expect(progressEvent?.event).toMatchObject({
         kind: "job-progress",
-        stages: [{ agents: [{ label: "fallback-run", model: "claude-gateway--xai--grok-4.7" }] }],
+        stages: [{ agents: [{ label: "fallback-run", model: "claude-gateway--codex--gpt-6.3-astra" }] }],
       });
     });
 
@@ -815,20 +815,20 @@ describe("AgentChatRegistry — background jobs", () => {
     mkdirSync(childDir, { recursive: true });
     writeFileSync(path.join(childDir, "agent-a1b2c3d4e5f6a7b1.jsonl"), `${JSON.stringify({
       type: "assistant",
-      message: { model: "claude-gateway--xai--grok-4.7", content: [{ type: "text", text: "a1" }] },
+      message: { model: "claude-gateway--codex--gpt-6.3-astra", content: [{ type: "text", text: "a1" }] },
     })}\n`);
     writeFileSync(path.join(childDir, "agent-a1b2c3d4e5f6b7c1.jsonl"), `${JSON.stringify({
       type: "assistant",
       message: { model: "claude-gateway--deepseek--v3.1", content: [{ type: "text", text: "b1" }] },
     })}\n`);
     const first = [
-      { type: "workflow_agent", index: 1, label: "A1", phaseTitle: "Alpha", agentId: "a1b2c3d4e5f6a7b1", model: "claude-gateway--xai--grok-4", state: "done" },
-      { type: "workflow_agent", index: 2, label: "B1", phaseTitle: "Bravo", agentId: "a1b2c3d4e5f6b7c1", model: "claude-gateway--xai--grok-4", state: "done" },
+      { type: "workflow_agent", index: 1, label: "A1", phaseTitle: "Alpha", agentId: "a1b2c3d4e5f6a7b1", model: "claude-gateway--codex--gpt-6", state: "done" },
+      { type: "workflow_agent", index: 2, label: "B1", phaseTitle: "Bravo", agentId: "a1b2c3d4e5f6b7c1", model: "claude-gateway--codex--gpt-6", state: "done" },
     ];
     const inserted = [
-      { type: "workflow_agent", index: 1, label: "A1", phaseTitle: "Alpha", agentId: "a1b2c3d4e5f6a7b1", model: "claude-gateway--xai--grok-4", state: "done" },
-      { type: "workflow_agent", index: 3, label: "A2", phaseTitle: "Alpha", model: "claude-gateway--xai--grok-4", state: "start" },
-      { type: "workflow_agent", index: 2, label: "B1", phaseTitle: "Bravo", model: "claude-gateway--xai--grok-4", state: "done" },
+      { type: "workflow_agent", index: 1, label: "A1", phaseTitle: "Alpha", agentId: "a1b2c3d4e5f6a7b1", model: "claude-gateway--codex--gpt-6", state: "done" },
+      { type: "workflow_agent", index: 3, label: "A2", phaseTitle: "Alpha", model: "claude-gateway--codex--gpt-6", state: "start" },
+      { type: "workflow_agent", index: 2, label: "B1", phaseTitle: "Bravo", model: "claude-gateway--codex--gpt-6", state: "done" },
     ];
     const { factory, liveSession } = createFakeSdkFactory([{
       messages: [
@@ -855,7 +855,7 @@ describe("AgentChatRegistry — background jobs", () => {
       expect(progress?.event).toMatchObject({
         kind: "job-progress",
         stages: [
-          { title: "Alpha", agents: [{ label: "A1", model: "claude-gateway--xai--grok-4.7" }] },
+          { title: "Alpha", agents: [{ label: "A1", model: "claude-gateway--codex--gpt-6.3-astra" }] },
           { title: "Bravo", agents: [{ label: "B1", model: "claude-gateway--deepseek--v3.1" }] },
         ],
       });
@@ -876,7 +876,7 @@ describe("AgentChatRegistry — background jobs", () => {
           {
             title: "Alpha",
             agents: [
-              { label: "A1", model: "claude-gateway--xai--grok-4.7" },
+              { label: "A1", model: "claude-gateway--codex--gpt-6.3-astra" },
               { label: "A2", state: "start" },
             ],
           },
@@ -899,7 +899,7 @@ describe("AgentChatRegistry — background jobs", () => {
     writeFileSync(childFile, `${JSON.stringify({
       type: "assistant",
       message: {
-        model: "claude-gateway--xai--grok-4.7",
+        model: "claude-gateway--codex--gpt-6.3-astra",
         content: [{ type: "text", text: "x".repeat(300_000) }],
       },
     })}\n`);
@@ -918,7 +918,7 @@ describe("AgentChatRegistry — background jobs", () => {
             label: "huge-run",
             phaseTitle: "Measure",
             agentId,
-            model: "claude-gateway--xai--grok-4",
+            model: "claude-gateway--codex--gpt-6",
             state: "done",
           }],
         },
@@ -936,7 +936,7 @@ describe("AgentChatRegistry — background jobs", () => {
       const progress = [...seen].reverse().find((entry) => entry.event.kind === "job-progress");
       expect(progress?.event).toMatchObject({
         kind: "job-progress",
-        stages: [{ agents: [{ model: "claude-gateway--xai--grok-4.7" }] }],
+        stages: [{ agents: [{ model: "claude-gateway--codex--gpt-6.3-astra" }] }],
       });
     });
     expect(normalizeJournalForVector(seen, windowStart, Date.now())).toEqual(CHAT_SESSION_VECTORS.workflowHugeTranscript);
@@ -950,10 +950,10 @@ describe("AgentChatRegistry — background jobs", () => {
     const childDir = path.join(path.dirname(transcriptPath), sessionId, "subagents", "workflows", "run1");
     mkdirSync(childDir, { recursive: true });
     const agentCount = 201;
-    const requested = "claude-gateway--xai--grok-4";
+    const requested = "claude-gateway--codex--gpt-6";
     const agents = Array.from({ length: agentCount }, (_, index) => {
       const agentId = `ag${String(index).padStart(3, "0")}`;
-      const model = `claude-gateway--xai--observed-${index}`;
+      const model = `claude-gateway--codex--observed-${index}`;
       writeFileSync(path.join(childDir, `agent-${agentId}.jsonl`), `${JSON.stringify({
         type: "assistant",
         message: { model, content: [{ type: "text", text: "ok" }] },
@@ -1010,8 +1010,8 @@ describe("AgentChatRegistry — background jobs", () => {
       if (progress?.event.kind !== "job-progress") return;
       const painted = progress.event.stages?.flatMap((stage) => stage.agents) ?? [];
       expect(painted).toHaveLength(agentCount);
-      expect(painted[0]?.model).toBe("claude-gateway--xai--observed-0");
-      expect(painted[200]?.model).toBe("claude-gateway--xai--observed-200");
+      expect(painted[0]?.model).toBe("claude-gateway--codex--observed-0");
+      expect(painted[200]?.model).toBe("claude-gateway--codex--observed-200");
       expect(painted.some((agent) => agent.model === undefined || agent.model === requested)).toBe(false);
     });
     expect(maxInflight).toBeLessThanOrEqual(4);
@@ -1028,7 +1028,7 @@ describe("AgentChatRegistry — background jobs", () => {
     mkdirSync(childDir, { recursive: true });
     writeFileSync(path.join(childDir, "agent-a1b2c3d4e5f6a7b1.jsonl"), `${JSON.stringify({
       type: "assistant",
-      message: { model: "claude-gateway--xai--grok-4.7", content: [{ type: "text", text: "a1" }] },
+      message: { model: "claude-gateway--codex--gpt-6.3-astra", content: [{ type: "text", text: "a1" }] },
     })}\n`);
     writeFileSync(path.join(childDir, "agent-a1b2c3d4e5f6b7c1.jsonl"), `${JSON.stringify({
       type: "assistant",
@@ -1044,9 +1044,9 @@ describe("AgentChatRegistry — background jobs", () => {
           description: "running",
           usage: { total_tokens: 3, tool_uses: 0, duration_ms: 10 },
           workflow_progress: [
-            { type: "workflow_agent", index: 1, label: "A1", phaseTitle: "/one/common/stage", agentId: "a1b2c3d4e5f6a7b1", model: "claude-gateway--xai--grok-4", state: "done" },
-            { type: "workflow_agent", index: 2, label: "B1", phaseTitle: "/two/common/stage", agentId: "a1b2c3d4e5f6b7c1", model: "claude-gateway--xai--grok-4", state: "done" },
-            { type: "workflow_agent", index: 3, label: "A2", phaseTitle: "/one/common/stage", model: "claude-gateway--xai--grok-4", state: "start" },
+            { type: "workflow_agent", index: 1, label: "A1", phaseTitle: "/one/common/stage", agentId: "a1b2c3d4e5f6a7b1", model: "claude-gateway--codex--gpt-6", state: "done" },
+            { type: "workflow_agent", index: 2, label: "B1", phaseTitle: "/two/common/stage", agentId: "a1b2c3d4e5f6b7c1", model: "claude-gateway--codex--gpt-6", state: "done" },
+            { type: "workflow_agent", index: 3, label: "A2", phaseTitle: "/one/common/stage", model: "claude-gateway--codex--gpt-6", state: "start" },
           ],
         },
         { type: "system", subtype: "task_notification", task_id: "wf-paths", status: "completed", summary: "paths" },
@@ -1067,7 +1067,7 @@ describe("AgentChatRegistry — background jobs", () => {
           {
             title: "/one/common/stage",
             agents: [
-              { label: "A1", model: "claude-gateway--xai--grok-4.7" },
+              { label: "A1", model: "claude-gateway--codex--gpt-6.3-astra" },
               { label: "A2", state: "start" },
             ],
           },

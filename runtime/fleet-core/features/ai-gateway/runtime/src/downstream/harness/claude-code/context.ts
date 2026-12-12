@@ -536,7 +536,7 @@ export function omitClaudeClientTools<
  * request, right behind the tool results it interrupts.
  *
  * The premise of that directive is the caller's Claude subscription, which has nothing to
- * do with the Codex, xAI or other gateway budget actually paying for the turn it
+ * do with the Codex, Gemini or other gateway budget actually paying for the turn it
  * lands in. One measured session ran 59 assistant turns entirely on a gateway model and
  * still carried it. So the text either misleads a provider that is nowhere near a limit, or
  * truthfully shrinks the work on one whose spend the number does not describe. Neither is
@@ -637,7 +637,7 @@ export function omitClaudeWebSearchTools<
  * same reason. The billing line is Anthropic's internal telemetry — client version and
  * entrypoint — and a third-party provider has no business receiving it. The identity
  * sentence tells the model it is Claude Code or a Claude Agent SDK agent, which is simply
- * false once the turn is served by Gemini, Grok, GPT, Kimi or MiniMax; a model told it is
+ * false once the turn is served by Gemini, GPT or another non-Claude model; a model told it is
  * Claude answers as Claude, cites Claude model ids, and describes a product it is not.
  *
  * This is the same judgement the usage-limit strip above makes about a Claude subscription
