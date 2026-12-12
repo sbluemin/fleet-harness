@@ -52,7 +52,10 @@ let summaryHolds = 0;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let inFlight = false;
 let switchGeneration = 0;
-let antigravitySeq = 0;
+// 요약 요청이 시작될 때 읽는 로컬 순서. 서버 시각이나 프로세스별 순번과 비교하지 않는다.
+let summarySeq = 0;
+let reconnectSeq = 0;
+let awaitingCodexBaseline = false;
 let antigravityLatest: { readonly seq: number; readonly dto: ProviderDto } | null = null;
 
 function emit(next: QuotaSummarySnapshot): void {
@@ -118,7 +121,7 @@ export function mergeAntigravityDto(
 }
 
 export function getAntigravityRevision(): number {
-  return antigravitySeq;
+  return summarySeq;
 }
 
 /**
@@ -129,10 +132,12 @@ export function reconcileSummaryWithAntigravity(
   incoming: QuotaSummaryDto,
   startedAtRevision: number,
 ): QuotaSummaryDto {
-  // 다른 창의 선택·해제보다 먼저 시작한 폴링은 이전 계정 목록을 되살리지 않는다.
   const current = snapshot.data;
-  const previous = current?.codexAccounts;
+  if (current && startedAtRevision < reconnectSeq) return current;
+  // 재기동하면 revision과 snapshotSeq가 모두 작아질 수 있다. 재연결 후 첫 목록부터 다시 비교한다.
+  const previous = awaitingCodexBaseline ? undefined : current?.codexAccounts;
   const next = incoming.codexAccounts;
+  if (next && startedAtRevision >= reconnectSeq) awaitingCodexBaseline = false;
   if (current && previous && (!next || next.revision < previous.revision
     || (next.revision === previous.revision && (next.snapshotSeq ?? 0) < (previous.snapshotSeq ?? 0)))) {
     incoming = { ...incoming, codexAccounts: previous, providers: { ...incoming.providers, codex: current.providers.codex } };
@@ -150,6 +155,7 @@ export function reconcileSummaryWithAntigravity(
 
 registerConnectionSwitchReset("quota:summary", () => {
   switchGeneration += 1;
+  awaitingCodexBaseline = false;
   inFlight = false;
   antigravityLatest = null;
   antigravityState = IDLE_ANTIGRAVITY;
@@ -179,7 +185,13 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   emitApi();
   // 전환 reset 뒤 언마운트되지 않는 요약이 60초 폴링을 기다리지 않게 재연결 알림에서 바로 읽는다.
   const offReconnect = subscribeConsoleReconnect(() => {
-    if (api === next && summaryHolds > 0 && panelHolds === 0) void readSummary();
+    if (api !== next) return;
+    if (snapshot.data?.codexAccounts) {
+      reconnectSeq = ++summarySeq;
+      awaitingCodexBaseline = true;
+      // 이전 연결의 inFlight를 기다리지 않는다. 열린 패널도 공유 요약을 즉시 받는다.
+      if (summaryHolds || panelHolds) void refreshAccountSummary(next, false);
+    } else if (summaryHolds > 0 && panelHolds === 0) void readSummary();
   });
   const offRoster = subscribeConsoleChannel(MODEL_ROSTER_CHANGED_CHANNEL, () => {
     if (api === next && (summaryHolds || panelHolds)) void refreshAccountSummary(next);
@@ -283,8 +295,8 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     if (!isValidProviderDto(raw)) throw new Error("antigravity_invalid_dto");
     const previous = snapshot.data?.providers.antigravity;
     const nextDto = mergeAntigravityDto(previous, raw);
-    antigravitySeq += 1;
-    antigravityLatest = { seq: antigravitySeq, dto: nextDto };
+    summarySeq += 1;
+    antigravityLatest = { seq: summarySeq, dto: nextDto };
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, nextDto) : snapshot.data;
     antigravityState = { inFlight: false, transportError: false };
     emit({ ...snapshot, data: nextData });
@@ -292,8 +304,8 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
     const previous = snapshot.data?.providers.antigravity;
     const fallbackDto = mergeAntigravityDto(previous, undefined);
-    antigravitySeq += 1;
-    antigravityLatest = { seq: antigravitySeq, dto: fallbackDto };
+    summarySeq += 1;
+    antigravityLatest = { seq: summarySeq, dto: fallbackDto };
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, fallbackDto) : snapshot.data;
     antigravityState = { inFlight: false, transportError: true };
     emit({ ...snapshot, data: nextData });
@@ -324,7 +336,7 @@ async function readSummary(): Promise<void> {
   if (capability === null || inFlight || panelHolds > 0) return;
   if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   const capturedGeneration = switchGeneration;
-  const startedAtRevision = antigravitySeq;
+  const startedAtRevision = summarySeq;
   inFlight = true;
   let revalidating = false;
   try {
