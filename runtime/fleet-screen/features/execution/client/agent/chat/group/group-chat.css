@@ -200,6 +200,129 @@
 .group-chat-md > :first-child { margin-top: 0; }
 .group-chat-md > :last-child { margin-bottom: 0; }
 
+/* 사령관 보고 목표 첫 줄 — 왼쪽 사령관 응답(`.is-agent`)에만 스코프를 제한한다.
+   정착 상태는 배경 없이 작은 문양과 목표별 일관된 구분색 이름만 남기고, 실시간 등장 시에만
+   약 600ms 스프링 펼침과 1.12s 이내 배경 강조 소거를 수행하며 본문 좌표를 0px 고정한다. */
+.group-chat-bubble.is-agent .group-chat-goal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 12px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item {
+  --group-chat-goal-tone: var(--id-teal);
+  --group-chat-goal-face: var(--mongle-teal);
+  --group-chat-goal-ink: color-mix(in oklch, var(--group-chat-goal-tone) 35%, var(--group-chat-goal-face));
+  --group-chat-goal-highlight: color-mix(in oklch, var(--group-chat-goal-face) 16%, transparent);
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--group-chat-goal-ink);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  line-height: 1.4;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-crimson { --group-chat-goal-tone: var(--id-crimson); --group-chat-goal-face: var(--mongle-crimson); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-teal { --group-chat-goal-tone: var(--id-teal); --group-chat-goal-face: var(--mongle-teal); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-indigo { --group-chat-goal-tone: var(--id-indigo); --group-chat-goal-face: var(--mongle-indigo); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-cerulean { --group-chat-goal-tone: var(--id-cerulean); --group-chat-goal-face: var(--mongle-cerulean); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-plum { --group-chat-goal-tone: var(--id-plum); --group-chat-goal-face: var(--mongle-plum); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-moss { --group-chat-goal-tone: var(--id-moss); --group-chat-goal-face: var(--mongle-moss); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-rose { --group-chat-goal-tone: var(--id-rose); --group-chat-goal-face: var(--mongle-rose); }
+.group-chat-bubble.is-agent .group-chat-goal-item.is-tone-amber { --group-chat-goal-tone: var(--id-amber); --group-chat-goal-face: var(--mongle-amber); }
+:root[data-theme="light"]:not([data-view-mode="mobile"]) .group-chat-bubble.is-agent .group-chat-goal-item,
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-bubble.is-agent .group-chat-goal-item {
+  --group-chat-goal-ink: color-mix(in oklch, var(--group-chat-goal-tone) 82%, var(--text-primary));
+  --group-chat-goal-highlight: color-mix(in oklch, var(--group-chat-goal-tone) 13%, transparent);
+}
+.group-chat-bubble.is-agent .group-chat-goal-bg {
+  position: absolute;
+  inset: -1px -6px;
+  z-index: 0;
+  border-radius: var(--radius-md);
+  background: var(--group-chat-goal-highlight);
+  pointer-events: none;
+}
+.group-chat-bubble.is-agent .group-chat-goal-glyph-wrap {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+.group-chat-bubble.is-agent .group-chat-goal-glyph {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+.group-chat-bubble.is-agent .group-chat-goal-label {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-bg {
+  animation: group-chat-goal-bg-highlight 1000ms var(--ease-spring) both;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-glyph-wrap {
+  animation: group-chat-goal-glyph-in 320ms var(--ease-spring) both;
+}
+.group-chat-bubble.is-agent .group-chat-goal-item.is-entering .group-chat-goal-label {
+  animation: group-chat-goal-label-unfold 600ms ease-in-out both;
+}
+@keyframes group-chat-goal-glyph-in {
+  0% { opacity: 0.45; transform: scale(0.76); }
+  65% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes group-chat-goal-label-unfold {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    clip-path: inset(0 100% 0 0);
+  }
+  18% { opacity: 1; }
+  60% { transform: translateX(1px); clip-path: inset(-2px); }
+  82% { transform: translateX(-0.25px); }
+  100% { opacity: 1; transform: none; clip-path: none; }
+}
+@keyframes group-chat-goal-bg-highlight {
+  0% {
+    opacity: 0.95;
+    clip-path: inset(0 calc(100% - 24px) calc(100% - 22px) 0 round var(--radius-md));
+  }
+  58% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+  72% {
+    opacity: 0.92;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 0 0 round var(--radius-md));
+  }
+}
+@container group-chat (max-width: 420px) {
+  .group-chat-bubble.is-agent .group-chat-goal-row {
+    gap: 4px 10px;
+  }
+}
+
 /* 말풍선 안의 넓은 표·OpenUI — 채팅 공용 표는 내용 폭(fit-content)이라 말풍선보다 좁고,
    OpenUI 카드는 36em 에 고정된다. 둘 다 말풍선 내용 폭까지 넓히고, 그보다 넓은 내용은
    조상의 overflow 에 잘리지 않게 상자 안에서 가로로 흐르게 한다.

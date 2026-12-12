@@ -126,7 +126,12 @@ const scopeItem = z.object({ id: z.string().min(1).max(128), operator: z.enum(["
 export const commodoreTranscriptEntrySchema = z.discriminatedUnion("kind", [
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("wake"), reasons: z.array(z.string().max(200)).max(32) }).strict(),
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("wake-scope"), woke: z.array(scopeItem).max(MAX_SCOPE_ITEMS), wokeMore: z.number().int().positive().optional(), held: z.array(scopeItem).max(MAX_SCOPE_ITEMS).optional(), heldMore: z.number().int().positive().optional() }).strict(),
-  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("text"), text }).strict(),
+  z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("text"), text,
+    report: z.object({
+      blockId: ids,
+      objectives: z.array(z.object({ id: ids, title: z.string().min(1).max(200) }).strict()).min(1).max(MAX_SCOPE_ITEMS),
+    }).strict().optional(),
+  }).strict(),
   z.object({ ...transcriptBase, ...transcriptTurnMeta, kind: z.literal("thinking"), text }).strict(),
   // 보드 행위는 action·objectiveId·title 로 서랍이 「목표 X 를 완료」 한 줄로 그린다 — 도구 인자 전체는 싣지 않는다.
   // 거절은 코드 한 낱말만(`error`) — 도구 결과의 나머지(입력·힌트)는 싣지 않는다.
