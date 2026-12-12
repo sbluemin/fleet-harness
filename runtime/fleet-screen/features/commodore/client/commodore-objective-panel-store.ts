@@ -9,17 +9,20 @@ import {
 import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import {
+  getConversationStageLeft,
   getConversationStageWidth,
-  useConversationStageWidth,
+  useConversationStageGeometry,
 } from "../../workspace/client/conversation/conversation-dock-height.js";
 import {
   CONVERSATION_MIN_WIDTH,
   CONVERSATION_SIDE_PANEL_DRAWER_PX,
+  CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX,
   CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
   CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX,
   conversationSidePanelDockMinStagePx,
 } from "../../workspace/client/conversation/conversation-layout.js";
 import {
+  getSideBarMotionWidth,
   getSideBarState,
   useSideBarState,
 } from "../../workspace/client/sidebar/objective-records-side-bar-store.js";
@@ -36,7 +39,7 @@ import { subscribeCommodorePruned } from "./commodore-state.js";
 export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
 export const OBJECTIVE_PANEL_DRAWER_PX = CONVERSATION_SIDE_PANEL_DRAWER_PX;
 /** 목표 패널 최소 폭(CSS px). */
-export const OBJECTIVE_PANEL_MIN_WIDTH_PX = 320;
+export const OBJECTIVE_PANEL_MIN_WIDTH_PX = CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX;
 /** 목표 패널 최대 폭(CSS px). 넓은 데스크톱 창에서는 컨테이너 허용 상한(`stageWidth - 480 - 28`)까지 확장할 수 있게 하면서 실측 전 비정상 저장값 상한 보호를 유지한다. */
 export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 1200;
 /** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, 3열 공용 계약 `CONVERSATION_MIN_WIDTH`에서 파생). */
@@ -77,8 +80,19 @@ export function responsiveObjectivePanelDefaultWidth(stageWidth: number): number
 function sidebarCompactReclaimPx(
   areaWidth: number,
   sideBar: { readonly compact: boolean; readonly width: number; readonly compactWidth: number },
+  stageLeft = 0,
 ): number {
-  if (areaWidth <= 0 || areaWidth >= OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX || sideBar.compact) return 0;
+  if (areaWidth <= 0 || areaWidth >= OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX) return 0;
+  // 좌측 사이드바 동반 축소·확장 전환 중에는 실제 스테이지 좌측 오프셋(또는 모션 폭)을 기준으로
+  // 잔여 회수 폭을 계산해 1024px 구간에서 스테이지 폭 변동으로 드로어 모드가 오발하지 않게 한다.
+  if (stageLeft > 0) {
+    return Math.max(0, stageLeft - sideBar.compactWidth);
+  }
+  const motionWidth = getSideBarMotionWidth();
+  if (motionWidth !== null) {
+    return Math.max(0, motionWidth - sideBar.compactWidth);
+  }
+  if (sideBar.compact) return 0;
   return Math.max(0, sideBar.width - sideBar.compactWidth);
 }
 
@@ -101,17 +115,26 @@ export function isObjectivePanelDrawerLayout(
 export function isCurrentObjectivePanelDrawerLayout(): boolean {
   const areaWidth = getConsoleAreaWidth();
   const stageWidth = getConversationStageWidth();
-  return isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, getSideBarState()));
+  const stageLeft = getConversationStageLeft();
+  return isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, getSideBarState(), stageLeft));
 }
 
 /** 현재 Console 영역·대화 스테이지 실측 폭을 기준으로 목표 패널의 드로어 모드 여부와 스테이지 폭을 구독한다. */
-export function useObjectivePanelDrawerMode(): { readonly isDrawer: boolean; readonly stageWidth: number } {
+export function useObjectivePanelDrawerMode(): {
+  readonly isDrawer: boolean;
+  readonly stageWidth: number;
+  readonly dockStageWidth: number;
+  readonly areaWidth: number;
+} {
   const areaWidth = useConsoleAreaRect().width;
-  const stageWidth = useConversationStageWidth();
+  const { width: stageWidth, left: stageLeft } = useConversationStageGeometry();
   const sideBar = useSideBarState();
+  const reclaimPx = sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
   return {
-    isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, sideBar)),
+    isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, reclaimPx),
     stageWidth,
+    dockStageWidth: stageWidth > 0 ? stageWidth + reclaimPx : 0,
+    areaWidth,
   };
 }
 

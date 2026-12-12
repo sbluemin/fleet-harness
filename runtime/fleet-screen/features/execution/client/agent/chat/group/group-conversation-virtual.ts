@@ -528,10 +528,11 @@ export function compensateAnchorScroll(
   anchorRef: { current: VisualAnchor | null },
   rowElements: ReadonlyMap<string, HTMLElement>,
   programmaticTop: { current: number | null },
+  allowClampedScrollTop = false,
 ): boolean {
   const anchor = anchorRef.current;
   if (!anchor) return false;
-  if (Math.abs(log.scrollTop - anchor.scrollTop) >= 1) return false;
+  if (!allowClampedScrollTop && Math.abs(log.scrollTop - anchor.scrollTop) >= 1) return false;
   const anchorEl = rowElements.get(anchor.key);
   if (!anchorEl?.isConnected) return false;
   const rect = anchorEl.getBoundingClientRect();
@@ -539,7 +540,8 @@ export function compensateAnchorScroll(
   if (rect.height <= 0 || logRect.height <= 0) return false;
   const delta = (rect.top - logRect.top) - anchor.offsetTop;
   if (Math.abs(delta) >= 0.5) {
-    log.scrollTop = Math.max(0, log.scrollTop + delta);
+    const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
+    log.scrollTop = Math.min(maxScroll, Math.max(0, log.scrollTop + delta));
     programmaticTop.current = log.scrollTop;
     anchorRef.current = { key: anchor.key, offsetTop: anchor.offsetTop, scrollTop: log.scrollTop };
   }

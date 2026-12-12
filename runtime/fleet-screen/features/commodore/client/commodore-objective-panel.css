@@ -12,28 +12,61 @@
   left: 0;
   z-index: 19;
   background: oklch(0% 0 0 / 32%);
-  animation: commodore-objective-panel-scrim-in var(--duration-fast) ease;
+}
+
+.commodore-objective-panel-scrim.is-animating {
+  will-change: opacity;
+}
+
+.commodore-objective-panel-scrim[data-closing="true"] {
+  pointer-events: none;
 }
 
 :root[data-theme="light"] .commodore-objective-panel-scrim {
   background: oklch(0% 0 0 / 12%);
 }
 
-/* 도킹 분할 래퍼 — 상단 Console Shell 띠(0..52px)에 탭·가로선을 배치하고 그 아래(y=52px)에 기존 둥근 목표 패널 카드와 수직 분할선을 원래 높이 그대로 세운다. */
+/* 도킹 분할 래퍼 — 스프링 진행률 p에 따라 점유 폭이 0px↔정착 폭(effectiveWidth + 28)으로 부드럽게 변하며,
+   안쪽 트랙이 고정된 정착 폭을 유지해 패널 내부 카드·검색창·글자가 눌리지 않고 함께 감속한다. */
 .commodore-objective-panel-split {
   --objective-panel-top: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px));
   flex: 0 0 auto;
   display: flex;
   flex-direction: row;
   align-items: stretch;
-  gap: var(--space-3);
   margin-top: 0;
+  height: 100%;
+  padding: 0;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+}
+
+.commodore-objective-panel-split.is-animating {
+  overflow: clip;
+  will-change: width;
+}
+
+.commodore-objective-panel-split[data-closing="true"],
+.commodore-objective-panel-column[data-closing="true"] {
+  pointer-events: none;
+}
+
+.commodore-objective-panel-split-track {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: var(--space-3);
   height: 100%;
   padding: 0 var(--space-3) var(--space-3) 0;
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
-  animation: commodore-objective-panel-enter var(--duration-base) var(--ease-spring);
+}
+
+.commodore-objective-panel-split.is-animating .commodore-objective-panel-split-track {
+  will-change: opacity;
 }
 
 .commodore-objective-panel-split.is-resizing {
@@ -97,7 +130,10 @@
   background: var(--conversation-surface, var(--canvas-abyss));
   border-left: 1px solid var(--hairline);
   box-shadow: -12px 0 36px -12px oklch(0% 0 0 / 48%);
-  animation: commodore-objective-panel-drawer-in var(--duration-base) var(--ease-spring);
+}
+
+.commodore-objective-panel-column.is-drawer.is-animating {
+  will-change: transform, opacity;
 }
 
 :root[data-theme="light"] .commodore-objective-panel-column.is-drawer {
@@ -160,33 +196,6 @@ html[data-window-drag="true"] .commodore-objective-panel :is(
 html[data-window-drag="true"] .commodore-objective-panel-split-divider,
 html[data-window-drag="true"] .commodore-objective-panel-scrim {
   -webkit-app-region: no-drag;
-}
-
-@keyframes commodore-objective-panel-enter {
-  from {
-    opacity: 0;
-    transform: translateX(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes commodore-objective-panel-drawer-in {
-  from {
-    opacity: 0;
-    transform: translateX(16px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes commodore-objective-panel-scrim-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
 }
 
 /* 패널 카드 바깥 Console Shell 상단 영역(0..52px) — 둥근 탭(30px) + 5px + 가로선(1px) + 8px = 52px로 카드 y=52 위치를 보존한다. */
@@ -1376,8 +1385,8 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   height: 14px;
 }
 
-/* 분할선 드래그 중·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·패널 전환을 끈다. */
-.conversation-stage:has(.commodore-objective-panel-split.is-resizing) :is(
+/* 분할선 드래그 중·패널 스프링 전환 중·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·패널 전환을 끈다. */
+.conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(
   .group-chat-column,
   .group-chat-dock,
   .commodore-objective-panel-column,
@@ -1387,6 +1396,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 ),
 html[data-viewport-resizing="true"] :is(
   .commodore-objective-panel-split,
+  .commodore-objective-panel-split-track,
   .commodore-objective-panel-column,
   .commodore-objective-panel,
   .commodore-objective-panel-section-fold,

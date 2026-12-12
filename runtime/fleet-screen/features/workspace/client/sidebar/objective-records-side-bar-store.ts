@@ -57,6 +57,8 @@ const DEFAULT_WIDTH = MIN_EXPANDED_PX;
 
 const sideBarListeners = new Set<() => void>();
 let conversationCompact = false;
+let conversationRailCompact = false;
+let sideBarMotionWidthPx: number | null = null;
 let loadedFromDevice: SubscribableKeyValueStore | null = null;
 
 function readDeviceStorage(): SubscribableKeyValueStore | null {
@@ -172,13 +174,31 @@ export function setSideBarWidth(width: number): void {
 }
 
 /** 펼친 채팅 목록의 자리 요청. 사람이 정한 폭은 저장소·메모리 어느 쪽에서도 바꾸지 않는다. */
-export function setSideBarConversationCompact(compact: boolean): void {
+export function setSideBarConversationCompact(
+  compact: boolean,
+  sources?: { readonly rail?: boolean; readonly sidePanel?: boolean },
+): void {
   hydrateDevicePrefsIfNeeded();
   conversationCompact = compact;
+  conversationRailCompact = sources !== undefined ? sources.rail === true : false;
   const next = sideBarState.viewportCompact || sideBarState.manualCompact || compact;
   if (sideBarState.compact === next) return;
   sideBarState = { ...sideBarState, compact: next };
   notifyListeners();
+}
+
+/** 오른쪽 레일 때문에 좌측 사이드바가 자동 축소된 상태인가. */
+export function isSideBarRailCompact(): boolean {
+  return conversationRailCompact;
+}
+
+/** 목표 패널 스프링이 좌측 사이드바 폭을 직접 구동 중일 때 현재 폭(px)을 기록·조회한다. */
+export function setSideBarMotionWidth(widthPx: number | null): void {
+  sideBarMotionWidthPx = widthPx !== null && Number.isFinite(widthPx) ? widthPx : null;
+}
+
+export function getSideBarMotionWidth(): number | null {
+  return sideBarMotionWidthPx;
 }
 
 /** 끌기로 좁은 열에 들어가거나 나온다. 사람의 선택이라 저장하고, 사람이 정한 폭은 건드리지 않는다. */

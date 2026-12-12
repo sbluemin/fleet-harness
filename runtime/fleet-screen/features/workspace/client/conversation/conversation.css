@@ -2213,6 +2213,27 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   transition: none;
 }
 
+/* 사령관 목표 패널 1024px 동반 축소 — 좌측 사이드바·대화 스테이지·상단 밴드가 패널 스프링 진행률 p에 맞춰 동시에 이동한다. */
+.console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar,
+html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar.is-compact {
+  width: var(--objective-panel-sidebar-width, var(--side-bar-width, 72px));
+  transition: none;
+}
+
+.console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar.is-compact > :is(.side-bar-top-strip, .side-bar-nav-wrap, .side-bar-wide) {
+  width: var(--side-bar-width, 72px);
+}
+
+.console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .conversation-stage,
+.console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .conversation-band {
+  transition: none;
+}
+
+/* 목표 패널 폭 전환 중에는 채팅 로그의 브라우저 자동 scroll anchoring을 꺼 명시적 앵커 보정과 충돌하지 않게 한다. */
+.conversation-stage[data-objective-panel-motion="true"] .group-chat-log {
+  overflow-anchor: none;
+}
+
 .side-bar-cluster-row-line .side-bar-cluster-row-preview { flex: 0 1 auto; line-height: 1.4; font-weight: var(--weight-regular); }
 /* 라이트에서 고른·가리킨 줄의 면(#eaeaea) 위는 흐린 글자가 4.5:1에 못 미쳐, 쉬는 줄의 상태 문구도 보조 글자색을 쓴다. */
 :root[data-theme="light"] .side-bar-cluster-row-preview.is-idle { color: var(--text-secondary); }

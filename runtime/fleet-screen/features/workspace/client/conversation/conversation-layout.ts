@@ -36,6 +36,8 @@ export const CONVERSATION_RESERVED_ARENA_WIDTH = CONVERSATION_MIN_WIDTH;
 export const CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX = 1140;
 /** 우측 인-패널을 도킹 대신 드로어로 전환하는 Console 폭 임계값(CSS px). */
 export const CONVERSATION_SIDE_PANEL_DRAWER_PX = 900;
+/** 우측 인-패널(목표 패널) 기본 최소 폭(CSS px). */
+export const CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX = 320;
 /** 우측 인-패널 도킹 분할 크롬 폭: 분할선(4px) + 분할선↔패널 틈(12px) + 패널 우측 여백(12px). */
 export const CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX = COLUMN_SPLIT_DIVIDER_PX + 24;
 

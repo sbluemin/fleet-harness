@@ -19,6 +19,11 @@ import { useCommanderRows } from "../../workspace/client/commander-tab/commander
 import { groupObjectiveCardRows } from "../../workspace/client/commander-tab/commander-sort.js";
 import { commanderObjectiveId } from "../../workspace/client/objective-clusters.js";
 import { openCommanderRowMenu } from "../../workspace/client/sidebar/commander-row-menu-store.js";
+import {
+  isSideBarRailCompact,
+  setSideBarMotionWidth,
+  useSideBarState,
+} from "../../workspace/client/sidebar/objective-records-side-bar-store.js";
 import { SideBarClusterRow, type SideBarRowItem } from "../../workspace/client/sidebar/side-bar-cluster-row.js";
 import { renderObjectiveAvatar, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
@@ -26,14 +31,21 @@ import { actionFailureWord, commodoreConsultationCutoff } from "./commodore-chat
 import { openCommodoreConversation, revealCommodoreTurn } from "./commodore-conversation-nav.js";
 import { fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
 import {
+  evaluateCriticallyDampedSpring,
+  mixScalar,
+  objectivePanelOpacity,
+} from "./commodore-objective-panel-spring.js";
+import {
   closeObjectivePanelDrawer,
   hasActiveCommanderSession,
   isObjectivePanelVisible,
   markObjectiveRead,
   OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
+  OBJECTIVE_PANEL_DRAWER_PX,
   OBJECTIVE_PANEL_LEADING_MIN_WIDTH_PX,
   OBJECTIVE_PANEL_MAX_WIDTH_PX,
   OBJECTIVE_PANEL_MIN_WIDTH_PX,
+  OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX,
   OBJECTIVE_PANEL_SPLIT_CHROME_PX,
   OBJECTIVE_PANEL_WIDTH_SPEC,
   responsiveObjectivePanelDefaultWidth,
@@ -68,11 +80,34 @@ export {
 };
 
 const ACCORDION_CLOSE_MS = 220;
+const OBJECTIVE_PANEL_SETTLED_EVENT = "fleet:objective-panel-settled";
+const ESCAPE_BLOCKING_OVERLAY_SELECTOR = "[role='menu'], [role='dialog'], [data-popup-mode='modal'], .context-rail-fly";
+
+interface PanelSpringRuntime {
+  p: number;
+  v: number;
+  target: number;
+  from: number;
+  speed: number;
+  startMs: number;
+  active: boolean;
+  rafId: number;
+  sidebarSync: {
+    readonly consoleBody: HTMLElement;
+    readonly expandedWidth: number;
+    readonly compactWidth: number;
+  } | null;
+  stageEl: HTMLElement | null;
+}
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined"
     && typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function isViewportResizing(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.viewportResizing === "true";
 }
 
 const TIME_FORMATS = {
@@ -193,9 +228,14 @@ export function CommodoreObjectivePanel({
   const goalsTabId = `${tabIdBase}-tab-goals`;
   const goalsPanelId = `${tabIdBase}-panel-goals`;
   const desktop = useViewMode().effective !== "mobile";
-  const { isDrawer: isDrawerViewport, stageWidth } = useObjectivePanelDrawerMode();
+  const { isDrawer: isDrawerViewport, dockStageWidth, areaWidth } = useObjectivePanelDrawerMode();
+  const sideBar = useSideBarState();
   const widthStorage = useOptionalScreenStorage()?.device ?? null;
   const splitRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const drawerColumnRef = useRef<HTMLDivElement | null>(null);
+  const scrimRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const { view, entries, live, hasMore, transcriptLoaded, clearedAt } = useCommodore(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const name = useCommodoreName(commodoreId, t);
@@ -233,7 +273,7 @@ export function CommodoreObjectivePanel({
   );
   const hasActiveSession = hasActiveCommanderSession(allGoals);
   const visible = desktop && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
-  const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(stageWidth);
+  const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(dockStageWidth);
   const widthSpec = useMemo(
     () => (responsiveDefaultWidth === OBJECTIVE_PANEL_WIDTH_SPEC.defaultWidthPx
       ? OBJECTIVE_PANEL_WIDTH_SPEC
@@ -243,10 +283,294 @@ export function CommodoreObjectivePanel({
   const widthSplit = useColumnSplitWidth({
     spec: widthSpec,
     widthStorage,
-    containerWidth: stageWidth > 0 ? stageWidth : undefined,
+    containerWidth: dockStageWidth > 0 ? dockStageWidth : undefined,
     active: visible && !isDrawerViewport,
     splitRef,
   });
+  const settledSplitWidth = widthSplit.effectiveWidth + OBJECTIVE_PANEL_SPLIT_CHROME_PX;
+
+  const [mountedForExit, setMountedForExit] = useState(visible);
+  const springRef = useRef<PanelSpringRuntime>({
+    p: visible ? 1 : 0,
+    v: 0,
+    target: visible ? 1 : 0,
+    from: visible ? 1 : 0,
+    speed: 0,
+    startMs: 0,
+    active: false,
+    rafId: 0,
+    sidebarSync: null,
+    stageEl: null,
+  });
+  const prevContextRef = useRef({
+    commodoreId,
+    visible,
+    isDrawerViewport,
+    areaWidth,
+  });
+  const latestLayoutRef = useRef({
+    isDrawerViewport,
+    settledSplitWidth,
+  });
+  latestLayoutRef.current = {
+    isDrawerViewport,
+    settledSplitWidth,
+  };
+
+  const paintProgress = useCallback((progress: number, active: boolean) => {
+    const { isDrawerViewport: drawer, settledSplitWidth: splitWidth } = latestLayoutRef.current;
+    const opacity = objectivePanelOpacity(progress);
+    if (drawer) {
+      const columnEl = drawerColumnRef.current;
+      const scrimEl = scrimRef.current;
+      if (columnEl) {
+        columnEl.classList.toggle("is-animating", active);
+        if (active) {
+          const drawerWidth = columnEl.offsetWidth;
+          columnEl.style.transform = drawerWidth > 0
+            ? `translate3d(${(1 - progress) * drawerWidth}px, 0, 0)`
+            : `translate3d(${(1 - progress) * 100}%, 0, 0)`;
+          columnEl.style.opacity = String(opacity);
+        } else {
+          columnEl.style.transform = "";
+          columnEl.style.opacity = "";
+        }
+      }
+      if (scrimEl) {
+        scrimEl.classList.toggle("is-animating", active);
+        scrimEl.style.opacity = active ? String(progress) : "";
+      }
+    } else {
+      const splitEl = splitRef.current;
+      const trackEl = trackRef.current;
+      if (splitEl) {
+        splitEl.classList.toggle("is-animating", active);
+        splitEl.style.width = active ? `${progress * splitWidth}px` : "";
+      }
+      if (trackEl) {
+        trackEl.style.opacity = active ? String(opacity) : "";
+      }
+    }
+    const sync = springRef.current.sidebarSync;
+    if (sync) {
+      if (active) {
+        const width = mixScalar(sync.expandedWidth, sync.compactWidth, progress);
+        sync.consoleBody.style.setProperty("--objective-panel-sidebar-width", `${width}px`);
+        setSideBarMotionWidth(width);
+      } else {
+        delete sync.consoleBody.dataset.objectivePanelSidebarMotion;
+        sync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+        setSideBarMotionWidth(null);
+        springRef.current.sidebarSync = null;
+      }
+    }
+  }, []);
+
+  const clearMotion = useCallback((notifySettled: boolean) => {
+    const rt = springRef.current;
+    if (rt.rafId !== 0) {
+      cancelAnimationFrame(rt.rafId);
+      rt.rafId = 0;
+    }
+    rt.active = false;
+    if (rt.sidebarSync) {
+      delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
+      rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+      setSideBarMotionWidth(null);
+      rt.sidebarSync = null;
+    }
+    if (rt.stageEl) {
+      const stage = rt.stageEl;
+      delete stage.dataset.objectivePanelMotion;
+      rt.stageEl = null;
+      if (notifySettled) {
+        stage.dispatchEvent(new CustomEvent(OBJECTIVE_PANEL_SETTLED_EVENT));
+      }
+    }
+  }, []);
+
+  const settleSpring = useCallback((targetValue: number, notifySettled = true) => {
+    const rt = springRef.current;
+    rt.p = targetValue;
+    rt.v = 0;
+    rt.target = targetValue;
+    rt.from = targetValue;
+    rt.speed = 0;
+    paintProgress(targetValue, false);
+    clearMotion(notifySettled);
+    if (targetValue === 0) {
+      setMountedForExit(false);
+    }
+  }, [paintProgress, clearMotion]);
+
+  useLayoutEffect(() => {
+    const prev = prevContextRef.current;
+    const commodoreChanged = prev.commodoreId !== commodoreId;
+    const visibleChanged = prev.visible !== visible;
+    const modeChanged = prev.isDrawerViewport !== isDrawerViewport;
+    const areaResized = prev.areaWidth !== areaWidth && prev.areaWidth > 0 && areaWidth > 0;
+    prevContextRef.current = { commodoreId, visible, isDrawerViewport, areaWidth };
+
+    const host = isDrawerViewport ? drawerColumnRef.current : splitRef.current;
+    const stage = host?.closest<HTMLElement>(".conversation-stage") ?? null;
+    const consoleBody = stage?.closest<HTMLElement>(".console-body.is-conversation") ?? null;
+
+    if (commodoreChanged) {
+      settleSpring(visible ? 1 : 0, false);
+      setMountedForExit(visible);
+      if (host) host.inert = !visible;
+      return;
+    }
+
+    if (modeChanged || areaResized || widthSplit.dragging) {
+      if (springRef.current.active || springRef.current.p !== (visible ? 1 : 0)) {
+        settleSpring(visible ? 1 : 0, true);
+      }
+      setMountedForExit(visible);
+      if (host) host.inert = !visible;
+      return;
+    }
+
+    if (!visibleChanged) {
+      if (host) host.inert = !visible;
+      return;
+    }
+
+    if (visible) {
+      setMountedForExit(true);
+      if (host) host.inert = false;
+      // 서랍이 열릴 때 표시 직후(및 정착 뒤에도) 닫기 버튼으로 포커스를 옮긴다.
+      if (isDrawerViewport) {
+        closeButtonRef.current?.focus({ preventScroll: true });
+      }
+    } else {
+      // 닫힘 시작: inert 부여 전에 패널 내부 포커스를 목표 칩으로 복귀시킨다.
+      // 메인 입력창 등 패널 바깥의 초점은 건드리지 않는다.
+      const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+      const shouldReturnFocus = (host !== null && activeEl !== null && host.contains(activeEl))
+        || (isDrawerViewport && (activeEl === null || activeEl === document.body));
+      if (shouldReturnFocus) {
+        stage?.querySelector<HTMLButtonElement>('[data-edge-chip="goals"]')?.focus({ preventScroll: true });
+      }
+      if (host) host.inert = true;
+    }
+
+    const target = visible ? 1 : 0;
+    const rt = springRef.current;
+    if (
+      prefersReducedMotion()
+      || isViewportResizing()
+      || typeof requestAnimationFrame !== "function"
+    ) {
+      settleSpring(target, true);
+      return;
+    }
+
+    if (rt.rafId !== 0) {
+      cancelAnimationFrame(rt.rafId);
+      rt.rafId = 0;
+    }
+
+    // 반전 연속성: 현재 위치(p)와 속도(v)를 그대로 승계해 되돌아간다.
+    rt.from = rt.p;
+    rt.speed = rt.v;
+    rt.target = target;
+    rt.startMs = performance.now();
+    rt.active = true;
+
+    if (stage) {
+      rt.stageEl = stage;
+      stage.dataset.objectivePanelMotion = "true";
+    }
+
+    // 1024px(900 <= W < 1140) 도킹 모드에서 좌측 사이드바 자동 축소를 같은 진행률 p로 동기화한다.
+    const shouldSyncSidebar = !isDrawerViewport
+      && consoleBody !== null
+      && areaWidth >= OBJECTIVE_PANEL_DRAWER_PX
+      && areaWidth < OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX
+      && !sideBar.viewportCompact
+      && !sideBar.manualCompact
+      && !isSideBarRailCompact();
+    if (shouldSyncSidebar && consoleBody) {
+      rt.sidebarSync = {
+        consoleBody,
+        expandedWidth: sideBar.width,
+        compactWidth: sideBar.compactWidth,
+      };
+      consoleBody.dataset.objectivePanelSidebarMotion = "true";
+    } else if (rt.sidebarSync) {
+      delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
+      rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+      setSideBarMotionWidth(null);
+      rt.sidebarSync = null;
+    }
+
+    paintProgress(rt.p, true);
+
+    const step = (now: number) => {
+      if (!rt.active) return;
+      if (prefersReducedMotion() || isViewportResizing()) {
+        settleSpring(rt.target, true);
+        return;
+      }
+      if (rt.sidebarSync && isSideBarRailCompact()) {
+        delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
+        rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+        setSideBarMotionWidth(null);
+        rt.sidebarSync = null;
+      }
+      const sample = evaluateCriticallyDampedSpring(
+        rt.from,
+        rt.speed,
+        rt.target,
+        Math.max(0, now - rt.startMs) / 1000,
+      );
+      rt.p = sample.value;
+      rt.v = sample.velocity;
+      if (sample.settled) {
+        settleSpring(rt.target, true);
+        return;
+      }
+      paintProgress(rt.p, true);
+      rt.rafId = requestAnimationFrame(step);
+    };
+    rt.rafId = requestAnimationFrame(step);
+  }, [
+    commodoreId,
+    visible,
+    isDrawerViewport,
+    areaWidth,
+    widthSplit.dragging,
+    sideBar.viewportCompact,
+    sideBar.manualCompact,
+    sideBar.width,
+    sideBar.compactWidth,
+    paintProgress,
+    settleSpring,
+  ]);
+
+  // 모션 감소 설정 변경·창 리사이즈 시 진행 중 스프링을 즉시 정착시키고, 언마운트 시 전역 모션 속성을 회수한다.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const finishIfActive = () => {
+      if (springRef.current.active) {
+        settleSpring(springRef.current.target, true);
+      }
+    };
+    const reducedMedia = typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
+    reducedMedia?.addEventListener?.("change", finishIfActive);
+    window.addEventListener("resize", finishIfActive);
+    return () => {
+      reducedMedia?.removeEventListener?.("change", finishIfActive);
+      window.removeEventListener("resize", finishIfActive);
+    };
+  }, [settleSpring]);
+
+  useEffect(() => () => {
+    clearMotion(false);
+  }, [clearMotion]);
 
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const split = useMemo(
@@ -264,14 +588,16 @@ export function CommodoreObjectivePanel({
     [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff],
   );
 
-  // 드로어 모드 Escape 닫기
+  // 도킹·드로어 공통 Escape 닫기(모달·메뉴·다이얼로그·컨텍스트 플라이아웃·IME 조합과 충돌하지 않을 때만)
   useEffect(() => {
-    if (!visible || !isDrawerViewport) return;
+    if (!visible) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (document.querySelector("[role='menu'], [role='dialog'], [data-popup-mode='modal']")) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (document.querySelector(ESCAPE_BLOCKING_OVERLAY_SELECTOR)) return;
+      event.preventDefault();
       event.stopPropagation();
-      closeObjectivePanelDrawer(commodoreId);
+      if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
+      else setObjectivePanelOpen(commodoreId, false, false);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => { document.removeEventListener("keydown", onKeyDown); };
@@ -414,7 +740,17 @@ export function CommodoreObjectivePanel({
     }
   }, [drafts, canSend, sendingId, commodoreId, t]);
 
-  if (!visible) return null;
+  const commodoreSwitched = prevContextRef.current.commodoreId !== commodoreId;
+  const shouldRender = commodoreSwitched ? visible : (visible || mountedForExit);
+  if (!shouldRender) return null;
+
+  const isEnteringOrClosing = !commodoreSwitched && visible !== prevContextRef.current.visible;
+  const instantTransition = prefersReducedMotion() || isViewportResizing() || widthSplit.dragging || typeof requestAnimationFrame !== "function";
+  const renderAnimating = !commodoreSwitched && (springRef.current.active || (isEnteringOrClosing && !instantTransition));
+  const renderP = commodoreSwitched
+    ? (visible ? 1 : 0)
+    : (renderAnimating ? springRef.current.p : (visible ? 1 : 0));
+  const closing = !visible;
 
   const renderObjectiveItem = (item: SideBarRowItem) => {
     const objectiveId = commanderObjectiveId(item.layout.cluster);
@@ -527,16 +863,27 @@ export function CommodoreObjectivePanel({
         : t("commodore.panel.filterWaiting")
   );
 
+  const drawerStyle: CSSProperties | undefined = isDrawerViewport && renderAnimating
+    ? {
+      transform: drawerColumnRef.current && drawerColumnRef.current.offsetWidth > 0
+        ? `translate3d(${(1 - renderP) * drawerColumnRef.current.offsetWidth}px, 0, 0)`
+        : `translate3d(${(1 - renderP) * 100}%, 0, 0)`,
+      opacity: objectivePanelOpacity(renderP),
+    }
+    : undefined;
   const columnStyle: CSSProperties | undefined = isDrawerViewport
-    ? undefined
+    ? drawerStyle
     : { width: `${widthSplit.effectiveWidth}px` };
 
   const panelElement = (
     <div
-      className={`commodore-objective-panel-column${isDrawerViewport ? " is-drawer" : ""}`}
+      ref={isDrawerViewport ? drawerColumnRef : undefined}
+      className={`commodore-objective-panel-column${isDrawerViewport ? " is-drawer" : ""}${isDrawerViewport && renderAnimating ? " is-animating" : ""}`}
       style={columnStyle}
       data-objective-panel-column=""
       data-drawer={isDrawerViewport ? "true" : undefined}
+      data-closing={isDrawerViewport && closing ? "true" : undefined}
+      aria-hidden={isDrawerViewport && closing ? "true" : undefined}
     >
       <div className="commodore-objective-panel-shell-head">
         <div
@@ -606,6 +953,7 @@ export function CommodoreObjectivePanel({
               </button>
             </div>
             <button
+              ref={closeButtonRef}
               type="button"
               className="commodore-objective-panel-close-btn"
               data-objective-panel-close=""
@@ -684,14 +1032,29 @@ export function CommodoreObjectivePanel({
     </div>
   );
 
+  const splitStyle: CSSProperties | undefined = renderAnimating
+    ? { width: `${renderP * settledSplitWidth}px` }
+    : undefined;
+  const trackStyle: CSSProperties = {
+    width: `${settledSplitWidth}px`,
+    ...(renderAnimating ? { opacity: objectivePanelOpacity(renderP) } : {}),
+  };
+  const scrimStyle: CSSProperties | undefined = renderAnimating
+    ? { opacity: renderP }
+    : undefined;
+
   return (
     <OpenUIPluginBoundary port={openUIOpen} language={language}>
       <ConversationCommodoreContext.Provider value={commodoreId}>
         {isDrawerViewport ? (
           <>
             <div
-              className="commodore-objective-panel-scrim"
+              ref={scrimRef}
+              className={`commodore-objective-panel-scrim${renderAnimating ? " is-animating" : ""}`}
+              style={scrimStyle}
+              data-closing={closing ? "true" : undefined}
               aria-hidden="true"
+              onMouseDown={(event) => { event.preventDefault(); }}
               onClick={() => closeObjectivePanelDrawer(commodoreId)}
             />
             {panelElement}
@@ -699,15 +1062,24 @@ export function CommodoreObjectivePanel({
         ) : (
           <div
             ref={splitRef}
-            className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}`}
+            className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}${renderAnimating ? " is-animating" : ""}`}
+            style={splitStyle}
             data-objective-panel-split=""
+            data-closing={closing ? "true" : undefined}
+            aria-hidden={closing ? "true" : undefined}
           >
-            <ColumnSplitDivider
-              label={t("commodore.panel.resizeDivider")}
-              split={widthSplit}
-              className="commodore-objective-panel-split-divider"
-            />
-            {panelElement}
+            <div
+              ref={trackRef}
+              className="commodore-objective-panel-split-track"
+              style={trackStyle}
+            >
+              <ColumnSplitDivider
+                label={t("commodore.panel.resizeDivider")}
+                split={widthSplit}
+                className="commodore-objective-panel-split-divider"
+              />
+              {panelElement}
+            </div>
           </div>
         )}
       </ConversationCommodoreContext.Provider>
