@@ -248,10 +248,14 @@ function isAwningDistrictSlot(slot: WorldModelSlot): boolean {
   return slot === "district-tier1" || slot === "district-tier1-b" || slot === "district-tier1-c";
 }
 
-type RoofShaderStyle = "std" | "citadel" | "awning";
+type RoofShaderStyle = "std" | "tile" | "awning";
 
 function resolveRoofShaderStyle(slot: WorldModelSlot): RoofShaderStyle {
-  if (isCitadelDistrictSlot(slot)) return "citadel";
+  if (
+    isCitadelDistrictSlot(slot)
+    || slot.startsWith("district-tier2") || slot.startsWith("district-tier3")
+    || slot === "guild-hall" || slot === "windmill" || slot === "pavilion" || slot === "lighthouse"
+  ) return "tile";
   if (isAwningDistrictSlot(slot)) return "awning";
   return "std";
 }
@@ -744,11 +748,11 @@ function applyCitadelStoneShader(mat: MeshStandardMaterial, weather: GlbWeatherU
 }
 
 /**
- * Tier 4~5 성채 경사 지붕·원뿔 첨탑 전용 월드 좌표 스캘럽 기와(슬레이트) 셰이더.
+ * 마을 박공 지붕·성채 원뿔 첨탑 전용 월드 좌표 스캘럽 기와(슬레이트) 셰이더.
  * 가파른 원뿔 첨탑에서도 기와 단과 능선 입체감이 살아나도록 경사 마스크와 겹침 음영을 강화한다(드로우콜 0 증가).
  */
-function applyCitadelRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
-  mat.customProgramCacheKey = () => "the-world-glb-citadel-roof-tile-v3";
+function applyRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUniforms): void {
+  mat.customProgramCacheKey = () => "the-world-glb-roof-tile-v4";
   mat.onBeforeCompile = (shader) => {
     shader.uniforms["uNight"] = weather.uNight;
     shader.uniforms["uSnow"] = weather.uSnow;
@@ -768,23 +772,24 @@ function applyCitadelRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeath
           vec2 hDir = wn.xz;
           float hLen = length(hDir);
           vec2 tangent = hLen > 0.001 ? vec2(-hDir.y, hDir.x) / hLen : vec2(1.0, 0.0);
-          float rowCoord = vWorldPosDetail.y * 5.2;
+          float rowCoord = vWorldPosDetail.y * 4.6;
+          float column = dot(vWorldPosDetail.xz, tangent) * 3.35;
+          // 시점이 멀어지면 줄눈을 평균색으로 수렴시켜 첨탑의 깜박임을 줄인다.
+          float footprint = max(fwidth(rowCoord), fwidth(column));
+          float detail = 1.0 - smoothstep(0.14, 0.52, footprint);
           float rowIdx = floor(rowCoord);
-          float rowFrac = fract(rowCoord);
-          float colCoord = dot(vWorldPosDetail.xz, tangent) * 3.8 + mod(rowIdx, 2.0) * 0.5;
-          float colIdx = floor(colCoord);
-          float colFrac = fract(colCoord);
-          // 둥근 비늘/기와 하단 굴곡을 반영한 겹침 그림자
-          float scallop = (colFrac - 0.5) * (colFrac - 0.5) * 0.42;
-          float curvedRow = clamp(rowFrac + scallop, 0.0, 1.0);
-          float lipShadow = mix(0.76, 1.07, smoothstep(0.0, 0.22, curvedRow));
-          float colSeam = mix(0.84, 1.0, smoothstep(0.0, 0.09, colFrac) * smoothstep(0.0, 0.09, 1.0 - colFrac));
-          float tileVar = (twHash31(vec3(colIdx, rowIdx, floor((vWorldPosDetail.x + vWorldPosDetail.z) * 0.3))) - 0.5) * 0.15;
-          float fineGrain = (twValueNoise3D(vWorldPosDetail * 10.0) - 0.5) * 0.045;
-          float tileFactor = mix(1.0, lipShadow * colSeam * (1.0 + tileVar) + fineGrain, slopeMask);
+          float colCoord = column + mod(rowIdx, 2.0) * 0.5;
+          float edge = abs(fract(colCoord) - 0.5);
+          // 둥근 아랫단 아래의 그림자와 그 위 얇은 빛띠를 한 쌍으로 그린다.
+          float lip = fract(rowCoord) - edge * edge * 0.48;
+          float bevel = smoothstep(-0.11, 0.0, lip) - smoothstep(0.0, 0.12, lip);
+          float shade = mix(0.58, 1.04, smoothstep(0.0, 0.28, lip));
+          float joint = 1.0 - 0.24 * smoothstep(0.39, 0.5, edge);
+          float tileVar = (twHash31(vec3(floor(colCoord), rowIdx, 1.0)) - 0.5) * 0.22;
+          float tileFactor = mix(1.0, (shade + 0.28 * bevel) * joint + tileVar, slopeMask * detail);
           float roofHemi = mix(0.90, 1.07, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= tileFactor * roofHemi;
-          // 눈 날씨 T4~T5 성채 지붕·첨탑 상향 면 파우더 적설 + 야간 달빛 설경 알베도 유지 (uSnow=0 완전 불변)
+          // 눈 날씨 마을 지붕·첨탑 상향 면 파우더 적설 + 야간 달빛 설경 알베도 유지 (uSnow=0 완전 불변)
           if (uSnow > 0.005) {
             float roofUp = smoothstep(0.18, 0.62, wn.y);
             float drift = 0.80 + 0.20 * twValueNoise3D(vWorldPosDetail * 1.35);
@@ -804,7 +809,7 @@ function applyCitadelRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeath
 
 /**
  * `RoofTint` 지붕 머티리얼에 경사면·돔 전용 월드 좌표 기와/널판지 겹침 음영을 주입한다.
- * 드로우콜 0 증가로 모든 Tier 1~5 지붕과 돔에 입체 기와 결을 부여한다.
+ * 건축용 기와와 별개로 소품 및 차양의 기존 널판지 패턴을 유지한다.
  */
 function applyRoofShingleShader(
   mat: MeshStandardMaterial,
@@ -843,7 +848,7 @@ function applyRoofShingleShader(
           float shingleFactor = mix(1.0, lipShadow * colSeam * (1.0 + tileVar), slopeMask);
           float roofHemi = mix(0.91, 1.06, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0));
           diffuseColor.rgb *= shingleFactor * roofHemi;
-          // 눈 날씨 길드 회관·18마을(T2~T3)·정자·종각·우물·풍차 지붕 파우더 적설 통일 + 야간 달빛 설경 유지 (uSnow=0 불변)
+          // 눈 날씨 종각·우물 등 소품 지붕 파우더 적설 통일 + 야간 달빛 설경 유지 (uSnow=0 불변)
           if (uSnow > 0.005) {
             float roofUp = smoothstep(${isCanopySnow ? "-0.22" : "0.22"}, ${isCanopySnow ? "0.32" : "0.64"}, wn.y);
             float drift = 0.80 + 0.20 * twValueNoise3D(vWorldPosDetail * 1.35);
@@ -1316,8 +1321,8 @@ export function createWorldAssetRegistry(
         });
       } else {
         cached.envMapIntensity = Math.max(cached.envMapIntensity, 0.75);
-        if (roofStyle === "citadel") {
-          applyCitadelRoofTileShader(cached, glbWeatherUniforms);
+        if (roofStyle === "tile") {
+          applyRoofTileShader(cached, glbWeatherUniforms);
         } else {
           applyRoofShingleShader(cached, glbWeatherUniforms);
         }
@@ -1571,8 +1576,8 @@ export function createWorldAssetRegistry(
               });
             } else {
               mat.envMapIntensity = Math.max(mat.envMapIntensity, 0.75);
-              if (roofStyle === "citadel") {
-                applyCitadelRoofTileShader(mat, glbWeatherUniforms);
+              if (roofStyle === "tile") {
+                applyRoofTileShader(mat, glbWeatherUniforms);
               } else {
                 applyRoofShingleShader(mat, glbWeatherUniforms, { canopySnow: slot === "parade-bell" });
               }
