@@ -1,6 +1,6 @@
 {
   "name": "@fleet-console/openui",
-  "version": "1.342.0",
+  "version": "1.343.0",
   "description": "OpenUI judgment engine shared by the Fleet server and the screen renderer.",
   "private": true,
   "type": "module",

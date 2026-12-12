@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.343.0] - 2026-12-12
+
+### fleet-console
+
+#### Added
+- Codex 모델에 Max 강도까지 지원하는 GPT-6.3-Astra(`gpt-6.3-astra`)를 추가했습니다. GPT-6.2-Astra도 계속 사용할 수 있습니다.
+
 ## [1.342.0] - 2026-12-11
 
 ### fleet-cli

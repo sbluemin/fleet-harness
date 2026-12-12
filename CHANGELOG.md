@@ -5,6 +5,13 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.343.0] - 2026-12-12
+
+### fleet-console
+
+#### Added
+- Add GPT-6.3-Astra (`gpt-6.3-astra`) to the Codex models with reasoning efforts through Max. GPT-6.2-Astra remains available.
+
 ## [1.342.0] - 2026-12-11
 
 ### fleet-cli
