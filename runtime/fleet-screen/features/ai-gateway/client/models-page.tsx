@@ -12,6 +12,7 @@ import { useCommodoreRoster } from "../../commodore/client/commodore-state.js";
 import { effortWord, qualifying, RankMark, type IntelligenceScores } from "../../commodore/client/commodore-intelligence.js";
 import {
   detailIntelligenceNote,
+  poolDropPosition,
   PoolIntelligence,
   ProviderMark,
   RoutingPoolExplainer,
@@ -212,8 +213,9 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
   const poolCardRef = useRef<HTMLElement | null>(null);
   const { drag, ghostRef, startPointerDrag, consumeSuppressedClick } = useModelsPoolDrag(
     poolCardRef,
-    (group, model, insertIndex) => pool.addModel(group, model, insertIndex),
+    pool.addModel,
   );
+  const dropIndex = drag?.dropIndex == null ? null : poolDropPosition(pool.entries, drag.group.id, drag.dropIndex).index;
 
   // 연결된 공급자 — 선택기 로스터에 나오는(로그인했거나 아직 모르는) 공급자. 담기 목록에 나오는 공급자와 같은 판정이다.
   const connected = useMemo(() => pool.providers.filter((provider) => pool.providerVisible(provider.id)).length, [pool]);
@@ -243,7 +245,7 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
         <div className="models-col">
           <section
             ref={poolCardRef}
-            className={`models-card models-pool-card${drag ? " is-drop-ready" : ""}${drag && drag.dropIndex !== null ? " is-drop-active" : ""}`}
+            className={`models-card models-pool-card${drag ? " is-drop-ready" : ""}${dropIndex !== null ? " is-drop-active" : ""}`}
             aria-labelledby="models-pool-head"
           >
             <header className="models-card-head">
@@ -251,7 +253,7 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
               <span>{t("models.poolNote")}</span>
             </header>
             {pool.entries.length === 0 ? (
-              <div className={`models-empty${drag?.dropIndex === 0 ? " is-drop-target" : ""}`}>
+              <div className={`models-empty${dropIndex === 0 ? " is-drop-target" : ""}`}>
                 <b>{ct("commodore.pool.emptyTitle")}</b>
                 <span>{t("models.dropHint")}</span>
               </div>
@@ -272,8 +274,8 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
                       pool={pool}
                       item={item}
                       onRemove={remove}
-                      dropBefore={drag?.dropIndex === index}
-                      dropAfter={drag?.dropIndex === pool.entries.length && index === pool.entries.length - 1}
+                      dropBefore={dropIndex === index}
+                      dropAfter={dropIndex === pool.entries.length && index === pool.entries.length - 1}
                     />
                   ))}
                 </ul>

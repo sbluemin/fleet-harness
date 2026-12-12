@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type FormEvent } from "react";
 
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
@@ -1116,7 +1116,12 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const { providerOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const [activeSpotlight, setActiveSpotlight] = useState<ProviderId | null>(null);
+  const [spotlight, setSpotlight] = useState<{
+    provider: ProviderId;
+    child: string | null;
+    selectedId: string | null;
+  } | null>(null);
+  const activeSpotlight = spotlight?.provider;
   const [accountsOpen, setAccountsOpen] = useState(false);
   const accountsId = useId();
   const customOrder = !sameProviderOrder(providerOrder, PROVIDER_ORDER_DEFAULT);
@@ -1128,8 +1133,16 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const providerFor = (id: ProviderId): ProviderDto => providerDtoOf(data, id) ?? (isHostQuotaProvider(id) ? UNQUERIED_HOST_PROVIDER : UNREPORTED_PROVIDER);
   const accounts = data?.codexAccounts;
   const selected = accounts?.rows.find((row) => row.id === accounts.selectedId);
-  const spotlightRow = accounts?.rows.find((row) => row.id === spotlightAccount);
-  const child = spotlightRow && spotlightRow.id !== selected?.id ? spotlightRow.id : null;
+  const targetId = accounts?.rows.find((row) => row.id === spotlightAccount)?.id ?? null;
+  const child = spotlight && spotlight.selectedId === accounts?.selectedId ? spotlight.child : null;
+
+  // 링으로 들어온 순간에만 대표·하위를 구별한다. 패널에서 계정을 바꿔도 옛 대표를 다시 강조하지 않는다.
+  const startSpotlight = useEffectEvent((provider: ProviderId, target: string | null) => {
+    const selectedId = accounts?.selectedId ?? null;
+    const child = target !== selectedId ? target : null;
+    if (child !== null) setAccountsOpen(true);
+    setSpotlight({ provider, child, selectedId });
+  });
 
   const scrollToSpotlight = useCallback(() => {
     if (!spotlightProvider) return;
@@ -1143,17 +1156,14 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
 
   useEffect(() => {
     if (spotlightProvider === null || !hasData) return;
-    if (child !== null) setAccountsOpen(true);
-    setActiveSpotlight(spotlightProvider);
+    startSpotlight(spotlightProvider, targetId);
     const frame = window.requestAnimationFrame(scrollToSpotlight);
-    const timer = window.setTimeout(() => {
-      setActiveSpotlight((current) => (current === spotlightProvider ? null : current));
-    }, SPOTLIGHT_DURATION_MS);
+    const timer = window.setTimeout(() => setSpotlight(null), SPOTLIGHT_DURATION_MS);
     return () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [spotlightProvider, child, hasData, scrollToSpotlight]);
+  }, [spotlightProvider, targetId, hasData, scrollToSpotlight]);
 
   const handleRefresh = () => {
     refresh(true);

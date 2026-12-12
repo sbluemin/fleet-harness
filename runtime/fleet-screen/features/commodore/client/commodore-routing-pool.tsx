@@ -137,6 +137,20 @@ function orderCatalogProviders(providers: readonly AiGatewayCatalogProvider[]): 
   return [...providers].sort((left, right) => compareModelProviders(left.id, right.id));
 }
 
+/** 표시 순서에서 같은 공급자 구간으로 안내선을 제한하고, 저장 목록에서는 행 ID로 그 자리를 찾는다. */
+export function poolDropPosition(entries: readonly PoolEntryView[], provider: AiGatewayProviderId, requested: number) {
+  const before = entries.findIndex((item, index) => {
+    const order = compareModelProviders(item.provider, provider);
+    return order > 0 || (order === 0 && index >= requested);
+  });
+  const index = before < 0 ? entries.length : before;
+  const next = entries[index];
+  const previous = entries[index - 1];
+  // 다음 공급자의 첫 행은 저장 목록에서 우리 그룹보다 앞에 있을 수도 있다.
+  const after = previous?.provider === provider && next?.provider !== provider;
+  return { index, anchorId: (after ? previous : next)?.entry.id, after };
+}
+
 export interface RoutingPoolData {
   readonly loading: boolean;
   readonly unavailable: boolean;
@@ -263,18 +277,17 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     void setSystemPromptSettingsField("aiGateway", providerPriority !== undefined ? { models, providerPriority } : { models });
   }, []);
 
-  const addModel = useCallback((_provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => {
+  const addModel = useCallback((provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => {
     const latest = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
     if (latest.some((item) => item.id === model.id)) return;
     const efforts = defaultEffortSelection(model.effort?.levels ?? []);
     const entry: AiGatewayModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
     const next = [...latest];
-    // 화면에서 숨긴 구 공급자 행이 있으므로, 보이는 다음 행을 원본 목록에서 찾아 그 앞에 넣는다.
-    const anchor = typeof insertIndex === "number" && Number.isFinite(insertIndex)
-      ? entries[Math.max(0, Math.trunc(insertIndex))]?.entry.id
-      : undefined;
+    // 기존 항목·숨김 행은 원래 순서대로 두고 드롭한 모델만 안내선 위치에 삽입한다.
+    const drop = insertIndex === undefined ? null : poolDropPosition(entries, provider.id, insertIndex);
+    const anchor = drop?.anchorId;
     const at = anchor === undefined ? -1 : next.findIndex((item) => item.id === anchor);
-    next.splice(at < 0 ? next.length : at, 0, entry);
+    next.splice(at < 0 ? next.length : at + (drop?.after ? 1 : 0), 0, entry);
     saveModels(next);
   }, [enabled, entries, saveModels]);
 
