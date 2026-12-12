@@ -1,0 +1,93 @@
+/* The conversation, its floating header and its dock keep their original DOM and share the right column. */
+.mobile-shell:has(> .mobile-fold-list) { grid-template-columns: var(--m-fold-list-width, 0px) minmax(0, 1fr); }
+.mobile-shell:has(> .mobile-fold-list) > .mobile-primary-nav,
+.mobile-frame:has(.mobile-fold-list) > .mobile-frame-head { left: var(--m-fold-list-width, 0px); }
+.mobile-frame:has(.mobile-fold-list) > .mobile-request-banner { left: calc(var(--m-fold-list-width, 0px) + 12px); }
+
+.mobile-fold-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-top: var(--m-safe-top, 0px);
+  overflow: hidden;
+  color: var(--m-text);
+  background: linear-gradient(to bottom, var(--m-bg), var(--m-bg-deep));
+  border-right: 1px solid var(--m-hairline);
+}
+.mobile-fold-list-head, .mobile-fold-list-foot, .mobile-fold-list-category, .mobile-fold-list-find-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.mobile-fold-list-head { justify-content: space-between; min-height: 60px; padding: 6px 14px; }
+.mobile-fold-list-heading { margin: 0; font-size: var(--m-fs-heading); }
+.mobile-fold-list-search-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--m-text);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: 50%;
+}
+.mobile-fold-list-find-field {
+  margin: 0 12px 8px;
+  padding: 0 12px;
+  color: var(--m-text-muted);
+  background: var(--m-surface);
+  border: 1px solid var(--m-hairline-strong);
+  border-radius: var(--radius-pill);
+}
+.mobile-fold-list-find-field:focus-within { border-color: var(--m-text-muted); }
+.mobile-fold-list-find-field input {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  color: var(--m-text);
+  font-size: var(--m-fs-list);
+  background: transparent;
+  border: 0;
+}
+.mobile-fold-list-body { flex: 1; min-height: 0; padding: 0 10px 12px; overflow-y: auto; overscroll-behavior: contain; }
+.mobile-fold-list-category, .mobile-fold-list-empty, .mobile-fold-list-section-toggle, .mobile-fold-list-foot {
+  color: var(--m-text-muted);
+  font-size: var(--m-fs-caption);
+}
+.mobile-fold-list-category { padding: 10px 10px 7px; font-weight: var(--weight-bold); }
+.mobile-fold-list-category.is-attention, .mobile-fold-list-pending-icon { color: var(--m-awaiting); }
+.mobile-fold-list-count { padding: 1px 6px; background: var(--m-awaiting-glow); border-radius: var(--radius-pill); }
+.mobile-fold-list-pending-list { display: grid; gap: 4px; margin-bottom: 8px; }
+.mobile-fold-list .mobile-conv-row { min-height: 68px; gap: 10px; padding: 8px; border-radius: var(--radius-xl); }
+.mobile-fold-list .mobile-conv-row-av { width: 44px; height: 44px; }
+.mobile-fold-list .mobile-conv-row-top { align-items: center; gap: 5px; }
+.mobile-fold-list .mobile-conv-row-title { flex: 0 1 auto; }
+.mobile-fold-list .mobile-conv-row-aside { flex: none; margin-left: auto; }
+.mobile-fold-list .mobile-conv-row-sub { font-size: var(--m-fs-caption); }
+.mobile-fold-list .mobile-fold-list-pending { min-height: 62px; padding: 9px 12px; background: var(--m-surface); }
+.mobile-fold-list-pending .mobile-conv-row-title { font-size: var(--m-fs-secondary); }
+.mobile-fold-list-pending-icon { display: grid; place-items: center; flex: none; width: 22px; }
+.mobile-fold-list-caret { flex: none; color: var(--m-text-faint); }
+.mobile-fold-list .mobile-fold-list-person { border: 1px solid transparent; }
+.mobile-fold-list .mobile-fold-list-person[aria-current] { background: var(--m-selected); border-color: var(--m-hairline-strong); }
+.mobile-fold-list-active-dot, .mobile-fold-list-foot-dot { flex: none; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.mobile-fold-list-section-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+}
+.mobile-fold-list button:focus-visible { box-shadow: var(--focus-face); }
+.mobile-fold-list-foot { padding: 10px 14px calc(12px + var(--m-system-bottom, 0px)); }
+.mobile-fold-list-foot-name { flex: 1; }
+.mobile-fold-list-heading, .mobile-fold-list-foot-name, .mobile-fold-list-section-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mobile-fold-list-foot-dot { color: var(--m-idle); }
+.mobile-fold-list-foot-dot[data-state="reconnecting"] { color: var(--m-running); }
+.mobile-fold-list-foot-dot[data-state="failed"] { color: var(--m-danger); }

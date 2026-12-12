@@ -184,6 +184,8 @@ export interface ShellSlot {
    * language. The runtime remembers the last value for what it draws before a mount. Every runtime implements it; web does nothing.
    */
   setLocale(locale: string): void;
+  /** Safe window on a flat, unfolded inner display, in dp before the keyboard. Absent or null on other displays. */
+  readonly foldWindow?: SlotValue<{ readonly width: number; readonly height: number } | null>;
   /** Areas the screen must keep clear: title-bar overlay, system bars, notches. CSS pixels. */
   readonly insets: SlotValue<{ readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }>;
   /**

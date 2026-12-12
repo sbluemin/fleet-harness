@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { commodoreListLoaded, subscribeCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
@@ -8,8 +8,10 @@ import { forgetReportedMobileChrome, forgetReportedMobileEdge, reportMobileEdge 
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import { focusObjective } from "../../integration/store.js";
 import type { ConsoleState } from "../../integration/types.js";
-import { useOptionalActiveServerStore } from "../../runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenSlots, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { useRailEntries } from "../pane/pane-registry.js";
+import { foldListWidth } from "./mobile-fold-layout.js";
+import { MobileFoldWidth } from "./mobile-fold-list.js";
 import { MobileAttentionProvider } from "./mobile-attention.js";
 import { mobileHomeCommodoreId, useMobileAttention, useMobileDestinationBindings } from "./mobile-destinations.js";
 import { MobileRequestBanner } from "./mobile-request-banner.js";
@@ -102,6 +104,8 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const locale = useConsoleLocale();
   const { rows } = useMobileAttention(state);
   const destination = useMobileDestination();
+  const foldWindow = useOptionalSlotValue(useOptionalScreenSlots()?.shell.foldWindow ?? null, null);
+  const listWidth = foldListWidth(foldWindow);
   const selectedCommodoreId = useMobileCommodoreSelection();
   const commodoresLoaded = useSyncExternalStore(subscribeCommodoreList, commodoreListLoaded, commodoreListLoaded);
 
@@ -210,13 +214,14 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   return (
     <MobileSettingsHostContext.Provider value={settingsHost}>
     <MobileAttentionProvider rows={rows}>
-      <div ref={frameRef} className="mobile-frame" lang={locale}>
+      <div ref={frameRef} className="mobile-frame" lang={locale}
+        style={listWidth === null ? undefined : { "--m-fold-list-width": `${listWidth}px` } as CSSProperties}>
         <div ref={headRef} className="mobile-frame-head">
           <MobileTopBar />
           {/* 연결·상태 띠는 상단 막대 바로 아래에 선다(S-34). */}
           {bands}
         </div>
-        {children}
+        <MobileFoldWidth.Provider value={listWidth}>{children}</MobileFoldWidth.Provider>
         <MobileRequestBanner
           key={activeServerKey}
           state={state}

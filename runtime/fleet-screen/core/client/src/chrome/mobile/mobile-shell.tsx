@@ -1,7 +1,7 @@
 import { pluginRuntimeState } from "../../../../../features/execution/client/objective-activity.js";
 import { publishConversationClusters, publishConversationSubject } from "../../../../../features/workspace/client/conversation/conversation-slots.js";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
@@ -28,11 +28,12 @@ import { MobileSearchScreen } from "./mobile-search-screen.js";
 import { MobileAttentionScreen } from "./mobile-attention-screen.js";
 import { MobileConversationInfo } from "./mobile-conversation-info.js";
 import { MobileHome } from "./mobile-home.js";
-import { useMobileConsoleArrival, useMobileConsolesSeamless, useMobileFirstPaintSignal } from "./mobile-consoles.js";
-import { useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
+import { MobileFoldList, MobileFoldWidth } from "./mobile-fold-list.js";
+import { openMobileHomeCommodore, useMobileConsoleArrival, useMobileConsolesSeamless, useMobileFirstPaintSignal } from "./mobile-consoles.js";
+import { useCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
-import { readMobileObjectiveId, replaceMobileObjectiveId } from "./mobile-objective-url.js";
+import { closeMobileObjective, readMobileObjectiveId, replaceMobileObjectiveId } from "./mobile-objective-url.js";
 import "../../styles/mobile.css";
 
 /**
@@ -192,8 +193,21 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   const commodorePage = destination.kind === "plugin" && destination.entryId === "commodore";
   const showNav = !activeTool && (destination.kind === "home" || destination.kind === "plugins" || commodorePage);
   const conversation = commodorePage || (destination.kind === "home" && selectedObjective !== null);
+  const selectedCommodoreId = useMobileCommodoreSelection();
+  const split = useContext(MobileFoldWidth) !== null && (conversation || destination.kind === "info"
+    || (destination.kind === "plugin" && destination.entryId === "objectives"));
+  const owner = destination.kind === "plugin" ? destination.params?.commodoreId : selectedObjective?.commodoreId;
+  const selectConversation = (id: string) => {
+    const target = commodores.find((item) => item.commodoreId === id);
+    if (!target) return;
+    if (readMobileObjectiveId() !== null) closeMobileObjective(false);
+    openMobileHomeCommodore(target);
+    // 같은 목적지 안에서는 페인을 다시 마운트하지 않으므로 현재 페인의 수신자도 바꾼다.
+    if (commodorePage) capabilities.rail.open("commodore", { commodoreId: id });
+  };
   return (
     <main className="mobile-shell">
+      {split && <MobileFoldList key={activeServerKey} selectedId={owner ?? selectedCommodoreId} onSelect={selectConversation} />}
       <div className="mobile-shell-content">{content}</div>
       {showNav && <nav className="mobile-primary-nav" aria-label={t("mobile.list.shortcutsAria")}>
         <button type="button" aria-label={t("conversation.rail.origin.home")} aria-current={destination.kind === "home" && !conversation ? "page" : undefined} onClick={openMobileHome}><MobileIcon name="home" /></button>

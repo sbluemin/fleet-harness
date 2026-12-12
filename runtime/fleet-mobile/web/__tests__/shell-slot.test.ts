@@ -84,6 +84,7 @@ describe("createMobileShellSlots", () => {
 
     expect(shell.appVersion).toBe("1.324.0");
     expect(shell.layout).toBe("compact");
+    expect(shell.foldWindow?.get()).toBeNull();
     expect(shell.routeBase).toBe("/console");
     expect(shell.window).toBeNull();
     expect(shell.managed).toBeNull();
@@ -226,6 +227,20 @@ describe("createMobileShellSlots", () => {
     expect(bundle.getPopupShowCount()).toBe(0);
 
     bundle.dispose();
+  });
+
+  it("keeps the compact shell mounted across inner display, keyboard and cover transitions", () => {
+    const foldWindow = { width: 841, height: 641 };
+    const { win, dispatch } = createFakeWindow({ platform: "android", appearance: { foldWindow } });
+    const { shell, dispose } = createMobileShellSlots({ win, doc: null });
+    const inner = shell.foldWindow!.get();
+    expect(inner).toEqual(foldWindow);
+    dispatch("fleet-mobile-appearance", { foldWindow: { ...foldWindow }, insets: { bottom: 0 } });
+    expect(shell.foldWindow!.get()).toBe(inner);
+    dispatch("fleet-mobile-appearance", { insets: { bottom: 24 } });
+    expect(shell.foldWindow!.get()).toBeNull();
+    expect(shell.layout).toBe("compact");
+    dispose();
   });
 
   it("lists device fonts as null and runs back handlers in LIFO order via window.__fleetMobileBack", async () => {
