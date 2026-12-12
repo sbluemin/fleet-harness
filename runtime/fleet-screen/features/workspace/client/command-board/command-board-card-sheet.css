@@ -454,6 +454,7 @@
   font-size: var(--t-sm);
   color: var(--text-primary);
   line-height: 1.45;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -471,6 +472,14 @@
   border-left: 3px solid var(--warn);
   border-radius: var(--radius-xs);
   background: var(--surface-panel-raised);
+}
+
+.command-board-sheet [data-sheet-decision] {
+  scroll-margin-top: var(--space-4);
+}
+
+.command-board-sheet [data-sheet-decision]:focus {
+  outline: none;
 }
 
 /* ── 섹션 공통 프레임 (트렐로 아이콘 + 제목 위계) ── */
@@ -1560,6 +1569,7 @@
   color: var(--text-secondary);
   font-size: var(--t-xs);
   line-height: 1.45;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -1619,7 +1629,8 @@
 /* ── 키보드 포커스 가시화 ── */
 .command-board-sheet-btn:focus-visible,
 .command-board-sheet-records-toggle:focus-visible,
-.command-board-sheet-file-main:focus-visible {
+.command-board-sheet-file-main:focus-visible,
+.command-board-sheet [data-sheet-decision]:focus-visible {
   outline: none;
   box-shadow: var(--focus-face);
 }
@@ -1627,7 +1638,8 @@
 @media (forced-colors: active) {
   .command-board-sheet-btn:focus-visible,
   .command-board-sheet-records-toggle:focus-visible,
-  .command-board-sheet-file-main:focus-visible {
+  .command-board-sheet-file-main:focus-visible,
+  .command-board-sheet [data-sheet-decision]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }

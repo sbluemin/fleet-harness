@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
+import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
@@ -28,9 +29,10 @@ import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
 import { CommandBoardCardSheet, useCardSheetPresentation } from "./command-board-card-sheet.js";
 import {
   COMMAND_BOARD_COLUMNS,
-  COMMAND_BOARD_PRESETS,
   availableCommandBoardMoves,
+  commandBoardPresets,
   createPendingDispatch,
+  decisionLabelKey,
   dispatchBatchDonePrompt,
   dispatchObjectivePrompt,
   formatDoneStamp,
@@ -588,6 +590,7 @@ export function CommandBoardStage() {
 
   const [triageMode, setTriageMode] = useState<"list" | "packet">(store.resumeReview?.mode ?? "list");
   const [packetFocus, setPacketFocus] = useState<{ readonly id: string | null; readonly nonce: number }>({ id: null, nonce: 0 });
+  const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const { beginDispatch, dispatchFor } = useCardDispatches(board.items);
@@ -1141,7 +1144,8 @@ export function CommandBoardStage() {
     toggleCommandBoardLaneCollapsed(commodoreId);
   }, []);
 
-  const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null) => {
+  const handleOpenCard = useCallback((cardId: string, trigger: HTMLElement | null, target?: PersonHoldTarget) => {
+    setDecisionTarget(target);
     lastOpenedCardTriggerRef.current = trigger;
     setPendingMove(null);
     setMoveBarError(null);
@@ -1192,7 +1196,7 @@ export function CommandBoardStage() {
         }}
         onQuickDispatch={(text) => handleDispatchCard(item, text)}
         onQuickTrayExited={handleQuickTrayExited}
-        onSelect={(el) => handleOpenCard(item.id, el)}
+        onSelect={(el, target) => handleOpenCard(item.id, el, target)}
         onOpenPacket={options?.onOpenPacket}
         onMoveTo={!sending ? (to) => triggerMoveIntent(item.id, to) : undefined}
         onSettleEnd={() => clearCardSettle(item.id)}
@@ -2170,6 +2174,7 @@ export function CommandBoardStage() {
                 <CommandBoardCardSheet
                   key={desktopSheet.presented.card.id}
                   item={desktopSheet.presented.card}
+                  decisionTarget={decisionTarget}
                   commodore={desktopSheet.presented.commodore}
                   tone={toneOf(commodoreAvatarKey(desktopSheet.presented.commodore.id))}
                   language={language}
@@ -2181,6 +2186,7 @@ export function CommandBoardStage() {
                   onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
                   onSelectObjective={(nextId) => {
                     if (!itemMap.has(nextId)) return false;
+                    setDecisionTarget(undefined);
                     setCommandBoardSelectedCardId(nextId);
                     return true;
                   }}
@@ -2282,6 +2288,7 @@ export function MobileCommandBoard({
   const [activeTab, setActiveTab] = useState<CommandBoardColumnId>("fresh");
   const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
   const [sheetMoveMenuOpen, setSheetMoveMenuOpen] = useState(false);
   useEffect(() => { setSheetMoveMenuOpen(false); }, [selectedCardId]);
   const mobileInspectorRef = useRef<HTMLDivElement | null>(null);
@@ -2379,7 +2386,10 @@ export function MobileCommandBoard({
               pendingDispatch={pendingDispatch}
               hideCommodore={selectedCommodore !== null}
               draggable={false}
-              onSelect={() => setSelectedCardId(item.id)}
+              onSelect={(_, target) => {
+                setDecisionTarget(target);
+                setSelectedCardId(item.id);
+              }}
             />
           );
         }) : <div className="command-board-col-empty">{t("commandBoard.col.empty")}</div>}
@@ -2403,6 +2413,7 @@ export function MobileCommandBoard({
             <CommandBoardCardSheet
               key={mobileSheet.presented.card.id}
               item={mobileSheet.presented.card}
+              decisionTarget={decisionTarget}
               commodore={mobileSheet.presented.commodore}
               tone={toneOf(commodoreAvatarKey(mobileSheet.presented.commodore.id))}
               language={language}
@@ -2411,6 +2422,7 @@ export function MobileCommandBoard({
               onOpenObjective={onOpenObjective ? () => { setSelectedCardId(null); onOpenObjective(mobileSheet.presented!.card); } : undefined}
               onSelectObjective={(nextId) => {
                 if (!board.items.some((entry) => entry.id === nextId)) return false;
+                setDecisionTarget(undefined);
                 setSelectedCardId(nextId);
                 return true;
               }}
@@ -2622,7 +2634,7 @@ function CommandBoardCard({
   readonly onQuickDispatch?: (text: string) => Promise<void>;
   /** 트레이 닫힘 모션이 끝나 언마운트될 때 — 형제 카드 FLIP 복귀 신호. */
   readonly onQuickTrayExited?: () => void;
-  readonly onSelect: (trigger: HTMLElement | null) => void;
+  readonly onSelect: (trigger: HTMLElement | null, target?: PersonHoldTarget) => void;
   readonly onOpenPacket?: () => void;
   readonly onMoveTo?: (to: CommandBoardColumnId) => void;
   readonly onSettleEnd?: () => void;
@@ -2751,8 +2763,20 @@ function CommandBoardCard({
         </div>
       ) : null}
 
-      {/* Row 2: 사람 차례 문구(검토 대기/대기 사유) — 절제된 1줄 톤 칩 */}
-      {showReviewPill ? (
+      {/* 사람에게 넘긴 사유만 각각 해당 판단으로 연결한다. */}
+      {item.column === "review" && item.personHolds.length > 0 ? item.personHolds.map(({ target, reason }) => (
+        <button
+          type="button"
+          key={target}
+          className="command-board-review-pill is-decision"
+          title={reason}
+          onClick={(event) => onSelect(event.currentTarget, target)}
+        >
+          <span className="command-board-review-dot" aria-hidden="true" />
+          <strong>{t("commandBoard.decision.turn", { label: t(decisionLabelKey(target)) })}</strong>
+          {reason ? <span className="command-board-review-text">{reason}</span> : null}
+        </button>
+      )) : showReviewPill ? (
         <div className="command-board-review-pill">
           <span className="command-board-review-dot" aria-hidden="true" />
           <span className="command-board-review-text">{item.reviewNote}</span>
@@ -2907,6 +2931,7 @@ function CommandBoardCard({
           returnFocusRef={openButtonRef}
           onExited={quickMotion.finishClosing}
           onClose={() => onQuickOpenChange?.(false)}
+          onDecision={(target) => onSelect(openButtonRef.current, target)}
           onDispatch={onQuickDispatch}
         />
       ) : null}
@@ -2945,6 +2970,7 @@ function CommandBoardQuickTray({
   returnFocusRef,
   onExited,
   onClose,
+  onDecision,
   onDispatch,
 }: {
   readonly item: CommandBoardCardItem;
@@ -2956,6 +2982,7 @@ function CommandBoardQuickTray({
   readonly returnFocusRef: RefObject<HTMLButtonElement | null>;
   readonly onExited: () => void;
   readonly onClose: () => void;
+  readonly onDecision: (target: PersonHoldTarget) => void;
   readonly onDispatch: (text: string) => Promise<void>;
 }) {
   const t = useT();
@@ -2965,7 +2992,7 @@ function CommandBoardQuickTray({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
-  const presets = COMMAND_BOARD_PRESETS[item.column];
+  const presets = commandBoardPresets(item);
 
   const restoreCardFocus = useCallback(() => {
     const target = returnFocusRef.current;
@@ -3068,6 +3095,21 @@ function CommandBoardQuickTray({
 
       <div className="command-board-presets command-board-quick-presets" role="group" aria-label={t("commandBoard.card.presetsAria")}>
         {presets.map((preset) => {
+          if ("target" in preset) {
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className="command-board-preset-chip command-board-quick-preset"
+                data-quick-preset={preset.id}
+                data-quick-preset-kind="decision"
+                disabled={sending}
+                onClick={() => onDecision(preset.target)}
+              >
+                {t("commandBoard.decision.open", { label: t(preset.labelKey) })}
+              </button>
+            );
+          }
           const prompt = t(preset.promptKey);
           const instant = isCommandBoardPresetComplete(prompt);
           const hint = instant ? t("commandBoard.quick.presetSendHint") : t("commandBoard.quick.presetFillHint");
