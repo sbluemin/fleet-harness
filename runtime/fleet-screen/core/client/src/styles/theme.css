@@ -1398,6 +1398,7 @@
   --m-hairline-strong: #3d3d3d;
   --m-handle: #4a4a4a;
   --m-text: #f5f5f5;
+  --m-link-ink: #80d1da;
   --m-text-nav: rgb(245 245 245 / 66%);
   --m-text-muted: rgb(245 245 245 / 54%);
   --m-text-faint: rgb(245 245 245 / 54%);
@@ -1475,6 +1476,7 @@
   --m-hairline-strong: #d3d3d3;
   --m-handle: #ebebeb;
   --m-text: #1c1c1c;
+  --m-link-ink: #007581;
   --m-text-nav: rgb(28 28 28 / 68%);
   --m-text-muted: rgb(28 28 28 / 56%);
   --m-text-faint: rgb(28 28 28 / 56%);

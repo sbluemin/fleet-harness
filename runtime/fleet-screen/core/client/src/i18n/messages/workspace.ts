@@ -324,7 +324,7 @@ export const workspaceEn = {
   "commandBoard.toast.openChat": "Open Commodore chat →",
   "commandBoard.error.emptyPrompt": "Enter an instruction to send.",
   "commandBoard.error.sendFailed": "Could not send instruction ({code}).",
-  "commandBoard.mobileEntrySummary": "Not started {fresh} · Active {active} · Review {review} · Done {done}",
+  "commandBoard.mobileAllObjectives": "All objectives",
   "commandBoard.mobileOpenBoard": "View all objectives",
 } as const;
 
@@ -649,6 +649,6 @@ export const workspaceKo: Record<keyof typeof workspaceEn, string> = {
   "commandBoard.toast.openChat": "사령관 대화 보기 →",
   "commandBoard.error.emptyPrompt": "보낼 지시 내용을 입력해 주세요.",
   "commandBoard.error.sendFailed": "지시를 보내지 못했어요 ({code}).",
-  "commandBoard.mobileEntrySummary": "시작 전 {fresh} · 진행 {active} · 검토 {review} · 완료 {done}",
+  "commandBoard.mobileAllObjectives": "전체 목표",
   "commandBoard.mobileOpenBoard": "목표 전체 보기",
 };

@@ -188,6 +188,27 @@
   font-size: var(--m-fs-caption);
   font-weight: var(--weight-medium);
 }
+/* 명부 위 여백을 터치 영역으로 쓰되 첫 행과 겹치지 않는다. */
+:root[data-view-mode="mobile"] .mobile-home-roster-head:has(.mobile-home-all-objectives) {
+  margin-top: -8px;
+  padding-block: 0;
+}
+:root[data-view-mode="mobile"] .mobile-home-all-objectives {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-height: 44px;
+  margin-right: -8px;
+  padding: 0 8px;
+  color: var(--m-link-ink);
+  font: inherit;
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+}
 :root[data-view-mode="mobile"] .mobile-home-commodore {
   display: flex;
   flex-direction: column;
