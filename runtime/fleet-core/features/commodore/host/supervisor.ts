@@ -1664,11 +1664,6 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           return;
         }
         if (outcome.outcome === "error") {
-          if (code === "codex_selection_changed") {
-            // 사령관 상주 세션에서 Codex 선택이 바뀌었다 — 세션을 강제 교체하거나 구 계정으로 이어 보내지 않고 명시 거절로 멈춘다.
-            settleCliFailure(runner, code, outcome.detail, messages.map((message) => message.seq));
-            return;
-          }
           // 막힌 메시지 격리 — 다시 보내도 성공할 수 없는 입력 오류이거나, 새 세션에서도 같은 배치가 실패했다.
           const lead = messages[0];
           const repeatedOnFallback = lead !== undefined && failureFallback && runner.failedBatch === lead.seq && BATCH_POISON_FAILURES.has(code);

@@ -1030,7 +1030,7 @@ class AgentChatSession {
   private readonly idleClosingSessions = new WeakSet<RuntimeSession>();
   /** 유휴 회수 닫기가 착지할 때까지의 비행. 새 ensureSession·dispose는 이것이 끝난 뒤 진행한다. */
   private childCloseFlight: Promise<void> | null = null;
-  /** 라이브 Claude 자식별 호스트 발급 Codex 슬롯(자식 수명 내내 단일 선택만 고정). */
+  /** 라이브 Claude 자식별 호스트 발급 Codex 슬롯. */
   private readonly sessionSlots = new WeakMap<RuntimeSession, CodexExecutionSlot>();
   /** 현재 열린 턴에 고정된 Codex 선택(자식 종료 뒤에도 closeTurn에서 실패 복구용으로 보존). */
   private activeTurnCodexSelection: CodexPinnedSelection | null = null;
@@ -1043,10 +1043,6 @@ class AgentChatSession {
     readonly text: string;
     readonly selection: CodexPinnedSelection;
   } | null = null;
-  /** 유휴 중 백그라운드 작업이 끝나 자식이 결과를 보고하려 스스로 깨어날 수 있는 1회 창. */
-  private pendingBackgroundWake = false;
-  /** 선택 변경으로 자식을 교체하기 전 진행 중인 백그라운드 작업 종료를 기다리는 대기자. */
-  private readonly backgroundJobWaiters = new Set<() => void>();
   /** 이 세션 인스턴스의 라이브 Claude 자식에서 실제로 관측한 최신 세션 id. */
   private observedClaudeSessionId: string | null = null;
   /** `/clear`로 문맥이 비워진 뒤 아직 새 Claude 전사록이 확인되지 않은 상태. 이전 좌표로 되돌아가지 않게 막는다. */
@@ -1140,87 +1136,6 @@ class AgentChatSession {
     if (!this.seed.codexTurns || runtimeOfModel(this.coordinates.model) !== "claude") return false;
     const override = process.env[AI_GATEWAY_MODEL_ENV]?.trim();
     return findGatewayModel(override || this.coordinates.model)?.provider === "codex";
-  }
-
-  private syncCodexSlotState(slot: CodexExecutionSlot | undefined = this.activeSlot()): void {
-    if (!slot) return;
-    slot.setBackgroundTasksActive(this.liveJobs.size > 0);
-    slot.setImplicitWakeAllowed(
-      this.hostedDispatches.size > 0
-        || this.liveJobs.size > 0
-        || this.pendingBackgroundWake
-        || this.turnScheduledWake,
-    );
-  }
-
-  private notifyBackgroundJobWaiters(): void {
-    for (const wake of [...this.backgroundJobWaiters]) wake();
-  }
-
-  /**
-   * 선택 변경으로 기존 자식을 교체하기 전, 진행 중인 백그라운드 작업이 끝날 때까지 기다린다.
-   * 중지(`stopTurn`)·세션 퇴역·`dispose`가 일어나면 즉시 대기를 푼다.
-   */
-  private async awaitBackgroundJobsBeforeRotate(session: RuntimeSession, stopped: () => boolean): Promise<void> {
-    if (this.liveJobs.size === 0 || stopped() || this.disposed || this.session !== session) return;
-    await new Promise<void>((resolve) => {
-      const check = () => {
-        if (this.liveJobs.size === 0 || stopped() || this.disposed || this.session !== session) {
-          this.backgroundJobWaiters.delete(check);
-          resolve();
-        }
-      };
-      this.backgroundJobWaiters.add(check);
-      check();
-    });
-  }
-
-  /**
-   * 다음 논리 턴의 Codex 선택이 기존 자식의 불변 슬롯 선택과 다를 때,
-   * 진행 중인 백그라운드 작업 종료를 기다린 뒤 구 슬롯을 폐기하고 구 자식을 닫아
-   * 새 슬롯의 새 자식으로 동일 전사록을 resume하게 준비한다.
-   */
-  private async rotateChildForCodexSelection(
-    session: RuntimeSession,
-    stopped: () => boolean,
-    options: { readonly waitTurnClose: boolean },
-  ): Promise<void> {
-    while (this.liveJobs.size > 0 || (options.waitTurnClose && (this.turnOpen || this.settlingStoppedTurn))) {
-      if (stopped() || this.disposed || this.session !== session) return;
-      if (options.waitTurnClose && (this.turnOpen || this.settlingStoppedTurn)) {
-        await this.awaitTurnClose();
-      } else {
-        await this.awaitBackgroundJobsBeforeRotate(session, stopped);
-      }
-    }
-    if (stopped() || this.disposed || this.session !== session) return;
-    this.revokeSessionSlot(session);
-    this.clearIdleTimer();
-    const reader = this.readerDone;
-    this.idleClosingSessions.add(session);
-    this.retiredSessions.add(session);
-    if (this.session === session) {
-      this.session = null;
-      this.readerDone = null;
-    }
-    this.pendingBackgroundWake = false;
-    const flight = Promise.resolve().then(async () => {
-      try {
-        await session.close().catch(() => undefined);
-        if (reader) await reader.catch(() => undefined);
-        if (this.syncFlight) await this.syncFlight.catch(() => undefined);
-        await this.syncProviderSession().catch(() => undefined);
-        if (this.fleetMcpFlight) await this.fleetMcpFlight.catch(() => undefined);
-        this.fleetMcpServers = null;
-        this.seed.releaseFleetMcpServers?.();
-        if (this.claudeSessionFlight) await this.claudeSessionFlight.catch(() => undefined);
-        this.claudeSession = null;
-      } finally {
-        if (this.childCloseFlight === flight) this.childCloseFlight = null;
-      }
-    });
-    this.childCloseFlight = flight;
-    await flight;
   }
 
   /**
@@ -1658,13 +1573,11 @@ class AgentChatSession {
       ...(by ? { by } : {}),
       ...(onSettled ? { onSettled } : {}),
     });
-    this.syncCodexSlotState();
     this.queuedDispatches.set(id, { text, display, ...displayFormat(presentation), attachments, ...(by ? { by } : {}) });
     this.pushQueue();
     // 건네지 못했으면 건넨 척하지 않는다. 칩을 걷고 거짓을 남기지 않은 채 실패를 말한다.
     const reject = (): void => {
       if (!this.hostedDispatches.delete(messageId)) return;
-      this.syncCodexSlotState();
       this.queuedDispatches.delete(id);
       this.pushQueue();
       onSettled?.("failed");
@@ -1706,7 +1619,6 @@ class AgentChatSession {
       }
       // 결말은 도는 턴의 것이다 — 이 말만의 `turn-end`는 오지 않으므로 여기서 정산한다.
       hosted.onSettled?.("succeeded");
-      this.syncCodexSlotState();
       this.refreshIdleTimer();
       return;
     }
@@ -1715,7 +1627,6 @@ class AgentChatSession {
       this.queuedDispatches.delete(hosted.queueId);
       this.pushQueue();
       hosted.onSettled?.("interrupted");
-      this.syncCodexSlotState();
       this.refreshIdleTimer();
     }
   }
@@ -1985,7 +1896,6 @@ class AgentChatSession {
     this.lastFailedTurnCodex = null;
     this.armedRecoveryRetry = null;
     this.activeTurnCodexSelection = null;
-    this.notifyBackgroundJobWaiters();
     // 자식에게 중단을 알린다. 응답을 기다리지 않는 이유는 이 자리가 HTTP 요청 경계이기 때문이고,
     // 실패해도 아래에서 턴은 이미 닫힌 것으로 그린다 — 그 뒤 도착하는 result는 닫힌 턴에 붙지
     // 않는다(turnOpen이 false다).
@@ -2132,8 +2042,6 @@ class AgentChatSession {
     this.lastFailedTurnCodex = null;
     this.armedRecoveryRetry = null;
     this.activeTurnCodexSelection = null;
-    this.pendingBackgroundWake = false;
-    this.notifyBackgroundJobWaiters();
     const session = this.session;
     this.session = null;
     if (session) {
@@ -2882,7 +2790,7 @@ class AgentChatSession {
    * 턴이 아니라 세션이 실행 정책을 소유한다 — 모델·강도·doctrine·도구 좌표·cwd는 자식이 사는
    * 동안 바뀌지 않고, 바뀌어야 한다면 그것은 이 세션을 접고 새로 여는 사건이다.
    */
-  private async ensureSession(initialCodexSelection?: CodexPinnedSelection): Promise<RuntimeSession> {
+  private async ensureSession(): Promise<RuntimeSession> {
     this.clearIdleTimer();
     if (this.childCloseFlight) await this.childCloseFlight;
     if (this.disposed) throw new Error("chat session disposed");
@@ -2904,10 +2812,7 @@ class AgentChatSession {
             });
           const policy = await this.resolveClaudeOpenPolicy(basePolicy);
           const codexSlot = this.seed.codexTurns && runtimeOfModel(this.coordinates.model) === "claude"
-            ? this.seed.codexTurns.issueSlot({
-                allowImplicitTurn: true,
-                ...(initialCodexSelection ? { selection: initialCodexSelection } : {}),
-              })
+            ? this.seed.codexTurns.issueSlot()
             : undefined;
           let session: RuntimeSession;
           try {
@@ -2959,10 +2864,7 @@ class AgentChatSession {
             throw new Error("chat session disposed");
           }
           this.session = session;
-          if (codexSlot) {
-            this.sessionSlots.set(session, codexSlot);
-            this.syncCodexSlotState(codexSlot);
-          }
+          if (codexSlot) this.sessionSlots.set(session, codexSlot);
           this.pendingText = "";
           this.readerDone = this.readSession(session);
           this.primeCatalog(session);
@@ -3344,7 +3246,6 @@ class AgentChatSession {
     const recipients = new Map<string, string>();
     if (this.pendingWakeCalls.delete(callId) && !isError && this.turnOpen) {
       this.turnScheduledWake = true;
-      this.syncCodexSlotState();
     }
     if (this.seed.resolveSessionMessageRecipient === undefined && this.seed.onSessionMessageSent === undefined) return recipients;
     if (this.pendingSentMessages.size === 0) return recipients;
@@ -3553,30 +3454,18 @@ class AgentChatSession {
       // 다음 목록이 지금 일하고 있는 에이전트를 상주 항목으로 오인해 축에서 지운다.
       this.settledJobs.delete(event.id);
     } else if (event.kind === "job-end") {
-      const removed = this.liveJobs.delete(event.id);
+      this.liveJobs.delete(event.id);
       this.settledJobs.add(event.id);
-      if (removed && !this.turnOpen) this.pendingBackgroundWake = true;
     } else if (event.kind === "jobs") {
-      const previous = new Set(this.liveJobs);
       this.liveJobs.clear();
       for (const id of event.ids) {
         if (!this.settledJobs.has(id)) this.liveJobs.add(id);
-      }
-      if (!this.turnOpen) {
-        for (const id of previous) {
-          if (!this.liveJobs.has(id)) {
-            this.pendingBackgroundWake = true;
-            break;
-          }
-        }
       }
       const listed = new Set(event.ids);
       for (const id of [...this.settledJobs]) {
         if (!listed.has(id)) this.settledJobs.delete(id);
       }
     } else return;
-    this.syncCodexSlotState();
-    if (this.liveJobs.size === 0) this.notifyBackgroundJobWaiters();
     this.syncBackgroundPending();
     this.refreshIdleTimer();
   }
@@ -3628,17 +3517,7 @@ class AgentChatSession {
     this.turnReachedChild = source !== "dispatch";
     this.turnSentTo = [];
     this.turnScheduledWake = false;
-    this.pendingBackgroundWake = false;
     this.pendingWakeCalls.clear();
-    if (source !== "dispatch") {
-      const slot = this.activeSlot();
-      if (slot && this.isCodexTurnModel()) {
-        void slot.beginTurn({ ifAbsent: true }).then((selection) => {
-          if (selection && this.turnOpen && this.activeSlot() === slot) this.activeTurnCodexSelection = selection;
-        });
-      }
-    }
-    this.syncCodexSlotState();
     // 이 턴을 연 지시 — 지난 턴의 끝 뒤에 선 마지막 dispatch 다. 없으면 자식이 스스로 연 턴이다.
     const opener = this.journal.findLast(({ event }) => event.kind === "dispatch" || event.kind === "turn-end")?.event;
     this.turnByPerson = source !== "child" && opener?.kind === "dispatch" && opener.by === undefined;
@@ -3679,7 +3558,6 @@ class AgentChatSession {
       this.lastFailedTurnCodex = null;
       this.armedRecoveryRetry = null;
     }
-    this.syncCodexSlotState(activeSlot);
     // 세션 간 메시지를 관측하는 세션만 보고를 싣는다 — 관측하지 않으면 빈 sentTo 는 "보내지 않았다"가 아니라 "모른다"다.
     const answer = end.ok !== false && end.stopped !== true ? this.turnRawAnswer ?? end.answer : undefined;
     this.turnRawAnswer = undefined;
@@ -3792,7 +3670,6 @@ class AgentChatSession {
     if (retiredSelection !== null && this.activeTurnCodexSelection === null) {
       this.activeTurnCodexSelection = retiredSelection;
     }
-    this.pendingBackgroundWake = false;
     if (this.session === session) {
       this.clearIdleTimer();
       this.session = null;
@@ -3820,7 +3697,6 @@ class AgentChatSession {
     for (const id of [...this.liveJobs]) this.push({ kind: "job-end", id, status: "stopped" });
     this.liveJobs.clear();
     this.settledJobs.clear();
-    this.notifyBackgroundJobWaiters();
     // 원장이 비었으니 축도 비어야 한다. 여기서 걷지 않으면 자식과 함께 사라진 작업이 TTL이
     // 만료될 때까지 이 Objective을 백그라운드로 세워 둔다.
     this.syncBackgroundPending();
@@ -3858,19 +3734,6 @@ class AgentChatSession {
     await this.awaitTurnClose();
     // 기다리는 동안 세션이 접혔거나 중지가 눌렸다면 이 턴은 시작하지 않는다.
     if (this.disposed || stopped()) return;
-    // Codex 턴이면 턴을 열기 전에 선택을 스냅숏하고, 기존 자식의 슬롯과 선택이 다르면
-    // 진행 중인 이전 작업 종료 뒤 구 슬롯을 폐기·교체한다. Codex와 무관한 턴·자식은 건드리지 않는다.
-    let nextCodexSelection: CodexPinnedSelection | undefined;
-    if (this.isCodexTurnModel()) {
-      nextCodexSelection = codexTurnCarry ?? await this.seed.codexTurns!.snapshotSelection();
-      if (this.disposed || stopped()) return;
-      const existingSession = this.session;
-      const existingSlot = existingSession ? this.sessionSlots.get(existingSession) : undefined;
-      if (existingSession && existingSlot && !existingSlot.matchesSelection(nextCodexSelection)) {
-        await this.rotateChildForCodexSelection(existingSession, stopped, { waitTurnClose: true });
-        if (this.disposed || stopped()) return;
-      }
-    }
     // 정비 명령은 말풍선도 턴도 세우지 않는다 — 자기 줄 하나가 지시와 진행과 결말을 함께 진다.
     const lane = readChatCommandLaneName(text);
     if (lane === null) {
@@ -3901,7 +3764,7 @@ class AgentChatSession {
       return;
     }
     try {
-      let session = await this.ensureSession(nextCodexSelection);
+      const session = await this.ensureSession();
       // 세션을 여는 동안 중지가 눌렸다면 이 턴은 이미 아무도 기다리지 않는다. 자식은 그대로 두고
       // 턴만 접는다 — 세션은 다음 메시지의 것이다.
       if (stopped()) {
@@ -3931,41 +3794,16 @@ class AgentChatSession {
         this.closeTurn(stopped() ? { stopped: true } : { ok: false });
         return;
       }
-      let slot = this.sessionSlots.get(session);
+      const slot = this.sessionSlots.get(session);
       if (slot && this.isCodexTurnModel()) {
-        if (nextCodexSelection === undefined) {
-          nextCodexSelection = codexTurnCarry ?? await this.seed.codexTurns!.snapshotSelection();
-          if (this.session !== session || stopped()) {
-            this.endCommandLane({ ok: false });
-            this.closeTurn(stopped() ? { stopped: true } : { ok: false });
-            return;
-          }
+        const bound = await slot.beginTurn(codexTurnCarry ? { selection: codexTurnCarry } : undefined);
+        if (!bound || this.session !== session || stopped()) {
+          slot.endTurn({ draining: false });
+          this.endCommandLane({ ok: false });
+          this.closeTurn(stopped() ? { stopped: true } : { ok: false });
+          return;
         }
-        if (!slot.matchesSelection(nextCodexSelection)) {
-          await this.rotateChildForCodexSelection(session, stopped, { waitTurnClose: false });
-          if (stopped() || this.disposed) {
-            this.endCommandLane({ ok: false });
-            this.closeTurn({ stopped: true });
-            return;
-          }
-          session = await this.ensureSession(nextCodexSelection);
-          if (this.session !== session || stopped()) {
-            this.endCommandLane({ ok: false });
-            this.closeTurn(stopped() ? { stopped: true } : { ok: false });
-            return;
-          }
-          slot = this.sessionSlots.get(session);
-        }
-        if (slot) {
-          const bound = await slot.beginTurn({ selection: nextCodexSelection });
-          if (!bound || this.session !== session || stopped()) {
-            slot.endTurn({ draining: false });
-            this.endCommandLane({ ok: false });
-            this.closeTurn(stopped() ? { stopped: true } : { ok: false });
-            return;
-          }
-          this.activeTurnCodexSelection = bound;
-        }
+        this.activeTurnCodexSelection = bound;
       }
       if (lane === null) this.requestContextSnapshot(session, "start");
       await session.send({ id: randomUUID(), content: tagChatOrigin(text, by, presentation.display, presentation.format) });
@@ -4005,7 +3843,6 @@ class AgentChatSession {
     this.activeTurnCodexSelection = null;
     this.lastFailedTurnCodex = null;
     this.armedRecoveryRetry = null;
-    this.syncCodexSlotState();
     this.push({
       kind: "command-end",
       ok: end.ok,

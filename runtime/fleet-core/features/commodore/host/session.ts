@@ -714,7 +714,6 @@ function failureCode(message: string): string {
   if (/\b5\d\d\b|internal server error|bad gateway|service unavailable|server_error/iu.test(text)) return "upstream_error";
   if (/ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|network error|fetch failed|socket hang|timeout|connection error/iu.test(text)) return "network";
   if (/\b400\b|invalid[ _-]?request|malformed|message required|base64 image blocks/iu.test(text)) return "invalid_request";
-  if (/codex account selection changed/iu.test(text)) return "codex_selection_changed";
   // 로그인이 없다 — 자식은 끝나지 않고 `Not logged in · Please run /login` 결과를 낸다(2.1.329 실측). cli_exited·turn_failed와
   // 구별해야 화면이 로그인 동선을 말하고 같은 원인으로 자동 재시도하지 않는다.
   if (/not logged in|authentication[_ ]failed|please run \/login|no codex sign-in|no codex account is selected|codex account pinned to this turn is no longer available/iu.test(text)) return "agent_signed_out";

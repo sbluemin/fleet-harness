@@ -1719,7 +1719,7 @@ describe("Codex logical-turn account pinning", () => {
     };
   };
 
-  it("enforces trusted slots, pins unselected/active accounts across switches, refresh, reconnect, 429, cancel, and idle compaction", async () => {
+  it("enforces trusted slots, pins active turns across switches/refresh/reconnect/429/cancel, and transitions A->B on the same slot", async () => {
     const store = makeAccountStore();
     const binder = createCodexTurnBinder({ readSelectedPin: store.readSelectedPin, readSubscription: store.readSubscription });
     const calls: Array<{ auth: string | null; accountId: string | null; sessionId: string | null; body: Record<string, unknown> }> = [];
@@ -1735,11 +1735,12 @@ describe("Codex logical-turn account pinning", () => {
       readProviderStatuses: () => ({ codex: "signed_out" }),
       fetch: fetchMock,
     });
-    const send = async (headers: Readonly<Record<string, string | readonly string[]>>, messages?: ReadonlyArray<Record<string, unknown>>) => {
+    const send = async (headers: Readonly<Record<string, string | readonly string[]>>) => {
       const res = response();
-      await router.handle(ctx({ res, token: ANTHROPIC_CRED, headers, ...(messages ? { messages } : {}) }));
+      await router.handle(ctx({ res, token: ANTHROPIC_CRED, headers }));
       return res;
     };
+    const slot = binder.issueSlot();
     try {
       // Forged / raw-id / duplicate slot headers fail closed with no global fallback.
       for (const bad of ["forged-slot-0123456789abcdef0123456789", "primary", ["a-0123456789abcdef0123456789abcd", "b-0123456789abcdef0123456789abcd"]] as const) {
@@ -1749,81 +1750,70 @@ describe("Codex logical-turn account pinning", () => {
       }
       expect(calls).toHaveLength(0);
 
-      // Unselected at start stays refused even after selecting primary mid-turn, and slot refuses reuse for primary.
+      // Unselected at turn start stays refused even after selecting primary mid-turn; next turn on the same slot uses primary.
       store.select(null);
-      const unselectedSlot = binder.issueSlot({ allowImplicitTurn: false });
-      expect(await unselectedSlot.beginTurn()).toEqual({ kind: "unselected" });
+      expect(await slot.beginTurn()).toEqual({ kind: "unselected" });
       store.select("primary");
-      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: unselectedSlot.token })).status).toBe(403);
-      unselectedSlot.endTurn();
-      expect(await unselectedSlot.beginTurn()).toBeNull();
-      unselectedSlot.revoke();
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(403);
+      slot.endTurn();
 
-      // Concurrent primary + secondary turns stay pinned across switch and normal refresh.
-      const primarySlot = binder.issueSlot({ allowImplicitTurn: false });
-      expect(await primarySlot.beginTurn()).toEqual({ kind: "pinned", pin: { id: "primary", connectionKey: "conn-p-1" } });
+      // Turn A pinned to primary survives mid-turn switch to secondary, allows normal refresh, and preserves cache identity.
+      expect(await slot.beginTurn()).toEqual({ kind: "pinned", pin: { id: "primary", connectionKey: "conn-p-1" } });
       store.select("secondary");
-      const secondarySlot = binder.issueSlot({ allowImplicitTurn: false });
-      expect(await secondarySlot.beginTurn()).toEqual({ kind: "pinned", pin: { id: "secondary", connectionKey: "conn-s-1" } });
-
-      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: primarySlot.token })).status).toBe(200);
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(200);
       store.refresh("primary", "tok-p-2");
-      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: primarySlot.token })).status).toBe(200);
-      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: secondarySlot.token })).status).toBe(200);
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(200);
       expect(calls.map((c) => [c.auth, c.accountId])).toEqual([
         ["Bearer tok-p-1", "acct-synth-p"],
         ["Bearer tok-p-2", "acct-synth-p"],
-        ["Bearer tok-s-1", "acct-synth-s"],
       ]);
       expect(calls[1]!.sessionId).toBe(calls[0]!.sessionId);
       expect(calls[1]!.body.prompt_cache_key).toBe(calls[0]!.body.prompt_cache_key);
-      expect(calls[2]!.sessionId).not.toBe(calls[0]!.sessionId);
-      expect(calls[2]!.body.prompt_cache_key).not.toBe(calls[0]!.body.prompt_cache_key);
 
       // 429 exhaustion passes through on primary without substituting secondary.
       overrideFetch = async () => new Response(JSON.stringify({ error: { type: "rate_limit_error", message: "quota reached" } }), { status: 429 });
-      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: primarySlot.token })).status).toBe(429);
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(429);
       expect(calls.at(-1)!.accountId).toBe("acct-synth-p");
 
-      // Disconnect & same-#1 reconnect with new connectionKey refuses old turn; never uses new credential.
+      // Disconnect & same-#1 reconnect with new connectionKey refuses active turn; never uses new credential.
       store.disconnect("primary");
-      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: primarySlot.token })).status).toBe(403);
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(403);
       store.reconnect("primary", "conn-p-2", "tok-p-reconnected");
-      const reconnected = await send({ [FLEET_EXECUTION_SLOT_HEADER]: primarySlot.token });
+      const reconnected = await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token });
       expect(reconnected.status).toBe(403);
       expect(reconnected.headers["x-should-retry"]).toBe("false");
       expect(calls.some((c) => c.auth === "Bearer tok-p-reconnected")).toBe(false);
+      slot.endTurn();
 
-      // Cancel aborts in-flight fetch and responds 403 non-retryable; idle slot refuses compaction.
+      // Turn B on the same slot transitions cleanly to secondary with distinct cache identity,
+      // and cancel aborts in-flight calls and blocks delayed retries while draining.
+      expect(await slot.beginTurn()).toEqual({ kind: "pinned", pin: { id: "secondary", connectionKey: "conn-s-1" } });
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(200);
+      expect(calls.at(-1)!.accountId).toBe("acct-synth-s");
+      expect(calls.at(-1)!.sessionId).not.toBe(calls[0]!.sessionId);
+      expect(calls.at(-1)!.body.prompt_cache_key).not.toBe(calls[0]!.body.prompt_cache_key);
+
       const aborted = new Promise<void>((resolve) => {
         overrideFetch = async (init) => new Promise<Response>((_r, reject) => {
           init?.signal?.addEventListener("abort", () => { resolve(); reject(init.signal?.reason ?? new Error("aborted")); }, { once: true });
         });
       });
-      const inFlight = send({ [FLEET_EXECUTION_SLOT_HEADER]: secondarySlot.token });
-      await vi.waitFor(() => expect(calls.at(-1)?.accountId).toBe("acct-synth-s"));
-      secondarySlot.cancelTurn({ draining: true });
+      const inFlight = send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token });
+      await vi.waitFor(() => expect(calls).toHaveLength(5));
+      slot.cancelTurn({ draining: true });
       await aborted;
       const cancelled = await inFlight;
       expect(cancelled.status).toBe(403);
       expect(cancelled.headers["x-should-retry"]).toBe("false");
-
-      const idleSlot = binder.issueSlot({ allowImplicitTurn: true });
-      const idleCompact = await send({ [FLEET_EXECUTION_SLOT_HEADER]: idleSlot.token }, [
-        { role: "user", content: `${CLAUDE_COMPACT_PROMPT_MARKER}\n\nYour task is to create a detailed summary of the conversation so far.\n\nREMINDER: Do NOT call any tools.` },
-      ]);
-      expect(idleCompact.status).toBe(403);
-      expect(idleCompact.headers["x-should-retry"]).toBe("false");
-      idleSlot.revoke();
-      primarySlot.revoke();
-      secondarySlot.revoke();
+      expect((await send({ [FLEET_EXECUTION_SLOT_HEADER]: slot.token })).status).toBe(403);
+      slot.revoke();
     } finally {
       router.dispose();
       binder.dispose();
     }
   });
 
-  it("isolates compaction checkpoints and reasoning replay by opaque account hash while preserving bare adapter origin", async () => {
+  it("isolates compaction checkpoints and reasoning replay across same-slot A->B switches while preserving bare adapter origin", async () => {
     const store = makeAccountStore();
     const binder = createCodexTurnBinder({ readSelectedPin: store.readSelectedPin, readSubscription: store.readSubscription });
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-turn-compact-"));
@@ -1846,14 +1836,10 @@ describe("Codex logical-turn account pinning", () => {
         return textTurn("ok");
       }),
     });
-    const slotP = binder.issueSlot({ allowImplicitTurn: false });
-    await slotP.beginTurn();
-    store.select("secondary");
-    const slotS = binder.issueSlot({ allowImplicitTurn: false });
-    await slotS.beginTurn();
-    const run = async (slotToken: string, messages: ReadonlyArray<Record<string, unknown>>, thinking?: Record<string, unknown>) => {
+    const slot = binder.issueSlot();
+    const run = async (messages: ReadonlyArray<Record<string, unknown>>, thinking?: Record<string, unknown>) => {
       const res = response();
-      await router.handle(ctx({ res, token: ANTHROPIC_CRED, headers: { [FLEET_EXECUTION_SLOT_HEADER]: slotToken }, messages, ...(thinking ? { thinking } : {}) }));
+      await router.handle(ctx({ res, token: ANTHROPIC_CRED, headers: { [FLEET_EXECUTION_SLOT_HEADER]: slot.token }, messages, ...(thinking ? { thinking } : {}) }));
       return res;
     };
     try {
@@ -1861,23 +1847,22 @@ describe("Codex logical-turn account pinning", () => {
       expect(scopeHash).toMatch(/^[a-f0-9]{64}$/);
       expect(scopeHash).not.toMatch(/acct-synth-p|conn-p-1|primary/);
 
-      const firstP = await run(slotP.token, [{ role: "user", content: "hi" }], { type: "enabled", budget_tokens: 1024 });
+      await slot.beginTurn();
+      const firstP = await run([{ role: "user", content: "hi" }], { type: "enabled", budget_tokens: 1024 });
       const sig = /"signature":"([^"]+)"/.exec(firstP.body)?.[1];
       expect(decodeReasoningSignature(sig)?.origin).toMatch(/^codex-[a-f0-9]{16}$/);
-      expect(sig).not.toMatch(new RegExp(`acct-synth-p|conn-p-1|${slotP.token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      expect(sig).not.toMatch(new RegExp(`acct-synth-p|conn-p-1|${slot.token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
 
       const replayMsgs = [
         { role: "user", content: "hi" },
         { role: "assistant", content: [{ type: "thinking", thinking: "t", signature: sig }, { type: "text", text: "p1" }] },
         { role: "user", content: "next" },
       ];
-      await run(slotP.token, replayMsgs);
+      await run(replayMsgs);
       expect(inputs.at(-1)).toContain("enc-primary");
-      await run(slotS.token, replayMsgs);
-      expect(inputs.at(-1)).not.toContain("enc-primary");
 
       mode = "compact";
-      const compactRes = await run(slotP.token, [
+      const compactRes = await run([
         { role: "user", content: "hello" },
         { role: "assistant", content: "noted" },
         { role: "user", content: `${CLAUDE_COMPACT_PROMPT_MARKER}\n\nYour task is to create a detailed summary of the conversation so far.\n\nREMINDER: Do NOT call any tools.` },
@@ -1888,9 +1873,16 @@ describe("Codex logical-turn account pinning", () => {
         { type: "text", text: `${CLAUDE_COMPACT_CONTINUATION_MARKER}\n\nSummary:\np-sum\n\n${marker}` },
         { type: "text", text: "Continue" },
       ] }];
-      await run(slotP.token, continuedMsgs);
+      await run(continuedMsgs);
       expect(inputs.at(-1)).toContain("compact-primary");
-      await run(slotS.token, continuedMsgs);
+      slot.endTurn();
+
+      // Switch to secondary on the SAME slot: primary's encrypted reasoning and compaction checkpoint are dropped.
+      store.select("secondary");
+      await slot.beginTurn();
+      await run(replayMsgs);
+      expect(inputs.at(-1)).not.toContain("enc-primary");
+      await run(continuedMsgs);
       expect(inputs.at(-1)).not.toContain("compact-primary");
 
       // Bare CodexResponsesAdapter preserves legacy "codex" reasoning origin.
@@ -1910,8 +1902,7 @@ describe("Codex logical-turn account pinning", () => {
       } as never, { apiKey: "k", model: "gpt-6.2-sol" });
       expect(bareInputs[0]).toContain("legacy-blob");
     } finally {
-      slotP.revoke();
-      slotS.revoke();
+      slot.revoke();
       router.dispose();
       binder.dispose();
       fs.rmSync(dir, { recursive: true, force: true });

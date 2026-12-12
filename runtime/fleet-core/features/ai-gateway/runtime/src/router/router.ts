@@ -418,15 +418,9 @@ export function createAiGatewayRouter(deps: AiGatewayRouteDeps): AiGatewayRouter
         const rawSlotHeader = req.headers[FLEET_EXECUTION_SLOT_HEADER];
         const slotHeaderPresent = rawSlotHeader !== undefined;
         const slotToken = readExecutionSlotHeader(rawSlotHeader);
-        const rawSubagent = compaction?.childIdentity(req.headers) ?? req.headers["x-claude-code-agent-id"];
-        const subagentCandidate = Array.isArray(rawSubagent) ? rawSubagent[0] : rawSubagent;
-        const subagentId = typeof subagentCandidate === "string" && subagentCandidate.trim().length > 0
-          ? subagentCandidate.trim()
-          : undefined;
         const resolved = await deps.resolveCodexAuth({
           slotHeaderPresent,
           ...(slotToken ? { slotToken } : {}),
-          ...(subagentId ? { subagentId } : {}),
         });
         if (resolved.status !== "ok") {
           refuseProviderSignIn(resolved.message);

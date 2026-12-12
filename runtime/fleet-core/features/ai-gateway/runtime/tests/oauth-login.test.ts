@@ -99,6 +99,15 @@ describe("Fleet-owned subscription sign-in", () => {
       await expect(joined).resolves.toEqual({ accessToken: "access-fast", accountId: "acct-1" });
       expect(await authService.getEntry(CODEX_AUTH_PROVIDER_ID)).toMatchObject({ key: "access-fast", refreshToken: "refresh-fast", accountId: "acct-1" });
       expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+      // 구버전이 기본 항목만 교체해도 이전 연결의 메타로 갱신을 막거나 이전 핀을 재사용하지 않는다.
+      const prior = await inferenceSide.readSelectedPin();
+      await authService.setEntry(CODEX_AUTH_PROVIDER_ID, {
+        key: "expired", type: "oauth", refreshToken: "legacy", accessExpiresAt: now - 1, accountId: "acct-2", version: 1,
+      });
+      await expect(inferenceSide.readSubscription(prior!)).resolves.toBeNull();
+      fetchImpl.mockResolvedValueOnce(Response.json({ access_token: "replacement", refresh_token: "rotated", expires_in: 3600 }));
+      await expect(inferenceSide.readSubscription()).resolves.toEqual({ accessToken: "replacement", accountId: "acct-2" });
     } finally {
       quotaSide.dispose();
       inferenceSide.dispose();

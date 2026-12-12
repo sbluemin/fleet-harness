@@ -413,9 +413,9 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
   const slotGenerations = new Map<string, number>();
   const slotControllers = new Map<string, AbortController>();
   const inFlight = new Map<string, Promise<ReadSlotResult>>();
-  const rejected = new Set<string>();
+  const refreshFailures = new Map<string, number>();
   const cliRejected = new Set<string>();
-  const backoff = new Map<string, number>();
+  const refreshKey = (slot: ResolvedSlot, token: string) => `${slot.id}\0${slot.connectionKey}\0${hashRefreshToken(token)}`;
 
   const slotGen = (id: string) => slotGenerations.get(id) ?? 0;
   const slotController = (id: string) => {
@@ -428,6 +428,7 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
     slotControllers.get(id)?.abort();
     slotControllers.set(id, new AbortController());
     for (const key of inFlight.keys()) if (key.startsWith(`${id}\0`)) inFlight.delete(key);
+    for (const key of refreshFailures.keys()) if (key.startsWith(`${id}\0`)) refreshFailures.delete(key);
   };
   const advanceRevision = () => { revision = Math.max(revision + 1, Math.trunc(now())); lastObservedFingerprint = undefined; };
   const notifyChanged = () => { try { deps.onAccountsChanged?.(); } catch { /* ignore */ } };
@@ -526,7 +527,7 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
   }
 
   function refreshOnce(slot: ResolvedSlot, entry: RefreshableEntry, capturedEpoch: number): Promise<ReadSlotResult> {
-    const flightKey = `${slot.id}\0${slot.connectionKey}\0${entry.refreshToken}`;
+    const flightKey = refreshKey(slot, entry.refreshToken);
     const pending = inFlight.get(flightKey);
     if (pending) return pending;
     const gen = slotGen(slot.id);
@@ -534,7 +535,7 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
     const task = (async (): Promise<ReadSlotResult> => {
       let outcome: RefreshOutcome;
       try { outcome = await refreshTokens(entry, signal); } catch {
-        if (gen === slotGen(slot.id)) backoff.set(entry.refreshToken, now() + REFRESH_FAILURE_BACKOFF_MS);
+        if (gen === slotGen(slot.id)) refreshFailures.set(flightKey, now() + REFRESH_FAILURE_BACKOFF_MS);
         return await movedOn(slot, entry.refreshToken) ?? { status: "unavailable" };
       }
       if (disposed || gen !== slotGen(slot.id) || signal.aborted) {
@@ -542,23 +543,31 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
         return cur.status === "ok" && cur.slot.connectionKey !== slot.connectionKey ? { status: "signed_out" } : cur;
       }
       if (outcome.status === "rejected") {
-        rejected.add(entry.refreshToken);
+        refreshFailures.set(flightKey, Infinity);
         return await movedOn(slot, entry.refreshToken) ?? { status: "expired" };
       }
       const { grant } = outcome;
       const claims = extractCodexClaims({ accessToken: grant.accessToken, ...(grant.idToken ? { idToken: grant.idToken } : {}), accountId: entry.accountId });
+      if ((slot.person?.userId && claims.person?.userId && slot.person.userId !== claims.person.userId)
+        || (slot.person?.sub && claims.person?.sub && slot.person.sub !== claims.person.sub)) {
+        refreshFailures.set(flightKey, Infinity);
+        return await movedOn(slot, entry.refreshToken) ?? { status: "expired" };
+      }
       let displayChanged = false;
       try {
-        await transactAuth(deps.authService, (doc) => {
+        const written = await transactAuth(deps.authService, (doc) => {
           const stored = parseStoredAccounts(ownEntry(doc, CODEX_ACCOUNTS_STORE_ID));
           const nextRefresh = grant.refreshToken;
           if (slot.id === CODEX_PRIMARY_ACCOUNT_ID) {
-            const cur = parseCodexAuthEntry(ownEntry(doc, CODEX_AUTH_PROVIDER_ID));
-            if (!cur || cur.refreshToken !== entry.refreshToken || cur.accountId !== entry.accountId || stored.primaryEpoch !== capturedEpoch) return undefined;
-            if (stored.primary && (stored.primary.connectionKey !== slot.connectionKey || stored.primary.generation !== slot.generation)) return undefined;
-            const prevDisplay = stored.primary?.display ?? slot.display;
+            const primary = classifyPrimary(ownEntry(doc, CODEX_AUTH_PROVIDER_ID));
+            if (primary.kind !== "fleet" || stored.primaryEpoch !== capturedEpoch) return undefined;
+            const cur = primary.entry;
+            // 구버전이 1번만 다시 썼다면 이전 메타를 승계하지 않고 현재의 연결을 비교한다.
+            const live = resolveFleetPrimary(cur, stored);
+            if (cur.refreshToken !== entry.refreshToken || live.connectionKey !== slot.connectionKey) return undefined;
+            const prevDisplay = live.display;
             const display = mergeCodexDisplay(prevDisplay, claims.display, cur.accountId);
-            const person = mergePersonFingerprint(stored.primary?.person ?? slot.person, claims.person);
+            const person = mergePersonFingerprint(live.person, claims.person);
             if (JSON.stringify(prevDisplay ?? null) !== JSON.stringify(display ?? null)) displayChanged = true;
             return {
               ...doc,
@@ -566,7 +575,7 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
               [CODEX_ACCOUNTS_STORE_ID]: buildAccountsEntry(stored, {
                 primary: {
                   connectionKey: slot.connectionKey, accountId: cur.accountId, refreshTokenHash: hashRefreshToken(nextRefresh),
-                  shortTag: stored.primary?.shortTag ?? slot.shortTag, generation: stored.primary?.generation ?? slot.generation,
+                  shortTag: live.shortTag, generation: live.generation,
                   ...(display ? { display } : {}), ...(person ? { person } : {}),
                 },
               }),
@@ -591,6 +600,8 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
             }),
           };
         });
+        if (!written) return await movedOn(slot, entry.refreshToken) ?? { status: "unavailable" };
+        refreshFailures.delete(flightKey);
       } catch {
         return await movedOn(slot, entry.refreshToken) ?? { status: "unavailable" };
       }
@@ -608,8 +619,8 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
     const usable = entry.accessExpiresAt > now();
     if (slot.origin === "cli" || entry.refreshToken === undefined) return !force && usable ? { status: "ok", slot } : { status: "expired" };
     if (!force && entry.accessExpiresAt - now() > SUBSCRIPTION_REFRESH_WINDOW_MS) return { status: "ok", slot };
-    if (rejected.has(entry.refreshToken)) return !force && usable ? { status: "ok", slot } : { status: "expired" };
-    if ((backoff.get(entry.refreshToken) ?? 0) > now()) return !force && usable ? { status: "ok", slot } : { status: "unavailable" };
+    const retryAt = refreshFailures.get(refreshKey(slot, entry.refreshToken)) ?? 0;
+    if (retryAt > now()) return !force && usable ? { status: "ok", slot } : { status: retryAt === Infinity ? "expired" : "unavailable" };
     let refreshed: ReadSlotResult;
     try { refreshed = await refreshOnce(slot, entry as RefreshableEntry, capturedEpoch); } catch { refreshed = { status: "unavailable" }; }
     if (refreshed.status === "signed_out") return refreshed;
@@ -1054,8 +1065,7 @@ export function createCodexOAuth(deps: CodexOAuthDeps) {
       for (const id of [...slotControllers.keys()]) { slotGenerations.set(id, slotGen(id) + 1); slotControllers.get(id)?.abort(); }
       slotControllers.clear();
       inFlight.clear();
-      rejected.clear();
-      backoff.clear();
+      refreshFailures.clear();
       cliRejected.clear();
     },
   };

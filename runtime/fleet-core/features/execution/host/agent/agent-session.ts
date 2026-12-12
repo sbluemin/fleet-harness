@@ -126,13 +126,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let closing: Promise<void> | null = null;
     let runtime: RuntimeSession | null = null;
     let reader: Promise<void> | null = null;
-    let openRuntimeRequest: Omit<AgentRuntimeRequest, "codexSlot"> | null = null;
-    // agent-session의 모든 턴은 `send()` 경계에서만 열린다 — 턴 밖의 지연·고아 요청은 암묵 허용하지 않는다.
-    let codexSlot: CodexExecutionSlot | undefined = deps.codexTurns && runtimeOfModel(options.model) === "claude"
-      ? deps.codexTurns.issueSlot({ allowImplicitTurn: false })
+    const codexSlot: CodexExecutionSlot | undefined = deps.codexTurns && runtimeOfModel(options.model) === "claude"
+      ? deps.codexTurns.issueSlot()
       : undefined;
-    const isCodexTurnApplicable = (): boolean => {
-      if (!deps.codexTurns || runtimeOfModel(options.model) !== "claude") return false;
+    const isCodexTurn = (): boolean => {
+      if (!codexSlot) return false;
       const override = process.env[AI_GATEWAY_MODEL_ENV]?.trim();
       return findGatewayModel(override || options.model)?.provider === "codex";
     };
@@ -163,87 +161,12 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     const turnWaiters = new Map<string, (result: RuntimeTurnResult) => void>();
     const toolNames = new Map<string, string>();
     const activeBackgroundTasks = new Set<string>();
-    const backgroundTaskWaiters = new Set<() => void>();
-    const notifyBackgroundTaskWaiters = () => {
-      for (const wake of [...backgroundTaskWaiters]) wake();
-    };
-    const awaitBackgroundTasksIdle = async (): Promise<void> => {
-      if (activeBackgroundTasks.size === 0 || closed || cancelled || turnController?.signal.aborted) return;
-      await new Promise<void>((resolve) => {
-        const check = () => {
-          if (activeBackgroundTasks.size === 0 || closed || cancelled || turnController?.signal.aborted) {
-            backgroundTaskWaiters.delete(check);
-            resolve();
-          }
-        };
-        backgroundTaskWaiters.add(check);
-        check();
-      });
-    };
     let backgroundTasksActive = false;
     const syncBackgroundTasks = () => {
       const next = activeBackgroundTasks.size > 0;
-      codexSlot?.setBackgroundTasksActive(next);
-      if (!next) notifyBackgroundTaskWaiters();
       if (next === backgroundTasksActive) return;
       backgroundTasksActive = next;
       emit({ kind: "background-tasks", active: next });
-    };
-    const ensureLiveRuntime = async (targetSelection?: CodexPinnedSelection): Promise<boolean> => {
-      const selectionMismatch = targetSelection !== undefined
-        && codexSlot !== undefined
-        && !codexSlot.isRevoked()
-        && !codexSlot.matchesSelection(targetSelection);
-      if (selectionMismatch && resources.resident) {
-        // 사령관 상주 세션은 프롬프트 표식·강제 세션 교체 없이 다른 선택의 논리 턴을 같은 자식에 오귀속하지 않고 명시 거절한다.
-        throw new Error("codex_selection_changed");
-      }
-      const needsCodexRotate = selectionMismatch;
-      const needsSlotReissue = deps.codexTurns !== undefined
-        && runtimeOfModel(options.model) === "claude"
-        && (codexSlot === undefined || codexSlot.isRevoked());
-      if (runtime !== null && !needsCodexRotate && !needsSlotReissue) return true;
-      if (needsCodexRotate) {
-        await awaitBackgroundTasksIdle();
-        if (closed || cancelled || turnController?.signal.aborted) return false;
-      }
-      codexSlot?.revoke();
-      codexSlot = undefined;
-      const previousRuntime = runtime;
-      const previousReader = reader;
-      runtime = null;
-      reader = null;
-      activeBackgroundTasks.clear();
-      syncBackgroundTasks();
-      await previousRuntime?.close().catch(() => undefined);
-      if (previousReader) await previousReader.catch(() => undefined);
-      if (closed || cancelled || turnController?.signal.aborted) return false;
-      if (!openRuntimeRequest) throw new Error("Session not started");
-      const nextSlot = deps.codexTurns && runtimeOfModel(options.model) === "claude"
-        ? deps.codexTurns.issueSlot({
-            allowImplicitTurn: false,
-            ...(targetSelection ? { selection: targetSelection } : {}),
-          })
-        : undefined;
-      let reopened: RuntimeSession;
-      try {
-        reopened = await openAgentRuntime(baseUrl, deps, {
-          ...openRuntimeRequest,
-          ...(nextSlot ? { codexSlot: nextSlot } : {}),
-        });
-      } catch (error) {
-        nextSlot?.revoke();
-        throw error;
-      }
-      if (disposed || closed || cancelled || turnController?.signal.aborted) {
-        nextSlot?.revoke();
-        await reopened.close().catch(() => undefined);
-        return false;
-      }
-      codexSlot = nextSlot;
-      runtime = reopened;
-      reader = read(reopened);
-      return true;
     };
     const read = async (session: RuntimeSession): Promise<void> => {
       for await (const event of session.events) {
@@ -341,51 +264,29 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           // 턴의 중지 신호는 여기서 턴마다 새로 세운다.
           turnController = new AbortController();
           let turnBound = false;
-          let boundSlot: CodexExecutionSlot | undefined;
-          const finishCancelledEarly = () => {
-            if (interrupting && !closed) {
-              interrupting = false;
-              options.onEvent?.({ kind: "cancelled" });
-            }
-          };
           try {
-            const codexApplicable = isCodexTurnApplicable();
-            const targetSelection = codexApplicable
-              ? (sendOptions?.codexTurnCarry ?? await deps.codexTurns!.snapshotSelection())
-              : undefined;
-            if (closed || cancelled || turnController.signal.aborted) {
-              codexSlot?.cancelTurn({ draining: false });
-              finishCancelledEarly();
+            if (codexSlot && isCodexTurn()) {
+              const bound = await codexSlot.beginTurn(
+                sendOptions?.codexTurnCarry ? { selection: sendOptions.codexTurnCarry } : undefined,
+              );
               if (closed) throw new Error("Session disposed");
-              return;
-            }
-            const ready = await ensureLiveRuntime(targetSelection);
-            if (!ready || closed || cancelled || turnController.signal.aborted) {
-              codexSlot?.cancelTurn({ draining: false });
-              finishCancelledEarly();
-              if (closed) throw new Error("Session disposed");
-              return;
-            }
-            if (codexApplicable && codexSlot && targetSelection) {
-              const bound = await codexSlot.beginTurn({ selection: targetSelection });
-              if (!bound) throw new Error("codex_turn_binding_unavailable");
-              turnBound = true;
-              boundSlot = codexSlot;
-              sendOptions?.onCodexTurnBound?.(bound);
-              if (closed || cancelled || turnController.signal.aborted) {
+              if (cancelled || turnController.signal.aborted) {
                 codexSlot.cancelTurn({ draining: false });
-                finishCancelledEarly();
-                if (closed) throw new Error("Session disposed");
+                if (interrupting) {
+                  interrupting = false;
+                  options.onEvent?.({ kind: "cancelled" });
+                }
                 return;
+              }
+              if (bound) {
+                turnBound = true;
+                sendOptions?.onCodexTurnBound?.(bound);
               }
             }
             await runTurn(content);
           } finally {
-            const activeSlot = boundSlot ?? codexSlot;
-            if (activeSlot && !activeSlot.isRevoked()) {
-              if (turnBound) activeSlot.endTurn({ draining: false });
-              else activeSlot.settleDraining();
-            }
+            if (turnBound) codexSlot?.endTurn({ draining: false });
+            else codexSlot?.settleDraining();
             active = false;
             browserConnection?.endTurn();
             computerConnection?.revoke();
@@ -433,7 +334,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         browserConnection?.endTurn();
         computerConnection?.revoke();
         turnController?.abort();
-        notifyBackgroundTaskWaiters();
         interrupting = true;
         // 전체 종료는 새 턴을 받지 않는다. 무응답 자식의 interrupt 기한을 기다리지 않고 닫아 미전달 입력을 정산한다.
         void (mode === "close" ? runtime?.close() : runtime?.interrupt())?.catch(() => undefined);
@@ -443,7 +343,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         closed = true;
         codexSlot?.revoke();
         lifetime.abort();
-        notifyBackgroundTaskWaiters();
         browserConnection?.endTurn();
         turnController?.abort();
         closing = (async () => {
@@ -494,7 +393,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools, ...(browserConnection.instructions ? { instructions: browserConnection.instructions } : {}) });
       }
       fleetMcpServers = [...(options.tools?.custom ?? []).map((group) => group.name), ...embeddedServers.map((server) => server.name)];
-      const baseRequest: Omit<AgentRuntimeRequest, "codexSlot"> = {
+      const request: AgentRuntimeRequest = {
         model: options.model,
         ...(options.effort ? { effort: options.effort } : {}),
         ...(options.sessionName === undefined ? {} : { sessionName: options.sessionName }),
@@ -507,6 +406,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         ...(options.compactAt === undefined ? {} : { compactAt: options.compactAt }),
         ...(options.autoMemoryEnabled === undefined ? {} : { autoMemoryEnabled: options.autoMemoryEnabled }),
         builtins: [...(options.tools?.builtins ?? [])],
+        ...(codexSlot ? { codexSlot } : {}),
         inputs: {
           embeddedToolGroups: (options.tools?.custom ?? []).map(guarded),
           embeddedServers,
@@ -516,11 +416,6 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
           ...(options.workspace?.plugins?.length ? { plugins: options.workspace.plugins } : {}),
           ...(options.workspace ? { additionalDirectories: [...options.workspace.additionalDirectories] } : {}),
         },
-      };
-      openRuntimeRequest = baseRequest;
-      const request: AgentRuntimeRequest = {
-        ...baseRequest,
-        ...(codexSlot ? { codexSlot } : {}),
       };
       const opened = await openAgentRuntime(baseUrl, deps, request);
       // 여는 사이 접혔으면 방금 연 자식을 여기서 거둔다 — 접는 쪽은 아직 이 세션을 몰랐다.

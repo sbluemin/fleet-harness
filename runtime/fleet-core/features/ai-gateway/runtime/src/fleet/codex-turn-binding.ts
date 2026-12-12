@@ -5,15 +5,8 @@ import { createHash, randomBytes } from "node:crypto";
  * 1회 주입하는 불투명 상관 슬롯 토큰 헤더.
  *
  * 클라이언트는 계정 ID를 지정할 수 없고, 호스트가 발급한 이 난수 슬롯 토큰만 보낸다.
- * 라우터는 이 토큰을 호스트 인메모리 표에서만 조회하며, 미등록·폐기·변조 값은 전역 폴백 없이
- * 즉시 거절한다.
- *
- * [단일 선택 불변식]
- * 한 슬롯(한 자식 프로세스)은 수명 내내 최대 1개의 `CodexPinnedSelection`(미선택 포함)만
- * 고정한다. 다음 논리 턴에서 선택(계정 id·connectionKey·미선택 여부)이 바뀌면 호스트는
- * 진행 중인 이전 작업이 끝난 뒤 구 슬롯을 `revoke()`하고 구 자식을 닫은 다음 새 슬롯 토큰의
- * 새 자식으로 같은 대화를 재개한다. 따라서 네트워크상 뒤늦게 도착한 이전 턴 요청은 폐기된
- * 구 슬롯 토큰만 들고 오므로 다음 턴의 계정으로 귀속될 수 없다.
+ * 라우터는 이 토큰을 호스트 인메모리 표에서만 조회해 그 세션의 현재 논리 턴 핀을 찾고,
+ * 미등록·폐기·변조 값은 전역 폴백 없이 즉시 거절한다.
  */
 export const FLEET_EXECUTION_SLOT_HEADER = "x-fleet-execution-slot";
 
@@ -22,7 +15,6 @@ const SLOT_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u;
 
 const INVALID_SLOT_MESSAGE = "Codex execution slot is invalid or no longer active.";
 const TURN_DRAINING_MESSAGE = "Codex turn has already ended and cannot accept delayed requests.";
-const SELECTION_CHANGED_MESSAGE = "Codex account selection changed; start a new turn on a refreshed session.";
 const UNSELECTED_MESSAGE = "No Codex account is selected for this turn. Select a Codex account in Console first.";
 const PIN_UNAVAILABLE_MESSAGE = "The Codex account pinned to this turn is no longer available. Start a new turn with a connected Codex account.";
 const SIGNED_OUT_MESSAGE = "No Codex sign-in was found. Sign in to Codex in Console first.";
@@ -49,7 +41,6 @@ export interface CodexTurnSubscriptionAuth {
 export type CodexTurnAuthRefusalReason =
   | "invalid_slot"
   | "turn_draining"
-  | "selection_changed"
   | "unselected"
   | "pin_unavailable"
   | "signed_out";
@@ -59,15 +50,13 @@ export interface CodexTurnAuthRequest {
   readonly slotHeaderPresent: boolean;
   /** 정규화된 슬롯 토큰. 헤더가 있었는데 형식이 잘못됐거나 중복되면 `undefined`다. */
   readonly slotToken?: string;
-  /** Claude Code 서브에이전트 식별자(`x-claude-code-agent-id`). 메인 에이전트 요청은 `undefined`다. */
-  readonly subagentId?: string;
 }
 
 export type CodexTurnAuthResolution =
   | {
       readonly status: "ok";
       readonly auth: CodexTurnSubscriptionAuth;
-      /** Codex 캐시(`session_id`·`prompt_cache_key`)와 압축 경계 분리용 불투명 SHA-256 해시 키. */
+      /** Codex 캐시(`session_id`·`prompt_cache_key`)·압축·추론 재생 경계 분리용 불투명 SHA-256 해시 키. */
       readonly accountScopeKey: string;
       /** 소속 턴이 취소·종료되거나 슬롯이 폐기되면 중단되는 신호. */
       readonly turnSignal?: AbortSignal;
@@ -85,47 +74,19 @@ export interface CodexTurnBinderDeps {
   ) => CodexTurnSubscriptionAuth | null | Promise<CodexTurnSubscriptionAuth | null>;
 }
 
-export interface CodexExecutionSlotOptions {
-  /**
-   * 자식이 호스트의 명시적 `dispatch` 없이 스스로 깨어나 새 논리 턴을 열 수 있는지 여부.
-   * - `chat-session`: `true` (단, `implicitWakeAllowed`가 참이고 슬롯의 불변 선택이 바뀐 적 없을 때만 허용;
-   *   유휴 상태의 일반·압축 요청은 모두 거절한다).
-   * - `agent-session`: `false` (모든 턴은 `send()` 경계에서만 열린다).
-   */
-  readonly allowImplicitTurn?: boolean;
-  /** 슬롯 발급 시점에 확정하는 불변 Codex 선택. 지정하면 이 슬롯은 수명 내내 이 선택만 허용한다. */
-  readonly selection?: CodexPinnedSelection;
-}
-
 export interface CodexExecutionSlot {
   readonly token: string;
-  /** 슬롯이 폐기되었는지 여부. */
-  isRevoked(): boolean;
-  /** 이 슬롯에 영구 고정된 선택. 아직 고정 전이면 `null`. */
-  pinnedSelection(): CodexPinnedSelection | null;
-  /** 이 슬롯이 주어진 선택으로 다음 턴을 받을 수 있는지(아직 미고정이거나 동일 선택). */
-  matchesSelection(selection: CodexPinnedSelection): boolean;
-  /**
-   * 논리 턴을 연다. 슬롯에 이미 다른 선택이 고정돼 있으면 턴을 열지 않고 `null`을 돌려준다 —
-   * 호출자는 이전 작업 종료 뒤 구 슬롯을 `revoke()`하고 새 자식으로 교체해야 한다.
-   */
-  beginTurn(options?: {
-    readonly selection?: CodexPinnedSelection;
-    readonly ifAbsent?: boolean;
-  }): Promise<CodexPinnedSelection | null>;
+  /** 새 논리 턴을 연다. `selection`을 주면(재시도 승계) 그대로 쓰고, 없으면 현재 선택을 1회 스냅숏한다. */
+  beginTurn(options?: { readonly selection?: CodexPinnedSelection }): Promise<CodexPinnedSelection | null>;
   currentSelection(): CodexPinnedSelection | null;
   cancelTurn(options?: { readonly draining?: boolean }): CodexPinnedSelection | null;
   endTurn(options?: { readonly draining?: boolean }): CodexPinnedSelection | null;
   settleDraining(): void;
-  setImplicitWakeAllowed(allowed: boolean): void;
-  setBackgroundTasksActive(active: boolean): void;
   revoke(): void;
 }
 
 export interface CodexTurnBinder {
-  /** 현재 Console 전역 Codex 선택을 논리 턴 경계에서 1회 스냅숏한다(미선택 포함). */
-  snapshotSelection(): Promise<CodexPinnedSelection>;
-  issueSlot(options?: CodexExecutionSlotOptions): CodexExecutionSlot;
+  issueSlot(): CodexExecutionSlot;
   resolveAuth(request: CodexTurnAuthRequest): Promise<CodexTurnAuthResolution>;
   dispose(): void;
 }
@@ -138,17 +99,11 @@ interface TurnState {
 
 interface SlotState {
   readonly token: string;
-  readonly allowImplicitTurn: boolean;
-  /** 슬롯 수명 동안 `null -> selection` 단 한 번만 고정되는 단일 선택. */
-  pinnedSelection: CodexPinnedSelection | null;
-  implicitWakeAllowed: boolean;
-  hasBackgroundTasks: boolean;
   revoked: boolean;
   draining: boolean;
   turnSeq: number;
   activeTurn: TurnState | null;
   openingTurn: Promise<TurnState | null> | null;
-  readonly slotController: AbortController;
 }
 
 /**
@@ -203,18 +158,8 @@ export function readExecutionSlotHeader(value: string | readonly string[] | unde
   return SLOT_TOKEN_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-export function sameCodexPinnedSelection(
-  a: CodexPinnedSelection | null | undefined,
-  b: CodexPinnedSelection | null | undefined,
-): boolean {
-  if (a == null || b == null) return a == null && b == null;
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "unselected") return true;
-  return b.kind === "pinned" && a.pin.id === b.pin.id && a.pin.connectionKey === b.pin.connectionKey;
-}
-
 /**
- * 계정·연결 단위로 캐시와 압축 경계를 가르는 불투명 SHA-256 해시 키.
+ * 계정·연결 단위로 캐시·압축·추론 재생 경계를 가르는 불투명 SHA-256 해시 키.
  * 원문 `accountId`·`id`·`connectionKey`를 노출하지 않으며 정상 OAuth 토큰 갱신에서는 불변이다.
  */
 export function codexAccountScopeKey(pin: CodexTurnPin, accountId: string): string {
@@ -258,15 +203,12 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
   const openTurnState = async (
     slot: SlotState,
     options: { readonly selection?: CodexPinnedSelection; readonly ifAbsent?: boolean } = {},
-  ): Promise<{ readonly status: "ok"; readonly turn: TurnState } | { readonly status: "selection_changed" | "unavailable" }> => {
-    if (disposed || slot.revoked) return { status: "unavailable" };
+  ): Promise<TurnState | null> => {
+    if (disposed || slot.revoked) return null;
     if (options.ifAbsent) {
-      if (slot.draining) return { status: "unavailable" };
-      if (slot.activeTurn) return { status: "ok", turn: slot.activeTurn };
-      if (slot.openingTurn) {
-        const awaited = await slot.openingTurn;
-        return awaited ? { status: "ok", turn: awaited } : { status: "unavailable" };
-      }
+      if (slot.draining) return null;
+      if (slot.activeTurn) return slot.activeTurn;
+      if (slot.openingTurn) return slot.openingTurn;
     } else {
       slot.draining = false;
       if (slot.activeTurn) {
@@ -275,23 +217,14 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
       }
     }
     const epoch = ++slot.turnSeq;
-    let mismatch = false;
     const opening = (async (): Promise<TurnState | null> => {
       const selection = options.selection !== undefined
         ? cloneSelection(options.selection)
         : await snapshotSelection();
       if (disposed || slot.revoked || slot.draining || slot.turnSeq !== epoch) return null;
-      // 단일 슬롯 불변식: 이미 다른 선택에 고정된 슬롯은 새 선택으로 재사용할 수 없다.
-      if (slot.pinnedSelection !== null && !sameCodexPinnedSelection(slot.pinnedSelection, selection)) {
-        mismatch = true;
-        return null;
-      }
-      if (slot.pinnedSelection === null) {
-        slot.pinnedSelection = cloneSelection(selection);
-      }
       const turn: TurnState = {
         id: epoch,
-        selection: cloneSelection(slot.pinnedSelection),
+        selection,
         controller: new AbortController(),
       };
       slot.activeTurn = turn;
@@ -299,9 +232,7 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
     })();
     slot.openingTurn = opening;
     try {
-      const turn = await opening;
-      if (turn) return { status: "ok", turn };
-      return { status: mismatch ? "selection_changed" : "unavailable" };
+      return await opening;
     } finally {
       if (slot.openingTurn === opening) slot.openingTurn = null;
     }
@@ -311,46 +242,29 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
     if (slot.revoked) return;
     slot.revoked = true;
     slot.draining = true;
-    slot.hasBackgroundTasks = false;
     slot.turnSeq += 1;
     slot.openingTurn = null;
     slots.delete(slot.token);
     slot.activeTurn?.controller.abort(new Error("codex_slot_revoked"));
     slot.activeTurn = null;
-    slot.slotController.abort(new Error("codex_slot_revoked"));
   };
 
-  const issueSlot = (options: CodexExecutionSlotOptions = {}): CodexExecutionSlot => {
+  const issueSlot = (): CodexExecutionSlot => {
     const token = randomBytes(32).toString("base64url");
     const slot: SlotState = {
       token,
-      allowImplicitTurn: options.allowImplicitTurn === true,
-      pinnedSelection: options.selection ? cloneSelection(options.selection) : null,
-      implicitWakeAllowed: false,
-      hasBackgroundTasks: false,
       revoked: disposed,
       draining: disposed,
       turnSeq: 0,
       activeTurn: null,
       openingTurn: null,
-      slotController: new AbortController(),
     };
     if (!disposed) slots.set(token, slot);
     return {
       token,
-      isRevoked() {
-        return slot.revoked;
-      },
-      pinnedSelection() {
-        return slot.pinnedSelection ? cloneSelection(slot.pinnedSelection) : null;
-      },
-      matchesSelection(selection) {
-        if (slot.revoked) return false;
-        return slot.pinnedSelection === null || sameCodexPinnedSelection(slot.pinnedSelection, selection);
-      },
       async beginTurn(turnOptions) {
-        const opened = await openTurnState(slot, turnOptions);
-        return opened.status === "ok" ? cloneSelection(opened.turn.selection) : null;
+        const turn = await openTurnState(slot, turnOptions);
+        return turn ? cloneSelection(turn.selection) : null;
       },
       currentSelection() {
         return slot.activeTurn ? cloneSelection(slot.activeTurn.selection) : null;
@@ -377,13 +291,6 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
         if (slot.revoked) return;
         slot.draining = false;
       },
-      setImplicitWakeAllowed(allowed) {
-        slot.implicitWakeAllowed = allowed;
-      },
-      setBackgroundTasksActive(active) {
-        if (slot.revoked) return;
-        slot.hasBackgroundTasks = active;
-      },
       revoke() {
         revokeSlot(slot);
       },
@@ -407,53 +314,15 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
 
     const slot = request.slotToken ? slots.get(request.slotToken) : undefined;
     if (!slot || slot.revoked) return refused("invalid_slot", INVALID_SLOT_MESSAGE);
-
-    if (request.subagentId !== undefined && request.subagentId.trim().length > 0) {
-      if (slot.openingTurn) {
-        await slot.openingTurn;
-        if (disposed || slot.revoked) return refused("invalid_slot", INVALID_SLOT_MESSAGE);
-      }
-      // 슬롯 수명당 단일 선택이 보장되므로 열린 턴 또는 살아 있는 백그라운드 작업이 있는 동안
-      // 서브에이전트는 항상 이 슬롯의 유일한 고정 선택만 따른다. 유휴·미고정 상태에서는 거절한다.
-      const selection = slot.pinnedSelection;
-      if (selection === null || (slot.activeTurn === null && !slot.hasBackgroundTasks)) {
-        return refused("turn_draining", TURN_DRAINING_MESSAGE);
-      }
-      if (selection.kind === "unselected") {
-        return refused("unselected", UNSELECTED_MESSAGE);
-      }
-      const auth = normalizeAuth(await deps.readSubscription(selection.pin));
-      if (disposed || slot.revoked || slot.slotController.signal.aborted) {
-        return refused("invalid_slot", INVALID_SLOT_MESSAGE);
-      }
-      if (!auth) return refused("pin_unavailable", PIN_UNAVAILABLE_MESSAGE);
-      return {
-        status: "ok",
-        auth,
-        accountScopeKey: codexAccountScopeKey(selection.pin, auth.accountId),
-        turnSignal: slot.slotController.signal,
-      };
-    }
-
     if (slot.draining) return refused("turn_draining", TURN_DRAINING_MESSAGE);
 
     let turn = slot.activeTurn;
     if (!turn && slot.openingTurn) {
       turn = await slot.openingTurn;
     }
+    // 명시적 dispatch 없이 자발 깨움·정상 백그라운드 후속 요청이 오면 현재 선택으로 논리 턴을 연다.
     if (!turn) {
-      // 유휴 슬롯에서는 일반 요청은 물론 압축 요청도 임의로 새 선택을 열지 못한다.
-      // 호스트가 명시적으로 열어 둔 자발 깨움(handover·완료된 백그라운드 보고·예약 깨움)만 허용한다.
-      const canImplicitOpen = slot.allowImplicitTurn
-        && slot.implicitWakeAllowed
-        && !slot.draining
-        && !slot.revoked;
-      if (!canImplicitOpen) return refused("turn_draining", TURN_DRAINING_MESSAGE);
-      const opened = await openTurnState(slot, { ifAbsent: true });
-      if (opened.status === "selection_changed") {
-        return refused("selection_changed", SELECTION_CHANGED_MESSAGE);
-      }
-      turn = opened.status === "ok" ? opened.turn : null;
+      turn = await openTurnState(slot, { ifAbsent: true });
     }
     if (disposed || slot.revoked) return refused("invalid_slot", INVALID_SLOT_MESSAGE);
     if (!turn || slot.draining || turn.controller.signal.aborted || slot.activeTurn !== turn) {
@@ -479,7 +348,6 @@ export function createCodexTurnBinder(deps: CodexTurnBinderDeps): CodexTurnBinde
   };
 
   return {
-    snapshotSelection,
     issueSlot,
     resolveAuth,
     dispose() {
