@@ -15,7 +15,7 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { loadBoard, objectivesApi, useAllObjectives } from "../../../objectives/client/objectives-state.js";
 import { livePersonHolds } from "../../../objectives/client/board-commodore.js";
 import { openFollowups } from "../../../objectives/client/followups.js";
-import type { Objective, ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
+import { missionTitle, type Objective, type ObjectiveMission, type ObjectivePersonHold } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useClusterIndex } from "../objective-clusters.js";
@@ -261,6 +261,21 @@ export function classifyObjectiveColumn(objective: Objective, cluster: Objective
   const hasSession = objective.hasSession === true || hasLiveRecord;
   if (!objective.commander.started && !hasSession) return "fresh";
   return "active";
+}
+
+export function latestCompletedMissionTitle(missions: readonly ObjectiveMission[]): string | null {
+  let latest: ObjectiveMission | null = null;
+  let latestAt = -Infinity;
+  for (const mission of missions) {
+    if (!mission.done) continue;
+    for (const record of mission.records) {
+      if (record.at > latestAt) {
+        latestAt = record.at;
+        latest = mission;
+      }
+    }
+  }
+  return latest ? missionTitle(latest) : null;
 }
 
 function compareCards(a: CommandBoardCardItem, b: CommandBoardCardItem): number {

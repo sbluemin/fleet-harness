@@ -1303,6 +1303,16 @@
   color: var(--text-secondary);
 }
 
+.command-board-card-recent {
+  margin-top: 5px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Row 3: 트렐로 배지 문법 메타 줄 — 호버 시에도 절대 가려지지 않는다 */
 .command-board-card-badges {
   margin-top: 7px;
