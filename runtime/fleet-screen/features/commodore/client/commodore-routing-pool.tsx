@@ -40,6 +40,7 @@ const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   "claude-opus-5-5": "commodore.pool.sub.opus",
   "claude-sonnet-5-5": "commodore.pool.sub.sonnet",
   haiku: "commodore.pool.sub.haiku",
+  "gpt-6.3-astra": "commodore.pool.sub.gpt-6.3-astra",
   "gpt-6.2-astra": "commodore.pool.sub.gpt-6.2-astra",
   "gpt-6.2-sol": "commodore.pool.sub.gpt-6.2-sol",
   "gpt-6-luna": "commodore.pool.sub.gpt-6-luna",
