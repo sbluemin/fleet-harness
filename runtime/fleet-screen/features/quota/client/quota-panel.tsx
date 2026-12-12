@@ -863,6 +863,7 @@ export function useQuotaData(api: ClientApiCapability) {
 
   const adoptSummary = useCallback((result: SummaryResponse, agyRevision: number, keepCheckedAt = false) => {
     const reconciled = reconcileSummaryWithAntigravity(result, agyRevision);
+    if (!reconciled) return false;
     const adoptedAt = Date.now();
     const nextCheckedAt = keepCheckedAt ? getQuotaSummarySnapshot().checkedAt : adoptedAt;
     shownRef.current = { data: reconciled, checkedAt: nextCheckedAt };
@@ -872,6 +873,7 @@ export function useQuotaData(api: ClientApiCapability) {
     setRequestError(null);
     setNow(adoptedAt);
     setCheckedAt(nextCheckedAt);
+    return true;
   }, []);
 
   const refresh = useCallback((forceRequest: boolean | ProviderId = false) => {
@@ -967,7 +969,7 @@ export function useQuotaData(api: ClientApiCapability) {
       })
       .then((result) => {
         if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
-          adoptSummary(result, agyRevision, result.revalidating === true);
+          if (!adoptSummary(result, agyRevision, result.revalidating === true)) return;
           // 뒤에서 도는 갱신에 일반 요청으로 합류한다 — Gateway가 single-flight로 묶어 upstream을
           // 다시 부르지 않고, 그 갱신이 끝나는 순간 답이 온다.
           if (result.revalidating === true) refresh(false);

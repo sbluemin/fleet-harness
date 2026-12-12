@@ -158,10 +158,12 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(ringPresentationOf(unknownReading, unknownOnly)).toMatchObject({ percent: null, disconnected: false, pillLines: [] });
   });
 
-  it.each([
-    { panel: true, revision: 8 }, { panel: true, revision: 7 },
-    { panel: false, revision: 8 }, { panel: false, revision: 7 },
-  ])("restarts Codex ordering on reconnect (panel=$panel, revision=$revision) without admitting late replies", async ({ panel, revision }) => {
+  it.each([true, false].flatMap((panel) => [
+    { panel, revision: 8, initial: false, oldFirst: false },
+    { panel, revision: 7, initial: false, oldFirst: false },
+    { panel, revision: 7, initial: true, oldFirst: true },
+    { panel, revision: 7, initial: true, oldFirst: false },
+  ]))("restarts Codex ordering on reconnect (panel=$panel, revision=$revision, initial=$initial, oldFirst=$oldFirst)", async ({ panel, revision, initial, oldFirst }) => {
     const summary = (rev: number, snapshotSeq: number, usedPercent: number): QuotaSummaryDto => {
       const codex: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent }] };
       return {
@@ -184,20 +186,29 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
       const reply = async (index: number, data: QuotaSummaryDto) => {
         await act(async () => { pending[index]!(jsonResponse(data)); });
       };
-      await reply(0, summary(8, 90, 21));
-      await act(async () => { vi.advanceTimersByTime(60_000); });
-      expect(pending).toHaveLength(2); // 이전 연결에서 시작한 폴링은 아직 미완료다.
+      if (!initial) {
+        await reply(0, summary(8, 90, 21));
+        await act(async () => { vi.advanceTimersByTime(60_000); });
+      }
+      const old = initial ? 0 : 1;
+      expect(pending).toHaveLength(old + 1); // 첫 조회 또는 이전 연결의 폴링이 아직 미완료다.
       act(() => reconnect.mock.calls[0]![0]());
-      expect(pending).toHaveLength(3);
-      await reply(2, summary(revision, 1, 46));
+      expect(pending).toHaveLength(old + 2);
+      const replyFromOldConnection = async () => {
+        const before = getQuotaSummarySnapshot();
+        vi.advanceTimersByTime(1000);
+        await reply(old, summary(8, 91, 22));
+        expect(getQuotaSummarySnapshot()).toEqual(before); // checkedAt도 이전 응답으로 바뀌지 않는다.
+      };
+      if (oldFirst) await replyFromOldConnection();
+      await reply(old + 1, summary(revision, 1, 46));
       expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 1, 46));
-      await reply(1, summary(8, 91, 22));
-      expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 1, 46));
+      if (!oldFirst) await replyFromOldConnection();
       if (panel) expect(document.querySelector('[data-provider="codex"]')?.textContent).toContain("46%");
       const older = refreshAccountSummary(api, false);
       const newer = refreshAccountSummary(api, false);
-      await reply(4, summary(revision, 3, 65));
-      await reply(3, summary(revision, 2, 57));
+      await reply(old + 3, summary(revision, 3, 65));
+      await reply(old + 2, summary(revision, 2, 57));
       await Promise.all([older, newer]);
       expect(getQuotaSummarySnapshot().data).toEqual(summary(revision, 3, 65));
     } finally {

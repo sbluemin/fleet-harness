@@ -131,13 +131,14 @@ export function getAntigravityRevision(): number {
 export function reconcileSummaryWithAntigravity(
   incoming: QuotaSummaryDto,
   startedAtRevision: number,
-): QuotaSummaryDto {
+): QuotaSummaryDto | null {
+  // 이전 연결의 응답은 첫 목록이나 새 확인 시각으로도 게시하지 않는다.
+  if (startedAtRevision < reconnectSeq) return null;
   const current = snapshot.data;
-  if (current && startedAtRevision < reconnectSeq) return current;
   // 재기동하면 revision과 snapshotSeq가 모두 작아질 수 있다. 재연결 후 첫 목록부터 다시 비교한다.
   const previous = awaitingCodexBaseline ? undefined : current?.codexAccounts;
   const next = incoming.codexAccounts;
-  if (next && startedAtRevision >= reconnectSeq) awaitingCodexBaseline = false;
+  if (next) awaitingCodexBaseline = false;
   if (current && previous && (!next || next.revision < previous.revision
     || (next.revision === previous.revision && (next.snapshotSeq ?? 0) < (previous.snapshotSeq ?? 0)))) {
     incoming = { ...incoming, codexAccounts: previous, providers: { ...incoming.providers, codex: current.providers.codex } };
@@ -186,12 +187,11 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   // 전환 reset 뒤 언마운트되지 않는 요약이 60초 폴링을 기다리지 않게 재연결 알림에서 바로 읽는다.
   const offReconnect = subscribeConsoleReconnect(() => {
     if (api !== next) return;
-    if (snapshot.data?.codexAccounts) {
-      reconnectSeq = ++summarySeq;
-      awaitingCodexBaseline = true;
-      // 이전 연결의 inFlight를 기다리지 않는다. 열린 패널도 공유 요약을 즉시 받는다.
-      if (summaryHolds || panelHolds) void refreshAccountSummary(next, false);
-    } else if (summaryHolds > 0 && panelHolds === 0) void readSummary();
+    reconnectSeq = ++summarySeq;
+    awaitingCodexBaseline = true;
+    inFlight = false;
+    if (panelHolds) void refreshAccountSummary(next, false);
+    else if (summaryHolds) void readSummary();
   });
   const offRoster = subscribeConsoleChannel(MODEL_ROSTER_CHANGED_CHANNEL, () => {
     if (api === next && (summaryHolds || panelHolds)) void refreshAccountSummary(next);
@@ -222,7 +222,7 @@ export function subscribeQuotaApi(listener: () => void): () => void {
 }
 
 /** 팝업 패널이 화면에 선 그대로를 싣는다. */
-export function publishQuotaSummary(data: QuotaSummaryDto, checkedAt: number): void {
+export function publishQuotaSummary(data: QuotaSummaryDto | null, checkedAt: number): void {
   if (!data || typeof data !== "object" || !data.providers || typeof data.providers !== "object") return;
   if (snapshot.data === data && snapshot.checkedAt === checkedAt) return;
   emit({ ...snapshot, data, checkedAt });
@@ -323,7 +323,9 @@ export async function refreshAccountSummary(capability: ClientApiCapability, sta
     if (!response.ok) return;
     const data = await response.json() as SummaryResponse;
     if (generation !== switchGeneration || origin !== getActiveServer() || !data?.providers) return;
-    publishQuotaSummary(reconcileSummaryWithAntigravity(data, agyRevision), data.revalidating ? snapshot.checkedAt : Date.now());
+    const reconciled = reconcileSummaryWithAntigravity(data, agyRevision);
+    if (!reconciled) return;
+    publishQuotaSummary(reconciled, data.revalidating ? snapshot.checkedAt : Date.now());
     if (stale && data.revalidating) await refreshAccountSummary(capability, false);
   } catch {
     // 일시적인 조회 실패는 기존 폴링으로 복구한다.
@@ -347,13 +349,14 @@ async function readSummary(): Promise<void> {
     if (!result || typeof result !== "object" || !result.providers || typeof result.providers !== "object") return;
     // 그사이 패널이 열렸거나 서버가 바뀌었으면 늦게 온 답을 버린다.
     if (panelHolds > 0 || capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
-    revalidating = result.revalidating === true;
     const reconciled = reconcileSummaryWithAntigravity(result, startedAtRevision);
-    emit({ ...snapshot, data: reconciled, checkedAt: revalidating ? snapshot.checkedAt : Date.now() });
+    if (!reconciled) return;
+    revalidating = result.revalidating === true;
+    publishQuotaSummary(reconciled, revalidating ? snapshot.checkedAt : Date.now());
   } catch {
     // 요약은 곁눈의 신호다 — 실패는 다음 주기가 다시 묻는다. 오류 안내는 패널의 몫이다.
   } finally {
-    if (capturedGeneration === switchGeneration) inFlight = false;
+    if (capturedGeneration === switchGeneration && startedAtRevision >= reconnectSeq) inFlight = false;
   }
   // 만료된 캐시를 받았으면 Gateway가 뒤에서 갱신 중이다 — 곧바로 다시 물어 그 single-flight에 합류한다(패널과 같은 규칙).
   if (revalidating && capturedGeneration === switchGeneration && originStore === getActiveServer()) void readSummary();
