@@ -530,7 +530,7 @@ export function CommandBoardCardSheet({
     if (!targetEl) return false;
     targetEl.scrollIntoView?.({
       behavior: prefersReducedMotion() ? "auto" : "smooth",
-      block: "start",
+      block: target === "review" ? "nearest" : "start",
     });
     targetEl.focus?.({ preventScroll: true });
     return true;
