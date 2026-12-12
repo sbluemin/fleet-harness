@@ -110,7 +110,9 @@ export function useModelsPoolDrag(
       if (at !== null) onDrop(group, model, at);
     }, { signal });
     win.addEventListener("pointercancel", (e) => { if (e.pointerId === pointerId) finish(); }, { signal });
-    row.addEventListener("lostpointercapture", (e) => { if (e.pointerId === pointerId) finish(); }, { signal });
+    row.addEventListener("lostpointercapture", (e) => {
+      if ("pointerId" in e && e.pointerId === pointerId) finish();
+    }, { signal });
     win.addEventListener("scroll", updateGuide, { capture: true, signal });
     win.addEventListener("blur", finish, { signal });
     win.addEventListener("keydown", (e) => {

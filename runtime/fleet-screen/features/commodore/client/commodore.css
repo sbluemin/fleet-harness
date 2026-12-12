@@ -2252,9 +2252,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-pool-intel-dot { position: absolute; top: 50%; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--text-primary); }
 .commodore-pool-intel-dot.is-off { background: var(--popover-face); box-shadow: inset 0 0 0 1.5px var(--text-tertiary); }
 .commodore-pool-intel-dot.is-interactive { padding: 0; border: 0; cursor: pointer; }
-.commodore-pool-intel-dot.is-interactive:hover,
-.commodore-pool-intel-dot.is-interactive.is-active { outline: 3px solid var(--wash-hover); }
-.commodore-pool-intel-dot.is-interactive:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.commodore-pool-intel-dot.is-interactive:is(:hover, :focus-visible, .is-active)::after { content: ""; position: absolute; inset: -5px; border-radius: 50%; background: var(--wash-hover); pointer-events: none; }
 .commodore-pool-intel-popover { position: fixed; z-index: calc(var(--z-overlay) + 10); min-width: 172px; max-width: min(280px, calc(100 * var(--console-vw) - 16px)); padding: var(--popover-pad); border-radius: var(--popover-radius); background: var(--popover-face); box-shadow: var(--popover-surface-shadow); color: var(--text-primary); pointer-events: none; opacity: 0; }
 .commodore-pool-intel-popover.is-placed { opacity: 1; }
 .commodore-pool-intel-popover-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px; border-bottom: 1px solid var(--popover-divider); font-size: var(--t-xs); }
