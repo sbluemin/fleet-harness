@@ -572,6 +572,7 @@
 
 .commodore-map-detail-morph {
   position: relative;
+  border-radius: inherit;
 }
 
 .commodore-map-detail-morph[data-morph-state] {
@@ -614,11 +615,10 @@
   pointer-events: auto;
 }
 
+/* 최종 폭은 유지하되 제목도 움직이는 면의 왼쪽 위에서 드러낸다. */
 .commodore-map-detail-morph[data-morph-state] > .commodore-map-detail-morph-window > .commodore-map-detail-morph-content {
   opacity: var(--map-morph-a, 0);
-  translate:
-    calc(var(--map-morph-shift-x, 0px) * (1 - var(--map-morph-a, 0)))
-    calc(var(--map-morph-shift-y, 0px) * (1 - var(--map-morph-a, 0)));
+  translate: var(--map-morph-left, 0px) var(--map-morph-top, 0px);
 }
 
 .commodore-map-stage-panel .commodore-map-panel {

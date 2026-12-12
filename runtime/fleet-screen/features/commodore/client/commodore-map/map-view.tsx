@@ -1027,14 +1027,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     active: floatingVisible && panelNode !== null ? { key: panelNode.id, value: panelNode } : null,
     reduced,
     defaultRadius: 19,
-    retainBackdropOnSwitch: true,
-    resolveOrigin: (_host, item) => resolveMapNodeOrigin(
-      item.key,
-      containerRef.current,
-      rendererRef.current,
-      visibleRef.current,
-      buttonRefs.current,
-    ),
+    resolveOrigin: (_host, item) => resolveMapNodeOrigin(item.key, containerRef.current, rendererRef.current, visibleRef.current),
   });
   const detailResetChanged = prevDetailResetRef.current !== detailResetKey;
   let suppressBase = suppressBaseRef.current;
@@ -1054,6 +1047,12 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const showBasePanel = floatingVisible && detailMorph.status !== "open" && !detailBare;
   const basePanelNode = detailMorph.status === "opening" ? (detailMorph.backdrop?.value ?? null) : null;
   const basePanelInert = detailMorph.status === "opening";
+  const panelProps = {
+    t, commodoreId, state, entries: memory.entries, graph, fullGraph, facts, branchName, query, searchMatches,
+    activeSearchId: resolvedActiveSearchId, statusFilter, onStatusFilter: setStatusFilter,
+    onSelect: selectFromPanel, onClose: handlePanelClose, onRequestReview, onOpenObjective,
+    ...(floatingPanel ? { onQuickEdit: triggerQuickEdit, onDismiss: () => setInspectorOpen(false) } : {}),
+  };
 
   return (
     <div className="commodore-map-screen" role="group" aria-label={t("commodore.map.title")}>
@@ -1385,29 +1384,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                     inert={basePanelInert}
                     aria-hidden={basePanelInert || undefined}
                   >
-                    <MapPanel
-                      t={t}
-                      commodoreId={commodoreId}
-                      node={basePanelNode}
-                      state={state}
-                      entries={memory.entries}
-                      graph={graph}
-                      fullGraph={fullGraph}
-                      facts={facts}
-                      branchName={branchName}
-                      query={query}
-                      searchMatches={searchMatches}
-                      activeSearchId={resolvedActiveSearchId}
-                      statusFilter={statusFilter}
-                      onStatusFilter={setStatusFilter}
-                      onSelect={selectFromPanel}
-                      onClose={handlePanelClose}
-                      onQuickEdit={triggerQuickEdit}
-                      onDismiss={() => setInspectorOpen(false)}
-                      onRequestReview={onRequestReview}
-                      onOpenObjective={onOpenObjective}
-                      editors={basePanelNode === null ? editors?.() : undefined}
-                    />
+                    <MapPanel {...panelProps} node={basePanelNode} editors={!basePanelInert ? editors?.() : undefined} />
                     {basePanelNode === null && !detailMorph.mounted ? failureLine : null}
                   </div>
                 ) : null}
@@ -1421,29 +1398,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                   >
                     <div className="commodore-map-detail-morph-window">
                       <div className="commodore-map-detail-morph-content">
-                        <MapPanel
-                          t={t}
-                          commodoreId={commodoreId}
-                          node={detailMorph.present.value}
-                          state={state}
-                          entries={memory.entries}
-                          graph={graph}
-                          fullGraph={fullGraph}
-                          facts={facts}
-                          branchName={branchName}
-                          query={query}
-                          searchMatches={searchMatches}
-                          activeSearchId={resolvedActiveSearchId}
-                          statusFilter={statusFilter}
-                          onStatusFilter={setStatusFilter}
-                          onSelect={selectFromPanel}
-                          onClose={handlePanelClose}
-                          onQuickEdit={triggerQuickEdit}
-                          onDismiss={() => setInspectorOpen(false)}
-                          onRequestReview={onRequestReview}
-                          onOpenObjective={onOpenObjective}
-                          editors={detailMorph.closing ? undefined : editors?.()}
-                        />
+                        <MapPanel {...panelProps} node={detailMorph.present.value} editors={detailMorph.closing ? undefined : editors?.()} />
                         {failureLine}
                       </div>
                     </div>
@@ -1452,28 +1407,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               </div>
             ) : null}
           </div>
-          {showPanel && !floatingPanel ? (
-          <MapPanel
-            t={t}
-            commodoreId={commodoreId}
-            node={panelNode}
-            state={state}
-            entries={memory.entries}
-            graph={graph}
-            fullGraph={fullGraph}
-            facts={facts}
-            branchName={branchName}
-            query={query}
-            searchMatches={searchMatches}
-            activeSearchId={resolvedActiveSearchId}
-            statusFilter={statusFilter}
-            onStatusFilter={setStatusFilter}
-            onSelect={selectFromPanel}
-            onClose={handlePanelClose}
-            onRequestReview={onRequestReview}
-            onOpenObjective={onOpenObjective}
-          />
-          ) : null}
+          {showPanel && !floatingPanel ? <MapPanel {...panelProps} node={panelNode} /> : null}
         </div>
     </div>
   );

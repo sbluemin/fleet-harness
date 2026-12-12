@@ -46,14 +46,7 @@ import {
   useCommodoreName,
 } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
-import {
-  CommodoreMapActiveContext,
-  consumeMapToggleOrigin,
-  findLiveMapToggleOrigin,
-  useMapReducedMotion,
-  useMorphPresence,
-  type MorphOrigin,
-} from "./commodore-map/map-morph.js";
+import { CommodoreMapActiveContext, mapToggleOrigin, useMapReducedMotion, useMorphPresence } from "./commodore-map/map-morph.js";
 import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
 
 /** 드러낼 시각이 읽은 기록 창보다 앞이면 이전 쪽을 이만큼까지 더 읽는다 — 한 요청이 기록 전체를 끌어오지 않게. */
@@ -402,49 +395,14 @@ export function CommodoreChatPane({
     ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
     : null;
 
-  const mapReduced = useMapReducedMotion();
-  const openToggleSnapshotRef = useRef<{
-    readonly commodoreId: string;
-    readonly origin: MorphOrigin;
-    readonly hostW: number;
-    readonly hostH: number;
-  } | null>(null);
   const mapMorph = useMorphPresence<ReactNode>({
     resetKey: commodoreId,
     active: alternateBody !== null ? { key: commodoreId, value: alternateBody } : null,
-    reduced: mapReduced,
+    reduced: useMapReducedMotion(),
     resolveStage: (host) => host.querySelector<HTMLElement>(".commodore-map-stage") ?? host,
     defaultRadius: 14,
-    resolveOrigin: (host, _item, opening) => {
-      const live = findLiveMapToggleOrigin(host, commodoreId);
-      if (live) {
-        openToggleSnapshotRef.current = null;
-        return live;
-      }
-      if (!opening) {
-        openToggleSnapshotRef.current = null;
-        return null;
-      }
-      const rect = host.getBoundingClientRect();
-      const existing = openToggleSnapshotRef.current;
-      if (existing && existing.commodoreId === commodoreId) {
-        if (Math.abs(rect.width - existing.hostW) <= 2 && Math.abs(rect.height - existing.hostH) <= 2) {
-          return existing.origin;
-        }
-        openToggleSnapshotRef.current = null;
-        return null;
-      }
-      const pending = consumeMapToggleOrigin(host, commodoreId);
-      if (pending) {
-        openToggleSnapshotRef.current = { commodoreId, origin: pending, hostW: rect.width, hostH: rect.height };
-        return pending;
-      }
-      return null;
-    },
+    resolveOrigin: (host, item, opening) => mapToggleOrigin(host, item.key, opening),
   });
-  useEffect(() => {
-    if (mapMorph.status !== "opening") openToggleSnapshotRef.current = null;
-  }, [mapMorph.status, commodoreId]);
   const showChat = mapMorph.status !== "open";
   const chatInert = mapMorph.status === "opening";
 

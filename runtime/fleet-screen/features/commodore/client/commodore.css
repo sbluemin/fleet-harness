@@ -808,9 +808,6 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .commodore-map-morph[data-morph-state="opening"]:not([inert]) > .commodore-map-morph-window { pointer-events: auto; }
 .commodore-map-morph[data-morph-state] > .commodore-map-morph-window > .commodore-map-morph-content {
   opacity: var(--map-morph-a, 0);
-  translate:
-    calc(var(--map-morph-shift-x, 0px) * (1 - var(--map-morph-a, 0)))
-    calc(var(--map-morph-shift-y, 0px) * (1 - var(--map-morph-a, 0)));
 }
 @media (prefers-reduced-motion: reduce) {
   .commodore-map-morph[data-morph-state]::before { display: none; }
