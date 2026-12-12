@@ -42,6 +42,7 @@ function makeLoop(id: string, overrides: Partial<FlowLoop> = {}): FlowLoop {
     width: 600,
     height: 220,
     miniActors: [{ kind: "commander", name: "지휘관" }],
+    soloCommanderReply: false,
     steps: [],
     errors: [],
     preDelegationNotes: [],

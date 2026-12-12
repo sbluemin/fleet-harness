@@ -121,6 +121,7 @@ export interface FlowLoop {
   readonly nodes: readonly FlowNode[];
   readonly edges: readonly FlowEdge[];
   readonly miniActors: readonly ConversationSpeaker[];
+  readonly soloCommanderReply: boolean;
   readonly steps: readonly FlowThreadStep[];
   readonly errors: readonly FlowErrorItem[];
   /** 분기 위임이 시작되기 전에 지휘관이 남긴 계획·안내 발화(오케스트레이션 카드 위 지시 단계에 표시). */
@@ -1345,6 +1346,11 @@ export function buildCommanderFlow(
       nodes,
       edges,
       miniActors,
+      // miniActors는 키로 합쳐지므로 분기 원본과 실제 표시할 발화자의 이름·역할도 확인한다.
+      soloCommanderReply: !hasBranches && outcome !== null && commander.kind === "commander"
+        && commander.name.trim().length > 0
+        && commanderMessages.every(({ entry }) => entry.speaker.kind === "commander"
+          && entry.speaker.name === commander.name && speakerKey(entry.speaker) === speakerKey(commander)),
       steps,
       errors,
       preDelegationNotes,

@@ -759,6 +759,7 @@ function areFlowLoopPropsEqual(prev: FlowLoopSectionProps, next: FlowLoopSection
     || prev.onOpenUIDraft !== next.onOpenUIDraft
   ) return false;
   if (prev.loop === next.loop) return true;
+  if (prev.loop.soloCommanderReply !== next.loop.soloCommanderReply) return false;
   if (!prev.isReal && !next.isReal) {
     return (
       prev.loop.id === next.loop.id
@@ -1000,7 +1001,7 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
 
   if (!isReal) {
     const expandLabel = t("group.flow.expand");
-    const ribbonText = buildRibbonPlateText(loop, expandLabel);
+    const ribbonText = buildRibbonPlateText(loop, expandLabel, variant !== "canvas" || !loop.soloCommanderReply);
     const hasPlateButton = variant === "canvas" || loop.steps.length > 0;
     const threadActorNames = variant === "thread" ? loop.miniActors.map((actor) => actor.name).join(" · ") : "";
     const plateAriaLabel = variant === "canvas"
@@ -1207,7 +1208,9 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
             </span>
             <span className="commander-flow-ribbon-prompt">{loop.prompt}</span>
             <span className="commander-flow-ribbon-chain" aria-hidden="true">
-              {loop.miniActors.slice(0, 4).map((actor, idx) => (
+              {loop.soloCommanderReply ? (
+                <SpeakerMark speaker={loop.miniActors[0]!} size="sm" />
+              ) : loop.miniActors.slice(0, 4).map((actor, idx) => (
                 <React.Fragment key={speakerKey(actor)}>
                   {idx > 0 ? <span className="commander-flow-mini-sep">→</span> : null}
                   <span className="commander-flow-mini-chip">
@@ -1298,13 +1301,17 @@ const FlowLoopSection = React.memo(function FlowLoopSection({
         const outcomeFoldable = !visibleOutcome.streaming && isLongFlowRecord(visibleOutcome.text);
         const defaultOutcomeFolded = !isLast;
         const outcomeFolded = outcomeFoldable ? (foldedOverrides.outcome ?? defaultOutcomeFolded) : false;
-        const isLandingOutcome = hasBranches && loop.status !== "await";
+        const stageLabel = hasBranches && loop.status !== "await"
+          ? t("group.flow.stage.landing")
+          : variant === "canvas" && loop.soloCommanderReply && visibleOutcome.speaker.name === t("group.commander")
+            ? t("group.flow.stage.soloReply")
+            : t("group.flow.stage.reply");
         return (
           <FlowStageMessage
             entry={visibleOutcome}
             stageKind="outcome"
             recordKey="outcome"
-            stageLabel={t(isLandingOutcome ? "group.flow.stage.landing" : "group.flow.stage.reply")}
+            stageLabel={stageLabel}
             variant={variant}
             isActiveWaypoint={activeStageKey === "outcome"}
             loopStatus={loop.status}
