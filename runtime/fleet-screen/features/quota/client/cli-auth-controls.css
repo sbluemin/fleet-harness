@@ -69,9 +69,11 @@
 .ai-gateway-login-row:has(.quota-cli-auth) .ai-gateway-provider-heading { flex-wrap: wrap; gap: 3px 8px; }
 .ai-gateway-login-row:has(.quota-cli-auth) .ai-gateway-transport { flex-shrink: 1; white-space: normal; overflow-wrap: anywhere; }
 .ai-gateway-login-row .quota-cli-consent { justify-self: end; }
+.quota-account > .quota-cli-error { margin-top: 6px; }
+.quota-cli-accounts .quota-account-local-only { color: var(--text-secondary); font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui); }
 .quota-m .quota-cli-auth { padding: 10px 16px; }
 @media (pointer: coarse) {
-  .quota-cli-auth .quota-button, .quota-cli-auth .quota-cli-logout, .quota-cli-consent { min-height: 40px; }
+  .quota-cli-auth .quota-button, .quota-cli-auth .quota-cli-logout, .quota-cli-accounts .quota-cli-logout, .quota-cli-consent { min-height: 40px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-state-motion="stepped"]) .quota-cli-consent input::before { transition: transform 220ms var(--ease-spring); }

@@ -17,8 +17,22 @@
 .quota-account-choice[aria-pressed="true"] { opacity: 1; color: var(--aurora); background: transparent; }
 .quota-account-choice:enabled:hover, .quota-account-link:enabled:hover { background: var(--wash-selected); color: var(--text-primary); }
 .quota-account-choice:focus-visible, .quota-account-link:focus-visible { box-shadow: var(--focus-face); }
+.quota-account-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 68px;
+  min-height: 30px;
+  padding: 5px 12px;
+  color: var(--aurora);
+  font: var(--weight-bold) var(--t-xs)/1.4 var(--font-ui);
+  white-space: nowrap;
+}
 .quota-account-preview { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; font: var(--weight-medium) var(--t-xs)/1.4 var(--font-ui); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.quota-account-preview > span { display: grid; grid-template-columns: 1fr auto; gap: 4px; --usage: var(--text-secondary); }
+.quota-account-preview > span { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; --usage: var(--text-secondary); }
+.quota-account-preview-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quota-account-preview [data-severity="warning"] { --usage: var(--warn); }
 .quota-account-preview [data-severity="critical"] { --usage: var(--coral); }
 .quota-account-preview b { color: var(--usage); }
@@ -78,7 +92,9 @@
 @container (max-width: 690px) {
   .quota-account { padding: 12px 0; }
   .quota-account-row { grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
-  .quota-account-row > .quota-account-choice { grid-column: 2; grid-row: 1; justify-self: end; }
+  .quota-account-row > .quota-account-choice,
+  .quota-account-row > .quota-account-status { grid-column: 2; grid-row: 1; justify-self: end; }
+  .quota-account-preview:empty { display: none; }
   .quota-account-preview { grid-template-columns: 1fr; gap: 6px; }
   .quota-account-preview > span { grid-template-columns: auto 1fr 4ch; align-items: center; gap: 8px; }
   .quota-account-track { grid-column: 2; grid-row: 1; }

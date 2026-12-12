@@ -17,7 +17,7 @@ import {
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { CliAuthProvider } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import { isLoginProvider, isHostQuotaProvider, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { CodexAccounts, CurrentAccount } from "./codex-accounts.js";
+import { AccountIdentity, AccountUsagePreview, CodexAccounts, CurrentAccount } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
@@ -690,11 +690,17 @@ export function LoginPasteForm({ api, provider, t }: { readonly api: ClientApiCa
 }
 
 /** 확인 대화상자의 수명은 이 서버·이 계정의 로그인 상태와 같다. */
-function CliSignOut({ provider, identified, logout, t }: { provider: CliAuthProvider; identified: boolean; logout: () => Promise<void>; t: T }) {
+function CliSignOut({ provider, identified, logout, t, buttonClassName = "fc-confirm__button fc-confirm__button--danger quota-cli-logout" }: {
+  readonly provider: CliAuthProvider;
+  readonly identified: boolean;
+  readonly logout: () => Promise<void>;
+  readonly t: T;
+  readonly buttonClassName?: string;
+}) {
   const [confirm, setConfirm] = useState(false);
   const question = t(provider === "claude" ? "quota.cli.signOutClaude" : "quota.cli.signOutAgy");
   return <>
-    <button type="button" className="fc-confirm__button fc-confirm__button--danger quota-cli-logout"
+    <button type="button" className={buttonClassName}
       onClick={() => setConfirm(true)}>{t("quota.login.logout")}</button>
     {confirm && <ConfirmDialog danger
       question={identified ? question : `${question} ${t("quota.cli.unidentified")}`}
@@ -706,11 +712,32 @@ function CliSignOut({ provider, identified, logout, t }: { provider: CliAuthProv
   </>;
 }
 
+/** 모델 › 공급자 행에서 보여 줄 최대 2개의 실제 사용량 창. 동의 전이나 미측정 창은 비워 둔다. */
+function previewWindowsFor(provider: CliAuthProvider, quota: ProviderDto | undefined, usageAllowed: boolean): readonly QuotaWindow[] {
+  if (!quota) return [];
+  if (provider === "claude") {
+    if (!usageAllowed || (quota.status !== "ok" && quota.status !== "stale")) return [];
+    const measured = (quota.windows ?? []).filter(isMeasuredWindow);
+    const primary = (["session", "weekly"] as const)
+      .map((id) => measured.find((w) => w.id === id && !w.scope))
+      .filter((w): w is MeasuredQuotaWindow => w !== undefined);
+    if (primary.length > 0) return primary;
+    const pools = measured.filter((w) => w.isAggregate !== true);
+    return (pools.length > 0 ? pools : measured).slice(0, 2);
+  }
+  if (!hasReadableWindows("antigravity", quota)) return [];
+  const measured = (quota.windows ?? []).filter(isMeasuredWindow);
+  const pools = measured.filter((w) => w.isAggregate !== true);
+  return (pools.length > 0 ? pools : measured).slice(0, 2);
+}
+
 /** 사용량 조회 여부와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인과 사용량 동의만 허용한다. */
-export function CliAuthControls({ provider, api, status, t, now }: {
+export function CliAuthControls({ provider, api, status, quota, layout = "inline", t, now }: {
   readonly provider: CliAuthProvider;
   readonly api: ClientApiCapability | null;
   readonly status: string | null;
+  readonly quota?: ProviderDto;
+  readonly layout?: "inline" | "models";
   readonly t: T;
   readonly now?: number;
 }) {
@@ -732,6 +759,57 @@ export function CliAuthControls({ provider, api, status, t, now }: {
     {t(status === "expired" ? "quota.login.action.again" : "quota.login.action")}
   </button>;
   const check = <button type="button" className="quota-button" disabled={working} onClick={refresh}>{t("quota.cli.refresh")}</button>;
+  const consentControl = showConsent ? (
+    <label className="quota-cli-consent">
+      <input type="checkbox" role="switch" checked={usage} disabled={!api || working || !!auth?.busy || login.phase !== "idle"}
+        onChange={(event) => void setUsageConnected(event.currentTarget.checked)} />
+      {t("quota.cli.usage")}
+    </label>
+  ) : null;
+  const errorBanner = error ? (
+    <div className="quota-cli-error" role="alert">
+      {t(error === "migration" ? "quota.error.migration" : error === "usage" ? "quota.cli.usageFailed"
+        : error === "changed" ? "quota.cli.statusChanged" : "quota.cli.logoutFailed")}
+      {error === "logout" && auth?.status === "signed_in" && check}
+    </div>
+  ) : null;
+  if (layout === "models" && !restricted && api && login.phase === "idle" && auth && !auth.busy && auth.status === "signed_in") {
+    const usageAllowed = provider === "claude" ? usage === true : true;
+    const previewWindows = previewWindowsFor(provider, quota, usageAllowed);
+    const planVisible = quota?.plan && (provider === "claude"
+      ? usageAllowed && (quota.status === "ok" || quota.status === "stale")
+      : hasReadableWindows("antigravity", quota) || quota.status === "ok" || quota.status === "stale");
+    const detail = planVisible ? displayPlanName(provider, quota.plan!) : "";
+    return <>
+      {consentControl && <span className="ai-gateway-login-control">{consentControl}</span>}
+      <div className="ai-gateway-codex-accounts quota-cli-accounts" data-cli={provider} aria-busy={working}>
+        <div className="quota-accounts" data-layout="models">
+          <div className="quota-account">
+            <div className="quota-account-row">
+              <AccountIdentity label={auth.email || t("quota.login.signedIn")} detail={detail} primary />
+              <AccountUsagePreview windows={previewWindows} t={t} />
+              <div className="quota-account-actions">
+                {!working && (auth.authRevision ? (
+                  <CliSignOut
+                    key={`${quotaServerGeneration()}:${provider}:${auth.authRevision}`}
+                    provider={provider}
+                    identified={!!auth.email}
+                    t={t}
+                    logout={logout}
+                    buttonClassName="quota-account-link quota-cli-logout"
+                  />
+                ) : <span className="quota-account-local-only">{t("quota.cli.localOnly")}</span>)}
+              </div>
+              <span className="quota-account-status">
+                <span aria-hidden="true">✓ </span>{t("quota.accounts.using")}
+              </span>
+            </div>
+            {errorBanner}
+          </div>
+        </div>
+      </div>
+    </>;
+  }
   function controls() {
     if (restricted && provider === "antigravity") return <span>{t("quota.cli.localOnly")}</span>;
     if (api && login.phase !== "idle") return <div className="quota-connect-card">
@@ -758,16 +836,8 @@ export function CliAuthControls({ provider, api, status, t, now }: {
   }
   return <div className="quota-cli-auth" data-cli={provider} aria-busy={working}>
     <div className="quota-cli-main">{controls()}</div>
-    {showConsent && <label className="quota-cli-consent">
-      <input type="checkbox" role="switch" checked={usage} disabled={!api || working || !!auth?.busy || login.phase !== "idle"}
-        onChange={(event) => void setUsageConnected(event.currentTarget.checked)} />
-      {t("quota.cli.usage")}
-    </label>}
-    {error && <div className="quota-cli-error" role="alert">
-      {t(error === "migration" ? "quota.error.migration" : error === "usage" ? "quota.cli.usageFailed"
-        : error === "changed" ? "quota.cli.statusChanged" : "quota.cli.logoutFailed")}
-      {error === "logout" && auth?.status === "signed_in" && check}
-    </div>}
+    {consentControl}
+    {errorBanner}
   </div>;
 }
 
