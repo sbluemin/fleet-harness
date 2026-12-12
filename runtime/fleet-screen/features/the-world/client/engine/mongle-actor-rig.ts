@@ -190,14 +190,16 @@ float sdSleepyEyeLine(vec2 p) {
   return length(q - vec2(xC, yC)) - 0.017;
 }
 
-vec3 toLocal(vec3 p, AnimRig rig) {
-  vec3 q = p - rig.offset;
+vec3 toPoseDir(vec3 q, AnimRig rig) {
   q.xz = rot2(-rig.yawAdd) * q.xz;
   // roll을 pitch 이전에 적용해 수평 슈퍼맨 비행 중 360° 에일러론 배럴롤이 진행 축(+Z) 기준으로 회전하도록 정렬
   q.xy = rot2(-rig.roll) * q.xy;
   q.yz = rot2(rig.pitchAdd) * q.yz;
-  q /= rig.scale;
   return q;
+}
+
+vec3 toLocal(vec3 p, AnimRig rig) {
+  return toPoseDir(p - rig.offset, rig) / rig.scale;
 }
 
 #if ACTOR_KIND == 2
@@ -305,11 +307,18 @@ float sdMarioStar(vec3 q, AnimRig rig) {
   return d;
 }
 
-float sdStarlightCape(vec3 q, float t, AnimRig rig) {
-  // 몽글 노란 별의 앞면은 깨끗하게 비우고 등 뒤에서만 펄럭이는 미니 별빛 망토 (슈퍼맨 비행 시 전방 기울임에서도 등판 관통 방지)
-  float sm = clamp(rig.supermanPose, 0.0, 1.0);
+// 비행 중에도 자수가 천의 실제 폭과 밑단을 따르도록 거리장과 재질에 같은 재단선을 쓴다.
+struct CapeDrape {
+  float u;
+  float speed;
+  float billow;
+  float hemY;
+  float halfW;
+};
+
+CapeDrape capeDrape(float y, float sm) {
   float lenSpan = mix(0.48, 0.62, sm);
-  float u = clamp((-0.09 - q.y) / lenSpan, 0.0, 1.0);
+  float u = clamp((-0.09 - y) / lenSpan, 0.0, 1.0);
   float flightWind = (uWorldAnim == 21) ? 6.2
     : ((uWorldAnim == 17) ? 5.6
     : ((uWorldAnim == 16) ? mix(3.8, 6.4, sm)
@@ -317,17 +326,43 @@ float sdStarlightCape(vec3 q, float t, AnimRig rig) {
     : ((uWorldAnim == 2) ? 2.6 : 0.0))));
   float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.5);
   float billow = (0.11 + spd * 0.050 + max(0.0, -uJumpVel) * 0.048) * (u * u);
+  float hemY = mix(-0.56, -0.68, sm) + billow * mix(0.22, 0.08, sm);
+  float halfW = mix(0.23, mix(0.38, 0.42, sm), u);
+  return CapeDrape(u, spd, billow, hemY, halfW);
+}
+
+float sdStarlightCape(vec3 q, float t, AnimRig rig) {
+  // 몽글 노란 별의 앞면은 깨끗하게 비우고 등 뒤에서만 펄럭이는 미니 별빛 망토 (슈퍼맨 비행 시 전방 기울임에서도 등판 관통 방지)
+  float sm = clamp(rig.supermanPose, 0.0, 1.0);
+  CapeDrape cape = capeDrape(q.y, sm);
+  float u = cape.u;
+  float spd = cape.speed;
   float spiralWave = (uWorldAnim == 21) ? (sin(t * 14.0 - u * 7.5 + q.x * 5.0) * 0.045 * u) : 0.0;
   float flutter = sin(t * (4.6 + spd * 1.50) - u * 5.6 + q.x * 4.0) * (0.018 + spd * 0.0075) * (u * u) + spiralWave;
-  float hemY = mix(-0.56, -0.68, sm) + billow * mix(0.22, 0.08, sm);
-  float midY = 0.5 * (-0.09 + hemY);
-  float halfH = max(0.08, 0.5 * (-0.09 - hemY));
-  float halfW = mix(0.24, mix(0.39, 0.43, sm), u);
-  float curveZ = mix(-0.425, -0.465, sm) - mix(0.12, 0.18, sm) * u - billow * mix(1.0, 0.72, sm) + flutter + mix(0.20, 0.10, sm) * q.x * q.x;
+  float midY = 0.5 * (-0.09 + cape.hemY);
+  // 모서리 반경을 키운 만큼 재단선에서 0.01씩 덜어 외곽 폭과 기장은 유지한다.
+  float halfH = max(0.07, 0.5 * (-0.11 - cape.hemY));
+  float curveZ = mix(-0.425, -0.465, sm) - mix(0.12, 0.18, sm) * u - cape.billow * mix(1.0, 0.72, sm) + flutter + mix(0.20, 0.10, sm) * q.x * q.x;
   vec3 cp = vec3(q.x, q.y - midY, q.z - curveZ);
-  return sdRoundBox(cp, vec3(halfW, halfH, 0.015), 0.022) * 0.65;
+  return sdRoundBox(cp, vec3(cape.halfW, halfH, 0.005), 0.032) * 0.65;
 }
 #endif
+
+// 왕관 꼭지와 꽃잎의 5회 대칭: 72°, 36° 축에 차례로 접어 각도 변환 없이 가장 가까운 한 조각만 계산한다.
+vec2 foldPetal(vec2 p) {
+  const vec2 n72 = vec2(-0.9510565, 0.3090170);
+  const vec2 n36 = vec2(-0.5877853, 0.8090170);
+  p.y = abs(p.y);
+  p -= 2.0 * max(dot(p, n72), 0.0) * n72;
+  p.y = abs(p.y);
+  return p - 2.0 * max(dot(p, n36), 0.0) * n36;
+}
+
+// 직물에 고정한 짧은 결은 가까울 때만 남겨 원경에서 점무늬가 튀지 않게 한다.
+float clothNap(vec3 weave, float camDist) {
+  if (camDist >= 20.0) return 0.0;
+  return (noise3(weave) - 0.5) * (1.0 - smoothstep(11.0, 20.0, camDist));
+}
 
 vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode) {
   if (hatCode == 0) {
@@ -353,8 +388,8 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
     // 챙(바이저): 남색 밴드 하단 전면에서 자연스럽게 이어지며 좌우로 완만히 휘어지는 곡면 챙
     vec3 vp = cp - vec3(0.0, -0.052, 0.265);
     vp.yz = rot2(0.19) * vp.yz;
-    float visorArch = 0.14 * vp.x * vp.x;
-    float visor = sdEllipsoid(vec3(vp.x, vp.y + visorArch, vp.z), vec3(0.365, 0.030, 0.255)) * 0.85;
+    float visorArch = 0.18 * vp.x * vp.x;
+    float visor = sdEllipsoid(vec3(vp.x, vp.y + visorArch, vp.z), vec3(0.361, 0.026, 0.251)) * 0.85 - 0.0034;
     res = opU(res, vec2(visor * sMin, 2.0));
 
     // 전면 금색 닻 휘장: 세로축·가로대·상단 고리·하단 곡면 닻날
@@ -368,17 +403,16 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
     float anc = min(min(ancShaft, ancCross), min(ancRing, ancFluke));
 
     // 남색 밴드 전면 곡면을 따라 밀착된 곡면 금줄(관통 돌기 제거) + 양측 금단추
-    float cordAng = atan(cp.x / 0.437, (abs(cp.x) + abs(cp.z) < 1e-4) ? 1.0 : (cp.z / 0.418));
-    float cAng = clamp(cordAng, -1.02, 1.02);
-    vec3 cordPt = vec3(sin(cAng) * 0.437, -0.036 + 0.016 * (1.0 - cos(cAng)), cos(cAng) * 0.418);
-    float cord = length(cp - cordPt) - 0.015;
-    float btnX = sin(1.02) * 0.437;
-    float btnY = -0.036 + 0.016 * (1.0 - cos(1.02));
-    float btnZ = cos(1.02) * 0.418;
-    float buttons = min(
-      sdSphere(cp - vec3(-btnX, btnY, btnZ), 0.023),
-      sdSphere(cp - vec3( btnX, btnY, btnZ), 0.023)
-    );
+    // 좌우 대칭을 접고, 타원 위 단위 방향을 단추 각도에서 잘라 금줄 양끝을 고정한다.
+    vec3 side = vec3(abs(cp.x), cp.yz);
+    vec2 dir = side.xz / vec2(0.437, 0.418);
+    dir *= inversesqrt(max(dot(dir, dir), 1e-8));
+    const vec2 endDir = vec2(sin(1.02), cos(1.02));
+    if (dir.y < endDir.y) dir = endDir;
+    vec3 cordPt = vec3(dir.x * 0.437, -0.020 - 0.016 * dir.y, dir.y * 0.418);
+    vec3 buttonPt = vec3(endDir.x * 0.437, -0.020 - 0.016 * endDir.y, endDir.y * 0.418);
+    float cord = length(side - cordPt) - 0.015;
+    float buttons = sdSphere(side - buttonPt, 0.024);
     res = opU(res, vec2(min(anc, min(cord, buttons)) * sMin, 4.0));
   } else if (hatCode == 1) {
     // 황금 왕관 (Crown + 2차 바운스)
@@ -386,11 +420,9 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
     crp.yz = rot2(-0.10 - hb * 0.65) * crp.yz;
     float band = sdEllipsoid(crp - vec3(0.0, 0.03, 0.0), vec3(0.36, 0.11, 0.34));
     float rim = sdEllipsoid(crp - vec3(0.0, -0.05, 0.0), vec3(0.39, 0.055, 0.37));
-    float aCrown = atan(crp.z, crp.x);
-    float seg = mod(aCrown + 3.1415926, 1.256637) - 0.6283185;
-    float rXZ = length(crp.xz);
-    vec3 sp = vec3(cos(seg) * rXZ, crp.y, sin(seg) * rXZ);
-    float spike = sdRoundCone(sp, vec3(0.30, 0.05, 0.0), vec3(0.34, 0.27, 0.0), 0.075, 0.022);
+    vec3 sp = crp;
+    sp.xz = foldPetal(sp.xz);
+    float spike = sdRoundCone(sp, vec3(0.30, 0.05, 0.0), vec3(0.34, 0.27, 0.0), 0.075, 0.027);
     float orb = sdSphere(sp - vec3(0.34, 0.30, 0.0), 0.042);
     res = opU(res, vec2(min(min(band, rim), spike) * sMin, 4.0));
     res = opU(res, vec2(orb * sMin, 6.0));
@@ -433,16 +465,15 @@ vec2 mapAdmiralHats(vec2 res, vec3 hatOrigin, float hb, float sMin, int hatCode)
     float flY = mix(0.044, 0.022, isAlt);
     vec3 fc = (sf - vec3(flRad, flY, 0.0)) / flScale;
     fc.xy = rot2(-0.34) * fc.xy;
-    float pAng = atan(fc.z, fc.y);
-    float pSeg = mod(pAng + 3.1415926, 1.256637) - 0.6283185;
-    float pR = length(fc.yz);
-    vec3 pf = vec3(fc.x, cos(pSeg) * pR, sin(pSeg) * pR);
-    float petals = sdEllipsoid(pf - vec3(0.006, 0.038, 0.0), vec3(0.018, 0.036, 0.028)) * flScale * 0.82;
+    vec3 pf = vec3(fc.x, foldPetal(fc.yz));
+    // 끝만 살짝 바깥으로 말린 컵 모양의 도톰한 꽃잎
+    pf.x -= pf.y * pf.y * 1.9;
+    float petals = sdEllipsoid(pf - vec3(0.006, 0.038, 0.0), vec3(0.020, 0.036, 0.029)) * flScale * 0.82;
     float bud = sdSphere(fc - vec3(0.024, 0.0, 0.0), 0.023) * flScale;
 
     // 꽃 사이 덩굴을 감싸는 가느다란 초록 잎사귀 (mId == 12)
-    float segLeaf = mod(aFl + 3.1415926 + sector * 0.5, sector) - sector * 0.5;
-    vec3 sl = vec3(cos(segLeaf) * rLocal, fp.y, sin(segLeaf) * rLocal);
+    vec3 sl = sf;
+    sl.xz = rot2(sector * 0.5) * vec2(sf.x, abs(sf.z));
     vec3 lf = sl - vec3(0.334, 0.022, 0.0);
     lf.xy = rot2(-0.28) * lf.xy;
     float leaf = sdEllipsoid(lf, vec3(0.020, 0.020, 0.060)) * 0.82;
@@ -463,24 +494,29 @@ vec2 mapSantaHat(vec2 res, vec3 hatOrigin, float hb, float sMin, float t, float 
   sp.xy = rot2(-0.08) * sp.xy;
 
   // 머리 곡면을 푹신하게 감싸는 흰 털 테두리 링 (mId == 18)
-  float aTrim = atan(sp.z, sp.x);
   float rEll = length(sp.xz / vec2(0.365, 0.345));
-  float puff = sin(aTrim * 8.0) * 0.008 + cos(aTrim * 5.0 + 1.1) * 0.006;
-  vec2 qTrim = vec2((rEll - 1.0) * 0.355, sp.y - 0.015);
-  float trimRing = (length(qTrim) - (0.092 + puff)) * 0.84;
+  float aTrim = atan(sp.z, rEll > 1e-5 ? sp.x : 1.0);
+  float puff = (sin(aTrim * 8.0) * 0.008 + cos(aTrim * 5.0 + 1.1) * 0.006) * min(rEll, 1.0);
+  // 안쪽은 얇은 흰 안감으로 닫아 고깔 밑면이 머리와 털 테두리 사이로 비치지 않게 한다.
+  vec2 qTrim = vec2(max((rEll - 1.0) * 0.355, -0.060), sp.y - 0.015 - puff * 0.22);
+  float trimRing = (length(qTrim) - (0.094 + puff * 0.62)) * 0.84;
 
   // 오른쪽 뒤로 부드럽게 꺾여 내려오는 진홍 벨벳 고깔 (mId == 17)
   float sway = sin(t * 2.4) * 0.016;
-  vec3 peak = vec3(0.11 + sway * 0.4, 0.38, -0.04);
+  vec3 peak = vec3(0.11 + sway * 0.4, 0.367, -0.04);
   vec3 tip = vec3(0.40 + sway, 0.23 - hb * 0.24, -0.10);
-  float coneLower = sdRoundCone(sp, vec3(0.0, 0.04, 0.0), peak, 0.335, 0.165);
-  float coneTail = sdRoundCone(sp, peak, tip, 0.155, 0.058);
-  float cone = smin(coneLower, coneTail, 0.13);
+  float coneLower = sdRoundCone(sp, vec3(0.0, 0.04, 0.0), peak, 0.335, 0.174);
+  float coneTail = sdRoundCone(sp, peak, tip, 0.152, 0.062);
+  float cone = max(smin(coneLower, coneTail, 0.118), 0.015 - sp.y);
 
   // 고깔 끝에 달린 동그란 흰 털 방울 (mId == 18)
   vec3 pomPos = vec3(0.45 + sway * 1.25, 0.19 - hb * 0.30, -0.11);
-  float pomPuff = sin(atan(sp.z - pomPos.z, sp.x - pomPos.x) * 6.0) * 0.005;
-  float pom = sdSphere(sp - pomPos, 0.108 + pomPuff);
+  // 구면 여섯 방향으로 이어지는 솜방울. 경도에만 매달린 주름이 위아래 극점에서 뾰족하게 모이지 않게 한다.
+  vec3 dp = sp - pomPos;
+  vec3 dp2 = dp * dp;
+  float r2 = dot(dp, dp);
+  float puff6 = dot(dp2, dp2) / max(r2 * r2, 1e-6);
+  float pom = sqrt(r2) - (0.101 + 0.012 * puff6);
 
   res = opU(res, vec2(cone * pScale * sMin, 17.0));
   res = opU(res, vec2(min(trimRing, pom) * pScale * sMin, 18.0));
@@ -509,9 +545,9 @@ vec2 mapCommanderGarrisonCap(vec2 res, vec3 hatOrigin, float hb, float sMin) {
   res = opU(res, vec2(capShell * sMin, 15.0));
 
   // 접힌 커프 상단을 따라 앞·옆·뒤로 이어지는 은은한 샴페인 골드 파이핑
-  vec2 pipeXZ = gp.xz / vec2(max(capW + 0.032, 0.10), 0.420);
+  vec2 pipeXZ = gp.xz / vec2(capW + 0.005, 0.411);
   float pipeR = (length(pipeXZ) - 1.0) * 0.21;
-  float pipeH = gp.y - (cuffY + 0.048);
+  float pipeH = gp.y - (cuffY + 0.038);
   float piping = length(vec2(pipeR, pipeH)) - 0.013;
   res = opU(res, vec2(piping * sMin, 4.0));
 
@@ -534,10 +570,10 @@ vec2 mapCommanderGarrisonCap(vec2 res, vec3 hatOrigin, float hb, float sMin) {
     // 보리: 약모 우측 전면 금빛 사령관 셰브론 + 후면 금빛 포인트 핀
     vec3 bp = gp - vec3(0.185, 0.055, 0.18);
     bp.xz = rot2(-0.46) * bp.xz;
-    float bar1 = sdCapsule(bp, vec3(-0.048, -0.022, 0.0), vec3(0.0, 0.024, 0.0), 0.011);
-    float bar2 = sdCapsule(bp, vec3( 0.048, -0.022, 0.0), vec3(0.0, 0.024, 0.0), 0.011);
+    bp.x = abs(bp.x);
+    float chevron = sdCapsule(bp, vec3(0.048, -0.022, 0.0), vec3(0.0, 0.024, 0.0), 0.012);
     float rearPin = sdSphere(gp - vec3(0.0, 0.055, -0.405), 0.028);
-    res = opU(res, vec2(min(min(bar1, bar2), rearPin) * sMin, 4.0));
+    res = opU(res, vec2(min(chevron, rearPin) * sMin, 4.0));
   } else {
     // 도리: 약모 좌측 전면 하늘빛 리본 윙 배지 + 작은 금핀
     vec3 dp = gp - vec3(-0.185, 0.055, 0.18);
@@ -569,12 +605,9 @@ vec2 mapQuakerInsignia(vec2 res, vec3 pq, float sMin, float t) {
     // 보리: 크림 가슴 위 진홍 로제트 바탕 + 정교한 금빛 앵커 브로치(솜털 밖으로 선명하게 돌출)
     vec3 bp = pq - vec3(0.0, -0.445, 0.382);
     float medallion = sdEllipsoid(bp, vec3(0.106, 0.106, 0.036));
-    vec3 ribL = bp - vec3(-0.044, -0.105, -0.006); ribL.xy = rot2(0.24) * ribL.xy;
-    vec3 ribR = bp - vec3( 0.044, -0.105, -0.006); ribR.xy = rot2(-0.24) * ribR.xy;
-    float tails = min(
-      sdEllipsoid(ribL, vec3(0.028, 0.060, 0.020)),
-      sdEllipsoid(ribR, vec3(0.028, 0.060, 0.020))
-    );
+    vec3 ribbon = vec3(abs(bp.x), bp.yz) - vec3(0.044, -0.105, -0.006);
+    ribbon.xy = rot2(0.24) * ribbon.xy;
+    float tails = sdRoundBox(ribbon, vec3(0.012, 0.043, 0.003), 0.017);
     res = opU(res, vec2(min(medallion, tails) * sMin, 16.0));
 
     vec3 ap = bp - vec3(0.0, 0.004, 0.038);
@@ -589,9 +622,8 @@ vec2 mapQuakerInsignia(vec2 res, vec3 pq, float sMin, float t) {
   } else {
     // 도리: 목선 전체를 부드럽게 감싸는 하늘빛 스카프 + 우측 매듭 + 등 뒤로 흩날리는 스카프 자락(앞·옆·뒤 모두 식별)
     vec3 sp = pq - vec3(0.0, -0.370, 0.0);
-    float ang = atan(sp.z, sp.x);
     float rEll = length(sp.xz / vec2(0.462, 0.442));
-    float ringWave = sin(ang * 2.0) * 0.010;
+    float ringWave = 0.020 * sp.x * sp.z / max(dot(sp.xz, sp.xz), 1e-6);
     vec2 qRing = vec2((rEll - 1.0) * 0.44, sp.y + ringWave);
     float collar = (length(qRing) - 0.064) * 0.85;
     float knot = sdEllipsoid(pq - vec3(0.31, -0.400, 0.29), vec3(0.078, 0.064, 0.068));
@@ -601,12 +633,12 @@ vec2 mapQuakerInsignia(vec2 res, vec3 pq, float sMin, float t) {
     vec3 t1 = pq - vec3(0.24 + sway * 0.4, -0.53, -0.38 - sway * 0.3);
     t1.xy = rot2(-0.18 + sway * 1.4) * t1.xy;
     t1.yz = rot2(0.32) * t1.yz;
-    float tail1 = sdRoundBox(t1, vec3(0.072, 0.155, 0.018), 0.020) * 0.80;
+    float tail1 = sdRoundBox(t1, vec3(0.063, 0.146, 0.009), 0.029) * 0.80;
 
     vec3 t2 = pq - vec3(0.13 - sway * 0.3, -0.56, -0.42 + sway * 0.2);
     t2.xy = rot2(0.12 - sway * 1.1) * t2.xy;
     t2.yz = rot2(0.38) * t2.yz;
-    float tail2 = sdRoundBox(t2, vec3(0.060, 0.128, 0.016), 0.018) * 0.80;
+    float tail2 = sdRoundBox(t2, vec3(0.052, 0.120, 0.008), 0.026) * 0.80;
 
     // 앞면 짧은 매듭 꼬리
     vec3 tf = pq - vec3(0.28, -0.49, 0.34);
@@ -622,8 +654,7 @@ vec2 mapQuakerInsignia(vec2 res, vec3 pq, float sMin, float t) {
 }
 #endif
 
-float sdPlushOnly(vec3 p, AnimRig rig) {
-  vec3 q = toLocal(p, rig);
+float sdPlushOnly(vec3 q, AnimRig rig) {
   float sMin = min(rig.scale.x, min(rig.scale.y, rig.scale.z));
 #if ACTOR_KIND == 2
   return sdMarioStar(q, rig) * sMin;
@@ -662,10 +693,7 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
     res = opU(res, vec2(sdSphere(wp - vec3(0.06, 0.10, 0.0), 0.13) * ps * sMin, 7.0));
   } else if (worldAnim == 9 || worldAnim == 10) {
     float lift = abs(sin(uAnimPhase * 7.2)) * 0.16;
-    float paws = min(
-      sdSphere(q - vec3(-0.68, 0.18 + lift, 0.22), 0.125 * ps),
-      sdSphere(q - vec3( 0.68, 0.18 + lift, 0.22), 0.125 * ps)
-    );
+    float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(0.68, 0.18 + lift, 0.22), 0.125 * ps);
     res = opU(res, vec2(paws * sMin, 7.0));
   } else if (worldAnim == 16 || worldAnim == 17) {
     // 윙맨 동행 비행·유성 급강하 시 양 솜손을 쭉 뻗어 하늘을 나는 귀여운 실루엣
@@ -679,10 +707,7 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
     // 이륙 화이팅·상승·히어로 착지 시 양 솜손 번쩍
     float phH = clamp(uAnimPhase, 0.0, 1.0);
     float raise = (worldAnim == 21) ? 0.28 : ((phH > 0.36) ? 0.24 : -0.06);
-    float paws = min(
-      sdSphere(q - vec3(-0.64, 0.16 + raise, 0.26), 0.125 * ps),
-      sdSphere(q - vec3( 0.64, 0.16 + raise, 0.26), 0.125 * ps)
-    );
+    float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(0.64, 0.16 + raise, 0.26), 0.125 * ps);
     res = opU(res, vec2(paws * sMin, 7.0));
   } else if (worldAnim == 23) {
     // clap: 가슴 앞에서 양 솜손을 리드미컬하게 짝짝!
@@ -691,19 +716,13 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
     float hop = abs(sin(phC * 6.3));
     float cx = mix(0.38, 0.13, clapHit);
     float cy = -0.06 + hop * 0.06;
-    float paws = min(
-      sdSphere(q - vec3(-cx, cy, 0.50), 0.118 * ps),
-      sdSphere(q - vec3( cx, cy, 0.50), 0.118 * ps)
-    );
+    float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(cx, cy, 0.50), 0.118 * ps);
     res = opU(res, vec2(paws * sMin, 7.0));
   } else if (worldAnim == 24) {
     // twirl: 양 솜손을 활짝 펼쳐 우아하게 360° 피루엣!
     float u = (uAnimPhase > 0.001) ? fract(uAnimPhase / 1.15) : fract(t * 0.85);
     float arc = sin(u * 3.1415926);
-    float paws = min(
-      sdSphere(q - vec3(-0.72, 0.14 + arc * 0.12, 0.16), 0.125 * ps),
-      sdSphere(q - vec3( 0.72, 0.14 + arc * 0.12, 0.16), 0.125 * ps)
-    );
+    float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(0.72, 0.14 + arc * 0.12, 0.16), 0.125 * ps);
     res = opU(res, vec2(paws * sMin, 7.0));
   } else if (state == 1) {
     if (activity == 1) {
@@ -722,24 +741,31 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
       res = opU(res, vec2(sdSphere(q - vec3(-0.22, -0.34 + abs(sin(t * 4.5)) * 0.04, 0.48), 0.11 * ps) * sMin, 7.0));
     } else if (activity == 2) {
       vec3 bp = (q - vec3(0.0, -0.38, 0.56)) / ps; bp.yz = rot2(0.32) * bp.yz;
-      vec3 pL = bp - vec3(-0.18, 0.0, 0.02); pL.xz = rot2(-0.28) * pL.xz;
-      vec3 pR = bp - vec3( 0.18, 0.0, 0.02); pR.xz = rot2( 0.28) * pR.xz;
-      res = opU(res, vec2(min(sdRoundBox(pL, vec3(0.17, 0.135, 0.02), 0.015), sdRoundBox(pR, vec3(0.17, 0.135, 0.02), 0.015)) * ps * sMin, 3.0));
+      // 두 장을 책등에서 맞물리게 하고 가장자리만 둥글게 말아 준다.
+      vec3 page = vec3(abs(bp.x), bp.yz) - vec3(0.18, 0.0, 0.02);
+      page.xz = rot2(0.28) * page.xz;
+      page.z += 0.28 * page.x * page.x;
+      res = opU(res, vec2(sdRoundBox(page, vec3(0.170, 0.128, 0.013), 0.022) * ps * sMin, 19.0));
       res = opU(res, vec2(min(sdSphere(q - vec3(-0.35, -0.42, 0.56), 0.10 * ps), sdSphere(q - vec3(0.35, -0.42 + max(0.0, sin(t * 2.8)) * 0.08, 0.56), 0.10 * ps)) * sMin, 7.0));
     } else if (activity == 3) {
       vec3 np = (q - vec3(-0.30, -0.42, 0.54)) / ps; np.yz = rot2(0.22) * np.yz;
-      res = opU(res, vec2(sdRoundBox(np, vec3(0.19, 0.135, 0.022), 0.016) * ps * sMin, 3.0));
+      res = opU(res, vec2(sdRoundBox(np, vec3(0.181, 0.126, 0.013), 0.025) * ps * sMin, 19.0));
       vec3 sc = vec3(sin(t * 14.0) * 0.05, cos(t * 11.0) * 0.035, 0.0);
       vec3 pp = (q - (vec3(0.18, -0.30, 0.58) + sc)) / ps; pp.xy = rot2(-0.72) * pp.xy;
-      res = opU(res, vec2(sdCapsule(pp, vec3(-0.23, 0.0, 0.0), vec3(0.23, 0.0, 0.0), 0.046) * ps * sMin, 6.0));
+      // 기존 길이 안에서 연필 끝만 둥글게 좁힌다.
+      float pencilR = clamp(0.046 + (pp.x + 0.19) * 0.40, 0.018, 0.046);
+      pp.x -= clamp(pp.x, -0.258, 0.23);
+      res = opU(res, vec2((length(pp) - pencilR) * ps * sMin, 6.0));
       res = opU(res, vec2(sdSphere(q - (vec3(0.26, -0.25, 0.56) + sc * 0.8), 0.10 * ps) * sMin, 7.0));
     } else if (activity == 4) {
       float lift = sin(t * 5.2) * 0.12;
-      res = opU(res, vec2(min(sdSphere(q - vec3(-0.74, 0.08 + lift, 0.18), 0.12 * ps), sdSphere(q - vec3(0.74, 0.08 + lift, 0.18), 0.12 * ps)) * sMin, 7.0));
+      float paws = sdSphere(vec3(abs(q.x), q.yz) - vec3(0.74, 0.08 + lift, 0.18), 0.12 * ps);
+      res = opU(res, vec2(paws * sMin, 7.0));
     } else if (activity == 5) {
       vec3 tp = (q - vec3(0.46, 0.04, 0.44)) / ps; tp.xy = rot2(0.32 + sin(t * 2.6) * 0.25) * tp.xy;
-      res = opU(res, vec2(sdRoundCone(tp, vec3(-0.18, 0.0, 0.0), vec3(0.28, 0.0, 0.0), 0.055, 0.095) * ps * sMin, 5.0));
-      res = opU(res, vec2(sdEllipsoid(tp - vec3(0.29, 0.0, 0.0), vec3(0.03, 0.09, 0.09)) * ps * sMin, 3.0));
+      // 망원경 길이는 그대로 두고 몸통 안에 완전히 가려지던 렌즈를 남색 테두리 밖으로 드러낸다.
+      res = opU(res, vec2(sdRoundCone(tp, vec3(-0.18, 0.0, 0.0), vec3(0.232, 0.0, 0.0), 0.055, 0.095) * ps * sMin, 5.0));
+      res = opU(res, vec2(sdEllipsoid(tp - vec3(0.307, 0.0, 0.0), vec3(0.068, 0.080, 0.080)) * ps * sMin, 20.0));
       res = opU(res, vec2(sdSphere(q - vec3(0.44, -0.10, 0.45), 0.105 * ps) * sMin, 7.0));
     } else if (activity == 6) {
       vec3 wp = (q - vec3(0.66, 0.26, 0.22)) / ps; wp.xy = rot2(sin(t * 6.5) * 0.35) * wp.xy;
@@ -749,6 +775,12 @@ vec2 mapWorldActivityProps(vec2 res, vec3 q, float sMin, float t, int worldAnim,
   return res;
 }
 #endif
+
+// sin(6θ) = 3sin(2θ) - 4sin³(2θ). 중심에서 각도를 구하지 않고 잎맥 여섯 갈래를 접는다.
+float leafWave(vec2 p) {
+  float s = 2.0 * p.x * p.y / max(dot(p, p), 1e-6);
+  return s * (3.0 - 4.0 * s * s);
+}
 
 vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float stemClearX, float hb, float sMin, float t) {
   if (uRainUmbrella <= 0.02 || uWorldAnim == 16 || uWorldAnim == 17 || uWorldAnim == 21) return res;
@@ -764,9 +796,9 @@ vec2 mapRainLeafUmbrella(vec2 res, vec3 q, float topY, float stemClearX, float h
   // 지브리 토토로풍 초록 연잎 돔 캐노피 (mId == 12): 완만한 아치 곡면 + 6갈래 잎맥 물결
   float radX = hasHatClearance ? max(0.54, min(0.62, stemClearX * 0.92)) : 0.54;
   float radZ = hasHatClearance ? max(0.52, min(0.58, stemClearX * 0.86)) : 0.52;
-  float ang = atan(ls.z, ls.x);
-  float r2 = dot(ls.xz / vec2(radX / 0.54, radZ / 0.52), ls.xz / vec2(radX / 0.54, radZ / 0.52));
-  float archY = ls.y - 0.34 + 0.24 * r2 + 0.016 * sin(ang * 6.0) * smoothstep(0.08, 0.45, length(ls.xz));
+  vec2 radial = ls.xz / vec2(radX / 0.54, radZ / 0.52);
+  float r2 = dot(radial, radial);
+  float archY = ls.y - 0.34 + 0.24 * r2 + 0.016 * leafWave(ls.xz) * smoothstep(0.08, 0.45, length(ls.xz));
   float canopy = sdEllipsoid(vec3(ls.x, archY, ls.z), vec3(radX, 0.064, radZ)) * 0.76;
   float tipBud = sdSphere(ls - vec3(0.0, 0.415, 0.0), 0.042);
   res = opU(res, vec2(min(canopy, tipBud) * pop * sMin, 12.0));
@@ -952,6 +984,35 @@ vec3 plushColorAt(vec3 q, bool isWing) {
   return col;
 }
 
+// 솜뭉치 결은 몸을 따라 휘고, 그 위의 짧은 섬유는 같은 방향으로 눕는다.
+// 광원 접선 방향의 높이 차만 구하면 3축 노멀 차분 없이도 결의 명암을 낼 수 있다.
+float plushNap(vec3 q, vec3 n, vec3 light, float camDist, float eyeMask) {
+  if (camDist >= 24.0) return 1.0;
+  vec3 tangent = light - n * dot(n, light);
+  vec3 tuft = vec3(q.x + 0.32 * q.y * q.z, q.y, q.z - 0.32 * q.y * q.x);
+#if ACTOR_KIND == 2
+  const vec3 pile = vec3(32.0, 24.0, 32.0);
+  const float depth = 0.65;
+#elif ACTOR_KIND == 1
+  const vec3 pile = vec3(27.0, 13.0, 27.0);
+  const float depth = 0.90;
+#else
+  const vec3 pile = vec3(23.0, 17.0, 23.0);
+  const float depth = 1.0;
+#endif
+  float tuftHeight = noise3(tuft * pile);
+  float relief = tuftHeight - noise3(tuft * pile + tangent * 0.38);
+  // 작은 컴패니언에서는 점으로 튀는 잔섬유보다 폭넓은 솜결이 먼저 보이게 한다.
+  float distanceInBodies = camDist / max(uCharScale, 0.01);
+  float detail = (tuftHeight - 0.5) * 0.14 + relief * 0.38;
+  if (distanceInBodies < 16.0) {
+    float lint = noise3(tuft * vec3(82.0, 46.0, 82.0)) - 0.5;
+    detail += lint * 0.13 * (1.0 - smoothstep(6.0, 16.0, distanceInBodies));
+  }
+  float fade = 1.0 - smoothstep(12.0, 24.0, camDist);
+  return 1.0 + detail * depth * (1.0 - eyeMask) * fade;
+}
+
 vec3 worldToLocalPos(vec3 wp) {
   vec3 d = (wp - uCharCenter) / uCharScale;
   float c = cos(uCharYaw), s = sin(uCharYaw);
@@ -1075,6 +1136,18 @@ void main() {
   float coreAlpha = 0.0;
   float grazeMask = 1.0;
 
+  // 챙 아래 눌린 솜결과 접촉 음영이 모자의 2차 움직임을 함께 따라간다.
+#if ACTOR_KIND == 2
+  bool covered = uHat != 3;
+  float brimY = 0.42 + rig.hatBounce;
+#elif ACTOR_KIND == 1
+  bool covered = uHat != 3 || (uRole == 0 && snowAmt > 0.02);
+  float brimY = 0.42 + rig.hatBounce;
+#else
+  bool covered = (uGiftHat >= 0 && uGiftHat != 3) || (uRole == 0 && snowAmt > 0.02);
+  float brimY = shapeCrownY(uShape) + 0.04 + rig.hatBounce;
+#endif
+
   if (hitMat >= 0.0) {
     vec3 p = hitP;
     vec3 q = toLocal(p, rig);
@@ -1083,11 +1156,7 @@ void main() {
 #if ACTOR_KIND == 2
     if (mId == 11) {
       // 별빛 제독: 사령관들과 재질 톤을 맞추되 과하지 않게 절제한 은은한 벨벳·솜털 림 셰이딩
-      vec3 nLoc = N;
-      nLoc.xz = rot2(-rig.yawAdd) * nLoc.xz;
-      nLoc.xy = rot2(-rig.roll) * nLoc.xy;
-      nLoc.yz = rot2(rig.pitchAdd) * nLoc.yz;
-      nLoc = normalize(nLoc);
+      vec3 nLoc = toPoseDir(N, rig);
 
       vec3 starAlbedo = plushColorAt(q, false);
 
@@ -1146,19 +1215,7 @@ void main() {
       grazeMask = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.55) * 0.58 * (1.0 - eyeMask);
 
       vec3 baseLin = toLinear(starAlbedo);
-      // 사령관 솜털(0.62)보다 한 단계 절제한 미세 벨벳 노멀·섬유결로 사령관보다 튀지 않으면서 재질 톤 통일
-      vec3 Nf = N;
-      if (camDist < 24.0) {
-        vec3 fp = q * 44.0;
-        float n0 = noise3(fp);
-        vec3 fGrad = vec3(
-          noise3(fp + vec3(0.18, 0.0, 0.0)) - n0,
-          noise3(fp + vec3(0.0, 0.18, 0.0)) - n0,
-          noise3(fp + vec3(0.0, 0.0, 0.18)) - n0
-        );
-        Nf = normalize(N + fGrad * (0.34 * (1.0 - eyeMask)));
-      }
-      float diff = clamp((dot(Nf, L1) + 0.42) / 1.42, 0.0, 1.0);
+      float diff = clamp((dot(N, L1) + 0.42) / 1.42, 0.0, 1.0);
       vec3 H1 = normalize(L1 + V);
       float eyeSpec = pow(max(dot(N, H1), 0.0), 26.0);
       float velvet = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
@@ -1167,10 +1224,11 @@ void main() {
       vec3 warmShadow = mix(deepPlush, baseLin * vec3(0.54, 0.43, 0.34), 0.55);
       vec3 litCol = baseLin * 1.08 + vec3(0.020);
       coreCol = mix(warmShadow, litCol, pow(diff, 1.02));
-      coreCol += mix(baseLin, vec3(0.98, 0.96, 0.88), 0.28) * velvet * (0.30 + 0.10 * diff);
-      if (camDist < 24.0) {
-        coreCol *= (1.0 + (noise3(q * 112.0) - 0.5) * (0.095 * (1.0 - eyeMask)));
-      }
+      // 별 끝은 빛을 머금은 솜처럼, 안쪽 굴곡은 본래의 따뜻한 색을 남긴다.
+      float cushion = smoothstep(0.28, 0.68, length(q.xy));
+      coreCol += mix(baseLin, vec3(1.0, 0.94, 0.78), 0.36) * velvet * (0.23 + 0.24 * diff);
+      coreCol += baseLin * vec3(0.15, 0.10, 0.06) * cushion * (1.0 - diff);
+      coreCol *= plushNap(q, nLoc, toPoseDir(L1, rig), camDist, eyeMask);
       if (nightAmt > 0.005) {
         // 야간 환경광 정제: 낮처럼 균일 자체 발광하지 않도록 밝기를 누르고 밤하늘 쿨 앰비언트를 은은히 보강
         float skyUp = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
@@ -1225,11 +1283,7 @@ void main() {
       vec3 pCol = plushColorAt(q, isWing);
       grazeMask = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5) * 0.78;
 
-      vec3 nLoc = N;
-      nLoc.xz = rot2(-rig.yawAdd) * nLoc.xz;
-      nLoc.xy = rot2(-rig.roll) * nLoc.xy;
-      nLoc.yz = rot2(rig.pitchAdd) * nLoc.yz;
-      nLoc = normalize(nLoc);
+      vec3 nLoc = toPoseDir(N, rig);
 
       float eyeMask = 0.0;
       float eyeGlint = 0.0;
@@ -1341,22 +1395,19 @@ void main() {
       grazeMask *= (1.0 - eyeMask);
 
       vec3 baseLin = toLinear(pCol);
-      vec3 Nf = N;
-      if (camDist < 24.0) {
-        vec3 fp = q * 38.0;
-        float n0 = noise3(fp);
-        vec3 fGrad = vec3(noise3(fp + vec3(0.18,0,0)) - n0, noise3(fp + vec3(0,0.18,0)) - n0, noise3(fp + vec3(0,0,0.18)) - n0);
-        Nf = normalize(N + fGrad * 0.62);
-      }
-      float diff = clamp((dot(Nf, L1) + 0.38) / 1.38, 0.0, 1.0);
-      vec3 deepCol = pow(max(baseLin, vec3(0.002)), vec3(1.38)) * 0.16;
-      vec3 hiCol = baseLin * 1.12 + vec3(0.024);
-      coreCol = mix(deepCol, hiCol, pow(diff, 1.05));
+      float diff = clamp((dot(N, L1) + 0.38) / 1.38, 0.0, 1.0);
+      // 음영 쪽에도 고유색을 남기고, 볼과 꽃잎처럼 둥근 면을 따라 부드러운 반사광을 감싼다.
+      float sky = N.y * 0.5 + 0.5;
+      vec3 bounce = mix(vec3(0.23, 0.19, 0.18), vec3(0.22, 0.27, 0.34), sky);
+      vec3 hiCol = baseLin * 1.11 + vec3(0.030, 0.027, 0.024);
+      coreCol = mix(baseLin * bounce, hiCol, diff * (0.82 + 0.18 * diff));
+      // 해를 등져도 짙은 고유색에 눈이 묻히지 않도록 얼굴에만 부드러운 반사광을 더한다.
+      float face = smoothstep(0.08, 0.34, q.z) * max(0.0, nLoc.z);
+      coreCol += (baseLin * 0.12 + vec3(0.026, 0.022, 0.024)) * face * (1.0 - diff);
       float velvet = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);
-      coreCol += mix(baseLin, vec3(0.95), 0.25) * velvet * mix(0.34, 0.18, nightAmt);
-      if (camDist < 24.0) {
-        coreCol *= (1.0 + (noise3(q * 105.0) - 0.5) * 0.14);
-      }
+      vec3 down = mix(baseLin, vec3(1.0, 0.96, 0.90), 0.32);
+      coreCol += down * velvet * (0.21 + 0.27 * sky) * mix(1.0, 0.54, nightAmt);
+      coreCol *= plushNap(q, nLoc, toPoseDir(L1, rig), camDist, eyeMask);
       if (isWing) coreCol *= 0.88;
       if (nightAmt > 0.005) {
         // 오로라 밤 평면 발광을 누르고 밤하늘 쿨 앰비언트 + 방향성 달빛 림으로 밤 풍경에 자연 동화
@@ -1398,28 +1449,45 @@ void main() {
     {
       grazeMask = 0.0;
       float wrap = clamp((dot(N, L1) + 0.35) / 1.35, 0.0, 1.0);
-      vec3 H1 = normalize(L1 + V);
-      float spec = pow(max(dot(N, H1), 0.0), 32.0);
-      if (mId == 2) coreCol = toLinear(vec3(0.11, 0.13, 0.20)) * (0.35 + 0.90 * wrap) + vec3(0.45) * spec * 0.32;
-      else if (mId == 3) {
-        // 흰 제독모·노트·종이류: 주간 블룸 번짐이 없도록 선형 알베도 상한을 부드럽게 유지
-        coreCol = toLinear(vec3(0.93, 0.92, 0.89)) * (0.36 + 0.62 * wrap);
+      // 장식도 몸통처럼 넓고 낮은 빛을 받는다. 천의 보풀과 금사의 반사광은 적중한 표면에서만 계산한다.
+      float edge = 1.0 - clamp(dot(N, V), 0.0, 1.0);
+      float rim = edge * edge;
+      float spec = pow(max(dot(N, normalize(L1 + V)), 0.0), 16.0);
+      if (mId == 2) {
+        coreCol = toLinear(vec3(0.11, 0.13, 0.20)) * (0.35 + 0.90 * wrap)
+          + vec3(0.048, 0.056, 0.078) * (spec + 0.46 * rim);
       }
-      else if (mId == 4) {
-        vec3 gold = mix(toLinear(vec3(0.42, 0.28, 0.10)), toLinear(vec3(0.94, 0.76, 0.34)), 0.28 + 0.72 * wrap) + vec3(0.95, 0.86, 0.56) * spec * 0.45;
+      else if (mId == 3) {
+        // 흰 제독모·깃털·생각 구름: 그늘은 푸른 회색, 빛은 아이보리로 부드럽게 잇는다.
+        coreCol = mix(vec3(0.26, 0.28, 0.34), toLinear(vec3(0.93, 0.92, 0.89)), wrap)
+          + vec3(0.085, 0.078, 0.066) * rim;
+      }
 #if ACTOR_KIND == 0
-        if (uRole == 0 && (uGiftHat < 0 || uGiftHat >= 3)) {
+      else if (mId == 19) {
+        // 책등의 접힘은 가운데만 살짝 어둡게. 한쪽 손의 노트는 이 범위 밖에 있다.
+        float crease = 1.0 - smoothstep(0.0, 0.050, abs(q.x));
+        coreCol = toLinear(vec3(0.94, 0.92, 0.87)) * (0.43 + 0.55 * wrap - 0.12 * crease);
+      }
+      else if (mId == 20) {
+        coreCol = mix(vec3(0.20, 0.42, 0.54), vec3(0.72, 0.88, 0.92), wrap) + vec3(0.11) * rim;
+      }
+#endif
+      else if (mId == 4) {
+        vec3 gold = mix(toLinear(vec3(0.42, 0.28, 0.10)), toLinear(vec3(0.94, 0.76, 0.34)), 0.28 + 0.72 * wrap)
+          + vec3(0.95, 0.86, 0.56) * (spec * 0.22 + rim * 0.075);
+#if ACTOR_KIND == 0
+        if (uRole == 0 && (uGiftHat < 0 || uGiftHat == 3)) {
           float charmBob = sin(tAnim * 2.35) * 0.028;
           vec3 sp = q - vec3(-0.47, 0.44 + charmBob + rig.hatBounce * 0.45, 0.18);
           sp.yz = rot2(0.06 + sin(tAnim * 1.8) * 0.04) * sp.yz;
           sp.xz = rot2(-0.22 + cos(tAnim * 1.6) * 0.05) * sp.xz;
           // 사령관 정체성 색(uBaseCol)을 머금은 부드러운 파스텔 참 + 샴페인 골드 테두리·크림 별빛 문양
-          float charmRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1);
+          float charmRim = rim * 0.90;
           vec3 idCol = toLinear(mix(uBaseCol, vec3(1.0, 0.96, 0.86), 0.34));
           vec3 rimGold = toLinear(vec3(0.98, 0.88, 0.58));
           float rCenter = length(sp.xy);
-          float bezel = smoothstep(0.068, 0.102, rCenter);
-          vec3 charmCol = mix(idCol * (0.48 + 0.62 * wrap), gold * 0.95, bezel * 0.72);
+          float bezel = smoothstep(0.074, 0.098, rCenter);
+          vec3 charmCol = mix(idCol * (0.48 + 0.62 * wrap), gold * 0.95, bezel * 0.82);
           charmCol += mix(idCol, rimGold, 0.55) * charmRim * 0.42;
           if (sp.z > 0.01 && rCenter < 0.095) {
             float sm = 1.0 - smoothstep(-0.008, 0.008, sdStar5_2D(vec2(sp.x, -sp.y), 0.056, 0.44));
@@ -1433,7 +1501,7 @@ void main() {
 #endif
         coreCol = gold;
       }
-      else if (mId == 5) coreCol = toLinear(vec3(0.16, 0.20, 0.32)) * (0.35 + 0.82 * wrap);
+      else if (mId == 5) coreCol = toLinear(vec3(0.16, 0.20, 0.32)) * (0.35 + 0.82 * wrap) + vec3(0.035, 0.046, 0.082) * rim;
       else if (mId == 6) {
 #if ACTOR_KIND == 0
         float antennaBoost = (uRole == 1 && (uGiftHat < 0 || uGiftHat >= 3)) ? 1.25 : 1.0;
@@ -1443,35 +1511,20 @@ void main() {
         coreCol = toLinear((ACTOR_KIND == 1) ? vec3(0.97, 0.67, 0.30) : vec3(1.0, 0.88, 0.34)) * (0.45 + 0.70 * wrap) * antennaBoost;
       }
       else if (mId == 8) {
-        coreCol = toLinear(vec3(0.54, 0.33, 0.17)) * (0.36 + 0.80 * wrap) + vec3(0.35, 0.22, 0.10) * spec * 0.18;
+        coreCol = toLinear(vec3(0.54, 0.33, 0.17)) * (0.36 + 0.80 * wrap)
+          + vec3(0.35, 0.22, 0.10) * (spec * 0.09 + rim * 0.18);
       }
 #if ACTOR_KIND == 2
       else if (mId == 9) {
         // 4종 벨벳/오로라 미니 망토 (0=별빛 딥네이비 · 1=영웅 진홍 · 2=숲 에메랄드 · 4=오로라 별빛)
-        // 망토 곡면 UV에 맞춘 선명한 절차적 별·자수 문양(fwidth 안티앨리어싱) + 부드러운 주름 천 음영
-        vec3 nLocC = N;
-        nLocC.xz = rot2(-rig.yawAdd) * nLocC.xz;
-        nLocC.xy = rot2(-rig.roll) * nLocC.xy;
-        nLocC.yz = rot2(rig.pitchAdd) * nLocC.yz;
-        nLocC = normalize(nLocC);
+        // 망토 곡면 UV에 맞춘 절차적 별·자수 문양 + 부드러운 주름 천 음영
+        vec3 nLocC = toPoseDir(N, rig);
 
-        float smCape = clamp(rig.supermanPose, 0.0, 1.0);
-        float lenSpan = mix(0.48, 0.62, smCape);
-        float flightWind = (uWorldAnim == 21) ? 6.2
-          : ((uWorldAnim == 17) ? 5.6
-          : ((uWorldAnim == 16) ? mix(3.8, 6.4, smCape)
-          : ((uWorldAnim == 24) ? 3.2
-          : ((uWorldAnim == 2) ? 2.6 : 0.0))));
-        float spd = clamp(uMoveSpeed + flightWind, 0.0, 11.5);
-        float rawU = clamp((-0.09 - q.y) / lenSpan, 0.0, 1.0);
-        float billow = (0.11 + spd * 0.050 + max(0.0, -uJumpVel) * 0.048) * (rawU * rawU);
-        float hemY = mix(-0.56, -0.68, smCape) + billow * mix(0.22, 0.08, smCape);
-        float capeSpan = max(-0.09 - hemY, 0.18);
+        CapeDrape cape = capeDrape(q.y, clamp(rig.supermanPose, 0.0, 1.0));
+        float capeSpan = max(-0.09 - cape.hemY, 0.18);
         float capeU = clamp((-0.09 - q.y) / capeSpan, 0.0, 1.0);
-        float capeHalfW = mix(0.24, mix(0.39, 0.43, smCape), capeU);
-        float capeV = q.x / max(capeHalfW, 0.14);
-
-        float capeRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.35);
+        float capeV = q.x / cape.halfW;
+        float capeRim = rim * 0.88;
         vec3 baseCloth = (uCape == 1)
           ? vec3(0.66, 0.11, 0.16)
           : (uCape == 2 ? vec3(0.11, 0.37, 0.22) : vec3(0.10, 0.14, 0.33));
@@ -1494,23 +1547,19 @@ void main() {
         // 부드러운 천 드레이프 주름 음영 + 근접 직조 벨벳 결
         float pleat = sin(capeV * 9.0 + sin(tAnim * 2.0 - capeU * 2.8) * 0.32) * smoothstep(0.08, 0.55, capeU);
         float clothWrap = clamp(wrap + pleat * 0.08, 0.0, 1.0);
-        float clothWeave = (camDist < 20.0)
-          ? (1.0 + (noise3(vec3(capeV * 44.0, capeU * 60.0, q.z * 22.0)) - 0.5) * 0.075)
-          : 1.0;
-        vec3 clothDeep = toLinear(baseCloth) * 0.34;
-        vec3 clothLit = toLinear(baseCloth) * 1.08;
-        vec3 capeVelvet = mix(clothDeep, clothLit, pow(clothWrap, 0.95)) * clothWeave
+        float clothWeave = 1.0 + clothNap(vec3(capeV * 21.0, capeU * 18.0, 0.0), camDist) * 0.12;
+        vec3 capeVelvet = toLinear(baseCloth) * (0.34 + 0.74 * clothWrap) * clothWeave
           + toLinear(rimTint) * capeRim * (0.24 + 0.08 * clothWrap);
 
         // 등 바깥면 마스크 및 거리 기반 해석적 안티앨리어싱 자수 이중 금줄 트림 (비균일 분기 fwidth 아티팩트 방지)
-        float backFace = smoothstep(0.12, -0.28, nLocC.z) * smoothstep(-0.14, -0.26, q.z);
+        float backFace = smoothstep(-0.12, 0.28, -nLocC.z) * smoothstep(0.14, 0.26, -q.z);
         float pxScale = clamp((camDist / max(uCharScale, 0.25)) * 0.0011, 0.0016, 0.012);
         float aaU = clamp(pxScale / max(capeSpan, 0.22), 0.0035, 0.024);
         float outerTrimW = (uCape == 1) ? 0.092 : 0.076;
         float outerTrim = smoothstep(1.0 - outerTrimW - aaU, 1.0 - outerTrimW + aaU, capeU);
         float pipeDist = abs(capeU - (1.0 - outerTrimW - 0.052));
         float innerPipe = 1.0 - smoothstep(0.012 - aaU * 0.65, 0.012 + aaU * 0.65, pipeDist);
-        float goldTrim = clamp(outerTrim + innerPipe * 0.88, 0.0, 1.0) * smoothstep(-0.16, -0.28, q.z);
+        float goldTrim = clamp(outerTrim + innerPipe * 0.88, 0.0, 1.0) * smoothstep(0.16, 0.28, -q.z);
 
         // 등 중앙 5각 별 문양 + 가느다란 자수 링 + 좌우 4각 별자리 반짝임 (근접 번짐 제거)
         vec2 stP = vec2(capeV * 0.31, (0.48 - capeU) * 0.44);
@@ -1540,8 +1589,8 @@ void main() {
         float sparks = clamp(spark1 + spark2, 0.0, 1.0) * backFace * ((uCape == 1) ? 0.45 : 0.92);
 
         vec3 goldBase = toLinear(vec3(0.96, 0.78, 0.26)) * (0.54 + 0.56 * clothWrap)
-          + vec3(0.95, 0.86, 0.52) * spec * 0.44;
-        vec3 goldEmbossed = goldBase * (0.94 + 0.16 * starInnerHi);
+          + vec3(0.95, 0.86, 0.52) * spec * 0.18;
+        vec3 goldEmbossed = goldBase * (0.94 + 0.16 * starInnerHi) * clothWeave;
         vec3 sparkCol = toLinear((uCape == 2) ? vec3(0.76, 0.96, 0.58) : vec3(0.99, 0.88, 0.48))
           * (0.64 + 0.46 * clothWrap);
 
@@ -1559,7 +1608,7 @@ void main() {
         vec3 moteBase = mix(vec3(1.0, 0.95, 0.76), uBaseCol, 0.36);
 #endif
         vec3 starGold = toLinear(moteBase) * (0.78 + 0.34 * wrap) * pulse
-          + vec3(1.0, 0.96, 0.80) * spec * 0.48;
+          + vec3(1.0, 0.96, 0.80) * spec * 0.25;
         coreCol = starGold;
         float ngMote = max(clamp(uNightGlow, 0.0, 1.0), clamp(uSceneNight, 0.0, 1.0) * 0.75);
         if (ngMote > 0.01) {
@@ -1568,21 +1617,21 @@ void main() {
       }
       else if (mId == 12) {
         // 우천 시 초록 연잎 우산 캐노피: 잎맥 하이라이트 + 빗물 광택 + 반투명 라임 림
-        float leafRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
-        float vein = 0.5 + 0.5 * sin(atan(q.z, q.x) * 6.0);
+        vec2 leafP = q.xz + vec2(0.0, 0.03);
+        float vein = smoothstep(0.42, 0.98, leafWave(leafP)) * smoothstep(0.01, 0.14, dot(leafP, leafP));
         vec3 leafDark = toLinear(vec3(0.20, 0.52, 0.24));
         vec3 leafBright = toLinear(vec3(0.42, 0.76, 0.32));
         vec3 leafCol = mix(leafDark, leafBright, 0.35 + 0.50 * wrap + 0.15 * vein);
-        coreCol = leafCol + toLinear(vec3(0.68, 0.92, 0.42)) * leafRim * 0.28 + vec3(0.82, 0.94, 0.86) * spec * 0.34;
+        coreCol = leafCol + toLinear(vec3(0.68, 0.92, 0.42)) * rim * 0.24 + vec3(0.82, 0.94, 0.86) * spec * 0.16;
       }
       else if (mId == 13) {
         // 우천 시 연잎 우산 줄기 & 들꽃 화관 세이지 초록 덩굴
-        float vineRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
-        coreCol = toLinear(vec3(0.28, 0.56, 0.27)) * (0.44 + 0.64 * wrap) + toLinear(vec3(0.62, 0.84, 0.44)) * vineRim * 0.16;
+        coreCol = toLinear(vec3(0.28, 0.56, 0.27)) * (0.44 + 0.64 * wrap) + toLinear(vec3(0.62, 0.84, 0.44)) * rim * 0.14;
       }
       else if (mId == 14) {
         // 지브리 들꽃 화관 8송이 파스텔 꽃잎 (은은한 수채화 톤 + 햇살 림)
-        int flIdx = int(mod(floor((atan(q.z, q.x) + 3.1415926) / 0.7853982), 8.0));
+        int octant = abs(q.z) > abs(q.x) ? 1 : 0;
+        int flIdx = q.z < 0.0 ? (q.x < 0.0 ? octant : 3 - octant) : (q.x < 0.0 ? 7 - octant : 4 + octant);
         vec3 flCol = (flIdx == 0) ? vec3(0.98, 0.68, 0.80)
           : ((flIdx == 1) ? vec3(0.99, 0.91, 0.52)
           : ((flIdx == 2) ? vec3(0.62, 0.86, 0.98)
@@ -1591,29 +1640,28 @@ void main() {
           : ((flIdx == 5) ? vec3(0.99, 0.74, 0.64)
           : ((flIdx == 6) ? vec3(0.98, 0.95, 0.82)
           : vec3(0.94, 0.66, 0.74)))))));
-        float flRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.1);
-        coreCol = toLinear(flCol) * (0.58 + 0.58 * wrap) + vec3(1.0, 0.98, 0.93) * flRim * 0.26;
+        coreCol = toLinear(flCol) * (0.58 + 0.49 * wrap) + vec3(1.0, 0.98, 0.93) * rim * 0.19;
       }
 #if ACTOR_KIND == 1
       else if (mId == 15) {
         // 진급 사령관 전용 약모 울 펠트 재질 (토리 딥포레스트 · 보리 플럼버건디 · 도리 더스크세룰리안)
-        float capRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.3);
         vec3 capCloth = (uQuaker == 1)
           ? vec3(0.18, 0.34, 0.30)
           : ((uQuaker == 2) ? vec3(0.38, 0.19, 0.27) : vec3(0.19, 0.31, 0.48));
         vec3 capRimTint = (uQuaker == 1)
           ? vec3(0.46, 0.72, 0.58)
           : ((uQuaker == 2) ? vec3(0.76, 0.48, 0.54) : vec3(0.50, 0.72, 0.94));
-        float feltGrain = (camDist < 20.0) ? (1.0 + (noise3(q * 58.0) - 0.5) * 0.07) : 1.0;
-        coreCol = toLinear(capCloth) * (0.38 + 0.78 * wrap) * feltGrain + toLinear(capRimTint) * capRim * 0.22;
+        vec3 felt = q - vec3(0.0, rig.hatBounce, 0.0);
+        float feltGrain = clothNap(felt * vec3(42.0, 56.0, 32.0), camDist);
+        coreCol = toLinear(capCloth) * (0.38 + 0.78 * wrap + 0.12 * feltGrain) + toLinear(capRimTint) * rim * 0.19;
       }
       else if (mId == 16) {
         // 진급 3종 개별 시그니처 휘장 재질 (토리 에메랄드 잎 · 보리 진홍 로제트 · 도리 하늘빛 스카프)
-        float accRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2);
+        float accRim = rim * 0.88;
         if (uQuaker == 1) {
           vec3 emDeep = toLinear(vec3(0.12, 0.48, 0.31));
           vec3 emLit = toLinear(vec3(0.24, 0.74, 0.48));
-          coreCol = mix(emDeep, emLit, 0.35 + 0.65 * wrap) + toLinear(vec3(0.62, 0.94, 0.72)) * accRim * 0.26 + vec3(0.86, 0.96, 0.88) * spec * 0.24;
+          coreCol = mix(emDeep, emLit, 0.35 + 0.65 * wrap) + toLinear(vec3(0.62, 0.94, 0.72)) * accRim * 0.26 + vec3(0.86, 0.96, 0.88) * spec * 0.11;
         } else if (uQuaker == 2) {
           vec3 rosDeep = toLinear(vec3(0.42, 0.10, 0.16));
           vec3 rosLit = toLinear(vec3(0.74, 0.20, 0.28));
@@ -1621,29 +1669,29 @@ void main() {
         } else {
           vec3 skyCloth = vec3(0.28, 0.64, 0.95);
           // 스카프 끝자락 은은한 크림 스트라이프 장식
-          float stripeBand = smoothstep(-0.57, -0.585, q.y) * (1.0 - smoothstep(-0.605, -0.620, q.y));
+          float stripeBand = 1.0 - smoothstep(0.010, 0.025, abs(q.y + 0.595));
           skyCloth = mix(skyCloth, vec3(0.95, 0.97, 1.0), stripeBand * 0.82);
-          float knit = (camDist < 20.0) ? (1.0 + (noise3(q * 64.0) - 0.5) * 0.065) : 1.0;
-          coreCol = toLinear(skyCloth) * (0.42 + 0.72 * wrap) * knit + toLinear(vec3(0.76, 0.92, 1.0)) * accRim * 0.24;
+          float knit = clothNap(q * vec3(32.0, 62.0, 32.0), camDist);
+          coreCol = toLinear(skyCloth) * (0.42 + 0.72 * wrap + 0.12 * knit) + toLinear(vec3(0.76, 0.92, 1.0)) * accRim * 0.24;
         }
       }
 #endif
 #if ACTOR_KIND != 2
       else if (mId == 17) {
         // 산타 모자 진홍 벨벳 고깔 (따뜻한 림 + 미세 펠트결)
-        float santaRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.25);
-        float velvetGrain = (camDist < 22.0) ? (1.0 + (noise3(q * 62.0) - 0.5) * 0.08) : 1.0;
+        vec3 felt = q - vec3(0.0, rig.hatBounce, 0.0);
+        float velvetGrain = clothNap(felt * vec3(52.0, 34.0, 52.0), camDist);
         vec3 redDeep = toLinear(vec3(0.46, 0.05, 0.08));
         vec3 redLit = toLinear(vec3(0.84, 0.12, 0.16));
-        coreCol = mix(redDeep, redLit, 0.26 + 0.74 * wrap) * velvetGrain
-          + toLinear(vec3(0.98, 0.44, 0.38)) * santaRim * 0.26;
+        coreCol = mix(redDeep, redLit, 0.23 + 0.77 * wrap) * (1.0 + 0.14 * velvetGrain)
+          + toLinear(vec3(0.98, 0.44, 0.38)) * rim * (0.14 + 0.11 * wrap);
       }
       else if (mId == 18) {
         // 산타 모자 푹신한 흰 털 테두리·방울 (주간 블룸 번짐 방지를 위해 선형 알베도 상한 절제)
-        float woolRim = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.4);
-        float woolGrain = (camDist < 22.0) ? (1.0 + (noise3(q * 76.0) - 0.5) * 0.095) : 1.0;
-        coreCol = toLinear(vec3(0.94, 0.93, 0.91)) * (0.42 + 0.54 * wrap) * woolGrain
-          + toLinear(vec3(0.98, 0.96, 0.93)) * woolRim * 0.14;
+        vec3 wool = q - vec3(0.0, rig.hatBounce, 0.0);
+        float woolGrain = clothNap(wool * vec3(33.0, 41.0, 33.0), camDist);
+        coreCol = mix(vec3(0.32, 0.34, 0.40), toLinear(vec3(0.94, 0.93, 0.91)), wrap) * (1.0 + 0.16 * woolGrain)
+          + toLinear(vec3(0.98, 0.96, 0.93)) * rim * 0.12;
       }
 #endif
       else coreCol = toLinear(uBaseCol) * (0.35 + 0.80 * wrap);
@@ -1656,7 +1704,7 @@ void main() {
         if (warmAmt > 0.005) {
           float warmDotA = dot(N, Lw);
           float warmWrapA = pow(clamp(warmDotA * 0.62 + 0.38, 0.0, 1.0), 1.35);
-          float warmRimA = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.2) * smoothstep(-0.22, 0.68, warmDotA);
+          float warmRimA = rim * smoothstep(-0.22, 0.68, warmDotA);
           coreCol += coreCol * amberRimCol * warmWrapA * 0.34 * warmAmt;
           emissiveCol += amberRimCol * warmRimA * 0.22 * warmAmt;
         }
@@ -1667,6 +1715,11 @@ void main() {
           coreCol = mix(coreCol, hatFrostCol, hatFrost * (mId == 17 ? 0.14 : 0.18));
         }
       }
+    }
+    if (covered && (mId == 0 || mId == 11)) {
+      float contact = smoothstep(-0.24, -0.035, q.y - brimY)
+                    * (1.0 - smoothstep(0.14, 0.34, dot(q.xz, q.xz)));
+      coreCol *= 1.0 - 0.22 * contact;
     }
     coreAlpha = 1.0;
   }
@@ -1690,30 +1743,18 @@ void main() {
     for (int s = 0; s < 6; s++) {
       if (s >= furMax) break;
       float ts = t0 + (float(s) + jitter) * dtS;
-      vec3 ps = ro + rd * ts;
-      float dp = sdPlushOnly(ps, rig);
+      vec3 qs = toLocal(ro + rd * ts, rig);
+      float dp = sdPlushOnly(qs, rig);
       if (dp > 0.0 && dp < furLen) {
-        vec3 qs = toLocal(ps, rig);
         // 모자 챙 위쪽으로는 몸통 솜결이 새어 나오지 않도록 마스킹 (선물 모자 착용 일반 몽글이 포함)
 #if ACTOR_KIND == 2
-        float capMask = (uHat != 3)
-          ? smoothstep(0.42 + rig.hatBounce, 0.26 + rig.hatBounce, qs.y)
-          : 1.0;
-        float strand = smoothstep(0.28, 0.86, noise3(qs * 92.0));
+        float capMask = covered ? smoothstep(0.0, 0.16, brimY - qs.y) : 1.0;
+        float strand = smoothstep(0.28, 0.86, noise3(qs * vec3(78.0, 58.0, 78.0)));
         float furOpacity = 0.30;
         float furBright = 0.94;
-#elif ACTOR_KIND == 1
-        float capMask = (uHat != 3 || (uRole == 0 && snowAmt > 0.02))
-          ? smoothstep(0.42 + rig.hatBounce, 0.28 + rig.hatBounce, qs.y)
-          : 1.0;
-        float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
-        float furOpacity = 0.52;
-        float furBright = 1.05;
 #else
-        float capMask = ((uGiftHat >= 0 && uGiftHat != 3) || (uRole == 0 && snowAmt > 0.02))
-          ? smoothstep(shapeCrownY(uShape) + 0.04 + rig.hatBounce, shapeCrownY(uShape) - 0.10 + rig.hatBounce, qs.y)
-          : 1.0;
-        float strand = smoothstep(0.24, 0.84, noise3(qs * 78.0));
+        float capMask = covered ? smoothstep(0.0, 0.14, brimY - qs.y) : 1.0;
+        float strand = smoothstep(0.24, 0.84, noise3(qs * vec3(62.0, 39.0, 62.0)));
         float furOpacity = 0.52;
         float furBright = 1.05;
 #endif
@@ -1727,9 +1768,13 @@ void main() {
         }
       }
     }
-    if (furAlpha > 0.002 && (nightAmt > 0.005 || warmAmt > 0.005)) {
+    if (furAlpha > 0.002) {
       vec3 furN = (hitMat >= 0.0) ? N : normalize(ro + rd * minPlushT);
       float furSkyUp = clamp(furN.y * 0.5 + 0.5, 0.0, 1.0);
+      // 역광에서도 아래쪽까지 균일하게 뜨지 않도록 한 번만 누적 솜결에 빛을 입힌다.
+      float furLight = clamp(0.54 + 0.46 * dot(furN, L1), 0.0, 1.0);
+      furAccum *= 0.68 + 0.46 * furLight;
+      furAccum += vec3(0.072, 0.064, 0.052) * furAlpha * furLight;
       if (nightAmt > 0.005) {
         // 야간 솜털 테두리가 낮처럼 하얗게 뜨지 않도록 밤하늘 쿨 앰비언트로 조율
         furAccum *= mix(1.0, 0.46 + 0.14 * furSkyUp, nightAmt);
