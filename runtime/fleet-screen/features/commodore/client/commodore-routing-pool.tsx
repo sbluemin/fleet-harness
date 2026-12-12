@@ -961,12 +961,16 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
           return (
             <div key={item.entry.id} className={`commodore-pool-intel-row${dim ? " is-dim" : ""}`} role={interactive ? "group" : "img"} aria-label={`${t("commodore.intel.specAria", { name: item.name })}: ${known.map((level) => `${effortWord(level)} ${item.scores[level]}`).join(", ") || t("commodore.intel.noScore")}`}>
               <span className="commodore-pool-intel-nm"><ProviderMark provider={item.provider} /><span>{item.name}</span></span>
-              <span className="commodore-pool-intel-track">
+              <span className={`commodore-pool-intel-track${interactive ? " is-interactive" : ""}`}>
                 {known.length === 0 ? <span className="commodore-pool-intel-na">{t("commodore.intel.noScore")}</span> : (
                   <>
                     <span className="commodore-pool-intel-zone" style={{ left: `${spreadAt(leadThreshold)}%` }} />
                     <span className="commodore-pool-intel-range" style={{ left: `${spreadAt(Math.min(...values))}%`, width: `${spreadAt(Math.max(...values)) - spreadAt(Math.min(...values))}%` }} />
-                    {groups ? groups.map((group) => {
+                    {groups ? groups.map((group, index) => {
+                      // 보이는 점은 그대로 두고, 포인터 영역만 이웃 점과의 중간에서 나눈다.
+                      const halfGap = (neighbor?: PoolIntelDotGroup) => neighbor
+                        ? `max(-4px, calc(50% - ${Math.abs(spreadAt(group.coord) - spreadAt(neighbor.coord)) / 2}cqw))`
+                        : "-4px";
                       const anyOn = group.levels.some((entry) => entry.on);
                       const isActive = activeView?.item.entry.id === item.entry.id && activeView.group.coord === group.coord;
                       const ariaText = `${item.name} · ${group.levels.map((entry) => `${effortWord(entry.level)} ${entry.score} (${entry.on ? t("commodore.intel.specOn") : t("commodore.intel.specOff")})`).join(", ")}`;
@@ -984,7 +988,9 @@ export function PoolIntelligence({ t, entries, leadThreshold, showSpread, intera
                           onPointerLeave={closeIfSelf}
                           onFocus={(event) => open(event.currentTarget)}
                           onBlur={closeIfSelf}
-                        />
+                        >
+                          <span aria-hidden="true" style={{ left: halfGap(groups[index - 1]), right: halfGap(groups[index + 1]) }} />
+                        </button>
                       );
                     }) : known.map((level) => (
                       <span
