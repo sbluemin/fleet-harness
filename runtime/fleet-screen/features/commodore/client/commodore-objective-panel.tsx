@@ -303,7 +303,7 @@ export function CommodoreObjectivePanel({
     : !(userCollapsed?.["not-started"] ?? false);
   const completedOpen = searchActive
     ? !(searchSectionOverrides.completed ?? false)
-    : !(userCollapsed?.completed ?? false);
+    : !(userCollapsed?.completed ?? true);
   const isSectionOpen = (section: PanelSectionKey): boolean => (
     section === "not-started" ? notStartedOpen : completedOpen
   );
@@ -348,7 +348,7 @@ export function CommodoreObjectivePanel({
         ...prev,
         [commodoreId]: {
           ...current,
-          [section]: !(current?.[section] ?? false),
+          [section]: !(current?.[section] ?? (section === "completed")),
         },
       };
     });
