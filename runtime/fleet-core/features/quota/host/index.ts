@@ -159,6 +159,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
   }
   return {
     routes,
+    readAntigravityQuota: antigravity.readForRouting,
     /** Console이 뜬 뒤 Antigravity 15분 자동 조회를 시작한다. */
     startAntigravityPoll: () => antigravity.start(),
     /** 자동 조회 타이머를 풀고 진행 중인 `agy` 조회를 중단해 끝내기를 기다린다. */

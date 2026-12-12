@@ -1,9 +1,15 @@
+import { ANTIGRAVITY_POLL_INTERVAL_MS } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { GatewayProviderQuota, GatewayQuotaWindow } from "./quota-snapshot.js";
 
 import { QUOTA_CACHE_TTL_MS } from "../quota/service.js";
 
 // 공유 캐시와 비동기 갱신 여유 1분. 오래된 성공값은 나이를 표시한 채 보존한다.
 const MAX_OBSERVATION_AGE_MS = QUOTA_CACHE_TTL_MS + 60_000;
+const ANTIGRAVITY_MAX_OBSERVATION_AGE_MS = ANTIGRAVITY_POLL_INTERVAL_MS + 60_000;
+
+export function maxObservationAgeMs(provider?: string): number {
+  return provider === "antigravity" ? ANTIGRAVITY_MAX_OBSERVATION_AGE_MS : MAX_OBSERVATION_AGE_MS;
+}
 
 export interface RoutingQuota {
   readonly observation: "fresh" | "partial" | "stale" | "unknown";
@@ -25,13 +31,21 @@ export function bindingQuotaWindows(quota: GatewayProviderQuota | undefined, sco
 }
 
 /** 원자료는 그대로 두고 판단 모델에만 병목을 보존한 무차원 여유를 제공한다. */
-export function normalizeRoutingQuota(quota: GatewayProviderQuota | undefined, scopes: readonly string[] | undefined, now: number): RoutingQuota {
+export function normalizeRoutingQuota(
+  quota: GatewayProviderQuota | undefined,
+  scopes: readonly string[] | undefined,
+  now: number,
+  provider?: string,
+): RoutingQuota {
   const at = quota?.fetchedAt;
   if (at === undefined || !Number.isFinite(at) || at < 0 || at > now) return { observation: "unknown" };
   const ageSeconds = Math.floor((now - at) / 1_000);
-  const stale = quota?.status === "stale" || now - at > MAX_OBSERVATION_AGE_MS;
+  const isAntigravity = provider === "antigravity";
+  const stale = quota?.status === "stale" || now - at > maxObservationAgeMs(provider);
   const windows = bindingQuotaWindows(quota, scopes);
   if ((quota?.status !== "ok" && quota?.status !== "stale") || windows.length === 0) return { observation: "unknown", ageSeconds };
+  // Antigravity의 오래된(stale) 관측은 나이만 남기고 여유·회복 수치로 쓰지 않는다.
+  if (isAntigravity && stale) return { observation: "stale", ageSeconds };
   // 집계 풀만 보고 모델 전용 풀의 잔여량을 추정하지 않는다. 공통 제한만 있는 계정은 그 공통 창으로 판정한다.
   const hasAggregate = (quota?.windows ?? []).some(window => window.isAggregate === true);
   const missingScope = hasAggregate && scopes !== undefined && scopes.length > 0
@@ -62,19 +76,28 @@ export function normalizeRoutingQuota(quota: GatewayProviderQuota | undefined, s
   const remaining = remainingKnown ? Math.min(...facts.map(fact => fact.remaining!)) : undefined;
   const headroom = complete ? Math.min(...facts.map(fact => fact.headroom!)) : undefined;
   let recovery: RoutingQuota["recovery"];
-  if (complete && remaining !== undefined) {
+  // Antigravity는 기간(period) 추정 없이도 관측된 리셋 시각으로 회복 시점과 회복 잔여량을 계산한다.
+  if ((complete || (isAntigravity && remainingKnown)) && remaining !== undefined) {
     // 첫 리셋이 다른 병목을 해소하지 않으면 건너뛴다. 이미 리셋된 풀은 추가 사용 없이 100%다.
     // 시계가 없는 창은 리셋 시각이 없으므로 여기서 100%로 올리지 않는다.
     for (const reset of [...new Set(facts.flatMap(fact => fact.reset === undefined ? [] : [fact.reset]))].sort((a, b) => a - b)) {
       const after = Math.min(...facts.map(fact => fact.reset !== undefined && fact.reset <= reset ? 1 : fact.remaining!));
       if (after > remaining) {
-        recovery = { inSeconds: Math.ceil((reset - now) / 1_000), remainingPercent: round(after * 100) };
+        recovery = { inSeconds: Math.max(1, Math.ceil((reset - now) / 1_000)), remainingPercent: round(after * 100) };
         break;
       }
     }
   }
+  const hasAnyRemaining = facts.some(fact => fact.remaining !== undefined);
+  const observation: RoutingQuota["observation"] = stale
+    ? "stale"
+    : complete
+      ? "fresh"
+      : isAntigravity && !hasAnyRemaining
+        ? "unknown"
+        : "partial";
   return {
-    observation: stale ? "stale" : complete ? "fresh" : "partial", ageSeconds,
+    observation, ageSeconds,
     ...(remaining === undefined ? {} : { remainingPercent: round(remaining * 100) }),
     ...(headroom === undefined ? {} : { sustainableHeadroom: round(Math.min(headroom, 100)) }),
     ...(recovery === undefined ? {} : { recovery }),

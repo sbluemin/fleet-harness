@@ -837,10 +837,10 @@ function validateRegistry(value: GatewayModelsRegistry): void {
       }
       modelIds.add(model.modelId);
       // A runtime provider's entry is the runtime's own model value; serving fields belong to the gateway's upstream.
+      // `quotaScope` is quota pool metadata, not a serving field, so runtime providers may declare verified pools.
       if (
         runtime
-        && (model.providerModelId || model.fastSupported || model.ultrafastSupported
-          || model.quotaScope)
+        && (model.providerModelId || model.fastSupported || model.ultrafastSupported)
       ) {
         throw new Error(`Runtime gateway model declares a serving field: ${provider}/${model.modelId}`);
       }

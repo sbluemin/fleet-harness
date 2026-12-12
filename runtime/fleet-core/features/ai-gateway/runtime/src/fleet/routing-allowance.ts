@@ -9,7 +9,7 @@ import { isProviderCatalogVisible } from "@fleet-console/protocol/features/ai-ga
 import { buildGatewayModelConstraints, type GatewayModel, type GatewayModelConstraints, type GatewayQuotaScope } from "../models.js";
 import { deriveQuotaWindowRisk, type QuotaWindowPressure } from "../quota/pressure.js";
 import type { GatewayProviderQuota, GatewayQuotaSnapshot } from "./quota-snapshot.js";
-import { bindingQuotaWindows } from "./routing-quota.js";
+import { bindingQuotaWindows, maxObservationAgeMs } from "./routing-quota.js";
 
 /** 압박이 센 순서. 한 모델을 여러 창이 묶으면 가장 restrictive한 평결이 이긴다. */
 const SEVERITY: Readonly<Record<QuotaWindowPressure, number>> = { ok: 0, elevated: 1, critical: 2 };
@@ -48,7 +48,7 @@ function round(value: number): number {
  */
 export function evaluateModelAllowance(
   quota: GatewayProviderQuota | undefined,
-  constraints: { readonly quotaScopes?: readonly GatewayQuotaScope[] } | undefined,
+  constraints: { readonly provider?: string; readonly quotaScopes?: readonly GatewayQuotaScope[] } | undefined,
   now = Date.now(),
 ): GatewayModelAllowance {
   if (!quota) return { pressure: "unknown" };
@@ -57,6 +57,13 @@ export function evaluateModelAllowance(
   }
   const fetchedAt = quota.fetchedAt;
   if (fetchedAt !== undefined && (!Number.isFinite(fetchedAt) || fetchedAt < 0 || fetchedAt > now)) {
+    return { pressure: "unknown" };
+  }
+  // Antigravity의 오래된(stale) 스냅샷은 배정 여유·압박 근거로 쓰지 않고 미상으로 둔다.
+  if (
+    constraints?.provider === "antigravity"
+    && (quota.status === "stale" || fetchedAt === undefined || now - fetchedAt > maxObservationAgeMs("antigravity"))
+  ) {
     return { pressure: "unknown" };
   }
   const scopes = constraints?.quotaScopes;
@@ -204,7 +211,7 @@ export function evaluateGatewayCandidateModels(
 
 export function modelPressure(
   quota: GatewayProviderQuota | undefined,
-  constraints: { readonly quotaScopes?: readonly GatewayQuotaScope[] } | undefined,
+  constraints: { readonly provider?: string; readonly quotaScopes?: readonly GatewayQuotaScope[] } | undefined,
   now = Date.now(),
 ): QuotaWindowPressure | undefined {
   const allowance = evaluateModelAllowance(quota, constraints, now);
@@ -215,5 +222,5 @@ export function modelPressure(
 export function allowanceUnreadable(snapshot: GatewayQuotaSnapshot | undefined, provider: string): boolean {
   const quota = snapshot?.[provider];
   if (!quota) return true;
-  return evaluateModelAllowance(quota, undefined).pressure === "unknown";
+  return evaluateModelAllowance(quota, { provider }).pressure === "unknown";
 }
