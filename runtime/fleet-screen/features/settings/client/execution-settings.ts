@@ -1,3 +1,4 @@
+import { isProviderId, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
@@ -18,10 +19,10 @@ export interface AiGatewaySettings {
    * 옵트인 공급자 소진 순서. 부재 = 선호 없음. 저장 시 키 부재는 서버가 "보존"으로
    * 읽으므로, 해제는 빈 배열로만 표현된다.
    */
-  readonly providerPriority?: readonly AiGatewayProviderId[];
+  readonly providerPriority?: readonly string[];
 }
 
-export type AiGatewayProviderId = "anthropic" | "codex" | "claude" | "gemini" | "antigravity";
+export type AiGatewayProviderId = ProviderId;
 
 /** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
 export type CompactCeiling = "early" | "late" | number;
@@ -128,8 +129,12 @@ function assertSystemPromptSettingsState(value: unknown, status: number): System
     throw new TerminalSettingsApiError(status, "Invalid Terminal settings response");
   }
   return {
+    // 구 서버의 미지원 공급자는 카탈로그에서만 숨긴다. 다른 모델을 편집할 때 원본 목록과 순서를 보존한다.
     aiGateway: payload.aiGateway ?? null,
-    aiGatewayCatalog: payload.aiGatewayCatalog,
+    aiGatewayCatalog: {
+      ...payload.aiGatewayCatalog,
+      providers: payload.aiGatewayCatalog.providers.filter((provider) => isProviderId(provider.id)),
+    },
     wireLogEnabled: payload.wireLogEnabled,
     compactCeiling: payload.compactCeiling,
     aiGatewayLogin: isAiGatewayLogin(payload.aiGatewayLogin) ? payload.aiGatewayLogin : {},

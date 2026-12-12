@@ -34,6 +34,7 @@ describe("terminal settings routes", () => {
       aiGateway: null,
       wireLogEnabled: false,
       compactCeiling: null,
+      xaiEndpoint: "cli-proxy",
     });
     expect(harness.writes[0]?.body).not.toHaveProperty("consolePortMode");
   });
@@ -120,17 +121,24 @@ describe("terminal settings routes", () => {
   it("ignores retired delegation routing keys on read and drops them on the next save", async () => {
     const legacy = {
       version: 1, models: [{ id: "codex--gpt-6.2-sol" }],
+      xaiEndpoint: "direct",
       delegationRoutingEnabled: true, delegationRoutingMode: "model", delegationRoutingModel: "sonnet", delegationRoutingEffort: "low",
     } as AiGatewayStoredSettings;
     const harness = createRouteHarness({ aiGateway: legacy, body: { delegationRoutingMode: "model" } });
     await harness.handle({ req: req("GET"), res: res(), pathname: "/api/v1/agent/settings" });
     expect(Object.keys(harness.writes[0]?.body as object).filter((key) => key.startsWith("delegationRouting"))).toEqual([]);
+    expect(harness.writes[0]?.body).toMatchObject({ xaiEndpoint: "cli-proxy" });
     await harness.handle({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/agent/settings" });
     expect(harness.writes[1]?.status).toBe(400);
+
+    const rejectedEndpoint = createRouteHarness({ aiGateway: legacy, body: { xaiEndpoint: "direct" } });
+    await rejectedEndpoint.handle({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/agent/settings" });
+    expect(rejectedEndpoint.writes[0]?.status).toBe(400);
 
     const saved = createRouteHarness({ aiGateway: legacy, body: { wireLogEnabled: true } });
     await saved.handle({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/agent/settings" });
     expect(saved.writes[0]?.status).toBe(200);
+    expect(saved.writes[0]?.body).toMatchObject({ xaiEndpoint: "cli-proxy" });
     expect(saved.currentAiGateway()).toEqual({ version: 1, models: [{ id: "codex--gpt-6.2-sol" }], wireLogEnabled: true });
   });
 

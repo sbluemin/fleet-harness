@@ -102,4 +102,28 @@ describe("terminal settings save lifecycle", () => {
     expect(store.getSystemPromptSettingsStoreState().loading).toBe(false);
     expect(store.getSystemPromptSettingsStoreState().state?.wireLogEnabled).toBe(true);
   });
+
+  it("drops unregistered catalog providers on read while preserving raw aiGateway models and priority", async () => {
+    await bindFreshServer(() => Promise.resolve(new Response(JSON.stringify({
+      ...BASE,
+      aiGateway: {
+        models: [{ id: "legacy-provider--m1" }, { id: "codex--gpt-6.3-astra" }],
+        providerPriority: ["legacy-provider", "codex"],
+      },
+      aiGatewayCatalog: {
+        providers: [
+          { id: "codex", models: [{ id: "codex--gpt-6.3-astra", name: "GPT-6.3", contextWindow: null, fast: false, description: null, effort: null }] },
+          { id: "legacy-provider", models: [{ id: "legacy-provider--m1", name: "Legacy M1", contextWindow: null, fast: false, description: null, effort: null }] },
+        ],
+      },
+    }))));
+    const store = await import("../../features/settings/client/execution-settings.js");
+    await store.loadSystemPromptSettings();
+    const state = store.getSystemPromptSettingsStoreState().state;
+    expect(state?.aiGatewayCatalog.providers.map((provider) => provider.id)).toEqual(["codex"]);
+    expect(state?.aiGateway).toEqual({
+      models: [{ id: "legacy-provider--m1" }, { id: "codex--gpt-6.3-astra" }],
+      providerPriority: ["legacy-provider", "codex"],
+    });
+  });
 });

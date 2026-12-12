@@ -21,7 +21,7 @@ import {
   type PoolEntryView,
   type RoutingPoolData,
 } from "../../commodore/client/commodore-routing-pool.js";
-import { launchProviderCaption } from "./components/launch-provider-glyphs.js";
+import { launchProviderCaption, launchProviderFromModelId } from "./components/launch-provider-glyphs.js";
 import { AiGatewayProviderList } from "./gateway-models-card.js";
 import { getModelsT, type ModelsMessageKey } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
@@ -55,7 +55,9 @@ function usePoolCount(): number | null {
     return () => controller.abort();
   }, []);
   const state = settings.state;
-  return state === null ? null : state.aiGateway?.models?.length ?? 0;
+  if (state === null) return null;
+  const catalogIds = new Set(state.aiGatewayCatalog.providers.flatMap((provider) => provider.models.map((model) => model.id)));
+  return (state.aiGateway?.models ?? []).filter((entry) => catalogIds.has(entry.id) || launchProviderFromModelId(entry.id) !== null).length;
 }
 
 /* ── 사이드바 진입 ─────────────────────────────────────────────────────── */

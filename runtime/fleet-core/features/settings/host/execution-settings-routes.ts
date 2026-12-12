@@ -56,6 +56,11 @@ export interface TerminalSettingsState {
   readonly aiGatewayCatalog: AiGatewayCatalog;
   readonly wireLogEnabled: boolean;
   readonly compactCeiling: CompactCeiling | null;
+  /**
+   * @deprecated 출시된 Desktop/Mobile 2.x 구 파서가 필수 필드로 검사하므로 호환용 과거 기본값만 고정 반환한다.
+   * 저장값을 읽지 않으며, PUT 입력으로는 계속 거절한다.
+   */
+  readonly xaiEndpoint: "cli-proxy";
   /** 공급자별 로그인 상태. null은 아직 모름(숨기지 않음). */
   readonly aiGatewayLogin: Readonly<Record<string, string | null>>;
 }
@@ -248,6 +253,8 @@ function toTerminalSettingsState(
     aiGatewayCatalog: buildAiGatewayCatalog(),
     wireLogEnabled,
     compactCeiling: aiGateway.compactCeiling ?? null,
+    // 출시된 Desktop/Mobile 2.x 구 파서 호환용 고정 기본값 — 저장값은 읽지 않는다.
+    xaiEndpoint: "cli-proxy",
     aiGatewayLogin: aiGatewayLogin(readProviderStatuses),
   };
 }
