@@ -1087,8 +1087,9 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const { clientSendId, finish } = beginSend(capsuleRef.current);
     onClear(); setBudgetNotice(null); setMenuOpen(false);
     setSending(true);
-    // 보내는 동안의 말풍선은 토큰 대신 「@제목」 평문이다 — 확정 줄이 오면 기록이 같은 자리에 토큰을 세운다.
-    phone?.onPending({
+    // 전환을 맡은 화면에서는 접수 전까지 입력창이 초안과 첨부를 보여 준다.
+    // 임시 행까지 먼저 붙이면 목록이 두 번 움직인다. 독립 입력창만 기존 대기 행을 쓴다.
+    if (!clientSendId) phone?.onPending({
       key: Date.now(),
       text: referencePlainText(typed, sent.references.map(({ id, title }) => ({ id, label: title }))),
       at: Date.now(),
@@ -1108,7 +1109,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       else if (mounted.current) onFail(error);
     }).finally(() => {
       setSending(false);
-      phone?.onPending(null);
+      if (!clientSendId) phone?.onPending(null);
       // 폰은 화면 키보드를 다시 올리지 않는다 — 보낸 뒤 기록을 읽는 자리다.
       if (mounted.current && !phone) inputRef.current?.focus({ preventScroll: true });
     });
@@ -1163,7 +1164,8 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         /* 폰의 빈 원은 흐리지만 눌린다 — 누르면 입력칸으로 초점만 간다(FD-19). 올리는 중·보내는 중에는 잠긴다. */
         <ComposerSendButton
           className={armed ? undefined : "is-idle"}
-          aria-label={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
+          aria-busy={sending || undefined}
+          aria-label={phone && sending ? t("commodore.mobile.sending") : cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
           title={cliBlocked ? t("commodore.cli.gate.sendBlocked") : t("commodore.composer.send")}
           disabled={cliBlocked || (phone ? !usable || sending || uploading || clear.busy : !armed)}
           onKeyDown={(event) => { if (isClear) clearKey.down(event); }}
