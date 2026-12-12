@@ -103,21 +103,29 @@ export function ScoreBars({ t, guide, ladder, scores }: {
   );
 }
 
-/** 선택기 행 오른쪽 — 「MED부터」 배지와 막대, 점수가 하나도 없으면 비워 둔다. */
-export function RowIntelligence({ t, guide, row }: { readonly t: T; readonly guide: RoleGuide; readonly row: ObjectiveLaunchVariantRow }) {
-  const scores = rowScores(row);
-  if (!hasAnyScore(scores)) return null;
+/** 선택기 행 오른쪽 — 추천 시작점 또는 지원 단계 수와 5칸 막대. 점수가 없는 모델도 지원 단계·미지원 막대로 구분한다. */
+export function RowIntelligence({ t, guide, row }: { readonly t: T; readonly guide: RoleGuide | null; readonly row: ObjectiveLaunchVariantRow }) {
   const ladder = rowLadder(row);
-  const pick = qualifying(scores, ladder, guide.threshold);
+  const scores = rowScores(row);
+  const pick = guide && hasAnyScore(scores) ? qualifying(scores, ladder, guide.threshold) : null;
+  const highestIndex = pick ? ladder.indexOf(pick.effort) : -1;
+  const onlyTop = pick !== null && highestIndex === ladder.length - 1;
+  const recLabel = pick
+    ? t(onlyTop ? "commodore.intel.recOnly" : "commodore.intel.recFrom", { effort: effortWord(pick.effort) })
+    : ladder.length > 0
+      ? t("commodore.intel.supportLevels", { n: ladder.length })
+      : t("commodore.intel.noEffort");
   return (
     <span className="commodore-intel-meta">
       {pick ? (
-        <span className="commodore-intel-from" aria-label={t("commodore.intel.fromAria", { effort: effortWord(pick.effort) })}>
-          <RankMark role={guide.role} />
-          {t("commodore.intel.from", { effort: effortWord(pick.effort) })}
+        <span className="commodore-intel-from is-rec" aria-label={t("commodore.intel.fromAria", { effort: effortWord(pick.effort) })}>
+          <span className="commodore-intel-diamond" aria-hidden="true" />
+          {recLabel}
         </span>
-      ) : null}
-      <ScoreBars t={t} guide={guide} ladder={ladder} scores={scores} />
+      ) : (
+        <span className="commodore-intel-none">{recLabel}</span>
+      )}
+      {guide ? <ScoreBars t={t} guide={guide} ladder={ladder} scores={scores} /> : null}
     </span>
   );
 }

@@ -1,6 +1,5 @@
 import * as React from "react";
 
-import { isLoginProvider, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { fetchAgentState } from "../../execution/client/agent/api.js";
@@ -9,8 +8,8 @@ import { hydrateAgentClis } from "../../execution/client/agent/store.js";
 import { getT as getQuotaT } from "../../quota/client/i18n/index.js";
 import { CodexAccounts, CurrentAccount } from "../../quota/client/codex-accounts.js";
 import type { CodexAccountsDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { startLogin, disconnectQuotaProvider, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
-import { beginLogin, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
+import { startLogin, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
+import { CliAuthControls, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup } from "../../settings/client/preferences-context.js";
@@ -23,6 +22,7 @@ import { loadModelAuth, signInModel, signOutModel, useModelAuthStore, type Model
 import { launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
 import { getModelsT } from "./i18n.js";
 import { ModelsGlyph } from "./models-glyph.js";
+import { compareModelProviders } from "./model-provider-order.js";
 import { openModelsPage } from "./models-page-nav.js";
 
 const PROVIDER_LABEL = {
@@ -45,27 +45,9 @@ const PROVIDER_TRANSPORT = {
   antigravity: "terminal.settings.aiGatewayTransportCli",
 } as const;
 
-/**
- * 공급자 표시 순서: Claude가 맨 앞, 나머지 구독·CLI 공급자는 카탈로그 순서.
- * 표시 순서는 소진 우선순위를 바꾸지 않는다.
- */
+/** 모델 목록의 표시 순서만 적용한다. 쿼터 레일의 개인 순서와는 무관하다. */
 export function orderAiGatewayProviders<T extends { readonly id: string }>(providers: readonly T[]): T[] {
-  const claude = providers.filter((provider) => provider.id === "claude");
-  const rest = providers.filter((provider) => provider.id !== "claude");
-  return [...claude, ...rest];
-}
-
-/**
- * 알약만의 표시. 위임 후보 수는 이 값이 아니라 로그인 상태로 센다.
- *
- * 동의만 꺼진 Claude는 자격이 로그아웃이 아니라서 후보로 남는다. 알약을 "확인 중"으로
- * 두면 조회가 곧 끝난다는 뜻이 되어, 동의를 켜기 전에는 영원히 그 문구가 남는다.
- */
-export function gatewayLoginKind(provider: string | undefined, status: string | null | undefined): "in" | "out" | "unknown" | "unlinked" {
-  if (provider === "claude" && status === "not_connected") return "unlinked";
-  if (status == null) return "unknown";
-  if (status === "signed_out" || status === "not_connected" || status === "expired") return "out";
-  return "in";
+  return [...providers].sort((a, b) => compareModelProviders(a.id, b.id));
 }
 
 /** 박스 없는 순수 공급자 글리프 — 사령관·지휘관 칩의 ProviderMark와 같은 클래스다. */
@@ -120,7 +102,8 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
           <ProviderLoginRow
             key={provider.id}
             provider={provider}
-            status={quota?.providers[provider.id]?.status ?? state.aiGatewayLogin[provider.id] ?? null}
+            // 모델 가용성의 ok는 Claude 사용량 조회 동의를 뜻하지 않는다.
+            status={quota?.providers[provider.id]?.status ?? (provider.id === "codex" ? state.aiGatewayLogin.codex : null) ?? null}
             keyAuth={keyAuthOf(provider.id)}
             busy={auth.busyProvider === provider.id}
             accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
@@ -166,11 +149,10 @@ function ProviderLoginRow({ provider, status, keyAuth, busy, accounts }: {
   const quotaT = getQuotaT(locale, mobile);
   const quotaApi = useStoreSnapshot(subscribeQuotaApi, getQuotaApi);
   const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
-  const oauth = isLoginProvider(provider.id) ? provider.id : null;
-  const active = oauth !== null && logins[oauth].phase !== "idle";
+  const active = provider.id === "codex" && logins.codex.phase !== "idle";
   const expired = status === "expired";
   const name = t(PROVIDER_LABEL[provider.id]);
-  const kind = gatewayLoginKind(provider.id, status);
+  const needsLogin = status === "signed_out" || status === "not_connected" || expired;
   const [expanded, setExpanded] = React.useState(true);
   const listId = React.useId();
   return (
@@ -192,7 +174,9 @@ function ProviderLoginRow({ provider, status, keyAuth, busy, accounts }: {
           <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider.id])}</span>
         </span>
       </>}
-      <span className="ai-gateway-login-control">
+      {provider.id === "claude" || provider.id === "antigravity" ? (
+        <CliAuthControls provider={provider.id} api={quotaApi} status={status} t={quotaT} />
+      ) : <span className="ai-gateway-login-control">
         {accounts && quotaApi ? (
           <>
             {!active && <button type="button" className="ai-gateway-add-button" onClick={() => {
@@ -202,38 +186,25 @@ function ProviderLoginRow({ provider, status, keyAuth, busy, accounts }: {
               {accounts.rows.length ? `+ ${quotaT("quota.accounts.add")}` : quotaT("quota.login.action")}
             </button>}
           </>
-        ) : provider.id === "antigravity" ? (
-          // Fleet은 Antigravity 로그인·토큰을 다루지 않는다. 설치된 agy가 앱 로그인을 그대로 쓴다.
-          <span className="ai-gateway-login">{t("terminal.settings.aiGatewayAgySignIn")}</span>
         ) : keyAuth ? (
           <ApiKeyLoginControl credential={keyAuth} name={name} busy={busy} />
-        ) : oauth === null ? (
+        ) : provider.id !== "codex" || status === null ? (
           <span className="ai-gateway-login is-unknown">{t("terminal.settings.aiGatewayLoginChecking")}</span>
-        ) : active ? null : kind === "out" || kind === "unlinked" ? (
+        ) : active ? null : needsLogin ? (
           <>
-            <span className={`ai-gateway-login ${kind === "unlinked" ? "is-unlinked" : "is-needed"}`}>
-              {t(kind === "unlinked" ? "terminal.settings.aiGatewayUsageUnlinked" : "terminal.settings.aiGatewayNeedsLogin")}
-            </span>
-            <button
-              type="button"
-              className="ai-gateway-add-button"
-              disabled={quotaApi === null}
-              title={expired ? loginExpiredBody(oauth, quotaT) : quotaT(LOGIN_BODY_KEY[oauth])}
-              onClick={() => { if (quotaApi) beginLogin(quotaApi, oauth, expired); }}
-            >
+            <span className="ai-gateway-login is-needed">{t("terminal.settings.aiGatewayNeedsLogin")}</span>
+            <button type="button" className="ai-gateway-add-button" disabled={!quotaApi}
+              title={expired ? loginExpiredBody("codex", quotaT) : quotaT(LOGIN_BODY_KEY.codex)}
+              onClick={() => { if (quotaApi) void startLogin(quotaApi, "codex"); }}>
               {quotaT(expired ? "quota.login.action.again" : "quota.login.action")}
             </button>
           </>
-        ) : kind === "in" && quotaApi !== null ? (
-          <OAuthSignOutControl provider={oauth} />
-        ) : (
-          <span className={`ai-gateway-login${kind === "unknown" ? " is-unknown" : ""}`}>
-            {kind === "unknown" ? t("terminal.settings.aiGatewayLoginChecking") : t("terminal.settings.aiGatewaySignedIn")}
-          </span>
+        ) : quotaApi ? <CodexSignOutControl /> : (
+          <span className="ai-gateway-login">{t("terminal.settings.aiGatewaySignedIn")}</span>
         )}
-      </span>
+      </span>}
       {active && quotaApi !== null ? (
-        <ProviderLoginProgress api={quotaApi} provider={oauth} login={logins[oauth]} t={quotaT} />
+        <ProviderLoginProgress api={quotaApi} provider="codex" login={logins.codex} t={quotaT} />
       ) : null}
       {accounts && quotaApi && <div id={listId} className="ai-gateway-codex-accounts" hidden={!expanded}>
         <CodexAccounts key={quotaServerGeneration()} accounts={accounts} api={quotaApi} t={quotaT} signingIn={active} />
@@ -252,8 +223,8 @@ function ProviderLoginProgress(props: Omit<React.ComponentProps<typeof LoginProg
   );
 }
 
-/** OAuth 공급자(Claude·Codex)의 연결 해제/로그아웃. Claude는 조회 동의만 거두고, 나머지는 Console 저장 자격을 로그아웃한다. */
-function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider }): React.ReactElement {
+/** 다계정 목록이 없는 이전 Codex 응답의 Console 로그아웃. */
+function CodexSignOutControl(): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const activeServerRef = React.useRef(activeServer);
   activeServerRef.current = activeServer;
@@ -262,9 +233,7 @@ function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider })
   const locale = useTerminalLocale();
   const mobile = useMobileSettingsHost() !== null;
   const t = getT(locale, mobile);
-  const quotaT = getQuotaT(locale, mobile);
   const [busy, setBusy] = React.useState(false);
-  const label = provider === "claude" ? quotaT("quota.disconnect.usage") : t("terminal.auth.signOut");
   return (
     <button
       type="button"
@@ -274,10 +243,7 @@ function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider })
         if (busy) return;
         const origin = activeServer;
         setBusy(true);
-        const action = provider === "claude"
-          ? disconnectQuotaProvider("claude")
-          : logoutQuotaProvider(provider);
-        void action.then((ok) => {
+        void logoutQuotaProvider("codex").then((ok) => {
           if (!ok || activeServerRef.current !== origin) return;
           void loadSystemPromptSettings();
           void fetchAgentState(undefined, origin).then((agentState) => {
@@ -288,7 +254,7 @@ function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider })
         });
       }}
     >
-      {busy ? t("terminal.auth.working") : label}
+      {busy ? t("terminal.auth.working") : t("terminal.auth.signOut")}
     </button>
   );
 }

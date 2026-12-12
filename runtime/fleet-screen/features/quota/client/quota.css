@@ -50,7 +50,11 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
 }
 
 /* 범례 말풍선의 기준 상자는 머리다 — 말풍선은 머리 아래로, 팝업 폭 안에서 열린다. */
@@ -59,8 +63,9 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 11px 12px 9px 16px;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 11px 10px 11px 15px;
   border-bottom: 1px solid var(--popover-divider);
   color: var(--text-tertiary);
   font-family: var(--font-ui);
@@ -71,16 +76,15 @@
   margin: 0;
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-medium);
+  font-size: var(--t-lg);
+  font-weight: var(--weight-bold);
+  margin-right: auto;
 }
 
 .quota-head__when {
-  min-width: 0;
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  margin-right: 4px;
 }
 
 .quota-body {
@@ -88,10 +92,41 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 0 16px 4px;
+  padding: 0 15px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
+
+.quota-footer {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 43px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--popover-divider);
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+.quota-footer button {
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 4px;
+  min-height: 26px;
+  font: inherit;
+  color: var(--text-primary);
+  background: transparent;
+  cursor: pointer;
+}
+@container (max-width: 312px) {
+  .quota-head { padding-inline: 10px; }
+  .quota-head__when { order: 1; flex-basis: 100%; }
+  .quota-body { padding-inline: 10px; }
+}
+
 
 /* 팝업에 하나뿐인 막대 범례. 머리의 갱신 시각과 새로고침 사이에 산다.
    기준 상자는 머리가 지므로(.quota-head) 여기서는 위치를 잡지 않는다. */
@@ -118,8 +153,8 @@
 
 .quota-legend__toggle:hover,
 .quota-legend__toggle:focus-visible {
-  color: var(--brass-ink);
-  border-color: var(--brass);
+  color: var(--text-primary);
+  background: var(--wash-hover);
 }
 
 /* 팝업은 좁은 창에서 뷰포트 폭까지 줄어든다. 버튼에 걸어 고정 폭을 주면 좁은 팝업에서
@@ -223,7 +258,9 @@
 .quota-connect-card {
   position: relative;
   isolation: isolate;
-  padding: 14px 0;
+  flex: none;
+  min-width: 0;
+  padding: 13px 0;
 }
 
 .quota-provider::before,
@@ -250,8 +287,9 @@
 .quota-provider__header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 22px;
+  gap: 5px 8px;
+  min-height: 20px;
+  flex-wrap: wrap;
 }
 
 /* 로딩 상태 — 카드 없이 본문 가운데 한 덩이. */
@@ -287,9 +325,10 @@
    형제 선택자는 여전히 맞아 남은 컨트롤이 제목에 붙는다. 여백은 제목이 한 번만 가진다. */
 .quota-provider__header h3,
 .quota-connect-card h3 {
+  min-width: 0;
   margin: 0 auto 0 0;
   font-size: var(--t-base);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-bold);
 }
 
 .quota-connect-card h3 {
@@ -325,17 +364,16 @@
 }
 
 .quota-plan {
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  padding: 2px 9px;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
   font-size: var(--t-xs);
-  letter-spacing: 0.08em;
+  font-weight: var(--weight-regular);
 }
 
 .quota-disconnect {
-  padding: 2px 4px;
+  padding: 3px 5px;
+  border-radius: var(--radius-xs);
   border: 0;
   color: var(--text-tertiary);
   background: transparent;
@@ -346,7 +384,8 @@
 
 .quota-disconnect:hover,
 .quota-disconnect:focus-visible {
-  color: var(--brass-ink);
+  background: var(--wash-hover);
+  color: var(--text-primary);
 }
 
 .quota-disconnect:disabled {
@@ -364,30 +403,26 @@
   --meter-accent: var(--ink-fog);
   --meter-weight: var(--gauge-weight-quiet);
   display: grid;
-  grid-template-columns: minmax(34px, 80px) minmax(24px, 1fr) 32px 88px;
-  align-items: center;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
   margin-top: 9px;
-}
-
-.quota-meter__top, .quota-meter__foot { display: contents; }
-.quota-meter__label { grid-column: 1; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quota-meter__percent { grid-column: 3; grid-row: 1; text-align: right; }
-.quota-meter__reset { grid-column: 4; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quota-meter__forecast { grid-column: 1 / -1; grid-row: 2; }
-
-.quota-meter__label {
-  color: var(--text-secondary);
-  font-size: var(--t-md);
-}
-
-.quota-meter__percent,
-.quota-meter__forecast,
-.quota-meter__reset {
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
   font-size: var(--t-sm);
+  line-height: 1.4;
+  color: var(--text-secondary);
 }
+.quota-meter__top, .quota-meter__numbers, .quota-meter__foot {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  min-width: 0;
+}
+.quota-meter__label { overflow-wrap: anywhere; }
+.quota-meter__numbers { margin-left: auto; justify-content: flex-end; font-size: var(--t-xs); }
+.quota-meter__numbers > * { text-align: right; min-width: 55px; white-space: nowrap; }
+.quota-meter__percent { color: var(--text-primary); font-size: var(--t-sm); font-weight: var(--weight-bold); }
+.quota-meter__foot { align-items: center; column-gap: 12px; min-height: 14px; }
+.quota-meter__forecast { font-size: var(--t-xs); }
 
 .quota-meter--warning {
   --meter-accent: var(--warn);
@@ -400,10 +435,9 @@
 }
 
 .quota-meter__bar {
-  grid-column: 2;
-  grid-row: 1;
+  flex: 1 1 48px;
   position: relative;
-  height: 6px;
+  height: 5px;
   overflow: hidden;
   border: 1px solid var(--gauge-rim);
   border-radius: var(--radius-pill);
@@ -424,7 +458,7 @@
   left: 0;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--meter-accent) var(--meter-weight), transparent);
-  transition: width var(--duration-base) ease, background-color var(--duration-base) ease;
+  transition: width 400ms var(--ease-spring), background-color var(--duration-base) ease;
 }
 
 /* The stretch the current burn rate reaches before the reset. Hatched rather
@@ -451,15 +485,9 @@
 
 .quota-meter__reset {
   margin-left: auto;
-  color: var(--text-tertiary);
   text-align: right;
-  font-size: var(--t-sm);
-}
-
-/* 바닥 행의 퍼센트는 기본(--t-sm)보다 한 단 작다 — 반 픽셀 차이는 보이지 않아 규칙이
-   있으나 마나였고, 한 단 내려야 "여기서는 작게"라는 의도가 실제로 읽힌다. */
-.quota-meter__foot .quota-meter__percent {
   font-size: var(--t-xs);
+  overflow-wrap: anywhere;
 }
 
 .quota-meter--warning .quota-meter__percent,
@@ -584,12 +612,18 @@
   background: var(--control-rest-hover);
 }
 
+.quota-close:hover,
+.quota-footer button:hover,
 .quota-refresh:hover {
   color: var(--text-primary);
   background: var(--wash-hover);
 }
 
 .quota-button:focus-visible,
+.quota-close:focus-visible,
+.quota-footer button:focus-visible,
+.quota-disconnect:focus-visible,
+.quota-legend__toggle:focus-visible,
 .quota-refresh:focus-visible {
   box-shadow: var(--focus-face);
 }
@@ -625,8 +659,13 @@
   color: var(--coral-ink);
 }
 
+.quota-close,
 .quota-refresh {
-  padding: 4px 6px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
   color: var(--text-secondary);
@@ -1396,77 +1435,22 @@
   }
 }
 
-/* 연결되지 않은 공급자는 기본 접힘(「연결 안 됨 N ▸」)이며, 펼치면 한 줄 카드로 선다. */
-.quota-disconnected { border-top: 1px solid var(--popover-divider); padding: 8px 0 10px; }
-/* 연결된 공급자가 없으면 머리 아래 선만 남긴다. 앞에 공급자 구역이 있을 때의 경계는 유지한다. */
-.quota-disconnected:first-child { border-top: 0; }
-.quota-disconnected__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0;
-  padding: 3px 6px 3px 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
-  font: inherit;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition: color var(--duration-fast) var(--ease-glide);
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"]) .quota-refresh:active svg {
+    transform: rotate(120deg);
+  }
+  :root:not([data-state-motion="stepped"]) .quota-refresh svg {
+    transition: transform 360ms var(--ease-spring);
+  }
 }
-.quota-disconnected__toggle:hover,
-.quota-disconnected__toggle:focus-visible {
-  color: var(--text-primary);
-  outline: none;
-}
-.quota-disconnected__toggle:focus-visible {
-  box-shadow: var(--focus-face);
-}
-.quota-disconnected__toggle[aria-expanded="true"] {
-  margin-bottom: 5px;
-}
-.quota-disconnected__count {
-  font-variant-numeric: tabular-nums;
-}
-.quota-disconnected__caret {
-  font-size: var(--t-2xs);
-  line-height: 1;
-}
-.quota-disconnected > :is(.quota-connect-card, .quota-provider) { padding: 5px 0; }
-.quota-disconnected .quota-provider__header { min-height: 28px; }
-.quota-connect-hint { flex: none; color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }
-.quota-disconnected .quota-button { margin: 0; padding: 3px 8px; min-height: 26px; font-size: var(--t-xs); }
-.quota-meter__label, .quota-meter__percent, .quota-meter__reset { font-size: var(--t-xs); }
+:root[data-state-motion="stepped"] .quota-meter__fill { transition: none; }
+:root[data-state-motion="stepped"] .quota-popover { animation: none; }
 
 .quota-signin-scrim { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 24px; background: var(--dialog-scrim); backdrop-filter: var(--dialog-scrim-backdrop); -webkit-backdrop-filter: var(--dialog-scrim-backdrop); }
 .quota-signin-dialog { display: flex; flex-direction: column; width: min(420px, 100%); max-height: min(80vh, 720px); overflow: auto; border: 1px solid var(--hairline-strong); border-radius: var(--radius-md); background: var(--surface-panel-raised); box-shadow: var(--dialog-surface-shadow); }
 .quota-signin-bar { display: flex; flex: none; justify-content: flex-end; padding: 4px 8px 0; }
 .quota-signin-close { border: 0; background: transparent; color: var(--text-secondary); font: inherit; min-width: 32px; min-height: 32px; cursor: pointer; }
 .quota-signin-note { margin: 0; padding: 8px 16px 16px; color: var(--text-primary); }
-
-/* 지출 — 예산이 있으면 금액·막대·퍼센트를 한 줄로 요약하고, 미설정이면 금액만 한 줄로 둔다.
-   QuotaWindow가 아니므로 windows에 싣지 않지만, 심각도와 막대는 .quota-meter 채널을 공유한다. */
-.quota-meter--spend {
-  grid-template-columns: auto minmax(48px, 1fr) 32px;
-  gap: 8px;
-}
-
-.quota-meter--spend-only {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.quota-meter--spend .quota-meter__amount {
-  grid-column: 1;
-  grid-row: 1;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 
 .quota-budget {
   display: flex;

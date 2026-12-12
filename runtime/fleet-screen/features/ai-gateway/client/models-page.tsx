@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { PopupPortal } from "@fleet-console/ui/popup-layer";
+import { AI_GATEWAY_OPT_IN_EFFORTS } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useStageViewOpen } from "../../workspace/client/conversation/stage-view-store.js";
 import { loadSystemPromptSettings, useSystemPromptSettingsStore, type AiGatewayCatalogModel, type AiGatewayCatalogProvider, type AiGatewayProviderId } from "../../settings/client/execution-settings.js";
+import { Select } from "../../settings/client/mobile-host.js";
 import { getT as getCommodoreT, type CommodoreMessageKey } from "../../commodore/client/i18n/index.js";
 import { useCommodoreRoster } from "../../commodore/client/commodore-state.js";
 import { effortWord, qualifying, RankMark, type IntelligenceScores } from "../../commodore/client/commodore-intelligence.js";
 import {
-  BASE_EFFORTS,
   detailIntelligenceNote,
   PoolIntelligence,
   ProviderMark,
@@ -29,6 +30,7 @@ import { getRequestedModelsSection, MODELS_STAGE_ID, openModelsPage, subscribeMo
 import { useModelsPoolDrag } from "./models-pool-drag.js";
 import type { Translate } from "@fleet-console/i18n";
 import "./models-page.css";
+import "./models-pool-rows.css";
 
 type CT = Translate<CommodoreMessageKey>;
 type MT = Translate<ModelsMessageKey>;
@@ -254,22 +256,39 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
                 <span>{t("models.dropHint")}</span>
               </div>
             ) : (
-              <ul className="models-pool-list">
-                {pool.entries.map((item, index) => (
-                  <PoolRow
-                    key={item.entry.id}
-                    t={t}
-                    ct={ct}
-                    pool={pool}
-                    item={item}
-                    onRemove={remove}
-                    dropBefore={drag?.dropIndex === index}
-                    dropAfter={drag?.dropIndex === pool.entries.length && index === pool.entries.length - 1}
-                  />
-                ))}
-              </ul>
+              <>
+                <div className="models-pool-cols models-pool-legend" aria-hidden="true">
+                  <span>{t("models.poolColModel", { n: pool.entries.length })}</span>
+                  <span className="models-pool-legend-center">{t("models.poolColEfforts")}</span>
+                  <span className="models-pool-legend-center">{t("models.poolColSpeed")}</span>
+                  <span />
+                </div>
+                <ul className="models-pool-list">
+                  {pool.entries.map((item, index) => (
+                    <PoolRow
+                      key={item.entry.id}
+                      t={t}
+                      ct={ct}
+                      pool={pool}
+                      item={item}
+                      onRemove={remove}
+                      dropBefore={drag?.dropIndex === index}
+                      dropAfter={drag?.dropIndex === pool.entries.length && index === pool.entries.length - 1}
+                    />
+                  ))}
+                </ul>
+              </>
             )}
-            <p className="models-card-foot">{ct("commodore.pool.detailEffortHint")}</p>
+            <div className="models-pool-foot">
+              <p className="models-pool-foot-line">
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <rect x="3" y="7" width="10" height="7" rx="2" />
+                  <path d="M5 7V5a3 3 0 1 1 6 0v2" />
+                </svg>
+                <span>{t("models.poolBaseHint")}</span>
+              </p>
+              <p className="models-pool-foot-line models-pool-foot-sub">{ct("commodore.pool.detailEffortHint")}</p>
+            </div>
           </section>
           {pool.thresholds && pool.entries.length > 0 ? (
             <div className="models-card models-intel">
@@ -305,6 +324,85 @@ function ModelsPoolView({ t, ct, showHelp, onCloseHelp }: {
   );
 }
 
+type PoolSpeed = "standard" | "fast" | "ultrafast";
+
+function PoolSpeedControl({ t, ct, item, speed, disabled, onPick }: {
+  readonly t: MT;
+  readonly ct: CT;
+  readonly item: PoolEntryView;
+  readonly speed: PoolSpeed;
+  readonly disabled: boolean;
+  readonly onPick: (next: PoolSpeed) => void;
+}) {
+  const options: readonly { readonly value: PoolSpeed; readonly label: string }[] = [
+    { value: "standard", label: ct("commodore.settings.speedStandard") },
+    ...(item.fastSupported ? [{ value: "fast" as const, label: ct("commodore.settings.fast") }] : []),
+    ...(item.ultrafastSupported ? [{ value: "ultrafast" as const, label: ct("commodore.settings.ultrafast") }] : []),
+  ];
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const activeIndex = Math.max(0, options.findIndex((option) => option.value === speed));
+  const activeSpeed = options[activeIndex]?.value ?? "standard";
+
+  if (options.length <= 1) {
+    return (
+      <span className="models-pool-speed-default" title={t("models.speedStandardOnly")}>
+        {ct("commodore.settings.speedStandard")}
+      </span>
+    );
+  }
+
+  if (options.length === 2) {
+    const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const next = options[(activeIndex + (event.key === "ArrowRight" ? 1 : options.length - 1)) % options.length]!;
+      onPick(next.value);
+      groupRef.current?.querySelector<HTMLButtonElement>(`[data-speed="${next.value}"]`)?.focus();
+    };
+    return (
+      <div
+        ref={groupRef}
+        className="models-slide"
+        role="radiogroup"
+        aria-label={t("models.speedGroupAria", { name: item.name })}
+        onKeyDown={onKeyDown}
+      >
+        <span
+          className="models-slide-marker"
+          style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${activeIndex * 100}%)` }}
+          aria-hidden="true"
+        />
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            data-speed={option.value}
+            aria-checked={activeSpeed === option.value}
+            tabIndex={activeSpeed === option.value ? 0 : -1}
+            disabled={disabled}
+            onClick={() => onPick(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <Select
+      className="models-speed3"
+      compact
+      disabled={disabled}
+      label={t("models.speedMenuAria", { name: item.name })}
+      value={activeSpeed}
+      options={options}
+      onChange={(next) => onPick(next as PoolSpeed)}
+    />
+  );
+}
+
 function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = false }: {
   readonly t: MT;
   readonly ct: CT;
@@ -317,34 +415,53 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
   const lead = pool.thresholds?.lead ?? null;
   const exposed = item.entry.efforts ?? item.ladder;
   const subtitle = shortModelSubtitle(item.entry.id, ct, null);
+  const providerCaption = launchProviderCaption(item.provider);
   const state = item.status.kind === "wait" ? ct("commodore.pool.stateWaiting") : item.status.kind === "rest" ? ct("commodore.pool.stateResting") : null;
   const note = lead !== null ? detailIntelligenceNote(ct, item, lead) : null;
-  const speed = item.entry.speed ?? (item.entry.fast === true ? "fast" : "standard");
+  const speed: PoolSpeed = item.entry.speed ?? (item.entry.fast === true ? "fast" : "standard");
   return (
     <li className={`models-pool-row is-${item.status.kind}${dropBefore ? " is-drop-before" : ""}${dropAfter ? " is-drop-after" : ""}`} data-pool-id={item.entry.id}>
-      <div className="models-pool-main">
-        <ProviderMark provider={item.provider} />
-        <span className="models-pool-name" title={note ?? undefined}>
-          <b>{item.name}</b>
-          {subtitle ? <small>{subtitle}</small> : null}
-        </span>
-        {item.lead ? <RankMark role="lead" className="models-pool-rank" /> : null}
-        {state ? <span className={`models-pool-state is-${item.status.kind}`}><span className={`commodore-pool-sdot is-${item.status.kind}`} aria-hidden="true" />{state}</span> : null}
-        <span className="models-pool-efforts" role="group" aria-label={t("models.effortGroupAria", { name: item.name })}>
-          {item.ladder.length === 0 ? <span className="models-muted">{ct("commodore.pool.detailNoEffort")}</span> : item.ladder.map((level) => {
+      <div className="models-pool-cols">
+        <div className="models-pool-name" title={note ?? undefined}>
+          <ProviderMark provider={item.provider} />
+          <div className="models-pool-name-body">
+            <div className="models-pool-name-top">
+              <b>{item.name}</b>
+              {item.lead ? <RankMark role="lead" className="models-pool-rank" /> : null}
+            </div>
+            <small className="models-pool-subline">
+              {state ? <span className={`commodore-pool-sdot is-${item.status.kind}`} aria-hidden="true" /> : null}
+              <span>{state ? `${providerCaption} · ${state}` : subtitle ? `${providerCaption} · ${subtitle}` : providerCaption}</span>
+            </small>
+          </div>
+        </div>
+        <div className="models-pool-optins" role="group" aria-label={t("models.effortGroupAria", { name: item.name })}>
+          {AI_GATEWAY_OPT_IN_EFFORTS.map((level) => {
+            const word = level.toUpperCase();
+            if (!item.ladder.includes(level)) {
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  className="models-pool-opt is-na"
+                  disabled
+                  aria-label={t("models.effortUnsupportedAria", { name: item.name, effort: word })}
+                >
+                  —
+                </button>
+              );
+            }
             const score = item.scores[level];
             const met = lead !== null && typeof score === "number" && score >= lead;
-            const word = level.toUpperCase();
-            const title = typeof score === "number" ? ct("commodore.intel.effortTitle", { effort: effortWord(level), n: score }) : ct("commodore.intel.effortTitleNone", { effort: effortWord(level) });
-            if (BASE_EFFORTS.has(level)) {
-              return <span key={level} className={`commodore-pool-opt is-fixed${met ? " is-met" : ""}`} title={`${title} · ${t("models.effortFixed", { effort: word })}`}>{word}</span>;
-            }
+            const title = typeof score === "number"
+              ? ct("commodore.intel.effortTitle", { effort: effortWord(level), n: score })
+              : ct("commodore.intel.effortTitleNone", { effort: effortWord(level) });
             const on = exposed.includes(level);
             return (
               <button
                 key={level}
                 type="button"
-                className={`commodore-pool-opt${met ? " is-met" : ""}`}
+                className={`models-pool-opt${on ? " is-on" : ""}${met ? " is-met" : ""}`}
                 aria-pressed={on}
                 aria-label={t(on ? "models.effortOnAria" : "models.effortOffAria", { effort: word })}
                 title={title}
@@ -355,34 +472,28 @@ function PoolRow({ t, ct, pool, item, onRemove, dropBefore = false, dropAfter = 
               </button>
             );
           })}
-        </span>
+        </div>
+        <PoolSpeedControl
+          t={t}
+          ct={ct}
+          item={item}
+          speed={speed}
+          disabled={pool.saving}
+          onPick={(next) => pool.toggleSpeed(item, next)}
+        />
         <button type="button" className="models-pool-x" disabled={pool.saving} aria-label={ct("commodore.pool.removeAria", { name: item.name })} onClick={() => onRemove(item.entry.id)}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
         </button>
       </div>
-      {item.fastSupported || item.ultrafastSupported || item.status.kind !== "ok" ? (
+      {item.status.kind !== "ok" ? (
         <div className="models-pool-sub">
           {item.status.kind === "wait" ? (
             <span className="models-pool-substate">
-              {ct("commodore.pool.detailWait", { provider: launchProviderCaption(item.provider) })}
+              {ct("commodore.pool.detailWait", { provider: providerCaption })}
               <button type="button" className="commodore-pool-link-btn" onClick={() => openModelsPage("providers")}>{ct("commodore.pool.detailWaitAction")}</button>
             </span>
           ) : item.status.kind === "rest" ? (
             <span className="models-pool-substate">{item.status.resetAtText ? ct("commodore.pool.detailRest", { time: item.status.resetAtText }) : ct("commodore.pool.detailRestNoTime")}</span>
-          ) : null}
-          {item.fastSupported || item.ultrafastSupported ? (
-            <span className="models-pool-speed" role="group" aria-label={t("models.speedGroupAria", { name: item.name })}>
-              {(["standard", "fast", "ultrafast"] as const).map((option) => {
-                if (option === "fast" && !item.fastSupported) return null;
-                if (option === "ultrafast" && !item.ultrafastSupported) return null;
-                const label = option === "standard" ? ct("commodore.settings.speedStandard") : option === "fast" ? ct("commodore.settings.fast") : ct("commodore.settings.ultrafast");
-                return (
-                  <button key={option} type="button" className="commodore-pool-opt" aria-pressed={speed === option} disabled={pool.saving} onClick={() => pool.toggleSpeed(item, option)}>
-                    {label}
-                  </button>
-                );
-              })}
-            </span>
           ) : null}
         </div>
       ) : null}

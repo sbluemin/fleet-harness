@@ -34,6 +34,8 @@ export interface QuotaService {
   peekSummary(): QuotaSummaryDto | undefined;
   /** 캐시를 내주기 전에 연결 목록만 맞춘다. 변경 알림이면 직전 선택부터 즉시 무효화한다. */
   syncCodexAccounts(changed?: boolean): Promise<void>;
+  /** CLI 계정이 바뀌어도 수집 동의를 그대로 따르며, 다른 공급자의 자격은 읽지 않는다. */
+  syncClaudeAuth(): Promise<void>;
   /** 로그인·로그아웃이 알려 준 확정값. 이전 진행 중 조회가 이 값을 되살리지 못한다. */
   record(id: ProviderId, value: ProviderResult): void;
   /**
@@ -56,6 +58,7 @@ export interface QuotaService {
 
 export interface QuotaServiceDeps {
   readonly isClaudeConnected: () => Promise<boolean>;
+  readonly isClaudeSignedOut?: () => boolean;
   readonly fetchClaude: () => Promise<ProviderResult>;
   readonly fetchCodex: FetchCodex;
   readonly listCodexAccounts?: () => Promise<CodexAccounts>;
@@ -235,11 +238,18 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
 
   async function load(provider: ProviderId, force: boolean, pin?: CodexPin): Promise<ProviderDto> {
     const id = pin ? codexQuotaKey(pin.id, pin.connectionKey) : provider;
-    if (id === "claude" && !await deps.isClaudeConnected()) {
-      const value: ProviderDto = { status: "not_connected", method: (deps.platform ?? process.platform) === "darwin" ? "keychain" : "file" };
-      cache.set(id, { value, expiresAt: now() });
-      forget(id);
-      return value;
+    if (id === "claude") {
+      const revision = revisions.get(id);
+      const connected = await deps.isClaudeConnected();
+      if (revision !== revisions.get(id)) return cache.get(id)?.value ?? { status: "not_connected" };
+      if (!connected || deps.isClaudeSignedOut?.()) {
+        const value: ProviderDto = connected ? { status: "signed_out" }
+          : { status: "not_connected", method: (deps.platform ?? process.platform) === "darwin" ? "keychain" : "file" };
+        if (inFlight.has(id)) revisions.set(id, (revision ?? 0) + 1);
+        cache.set(id, { value, expiresAt: now() });
+        forget(id);
+        return value;
+      }
     }
     // 계정 행의 강제 갱신 중에는 일반 읽기도 합류해야 stale=1 후속 읽기가 옛 값을 다시 싣지 않는다.
     const pending = inFlight.get(id);
@@ -483,6 +493,13 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
 
   return {
     syncCodexAccounts,
+    async syncClaudeAuth() {
+      revisions.set("claude", (revisions.get("claude") ?? 0) + 1);
+      cache.set("claude", { value: { status: "not_connected" }, expiresAt: now() });
+      forget("claude");
+      await load("claude", true);
+      notifyStatus();
+    },
     record(id, value) {
       // 연결 키 없는 단일 관측은 어느 계정에도 귀속시키지 않는다.
       if (id === "codex" && deps.listCodexAccounts) return;
@@ -540,6 +557,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       };
     },
     async getSummary(options = {}) {
+      const authRevision = revisions.get("claude");
       const [claude, legacy, gemini, anthropic] = await Promise.all([
         load("claude", options.force === true || options.forceProvider === "claude"),
         loadCodex(options.force === true || options.forceProvider === "codex"),
@@ -551,7 +569,8 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       const summary = {
         ...(codex.accounts ? { codexAccounts: codex.accounts } : {}),
         providers: {
-          claude: withRisk(claude),
+          // 다른 공급자를 기다리는 사이 로그아웃·동의 철회가 앞선 조회를 무효화할 수 있다.
+          claude: withRisk(authRevision === revisions.get("claude") ? claude : cache.get("claude")?.value ?? claude),
           codex: codex.value,
           gemini: withRisk(gemini),
           anthropic: withRisk(anthropic),

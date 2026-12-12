@@ -24,9 +24,57 @@
 .quota-account-preview b { color: var(--usage); }
 .quota-account-track { grid-column: 1/-1; height: 5px; background: var(--control-wash); border-radius: var(--radius-pill); overflow: hidden; }
 .quota-account-track span { display: block; height: 100%; border-radius: inherit; background: var(--usage); }
-.quota-accounts[data-layout="quota"] .quota-account { padding: 8px 6px; margin: 0 -6px; }
-.quota-accounts[data-layout="quota"] .quota-account-row { grid-template-columns: minmax(0,1fr) auto; margin-bottom: 6px; gap: 6px; }
-.quota-accounts[data-layout="quota"] .quota-account-label { font-size: var(--t-sm); }
+/* 사용 한도에서는 활성 계정의 상세 미터를 위에 두고, 각 행에는 두 기간을 한 줄에 요약한다. */
+.quota-accounts[data-layout="quota"] .quota-account {
+  padding: 7px 2px 6px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+}
+.quota-accounts[data-layout="quota"] .quota-account[data-spotlight] { background: var(--wash-hover); }
+.quota-accounts[data-layout="quota"] .quota-account-row { display: contents; }
+.quota-account-summary { overflow-wrap: anywhere; font: var(--weight-bold) var(--t-sm)/1.4 var(--font-ui); }
+.quota-accounts[data-layout="quota"] .quota-account-choice {
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: start;
+  min-width: 0;
+  padding: 4px 11px;
+  border-radius: var(--radius-xs);
+  font-size: var(--t-sm);
+}
+.quota-accounts[data-layout="quota"] .quota-account-choice[aria-pressed="true"] { padding-inline: 5px; }
+.quota-accounts[data-layout="quota"] .quota-account-preview {
+  grid-column: 1;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  min-width: 0;
+}
+.quota-accounts[data-layout="quota"] .quota-account-preview > span { display: inline-flex; gap: 4px; }
+.quota-accounts[data-layout="quota"] .quota-account-preview b { font-weight: var(--weight-regular); }
+.quota-accounts[data-layout="quota"] .quota-account-notice { grid-column: 1 / -1; margin: 0; }
+.quota-account-details { min-width: 0; }
+.quota-account-details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+.quota-account-details summary:hover { background: var(--wash-hover); }
+.quota-account-details summary:focus-visible { box-shadow: var(--focus-face); }
+.quota-account-details summary::after {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: -2px 4px 0 0;
+  border: solid var(--text-secondary);
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.quota-account-details[open] summary::after { transform: rotate(225deg); }
 @container (max-width: 690px) {
   .quota-account { padding: 12px 0; }
   .quota-account-row { grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
@@ -45,7 +93,36 @@
 
 .quota-account-current { display: grid; gap: 3px; margin-left: 12px; min-width: 0; overflow-wrap: anywhere; font-size: var(--t-sm); }
 .quota-account-current small { color: var(--aurora); font-size: var(--t-xs); }
-.quota-provider .quota-account-current { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 0 26px; }
+.quota-provider .quota-account-current {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1 1 70px;
+  gap: 5px;
+  margin: 0;
+  font-weight: var(--weight-regular);
+  color: var(--text-secondary);
+}
+.quota-provider .quota-account-current bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quota-provider .quota-account-current small { flex: none; }
+.quota-provider__header h3:has(.quota-account-toggle), .quota-provider .quota-account-toggle { width: 100%; }
+.quota-provider .quota-account-toggle { min-height: 26px; }
+.quota-provider .quota-account-chevron { transform: rotate(45deg); }
+.quota-provider .quota-account-toggle[aria-expanded="true"] .quota-account-chevron { transform: rotate(225deg); }
+.quota-account-fold { display: grid; grid-template-rows: 1fr; }
+.quota-account-fold[aria-hidden="true"] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
+.quota-account-fold > div { min-height: 0; overflow: hidden; }
+.quota-account-fold .quota-accounts { padding-top: 12px; }
+.quota-account-fold .quota-disconnect { margin: 4px 0 0 7px; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"]) .quota-account-fold {
+    transition: grid-template-rows 340ms var(--ease-spring), opacity 210ms ease;
+  }
+  :root:not([data-state-motion="stepped"]) .quota-account-fold[aria-hidden="true"] {
+    transition: grid-template-rows 280ms var(--ease-glide), opacity 140ms ease, visibility 0s 280ms;
+  }
+  :root:not([data-state-motion="stepped"]) .quota-provider .quota-account-chevron { transition: transform 330ms var(--ease-spring); }
+}
 .quota-account-toggle {
   display: inline-flex;
   align-items: center;

@@ -45,6 +45,7 @@ export interface AntigravityLastGood extends ProviderDto {
 export interface AntigravityQuotaCacheStore {
   read(scopeKey: string): AntigravityLastGood | undefined;
   write(scopeKey: string, value: AntigravityLastGood): void | Promise<void>;
+  clear?(scopeKey: string): void | Promise<void>;
 }
 
 export interface AntigravityQuotaCache {
@@ -57,6 +58,7 @@ export interface AntigravityQuotaCache {
    * 끝나면 다음 자동 조회를 그 시점부터 한 주기 뒤로 다시 잡는다. `dispose()` 뒤에는 CLI를 부르지 않고 현재 값을 돌려준다.
    */
   refresh(): Promise<ProviderDto>;
+  syncAuth(signedIn: boolean): Promise<void>;
   /**
    * 자동 조회를 시작한다. 캐시가 없거나 마지막 성공(`fetchedAt`)이 한 주기 이상 지났으면 바로 한 번 조회하고,
    * 아니면 남은 시간 뒤에 조회한다. 두 번째 호출과 `dispose()` 뒤 호출은 무시한다.
@@ -262,6 +264,14 @@ export function createAntigravityQuotaCacheStore(deps: { readonly dataDir: strin
       const doc = store.load();
       return Object.prototype.hasOwnProperty.call(doc.scopes, scopeKey) ? doc.scopes[scopeKey] : undefined;
     },
+    clear(scopeKey) {
+      if (!isValidScopeKey(scopeKey)) return;
+      store.update((current) => {
+        const scopes = { ...current.scopes };
+        delete scopes[scopeKey];
+        return { version: 1, scopes };
+      });
+    },
     write(scopeKey, value) {
       if (!isValidScopeKey(scopeKey)) return;
       const sanitized = sanitizeLastGood(value);
@@ -331,6 +341,7 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
   let writeChain: Promise<void> = Promise.resolve();
   // 수명 전체에 하나. `dispose()`가 중단하면 실행 중인 `agy` 자식이 끝나고, 이후 조회는 시작하지 않는다.
   const lifetime = new AbortController();
+  let account = new AbortController();
   let polling = false;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -365,9 +376,11 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
       clearTimeout(pollTimer);
       pollTimer = undefined;
     }
+    const signal = AbortSignal.any([lifetime.signal, account.signal]);
     const task = (async (): Promise<ProviderDto> => {
       try {
-        const raw: unknown = await deps.readUsage(lifetime.signal);
+        const raw: unknown = await deps.readUsage(signal);
+        if (signal.aborted) return current;
         if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).status === "ok") {
           const success = sanitizeLastGood(raw, now());
           if (success) {
@@ -383,13 +396,16 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
         current = sanitizeNonOkResult(raw, lastSuccess);
         return current;
       } catch (error: unknown) {
+        if (signal.aborted) return current;
         const code: AntigravityErrorCode = isAbortError(error) ? "antigravity_timeout" : "antigravity_refresh_failed";
         current = failureDto(lastSuccess, "error", code);
         return current;
       }
     })().finally(() => {
-      if (inFlight === task) inFlight = null;
-      schedulePoll(pollIntervalMs);
+      if (inFlight === task) {
+        inFlight = null;
+        schedulePoll(pollIntervalMs);
+      }
     });
     inFlight = task;
     return task;
@@ -409,6 +425,18 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
       return { status };
     },
     refresh,
+    async syncAuth(signedIn) {
+      // 환경 키는 계정 키가 아니다. 옛 조회·디스크 쓰기가 새 계정에 섞이지 않도록 격리한다.
+      account.abort();
+      account = new AbortController();
+      inFlight = null;
+      observedHere = false;
+      lastSuccess = null;
+      current = signedIn ? INITIAL_ANTIGRAVITY_QUOTA : { status: "signed_out" };
+      writeChain = writeChain.then(() => deps.store?.clear?.(scopeKey)).catch(() => undefined);
+      if (signedIn) await refresh();
+      else schedulePoll(pollIntervalMs);
+    },
     start(): void {
       if (polling || lifetime.signal.aborted) return;
       polling = true;

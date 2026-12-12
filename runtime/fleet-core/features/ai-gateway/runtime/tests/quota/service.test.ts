@@ -32,6 +32,28 @@ describe("quota service", () => {
     expect(fetchClaude).not.toHaveBeenCalled();
   });
 
+  it("never lets an account change opt into usage or restore a signed-out account from a late read", async () => {
+    let consent = false;
+    let signedOut = false;
+    let answer!: (result: ProviderResult) => void;
+    const fetchClaude = vi.fn(() => new Promise<ProviderResult>((resolve) => { answer = resolve; }));
+    const fetchCodex = vi.fn(async () => ok(1));
+    const service = createQuotaService({ isClaudeConnected: async () => consent, isClaudeSignedOut: () => signedOut, fetchClaude, fetchCodex });
+    await service.syncClaudeAuth();
+    expect(service.peekSummary()?.providers.claude.status).toBe("not_connected");
+    expect(fetchClaude).not.toHaveBeenCalled();
+    consent = true;
+    const first = service.syncClaudeAuth();
+    await Promise.resolve();
+    signedOut = true;
+    await service.syncClaudeAuth();
+    answer(ok(1));
+    await first;
+    expect(service.peekSummary()?.providers.claude).toEqual({ status: "signed_out" });
+    expect(fetchClaude).toHaveBeenCalledOnce();
+    expect(fetchCodex).not.toHaveBeenCalled();
+  });
+
   it("does not let a forced refresh join a read that a record invalidated", async () => {
     const gates: Array<(value: ProviderResult) => void> = [];
     const fetchCodex = vi.fn(() => new Promise<ProviderResult>((resolve) => { gates.push(resolve); }));

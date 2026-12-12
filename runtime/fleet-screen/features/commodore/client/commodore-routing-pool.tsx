@@ -11,6 +11,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
 import { prettyModelId } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { formatResetInstant, isMeasuredWindow, meterSeverity } from "../../quota/client/quota-panel.js";
@@ -31,7 +32,6 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "gemini", "antigravity"];
 export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
@@ -134,11 +134,7 @@ function modelQuotaStatus(
 }
 
 function orderCatalogProviders(providers: readonly AiGatewayCatalogProvider[]): readonly AiGatewayCatalogProvider[] {
-  const rank = (id: string) => {
-    const index = LAUNCH_PROVIDER_ORDER.indexOf(id as AiGatewayProviderId);
-    return index >= 0 ? index : LAUNCH_PROVIDER_ORDER.length;
-  };
-  return [...providers].sort((left, right) => rank(left.id) - rank(right.id));
+  return [...providers].sort((left, right) => compareModelProviders(left.id, right.id));
 }
 
 export interface RoutingPoolData {
@@ -237,20 +233,22 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const lead = thresholds ? qualifying(scores, exposed, thresholds.lead) : null;
       result.push({ entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead });
     }
-    return result;
+    return [...result].sort((left, right) => compareModelProviders(left.provider, right.provider));
   }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds]);
 
   const poolProviders = useMemo(() => {
-    const result: Array<{ readonly id: AiGatewayProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }> = [];
-    for (const providerId of LAUNCH_PROVIDER_ORDER) {
-      const matching = entries.filter((item) => item.provider === providerId);
-      if (matching.length === 0) continue;
+    const grouped = new Map<AiGatewayProviderId, PoolEntryView[]>();
+    for (const item of entries) {
+      const list = grouped.get(item.provider) ?? [];
+      list.push(item);
+      grouped.set(item.provider, list);
+    }
+    return Array.from(grouped, ([providerId, matching]) => {
       const waitingCount = matching.filter((item) => item.status.kind === "wait").length;
       const restingCount = matching.filter((item) => item.status.kind === "rest").length;
       const waiting = matching.every((item) => item.status.kind !== "ok");
-      result.push({ id: providerId, waiting, count: matching.length, waitingCount, restingCount });
-    }
-    return result;
+      return { id: providerId, waiting, count: matching.length, waitingCount, restingCount };
+    });
   }, [entries]);
 
   const usableCount = useMemo(() => entries.filter((item) => item.status.kind === "ok").length, [entries]);

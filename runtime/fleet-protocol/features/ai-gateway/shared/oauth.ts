@@ -1,3 +1,20 @@
+/** 인증이 바뀌면 화면이 로컬 전용 상태를 다시 읽는다. 이벤트에는 계정 정보를 넣지 않는다. */
+export const CLI_AUTH_CHANGED_CHANNEL = "cli-auth-changed";
+export type CliAuthProvider = "claude" | "antigravity";
+export interface CliAuthState {
+  readonly provider: CliAuthProvider;
+  readonly status: "signed_in" | "signed_out" | "missing" | "unsupported" | "other_auth" | "unknown";
+  readonly email?: string;
+  readonly busy?: "login" | "logout";
+  readonly code?: "timeout" | "failed" | "unsupported";
+  /** Claude 사용량 수집 동의. CLI 로그인 여부와 무관하다. */
+  readonly usageConnected?: boolean;
+}
+
+export function isConfirmedCliLogout(body: Record<string, unknown>): boolean {
+  return Object.keys(body).length === 1 && body.confirmed === true;
+}
+
 export type LoginState = "pending" | "signed_in" | "denied" | "expired" | "failed" | "cancelled";
 
 export type CodexLoginIntent =
@@ -35,6 +52,8 @@ export interface LoginStart {
   readonly userCode: string;
   readonly verificationUri: string;
   readonly verificationUriComplete?: string;
+  /** 이전 Claude CLI에는 코드 입력 경로가 없다. */
+  readonly pasteSupported?: boolean;
   readonly expiresAt: number;
   readonly interval: number;
 }

@@ -1,0 +1,418 @@
+/* 라우팅 풀 모델 행 전용 스타일 — 열 정렬(모델 · 복수 허용 강도 HIGH/XHIGH/MAX · 속도 · 제거),
+   중간톤 슬라이딩 속도 인디케이터, 스프링 전환. 모든 색은 theme.css 토큰과 무채 깊이 리터럴만 쓴다. */
+
+.models-pool-card {
+  container-type: inline-size;
+  --models-spring: linear(0, .016, .061, .13, .222, .324, .43, .536, .635, .725, .804, .87, .923, .963, .99, 1.007, 1.015, 1.017, 1.014, 1.009, 1.004, 1.001, 1);
+  --models-slide-track: color-mix(in oklch, var(--text-primary) 14%, var(--surface-panel));
+  --models-slide-rim: color-mix(in oklch, var(--text-primary) 8%, transparent);
+  --models-slide-knob: var(--text-primary);
+  --models-slide-knob-ink: var(--surface-panel);
+  --models-opt-bg: color-mix(in oklch, var(--text-primary) 7%, var(--surface-panel));
+  --models-opt-rim: var(--hairline-strong);
+  --models-opt-on-bg: color-mix(in oklch, var(--text-primary) 22%, var(--surface-panel));
+  --models-opt-on-rim: color-mix(in oklch, var(--text-primary) 36%, var(--surface-panel));
+  --models-opt-on-ink: var(--text-primary);
+}
+
+:root[data-theme="light"] .models-pool-card {
+  --models-slide-track: color-mix(in oklch, var(--text-primary) 11%, var(--surface-panel));
+  --models-slide-rim: color-mix(in oklch, var(--text-primary) 7%, transparent);
+  --models-slide-knob: var(--surface-panel);
+  --models-slide-knob-ink: var(--text-primary);
+  --models-opt-bg: color-mix(in oklch, var(--text-primary) 5%, var(--surface-panel));
+  --models-opt-rim: var(--hairline-strong);
+  --models-opt-on-bg: var(--text-primary);
+  --models-opt-on-rim: var(--text-primary);
+  --models-opt-on-ink: var(--surface-panel);
+}
+
+.models-pool-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 183px 98px 25px;
+  gap: 8px;
+  align-items: center;
+}
+
+.models-pool-legend {
+  min-height: 28px;
+  padding: 0 2px 4px;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+}
+
+.models-pool-legend-center {
+  text-align: center;
+}
+
+.models-pool-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 2px;
+  border-top: 1px solid var(--hairline);
+  transition: background-color var(--duration-fast) var(--ease-glide);
+}
+
+.models-pool-row:hover {
+  background: color-mix(in oklch, var(--text-primary) 2%, transparent);
+}
+
+.models-pool-row .models-pool-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  overflow: visible;
+  white-space: normal;
+}
+
+.models-pool-name-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.models-pool-name-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.models-pool-row .models-pool-name b {
+  color: var(--text-primary);
+  font-size: var(--t-md);
+  font-weight: var(--weight-medium);
+  line-height: 1.32;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.models-pool-row:is(.is-wait, .is-rest) .models-pool-name b {
+  color: var(--text-secondary);
+}
+
+.models-pool-subline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-2xs);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 복수 허용 강도 3열 (HIGH · XHIGH · MAX) ── */
+.models-pool-optins {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.models-pool-opt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 30px;
+  padding: 0 4px;
+  border: 1px solid var(--models-opt-rim);
+  border-radius: var(--radius-xs);
+  background: var(--models-opt-bg);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-glide), border-color var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide), transform 240ms var(--models-spring);
+}
+
+.models-pool-opt:hover:not(:disabled):not(.is-na) {
+  background: color-mix(in oklch, var(--text-primary) 12%, var(--surface-panel));
+  color: var(--text-primary);
+}
+
+.models-pool-opt:active:not(:disabled):not(.is-na) {
+  transform: scale(0.955);
+}
+
+.models-pool-opt:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.models-pool-opt:disabled:not(.is-na) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.models-pool-opt.is-on,
+.models-pool-opt.is-on:hover:not(:disabled) {
+  background: var(--models-opt-on-bg);
+  border-color: var(--models-opt-on-rim);
+  color: var(--models-opt-on-ink);
+  animation: models-opt-pop 280ms var(--models-spring);
+}
+
+.models-pool-opt.is-on::before {
+  content: "";
+  flex: none;
+  width: 6.5px;
+  height: 3.5px;
+  border-bottom: 1.6px solid currentColor;
+  border-left: 1.6px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg);
+  animation: models-opt-check 240ms var(--models-spring);
+}
+
+.models-pool-opt.is-met:not(.is-on) {
+  border-color: color-mix(in oklch, var(--recommend-base) 42%, var(--hairline-strong));
+}
+
+.models-pool-opt.is-na {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: default;
+  opacity: 0.65;
+}
+
+@keyframes models-opt-pop {
+  0% { transform: scale(0.88); }
+  100% { transform: scale(1); }
+}
+
+@keyframes models-opt-check {
+  from { transform: rotate(-45deg) scale(0.25); }
+  to { transform: translateY(-1px) rotate(-45deg); }
+}
+
+/* ── 속도 열: 2단 슬라이딩 트랙 · 3단 선택 메뉴 · 기본 일반 ── */
+.models-slide {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  height: 30px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--models-slide-track);
+  box-shadow: inset 0 0 0 1px var(--models-slide-rim);
+  min-width: 0;
+}
+
+.models-slide-marker {
+  position: absolute;
+  z-index: 0;
+  left: 3px;
+  top: 3px;
+  bottom: 3px;
+  border-radius: var(--radius-xs);
+  background: var(--models-slide-knob);
+  box-shadow: 0 1px 3px oklch(0% 0 0 / 16%), 0 0 0 0.5px oklch(0% 0 0 / 8%);
+  transition: transform 310ms var(--models-spring), width 310ms var(--models-spring), background-color var(--duration-fast) var(--ease-glide);
+  pointer-events: none;
+}
+
+.models-slide button {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 3px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  word-break: keep-all;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-glide);
+}
+
+.models-slide button:hover:not(:disabled):not([aria-checked="true"]) {
+  color: var(--text-primary);
+}
+
+.models-slide button[aria-checked="true"] {
+  color: var(--models-slide-knob-ink);
+  font-weight: var(--weight-bold);
+}
+
+.models-slide button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+.models-slide button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.models-pool-speed-default {
+  justify-self: center;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.models-speed3 {
+  min-width: 0;
+  width: 100%;
+}
+
+.models-speed3 .fc-select__trigger {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--models-slide-track);
+  box-shadow: inset 0 0 0 1px var(--models-slide-rim);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
+.models-speed3 .fc-select__trigger:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--text-primary) 18%, var(--surface-panel));
+}
+
+.models-speed3 .fc-select__trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+}
+
+/* ── 카드 하단 기본 포함 강도 안내 ── */
+.models-pool-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+
+.models-pool-foot-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  line-height: 1.5;
+}
+
+.models-pool-foot-line svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.models-pool-foot-sub {
+  padding-left: 20px;
+}
+
+/* ── 좁은 폭 2행 정렬 폴백 ── */
+@container (max-width: 490px) {
+  .models-pool-cols {
+    grid-template-columns: minmax(0, 1fr) 98px 25px;
+    gap: 7px 10px;
+  }
+  .models-pool-legend {
+    display: none;
+  }
+  .models-pool-row {
+    padding: 11px 2px;
+  }
+  .models-pool-row:first-of-type {
+    border-top: 0;
+  }
+  .models-pool-row .models-pool-name {
+    grid-column: 1 / 3;
+  }
+  .models-pool-row .models-pool-x {
+    grid-area: 1 / 3;
+  }
+  .models-pool-row .models-pool-optins {
+    grid-area: 2 / 1;
+  }
+  .models-pool-row .models-slide,
+  .models-pool-row .models-speed3,
+  .models-pool-row .models-pool-speed-default {
+    grid-area: 2 / 2 / 3 / 4;
+  }
+}
+
+@container (max-width: 370px) {
+  .models-pool-cols {
+    grid-template-columns: minmax(0, 1fr) 82px 25px;
+    column-gap: 6px;
+  }
+  .models-pool-opt {
+    gap: 2px;
+    padding: 0 2px;
+  }
+  .models-pool-opt.is-on::before {
+    width: 5px;
+    height: 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .models-pool-opt,
+  .models-pool-opt.is-on,
+  .models-pool-opt.is-on::before,
+  .models-slide-marker {
+    transition: none;
+    animation: none;
+  }
+}
+
+:root[data-state-motion="stepped"] .models-pool-opt,
+:root[data-state-motion="stepped"] .models-pool-opt.is-on,
+:root[data-state-motion="stepped"] .models-pool-opt.is-on::before,
+:root[data-state-motion="stepped"] .models-slide-marker {
+  transition: none;
+  animation: none;
+}
+
+@media (forced-colors: active) {
+  .models-pool-opt[aria-pressed="true"],
+  .models-slide button[aria-checked="true"] {
+    border: 2px solid Highlight;
+  }
+}

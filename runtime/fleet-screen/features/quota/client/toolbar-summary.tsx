@@ -1479,6 +1479,7 @@ function QuotaPopover({ api, id, anchorRef, placementAnchorRef, inCapsule, railR
       spotlightProvider={spotlightProvider}
       spotlightAccount={spotlightAccount}
       onOpenProviderModels={openProviderModels}
+      onClose={() => closeRef.current(true)}
     />
   );
   return (

@@ -1,4 +1,7 @@
+import { useMemo } from "react";
 import { ModelCoordinatePicker, rosterCoordinateWords, type ModelCoordinatePickerExtra, type ModelCoordinateValue } from "../../ai-gateway/client/components/model-coordinate-picker.js";
+import { launchProviderFromGroupId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
 import type { Translate } from "@fleet-console/i18n";
 import { isAgentEffort, type ModelRosterRow, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
@@ -32,7 +35,11 @@ export function CommodoreCoordinateField({ t, target, label, value, fallback, di
   readonly rowNote?: (row: ModelRosterRow) => string | null;
   readonly onChange: (next: { readonly model?: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" }) => void;
 }) {
-  const roster = useCommodoreRoster(target);
+  const rawRoster = useCommodoreRoster(target);
+  const roster = useMemo(
+    () => (rawRoster ? [...rawRoster].sort((left, right) => compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id))) : null),
+    [rawRoster],
+  );
   const auto = t("commodore.board.commander.effortAuto");
   const fallbackWords = rosterCoordinateWords(roster, fallback, auto);
   const judgmentLabel = t("commodore.settings.commanderJudgment");

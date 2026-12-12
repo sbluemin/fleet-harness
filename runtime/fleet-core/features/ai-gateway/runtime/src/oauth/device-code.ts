@@ -13,6 +13,7 @@ export interface DeviceAuthorization {
   readonly userCode: string;
   readonly verificationUri: string;
   readonly verificationUriComplete?: string;
+  readonly pasteSupported?: boolean;
   readonly expiresAt: number;
   readonly interval: number;
 }

@@ -30,7 +30,7 @@ interface Session {
 }
 
 /** 진행 중인 흐름은 공급자당 하나다. device code·토큰은 공개 DTO에 들어가지 않는다. */
-export function createLoginSessions(deps: { readonly now?: () => number } = {}) {
+export function createLoginSessions(deps: { readonly now?: () => number; readonly onSettled?: (status: LoginStatus) => void } = {}) {
   const now = deps.now ?? Date.now;
   const sessions = new Map<string, Session>();
   let disposed = false;
@@ -58,7 +58,10 @@ export function createLoginSessions(deps: { readonly now?: () => number } = {}) 
       }
     } catch {
       if (!signal.aborted) session.status = { state: "failed", message: "Sign-in failed. Please try again." };
-    } finally { clearTimeout(session.timer); }
+    } finally {
+      clearTimeout(session.timer);
+      if (!disposed) deps.onSettled?.(session.status);
+    }
   }
   return {
     start(provider: string, flow: LoginFlow): Promise<LoginStart> {
@@ -78,6 +81,7 @@ export function createLoginSessions(deps: { readonly now?: () => number } = {}) 
           return {
             loginId: session.id, userCode: authorization.userCode, verificationUri: authorization.verificationUri,
             ...(authorization.verificationUriComplete ? { verificationUriComplete: authorization.verificationUriComplete } : {}),
+            ...(authorization.pasteSupported === undefined ? {} : { pasteSupported: authorization.pasteSupported }),
             expiresAt: authorization.expiresAt, interval: authorization.interval,
           };
         }).catch(() => {

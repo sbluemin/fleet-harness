@@ -9,9 +9,9 @@ import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
 import type { QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { beginLogin, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useLoginCodeField, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
+import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
-import { isHostQuotaProvider, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isHostQuotaProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
 import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, subscribeQuotaApi, subscribeQuotaSummary } from "./summary-store.js";
 import { QUOTA_USAGE_SECTION_ID } from "./section-id.js";
@@ -31,7 +31,7 @@ function UsageBody() {
 function UsageList({ api }: { readonly api: ClientApiCapability }) {
   const locale: ConsoleLocale = document.documentElement.lang === "ko" ? "ko" : "en";
   const t = getT(locale, true);
-  const { data, now, requestError, connect, logout, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
+  const { data, now, requestError, logout, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
   const { providerOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   if (requestError && data === null) return <p className="quota-m-note">{t(requestError)}</p>;
   if (data === null) return <p className="quota-m-note" role="status">{t("quota.loading.title")}</p>;
@@ -55,7 +55,11 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
               {hostRead && provider.fetchedAt !== undefined ? <small className="quota-m-updated">{formatUpdatedAgo(provider.fetchedAt, now, t)}</small> : null}
             </h3>
             <div className="quota-m-group">
-              {needsConsoleLogin(id, provider.status) ? <LoginRows api={api} provider={id} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} disconnect={() => connect("claude", false)} /> : null}
+              {id === "claude" || id === "antigravity" ? (
+                <CliAuthControls provider={id} api={api} status={provider.status} t={t} now={now} />
+              ) : id === "codex" && login ? (
+                <LoginRows api={api} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} />
+              ) : null}
               {readable && isSpendProvider(id) && provider.spend !== undefined ? (
                 <SpendRows
                   provider={id}
@@ -144,47 +148,30 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
 }
 
 /**
- * 폰의 Console 로그인 — 팝업 카드와 같은 흐름을 묶음 카드의 행으로 그린다. 승인 페이지는 이 폰의 브라우저에서 열리고,
- * 승인 확인은 Console이 한다.
+ * Codex는 폰에서 승인 페이지를 열고 Console에서 승인을 확인한다.
  */
-function LoginRows({
-  api,
-  provider,
-  expired,
-  now,
-  locale,
-  t,
-  logout,
-  disconnect,
-}: {
+function LoginRows({ api, expired, now, locale, t, logout }: {
   readonly api: ClientApiCapability;
-  readonly provider: LoginProvider;
   readonly expired: boolean;
   readonly now: number;
   readonly locale: ConsoleLocale;
   readonly t: ReturnType<typeof getT>;
   readonly logout: (provider: LogoutProvider) => void;
-  readonly disconnect: () => void;
 }) {
+  const provider = "codex";
   const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
   switch (login.phase) {
     case "idle":
       return (
         <>
-          <button type="button" className="quota-m-row quota-m-action" onClick={() => beginLogin(api, provider, expired)}>
+          <button type="button" className="quota-m-row quota-m-action" onClick={() => void startLogin(api, provider)}>
             <span className="quota-m-copy">
               {t(expired ? "quota.login.action.again" : "quota.login.action")}
               <small>{expired ? loginExpiredBody(provider, t) : t(LOGIN_BODY_KEY[provider])}</small>
             </span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
-          {expired && provider === "claude" ? (
-            <button type="button" className="quota-m-row quota-m-action" onClick={disconnect}>
-              <span className="quota-m-copy">{t("quota.disconnect.action")}</span>
-              <ChevronGlyph direction="right" className="quota-m-caret" />
-            </button>
-          ) : null}
-          {expired && provider !== "claude" ? (
+          {expired ? (
             <button type="button" className="quota-m-row quota-m-action" onClick={() => logout(provider)}>
               <span className="quota-m-copy">{t("quota.login.logout")}</span>
               <ChevronGlyph direction="right" className="quota-m-caret" />
@@ -192,8 +179,6 @@ function LoginRows({
           ) : null}
         </>
       );
-    case "finding":
-      return <div className="quota-m-row" role="status"><span className="quota-m-copy">{t("quota.login.finding")}</span></div>;
     case "starting":
       return <div className="quota-m-row" role="status"><span className="quota-m-copy">{t("quota.login.starting")}</span></div>;
     case "pending":
@@ -213,7 +198,6 @@ function LoginRows({
             <span className="quota-m-copy">{t("quota.login.cancel")}</span>
             <ChevronGlyph direction="right" className="quota-m-caret" />
           </button>
-          {provider === "claude" ? <LoginPasteRow api={api} provider={provider} t={t} /> : null}
         </>
       );
     case "failed":
@@ -229,34 +213,6 @@ function LoginRows({
     case "signed_in":
       return <div className="quota-m-row" role="status"><span className="quota-m-copy">{t("quota.login.signedIn")}</span></div>;
   }
-}
-
-/** 폰의 코드 칸 — 데스크톱 카드와 같은 안내·거절 키를 쓴다. */
-function LoginPasteRow({ api, provider, t }: { readonly api: ClientApiCapability; readonly provider: LoginProvider; readonly t: ReturnType<typeof getT> }) {
-  const field = useLoginCodeField(api, provider);
-  return (
-    <form className="quota-m-row" onSubmit={field.submit}>
-      <span className="quota-m-copy">
-        <small>{t("quota.login.paste.hint")}</small>
-        <span className="quota-budget">
-          <input
-            className="quota-budget__input"
-            type="text"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            aria-label={t("quota.login.code")}
-            aria-invalid={field.invalid}
-            value={field.value}
-            disabled={field.busy}
-            onChange={(event) => field.change(event.target.value)}
-          />
-          <button type="submit" className="quota-button" disabled={field.busy || field.value.trim() === ""}>{t("quota.login.paste.submit")}</button>
-        </span>
-        {field.invalid ? <small role="alert">{t("quota.login.paste.invalid")}</small> : null}
-      </span>
-    </form>
-  );
 }
 
 /** 시안의 창 이름 — 이름이 없는 세션·주간 창은 「5시간 한도」·「주간 한도」로 부른다(공급자가 이름을 준 창은 그대로). */

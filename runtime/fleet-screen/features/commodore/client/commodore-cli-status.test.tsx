@@ -22,7 +22,7 @@ vi.mock("../../settings/client/settings-door.js", () => ({ openSettingsSurface: 
 vi.mock("../../quota/client/summary-store.js", () => ({ getQuotaApi: () => ({ fetch: vi.fn() }) }));
 vi.mock("../../quota/client/toolbar-summary.js", () => ({ requestQuotaPanelOpen: openPanel }));
 vi.mock("../../quota/client/provider-login.js", () => ({
-  beginClaudeLogin: beginLogin,
+  startLogin: beginLogin,
   getLoginStates: () => ({ claude: { phase: login.phase } }),
   subscribeLogins: (listener: () => void) => { login.listeners.add(listener); return () => { login.listeners.delete(listener); }; },
 }));

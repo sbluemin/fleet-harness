@@ -5,7 +5,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaMessageKey } from "./i18n/index.js";
-import { clampPercent, localPercentSeverity, type MeterSeverity } from "./meter.js";
+import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 
 type T = Translate<QuotaMessageKey>;
 
@@ -244,40 +244,24 @@ export function formatSpendSummary(
   return t(labels.withBudget, { spent, budget: formatSpendUsd(locale, spend.budget) });
 }
 
-/**
- * 지출 카드의 지출 구역 — 예산이 있으면 「사용액 / 상한 · 막대 · 퍼센트」를 한 줄로 요약하고,
- * 미설정이면 사용 금액만 한 줄로 보인다. 차단은 사유 문구로 남긴다.
- */
+/** 예산을 정하지 않은 공급자는 금액만 표시한다. 예산 잔액은 공급자의 선불 잔고가 아니다. */
 export function SpendSection(props: SpendProps) {
   const { provider, spend, block, locale, t, editor } = props;
-  const labels = SPEND_LABELS[provider];
-  const percent = spend.budget === undefined ? undefined : spend.usedPercent;
-  const severity = percent === undefined ? "normal" : spendSeverity(percent);
   const amount = formatSpendSummary(provider, spend, locale, t);
-  const usedText = percent !== undefined ? t(labels.used, { pct: Math.round(percent) }) : undefined;
+  const remaining = spend.budget === undefined ? undefined : Number(spend.budget) - Number(spend.spent);
   return (
     <>
-      <div className={`quota-meter quota-meter--${severity} quota-meter--spend${percent === undefined ? " quota-meter--spend-only" : ""}`}>
-        <span className="quota-meter__amount">{amount}</span>
-        {percent !== undefined ? (
-          <>
-            <div
-              className="quota-meter__bar"
-              role="progressbar"
-              aria-label={usedText}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(clampPercent(percent))}
-              aria-valuetext={`${usedText} · ${amount}`}
-            >
-              <span className="quota-meter__fill" style={{ width: `${clampPercent(percent)}%` }} />
-            </div>
-            <span className="quota-meter__percent" aria-label={usedText}>
-              {Math.round(percent)}%
-            </span>
-          </>
-        ) : null}
-      </div>
+      {remaining !== undefined && spend.usedPercent !== undefined ? (
+        <UsageMeter
+          t={t}
+          label={amount}
+          percent={spend.usedPercent}
+          severity={spendSeverity(spend.usedPercent)}
+          caption={t(remaining < 0 ? "quota.budget.over" : "quota.budget.left", {
+            amount: formatSpendUsd(locale, String(Math.abs(remaining))),
+          })}
+        />
+      ) : <div className="quota-meter"><span className="quota-meter__label">{amount}</span></div>}
       {editor.editing ? <BudgetForm provider={provider} editor={editor} hasBudget={spend.budget !== undefined} t={t} /> : null}
       {block !== undefined ? <div className="quota-strip quota-strip--error">{blockMessage(provider, block, t)}</div> : null}
     </>

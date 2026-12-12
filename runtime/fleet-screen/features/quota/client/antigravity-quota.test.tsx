@@ -175,7 +175,9 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     };
     const pending: ((response: Response) => void)[] = [];
     const api: ClientApiCapability = {
-      fetch: () => new Promise<Response>((resolve) => pending.push(resolve)),
+      fetch: (path) => path.endsWith("/auth")
+        ? Promise.resolve(jsonResponse({ provider: path.split("/")[1], status: "signed_in" }))
+        : new Promise<Response>((resolve) => pending.push(resolve)),
       subscribe: vi.fn(() => () => {}), resync: vi.fn(),
     };
     const reconnect = vi.spyOn(events, "subscribeConsoleReconnect");
@@ -218,6 +220,44 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     }
   });
 
+  it("only signs out the confirmed CLI and rejects usage from a refresh started on its previous account", async () => {
+    const mutations: unknown[] = [];
+    let signedIn = true;
+    let finishOldRefresh!: (response: Response) => void;
+    const api: ClientApiCapability = {
+      fetch: async (path, init) => {
+        if (path === "quota/antigravity/refresh") return new Promise((resolve) => { finishOldRefresh = resolve; });
+        if (init?.method === "POST") {
+          mutations.push([path, JSON.parse(String(init.body))]);
+          if (path === "quota/antigravity/logout") signedIn = false;
+        }
+        if (path === "quota/claude/auth") return jsonResponse({ provider: "claude", status: "signed_in", usageConnected: false });
+        if (path.startsWith("quota/antigravity/")) return jsonResponse({ provider: "antigravity", status: signedIn ? "signed_in" : "signed_out" });
+        return jsonResponse(baseSummary(signedIn
+          ? { status: "ok", windows: [{ id: "session", usedPercent: 42 }] }
+          : { status: "signed_out" }, { status: "not_connected" }));
+      },
+      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
+    };
+    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    root = mounted.root;
+    await flushMicrotasks();
+    const signOut = () => mounted.host.querySelector<HTMLButtonElement>('[data-provider="antigravity"] .quota-cli-logout')!.click();
+    act(signOut);
+    expect(mutations).toEqual([]);
+    act(() => document.querySelector<HTMLButtonElement>('[role="alertdialog"] .fc-confirm__button--cancel')!.click());
+    expect(mutations).toEqual([]);
+    act(() => mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!.click());
+    act(signOut);
+    act(() => document.querySelector<HTMLButtonElement>('[role="alertdialog"] .fc-confirm__button--danger')!.click());
+    await flushMicrotasks();
+    expect(mutations).toEqual([["quota/antigravity/logout", { confirmed: true }]]);
+    finishOldRefresh(jsonResponse({ status: "ok", windows: [{ id: "session", usedPercent: 79 }] }));
+    await flushMicrotasks();
+    expect(getQuotaSummarySnapshot().data?.providers.antigravity).toEqual({ status: "signed_out" });
+    expect(getQuotaSummarySnapshot().data?.providers.claude.status).toBe("not_connected");
+  });
+
   it("keeps the new Codex selection and refreshed Antigravity value when an older summary arrives last", async () => {
     const { providers } = baseSummary({ status: "not_connected" });
     const extra: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent: 72 }] };
@@ -243,6 +283,8 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
     root = mounted.root;
     await flushMicrotasks();
+    const toggle = mounted.host.querySelector<HTMLButtonElement>('[data-provider="codex"] button[aria-expanded]')!;
+    if (toggle.getAttribute("aria-expanded") === "false") act(() => toggle.click());
     const choose = () => mounted.host.querySelector<HTMLButtonElement>('[data-provider="codex"] button[aria-pressed="false"]')!.click();
     act(() => { mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!.click(); choose(); });
     await flushMicrotasks();

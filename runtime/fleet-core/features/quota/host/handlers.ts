@@ -1,7 +1,7 @@
 import type http from "node:http";
 
 import type { QuotaRouteContext } from "./index.js";
-import { parseCodexMutation } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { isConfirmedCliLogout, parseCodexMutation } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
 
 import { isGatewayQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
@@ -272,8 +272,7 @@ function isLoginId(value: unknown): value is string {
 }
 
 /**
- * quota 패널의 로그인 카드가 부르는 라우트. status만 GET이고 나머지는 JSON POST다.
- * 로그아웃은 Gateway가 기록한 미로그인 상태가 담긴 요약을 함께 돌려줘 카드가 곧바로 바뀐다.
+ * status와 auth는 GET, 나머지는 JSON POST다. CLI 로그아웃은 공식 상태를, Codex는 요약을 돌려준다.
  */
 export async function handleProviderLogin(
   req: http.IncomingMessage,
@@ -285,13 +284,17 @@ export async function handleProviderLogin(
   service: QuotaSummarySource,
   antigravity?: Pick<AntigravityQuotaHost, "read">,
 ): Promise<void> {
-  // 로그아웃이 없는 공급자(Claude)와 붙여넣기가 없는 공급자는 그 동작의 라우트가 서지 않는다 — 직접 부른 요청도 같은 답이다.
+  // 중계할 때는 로컬 출처로 바뀐다. 그 전에 원 요청의 리스너·출처를 반드시 확인한다.
+  if ((provider === "antigravity" || (provider === "claude" && (action === "auth" || action === "logout"))) && !ctx.host.isLocalCliRequest(req)) {
+    ctx.host.http.writeJson(res, 403, { error: "local_only" });
+    return;
+  }
   if (!loginActionsOf(provider).includes(action)) {
     ctx.host.http.writeJson(res, 404, { error: "not_found" });
     return;
   }
   let request: { readonly loginId?: string; readonly body?: Record<string, unknown> };
-  if (action === "status") {
+  if (action === "status" || action === "auth") {
     if (req.method !== "GET") {
       ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" });
       return;
@@ -301,11 +304,11 @@ export async function handleProviderLogin(
       return;
     }
     const loginId = new URL(req.url ?? "/", "http://localhost").searchParams.get("loginId");
-    if (!isLoginId(loginId)) {
+    if (action === "auth") request = {};
+    else if (!isLoginId(loginId)) {
       ctx.host.http.writeJson(res, 400, { error: "invalid_login_id" });
       return;
-    }
-    request = { loginId };
+    } else request = { loginId };
   } else {
     if (rejectUnlessJsonPost(req, res, ctx)) return;
     let body: Record<string, unknown> | null;
@@ -332,6 +335,8 @@ export async function handleProviderLogin(
         return;
       }
       request = { body: { loginId: body.loginId } };
+    } else if (action === "logout" && provider !== "codex" && isConfirmedCliLogout(body)) {
+      request = { body: { confirmed: true } };
     } else if (provider === "codex") {
       if (!parseCodexMutation(action, body)) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
@@ -339,7 +344,7 @@ export async function handleProviderLogin(
       }
       request = { body };
     } else {
-      if (fields.length !== 0) {
+      if (action === "logout" || fields.length !== 0) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
         return;
       }
@@ -353,7 +358,7 @@ export async function handleProviderLogin(
     ctx.host.http.writeJson(res, 502, { error: "login_unavailable" });
     return;
   }
-  if ((action === "logout" || action === "select" || action === "discover-local") && result.status === 200) {
+  if (provider === "codex" && (action === "logout" || action === "select" || action === "discover-local") && result.status === 200) {
     const summary = action === "logout" && !request.body?.id
       ? await service.getSummary() : await service.getSummary({ stale: true });
     ctx.host.http.writeJson(res, 200, withAntigravityCache(summary, antigravity));

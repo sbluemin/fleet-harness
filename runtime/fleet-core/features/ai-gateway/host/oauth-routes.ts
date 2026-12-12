@@ -1,12 +1,15 @@
+import type { IncomingMessage } from "node:http";
+import { CliAuthError } from "./cli-auth.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { LoginStart, LoginStatus } from "@fleet-console/ai-gateway";
-import { parseCodexMutation, type CodexLoginIntent } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { isConfirmedCliLogout, parseCodexMutation, type CliAuthState, type CodexLoginIntent } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 
 interface OAuthHostContext {
   readonly basePath: string;
+  readonly isLocalCliRequest: (req: IncomingMessage) => boolean;
   readonly host: {
     readonly http: Pick<HttpPort, "readJsonBody" | "writeJson">;
     readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized">;
@@ -15,7 +18,7 @@ interface OAuthHostContext {
 }
 
 /** Console이 로그인을 소유하는 공급자. 마운트 경로 조각이자 플러그인 프록시의 경로 조각이다. */
-export type ConsoleOAuthProvider = "codex" | "claude";
+export type ConsoleOAuthProvider = "codex" | "claude" | "antigravity";
 
 /** 공급자 로그인 모듈이 라우트에 내주는 면. 자격·device code는 이 면을 넘지 않는다. */
 export interface ConsoleOAuthRoutesTarget {
@@ -24,8 +27,8 @@ export interface ConsoleOAuthRoutesTarget {
   discoverLocal?(): Promise<void>;
   status(loginId: string): LoginStatus | undefined;
   cancel(loginId: string): LoginStatus | undefined;
-  /** 없는 공급자는 로그아웃 라우트도 없다. Claude는 터미널 로그인까지 끊기므로 두지 않는다. */
-  logout?(id?: string): Promise<void>;
+  auth?(): Promise<CliAuthState>;
+  logout?(id?: string): Promise<void | CliAuthState>;
   /**
    * 사람이 다른 기기에서 받은 코드를 진행 중인 로그인에 전한다. 코드가 없는 공급자는 이 라우트가 없다.
    * 코드는 응답·오류·로그에 싣지 않는다.
@@ -48,10 +51,18 @@ export function registerConsoleOAuthRoutes(
   ] : [];
   ctx.registerRouter(mount, async ({ req, res, pathname }) => {
     const route = pathname.slice(`${ctx.basePath}/${mount}`.length);
-    const routes = ["/start", "/status", "/cancel", ...(oauth.logout ? ["/logout"] : []), ...(oauth.paste ? ["/paste"] : [])];
+    const routes = [...(oauth.auth ? ["/auth"] : []), "/start", "/status", "/cancel", ...(oauth.logout ? ["/logout"] : []), ...(oauth.paste ? ["/paste"] : [])];
     if (!routes.includes(route) && !accountRoutes.some((entry) => entry.path === route)) return false;
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    if (req.method !== (route === "/status" ? "GET" : "POST")) { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+    if ((provider === "antigravity" || (provider === "claude" && (route === "/auth" || route === "/logout"))) && !ctx.isLocalCliRequest(req)) {
+      ctx.host.http.writeJson(res, 403, { error: "local_only" });
+      return true;
+    }
+    if (req.method !== (route === "/status" || route === "/auth" ? "GET" : "POST")) { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
+    if (route === "/auth") {
+      ctx.host.http.writeJson(res, 200, await oauth.auth!());
+      return true;
+    }
     if (route === "/status") {
       const loginId = new URL(req.url ?? "/", "http://localhost").searchParams.get("loginId");
       const status = loginId && loginId.length <= 128 ? oauth.status(loginId) : undefined;
@@ -81,12 +92,15 @@ export function registerConsoleOAuthRoutes(
       ctx.host.http.writeJson(res, status ? 200 : 404, status ?? { error: "login_not_found" });
       return true;
     }
+    const cliLogout = provider !== "codex" && route === "/logout";
     const mutation = accounts ? parseCodexMutation(route.slice(1), body as Record<string, unknown>) : null;
-    if (accounts ? !mutation : fields.length !== 0) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
+    if (cliLogout ? !isConfirmedCliLogout(body as Record<string, unknown>) : accounts ? !mutation : fields.length !== 0) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     try {
       if (route === "/start") {
         const intent = mutation?.action === "start" ? mutation.intent : undefined;
         ctx.host.http.writeJson(res, 200, intent ? await oauth.start(intent) : await oauth.start());
+      } else if (cliLogout) {
+        ctx.host.http.writeJson(res, 200, await oauth.logout!());
       } else if (mutation?.action === "select") {
         await oauth.select!(mutation.id);
         ctx.host.http.writeJson(res, 200, { selected: true });
@@ -99,6 +113,10 @@ export function registerConsoleOAuthRoutes(
         ctx.host.http.writeJson(res, 200, { signedIn: false });
       }
     } catch (error) {
+      if (error instanceof CliAuthError) {
+        ctx.host.http.writeJson(res, error.code === "timeout" ? 504 : error.code === "failed" ? 502 : 409, { error: error.code });
+        return true;
+      }
       if (accounts && error instanceof Error && ["account_conflict", "duplicate_account", "account_not_found", "local_not_found", "account_mismatch"].includes(error.message)) {
         ctx.host.http.writeJson(res, 409, { error: error.message });
         return true;
@@ -110,6 +128,7 @@ export function registerConsoleOAuthRoutes(
     return true;
   }, [
     ...accountRoutes,
+    ...(oauth.auth ? [{ method: "GET", path: "/auth", summary: `Read local ${label} CLI authentication.`, category: "Model Gateway", gate: "origin-write", transport: "http" } as const] : []),
     { method: "POST", path: "/start", summary: `Start ${label} sign-in.`, category: "Model Gateway", gate: "origin-write", transport: "http" },
     { method: "GET", path: "/status", summary: `Read ${label} sign-in progress.`, category: "Model Gateway", gate: "origin-write", transport: "http" },
     { method: "POST", path: "/cancel", summary: `Cancel ${label} sign-in.`, category: "Model Gateway", gate: "origin-write", transport: "http" },
