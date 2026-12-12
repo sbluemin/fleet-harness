@@ -472,6 +472,19 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     expect(stripBefore.tabs[0]!.tooltip).not.toContain("secret=123");
     expect(stripBefore.tabs[2]!.tooltip).not.toContain("token=xyz");
 
+    // Auto-collapse must not promote private titles, URL fallbacks or ambiguous initials into the rail.
+    const collapsed: ChromeSnapshot = {
+      ...withDups,
+      chrome: {
+        ...withDups.chrome!,
+        tabs: ["Alpha", "Beta", "Plan", "Plan", "비밀번호", "user@example.com", "https://example.com"].map((title, i) => ({
+          ...withDups.chrome!.tabs[0]!, id: `tab-${i}`, title, favicon: null, url: `https://example.com/${i}`,
+        })),
+      },
+    };
+    expect(deriveTabStripModel(collapsed, tKo, registry, true).tabs.map((tab) => tab.collapsedMonogram))
+      .toEqual(["A", "B", null, null, null, null, null]);
+
     // C1: cross-space handoff selection & attention-tab pinning, plus C3 space operator merging.
     const tEn = createChromeTranslator("en");
     const crossSpaceSnap: ChromeSnapshot = {

@@ -558,6 +558,8 @@ export interface TabRowModel {
   readonly disambiguator: string | null;
   readonly tooltip: string;
   readonly favicon: string | null;
+  /** V1: 접힌 세로 탭에서 기본 지구본이 반복될 때 대체할 제목 1~2글자. 예외(민감·URL 대체·모호·충돌·단독)이거나 실제 아이콘이 있으면 null. */
+  readonly collapsedMonogram: string | null;
   readonly active: boolean;
   readonly loading: boolean;
   readonly isAgent: boolean;
@@ -573,6 +575,38 @@ export interface TabRowModel {
   readonly isWorking: boolean;
   readonly closeLocked: boolean;
   readonly closeTitle: string;
+}
+
+// Only use short, plain titles. Never derive initials from an address, identifier or account prompt.
+const PLAIN_TAB_TITLE = /^\p{L}[\p{L} \-–—·|]{0,63}$/u;
+const SENSITIVE_TAB_TEXT = /log[ -]?in|sign[ -]?in|auth|\b(?:sso|mfa|otp|pin|payroll|bank|banking|vault|inbox|webmail)\b|password|passkey|secret|token|credential|checkout|payment|billing|private|confidential|api[ -]?key|credit card|로그인|인증|본인 확인|비밀|암호|토큰|결제|은행|계좌|비공개|기밀|개인 ?정보|보안|급여|받은편지함/iu;
+const GENERIC_TAB_TITLE = /^(?:new tab|untitled|blank|loading|home|index|page|document|tab|error|not found|redirecting|새 탭|제목 없음|무제|로딩 *중|빈 페이지|홈|페이지|문서|탭|오류)$/iu;
+
+function toSingleUpperChar(ch: string): string {
+  const upper = ch.toUpperCase();
+  return Array.from(upper).length === 1 ? upper : ch;
+}
+
+function tabInitials(tab: DesktopBrowserChromeTab): string[] {
+  const title = tab.title.trim().normalize("NFC");
+  if (!PLAIN_TAB_TITLE.test(title) || SENSITIVE_TAB_TEXT.test(title)) return [];
+  try {
+    const url = new URL(tab.url);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return [];
+    if (url.username || url.password || url.search || url.hash || title.toLowerCase() === url.hostname) return [];
+    if (SENSITIVE_TAB_TEXT.test(decodeURIComponent(url.hostname + url.pathname))) return [];
+  } catch {
+    return [];
+  }
+
+  const primary = title.split(/ +[—–|·-] +/u, 1)[0]?.trim();
+  if (!primary || GENERIC_TAB_TITLE.test(primary)) return [];
+  const [firstWord, secondWord] = primary.split(/[^\p{L}]+/u);
+  const [first, next] = Array.from(firstWord ?? "");
+  if (!first) return [];
+  const initial = toSingleUpperChar(first);
+  const second = secondWord ? Array.from(secondWord)[0] : next;
+  return second ? [initial, initial + toSingleUpperChar(second)] : [initial];
 }
 
 export interface TabStripModel {
@@ -596,9 +630,12 @@ export function deriveTabStripModel(
   t: ChromeTranslator,
   registry: StableTabNumberRegistry = defaultTabNumberRegistry,
   autoCollapsed = false,
+  failedFavicons?: Readonly<Record<string, string>>,
 ): TabStripModel {
   const chrome = state.chrome;
   const horizontal = state.orientation === "horizontal";
+  const pinned = state.pinned && !horizontal && !autoCollapsed;
+  const collapsedVertical = !horizontal && !pinned;
   const viewLocked = isChromeViewLocked(state.viewOnly);
   const agentLocked = isAgentLocked(state);
   const space = shownSpaceOf(state);
@@ -609,7 +646,22 @@ export function deriveTabStripModel(
   const duplicateNumbers = resolveDuplicateTabNumbers(allTabs, registry);
   const spaceTabs = allTabs.filter((tab) => tab.spaceId === state.spaceId);
 
-  const tabs: TabRowModel[] = spaceTabs.map((tab) => {
+  const favicons = spaceTabs.map((tab) =>
+    isSafeFaviconSrc(tab.favicon) && failedFavicons?.[tab.id] !== tab.favicon ? tab.favicon : null,
+  );
+  const candidates = new Map<string, string[]>();
+  const counts = new Map<string, number>();
+  if (collapsedVertical && favicons.indexOf(null) !== favicons.lastIndexOf(null)) {
+    const login = isLoginHandoffAttention(space?.attention);
+    spaceTabs.forEach((tab, index) => {
+      if (favicons[index] || (login && (!space?.attention?.tabId || tab.id === space.attention.tabId))) return;
+      const initials = tabInitials(tab);
+      candidates.set(tab.id, initials);
+      for (const text of initials) counts.set(text, (counts.get(text) ?? 0) + 1);
+    });
+  }
+
+  const tabs: TabRowModel[] = spaceTabs.map((tab, index) => {
     const title = tab.title || hostOf(tab.url) || t("newTab");
     const dupNum = duplicateNumbers.get(tab.id);
     const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
@@ -638,7 +690,8 @@ export function deriveTabStripModel(
       title,
       disambiguator,
       tooltip: `${title}${disambiguatorSuffix}${hostSuffix}${actorSuffix}`,
-      favicon: isSafeFaviconSrc(tab.favicon) ? tab.favicon : null,
+      favicon: favicons[index] ?? null,
+      collapsedMonogram: candidates.get(tab.id)?.find((text) => counts.get(text) === 1) ?? null,
       active,
       loading: tab.loading,
       isAgent,
@@ -654,7 +707,7 @@ export function deriveTabStripModel(
 
   return {
     horizontal,
-    pinned: state.pinned && !horizontal && !autoCollapsed,
+    pinned,
     leadingPx: horizontal ? state.leading : 0,
     trailingPx: horizontal ? state.trailing : 0,
     viewLocked,
