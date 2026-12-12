@@ -81,7 +81,9 @@ export {
 
 const ACCORDION_CLOSE_MS = 220;
 const OBJECTIVE_PANEL_SETTLED_EVENT = "fleet:objective-panel-settled";
-const ESCAPE_BLOCKING_OVERLAY_SELECTOR = "[role='menu'], [role='dialog'], [data-popup-mode='modal'], .context-rail-fly";
+const ESCAPE_BLOCKING_OVERLAY_SELECTOR =
+  "[role='menu'], [role='dialog'], [role='listbox'], [aria-modal='true'], [data-popup-mode='modal'], [data-rail-overlay='true'], .context-rail-fly";
+const EXTERNAL_EDITABLE_SELECTOR = "input, textarea, select, [contenteditable='true']";
 
 interface PanelSpringRuntime {
   p: number;
@@ -588,16 +590,30 @@ export function CommodoreObjectivePanel({
     [t, commodoreId, entries, live, allGoals, view?.state.asks, index.finished, name, consultationCutoff],
   );
 
-  // 도킹·드로어 공통 Escape 닫기(모달·메뉴·다이얼로그·컨텍스트 플라이아웃·IME 조합과 충돌하지 않을 때만)
+  // 도킹·드로어 공통 Escape 닫기(모달·메뉴·리스트박스·다이얼로그·레일/컨텍스트 오버레이·IME 조합과 충돌하지 않을 때만)
   useEffect(() => {
     if (!visible) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (document.querySelector(ESCAPE_BLOCKING_OVERLAY_SELECTOR)) return;
+      if (!isDrawerViewport) {
+        const target = event.target instanceof Element ? event.target : null;
+        if (
+          target !== null
+          && !splitRef.current?.contains(target)
+          && (target.closest(EXTERNAL_EDITABLE_SELECTOR) !== null
+            || (target instanceof HTMLElement && target.isContentEditable))
+        ) {
+          return;
+        }
+      }
       event.preventDefault();
-      event.stopPropagation();
-      if (isDrawerViewport) closeObjectivePanelDrawer(commodoreId);
-      else setObjectivePanelOpen(commodoreId, false, false);
+      if (isDrawerViewport) {
+        event.stopPropagation();
+        closeObjectivePanelDrawer(commodoreId);
+      } else {
+        setObjectivePanelOpen(commodoreId, false, false);
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => { document.removeEventListener("keydown", onKeyDown); };

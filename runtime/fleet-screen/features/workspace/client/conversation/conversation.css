@@ -2220,7 +2220,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   transition: none;
 }
 
-.console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar.is-compact > :is(.side-bar-top-strip, .side-bar-nav-wrap, .side-bar-wide) {
+.console-body.is-conversation[data-objective-panel-sidebar-motion="true"] .objective-records-side-bar > :is(.side-bar-top-strip, .side-bar-nav-wrap, .side-bar-wide) {
   width: var(--side-bar-width, 72px);
 }
 
