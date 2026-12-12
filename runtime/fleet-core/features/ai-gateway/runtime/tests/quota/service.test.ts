@@ -11,10 +11,7 @@ import { classifyAnthropicBlock } from "../../src/upstream/anthropic/observe.js"
 import { createGeminiSpendLedger } from "../../src/quota/gemini-ledger.js";
 import { budgetUsedPercent, geminiTokenPrice, spendWeekBounds } from "../../src/quota/gemini-pricing.js";
 import { normalizeRoutingQuota } from "../../src/fleet/routing-quota.js";
-import { parseMuseCodeSubscriptionUsage } from "../../src/upstream/muse-code/quota.js";
-import { createAiGatewayQuotaCollectors, createQuotaService, QUOTA_CACHE_TTL_MS } from "../../src/quota/service.js";
-import { createMuseCodeOAuth, MUSE_CODE_AUTH_PROVIDER_ID } from "../../src/oauth/index.js";
-import type { AuthStorageEntry } from "../../src/auth/types.js";
+import { createQuotaService, QUOTA_CACHE_TTL_MS } from "../../src/quota/service.js";
 import { getJson } from "../../src/quota/windows.js";
 import type { ProviderResult, ProviderSpend, ProviderSuccess } from "../../src/quota/types.js";
 
@@ -176,92 +173,6 @@ describe("quota service", () => {
     expect(error).not.toHaveProperty("windows");
   });
 
-  it("keeps only Muse Code usage from the key response and never lets a forced refresh bypass backoff", async () => {
-    let now = Date.parse("2026-09-25T00:00:00.000Z");
-    let status = 200;
-    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(
-      JSON.stringify({
-        api_key: "minted-secret-key",
-        user_email: "person@example.com",
-        user_full_name: "Person",
-        is_subs_active: true,
-        subs_tier_name: "pro",
-        subs_usage: {
-          window: { used_percent: 12.4, window_duration_mins: 300, resets_at: "2026-09-25T03:00:00.000Z" },
-          weekly: { used_percent: 30, resets_at: 1_759_363_200 },
-        },
-      }),
-      { status, headers: { "Content-Type": "application/json" } },
-    ));
-    let entry: AuthStorageEntry = { key: "previous-key", type: "oauth-device", version: 1, accessToken: "muse-account-token", mintedAt: now };
-    const authService = {
-      getEntry: async () => entry,
-      setEntry: async (_id: string, value: AuthStorageEntry) => { entry = value; },
-      updateEntry: async () => false,
-      getApiKey: async () => entry.key, setApiKey: async () => undefined,
-      deleteApiKey: async () => false, listProviderIds: async () => [MUSE_CODE_AUTH_PROVIDER_ID],
-    };
-    const museCode = createMuseCodeOAuth({ authService, fetch: fetchImpl as typeof fetch, now: () => now });
-    const collectors = createAiGatewayQuotaCollectors({
-      authService, museCode,
-      fetch: fetchImpl as typeof fetch,
-      now: () => now,
-    });
-    const service = createQuotaService({
-      now: () => now,
-      isClaudeConnected: async () => false,
-      fetchClaude: async () => ({ status: "signed_out" }),
-      fetchCodex: async () => ({ status: "signed_out" }),
-      fetchMuseCode: collectors.fetchMuseCode,
-    });
-
-    const muse = (await service.getSummary()).providers["muse-code"];
-    const [url, init] = fetchImpl.mock.calls[0] ?? [];
-    expect(url).toBe("https://api.meta.ai/muse-code/key");
-    expect(init).toMatchObject({ method: "POST", body: "{}" });
-    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer muse-account-token");
-    expect(new Headers(init?.headers).get("x-api-version")).toBe("1.0.0");
-    expect(muse).toMatchObject({
-      status: "ok",
-      plan: "Pro",
-      windows: [
-        { id: "session", usedPercent: 12, resetsAt: Date.parse("2026-09-25T03:00:00.000Z"), period: { durationMs: 18_000_000, durationBasis: "upstream" } },
-        { id: "weekly", usedPercent: 30, resetsAt: 1_759_363_200_000 },
-      ],
-    });
-    expect(entry.key).toBe("minted-secret-key");
-    expect(muse).not.toHaveProperty("method");
-    expect(muse.windows?.[1]).toMatchObject({
-      period: {
-        durationMs: 604_800_000,
-        durationBasis: "catalog",
-        startsAt: 1_759_363_200_000 - 604_800_000,
-        startsAtBasis: "derived",
-      },
-    });
-    expect(JSON.stringify(muse)).not.toMatch(/minted-secret-key|person@example\.com|Person/);
-
-    // 응답 직후의 새로고침은 upstream에 다시 닿지 않는다.
-    await service.getSummary({ force: true });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-
-    // 29분 된 성공값 뒤의 429: 5분 backoff는 일반·강제 조회 모두에 유지되고, 그동안 stale 값을 잇는다.
-    now += 29 * 60_000;
-    status = 429;
-    expect((await service.getSummary({ force: true })).providers["muse-code"]).toMatchObject({ status: "stale", plan: "Pro" });
-    now += 120_000;
-    expect((await service.getSummary()).providers["muse-code"]).toMatchObject({ status: "stale", plan: "Pro" });
-    await service.getSummary({ force: true });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-
-    now += 180_000;
-    status = 401;
-    expect((await service.getSummary({ force: true })).providers["muse-code"]).toMatchObject({ status: "expired" });
-    expect(fetchImpl).toHaveBeenCalledTimes(3);
-    expect((await museCode.readAuth()).status).toBe("expired");
-    museCode.dispose();
-  });
-
   it("keeps an empty success from erasing the last windows and restores that snapshot after restart", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "quota-last-good-"));
     const filePath = path.join(directory, "quota-last-good.json");
@@ -272,7 +183,7 @@ describe("quota service", () => {
       { id: "weekly", usedPercent: 30, resetsAt: liveReset },
     ];
     let plan = "Pro";
-    const fetchMuseCode = vi.fn(async (): Promise<ProviderSuccess> => ({
+    const fetchXai = vi.fn(async (): Promise<ProviderSuccess> => ({
       status: "ok",
       plan,
       fetchedAt: now,
@@ -283,14 +194,38 @@ describe("quota service", () => {
       isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
       fetchCodex: async () => ({ status: "signed_out" }),
-      fetchMuseCode,
+      fetchXai,
       lastGoodStore: createQuotaLastGoodStore({ filePath }),
     });
     try {
+      const retiredEntry = {
+        status: "ok",
+        fetchedAt: now,
+        plan: "Pro",
+        windows: [{ id: "weekly", usedPercent: 5, resetsAt: liveReset }],
+      };
+      // 정상 현재 형식의 혼합 캐시(미등록 공급자 포함, 키 순서 무관)는 기동만으로 덮어쓰지 않는다.
+      const cleanMixed = JSON.stringify({
+        providers: {
+          xai: {
+            windows: [{ resetsAt: liveReset, usedPercent: 1, id: "weekly" }],
+            fetchedAt: now,
+            plan: "Old",
+            status: "ok",
+          },
+          retired: retiredEntry,
+        },
+        version: 1,
+      });
+      fs.writeFileSync(filePath, cleanMixed);
+      open();
+      expect(fs.readFileSync(filePath, "utf8")).toBe(cleanMixed);
+
+      // 민감·깨진 필드가 있는 혼합 캐시는 정제 저장하되 유효한 미등록 항목은 함께 보존한다.
       fs.writeFileSync(filePath, JSON.stringify({
         version: 1,
         providers: {
-          "muse-code": {
+          xai: {
             status: "ok",
             plan: "Old",
             fetchedAt: now,
@@ -298,40 +233,38 @@ describe("quota service", () => {
             accessToken: "secret-token",
             windows: [{ id: "weekly", usedPercent: 1, resetsAt: liveReset, apiKey: "secret-window" }],
           },
+          retired: { ...retiredEntry, apiKey: "secret-retired" },
         },
       }));
       const service = open();
-      expect(fs.readFileSync(filePath, "utf8")).not.toMatch(/secret-key|secret-token|secret-window|apiKey|accessToken/);
+      const scrubbed = fs.readFileSync(filePath, "utf8");
+      expect(scrubbed).not.toMatch(/secret-key|secret-token|secret-window|secret-retired|apiKey|accessToken/);
+      expect(JSON.parse(scrubbed).providers.retired).toEqual(retiredEntry);
 
-      const fetched = (await service.getSummary()).providers["muse-code"];
+      const fetched = (await service.getSummary()).providers.xai;
       expect(fetched).toMatchObject({ status: "ok", plan: "Pro" });
       expect(fetched.windows?.map((window) => window.id)).toEqual(["session", "weekly"]);
 
       windows = [];
       plan = "Power";
       now += 300_000;
-      const emptied = (await service.getSummary()).providers["muse-code"];
+      const emptied = (await service.getSummary()).providers.xai;
       expect(emptied).toMatchObject({
         status: "ok",
         plan: "Power",
         fetchedAt: now,
-        windows: [
-          { id: "session", usedPercent: 0 },
-          { id: "weekly", usedPercent: 30 },
-        ],
+        windows: [{ id: "weekly", usedPercent: 30 }],
       });
-      expect(emptied.windows?.[0]).toEqual({ id: "session", usedPercent: 0, risk: { pressure: "ok" } });
       expect(JSON.stringify(emptied)).not.toMatch(/secret/);
-      expect(service.peekSummary()?.providers["muse-code"]).toMatchObject({ status: "ok", fetchedAt: now });
+      expect(service.peekSummary()?.providers.xai).toMatchObject({ status: "ok", fetchedAt: now });
       expect(normalizeRoutingQuota(emptied, undefined, now)).toEqual({
         observation: "partial",
         ageSeconds: 0,
         remainingPercent: 70,
       });
 
-      // 추론 스트림이 알려 준 창은 그 뒤의 빈 key 성공이 리셋 전에 지우면 안 된다.
       const sessionReset = now + 5 * 3_600_000;
-      service.record("muse-code", {
+      service.record("xai", {
         status: "ok",
         fetchedAt: now,
         windows: [
@@ -340,80 +273,48 @@ describe("quota service", () => {
         ],
       });
       now += 300_000;
-      const afterStream = (await service.getSummary()).providers["muse-code"];
+      const afterStream = (await service.getSummary()).providers.xai;
       expect(afterStream).toMatchObject({
         status: "ok",
         plan: "Power",
         fetchedAt: now,
         windows: [
-          { id: "session", usedPercent: 0 },
+          { id: "session", usedPercent: 4 },
           { id: "weekly", usedPercent: 30 },
         ],
       });
 
-      const restarted = (await open().getSummary()).providers["muse-code"];
+      const restarted = (await open().getSummary()).providers.xai;
       expect(restarted).toMatchObject({
         status: "ok",
         plan: "Power",
         fetchedAt: now,
         windows: [
-          { id: "session", usedPercent: 0 },
+          { id: "session", usedPercent: 4 },
           { id: "weekly", usedPercent: 30 },
         ],
       });
 
-      // 리셋이 지난 주간 창은 빼고, 창 없는 성공은 세션 미사용으로 남긴다.
+      // 리셋이 지난 창은 빼고, 남은 창이 없으면 빈 성공으로 답한다.
       now = liveReset + 1;
-      const lapsed = (await open().getSummary({ force: true })).providers["muse-code"];
+      const lapsed = (await open().getSummary({ force: true })).providers.xai;
       expect(lapsed).toMatchObject({
         status: "ok",
         fetchedAt: now,
-        windows: [{ id: "session", usedPercent: 0 }],
+        windows: [],
       });
-      expect(lapsed.windows?.some((window) => window.id === "weekly")).toBe(false);
-      expect(normalizeRoutingQuota(lapsed, undefined, now)).toEqual({
-        observation: "fresh",
-        ageSeconds: 0,
-        remainingPercent: 100,
-        sustainableHeadroom: 1,
-      });
-      // 세션 20%는 5시간 중 3시간이 남고, 주간 40%는 7일 중 3일이 남는다.
-      const openedAt = Date.parse("2026-10-01T00:00:00.000Z");
-      const weeklyReset = openedAt + 3 * 86_400_000;
-      const opened = parseMuseCodeSubscriptionUsage({
-        window: { used_percent: 20, window_duration_mins: 300, resets_at: new Date(openedAt + 3 * 3_600_000).toISOString() },
-        weekly: { used_percent: 40, resets_at: Math.floor(weeklyReset / 1000) },
-      });
-      const weekly = parseMuseCodeSubscriptionUsage({
-        weekly: { used_percent: 40, resets_at: Math.floor(weeklyReset / 1000) },
-      });
-      expect(normalizeRoutingQuota({ status: "ok", fetchedAt: openedAt, windows: [{ id: "session", usedPercent: 0 }] }, undefined, openedAt)).toEqual({
-        observation: "fresh", ageSeconds: 0, remainingPercent: 100, sustainableHeadroom: 1,
-      });
-      expect(normalizeRoutingQuota({
-        status: "ok", fetchedAt: openedAt,
-        windows: [{ id: "session", usedPercent: 0 }, ...(weekly ?? [])],
-      }, undefined, openedAt)).toEqual({
-        observation: "fresh", ageSeconds: 0, remainingPercent: 60, sustainableHeadroom: 1,
-        recovery: { inSeconds: 3 * 86_400, remainingPercent: 100 },
-      });
-      expect(normalizeRoutingQuota({ status: "ok", fetchedAt: openedAt, windows: opened ?? [] }, undefined, openedAt)).toEqual({
-        observation: "fresh", ageSeconds: 0, remainingPercent: 60, sustainableHeadroom: 1.33333,
-        recovery: { inSeconds: 3 * 86_400, remainingPercent: 100 },
-      });
-      expect(JSON.parse(fs.readFileSync(filePath, "utf8")).providers["muse-code"]?.windows).toEqual([
-        { id: "session", usedPercent: 0 },
-      ]);
 
-      open().record("muse-code", { status: "not_connected" });
-      expect(JSON.parse(fs.readFileSync(filePath, "utf8")).providers["muse-code"]).toBeUndefined();
+      open().record("xai", { status: "not_connected" });
+      const afterLogout = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      expect(afterLogout.providers.xai).toBeUndefined();
+      expect(afterLogout.providers.retired).toEqual(retiredEntry);
 
       fs.writeFileSync(filePath, "{not json");
-      const ignored = (await open().getSummary()).providers["muse-code"];
+      const ignored = (await open().getSummary()).providers.xai;
       expect(ignored).toMatchObject({
         status: "ok",
         plan: "Power",
-        windows: [{ id: "session", usedPercent: 0 }],
+        windows: [],
       });
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });

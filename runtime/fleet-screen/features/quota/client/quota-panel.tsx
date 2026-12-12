@@ -56,7 +56,6 @@ export const PROVIDER_NAME: Readonly<Record<ProviderId, string>> = {
   claude: "Claude Code",
   codex: "Codex",
   gemini: "Gemini",
-  "muse-code": "Muse Code",
   xai: "xAI",
 };
 
@@ -66,8 +65,8 @@ export function providerName(id: ProviderId, mobile = false): string {
 
 /**
  * Upstream plan 라벨에서 카드 헤더가 이미 말하는 공급자명을 걷어낸 표시명.
- * 게이트웨이는 upstream 원문을 그대로 실어 오므로("Muse Code High Usage"),
- * 헤더의 "Muse Code"와 칩이 겹쳐 읽힌다. 공급자명 접두사(대소문자 무시)와 뒤따르는
+ * 게이트웨이는 upstream 원문을 그대로 실어 오므로(예: "Codex Pro"),
+ * 헤더의 공급자명과 칩이 겹쳐 읽힌다. 공급자명 접두사(대소문자 무시)와 뒤따르는
  * 구분자를 함께 걷으며, 남는 것이 없으면 원문을 그대로 둔다.
  */
 export function displayPlanName(id: ProviderId, plan: string): string {
@@ -95,7 +94,6 @@ export const SIGNED_OUT_KEY: Readonly<Record<Exclude<ProviderId, "claude">, Quot
   antigravity: "quota.antigravity.signedOut",
   codex: "quota.codex.signedOut",
   gemini: "quota.gemini.signedOut",
-  "muse-code": "quota.museCode.signedOut",
   xai: "quota.xai.signedOut",
 };
 
@@ -103,7 +101,6 @@ export const SIGNED_OUT_KEY: Readonly<Record<Exclude<ProviderId, "claude">, Quot
 export const EXPIRED_KEY: Readonly<Record<Exclude<ProviderId, "gemini" | "anthropic" | "claude">, QuotaMessageKey>> = {
   antigravity: "quota.expired.antigravity",
   codex: "quota.expired.codex",
-  "muse-code": "quota.expired.museCode",
   xai: "quota.expired.xai",
 };
 
@@ -124,7 +121,6 @@ export const NO_SUBSCRIPTION_KEY: Readonly<Record<ProviderId, QuotaMessageKey>> 
   claude: "quota.noSubscription",
   codex: "quota.noSubscription",
   gemini: "quota.noSubscription",
-  "muse-code": "quota.noSubscription",
   xai: "quota.noSubscription",
 };
 
@@ -164,7 +160,7 @@ export function isConnectable(id: ProviderId): id is ConnectableProviderId {
 }
 
 /**
- * Claude·Codex·xAI·Muse Code는 로그인 카드를 세운다 — 로그인이 없거나 만료되면 한도 대신 로그인 카드가 선다.
+ * Claude·Codex·xAI는 로그인 카드를 세운다 — 로그인이 없거나 만료되면 한도 대신 로그인 카드가 선다.
  * (`signed_out`은 옛 Gateway가 보내던 미로그인 상태라 같은 카드로 받는다. Claude는 연결 동의 전의 `not_connected`도 같은 카드다.)
  */
 export function needsConsoleLogin(id: ProviderId, status: ProviderStatus | undefined): id is LoginProvider {
@@ -173,7 +169,6 @@ export function needsConsoleLogin(id: ProviderId, status: ProviderStatus | undef
 
 export const LOGIN_FAILURE_KEY: Readonly<Record<LoginFailure, QuotaMessageKey>> = {
   denied: "quota.login.denied",
-  entitlement_required: "quota.login.entitlement",
   expired: "quota.login.codeExpired",
   failed: "quota.login.failed",
 };
@@ -182,7 +177,6 @@ export const LOGIN_FAILURE_KEY: Readonly<Record<LoginFailure, QuotaMessageKey>> 
 export const LOGIN_BODY_KEY: Readonly<Record<LoginProvider, QuotaMessageKey>> = {
   claude: "quota.login.body.claude",
   codex: "quota.login.body.codex",
-  "muse-code": "quota.login.body.museCode",
   xai: "quota.login.body.xai",
 };
 
@@ -599,10 +593,7 @@ export function LoginProgress({
       <>
         <p role="alert">{t(LOGIN_FAILURE_KEY[login.reason], { provider: name })}</p>
         <div className="quota-connect-card__actions">
-          {login.reason === "entitlement_required" && login.actionUrl !== undefined ? (
-            <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.actionUrl!)}>{t("quota.login.entitlement.action")}</button>
-          ) : null}
-          <button type="button" className={`quota-button${login.reason === "entitlement_required" && login.actionUrl !== undefined ? "" : " quota-button--primary"}`} onClick={retry}>{t("quota.login.retry")}</button>
+          <button type="button" className="quota-button quota-button--primary" onClick={retry}>{t("quota.login.retry")}</button>
         </div>
       </>
     );

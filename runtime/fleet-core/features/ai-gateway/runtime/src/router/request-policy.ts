@@ -9,7 +9,6 @@ import { upstreamModelId } from "../models.js";
 import { anthropicRequestPolicy } from "../upstream/anthropic/request-policy.js";
 import { codexRequestPolicy } from "../upstream/codex/request-policy.js";
 import { geminiRequestPolicy } from "../upstream/gemini/request-policy.js";
-import { museCodeRequestPolicy } from "../upstream/muse-code/request-policy.js";
 import { xaiRequestPolicy } from "../upstream/xai/request-policy.js";
 
 /**
@@ -83,7 +82,6 @@ const POLICIES: Readonly<Record<GatewayProvider, GatewayRequestPolicy>> = {
   claude: claudeRequestPolicy,
   codex: codexRequestPolicy,
   gemini: geminiRequestPolicy,
-  "muse-code": museCodeRequestPolicy,
   xai: xaiRequestPolicy,
 };
 

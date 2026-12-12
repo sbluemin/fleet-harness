@@ -25,8 +25,8 @@ export { AI_GATEWAY_ROUTE_SEGMENT } from "@fleet-console/ai-gateway";
 
 export type ConsoleAiGatewayRouteDeps = Omit<
   AiGatewayRouteDeps,
-  "originator" | "readModelOverride" | "readAuth" | "readXaiToken" | "readMuseCodeAuth"
-> & Partial<Pick<AiGatewayRouteDeps, "readAuth" | "readXaiToken" | "readMuseCodeAuth">>;
+  "originator" | "readModelOverride" | "readAuth" | "readXaiToken"
+> & Partial<Pick<AiGatewayRouteDeps, "readAuth" | "readXaiToken">>;
 
 export function registerAiGatewayRoutes(
   ctx: GatewayHostContext,

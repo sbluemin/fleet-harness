@@ -41,7 +41,7 @@ describe("global settings routes", () => {
   it("drops retired execution settings on load and serves only /api/v1/settings/quota while deriving read-only UI font defaults", async () => {
     const harness = createRouterHarness({
       general: { uiFont: { source: "system", familyName: "Inter", size: 16 } },
-      quota: { toolbarProviders: ["claude"] },
+      quota: { toolbarProviders: ["codex", "retired-provider", "claude"], providerOrder: ["retired-provider", "codex"], extra: true },
     });
     expect(await harness.router({ req: jsonReq("POST"), res: res(), pathname: "/api/v1/settings/fonts/migration" })).toBe(false);
     await harness.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
@@ -64,8 +64,12 @@ describe("global settings routes", () => {
     });
     expect(await docRouter({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/execution" })).toBe(false);
     expect(await docRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/execution" })).toBe(false);
+    expect(await docRouter({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/quota" })).toBe(true);
+    expect(docWrites[0]).toEqual({ status: 200, body: { value: { toolbarProviders: ["codex", "claude"], providerOrder: ["codex"], extra: true } } });
+    expect(harness.currentData().quota).toEqual({ toolbarProviders: ["codex", "retired-provider", "claude"], providerOrder: ["retired-provider", "codex"], extra: true });
+    expect(harness.updateCalls).toBe(0);
     expect(await docRouter({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/quota" })).toBe(true);
-    expect(docWrites[0]).toEqual({ status: 200, body: { value: { toolbarProviders: ["claude", "codex"] } } });
+    expect(docWrites[1]).toEqual({ status: 200, body: { value: { toolbarProviders: ["claude", "codex"] } } });
     expect(harness.currentData().quota).toEqual({ toolbarProviders: ["claude", "codex"] });
 
     // 기존 설정 파일에 예전 execution·plugins.terminal 필드가 남아 있어도 무리 없이 로드되고 퇴역 키는 정리된다.

@@ -167,7 +167,6 @@ function LoginRows({
   readonly disconnect: () => void;
 }) {
   const login = useStoreSnapshot(subscribeLogins, getLoginStates)[provider];
-  const name = providerName(provider, true);
   switch (login.phase) {
     case "idle":
       return (
@@ -220,13 +219,7 @@ function LoginRows({
     case "failed":
       return (
         <>
-          <div className="quota-m-row" role="alert"><span className="quota-m-copy">{t(LOGIN_FAILURE_KEY[login.reason], { provider: name })}</span></div>
-          {login.reason === "entitlement_required" && login.actionUrl !== undefined ? (
-            <button type="button" className="quota-m-row quota-m-action" onClick={() => openExternal(login.actionUrl!)}>
-              <span className="quota-m-copy">{t("quota.login.entitlement.action")}</span>
-              <ChevronGlyph direction="right" className="quota-m-caret" />
-            </button>
-          ) : null}
+          <div className="quota-m-row" role="alert"><span className="quota-m-copy">{t(LOGIN_FAILURE_KEY[login.reason])}</span></div>
           <button type="button" className="quota-m-row quota-m-action" onClick={() => { resetLogin(provider); void startLogin(api, provider); }}>
             <span className="quota-m-copy">{t("quota.login.retry")}</span>
             <ChevronGlyph direction="right" className="quota-m-caret" />

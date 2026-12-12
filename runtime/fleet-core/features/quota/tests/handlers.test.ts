@@ -178,7 +178,6 @@ describe("provider order", () => {
       "anthropic",
       "codex",
       "xai",
-      "muse-code",
       "antigravity",
     ]);
     expect(sanitizeProviderOrder(undefined)).toEqual([...PROVIDER_ORDER_DEFAULT]);
@@ -192,7 +191,6 @@ describe("provider order", () => {
       "codex",
       "anthropic",
       "xai",
-      "muse-code",
       "antigravity",
     ]);
     expect(shiftProviderOrder(PROVIDER_ORDER_DEFAULT, "claude", -1)).toEqual([...PROVIDER_ORDER_DEFAULT]);

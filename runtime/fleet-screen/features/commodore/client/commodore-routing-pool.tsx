@@ -30,7 +30,7 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "muse-code", "gemini", "antigravity"];
+const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "gemini", "antigravity"];
 export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
@@ -51,8 +51,6 @@ const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   "gemini-4-carbon": "commodore.pool.sub.gemini-4-carbon",
   "gemini-4-hydrogen": "commodore.pool.sub.gemini-4-hydrogen",
   "gemini-4-neon": "commodore.pool.sub.gemini-4-neon",
-  "muse-spark-1.3": "commodore.pool.sub.muse-spark-1.3",
-  "muse-spark-1.3-contributor": "commodore.pool.sub.muse-spark-1.3-contributor",
 };
 
 export function shortModelSubtitle(modelId: string, t: T, fallback: string | null): string | null {

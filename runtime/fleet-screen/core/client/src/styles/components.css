@@ -10071,9 +10071,6 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 .roster-fallback-link { flex: none; padding: 0; border: 0; background: none; color: var(--brass-ink); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .roster-fallback-link:hover { color: var(--text-primary); }
 .roster-fallback-link:focus-visible { border-radius: 2px; box-shadow: var(--focus-face); }
-/* Muse Code에는 아직 공급자 토큰이 없다 — 톤 없이 비지 않도록 Etc와 같은 머리글 잉크를 빌린다. */
-.fc-coord-menu-provider.is-muse-code, .fc-coord-trigger-provider.is-muse-code,
-.objective-launch-variant-caption.is-muse-code { --launch-provider-tone: color-mix(in oklab, var(--brass-ink) 72%, var(--text-tertiary)); }
 
 @media (prefers-reduced-motion: reduce) {
   .fc-select__trigger,

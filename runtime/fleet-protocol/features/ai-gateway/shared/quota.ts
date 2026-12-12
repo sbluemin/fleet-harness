@@ -202,7 +202,6 @@ export interface QuotaSummaryDto {
     readonly codex: ProviderDto;
     /** Gemini Developer API 키 — 플릿이 응답 토큰으로 센 누적 지출을 싣는다. */
     readonly gemini: ProviderDto;
-    readonly "muse-code": ProviderDto;
     readonly xai: ProviderDto;
   };
 }

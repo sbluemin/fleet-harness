@@ -243,7 +243,7 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
   ]);
 }
 
-const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini", "muse-code", "xai"] as const;
+const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini", "xai"] as const;
 
 function toTerminalSettingsState(
   aiGateway: AiGatewayStoredSettings,

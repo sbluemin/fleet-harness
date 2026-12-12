@@ -1,8 +1,7 @@
-export type LoginState = "pending" | "signed_in" | "denied" | "expired" | "entitlement_required" | "failed" | "cancelled";
+export type LoginState = "pending" | "signed_in" | "denied" | "expired" | "failed" | "cancelled";
 
 export interface LoginStatus {
   readonly state: LoginState;
-  readonly actionUrl?: string;
   readonly message?: string;
 }
 

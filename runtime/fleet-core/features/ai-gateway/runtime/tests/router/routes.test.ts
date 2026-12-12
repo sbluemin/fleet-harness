@@ -4,9 +4,6 @@ import { GatewayRoutingDistribution } from "../../src/fleet/routing-assignment.j
 import {
   AnthropicMessagesGateway,
   createClaudeCodexCompactionStore,
-  createProviderAuthService,
-  createMuseCodeOAuth,
-  MUSE_CODE_AUTH_PROVIDER_ID,
   ContextWindowExceededError,
   CLAUDE_COMPACT_CONTINUATION_MARKER,
   CLAUDE_COMPACT_PROMPT_MARKER,
@@ -32,8 +29,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   MAX_GATEWAY_REQUEST_BODY_BYTES,
-  MUSE_CODE_RESPONSES_URL,
-  encodeReasoningSignature,
   XAI_CLI_RESPONSES_URL,
   XAI_RESPONSES_URL,
   buildAnthropicModelList,
@@ -71,15 +66,6 @@ const MESSAGES = `${BASE}/v1/messages`;
 const ANTHROPIC_CRED = "sk-ant-oat01-caller";
 const SUBSCRIPTION_TOKEN = "chatgpt-subscription-access-token";
 const ACCOUNT_ID = "11111111-2222-3333-4444-555555555555";
-
-/** Claude Code's shell-first directive as it arrives, with one neighbour on each side. */
-/** A caller catalog carrying the tools provider policies decide about. */
-const SEARCH_CATALOG = [
-  { name: "Read", input_schema: { type: "object", properties: {} } },
-  { name: "Grep", input_schema: { type: "object", properties: {} } },
-  { name: "Glob", input_schema: { type: "object", properties: {} } },
-  { name: "WebSearch", input_schema: { type: "object", properties: { query: { type: "string" } } } },
-];
 
 describe("Claude Codex compaction routing", () => {
 
@@ -297,7 +283,7 @@ describe("delegation assignment", () => {
       delegationModels: [
         requireGatewayModel("codex--gpt-6.1-terra"),
         requireGatewayModel("xai--grok-4.7"),
-        requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
         requireGatewayModel("claude--sonnet-1m"),
       ],
       quota: {
@@ -314,7 +300,7 @@ describe("delegation assignment", () => {
           windows: [{ id: "session", usedPercent: 84, resetsAt: now + 1.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
         // ok: 20% 사용, 경과 50%(남은 기간 50%) → paceRatio 0.4, sustainableHeadroom 1.6
-        "muse-code": {
+        gemini: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 20, resetsAt: now + 2.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
@@ -325,7 +311,7 @@ describe("delegation assignment", () => {
 
     const evaluated = evaluateGatewayCandidateModels(exposure, now);
     expect(evaluated.map((entry) => [entry.model.provider, entry.allowance.pressure])).toEqual([
-      ["muse-code", "ok"],
+      ["gemini", "ok"],
       ["xai", "elevated"],
       ["claude", "unknown"],
     ]);
@@ -334,7 +320,7 @@ describe("delegation assignment", () => {
       { surface: "agent", subagentType: "general-purpose", providerPlugin: "engine" },
       exposure,
     );
-    expect(agentDecision.model).toBe("claude-gateway--muse-code--muse-spark-1.3-contributor[1m]");
+    expect(agentDecision.model).toBe("claude-gateway--gemini--gemini-4-hydrogen[1m]");
     expect(agentDecision.effort).toBe("medium");
     expect(agentDecision.because).not.toContain("fallback");
 
@@ -342,7 +328,7 @@ describe("delegation assignment", () => {
       { surface: "stage" },
       exposure,
     );
-    expect(stageDecision.model).toBe("claude-gateway--muse-code--muse-spark-1.3-contributor[1m]");
+    expect(stageDecision.model).toBe("claude-gateway--gemini--gemini-4-hydrogen[1m]");
   });
 
   it("orders candidates within the same pressure class by sustainableHeadroom first and falls back to remainingPercent only when headroom is absent", () => {
@@ -354,7 +340,7 @@ describe("delegation assignment", () => {
         requireGatewayModel("codex--gpt-6.1-terra"),
         requireGatewayModel("xai--grok-4.7"),
         requireGatewayModel("claude--sonnet-1m"),
-        requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
+        requireGatewayModel("anthropic--sonnet-1m"),
         requireGatewayModel("gemini--gemini-4-hydrogen"),
       ],
       quota: {
@@ -377,8 +363,8 @@ describe("delegation assignment", () => {
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 88, resetsAt: now + 1 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
         },
-        // muse-code(elevated): used 85%(remaining 15%), 경과 90%(남은 기간 10%, paceRatio 0.94, used>=80 → elevated) → sustainableHeadroom = 0.15 / 0.1 = 1.5
-        "muse-code": {
+        // anthropic(elevated): used 85%(remaining 15%), 경과 90%(남은 기간 10%, paceRatio 0.94, used>=80 → elevated) → sustainableHeadroom = 0.15 / 0.1 = 1.5
+        anthropic: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "session", usedPercent: 85, resetsAt: now + 0.5 * hour, period: { durationMs: 5 * hour, durationBasis: "upstream" } }],
@@ -390,7 +376,7 @@ describe("delegation assignment", () => {
     expect(evaluated.map((entry) => entry.model.provider)).toEqual([
       "xai",
       "codex",
-      "muse-code",
+      "anthropic",
       "claude",
       "gemini",
     ]);
@@ -401,7 +387,7 @@ describe("delegation assignment", () => {
     const tiedAndClockless = evaluateGatewayCandidateModels({
       delegationModels: [
         requireGatewayModel("claude--sonnet-1m"),
-        requireGatewayModel("muse-code--muse-spark-1.3-contributor"),
+        requireGatewayModel("gemini--gemini-4-hydrogen"),
         requireGatewayModel("codex--gpt-6.1-terra"),
         requireGatewayModel("xai--grok-4.7"),
       ],
@@ -412,8 +398,8 @@ describe("delegation assignment", () => {
           fetchedAt: now,
           windows: [{ id: "cycle", usedPercent: 40 }],
         },
-        // muse-code: 시계 없는 창(sustainableHeadroom 없음), used 10%(remaining 90% > 60%) → 양쪽 모두 headroom이 없으므로 claude보다 앞
-        "muse-code": {
+        // gemini: 시계 없는 창(sustainableHeadroom 없음), used 10%(remaining 90% > 60%) → 양쪽 모두 headroom이 없으므로 claude보다 앞
+        gemini: {
           status: "ok",
           fetchedAt: now,
           windows: [{ id: "cycle", usedPercent: 10 }],
@@ -435,7 +421,7 @@ describe("delegation assignment", () => {
     expect(tiedAndClockless.map((entry) => entry.model.provider)).toEqual([
       "codex",
       "xai",
-      "muse-code",
+      "gemini",
       "claude",
     ]);
   });
@@ -1043,57 +1029,28 @@ describe("Astra asynchronous tools", () => {
   });
 });
 
-describe("Muse Code routing", () => {
-  const MUSE_KEY = "LLM|muse-model-key";
-  const MUSE_MODEL = "claude-gateway--muse-code--muse-spark-1.3-contributor";
-  const signedIn = () => ({ status: "ok" as const, credentials: { apiKey: MUSE_KEY } });
-  // Muse가 실제로 보내는 reasoning id 형태(콜론 포함)를 쓴다.
-  const REASONING_ID = "rs_n1:rs_n2";
-  const museCreated = (id: string) => ({
-    type: "response.created" as const,
-    response: { id, model: "muse-spark-1.3-contributor", usage: null },
-  });
-  const museCompleted = (id: string, outputTokens: number, reasoningTokens: number) => ({
-    type: "response.completed" as const,
-    response: {
-      id,
-      model: "muse-spark-1.3-contributor",
-      status: "completed",
-      usage: { input_tokens: 10, output_tokens: outputTokens, output_tokens_details: { reasoning_tokens: reasoningTokens } },
-    },
-  });
-  /** 추론 없이 텍스트 한 줄로 끝나는 Muse SSE. 재요청 판정이 보는 첫 응답이다. */
-  const museAnnouncement = (id: string, messageId: string, text: string) => [
-    museCreated(id),
-    { type: "response.output_item.added", output_index: 0, item: { type: "message", id: messageId, role: "assistant" } },
-    { type: "response.output_text.delta", item_id: messageId, output_index: 0, content_index: 0, delta: text },
-    museCompleted(id, 8, 0),
-  ];
-  const museFrames = [
-    { type: "response.created", response: { id: "r1", model: "muse-spark-1.3-contributor", usage: null } },
-    { type: "response.reasoning_text.delta", item_id: REASONING_ID, output_index: 0, delta: "check a.ts" },
-    { type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: REASONING_ID, encrypted_content: "muse-blob-new", summary: [] } },
-    { type: "response.output_item.added", output_index: 1, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "Read", arguments: "" } },
-    { type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 1, delta: '{"file_path":' },
-    { type: "response.function_call_arguments.delta", item_id: "fc_1", output_index: 1, delta: '"/a.ts"}' },
-    { type: "response.function_call_arguments.done", item_id: "fc_1", output_index: 1, arguments: '{"file_path":"/a.ts"}' },
-    { type: "response.output_item.done", output_index: 1, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "Read", arguments: '{"file_path":"/a.ts"}' } },
-    { type: "response.completed", response: { id: "r1", model: "muse-spark-1.3-contributor", usage: { input_tokens: 10, output_tokens: 5 } } },
-  ];
+describe("Responses lifecycle and timing", () => {
+  const CODEX_MODEL = "claude-gateway--codex--gpt-6.2-sol";
 
-  it("runs a tool loop on the sign-in key and replays only its own reasoning, under its original id", async () => {
-    const calls: Array<{ url: string; headers: Headers; redirect?: RequestRedirect; body: Record<string, any> }> = [];
-    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
-      calls.push({ url: String(url), headers: new Headers(init?.headers), redirect: init?.redirect, body: JSON.parse(String(init?.body)) });
-      return new Response(museFrames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
-        headers: { "content-type": "text/event-stream" },
-      });
-    });
+  it("records request timing stages without leaking turn content and swallows sink failures", async () => {
+    const frames = [
+      { type: "response.created", response: { id: "r1", model: "gpt-6.2-sol", usage: null } },
+      { type: "response.reasoning_summary_text.delta", item_id: "rs_1", output_index: 0, delta: "check a.ts" },
+      { type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: "rs_1", encrypted_content: "codex-blob-new", summary: [] } },
+      { type: "response.output_item.added", output_index: 1, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "Read", arguments: "" } },
+      { type: "response.function_call_arguments.done", item_id: "fc_1", output_index: 1, arguments: '{"file_path":"/a.ts"}' },
+      { type: "response.output_item.done", output_index: 1, item: { type: "function_call", id: "fc_1", call_id: "call_1", name: "Read", arguments: '{"file_path":"/a.ts"}' } },
+      { type: "response.completed", response: { id: "r1", model: "gpt-6.2-sol", usage: { input_tokens: 10, output_tokens: 5 } } },
+    ];
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(
+      frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
+      { headers: { "content-type": "text/event-stream" } },
+    ));
     const timingRecords: GatewayRequestTimingRecord[] = [];
     let throwOnTimingSink = false;
     const router = createAiGatewayRouter({
       fetch: fetchMock,
-      readMuseCodeAuth: signedIn,
+      readAuth,
       requestTiming: (record) => {
         timingRecords.push(record);
         if (throwOnTimingSink) {
@@ -1101,101 +1058,43 @@ describe("Muse Code routing", () => {
         }
       },
     });
-    const tools = [
-      ...SEARCH_CATALOG,
-      { name: "Artifact", input_schema: { type: "object", properties: { file_paths: { type: "array", items: { type: "string", pattern: "^[^\\0]*$" } } } } },
-    ];
-    const firstTurn = [
+    const tools = [{ name: "Read", input_schema: { type: "object", properties: { file_path: { type: "string" } } } }];
+    const messages = [
       { role: "user", content: "read b.ts" },
-      {
-        role: "assistant",
-        content: [
-          { type: "thinking", thinking: "", signature: encodeReasoningSignature("rs_foreign", "xai-blob", "xai") },
-          { type: "text", text: "Now a.ts." },
-        ],
-      },
+      { role: "assistant", content: "Now a.ts." },
       { role: "user", content: "go on" },
     ];
-    const first = response();
-    const second = response();
     try {
-      await router.handle(ctx({ res: first, token: ANTHROPIC_CRED, model: MUSE_MODEL, tools, toolChoice: { type: "auto" }, messages: firstTurn }));
-
+      const first = response();
+      await router.handle(ctx({ res: first, token: ANTHROPIC_CRED, model: CODEX_MODEL, tools, messages }));
       expect(first.status).toBe(200);
-      const [call] = calls;
-      expect(call!.url).toBe(MUSE_CODE_RESPONSES_URL);
-      // 키가 실린 요청은 고정 엔드포인트 밖으로 리다이렉트되어 재전송되지 않는다.
-      expect(call!.redirect).toBe("error");
-      expect(call!.headers.get("authorization")).toBe(`Bearer ${MUSE_KEY}`);
-      expect(call!.headers.get("x-api-version")).toBe("1.0.0");
-      expect(call!.body.model).toBe("muse-spark-1.3-contributor");
-      expect(call!.body.tool_choice).toBeUndefined();
-      expect(call!.body.tools.map((tool: { name: string }) => tool.name)).toEqual(["Read", "Grep", "Glob", "Artifact"]);
-      expect(call!.body.tools.every((tool: Record<string, unknown>) => tool.type === "function" && tool.strict === undefined)).toBe(true);
-      expect(JSON.stringify(call!.body.tools)).not.toContain("pattern");
-      // 다른 공급자의 blob은 이 와이어에 실리지 않는다.
-      expect(call!.body.input.some((item: { type: string }) => item.type === "reasoning")).toBe(false);
-      expect(JSON.stringify(call!.body)).not.toContain("xai-blob");
-
-      expect(first.body).toContain('"name":"Read"');
-      expect(first.body).toContain('"partial_json":"{\\"file_path\\":"');
-      // reasoning 텍스트와 blob이 자리표시 서명이 아닌 하나의 thinking 블록으로 닫힌다.
-      expect(first.body).toContain("check a.ts");
-      expect(first.body).not.toContain('"signature":"gateway_');
-      const signature = /"signature":"(fleet-reasoning:v2:muse-code:[^"]+)"/.exec(first.body)?.[1];
-      expect(signature).toBeDefined();
-      expect(first.body).not.toContain(MUSE_KEY);
-
       expect(timingRecords.length).toBe(1);
       const [timing] = timingRecords;
-      expect(timing.provider).toBe("muse-code");
-      expect(timing.route).toBe("translated");
-      expect(timing.outcome).toBe("ok");
-      expect(timing.status).toBe(200);
-      expect(timing.ms.upstreamStart).toBeDefined();
-      expect(timing.ms.upstreamHeaders).toBeDefined();
-      expect(timing.ms.thinkingBlockStart).toBeDefined();
-      expect(timing.ms.contentBlockStart).toBeDefined();
-      expect(timing.contentBlockKind).toBe("tool_use");
+      expect(timing!.provider).toBe("codex");
+      expect(timing!.route).toBe("translated");
+      expect(timing!.outcome).toBe("ok");
+      expect(timing!.status).toBe(200);
+      expect(timing!.ms.upstreamStart).toBeDefined();
+      expect(timing!.ms.upstreamHeaders).toBeDefined();
+      expect(timing!.ms.thinkingBlockStart).toBeDefined();
+      expect(timing!.ms.contentBlockStart).toBeDefined();
+      expect(timing!.contentBlockKind).toBe("tool_use");
 
-      // Verify no sensitive prompts, completions, reasoning, tool arguments, or credentials leaked into the journal
       const timingJson = JSON.stringify(timingRecords);
       expect(timingJson).not.toContain("read b.ts");
       expect(timingJson).not.toContain("Now a.ts.");
       expect(timingJson).not.toContain("check a.ts");
       expect(timingJson).not.toContain('"Read"');
       expect(timingJson).not.toContain('"/a.ts"');
-      expect(timingJson).not.toContain(MUSE_KEY);
+      expect(timingJson).not.toContain(SUBSCRIPTION_TOKEN);
       expect(timingJson).not.toContain(ANTHROPIC_CRED);
-      expect(timingJson).not.toContain("xai-blob");
-      expect(timingJson).not.toContain("muse-blob-new");
+      expect(timingJson).not.toContain("codex-blob-new");
 
-      // Arm the sink to throw on the second turn: sink exceptions must be swallowed and must not alter the client response
       throwOnTimingSink = true;
-
-      await router.handle(ctx({
-        res: second,
-        token: ANTHROPIC_CRED,
-        model: MUSE_MODEL,
-        tools,
-        messages: [
-          ...firstTurn,
-          {
-            role: "assistant",
-            content: [
-              { type: "thinking", thinking: "check a.ts", signature },
-              { type: "tool_use", id: "call_1", name: "Read", input: { file_path: "/a.ts" } },
-            ],
-          },
-          { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "a" }] },
-        ],
-      }));
-
+      const second = response();
+      await router.handle(ctx({ res: second, token: ANTHROPIC_CRED, model: CODEX_MODEL, tools, messages }));
       expect(second.status).toBe(200);
       expect(timingRecords.length).toBe(2);
-      const replayed = calls[1]!.body.input.filter((item: { type: string }) => item.type === "reasoning");
-      expect(replayed).toEqual([{ type: "reasoning", id: REASONING_ID, summary: [], encrypted_content: "muse-blob-new" }]);
-      expect(JSON.stringify(calls[1]!.body.input)).not.toContain("reasoning_origin");
     } finally {
       router.dispose();
     }
@@ -1206,14 +1105,14 @@ describe("Muse Code routing", () => {
     // carrying `status: incomplete`. Both once reached Claude Code as end_turn (or, streamed, as a
     // mid-response error), so its output-cap recovery never ran and the cut text read as final.
     const capped = (terminal: Record<string, unknown>) => [
-      { type: "response.created", response: { id: "r2", model: "muse-spark-1.3-contributor", usage: null } },
+      { type: "response.created", response: { id: "r2", model: "gpt-6.2-sol", usage: null } },
       { type: "response.output_item.added", output_index: 0, item: { type: "message", id: "msg_1", role: "assistant" } },
       { type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "The verdict is" },
       terminal,
     ];
     const incompleteResponse = {
       id: "r2",
-      model: "muse-spark-1.3-contributor",
+      model: "gpt-6.2-sol",
       status: "incomplete",
       incomplete_details: { reason: "max_output_tokens" },
       usage: { input_tokens: 10, output_tokens: 128 },
@@ -1227,10 +1126,10 @@ describe("Muse Code routing", () => {
       capped(terminals[served++]!).map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
       { headers: { "content-type": "text/event-stream" } },
     ));
-    const router = createAiGatewayRouter({ fetch: fetchMock, readMuseCodeAuth: signedIn });
+    const router = createAiGatewayRouter({ fetch: fetchMock, readAuth });
     try {
       const streamed = response();
-      await router.handle(ctx({ res: streamed, token: ANTHROPIC_CRED, model: MUSE_MODEL }));
+      await router.handle(ctx({ res: streamed, token: ANTHROPIC_CRED, model: CODEX_MODEL }));
       expect(streamed.status).toBe(200);
       expect(streamed.body).toContain('"stop_reason":"max_tokens"');
       expect(streamed.body).toContain("event: message_stop");
@@ -1240,240 +1139,12 @@ describe("Muse Code routing", () => {
       await router.handle(ctx({
         res: collected,
         token: ANTHROPIC_CRED,
-        rawBody: { model: MUSE_MODEL, messages: [{ role: "user", content: "Hello" }], max_tokens: 128, stream: false },
+        rawBody: { model: CODEX_MODEL, messages: [{ role: "user", content: "Hello" }], max_tokens: 128, stream: false },
       }));
       expect(collected.status).toBe(200);
       const message = JSON.parse(collected.body) as { stop_reason: string; content: unknown[] };
       expect(message.stop_reason).toBe("max_tokens");
       expect(message.content).toEqual([{ type: "text", text: "The verdict is" }]);
-    } finally {
-      router.dispose();
-    }
-  });
-
-  it("nudges a tool-result turn on when Muse skipped reasoning and only announced its next step", async () => {
-    // Muse sometimes skips reasoning and ends a tool loop on "Now I'll run the tests." with no
-    // call, and the same request drawn again repeats it. The gateway asks once more with that
-    // announcement and a short nudge appended. The client must see one message — the announcement
-    // followed by the recovered call — and the gateway must ask at most once more.
-    const created = museCreated("r4");
-    const completed = (outputTokens: number, reasoningTokens: number) => museCompleted("r4", outputTokens, reasoningTokens);
-    const announced = museAnnouncement("r4", "msg_a", "Now I'll run the tests.");
-    const recovered = [
-      created,
-      { type: "response.reasoning_text.delta", item_id: REASONING_ID, output_index: 0, delta: "run them" },
-      { type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: REASONING_ID, encrypted_content: "muse-blob-2", summary: [] } },
-      { type: "response.output_item.added", output_index: 1, item: { type: "function_call", id: "fc_2", call_id: "call_2", name: "Bash", arguments: "" } },
-      { type: "response.function_call_arguments.done", item_id: "fc_2", output_index: 1, arguments: '{"command":"pnpm test"}' },
-      { type: "response.output_item.done", output_index: 1, item: { type: "function_call", id: "fc_2", call_id: "call_2", name: "Bash", arguments: '{"command":"pnpm test"}' } },
-      completed(30, 12),
-    ];
-    const scripts = [announced, recovered, announced, announced, recovered];
-    let served = 0;
-    const sentInputs: Array<Array<Record<string, unknown>>> = [];
-    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
-      sentInputs.push((JSON.parse(String(init?.body)) as { input: Array<Record<string, unknown>> }).input);
-      return new Response(
-        scripts[served++]!.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
-        { headers: { "content-type": "text/event-stream" } },
-      );
-    });
-    const router = createAiGatewayRouter({ fetch: fetchMock, readMuseCodeAuth: signedIn });
-    const afterToolResult = [
-      { role: "user", content: "fix the build" },
-      { role: "assistant", content: [{ type: "tool_use", id: "call_1", name: "Edit", input: {} }] },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "ok" }] },
-    ];
-    const tools = [{ name: "Bash", input_schema: { type: "object", properties: {} } }, { name: "Edit", input_schema: { type: "object", properties: {} } }];
-    // A main turn's output budget; small budgets are side calls the gateway never redraws.
-    const mainTurn = { model: MUSE_MODEL, messages: afterToolResult, tools, max_tokens: 32_000, stream: true };
-    try {
-      const recoveredRes = response();
-      await router.handle(ctx({ res: recoveredRes, token: ANTHROPIC_CRED, rawBody: mainTurn }));
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      // The second ask is the first one plus the announcement and a developer nudge, nothing else.
-      expect(sentInputs[1]!.slice(0, -2)).toEqual(sentInputs[0]);
-      expect(sentInputs[1]!.slice(-2)).toEqual([
-        { type: "message", role: "assistant", content: "Now I'll run the tests." },
-        { type: "message", role: "developer", content: expect.any(String) },
-      ]);
-      expect(recoveredRes.body.match(/event: message_start/g)).toHaveLength(1);
-      expect(recoveredRes.body.match(/Now I'll run the tests\./g)).toHaveLength(1);
-      expect(recoveredRes.body.indexOf("Now I'll run the tests.")).toBeLessThan(recoveredRes.body.indexOf('"name":"Bash"'));
-      expect(recoveredRes.body).toContain('"stop_reason":"tool_use"');
-
-      // A second ask that only announces again is dropped: the client gets the first answer, and
-      // there is no third ask.
-      const againRes = response();
-      await router.handle(ctx({ res: againRes, token: ANTHROPIC_CRED, rawBody: mainTurn }));
-      expect(fetchMock).toHaveBeenCalledTimes(4);
-      expect(againRes.body.match(/event: message_start/g)).toHaveLength(1);
-      expect(againRes.body.match(/Now I'll run the tests\./g)).toHaveLength(1);
-      expect(againRes.body).toContain('"stop_reason":"end_turn"');
-
-      // Early-preview contract (red): the first announcement must reach the client while the
-      // upstream second turn has supplied nothing but a blob-less reasoning add (dropped by the
-      // adapter, as in run3:419/879) — i.e. long before reasoning completes. The gate holds
-      // reasoning done and every call frame back, so a fix gated on a visible reasoning signal
-      // alone (A) still fails here; only emitting the preview up front (C1) passes.
-      // Order is asserted with events only: the mock signals when it reaches the gate, and the
-      // test reads the downstream body until the preview arrives (releasing the gate on success).
-      // No sleep acts as a correctness condition; the waitFor bounds are failure timeouts.
-      const created2 = { type: "response.created", response: { id: "r5", model: "muse-spark-1.3-contributor", usage: null } };
-      const reasoningAddedNoBlob = { type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: REASONING_ID, summary: [] } };
-      const reasoningDoneWithBlob = { type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: REASONING_ID, encrypted_content: "muse-blob-early", summary: [] } };
-      const callFrames = [
-        { type: "response.output_item.added", output_index: 1, item: { type: "function_call", id: "fc_3", call_id: "call_3", name: "Bash", arguments: "" } },
-        { type: "response.function_call_arguments.done", item_id: "fc_3", output_index: 1, arguments: '{"command":"pnpm test"}' },
-        { type: "response.output_item.done", output_index: 1, item: { type: "function_call", id: "fc_3", call_id: "call_3", name: "Bash", arguments: '{"command":"pnpm test"}' } },
-        completed(30, 12),
-      ];
-      let releaseSecond: () => void = () => {};
-      const releaseGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
-      let reachedGate = false;
-      const sseEncode = (frame: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`);
-      let earlyCalls = 0;
-      const earlyFetchMock = vi.fn<typeof fetch>(async () => {
-        earlyCalls += 1;
-        if (earlyCalls === 1) {
-          return new Response(announced.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
-            headers: { "content-type": "text/event-stream" },
-          });
-        }
-        return new Response(new ReadableStream<Uint8Array>({
-          async start(controller) {
-            controller.enqueue(sseEncode(created2));
-            controller.enqueue(sseEncode(reasoningAddedNoBlob));
-            reachedGate = true;
-            await releaseGate;
-            controller.enqueue(sseEncode(reasoningDoneWithBlob));
-            for (const frame of callFrames) controller.enqueue(sseEncode(frame));
-            controller.close();
-          },
-        }), { headers: { "content-type": "text/event-stream" } });
-      });
-      const earlyRouter = createAiGatewayRouter({ fetch: earlyFetchMock, readMuseCodeAuth: signedIn });
-      const earlyRes = response();
-      const earlyHandle = earlyRouter.handle(ctx({ res: earlyRes, token: ANTHROPIC_CRED, rawBody: mainTurn }));
-      try {
-        await vi.waitFor(() => expect(earlyCalls).toBe(2), { timeout: 5_000 });
-        await vi.waitFor(() => expect(reachedGate).toBe(true), { timeout: 5_000 });
-        // Reasoning done and the function call are still behind the gate. The first announcement
-        // must already be downstream — before the long reasoning completes.
-        await vi.waitFor(() => expect(earlyRes.body).toContain("Now I'll run the tests."), { timeout: 3_000 });
-      } finally {
-        releaseSecond();
-        await earlyHandle;
-        earlyRouter.dispose();
-      }
-      expect(earlyFetchMock).toHaveBeenCalledTimes(2);
-      expect(earlyRes.body.match(/Now I'll run the tests\./g)).toHaveLength(1);
-      expect(earlyRes.body.indexOf("Now I'll run the tests.")).toBeLessThan(earlyRes.body.indexOf('"name":"Bash"'));
-      // The early preview must not open a second message: one message, closed as tool_use.
-      expect(earlyRes.body.match(/event: message_start/g)).toHaveLength(1);
-      expect(earlyRes.body.match(/event: message_stop/g)).toHaveLength(1);
-      expect(earlyRes.body).toContain('"stop_reason":"tool_use"');
-    } finally {
-      router.dispose();
-    }
-  });
-
-  it("does not ask again after a turn-yielding tool result, and still recovers a foreground Bash", async () => {
-    // ScheduleWakeup, and Bash only when run_in_background is true, end the turn on purpose.
-    // A yield anywhere in the trailing result batch disarms the redraw, so a later Read must not
-    // re-arm it. Asking again would poll or start the job twice. A foreground Bash still recovers.
-    const recovered = [
-      museCreated("r6"),
-      { type: "response.output_item.added", output_index: 0, item: { type: "function_call", id: "fc_y", call_id: "call_y", name: "Bash", arguments: "" } },
-      { type: "response.function_call_arguments.done", item_id: "fc_y", output_index: 0, arguments: '{"command":"pnpm test"}' },
-      { type: "response.output_item.done", output_index: 0, item: { type: "function_call", id: "fc_y", call_id: "call_y", name: "Bash", arguments: '{"command":"pnpm test"}' } },
-      museCompleted("r6", 12, 0),
-    ];
-    // Yield turns consume only their announcement. The foreground Bash consumes the recovery too.
-    const scripts = [
-      museAnnouncement("r6", "msg_y", "Waiting for the wakeup."),
-      museAnnouncement("r6", "msg_y", "Waiting for the background job."),
-      museAnnouncement("r6", "msg_y", "Now I'll run the tests."),
-      recovered,
-    ];
-    let served = 0;
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(
-      scripts[served++]!.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""),
-      { headers: { "content-type": "text/event-stream" } },
-    ));
-    const router = createAiGatewayRouter({ fetch: fetchMock, readMuseCodeAuth: signedIn });
-    const tools = [
-      { name: "ScheduleWakeup", input_schema: { type: "object", properties: {} } },
-      { name: "Bash", input_schema: { type: "object", properties: { command: { type: "string" }, run_in_background: { type: "boolean" } } } },
-      { name: "Read", input_schema: { type: "object", properties: { file_path: { type: "string" } } } },
-    ];
-    const turn = (name: string, input: Record<string, unknown>, id: string) => ({
-      model: MUSE_MODEL,
-      max_tokens: 32_000,
-      stream: true,
-      tools,
-      messages: [
-        { role: "user", content: "continue" },
-        { role: "assistant", content: [{ type: "tool_use", id, name, input }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] },
-      ],
-    });
-    // Read is last on purpose. Disarming only the last result would redraw this turn.
-    const backgroundBatch = {
-      model: MUSE_MODEL,
-      max_tokens: 32_000,
-      stream: true,
-      tools,
-      messages: [
-        { role: "user", content: "continue" },
-        {
-          role: "assistant",
-          content: [
-            { type: "tool_use", id: "call_b", name: "Bash", input: { command: "pnpm test", run_in_background: true } },
-            { type: "tool_use", id: "call_r", name: "Read", input: { file_path: "a.ts" } },
-          ],
-        },
-        {
-          role: "user",
-          content: [
-            { type: "tool_result", tool_use_id: "call_b", content: "started" },
-            { type: "tool_result", tool_use_id: "call_r", content: "file" },
-          ],
-        },
-      ],
-    };
-    try {
-      const wakeup = response();
-      await router.handle(ctx({
-        res: wakeup,
-        token: ANTHROPIC_CRED,
-        rawBody: turn("ScheduleWakeup", { delaySeconds: 30 }, "call_w"),
-      }));
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(wakeup.body).toContain("Waiting for the wakeup.");
-      expect(wakeup.body).toContain('"stop_reason":"end_turn"');
-      expect(wakeup.body).not.toContain('"name":"Bash"');
-
-      const background = response();
-      await router.handle(ctx({
-        res: background,
-        token: ANTHROPIC_CRED,
-        rawBody: backgroundBatch,
-      }));
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(background.body).toContain("Waiting for the background job.");
-      expect(background.body).toContain('"stop_reason":"end_turn"');
-      expect(background.body).not.toContain('"name":"Bash"');
-
-      const foreground = response();
-      await router.handle(ctx({
-        res: foreground,
-        token: ANTHROPIC_CRED,
-        rawBody: turn("Bash", { command: "pnpm test" }, "call_f"),
-      }));
-      expect(fetchMock).toHaveBeenCalledTimes(4);
-      expect(foreground.body).toContain("Now I'll run the tests.");
-      expect(foreground.body).toContain('"stop_reason":"tool_use"');
     } finally {
       router.dispose();
     }
@@ -1491,7 +1162,7 @@ describe("Muse Code routing", () => {
       let timer: ReturnType<typeof setInterval> | undefined;
       return new Response(new ReadableStream<Uint8Array>({
         start(controller) {
-          controller.enqueue(frame({ type: "response.created", response: { id: "r3", model: "muse-spark-1.3-contributor", usage: null } }));
+          controller.enqueue(frame({ type: "response.created", response: { id: "r3", model: "gpt-6.2-sol", usage: null } }));
           controller.enqueue(frame({ type: "response.output_item.added", output_index: 0, item: { type: "message", id: "msg_1", role: "assistant" } }));
           timer = setInterval(() => controller.enqueue(frame({
             type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "x".repeat(256 * 1024),
@@ -1504,7 +1175,7 @@ describe("Muse Code routing", () => {
       }), { headers: { "content-type": "text/event-stream" } });
     });
     const journal: GatewayFailureRecord[] = [];
-    const router = createAiGatewayRouter({ fetch: fetchMock, readMuseCodeAuth: signedIn, failureJournal: (record) => journal.push(record) });
+    const router = createAiGatewayRouter({ fetch: fetchMock, readAuth, failureJournal: (record) => journal.push(record) });
     let serverRes: http.ServerResponse | undefined;
     let handled: Promise<unknown> | undefined;
     const server = http.createServer((req, res) => {
@@ -1514,7 +1185,7 @@ describe("Muse Code routing", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const port = (server.address() as net.AddressInfo).port;
     try {
-      const payload = JSON.stringify({ model: MUSE_MODEL, messages: [{ role: "user", content: "Hello" }], max_tokens: 128, stream: true });
+      const payload = JSON.stringify({ model: CODEX_MODEL, messages: [{ role: "user", content: "Hello" }], max_tokens: 128, stream: true });
       const client = net.connect({ port, host: "127.0.0.1" }, () => {
         client.write(
           `POST ${MESSAGES} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nauthorization: Bearer ${ANTHROPIC_CRED}\r\n` +
@@ -1533,59 +1204,11 @@ describe("Muse Code routing", () => {
       expect(upstreamSignal?.aborted).toBe(true);
       expect(upstreamCancelled).toBe(true);
       expect(router.upstreamStats().reduce((sum, stats) => sum + stats.inFlight, 0)).toBe(0);
-      expect(journal).toEqual([expect.objectContaining({ phase: "post_commit", detail: "client disconnected", provider: "muse-code" })]);
+      expect(journal).toEqual([expect.objectContaining({ phase: "post_commit", detail: "client disconnected", provider: "codex" })]);
       expect(journal[0]!.elapsedMs).toBeGreaterThanOrEqual(0);
     } finally {
       server.close();
       router.dispose();
-    }
-  });
-
-  it("refuses before spending a request when the sign-in or a forced tool choice cannot be honored", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(
-      JSON.stringify({ error: { message: `bad key ${MUSE_KEY}`, type: "invalid_api_key" } }),
-      { status: 401, headers: { "content-type": "application/json" } },
-    ));
-
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "muse-auth-routing-"));
-    const authService = createProviderAuthService({ dataDir: directory });
-    const oauth = createMuseCodeOAuth({ authService });
-    const signedOut = createAiGatewayRouter({ fetch: fetchMock, readMuseCodeAuth: oauth.readAuth });
-    try {
-      const signedOutRes = response();
-      await signedOut.handle(ctx({ res: signedOutRes, token: ANTHROPIC_CRED, model: MUSE_MODEL }));
-      expect(signedOutRes.status).toBe(403);
-      expect(signedOutRes.headers["x-should-retry"]).toBe("false");
-      expect(signedOutRes.body).not.toContain("model:");
-      expect(signedOutRes.body).toContain("Models › Provider connections");
-
-      await authService.setEntry(MUSE_CODE_AUTH_PROVIDER_ID, {
-        key: MUSE_KEY, type: "oauth-device", accessToken: "account-token", mintedAt: Date.now(), version: 1,
-      });
-      const router = createAiGatewayRouter({ fetch: fetchMock, readMuseCodeAuth: oauth.readAuth });
-      const forcedRes = response();
-      await router.handle(ctx({
-        res: forcedRes, token: ANTHROPIC_CRED, model: MUSE_MODEL,
-        tools: SEARCH_CATALOG, toolChoice: { type: "tool", name: "Read" },
-      }));
-      expect(forcedRes.status).toBe(400);
-      expect(forcedRes.body).toContain("automatic tool choice");
-      expect(fetchMock).not.toHaveBeenCalled();
-
-      const refusedRes = response();
-      await router.handle(ctx({ res: refusedRes, token: ANTHROPIC_CRED, model: MUSE_MODEL }));
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("authorization")).toBe(`Bearer ${MUSE_KEY}`);
-      expect(refusedRes.status).toBe(403);
-      expect(refusedRes.headers["x-should-retry"]).toBe("false");
-      expect(refusedRes.body).not.toContain("model:");
-      expect(refusedRes.body).toContain("Models › Provider connections");
-      expect(refusedRes.body).not.toContain(MUSE_KEY);
-      router.dispose();
-    } finally {
-      signedOut.dispose();
-      oauth.dispose();
-      fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 });
@@ -1805,15 +1428,22 @@ describe("route surface", () => {
   it("rejects an unknown id reserved for the gateway instead of leaking it to Anthropic", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     const router = createAiGatewayRouter({ fetch: fetchMock, readAuth });
-    const res = response();
-    await router.handle(ctx({
-      res,
-      token: ANTHROPIC_CRED,
-      model: "claude-gateway--codex--does-not-exist",
-    }));
+    try {
+      for (const model of ["claude-gateway--codex--does-not-exist", "unknown-provider--does-not-exist"]) {
+        const res = response();
+        await router.handle(ctx({
+          res,
+          token: ANTHROPIC_CRED,
+          model,
+        }));
 
-    expect(res.status).toBe(400);
-    expect(fetchMock).not.toHaveBeenCalled();
+        expect(res.status).toBe(400);
+        expect(res.body).toContain("Unknown AI gateway model");
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      router.dispose();
+    }
   });
 
   it("reports a content block the wire cannot translate as the client's 400, not a retryable fault", async () => {

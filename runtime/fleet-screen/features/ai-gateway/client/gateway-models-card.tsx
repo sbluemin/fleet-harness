@@ -31,7 +31,6 @@ const PROVIDER_LABEL = {
   claude: "terminal.settings.aiGatewayProviderClaude",
   codex: "terminal.settings.aiGatewayProviderCodex",
   xai: "terminal.settings.aiGatewayProviderXai",
-  "muse-code": "terminal.settings.aiGatewayProviderMuseCode",
   gemini: "terminal.settings.aiGatewayProviderGemini",
   antigravity: "terminal.settings.aiGatewayProviderAntigravity",
 } as const;
@@ -45,7 +44,6 @@ const PROVIDER_TRANSPORT = {
   claude: "terminal.settings.aiGatewayTransportOauth",
   codex: "terminal.settings.aiGatewayTransportOauth",
   xai: "terminal.settings.aiGatewayTransportOauth",
-  "muse-code": "terminal.settings.aiGatewayTransportOauth",
   gemini: "terminal.settings.aiGatewayTransportApiKey",
   antigravity: "terminal.settings.aiGatewayTransportCli",
 } as const;
@@ -228,7 +226,7 @@ function ProviderLoginProgress(props: Omit<React.ComponentProps<typeof LoginProg
   );
 }
 
-/** OAuth 공급자(Claude·Codex·xAI·Muse Code)의 연결 해제/로그아웃. Claude는 조회 동의만 거두고, 나머지는 Console 저장 자격을 로그아웃한다. */
+/** OAuth 공급자(Claude·Codex·xAI)의 연결 해제/로그아웃. Claude는 조회 동의만 거두고, 나머지는 Console 저장 자격을 로그아웃한다. */
 function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider }): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const activeServerRef = React.useRef(activeServer);
