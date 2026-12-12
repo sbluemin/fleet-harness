@@ -5,6 +5,64 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.344.0] - 2026-12-12
+
+### fleet-console
+
+#### Added
+- Fleet Browser can target a table row by several cell values and report only the fields that changed after an action.
+- Agents can request form errors by field and omit repeated tab lists from browser batches.
+- Fleet Browser can bring a requested form field into view and tell the agent whether it changed when you return control, without sending the field value.
+- Expand Codex to manage multiple ChatGPT accounts and compare their usage in the sidebar. The account you choose applies across Console starting with the next turn.
+- See which objectives a Commodore update covers right inside the reply, even when several updates arrive together.
+- Sign in to Claude Code and Antigravity from Usage limits or Models > Providers. Confirming sign-out signs you out of the CLI too, and Claude Code may also remove saved MCP logins and plugin secrets.
+
+#### Changed
+- Village buildings in The World now have more distinct silhouettes at each tier, with layered roof tiles, timber framing, and recessed windows.
+- In desktop chats, select the Commodore avatar to inspect context usage and token details. Right-side popovers in Commodore, Commander, and Task Force chats now expand from the card you select.
+- Give village landmarks and everyday objects in The World more detail up close, from the stonework on the plaza well to the brass trim on the mailbox.
+- Compare model recommendations and choose effort and speed inline, with separate controls for the routing pool and each role.
+- See how much of each limit you have left and when it resets, separately from the last refresh time.
+- Give all 18 Mongles and the Admiral in The World softer shading and finer detail on hats, clothing, and props.
+- Forests in The World have more varied tree silhouettes, with more distinct bark, blossoms, and mossy rocks up close.
+- Smoothly morph the Commodore network map from its toggle control and node details from their selected nodes in both directions, respecting reduced-motion settings.
+- Open and close the Commodore Objectives panel with smooth, coordinated motion alongside the conversation, composer, and sidebar, even when reversed mid-transition.
+- Keep the Commodore Objectives panel's open state, width, section collapse, and filter consistent when switching Commodores, returning to the view, or reloading the Console.
+- On the Models page, drag a model into the routing pool at the priority you want. Hover over a point in the intelligence chart to see the model, effort, score, and whether that effort is enabled.
+- A small animated indicator now shows what a Commodore is doing or how many TaskForce members are considering a reply. It keeps moving even with reduced motion enabled.
+- Sending a message now moves it smoothly from the composer into the conversation and brings the latest message into view, even when you were reading earlier messages.
+- The Commodore's 3D map now distinguishes the core from its branches and makes connections easier to follow as you rotate the map.
+- The World now shows softer shifts in light from day to night, rain that follows the wind, and more distinct snowdrifts and Christmas decorations.
+- Objective board cards now show which decision is yours. Open it from the reason, Quick Instructions, or the card details without sending a request to finish the objective.
+- Open the Commodore chat from an objective card's send confirmation to jump straight to the instruction you sent.
+- Sign in or reconnect under Models > Provider connections. The usage popover now takes you there without starting sign-in.
+- During the same session, resume a Quick send draft on its Command Board card or continue writing in the card's empty detail composer.
+
+#### Fixed
+- The objective board keeps card details visible while sending instructions and distinguishes a sent move request from an actual change of status.
+- Automatic model assignment now considers Antigravity usage limits and lets an Antigravity Commodore make routing decisions with its own model instead of switching to Claude.
+- Open the question you selected on the Objectives board directly in the Commodore conversation. Returning takes you back to that question or, if answered, to the next pending item.
+
+#### Removed
+- Model Gateway no longer offers xAI models, sign-in, or quota tracking. Grok Build still works with other supported models.
+- Muse Code is no longer offered as a Model Gateway provider; its models, sign-in, and quota indicators have been removed without migrating or deleting existing files on disk.
+
+### fleet-desktop
+
+#### Changed
+- Desktop Companions now show softer tufts of fluff and more detail on their hats and accessories.
+
+#### Fixed
+- The Open sign-in page button now opens your default browser for all supported providers.
+
+### fleet-mobile
+
+#### Added
+- On a supported Android foldable, see your Commodores alongside the conversation on the unfolded screen and keep chatting on the cover when you fold it.
+
+#### Changed
+- With the objectives board enabled, tap All objectives next to the Commodores heading on Home to see status counts on the board instead of a separate Home card.
+
 ## [1.343.0] - 2026-12-12
 
 ### fleet-console
