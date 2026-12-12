@@ -1881,8 +1881,17 @@ export class BrowserService {
       if (signal.aborted) done();
     });
     const waitedMs = waiting ? Date.now() - started : 0;
-    const change = request?.change ? await request.change : undefined;
-    if (signal.aborted) throw new Error("browser_call_interrupted");
+    this.throwIfAborted(signal);
+    let change: TargetChange | undefined;
+    if (request?.change) {
+      // 비교는 같은 요청의 대기자들이 공유한다. 중단된 호출만 즉시 빠져나간다.
+      let interrupt!: () => void;
+      const interrupted = new Promise<undefined>(resolve => { interrupt = () => resolve(undefined); });
+      signal.addEventListener("abort", interrupt, { once: true });
+      try { change = await Promise.race([request.change, interrupted]); }
+      finally { signal.removeEventListener("abort", interrupt); }
+      this.throwIfAborted(signal);
+    }
     const control = space.control;
     if (control === "user") return { control, returned: false, waitedMs, outcome: null };
     const returnedRequest = request === space.handoffResult ? request : undefined;

@@ -1206,6 +1206,7 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
   });
 
   it("reports a field change only to the requester after an actual return, not on timeout or stop", async () => {
+    let stallComparison = false;
     const desktop = createV3StubDesktop((method, params) => {
       if (method === "Accessibility.getFullAXTree") return { nodes: [
         { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"] },
@@ -1215,7 +1216,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       if (method === "DOM.resolveNode" && params.executionContextId === 7 && params.backendNodeId === 42) return { object: { objectId: "field" } };
       if (method === "Runtime.callFunctionOn" && params.objectId === "field") return { result: { objectId: "comparison" } };
       if (method === "Runtime.callFunctionOn" && params.objectId === "comparison") {
-        return { result: { value: String(params.functionDeclaration).includes("compare") ? "changed" : "처리 등급" } };
+        if (!String(params.functionDeclaration).includes("compare")) return { result: { value: "처리 등급" } };
+        if (stallComparison) return new Promise(() => {});
+        return { result: { value: "changed" } };
       }
     });
     const service = new BrowserService({
@@ -1243,6 +1246,14 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       await request();
       service.setControl(OBJECTIVE, caller.spaceId, "stop");
       expect(await wait()).not.toHaveProperty("targetChange");
+
+      // 반환 직후 렌더러가 응답하지 않아도 참가자 중단은 비교 결과를 기다리지 않는다.
+      stallComparison = true;
+      await request();
+      service.setControl(OBJECTIVE, caller.spaceId, "return");
+      const pending = service.agentCall(OBJECTIVE, signal, inner => service.handoff(OBJECTIVE, caller, { action: "wait" }, inner), caller);
+      expect(service.interrupt(OBJECTIVE, caller.participantId)).toBe(1);
+      await expect(Promise.race([pending, new Promise(resolve => setImmediate(() => resolve("still pending")))])).rejects.toThrow("browser_call_interrupted");
     } finally { await service.dispose(); }
   });
 
