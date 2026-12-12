@@ -89,11 +89,19 @@ export function requestModelsPage(section: "pool" | "providers"): void {
 
 /* ── 턴 드러내기 — 가운데 기록과 사령관 패널이 함께 쓴다 ─────────────── */
 
-let reveal: { readonly commodoreId: string; readonly at: number; readonly entryId?: string; readonly nonce: number } | null = null;
+export interface CommodoreReveal {
+  readonly at: number;
+  readonly entryId?: string;
+  readonly nonce: number;
+  /** 전송 알림은 같은 시각의 다른 행위가 아니라 접수된 사람 메시지만 가리킨다. */
+  readonly match?: "turn" | "message";
+}
+
+let reveal: (CommodoreReveal & { readonly commodoreId: string }) | null = null;
 const revealListeners = new Set<() => void>();
 
-export function revealCommodoreTurn(commodoreId: string, at: number, entryId?: string): void {
-  reveal = { commodoreId, at, ...(entryId ? { entryId } : {}), nonce: (reveal?.nonce ?? 0) + 1 };
+export function revealCommodoreTurn(commodoreId: string, at: number, entryId?: string, match: "turn" | "message" = "turn"): void {
+  reveal = { commodoreId, at, ...(entryId ? { entryId } : {}), match, nonce: (reveal?.nonce ?? 0) + 1 };
   for (const listener of revealListeners) listener();
 }
 

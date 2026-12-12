@@ -1153,6 +1153,11 @@ export function discardCommodoreAttachment(id: string): Promise<void> {
   return discardComposerAttachment(id, (path, init) => installed!.api.fetch(path, init));
 }
 
+export interface CommodoreMessageReceipt {
+  readonly entryId: string;
+  readonly at: number;
+}
+
 /** `references` — 본문 속 지휘관 참조의 목표 id(본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·Theater·실재를 검증한다. */
 export async function messageCommodore(
   commodoreId: string,
@@ -1160,11 +1165,11 @@ export async function messageCommodore(
   attachmentIds?: readonly string[],
   references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
   options?: { readonly threadObjectiveId?: string },
-): Promise<void> {
+): Promise<CommodoreMessageReceipt | undefined> {
   const client = api();
   const { bucket, server } = resolveBucket();
   if (!client || !commodoreId) throw new Error("not_installed");
-  const result = await post<{ readonly entry?: CommodoreTranscriptEntry }>(
+  const result = await post<{ readonly commodoreId?: string; readonly entry?: CommodoreTranscriptEntry }>(
     client,
     "/commodore/message",
     withBucketLanguage(bucket, {
@@ -1175,12 +1180,15 @@ export async function messageCommodore(
       ...(options?.threadObjectiveId ? { threadObjectiveId: options.threadObjectiveId } : {}),
     }),
   );
-  if (bucket.disposed) return;
-  const entry = result?.entry;
+  if (bucket.disposed || result?.commodoreId !== commodoreId) return;
+  const entry = result.entry;
+  if (entry?.kind !== "message" || !Number.isSafeInteger(entry.seq) || entry.seq <= 0 || !Number.isSafeInteger(entry.at) || entry.at < 0) return;
   const current = bucket.theaters.get(commodoreId);
-  if (entry && current?.transcriptLoaded && !current.entries.some((candidate) => candidate.seq === entry.seq)) {
+  if (current?.transcriptLoaded && !current.entries.some((candidate) => candidate.seq === entry.seq)) {
     setTheaterInBucket(bucket, server, commodoreId, { entries: [...current.entries, entry].slice(-MAX_HELD_ENTRIES) });
   }
+  // 스트림이 먼저 도착했거나 대화를 아직 열지 않았어도 이 요청의 접수 결과만 돌려준다.
+  return { entryId: `c${entry.seq}`, at: entry.at };
 }
 
 /* ── 보드에서 세는 것 ────────────────────────────────────────────────── */
