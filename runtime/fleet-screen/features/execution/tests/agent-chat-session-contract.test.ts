@@ -53,7 +53,7 @@ describe("agent chat session journal contract", () => {
       status: "completed",
       stages: [{
         agents: [
-          { label: "grok-run", model: "claude-gateway--xai--grok-4.7" },
+          { label: "codex-run", model: "claude-gateway--codex--gpt-6.3-astra" },
           { label: "pending-run", state: "start" },
         ],
       }],

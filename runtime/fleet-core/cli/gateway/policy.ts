@@ -1,15 +1,12 @@
 import {
   COMPACT_CEILING_CUSTOM_MAX,
   COMPACT_CEILING_CUSTOM_MIN,
-  DEFAULT_XAI_ENDPOINT_PREFERENCE,
   GATEWAY_PROVIDERS,
-  XAI_ENDPOINT_PREFERENCES,
   normalizeCompactCeiling,
   type AiGatewaySettingsStore,
   type AiGatewayStoredSettings,
   type CompactCeiling,
   type GatewayProvider,
-  type XaiEndpointPreference,
 } from "@fleet-console/ai-gateway";
 
 /**
@@ -18,7 +15,6 @@ import {
  * 그래서 모델은 인터랙티브 화면이 소유한다.
  */
 export const GATEWAY_SET_KEYS = [
-  "xai-endpoint",
   "compact-ceiling",
   "wire-log",
   "provider-priority",
@@ -27,7 +23,6 @@ export const GATEWAY_SET_KEYS = [
 export type GatewaySetKey = typeof GATEWAY_SET_KEYS[number];
 
 export const GATEWAY_SET_KEY_SYNTAX: Readonly<Record<GatewaySetKey, string>> = Object.freeze({
-  "xai-endpoint": "direct | cli-proxy",
   "compact-ceiling": `auto | early | late | ${COMPACT_CEILING_CUSTOM_MIN}–${COMPACT_CEILING_CUSTOM_MAX}`,
   "wire-log": "on | off | auto",
   "provider-priority": "comma-separated providers, or `none`",
@@ -55,12 +50,6 @@ export function applyGatewaySetting(
     return invalid(key, rawValue);
   }
   const value = rawValue.trim();
-
-  if (key === "xai-endpoint") {
-    if (!XAI_ENDPOINT_PREFERENCES.includes(value as XaiEndpointPreference)) return invalid(key, value);
-    store.writeXaiEndpoint(value as XaiEndpointPreference);
-    return { ok: true, summary: `xai-endpoint = ${value}` };
-  }
 
   if (key === "compact-ceiling") {
     if (value === "auto") {
@@ -175,7 +164,6 @@ export function resolveCompactCeilingChoice(
 /** 저장된 정책을 사람이 읽는 값으로. status와 인터랙티브 요약이 같은 어휘를 쓰게 한다. */
 export function describeGatewayPolicy(settings: AiGatewayStoredSettings): Readonly<Record<GatewaySetKey, string>> {
   return {
-    "xai-endpoint": settings.xaiEndpoint ?? `${DEFAULT_XAI_ENDPOINT_PREFERENCE} (default)`,
     "compact-ceiling": describeCompactCeiling(settings.compactCeiling),
     "wire-log": settings.wireLogEnabled === undefined
       ? "auto (env)"

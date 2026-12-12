@@ -77,7 +77,9 @@ function load(target: ModelRosterTarget, markStale = false): Promise<ModelRoster
       if (!response.ok) throw new Error(`Model roster request failed: ${response.status}`);
       const body = await response.json() as { readonly roster?: unknown };
       if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return [];
-      const roster = parseModelRoster(body.roster);
+      // An older server can still offer retired gateway groups. Leave native and fallback groups alone.
+      const roster = parseModelRoster(body.roster).filter((group) =>
+        !group.id.startsWith("gateway:") || launchProviderFromGroupId(group.id) !== null);
       cache.set(target, roster);
       if (startedOpen && pendingSwitchReconnect) loadedOpenInSwitch.add(target);
       emit();

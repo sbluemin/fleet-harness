@@ -468,23 +468,6 @@
   color: var(--m-awaiting, var(--warn));
 }
 
-:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-endpoint {
-  margin-right: 0;
-}
-
-:root[data-view-mode="mobile"] .ai-gateway-models .ai-gateway-endpoint .fc-select--mobile {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--m-hairline);
-  border-radius: var(--radius-pill);
-  background: var(--m-chip);
-  color: var(--m-text);
-  font-size: var(--m-fs-caption, var(--t-sm));
-}
-
 :root[data-view-mode="mobile"] .ai-gateway-moved-row {
   padding: 14px 16px;
   gap: 12px;

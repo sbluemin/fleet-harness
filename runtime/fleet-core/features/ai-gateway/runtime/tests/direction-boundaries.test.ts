@@ -21,13 +21,11 @@ const HARNESS_ROOT = "downstream/harness";
 const UPSTREAM_FOLDERS = [
   "anthropic",
   "codex",
-  "xai",
 ] as const;
 
 /** The upstreams a gateway model can name, each of which must declare its own policy. */
 const GATEWAY_PROVIDER_FOLDERS = [
   "codex",
-  "xai",
 ] as const;
 
 const SELF_PACKAGE = "@fleet-console/ai-gateway";
@@ -522,13 +520,13 @@ describe("gateway module specifier extraction", () => {
   it("captures type-level imports, require, and createRequire specifiers", () => {
     expect(moduleSpecifiers(`
       type T = import("../../codex/x.js").T;
-      const r = require("../xai/y.js");
-      const cr = createRequire(import.meta.url)("../../xai/z.js");
+      const r = require("../gemini/y.js");
+      const cr = createRequire(import.meta.url)("../../gemini/z.js");
       import { E } from "./e.js";
     `)).toEqual([
       "../../codex/x.js",
-      "../xai/y.js",
-      "../../xai/z.js",
+      "../gemini/y.js",
+      "../../gemini/z.js",
       "./e.js",
     ]);
   });
@@ -536,13 +534,13 @@ describe("gateway module specifier extraction", () => {
   it("captures no-substitution template specifiers but never interpolated ones", () => {
     expect(moduleSpecifiers(`
       const a = import(\`../../codex/x.js\`);
-      const r = require(\`../xai/y.js\`);
-      const cr = createRequire(import.meta.url)(\`../../xai/z.js\`);
+      const r = require(\`../gemini/y.js\`);
+      const cr = createRequire(import.meta.url)(\`../../gemini/z.js\`);
       const dyn = import(\`../\${name}.js\`);
     `)).toEqual([
       "../../codex/x.js",
-      "../xai/y.js",
-      "../../xai/z.js",
+      "../gemini/y.js",
+      "../../gemini/z.js",
     ]);
   });
 

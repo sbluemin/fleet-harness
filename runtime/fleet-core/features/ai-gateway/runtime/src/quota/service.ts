@@ -2,7 +2,6 @@ import type { AuthService } from "../auth/types.js";
 
 import { fetchClaudeUsage } from "../upstream/anthropic/quota.js";
 import { createCodexOAuth, type CodexOAuth } from "../oauth/codex/login.js";
-import { createXaiOAuth, type XaiOAuth } from "../oauth/xai/login.js";
 import { defaultCredentialDeps, type CredentialResolverDeps } from "../transport/credentials.js";
 import { deriveQuotaWindowRisk } from "./pressure.js";
 import { QUOTA_LAST_GOOD_PROVIDERS, type QuotaLastGoodProviderId, type QuotaLastGoodStore } from "./last-good.js";
@@ -47,7 +46,6 @@ export interface QuotaServiceDeps {
   readonly isClaudeConnected: () => Promise<boolean>;
   readonly fetchClaude: () => Promise<ProviderResult>;
   readonly fetchCodex: () => Promise<ProviderResult>;
-  readonly fetchXai?: () => Promise<ProviderResult>;
   /**
    * Gemini — upstream 조회가 아니라 플릿이 센 누적 지출 원장과 키 보관 여부로 답한다.
    * 없으면 미로그인(`signed_out`)으로 둔다. 지출은 `windows`가 아닌 `spend`에 실린다.
@@ -71,7 +69,7 @@ export interface QuotaServiceDeps {
 
 /**
  * Deps for building the provider probes. `authService` is required here —
- * Codex and xAI read the entries Fleet itself stores through it — so a host
+ * Codex reads the entries Fleet itself stores through it — so a host
  * that composes these collectors can never silently fall back to constructing a
  * default auth path inside the package.
  */
@@ -80,7 +78,6 @@ export interface AiGatewayQuotaCollectorDeps {
   readonly credentialDeps?: CredentialResolverDeps;
   /** Console 로그인 자격을 소유한 인스턴스. 추론 라우터와 같은 것을 넘겨야 갱신이 한 번에 묶인다. */
   readonly codex?: Pick<CodexOAuth, "fetchUsage">;
-  readonly xai?: Pick<XaiOAuth, "fetchUsage">;
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
 }
@@ -88,7 +85,6 @@ export interface AiGatewayQuotaCollectorDeps {
 export interface AiGatewayQuotaCollectors {
   readonly fetchClaude: () => Promise<ProviderResult>;
   readonly fetchCodex: () => Promise<ProviderResult>;
-  readonly fetchXai: () => Promise<ProviderResult>;
 }
 
 export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps): AiGatewayQuotaCollectors {
@@ -98,11 +94,9 @@ export function createAiGatewayQuotaCollectors(deps: AiGatewayQuotaCollectorDeps
     ...(deps.now !== undefined ? { now: deps.now } : {}),
   };
   const codex = deps.codex ?? createCodexOAuth(deps);
-  const xai = deps.xai ?? createXaiOAuth(deps);
   return {
     fetchClaude: () => fetchClaudeUsage(providerDeps),
     fetchCodex: () => codex.fetchUsage(),
-    fetchXai: () => xai.fetchUsage(),
   };
 }
 
@@ -122,7 +116,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   const fetchers: Record<ProviderId, () => Promise<ProviderResult>> = {
     claude: deps.fetchClaude,
     codex: deps.fetchCodex,
-    xai: deps.fetchXai ?? (async () => ({ status: "signed_out" })),
     gemini: deps.fetchGemini ?? (async () => ({ status: "signed_out" })),
     anthropic: deps.fetchAnthropic ?? (async () => ({ status: "signed_out" })),
   };
@@ -226,7 +219,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   function persist(): void {
     const store = deps.lastGoodStore;
     if (!store) return;
-    const providers: Partial<Record<ProviderId, ProviderSuccess>> = {};
+    const providers: Partial<Record<QuotaLastGoodProviderId, ProviderSuccess>> = {};
     for (const id of QUOTA_LAST_GOOD_PROVIDERS) {
       const value = lastGood.get(id);
       if (value && value.windows.length > 0) providers[id] = stripDerived(value);
@@ -394,7 +387,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       };
       return { providers: {
         claude: read("claude"), codex: read("codex"),
-        xai: read("xai"),
         gemini: read("gemini"),
         anthropic: read("anthropic"),
       } };
@@ -414,20 +406,18 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
       };
       const claude = read("claude");
       const codex = read("codex");
-      const xai = read("xai");
       const gemini = read("gemini");
       const anthropic = read("anthropic");
-      if (!claude || !codex || !xai || !gemini || !anthropic) return undefined;
+      if (!claude || !codex || !gemini || !anthropic) return undefined;
       return {
-        summary: { providers: { claude, codex, xai, gemini, anthropic } },
+        summary: { providers: { claude, codex, gemini, anthropic } },
         expired,
       };
     },
     async getSummary(options = {}) {
-      const [claude, codex, xai, gemini, anthropic] = await Promise.all([
+      const [claude, codex, gemini, anthropic] = await Promise.all([
         load("claude", options.force === true || options.forceProvider === "claude"),
         load("codex", options.force === true || options.forceProvider === "codex"),
-        load("xai", options.force === true || options.forceProvider === "xai"),
         load("gemini", options.force === true || options.forceProvider === "gemini"),
         load("anthropic", options.force === true || options.forceProvider === "anthropic"),
       ]);
@@ -435,7 +425,6 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         providers: {
           claude: withRisk(claude),
           codex: withRisk(codex),
-          xai: withRisk(xai),
           gemini: withRisk(gemini),
           anthropic: withRisk(anthropic),
         },

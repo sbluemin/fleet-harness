@@ -3,6 +3,7 @@ import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-ar
 import { getOwnerWindow, PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ProviderDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import { isProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { AI_GATEWAY_OPT_IN_EFFORTS as OPT_IN, aiGatewayModelFamilyKey, canonicalEffortSelection, defaultEffortSelection, type AiGatewayRoleThresholds } from "@fleet-console/protocol/features/ai-gateway/runtime/src/model-family";
 import type { ConsoleLocale, Translate } from "@fleet-console/i18n";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
@@ -30,7 +31,7 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "xai", "gemini", "antigravity"];
+const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "gemini", "antigravity"];
 export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
@@ -46,8 +47,6 @@ const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
   "gpt-6.2-sol": "commodore.pool.sub.gpt-6.2-sol",
   "gpt-6-luna": "commodore.pool.sub.gpt-6-luna",
   "gpt-6.1-terra": "commodore.pool.sub.gpt-6.1-terra",
-  "grok-4.7": "commodore.pool.sub.grok-4.7",
-  "grok-composer-2.5-fast": "commodore.pool.sub.grok-composer-2.5-fast",
   "gemini-4-carbon": "commodore.pool.sub.gemini-4-carbon",
   "gemini-4-hydrogen": "commodore.pool.sub.gemini-4-hydrogen",
   "gemini-4-neon": "commodore.pool.sub.gemini-4-neon",
@@ -215,9 +214,11 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   );
 
   const entries = useMemo<readonly PoolEntryView[]>(() => {
-    return enabled.map((entry) => {
+    const result: PoolEntryView[] = [];
+    for (const entry of enabled) {
       const found = catalogByModelId.get(entry.id);
-      const provider = (found?.provider.id ?? launchProviderFromModelId(entry.id) ?? "claude") as AiGatewayProviderId;
+      const provider = found?.provider.id ?? launchProviderFromModelId(entry.id);
+      if (provider === null) continue;
       const rosterRow = findRosterRow(launchRoster, entry.id);
       const name = found?.model.name ?? rosterRow?.label ?? prettyModelId(entry.id);
       const ladder = found?.model.effort?.levels ?? [];
@@ -234,8 +235,9 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const chosen = entry.efforts ?? ladder;
       const exposed = ladder.filter((level) => chosen.includes(level));
       const lead = thresholds ? qualifying(scores, exposed, thresholds.lead) : null;
-      return { entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead };
-    });
+      result.push({ entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead });
+    }
+    return result;
   }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds]);
 
   const poolProviders = useMemo(() => {
@@ -255,11 +257,11 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
 
   const enabledProviderSet = useMemo(() => new Set(poolProviders.map((item) => item.id)), [poolProviders]);
   const priority = useMemo(
-    () => (selection.providerPriority ?? []).filter((id): id is AiGatewayProviderId => enabledProviderSet.has(id)),
+    () => (selection.providerPriority ?? []).filter((id): id is AiGatewayProviderId => isProviderId(id) && enabledProviderSet.has(id)),
     [selection.providerPriority, enabledProviderSet],
   );
 
-  const saveModels = useCallback((models: readonly AiGatewayModelSelection[], providerPriority?: readonly AiGatewayProviderId[]) => {
+  const saveModels = useCallback((models: readonly AiGatewayModelSelection[], providerPriority?: readonly string[]) => {
     void setSystemPromptSettingsField("aiGateway", providerPriority !== undefined ? { models, providerPriority } : { models });
   }, []);
 
@@ -269,12 +271,14 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     const efforts = defaultEffortSelection(model.effort?.levels ?? []);
     const entry: AiGatewayModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
     const next = [...latest];
-    const at = typeof insertIndex === "number" && Number.isFinite(insertIndex)
-      ? Math.max(0, Math.min(Math.trunc(insertIndex), next.length))
-      : next.length;
-    next.splice(at, 0, entry);
+    // 화면에서 숨긴 구 공급자 행이 있으므로, 보이는 다음 행을 원본 목록에서 찾아 그 앞에 넣는다.
+    const anchor = typeof insertIndex === "number" && Number.isFinite(insertIndex)
+      ? entries[Math.max(0, Math.trunc(insertIndex))]?.entry.id
+      : undefined;
+    const at = anchor === undefined ? -1 : next.findIndex((item) => item.id === anchor);
+    next.splice(at < 0 ? next.length : at, 0, entry);
     saveModels(next);
-  }, [enabled, saveModels]);
+  }, [enabled, entries, saveModels]);
 
   const removeModel = useCallback((modelId: string, onUndo?: (undo: { readonly text: string; readonly restore: () => void }) => void, translate?: T) => {
     const latestState = getSystemPromptSettingsStoreState().state;
@@ -290,13 +294,13 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     };
     const remaining = currentModels.filter((item) => item.id !== modelId);
     const found = catalogByModelId.get(modelId);
-    const providerId = (found?.provider.id ?? launchProviderFromModelId(modelId) ?? "claude") as AiGatewayProviderId;
-    const stillHasProvider = remaining.some((item) => {
+    const providerId = found?.provider.id ?? launchProviderFromModelId(modelId);
+    const stillHasProvider = providerId !== null && remaining.some((item) => {
       const p = catalogByModelId.get(item.id)?.provider.id ?? launchProviderFromModelId(item.id);
       return p === providerId;
     });
-    const currentPriority = (latestSelection.providerPriority ?? []).filter((id): id is AiGatewayProviderId => true);
-    const priorityIndex = currentPriority.indexOf(providerId);
+    const currentPriority = latestSelection.providerPriority ?? [];
+    const priorityIndex = providerId !== null ? currentPriority.indexOf(providerId) : -1;
     const dropPriority = !stillHasProvider && priorityIndex >= 0;
     const nextPriority = dropPriority ? currentPriority.filter((id) => id !== providerId) : undefined;
     saveModels(remaining, nextPriority);
@@ -310,8 +314,8 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
           const latest = getSystemPromptSettingsStoreState().state?.aiGateway;
           const nextModels = [...(latest?.models ?? [])].filter((item) => aiGatewayModelFamilyKey(item.id) !== familyKey);
           nextModels.splice(Math.max(0, Math.min(removedIndex, nextModels.length)), 0, removedEntry);
-          let nextOrder: readonly AiGatewayProviderId[] | undefined;
-          if (dropPriority) {
+          let nextOrder: readonly string[] | undefined;
+          if (dropPriority && providerId !== null) {
             const order = [...(latest?.providerPriority ?? [])];
             if (!order.includes(providerId)) {
               order.splice(Math.max(0, Math.min(priorityIndex < 0 ? order.length : priorityIndex, order.length)), 0, providerId);
@@ -364,17 +368,17 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
   const togglePriority = useCallback((providerId: AiGatewayProviderId) => {
     const latest = getSystemPromptSettingsStoreState().state?.aiGateway;
     const latestModels = latest?.models ?? enabled;
-    const currentPriority = (latest?.providerPriority ?? []).filter((id): id is AiGatewayProviderId => enabledProviderSet.has(id));
+    const currentPriority = latest?.providerPriority ?? [];
     const nextPriority = currentPriority.includes(providerId)
       ? currentPriority.filter((id) => id !== providerId)
       : [...currentPriority, providerId];
     saveModels(latestModels, nextPriority);
-  }, [enabled, enabledProviderSet, saveModels]);
+  }, [enabled, saveModels]);
 
   const signature = useMemo(() => {
     const provSig = poolProviders.map((item) => `${item.id}:${item.waiting ? 1 : 0}`).join(",");
-    return `${enabled.length}:${usableCount}:${provSig}`;
-  }, [enabled.length, usableCount, poolProviders]);
+    return `${entries.length}:${usableCount}:${provSig}`;
+  }, [entries.length, usableCount, poolProviders]);
 
   const chipAria = useCallback((translate: T) => {
     if (entries.length === 0) return translate("commodore.pool.chipEmptyAria");

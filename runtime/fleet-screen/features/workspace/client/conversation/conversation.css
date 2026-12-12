@@ -2313,7 +2313,6 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --id-rose: var(--world-night-ink-rose, oklch(76% 0.02 352));
   --provider-claude: var(--world-night-provider-claude, oklch(78% 0.02 62));
   --provider-codex: var(--world-night-provider-codex, oklch(81% 0.02 248));
-  --provider-xai: var(--world-night-provider-xai, oklch(78% 0.02 258));
   --provider-gemini: var(--world-night-provider-gemini, oklch(76% 0.02 255));
   --provider-antigravity: var(--world-night-provider-antigravity, oklch(77% 0.02 288));
   --provider-anthropic: var(--world-night-provider-anthropic, oklch(75% 0.02 310));
@@ -2415,7 +2414,6 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --id-rose: var(--world-day-ink-rose, oklch(45% 0.02 352));
   --provider-claude: var(--world-day-provider-claude, oklch(54% 0.02 62));
   --provider-codex: var(--world-day-provider-codex, oklch(43% 0.02 255));
-  --provider-xai: var(--world-day-provider-xai, oklch(46% 0.02 258));
   --provider-gemini: var(--world-day-provider-gemini, oklch(48% 0.02 255));
   --provider-antigravity: var(--world-day-provider-antigravity, oklch(50% 0.02 288));
   --provider-anthropic: var(--world-day-provider-anthropic, oklch(47% 0.02 310));
@@ -2508,7 +2506,6 @@ html[data-viewport-resizing="true"] :is(.conversation-band, .conversation-nav-ba
   --id-rose: var(--world-sunset-ink-rose, oklch(77% 0.02 352));
   --provider-claude: var(--world-sunset-provider-claude, oklch(79% 0.02 62));
   --provider-codex: var(--world-sunset-provider-codex, oklch(82% 0.02 248));
-  --provider-xai: var(--world-sunset-provider-xai, oklch(79% 0.02 258));
   --provider-gemini: var(--world-sunset-provider-gemini, oklch(77% 0.02 255));
   --provider-antigravity: var(--world-sunset-provider-antigravity, oklch(78% 0.02 288));
   --provider-anthropic: var(--world-sunset-provider-anthropic, oklch(76% 0.02 310));

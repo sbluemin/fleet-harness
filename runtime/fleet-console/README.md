@@ -75,7 +75,7 @@ The AI Gateway is configured from the same launcher, against the same `ai-gatewa
 fleet gateway                          # interactive configuration
 fleet gateway status                   # configuration and credential state
 fleet gateway models --json            # what the gateway currently exposes
-fleet gateway set xai-endpoint direct  # one policy axis, no prompts
+fleet gateway set compact-ceiling early  # one policy axis, no prompts
 ```
 
 The CLI writes the settings file directly, so it works with the Console stopped; an open Console tab shows the change after a reload. Provider API keys (Gemini, Anthropic) sign in from that interactive screen: Providers, then Sign in.

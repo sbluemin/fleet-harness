@@ -1,3 +1,4 @@
+import { isProviderId, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { OBJECTIVE_CATALOG_CHANGED_EVENT } from "../../execution/client/objective-records.js";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
 import { createServerBucket, getActiveServer, requestServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
@@ -18,10 +19,10 @@ export interface AiGatewaySettings {
    * 옵트인 공급자 소진 순서. 부재 = 선호 없음. 저장 시 키 부재는 서버가 "보존"으로
    * 읽으므로, 해제는 빈 배열로만 표현된다.
    */
-  readonly providerPriority?: readonly AiGatewayProviderId[];
+  readonly providerPriority?: readonly string[];
 }
 
-export type AiGatewayProviderId = "anthropic" | "codex" | "xai" | "claude" | "gemini" | "antigravity";
+export type AiGatewayProviderId = ProviderId;
 
 /** Absent / null is Auto. `"early"` / `"late"` are 88 / 97. A number is Custom 70–99. */
 export type CompactCeiling = "early" | "late" | number;
@@ -51,15 +52,11 @@ export interface AiGatewayCatalog {
   readonly intelligenceIndex?: { readonly name: string; readonly observedAt: string };
 }
 
-/** Which xAI endpoint a subscription turn opens on. Mirrors the gateway's own vocabulary. */
-export type XaiEndpointPreference = "direct" | "cli-proxy";
-
 export interface SystemPromptSettingsState {
   readonly aiGateway: AiGatewaySettings | null;
   readonly aiGatewayCatalog: AiGatewayCatalog;
   readonly wireLogEnabled: boolean;
   readonly compactCeiling: CompactCeiling | null;
-  readonly xaiEndpoint: XaiEndpointPreference;
   /** 공급자 로그인 상태. null·부재는 아직 모름이라 로그인 필요로 보지 않는다. */
   readonly aiGatewayLogin: Readonly<Partial<Record<AiGatewayProviderId, string | null>>>;
 }
@@ -67,8 +64,7 @@ export interface SystemPromptSettingsState {
 export type SystemPromptSettingsUpdate =
   | { readonly aiGateway: AiGatewaySettings | null }
   | { readonly wireLogEnabled: boolean }
-  | { readonly compactCeiling: CompactCeiling | null }
-  | { readonly xaiEndpoint: XaiEndpointPreference };
+  | { readonly compactCeiling: CompactCeiling | null };
 
 class TerminalSettingsApiError extends Error {
   readonly status: number;
@@ -129,16 +125,18 @@ function assertSystemPromptSettingsState(value: unknown, status: number): System
     || !isAiGatewayCatalog(payload.aiGatewayCatalog)
     || typeof payload.wireLogEnabled !== "boolean"
     || !isCompactCeiling(payload.compactCeiling)
-    || !isXaiEndpointPreference(payload.xaiEndpoint)
   ) {
     throw new TerminalSettingsApiError(status, "Invalid Terminal settings response");
   }
   return {
+    // 구 서버의 미지원 공급자는 카탈로그에서만 숨긴다. 다른 모델을 편집할 때 원본 목록과 순서를 보존한다.
     aiGateway: payload.aiGateway ?? null,
-    aiGatewayCatalog: payload.aiGatewayCatalog,
+    aiGatewayCatalog: {
+      ...payload.aiGatewayCatalog,
+      providers: payload.aiGatewayCatalog.providers.filter((provider) => isProviderId(provider.id)),
+    },
     wireLogEnabled: payload.wireLogEnabled,
     compactCeiling: payload.compactCeiling,
-    xaiEndpoint: payload.xaiEndpoint,
     aiGatewayLogin: isAiGatewayLogin(payload.aiGatewayLogin) ? payload.aiGatewayLogin : {},
   };
 }
@@ -146,10 +144,6 @@ function assertSystemPromptSettingsState(value: unknown, status: number): System
 function isAiGatewayLogin(value: unknown): value is SystemPromptSettingsState["aiGatewayLogin"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.values(value).every((status) => status === null || typeof status === "string");
-}
-
-function isXaiEndpointPreference(value: unknown): value is XaiEndpointPreference {
-  return value === "direct" || value === "cli-proxy";
 }
 
 function isAiGatewayCatalog(value: unknown): value is AiGatewayCatalog {
@@ -169,7 +163,7 @@ import * as React from "react";
 
 
 // aiGatewayCatalog는 서버 소유 읽기 전용 투영이라 저장 필드에서 제외한다.
-export type SystemPromptSettingsField = "aiGateway" | "wireLogEnabled" | "compactCeiling" | "xaiEndpoint";
+export type SystemPromptSettingsField = "aiGateway" | "wireLogEnabled" | "compactCeiling";
 
 interface SystemPromptSettingsStoreState {
   readonly loading: boolean;
@@ -382,9 +376,6 @@ function toSettingsUpdate(field: SystemPromptSettingsField, state: SystemPromptS
   }
   if (field === "compactCeiling") {
     return { compactCeiling: state.compactCeiling };
-  }
-  if (field === "xaiEndpoint") {
-    return { xaiEndpoint: state.xaiEndpoint };
   }
   // 후미에 아무 필드나 저장하는 폴백을 두면, 분기를 빠뜨린 새 필드가 조용히 **다른 설정**을
   // 저장한다. 필드를 더하고 분기를 빠뜨리면 이 줄이 컴파일에서 막는다.

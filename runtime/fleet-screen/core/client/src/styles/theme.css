@@ -185,7 +185,6 @@
      봉투를 따라 재조율된다(다크 C ≤ 0.10) — 한 값으로 고정하면 다크 외피의 2.5배로 튄다. */
   --provider-claude: oklch(76% 0.09 62);
   --provider-codex: oklch(78% 0.035 248);
-  --provider-xai: oklch(76% 0.055 258);
   --provider-gemini: oklch(72% 0.09 255);
   --provider-antigravity: oklch(73% 0.085 288);
   --provider-anthropic: oklch(71% 0.085 310);
@@ -591,7 +590,6 @@
   --world-day-commodore-ink: oklch(44% 0.13 74);
   --world-day-provider-claude: oklch(54% 0.14 62);
   --world-day-provider-codex: oklch(43% 0.045 255);
-  --world-day-provider-xai: oklch(46% 0.075 258);
   --world-day-provider-gemini: oklch(48% 0.13 255);
   --world-day-provider-antigravity: oklch(50% 0.13 288);
   --world-day-provider-anthropic: oklch(47% 0.125 310);
@@ -632,7 +630,6 @@
   --world-sunset-commodore-ink: oklch(83% 0.135 78);
   --world-sunset-provider-claude: oklch(79% 0.13 62);
   --world-sunset-provider-codex: oklch(82% 0.045 248);
-  --world-sunset-provider-xai: oklch(79% 0.08 258);
   --world-sunset-provider-gemini: oklch(77% 0.125 255);
   --world-sunset-provider-antigravity: oklch(78% 0.125 288);
   --world-sunset-provider-anthropic: oklch(76% 0.125 310);
@@ -672,7 +669,6 @@
   --world-night-commodore-ink: oklch(82% 0.13 78);
   --world-night-provider-claude: oklch(78% 0.125 62);
   --world-night-provider-codex: oklch(81% 0.042 248);
-  --world-night-provider-xai: oklch(78% 0.075 258);
   --world-night-provider-gemini: oklch(76% 0.125 255);
   --world-night-provider-antigravity: oklch(77% 0.125 288);
   --world-night-provider-anthropic: oklch(75% 0.125 310);
@@ -844,7 +840,6 @@
 
   --provider-claude: oklch(54% 0.135 62);
   --provider-codex: oklch(43% 0.035 255);
-  --provider-xai: oklch(46% 0.06 258);
   --provider-gemini: oklch(48% 0.1 255);
   --provider-antigravity: oklch(51% 0.1 288);
   --provider-anthropic: oklch(47% 0.095 310);
@@ -1446,7 +1441,6 @@
   --id-space-ink: oklch(80% 0.01 245);
   --provider-claude: oklch(76% 0.09 62);
   --provider-codex: oklch(78% 0.035 248);
-  --provider-xai: oklch(76% 0.055 258);
   --provider-gemini: oklch(72% 0.09 255);
   --provider-antigravity: oklch(73% 0.085 288);
   --provider-anthropic: oklch(71% 0.085 310);
@@ -1524,7 +1518,6 @@
   --id-space-ink: oklch(45% 0.012 245);
   --provider-claude: oklch(54% 0.135 62);
   --provider-codex: oklch(43% 0.035 255);
-  --provider-xai: oklch(46% 0.06 258);
   --provider-gemini: oklch(48% 0.1 255);
   --provider-antigravity: oklch(51% 0.1 288);
   --provider-anthropic: oklch(47% 0.095 310);

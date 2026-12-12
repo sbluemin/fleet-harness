@@ -99,7 +99,7 @@ export interface CanonicalFunctionCall {
  * forwards canonical items onto a wire as they are must copy them through
  * {@link withoutReplayMetadata}, because a Responses wire refuses an unknown item property with a
  * 400 that fails the entire request — measured on the ChatGPT Codex backend as
- * `Unknown parameter: 'input[N].reasoning_encrypted'` once a Grok-produced blob reached it.
+ * `Unknown parameter: 'input[N].reasoning_encrypted'` once a foreign-produced blob reached it.
  */
 export const CANONICAL_REPLAY_METADATA_FIELDS = [
   "reasoning_content",
@@ -321,7 +321,7 @@ export interface CanonicalReasoningOutputItem {
   type: "reasoning";
   encrypted_content?: string;
   /**
-   * The adapter's own provider id (`"codex"`, `"xai"`). A blob is only ever
+   * The adapter's own provider id (e.g. `"codex"`). A blob is only ever
    * readable by the provider that issued it, and a foreign one can pass another provider's
    * shape check, so the issuer travels with it.
    */

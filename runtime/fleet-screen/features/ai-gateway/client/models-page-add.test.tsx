@@ -29,7 +29,7 @@ function model(id: string, name: string) {
 function fakePool(signedIn: readonly AiGatewayProviderId[], inPool: readonly string[]): RoutingPoolData & { readonly addModel: ReturnType<typeof vi.fn> } {
   const providers: AiGatewayCatalogProvider[] = [
     { id: "claude", models: [model("claude-opus", "Claude Opus")] },
-    { id: "xai", models: [model("xai-grok", "Grok")] },
+    { id: "gemini", models: [model("gemini-neon", "Gemini")] },
     { id: "codex", models: [model("codex-gpt", "Codex GPT")] },
   ];
   const entries = inPool.map((id) => ({ entry: { id }, provider: providers.find((group) => group.models.some((item) => item.id === id))!.id }) as unknown as PoolEntryView);
@@ -55,8 +55,8 @@ function render(pool: RoutingPoolData): HTMLElement {
 
 describe("AddModelsCard", () => {
   it("lists only signed-in providers' models, in the groups and the filter chips", () => {
-    // Grok은 이미 풀에 담겨 있지만 xAI는 로그인하지 않았다 — 담기 목록에서는 빠진다(풀 목록 쪽 표시는 이 카드 밖이다).
-    const pool = fakePool(["claude"], ["xai-grok"]);
+    // Gemini는 이미 풀에 담겨 있지만 Gemini는 로그인하지 않았다 — 담기 목록에서는 빠진다(풀 목록 쪽 표시는 이 카드 밖이다).
+    const pool = fakePool(["claude"], ["gemini-neon"]);
     const node = render(pool);
 
     const chips = [...node.querySelectorAll(".models-filter-chip")].map((chip) => chip.textContent);

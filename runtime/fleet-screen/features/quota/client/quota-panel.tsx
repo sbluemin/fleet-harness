@@ -56,7 +56,6 @@ export const PROVIDER_NAME: Readonly<Record<ProviderId, string>> = {
   claude: "Claude Code",
   codex: "Codex",
   gemini: "Gemini",
-  xai: "xAI",
 };
 
 export function providerName(id: ProviderId, mobile = false): string {
@@ -94,14 +93,12 @@ export const SIGNED_OUT_KEY: Readonly<Record<Exclude<ProviderId, "claude">, Quot
   antigravity: "quota.antigravity.signedOut",
   codex: "quota.codex.signedOut",
   gemini: "quota.gemini.signedOut",
-  xai: "quota.xai.signedOut",
 };
 
 /** 만료를 말하는 공급자 — API 키 두 곳은 만료 개념이 없어 이 표에 없다. */
 export const EXPIRED_KEY: Readonly<Record<Exclude<ProviderId, "gemini" | "anthropic" | "claude">, QuotaMessageKey>> = {
   antigravity: "quota.expired.antigravity",
   codex: "quota.expired.codex",
-  xai: "quota.expired.xai",
 };
 
 export function expiredMessageKey(id: ProviderId): QuotaMessageKey | undefined {
@@ -121,7 +118,6 @@ export const NO_SUBSCRIPTION_KEY: Readonly<Record<ProviderId, QuotaMessageKey>> 
   claude: "quota.noSubscription",
   codex: "quota.noSubscription",
   gemini: "quota.noSubscription",
-  xai: "quota.noSubscription",
 };
 
 /** 이 Gateway가 아직 보고하지 않는 공급자 — 카드를 빼지 않고 읽을 수 없음으로 둔다. */
@@ -160,7 +156,7 @@ export function isConnectable(id: ProviderId): id is ConnectableProviderId {
 }
 
 /**
- * Claude·Codex·xAI는 로그인 카드를 세운다 — 로그인이 없거나 만료되면 한도 대신 로그인 카드가 선다.
+ * Claude·Codex는 로그인 카드를 세운다 — 로그인이 없거나 만료되면 한도 대신 로그인 카드가 선다.
  * (`signed_out`은 옛 Gateway가 보내던 미로그인 상태라 같은 카드로 받는다. Claude는 연결 동의 전의 `not_connected`도 같은 카드다.)
  */
 export function needsConsoleLogin(id: ProviderId, status: ProviderStatus | undefined): id is LoginProvider {
@@ -177,7 +173,6 @@ export const LOGIN_FAILURE_KEY: Readonly<Record<LoginFailure, QuotaMessageKey>> 
 export const LOGIN_BODY_KEY: Readonly<Record<LoginProvider, QuotaMessageKey>> = {
   claude: "quota.login.body.claude",
   codex: "quota.login.body.codex",
-  xai: "quota.login.body.xai",
 };
 
 /** 만료된 로그인 단추의 설명. Claude는 문구가 따로다. */

@@ -2389,13 +2389,13 @@ describe("Objectives contract", () => {
     let configured: { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null = null;
     const judge = { model: "codex--gpt-6.2-sol", effort: "medium" };
     let running: { readonly model: string; readonly effort?: string } | null = judge;
-    const coordinates = { model: "xai--grok-4.7", effort: "low" };
+    const coordinates = { model: "gemini--gemini-4-carbon", effort: "low" };
     const { ctx, store, launch, workspace, launches, activity, surfaces, objectiveRecords, objectivesDir, objectiveRecordsHost } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => running, commodoreCoordinates: () => coordinates });
     const catalog = { plugins: [{ id: "agent", kinds: [{ id: "agent", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }, { id: "high", label: "HIGH", launch: { effort: "high" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
-    ] }, { id: "gateway:xai", label: "xAI", rows: [
-      { id: "xai--grok-4.7", label: "Grok", launch: { model: "xai--grok-4.7" } },
+    ] }, { id: "gateway:gemini", label: "Gemini", rows: [
+      { id: "gemini--gemini-4-carbon", label: "Gemini", launch: { model: "gemini--gemini-4-carbon" } },
     ] }] }] }] };
     const enabled = { models: [
       { model: "sonnet[1m]", fast: false, efforts: ["low", "high"], summary: "Sonnet" },
@@ -2454,7 +2454,7 @@ describe("Objectives contract", () => {
       models: enabled.models,
       hint: "Choose one of the supplied models.",
     });
-    expect((await again({ action: "edit", objectiveId: id, commanderModel: "xai--grok-4.7" })).structuredContent).toMatchObject({ error: "not_started", hint: "No Commander session yet; use objective_run with action plan or commence for initial model selection." });
+    expect((await again({ action: "edit", objectiveId: id, commanderModel: "gemini--gemini-4-carbon" })).structuredContent).toMatchObject({ error: "not_started", hint: "No Commander session yet; use objective_run with action plan or commence for initial model selection." });
     expect((await again({ action: "edit", objectiveId: id, title: "Renamed pending" })).structuredContent).toMatchObject({ ok: true, stored: { title: "Renamed pending" } });
     expect(reloaded.pending(id)).not.toHaveProperty("model");
     expect(objectiveRecords.has(id)).toBe(false);
@@ -2572,10 +2572,10 @@ describe("Objectives contract", () => {
     const catalog = { plugins: [{ id: "agent", title: "Agent", kinds: [{ id: "agent", type: "agent", title: "Agent", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
-    ] }, { id: "gateway:xai", label: "xAI", rows: [
-      { id: "xai--grok-4.7", label: "Grok", launch: { model: "xai--grok-4.7" }, quotaPool: "xai:shared" },
+    ] }, { id: "gateway:gemini", label: "Gemini", rows: [
+      { id: "gemini--gemini-4-carbon", label: "Gemini", launch: { model: "gemini--gemini-4-carbon" }, quotaPool: "gemini:shared" },
     ] }] }] }] };
-    const quota = { providers: { xai: { status: "ok", windows: [
+    const quota = { providers: { gemini: { status: "ok", windows: [
       { id: "weekly", usedPercent: 20 },
     ] } } };
     // enabled-models — 지휘관이 고른 구성원 모델과 사령관이 넘긴 지휘관 모델은 이 목록으로 확인된 뒤 그대로 launch 설정값이 된다.
@@ -2624,7 +2624,7 @@ describe("Objectives contract", () => {
     const offPlan = async (args: Record<string, unknown>) => ((await commodore.execute({ action: "plan", objectiveId: unmodeledId, ...args }, { cwd: workspace })) as { structuredContent: Record<string, unknown> }).structuredContent;
     expect(await offPlan({})).toMatchObject({ error: "gateway_models_unavailable", hint: "AI Gateway routing could not assign a model." });
     expect(JSON.parse(judged[0] ?? "{}")).toMatchObject({ judge, items: [expect.objectContaining({ key: unmodeledId })] });
-    expect(await offPlan({ commanderModel: "xai--grok-4.7" })).toMatchObject({ error: "model_not_in_gateway_models", model: "xai--grok-4.7" });
+    expect(await offPlan({ commanderModel: "gemini--gemini-4-carbon" })).toMatchObject({ error: "model_not_in_gateway_models", model: "gemini--gemini-4-carbon" });
     expect(objectiveRecords.has(unmodeledId)).toBe(false);
     expect(judged).toHaveLength(1);
     // 사람이 정한 사령관 설정은 사람의 명시 선택이다 — candidates 에 없어도 실행 카탈로그에서 고를 수 있으면 구상·개시가 그 모델을 쓴다.
@@ -2709,7 +2709,7 @@ describe("Objectives contract", () => {
     for (const attachment of commanderBoard.attachments) expect(fs.readFileSync(attachment.path)).toEqual(PNG);
     // 지휘관이 편성과 기준을 제안한다 — 구성원 모델 제안은 카탈로그 안의 모델·강도만 받고, 거절되면 편성 전체가 남지 않는다.
     const lineup = { missions: [{ title: "verify", text: "verify", member: "worker" }], criteria: [{ text: "Output preserved" }, { text: "Decision applied" }] };
-    expect((await call("plan", { objectiveId: id, ...lineup, members: [{ role: "worker", model: "xai--grok-4.7" }] }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
+    expect((await call("plan", { objectiveId: id, ...lineup, members: [{ role: "worker", model: "gemini--gemini-4-carbon" }] }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
     expect(store.find(id)!.members).toEqual([]);
     await command("plan", { ...lineup, missions: [...lineup.missions, { title: "review", text: "review", member: "reviewer" }], members: [{ role: "worker", model: "sonnet", effort: "low" }, { role: "reviewer", model: "sonnet" }] }, id);
     // 맡은 일 없는 구성원만 지휘관이 거둔다 — 임무를 맡은 구성원과 사람이 더한 구성원은 남는다.
@@ -2722,7 +2722,7 @@ describe("Objectives contract", () => {
     expect(store.find(id)!.members.map((member) => member.role)).toEqual(["worker", "reviewer"]);
     // 개시 전에도 기존 구성원은 도구로 바뀐다 — 사람의 편집 흔적을 만들거나 지우지 않는다.
     const beforeLaunchEdit = { edited: store.find(id)!.edited, actions: store.find(id)!.actions };
-    expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "xai--grok-4.7" }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
+    expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "gemini--gemini-4-carbon" }, id)).structuredContent.error).toBe("model_not_in_gateway_models");
     expect((await call("set_member_launch", { objectiveId: id, member: "worker", mode: "model", model: "sonnet" }, "outsider")).structuredContent.error).toBe("not_participant");
     await command("set_member_launch", { member: store.find(id)!.members[0]!.id, mode: "model", model: "sonnet", effort: "low" }, id);
     expect(store.find(id)!.members[0]!.launch).toEqual({ mode: "model", model: "sonnet[1m]", effort: "low" });

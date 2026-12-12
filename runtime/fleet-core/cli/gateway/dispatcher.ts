@@ -4,11 +4,9 @@ import {
   codexCliSubscriptionPresent,
   defaultCredentialDeps,
   isSubscriptionSignedOutEntry,
-  xaiCliSubscriptionPresent,
   ANTHROPIC_AUTH_PROVIDER_ID,
   CODEX_AUTH_PROVIDER_ID,
   GEMINI_AUTH_PROVIDER_ID,
-  XAI_AUTH_PROVIDER_ID,
   type AiGatewaySettingsStore,
   type AuthService,
   type AuthStorageEntry,
@@ -57,7 +55,6 @@ export interface GatewayCommandDeps {
 
 export interface GatewaySubscriptionReaders {
   readonly codex: () => Promise<unknown>;
-  readonly xai: () => Promise<unknown>;
 }
 
 /** `gateway` 뒤의 인자만 받는다. 알 수 없는 명령은 Claude로 흘리지 않고 여기서 끝난다. */
@@ -142,11 +139,9 @@ async function collectCredentials(deps: GatewayCommandDeps): Promise<readonly Ga
   const readers = deps.readSubscriptions ?? {
     // 저장 항목이 있으면 그것만 본다. 없을 때만 CLI 파일을 읽고, 어느 쪽도 갱신하지 않는다.
     codex: () => readSubscriptionPresence(deps, CODEX_AUTH_PROVIDER_ID, codexCliPresent),
-    xai: () => readSubscriptionPresence(deps, XAI_AUTH_PROVIDER_ID, xaiCliPresent),
   };
   return [
     { provider: "codex", source: "subscription", state: await probe(readers.codex) },
-    { provider: "xai", source: "subscription", state: await probe(readers.xai) },
     {
       provider: "gemini",
       source: "api-key",
@@ -178,10 +173,6 @@ async function readSubscriptionPresence(
 
 async function codexCliPresent(env: NodeJS.ProcessEnv): Promise<boolean> {
   return codexCliSubscriptionPresent(credentialDeps(env));
-}
-
-async function xaiCliPresent(env: NodeJS.ProcessEnv): Promise<boolean> {
-  return xaiCliSubscriptionPresent(credentialDeps(env));
 }
 
 async function probe(read: () => Promise<unknown>): Promise<"present" | "absent"> {

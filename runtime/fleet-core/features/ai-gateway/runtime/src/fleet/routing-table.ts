@@ -114,7 +114,7 @@ function toCandidate(
   };
 }
 
-/** `claude-gateway--xai--grok-4.6` → `xai/grok-4.6`. 게이트웨이 모델이 아니면 그대로. */
+/** `claude-gateway--codex--gpt-6.2-sol` → `codex/gpt-6.2-sol`. 게이트웨이 모델이 아니면 그대로. */
 export function toRoutingLabel(modelId: string): string {
   const stripped = modelId.startsWith("claude-gateway--") ? modelId.slice("claude-gateway--".length) : modelId;
   return stripped.replace("--", "/");

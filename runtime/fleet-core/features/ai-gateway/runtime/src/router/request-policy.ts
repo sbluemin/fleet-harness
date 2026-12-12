@@ -9,7 +9,6 @@ import { upstreamModelId } from "../models.js";
 import { anthropicRequestPolicy } from "../upstream/anthropic/request-policy.js";
 import { codexRequestPolicy } from "../upstream/codex/request-policy.js";
 import { geminiRequestPolicy } from "../upstream/gemini/request-policy.js";
-import { xaiRequestPolicy } from "../upstream/xai/request-policy.js";
 
 /**
  * What a provider knows about the request it is shaping.
@@ -82,7 +81,6 @@ const POLICIES: Readonly<Record<GatewayProvider, GatewayRequestPolicy>> = {
   claude: claudeRequestPolicy,
   codex: codexRequestPolicy,
   gemini: geminiRequestPolicy,
-  xai: xaiRequestPolicy,
 };
 
 /** The policy a gateway target's provider declared for itself. */

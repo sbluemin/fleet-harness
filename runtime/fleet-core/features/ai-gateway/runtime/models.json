@@ -172,47 +172,6 @@
         }
       ]
     },
-    "xai": {
-      "name": "xAI",
-      "defaultModel": "grok-4.7",
-      "source": "Official Grok CLI 1.0.40 models_cache.json from GET https://cli-chat-proxy.grok.com/v1/models and live CLI ordinary/Fast replies observed 2026-09-22: grok-4.7 and grok-4.7-build-fast, 500000 context, low/medium/high/xhigh. grok-composer-2.5-fast retains the account-verified OpenCodex xAI identity and live Responses acceptance from 2026-08-19.",
-      "models": [
-        {
-          "modelId": "grok-4.7",
-          "name": "Grok-4.7",
-          "description": "General-purpose coding and reasoning model.",
-          "wire": "responses",
-          "contextWindow": 500000,
-          "effort": {
-            "supported": true,
-            "levels": [
-              "low",
-              "medium",
-              "high",
-              "xhigh"
-            ]
-          },
-          "fastSupported": true,
-          "fastUpstreamId": "grok-4.7-build-fast",
-          "intelligence": {
-            "source": "https://artificialanalysis.ai/models/grok-4-7",
-            "scores": {
-              "low": 31,
-              "high": 35,
-              "xhigh": 35
-            }
-          }
-        },
-        {
-          "modelId": "grok-composer-2.5-fast",
-          "name": "Grok-Composer-2.5",
-          "description": "Code editing and implementation model.",
-          "wire": "responses",
-          "contextWindow": 200000,
-          "fast": true
-        }
-      ]
-    },
     "gemini": {
       "name": "Gemini",
       "defaultModel": "gemini-4-hydrogen",

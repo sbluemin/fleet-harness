@@ -11,7 +11,6 @@ import {
   normalizeAiGatewaySettings,
   type AiGatewayStoredSettings,
   type AiGatewayUpdateValue,
-  type XaiEndpointPreference,
 } from "./index.js";
 
 // AI Gateway 설정은 Console 슬롯의 단일 파일(`<dataDir>/ai-gateway.json`)이 소유한다.
@@ -35,8 +34,6 @@ export interface AiGatewaySettingsStore {
   readonly writeWireLogEnabled: (enabled: boolean | undefined) => AiGatewayStoredSettings;
   /** `undefined`는 Auto(키 제거). models 선별은 보존한다. */
   readonly writeCompactCeiling: (ceiling: CompactCeiling | undefined) => AiGatewayStoredSettings;
-  /** `undefined`는 xaiEndpoint 키를 제거해 기본(direct)으로 돌아간다. */
-  readonly writeXaiEndpoint: (endpoint: XaiEndpointPreference | undefined) => AiGatewayStoredSettings;
   /**
    * 모델 로스터 일회 이행 — `rosterSeedVersion` 표식이 {@link ROSTER_SEED_VERSION}에 닿지 않은 설치에서 한 번만 돈다. 표식이
    * 가리키는 판보다 뒤의 단계만 돈다.
@@ -164,7 +161,6 @@ export function createAiGatewaySettingsStore(
       // 무관한 모델 노출 저장 한 번이 사용자의 소진 순서를 지운다.
       ...(current.providerPriority ? { providerPriority: current.providerPriority } : {}),
       ...(current.compactCeiling !== undefined ? { compactCeiling: current.compactCeiling } : {}),
-      ...(current.xaiEndpoint !== undefined ? { xaiEndpoint: current.xaiEndpoint } : {}),
       // 새 강도 선택의 의미만 표시한다. 로스터 표식은 그대로 이월하여 아직 끝내지 않은 이행을 건너뛰지 않는다.
       effortSelectionVersion: 1,
       ...(current.rosterSeedVersion !== undefined ? { rosterSeedVersion: current.rosterSeedVersion } : {}),
@@ -242,16 +238,6 @@ export function createAiGatewaySettingsStore(
       delete withoutCeiling.compactCeiling;
       return withoutCeiling as AiGatewayStoredSettings;
     }),
-    writeXaiEndpoint: (endpoint) => update((current) => {
-      const next = normalizeAiGatewaySettings({
-        ...current,
-        ...(endpoint === undefined ? {} : { xaiEndpoint: endpoint }),
-      });
-      if (endpoint !== undefined) return next;
-      const withoutEndpoint = { ...next } as { xaiEndpoint?: XaiEndpointPreference };
-      delete withoutEndpoint.xaiEndpoint;
-      return withoutEndpoint as AiGatewayStoredSettings;
-    }),
   };
 }
 
@@ -265,6 +251,5 @@ function hasStoredValue(settings: AiGatewayStoredSettings): boolean {
   return settings.models !== undefined
     || settings.wireLogEnabled !== undefined
     || settings.providerPriority !== undefined
-    || settings.compactCeiling !== undefined
-    || settings.xaiEndpoint !== undefined;
+    || settings.compactCeiling !== undefined;
 }

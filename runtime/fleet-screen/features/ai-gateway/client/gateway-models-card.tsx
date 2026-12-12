@@ -11,14 +11,11 @@ import { disconnectQuotaProvider, getLoginStates, logoutQuotaProvider, subscribe
 import { beginLogin, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
 import { getQuotaApi, getQuotaSummarySnapshot, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
-import { SettingsGroup, SettingsSegments } from "../../settings/client/preferences-context.js";
+import { SettingsGroup } from "../../settings/client/preferences-context.js";
 import {
   loadSystemPromptSettings,
-  setSystemPromptSettingsField,
   useSystemPromptSettingsStore,
   type AiGatewayCatalogProvider,
-  type AiGatewayProviderId,
-  type XaiEndpointPreference,
 } from "../../settings/client/execution-settings.js";
 import { loadModelAuth, signInModel, signOutModel, useModelAuthStore, type ModelAuthProviderState } from "./model-auth.js";
 import { launchProviderGlyph, type LaunchProviderGlyphId } from "./components/launch-provider-glyphs.js";
@@ -30,7 +27,6 @@ const PROVIDER_LABEL = {
   anthropic: "terminal.settings.aiGatewayProviderAnthropic",
   claude: "terminal.settings.aiGatewayProviderClaude",
   codex: "terminal.settings.aiGatewayProviderCodex",
-  xai: "terminal.settings.aiGatewayProviderXai",
   gemini: "terminal.settings.aiGatewayProviderGemini",
   antigravity: "terminal.settings.aiGatewayProviderAntigravity",
 } as const;
@@ -43,7 +39,6 @@ const PROVIDER_TRANSPORT = {
   anthropic: "terminal.settings.aiGatewayTransportApiKey",
   claude: "terminal.settings.aiGatewayTransportOauth",
   codex: "terminal.settings.aiGatewayTransportOauth",
-  xai: "terminal.settings.aiGatewayTransportOauth",
   gemini: "terminal.settings.aiGatewayTransportApiKey",
   antigravity: "terminal.settings.aiGatewayTransportCli",
 } as const;
@@ -178,7 +173,6 @@ function ProviderLoginRow({ provider, status, keyAuth, busy }: {
         <span className="ai-gateway-transport">{t(PROVIDER_TRANSPORT[provider.id])}</span>
       </span>
       <span className="ai-gateway-login-control">
-        {provider.id === "xai" ? <XaiEndpointSegments /> : null}
         {provider.id === "antigravity" ? (
           // Fleet은 Antigravity 로그인·토큰을 다루지 않는다. 설치된 agy가 앱 로그인을 그대로 쓴다.
           <span className="ai-gateway-login">{t("terminal.settings.aiGatewayAgySignIn")}</span>
@@ -226,7 +220,7 @@ function ProviderLoginProgress(props: Omit<React.ComponentProps<typeof LoginProg
   );
 }
 
-/** OAuth 공급자(Claude·Codex·xAI)의 연결 해제/로그아웃. Claude는 조회 동의만 거두고, 나머지는 Console 저장 자격을 로그아웃한다. */
+/** OAuth 공급자(Claude·Codex)의 연결 해제/로그아웃. Claude는 조회 동의만 거두고, 나머지는 Console 저장 자격을 로그아웃한다. */
 function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider }): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const activeServerRef = React.useRef(activeServer);
@@ -264,31 +258,6 @@ function OAuthSignOutControl({ provider }: { readonly provider: LoginProvider })
     >
       {busy ? t("terminal.auth.working") : label}
     </button>
-  );
-}
-
-/** xAI 행 안에 서는 엔드포인트 토글 — 별도 하위 행 없이 로그인 상태 앞에 놓인다. */
-function XaiEndpointSegments(): React.ReactElement | null {
-  const mobile = useMobileSettingsHost() !== null;
-  const t = getT(useTerminalLocale(), mobile);
-  const settings = useSystemPromptSettingsStore();
-  const endpoint = settings.state?.xaiEndpoint;
-  if (!endpoint) return null;
-  const saving = settings.savingFields.has("xaiEndpoint");
-  const options: readonly { readonly value: XaiEndpointPreference; readonly label: string }[] = [
-    { value: "cli-proxy", label: t("terminal.settings.xaiEndpointProxy") },
-    { value: "direct", label: t("terminal.settings.xaiEndpointDirect") },
-  ];
-  return (
-    <span className="ai-gateway-endpoint">
-      <SettingsSegments
-        ariaLabel={t("terminal.settings.xaiEndpoint")}
-        value={endpoint}
-        disabled={saving}
-        options={options}
-        onChange={(next) => { void setSystemPromptSettingsField("xaiEndpoint", next); }}
-      />
-    </span>
   );
 }
 

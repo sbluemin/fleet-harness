@@ -118,21 +118,21 @@ describe("codex responses adapter", () => {
   });
 
   it("replays only its own reasoning blobs, as an item before the call they preceded", async () => {
-    // A conversation that reasoned on Grok carries its blobs in thinking signatures. Continued on
+    // A conversation that reasoned on another provider carries its blobs in thinking signatures. Continued on
     // a Codex model without the client knowing (e.g. an operator model override), each blob lands
     // on the item it preceded; the backend refuses any unknown item field with a 400 that fails
     // the whole request, and a foreign blob is one it cannot read. Its own blob it takes back.
-    const grok = encodeReasoningSignature("rs_grok", "grok-opaque-blob", "xai");
+    const foreign = encodeReasoningSignature("rs_foreign", "foreign-opaque-blob", "other-provider");
     const codex = encodeReasoningSignature("rs_codex", "gAAAAAB-codex-blob", "codex");
     const fetchMock = vi.fn<typeof fetch>(async () => sse("data: [DONE]\n\n"));
     await new AnthropicMessagesGateway(new CodexResponsesAdapter({ fetch: fetchMock })).stream({
-      model: "claude-gateway--xai--grok-4.7",
+      model: "claude-gateway--codex--gpt-6.2-sol",
       max_tokens: 64,
       stream: true,
       messages: [
         { role: "user", content: "Read a.txt." },
         { role: "assistant", content: [
-          { type: "thinking", thinking: "Read it first.", signature: grok },
+          { type: "thinking", thinking: "Read it first.", signature: foreign },
           { type: "tool_use", id: "call_a", name: "Read", input: { file_path: "a.txt" } },
         ] },
         { role: "user", content: [{ type: "tool_result", tool_use_id: "call_a", content: "17" }] },

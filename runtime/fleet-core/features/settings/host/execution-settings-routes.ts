@@ -17,14 +17,11 @@ import {
   buildAiGatewayCatalog,
   normalizeCompactCeiling,
   parseAiGatewayUpdate,
-  DEFAULT_XAI_ENDPOINT_PREFERENCE,
-  XAI_ENDPOINT_PREFERENCES,
   type AiGatewayCatalog,
   type AiGatewaySettingsStore,
   type AiGatewayStoredSettings,
   type AiGatewayUpdateValue,
   type CompactCeiling,
-  type XaiEndpointPreference,
   type ProviderStatusMap,
 } from "@fleet-console/ai-gateway";
 
@@ -47,22 +44,23 @@ interface TerminalSettingsBody {
   readonly aiGateway?: unknown;
   readonly wireLogEnabled?: unknown;
   readonly compactCeiling?: unknown;
-  readonly xaiEndpoint?: unknown;
 }
 
 type TerminalSettingsUpdate =
   | { readonly aiGateway: AiGatewayUpdateValue | undefined }
   | { readonly wireLogEnabled: boolean }
-  | { readonly compactCeiling: CompactCeiling | undefined }
-  | { readonly xaiEndpoint: XaiEndpointPreference };
+  | { readonly compactCeiling: CompactCeiling | undefined };
 
 export interface TerminalSettingsState {
   readonly aiGateway: AiGatewayUpdateValue | null;
   readonly aiGatewayCatalog: AiGatewayCatalog;
   readonly wireLogEnabled: boolean;
   readonly compactCeiling: CompactCeiling | null;
-  readonly xaiEndpoint: XaiEndpointPreference;
-  /** 퇴역한 공급자 키. 서버가 더 이상 내보내지 않으며, 읽힘은 꺼짐과 같다. */
+  /**
+   * @deprecated 출시된 Desktop/Mobile 2.x 구 파서가 필수 필드로 검사하므로 호환용 과거 기본값만 고정 반환한다.
+   * 저장값을 읽지 않으며, PUT 입력으로는 계속 거절한다.
+   */
+  readonly xaiEndpoint: "cli-proxy";
   /** 공급자별 로그인 상태. null은 아직 모름(숨기지 않음). */
   readonly aiGatewayLogin: Readonly<Record<string, string | null>>;
 }
@@ -139,13 +137,6 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
       }
       if ("compactCeiling" in update) {
         const stored = deps.aiGatewayStore.writeCompactCeiling(update.compactCeiling);
-        ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
-          stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
-        ));
-        return true;
-      }
-      if ("xaiEndpoint" in update) {
-        const stored = deps.aiGatewayStore.writeXaiEndpoint(update.xaiEndpoint);
         ctx.host.http.writeJson(res, 200, toTerminalSettingsState(
           stored, deps.wireLogRuntime.enabled(), deps.readProviderStatuses,
         ));
@@ -243,7 +234,7 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
   ]);
 }
 
-const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini", "xai"] as const;
+const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini"] as const;
 
 function toTerminalSettingsState(
   aiGateway: AiGatewayStoredSettings,
@@ -262,7 +253,8 @@ function toTerminalSettingsState(
     aiGatewayCatalog: buildAiGatewayCatalog(),
     wireLogEnabled,
     compactCeiling: aiGateway.compactCeiling ?? null,
-    xaiEndpoint: aiGateway.xaiEndpoint ?? DEFAULT_XAI_ENDPOINT_PREFERENCE,
+    // 출시된 Desktop/Mobile 2.x 구 파서 호환용 고정 기본값 — 저장값은 읽지 않는다.
+    xaiEndpoint: "cli-proxy",
     aiGatewayLogin: aiGatewayLogin(readProviderStatuses),
   };
 }
@@ -296,12 +288,6 @@ function parseTerminalSettingsBody(value: unknown): TerminalSettingsUpdate | nul
     if (body.compactCeiling === null) return { compactCeiling: undefined };
     const ceiling = normalizeCompactCeiling(body.compactCeiling);
     return ceiling === undefined ? null : { compactCeiling: ceiling };
-  }
-  if (keys[0] === "xaiEndpoint") {
-    return typeof body.xaiEndpoint === "string"
-      && XAI_ENDPOINT_PREFERENCES.includes(body.xaiEndpoint as XaiEndpointPreference)
-      ? { xaiEndpoint: body.xaiEndpoint as XaiEndpointPreference }
-      : null;
   }
   return null;
 }

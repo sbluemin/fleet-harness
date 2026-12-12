@@ -271,7 +271,7 @@ export async function disconnectQuotaProvider(
   }
 }
 
-/** Console에 저장된 OAuth 공급자(Codex·xAI) 자격을 로그아웃한다. */
+/** Console에 저장된 OAuth 공급자(Codex) 자격을 로그아웃한다. */
 export async function logoutQuotaProvider(
   provider: Exclude<LoginProvider, "claude">,
   explicitApi?: ClientApiCapability,

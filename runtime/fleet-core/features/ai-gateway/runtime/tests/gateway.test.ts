@@ -141,12 +141,12 @@ describe("model catalog", () => {
 
     const invalidTier = minimalRegistry();
     invalidTier.providers.gemini.models[0] = {
-      modelId: "grok-4.6",
-      name: "Grok",
-      providerModelId: "grok-4.6",
+      modelId: "gemini-4-hydrogen",
+      name: "Gemini",
+      providerModelId: "gemini-4-hydrogen",
       fastSupported: true,
     };
-    expect(() => parseGatewayModelsRegistry(invalidTier)).toThrow(/only supported by Codex and xAI/);
+    expect(() => parseGatewayModelsRegistry(invalidTier)).toThrow(/only supported by Codex/);
 
     const legacyAutoCompactThreshold = minimalRegistry();
     legacyAutoCompactThreshold.providers.codex.models[0] = {
@@ -235,7 +235,7 @@ describe("model catalog", () => {
     const opus = gatewayModelIntelligence("claude--opus-1m");
     expect(opus?.scores.max).toBeTypeOf("number");
     expect(recommendedGatewayModelRole("claude--opus-1m", "max")).toBe(recommendedGatewayRole(opus?.scores.max));
-    expect(recommendedGatewayModelRole("xai--grok-composer-2.5-fast", "high")).toBeUndefined();
+    expect(recommendedGatewayModelRole("antigravity--gemini-pro-orchestrator-neon", "high")).toBeUndefined();
   });
 
   it("gives every name of a Claude model the same auto-compact window", () => {
@@ -384,7 +384,6 @@ function minimalRegistry() {
     roleThresholds: { lead: 50, overseer: 55 },
     providers: {
       codex: provider("Codex", "codex-model"),
-      xai: provider("Grok", "grok-4.6"),
       gemini: provider("Gemini", "gemini-4-hydrogen"),
       antigravity: { ...provider("Antigravity", "gemini-4-neon"), runtime: "antigravity" },
       anthropic: { name: "Anthropic", derivedFrom: "claude", families: ["sonnet"], defaultModel: "sonnet", source: "test fixture" },

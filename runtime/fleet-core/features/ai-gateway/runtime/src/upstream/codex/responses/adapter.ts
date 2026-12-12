@@ -370,7 +370,7 @@ export class CodexResponsesAdapter extends OpenAIResponsesAdapter {
     // 최대 2회 호출 예산. fetch-level UND_ERR_SOCKET retry가 이 예산을 소모하면
     // stream-level retry는 허용하지 않아 3번째 호출을 막는다.
     let retryAvailable = true;
-    // A replay refusal is its own fault with its own budget, as xAI's adapter keeps its two: the
+    // A replay refusal is its own fault with its own budget: the
     // socket budget covers a transport that failed, this one a blob the backend will not read.
     // Once dropped, the replay stays dropped for every later attempt of this turn.
     let activeRequest = request;
@@ -430,7 +430,7 @@ export class CodexResponsesAdapter extends OpenAIResponsesAdapter {
  * The backend's refusal of a replayed blob it cannot read — damaged, or not issued for this
  * account. It arrives as a 400 before any stream opens, `{"error":{"code":
  * "invalid_encrypted_content",…}}` (measured 2026-09-24, U4), so it is recognized by its code
- * rather than inferred from an empty stream as xAI's must be. Left unhandled, the blob stays in
+ * rather than inferred from an empty stream. Left unhandled, the blob stays in
  * the client's history and every later turn of the conversation fails the same way.
  */
 const CODEX_REFUSED_REPLAY_CODE = "invalid_encrypted_content";

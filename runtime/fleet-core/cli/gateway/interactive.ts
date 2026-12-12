@@ -11,7 +11,6 @@ import {
 import {
   AI_GATEWAY_OPT_IN_EFFORTS,
   canonicalEffortSelection,
-  DEFAULT_XAI_ENDPOINT_PREFERENCE,
   GATEWAY_PROVIDERS,
   GATEWAY_PROVIDER_NAMES,
   type AiGatewaySettingsStore,
@@ -207,18 +206,7 @@ async function editPolicy(deps: GatewayInteractiveDeps): Promise<void> {
   });
   if (isCancel(ceiling)) return;
   deps.store.writeCompactCeiling(resolveCompactCeilingChoice(ceiling, settings.compactCeiling));
-
-  const endpoint = await select<"direct" | "cli-proxy">({
-    message: "Which xAI endpoint does a subscription turn open on?",
-    options: [
-      { value: "cli-proxy", label: "CLI proxy", hint: "the Grok CLI's own pool (default)" },
-      { value: "direct", label: "Direct", hint: "shared standard-tier pool; can park or refuse at capacity" },
-    ],
-    initialValue: settings.xaiEndpoint ?? DEFAULT_XAI_ENDPOINT_PREFERENCE,
-  });
-  if (isCancel(endpoint)) return;
-  deps.store.writeXaiEndpoint(endpoint);
-  log.success(`Compact ${describeGatewayPolicy(deps.store.read())["compact-ceiling"]} · xAI ${endpoint}.`);
+  log.success(`Compact ${describeGatewayPolicy(deps.store.read())["compact-ceiling"]}.`);
 }
 
 async function editDiagnostics(deps: GatewayInteractiveDeps): Promise<void> {
@@ -258,7 +246,7 @@ async function summarizeProviders(deps: GatewayInteractiveDeps): Promise<string>
 
 function summarizePolicy(settings: AiGatewayStoredSettings): string {
   const policy = describeGatewayPolicy(settings);
-  return `compact ${policy["compact-ceiling"]} · xAI ${policy["xai-endpoint"]}`;
+  return `compact ${policy["compact-ceiling"]}`;
 }
 
 function summarizeDiagnostics(settings: AiGatewayStoredSettings): string {

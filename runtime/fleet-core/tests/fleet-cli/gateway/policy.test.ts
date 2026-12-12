@@ -34,37 +34,37 @@ afterEach(() => {
 
 describe("fleet gateway set", () => {
 
-  it("writes the xAI endpoint and refuses anything outside the pair", () => {
+  it("writes the compact ceiling and refuses unsupported values", () => {
     const store = createStore();
-    expect(applyGatewaySetting(store, "xai-endpoint", "direct")).toEqual({
+    expect(applyGatewaySetting(store, "compact-ceiling", "early")).toEqual({
       ok: true,
-      summary: "xai-endpoint = direct",
+      summary: "compact-ceiling = early",
     });
-    expect(store.read().xaiEndpoint).toBe("direct");
+    expect(store.read().compactCeiling).toBe("early");
 
-    const rejected = applyGatewaySetting(store, "xai-endpoint", "somewhere-else");
+    const rejected = applyGatewaySetting(store, "compact-ceiling", "somewhere-else");
     expect(rejected.ok).toBe(false);
-    expect(store.read().xaiEndpoint).toBe("direct");
+    expect(store.read().compactCeiling).toBe("early");
   });
 
   it("parses a provider order and rejects unknown or repeated providers", () => {
-    expect(parseProviderPriority("xai,codex")).toEqual(["xai", "codex"]);
-    expect(parseProviderPriority(" xai , codex ")).toEqual(["xai", "codex"]);
+    expect(parseProviderPriority("gemini,codex")).toEqual(["gemini", "codex"]);
+    expect(parseProviderPriority(" gemini , codex ")).toEqual(["gemini", "codex"]);
     expect(parseProviderPriority("none")).toEqual([]);
-    expect(parseProviderPriority("xai,xai")).toBe("invalid");
+    expect(parseProviderPriority("gemini,gemini")).toBe("invalid");
     expect(parseProviderPriority("bogus")).toBe("invalid");
     expect(parseProviderPriority("")).toBe("invalid");
   });
 });
 
 describe("interactive spend priority defaults", () => {
-  const ALL = ["codex", "xai", "gemini", "anthropic"] as const;
+  const ALL = ["codex", "gemini", "anthropic", "claude"] as const;
 
   it("walks the stored order while it lasts, then terminates", () => {
-    const stored = ["xai", "codex"] as const;
-    expect(nextPriorityDefault(stored, [], ALL)).toBe("xai");
-    expect(nextPriorityDefault(stored, ["xai"], ALL.filter((p) => p !== "xai"))).toBe("codex");
+    const stored = ["gemini", "codex"] as const;
+    expect(nextPriorityDefault(stored, [], ALL)).toBe("gemini");
+    expect(nextPriorityDefault(stored, ["gemini"], ALL.filter((p) => p !== "gemini"))).toBe("codex");
     // 저장된 둘을 다 지나면 기본은 Done이라, 부분 순위가 전체 랭킹으로 자라지 않는다.
-    expect(nextPriorityDefault(stored, ["xai", "codex"], ["gemini", "anthropic"])).toBe("");
+    expect(nextPriorityDefault(stored, ["gemini", "codex"], ["anthropic", "claude"])).toBe("");
   });
 });
