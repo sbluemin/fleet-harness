@@ -17,12 +17,40 @@ import {
 import {
   clampColumnSplitWidth,
   maxColumnSplitWidth,
+  readColumnSplitWidth,
 } from "../../../core/client/src/chrome/pane/column-split-width.js";
 import {
+  bindScreenStorageForTest,
+  createFakeDeviceStorage,
+} from "../../../core/client/src/runtime/fake-slots.js";
+import {
+  createScreenStorage,
+  OBJECTIVE_PANEL_FILTER_KEY,
+  OBJECTIVE_PANEL_OPEN_KEY,
+  OBJECTIVE_PANEL_SECTIONS_KEY,
+  OBJECTIVE_PANEL_WIDTH_KEY,
+} from "../../../core/client/src/runtime/screen-storage.js";
+import {
+  closeObjectivePanelDrawer,
+  isObjectivePanelDockedOpen,
   isObjectivePanelDrawerLayout,
+  isObjectivePanelVisible,
+  latchInitialObjectivePanelDockedOpen,
+  markObjectiveRead,
   OBJECTIVE_PANEL_MAX_WIDTH_PX,
   OBJECTIVE_PANEL_WIDTH_SPEC,
+  readObjectivePanelState,
+  readObjectivePanelUiState,
+  resetObjectivePanelStore,
   responsiveObjectivePanelDefaultWidth,
+  setExpandedObjective,
+  setObjectivePanelFilter,
+  setObjectivePanelFilterOpen,
+  setObjectivePanelOpen,
+  setObjectivePanelSearchQuery,
+  toggleObjectivePanel,
+  toggleObjectivePanelSearchSectionOverride,
+  toggleObjectivePanelSectionCollapsed,
 } from "../client/commodore-objective-panel-store.js";
 import {
   evaluateCriticallyDampedSpring,
@@ -804,5 +832,123 @@ describe("commodore objective panel visibility split (main chat vs objective pan
     // 850px(<900px) 또는 작업대로 스테이지가 좁아진 경우에만 드로어로 전환한다.
     expect(isObjectivePanelDrawerLayout(850, 570, 0)).toBe(true);
     expect(isObjectivePanelDrawerLayout(1_024, 544, 208)).toBe(true);
+  });
+
+  it("unifies objective panel UI state across commodores, persists device prefs safely, and isolates per-commodore content", () => {
+    // 1. 기존 너비 키만 저장돼 있고 새 키가 없거나 손상된 값이어도 예외 없이 기존 너비·기본값으로 복원된다.
+    const legacyBackend = createFakeDeviceStorage({
+      [OBJECTIVE_PANEL_WIDTH_KEY]: "444",
+      [OBJECTIVE_PANEL_OPEN_KEY]: "invalid",
+      [OBJECTIVE_PANEL_SECTIONS_KEY]: "{broken-json",
+      [OBJECTIVE_PANEL_FILTER_KEY]: JSON.stringify({ filter: "unknown", filterOpen: "yes" }),
+    });
+    const legacyStorage = createScreenStorage({ backend: legacyBackend, coalesceMs: 0 });
+    const releaseLegacy = bindScreenStorageForTest(legacyStorage);
+    try {
+      resetObjectivePanelStore();
+      expect(readColumnSplitWidth(legacyStorage.device, OBJECTIVE_PANEL_WIDTH_SPEC)).toBe(444);
+      expect(readObjectivePanelUiState()).toMatchObject({
+        dockedOpen: null,
+        sessionDockedFallback: null,
+        drawerOpen: false,
+        sectionCollapsed: { "not-started": false, completed: true },
+        filter: "all",
+        filterOpen: false,
+        searchQuery: "",
+        searchSectionOverrides: {},
+      });
+
+      // 2. 최초 미설정 상태에서 1회 래치된 도킹 상태가 사령관 전환 시 흔들리지 않고,
+      //    { persist: false } 자동 열림은 storage.device를 오염시키지 않으며 사용자 명시 설정을 덮어쓰지 않는다.
+      latchInitialObjectivePanelDockedOpen(true);
+      expect(isObjectivePanelDockedOpen("c1", true)).toBe(true);
+      expect(isObjectivePanelDockedOpen("c2", false)).toBe(true);
+      expect(legacyStorage.device.get(OBJECTIVE_PANEL_OPEN_KEY)).toBe("invalid");
+
+      resetObjectivePanelStore();
+      setObjectivePanelOpen("c1", true, false, { persist: false });
+      expect(isObjectivePanelDockedOpen("c1", false)).toBe(true);
+      expect(isObjectivePanelDockedOpen("c2", false)).toBe(true);
+      expect(readObjectivePanelUiState().dockedOpen).toBeNull();
+      expect(legacyStorage.device.get(OBJECTIVE_PANEL_OPEN_KEY)).toBe("invalid");
+
+      // 사용자 명시 닫기 -> 모든 사령관에 통일·영속화되며, 이후 { persist: false } 자동 열림이 덮어쓰지 못한다.
+      setObjectivePanelOpen("c1", false, false);
+      expect(isObjectivePanelDockedOpen("c1", true)).toBe(false);
+      expect(isObjectivePanelDockedOpen("c2", true)).toBe(false);
+      expect(legacyStorage.device.get(OBJECTIVE_PANEL_OPEN_KEY)).toBe("0");
+
+      setObjectivePanelOpen("c2", true, false, { persist: false });
+      expect(isObjectivePanelDockedOpen("c1", true)).toBe(false);
+      expect(isObjectivePanelDockedOpen("c2", true)).toBe(false);
+      expect(legacyStorage.device.get(OBJECTIVE_PANEL_OPEN_KEY)).toBe("0");
+
+      // 사용자 토글 열기 + 섹션 접힘 + 필터/필터 바 통일 및 영속화
+      toggleObjectivePanel("c2", false, false);
+      toggleObjectivePanelSectionCollapsed("not-started");
+      toggleObjectivePanelSectionCollapsed("completed");
+      setObjectivePanelFilter("waiting");
+      setObjectivePanelFilterOpen(true);
+
+      expect(isObjectivePanelDockedOpen("c1", false)).toBe(true);
+      expect(legacyStorage.device.get(OBJECTIVE_PANEL_OPEN_KEY)).toBe("1");
+      expect(JSON.parse(legacyStorage.device.get(OBJECTIVE_PANEL_SECTIONS_KEY) ?? "{}")).toEqual({
+        "not-started": true,
+        completed: false,
+      });
+      expect(JSON.parse(legacyStorage.device.get(OBJECTIVE_PANEL_FILTER_KEY) ?? "{}")).toEqual({
+        filter: "waiting",
+        filterOpen: true,
+      });
+
+      // 3. 검색어·검색 중 임시 섹션 오버라이드는 비영속으로 공유되며 기본 접힘을 덮어쓰지 않는다.
+      setObjectivePanelSearchQuery("모션");
+      toggleObjectivePanelSearchSectionOverride("completed");
+      expect(readObjectivePanelUiState().searchQuery).toBe("모션");
+      expect(readObjectivePanelUiState().searchSectionOverrides).toEqual({ completed: true });
+      expect(readObjectivePanelUiState().sectionCollapsed).toEqual({ "not-started": true, completed: false });
+      setObjectivePanelSearchQuery("");
+      expect(readObjectivePanelUiState().searchSectionOverrides).toEqual({});
+
+      // 4. 좁은 폭 드로어 열림은 사령관 전환 시 유지되지만 도킹 dockedOpen과 완전히 독립된다.
+      expect(isObjectivePanelVisible("c1", false, true)).toBe(false);
+      setObjectivePanelOpen("c1", true, true);
+      expect(isObjectivePanelVisible("c1", false, true)).toBe(true);
+      expect(isObjectivePanelVisible("c2", false, true)).toBe(true);
+      closeObjectivePanelDrawer("c2");
+      expect(isObjectivePanelVisible("c1", false, true)).toBe(false);
+      expect(isObjectivePanelDockedOpen("c1", false)).toBe(true);
+      expect(legacyStorage.device.get(OBJECTIVE_PANEL_OPEN_KEY)).toBe("1");
+
+      // 5. 사령관·목표별 내용 상태(expandedObjectiveId, readWatermarks)는 분리 유지된다.
+      setExpandedObjective("c1", "obj-a");
+      setExpandedObjective("c2", "obj-b");
+      markObjectiveRead("c1", "obj-a", 12_000);
+      markObjectiveRead("c2", "obj-b", 34_000);
+      expect(readObjectivePanelState("c1").expandedObjectiveId).toBe("obj-a");
+      expect(readObjectivePanelState("c2").expandedObjectiveId).toBe("obj-b");
+      expect(readObjectivePanelState("c1").readWatermarks.get("obj-a")).toBe(12_000);
+      expect(readObjectivePanelState("c1").readWatermarks.get("obj-b")).toBeUndefined();
+      expect(readObjectivePanelState("c2").readWatermarks.get("obj-b")).toBe(34_000);
+
+      // 6. 재수화(새로고침 시뮬레이션): 영속 UI 상태는 복원되고 검색어·드로어·개별 펼침은 초기화된다.
+      setObjectivePanelSearchQuery("남은검색어");
+      setObjectivePanelOpen("c1", true, true);
+      resetObjectivePanelStore();
+      expect(readObjectivePanelUiState()).toMatchObject({
+        dockedOpen: true,
+        drawerOpen: false,
+        sectionCollapsed: { "not-started": true, completed: false },
+        filter: "waiting",
+        filterOpen: true,
+        searchQuery: "",
+        searchSectionOverrides: {},
+      });
+      expect(readObjectivePanelState("c1").expandedObjectiveId).toBeNull();
+    } finally {
+      releaseLegacy();
+      legacyStorage.dispose();
+      resetObjectivePanelStore();
+    }
   });
 });

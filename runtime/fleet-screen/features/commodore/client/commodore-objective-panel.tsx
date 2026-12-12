@@ -39,6 +39,7 @@ import {
   closeObjectivePanelDrawer,
   hasActiveCommanderSession,
   isObjectivePanelVisible,
+  latchInitialObjectivePanelDockedOpen,
   markObjectiveRead,
   OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
   OBJECTIVE_PANEL_DRAWER_PX,
@@ -50,9 +51,17 @@ import {
   OBJECTIVE_PANEL_WIDTH_SPEC,
   responsiveObjectivePanelDefaultWidth,
   setExpandedObjective,
+  setObjectivePanelFilter,
   setObjectivePanelOpen,
+  setObjectivePanelSearchQuery,
+  toggleObjectivePanelFilterOpen,
+  toggleObjectivePanelSearchSectionOverride,
+  toggleObjectivePanelSectionCollapsed,
   useObjectivePanelDrawerMode,
   useObjectivePanelState,
+  useObjectivePanelUiState,
+  type ObjectivePanelFilter,
+  type ObjectivePanelSectionKey,
 } from "./commodore-objective-panel-store.js";
 import {
   hasObjectiveUnread,
@@ -66,9 +75,8 @@ import { getT } from "./i18n/index.js";
 import { useCommodoreOpenUIPort } from "./openui-ports.js";
 import "./commodore-objective-panel.css";
 
-type PanelFilter = "all" | "active" | "waiting";
-type PanelSectionKey = "not-started" | "completed";
-type SectionCollapsedMap = Readonly<Partial<Record<PanelSectionKey, boolean>>>;
+type PanelFilter = ObjectivePanelFilter;
+type PanelSectionKey = ObjectivePanelSectionKey;
 
 export {
   OBJECTIVE_PANEL_DOCK_MIN_STAGE_PX,
@@ -244,26 +252,19 @@ export function CommodoreObjectivePanel({
   const name = useCommodoreName(commodoreId, t);
   const accent = useAvatarAccent(commodoreAvatarKey(commodoreId));
   const panelState = useObjectivePanelState(commodoreId);
+  const panelUi = useObjectivePanelUiState();
+  const { searchQuery: query, filter, filterOpen, sectionCollapsed, searchSectionOverrides } = panelUi;
   const { sorted } = useCommanderRows(commodoreId, null);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const references = useCommodoreReferenceHost(t, commodoreId);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<PanelFilter>("all");
-  const [filterOpen, setFilterOpen] = useState(false);
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [sendError, setSendError] = useState<Readonly<Record<string, string>>>({});
-  const [collapsedByCommodore, setCollapsedByCommodore] = useState<Readonly<Record<string, SectionCollapsedMap>>>({});
-  const [searchSectionOverrides, setSearchSectionOverrides] = useState<SectionCollapsedMap>({});
   const sectionIdBase = useId();
 
   useEffect(() => {
-    setQuery("");
-    setFilter("all");
-    setFilterOpen(false);
     setSendError({});
-    setSearchSectionOverrides({});
   }, [commodoreId]);
 
   const allGoals = useMemo(
@@ -275,6 +276,11 @@ export function CommodoreObjectivePanel({
     [allGoals],
   );
   const hasActiveSession = hasActiveCommanderSession(allGoals);
+  useEffect(() => {
+    if (board.loaded) {
+      latchInitialObjectivePanelDockedOpen(hasActiveSession);
+    }
+  }, [board.loaded, hasActiveSession]);
   const visible = desktop && isObjectivePanelVisible(commodoreId, hasActiveSession, isDrawerViewport);
   const responsiveDefaultWidth = responsiveObjectivePanelDefaultWidth(dockStageWidth);
   const widthSpec = useMemo(
@@ -648,13 +654,12 @@ export function CommodoreObjectivePanel({
   const visibleCompleted = useMemo(() => completed.filter(matchesFilter), [completed, matchesFilter]);
   const visibleCount = visibleActive.length + visibleFresh.length + visibleCompleted.length;
 
-  const userCollapsed = collapsedByCommodore[commodoreId];
   const notStartedOpen = searchActive
     ? !(searchSectionOverrides["not-started"] ?? false)
-    : !(userCollapsed?.["not-started"] ?? false);
+    : !sectionCollapsed["not-started"];
   const completedOpen = searchActive
     ? !(searchSectionOverrides.completed ?? false)
-    : !(userCollapsed?.completed ?? true);
+    : !sectionCollapsed.completed;
   const isSectionOpen = (section: PanelSectionKey): boolean => (
     section === "not-started" ? notStartedOpen : completedOpen
   );
@@ -687,22 +692,10 @@ export function CommodoreObjectivePanel({
       }
     }
     if (searchActive) {
-      setSearchSectionOverrides((prev) => ({
-        ...prev,
-        [section]: !(prev[section] ?? false),
-      }));
+      toggleObjectivePanelSearchSectionOverride(section);
       return;
     }
-    setCollapsedByCommodore((prev) => {
-      const current = prev[commodoreId];
-      return {
-        ...prev,
-        [commodoreId]: {
-          ...current,
-          [section]: !(current?.[section] ?? (section === "completed")),
-        },
-      };
-    });
+    toggleObjectivePanelSectionCollapsed(section);
   }, [commodoreId, searchActive, notStartedOpen, completedOpen, expandedId, fresh, completed]);
 
   const handleOpenObjective = useCallback((objectiveId: string) => {
@@ -963,8 +956,7 @@ export function CommodoreObjectivePanel({
                 className="commodore-objective-panel-search-input"
                 value={query}
                 onChange={(event) => {
-                  setQuery(event.target.value);
-                  setSearchSectionOverrides({});
+                  setObjectivePanelSearchQuery(event.target.value);
                 }}
                 placeholder={t("commodore.panel.searchPlaceholder")}
                 aria-label={t("commodore.panel.searchPlaceholder")}
@@ -976,7 +968,7 @@ export function CommodoreObjectivePanel({
                 aria-label={t("commodore.panel.filterAria")}
                 aria-pressed={filterOpen || filter !== "all"}
                 title={t("commodore.panel.filterAria")}
-                onClick={() => setFilterOpen((current) => !current)}
+                onClick={() => toggleObjectivePanelFilterOpen()}
               >
                 <FilterGlyph />
                 {filter !== "all" ? <span className="commodore-objective-panel-filter-dot" aria-hidden="true" /> : null}
@@ -1002,7 +994,7 @@ export function CommodoreObjectivePanel({
                   type="button"
                   className={`commodore-objective-panel-filter-chip${filter === option ? " is-active" : ""}`}
                   aria-pressed={filter === option}
-                  onClick={() => setFilter(option)}
+                  onClick={() => setObjectivePanelFilter(option)}
                 >
                   {filterLabel(option)}
                 </button>
@@ -1015,7 +1007,7 @@ export function CommodoreObjectivePanel({
                 className="commodore-objective-panel-active-filter-chip"
                 data-active-filter-chip={filter}
                 aria-label={`${filterLabel(filter)} · ${t("commodore.panel.clearFilter")}`}
-                onClick={() => setFilter("all")}
+                onClick={() => setObjectivePanelFilter("all")}
               >
                 <span>{t("commodore.panel.activeFilterSummary", { filter: filterLabel(filter), shown: visibleCount, total: totalCount })}</span>
                 <span className="commodore-objective-panel-active-filter-x" aria-hidden="true"><CloseGlyph /></span>
@@ -1033,7 +1025,7 @@ export function CommodoreObjectivePanel({
               {visibleActive.map(renderObjectiveItem)}
               {visibleFresh.length > 0 ? (
                 <ObjectiveStatusSection
-                  key={`${commodoreId}:not-started`}
+                  key="not-started"
                   section="not-started"
                   idBase={sectionIdBase}
                   label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
@@ -1045,7 +1037,7 @@ export function CommodoreObjectivePanel({
               ) : null}
               {visibleCompleted.length > 0 ? (
                 <ObjectiveStatusSection
-                  key={`${commodoreId}:completed`}
+                  key="completed"
                   section="completed"
                   idBase={sectionIdBase}
                   label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
