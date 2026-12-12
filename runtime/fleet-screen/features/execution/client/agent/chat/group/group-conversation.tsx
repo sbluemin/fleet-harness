@@ -56,6 +56,7 @@ import {
 } from "./group-conversation-virtual.js";
 import { RelayConversation, RelayLine, deliveryFailure, useRelayConversation, type RelayOpener } from "./group-relay.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
+import { WorkingCapsule, type WorkingGlyph } from "./working-capsule.js";
 import { ConversationCommodoreContext, ConversationSpeakerSection, LedgerTargetContext, LiveSpeakerMark, SpeakerMark, SpeakerName, commodoreDisplayName, speakerKey, speakerNameStyle, speakerTone, useCommodoreSpeakerKey } from "./speaker-mark.js";
 import "@fleet-console/markdown/styles.css";
 import "../chat.css";
@@ -103,6 +104,7 @@ export interface GroupConversationProps {
   readonly composer?: React.ReactNode;
   /** 쓰기 가능한 사령관·그룹 대화에서만 진행 줄을 입력창 위 한 줄로 세운다. */
   readonly inlineWorking?: boolean;
+  readonly workingCapsule?: AgentConversationProps["workingCapsule"];
   /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
   readonly composerTopEntries?: boolean;
   /** 입력창 위 줄 왼쪽 끝에 세울 표면 소유 내용(사령관 설정 칩). 있으면 진행 줄이 그 줄 가운데로 간다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
@@ -174,7 +176,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -1093,7 +1095,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     .filter((name): name is string => typeof name === "string");
   const renderedComposer = composer;
   const inlineWorking = Boolean(renderComposerWithWorking || (inlineWorkingRow && renderedComposer));
-  const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} commodoreActivity={commodoreActivity} />;
+  const workingLine = <GroupWorkingLine working={snapshot.working} participants={snapshot.participants} language={language} onOpenLedger={onOpenLedger} computerActor={computerActor} inline={inlineWorking} workingCapsule={workingCapsule} commodoreActivity={commodoreActivity} />;
   // 데스크톱 입력창 위 줄이 서는 대화면 결정 줄과 펼친 내용이 그 줄 가운데 칸에 함께 선다. 위 줄은 결정 전후로 같은 자리에 남아
   // 설정 칩·쿼터 링이 다시 그려지지 않는다. 폰은 이 줄에 설정·요약이 없어 지금처럼 결정 줄이 독의 한 줄이다.
   // 그동안 대화 칸은 `data-decision-row`를 단다 — 기록이 독 뒤로 흐르지 않고 독 윗선에서 끝나며, 위로 읽어도 결정 묶음은 선다(group-chat.css).
@@ -2236,7 +2238,7 @@ const WORKING_NAME_SLOT = "\u0000";
  * 계열이고, Objective 참여자는 그 세션의 계열을, 사령관은 대화가 넘긴 `commodoreActivity`를 읽는다. 아무의 계열도 모르면 예전
  * 낱말(「작업하는 중」) 그대로다.
  */
-export function GroupWorkingLine({ working, participants, language, onOpenLedger, computerActor = null, inline = false, commodoreActivity = null }: {
+export function GroupWorkingLine({ working, participants, language, onOpenLedger, computerActor = null, inline = false, workingCapsule, commodoreActivity = null }: {
   readonly working: readonly ConversationSpeaker[];
   readonly participants: readonly ConversationParticipant[];
   readonly language: ConsoleLocale | undefined;
@@ -2245,6 +2247,7 @@ export function GroupWorkingLine({ working, participants, language, onOpenLedger
   readonly computerActor?: string | null;
   /** 같은 줄에서는 빈 높이를 예약하지 않고, 좁아져 이름이 접혀도 표식으로 원장을 열 수 있다. */
   readonly inline?: boolean;
+  readonly workingCapsule?: AgentConversationProps["workingCapsule"];
   /** 일하는 사령관이 지금 하는 일의 계열(`run.step`). Objective 참여자의 계열은 여기서 세션으로 읽는다. */
   readonly commodoreActivity?: MongleActivity | null;
 }) {
@@ -2252,11 +2255,36 @@ export function GroupWorkingLine({ working, participants, language, onOpenLedger
   const ledgerOf = React.useContext(LedgerTargetContext);
   const objectiveActivities = useObjectiveMongleActivities(working.map((speaker) => (speaker.kind !== "commodore" && speaker.kind !== "human" ? speaker.objectiveId : null)));
   if (working.length === 0) return inline ? null : <div className="group-chat-working is-empty" aria-hidden="true" />;
-  const activities = working.map((speaker, index) => (speaker.kind === "commodore" ? commodoreActivity : objectiveActivities[index] ?? null));
   const coreT = getCoreT(language ?? "en");
-  const phrases = activities.some(Boolean) ? activities.map((activity) => conversationActivityPhrase(coreT, activity)) : null;
   const targets = working.map((speaker) => (onOpenLedger ? ledgerOf(speaker, participants) : null));
   const openLabel = (speaker: ConversationSpeaker) => t("group.speaker.openLedger", { name: speaker.name });
+  if (inline && workingCapsule) {
+    // TF가 보내는 것은 발언 예고가 아니라 판단 중인 성원 집합이다. 세 명부터 모양만 합치고 이름은 모두 읽는다.
+    const taskforce = workingCapsule === "taskforce";
+    const speaker = working[0]!;
+    const step = commodoreActivity === "background" ? null : commodoreActivity;
+    const glyph: WorkingGlyph = taskforce
+      ? working.length === 1 ? "one" : working.length === 2 ? "two" : "three"
+      : step ?? "work";
+    const label = taskforce
+      ? t("group.working.judging", { names: working.map((member) => member.name).join(" · ") })
+      : step ? t("group.working.activity", { name: speaker.name, activity: conversationActivityPhrase(coreT, step) })
+        : t("group.working.one", { name: speaker.name });
+    const target = taskforce ? null : targets[0];
+    const capsule = <WorkingCapsule glyph={glyph} />;
+    return (
+      <div className="group-chat-working is-inline is-capsule" role="status" aria-atomic="true">
+        <span className="agent-chat-sr-only">{label}</span>
+        {target && onOpenLedger ? (
+          <button type="button" className="group-chat-working-hit is-mark" data-ledger-speaker={speaker.kind} aria-label={openLabel(speaker)} onClick={() => onOpenLedger(target)}>
+            {capsule}
+          </button>
+        ) : capsule}
+      </div>
+    );
+  }
+  const activities = working.map((speaker, index) => (speaker.kind === "commodore" ? commodoreActivity : objectiveActivities[index] ?? null));
+  const phrases = activities.some(Boolean) ? activities.map((activity) => conversationActivityPhrase(coreT, activity)) : null;
   // 별도 줄의 표식은 마우스·터치용 복제다. 통합 줄은 이름이 0폭까지 접힐 수 있어 표식에도 원장 이름과 탭 정지를 둔다.
   const marks = working.map((speaker, index) => {
     const target = targets[index];

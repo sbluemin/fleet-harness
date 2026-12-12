@@ -898,6 +898,12 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 .group-composer-top.is-unified:has(.group-composer-suggest-note) .group-composer-suggest-hint { flex-shrink: 1000000000000; }
 .group-chat-working.is-inline { --group-working-marks: 32px; flex: 0 1000000 auto; min-width: calc(var(--group-working-marks) + 2 * var(--space-2)); padding-inline: 0; }
 .group-chat-working.is-inline .group-chat-working-tool { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 캡슐의 바탕까지 캔버스가 그린다. 좁은 가운데 칸에서는 양끝의 설정과 요약을 밀지 않는다. */
+.group-chat-working.is-inline.is-capsule { flex: 0 1 81px; min-width: 0; padding: 0; }
+.group-chat-working.is-capsule .group-chat-working-hit { min-width: 0; border-radius: var(--radius-pill); }
+.group-chat-working-canvas { display: block; width: 81px; height: 36px; max-width: 100%; object-fit: contain; }
+:root[data-view-mode="mobile"] .group-chat-working.is-inline.is-capsule { flex-basis: 90px; }
+:root[data-view-mode="mobile"] .group-chat-working-canvas { width: 90px; height: 40px; }
 /* 요약은 진행 줄 오른쪽 끝에 붙는다. 진행 줄은 왼쪽에서 시작한다. */
 .conversation-composer-top.is-unified > .conversation-composer-top-content { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow-x: auto; }
 /* 마지막 수단인 요약 스크롤도 같은 36px 안에서만 움직인다. OS 스크롤바가 줄 높이를 늘리지 않는다. */
@@ -1454,13 +1460,13 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-ledger > .group-ledger-operators { position: relative; z-index: 2; margin-top: var(--group-ledger-inset); }
 :root[data-view-mode="mobile"] .group-ledger-operators > span { min-width: 0; }
 :root[data-view-mode="mobile"] .group-ledger:has(> .group-ledger-operators) > .group-ledger-body { position: relative; --m-chrome-top: 0px; }
-:root[data-view-mode="mobile"] .group-chat-working { min-height: 36px; padding: 4px 16px; }
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
-:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-working:where(:not(.is-capsule)) { min-height: 36px; padding: 4px 16px; }
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) { width: fit-content; max-width: calc(100% - 32px); margin: 0 16px 4px; padding: 6px 14px 6px 10px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--m-surface) 88%, var(--m-bg)); }
+:root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-working:not(.is-empty, .is-capsule) { background: color-mix(in srgb, var(--m-text) 8%, var(--m-bg)); }
 :root[data-view-mode="mobile"] .group-chat-working.is-inline:not(.is-empty) { margin: 0; }
 /* 알약 안 자식은 바탕색만 지운다 — `background` 단축 속성은 진행 낱말(.agent-chat-live-text)의 물결 그림과 글자 클립까지 되돌려
    `color: transparent` 글자가 통째로 사라진다. */
-:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty) > * { border-radius: 0; background-color: transparent; }
+:root[data-view-mode="mobile"] .group-chat-working:not(.is-empty, .is-capsule) > * { border-radius: 0; background-color: transparent; }
 :root[data-view-mode="mobile"] .group-chat-log::-webkit-scrollbar { display: none; }
 :root[data-view-mode="mobile"] .group-chat-agent { grid-template-columns: 28px minmax(0, 1fr); gap: 8px; max-width: none; }
 :root[data-view-mode="mobile"] .group-chat-agent.is-continued { margin-top: -6px; }
