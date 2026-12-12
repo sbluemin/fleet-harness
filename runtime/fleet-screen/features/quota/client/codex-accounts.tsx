@@ -23,8 +23,9 @@ export function accountLabels(row: Row, t: T, rows: readonly Row[]) {
 export function CurrentAccount({ accounts, t }: { accounts: CodexAccountsDto; t: T }) {
   const selected = accounts.rows.find((row) => row.id === accounts.selectedId);
   if (!selected) return accounts.rows.length ? <span className="quota-account-current">{t("quota.accounts.none")}</span> : null;
+  const name = accountLabels(selected, t, accounts.rows).name;
   return <span className="quota-account-current">
-    <bdi>{accountLabels(selected, t, accounts.rows).name}</bdi>
+    <bdi title={name}>{name}</bdi>
     <small>✓ {t("quota.accounts.using")}</small>
   </span>;
 }
@@ -84,16 +85,16 @@ function ChoiceTip({ anchor, text, id }: { anchor: HTMLButtonElement; text: stri
   return <PopupPortal open mode="passive"><span ref={ref} id={id} role="tooltip" className="quota-account-tip">{text}</span></PopupPortal>;
 }
 
-function UsagePreview({ row, t }: { readonly row: Row; readonly t: T }) {
-  return <div className="quota-account-preview">{(["session", "weekly"] as const).map((id) => {
+function UsagePreview({ row, t, compact = false }: { readonly row: Row; readonly t: T; readonly compact?: boolean }) {
+  return <span className="quota-account-preview">{(["session", "weekly"] as const).map((id) => {
     const value = row.quota.windows?.find((w) => w.id === id && !w.scope)?.usedPercent;
     const pct = value === undefined ? undefined : clampPercent(value);
     return <span key={id} data-severity={pct === undefined ? undefined : localPercentSeverity(pct)}>
-      {t(id === "session" ? "quota.meter.session" : "quota.meter.weekly")}
-      <b>{pct === undefined ? "–" : `${Math.round(pct)}%`}</b>
-      <span className="quota-account-track" aria-hidden="true">{pct !== undefined && <span style={{ width: `${pct}%` }} />}</span>
+      {t(id === "session" ? (compact ? "quota.meter.sessionShort" : "quota.meter.session") : "quota.meter.weekly")}
+      <b>{pct === undefined ? "–" : compact ? t("quota.meter.usage", { pct: Math.round(pct) }) : `${Math.round(pct)}%`}</b>
+      {!compact && <span className="quota-account-track" aria-hidden="true">{pct !== undefined && <span style={{ width: `${pct}%` }} />}</span>}
     </span>;
-  })}</div>;
+  })}</span>;
 }
 
 interface Props {
@@ -167,7 +168,8 @@ export function CodexAccounts({ accounts, api, t, signingIn, meters, spotlightAc
         const showTip = selectable && tip?.id === row.id;
         return <div key={row.id} className="quota-account" data-spotlight={spotlightAccount === row.id || undefined}>
           <div className="quota-account-row">
-            <AccountIdentity label={label} detail={detail} primary={row.primary} />
+            {meters ? <bdi className="quota-account-summary" title={name}>{identity}</bdi>
+              : <AccountIdentity label={label} detail={detail} primary={row.primary} />}
             {!meters && <UsagePreview row={row} t={t} />}
             {!meters && <div className="quota-account-actions">
               {row.primary && findLocal}
@@ -189,8 +191,15 @@ export function CodexAccounts({ accounts, api, t, signingIn, meters, spotlightAc
             </button>
           </div>
           {showTip && <ChoiceTip id={tipId} anchor={tip.anchor} text={t("quota.accounts.scope")} />}
+          {meters && (row.quota.status === "ok" || row.quota.status === "stale") && (
+            selected ? <UsagePreview row={row} t={t} compact /> : (
+              <details className="quota-account-details">
+                <summary title={t("quota.accounts.details")}><UsagePreview row={row} t={t} compact /></summary>
+                {meters(row)}
+              </details>
+            )
+          )}
           {status && <p className="quota-account-notice">{status}</p>}
-          {meters?.(row)}
           {!meters && confirm?.id === row.id && confirm.revision === accounts.revision && <div className="quota-account-confirm">
             <span>{t("quota.accounts.confirm", { name })} {selected && t("quota.accounts.unselect")}</span>
             <button type="button" className="quota-account-link" onClick={() => setConfirm(null)}>{t("quota.login.cancel")}</button>

@@ -17,7 +17,7 @@ import { createScreenStorage } from "../core/client/src/runtime/screen-storage.j
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { installCommodoreState, readCommodoreCliStatus } from "../features/commodore/client/commodore-state.js";
 import {
-  beginClaudeLogin, cancelLogin, disposeLogins, getLoginStates, openExternal, submitLoginCode,
+  cancelLogin, disposeLogins, getLoginStates, openExternal, startLogin, submitLoginCode,
 } from "../features/quota/client/provider-login.js";
 
 /**
@@ -104,11 +104,10 @@ describe("claude auth page fixture with the real Console client", () => {
     installOnPage(fixture);
     installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
     expect(await readCommodoreCliStatus("c-1")).toBe("missing");
-    await beginClaudeLogin(client());
+    await startLogin(client(), "claude");
     expect(loginState()).toMatchObject({ phase: "failed", reason: "failed" });
     expect(fixture.hits.map((hit) => `${hit.method} ${hit.path} ${hit.outcome} ${hit.status}`)).toEqual([
       "POST /api/v1/commodore/cli-status synthetic 200",
-      "POST /api/v1/quota/connect synthetic 200",
       "POST /api/v1/quota/claude/start synthetic 502",
     ]);
     expect(sentinel).not.toHaveBeenCalled();
@@ -120,7 +119,7 @@ describe("claude auth page fixture with the real Console client", () => {
     installOnPage(fixture);
     installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
     expect(await readCommodoreCliStatus("c-1")).toBe("signedout");
-    await beginClaudeLogin(client());
+    await startLogin(client(), "claude");
     const pending = loginState();
     expect(pending).toMatchObject({ phase: "pending", url: mod.FIXTURE_LOGIN_URL, userCode: "", codeInUrl: false });
     expect(new URL(mod.FIXTURE_LOGIN_URL).hostname.endsWith(".invalid")).toBe(true);
@@ -144,11 +143,13 @@ describe("claude auth page fixture with the real Console client", () => {
     installOnPage(fixture);
     installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
     expect(await readCommodoreCliStatus("c-1")).toBe("signedout");
-    await beginClaudeLogin(client());
+    await startLogin(client(), "claude");
     expect(loginState().phase).toBe("pending");
     expect(await submitLoginCode(client(), "claude", mod.FIXTURE_CODE)).toBe("accepted");
     await expect.poll(() => loginState().phase, { timeout: 8000 }).toBe("signed_in");
     expect(await readCommodoreCliStatus("c-1")).toBe("ready");
+    // CLI에 로그인하는 것만으로는 사용량 수집에 동의하지 않는다.
+    expect(fixture.hits.some((hit) => hit.path === "/api/v1/quota/connect")).toBe(false);
     expect(sentinel).not.toHaveBeenCalled();
     // 코드·본문·쿼리는 어디에도 남지 않는다.
     expect(JSON.stringify(fixture.hits)).not.toContain(mod.FIXTURE_CODE);
@@ -160,7 +161,7 @@ describe("claude auth page fixture with the real Console client", () => {
     const fixture = make("fail");
     installOnPage(fixture);
     installCommodoreState({ api: client(), consoleEvents: { subscribe: () => () => undefined }, experiments: { read: () => null, subscribe: () => () => undefined } } as never);
-    await beginClaudeLogin(client());
+    await startLogin(client(), "claude");
     expect(await submitLoginCode(client(), "claude", mod.FIXTURE_CODE)).toBe("accepted");
     await expect.poll(() => loginState().phase, { timeout: 8000 }).toBe("failed");
     expect(await readCommodoreCliStatus("c-1")).toBe("signedout");

@@ -21,17 +21,17 @@ export function isGatewayQuotaProviderId(value: unknown): value is GatewayQuotaP
 /**
  * Console이 로그인 카드를 세우는 공급자 — 키가 없거나 만료되면 한도 대신 로그인 카드가 선다.
  * 플러그인 경로와 Gateway 마운트(`ai-gateway/oauth/<id>`)의 조각이기도 하다.
- * Claude는 Console이 아니라 CLI(`claude auth login`)가 로그인을 소유한다. 같은 카드를 쓰되 로그아웃은 없고
- * (터미널 로그인까지 끊기므로) 코드 붙여넣기 경로가 있다.
+ * Claude와 Antigravity는 공식 CLI가 로그인을 소유한다. 로그아웃은 해당 CLI에도 적용된다.
  */
-export const LOGIN_PROVIDERS = ["claude", "codex"] as const satisfies readonly ProviderId[];
+export const LOGIN_PROVIDERS = ["claude", "codex", "antigravity"] as const satisfies readonly ProviderId[];
 export type LoginProvider = (typeof LOGIN_PROVIDERS)[number];
 
-/** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Claude만 `paste`가 있고 `logout`이 없다. */
-export type LoginAction = "start" | "status" | "cancel" | "logout" | "paste" | "select" | "discover-local";
+/** 로그인 라우트의 동작. 공급자마다 가진 것이 다르다 — Claude만 코드를 붙여 넣는다. */
+export type LoginAction = "auth" | "start" | "status" | "cancel" | "logout" | "paste" | "select" | "discover-local";
 
 export function loginActionsOf(provider: LoginProvider): readonly LoginAction[] {
-  return provider === "claude" ? ["start", "status", "cancel", "paste"] : ["start", "status", "cancel", "logout", "select", "discover-local"];
+  if (provider === "codex") return ["start", "status", "cancel", "logout", "select", "discover-local"];
+  return ["auth", "start", "status", "cancel", "logout", ...(provider === "claude" ? ["paste" as const] : [])];
 }
 
 export function isLoginProvider(value: unknown): value is LoginProvider {

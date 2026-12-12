@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
@@ -8,6 +8,7 @@ import { useT as useConsoleT } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
 import { modelCoordinateDisplay, prettyModelId, type ModelCoordinateValue } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import { launchProviderFromGroupId, launchProviderFromModelId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
 import { findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { resolveRowEffort } from "../../execution/client/composer-primitives/effort-track.js";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
@@ -29,7 +30,6 @@ import { effortWord, qualifying, RankMark, roleGuide, RowIntelligence, rowLadder
 import { setCommodoreCommander, setCommodoreCoordinates, useCommodoreName, useCommodoreRoster, type useCommodore } from "./commodore-state.js";
 import { CommodoreTheaters } from "./commodore-theater-tab.js";
 import { useCommodoreList } from "./commodore-list.js";
-import { Select } from "../../settings/client/mobile-host.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 
 /**
@@ -56,8 +56,6 @@ const REQUEST_TTL_MS = 10_000;
 const OPEN_EASE = "cubic-bezier(0.16, 1, 0.3, 1)";
 const CLOSE_EASE = "cubic-bezier(0.4, 0.14, 0.2, 1)";
 const MOTION_MS = { open: 340, openFade: 180, openContent: 360, section: 420, sectionContent: 360, content: 360, close: 200 } as const;
-/** 팝오버를 열거나 칸을 바꿀 때 추천 행 이름 위로 금빛이 한 번 훑는 시간(행마다 45ms씩 늦게 시작한다). */
-const RECOMMEND_SHEEN_MS = 1400;
 type HeightChange = "section" | "content";
 
 interface SettingsPopoverPlacement {
@@ -304,7 +302,6 @@ export function CommodoreComposerSettings({ t, commodoreId, view, disabled = fal
     if (closingRef.current) return;
     const panel = panelRef.current;
     if (!panel) return;
-    if (change === "open" || change === "section") sweepRecommended(panel);
     if (rail) return;
     if (change === "open") {
       m.natural = panel.getBoundingClientRect().height;
@@ -720,16 +717,6 @@ function RailChipTip({ anchor, title, detail }: { readonly anchor: HTMLElement |
   );
 }
 
-/** 팝오버를 열거나 칸을 바꿀 때 추천 행 이름 위로 금빛을 한 번 훑는다 — 움직임 줄이기에서는 정적인 금빛만 남는다. */
-function sweepRecommended(panel: HTMLElement) {
-  if (prefersReducedMotion()) return;
-  panel.classList.remove("is-sweeping");
-  void panel.offsetWidth;
-  panel.classList.add("is-sweeping");
-  const owner = getOwnerWindow(panel) ?? window;
-  owner.setTimeout(() => panel.classList.remove("is-sweeping"), RECOMMEND_SHEEN_MS);
-}
-
 /** 열린 창 안에서 Tab이 도는 조작들 — 보이지 않는(display:none·숨은) 조작은 뺀다. */
 function focusableIn(panel: HTMLElement | null): HTMLElement[] {
   if (!panel) return [];
@@ -768,9 +755,9 @@ function useSlidingIndicator(listRef: { readonly current: HTMLElement | null }, 
 }
 
 /**
- * 모델 좌표 목록 — 공급자 머리 아래 모델 행이 서고, 지금 모델 행은 같은 줄 오른쪽에 강도 트랙과 Fast 를 단다(두 줄로 나누지 않는다).
+ * 모델 좌표 목록 — 공급자 머리 아래 모델 행이 서고, 선택된 행 안에서 강도·속도 슬라이딩 트랙이 펼쳐진다.
  * 원천은 공유 선택기와 같은 로스터·표시 규칙이다: 로스터 밖 저장값은 「꺼짐」(공급자가 사라졌으면 「공급자 제거됨」) 띠에 남고,
- * 로스터가 비면 실행이 서는 폴백 좌표를 「폴백」으로 말한다. 행·강도·Fast 를 누르면 곧 저장한다.
+ * 로스터가 비면 실행이 서는 폴백 좌표를 「폴백」으로 말한다. 행·강도·속도를 누르면 곧 저장한다.
  */
 function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgment, judgmentSummary = null, guide = null, autoEffort = false, onPick }: {
   readonly t: T;
@@ -803,7 +790,10 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
     const model = row.launch.model ?? row.id;
     onPick(effort ? { effort } : { model, ...(speedSupported(row) ? { speed: speedForRow(row) } : {}) });
   };
-  const groups = roster ?? [];
+  const groups = useMemo(
+    () => [...(roster ?? [])].sort((left, right) => compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id))),
+    [roster],
+  );
   const pickRow = (row: ObjectiveLaunchVariantRow) => {
     const model = row.launch.model ?? row.id;
     if (!judgmentActive && activeModel && model === activeModel && !display.off) return;
@@ -811,9 +801,6 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
     onPick({ model, ...(effort ? { effort } : {}), ...(speedSupported(row) ? { speed: "standard" as const } : {}) });
   };
   const offRow = display.off && value.model ? { model: value.model, label: prettyModelId(value.model) } : null;
-  // 추천 행 — 역할 기준(지능 점수)에 닿는 강도가 있는 모델. 추천 박스 대신 목록 안에서 금빛으로 말하고, 열릴 때 위에서부터 차례로 빛이 훑는다.
-  let recommendOrder = 0;
-  const recommendDelay = (row: ObjectiveLaunchVariantRow): number | null => (guide && qualifying(rowScores(row), rowLadder(row), guide.threshold) ? recommendOrder++ : null);
 
   return (
     <div className="commodore-composer-coord" role="radiogroup" aria-label={ariaLabel}>
@@ -836,65 +823,76 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
         const provider = launchProviderFromGroupId(group.id);
         return (
           <div key={group.id} className="commodore-composer-group">
-            <p className="commodore-composer-group-caption">{group.label}</p>
+            <p className="commodore-composer-group-caption">
+              <ProviderMark provider={provider} />
+              <span>{group.label}</span>
+            </p>
             {group.rows.map((row) => {
               const model = row.launch.model ?? row.id;
               const active = activeModel !== null && !display.off && findRosterRow(roster, activeModel) === row;
               const hasTrack = active && (row.chips?.length ?? 0) > 0;
-              const recommended = recommendDelay(row);
-              const readout = active && guide ? (
-                <ScoreReadout
-                  key={`${row.id}:readout`}
-                  t={t}
-                  guide={guide}
-                  row={row}
-                  effort={hasTrack ? resolveRowEffort(row, effortNow) : null}
-                />
-              ) : null;
-              return [
+              const hasSpeed = active && speedSupported(row);
+              const recommended = guide !== null && qualifying(rowScores(row), rowLadder(row), guide.threshold) !== null;
+              const resolvedEffort = hasTrack ? resolveRowEffort(row, effortNow) : null;
+              const showChoice = active && (hasTrack || hasSpeed || guide !== null);
+              return (
                 <div
                   key={row.id}
-                  className={`commodore-composer-row-line${active ? " is-active" : ""}${recommended !== null ? " is-recommended" : ""}`}
-                  style={recommended !== null ? { "--recommend-delay": `${recommended * 45}ms` } as CSSProperties : undefined}
+                  className={`commodore-composer-row-line${active ? " is-active" : ""}${recommended ? " is-recommended" : ""}`}
                 >
                   <button type="button" role="radio" aria-checked={active} className={`commodore-composer-row${active ? " is-active" : ""}`} onClick={() => pickRow(row)}>
-                    <ProviderMark provider={provider ?? launchProviderFromModelId(model)} />
-                    <span className="commodore-composer-row-label">{row.label}</span>
-                    {!active && guide ? <RowIntelligence t={t} guide={guide} row={row} /> : null}
-                    {active && !hasTrack && !speedSupported(row) ? <Check on /> : null}
+                    {recommended ? <span className="commodore-rec-wash" aria-hidden="true" /> : null}
+                    <span className="commodore-composer-row-head">
+                      {active ? <Check on className="commodore-composer-chosen-tick" /> : null}
+                      {provider === null ? <ProviderMark provider={launchProviderFromModelId(model)} /> : null}
+                      <span className="commodore-composer-row-label">{row.label}</span>
+                    </span>
+                    <RowIntelligence t={t} guide={guide} row={row} />
                   </button>
-                  {hasTrack ? (
-                    <EffortSegment
-                      row={row}
-                      value={resolveRowEffort(row, effortNow)}
-                      auto={autoEffort ? labels.auto : null}
-                      ariaLabel={t("commodore.board.commander.effortAria")}
-                      qualifies={guide ? (effort) => (rowScores(row)[effort] ?? -1) >= guide.threshold : null}
-                      scoreTitle={guide ? (effort) => {
-                        const score = rowScores(row)[effort];
-                        return typeof score === "number" ? t("commodore.intel.effortTitle", { effort: effortWord(effort), n: score }) : t("commodore.intel.effortTitleNone", { effort: effortWord(effort) });
-                      } : null}
-                      onPick={(effort) => pickEffort(row, effort)}
-                    />
-                  ) : null}
-                  {active && speedSupported(row) ? (
-                    <Select
-                      className="commodore-composer-speed"
-                      popupClassName="commodore-composer-speed-popup"
-                      compact
-                      label={t("commodore.settings.speedAria")}
-                      value={speedForRow(row)}
-                      options={[
-                        { value: "standard", label: t("commodore.settings.speedStandard") },
-                        ...(row.fastSupported === true ? [{ value: "fast", label: t("commodore.settings.fast") }] : []),
-                        ...(row.ultrafastSupported === true ? [{ value: "ultrafast", label: t("commodore.settings.ultrafast") }] : []),
-                      ]}
-                      onChange={(next) => onPick({ model, ...(effortNow ? { effort: effortNow } : {}), speed: next as Speed })}
-                    />
-                  ) : null}
-                </div>,
-                readout,
-              ];
+                  <div className={`commodore-composer-fold${showChoice ? " is-open" : ""}`}>
+                    <div className="commodore-composer-fold-inner">
+                      {showChoice ? (
+                        <div className="commodore-composer-choice">
+                          {hasTrack ? (
+                            <EffortSegment
+                              row={row}
+                              value={resolvedEffort}
+                              auto={autoEffort ? labels.auto : null}
+                              ariaLabel={t("commodore.board.commander.effortAria")}
+                              qualifies={guide ? (effort) => (rowScores(row)[effort] ?? -1) >= guide.threshold : null}
+                              scoreTitle={guide ? (effort) => {
+                                const score = rowScores(row)[effort];
+                                return typeof score === "number" ? t("commodore.intel.effortTitle", { effort: effortWord(effort), n: score }) : t("commodore.intel.effortTitleNone", { effort: effortWord(effort) });
+                              } : null}
+                              onPick={(effort) => pickEffort(row, effort)}
+                            />
+                          ) : null}
+                          {guide !== null || hasSpeed ? (
+                            <div className="commodore-composer-reading">
+                              {guide ? (
+                                <ScoreReadout
+                                  t={t}
+                                  guide={guide}
+                                  row={row}
+                                  effort={resolvedEffort}
+                                />
+                              ) : <span />}
+                              {hasSpeed ? (
+                                <SpeedSegment
+                                  t={t}
+                                  row={row}
+                                  value={speedForRow(row)}
+                                  onPick={(next) => onPick({ model, ...(effortNow ? { effort: effortNow } : {}), speed: next })}
+                                />
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              );
             })}
           </div>
         );
@@ -915,50 +913,113 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
   );
 }
 
-function Check({ on }: { readonly on: boolean }) {
-  return <svg className={`commodore-composer-check${on ? " is-on" : ""}`} viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>;
+function Check({ on, className = "" }: { readonly on: boolean; readonly className?: string }) {
+  return <svg className={`commodore-composer-check${on ? " is-on" : ""}${className ? ` ${className}` : ""}`} viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5" /></svg>;
+}
+
+/** 활성 행 안의 인라인 속도 세그먼트 — 일반·Fast·Ultrafast 중 지원 티어만 한 줄 균등 트랙으로 펼친다. */
+function SpeedSegment({ t, row, value, onPick }: {
+  readonly t: T;
+  readonly row: ObjectiveLaunchVariantRow;
+  readonly value: Speed;
+  readonly onPick: (next: Speed) => void;
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const options: readonly { readonly id: Speed; readonly label: string }[] = [
+    { id: "standard", label: t("commodore.settings.speedStandard") },
+    ...(row.fastSupported === true ? [{ id: "fast" as const, label: t("commodore.settings.fast") }] : []),
+    ...(row.ultrafastSupported === true ? [{ id: "ultrafast" as const, label: t("commodore.settings.ultrafast") }] : []),
+  ];
+  const activeIndex = Math.max(0, options.findIndex((option) => option.id === value));
+  const current = options[activeIndex]?.id ?? "standard";
+  const choose = (speed: Speed) => {
+    if (speed === current) return;
+    onPick(speed);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = options[Math.min(options.length - 1, Math.max(0, activeIndex + (event.key === "ArrowRight" ? 1 : -1)))];
+    if (!next) return;
+    choose(next.id);
+    listRef.current?.querySelector<HTMLButtonElement>(`[data-speed="${next.id}"]`)?.focus();
+  };
+  return (
+    <div className="commodore-composer-speed-wrap">
+      <small className="commodore-composer-speed-label">{t("commodore.pool.detailSpeed")}</small>
+      <div
+        ref={listRef}
+        className={`commodore-composer-speed-track${options.length >= 3 ? " is-wide" : ""}`}
+        role="radiogroup"
+        aria-label={t("commodore.settings.speedAria")}
+        onKeyDown={onKeyDown}
+      >
+        <span
+          className="commodore-composer-indicator"
+          style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${activeIndex * 100}%)` }}
+          aria-hidden="true"
+        />
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            role="radio"
+            data-speed={option.id}
+            aria-checked={option.id === current}
+            tabIndex={option.id === current ? 0 : -1}
+            onClick={() => choose(option.id)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /**
- * 같은 줄 오른쪽의 강도 알약 — 행이 내놓는 강도 낱말(로스터 칩)이 한 줄에 서고, 고른 단 밑을 면 하나가 미끄러진다. 누르면 곧 저장하고,
- * 저장이 돌아오기 전에도 고른 자리로 먼저 옮긴다. 방향키로 옮기며 고른다.
+ * 활성 행 안의 강도 세그먼트 — 행이 내놓는 강도 낱말(로스터 칩)을 균등폭 트랙에 세우고, 고른 칸으로 면 하나가 미끄러진다.
+ * 방향키로 옮기며 고른다.
  */
 function EffortSegment({ row, value, auto, ariaLabel, qualifies = null, scoreTitle = null, onPick }: {
   readonly row: ObjectiveLaunchVariantRow;
   readonly value: string | null;
   readonly auto: string | null;
   readonly ariaLabel: string;
-  /** 지능 점수가 역할 기준에 닿는 강도 — 그 단 아래에 점을 찍는다. */
+  /** 지능 점수가 역할 기준에 닿는 강도 — 그 단 아래에 금빛 막대를 긋는다. */
   readonly qualifies?: ((effort: string) => boolean) | null;
   readonly scoreTitle?: ((effort: string) => string) | null;
   readonly onPick: (effort: string | null) => void;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
-  const [optimistic, setOptimistic] = useState<{ readonly effort: string | null } | null>(null);
-  useEffect(() => { setOptimistic(null); }, [value]);
   const options: readonly { readonly id: string | null; readonly label: string }[] = [
     ...(auto !== null ? [{ id: null, label: auto }] : []),
     ...(row.chips ?? []).map((chip) => ({ id: chip.id, label: chip.label })),
   ];
-  const current = optimistic ? optimistic.effort : value;
-  const indicator = useSlidingIndicator(listRef, `[data-effort="${current ?? "auto"}"]`, `${row.id}:${current ?? "auto"}:${options.length}`);
+  const matchedIndex = options.findIndex((option) => option.id === value);
+  const activeIndex = matchedIndex >= 0 ? matchedIndex : 0;
+  const current = matchedIndex >= 0 ? value : (options[0]?.id ?? null);
   const choose = (effort: string | null) => {
     if (effort === current) return;
-    setOptimistic({ effort });
     onPick(effort);
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const at = Math.max(0, options.findIndex((option) => option.id === current));
-    const next = options[Math.min(options.length - 1, Math.max(0, at + (event.key === "ArrowRight" ? 1 : -1)))];
+    const next = options[Math.min(options.length - 1, Math.max(0, activeIndex + (event.key === "ArrowRight" ? 1 : -1)))];
     if (!next) return;
     choose(next.id);
     listRef.current?.querySelector<HTMLButtonElement>(`[data-effort="${next.id ?? "auto"}"]`)?.focus();
   };
   return (
     <div ref={listRef} className="commodore-composer-effort" role="radiogroup" aria-label={ariaLabel} onKeyDown={onKeyDown}>
-      {indicator ? <span className={`commodore-composer-indicator${indicator.placed ? " is-placed" : ""}`} style={{ left: indicator.left, width: indicator.width }} aria-hidden="true" /> : null}
+      {options.length > 0 ? (
+        <span
+          className="commodore-composer-indicator"
+          style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${activeIndex * 100}%)` }}
+          aria-hidden="true"
+        />
+      ) : null}
       {options.map((option) => (
         <button
           key={option.id ?? "auto"}

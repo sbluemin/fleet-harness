@@ -6,7 +6,9 @@ import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/
 import type { ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { readCommodoreCliStatus, retryCommodore } from "./commodore-state.js";
 import { commodoreCliFailure } from "./commodore-chat.js";
-import { beginClaudeLogin, getLoginStates, subscribeLogins } from "../../quota/client/provider-login.js";
+import { getLoginStates, startLogin, subscribeLogins } from "../../quota/client/provider-login.js";
+import { CLI_AUTH_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { subscribeConsoleChannel } from "../../../core/client/src/integration/objective-records-sse.js";
 import { getQuotaApi } from "../../quota/client/summary-store.js";
 import { requestQuotaPanelOpen } from "../../quota/client/toolbar-summary.js";
 
@@ -83,6 +85,8 @@ export function useCliStatusProbe(
     previousLoginPhase.current = loginPhase;
     if (previous !== "signed_in" && loginPhase === "signed_in") check();
   }, [loginPhase, check]);
+  // 다른 창이나 터미널에서 바뀐 인증과 CLI 로그아웃도 현재 대화의 입력 가능 여부에 반영한다.
+  useEffect(() => enabled ? subscribeConsoleChannel(CLI_AUTH_CHANGED_CHANNEL, check) : undefined, [enabled, check]);
   return { status, checking, recheck: check };
 }
 
@@ -177,13 +181,9 @@ export function openClaudeInstallGuide(): void {
   window.open(CLAUDE_CODE_INSTALL_URL, "_blank", "noopener,noreferrer");
 }
 
-/**
- * Quota의 Claude 로그인 카드 — 사령관·지휘관 채팅의 C1·C2 「로그인」이 같은 자리에 닿는다. 터미널 claude와 같은 로그인을
- * 찾고(CLI 기본 로그인) 없으면 `claude auth login` 카드를 시작한 뒤, 공급자 연결 또는 전용 로그인 패널을 연다. 번들 스토어라
- * 패널이 늦게 열려도 같은 카드가 선다. 성공(signed_in)은 `useCliStatusProbe`가 보고 cli-status를 다시 읽는다.
- */
+/** 채팅에서도 사용량 수집 설정은 건드리지 않고 두 화면이 공유하는 CLI 로그인 카드를 연다. */
 export function openCommodoreLoginCard(): void {
   const api = getQuotaApi();
-  if (api) void beginClaudeLogin(api);
+  if (api) void startLogin(api, "claude");
   requestQuotaPanelOpen();
 }

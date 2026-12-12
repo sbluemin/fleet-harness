@@ -291,6 +291,12 @@ export function decodeWslListOutput(buffer: Buffer): string[] {
 
 // ── Resolution & WSL sleep protection ─────────────────────────────────────────
 
+/** Login uses the same executable, including the stopped-WSL guard, as quota. */
+export async function resolveAgyForAuth(processes: OwnedProcessPort): Promise<AgyExecutable | undefined> {
+  const result = await resolveAntigravityCommand({ processes }, process.platform, process.env, (request) => runAgyProcess(processes, request));
+  return "failure" in result ? undefined : result.executable;
+}
+
 async function resolveAntigravityCommand(
   deps: AntigravityUsageDeps,
   platform: NodeJS.Platform,

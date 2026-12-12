@@ -1,0 +1,287 @@
+import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import os from "node:os";
+import { isSupportedAgyVersion, parseAgyVersion, withAgyAutoUpdateDisabled } from "@fleet-console/agent-runtime/antigravity";
+import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
+import { CLAUDE_LOGIN_TIMEOUT_MS, claudeLoginEnv, createClaudeCliLogin, createLoginSessions } from "@fleet-console/ai-gateway";
+import type { CliAuthProvider, CliAuthState } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+
+interface Executable { readonly command: string; readonly prefixArgs: readonly string[] }
+interface CliAuthDeps {
+  readonly provider: CliAuthProvider;
+  readonly resolve: () => Promise<Executable | undefined>;
+  readonly spawn: ClaudeProcessSpawner;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly usageConnected?: () => Promise<boolean>;
+  readonly changed: (state: CliAuthState) => void;
+  readonly notify: () => void;
+  readonly commandTimeoutMs?: number;
+  readonly loginTimeoutMs?: number;
+}
+
+type Failure = "busy" | "missing" | "unsupported" | "failed" | "timeout" | "other_auth" | "status_changed";
+export class CliAuthError extends Error {
+  constructor(readonly code: Failure) { super(code); }
+}
+
+// Only take a single, bounded account address. Never search arbitrary diagnostics, URLs or JSON for an '@'.
+function accountEmail(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > 254) return undefined;
+  return /^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(value) ? value : undefined;
+}
+
+// Quota errors and usage consent alone say nothing about a CLI's signed-in account.
+export function cliAvailability(state: CliAuthState | undefined, quota?: ProviderDto): ProviderDto | undefined {
+  if (state?.status === "signed_out" || state?.status === "other_auth") return { status: "signed_out" };
+  if (state?.status === "signed_in" && (!quota || quota.status === "signed_out" || quota.status === "not_connected")) return { status: "ok" };
+  return quota;
+}
+
+function parseStatus(provider: CliAuthProvider, { code, stdout, stderr }: CommandResult): CliAuthState {
+  const unknown = { provider, status: "unknown", code: "failed" } as const;
+  if (provider === "antigravity") {
+    if (code === 1) return { provider, status: "signed_out" };
+    if (code !== 0) return unknown;
+    // The documented exit status, not the human-readable wording, decides authentication.
+    // eslint-disable-next-line no-control-regex
+    const line = `${stdout}\n${stderr}`.trim().replace(/\u001b\[[0-9;]*m/g, "");
+    const email = accountEmail(/^(?:(?:logged|signed) in as:?[ \t]+|email:[ \t]*)?([^\s]+?)\.?$/i.exec(line)?.[1]);
+    return { provider, status: "signed_in", ...(email ? { email } : {}) };
+  }
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return unknown;
+    const { loggedIn, authMethod, email: raw } = value as Record<string, unknown>;
+    if (loggedIn === false && (code === 1 || code === 0) && (authMethod === undefined || authMethod === "none")) return { provider, status: "signed_out" };
+    if (code !== 0 || loggedIn !== true || typeof authMethod !== "string" || !authMethod || authMethod === "none") return unknown;
+    if (authMethod !== "claude.ai") return { provider, status: "other_auth" };
+    const email = accountEmail(raw);
+    return { provider, status: "signed_in", ...(email ? { email } : {}) };
+  } catch { return unknown; }
+}
+
+interface CommandResult { code: number | null; stdout: string; stderr: string }
+
+/** Only the owned process port can start a child. Do not pass the CLI's text to errors or diagnostics. */
+function run(child: ChildProcess, signal: AbortSignal, timeoutMs: number, capture: boolean): Promise<CommandResult> {
+  return new Promise((resolve, reject) => {
+    let stdout = "", stderr = "";
+    let done = false;
+    const finish = (error?: Failure, code: number | null = null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      if (error) reject(new CliAuthError(error));
+      else resolve({ code, stdout, stderr });
+    };
+    const terminate = (reason: Failure) => {
+      if (done) return;
+      finish(reason);
+      try {
+        if ("killGroup" in child && typeof child.killGroup === "function") child.killGroup("SIGKILL");
+        else child.kill("SIGKILL");
+      } catch { /* already gone */ }
+    };
+    const abort = () => terminate(signal.aborted ? "failed" : "timeout");
+    const timer = setTimeout(abort, timeoutMs);
+    timer.unref?.();
+    signal.addEventListener("abort", abort, { once: true });
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe?.on("error", () => undefined);
+    child.on("error", () => finish("failed"));
+    child.once("close", (code) => finish(undefined, code));
+    child.stdin?.end();
+    if (capture) {
+      child.stdout?.setEncoding("utf8").on("data", (data: string) => {
+        if (stdout.length + data.length > 65536) terminate("failed");
+        else stdout += data;
+      });
+      child.stderr?.setEncoding("utf8").on("data", (data: string) => { stderr = (stderr + data).slice(0, 4096); });
+    } else {
+      child.stdout?.resume(); child.stderr?.resume();
+    }
+  });
+}
+
+/** One controller per CLI and Console. Status reads coalesce; a mutation owns both of its status checks. */
+export function createCliAuth(deps: CliAuthDeps) {
+  const { provider } = deps;
+  const lifetime = new AbortController();
+  const loginTimeout = deps.loginTimeoutMs ?? CLAUDE_LOGIN_TIMEOUT_MS;
+  const inherited = deps.env ?? process.env;
+  const env = provider === "claude" ? claudeLoginEnv(inherited) : withAgyAutoUpdateDisabled(inherited);
+  let current: CliAuthState | undefined;
+  let authRevision: string | undefined;
+  let lastCheck = 0;
+  let reading: Promise<CliAuthState> | undefined;
+  let busy: CliAuthState["busy"];
+  let executable: Executable | undefined;
+  let canPaste = false;
+  let verified = false;
+
+  function command(exe: Executable, args: string[], signal = lifetime.signal, capture = true, timeout = deps.commandTimeoutMs ?? 5_000) {
+    signal.throwIfAborted();
+    const child = deps.spawn({ command: exe.command, args: [...exe.prefixArgs, ...args], cwd: os.tmpdir(), env });
+    return run(child, signal, timeout, capture);
+  }
+
+  async function resolve(): Promise<Executable> {
+    const exe = await deps.resolve();
+    if (!exe) throw new CliAuthError("missing");
+    const result = await command(exe, ["--version"]);
+    if (result.code !== 0) throw new CliAuthError("failed");
+    const text = `${result.stdout}\n${result.stderr}`.trim();
+    if (provider === "antigravity") {
+      const version = parseAgyVersion(text);
+      if (!version || !isSupportedAgyVersion(version)) throw new CliAuthError("unsupported");
+    } else {
+      const match = /^(\d+)\.(\d+)\.(\d+)(?:\s|$)/.exec(text);
+      if (!match) throw new CliAuthError("unsupported");
+      const major = Number(match[1]), minor = Number(match[2]), revision = Number(match[3]);
+      const atLeast = (patch: number) => major > 2 || (major === 2 && (minor > 1 || (minor === 1 && revision >= patch)));
+      if (!atLeast(41)) throw new CliAuthError("unsupported");
+      canPaste = atLeast(126);
+    }
+    return exe;
+  }
+
+  function observe(next: CliAuthState): CliAuthState {
+    lastCheck = Date.now();
+    // An inconclusive status invalidates open confirmations, not the last roster decision.
+    if (next.status === "unknown" || next.status === "missing" || next.status === "unsupported") {
+      authRevision = undefined;
+      return next;
+    }
+    const previous = current;
+    const changed = previous?.status !== next.status || previous.email !== next.email;
+    // Bind a confirmation to the observed sign-in, not to the most recent tab to read it.
+    // Without a reported identity we cannot detect a direct signed-in → signed-in replacement.
+    if (changed) authRevision = undefined;
+    if (next.status === "signed_in") authRevision ??= randomUUID();
+    current = next;
+    if (changed) {
+      deps.changed(next);
+      if (previous && !busy) deps.notify();
+    }
+    return authRevision ? { ...next, authRevision } : next;
+  }
+
+  async function probe(exe?: Executable, signal = lifetime.signal): Promise<CliAuthState> {
+    let next: CliAuthState;
+    try {
+      const target = exe ?? await resolve();
+      next = parseStatus(provider, await command(target, provider === "claude" ? ["auth", "status", "--json"] : ["login", "--status"], signal));
+    } catch (error) {
+      const code = error instanceof CliAuthError ? error.code : "failed";
+      next = code === "missing" || code === "unsupported" ? { provider, status: code } : { provider, status: "unknown", code: code === "timeout" ? code : "failed" };
+    }
+    return signal.aborted || lifetime.signal.aborted ? next : observe(next);
+  }
+
+  async function view(state: CliAuthState): Promise<CliAuthState> {
+    const usageConnected = await deps.usageConnected?.().catch(() => undefined);
+    return { ...state, ...(busy ? { busy } : {}), ...(usageConnected !== undefined ? { usageConnected } : {}) };
+  }
+
+  async function auth(): Promise<CliAuthState> {
+    if (busy) return view(current ?? { provider, status: "unknown" });
+    reading ??= probe().finally(() => { reading = undefined; });
+    return view(await reading);
+  }
+
+  function release() {
+    busy = undefined;
+    executable = undefined;
+    // Cancelling or failing also ends the busy state, even when the account did not change.
+    if (!lifetime.signal.aborted) deps.notify();
+  }
+  async function begin(action: NonNullable<typeof busy>, confirmedRevision?: string) {
+    if (busy) throw new CliAuthError("busy");
+    if (action === "logout" && (!confirmedRevision || confirmedRevision !== authRevision)) {
+      throw new CliAuthError("status_changed");
+    }
+    busy = action;
+    try {
+      await reading;
+      executable = await resolve();
+      const status = await probe(executable);
+      if (status.status === "unknown") throw new CliAuthError(status.code ?? "failed");
+      if (status.status === "other_auth") throw new CliAuthError("other_auth");
+      const confirmed = status.status === "signed_in" && status.authRevision === confirmedRevision;
+      if (action === "logout" ? !confirmed : status.status !== "signed_out") throw new CliAuthError("status_changed");
+      return executable;
+    } catch (error) {
+      release();
+      throw error instanceof CliAuthError ? error : new CliAuthError("failed");
+    }
+  }
+
+  async function verify(signal: AbortSignal) {
+    const state = await probe(executable, signal);
+    verified = !signal.aborted;
+    return state.status === "signed_in";
+  }
+  function onSettled() {
+    if (verified || lifetime.signal.aborted) release();
+    else void probe(executable).finally(release);
+  }
+  const claude = provider === "claude" ? createClaudeCliLogin({
+    resolveExecutable: () => executable?.command, spawn: (request) => deps.spawn({ ...request, cwd: os.tmpdir() }), env: () => env,
+    verify, onSettled, timeoutMs: loginTimeout, pasteSupported: () => canPaste,
+  }) : undefined;
+  const agy = createLoginSessions({ onSettled });
+  const login = claude ?? agy;
+  return {
+    auth,
+    peek() {
+      // Once a local view has checked authentication, keep a cached logout from permanently
+      // blocking an external sign-in. No probes at startup or per-model command fan-out.
+      if (current && !busy && !reading && !lifetime.signal.aborted && Date.now() - lastCheck >= 60_000) {
+        void auth().catch(() => undefined);
+      }
+      return current;
+    },
+    async start() {
+      const exe = await begin("login");
+      verified = false;
+      try {
+        if (claude) return await claude.start();
+        // agy opens its own browser. No URL, code or CLI output crosses the boundary.
+        let result: Promise<boolean>;
+        return await agy.start(provider, {
+          async start(signal) {
+            result = command(exe, ["login"], signal, false, loginTimeout + 1_000).then(({ code }) => code === 0, () => false);
+            return { deviceCode: "", verificationUri: "", userCode: "", expiresAt: Date.now() + loginTimeout, interval: 1 };
+          },
+          async pollOnce() {
+            if (!await result) throw new CliAuthError("failed");
+            return { state: "authorized", accessToken: "" };
+          },
+          async authorized(_token, signal) { return { state: await verify(signal) ? "signed_in" : "failed" }; },
+        });
+      } catch {
+        release();
+        throw new CliAuthError("failed");
+      }
+    },
+    status: login.status,
+    cancel: login.cancel,
+    ...(claude ? { paste: (id: string, code: unknown) => canPaste ? claude.paste(id, code) : "not_pending" as const } : {}),
+    async logout(confirmedRevision?: string) {
+      const exe = await begin("logout", confirmedRevision);
+      try {
+        let failure: unknown;
+        try {
+          const { code } = await command(exe, provider === "claude" ? ["auth", "logout"] : ["logout"], lifetime.signal, false);
+          if (code !== 0) failure = new CliAuthError("failed");
+        } catch (error) { failure = error instanceof CliAuthError ? error : new CliAuthError("failed"); }
+        const state = await probe(exe);
+        if (failure) throw failure;
+        if (state.status !== "signed_out") throw new CliAuthError(state.code ?? "failed");
+        return state;
+      } finally { release(); }
+    },
+    dispose() { lifetime.abort(); login.dispose(); },
+  };
+}

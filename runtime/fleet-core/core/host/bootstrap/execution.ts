@@ -26,6 +26,10 @@ export async function startConsoleExecution(
   quota: {
     readonly storage: import("../../../features/quota/host/storage.js").QuotaSettingsHost;
     readonly readAntigravityQuota: () => ProviderDto;
+    readonly spawnCliAuthProcess: import("@fleet-console/agent-runtime/claude").ClaudeProcessSpawner;
+    readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
+    readonly resolveAgy: () => Promise<import("@fleet-console/agent-runtime/antigravity").AgyExecutable | undefined>;
+    readonly syncAntigravityAuth: (signedIn: boolean) => Promise<void>;
   },
   commodoreLaunch: {
     readonly commodoreSystemPrompts: CommodoreSystemPromptService;
@@ -45,7 +49,7 @@ export async function startConsoleExecution(
   const probes = new Map<"shared" | "isolated", Promise<CommodoreCliStatusView>>();
   const readCliStatus = async (model: string, home: "isolated" | "shared" = "isolated"): Promise<CommodoreCliStatusView> => {
     if (runtimeOfModel(model) === "antigravity") {
-      // agy에는 읽기 전용 인증 상태 명령이 없다. 설치 여부만 보고, 인증을 추측하거나 턴을 열지 않는다.
+      // 인증 상태는 별도의 공급자 화면에서 조회한다. 여기서는 설치 여부만 보며 턴을 열지 않는다.
       return { cli: "agy", status: locateAgy(agy) ? "ready" : "missing" };
     }
     // 여러 입력창이 함께 열려도 같은 홈의 Claude 인증 프로세스는 하나만 띄운다. 결과는 캐시하지 않는다.
@@ -61,6 +65,10 @@ export async function startConsoleExecution(
     ...ctx,
     host: { ...ctx.host, storage: quota.storage },
     readAntigravityQuota: quota.readAntigravityQuota,
+    spawnCliAuthProcess: quota.spawnCliAuthProcess,
+    isLocalCliRequest: quota.isLocalCliRequest,
+    resolveAgy: quota.resolveAgy,
+    syncAntigravityAuth: quota.syncAntigravityAuth,
     // 판단은 도구 없는 별도 대화다. agy의 로그인 환경은 유지하되 대화 기록은 목표별 임시 폴더에 둔다.
     openAntigravity: (request) => {
       if (runtimeOfModel(request.model) !== "antigravity") throw new Error("Invalid Antigravity judge");

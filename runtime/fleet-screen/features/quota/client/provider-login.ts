@@ -5,7 +5,7 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity, refreshAccountSummary } from "./summary-store.js";
+import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity, refreshAccountSummary, refreshAfterCliChange } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
 export type LoginFailure = "denied" | "expired" | "failed" | NonNullable<LoginStatus["code"]>;
@@ -16,8 +16,6 @@ export type LoginFailure = "denied" | "expired" | "failed" | NonNullable<LoginSt
  */
 export type LoginState =
   | { readonly phase: "idle" }
-  /** Claude만: 연결 동의를 켜고 CLI의 기본 로그인을 찾는 중. 없으면 곧 `starting`으로 이어진다. */
-  | { readonly phase: "finding" }
   | { readonly phase: "starting" }
   | {
     readonly phase: "pending";
@@ -27,6 +25,7 @@ export type LoginState =
     readonly userCode: string;
     /** 링크에 코드가 이미 실려 있으면 확인만, 아니면 페이지에서 입력한다. */
     readonly codeInUrl: boolean;
+    readonly pasteSupported?: boolean;
     readonly url: string;
     readonly expiresAt: number;
   }
@@ -118,8 +117,9 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
     const response = await api.fetch(`quota/${provider}/status?loginId=${encodeURIComponent(current.loginId)}`);
     if (response.ok) status = await response.json() as LoginStatus;
     else missing = response.status === 404;
-  } catch {
-    // 일시적인 끊김은 다음 차례에 다시 읽는다.
+  } catch (error) {
+    // 호스트 포트는 404도 거절한다. 일시적인 끊김만 다음 차례에 다시 읽는다.
+    missing = (error as { status?: unknown } | null)?.status === 404;
   }
   if (captured !== generation(provider)) return;
   // 서버가 이 로그인을 모른다(Console 재시작 등) — 이어서 기다릴 대상이 없다.
@@ -138,6 +138,7 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
         void refreshAccountSummary(api);
         return;
       }
+      if (provider !== "codex") refreshAfterCliChange(api);
       setState(provider, { phase: "signed_in" });
       return;
     case "cancelled":
@@ -168,49 +169,20 @@ export async function startLogin(api: ClientApiCapability, provider: LoginProvid
     if (!response.ok) throw new Error("start_failed");
     const started = await response.json() as LoginStart;
     const complete = safeExternalUrl(started.verificationUriComplete);
-    const url = complete ?? safeExternalUrl(started.verificationUri);
+    // agy가 호스트의 브라우저를 직접 연다. 사용자가 열 링크나 전송할 코드는 없다.
+    const url = provider === "antigravity" && started.verificationUri === "" ? "" : complete ?? safeExternalUrl(started.verificationUri);
     if (captured !== generation(provider)) return;
-    if (url === null || typeof started.loginId !== "string" || typeof started.userCode !== "string") throw new Error("invalid_start");
+    if (url === null || !started.loginId || typeof started.loginId !== "string" || typeof started.userCode !== "string"
+      || !Number.isFinite(started.expiresAt) || started.expiresAt <= Date.now()) throw new Error("invalid_start");
     setState(provider, {
       phase: "pending", loginId: started.loginId, userCode: started.userCode,
       ...(intent ? { intent } : {}),
+      ...(started.pasteSupported === false ? { pasteSupported: false } : {}),
       codeInUrl: complete !== null, url, expiresAt: started.expiresAt,
     });
     schedulePoll(api, provider, captured);
   } catch {
     if (captured === generation(provider)) setState(provider, { phase: "failed", reason: "failed", ...(intent ? { intent } : {}) });
-  }
-}
-
-const NEEDS_LOGIN = new Set<string>(["not_connected", "signed_out", "expired"]);
-
-/**
- * Claude 로그인 단추. 연결 동의를 켜 CLI의 기본 로그인(터미널 claude와 같은 것)을 먼저 찾고, 있으면 그대로 연결돼
- * 사용량이 보인다. 없을 때만 로그인 카드가 열린다(`startLogin`). 이 상태는 번들에 있으므로 사령관 채팅의 상태 줄처럼
- * 패널 밖에서 불러도 패널이 열릴 때 같은 카드가 선다.
- */
-export async function beginClaudeLogin(api: ClientApiCapability): Promise<void> {
-  const current = states.claude;
-  if (current.phase === "finding" || current.phase === "starting" || current.phase === "pending") return;
-  stopPolling("claude");
-  const captured = bump("claude");
-  const agyRevision = getAntigravityRevision();
-  setState("claude", { phase: "finding" });
-  try {
-    const response = await api.fetch("quota/connect", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider: "claude", connected: true }),
-    });
-    if (!response.ok) throw new Error("connect_failed");
-    const summary = await response.json() as QuotaSummaryDto;
-    if (captured !== generation("claude")) return;
-    // 패널이 같은 요약을 그린다 — 찾은 결과가 카드가 사라지기 전에 먼저 선다.
-    publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
-    setState("claude", IDLE);
-    if (NEEDS_LOGIN.has(summary.providers.claude?.status ?? "")) await startLogin(api, "claude");
-  } catch {
-    if (captured === generation("claude")) setState("claude", { phase: "failed", reason: "failed" });
   }
 }
 
@@ -220,7 +192,7 @@ export type LoginCodeResult = "accepted" | "invalid" | "failed";
 /** 승인 페이지에서 받은 코드를 진행 중인 로그인에 전한다. 받아들여져도 승인 확인은 계속 서버가 한다. */
 export async function submitLoginCode(api: ClientApiCapability, provider: LoginProvider, code: string): Promise<LoginCodeResult> {
   const current = states[provider];
-  if (current.phase !== "pending") return "failed";
+  if (provider !== "claude" || current.phase !== "pending" || current.pasteSupported === false) return "failed";
   try {
     const response = await api.fetch(`quota/${provider}/paste`, {
       method: "POST",
@@ -256,34 +228,9 @@ export function resetLogin(provider: LoginProvider): void {
   setState(provider, IDLE);
 }
 
-/** Claude의 사용량 연결 동의를 거둔다(터미널 claude 로그인은 유지). */
-export async function disconnectQuotaProvider(
-  provider: "claude",
-  explicitApi?: ClientApiCapability,
-): Promise<boolean> {
-  const capability = explicitApi ?? getQuotaApi();
-  if (capability === null) return false;
-  const startGeneration = switchGeneration;
-  const agyRevision = getAntigravityRevision();
-  try {
-    const response = await capability.fetch("quota/connect", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, connected: false }),
-    });
-    if (!response.ok || startGeneration !== switchGeneration) return false;
-    const summary = await response.json() as QuotaSummaryDto;
-    if (startGeneration !== switchGeneration) return false;
-    publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Console에 저장된 OAuth 공급자(Codex) 자격을 로그아웃한다. */
 export async function logoutQuotaProvider(
-  provider: Exclude<LoginProvider, "claude">,
+  provider: "codex",
   explicitApi?: ClientApiCapability,
 ): Promise<boolean> {
   const capability = explicitApi ?? getQuotaApi();

@@ -3,6 +3,7 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 import type { ProviderDto, ProviderStatus, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { MODEL_ROSTER_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
@@ -54,7 +55,7 @@ let inFlight = false;
 let switchGeneration = 0;
 // 요약 요청이 시작될 때 읽는 로컬 순서. 서버 시각이나 프로세스별 순번과 비교하지 않는다.
 let summarySeq = 0;
-let reconnectSeq = 0;
+let invalidatedAt = 0;
 let awaitingCodexBaseline = false;
 let antigravityLatest: { readonly seq: number; readonly dto: ProviderDto } | null = null;
 
@@ -101,6 +102,7 @@ export function mergeAntigravityDto(
   previous: ProviderDto | undefined,
   incoming: ProviderDto | undefined,
 ): ProviderDto {
+  if (incoming?.status === "signed_out" || incoming?.status === "not_connected") return incoming;
   const hasPreviousCache = previous !== undefined && (previous.windows !== undefined || previous.fetchedAt !== undefined);
   if (incoming === undefined) {
     return hasPreviousCache ? { ...previous, status: "error" } : { status: "error" };
@@ -133,7 +135,7 @@ export function reconcileSummaryWithAntigravity(
   startedAtRevision: number,
 ): QuotaSummaryDto | null {
   // 이전 연결의 응답은 첫 목록이나 새 확인 시각으로도 게시하지 않는다.
-  if (startedAtRevision < reconnectSeq) return null;
+  if (startedAtRevision < invalidatedAt) return null;
   const current = snapshot.data;
   // 재기동하면 revision과 snapshotSeq가 모두 작아질 수 있다. 재연결 후 첫 목록부터 다시 비교한다.
   const previous = awaitingCodexBaseline ? undefined : current?.codexAccounts;
@@ -187,16 +189,19 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   // 전환 reset 뒤 언마운트되지 않는 요약이 60초 폴링을 기다리지 않게 재연결 알림에서 바로 읽는다.
   const offReconnect = subscribeConsoleReconnect(() => {
     if (api !== next) return;
-    reconnectSeq = ++summarySeq;
+    invalidatePendingReads();
     awaitingCodexBaseline = true;
-    inFlight = false;
     if (panelHolds) void refreshAccountSummary(next, false);
     else if (summaryHolds) void readSummary();
   });
   const offRoster = subscribeConsoleChannel(MODEL_ROSTER_CHANGED_CHANNEL, () => {
     if (api === next && (summaryHolds || panelHolds)) void refreshAccountSummary(next);
   });
+  const offAuth = subscribeConsoleChannel(CLI_AUTH_CHANGED_CHANNEL, () => {
+    if (api === next) refreshAfterCliChange(next);
+  });
   return () => {
+    offAuth();
     offRoster();
     offReconnect();
     if (api !== next) return;
@@ -281,6 +286,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
   if (capability === null || antigravityState.inFlight) return;
   if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   const capturedGeneration = switchGeneration;
+  const revision = invalidatedAt;
   emitAntigravity({ inFlight: true, transportError: false });
   try {
     const response = await capability.fetch("quota/antigravity/refresh", {
@@ -288,10 +294,10 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
-    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
+    if (capturedGeneration !== switchGeneration || revision !== invalidatedAt || originStore !== getActiveServer()) return;
     if (!response.ok) throw new Error("antigravity_refresh_failed");
     const raw = await response.json() as unknown;
-    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
+    if (capturedGeneration !== switchGeneration || revision !== invalidatedAt || originStore !== getActiveServer()) return;
     if (!isValidProviderDto(raw)) throw new Error("antigravity_invalid_dto");
     const previous = snapshot.data?.providers.antigravity;
     const nextDto = mergeAntigravityDto(previous, raw);
@@ -301,7 +307,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     antigravityState = { inFlight: false, transportError: false };
     emit({ ...snapshot, data: nextData });
   } catch {
-    if (capturedGeneration !== switchGeneration || originStore !== getActiveServer()) return;
+    if (capturedGeneration !== switchGeneration || revision !== invalidatedAt || originStore !== getActiveServer()) return;
     const previous = snapshot.data?.providers.antigravity;
     const fallbackDto = mergeAntigravityDto(previous, undefined);
     summarySeq += 1;
@@ -310,6 +316,28 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     antigravityState = { inFlight: false, transportError: true };
     emit({ ...snapshot, data: nextData });
   }
+}
+
+/** 연결이나 CLI 계정이 바뀌면 이전 GET과 수동 조회의 늦은 응답을 모두 버린다. */
+function invalidatePendingReads(): void {
+  invalidatedAt = ++summarySeq;
+  inFlight = false;
+  antigravityLatest = null;
+  emitAntigravity(IDLE_ANTIGRAVITY);
+}
+
+export function refreshAfterCliChange(
+  capability: ClientApiCapability,
+  cleared?: { provider: CliAuthProvider; status: "signed_out" | "not_connected" },
+): void {
+  invalidatePendingReads();
+  // 새 요약을 받지 못하더라도 로그아웃·조회 철회가 확인된 계정의 사용량을 계속 보이면 안 된다.
+  const data = snapshot.data;
+  if (data && cleared) {
+    const providers = { ...data.providers, [cleared.provider]: { status: cleared.status } };
+    emit({ ...snapshot, data: { ...data, providers } });
+  }
+  void refreshAccountSummary(capability, false);
 }
 
 /** 계정 변경 알림은 패널이 열려 있어도 공유 저장소에 바로 반영한다. */
@@ -356,7 +384,7 @@ async function readSummary(): Promise<void> {
   } catch {
     // 요약은 곁눈의 신호다 — 실패는 다음 주기가 다시 묻는다. 오류 안내는 패널의 몫이다.
   } finally {
-    if (capturedGeneration === switchGeneration && startedAtRevision >= reconnectSeq) inFlight = false;
+    if (capturedGeneration === switchGeneration && startedAtRevision >= invalidatedAt) inFlight = false;
   }
   // 만료된 캐시를 받았으면 Gateway가 뒤에서 갱신 중이다 — 곧바로 다시 물어 그 single-flight에 합류한다(패널과 같은 규칙).
   if (revalidating && capturedGeneration === switchGeneration && originStore === getActiveServer()) void readSummary();

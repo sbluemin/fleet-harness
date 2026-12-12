@@ -37,6 +37,9 @@ export interface ClaudeCliLoginDeps {
   readonly urlWaitMs?: number;
   /** 로그인이 끝나 `loggedIn`이 확인된 직후. 사용량을 곧바로 다시 읽는 자리다. */
   readonly onSignedIn?: () => void;
+  readonly verify?: (signal: AbortSignal) => Promise<boolean>;
+  readonly pasteSupported?: () => boolean;
+  readonly onSettled?: (status: LoginStatus) => void;
 }
 
 /**
@@ -49,7 +52,7 @@ export function claudeLoginEnv(inherited: Readonly<Record<string, string | undef
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(inherited)) {
     if (value === undefined) continue;
-    if (key.startsWith("ANTHROPIC_") || key === "CLAUDE_CODE_OAUTH_TOKEN") continue;
+    if (/^(?:ANTHROPIC_|CLAUDE_CODE_OAUTH_TOKEN(?:_|$))/i.test(key)) continue;
     env[key] = value;
   }
   return env;
@@ -123,12 +126,13 @@ class ClaudeLoginFlow implements LoginFlow {
     };
     this.run = run;
     // 끝까지 읽어야 pipe가 차지 않는다. 출력 원문은 URL을 뽑는 데만 쓰고 어디에도 남기지 않는다.
-    child.stderr?.on("data", () => undefined);
-    child.stdin?.on("error", () => undefined);
+    child.stderr?.resume();
+    for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe?.on("error", () => undefined);
     signal.addEventListener("abort", () => this.stop(), { once: true });
     const url = await this.waitForUrl(run, signal);
     return {
       deviceCode: "", userCode: "", verificationUri: url,
+      ...(this.deps.pasteSupported?.() === false ? { pasteSupported: false } : {}),
       expiresAt: this.now() + this.timeoutMs, interval: 1,
     };
   }
@@ -188,7 +192,8 @@ class ClaudeLoginFlow implements LoginFlow {
   }
 
   async authorized(_token: Extract<DevicePollResult, { state: "authorized" }>, signal: AbortSignal): Promise<LoginStatus> {
-    const loggedIn = await this.readLoggedIn(signal);
+    const loggedIn = await (this.deps.verify?.(signal) ?? this.readLoggedIn(signal));
+    signal.throwIfAborted();
     if (!loggedIn) return { state: "failed", message: "Sign-in failed. Please try again." };
     this.deps.onSignedIn?.();
     return { state: "signed_in" };
@@ -224,12 +229,15 @@ export type ClaudePasteResult = "accepted" | "not_found" | "not_pending" | "inva
 /**
  * Claude Code 로그인(`claude auth login`) 어댑터. Console이 자격을 쓰지 않는다 — CLI가 사용자 기본 환경에 저장하고,
  * 이 모듈은 로그인 페이지 주소를 건네고, 코드를 stdin에 전달하고, 끝난 뒤 `auth status --json`의 `loggedIn`으로 확인한다.
- * CLI가 호스트 브라우저를 스스로 여는 것은 막지 않는다. 로그아웃은 두지 않는다(터미널 로그인까지 끊기기 때문).
+ * CLI가 호스트 브라우저를 스스로 여는 것은 막지 않는다. 로그아웃은 호스트가 별도 확인 뒤 실행한다.
  */
 export function createClaudeCliLogin(deps: ClaudeCliLoginDeps) {
   const now = deps.now ?? Date.now;
   const timeoutMs = deps.timeoutMs ?? CLAUDE_LOGIN_TIMEOUT_MS;
-  const sessions = createLoginSessions({ now });
+  const sessions = createLoginSessions({ now, onSettled: (status) => {
+    flows.clear();
+    deps.onSettled?.(status);
+  } });
   const flows = new Map<string, ClaudeLoginFlow>();
   const cleanup = (loginId: string) => { if (sessions.status(loginId)?.state !== "pending") flows.delete(loginId); };
   return {

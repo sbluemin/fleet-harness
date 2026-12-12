@@ -127,7 +127,7 @@ import { retireConsoleData } from "./retired-data.js";
 import { ensureConsoleServerId } from "./server-id.js";
 import { createQuotaSettingsStore } from "../../../features/quota/host/storage.js";
 import { createAntigravityQuotaCacheStore } from "../../../features/quota/host/antigravity-cache.js";
-import { readAntigravityUsage } from "../../../features/quota/host/antigravity-usage.js";
+import { readAntigravityUsage, resolveAgyForAuth } from "../../../features/quota/host/antigravity-usage.js";
 
 export interface ConsoleServerDeps {
   readonly host?: string;
@@ -615,12 +615,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   const recordFailure = createConsoleFailureLog(durablePaths.dir);
   // Every long-lived child this instance starts on purpose (agent CLIs, the Computer Use broker) leads a group registered here.
   const ownedProcesses = deps.ownedProcesses ?? createOwnedProcessRegistry();
-  const processesFor = (owner: `feature:${string}`): OwnedProcessPort => ({
+  const processesFor = (owner: `feature:${string}`) => ({
     spawnOwned(request) {
       const child = ownedProcesses.spawn({ ...request, env: request.env ?? process.env, owner });
       return Object.assign(child, { killGroup: (signal?: NodeJS.Signals) => ownedProcesses.killGroup(child, signal) });
     },
-  });
+  } satisfies OwnedProcessPort);
   const updateCheck = deps.updateCheck ?? createConsoleUpdateCheckService({
     readRelease: () => release,
     onLookupFailure: (error) => recordFailure("update_check_failed", error),
@@ -3437,7 +3437,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       await rehydrateDurableState();
       // 먼저 같은 캐시의 읽기 포트를 라우팅에 건넨다. 자동 조회는 여전히 기동 완료 뒤에만 시작한다.
       const quotaProcesses = processesFor("feature:quota");
+      // Desktop 중계는 리스너 Origin을 보낸다. 웹의 같은 출처 GET만 Origin 생략을 허용한다.
+      const isLocalCliRequest = (req: http.IncomingMessage) => isLoopbackListener(req) && isWriteAdmitted(req)
+        && (req.method === "GET" ? isSameOriginConsoleRead(req) : isExactConsoleOrigin(req));
       const quotaFeature = createQuotaFeature({
+        isLocalCliRequest,
         server: consoleFeaturePorts.server, storage: consoleFeaturePorts.storage,
         antigravityCache: antigravityQuotaCache,
         readAntigravityUsage: (signal) => readAntigravityUsage({ processes: quotaProcesses, signal }),
@@ -3456,7 +3460,12 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         agentOptions,
         spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure),
         routes: routeRegistry, upgrades: upgradeRegistry, catalog: executionApiCatalog,
-      }), consoleActions, { storage: consoleFeaturePorts.storage, readAntigravityQuota: quotaFeature.readAntigravityQuota }, {
+      }), consoleActions, {
+        storage: consoleFeaturePorts.storage, readAntigravityQuota: quotaFeature.readAntigravityQuota,
+        // 인증 자식은 실패 시 stderr를 기록하는 에이전트 진단 경로에 태우지 않는다.
+        spawnCliAuthProcess: processesFor("feature:ai-gateway").spawnOwned,
+        isLocalCliRequest, resolveAgy: () => resolveAgyForAuth(quotaProcesses), syncAntigravityAuth: quotaFeature.syncAntigravityAuth,
+      }, {
         commodoreSystemPrompts,
         commodorePluginDirs: (commodoreId) => commodore?.pluginDirs(commodoreId) ?? [],
         commodorePluginEnv: (commodoreId) => commodore?.pluginEnv(commodoreId) ?? {},

@@ -42,6 +42,7 @@ function harness(
   const readJson = vi.fn(async (): Promise<Record<string, unknown>> => ({ claudeConnected: true }));
   const ctx = {
     host: {
+      isLocalCliRequest: () => true,
       security: { isTerminalAuthorized: () => true },
       storage: { read: readJson, write: writeJson },
       http: {
@@ -165,12 +166,20 @@ describe("quota route handlers", () => {
 });
 
 describe("Claude sign-in through the quota routes", () => {
-  it("passes a pasted code to Console, and has no logout for Claude", async () => {
-    // Claude 로그아웃은 터미널 로그인까지 끊는다 — 직접 부른 요청도 Gateway까지 가지 않는다.
+  it("preserves paste and refuses unconfirmed or remote CLI actions before proxying", async () => {
     const gateway = { call: vi.fn(async () => ({ status: 200, payload: { accepted: true } })) } satisfies LoginGateway;
-    const logout = harness("POST", "/api/v1/quota/claude/logout", {});
-    await handleProviderLogin(logout.req, logout.res, logout.ctx, "claude", "logout", gateway, logout.service);
-    expect(logout.writes).toEqual([{ status: 404, payload: { error: "not_found" } }]);
+    const confirmation = { confirmed: true, authRevision: "observed-a" };
+    for (const body of [{}, { confirmed: true }, { ...confirmation, extra: true }]) {
+      const logout = harness("POST", "/api/v1/quota/claude/logout", body);
+      await handleProviderLogin(logout.req, logout.res, logout.ctx, "claude", "logout", gateway, logout.service);
+      expect(logout.writes[0]?.status).toBe(400);
+    }
+    for (const action of ["auth", "logout", "start"] as const) {
+      const local = harness(action === "auth" ? "GET" : "POST", `/api/v1/quota/antigravity/${action}`, action === "logout" ? confirmation : {});
+      const remote = { host: { ...local.ctx.host, isLocalCliRequest: () => false } };
+      await handleProviderLogin(local.req, local.res, remote, "antigravity", action, gateway, local.service);
+      expect(local.writes[0]?.status).toBe(403);
+    }
     const paste = harness("POST", "/api/v1/quota/claude/paste", { loginId: "id", code: "abc#def" });
     await handleProviderLogin(paste.req, paste.res, paste.ctx, "claude", "paste", gateway, paste.service);
     expect(gateway.call).toHaveBeenCalledWith("claude", "paste", { body: { loginId: "id", code: "abc#def" } });
@@ -178,6 +187,9 @@ describe("Claude sign-in through the quota routes", () => {
     await handleProviderLogin(other.req, other.res, other.ctx, "codex", "paste", gateway, other.service);
     expect(other.writes[0]?.status).toBe(404);
     expect(gateway.call).toHaveBeenCalledTimes(1);
+    const confirmed = harness("POST", "/api/v1/quota/antigravity/logout", confirmation);
+    await handleProviderLogin(confirmed.req, confirmed.res, confirmed.ctx, "antigravity", "logout", gateway, confirmed.service);
+    expect(gateway.call).toHaveBeenLastCalledWith("antigravity", "logout", { body: confirmation });
   });
 });
 
@@ -308,6 +320,24 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
     }
 
     expect(readUsage).toHaveBeenCalledTimes(0);
+  });
+
+  it("clears persisted account data and rejects a late agy response after CLI logout", async () => {
+    const clear = vi.fn();
+    const write = vi.fn();
+    let release!: (value: ProviderDto) => void;
+    const cache = createAntigravityQuotaCache({
+      scopeKey: "fake", store: { read: () => undefined, write, clear },
+      readUsage: () => new Promise((resolve) => { release = resolve; }),
+    });
+    const old = cache.refresh();
+    await cache.syncAuth(false);
+    release({ status: "ok", windows: [{ id: "session", usedPercent: 40 }], fetchedAt: 10 });
+    expect(await old).toEqual({ status: "signed_out" });
+    expect(cache.readForRouting()).toEqual({ status: "signed_out" });
+    await cache.dispose();
+    expect(clear).toHaveBeenCalledWith("fake");
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("polls every 15 minutes through the same single-flight read as manual refresh, never blocks summary reads, and stops on dispose", async () => {
@@ -542,6 +572,7 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
       .mockResolvedValueOnce({ status: "ok", windows: [{ id: "session", usedPercent: 40 }], fetchedAt: 200 });
 
     const feature = createQuotaFeature({
+      isLocalCliRequest: () => true,
       server: { origin: () => "http://127.0.0.1:1" },
       storage: { read: async () => ({}), write: async () => {} },
       antigravityCache: store,

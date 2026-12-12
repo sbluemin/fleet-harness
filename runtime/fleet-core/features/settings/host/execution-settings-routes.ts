@@ -234,7 +234,7 @@ export function registerTerminalSettingsRoutes(ctx: ExecutionSettingsContext, de
   ]);
 }
 
-const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini"] as const;
+const AI_GATEWAY_LOGIN_PROVIDERS = ["anthropic", "claude", "codex", "gemini", "antigravity"] as const;
 
 function toTerminalSettingsState(
   aiGateway: AiGatewayStoredSettings,

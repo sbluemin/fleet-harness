@@ -1,3 +1,5 @@
+import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthState } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { createCliAuth, cliAvailability } from "./cli-auth.js";
 import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaSettingsHost } from "../../quota/host/storage.js";
 import type { ServerOriginPort } from "@fleet-console/infra/http/host-ports";
@@ -18,7 +20,6 @@ import {
   createGeminiSpendLedger,
   createCodexOAuth,
   createCodexTurnBinder,
-  createClaudeCliLogin,
   createAiGatewayQuotaCollectors,
   parseGatewayQuotaSnapshot,
   GATEWAY_PROVIDERS,
@@ -53,6 +54,7 @@ interface GatewayStartContext {
     readonly security: Pick<HttpSecurityPort, "isTerminalAuthorized">;
     readonly server: Pick<ServerOriginPort, "origin">;
     readonly storage: Pick<QuotaSettingsHost, "read">;
+    readonly events: Pick<import("@fleet-console/infra/http/host-ports").EventPort, "registerSseChannel" | "publish">;
   };
   registerRouter(path: string, handler: RouteHandler, catalog?: ApiCatalogEntry | readonly ApiCatalogEntry[]): void;
   /**
@@ -62,7 +64,11 @@ interface GatewayStartContext {
   readonly resolveClaudeExecutable?: () => Promise<string | undefined>;
   /** Console's owned-process port. The Claude CLI queried for supported models must be a child the Console's deadline ends. */
   readonly spawnAgentProcess: ClaudeProcessSpawner;
+  readonly spawnCliAuthProcess: ClaudeProcessSpawner;
   readonly readAntigravityQuota: () => ProviderDto;
+  readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
+  readonly resolveAgy: () => Promise<import("@fleet-console/agent-runtime/antigravity").AgyExecutable | undefined>;
+  readonly syncAntigravityAuth: (signedIn: boolean) => Promise<void>;
   readonly openAntigravity: OpenAntigravityJudge;
 }
 import { chooseRoutingModels, parseRoutingAssignRequest, releaseAllRoutingSessions, releaseRoutingSession, routingAssignmentSignal, routingObjectiveId, type OpenAntigravityJudge } from "./routing-model.js";
@@ -165,16 +171,33 @@ export function startAiGateway(ctx: GatewayStartContext) {
   });
   ctx.host.lifecycle.registerCleanup(() => codex.dispose());
   registerConsoleOAuthRoutes(ctx, "codex", "Codex", codex);
-  // Claude는 CLI가 로그인을 소유한다 — `claude auth login`을 사용자 기본 환경에서 돌릴 뿐 Console이 자격을 쓰지 않는다.
-  // 사령관이 쓰는 CLI를 먼저 쓰고, 없으면 SDK 동봉 바이너리다. 끝나면 그 공급자만 사용량을 다시 읽는다.
-  const claudeLogin = createClaudeCliLogin({
-    resolveExecutable: async () => (await ctx.resolveClaudeExecutable?.()) ?? bundledClaudeExecutablePath() ?? undefined,
-    spawn: ctx.spawnAgentProcess,
-    onSignedIn: () => { void quota.getSummary({ forceProvider: "claude" }).catch(() => undefined); },
-  });
-  ctx.host.lifecycle.registerCleanup(() => claudeLogin.dispose());
-  registerConsoleOAuthRoutes(ctx, "claude", "Claude", claudeLogin);
   const providerStatusListeners = new Set<() => void>();
+  ctx.host.lifecycle.registerCleanup(ctx.host.events.registerSseChannel(CLI_AUTH_CHANGED_CHANNEL));
+  const notify = () => ctx.host.events.publish(CLI_AUTH_CHANGED_CHANNEL, {});
+  const changed = (state: CliAuthState) => {
+    // 사용량 동의는 읽기만 한다. 공식 상태나 계정이 바뀌면 지난 계정의 관측을 먼저 버린다.
+    if (state.provider === "claude") {
+      void quota.syncClaudeAuth().catch(() => undefined);
+    } else {
+      const signedIn = state.status === "signed_in";
+      void ctx.syncAntigravityAuth(signedIn).then(() => {
+        // 팝오버가 먼저 읽은 빈 수치를 채운다. auth 재조회가 아닌 요약 갱신만 유도한다.
+        if (signedIn) for (const listener of providerStatusListeners) listener();
+      }).catch(() => undefined);
+    }
+    for (const listener of providerStatusListeners) listener();
+  };
+  const claudeAuth = createCliAuth({
+    provider: "claude", spawn: ctx.spawnCliAuthProcess, changed, notify, usageConnected: () => isConnected("claude"),
+    resolve: async () => {
+      const command = (await ctx.resolveClaudeExecutable?.()) ?? bundledClaudeExecutablePath();
+      return command ? { command, prefixArgs: [] } : undefined;
+    },
+  });
+  const agyAuth = createCliAuth({ provider: "antigravity", spawn: ctx.spawnCliAuthProcess, changed, notify, resolve: ctx.resolveAgy });
+  ctx.host.lifecycle.registerCleanup(() => { claudeAuth.dispose(); agyAuth.dispose(); });
+  registerConsoleOAuthRoutes(ctx, "claude", "Claude", claudeAuth);
+  registerConsoleOAuthRoutes(ctx, "antigravity", "Antigravity", agyAuth);
   // Gemini 지출 원장 — 응답 usageMetadata 토큰 × 확인 단가를 누적하고,
   // 예산 상한과 마지막 402·429를 같은 파일에 둔다. 값이 바뀌면 사용량 캐시를 만료시켜 다음 조회가
   // 새 값을 읽는다. 원장은 upstream을 모르고, 이 자리는 원장의 계산을 모른다.
@@ -191,6 +214,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
   });
   const quota = createQuotaService({
     isClaudeConnected: () => isConnected("claude"),
+    isClaudeSignedOut: () => cliAvailability(claudeAuth.peek())?.status === "signed_out",
     onProviderStatusChanged: () => {
       for (const listener of providerStatusListeners) listener();
     },
@@ -311,8 +335,13 @@ export function startAiGateway(ctx: GatewayStartContext) {
     const settings = aiGatewayStore.read();
     const selection = resolveAiGatewaySelection(settings);
     // 후보·판단 입력·배정 직전 재확인이 같은 캐시를 읽는다. agy 갱신은 Quota 호스트만 한다.
+    const summary = quota.peekSummary();
     const allowance = parseGatewayQuotaSnapshot({
-      providers: { ...quota.peekSummary()?.providers, antigravity: ctx.readAntigravityQuota() },
+      providers: {
+        ...summary?.providers,
+        claude: cliAvailability(claudeAuth.peek(), summary?.providers.claude),
+        antigravity: cliAvailability(agyAuth.peek(), ctx.readAntigravityQuota()),
+      },
     });
     return {
       delegationModels: selection.delegationModels,
@@ -325,14 +354,14 @@ export function startAiGateway(ctx: GatewayStartContext) {
   }
   const readProviderStatuses = (): ProviderStatusMap | undefined => {
     const summary = quota.peekSummary();
-    if (!summary) return undefined;
     return {
-      claude: summary.providers.claude.status,
-      codex: summary.providers.codex.status,
+      claude: cliAvailability(claudeAuth.peek(), summary?.providers.claude)?.status,
+      antigravity: cliAvailability(agyAuth.peek(), ctx.readAntigravityQuota())?.status,
+      codex: summary?.providers.codex.status,
       // Gemini 키의 유무가 모델 메뉴와 설정의 로그인 표시를 가른다.
-      gemini: summary.providers.gemini.status,
+      gemini: summary?.providers.gemini.status,
       // Anthropic 키의 유무가 크레딧 모델의 메뉴 노출을 가른다.
-      anthropic: summary.providers.anthropic.status,
+      anthropic: summary?.providers.anthropic.status,
     } satisfies ProviderStatusMap;
   };
   /** 설정 카드의 코드 규칙 후보. 갱신은 비동기로, 응답은 현재 캐시로 낸다. */

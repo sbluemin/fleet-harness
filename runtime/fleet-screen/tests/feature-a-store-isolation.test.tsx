@@ -86,6 +86,7 @@ import { openResultWindow } from "../features/objectives/client/result-window.js
 import { agentChatAttachmentPreviewUrl } from "../features/execution/client/agent/api.js";
 import { currentTerminalLocale } from "../features/execution/client/agent/i18n/index.js";
 import "../features/objectives/client/shared-folder-count.js";
+import "../features/quota/client/cli-auth.js";
 import { getLoginStates, startLogin } from "../features/quota/client/provider-login.js";
 import { getQuotaSummarySnapshot, publishQuotaSummary } from "../features/quota/client/summary-store.js";
 import { connectQuotaToolbarSetting, getQuotaToolbarSetting } from "../features/quota/client/toolbar-setting.js";
@@ -133,6 +134,7 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "execution:objective-reveals",
   "objectives:result-window",
   "objectives:shared-folder-count",
+  "quota:cli-auth",
   "quota:provider-login",
   "quota:summary",
   "quota:toolbar-setting",

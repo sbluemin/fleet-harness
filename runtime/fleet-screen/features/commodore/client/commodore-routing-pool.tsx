@@ -11,6 +11,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
 import { prefersReducedMotion } from "./motion.js";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
 import { prettyModelId } from "../../ai-gateway/client/components/model-coordinate-picker.js";
 import { canonicalModelId, findRosterRow, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { formatResetInstant, isMeasuredWindow, meterSeverity } from "../../quota/client/quota-panel.js";
@@ -31,7 +32,6 @@ import { effortWord, hasAnyScore, qualifying, RankMark, type IntelligenceScores 
 
 type T = Translate<CommodoreMessageKey>;
 
-const LAUNCH_PROVIDER_ORDER: readonly AiGatewayProviderId[] = ["claude", "anthropic", "codex", "gemini", "antigravity"];
 export const BASE_EFFORTS: ReadonlySet<string> = new Set(["low", "medium"]);
 
 const MODEL_SUBTITLE_KEYS: Readonly<Record<string, CommodoreMessageKey>> = {
@@ -134,11 +134,21 @@ function modelQuotaStatus(
 }
 
 function orderCatalogProviders(providers: readonly AiGatewayCatalogProvider[]): readonly AiGatewayCatalogProvider[] {
-  const rank = (id: string) => {
-    const index = LAUNCH_PROVIDER_ORDER.indexOf(id as AiGatewayProviderId);
-    return index >= 0 ? index : LAUNCH_PROVIDER_ORDER.length;
-  };
-  return [...providers].sort((left, right) => rank(left.id) - rank(right.id));
+  return [...providers].sort((left, right) => compareModelProviders(left.id, right.id));
+}
+
+/** 표시 순서에서 같은 공급자 구간으로 안내선을 제한하고, 저장 목록에서는 행 ID로 그 자리를 찾는다. */
+export function poolDropPosition(entries: readonly PoolEntryView[], provider: AiGatewayProviderId, requested: number) {
+  const before = entries.findIndex((item, index) => {
+    const order = compareModelProviders(item.provider, provider);
+    return order > 0 || (order === 0 && index >= requested);
+  });
+  const index = before < 0 ? entries.length : before;
+  const next = entries[index];
+  const previous = entries[index - 1];
+  // 다음 공급자의 첫 행은 저장 목록에서 우리 그룹보다 앞에 있을 수도 있다.
+  const after = previous?.provider === provider && next?.provider !== provider;
+  return { index, anchorId: (after ? previous : next)?.entry.id, after };
 }
 
 export interface RoutingPoolData {
@@ -237,20 +247,22 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
       const lead = thresholds ? qualifying(scores, exposed, thresholds.lead) : null;
       result.push({ entry, provider, name, ladder, fastSupported, ultrafastSupported, status, scores, exposed, lead });
     }
-    return result;
+    return [...result].sort((left, right) => compareModelProviders(left.provider, right.provider));
   }, [enabled, catalogByModelId, launchRoster, providerVisible, quotaSnapshot.data, locale, thresholds]);
 
   const poolProviders = useMemo(() => {
-    const result: Array<{ readonly id: AiGatewayProviderId; readonly waiting: boolean; readonly count: number; readonly waitingCount: number; readonly restingCount: number }> = [];
-    for (const providerId of LAUNCH_PROVIDER_ORDER) {
-      const matching = entries.filter((item) => item.provider === providerId);
-      if (matching.length === 0) continue;
+    const grouped = new Map<AiGatewayProviderId, PoolEntryView[]>();
+    for (const item of entries) {
+      const list = grouped.get(item.provider) ?? [];
+      list.push(item);
+      grouped.set(item.provider, list);
+    }
+    return Array.from(grouped, ([providerId, matching]) => {
       const waitingCount = matching.filter((item) => item.status.kind === "wait").length;
       const restingCount = matching.filter((item) => item.status.kind === "rest").length;
       const waiting = matching.every((item) => item.status.kind !== "ok");
-      result.push({ id: providerId, waiting, count: matching.length, waitingCount, restingCount });
-    }
-    return result;
+      return { id: providerId, waiting, count: matching.length, waitingCount, restingCount };
+    });
   }, [entries]);
 
   const usableCount = useMemo(() => entries.filter((item) => item.status.kind === "ok").length, [entries]);
@@ -265,18 +277,17 @@ export function useRoutingPoolData(launchRoster: ModelRoster | null, t: T): Rout
     void setSystemPromptSettingsField("aiGateway", providerPriority !== undefined ? { models, providerPriority } : { models });
   }, []);
 
-  const addModel = useCallback((_provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => {
+  const addModel = useCallback((provider: AiGatewayCatalogProvider, model: AiGatewayCatalogModel, insertIndex?: number) => {
     const latest = getSystemPromptSettingsStoreState().state?.aiGateway?.models ?? enabled;
     if (latest.some((item) => item.id === model.id)) return;
     const efforts = defaultEffortSelection(model.effort?.levels ?? []);
     const entry: AiGatewayModelSelection = { id: model.id, ...(efforts ? { efforts } : {}) };
     const next = [...latest];
-    // 화면에서 숨긴 구 공급자 행이 있으므로, 보이는 다음 행을 원본 목록에서 찾아 그 앞에 넣는다.
-    const anchor = typeof insertIndex === "number" && Number.isFinite(insertIndex)
-      ? entries[Math.max(0, Math.trunc(insertIndex))]?.entry.id
-      : undefined;
+    // 기존 항목·숨김 행은 원래 순서대로 두고 드롭한 모델만 안내선 위치에 삽입한다.
+    const drop = insertIndex === undefined ? null : poolDropPosition(entries, provider.id, insertIndex);
+    const anchor = drop?.anchorId;
     const at = anchor === undefined ? -1 : next.findIndex((item) => item.id === anchor);
-    next.splice(at < 0 ? next.length : at, 0, entry);
+    next.splice(at < 0 ? next.length : at + (drop?.after ? 1 : 0), 0, entry);
     saveModels(next);
   }, [enabled, entries, saveModels]);
 

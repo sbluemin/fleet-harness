@@ -28,6 +28,7 @@ import {
 
 const LOGIN_LABEL: Readonly<Record<LoginProvider, string>> = {
   claude: "Claude",
+  antigravity: "Antigravity",
   codex: "Codex",
 };
 
@@ -35,6 +36,7 @@ const LOGIN_ROUTES: readonly { readonly action: LoginAction; readonly method: "G
   { action: "select", method: "POST", summary: () => "Select a ChatGPT account for new turns." },
   { action: "discover-local", method: "POST", summary: () => "Find the primary ChatGPT sign-in locally." },
   { action: "start", method: "POST", summary: (label) => `Start ${label} sign-in from the quota panel.` },
+  { action: "auth", method: "GET", summary: (label) => `Read local ${label} CLI authentication.` },
   { action: "status", method: "GET", summary: (label) => `Read ${label} sign-in progress for the quota panel.` },
   { action: "cancel", method: "POST", summary: (label) => `Cancel ${label} sign-in from the quota panel.` },
   { action: "logout", method: "POST", summary: (label) => `Remove the local ${label} sign-in from the quota panel.` },
@@ -46,6 +48,7 @@ export type QuotaFeatureDeps = {
   readonly storage: QuotaSettingsHost;
   readonly http: HttpPort;
   readonly security: HttpSecurityPort;
+  readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
   readonly antigravityCache?: AntigravityQuotaCacheStore;
   /** Antigravity CLI 조회기. `signal`이 중단되면 실행 중인 `agy` 자식을 끝낸다. */
   readonly readAntigravityUsage: (signal: AbortSignal) => Promise<ProviderDto>;
@@ -103,7 +106,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
       const url = new URL(`/api/v1/ai-gateway/oauth/${provider}/${action}`, origin);
       if (request.loginId !== undefined) url.searchParams.set("loginId", request.loginId);
       const response = await fetch(url, {
-        method: action === "status" ? "GET" : "POST",
+        method: action === "status" || action === "auth" ? "GET" : "POST",
         headers: {
           Origin: origin,
           Accept: "application/json",
@@ -111,7 +114,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
         },
         ...(request.body !== undefined ? { body: JSON.stringify(request.body) } : {}),
         redirect: "error",
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(provider === "codex" ? 25_000 : 35_000),
       });
       return { status: response.status, payload: await response.json() as unknown };
     },
@@ -163,6 +166,7 @@ export function createQuotaFeature(deps: QuotaFeatureDeps) {
   return {
     routes,
     readAntigravityQuota: antigravity.readForRouting,
+    syncAntigravityAuth: antigravity.syncAuth,
     /** Console이 뜬 뒤 Antigravity 15분 자동 조회를 시작한다. */
     startAntigravityPoll: () => antigravity.start(),
     /** 자동 조회 타이머를 풀고 진행 중인 `agy` 조회를 중단해 끝내기를 기다린다. */
