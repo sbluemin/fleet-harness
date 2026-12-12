@@ -901,6 +901,8 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 /* 캡슐의 바탕까지 캔버스가 그린다. 좁은 가운데 칸에서는 양끝의 설정과 요약을 밀지 않는다. */
 .group-chat-working.is-inline.is-capsule { flex: 0 1 81px; min-width: 0; padding: 0; }
 .group-chat-working.is-capsule .group-chat-working-hit { min-width: 0; border-radius: var(--radius-pill); }
+/* 사령관의 원장 단추와 입력창이 맞닿지 않게 한다. 폰과 태스크포스는 입력부 쪽에 이미 간격이 있다. */
+:root:not([data-view-mode="mobile"]) .group-chat-working.is-capsule > .group-chat-working-hit { margin-bottom: 6px; }
 .group-chat-working-canvas { display: block; width: 81px; height: 36px; max-width: 100%; object-fit: contain; }
 :root[data-view-mode="mobile"] .group-chat-working.is-inline.is-capsule { flex-basis: 90px; }
 :root[data-view-mode="mobile"] .group-chat-working-canvas { width: 90px; height: 40px; }
