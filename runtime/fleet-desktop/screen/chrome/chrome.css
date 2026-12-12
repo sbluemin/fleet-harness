@@ -2948,17 +2948,22 @@
 .fc-guard.is-user.is-asked .fc-guard-pill {
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: 6px;
   width: min(520px, var(--fc-guard-room, 520px));
-  max-width: min(560px, var(--fc-guard-room, 560px));
-  padding: 10px 12px;
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px;
   border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--aurora) 16%, var(--popover-face));
-  box-shadow:
-    var(--popover-surface-shadow),
-    0 0 0 1.5px color-mix(in oklab, var(--aurora) 75%, transparent),
-    0 10px 30px -10px oklch(0% 0 0 / 55%),
-    0 0 24px -4px color-mix(in oklab, var(--aurora) 40%, transparent);
+}
+
+.fc-guard.is-user.is-asked .fc-guard-pill:not(.is-minimized) > * {
+  flex: none;
+}
+
+.fc-guard.is-user.is-asked .fc-guard-pill:not(.is-minimized) .fc-guard-button {
+  max-width: 100%;
+  white-space: normal;
 }
 
 .fc-guard.is-user.is-asked .fc-guard-pill.is-minimized {
@@ -2967,6 +2972,8 @@
   gap: 6px;
   width: max-content;
   max-width: min(520px, var(--fc-guard-room, 520px));
+  max-height: none;
+  overflow: visible;
   min-height: 40px;
   padding: 6px 8px 6px 10px;
   border-radius: var(--radius-pill);
@@ -2983,7 +2990,6 @@
   font-weight: var(--weight-medium);
 }
 
-.fc-guard-button.is-minimize,
 .fc-guard-button.is-expand {
   padding: 4px 8px;
   font-size: var(--t-xs);
@@ -2991,48 +2997,69 @@
 
 .fc-guard-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.fc-guard-details {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--popover-face) 76%, transparent);
-  border: 1px solid color-mix(in oklab, var(--aurora) 30%, transparent);
-}
-
-.fc-guard-detail-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.fc-guard-header > .fc-guard-title {
+  flex: 1 1 auto;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
-.fc-guard-detail-label {
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
+.fc-guard-pill.is-expanded .fc-guard-header > .fc-guard-title {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+.fc-guard-button.is-details {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
   color: var(--text-secondary);
 }
 
-.fc-guard-detail-value {
-  margin: 0;
-  font-size: var(--t-sm);
-  line-height: 1.45;
+.fc-guard-button.is-details:hover,
+.fc-guard-button.is-details[aria-expanded="true"] {
+  background: color-mix(in oklch, currentColor 11%, transparent);
   color: var(--text-primary);
-  white-space: normal;
-  overflow-wrap: anywhere;
+}
+
+.fc-guard-button.is-details svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fc-guard-button.is-details[aria-expanded="true"] .fc-more-dots {
+  opacity: 0;
+  transform: rotate(90deg) scale(0.6);
+}
+
+.fc-guard-button.is-details[aria-expanded="true"] .fc-more-x {
+  opacity: 1;
+  transform: none;
 }
 
 .fc-guard-scope {
   margin: 0;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--aurora) 12%, transparent);
+  background: color-mix(in oklch, var(--text-primary) 5%, transparent);
   color: var(--text-secondary);
   font-size: var(--t-xs);
   line-height: 1.4;
@@ -3040,34 +3067,61 @@
   overflow-wrap: anywhere;
 }
 
+.fc-guard-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--text-primary) 4.5%, transparent);
+  border: 1px solid var(--hairline);
+}
+
+.fc-guard-detail-value {
+  margin: 0;
+  font-size: var(--t-xs);
+  line-height: 1.4;
+  color: var(--text-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .fc-guard-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
 }
 
-.fc-guard-button.is-details {
+.fc-guard-details > .fc-guard-actions {
+  justify-content: flex-start;
+}
+
+.fc-guard-details .fc-guard-button {
   padding: 4px 10px;
   font-size: var(--t-xs);
 }
 
-.fc-guard-button.is-view-tab {
-  background: color-mix(in oklab, var(--aurora) 22%, transparent);
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
+.fc-guard-pill:not(.is-minimized) > .fc-guard-actions .fc-guard-button {
+  padding: 5px 10px;
+  font-size: var(--t-xs);
 }
 
-.fc-guard-button.is-return-incomplete {
-  background: color-mix(in oklch, currentColor 11%, transparent);
-  color: var(--text-primary);
-}
-
-.fc-guard.is-user.is-asked.is-low-time .fc-guard-pill {
-  box-shadow:
-    var(--popover-surface-shadow),
-    0 0 0 1.5px var(--coral),
-    0 10px 30px -10px oklch(0% 0 0 / 55%);
+.fc-guard-state {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline-end: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 
 .fc-guard-title-row {
@@ -3081,8 +3135,8 @@
   flex: none;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--aurora) 24%, transparent);
-  color: var(--aurora);
+  background: color-mix(in oklch, var(--text-primary) 8%, transparent);
+  color: var(--text-secondary);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
@@ -3090,8 +3144,8 @@
 }
 
 .fc-guard-countdown.is-low {
-  background: color-mix(in oklab, var(--coral) 24%, transparent);
-  color: var(--coral);
+  background: color-mix(in oklab, var(--coral) 16%, transparent);
+  color: var(--coral-ink);
 }
 
 .fc-guard-button.is-return-primary {
@@ -3103,11 +3157,6 @@
 .fc-guard-button.is-return-primary:hover {
   filter: brightness(1.06);
   background: var(--aurora);
-}
-
-.fc-guard-button.is-extend {
-  background: color-mix(in oklab, var(--aurora) 18%, transparent);
-  color: var(--text-primary);
 }
 
 .fc-guard-pill.is-nudge {
@@ -3168,11 +3217,6 @@
   color: var(--text-primary);
 }
 
-.fc-guard.is-user.is-asked .fc-guard-mark {
-  background: color-mix(in oklab, var(--aurora) 18%, transparent);
-  color: var(--aurora);
-}
-
 .fc-guard-mark svg {
   width: 12px;
   height: 12px;
@@ -3203,10 +3247,6 @@
 
 .fc-guard.is-user .fc-guard-status {
   color: var(--text-secondary);
-}
-
-.fc-guard.is-user.is-asked .fc-guard-status {
-  color: var(--aurora);
 }
 
 .fc-guard-button {

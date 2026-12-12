@@ -215,8 +215,10 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     const userPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
     expect(userPill.style.pointerEvents).toBe("auto");
     expect(userPill.textContent).toContain("Complete 2FA login");
-    expect(userPill.textContent).toContain("Sign in · Tab 1");
-    expect(userPill.textContent).toContain("Needs your action");
+    expect(userPill.textContent).toContain("You're in control");
+    expect(userPill.querySelector(".is-return-primary")).not.toBeNull();
+    expect(userPill.querySelector(".is-return-incomplete")).not.toBeNull();
+    expect(userPill.querySelector(".is-extend, .is-stop, .is-minimize")).toBeNull();
     expect(userPill.textContent).not.toContain("token=secret");
     expect(userPill.querySelector(".fc-guard-countdown")).not.toBeNull();
     // C1: same tab -> no "View requested tab" button.
@@ -230,7 +232,8 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     act(() => detailsBtn.click());
     expect(detailsBtn.getAttribute("aria-expanded")).toBe("true");
     expect(userPill.classList.contains("is-expanded")).toBe(true);
-    expect(userPill.querySelector(".fc-guard-details")?.textContent).toContain("Complete 2FA login for this workspace account before continuing");
+    expect(userPill.textContent).toContain("Complete 2FA login for this workspace account before continuing");
+    expect(userPill.textContent).not.toContain("token=secret");
     expect(userPill.querySelector(".fc-guard-details")?.textContent).toContain("Sign in · Tab 1");
     act(() => {
       userPill.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -239,6 +242,7 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     expect(userPill.querySelector(".fc-guard-details")).toBeNull();
 
     // C2: extend, completed return, incomplete return, stop, and slim-bar minimize toggle.
+    act(() => detailsBtn.click());
     act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-extend")!.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "extend", extendMs: 120_000 });
     act(() => userPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-return-primary")!.click());
@@ -294,6 +298,8 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     const mismatchPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
     // C3: general (non-login) request does NOT show same-site login scope note.
     expect(mismatchPill.querySelector(".fc-guard-scope")).toBeNull();
+    expect(mismatchPill.textContent).toContain("Viewing a different tab");
+    act(() => mismatchPill.querySelector<HTMLButtonElement>(".is-details")!.click());
     const viewTabBtn = mismatchPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-view-tab")!;
     expect(viewTabBtn).not.toBeNull();
     act(() => viewTabBtn.click());
