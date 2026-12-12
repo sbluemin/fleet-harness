@@ -37,6 +37,7 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
   const naturalHeight = capsule.getBoundingClientRect().height;
   const previousMin = capsule.style.minHeight;
   let previousOpacity = target.style.opacity;
+  let arrivalOpacity = Number(style.opacity);
   const previousAnchor = log.style.overflowAnchor;
   log.style.overflowAnchor = "none";
 
@@ -84,6 +85,7 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
       target = next;
       previousOpacity = next.style.opacity;
       style = view.getComputedStyle(next);
+      arrivalOpacity = Number(style.opacity);
       face = copyFace();
     }
     const background = style.backgroundColor;
@@ -103,7 +105,13 @@ function animateSend(log: HTMLElement, target: HTMLElement, origin: Departure, s
     face.style.height = `${mix(box.height, end.height)}px`;
     face.style.paddingLeft = `${mix(origin.inset, inset)}px`;
     face.style.borderRadius = corners.map((r) => `${mix(origin.radius, r)}px`).join(" ");
-    face.style.backgroundColor = `color-mix(in srgb, ${origin.background}, ${background} ${p * 100}%)`;
+    // 대기 중인 반투명 말풍선도 이동 중에는 뒤의 대화와 글자가 겹치지 않게 한다.
+    // 도착점에 거의 붙은 뒤에만 바탕을 걷고 실제 행의 투명도를 돌려준다.
+    const backing = Math.min(1, (1 - t) * 3);
+    const fill = `color-mix(in srgb, ${origin.background}, ${background} ${p * 100}%)`;
+    face.style.backgroundImage = `linear-gradient(${fill}, ${fill})`;
+    face.style.backgroundColor = `color-mix(in srgb, var(--surface-panel) ${backing * 100}%, transparent)`;
+    face.style.opacity = String(arrivalOpacity + (1 - arrivalOpacity) * backing);
     if (box.height > naturalHeight) capsule.style.minHeight = `${mix(box.height, naturalHeight)}px`;
     log.scrollTop = mix(startTop, bottom);
     surface.current.onScroll?.(log);
@@ -127,14 +135,14 @@ export function useSentBubble(surface: SendSurface) {
   const current = useRef(surface);
   const active = useRef(false);
   const generation = useRef(0);
-  const cleanup = useRef<(() => void) | null>(null);
+  const phase = useRef<{ waiting: boolean; restore: () => void } | null>(null);
   const [departure, setDeparture] = useState<Departure | null>(null);
   const finish = useCallback((arrived: boolean) => {
     if (!arrived) generation.current++;
     if (!active.current) return;
     active.current = false;
-    cleanup.current?.();
-    cleanup.current = null;
+    phase.current?.restore();
+    phase.current = null;
     setDeparture(null);
     const log = logRef.current;
     if (!log) return;
@@ -155,8 +163,11 @@ export function useSentBubble(surface: SendSurface) {
     return (entryId) => {
       if (!entryId || generation.current !== ticket || log !== logRef.current || !log.clientHeight || !capsule.isConnected || log.closest("[inert]")) return;
       generation.current++;
-      cleanup.current?.();
-      cleanup.current = null;
+      phase.current?.restore();
+      // 접수로 초안이 비워진 뒤 행이 늦게 오면, 한 프레임이라도 작아졌다 다시 커지지 않게 한다.
+      const previousMin = capsule.style.minHeight;
+      capsule.style.minHeight = `${box.height}px`;
+      phase.current = { waiting: true, restore: () => { capsule.style.minHeight = previousMin; } };
       active.current = true;
       current.current.onStart?.(log);
       setDeparture({ entryId, capsule, box, inset, radius, background });
@@ -179,24 +190,25 @@ export function useSentBubble(surface: SendSurface) {
       log?.removeEventListener("keydown", key);
       generation.current++;
       active.current = false;
-      cleanup.current?.();
-      cleanup.current = null;
+      phase.current?.restore();
+      phase.current = null;
       setDeparture(null);
     };
   }, [cancel, logRef, scope]);
   useLayoutEffect(() => {
     current.current = surface;
     const log = logRef.current;
-    if (!log || !departure || !active.current || cleanup.current) return;
+    if (!log || !departure || !phase.current?.waiting) return;
+    if (!departure.capsule.isConnected || !log.clientHeight || log.closest("[inert]")) { cancel(); return; }
     const target = surface.findBubble(log, departure.entryId);
     if (!target) return;
-    if (!departure.capsule.isConnected || !log.clientHeight || log.closest("[inert]")) { cancel(); return; }
-    cleanup.current = animateSend(log, target, departure, current, finish);
+    phase.current.restore();
+    phase.current = { waiting: false, restore: animateSend(log, target, departure, current, finish) };
   });
   // 접수와 실제 행의 커밋 순서는 정해져 있지 않다. 이미 사라진 행을 나중에 재생하지 않는다.
   useLayoutEffect(() => {
     if (!departure) return;
-    const timer = setTimeout(cancel, 3000);
+    const timer = setTimeout(() => { if (phase.current?.waiting) cancel(); }, 3000);
     return () => clearTimeout(timer);
   }, [departure, cancel]);
   return { begin, active, cancel, targetId: departure?.entryId ?? null };
