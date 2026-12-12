@@ -2573,6 +2573,79 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  container: triage-list / inline-size;
+}
+
+/* 대기 목록에서는 긴 제목·사유·담당자를 줄이지 않고 카드가 늘어나게 한다. */
+.command-board-triage-list .command-board-card-title {
+  -webkit-line-clamp: unset;
+  overflow-wrap: anywhere;
+}
+
+.command-board-triage-list :is(.command-board-review-text, .command-board-card-owner-name, .command-board-awaiting-tag) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+}
+
+.command-board-triage-list .command-board-awaiting-tag {
+  min-height: 20px;
+}
+
+/* 목록 폭이 충분할 때만 오른쪽 세 칸을 예약한다. 빠른 지시와 진행률은 두 열에 걸친다. */
+@container triage-list (min-width: 520px) {
+  .command-board-triage-list .command-board-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 38%;
+    gap: 10px var(--space-4);
+    padding: var(--space-3);
+    align-items: start;
+  }
+
+  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-review-pill) {
+    grid-column: 1;
+    justify-self: start;
+    margin-block: 0;
+  }
+
+  .command-board-triage-list .command-board-card-badges {
+    grid-area: 1 / 2;
+    justify-content: flex-end;
+    margin-top: 0;
+  }
+
+  .command-board-triage-list .command-board-card-foot {
+    grid-area: 2 / 2;
+    justify-self: end;
+    max-width: 100%;
+    margin-top: 0;
+  }
+
+  .command-board-triage-list .command-board-card-avatar::after {
+    left: auto;
+    right: 0;
+  }
+
+  .command-board-triage-list .command-board-triage-card-foot {
+    grid-area: 3 / 2;
+    justify-self: end;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .command-board-triage-list :is(.command-board-progress, .command-board-quick-tray, .command-board-dispatch-bar) {
+    grid-column: 1 / -1;
+    margin-top: 0;
+  }
+
+  @media (hover: none) {
+    .command-board-triage-list .command-board-card-actions.has-quick {
+      grid-column: 1 / -1;
+      justify-self: end;
+      margin-top: 0;
+    }
+  }
 }
 
 .command-board-card-col-badge {
