@@ -606,6 +606,7 @@ export function CommandBoardStage() {
   const [pendingMove, setPendingMove] = useState<PendingMoveIntent | null>(null);
   const [moveBarError, setMoveBarError] = useState<string | null>(null);
   const [personHoldMove, setPersonHoldMove] = useState<PersonHoldMoveIntent | null>(null);
+  const moveSubmitting = useRef(false);
   const [sendingMove, setSendingMove] = useState(false);
 
   const [toast, setToast] = useState<ToastNotice | null>(null);
@@ -1067,7 +1068,7 @@ export function CommandBoardStage() {
   }, [itemMap, openMoveConfirmBar, showToast, t]);
 
   const submitPendingMove = useCallback(async () => {
-    if (!pendingMove || sendingMove) return;
+    if (!pendingMove || moveSubmitting.current) return;
     const item = itemMap.get(pendingMove.cardId);
     const clean = pendingMove.prompt.trim();
     if (!item || !clean) {
@@ -1075,6 +1076,7 @@ export function CommandBoardStage() {
       moveInputRef.current?.focus();
       return;
     }
+    moveSubmitting.current = true;
     setSendingMove(true);
     setMoveBarError(null);
     try {
@@ -1084,9 +1086,10 @@ export function CommandBoardStage() {
       const code = caught instanceof Error && caught.message ? caught.message : "failed";
       setMoveBarError(t("commandBoard.error.sendFailed", { code }));
     } finally {
+      moveSubmitting.current = false;
       setSendingMove(false);
     }
-  }, [handleDispatchCard, itemMap, pendingMove, sendingMove, t]);
+  }, [handleDispatchCard, itemMap, pendingMove, t]);
 
   const toggleLane = useCallback((commodoreId: string) => {
     toggleCommandBoardLaneCollapsed(commodoreId);
@@ -2904,6 +2907,7 @@ function CommandBoardQuickTray({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const submitting = useRef(false);
   const presets = COMMAND_BOARD_PRESETS[item.column];
 
   const restoreCardFocus = useCallback(() => {
@@ -2940,7 +2944,9 @@ function CommandBoardQuickTray({
       inputRef.current?.focus();
       return;
     }
-    if (sending) return;
+    // React가 버튼을 비활성화하기 전 같은 이벤트 루프의 연타도 실패로 표시하지 않는다.
+    if (submitting.current) return;
+    submitting.current = true;
     // 전송 중 칩이 비활성화되며 포커스가 빠질 수 있으므로, 전송 직전 포커스가 트레이 안이었는지 먼저 기록한다.
     const focusWasInside = trayRef.current?.contains(document.activeElement) === true;
     setSending(true);
@@ -2955,6 +2961,7 @@ function CommandBoardQuickTray({
       setError(t("commandBoard.error.sendFailed", { code }));
       inputRef.current?.focus();
     } finally {
+      submitting.current = false;
       setSending(false);
     }
   };
