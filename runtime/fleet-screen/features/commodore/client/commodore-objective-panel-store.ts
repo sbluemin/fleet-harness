@@ -4,22 +4,33 @@ import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-
 import type { ColumnSplitWidthSpec } from "../../../core/client/src/chrome/pane/column-split-width.js";
 import {
   DEFAULT_OBJECTIVE_PANEL_WIDTH_PX,
+  OBJECTIVE_PANEL_FILTER_KEY,
+  OBJECTIVE_PANEL_OPEN_KEY,
+  OBJECTIVE_PANEL_SECTIONS_KEY,
   OBJECTIVE_PANEL_WIDTH_KEY,
+  type SubscribableKeyValueStore,
 } from "../../../core/client/src/runtime/screen-storage.js";
+import {
+  getOptionalScreenStorage,
+  subscribeScreenRuntimeHost,
+} from "../../../core/client/src/runtime/screen-runtime.js";
 import { subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import {
+  getConversationStageLeft,
   getConversationStageWidth,
-  useConversationStageWidth,
+  useConversationStageGeometry,
 } from "../../workspace/client/conversation/conversation-dock-height.js";
 import {
   CONVERSATION_MIN_WIDTH,
   CONVERSATION_SIDE_PANEL_DRAWER_PX,
+  CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX,
   CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
   CONVERSATION_SIDE_PANEL_SPLIT_CHROME_PX,
   conversationSidePanelDockMinStagePx,
 } from "../../workspace/client/conversation/conversation-layout.js";
 import {
+  getSideBarMotionWidth,
   getSideBarState,
   useSideBarState,
 } from "../../workspace/client/sidebar/objective-records-side-bar-store.js";
@@ -28,15 +39,19 @@ import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
 import { subscribeCommodorePruned } from "./commodore-state.js";
 
 /**
- * 사령관별 목표 패널 UI 상태 — 열림 여부(사용자 토글), 좁은 창·좁은 스테이지 드로어 열림, 펼친 목표 행,
- * 그리고 목표별 읽음 기준선(`readWatermark`, 마지막으로 읽은 패널 활동 시각 `ms`)을 세션 수명 동안 보관한다.
- * 서버 전환·사령관 삭제 시 자동으로 비워져 다른 사령관/서버의 상태가 누출되지 않는다.
+ * 목표 패널 UI 상태 저장소:
+ * - Console 기기 공통 영속 UI 설정(`dockedOpen`, `sectionCollapsed`, `filter`, `filterOpen`, 너비는 `OBJECTIVE_PANEL_WIDTH_KEY`)은
+ *   `storage.device`에 저장·구독되어 사령관 전환·재진입·새로고침·서버 전환 뒤에도 유지된다.
+ * - Console 공통 세션 일시 UI 상태(`sessionDockedFallback`, `drawerOpen`, `searchQuery`, `searchSectionOverrides`)는
+ *   메모리에서만 공유되며 서버 전환 시 초기화된다.
+ * - 사령관·목표별 내용 상태(`expandedObjectiveId`, `readWatermarks`)는 사령관별로 분리 보관되며
+ *   사령관 삭제·서버 전환 시 정리된다.
  */
 
 export const OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX = CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
 export const OBJECTIVE_PANEL_DRAWER_PX = CONVERSATION_SIDE_PANEL_DRAWER_PX;
 /** 목표 패널 최소 폭(CSS px). */
-export const OBJECTIVE_PANEL_MIN_WIDTH_PX = 320;
+export const OBJECTIVE_PANEL_MIN_WIDTH_PX = CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX;
 /** 목표 패널 최대 폭(CSS px). 넓은 데스크톱 창에서는 컨테이너 허용 상한(`stageWidth - 480 - 28`)까지 확장할 수 있게 하면서 실측 전 비정상 저장값 상한 보호를 유지한다. */
 export const OBJECTIVE_PANEL_MAX_WIDTH_PX = 1200;
 /** 왼쪽 사령관 채팅+카드레일 열 최소 폭(CSS px, 3열 공용 계약 `CONVERSATION_MIN_WIDTH`에서 파생). */
@@ -77,8 +92,19 @@ export function responsiveObjectivePanelDefaultWidth(stageWidth: number): number
 function sidebarCompactReclaimPx(
   areaWidth: number,
   sideBar: { readonly compact: boolean; readonly width: number; readonly compactWidth: number },
+  stageLeft = 0,
 ): number {
-  if (areaWidth <= 0 || areaWidth >= OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX || sideBar.compact) return 0;
+  if (areaWidth <= 0 || areaWidth >= OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX) return 0;
+  // 좌측 사이드바 동반 축소·확장 전환 중에는 실제 스테이지 좌측 오프셋(또는 모션 폭)을 기준으로
+  // 잔여 회수 폭을 계산해 1024px 구간에서 스테이지 폭 변동으로 드로어 모드가 오발하지 않게 한다.
+  if (stageLeft > 0) {
+    return Math.max(0, stageLeft - sideBar.compactWidth);
+  }
+  const motionWidth = getSideBarMotionWidth();
+  if (motionWidth !== null) {
+    return Math.max(0, motionWidth - sideBar.compactWidth);
+  }
+  if (sideBar.compact) return 0;
   return Math.max(0, sideBar.width - sideBar.compactWidth);
 }
 
@@ -101,60 +127,284 @@ export function isObjectivePanelDrawerLayout(
 export function isCurrentObjectivePanelDrawerLayout(): boolean {
   const areaWidth = getConsoleAreaWidth();
   const stageWidth = getConversationStageWidth();
-  return isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, getSideBarState()));
+  const stageLeft = getConversationStageLeft();
+  return isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, getSideBarState(), stageLeft));
 }
 
 /** 현재 Console 영역·대화 스테이지 실측 폭을 기준으로 목표 패널의 드로어 모드 여부와 스테이지 폭을 구독한다. */
-export function useObjectivePanelDrawerMode(): { readonly isDrawer: boolean; readonly stageWidth: number } {
+export function useObjectivePanelDrawerMode(): {
+  readonly isDrawer: boolean;
+  readonly stageWidth: number;
+  readonly dockStageWidth: number;
+  readonly areaWidth: number;
+} {
   const areaWidth = useConsoleAreaRect().width;
-  const stageWidth = useConversationStageWidth();
+  const { width: stageWidth, left: stageLeft } = useConversationStageGeometry();
   const sideBar = useSideBarState();
+  const reclaimPx = sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
   return {
-    isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, sidebarCompactReclaimPx(areaWidth, sideBar)),
+    isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, reclaimPx),
     stageWidth,
+    dockStageWidth: stageWidth > 0 ? stageWidth + reclaimPx : 0,
+    areaWidth,
   };
 }
 
-export interface CommodoreObjectivePanelSnapshot {
-  /** 사용자가 명시적으로 토글한 열림 여부. `null`이면 진행 중 지휘관 세션 유무에 따른 기본값을 쓴다. */
-  readonly userOpen: boolean | null;
-  /** `<900px` 드로어 모드에서의 열림 여부. */
+export type ObjectivePanelFilter = "all" | "active" | "waiting";
+export type ObjectivePanelSectionKey = "not-started" | "completed";
+export type ObjectivePanelSectionCollapsedMap = Readonly<Partial<Record<ObjectivePanelSectionKey, boolean>>>;
+
+export interface ObjectivePanelSectionDefaults {
+  readonly "not-started": boolean;
+  readonly completed: boolean;
+}
+
+export interface ObjectivePanelSharedUiState {
+  /** 사용자가 명시적으로 설정한 도킹 열림 여부 (`OBJECTIVE_PANEL_OPEN_KEY` 동기화). `null`이면 미설정. */
+  readonly dockedOpen: boolean | null;
+  /** `dockedOpen === null`인 최초 세션에서 래치된 도킹 기본 열림 여부(비영속). 사령관 전환 시 흔들림을 막는다. */
+  readonly sessionDockedFallback: boolean | null;
+  /** `<900px` 또는 좁은 스테이지 드로어 모드에서의 단일 공통 열림 여부(비영속, 도킹과 독립). */
   readonly drawerOpen: boolean;
+  /** 영속 기본 섹션 접힘 상태 (`OBJECTIVE_PANEL_SECTIONS_KEY` 동기화). 기본 `"not-started": false`, `completed: true`. */
+  readonly sectionCollapsed: ObjectivePanelSectionDefaults;
+  /** 영속 필터 선택 (`OBJECTIVE_PANEL_FILTER_KEY` 동기화). 기본 `"all"`. */
+  readonly filter: ObjectivePanelFilter;
+  /** 영속 필터 바 열림 여부 (`OBJECTIVE_PANEL_FILTER_KEY` 동기화). 기본 `false`. */
+  readonly filterOpen: boolean;
+  /** Console 공통 검색어(메모리 전용, 비영속). */
+  readonly searchQuery: string;
+  /** 검색 중 임시 섹션 접힘 오버라이드(메모리 전용, 비영속). 기본 `sectionCollapsed`를 덮어쓰지 않는다. */
+  readonly searchSectionOverrides: ObjectivePanelSectionCollapsedMap;
+}
+
+interface CommodoreObjectiveData {
   /** 현재 인라인 아코디언으로 펼쳐진 목표 id. */
   readonly expandedObjectiveId: string | null;
   /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms). */
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
 
+export interface CommodoreObjectivePanelSnapshot {
+  /** 사용자가 명시적으로 토글한 도킹 열림 여부(Console 공통). `null`이면 미설정. */
+  readonly dockedOpen: boolean | null;
+  /** 최초 미설정 세션의 도킹 기본 열림 폴백(Console 공통). */
+  readonly sessionDockedFallback: boolean | null;
+  /** `<900px` 드로어 모드에서의 공통 열림 여부. */
+  readonly drawerOpen: boolean;
+  /** 현재 인라인 아코디언으로 펼쳐진 목표 id(사령관별). */
+  readonly expandedObjectiveId: string | null;
+  /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms)(사령관별). */
+  readonly readWatermarks: ReadonlyMap<string, number>;
+}
+
+const DEFAULT_SECTION_COLLAPSED: ObjectivePanelSectionDefaults = {
+  "not-started": false,
+  completed: true,
+};
+const EMPTY_SECTION_OVERRIDES: ObjectivePanelSectionCollapsedMap = {};
+const DEFAULT_FILTER: ObjectivePanelFilter = "all";
+
+const DEFAULT_SHARED_UI_STATE: ObjectivePanelSharedUiState = {
+  dockedOpen: null,
+  sessionDockedFallback: null,
+  drawerOpen: false,
+  sectionCollapsed: DEFAULT_SECTION_COLLAPSED,
+  filter: DEFAULT_FILTER,
+  filterOpen: false,
+  searchQuery: "",
+  searchSectionOverrides: EMPTY_SECTION_OVERRIDES,
+};
+
 const EMPTY_WATERMARKS: ReadonlyMap<string, number> = new Map();
+const EMPTY_COMMODORE_DATA: CommodoreObjectiveData = {
+  expandedObjectiveId: null,
+  readWatermarks: EMPTY_WATERMARKS,
+};
 
 const EMPTY_SNAPSHOT: CommodoreObjectivePanelSnapshot = {
-  userOpen: null,
+  dockedOpen: null,
+  sessionDockedFallback: null,
   drawerOpen: false,
   expandedObjectiveId: null,
   readWatermarks: EMPTY_WATERMARKS,
 };
 
-const snapshots = new Map<string, CommodoreObjectivePanelSnapshot>();
+let sharedUi: ObjectivePanelSharedUiState = DEFAULT_SHARED_UI_STATE;
+const commodoreData = new Map<string, CommodoreObjectiveData>();
+const snapshotCache = new Map<string, CommodoreObjectivePanelSnapshot>();
 const listeners = new Set<() => void>();
+
+let boundDevice: SubscribableKeyValueStore | null = null;
+let deviceUnsubscribers: Array<() => void> = [];
 
 function emit(): void {
   for (const listener of [...listeners]) listener();
 }
 
-function updateSnapshot(
-  commodoreId: string,
-  updater: (current: CommodoreObjectivePanelSnapshot) => CommodoreObjectivePanelSnapshot,
+function readDeviceStorage(): SubscribableKeyValueStore | null {
+  return getOptionalScreenStorage()?.device ?? null;
+}
+
+function parseDockedOpen(raw: string | null): boolean | null {
+  if (raw === "1") return true;
+  if (raw === "0") return false;
+  return null;
+}
+
+function parseSectionCollapsed(raw: string | null): ObjectivePanelSectionDefaults {
+  if (!raw) return DEFAULT_SECTION_COLLAPSED;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return DEFAULT_SECTION_COLLAPSED;
+    }
+    const record = parsed as Record<string, unknown>;
+    const notStarted = typeof record["not-started"] === "boolean"
+      ? record["not-started"]
+      : DEFAULT_SECTION_COLLAPSED["not-started"];
+    const completed = typeof record.completed === "boolean"
+      ? record.completed
+      : DEFAULT_SECTION_COLLAPSED.completed;
+    if (
+      notStarted === DEFAULT_SECTION_COLLAPSED["not-started"]
+      && completed === DEFAULT_SECTION_COLLAPSED.completed
+    ) {
+      return DEFAULT_SECTION_COLLAPSED;
+    }
+    return { "not-started": notStarted, completed };
+  } catch {
+    return DEFAULT_SECTION_COLLAPSED;
+  }
+}
+
+function parseFilterState(raw: string | null): { readonly filter: ObjectivePanelFilter; readonly filterOpen: boolean } {
+  if (!raw) return { filter: DEFAULT_FILTER, filterOpen: false };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { filter: DEFAULT_FILTER, filterOpen: false };
+    }
+    const record = parsed as Record<string, unknown>;
+    const filter: ObjectivePanelFilter =
+      record.filter === "all" || record.filter === "active" || record.filter === "waiting"
+        ? record.filter
+        : DEFAULT_FILTER;
+    const filterOpen = typeof record.filterOpen === "boolean" ? record.filterOpen : false;
+    return { filter, filterOpen };
+  } catch {
+    return { filter: DEFAULT_FILTER, filterOpen: false };
+  }
+}
+
+function detachDeviceSubscriptions(): void {
+  while (deviceUnsubscribers.length > 0) {
+    deviceUnsubscribers.pop()?.();
+  }
+  boundDevice = null;
+}
+
+function syncPersistedPrefsFromDevice(device: SubscribableKeyValueStore | null, notify: boolean): void {
+  const dockedOpen = device ? parseDockedOpen(device.get(OBJECTIVE_PANEL_OPEN_KEY)) : null;
+  const sectionCollapsed = device
+    ? parseSectionCollapsed(device.get(OBJECTIVE_PANEL_SECTIONS_KEY))
+    : DEFAULT_SECTION_COLLAPSED;
+  const { filter, filterOpen } = device
+    ? parseFilterState(device.get(OBJECTIVE_PANEL_FILTER_KEY))
+    : { filter: DEFAULT_FILTER, filterOpen: false };
+
+  const unchanged =
+    sharedUi.dockedOpen === dockedOpen
+    && sharedUi.sectionCollapsed["not-started"] === sectionCollapsed["not-started"]
+    && sharedUi.sectionCollapsed.completed === sectionCollapsed.completed
+    && sharedUi.filter === filter
+    && sharedUi.filterOpen === filterOpen;
+
+  if (unchanged) return;
+  sharedUi = {
+    ...sharedUi,
+    dockedOpen,
+    sectionCollapsed,
+    filter,
+    filterOpen,
+  };
+  snapshotCache.clear();
+  if (notify) emit();
+}
+
+function hydrateDevicePrefsIfNeeded(notify = false): void {
+  const device = readDeviceStorage();
+  if (device === boundDevice) return;
+  detachDeviceSubscriptions();
+  boundDevice = device;
+  syncPersistedPrefsFromDevice(device, notify);
+  if (device) {
+    const onDeviceChange = () => {
+      if (boundDevice !== device) return;
+      syncPersistedPrefsFromDevice(device, true);
+    };
+    deviceUnsubscribers = [
+      device.subscribe(OBJECTIVE_PANEL_OPEN_KEY, onDeviceChange),
+      device.subscribe(OBJECTIVE_PANEL_SECTIONS_KEY, onDeviceChange),
+      device.subscribe(OBJECTIVE_PANEL_FILTER_KEY, onDeviceChange),
+    ];
+  }
+}
+
+hydrateDevicePrefsIfNeeded(false);
+subscribeScreenRuntimeHost(() => {
+  hydrateDevicePrefsIfNeeded(true);
+});
+
+function updateSharedUi(
+  updater: (current: ObjectivePanelSharedUiState) => ObjectivePanelSharedUiState,
 ): void {
-  const current = snapshots.get(commodoreId) ?? EMPTY_SNAPSHOT;
+  hydrateDevicePrefsIfNeeded(false);
+  const next = updater(sharedUi);
+  if (next === sharedUi) return;
+  sharedUi = next;
+  snapshotCache.clear();
+  emit();
+}
+
+function updateCommodoreData(
+  commodoreId: string,
+  updater: (current: CommodoreObjectiveData) => CommodoreObjectiveData,
+): void {
+  const current = commodoreData.get(commodoreId) ?? EMPTY_COMMODORE_DATA;
   const next = updater(current);
   if (next === current) return;
-  snapshots.set(commodoreId, next);
+  commodoreData.set(commodoreId, next);
+  snapshotCache.delete(commodoreId);
   emit();
 }
 
 function pruneCommodore(commodoreId: string): boolean {
-  return snapshots.delete(commodoreId);
+  const deleted = commodoreData.delete(commodoreId);
+  if (deleted) snapshotCache.delete(commodoreId);
+  return deleted;
+}
+
+function resetServerScopedState(): void {
+  const hadData = commodoreData.size > 0;
+  const hadEphemeral =
+    sharedUi.drawerOpen
+    || sharedUi.sessionDockedFallback !== null
+    || sharedUi.searchQuery !== ""
+    || Object.keys(sharedUi.searchSectionOverrides).length > 0;
+  if (!hadData && !hadEphemeral) return;
+  commodoreData.clear();
+  snapshotCache.clear();
+  if (hadEphemeral) {
+    sharedUi = {
+      ...sharedUi,
+      drawerOpen: false,
+      sessionDockedFallback: null,
+      searchQuery: "",
+      searchSectionOverrides: EMPTY_SECTION_OVERRIDES,
+    };
+  }
+  emit();
 }
 
 subscribeCommodorePruned((commodoreId) => {
@@ -171,16 +421,11 @@ subscribeCommodoreLifecycle((event) => {
 });
 
 subscribeActiveServer((_store, reason) => {
-  if (reason === "switch" && snapshots.size > 0) {
-    snapshots.clear();
-    emit();
-  }
+  if (reason === "switch") resetServerScopedState();
 }, { immediate: false });
 
 registerConnectionSwitchReset("commodore:objective-panel", () => {
-  if (snapshots.size === 0) return;
-  snapshots.clear();
-  emit();
+  resetServerScopedState();
 });
 
 /** 진행 중 지휘관 세션 판정 — `commodore-context-rail.tsx`와 동일한 조건을 공유한다. */
@@ -195,9 +440,34 @@ export function subscribeObjectivePanel(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
+export function readObjectivePanelUiState(): ObjectivePanelSharedUiState {
+  hydrateDevicePrefsIfNeeded(false);
+  return sharedUi;
+}
+
+export function useObjectivePanelUiState(): ObjectivePanelSharedUiState {
+  return useSyncExternalStore(
+    subscribeObjectivePanel,
+    readObjectivePanelUiState,
+    () => DEFAULT_SHARED_UI_STATE,
+  );
+}
+
 export function readObjectivePanelState(commodoreId: string | null): CommodoreObjectivePanelSnapshot {
+  hydrateDevicePrefsIfNeeded(false);
   if (!commodoreId) return EMPTY_SNAPSHOT;
-  return snapshots.get(commodoreId) ?? EMPTY_SNAPSHOT;
+  const cached = snapshotCache.get(commodoreId);
+  if (cached) return cached;
+  const data = commodoreData.get(commodoreId) ?? EMPTY_COMMODORE_DATA;
+  const built: CommodoreObjectivePanelSnapshot = {
+    dockedOpen: sharedUi.dockedOpen,
+    sessionDockedFallback: sharedUi.sessionDockedFallback,
+    drawerOpen: sharedUi.drawerOpen,
+    expandedObjectiveId: data.expandedObjectiveId,
+    readWatermarks: data.readWatermarks,
+  };
+  snapshotCache.set(commodoreId, built);
+  return built;
 }
 
 export function useObjectivePanelState(commodoreId: string | null): CommodoreObjectivePanelSnapshot {
@@ -208,14 +478,26 @@ export function useObjectivePanelState(commodoreId: string | null): CommodoreObj
   );
 }
 
+/**
+ * 최초 미설정(`dockedOpen === null`) 세션에서 도킹 기본 열림 상태를 최초 1회 래치한다.
+ * 이후 다른 사령관으로 전환해도 진행 중 세션 유무 차이로 패널이 흔들리지 않게 유지한다.
+ */
+export function latchInitialObjectivePanelDockedOpen(hasActiveSession: boolean): void {
+  hydrateDevicePrefsIfNeeded(false);
+  if (sharedUi.dockedOpen !== null || sharedUi.sessionDockedFallback !== null) return;
+  sharedUi = { ...sharedUi, sessionDockedFallback: hasActiveSession };
+  snapshotCache.clear();
+  emit();
+}
+
 /** 도킹 모드(`>= 900px`)에서 목표 패널이 열려 있어야 하는가. */
 export function isObjectivePanelDockedOpen(
   commodoreId: string | null,
   hasActiveSession: boolean,
 ): boolean {
+  hydrateDevicePrefsIfNeeded(false);
   if (!commodoreId) return false;
-  const state = readObjectivePanelState(commodoreId);
-  return state.userOpen ?? hasActiveSession;
+  return sharedUi.dockedOpen ?? sharedUi.sessionDockedFallback ?? hasActiveSession;
 }
 
 /** 현재 뷰포트 폭을 기준으로 목표 패널이 보이는지(도킹 또는 드로어). */
@@ -224,51 +506,128 @@ export function isObjectivePanelVisible(
   hasActiveSession: boolean,
   isDrawerViewport: boolean,
 ): boolean {
+  hydrateDevicePrefsIfNeeded(false);
   if (!commodoreId) return false;
-  const state = readObjectivePanelState(commodoreId);
-  return isDrawerViewport ? state.drawerOpen : (state.userOpen ?? hasActiveSession);
+  return isDrawerViewport
+    ? sharedUi.drawerOpen
+    : (sharedUi.dockedOpen ?? sharedUi.sessionDockedFallback ?? hasActiveSession);
 }
 
 export function toggleObjectivePanel(
-  commodoreId: string,
+  _commodoreId: string,
   hasActiveSession: boolean,
   isDrawerViewport: boolean,
 ): void {
-  updateSnapshot(commodoreId, (current) => {
-    if (isDrawerViewport) {
-      return { ...current, drawerOpen: !current.drawerOpen };
-    }
-    const open = current.userOpen ?? hasActiveSession;
-    return { ...current, userOpen: !open };
-  });
+  if (isDrawerViewport) {
+    updateSharedUi((current) => ({ ...current, drawerOpen: !current.drawerOpen }));
+    return;
+  }
+  hydrateDevicePrefsIfNeeded(false);
+  const currentlyOpen = sharedUi.dockedOpen ?? sharedUi.sessionDockedFallback ?? hasActiveSession;
+  const nextOpen = !currentlyOpen;
+  updateSharedUi((current) => (current.dockedOpen === nextOpen ? current : { ...current, dockedOpen: nextOpen }));
+  readDeviceStorage()?.set(OBJECTIVE_PANEL_OPEN_KEY, nextOpen ? "1" : "0");
 }
 
 export function setObjectivePanelOpen(
-  commodoreId: string,
+  _commodoreId: string,
   open: boolean,
   isDrawerViewport: boolean,
+  options?: { readonly persist?: boolean },
 ): void {
-  updateSnapshot(commodoreId, (current) => {
-    if (isDrawerViewport) {
-      return current.drawerOpen === open ? current : { ...current, drawerOpen: open };
-    }
-    return current.userOpen === open ? current : { ...current, userOpen: open };
+  const persist = options?.persist ?? true;
+  if (isDrawerViewport) {
+    updateSharedUi((current) => (current.drawerOpen === open ? current : { ...current, drawerOpen: open }));
+    return;
+  }
+  hydrateDevicePrefsIfNeeded(false);
+  if (!persist) {
+    // 온보딩·프로그램적 자동 열기는 사용자가 이미 정한 명시 설정을 덮어쓰지 않고, 미설정 시에도 기기 저장소에 쓰지 않는다.
+    if (sharedUi.dockedOpen !== null) return;
+    updateSharedUi((current) => (
+      current.sessionDockedFallback === open ? current : { ...current, sessionDockedFallback: open }
+    ));
+    return;
+  }
+  updateSharedUi((current) => (current.dockedOpen === open ? current : { ...current, dockedOpen: open }));
+  readDeviceStorage()?.set(OBJECTIVE_PANEL_OPEN_KEY, open ? "1" : "0");
+}
+
+export function closeObjectivePanelDrawer(_commodoreId?: string): void {
+  updateSharedUi((current) => (current.drawerOpen ? { ...current, drawerOpen: false } : current));
+}
+
+export function setObjectivePanelSectionCollapsed(
+  section: ObjectivePanelSectionKey,
+  collapsed: boolean,
+): void {
+  hydrateDevicePrefsIfNeeded(false);
+  if (sharedUi.sectionCollapsed[section] === collapsed) return;
+  const nextSections: ObjectivePanelSectionDefaults = {
+    ...sharedUi.sectionCollapsed,
+    [section]: collapsed,
+  };
+  updateSharedUi((current) => ({ ...current, sectionCollapsed: nextSections }));
+  readDeviceStorage()?.set(OBJECTIVE_PANEL_SECTIONS_KEY, JSON.stringify(nextSections));
+}
+
+export function toggleObjectivePanelSectionCollapsed(section: ObjectivePanelSectionKey): void {
+  hydrateDevicePrefsIfNeeded(false);
+  setObjectivePanelSectionCollapsed(section, !sharedUi.sectionCollapsed[section]);
+}
+
+export function setObjectivePanelFilter(filter: ObjectivePanelFilter): void {
+  hydrateDevicePrefsIfNeeded(false);
+  if (sharedUi.filter === filter) return;
+  const nextFilterOpen = sharedUi.filterOpen;
+  updateSharedUi((current) => ({ ...current, filter }));
+  readDeviceStorage()?.set(OBJECTIVE_PANEL_FILTER_KEY, JSON.stringify({ filter, filterOpen: nextFilterOpen }));
+}
+
+export function setObjectivePanelFilterOpen(filterOpen: boolean): void {
+  hydrateDevicePrefsIfNeeded(false);
+  if (sharedUi.filterOpen === filterOpen) return;
+  const nextFilter = sharedUi.filter;
+  updateSharedUi((current) => ({ ...current, filterOpen }));
+  readDeviceStorage()?.set(OBJECTIVE_PANEL_FILTER_KEY, JSON.stringify({ filter: nextFilter, filterOpen }));
+}
+
+export function toggleObjectivePanelFilterOpen(): void {
+  hydrateDevicePrefsIfNeeded(false);
+  setObjectivePanelFilterOpen(!sharedUi.filterOpen);
+}
+
+export function setObjectivePanelSearchQuery(query: string): void {
+  updateSharedUi((current) => {
+    const hasOverrides = Object.keys(current.searchSectionOverrides).length > 0;
+    if (current.searchQuery === query && !hasOverrides) return current;
+    return {
+      ...current,
+      searchQuery: query,
+      searchSectionOverrides: EMPTY_SECTION_OVERRIDES,
+    };
   });
 }
 
-export function closeObjectivePanelDrawer(commodoreId: string): void {
-  updateSnapshot(commodoreId, (current) => (current.drawerOpen ? { ...current, drawerOpen: false } : current));
+export function toggleObjectivePanelSearchSectionOverride(section: ObjectivePanelSectionKey): void {
+  updateSharedUi((current) => ({
+    ...current,
+    searchSectionOverrides: {
+      ...current.searchSectionOverrides,
+      [section]: !(current.searchSectionOverrides[section] ?? false),
+    },
+  }));
 }
 
 export function setExpandedObjective(commodoreId: string, objectiveId: string | null): void {
-  updateSnapshot(commodoreId, (current) => (
+  updateCommodoreData(commodoreId, (current) => (
     current.expandedObjectiveId === objectiveId ? current : { ...current, expandedObjectiveId: objectiveId }
   ));
 }
 
 export function markObjectiveRead(commodoreId: string, objectiveId: string, activityAt: number): void {
   if (activityAt <= 0) return;
-  updateSnapshot(commodoreId, (current) => {
+  updateCommodoreData(commodoreId, (current) => {
     const existing = current.readWatermarks.get(objectiveId) ?? 0;
     if (existing >= activityAt) return current;
     const next = new Map(current.readWatermarks);
@@ -277,9 +636,12 @@ export function markObjectiveRead(commodoreId: string, objectiveId: string, acti
   });
 }
 
-/** 테스트 격리용 초기화. */
+/** 테스트 격리용 초기화 — 메모리 상태를 비우고 바인딩된 `storage.device`가 있으면 재수화한다. */
 export function resetObjectivePanelStore(): void {
-  if (snapshots.size === 0) return;
-  snapshots.clear();
+  commodoreData.clear();
+  snapshotCache.clear();
+  detachDeviceSubscriptions();
+  sharedUi = DEFAULT_SHARED_UI_STATE;
+  hydrateDevicePrefsIfNeeded(false);
   emit();
 }

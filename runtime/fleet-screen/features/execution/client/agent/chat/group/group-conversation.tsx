@@ -871,8 +871,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     if (!log || !column || typeof ResizeObserver === "undefined") return;
     setFollowing(log, nearBottomRef.current);
 
+    const isPanelMotionActive = () => log.closest('[data-objective-panel-motion="true"]') !== null;
+
     const updateViewportMetrics = () => {
       if (log.closest("[inert]") || log.clientHeight === 0) return;
+      if (isPanelMotionActive()) return;
       const nextH = Math.round(log.clientHeight);
       const nextW = Math.round(log.clientWidth);
       const nextGap = readColumnGap(column);
@@ -896,6 +899,20 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     };
 
+    const stabilizeScrollOnResize = (panelMotion: boolean) => {
+      if (nearBottomRef.current) {
+        const height = log.scrollHeight;
+        placed.current = { first: placed.current?.first, height };
+        log.scrollTop = height;
+        programmaticTop.current = log.scrollTop;
+        return;
+      }
+      if (lastAnchorRef.current === null) {
+        lastAnchorRef.current = readCurrentVisualAnchor(log);
+      }
+      compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop, panelMotion);
+    };
+
     updateViewportMetrics();
 
     const rowObserver = new ResizeObserver((observerEntries) => {
@@ -913,17 +930,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         }
       }
       if (!changed) return;
+      const panelMotion = isPanelMotionActive();
       if (pendingScrollRestoreRef.current === null && pendingRevealIndexRef.current < 0) {
-        if (nearBottomRef.current) {
-          const height = log.scrollHeight;
-          placed.current = { first: placed.current?.first, height };
-          log.scrollTop = height;
-          programmaticTop.current = log.scrollTop;
-        } else if (virtualizedRef.current) {
-          compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
-        }
+        stabilizeScrollOnResize(panelMotion);
       }
-      if (virtualizedRef.current) {
+      if (virtualizedRef.current && !panelMotion) {
         setLayoutVersion((v) => v + 1);
       }
     });
@@ -933,6 +944,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     const observer = new ResizeObserver(() => {
       // 산 채로 숨긴 대화의 배치는 읽기 위치나 따라가기 의도를 바꾸지 않는다.
       if (log.closest("[inert]") || log.clientHeight === 0) return;
+      const panelMotion = isPanelMotionActive();
       updateViewportMetrics();
       const height = log.scrollHeight;
       placed.current = { first: placed.current?.first, height };
@@ -940,15 +952,22 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         return;
       }
       if (pendingRevealIndexRef.current >= 0) return;
-      if (nearBottomRef.current) {
-        log.scrollTop = height;
-        programmaticTop.current = log.scrollTop;
-      } else if (virtualizedRef.current) {
-        compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop);
-      }
+      stabilizeScrollOnResize(panelMotion);
     });
     observer.observe(column);
     observer.observe(log);
+    const stage = log.closest<HTMLElement>(".conversation-stage");
+    const onPanelSettled = () => {
+      if (log.closest("[inert]") || log.clientHeight === 0) return;
+      updateViewportMetrics();
+      if (pendingScrollRestoreRef.current === null && pendingRevealIndexRef.current < 0) {
+        stabilizeScrollOnResize(true);
+      }
+      if (virtualizedRef.current) {
+        setLayoutVersion((v) => v + 1);
+      }
+    };
+    stage?.addEventListener("fleet:objective-panel-settled", onPanelSettled);
     // 새로 선 OpenUI 블록(흐르던 말풍선이 확정 줄로 바뀌는 턴 끝 등)은 첫 그림 전까지 비어 있다 — 그 사이 강제 레이아웃이
     // scrollTop 을 자르고 높이가 같은 크기로 돌아오면 RO 가 침묵해, 잘린 자리로 한 프레임이 그려진다. 블록 상태가 바뀐 직후
     // (마이크로태스크, 페인트 전) 따라가는 중이면 바닥을 다시 맞춘다. 위로 읽는 중이면 건드리지 않는다.
@@ -963,6 +982,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     });
     drawn?.observe(column, { subtree: true, attributes: true, attributeFilter: ["data-openui-state"], attributeOldValue: true });
     return () => {
+      stage?.removeEventListener("fleet:objective-panel-settled", onPanelSettled);
       observer.disconnect();
       rowObserver.disconnect();
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
@@ -1319,6 +1339,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             // 다음 RO 를 기다리지 않고 여기서 바닥을 복구한다. 복귀·폭 전이의 축소와 원장 재생 성장도 같은 길이다.
             log.scrollTop = height;
             programmaticTop.current = log.scrollTop;
+            return;
+          }
+          // 목표 패널 폭 전환 중 사람 입력 없이 발생한 scroll(높이 축소 클램프 등)은
+          // 읽기 앵커와 비추종 상태를 덮어쓰지 않고 앵커 보정만 다시 맞춘다.
+          if (!gesture && log.closest('[data-objective-panel-motion="true"]') !== null) {
+            compensateAnchorScroll(log, lastAnchorRef, rowElementsRef.current, programmaticTop, true);
             return;
           }
           // 위로 읽는 중이거나 사람 입력 뒤에는 지금 높이로만 잰다 — 위쪽 성장에 anchoring 된 좌표를 cached 높이와
