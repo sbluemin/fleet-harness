@@ -36,6 +36,14 @@ jobs:
       - name: Install and build workspace dependencies
         if: steps.impact.outputs.mode != 'docs'
         run: pnpm install --frozen-lockfile
+      # Reuse Workspace Verify's compiler state, never its verdict or build outputs.
+      # A miss still runs the same checks from scratch. PRs don't publish this cache.
+      - name: Restore base TypeScript incremental state
+        if: steps.impact.outputs.mode != 'docs'
+        uses: actions/cache/restore@v4
+        with:
+          path: "**/*.tsbuildinfo"
+          key: tsc-${{ runner.os }}-node22-${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       - name: Run typechecks and tests
         env:
           SCOPE: ${{ steps.impact.outputs.scope }}

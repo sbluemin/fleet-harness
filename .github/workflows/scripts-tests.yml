@@ -39,5 +39,8 @@ jobs:
       - name: Run repository script tests
         run: node --test scripts/*.test.mjs
 
+      - name: Run skill script tests
+        run: node --test '.claude/skills/**/*.test.mjs'
+
       - name: Validate repository skills
         run: node .claude/skills/validate-skills.mjs
