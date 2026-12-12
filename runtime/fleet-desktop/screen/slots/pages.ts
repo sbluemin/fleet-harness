@@ -286,6 +286,8 @@ export function createPageSlot(
       win?.addEventListener("resize", syncImmediately);
       win?.addEventListener("scroll", syncImmediately, true);
 
+      host.dataset.browserChromeReady = "pending";
+
       const onPageAreaElement = (element: HTMLElement | null): void => {
         if (detached) return;
         if (currentPageArea && currentPageArea !== element) {
@@ -294,10 +296,12 @@ export function createPageSlot(
         currentPageArea = element;
         if (element) {
           resizeObserver?.observe(element);
+          host.dataset.browserChromeReady = "true";
           if (attachedSent) {
             emitBoundsIfChanged(element);
             scheduleBoundsFrame();
           }
+          host.dispatchEvent(new CustomEvent("fleet:browser-chrome-ready", { bubbles: true }));
         } else {
           stopBoundsLoop();
         }
@@ -350,6 +354,7 @@ export function createPageSlot(
       const teardown = (): void => {
         if (detached) return;
         detached = true;
+        delete host.dataset.browserChromeReady;
         currentPageArea = null;
         stopBoundsLoop();
         resizeObserver?.disconnect();

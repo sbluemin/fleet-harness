@@ -40,6 +40,8 @@ import { getT as getBrowserT } from "./i18n.js";
 import "./browser-column.css";
 
 const BROWSER_PANEL_SETTLED_EVENT = "fleet:browser-panel-settled";
+const BROWSER_CHROME_READY_EVENT = "fleet:browser-chrome-ready";
+const BROWSER_CHROME_READY_TIMEOUT_MS = 250;
 const OPENING_POINTER_GUARD_THRESHOLD = 0.96;
 
 interface BrowserPanelSpringRuntime {
@@ -50,7 +52,9 @@ interface BrowserPanelSpringRuntime {
   speed: number;
   startMs: number;
   active: boolean;
+  preparing: boolean;
   rafId: number;
+  prepareCleanup: (() => void) | null;
   frameEl: HTMLElement | null;
   sidebarSync: {
     readonly consoleBody: HTMLElement;
@@ -166,7 +170,9 @@ export function BrowserColumn({
     speed: 0,
     startMs: 0,
     active: false,
+    preparing: false,
     rafId: 0,
+    prepareCleanup: null,
     frameEl: null,
     sidebarSync: null,
   });
@@ -201,6 +207,7 @@ export function BrowserColumn({
       } else {
         delete sync.consoleBody.dataset.objectivePanelSidebarMotion;
         sync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+        sync.consoleBody.style.removeProperty("--browser-panel-sidebar-expanded-width");
         setSideBarMotionWidth(null);
         springRef.current.sidebarSync = null;
       }
@@ -209,15 +216,22 @@ export function BrowserColumn({
 
   const clearMotion = useCallback((notifySettled: boolean) => {
     const rt = springRef.current;
+    if (rt.prepareCleanup) {
+      rt.prepareCleanup();
+      rt.prepareCleanup = null;
+    }
     if (rt.rafId !== 0) {
       cancelAnimationFrame(rt.rafId);
       rt.rafId = 0;
     }
     rt.active = false;
+    rt.preparing = false;
     splitRef.current?.removeAttribute("data-opening-guard");
+    splitRef.current?.removeAttribute("data-preparing");
     if (rt.sidebarSync) {
       delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
       rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+      rt.sidebarSync.consoleBody.style.removeProperty("--browser-panel-sidebar-expanded-width");
       setSideBarMotionWidth(null);
       rt.sidebarSync = null;
     }
@@ -293,6 +307,19 @@ export function BrowserColumn({
     }
   }, [effectiveOpen, mountedForExit, presentation, setOpen, settleSpring]);
 
+  // 열려 있거나 닫힘 슬라이드 중인 동안 host div에 PageSlot 표면을 유지하고, 정착하거나 떼어낼 때 detach를 호출한다.
+  // 스프링 layout effect보다 먼저 실행해 Desktop 크롬 첫 페인트 준비 표식(`data-browser-chrome-ready="pending"`)을 즉시 관측한다.
+  const attached = shouldRender && presentation !== "detached";
+  useLayoutEffect(() => {
+    if (!attached || pages === null || connectionId === null || surfaceId === null) return;
+    const host = hostRef.current;
+    if (host === null) return;
+    const detach = pages.attach({ connectionId, surfaceId }, host);
+    return () => {
+      detach();
+    };
+  }, [attached, pages, connectionId, surfaceId]);
+
   useLayoutEffect(() => {
     const prev = prevContextRef.current;
     const contextSurfaceChanged = prev.pages !== pages
@@ -354,106 +381,156 @@ export function BrowserColumn({
       return;
     }
 
+    if (rt.prepareCleanup) {
+      rt.prepareCleanup();
+      rt.prepareCleanup = null;
+    }
     if (rt.rafId !== 0) {
       cancelAnimationFrame(rt.rafId);
       rt.rafId = 0;
     }
 
-    // 반전 연속성: 현재 위치(p)와 속도(v)를 그대로 승계해 되돌아간다.
-    rt.from = rt.p;
-    rt.speed = rt.v;
-    rt.target = target;
-    rt.startMs = performance.now();
-    rt.active = true;
-
-    if (typeof document !== "undefined") {
-      document.documentElement.dataset.browserPanelMotion = "true";
-    }
-    if (frame) {
-      rt.frameEl = frame;
-      frame.dataset.browserPanelMotion = "true";
-    }
-
-    // 브라우저 칸 여닫기가 Console 영역의 사이드바 축소 경계(800px)를 넘나들면
-    // 좌측 사이드바 폭도 같은 스프링 진행률 p로 함께 움직여 중간 점프를 막는다.
-    const frameWidth = providedContainerWidth ?? frame?.clientWidth ?? 0;
-    const clampedSplitWidth = frameWidth > 0
-      ? clampBrowserColumnWidth(split.effectiveWidth, frameWidth) + BROWSER_COLUMN_DIVIDER_PX
-      : latestLayoutRef.current.settledSplitWidth;
-    const openAreaWidth = frameWidth > 0
-      ? Math.max(CONSOLE_MIN_WIDTH_PX, frameWidth - clampedSplitWidth)
-      : 0;
-    const crossesSidebarCompact = frameWidth > SIDE_BAR_COMPACT_VIEWPORT_MAX_PX
-      && openAreaWidth > 0
-      && openAreaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX;
-    const canDriveSidebar = consoleBody !== null
-      && crossesSidebarCompact
-      && !sideBar.manualCompact
-      && !isSideBarRailCompact()
-      && (rt.sidebarSync !== null || consoleBody.dataset.objectivePanelSidebarMotion !== "true");
-
-    if (canDriveSidebar && consoleBody) {
-      rt.sidebarSync = {
-        consoleBody,
-        expandedWidth: sideBar.width,
-        compactWidth: sideBar.compactWidth,
-      };
-      consoleBody.dataset.objectivePanelSidebarMotion = "true";
-    } else if (rt.sidebarSync) {
-      delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
-      rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
-      setSideBarMotionWidth(null);
-      rt.sidebarSync = null;
-    }
-
-    paintProgress(rt.p, true);
-
-    const scheduleStep = () => {
-      let inRaf = true;
-      let ranSync = false;
-      const id = requestAnimationFrame((now) => {
-        ranSync = true;
-        if (inRaf) {
-          // 동기 rAF 스텁(테스트 등)에서는 무한 재귀 대신 즉시 정착한다.
-          settleSpring(rt.target, true);
-          return;
-        }
-        step(now);
-      });
-      inRaf = false;
-      if (!ranSync && rt.active) {
-        rt.rafId = id;
-      }
-    };
-
-    const step = (now: number) => {
+    const startSpringNow = () => {
       if (!rt.active) return;
-      if (prefersReducedMotion() || isViewportResizing()) {
-        settleSpring(rt.target, true);
-        return;
+      rt.preparing = false;
+      splitRef.current?.removeAttribute("data-preparing");
+
+      // 반전 연속성: 현재 위치(p)와 속도(v)를 그대로 승계해 되돌아간다.
+      rt.from = rt.p;
+      rt.speed = rt.v;
+      rt.target = target;
+      rt.startMs = performance.now();
+
+      if (typeof document !== "undefined") {
+        document.documentElement.dataset.browserPanelMotion = "true";
       }
-      if (rt.sidebarSync && isSideBarRailCompact()) {
+      if (frame) {
+        rt.frameEl = frame;
+        frame.dataset.browserPanelMotion = "true";
+      }
+
+      // 브라우저 칸 여닫기가 Console 영역의 사이드바 축소 경계(800px)를 넘나들면
+      // 좌측 사이드바 폭도 같은 스프링 진행률 p로 함께 움직여 중간 점프를 막는다.
+      const frameWidth = providedContainerWidth ?? frame?.clientWidth ?? 0;
+      const clampedSplitWidth = frameWidth > 0
+        ? clampBrowserColumnWidth(split.effectiveWidth, frameWidth) + BROWSER_COLUMN_DIVIDER_PX
+        : latestLayoutRef.current.settledSplitWidth;
+      const openAreaWidth = frameWidth > 0
+        ? Math.max(CONSOLE_MIN_WIDTH_PX, frameWidth - clampedSplitWidth)
+        : 0;
+      const crossesSidebarCompact = frameWidth > SIDE_BAR_COMPACT_VIEWPORT_MAX_PX
+        && openAreaWidth > 0
+        && openAreaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX;
+      const canDriveSidebar = consoleBody !== null
+        && crossesSidebarCompact
+        && !sideBar.manualCompact
+        && !isSideBarRailCompact()
+        && (rt.sidebarSync !== null || consoleBody.dataset.objectivePanelSidebarMotion !== "true");
+
+      if (canDriveSidebar && consoleBody) {
+        rt.sidebarSync = {
+          consoleBody,
+          expandedWidth: sideBar.width,
+          compactWidth: sideBar.compactWidth,
+        };
+        consoleBody.dataset.objectivePanelSidebarMotion = "true";
+        consoleBody.style.setProperty("--browser-panel-sidebar-expanded-width", `${sideBar.width}px`);
+      } else if (rt.sidebarSync) {
         delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
         rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+        rt.sidebarSync.consoleBody.style.removeProperty("--browser-panel-sidebar-expanded-width");
         setSideBarMotionWidth(null);
         rt.sidebarSync = null;
       }
-      const sample = evaluateCriticallyDampedSpring(
-        rt.from,
-        rt.speed,
-        rt.target,
-        Math.max(0, now - rt.startMs) / 1000,
-      );
-      rt.p = sample.value;
-      rt.v = sample.velocity;
-      if (sample.settled) {
-        settleSpring(rt.target, true);
-        return;
-      }
+
       paintProgress(rt.p, true);
+
+      const scheduleStep = () => {
+        let inRaf = true;
+        let ranSync = false;
+        const id = requestAnimationFrame((now) => {
+          ranSync = true;
+          if (inRaf) {
+            // 동기 rAF 스텁(테스트 등)에서는 무한 재귀 대신 즉시 정착한다.
+            settleSpring(rt.target, true);
+            return;
+          }
+          step(now);
+        });
+        inRaf = false;
+        if (!ranSync && rt.active) {
+          rt.rafId = id;
+        }
+      };
+
+      const step = (now: number) => {
+        if (!rt.active) return;
+        if (prefersReducedMotion() || isViewportResizing()) {
+          settleSpring(rt.target, true);
+          return;
+        }
+        if (rt.sidebarSync && isSideBarRailCompact()) {
+          delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
+          rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
+          rt.sidebarSync.consoleBody.style.removeProperty("--browser-panel-sidebar-expanded-width");
+          setSideBarMotionWidth(null);
+          rt.sidebarSync = null;
+        }
+        const sample = evaluateCriticallyDampedSpring(
+          rt.from,
+          rt.speed,
+          rt.target,
+          Math.max(0, now - rt.startMs) / 1000,
+        );
+        rt.p = sample.value;
+        rt.v = sample.velocity;
+        if (sample.settled) {
+          settleSpring(rt.target, true);
+          return;
+        }
+        paintProgress(rt.p, true);
+        scheduleStep();
+      };
       scheduleStep();
     };
-    scheduleStep();
+
+    rt.active = true;
+    rt.target = target;
+    const chromeHost = hostRef.current;
+    if (target === 1 && rt.p === 0 && chromeHost?.dataset.browserChromeReady === "pending") {
+      // 크롬 첫 페인트(DOCK_CHROME_PAINT)가 완료되어 네이티브 뷰가 즉시 경계 추종을 시작할 수 있을 때까지
+      // 0px 준비 상태로 대기한 뒤 이동을 시작해 초기 빈 본문 구간을 없앤다.
+      rt.preparing = true;
+      const splitEl = splitRef.current;
+      const trackEl = trackRef.current;
+      if (splitEl) {
+        splitEl.classList.add("is-animating");
+        splitEl.setAttribute("data-preparing", "true");
+        splitEl.style.width = "0px";
+      }
+      if (trackEl) {
+        trackEl.style.width = `${latestLayoutRef.current.settledSplitWidth}px`;
+        trackEl.style.opacity = "";
+      }
+      let finished = false;
+      const begin = () => {
+        if (finished) return;
+        finished = true;
+        rt.prepareCleanup?.();
+        rt.prepareCleanup = null;
+        if (!rt.active || rt.target !== 1) return;
+        startSpringNow();
+      };
+      const timer = setTimeout(begin, BROWSER_CHROME_READY_TIMEOUT_MS);
+      chromeHost.addEventListener(BROWSER_CHROME_READY_EVENT, begin, { once: true });
+      rt.prepareCleanup = () => {
+        clearTimeout(timer);
+        chromeHost.removeEventListener(BROWSER_CHROME_READY_EVENT, begin);
+      };
+      return;
+    }
+
+    startSpringNow();
   }, [
     pages,
     connectionId,
@@ -490,18 +567,6 @@ export function BrowserColumn({
     };
   }, [settleSpring, clearMotion]);
 
-  // 열려 있거나 닫힘 슬라이드 중인 동안 host div에 PageSlot 표면을 유지하고, 정착하거나 떼어낼 때 detach를 호출한다.
-  const attached = shouldRender && presentation !== "detached";
-  useEffect(() => {
-    if (!attached || pages === null || connectionId === null || surfaceId === null) return;
-    const host = hostRef.current;
-    if (host === null) return;
-    const detach = pages.attach({ connectionId, surfaceId }, host);
-    return () => {
-      detach();
-    };
-  }, [attached, pages, connectionId, surfaceId]);
-
   if (!shouldRender || surface === null) return null;
 
   const isEnteringOrClosing = !surfaceChanged && effectiveOpen !== prevContextRef.current.open;
@@ -519,16 +584,21 @@ export function BrowserColumn({
   const lockMotionRender = renderAnimating || holdClosedRender;
   const openingGuardRender = renderAnimating && effectiveOpen && renderP < OPENING_POINTER_GUARD_THRESHOLD;
 
-  const splitStyle: CSSProperties | undefined = renderAnimating
-    ? { width: `${renderP * settledSplitWidth}px` }
-    : holdClosedRender
-      ? { width: "0px" }
-      : undefined;
-  const trackStyle: CSSProperties | undefined = renderAnimating
-    ? { width: `${settledSplitWidth}px`, opacity: columnSplitOpacity(renderP) }
-    : holdClosedRender
-      ? { width: `${settledSplitWidth}px`, opacity: 0 }
-      : undefined;
+  const preparingRender = !surfaceChanged && springRef.current.preparing;
+  const splitStyle: CSSProperties | undefined = preparingRender
+    ? { width: "0px" }
+    : renderAnimating
+      ? { width: `${renderP * settledSplitWidth}px` }
+      : holdClosedRender
+        ? { width: "0px" }
+        : undefined;
+  const trackStyle: CSSProperties | undefined = preparingRender
+    ? { width: `${settledSplitWidth}px` }
+    : renderAnimating
+      ? { width: `${settledSplitWidth}px`, opacity: columnSplitOpacity(renderP) }
+      : holdClosedRender
+        ? { width: `${settledSplitWidth}px`, opacity: 0 }
+        : undefined;
 
   return (
     <div
@@ -536,6 +606,7 @@ export function BrowserColumn({
       className={`browser-column-split${split.dragging ? " is-resizing" : ""}${lockMotionRender ? " is-animating" : ""}`}
       style={splitStyle}
       data-browser-column={effectiveOpen ? "open" : "closing"}
+      data-preparing={preparingRender ? "true" : undefined}
       data-closing={closing ? "true" : undefined}
       data-opening-guard={openingGuardRender ? "true" : undefined}
       aria-hidden={closing ? "true" : undefined}
