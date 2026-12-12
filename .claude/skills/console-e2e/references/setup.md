@@ -21,7 +21,7 @@ Run `serve` as a managed background command. `--fresh` catches a previous pass's
 
 ### Keep the real home out
 
-Changing only `FLEET_CONSOLE_DATA_DIR` left `FLEET_DATA_DIR` pointing at the person's store. First access can **move** legacy settings. The [wrapper](../scripts/isolated-env.mjs) sets `HOME`, `TMPDIR`, Fleet root, Console, Desktop and Claude directories together. `--check` previews them. It links just Node, requested `--bin` tools and system paths; add `--bin pnpm` for workspace helpers. This also keeps interactive shell history in the run. It isn't a network or Keychain sandbox. See [Claude state](claude-state.md) and [development data](../../../../docs/fleet-development-reference.md#5-isolated-development-data).
+Changing only `FLEET_CONSOLE_DATA_DIR` left `FLEET_DATA_DIR` pointing at the person's store. First access can **move** legacy settings. The [wrapper](../scripts/isolated-env.mjs) sets `HOME`, `TMPDIR`, Fleet root, Console, Desktop and Claude directories together. `--check` previews them. It links just Node, requested `--bin` tools and system paths; add `--bin pnpm` for workspace helpers. This also keeps interactive shell history in the run. It isn't a network or Keychain sandbox. See [Claude state](claude-state.md) and `docs/fleet-development-reference.md` §5.
 
 Keep the server and run-specific pnpm helpers inside the wrapper, but run browser drivers, plain Node HTTP clients, builds and unrelated workspace tests normally. On 2026-10-23 three `file-explorer` and `repository` cases failed because `os.tmpdir()` inside the wrapper inherited a parent Git repository. `GIT_CEILING_DIRECTORIES` didn't help: product Git calls drop `GIT_*`.
 
