@@ -37,6 +37,8 @@ internal data class Appearance(val colorMode: ColorMode, val fontScale: FontScal
   }
 }
 
+internal data class FoldWindow(val width: Double, val height: Double)
+
 /** System bars and display cutout in CSS px. Finite and at least 0; the keyboard is never included. */
 internal data class AppearanceInsets private constructor(
   val top: Double,
@@ -200,6 +202,7 @@ internal object AppearanceBridge {
     appVersion: String? = null,
     insets: AppearanceInsets = AppearanceInsets.ZERO,
     systemFontScale: Double = 1.0,
+    foldWindow: FoldWindow? = null,
   ): String {
     val safeFontScale = if (systemFontScale.isFinite() && systemFontScale > 0.0) systemFontScale else 1.0
     val value = JSONObject()
@@ -214,6 +217,7 @@ internal object AppearanceBridge {
       "insets",
       JSONObject().put("top", insets.top).put("right", insets.right).put("bottom", insets.bottom).put("left", insets.left),
     )
+    foldWindow?.let { value.put("foldWindow", JSONObject().put("width", it.width).put("height", it.height)) }
     val literal = JSONObject.quote(value.toString())
     return "(() => { const v = JSON.parse($literal); if (v.chrome) Object.freeze(v.chrome); Object.freeze(v); " +
       "Object.defineProperty(window, \"__fleetMobileAppearance\", { value: v, configurable: true, enumerable: false, writable: false }); " +

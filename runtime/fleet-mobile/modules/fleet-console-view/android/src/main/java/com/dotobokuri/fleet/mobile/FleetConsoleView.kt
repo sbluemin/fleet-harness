@@ -31,10 +31,12 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.window.layout.WindowMetricsCalculator
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import kotlinx.coroutines.Job
 import java.util.WeakHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -110,6 +112,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   private var imeInsets: Insets = Insets.NONE
   private var edgeToEdge = false
   private var publishedInsets: AppearanceInsets? = null
+  private var foldObserver: Job? = null
+  private var unfolded = false
+  private var foldWindow: FoldWindow? = null
 
   init {
     WebView.setWebContentsDebuggingEnabled(false)
@@ -130,6 +135,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     ViewCompat.requestApplyInsets(this)
     if (!hostStarted && !detached) {
       hostStarted = true
+      observeFoldWindow()
       hostRegistered = true
       FleetMobileWarmup.onHostCreated()
       startOrAdoptHost()
@@ -187,13 +193,49 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
+  private fun observeFoldWindow() {
+    if (detached || foldObserver != null) return
+    val activity = appContext.currentActivity ?: return
+    foldObserver = observeUnfoldedDisplay(activity) { flat ->
+      unfolded = flat
+      updateFoldWindow()
+    }
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    if (hasWindowFocus) observeFoldWindow()
+  }
+
+  private fun updateFoldWindow() {
+    val activity = appContext.currentActivity
+    val next = if (unfolded && activity != null && display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
+      // Window bounds include the docked IME. Subtract only system bars and cutouts.
+      val bounds = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(activity).bounds
+      val density = resources.displayMetrics.density.toDouble()
+      FoldWindow(
+        (bounds.width() - chromeInsets.left - chromeInsets.right) / density,
+        (bounds.height() - chromeInsets.top - chromeInsets.bottom) / density,
+      )
+    } else null
+    if (next == foldWindow) return
+    foldWindow = next
+    // Switching displays can preserve IME visibility without sending a fresh IME transition.
+    ViewCompat.requestApplyInsets(this)
+    if (imeInsets.bottom > 0) applyEdgePadding()
+    republishAppearance()
+  }
+
   private fun applyWindowInsets(chrome: Insets, ime: Insets) {
     if (chrome == chromeInsets && ime == imeInsets) return
     val chromeChanged = chrome != chromeInsets
     chromeInsets = chrome
     imeInsets = ime
     applyEdgePadding()
-    if (chromeChanged) emitInsets(chrome)
+    if (chromeChanged) {
+      emitInsets(chrome)
+      updateFoldWindow()
+    }
     val next = advertisedInsets()
     if (next != publishedInsets) {
       publishedInsets = next
@@ -351,6 +393,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
     super.onSizeChanged(width, height, oldWidth, oldHeight)
     layoutWebViews(width, height)
+    updateFoldWindow()
   }
 
   private fun layoutWebViews(width: Int = this.width, height: Int = this.height) {
@@ -371,6 +414,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onConfigurationChanged(newConfig: Configuration) {
     super.onConfigurationChanged(newConfig)
+    updateFoldWindow()
     val dark = isSystemDark(newConfig)
     val fontScale = readSystemFontScale(newConfig)
     if (dark == systemDark && fontScale == systemFontScale) return
@@ -381,6 +425,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
 
   override fun onDetachedFromWindow() {
     detached = true
+    foldObserver?.cancel()
     if (!prebootAdopted) {
       claimedPrebootFuture?.thenAccept(FleetMobileWarmup::disposeUnadopted)
     }
@@ -825,6 +870,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     systemDark = systemDark,
     appVersion = appVersion,
     insets = advertisedInsets(),
+    foldWindow = foldWindow,
     systemFontScale = systemFontScale,
   )
 

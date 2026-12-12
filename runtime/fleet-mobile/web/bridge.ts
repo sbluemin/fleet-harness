@@ -35,6 +35,7 @@ export interface NativeAppearanceSnapshot {
   readonly systemFontScale: number;
   readonly appVersion: string | null;
   readonly insets: SafeAreaInsets;
+  readonly foldWindow: { readonly width: number; readonly height: number } | null;
 }
 
 export interface NativeStorageSnapshot {
@@ -162,6 +163,9 @@ export function normalizeAppearanceSnapshot(raw: unknown): NativeAppearanceSnaps
   const rawVersion = typeof appObj?.version === "string" ? appObj.version.trim() : "";
   const appVersion = rawVersion.length > 0 ? rawVersion : null;
 
+  const fold = obj.foldWindow && typeof obj.foldWindow === "object" ? (obj.foldWindow as Record<string, unknown>) : null;
+  const width = asPositiveNumber(fold?.width, 0);
+  const height = asPositiveNumber(fold?.height, 0);
   const insetsObj = obj.insets && typeof obj.insets === "object" ? (obj.insets as Record<string, unknown>) : null;
   const insets: SafeAreaInsets = {
     top: asNonNegativeNumber(insetsObj?.top),
@@ -177,6 +181,7 @@ export function normalizeAppearanceSnapshot(raw: unknown): NativeAppearanceSnaps
     fontScale,
     systemFontScale,
     appVersion,
+    foldWindow: width && height ? { width, height } : null,
     insets,
   };
 }
