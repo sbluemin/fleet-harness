@@ -6,6 +6,7 @@ import { isLoginHandoffAttention, type DesktopBrowserHandoffOutcome, type Deskto
 import { capturePixels } from "./capture-geometry.js";
 import { CANDIDATE_REGION_HELPER, finalizeAmbiguousCandidates, findInBrowser, hasIdenticalCandidates, type BrowserAmbiguousCandidate, type BrowserElementState, type BrowserTarget } from "./semantic.js";
 import { CdpError, type CdpClient, type CdpEvent } from "./cdp.js";
+import { prepareHandoffTarget, type HandoffTarget, type TargetChange } from "./handoff-target.js";
 import { BrowserHistory, type HistoryScope, type HistorySuggestion } from "./history.js";
 import { DESKTOP_BROWSER_CHROME_HISTORY, type BrowserHistoryVisit } from "@fleet-console/protocol/desktop/browser-history";
 import { DESKTOP_BROWSER_PASSWORDS, type BrowserPasswordShellCommand } from "@fleet-console/protocol/desktop/browser-passwords";
@@ -310,10 +311,18 @@ interface Space {
    * 사람이 로그인하는 중에 다음 턴이 말없이 페이지를 가져가면 안 되기 때문이다. 메모리 상태라 Console 이 다시 뜨면 `agent` 다.
    */
   control: DesktopBrowserControl;
+  /** 비동기 대상 확인 중 수동 인수와 반환이 모두 끝난 경우도 구분한다. */
+  controlGeneration?: number;
   /** 에이전트가 `handoff` 로 사람에게 부탁한 일. 사람이 제어를 돌려주면 지운다. */
   attention: DesktopBrowserAttention | null;
   /** 요청자에게만 전달할 마지막 자기보고. 새 요청이나 수동 인수로 교체하며 기록으로 남기지 않는다. */
-  handoffResult?: { requester: string; outcome: DesktopBrowserHandoffOutcome | null };
+  handoffResult?: {
+    requester: string;
+    outcome: DesktopBrowserHandoffOutcome | null;
+    /** undefined는 대상 미지정, null은 지정했지만 확인할 수 없음. */
+    target?: HandoffTarget | null;
+    change?: Promise<TargetChange>;
+  };
   /** 에이전트가 마지막으로 보낸 포인터 — 셸이 페이지 위에 커서를 그린다. 사용 세션이 닫히면 지운다. */
   pointer: DesktopBrowserPointer | null;
   /** C2: 이 스페이스에서 지금 실행 중인 에이전트 동작 요약(백그라운드 탭 포함). */
@@ -1096,6 +1105,23 @@ export class BrowserService {
     return op ? this.currentTab(op, participantId) : null;
   }
 
+  /**
+   * 표시 탭과 작업 탭의 관계를 판정한다 — 둘 다 호출자와 같은 과제(ownerId)·스페이스일 때만
+   * `same` / `different` 를 돌려주고, 외부·타 과제·사람 탭·미확인은 `unknown` 으로 접는다.
+   */
+  tabRelation(objectiveId: string, caller: BrowserCaller, tabId?: string | null): "same" | "different" | "unknown" {
+    if (!caller.ownerId) return "unknown";
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op || !op.activeTabId) return "unknown";
+    const active = op.tabs.get(op.activeTabId);
+    if (!active || active.spaceId !== caller.spaceId || active.ownerId !== caller.ownerId) return "unknown";
+    const workingId = typeof tabId === "string" && tabId.length > 0 ? tabId : op.currentTabs.get(caller.participantId) ?? null;
+    if (!workingId) return "unknown";
+    const working = op.tabs.get(workingId);
+    if (!working || working.spaceId !== caller.spaceId || working.ownerId !== caller.ownerId) return "unknown";
+    return active.id === working.id ? "same" : "different";
+  }
+
   /** 공개 탭 id 에 대응하는 엔진 뷰 id(`targetId`). 없거나 닫힌 탭이면 null. */
   viewIdOfTab(objectiveId: string, tabId: string): string | null {
     return this.objectiveRecords.get(objectiveId)?.tabs.get(tabId)?.targetId ?? null;
@@ -1747,7 +1773,7 @@ export class BrowserService {
     if (space.control === "user" && space.attention && space.handoffResult) {
       space.handoffResult.outcome = action === "return" ? outcome ?? "unknown" : "unknown";
     }
-    this.releaseControl(space);
+    this.releaseControl(space, action === "return");
     // 사람이 제어를 놓으면 시청 측이 선언한 원격 맞춤도 함께 걷는다 — 실행 측 뷰포트가 곧바로 돌아온다.
     this.clearRemoteFit(op, space, { reapply: true });
     this.cleanupStagedWhere((entry) => entry.objectiveId === op.objectiveId && entry.spaceId === spaceId);
@@ -1757,8 +1783,16 @@ export class BrowserService {
     return space.control;
   }
 
-  private releaseControl(space: Space): void {
+  private releaseControl(space: Space, returned = false): void {
     space.control = "agent";
+    space.controlGeneration = (space.controlGeneration ?? 0) + 1;
+    const request = space.handoffResult;
+    if (request && request.target !== undefined) {
+      // 다음 wait 시점이 아니라 실제 반환 순간에 한 번만 비교한다. 중단은 반환이 아니다.
+      if (returned) request.change = request.target?.compare() ?? Promise.resolve("unknown");
+      else request.target?.release();
+      delete request.target;
+    }
     space.attention = null;
     for (const wake of [...space.controlWaiters]) wake();
   }
@@ -1771,9 +1805,9 @@ export class BrowserService {
 
   /**
    * 에이전트의 `handoff`. `request` 는 사람에게 제어를 넘기고 부탁을 띄운다 — 이미 사람이 제어 중이면 상태를 바꾸지 않고 거절한다.
-   * 두 갈래 모두 제어가 돌아오거나 시간이 다할 때까지 기다린다. 확인과 변경은 한 동기 구간이라 사이에 사람의 동작이 끼어들지 못한다.
+   * 두 갈래 모두 제어가 돌아오거나 시간이 다할 때까지 기다린다. 대상 확인 중 제어가 바뀌면 인계를 덮어쓰지 않는다.
    */
-  async handoff(objectiveId: string, caller: BrowserCaller, input: { action: "wait" | "request"; reason?: string; kind?: "login" | "general"; timeoutMs?: number }, signal: AbortSignal): Promise<{ control: DesktopBrowserControl; returned: boolean; waitedMs: number; outcome: DesktopBrowserHandoffOutcome | null }> {
+  async handoff(objectiveId: string, caller: BrowserCaller, input: { action: "wait" | "request"; reason?: string; kind?: "login" | "general"; ref?: string; timeoutMs?: number }, signal: AbortSignal): Promise<{ control: DesktopBrowserControl; returned: boolean; waitedMs: number; outcome: DesktopBrowserHandoffOutcome | null; targetChange?: TargetChange }> {
     const op = this.objectiveRecord(objectiveId);
     const space = this.space(op, caller.spaceId);
     const started = Date.now();
@@ -1782,13 +1816,34 @@ export class BrowserService {
       const reason = typeof input.reason === "string" ? input.reason.trim() : "";
       if (!reason) throw new BrowserPolicyError("browser_handoff_reason_required", "request needs a reason: one sentence saying what the person should do.");
       if (space.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId: space.id });
-      const currentTabId = op.currentTabs.get(caller.participantId) ?? op.activeTabId ?? undefined;
-      const currentTab = currentTabId ? op.tabs.get(currentTabId) : undefined;
+      const workTabId = op.currentTabs.get(caller.participantId);
+      const currentTabId = workTabId ?? op.activeTabId;
+      let currentTab = currentTabId ? op.tabs.get(currentTabId) : undefined;
+      let target: HandoffTarget | null | undefined;
+      const ref = input.ref;
+      if (ref && !isLoginHandoffAttention({ reason, kind: input.kind })) {
+        target = null;
+        const tab = currentTab;
+        const node = tab?.refs.get(ref);
+        if (tab && workTabId && tab.frameId && node && this.client && tab.ownerId === caller.ownerId && this.writable(tab, caller) && !this.tabDialog(objectiveId, tab.id)) {
+          const generation = space.controlGeneration;
+          const current = () => !signal.aborted && op.spaces.get(space.id) === space && space.control === "agent" && space.controlGeneration === generation
+            && op.tabs.get(workTabId) === tab && op.currentTabs.get(caller.participantId) === workTabId && tab.refs.get(ref) === node;
+          target = await prepareHandoffTarget(this.client, tab.sessionId, tab.frameId, node, current);
+          if (!current()) {
+            target?.release();
+            target = null;
+            this.assertAgentControl(objectiveId, space.id);
+            if (signal.aborted || op.spaces.get(space.id) !== space || space.controlGeneration !== generation) throw new Error("browser_call_interrupted");
+            currentTab = undefined;
+          }
+        }
+      }
       const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, space.id) || "";
       space.control = "user";
-      space.handoffResult = { requester: caller.participantId, outcome: null };
+      space.handoffResult = { requester: caller.participantId, outcome: null, target };
       space.attention = {
-        reason: reason.slice(0, 200),
+        reason: target && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
         ...(input.kind ? { kind: input.kind } : {}),
         requestedAt: started,
         expiresAt: started + limit,
@@ -1802,8 +1857,8 @@ export class BrowserService {
       this.emitState(op);
     }
     const request = space.handoffResult?.requester === caller.participantId ? space.handoffResult : undefined;
-    if (space.control === "agent") return { control: "agent", returned: true, waitedMs: 0, outcome: request?.outcome ?? "unknown" };
-    await new Promise<void>((resolve) => {
+    const waiting = space.control === "user";
+    if (waiting) await new Promise<void>((resolve) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       const done = () => {
         if (timer) clearTimeout(timer);
@@ -1825,10 +1880,17 @@ export class BrowserService {
       reschedule();
       if (signal.aborted) done();
     });
+    const waitedMs = waiting ? Date.now() - started : 0;
+    const change = request?.change ? await request.change : undefined;
     if (signal.aborted) throw new Error("browser_call_interrupted");
-    // 기다리는 사이 사람이 돌려줬을 수 있다 — 위에서 좁혀진 타입이 아니라 지금 값을 읽는다.
-    const control = space.control as DesktopBrowserControl;
-    return { control, returned: control === "agent", waitedMs: Date.now() - started, outcome: control === "agent" ? request?.outcome ?? "unknown" : null };
+    const control = space.control;
+    if (control === "user") return { control, returned: false, waitedMs, outcome: null };
+    const returnedRequest = request === space.handoffResult ? request : undefined;
+    if (returnedRequest && change) delete returnedRequest.change;
+    return {
+      control, returned: true, waitedMs, outcome: returnedRequest?.outcome ?? "unknown",
+      ...(returnedRequest && change ? { targetChange: change } : {}),
+    };
   }
 
   /** 에이전트가 보낸 포인터를 적는다 — 셸이 그 좌표로 커서를 옮긴다. 페이지에는 아무것도 넣지 않는다. */

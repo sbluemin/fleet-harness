@@ -213,6 +213,7 @@ describe("session browser host contract", () => {
     const historyWrites: string[] = [];
     let conflictNextHistoryWrite = false;
     let duringCapture: (() => void) | undefined;
+    let duringInsertText: (() => void) | undefined;
     const engine = new DesktopEngine({
       publish: (snapshot) => queueMicrotask(() => {
         const attaching = snapshot.views.filter((view) => !attached.has(view.id));
@@ -232,6 +233,8 @@ describe("session browser host contract", () => {
           } else if (command.method === "Page.captureScreenshot") {
             duringCapture?.();
             result = { data: Buffer.from(command.viewId).toString("base64") };
+          } else if (command.method === "Input.insertText") {
+            duringInsertText?.();
           } else if (command.method === "Fleet.browserHistory") {
             if (command.params.action === "write" && conflictNextHistoryWrite) {
               conflictNextHistoryWrite = false;
@@ -590,6 +593,8 @@ describe("session browser host contract", () => {
           expect(service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).viewport).toEqual(foreignViewport);
           expect(service.agentTabs(BROWSER_GLOBAL_ID, { participantId: "own", spaceId: scopeId, ownerId: scopeId }, false).viewport).toMatchObject({ width: 640, height: 480 });
           // 사람이 제어를 가져가면 조작 호출은 셸로 아무것도 보내지 않고 거절되고, 읽기는 된다.
+          const ownSecond = await service.createTab(BROWSER_GLOBAL_ID, null, "agent", { caller: { participantId: "own-second", spaceId: scopeId, ownerId: scopeId } });
+          const parseRefused = (res: Awaited<ReturnType<Client["callTool"]>>) => JSON.parse(((res.content as { text: string }[])[0]!).text) as Record<string, unknown>;
           const controlOf = () => service.state(BROWSER_GLOBAL_ID).spaces.find((space) => space.id === scopeId);
           expect(service.setControl(BROWSER_GLOBAL_ID, scopeId, "take")).toBe("user");
           const dispatched = answered.size;
@@ -602,11 +607,42 @@ describe("session browser host contract", () => {
           ] as const) {
             const refused = await client.callTool({ name, arguments: args });
             expect(refused.isError).toBe(true);
-            expect(JSON.stringify(refused.content)).toContain("browser_user_in_control");
+            const payload = parseRefused(refused);
+            expect(payload).toEqual({
+              error: "browser_user_in_control",
+              message: expect.stringContaining('action "wait"'),
+              spaceId: scopeId,
+              tabRelation: "unknown",
+            });
           }
           expect(answered.size).toBe(dispatched);
+          // 표시 탭은 바꾸지 않고 같은 과제의 작업 탭과만 비교한다.
+          await service.selectTab(BROWSER_GLOBAL_ID, own.id);
+          const dispatchedAtOwn = answered.size;
+          const blockedType = async (tabId?: string) => parseRefused(await client!.callTool({ name: "computer", arguments: { action: "type", text: "taken", tabId } }));
+          expect(await blockedType()).toMatchObject({ error: "browser_user_in_control", tabRelation: "same" });
+          expect(await blockedType(ownSecond.id)).toMatchObject({ error: "browser_user_in_control", tabRelation: "different" });
+          expect(await blockedType(teammate.id)).toMatchObject({ error: "browser_user_in_control", tabRelation: "unknown" });
+          expect(answered.size).toBe(dispatchedAtOwn);
+          expect(service.state(BROWSER_GLOBAL_ID).activeTabId).toBe(own.id);
           expect(controlOf()).toMatchObject({ control: "user", attention: null });
           expect((await client.callTool({ name: "read_console_messages", arguments: {} })).isError).not.toBe(true);
+          // 호출 도중 사람이 개입해 차단돼도(guardInput) 기존 오류·wait 안내와 함께 tabRelation 이 실린다.
+          service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
+          await service.selectTab(BROWSER_GLOBAL_ID, ownSecond.id);
+          duringInsertText = () => { service.setControl(BROWSER_GLOBAL_ID, scopeId, "take"); };
+          try {
+            const midBlocked = await client.callTool({ name: "computer", arguments: { action: "type", text: "first\nsecond" } });
+            expect(midBlocked.isError).toBe(true);
+            expect(parseRefused(midBlocked)).toEqual({
+              error: "browser_user_in_control",
+              message: expect.stringContaining('action "wait"'),
+              spaceId: scopeId,
+              tabRelation: "different",
+            });
+          } finally { duringInsertText = undefined; }
+          await service.closeTab(BROWSER_GLOBAL_ID, ownSecond.id);
+          service.forgetParticipant("own-second");
           // 돌려받은 뒤 에이전트가 사람을 부르면 제어가 넘어가고, 사람이 돌려주면 기다리던 호출이 풀려 다시 조작한다.
           service.setControl(BROWSER_GLOBAL_ID, scopeId, "return");
           const asked = client.callTool({ name: "handoff", arguments: { action: "request", reason: "Sign in" } });

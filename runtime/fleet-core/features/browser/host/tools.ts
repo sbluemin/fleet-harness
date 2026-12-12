@@ -126,6 +126,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       if (!objectiveId) return text({ error: "browser_caller_unresolved" }, true);
       const caller = callerOf(context, objectiveId);
       let target: string | null = null;
+      let requestedTabId: string | null = null;
       const dialogOpen = (dialog: BrowserPageDialog, dispatched: boolean): ToolResult => text({
         error: "browser_dialog_open",
         message: service.pageDialogNotice(objectiveId, caller.spaceId, target, dialog, dispatched),
@@ -136,6 +137,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       try {
         return await service.agentCall(objectiveId, context.signal, async (signal) => {
           const input = { ...(args ?? {}) } as Record<string, any>;
+          requestedTabId = typeof input.tabId === "string" && input.tabId ? input.tabId : null;
           const mode = typeof access === "function" ? access(input) : access;
           // 사람이 제어 중이면 조작 호출은 대상 탭을 정하기도 전에 멈춘다 — 페이지에도 탭에도 아무것도 가지 않는다.
           if (mode === "write" || mode === "open" || mode === "change") service.assertAgentControl(objectiveId, caller.spaceId);
@@ -155,7 +157,12 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       }
       // 호출 도중에 뜬 대화상자 — 이 호출의 입력이 어디까지 갔는지는 알 수 없다.
       catch (error) {
-        return error instanceof PageDialogOpenError ? dialogOpen(error.dialog, true) : failure(error);
+        if (error instanceof PageDialogOpenError) return dialogOpen(error.dialog, true);
+        if (error instanceof BrowserPolicyError && error.code === "browser_user_in_control") {
+          const tabRelation = service.tabRelation(objectiveId, caller, target ?? requestedTabId);
+          return text({ error: error.code, message: error.message, ...error.detail, tabRelation }, true);
+        }
+        return failure(error);
       }
     },
   });
@@ -497,8 +504,8 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
    * 제어권 주고받기. 결과의 note 는 상황마다 다음 행동 하나를 말한다 — 돌아왔으면 다시 읽고, 아직이면 다시 기다린다.
    * 이 도구의 설명·note 는 '프롬프트 자문'을 거친 문구다.
    */
-  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Optional kind ("login" or "general") marks login/2FA requests. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}). When control returns, outcome is "completed", "incomplete", or "unknown" (null while still waiting); never treat control return or self-reported completion as proof of authentication or payment.`, {
-    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, in one sentence. Required for request." }, kind: { type: "string", enum: ["login", "general"], description: 'Optional request kind: "login" for sign-in/2FA steps (shows same-site scope notice) or "general".' }, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
+  const handoff = spec("handoff", `action "wait": wait for control without changing the existing request. action "request": when you have control, give the person control and display reason for a step that requires them, then wait. Optional kind ("login" or "general") marks login/2FA requests. For a general request, an optional ref identifies one field to show by label. On return, targetChange (changed/unchanged/unknown) is only a hint: re-read that field before branching on the person's choice. Returns when you have control or timeout_ms expires (default and maximum ${BROWSER_HANDOFF_MAX_MS}). When control returns, outcome is "completed", "incomplete", or "unknown" (null while still waiting); never treat control return or self-reported completion as proof of authentication or payment.`, {
+    type: "object", properties: { action: { type: "string", enum: ["wait", "request"] }, reason: { type: "string", maxLength: 200, description: "The person's next step, without selectors or values to keep private. Required for request." }, ref: { type: "string", description: "Optional current-tab field ref from observe. Omit for login or sensitive fields." }, kind: { type: "string", enum: ["login", "general"], description: 'Optional request kind: "login" for sign-in/2FA steps (shows same-site scope notice) or "general".' }, timeout_ms: { type: "integer", minimum: 0, maximum: BROWSER_HANDOFF_MAX_MS } }, required: ["action"], additionalProperties: false,
   }, "none", async (args, objectiveId, signal, caller) => {
     if (args.action !== "wait" && args.action !== "request") throw new BrowserPolicyError("browser_action_invalid", `Unknown action ${String(args.action)}.`);
     const kind: BrowserHandoffKind | undefined = args.kind === "login" || args.kind === "general" ? args.kind : undefined;
@@ -507,6 +514,7 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
       reason: args.reason,
       timeoutMs: typeof args.timeout_ms === "number" ? args.timeout_ms : undefined,
       ...(kind ? { kind } : {}),
+      ...(args.action === "request" && typeof args.ref === "string" && args.ref.trim() ? { ref: args.ref.trim() } : {}),
     };
     const result = await service.handoff(objectiveId, caller, handoffInput, signal);
     const rawOutcome = (result as { outcome?: unknown }).outcome;

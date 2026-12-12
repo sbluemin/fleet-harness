@@ -1205,6 +1205,47 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     await engine.close();
   });
 
+  it("reports a field change only to the requester after an actual return, not on timeout or stop", async () => {
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Accessibility.getFullAXTree") return { nodes: [
+        { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"] },
+        { nodeId: "2", role: { value: "combobox" }, name: { value: "처리 등급" }, backendDOMNodeId: 42 },
+      ] };
+      if (method === "Page.createIsolatedWorld") return { executionContextId: 7 };
+      if (method === "DOM.resolveNode" && params.executionContextId === 7 && params.backendNodeId === 42) return { object: { objectId: "field" } };
+      if (method === "Runtime.callFunctionOn" && params.objectId === "field") return { result: { objectId: "comparison" } };
+      if (method === "Runtime.callFunctionOn" && params.objectId === "comparison") {
+        return { result: { value: String(params.functionDeclaration).includes("compare") ? "changed" : "처리 등급" } };
+      }
+    });
+    const service = new BrowserService({
+      enabled: () => true, availability: () => ({ available: true, reason: null, host: "manager" }),
+      desktop: desktop as unknown as DesktopEngine, log: () => {}, defaultProfile: { read: () => null, write: () => {} },
+    });
+    const caller = { participantId: "requester", spaceId: "commodore:c1", ownerId: "op-a" };
+    const signal = new AbortController().signal;
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller });
+      desktop.emit({ method: "Page.frameNavigated", sessionId: "view-v3-1", params: { frame: { id: "main", url: "https://example.com" } } });
+      const page = await service.readPage(OBJECTIVE, { tabId: tab.id });
+      const ref = page.text.match(/ref_\w+/)![0];
+      const handoff = createBrowserToolSpecs({ service, screenshots: {} as never }).find(s => s.id === "handoff")!;
+      const request = () => handoff.execute({ action: "request", reason: "선택해 주세요", ref, timeout_ms: 0 }, { ...caller, signal, sessionLabel: OBJECTIVE } as never);
+      const timedOut = parseJson(await request() as { content: { type: string; text: string }[] });
+      expect(timedOut).toMatchObject({ returned: false, outcome: null });
+      expect(timedOut).not.toHaveProperty("targetChange");
+      expect(service.state(OBJECTIVE).spaces.find(s => s.id === caller.spaceId)?.attention?.reason).toBe("처리 등급: 선택해 주세요");
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      const wait = (participantId = caller.participantId) => service.handoff(OBJECTIVE, { ...caller, participantId }, { action: "wait" }, signal);
+      expect(await wait("other")).not.toHaveProperty("targetChange");
+      expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "changed" });
+      expect(await wait()).not.toHaveProperty("targetChange");
+      await request();
+      service.setControl(OBJECTIVE, caller.spaceId, "stop");
+      expect(await wait()).not.toHaveProperty("targetChange");
+    } finally { await service.dispose(); }
+  });
+
   it("C1 + C3: chatPreviews retains handoff card with expiresAt/reason while excluding ordinary takeover, and clears idle tab activeActor", async () => {
     const desktop = createV3StubDesktop();
     const service = new BrowserService({
