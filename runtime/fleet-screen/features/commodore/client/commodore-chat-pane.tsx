@@ -19,6 +19,7 @@ import {
   commodoreConversationTarget,
   errorWord,
 } from "./commodore-chat.js";
+import type { CommodoreReveal } from "./commodore-conversation-nav.js";
 import { projectCommodoreObjectiveSplit } from "./commodore-objective-timeline.js";
 import { CommodoreCliFailureCard } from "./commodore-cli-status.js";
 import { commodoreMongleState } from "./commodore-header.js";
@@ -70,7 +71,7 @@ export interface CommodoreChatPaneProps {
   readonly autoLoad?: boolean | undefined;
   readonly readOnly?: boolean | undefined;
   readonly onBack?: (() => void) | undefined;
-  readonly reveal?: { readonly at: number; readonly entryId?: string; readonly nonce: number } | null | undefined;
+  readonly reveal?: CommodoreReveal | null | undefined;
   readonly onConsumeReveal?: ((nonce: number) => void) | undefined;
   /** 목표 보드에서 지정해 들어온 사령관 질문 — 데스크톱 메인 대화에서만 요청 nonce당 한 번 결정 줄을 펼친다. */
   readonly boardAsk?: CommodoreDecisionAskRequest | null | undefined;
@@ -240,23 +241,30 @@ export function CommodoreChatPane({
     void loadTranscript(commodoreId, { older: true }).finally(() => setLoadingOlder(false));
   }, [commodoreId, loadingOlder]);
 
+  let target: string | null = null;
+  if (reveal) {
+    const exact = reveal.entryId ? items.find((entry) => entry.id === reveal.entryId) : null;
+    if (reveal.match === "message") {
+      if (exact?.kind === "message" && exact.speaker.kind === "human" && exact.at === reveal.at) target = exact.id;
+    } else {
+      target = exact?.id ?? commodoreConversationTarget(items, reveal.at);
+    }
+  }
+
   // 곁 칸·목표 대화가 가리킨 시각이 읽은 창보다 앞이면, 그 시각에 닿을 때까지 이전 쪽을 읽는다(상한 있음).
   const revealPages = useRef<{ nonce: number; pages: number }>({ nonce: -1, pages: 0 });
   useEffect(() => {
-    if (!reveal || !hasMore || loadingOlder) return;
+    if (!reveal || loadingOlder) return;
     const firstAt = entries[0]?.at;
-    if (firstAt !== undefined && firstAt <= reveal.at) return;
     if (revealPages.current.nonce !== reveal.nonce) revealPages.current = { nonce: reveal.nonce, pages: 0 };
-    if (revealPages.current.pages >= REVEAL_PAGE_LIMIT) return;
-    revealPages.current.pages += 1;
-    readOlder();
-  }, [reveal, hasMore, entries, loadingOlder, readOlder]);
+    if (hasMore && (firstAt === undefined || firstAt > reveal.at) && revealPages.current.pages < REVEAL_PAGE_LIMIT) {
+      revealPages.current.pages += 1;
+      readOlder();
+    } else if (reveal.match === "message" && transcriptLoaded && !target) {
+      onConsumeReveal?.(reveal.nonce);
+    }
+  }, [reveal, hasMore, entries, loadingOlder, readOlder, transcriptLoaded, target, onConsumeReveal]);
 
-  const target = reveal
-    ? (reveal.entryId && items.some((entry) => entry.id === reveal.entryId)
-      ? reveal.entryId
-      : commodoreConversationTarget(items, reveal.at))
-    : null;
   const revealEntry = useMemo<AgentConversationProps["reveal"]>(
     () => (reveal && target ? {
       entryId: target,
@@ -275,10 +283,14 @@ export function CommodoreChatPane({
 
   useEffect(() => {
     if (!reveal || !ledgerOpen || target === null) return;
+    if (reveal.match === "message") {
+      setLedgerOpen(false);
+      return;
+    }
     const nonce = reveal.nonce;
     const frame = requestAnimationFrame(() => { onConsumeReveal?.(nonce); });
     return () => cancelAnimationFrame(frame);
-  }, [reveal, ledgerOpen, target, onConsumeReveal]);
+  }, [reveal, ledgerOpen, target, onConsumeReveal, setLedgerOpen]);
 
   const hasTurn = turning || entries.some(
     (entry) => entry.kind === "wake" || entry.kind === "text" || entry.kind === "tool" || entry.kind === "result" || entry.kind === "ask",
@@ -305,7 +317,7 @@ export function CommodoreChatPane({
   );
 
   useEffect(() => {
-    if (reveal && ledgerOpen) showInLedger(reveal.at);
+    if (reveal && reveal.match !== "message" && ledgerOpen) showInLedger(reveal.at);
   }, [reveal?.nonce, reveal, ledgerOpen, showInLedger]);
 
   const ledgerEntries = useMemo(

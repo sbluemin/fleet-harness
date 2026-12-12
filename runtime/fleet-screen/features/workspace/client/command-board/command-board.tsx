@@ -15,8 +15,8 @@ import {
   type ScrollSnapshot,
 } from "../../../../core/client/src/runtime/scroll-memory.js";
 import { CommodoreAvatar } from "../../../commodore/client/commodore-avatar.js";
-import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { messageCommodore } from "../../../commodore/client/commodore-state.js";
+import { openCommodoreConversation, revealCommodoreTurn } from "../../../commodore/client/commodore-conversation.js";
+import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodore/client/commodore-state.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarToneOf } from "../avatar-accent.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
@@ -201,6 +201,7 @@ const MoveGlyph = () => (
 interface ToastNotice {
   readonly text: string;
   readonly commodoreId?: string;
+  readonly receipt?: CommodoreMessageReceipt | undefined;
   readonly warn?: boolean;
 }
 
@@ -993,6 +994,15 @@ export function CommandBoardStage() {
     enterConversationFromCommandBoard(navigate, { ...review, mode: packet ? "packet" : "list", commodoreId, askId: ask.id });
   }, [triageAsks, triageItems]);
 
+  const handleOpenToastChat = useCallback(({ commodoreId, receipt }: ToastNotice) => {
+    if (!commodoreId) return;
+    enterConversationFromCommandBoard(() => {
+      if (openCommodoreConversation(commodoreId) && receipt) {
+        revealCommodoreTurn(commodoreId, receipt.at, receipt.entryId, "message");
+      }
+    });
+  }, []);
+
   const handleOpenObjectiveChat = useCallback((commodoreId: string, objectiveId: string) => {
     enterConversationFromCommandBoard(() => {
       openCommanderConversation(commodoreId, objectiveId);
@@ -1065,10 +1075,10 @@ export function CommandBoardStage() {
     if (!finish) throw new Error(t("commandBoard.card.dispatching", { name: commName }));
     setToast(null);
     try {
-      await dispatchObjectivePrompt(item.commodoreId, item.id, text);
+      const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, text);
       finish(true);
       setCommandBoardSelectedCardId(null);
-      showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId });
+      showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId, receipt });
     } catch (caught) {
       finish(false);
       throw caught;
@@ -2247,7 +2257,7 @@ export function CommandBoardStage() {
         >
           <span>{activeToast.text}</span>
           {activeToast.commodoreId ? (
-            <button type="button" className="command-board-toast-btn" onClick={() => handleOpenCommodoreChat(activeToast.commodoreId!)}>
+            <button type="button" className="command-board-toast-btn" onClick={() => handleOpenToastChat(activeToast)}>
               {t("commandBoard.toast.openChat")}
             </button>
           ) : null}
