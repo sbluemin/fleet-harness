@@ -21,6 +21,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   flex: none;
   box-sizing: border-box;
   min-width: 68px;
@@ -94,6 +95,7 @@
   .quota-account-row { grid-template-columns: minmax(0,1fr) auto; gap: 10px; }
   .quota-account-row > .quota-account-choice,
   .quota-account-row > .quota-account-status { grid-column: 2; grid-row: 1; justify-self: end; }
+  .quota-account-row > .quota-account-actions { grid-column: 2; justify-self: end; }
   .quota-account-preview:empty { display: none; }
   .quota-account-preview { grid-template-columns: 1fr; gap: 6px; }
   .quota-account-preview > span { grid-template-columns: auto 1fr 4ch; align-items: center; gap: 8px; }
@@ -102,8 +104,8 @@
   .quota-account-symbol { width: 20px; height: 26px; }
 }
 @container (max-width: 390px) {
-  .quota-account-preview, .quota-account-actions { grid-column: 1/-1; }
-  .quota-account-actions { justify-content: flex-start; }
+  .quota-account-preview, .quota-account-row > .quota-account-actions { grid-column: 1/-1; }
+  .quota-account-row > .quota-account-actions { justify-self: start; justify-content: flex-start; }
 }
 @container (max-width: 290px) { .quota-account-symbol { display: none; } }
 
