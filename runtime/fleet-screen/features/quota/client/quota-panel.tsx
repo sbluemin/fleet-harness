@@ -593,10 +593,7 @@ export function LoginProgress({
       <>
         <p role="alert">{t(LOGIN_FAILURE_KEY[login.reason], { provider: name })}</p>
         <div className="quota-connect-card__actions">
-          {login.reason === "entitlement_required" && login.actionUrl !== undefined ? (
-            <button type="button" className="quota-button quota-button--primary" onClick={() => openExternal(login.actionUrl!)}>{t("quota.login.entitlement.action")}</button>
-          ) : null}
-          <button type="button" className={`quota-button${login.reason === "entitlement_required" && login.actionUrl !== undefined ? "" : " quota-button--primary"}`} onClick={retry}>{t("quota.login.retry")}</button>
+          <button type="button" className="quota-button quota-button--primary" onClick={retry}>{t("quota.login.retry")}</button>
         </div>
       </>
     );
