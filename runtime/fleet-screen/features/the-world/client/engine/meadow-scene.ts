@@ -647,11 +647,13 @@ mat3 twNormalMat3(mat3 m) {
             float upMask = smoothstep(${opts.normalMin.toFixed(2)}, ${opts.normalMax.toFixed(2)}, vStoneSnowNormalY);
             float driftA = sin(vStoneSnowPos.x * 0.28 + cos(vStoneSnowPos.z * 0.24) * 1.5) * 0.5 + 0.5;
             float driftB = cos(vStoneSnowPos.x * 0.92 - vStoneSnowPos.z * 0.84) * 0.5 + 0.5;
-            float drift = clamp(driftA * 0.65 + driftB * 0.35, 0.0, 1.0);
             float sLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-            float crevice = 1.0 - smoothstep(0.42, 0.74, sLuma);
-            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.72 + 0.28 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.72);
-            vec3 frostCol = mix(vec3(0.88, 0.93, 0.98), vec3(0.68, 0.78, 0.91), uNight);
+            // 돌의 기존 명암을 따라 틈새에 눈이 먼저 고이고, 얇은 경계는 푸르게 그늘진다.
+            float crevice = 1.0 - smoothstep(0.12, 0.52, sLuma);
+            float drift = smoothstep(0.26, 0.74, driftA * 0.56 + driftB * 0.34 + crevice * 0.10);
+            float frostWeight = clamp((${opts.baseStrength.toFixed(2)} * (0.64 + 0.68 * drift) + crevice * ${opts.creviceBoost.toFixed(2)}) * upMask * uSnow, 0.0, 0.84);
+            vec3 frostCol = mix(vec3(0.94, 0.97, 1.0), vec3(0.71, 0.82, 0.97), uNight);
+            frostCol *= mix(vec3(0.68, 0.81, 0.96), vec3(1.0), drift);
             vec3 coolStone = mix(diffuseColor.rgb, vec3(sLuma) * mix(vec3(0.95, 0.98, 1.02), vec3(0.80, 0.88, 0.98), uNight), uSnow * upMask * 0.32);
             diffuseColor.rgb = mix(coolStone, frostCol, frostWeight);
           }
@@ -1572,22 +1574,29 @@ mat3 twNormalMat3(mat3 m) {
         }
         // 눈 날씨 초원·언덕 은은한 서리/설경 틴트 (한여름 짙은 초록을 톤 다운하고 유기적 눈결 베일 적용)
         if (uSnow > 0.005) {
-          float sDrift1 = sin(vTerrainWorldPos.x * 0.11 + cos(vTerrainWorldPos.z * 0.095) * 1.6) * 0.5 + 0.5;
-          float sDrift2 = cos((vTerrainWorldPos.x * 0.24 - vTerrainWorldPos.z * 0.19) + sin(vTerrainWorldPos.x * 0.07)) * 0.5 + 0.5;
-          float sMicro = sin(vTerrainWorldPos.x * 0.92 + vTerrainWorldPos.z * 0.78) * 0.5 + 0.5;
-          float snowPatch = clamp(sDrift1 * 0.54 + sDrift2 * 0.32 + sMicro * 0.14, 0.0, 1.0);
+          float sDrift1 = sin(vTerrainWorldPos.x * 0.19 + cos(vTerrainWorldPos.z * 0.37) * 1.6 - 1.2) * 0.5 + 0.5;
+          float sDrift2 = cos(vTerrainWorldPos.x * 0.69 - vTerrainWorldPos.z * 0.54 + sin(vTerrainWorldPos.x * 0.53) * 1.6 + 0.7) * 0.5 + 0.5;
+          // 지면에서 이미 읽은 붓결을 눈 입자로 재사용한다. 밉맵이 원경의 잔결을 자연스럽게 거른다.
+          float grain = 0.0;
+          #ifdef USE_MAP
+            grain = clamp((sampledDiffuseColor.g - 0.83) * 4.0, -0.5, 0.5);
+          #endif
+          float sMicro = sin(vTerrainWorldPos.x * 1.48 + vTerrainWorldPos.z * 0.82 + sDrift2 * 3.0 + sDrift1 * 4.0) * 0.5 + 0.5;
+          float snowPatch = smoothstep(0.23, 0.77, sDrift1 * 0.38 + sDrift2 * 0.36 + sMicro * 0.26 + grain * 0.14);
           float elevBoost = smoothstep(0.15, 2.2, vTerrainWorldPos.y) * 0.10;
           // 광장 돌바닥·시냇물 수변 경계까지 포근한 겨울 눈이 이어지도록 커버리지 확장 (uSnow=0 완전 불변)
           float plazaSoft = smoothstep(1.8, 5.0, length(vTerrainWorldPos.xz - vec2(0.0, -1.6)));
           float bankMask = smoothstep(-0.10, 0.14, vTerrainWorldPos.y + (sMicro - 0.5) * 0.09);
           float dampEdge = smoothstep(-0.14, 0.06, vTerrainWorldPos.y) * (1.0 - smoothstep(0.05, 0.24, vTerrainWorldPos.y));
           diffuseColor.rgb *= mix(1.0, 0.92 + sMicro * 0.06, dampEdge * 0.35);
-          float snowCovDay = clamp((mix(0.68, 0.90, snowPatch) + elevBoost) * mix(0.78, 1.0, plazaSoft) * bankMask, 0.0, 0.93);
-          float snowCovNight = clamp((mix(0.62, 0.88, snowPatch) + elevBoost) * mix(0.76, 1.0, plazaSoft) * bankMask, 0.0, 0.90);
-          float snowCov = mix(snowCovDay, snowCovNight, uNight);
-          vec3 snowGroundDay = mix(vec3(0.88, 0.93, 0.97), vec3(0.95, 0.98, 1.00), snowPatch);
-          vec3 snowGroundNight = mix(vec3(0.58, 0.68, 0.82), vec3(0.74, 0.83, 0.94), snowPatch);
-          vec3 snowTint = mix(snowGroundDay, snowGroundNight, uNight);
+          float snowCov = min(0.96, (mix(0.74, 0.94, snowPatch) + elevBoost) * mix(0.78, 1.0, plazaSoft) * bankMask);
+          // 바람에 말린 눈턱은 푸른 골과 밝은 마루가 짝을 이루고, 노을 때만 윗면에 살구색이 번진다.
+          float lip = smoothstep(0.39, 0.58, snowPatch);
+          float hollow = smoothstep(0.12, 0.39, snowPatch) * (1.0 - lip);
+          vec3 powder = mix(vec3(0.99, 0.99, 1.0), vec3(0.79, 0.88, 1.0), uNight);
+          powder *= mix(vec3(1.0), vec3(1.0, 0.91, 0.86), uSunset);
+          vec3 snowTint = mix(vec3(0.65, 0.78, 0.94), powder, 0.27 * snowPatch + 0.73 * lip);
+          snowTint *= 1.0 + grain * 0.24 - hollow * 0.085;
           // 짙은 여름 초록의 과채도를 먼저 가라앉힌 뒤 달빛·주간 설경 베일을 합성 (야간 청녹 침강 해소)
           float tLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           vec3 cooledBase = mix(

@@ -718,12 +718,14 @@ function buildVillageGravelPair(): [CanvasTexture, CanvasTexture] {
 function buildContactShadowMap(): CanvasTexture {
   const size = 128;
   const [canvas, ctx] = makeCanvas(size);
-  const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.06, size / 2, size / 2, size * 0.5);
-  grad.addColorStop(0.0, "rgba(18, 30, 22, 0.68)");
-  grad.addColorStop(0.32, "rgba(20, 34, 24, 0.52)");
-  grad.addColorStop(0.62, "rgba(22, 38, 28, 0.24)");
-  grad.addColorStop(0.84, "rgba(22, 40, 30, 0.08)");
-  grad.addColorStop(1.0, "rgba(22, 40, 30, 0.0)");
+  // 발밑의 짧은 차폐와 하늘빛이 도는 넓은 반그림자를 한 장에 굽는다.
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size * 0.5);
+  grad.addColorStop(0.0, "rgba(18, 23, 36, 0.84)");
+  grad.addColorStop(0.18, "rgba(24, 31, 45, 0.74)");
+  grad.addColorStop(0.36, "rgba(36, 46, 66, 0.50)");
+  grad.addColorStop(0.58, "rgba(50, 65, 94, 0.28)");
+  grad.addColorStop(0.80, "rgba(61, 81, 116, 0.10)");
+  grad.addColorStop(1.0, "rgba(61, 81, 116, 0.0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   const tex = new CanvasTexture(canvas);
