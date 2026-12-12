@@ -1,51 +1,16 @@
 ---
 name: clean-code
-description: Diagnose excessive file splitting, proxies, and duplicate logic in a named package, then perform approved structural consolidation and deduplication. Not for general bug fixes, feature development, or cosmetic formatting.
+description: Consolidate over-split files, forwarding proxies and duplicated logic in a named package, or diagnose where to do so. Use direct fixes for bugs and formatting.
 ---
 
 # Clean Code
 
-Simplify structure around domain boundaries while preserving behavior and public APIs. File/line reductions are supporting evidence, not the objective.
+Start with the requested package and the caller that has to cross too many files. A diagnosis maps that path and a shorter alternative. For a refactor, make the change in coherent groups and check each against its callers.
 
-## Inputs and approval scope
+## Which layer can disappear?
 
-`<target_path>` is required; resolve it from the request. Confirm optional `<public_surface>` through declared package exports/barrels and actual external consumers. A diagnosis-only request ends at the report.
+- **Structure:** Trace re-export chains and factory → singleton → proxy hops. A tiny `create*(deps)` may isolate mutable state between tests. Compare declared exports, barrels and real consumers before folding a layer. Preserve dependency direction and module lifetime.
+- **Duplication:** Compare two callers on the same input and on their exceptions. A forwarding wrapper may own error translation, access checks or cleanup. Share identical behavior at the lowest common dependency; keep meaningful caller differences visible.
+- **Dead code:** A name search misses whole `deps` objects, type-only paths, dynamic references and CSS borrowed by another component. Follow the object and check consumer types. `git grep --untracked` also sees new files and hidden tracked paths missed by default searches.
 
-Present structural consolidation and functional deduplication diagnoses separately; implement only the approved scope. Do not ask again for an already-approved exact transformation. Return new API or behavioral trade-offs to the user.
-
-## 1. Structural diagnosis and consolidation
-
-Inventory target files/sizes and trace real dependencies and external consumers. Read merge candidates and affected consumers rather than requiring a ceremonial read of unrelated packages.
-
-These are **candidate signals**, not automatic deletion rules:
-
-- Multiple tiny single-function/type files in one domain, duplicated types, simple re-export chains.
-- Factory-to-singleton-to-forwarding-proxy layers unused by runtime callers.
-- Module-level mutable state bypassing test isolation or explicit dependencies.
-
-Present a domain-based before/after map, preserved exports, affected consumers, and checks. Files under roughly 50 lines or merges over 800 lines are investigation clues; do not remove barrels/boundaries solely by file count. Preserve `create*(deps)` test isolation and public export boundaries.
-
-After approval, work from dependencies outward: `relocate → update imports → remove absorbed files → verify`. Up to two independent merge groups can form one batch; larger or intertwined changes use meaningful waves. Verify the current wave before continuing.
-
-## 2. Functional deduplication
-
-Check the consolidated result against actual consumer paths:
-
-- Does repeated logic have identical semantics, literal-only differences, or necessary caller-specific exceptions?
-- Does a reshape/forward wrapper own an API, permission, or lifecycle contract?
-- Can parallel types/builders share a discriminant without erasing domain meaning?
-- Is an apparently dead export public API or dynamically referenced?
-
-Present the diagnosis, estimated savings, and preserved contracts; deduplicate only within approval. Place shared helpers at an allowed common dependency owner, never reaching back into hosts. Do not merge semantically different functions just to reduce lines.
-
-## Verification and completion
-
-Run each package script explicitly per wave:
-
-```bash
-cd <absolute-worktree> && pnpm --filter <pkg> typecheck && pnpm --filter <pkg> test && pnpm --filter <pkg> build
-```
-
-Disclose missing scripts or blocked checks. Repair task-induced regressions and repeat verification.
-
-Finish when approved consolidation/deduplication and relevant checks are complete. Do not expand into general refactoring. Report before/after, API preservation, changed files, checks/results (every count taken from output re-run after the last edit), and unverified scope. Deliver approved repository changes through `pr-workflow` under the root `AGENTS.md` standing authorization, unless the request is local-only or otherwise narrows delivery.
+Move the implementation, redirect imports, then remove the absorbed files. Search again for old paths and compare the public surface. Run available `typecheck`, `test` and `build` scripts for affected packages and consumers (`pnpm --filter <pkg> <script>`); verify the filter matched. Report the before/after dependency path, remaining exceptions and checks. Recount after the last edit: fewer files alone don't show a simpler API.

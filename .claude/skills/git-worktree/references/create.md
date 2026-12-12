@@ -1,19 +1,13 @@
-# Create a Branch Worktree
+# Start a topic
 
-For a historical comparison or bisect checkout without a new branch, use [Baseline](baseline.md) instead. This page owns the normal implementation checkout.
+For a comparison without edits, use a [detached baseline](baseline.md). For edits use a fresh branch (`git check-ref-format --branch <topic>`) and an unused absolute path. Check local and remote names so the first push won't update someone else's topic. Examples below use placeholders.
 
-1. Use `pwd`, `git --version`, `git rev-parse --show-toplevel`, and `git worktree list --porcelain` to identify the current path, repository, and worktrees. Check OS/shell when command selection depends on them. Read applicable `AGENTS.md` instructions not already loaded.
-2. Identify `<repo-root>` from the first porcelain worktree entry. Confirm `.fleet/worktrees/<worktree-name>` is a new path within it. Stop if the directory or branch already exists.
-3. Apply the entrypoint's name, base, and protected-branch rules. Replace every placeholder below with a validated value.
-
-```bash
-git -C <repo-root> fetch origin canary
-git -C <repo-root> worktree add -b <new-branch> <repo-root>/.fleet/worktrees/<worktree-name> origin/canary
-cd <repo-root>/.fleet/worktrees/<worktree-name> && pnpm install --frozen-lockfile
+```sh
+git -C <root> fetch origin canary
+git -C <root> worktree add -b <topic> <path> origin/canary
+cd <path> && pnpm install --frozen-lockfile
 ```
 
-Change both fetch and `origin/canary` only for a user-confirmed nonstandard base. Install dependencies inside the new worktree; never borrow main-checkout files through symlinks.
+`worktree add` creates the checkout even if installation later fails. Fix the install there; linking files from the main checkout mixes builds. Anchor every edit, background job and check to that absolute path. Check main status for stray edits if a command ran elsewhere.
 
-4. Stop immediately if installation fails. Distinguish an existing new checkout from a ready environment, report the failed command, and do not proceed to edits.
-5. On success, report absolute worktree path, branch/base, successful installation, and the fixed command context. Use `cd <absolute-worktree> && …` or `git -C <absolute-worktree> …` in every independent Bash call. `worktree add` leaves the new branch tracking `origin/canary`, so its first push names the target explicitly, `git push -u origin HEAD:<new-branch>`, which also moves the upstream to that branch.
-6. After edits, check `git -C <repo-root> status --short` for leaked main-checkout changes. Preserve any user changes that existed initially.
+The initial upstream can be `origin/canary`. Name the destination on first push: `git push -u origin HEAD:<topic>`.

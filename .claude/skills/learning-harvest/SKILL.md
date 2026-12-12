@@ -1,44 +1,16 @@
 ---
 name: learning-harvest
-description: Distill proven recurring friction from substantive work into reusable rules, skills, or tests, or prune stale instructions. Not for one-off incidents, speculation, or restating code/git history.
+description: Capture recurring, costly mistakes in the relevant skill, check or instruction, or prune stale guidance after substantive work. Use for reusable lessons rather than a git history summary.
 ---
 
 # Learning Harvest
 
-Keep non-obvious learning from completed work in one retrievable, actionable home. Do not let instructions accumulate faster than signal. This skill does not add product features.
+Look back at work that took a wrong turn. What observation changed the diagnosis? If the next task could hit the same expensive or non-obvious trap, put that observation and the working remedy where the decision happens. A one-off model mistake rarely predicts the next one.
 
-## Trigger and approval
+**Example:** an old marker survived a rebuild, so a paid trial measured yesterday's code. In the runner notes, check a string from the latest edit in the artifact actually executed. A blanket “verify more” rule wouldn't catch this.
 
-On explicit request or after substantive work, briefly propose candidates. Do not claim an automatic hook ran. **New persistent encodings and deletions require user approval of the candidates.** Do not repeat approval for a specific update already authorized by the request.
+- For a reproducible product failure, look for the closest representative test and apply the repository's test admission policy. Use a mechanical check for a mechanical invariant.
+- For a recurring workflow, improve the existing skill. Put a platform-specific trap beside its command. Reserve `AGENTS.md` for stable facts whose absence would hurt before anyone opened that skill. Personal preferences belong in memory, not project policy.
+- Search for the old advice, including hidden files. Replace stale text, merge duplicates and follow incoming links. If the lesson is already easy to find, leave it alone.
 
-## Candidate gate
-
-Review actual friction, discoveries, judgment calls, and skills used. A candidate must satisfy all three:
-
-- **Recurrence:** will the situation happen again?
-- **Cost:** was the obstacle costly or non-obvious enough?
-- **Generality:** does the learning apply beyond that single incident?
-
-Discard candidates that fail any condition. Incorrect commands or missing skill boundaries are candidates too, but one model mistake does not justify a universal model rule.
-
-## Route to one home
-
-| Learning | Preferred owner |
-|---|---|
-| Reproducible regression/defect condition | Test or automated check |
-| Repeatable procedure | Existing skill; new skill only if no suitable home exists |
-| Procedure-specific trap | That skill's conditional reference/gotcha |
-| Stable, expensive-to-violate rule needed before scoped work | Nearest `AGENTS.md` |
-| User preference or working feedback | Persistent memory |
-
-Check existing homes for duplicates first. Propose migration rather than copying when a better home exists. `AGENTS.md` additions must pass root risk-weighted minimalism; do not accumulate handbooks or inventories. Prefer enforceable tests/scripts over prose when feasible.
-
-## Propose, apply, verify
-
-1. Encode each survivor concisely as `symptom → action → why (failure mode)`. Include evidence for all three conditions, the owning home, and duplicates/migration.
-2. Inspect the touched surface and propose keep/update/delete dispositions too. Pruning review is required; unnecessary deletion is not.
-3. Apply only approved items. Repository changes use a dedicated worktree; Memory follows its current write contract. For approved repository changes, follow the root `AGENTS.md` standing delivery authorization through `pr-workflow`, honoring local-only requests and narrower scopes; this does not approve an unapproved candidate or replace memory approval.
-4. Skill edits use narrow descriptions, conditionally loaded references, and explicit completion/stop conditions. Keep stable boundaries rather than adding model-performance claims or ceremonial investigation/testing steps.
-5. Verify links, commands, and ownership. Check that the rule resolves its target case without blocking neighboring normal cases. Do not persist unverified generalizations.
-
-If nothing survives, say so briefly and finish. Stop at proposal when awaiting approval; after authorized encoding, report locations, changes/removals, and verification. Do not prolong the task with endless retrospection or new-skill creation just to manufacture learning.
+Try the failing case and a nearby case where the advice shouldn't fire. Report what changed, where, and what you tried. For a retrospective alone, describe the finding; for maintenance, make the useful edit directly.

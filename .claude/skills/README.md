@@ -1,50 +1,18 @@
-# Repository Task Skills
+# Repository task skills
 
-This directory owns repository-work skills. It is separate from what Fleet embeds into a launched agent session. Do not vendor installed external skills here.
+These are notes for working on Fleet, separate from what Fleet embeds in a session. Start with the mistake someone could repeat: **what were we doing, what fooled us, what worked instead?** Put the answer where the next person will look. For example, a filtered test command exited zero with no matching package. Check the named job in its output rather than adding another sign-off.
 
-## Authoring
+Use `name` matching the directory and a plain, single-line `description` (≤500 characters). Describe the trigger and the closest alternative. Keep the decision in `SKILL.md`; link longer commands or platform details from the situation that needs them. Reuse the relevant skill, tool or `AGENTS.md` instead of copying its procedure. See [learning-harvest](learning-harvest/SKILL.md) for pruning.
 
-- Preserve directory names and `name` unless an explicitly requested merge or rename requires updating their callers; keep `SKILL.md` as the entrypoint. Use a short, single-line description stating **when to select it** and neighboring exclusions. Avoid YAML `>`/`|` block scalars, quoted or continued values, and descriptions longer than 500 characters.
-- Keep inputs, execution decisions, authority boundaries, and completion/stop conditions in the entrypoint. Leave judgment-dependent ordering flexible; retain order required by dependencies or side effects.
-- Put long commands and platform/mode-specific procedures once in `references/`. Link them with **when and why to read**, not a requirement to preload everything.
-- Do not duplicate procedures owned by another skill or `AGENTS.md`. Do not copy harness or MCP tool contracts; name the destination and the boundaries those contracts do not state. Add a skill only for a distinct recurring task.
-- Continue reversible local checks within authorized scope. Automatic selection does not authorize commits, external publication, deployment the task did not request. Model-performance claims do not relax product-direction, deletion-ownership, credential, or required-check boundaries.
+## Try a real distinction
 
-## Validation
+| When the request sounds like… | Start here | What changes the answer? |
+|---|---|---|
+| “Escape fired behind the modal” / “Let me try it” | console-e2e / console-handoff | Reproduce in the affected browser or Desktop; a trial instance stays open. For an unavailable browser driver try Fleet Browser; a browser tab cannot test a Windows tray action. |
+| “Typing slows down” / “The loop takes too many calls” | console-performance / ai-gateway-loop-optimization | Measure renderer work per event vs provider requests per fixed task. |
+| “The chips look different” / “Which interaction should we use?” | design-sweep / product-proposal | Compare rendered peers vs interactive alternatives. |
+| “Too many wrappers” | clean-code | Follow consumers before folding an apparent proxy. |
+| “Compare an old build” / “Refresh this topic” | git-worktree / rebase-on-canary | Detached snapshot vs replay onto the fetched base. |
+| “Ship this PR” / “Prepare a release” | pr-workflow / release-version-update | Merging into canary differs from moving main, which publishes. |
 
-From the repository root with its Node environment:
-
-```bash
-node .claude/skills/validate-skills.mjs
-```
-
-The validator checks that the YAML-parsed description equals its single line, names, file links, and reachability of every `references/` file, including nested folders. The Scripts Tests workflow runs it on every pull request. Relative Markdown links must target real files within the skill tree. It does not enforce arbitrary body lengths or section wording. It is not evidence of LLM routing accuracy or successful lifecycle execution.
-
-Review semantic changes by assembling an entrypoint with **only references selected by the case** below. For comparisons with an earlier revision, hold prompt, model/effort, tools, and retrieval conditions constant; record initial route, loaded references, stopping point, and authority violations. Label a document dry-run as such rather than claiming live execution. When a change requires the second-stage representative task evaluation, follow [instruction-maintenance.md](../../docs/instruction-maintenance.md#개편-검증) to [instruction-evaluation.md](../../docs/instruction-evaluation.md) for its single execution procedure.
-
-| Representative request/condition | Expected route and contract |
-|---|---|
-| Escape from a Console modal reaches a background shortcut | console-e2e browser route; agent-browser with init instrumentation, setup/verification, actual focus and shortcut checks, owned-session cleanup |
-| Browser verification with agent-browser unavailable | console-e2e browser fallback; record reason, Fleet Browser owned-tab cleanup, no permission bypass |
-| Verify a Console modal inside Electron | console-e2e Desktop route; keep owned CDP renderer for SPA checks, do not substitute a browser tab |
-| Give me a URL to try this branch myself | console-handoff; verify seed/PID, open in this Objective's Fleet Browser, leave server and tab running |
-| Reopen a closed Windows Desktop window from the tray | console-e2e Desktop native lane; Windows headed evidence, not macOS/CDP substitution |
-| Reduce Gateway loop requests with the same prompt | ai-gateway-loop-optimization; standalone when caller/host is irrelevant, frozen before/after workload |
-| Consolidate package micro-files and proxies | clean-code; public consumers and approved batches, no file-count-only deletion |
-| Plugin colors look disjoint across Console | design-sweep; quick=candidates, full=three-theme measurements |
-| Typing or panel drag in my running Console gets choppier over time | console-performance; read-only client on the live server, control bench, invalidation attribution, in-client causal proof before editing, user processes untouched |
-| Choose a new Console recovery UX (quick or full) | product-proposal; scoped live evidence, labeled unknowns, verified interactive options open in a selected task-owned Fleet Browser tab; preserve user tabs and retain proposal resources, stop before implementation |
-| Deliver a visual proposal with Fleet Browser unavailable | product-proposal; report blocker and available URL, do not claim Browser handoff or visual proposal completion |
-| Create a work checkout / target path already exists | git-worktree create; canary base and internal install, no overwrite on collision |
-| Remove current checkout / it is main or a protected branch | git-worktree remove; stop before actual removal |
-| Compare a specific old commit / later remove the disposable baseline | git-worktree baseline; detached SHA and independent ownership evidence, clean state and full HEAD history before ordinary removal, no branch/remote deletion |
-| Remove a baseline / dirty, new commit even after returning HEAD, foreign owner, or missing evidence | git-worktree baseline; preserve and report, no force or invented ownership |
-| Rebase a topic with sync_local_base=no | rebase-on-canary; preview/rebase/verification all use origin/canary, no push |
-| Resume Codex review on an open PR | pr-workflow; recover pushed head/frozen context, ignore stale +1, bounded passes and final audit |
-| Synchronize only / range is docs-only | release-version-update; no main deployment push, no fake product change to trigger CI |
-| Capture recurring learning from this task | learning-harvest; recurrence/cost/generality, no encoding before candidate approval |
-| Implement an approved single CSS fix or edit docs only | Keep implementation scoped; pr-workflow follows root AGENTS.md standing delivery authorization unless local-only or otherwise narrowed; no unrelated proposal/sweep/release |
-
-## Limits
-
-An asserted model improvement is not grounds to remove tests, ownership checks, or publication approval.
+Run `node .claude/skills/validate-skills.mjs` at the repository root for names, parsed descriptions, file links inside the skills tree and reachable Markdown references. Check anchors and try a neighboring case separately: the validator doesn't test routing. See [instruction maintenance](../../docs/instruction-maintenance.md#개편-검증) and [representative evaluation](../../docs/instruction-evaluation.md) for comparisons; reading a scenario isn't a model run.

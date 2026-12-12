@@ -1,89 +1,21 @@
-# Rebase Against the Remote Base
+# Rebase against the fetched commit
 
-Replace every placeholder and run repository commands against the absolute target path.
+## Preview
 
-## Freeze target and base
+In the target worktree, check `git branch --show-current` and `git status --short`. The `##` line with `--branch` is a header, not a dirty file. Finish local changes separately: the stash stack is shared across worktrees. Record HEAD and the previous base, then `git fetch origin canary` and record `git rev-parse origin/canary` as `<base-sha>` for every comparison below. Substitute the requested remote/base consistently.
 
-```bash
-git -C <worktree_path> rev-parse --is-inside-work-tree
-git -C <worktree_path> branch --show-current
-git -C <worktree_path> status --short
-git -C <worktree_path> worktree list --porcelain
-```
+By default fast-forward the clean local canary checkout with `git -C <base-path> merge --ff-only <base-sha>` if behind. Skip a missing, busy, dirty, divergent or disabled mirror. It isn't the replay target.
 
-`status --short` must be empty. Do not mistake the branch header from `status --short --branch` for a dirty file. Apply the entrypoint's topic/base protection first.
+`git merge-base --is-ancestor <base-sha> HEAD` returns 0 for an unchanged topic (go to final counts), 1 for a replay, other codes for errors. Compare `git diff --name-only <fork> <base-sha>` with `git diff --name-only <fork> HEAD`, where `<fork>` is `git merge-base <base-sha> HEAD`. Overlap predicts where to look, not necessarily a textual conflict.
 
-```bash
-git -C <worktree_path> rev-parse HEAD
-git -C <worktree_path> fetch <remote> <base>
-git -C <worktree_path> rev-parse <remote>/<base>
-```
+## Replay
 
-Record the previous local-base SHA when available, but `<upstream>` below always means `<remote>/<base>`. Specify the actual SHAs/branches needed in each independent call.
+Run `git rebase <base-sha>`. Use `git diff --name-only --diff-filter=U` to identify unresolved files. In stop mode show the conflict. Otherwise read both changes: during replay “ours” is the new base plus commits already replayed, “theirs” the commit being applied. A blanket side choice can erase the feature. Regenerate indexes and counts from coherent inputs with their owning tool. For incompatible semantics, identify the unresolved decision instead of skipping the commit.
 
-## Optional local-base mirror
+Stage resolved paths, check the unmerged list is empty and run `GIT_EDITOR=true git rebase --continue` for each resolution.
 
-Only when `<sync_local_base>=yes` and local base has a checked-out worktree:
+## Check the result
 
-```bash
-git -C <worktree_path> rev-list --left-right --count <base>...<upstream>
-```
-
-- Local ahead ≥ 1: report divergence and stop.
-- Remote ahead only: confirm `<base_worktree>` has empty `status --short`, then run `git -C <base_worktree> merge --ff-only <upstream>`.
-- Equal tips or no base checkout: skip the mirror. `sync_local_base=no` also skips it, without changing the remote rebase target.
-
-## Preview and rebase
-
-```bash
-git -C <worktree_path> merge-base --is-ancestor <upstream> HEAD
-```
-
-Exit 0 means the topic already contains the remote base: do not run `rebase`, keep HEAD and its merge commits as they are, and skip to the closing status/ancestry/count block at the end of Verification (entrypoint step 5); nothing was rewritten, so the checks before it do not apply. Plain rebase does not stop there when the topic holds a merge commit; it drops the merge and replays the topic commits, so conflicts the merge resolved come back. Exit 1 continues below; any other code is an error to report.
-
-```bash
-git -C <worktree_path> merge-base <upstream> HEAD
-git -C <worktree_path> diff --name-only <merge-base>..<upstream>
-git -C <worktree_path> diff --name-only <merge-base>..HEAD
-git -C <worktree_path> rebase <upstream>
-```
-
-The file-list intersection identifies verification candidates, not certain conflicts. Use plain rebase.
-
-## Conflicts
-
-In `stop` mode, report `status` and `diff --diff-filter=U`, then stop. In default `auto-resolve`, read each hunk and applicable child instructions, preserving incoming and topic intent together.
-
-Never hand-merge counts/indexes in derived files. Select one coherent whole side required by the owning tool and regenerate. Verify ours/theirs semantics during rebase before applying `git checkout --ours <file>` or `--theirs` to a specific generated file. If regeneration is unavailable, report the conflict and stop.
-
-```bash
-git -C <worktree_path> add <resolved-files>
-git -C <worktree_path> diff --diff-filter=U --name-only
-GIT_EDITOR=true git -C <worktree_path> rebase --continue
-```
-
-Continue only when the unmerged list is empty. Repeat for each conflicted commit. Do not force incompatible semantics together or abort/skip without user instruction.
-
-## Verification
-
-Refresh workspace dependencies before the first check whenever the rebase pulled in commits that touched another package. The linked copies in `node_modules` still hold the pre-rebase build, so `typecheck` reports a burst of `has no exported member` and missing-property errors in packages you never edited — which reads as pre-existing base breakage and invites reporting a green base as red.
-
-Run available checks for resolved workspaces using their real script names:
-
-```bash
-cd <worktree_path> && pnpm install --frozen-lockfile
-cd <worktree_path> && pnpm --filter <pkg> typecheck && pnpm --filter <pkg> build && pnpm --filter <pkg> test
-```
-
-Disclose absent scripts. A failed check makes the resolution suspect; do not publish the rewritten tip. Before attributing the failure, run the same check alternately on a `git-worktree` baseline at the recorded pre-rebase topic SHA and on the rebased HEAD, at least three runs each, and report the pass/fail counts: a failure only on HEAD points at the rebase, one on both sides predates it or is intermittent; a further baseline at `<upstream>` tells whether the base brought it. The counts do not lift the publishing block by themselves. For clean rebases, choose scoped checks and record why they suffice.
-
-When the branch contained a change that has since been merged into the base on its own — a stacked PR rebased after its lower PR landed — a file can merge without conflict and still hold both the base's copy of a block and the branch's revised copy. Compare every touched path, conflicted or not, against the pre-rebase tip: `git -C <worktree_path> diff <pre-rebase-tip> HEAD -- <path>` should show only the base's own later changes, never a duplicated declaration or block.
-
-```bash
-git -C <worktree_path> status --short
-git -C <worktree_path> merge-base --is-ancestor <upstream> HEAD
-git -C <worktree_path> log --oneline <upstream>..HEAD
-git -C <worktree_path> rev-list --left-right --count <upstream>...HEAD
-```
-
-Completion requires a clean tree, successful ancestry check, and left=0. Report old/new SHAs, checks, and conflict-integration evidence. Do not push.
+- Stacked PRs can retain both the newly merged block and its edited twin even without a conflict. Compare `git diff <old-tip> HEAD -- <path>` on touched files against what the base actually added.
+- A burst of `has no exported member` or missing-property errors in untouched packages often means stale `node_modules`. Refresh with `pnpm install --frozen-lockfile` and rebuild affected dependencies before checking consumers. Run affected types, tests and builds. Compare failures on [detached baselines](../../git-worktree/references/baseline.md) at the old tip and base; alternate runs for intermittent failures.
+- Final counts: check clean status, ancestry, `git log --oneline <base-sha>..HEAD` and `git rev-list --left-right --count <base-sha>...HEAD`. Left should be zero; right should match the remaining topic history.

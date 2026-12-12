@@ -1,20 +1,7 @@
-# PR inputs and defaults
+# Find the right PR
 
-## Inputs
+`gh repo view --json nameWithOwner` distinguishes the repository from a fork. Use `gh pr view [number] --json number,url,baseRefName,headRepositoryOwner,headRepository,headRefName,headRefOid,isDraft` (omit the number for the current branch). Compare the head repository, branch and SHA with local HEAD before pushing: a resumed session can be in a different worktree. The topic differs from `canary`.
 
-Replace each `<placeholder>` before running. Optional inputs may be left blank — defaults will be inferred.
+Defaults: current topic, non-draft, `auto_merge=true`, `merge_method=squash` (`merge` and `rebase` are alternatives). A draft or `auto_merge=false` keeps the branch and checkout for follow-up rather than [merging](merge-and-cleanup.md). Apply any `scope_hint` to unresolved feedback.
 
-- `<commit_subject>` — Conventional Commits subject for the initial commit. Optional. If omitted, derive from the dominant change in the staged/working diff.
-- `<commit_body>` — Optional commit body. If omitted, summarize the change as bullets.
-- `<title>` — Conventional Commits PR title (≤ 70 chars). Optional. If omitted, derive from `git log <base>..HEAD`.
-- `<body>` — Markdown PR body. Optional. If omitted, auto-build a Summary + Test Plan from the diff, following `.github/PULL_REQUEST_TEMPLATE.md` style (Korean prose is fine; the PR title stays English Conventional Commits).
-- `<base>` — Base branch. Always `canary`; `.github/workflows/pr-target-guard.yml` closes a PR aimed at any other branch, so a user override cannot change it. Stop and report when another base is requested.
-- `<head>` — Head branch. Optional. Default = current branch. Must not equal `<base>`.
-- `<draft>` — `true` | `false`. Optional. Default `false`.
-- `<scope_hint>` — Optional. Free-form note restricting review-fix scope (e.g., "only Codex P1/P2"). If omitted, default to "every actionable, unresolved review comment on the PR".
-- `<review_poll_interval>` — Optional. Poll cadence for the Phase 3 background wait loop (e.g., `30s`). If omitted, default ~`30s` for the background poll (or `1m` for the cron fallback).
-- `<review_activation_timeout>` — Optional. Bounded observation window for an automatic review start on routes that wait; see [Review wait](review-wait.md#observe-the-single-automatic-pass). Default `60s` from PR opening. Never applies to a skip route or authorizes a manual request.
-- `<repo>` — `owner/name` slug. Optional. If omitted, infer from `gh repo view --json nameWithOwner` (must be `sbluemin/fleet-harness`).
-- `<merge_method>` — `squash` | `merge` | `rebase`. Optional. Default `squash` (the repo convention — squash-merge titles read `type(scope): summary (#N)`). Used by Phase 6 auto-merge.
-- `<auto_merge>` — `true` | `false`. Optional. Default `true`. When `true`, Phase 6 merges after a valid review-completion or bypass route and all [merge gates](merge-and-cleanup.md) pass. When `false`, stop before merge and report the actual review/bypass state, not approval that was never obtained.
-- `<pr_number>` — Target PR number. When entering at Phase 1 it is produced by Phase 2 (PR creation). When **resuming** at Phase 3/4/5/6 for an already-open PR it is **required** — if absent, resolve it from the current branch via `gh pr view --json number,headRefName` before polling. `<headRefName>` (the PR head branch) is recorded alongside it and is the only branch Phases 4–6 push to.
+On resume recover the request, exclusions and pre-fix head from the PR history. Reuse evidence for unchanged work. A new push doesn't reset the [automatic review window](review-wait.md#observe-the-single-automatic-pass).
