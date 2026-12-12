@@ -2668,15 +2668,6 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     opacity: 0.72,
   }));
   const pondCorkMat = ownMat(new MeshStandardMaterial({ color: 0xb47843, roughness: 0.84 }));
-  const pondRippleMat = ownMat(new MeshBasicMaterial({
-    color: 0xe0f2fe,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.42,
-    side: DoubleSide,
-    blending: AdditiveBlending,
-    depthWrite: false,
-  }));
 
   const pondSlots: PondFishSlot[] = [];
   for (let i = 0; i < MAX_POND_FISH; i += 1) {
@@ -2773,9 +2764,18 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     });
   }
 
-  const pondRippleMeshes: Mesh[] = [];
+  const pondRippleMeshes: Mesh<RingGeometry, MeshBasicMaterial>[] = [];
   for (let i = 0; i < 2; i += 1) {
-    const rm = new Mesh(pondRippleGeo, pondRippleMat);
+    // 두 파문의 위상이 반 주기씩 달라 각자 번질 때 서서히 사라지도록 한다.
+    const rm = new Mesh(pondRippleGeo, ownMat(new MeshBasicMaterial({
+      color: 0xc6edff,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    })));
     rm.renderOrder = 5;
     pondFishGroup.add(rm);
     pondRippleMeshes.push(rm);
@@ -13322,8 +13322,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const sc = 0.85 + rT * 4.4;
           rm.position.set(pondCx + (i === 0 ? -0.25 : 0.32), pondWaterSurfaceY + 0.015, pondCz + (i === 0 ? 0.18 : -0.22));
           rm.scale.set(sc, 1, sc);
+          rm.material.opacity = (0.15 - nightFactor * 0.04) * smoothstep(0, 0.14, rT) * (1 - rT);
         }
-        pondRippleMat.opacity = 0.24 + nightFactor * 0.18;
       }
 
       // 살아있는 생태계 3: 시냇물 오리 가족·연잎·얼음 구멍 결빙 전환 (눈 날씨 결빙 시 오리·연잎 숨기고 얼음낚시 구멍 노출, 해빙 시 복원)
