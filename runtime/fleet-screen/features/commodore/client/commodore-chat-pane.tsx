@@ -46,6 +46,14 @@ import {
   useCommodoreName,
 } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
+import {
+  CommodoreMapActiveContext,
+  consumeMapToggleOrigin,
+  findLiveMapToggleOrigin,
+  useMapReducedMotion,
+  useMorphPresence,
+  type MorphOrigin,
+} from "./commodore-map/map-morph.js";
 import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
 
 /** 드러낼 시각이 읽은 기록 창보다 앞이면 이전 쪽을 이만큼까지 더 읽는다 — 한 요청이 기록 전체를 끌어오지 않게. */
@@ -394,6 +402,52 @@ export function CommodoreChatPane({
     ? <CommodoreComposerSettings t={t} commodoreId={commodoreId} view={view} onFail={fail} onClear={clearFailure} onOpenChange={setSettingsOpen} />
     : null;
 
+  const mapReduced = useMapReducedMotion();
+  const openToggleSnapshotRef = useRef<{
+    readonly commodoreId: string;
+    readonly origin: MorphOrigin;
+    readonly hostW: number;
+    readonly hostH: number;
+  } | null>(null);
+  const mapMorph = useMorphPresence<ReactNode>({
+    resetKey: commodoreId,
+    active: alternateBody !== null ? { key: commodoreId, value: alternateBody } : null,
+    reduced: mapReduced,
+    resolveStage: (host) => host.querySelector<HTMLElement>(".commodore-map-stage") ?? host,
+    defaultRadius: 14,
+    resolveOrigin: (host, _item, opening) => {
+      const live = findLiveMapToggleOrigin(host, commodoreId);
+      if (live) {
+        openToggleSnapshotRef.current = null;
+        return live;
+      }
+      if (!opening) {
+        openToggleSnapshotRef.current = null;
+        return null;
+      }
+      const rect = host.getBoundingClientRect();
+      const existing = openToggleSnapshotRef.current;
+      if (existing && existing.commodoreId === commodoreId) {
+        if (Math.abs(rect.width - existing.hostW) <= 2 && Math.abs(rect.height - existing.hostH) <= 2) {
+          return existing.origin;
+        }
+        openToggleSnapshotRef.current = null;
+        return null;
+      }
+      const pending = consumeMapToggleOrigin(host, commodoreId);
+      if (pending) {
+        openToggleSnapshotRef.current = { commodoreId, origin: pending, hostW: rect.width, hostH: rect.height };
+        return pending;
+      }
+      return null;
+    },
+  });
+  useEffect(() => {
+    if (mapMorph.status !== "opening") openToggleSnapshotRef.current = null;
+  }, [mapMorph.status, commodoreId]);
+  const showChat = mapMorph.status !== "open";
+  const chatInert = mapMorph.status === "opening";
+
   const paneState: CommodoreChatPaneState = {
     view,
     turning,
@@ -444,65 +498,84 @@ export function CommodoreChatPane({
           ) : null}
         </div>
       ) : null}
-      {alternateBody !== null ? alternateBody : (
-        <>
-          {peerLedger ? (
-            <div className="objectives-commodore-ledger" data-commodore-ledger="">
-              <CommodorePeerLedger speaker={peerLedger} language={language} onBack={() => setPeerLedger(null)} />
-            </div>
-          ) : ledgerOpen && Ledger ? (
-            <div className="objectives-commodore-ledger" data-commodore-ledger="">
-              <Ledger
-                speaker={speaker}
-                commodoreId={commodoreId}
-                language={language}
-                onBack={() => setLedgerOpen(false)}
-                entries={ledgerEntries}
-                reveal={ledgerReveal}
-                older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-                references={references}
-                openUIOpen={openUIOpen}
-                coordinates={ledgerCoordinates}
-                openui
-              />
-            </div>
-          ) : (
-            <div className="objectives-commodore-conversation-log">
-              {Conversation ? (
-                <Conversation
-                  entries={items}
-                  participants={participants}
-                  speakerMarks={false}
-                  working={working}
-                  language={language}
+      <div className="objectives-commodore-conversation-stage">
+        {showChat ? (
+          <div className="objectives-commodore-conversation-chat" inert={chatInert} aria-hidden={chatInert || undefined}>
+            {peerLedger ? (
+              <div className="objectives-commodore-ledger" data-commodore-ledger="">
+                <CommodorePeerLedger speaker={peerLedger} language={language} onBack={() => setPeerLedger(null)} />
+              </div>
+            ) : ledgerOpen && Ledger ? (
+              <div className="objectives-commodore-ledger" data-commodore-ledger="">
+                <Ledger
+                  speaker={speaker}
                   commodoreId={commodoreId}
-                  speakerSection={speakerSection}
-                  commodoreActivity={activity}
-                  loading={!transcriptLoaded}
-                  empty={t("commodore.log.empty")}
+                  language={language}
+                  onBack={() => setLedgerOpen(false)}
+                  entries={ledgerEntries}
+                  reveal={ledgerReveal}
                   older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
-                  reveal={revealEntry}
-                  openBoardAction={openBoardAction}
-                  boardActionFlow
-                  openLedger={openLedger}
                   references={references}
                   openUIOpen={openUIOpen}
-                  cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
-                  decision={dock}
-                  decisionInComposer={decisionShell}
-                  composer={renderComposer()}
-                  inlineWorking={inlineWorking}
-                  workingCapsule="commodore"
-                  composerTopEntries={composerTopEntries}
-                  composerLead={settingsChips}
-                  {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
+                  coordinates={ledgerCoordinates}
+                  openui
                 />
-              ) : renderComposer()}
+              </div>
+            ) : (
+              <div className="objectives-commodore-conversation-log">
+                {Conversation ? (
+                  <Conversation
+                    entries={items}
+                    participants={participants}
+                    speakerMarks={false}
+                    working={working}
+                    language={language}
+                    commodoreId={commodoreId}
+                    speakerSection={speakerSection}
+                    commodoreActivity={activity}
+                    loading={!transcriptLoaded}
+                    empty={t("commodore.log.empty")}
+                    older={hasMore ? { label: t("commodore.log.older"), loading: loadingOlder, load: readOlder } : null}
+                    reveal={revealEntry}
+                    openBoardAction={openBoardAction}
+                    boardActionFlow
+                    openLedger={openLedger}
+                    references={references}
+                    openUIOpen={openUIOpen}
+                    cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
+                    decision={dock}
+                    decisionInComposer={decisionShell}
+                    composer={renderComposer()}
+                    inlineWorking={inlineWorking}
+                    workingCapsule="commodore"
+                    composerTopEntries={composerTopEntries}
+                    composerLead={settingsChips}
+                    {...(readOnly ? {} : { onOpenUISend: sendOpenUI, onOpenUIDraft: draftOpenUI })}
+                  />
+                ) : renderComposer()}
+              </div>
+            )}
+            {typeof afterLog === "function" ? afterLog(paneState) : afterLog}
+          </div>
+        ) : null}
+        {mapMorph.mounted && mapMorph.present !== null ? (
+          <div
+            ref={mapMorph.hostRef}
+            className="commodore-map-morph"
+            data-morph-state={mapMorph.animating ? mapMorph.status : undefined}
+            inert={mapMorph.closing}
+            aria-hidden={mapMorph.closing || undefined}
+          >
+            <div className="commodore-map-morph-window">
+              <div className="commodore-map-morph-content">
+                <CommodoreMapActiveContext.Provider value={!mapMorph.closing}>
+                  {mapMorph.present.value}
+                </CommodoreMapActiveContext.Provider>
+              </div>
             </div>
-          )}
-          {typeof afterLog === "function" ? afterLog(paneState) : afterLog}
-        </>
-      )}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 

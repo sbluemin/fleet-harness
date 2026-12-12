@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { setContextFlyout } from "../../../workspace/client/conversation/context-rail/store.js";
 import { getT } from "../i18n/index.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./map-mode.js";
+import { recordMapToggleOrigin } from "./map-morph.js";
 
 /**
  * 신경망 글리프 — 대화 전환 단추와 휴대폰 막대 동작이 함께 쓴다.
@@ -37,8 +38,14 @@ export function CommodoreMapToggle({ commodoreId, language, placement }: {
     const closed = wasMap.current && !map;
     wasMap.current = map;
     if (!closed) return;
+    const button = buttonRef.current;
+    if (!button || button.closest("[inert]") !== null) return;
     const active = document.activeElement;
-    if (active === null || active === document.body) buttonRef.current?.focus();
+    const scope = button.closest(".conversation-main") ?? button.closest(".conversation-column");
+    const insideClosingMap = active instanceof Element
+      && active.closest(".commodore-map-morph[data-morph-state='closing']") !== null
+      && (scope === null || scope.contains(active));
+    if (active === null || active === document.body || insideClosingMap) button.focus();
   }, [map]);
   const rail = placement === "rail";
   const label = t(map ? "commodore.map.toggle.chat" : "commodore.map.toggle.map");
@@ -50,12 +57,14 @@ export function CommodoreMapToggle({ commodoreId, language, placement }: {
         type="button"
         className={rail ? "context-rail-chip is-extra" : `right-rail-ico commodore-map-toggle${map ? " is-active" : ""}`}
         data-edge-chip={rail ? "map" : undefined}
+        data-map-commodore={commodoreId}
         aria-pressed={map}
         aria-label={label}
         title={label}
         data-tip={rail ? undefined : label}
         onClick={() => {
           if (rail) setContextFlyout(null);
+          if (!map) recordMapToggleOrigin(buttonRef.current, commodoreId);
           setCommodoreMapMode(commodoreId, map ? "chat" : "map");
         }}
       >

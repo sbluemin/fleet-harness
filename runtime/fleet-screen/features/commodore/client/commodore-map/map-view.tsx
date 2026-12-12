@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useInsertionEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 import { PlusGlyph } from "@fleet-console/ui/react";
 
 import { useAvatarToneOf } from "../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { useDeviceDisplaySettingsStore, getDisplaySettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import type { CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { MemoryBranch, MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import { loadCommodoreMemory, useCommodoreMemory } from "../commodore-state.js";
@@ -32,24 +31,15 @@ import {
   type MapRendererKind,
 } from "./map-renderers.js";
 import { readMapPalette } from "./map-palette.js";
+import {
+  CommodoreMapActiveContext,
+  resolveMapNodeOrigin,
+  useMapReducedMotion,
+  useMorphPresence,
+} from "./map-morph.js";
 import "./map-view.css";
 
 type T = Translate<CommodoreMessageKey>;
-
-/** OS 감속 모션 — onboarding의 같은 훅과 한 벌이다(기능이 달라 사본을 둔다). */
-function useOsReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    const update = (): void => setReduced(query.matches);
-    update();
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
 
 function nodeAria(t: T, node: MapNode, branchName: (branch: MemoryBranch) => string): string {
   switch (node.kind) {
@@ -154,8 +144,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   const memory = useCommodoreMemory(commodoreId);
   const toneOf = useAvatarToneOf();
   const coreTone = toneOf(commodoreAvatarKey(commodoreId));
-  const settings = useDeviceDisplaySettingsStore();
-  const osReduced = useOsReducedMotion();
+  const surfaceActive = useContext(CommodoreMapActiveContext);
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -226,7 +215,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   );
   const trackRaf = useRef(0);
   const trackTail = useRef(0);
-  const reduced = osReduced || getDisplaySettingsStoreState().state?.lightMotion === true || settings.state?.lightMotion === true;
+  const reduced = useMapReducedMotion();
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
 
@@ -732,6 +721,16 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     focusStageNode(id, true);
   }, [commodoreId, floatingPanel, focusStageNode, onNodeActivate, onPanelClear]);
 
+  const focusVisibleNode = useCallback((preferredId: string | null): void => {
+    const shown = (element: HTMLButtonElement | undefined): element is HTMLButtonElement =>
+      element !== undefined && element.style.display !== "none" && element.style.visibility !== "hidden" && !element.hasAttribute("aria-hidden");
+    const back = [
+      preferredId !== null ? buttonRefs.current.get(preferredId) : undefined,
+      rovingRef.current !== null ? buttonRefs.current.get(rovingRef.current) : undefined,
+    ].find(shown);
+    back?.focus();
+  }, []);
+
   const handlePanelClose = useCallback((): void => {
     const prev = selectedRef.current;
     if (searchingRef.current && searchDetailOpenRef.current) {
@@ -741,8 +740,8 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       return;
     }
     setSelectedId(null);
-    if (prev) buttonRefs.current.get(prev)?.focus();
-  }, [setSelectedId]);
+    focusVisibleNode(prev);
+  }, [focusVisibleNode, setSelectedId]);
 
   // 생성·반납 — 비어 있어도 핵심·갈래 허브 뼈대는 그려 설명·정보를 바로 눌러 편집할 수 있게 한다.
   // 보기 변화 알림(onViewChange)이 오면 DOM 층을 다시 읽는다. 첫 그림·맞춤 트윈이
@@ -851,9 +850,12 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   }, [picks, statusFilter, selectedId, searching, graph, visible, setSelectedId]);
 
   // Esc — 모달·메뉴·범례가 열려 있으면 건드리지 않고(document 버블로 두어 popup-layer 캡처가 먼저 소비한다), 고른 점을 먼저 풀며 없으면 채팅으로 돌아간다.
+  // 닫히는 중인 지도 화면에서는 즉시 리스너를 내려 채팅/상위 화면 키 입력과 충돌하지 않게 한다.
   useEffect(() => {
+    if (!surfaceActive) return;
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (containerRef.current?.closest("[inert]") !== null) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
       if (document.documentElement.hasAttribute("data-modal-open")) return;
@@ -883,14 +885,11 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       }
       setSelectedId(null);
       // 패널이 닫히며 포커스가 사라지지 않게 고른 점(없으면 정지점)으로 돌려놓는다.
-      const shown = (element: HTMLButtonElement | undefined): element is HTMLButtonElement =>
-        element !== undefined && element.style.display !== "none" && element.style.visibility !== "hidden";
-      const back = [buttonRefs.current.get(picked), rovingRef.current !== null ? buttonRefs.current.get(rovingRef.current) : undefined].find(shown);
-      back?.focus();
+      focusVisibleNode(picked);
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onExit, setSelectedId]);
+  }, [focusVisibleNode, onExit, setSelectedId, surfaceActive]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1018,6 +1017,43 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
   // 휴대폰 폭에서 접힌 검색은 돋보기만 보인다 — 그때는 돋보기가 키보드 정지점이다. 보기 방식 바뀜은 위 관찰자가 다시 그리게 한다.
   const searchCollapsed = document.documentElement.dataset.viewMode === "mobile" && !searchOpen && !searching;
   const panelNode = searching && !searchDetailOpen ? null : (selected?.node ?? null);
+
+  const detailResetKey = `${commodoreId}:${floatingPanel === true ? 1 : 0}`;
+  const prevFloatingVisibleRef = useRef(floatingVisible);
+  const prevDetailResetRef = useRef(detailResetKey);
+  const suppressBaseRef = useRef(false);
+  const detailMorph = useMorphPresence<MapNode>({
+    resetKey: detailResetKey,
+    active: floatingVisible && panelNode !== null ? { key: panelNode.id, value: panelNode } : null,
+    reduced,
+    defaultRadius: 19,
+    retainBackdropOnSwitch: true,
+    resolveOrigin: (_host, item) => resolveMapNodeOrigin(
+      item.key,
+      containerRef.current,
+      rendererRef.current,
+      visibleRef.current,
+      buttonRefs.current,
+    ),
+  });
+  const detailResetChanged = prevDetailResetRef.current !== detailResetKey;
+  let suppressBase = suppressBaseRef.current;
+  if (!floatingPanel || reduced || detailResetChanged || detailMorph.status === "open" || detailMorph.status === "closed") {
+    suppressBase = false;
+  } else if (detailMorph.status === "closing") {
+    suppressBase = !floatingVisible;
+  } else if (detailMorph.status === "opening" && !prevFloatingVisibleRef.current) {
+    suppressBase = true;
+  }
+  useInsertionEffect(() => {
+    prevFloatingVisibleRef.current = floatingVisible;
+    prevDetailResetRef.current = detailResetKey;
+    suppressBaseRef.current = suppressBase;
+  });
+  const detailBare = detailMorph.animating && suppressBase;
+  const showBasePanel = floatingVisible && detailMorph.status !== "open" && !detailBare;
+  const basePanelNode = detailMorph.status === "opening" ? (detailMorph.backdrop?.value ?? null) : null;
+  const basePanelInert = detailMorph.status === "opening";
 
   return (
     <div className="commodore-map-screen" role="group" aria-label={t("commodore.map.title")}>
@@ -1335,32 +1371,84 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
               </div>
               </>
             )}
-            {floatingVisible ? (
-              <div ref={floatingPanelRef} className="commodore-map-stage-panel">
-                <MapPanel
-                  t={t}
-                  commodoreId={commodoreId}
-                  node={panelNode}
-                  state={state}
-                  entries={memory.entries}
-                  graph={graph}
-                  fullGraph={fullGraph}
-                  facts={facts}
-                  branchName={branchName}
-                  query={query}
-                  searchMatches={searchMatches}
-                  activeSearchId={resolvedActiveSearchId}
-                  statusFilter={statusFilter}
-                  onStatusFilter={setStatusFilter}
-                  onSelect={selectFromPanel}
-                  onClose={handlePanelClose}
-                  onQuickEdit={triggerQuickEdit}
-                  onDismiss={() => setInspectorOpen(false)}
-                  onRequestReview={onRequestReview}
-                  onOpenObjective={onOpenObjective}
-                  editors={editors?.()}
-                />
-                {failureLine}
+            {floatingPanel && (floatingVisible || detailMorph.mounted) ? (
+              <div
+                ref={floatingPanelRef}
+                className="commodore-map-stage-panel"
+                data-detail-morph={detailMorph.animating ? "active" : undefined}
+                data-detail-bare={detailBare ? "true" : undefined}
+                data-detail-closing={detailMorph.closing && !floatingVisible ? "true" : undefined}
+              >
+                {showBasePanel ? (
+                  <div
+                    className="commodore-map-stage-panel-base"
+                    inert={basePanelInert}
+                    aria-hidden={basePanelInert || undefined}
+                  >
+                    <MapPanel
+                      t={t}
+                      commodoreId={commodoreId}
+                      node={basePanelNode}
+                      state={state}
+                      entries={memory.entries}
+                      graph={graph}
+                      fullGraph={fullGraph}
+                      facts={facts}
+                      branchName={branchName}
+                      query={query}
+                      searchMatches={searchMatches}
+                      activeSearchId={resolvedActiveSearchId}
+                      statusFilter={statusFilter}
+                      onStatusFilter={setStatusFilter}
+                      onSelect={selectFromPanel}
+                      onClose={handlePanelClose}
+                      onQuickEdit={triggerQuickEdit}
+                      onDismiss={() => setInspectorOpen(false)}
+                      onRequestReview={onRequestReview}
+                      onOpenObjective={onOpenObjective}
+                      editors={basePanelNode === null ? editors?.() : undefined}
+                    />
+                    {basePanelNode === null && !detailMorph.mounted ? failureLine : null}
+                  </div>
+                ) : null}
+                {detailMorph.mounted && detailMorph.present !== null ? (
+                  <div
+                    ref={detailMorph.hostRef}
+                    className="commodore-map-detail-morph"
+                    data-morph-state={detailMorph.animating ? detailMorph.status : undefined}
+                    inert={detailMorph.closing}
+                    aria-hidden={detailMorph.closing || undefined}
+                  >
+                    <div className="commodore-map-detail-morph-window">
+                      <div className="commodore-map-detail-morph-content">
+                        <MapPanel
+                          t={t}
+                          commodoreId={commodoreId}
+                          node={detailMorph.present.value}
+                          state={state}
+                          entries={memory.entries}
+                          graph={graph}
+                          fullGraph={fullGraph}
+                          facts={facts}
+                          branchName={branchName}
+                          query={query}
+                          searchMatches={searchMatches}
+                          activeSearchId={resolvedActiveSearchId}
+                          statusFilter={statusFilter}
+                          onStatusFilter={setStatusFilter}
+                          onSelect={selectFromPanel}
+                          onClose={handlePanelClose}
+                          onQuickEdit={triggerQuickEdit}
+                          onDismiss={() => setInspectorOpen(false)}
+                          onRequestReview={onRequestReview}
+                          onOpenObjective={onOpenObjective}
+                          editors={detailMorph.closing ? undefined : editors?.()}
+                        />
+                        {failureLine}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
