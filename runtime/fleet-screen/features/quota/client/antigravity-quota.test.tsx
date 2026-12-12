@@ -157,6 +157,48 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(ringPresentationOf(unknownReading, unknownOnly)).toMatchObject({ percent: null, disconnected: false, pillLines: [] });
   });
 
+  it("keeps the new Codex selection and refreshed Antigravity value when an older summary arrives last", async () => {
+    const { providers } = baseSummary({ status: "not_connected" });
+    const extra: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent: 72 }] };
+    const rows = [
+      { id: "primary", primary: true, shortTag: "ABC2", quota: providers.codex },
+      { id: "other", primary: false, shortTag: "DEF3", quota: extra },
+    ];
+    const initial = { providers, codexAccounts: { revision: 1, selectedId: "primary", rows } };
+    const selected = { providers: { ...providers, codex: extra }, codexAccounts: { revision: 2, selectedId: "other", rows } };
+    let finishRead!: (res: Response) => void;
+    let finishSwitch!: (res: Response) => void;
+    let first = true;
+    const api: ClientApiCapability = {
+      fetch: async (path) => {
+        if (path === "quota/codex/select") return new Promise<Response>((resolve) => { finishSwitch = resolve; });
+        if (path === "quota/antigravity/refresh") return jsonResponse({ status: "ok", fetchedAt: 2500 });
+        if (!first) return new Promise<Response>((resolve) => { finishRead = resolve; });
+        first = false;
+        return jsonResponse(initial);
+      },
+      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
+    };
+    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-title" }));
+    root = mounted.root;
+    await flushMicrotasks();
+    const choose = () => mounted.host.querySelector<HTMLButtonElement>('[data-provider="codex"] button[aria-pressed="false"]')!.click();
+    act(() => { mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!.click(); choose(); });
+    await flushMicrotasks();
+    finishSwitch(jsonResponse(selected));
+    await flushMicrotasks();
+    finishRead(jsonResponse(initial));
+    await flushMicrotasks();
+    expect(getQuotaSummarySnapshot().data).toMatchObject({
+      codexAccounts: { selectedId: "other" }, providers: { codex: extra, antigravity: { fetchedAt: 2500 } },
+    });
+    act(choose);
+    act(() => { resetUnmigratedStoresForConnectionSwitch(); });
+    finishSwitch(jsonResponse(initial));
+    await flushMicrotasks();
+    expect(getQuotaSummarySnapshot().data).toBeNull();
+  });
+
   it("preserves both summary and Antigravity updates across either response order, isolates GET failure, deduplicates in-flight POST, and drops late POST across server switch", async () => {
     const t1 = Date.now();
     let resolveSummary!: (res: Response) => void;

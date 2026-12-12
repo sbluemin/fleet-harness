@@ -52,6 +52,65 @@ describe("quota service", () => {
     expect((await second).providers.codex).toMatchObject({ status: "ok", windows: [{ usedPercent: 4 }] });
   });
 
+  it("projects only the selected Codex connection and rejects late probes after replacement or disconnect", async () => {
+    const primary = { id: "primary", primary: true, shortTag: "AAAA", connectionKey: "private-old" };
+    const extra = { id: "second", primary: false, shortTag: "BBBB", connectionKey: "private-extra" };
+    let roster: { revision: number; selectedId: string | null; rows: typeof primary[] } = {
+      revision: 1, selectedId: primary.id, rows: [primary, extra],
+    };
+    let start!: () => void;
+    let finish!: (result: ProviderResult) => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    const delayed = new Promise<ProviderResult>((resolve) => { finish = resolve; });
+    const notify = vi.fn();
+    const fetchCodex = vi.fn(async (pin?: { connectionKey: string }) => {
+      if (pin?.connectionKey === primary.connectionKey) {
+        start();
+        return delayed;
+      }
+      return ok(1_000, pin?.connectionKey === extra.connectionKey ? 65 : 12);
+    });
+    const service = createQuotaService({
+      now: () => 1_000,
+      isClaudeConnected: async () => true,
+      fetchClaude: async () => ok(1_000, 17),
+      listCodexAccounts: async () => roster,
+      fetchCodex,
+      onProviderStatusChanged: notify,
+    });
+    const first = service.getSummary();
+    const joined = service.getSummary();
+    await started;
+    expect(fetchCodex).toHaveBeenCalledTimes(2);
+    expect(service.readCachedSummary()?.summary.codexAccounts?.rows[0]?.refreshing).toBe(true);
+
+    const replacement = { ...primary, connectionKey: "private-new" };
+    roster = { revision: 2, selectedId: primary.id, rows: [replacement, extra] };
+    await service.syncCodexAccounts(true);
+    const refreshed = await service.getSummary();
+    expect(refreshed.providers.codex.windows?.[0]?.usedPercent).toBe(12);
+    expect(fetchCodex).toHaveBeenCalledTimes(3);
+    notify.mockClear();
+    roster = { ...roster, revision: 3, selectedId: extra.id };
+    await service.syncCodexAccounts(true);
+    expect(service.peekSummary()?.providers.codex.windows?.[0]?.usedPercent).toBe(65);
+    expect(service.readCachedSummary()?.summary.providers.codex).toEqual(refreshed.codexAccounts?.rows[1]?.quota);
+    await service.getSummary();
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    roster = { revision: 4, selectedId: null, rows: [replacement] };
+    await service.syncCodexAccounts(true);
+    finish(ok(1_000, 99));
+    for (const result of await Promise.all([first, joined, service.getSummary()])) {
+      expect(result.providers.codex).toEqual({ status: "not_connected" });
+      expect(result.providers.claude.windows?.[0]?.usedPercent).toBe(17);
+      expect(result.codexAccounts).toMatchObject({
+        revision: 4, selectedId: null, rows: [{ id: "primary", quota: { windows: [{ usedPercent: 12 }] } }],
+      });
+      expect(JSON.stringify(result)).not.toMatch(/connectionKey|private-/);
+    }
+  });
+
   it("uses a five-minute cache, serves an expired one without lapsed windows, supports force bypass, and single-flights", async () => {
     let now = 1_000;
     let resolveClaude: ((value: ProviderSuccess) => void) | undefined;
@@ -748,36 +807,62 @@ describe("gemini quota provider", () => {
 });
 
 describe("Codex credit balance in the quota service", () => {
-  it("keeps the balance through stale reads and a last-good restart", async () => {
+  it("keeps balances and unexpired windows through stale reads and restart only for the same connection", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "quota-credit-balance-"));
     const filePath = path.join(directory, "quota-last-good.json");
     let now = 1_000_000;
-    let fail = false;
+    let fail = true;
+    const email = "shared@example.com";
+    const rows = [
+      { id: "primary", primary: true, shortTag: "AAAA", email, workspace: "Personal", connectionKey: "private-first" },
+      { id: "second", primary: false, shortTag: "BBBB", email, workspace: "Studio", connectionKey: "private-second" },
+    ];
     const open = () => createQuotaService({
       now: () => now,
       isClaudeConnected: async () => false,
       fetchClaude: async () => ({ status: "signed_out" }),
-      fetchCodex: async (): Promise<ProviderResult> => {
-        if (fail) throw new Error("offline");
+      listCodexAccounts: async () => ({ revision: 1, selectedId: "primary", rows }),
+      fetchCodex: async (pin): Promise<ProviderResult> => {
+        if (fail) throw new Error(`offline ${email}`);
+        const primary = pin?.id === "primary";
         return {
           status: "ok",
           fetchedAt: now,
-          windows: [{ id: "weekly", usedPercent: 20, resetsAt: now + 86_400_000 }],
-          creditBalance: { unlimited: false, balance: "54000.25" },
+          windows: [
+            { id: "session", usedPercent: 12, resetsAt: now + QUOTA_CACHE_TTL_MS },
+            { id: "weekly", usedPercent: primary ? 20 : 73, resetsAt: now + 86_400_000 },
+          ],
+          creditBalance: { unlimited: false, balance: primary ? "54000.25" : "7" },
         };
       },
       lastGoodStore: createQuotaLastGoodStore({ filePath }),
     });
     try {
+      createQuotaLastGoodStore({ filePath }).write({ codex: ok(now, 99) });
       const service = open();
-      expect((await service.getSummary()).providers.codex.creditBalance).toEqual({ unlimited: false, balance: "54000.25" });
+      expect((await service.getSummary()).providers.codex.status).toBe("error");
+      fail = false;
+      const fresh = await service.getSummary({ forceProvider: "codex" });
+      expect(fresh.providers.codex.creditBalance).toEqual({ unlimited: false, balance: "54000.25" });
+      expect(fresh.codexAccounts?.rows[1]).toMatchObject({ email, workspace: "Studio" });
+      expect(JSON.stringify(service.peekSummary())).not.toMatch(/example.com|Studio|private-/);
+      expect(fs.readFileSync(filePath, "utf8")).not.toMatch(/example.com|Studio|private-/);
       fail = true;
       now += QUOTA_CACHE_TTL_MS + 1;
       const stale = (await service.getSummary()).providers.codex;
       expect(stale).toMatchObject({ status: "stale", creditBalance: { unlimited: false, balance: "54000.25" } });
-      const restarted = open();
+      expect(JSON.stringify(stale)).not.toContain(email);
       now += QUOTA_CACHE_TTL_MS + 1;
-      expect((await restarted.getSummary()).providers.codex.creditBalance).toEqual({ unlimited: false, balance: "54000.25" });
+      const restarted = await open().getSummary();
+      expect(restarted.providers.codex.creditBalance).toEqual({ unlimited: false, balance: "54000.25" });
+      expect(restarted.codexAccounts?.rows.map(({ quota }) => quota)).toMatchObject([
+        { status: "stale", windows: [{ id: "weekly", usedPercent: 20 }], creditBalance: { balance: "54000.25" } },
+        { status: "stale", windows: [{ id: "weekly", usedPercent: 73 }], creditBalance: { balance: "7" } },
+      ]);
+      rows[0]!.connectionKey = "private-replaced";
+      const replaced = await open().getSummary();
+      expect(replaced.providers.codex.status).toBe("error");
+      expect(replaced.codexAccounts?.rows[1]?.quota.creditBalance?.balance).toBe("7");
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }

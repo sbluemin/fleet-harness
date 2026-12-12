@@ -15,6 +15,7 @@ import {
   type ResetCredits,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { isLoginProvider, isHostQuotaProvider, LOGIN_PROVIDERS, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { CodexAccounts } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
 import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
@@ -39,6 +40,7 @@ import {
   providerDtoOf,
   publishQuotaSummary,
   reconcileSummaryWithAntigravity,
+  quotaServerGeneration,
   refreshAntigravityQuota,
   subscribeQuotaSummary,
 } from "./summary-store.js";
@@ -167,6 +169,8 @@ export const LOGIN_FAILURE_KEY: Readonly<Record<LoginFailure, QuotaMessageKey>> 
   denied: "quota.login.denied",
   expired: "quota.login.codeExpired",
   failed: "quota.login.failed",
+  duplicate_account: "quota.accounts.duplicate",
+  account_mismatch: "quota.accounts.mismatch",
 };
 
 /** 로그인 카드의 설명. 어느 계정으로 로그인하는지는 공급자마다 다르다. */
@@ -554,7 +558,7 @@ export function LoginProgress({
   const name = PROVIDER_NAME[provider];
   const retry = () => {
     resetLogin(provider);
-    void startLogin(api, provider);
+    void startLogin(api, provider, login.phase === "failed" ? login.intent : undefined);
   };
   if (login.phase === "finding") {
     return <p className="quota-connect-hint" role="status">{t("quota.login.finding")}</p>;
@@ -588,6 +592,7 @@ export function LoginProgress({
       <>
         <p role="alert">{t(LOGIN_FAILURE_KEY[login.reason], { provider: name })}</p>
         <div className="quota-connect-card__actions">
+          <button type="button" className="quota-button" onClick={() => resetLogin(provider)}>{t("quota.login.cancel")}</button>
           <button type="button" className="quota-button quota-button--primary" onClick={retry}>{t("quota.login.retry")}</button>
         </div>
       </>
@@ -785,10 +790,23 @@ function ProviderCard({
           editor={budgetEditor}
         />
       ) : null}
-      {readable ? provider.windows?.map((window, index) => (
+      {readable && <QuotaReadings provider={provider} now={now} locale={locale} t={t} />}
+    </section>
+  );
+}
+
+function QuotaReadings({ provider, now, locale, t }: {
+  readonly provider: ProviderDto;
+  readonly now: number;
+  readonly locale: ConsoleLocale;
+  readonly t: T;
+}) {
+  return (
+    <>
+      {provider.windows?.map((window, index) => (
         <Meter key={`${window.id}-${window.label ?? index}`} window={window} cycleDays={provider.cycleDays} now={now} locale={locale} t={t} />
-      )) : null}
-      {readable ? (() => {
+      ))}
+      {(() => {
         const credits = visibleCredits(provider.credits);
         const balance = provider.creditBalance;
         if (!credits && !balance) return null;
@@ -811,8 +829,8 @@ function ProviderCard({
             {credits?.nextExpiresAt !== undefined ? <small>{t("quota.credits.expiry", { t: formatCountdown(credits.nextExpiresAt, now) })}</small> : null}
           </div>
         );
-      })() : null}
-    </section>
+      })()}
+    </>
   );
 }
 
@@ -868,9 +886,10 @@ export function useQuotaData(api: ClientApiCapability) {
 
   /** 설정을 바꾸는 POST — 응답에 실린 요약을 곧바로 그린다(연결·로그아웃). */
   const postForSummary = useCallback((path: string, body: Readonly<Record<string, unknown>>) => {
+    const server = quotaServerGeneration();
     const generation = beginRequestGeneration(requestGenerationRef);
     const agyRevision = getAntigravityRevision();
-    if (isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
+    if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
     api.fetch(`quota/${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -878,12 +897,12 @@ export function useQuotaData(api: ClientApiCapability) {
     })
       .then((response) => response.json() as Promise<SummaryResponse>)
       .then((result) => {
-        if (isLatestRequestGeneration(requestGenerationRef, generation)) {
+        if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
           adoptSummary(result, agyRevision);
         }
       })
       .catch((error: unknown) => {
-        if (isLatestRequestGeneration(requestGenerationRef, generation)) {
+        if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
           // 호스트 포트는 비정상 응답을 ApiError로 거절한다. core 클래스에 의존하지 않고 공개된 오류 모양만 읽는다.
           const failure = error as { name?: unknown; status?: unknown; body?: { error?: unknown } } | null;
           const migrationPending = failure?.name === "ApiError" && failure.status === 409 && failure.body?.error === "quota_migration_pending";
@@ -907,9 +926,10 @@ export function useQuotaData(api: ClientApiCapability) {
    * 금액만 남는다. 실패는 입력 자리가 말한다.
    */
   const saveBudget = useCallback((provider: SpendProvider, usd: string | null): Promise<boolean> => {
+    const server = quotaServerGeneration();
     const generation = beginRequestGeneration(requestGenerationRef);
     const agyRevision = getAntigravityRevision();
-    if (isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
+    if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
     return api.fetch(`quota/${provider}-budget`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -917,7 +937,7 @@ export function useQuotaData(api: ClientApiCapability) {
     })
       .then((response) => response.json() as Promise<SummaryResponse>)
       .then((result) => {
-        if (isLatestRequestGeneration(requestGenerationRef, generation)) {
+        if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
           adoptSummary(result, agyRevision);
         }
         return true;
@@ -926,10 +946,11 @@ export function useQuotaData(api: ClientApiCapability) {
   }, [adoptSummary, api]);
 
   useEffect(() => {
+    const server = quotaServerGeneration();
     const generation = beginRequestGeneration(requestGenerationRef);
     const agyRevision = refreshAgyRevisionRef.current ?? getAntigravityRevision();
     refreshAgyRevisionRef.current = null;
-    if (isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
+    if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError(null);
     const force = forceRef.current;
     forceRef.current = false;
     // 그릴 것이 하나도 없을 때만 만료된 캐시라도 먼저 받는다. 이미 그린 화면이 있으면
@@ -945,7 +966,7 @@ export function useQuotaData(api: ClientApiCapability) {
         return response.json() as Promise<SummaryResponse>;
       })
       .then((result) => {
-        if (isLatestRequestGeneration(requestGenerationRef, generation)) {
+        if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
           adoptSummary(result, agyRevision, result.revalidating === true);
           // 뒤에서 도는 갱신에 일반 요청으로 합류한다 — Gateway가 single-flight로 묶어 upstream을
           // 다시 부르지 않고, 그 갱신이 끝나는 순간 답이 온다.
@@ -953,10 +974,10 @@ export function useQuotaData(api: ClientApiCapability) {
         }
       })
       .catch(() => {
-        if (isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError("quota.error.summary");
+        if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) setRequestError("quota.error.summary");
       });
     return () => {
-      if (isLatestRequestGeneration(requestGenerationRef, generation)) {
+      if (server === quotaServerGeneration() && isLatestRequestGeneration(requestGenerationRef, generation)) {
         beginRequestGeneration(requestGenerationRef);
       }
     };
@@ -1001,7 +1022,7 @@ export function useQuotaData(api: ClientApiCapability) {
   useEffect(() => {
     for (const provider of LOGIN_PROVIDERS) {
       const status = data?.providers[provider]?.status;
-      if (logins[provider].phase === "signed_in" && status !== undefined && !needsConsoleLogin(provider, status)) resetLogin(provider);
+      if (logins[provider].phase === "signed_in" && status !== undefined && (!needsConsoleLogin(provider, status) || (provider === "codex" && data?.codexAccounts))) resetLogin(provider);
     }
   }, [logins, data]);
 
@@ -1061,6 +1082,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const checkedMinutes = Math.max(0, Math.floor((now - checkedAt) / 60_000));
   const providerFor = (id: ProviderId): ProviderDto => providerDtoOf(data, id) ?? (isHostQuotaProvider(id) ? UNQUERIED_HOST_PROVIDER : UNREPORTED_PROVIDER);
   const disconnected = (id: ProviderId) => {
+    if (id === "codex" && data?.codexAccounts?.rows.length) return false;
     const provider = providerFor(id);
     if (isHostQuotaProvider(id)) {
       return !hasReadableWindows(id, provider) && (provider.status === "signed_out" || provider.status === "expired");
@@ -1102,7 +1124,20 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
     refreshAntigravity();
   };
 
-  const renderProvider = (id: ProviderId) => (
+  const renderProvider = (id: ProviderId) => id === "codex" && data?.codexAccounts?.rows.length ? (
+    <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>
+      <header className="quota-provider__header">
+        <span className="quota-provider__mark quota-provider__mark--codex">{providerGlyph(id)}</span>
+        <h3>{providerName(id, mobile)}</h3>
+        <span className="quota-plan">ChatGPT · {data.codexAccounts.rows.length}</span>
+        {onOpenProviderModels && <button type="button" className="quota-disconnect" onClick={onOpenProviderModels}>{t("quota.accounts.title")}</button>}
+      </header>
+      <CodexAccounts key={quotaServerGeneration()} accounts={data.codexAccounts} api={api} t={t} meters={({ quota }) => <>
+        {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: "Codex", t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
+        {hasReadableWindows("codex", quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
+      </>} />
+    </section>
+  ) : (
     <ProviderCard
       key={id}
       id={id}

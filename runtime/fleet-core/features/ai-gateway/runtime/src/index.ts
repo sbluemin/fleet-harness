@@ -154,6 +154,25 @@ export {
   type ModelSpeedChoice,
 } from "./fleet/model-speed.js";
 export {
+  FLEET_EXECUTION_SLOT_HEADER,
+  codexAccountScopeKey,
+  createCodexTurnBinder,
+  readExecutionSlotHeader,
+  sameCodexPinnedSelection,
+  stripCodexExecutionSlotHeader,
+  withCodexExecutionSlotEnv,
+  type CodexExecutionSlot,
+  type CodexExecutionSlotOptions,
+  type CodexPinnedSelection,
+  type CodexTurnAuthRefusalReason,
+  type CodexTurnAuthRequest,
+  type CodexTurnAuthResolution,
+  type CodexTurnBinder,
+  type CodexTurnBinderDeps,
+  type CodexTurnPin,
+  type CodexTurnSubscriptionAuth,
+} from "./fleet/codex-turn-binding.js";
+export {
   writeGatewayModelCacheForHome,
 } from "./fleet/launch-env.js";
 export {

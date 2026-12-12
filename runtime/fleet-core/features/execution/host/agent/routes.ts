@@ -20,7 +20,7 @@ import type { AgentChatTransport } from "./chat-transport.js";
 import { createDefaultAgentCliDetector, type AgentCliDetector } from "./agent-cli-detect.js";
 import { buildAgentCliLaunchKinds, combineAgentCliLaunchMetadata, type AgentCliLaunchMetadata } from "./agent-cli-launch-kinds.js";
 import { createAgentCliPathStore, resolveAgentCliBinary } from "./agent-cli-paths.js";
-import { findGatewayModel, visibleGatewayModels, type ProviderStatusMap } from "@fleet-console/ai-gateway";
+import { findGatewayModel, visibleGatewayModels, type CodexTurnBinder, type ProviderStatusMap } from "@fleet-console/ai-gateway";
 import type { AiGatewayStoredSettings } from "@fleet-console/ai-gateway";
 import type { AiGatewayLaunchBinding } from "./launch.js";
 import { deriveObjectiveLabel } from "./auto-name.js";
@@ -69,6 +69,7 @@ interface AgentRouteDeps {
   /** 그 플러그인 MCP 선언의 `${VAR}`에 채울 키 — 같은 세션의 자식 환경에 얹는다. */
   readonly commodorePluginEnv?: (commodoreId: string) => Readonly<Record<string, string>>;
   readonly aiGateway?: AiGatewayLaunchBinding;
+  readonly codexTurns?: CodexTurnBinder;
   readonly readAiGatewaySettings?: () => AiGatewayStoredSettings;
   /** 공급자 로그인 상태. 없으면 미상으로 보아 카탈로그 전체를 고를 수 있다. */
   readonly readProviderStatuses?: () => ProviderStatusMap | undefined;
@@ -585,6 +586,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     isNextOpenFresh: (objectiveId) => freshNoticeSessions.has(objectiveId),
     consumeFreshNotice: (objectiveId) => freshNoticeSessions.delete(objectiveId),
     disposeChat: async (objectiveId, options) => { await chatRegistry.dispose(objectiveId, options); },
+    armRecoveryRetry: (objectiveId, generation, revision, text) => {
+      const chat = chatRegistry.get(objectiveId);
+      if (!chat || chatGeneration(chat) !== generation) return () => {};
+      return chat.armRecoveryRetry(revision, text);
+    },
   });
   if (detachControl) ctx.host.lifecycle.registerCleanup(detachControl);
 
@@ -1601,6 +1607,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         },
         cancelComputerUse: () => { computerUseMcp?.cancelSession(mcpTokenLabel); browserMcp?.cancelSession(mcpTokenLabel); },
         ...(chatModelSpeed ? { modelSpeed: chatModelSpeed } : {}),
+        ...(deps.codexTurns ? { codexTurns: deps.codexTurns } : {}),
         // Read at SDK launch (including a new child on resume), not when the resident chat is created.
         resolveAdditionalDisallowedTools: () => {
           if (node.parentObjectiveId) return ["Agent", "Task"];

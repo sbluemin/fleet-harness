@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import { mergePluginEnv, type ResolvedPlugin } from "./plugins.js";
-import { modelSpeedLaunchEnv, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
+import { modelSpeedLaunchEnv, type CodexPinnedSelection, type ModelSpeedChoice } from "@fleet-console/ai-gateway";
 import type { ClaudeGatewayExternalMcpServer } from "@fleet-console/agent-runtime/claude";
 import type { AgentWorkStep } from "../../execution/host/agent/types.js";
 import { createChatStepReporter, type ChatStepReporter } from "../../execution/host/agent/chat-step.js";
@@ -117,6 +117,8 @@ export interface CommodoreTurnInput {
   readonly source?: CommodoreTurnSource;
   /** 단일 목표 패널에 귀속된 턴이면 그 목표 id. */
   readonly threadObjectiveId?: string;
+  /** 자동 재시도 턴이 이전 실패 턴의 Codex 계정 고정을 승계할 때 감독자가 넘긴다. */
+  readonly codexTurnCarry?: CodexPinnedSelection;
 }
 
 export interface CommodoreTurnOutcome {
@@ -130,6 +132,8 @@ export interface CommodoreTurnOutcome {
   readonly detail?: string;
   /** 이 턴에서 보드에 쓴 행위 수. */
   readonly actions: number;
+  /** 이 턴에 실제로 고정된 Codex 계정 선택. 자동 재시도 승계에만 쓴다. */
+  readonly codexTurnSelection?: CodexPinnedSelection;
 }
 
 export interface CommodoreSession {
@@ -505,15 +509,21 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       ] : [note, ...(input.messages?.length ? [messageNote(input.messages.map((message) => typeof message === "string" ? message : message.text))] : [])].join("\n\n");
       turnActive = true;
       stepReporter?.turnOpened();
-      try { await session.send(prompt); }
-      catch (error) {
+      let boundCodexSelection: CodexPinnedSelection | undefined;
+      try {
+        await session.send(prompt, {
+          ...(input.codexTurnCarry ? { codexTurnCarry: input.codexTurnCarry } : {}),
+          onCodexTurnBound: (selection) => { boundCodexSelection = selection; },
+        });
+      } catch (error) {
         flushText(); flushTools();
         // 예외도 원문은 로그에, 화면에는 코드와 1줄 요약만 — 같은 예외가 다음 턴에 되풀이될 때 비교할 근거가 남는다.
         const failure = classifyFailure(error);
         logTurnFailure("commodore_turn_failed", failure, errorMessage(error), error);
         if (!turnResult) { turnResult = { outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}), actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "error", error: failure.code, ...(failure.detail ? { detail: failure.detail } : {}) }); }
       } finally { turnActive = false; stepReporter?.turnClosed(); }
-      const result: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
+      const baseResult: CommodoreTurnOutcome = turnResult ?? { outcome: "error", error: "no_result", actions: turnActions };
+      const result: CommodoreTurnOutcome = boundCodexSelection ? { ...baseResult, codexTurnSelection: boundCodexSelection } : baseResult;
       if (!turnResult) record({ kind: "result", ...turnMeta(), outcome: "error", error: "no_result" });
       currentTurnMeta = {};
       steeredMeta.clear();
@@ -704,9 +714,10 @@ function failureCode(message: string): string {
   if (/\b5\d\d\b|internal server error|bad gateway|service unavailable|server_error/iu.test(text)) return "upstream_error";
   if (/ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|network error|fetch failed|socket hang|timeout|connection error/iu.test(text)) return "network";
   if (/\b400\b|invalid[ _-]?request|malformed|message required|base64 image blocks/iu.test(text)) return "invalid_request";
+  if (/codex account selection changed/iu.test(text)) return "codex_selection_changed";
   // 로그인이 없다 — 자식은 끝나지 않고 `Not logged in · Please run /login` 결과를 낸다(2.1.329 실측). cli_exited·turn_failed와
   // 구별해야 화면이 로그인 동선을 말하고 같은 원인으로 자동 재시도하지 않는다.
-  if (/not logged in|authentication[_ ]failed|please run \/login/iu.test(text)) return "agent_signed_out";
+  if (/not logged in|authentication[_ ]failed|please run \/login|no codex sign-in|no codex account is selected|codex account pinned to this turn is no longer available/iu.test(text)) return "agent_signed_out";
   // 턴이 끝나기 전에 자식 프로세스가 끝났다 — 세션이 아니라 프로세스 사건이다.
   if (/exited with code|exited with signal|was ended by SIG|process (exited|terminated)/iu.test(text)) return "cli_exited";
   return "turn_failed";

@@ -1207,13 +1207,17 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const text = `${display}\n\n${ko
         ? "보드와 이미 남긴 결과, 진행 중인 작업을 확인하고 남은 일만 이어가세요. 끝난 작업이나 이미 보낸 발주는 반복하지 마세요."
         : "Check the board, existing results, and work in progress, then continue only what remains. Do not repeat completed work or dispatches already sent."}`;
+      const disarmRecovery = host.armRecoveryRetry?.(id, generation, revision, text);
       ended.delivery = host.request({ kind: "send", objectiveId: id, text, display, liveOnly: true }, canDeliver).then(() => {
         ended.recovery = "attempted";
       }, (error: unknown) => {
         if (failureCode(error) === "delivery_superseded" || !canDeliver()) return;
         ended.recovery = "reported";
         resumeFailed(current, new ObjectiveStoreError("commander_retry_failed"));
-      }).finally(() => { delete ended.delivery; });
+      }).finally(() => {
+        disarmRecovery?.();
+        delete ended.delivery;
+      });
     }, 0);
     timer.unref?.();
   };

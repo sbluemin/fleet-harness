@@ -1493,6 +1493,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     isNextOpenFresh: (objectiveId) => consoleControl.isNextOpenFresh?.(objectiveId) ?? false,
     consumeFreshNotice: (objectiveId) => consoleControl.consumeFreshNotice?.(objectiveId) ?? false,
     disposeChat: async (objectiveId, options) => { await consoleControl.disposeChat?.(objectiveId, options); },
+    armRecoveryRetry: (objectiveId, generation, revision, text) => consoleControl.armRecoveryRetry({ kind: "plugin", pluginId }, objectiveId, generation, revision, text),
   });
   async function resolveObjectiveCatalog(): Promise<{ readonly plugins: readonly ObjectiveCatalogPlugin[] }> {
     const result: ObjectiveCatalogPlugin[] = [{ id: "agent", title: "Agent", kinds: await coreLaunchKinds() }];
@@ -3626,6 +3627,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
             return executable;
           },
           compactCeiling: () => readGatewayCompactCeiling?.(),
+          codexTurns: execution.codexTurns,
           // Claude 밖 런타임의 사령관 세션 — 채팅과 같은 런타임 호스트 묶음(agy: Console 데이터 폴더의 고정 `--gemini-dir`, 같은 owned spawner).
           runtimes: consoleRuntimeHosts({ dataDir: durablePaths.dir, spawnAgentProcess: createAgentProcessSpawner(ownedProcesses, recordFailure), host: { mcpTransport: mcpHttp.transport } }),
         },

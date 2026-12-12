@@ -1,6 +1,7 @@
 import type http from "node:http";
 
 import type { QuotaRouteContext } from "./index.js";
+import { parseCodexMutation } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
 
 import { isGatewayQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
@@ -331,6 +332,12 @@ export async function handleProviderLogin(
         return;
       }
       request = { body: { loginId: body.loginId } };
+    } else if (provider === "codex") {
+      if (!parseCodexMutation(action, body)) {
+        ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
+        return;
+      }
+      request = { body };
     } else {
       if (fields.length !== 0) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
@@ -346,8 +353,10 @@ export async function handleProviderLogin(
     ctx.host.http.writeJson(res, 502, { error: "login_unavailable" });
     return;
   }
-  if (action === "logout" && result.status === 200) {
-    ctx.host.http.writeJson(res, 200, withAntigravityCache(await service.getSummary(), antigravity));
+  if ((action === "logout" || action === "select" || action === "discover-local") && result.status === 200) {
+    const summary = action === "logout" && !request.body?.id
+      ? await service.getSummary() : await service.getSummary({ stale: true });
+    ctx.host.http.writeJson(res, 200, withAntigravityCache(summary, antigravity));
     return;
   }
   ctx.host.http.writeJson(res, result.status, result.payload);

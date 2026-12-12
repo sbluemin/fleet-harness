@@ -1,14 +1,14 @@
-import type { LoginStart, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import type { CodexLoginIntent, LoginStart, LoginStatus } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
 import { LOGIN_PROVIDERS, type LoginProvider } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { getScreenSlots } from "../../../core/client/src/runtime/screen-runtime.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
-import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity } from "./summary-store.js";
+import { getAntigravityRevision, getQuotaApi, publishQuotaSummary, reconcileSummaryWithAntigravity, refreshAccountSummary } from "./summary-store.js";
 
 /** 로그인이 멈춘 이유. 「취소」는 실패가 아니라 처음 카드로 돌아가는 것이라 여기에 없다. */
-export type LoginFailure = "denied" | "expired" | "failed";
+export type LoginFailure = "denied" | "expired" | "failed" | NonNullable<LoginStatus["code"]>;
 
 /**
  * 공급자 로그인 카드의 클라이언트 상태. 진행 중 코드·링크는 DTO가 아니라 여기에만 있다.
@@ -21,6 +21,7 @@ export type LoginState =
   | { readonly phase: "starting" }
   | {
     readonly phase: "pending";
+    readonly intent?: CodexLoginIntent;
     readonly loginId: string;
     /** 입력하거나 확인할 코드. 코드가 없는 흐름은 빈 문자열이다. */
     readonly userCode: string;
@@ -29,7 +30,7 @@ export type LoginState =
     readonly url: string;
     readonly expiresAt: number;
   }
-  | { readonly phase: "failed"; readonly reason: LoginFailure }
+  | { readonly phase: "failed"; readonly reason: LoginFailure; readonly intent?: CodexLoginIntent }
   | { readonly phase: "signed_in" };
 
 export type LoginStates = Readonly<Record<LoginProvider, LoginState>>;
@@ -122,14 +123,21 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
   }
   if (captured !== generation(provider)) return;
   // 서버가 이 로그인을 모른다(Console 재시작 등) — 이어서 기다릴 대상이 없다.
-  if (missing) { setState(provider, { phase: "failed", reason: "failed" }); return; }
+  const fail = (reason: LoginFailure) => setState(provider, { phase: "failed", reason, ...(current.intent ? { intent: current.intent } : {}) });
+  if (missing) { fail("failed"); return; }
   if (status === null || status.state === "pending") {
-    if (Date.now() >= current.expiresAt) { setState(provider, { phase: "failed", reason: "expired" }); return; }
+    if (Date.now() >= current.expiresAt) { fail("expired"); return; }
     schedulePoll(api, provider, captured);
     return;
   }
   switch (status.state) {
     case "signed_in":
+      if (provider === "codex" && current.intent) {
+        // 이미 로그인한 행이 있어도 새 연결의 목록을 읽는다. 공급자 화면을 닫아도 완료된다.
+        setState(provider, IDLE);
+        void refreshAccountSummary(api);
+        return;
+      }
       setState(provider, { phase: "signed_in" });
       return;
     case "cancelled":
@@ -137,15 +145,15 @@ async function poll(api: ClientApiCapability, provider: LoginProvider, captured:
       return;
     case "denied":
     case "expired":
-      setState(provider, { phase: "failed", reason: status.state });
+      fail(status.state);
       return;
     default:
-      setState(provider, { phase: "failed", reason: "failed" });
+      fail(status.code === "duplicate_account" || status.code === "account_mismatch" ? status.code : "failed");
   }
 }
 
 /** 로그인을 시작한다. 서버에 이미 진행 중인 로그인이 있으면 같은 코드를 돌려받는다. */
-export async function startLogin(api: ClientApiCapability, provider: LoginProvider): Promise<void> {
+export async function startLogin(api: ClientApiCapability, provider: LoginProvider, intent?: CodexLoginIntent): Promise<void> {
   const current = states[provider];
   if (current.phase === "starting" || current.phase === "pending") return;
   stopPolling(provider);
@@ -155,7 +163,7 @@ export async function startLogin(api: ClientApiCapability, provider: LoginProvid
     const response = await api.fetch(`quota/${provider}/start`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: provider === "codex" && intent ? JSON.stringify(intent) : "{}",
     });
     if (!response.ok) throw new Error("start_failed");
     const started = await response.json() as LoginStart;
@@ -165,11 +173,12 @@ export async function startLogin(api: ClientApiCapability, provider: LoginProvid
     if (url === null || typeof started.loginId !== "string" || typeof started.userCode !== "string") throw new Error("invalid_start");
     setState(provider, {
       phase: "pending", loginId: started.loginId, userCode: started.userCode,
+      ...(intent ? { intent } : {}),
       codeInUrl: complete !== null, url, expiresAt: started.expiresAt,
     });
     schedulePoll(api, provider, captured);
   } catch {
-    if (captured === generation(provider)) setState(provider, { phase: "failed", reason: "failed" });
+    if (captured === generation(provider)) setState(provider, { phase: "failed", reason: "failed", ...(intent ? { intent } : {}) });
   }
 }
 
@@ -185,6 +194,7 @@ export async function beginClaudeLogin(api: ClientApiCapability): Promise<void> 
   if (current.phase === "finding" || current.phase === "starting" || current.phase === "pending") return;
   stopPolling("claude");
   const captured = bump("claude");
+  const agyRevision = getAntigravityRevision();
   setState("claude", { phase: "finding" });
   try {
     const response = await api.fetch("quota/connect", {
@@ -196,7 +206,7 @@ export async function beginClaudeLogin(api: ClientApiCapability): Promise<void> 
     const summary = await response.json() as QuotaSummaryDto;
     if (captured !== generation("claude")) return;
     // 패널이 같은 요약을 그린다 — 찾은 결과가 카드가 사라지기 전에 먼저 선다.
-    publishQuotaSummary(summary, Date.now());
+    publishQuotaSummary(reconcileSummaryWithAntigravity(summary, agyRevision), Date.now());
     setState("claude", IDLE);
     if (NEEDS_LOGIN.has(summary.providers.claude?.status ?? "")) await startLogin(api, "claude");
   } catch {

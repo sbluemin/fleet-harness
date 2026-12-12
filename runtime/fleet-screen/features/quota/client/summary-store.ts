@@ -2,7 +2,8 @@ import type { ClientApiCapability } from "@fleet-console/protocol/foundation/inf
 
 import type { ProviderDto, ProviderStatus, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
-import { subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
+import { MODEL_ROSTER_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { subscribeConsoleChannel, subscribeConsoleReconnect } from "../../../core/client/src/integration/objective-records-sse.js";
 import { isServerBootAuthorized } from "../../../core/client/src/runtime/server-boot.js";
 import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
@@ -128,6 +129,14 @@ export function reconcileSummaryWithAntigravity(
   incoming: QuotaSummaryDto,
   startedAtRevision: number,
 ): QuotaSummaryDto {
+  // 다른 창의 선택·해제보다 먼저 시작한 폴링은 이전 계정 목록을 되살리지 않는다.
+  const current = snapshot.data;
+  const previous = current?.codexAccounts;
+  const next = incoming.codexAccounts;
+  if (current && previous && (!next || next.revision < previous.revision
+    || (next.revision === previous.revision && (next.snapshotSeq ?? 0) < (previous.snapshotSeq ?? 0)))) {
+    incoming = { ...incoming, codexAccounts: previous, providers: { ...incoming.providers, codex: current.providers.codex } };
+  }
   if (antigravityLatest === null) return incoming;
   if (startedAtRevision < antigravityLatest.seq) {
     return withAntigravityDto(incoming, antigravityLatest.dto);
@@ -146,6 +155,10 @@ registerConnectionSwitchReset("quota:summary", () => {
   antigravityState = IDLE_ANTIGRAVITY;
   emit({ data: null, checkedAt: 0 });
 });
+
+export function quotaServerGeneration(): number {
+  return switchGeneration;
+}
 
 export function getQuotaSummarySnapshot(): QuotaSummarySnapshot {
   return snapshot;
@@ -168,7 +181,11 @@ export function connectQuotaSummaryApi(next: ClientApiCapability): () => void {
   const offReconnect = subscribeConsoleReconnect(() => {
     if (api === next && summaryHolds > 0 && panelHolds === 0) void readSummary();
   });
+  const offRoster = subscribeConsoleChannel(MODEL_ROSTER_CHANGED_CHANNEL, () => {
+    if (api === next && (summaryHolds || panelHolds)) void refreshAccountSummary(next);
+  });
   return () => {
+    offRoster();
     offReconnect();
     if (api !== next) return;
     api = null;
@@ -280,6 +297,24 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, fallbackDto) : snapshot.data;
     antigravityState = { inFlight: false, transportError: true };
     emit({ ...snapshot, data: nextData });
+  }
+}
+
+/** 계정 변경 알림은 패널이 열려 있어도 공유 저장소에 바로 반영한다. */
+export async function refreshAccountSummary(capability: ClientApiCapability, stale = true): Promise<void> {
+  const origin = getActiveServer();
+  if (origin !== null && !isServerBootAuthorized(origin)) return;
+  const generation = switchGeneration;
+  const agyRevision = getAntigravityRevision();
+  try {
+    const response = await capability.fetch(stale ? "quota/summary?stale=1" : "quota/summary");
+    if (!response.ok) return;
+    const data = await response.json() as SummaryResponse;
+    if (generation !== switchGeneration || origin !== getActiveServer() || !data?.providers) return;
+    publishQuotaSummary(reconcileSummaryWithAntigravity(data, agyRevision), data.revalidating ? snapshot.checkedAt : Date.now());
+    if (stale && data.revalidating) await refreshAccountSummary(capability, false);
+  } catch {
+    // 일시적인 조회 실패는 기존 폴링으로 복구한다.
   }
 }
 
