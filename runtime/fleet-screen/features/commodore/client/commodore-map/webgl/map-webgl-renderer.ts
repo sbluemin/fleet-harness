@@ -1510,7 +1510,10 @@ class MapWebglRendererImpl implements MapWebglRenderer {
     }
     const want = fitW / fitH / (halfW / halfH);
     const sx = want > 1 ? Math.min(want, STRETCH_MAX) : 1;
-    const sy = want < 1 ? Math.min(1 / want, STRETCH_Y_MAX) : 1;
+    // 오른쪽 패널로 최소 폭의 1/4까지 부족해질수록 남는 높이에 갈래와 선택 고리를 펼친다.
+    const squeeze = insets.right > insets.left ? clamp((minW - availW) / (minW * 0.25), 0, 1) : 0;
+    const maxY = lerp(STRETCH_Y_MAX, 2.10, squeeze);
+    const sy = want < 1 ? Math.min(1 / want, maxY) : 1;
     this.applyShape(sx, sy, this.zScale, false);
     let reach = 1;
     let flat = 1;
