@@ -62,13 +62,13 @@ import {
   type BrookBridgeSpec,
   type MutableBrookSample,
 } from "./brook-geometry.js";
-import { PLAZA_LAYOUT } from "./plaza-layout.js";
-import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
-import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
 import {
   compassInlay, directionBoard, foldedPaper, fountainMasonry, gateDrape, mailboxSignal,
   roundtableJoinery, signHardware, signPost, turnedProfile,
 } from "./facility-geometry.js";
+import { PLAZA_LAYOUT } from "./plaza-layout.js";
+import type { WindowGroundGlowAnchor } from "./sky-and-lighting.js";
+import { applyPainterlyClothShader, createFlagClothGeometry } from "./world-prop-geometry.js";
 import { createProceduralLanternArch, type ProceduralLanternArchHandle } from "./lantern-arch-prop.js";
 import { createTrophyMonumentOrnament, type TrophyMonumentOrnamentHandle } from "./trophy-monument-ornament.js";
 import {
@@ -7358,7 +7358,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           { flat: true, receiveShadow: true },
         );
       }
-      // Tier 1 캠프·마차 디테일 보강: 천 주름·따뜻한 걸이 랜턴·목재 보급 소품
+      // Tier 1 캠프·마차 디테일 보강: 천 주름·따뜻한 걸이 랜턴·목재 보급 소품 (추가 draw call 0)
       const isWagonVariant = districtSlot === "district-tier1-b" || districtSlot === "district-tier1-c";
       const mutedAccentCol = new Color(toneHex).lerp(new Color(0xc8beab), 0.42).getHex();
       const propOriginX = isWagonVariant ? -1.56 : -1.32;
@@ -7369,12 +7369,15 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         b.addCylinder(matTimber, [-0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
         b.addCylinder(matTimber, [0.42, 0.58, 0.0], [0.06, 1.16, 0.06], undefined, { castShadow: true });
         b.addCylinder(matTimber, [0.0, 1.12, 0.0], [0.055, 0.94, 0.055], [0, 0, Math.PI * 0.5]);
-        // 가로대에서 내린 세 폭의 줄무늬 천과 반대 방향으로 말아 올린 끝단.
+        // 3겹 물결 주름 천막 차양
         for (let fi = -1; fi <= 1; fi += 1) {
-          const cloth = fi === 0 ? matRoofBase : matCanvas;
-          const opts = { color: fi === 0 ? mutedAccentCol : undefined, castShadow: true, receiveShadow: true };
-          b.addBox(cloth, [fi * 0.28, 1.014, 0.284], [0.285, 0.034, 0.641], [0.39, 0, -fi * 0.042], opts);
-          b.addBox(cloth, [fi * 0.28, 0.84, 0.588], [0.278, 0.119 - Math.abs(fi) * 0.018, 0.029], [-0.17, 0, 0], opts);
+          b.addBox(
+            fi === 0 ? matRoofBase : matCanvas,
+            [fi * 0.28, 0.94 + (fi === 0 ? 0.025 : -0.015), 0.14],
+            [0.30, 0.045, 0.62],
+            [0.34, 0, fi * 0.08],
+            { color: fi === 0 ? mutedAccentCol : undefined, castShadow: true, receiveShadow: true },
+          );
         }
         // 두 꾸러미의 축을 분리하고 각 끈을 해당 축과 직각으로 감는다.
         b.addBox(matWood, [0.0, 0.08, 0.12], [0.78, 0.10, 0.46], undefined, { receiveShadow: true });

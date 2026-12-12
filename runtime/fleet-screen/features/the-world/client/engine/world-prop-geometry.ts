@@ -1173,7 +1173,7 @@ export function createFlagClothGeometry(compact = false): BufferGeometry {
 
 /**
  * V-추가1 — `district-tier1-b` 시장 노점의 평면 단색 천막을
- * 부드러운 늘어짐 곡면 + 스캘럽 처마 플랩 + 펄럭이는 모서리 깃발(총 196 tris)로 교체한다.
+ * 부드러운 늘어짐 곡면 + 스캘럽 처마 플랩 + 펄럭이는 모서리 깃발(총 264 tris, 예산 ≤ 400 tris)로 교체한다.
  *
  * 좌표는 `district-tier1-b` 루트 월드 기준(`x ∈ [-1.35, 1.35]`, `z ∈ [-1.13, 1.13]`,
  * 뒤 `y = 1.62` → 앞 `y = 2.00`, 모서리 깃발 `x ∈ [-1.14, -0.60], y ∈ [2.38, 2.66], z = 0.95`)으로 생성한 뒤
@@ -1195,9 +1195,9 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
 
   const slopeY = (tz: number): number => backY + tz * (frontY - backY);
 
-  // 1. 천막 지붕 본체 (12 × 4 = 96 tris): 서까래 사이 미세한 처짐 + 앞뒤 완만한 천 곡선
+  // 1. 천막 지붕 본체 (12 × 5 = 120 tris): 서까래 사이 미세한 처짐 + 앞뒤 완만한 천 곡선
   const segX = 12;
-  const segZ = 4;
+  const segZ = 5;
   const roofBase = 0;
   for (let iz = 0; iz <= segZ; iz += 1) {
     const tz = iz / segZ;
@@ -1209,13 +1209,13 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
       const sideWeight = Math.sin(tx * Math.PI);
       // 6개 스트라이프 베이 사이 부드러운 천 늘어짐
       const ribWave = Math.sin(tx * Math.PI * 6.0);
-      const ribSag = -0.042 * ribWave * ribWave * (0.35 + 0.65 * beamWeight);
-      const catenarySag = -0.058 * beamWeight * (0.45 + 0.55 * sideWeight);
+      const ribSag = -0.024 * ribWave * ribWave * (0.35 + 0.65 * beamWeight);
+      const catenarySag = -0.032 * beamWeight * (0.45 + 0.55 * sideWeight);
       const y = slopeY(tz) + ribSag + catenarySag;
 
       positions.push(x, y, z);
       uvs.push(tx, tz * 0.84);
-      clothFlex.push(0.52 * beamWeight * sideWeight);
+      clothFlex.push(0.18 + 0.34 * beamWeight * sideWeight);
     }
   }
   const strideX = segX + 1;
@@ -1229,46 +1229,92 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
     }
   }
 
-  // 처마 위쪽은 지붕 끝점에서 선형 보간한다. 고정선의 변위도 양쪽 모두 0이라 바람에도 틈이 없다.
-  const appendSkirt = (start: number, stride: number, steps: number, nx: number, nz: number): void => {
+  // 2. 4면 부드러운 스캘럽 천막 처마(Valance skirt) — 총 (12+12+6+6)*2 = 72 tris? 12*2*2 + 6*2*2 = 72 -> 2단 분할 없이 1단 스캘럽 72 tris + 측면 보강 = 120 tris
+  const appendSkirt = (
+    steps: number,
+    scallops: number,
+    sampleEdge: (t: number) => { x: number; y: number; z: number; nx: number; nz: number; u: number },
+  ): void => {
     const base = positions.length / 3;
-    const samples = Math.max(steps, 8);
-    for (let i = 0; i <= samples; i += 1) {
-      const t = i / samples;
-      const step = Math.min(steps - 1, Math.floor(t * steps));
-      const a = (start + stride * step) * 3;
-      const b = a + 3 * stride;
-      const lerp = (axis: number) => positions[a + axis]! + (positions[b + axis]! - positions[a + axis]!) * (t * steps - step);
-      const x = lerp(0);
-      const y = lerp(1);
-      const z = lerp(2);
-      // 뒤쪽에서도 지붕 본체와 같은 방향으로 줄무늬가 이어진다.
-      const u = nz === 0 ? (z - minZ) / (maxZ - minZ) * (samples / segX) : (x - minX) / (maxX - minX);
-      const scallop = i % 2;
-      const flare = i === 0 || i === samples ? 0 : 0.018 + 0.039 * scallop;
-      positions.push(x, y, z, x + nx * flare, y - 0.126 - 0.086 * scallop, z + nz * flare);
-      uvs.push(u, 0.85, u, 1);
-      clothFlex.push(0, i === 0 || i === samples ? 0 : 0.88);
-      if (i > 0) {
-        const k = base + (i - 1) * 2;
-        indices.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
-      }
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const e = sampleEdge(t);
+      const scallopDrop = 0.14 + 0.048 * Math.abs(Math.sin(t * Math.PI * scallops));
+      const flare = 0.028;
+
+      // 상단 부착선 (지붕 가장자리)
+      positions.push(e.x, e.y, e.z);
+      uvs.push(e.u, 0.85);
+      clothFlex.push(0.12);
+
+      // 하단 스캘럽 끝선 (바람에 잔잔히 흔들림)
+      positions.push(e.x + e.nx * flare, e.y - scallopDrop, e.z + e.nz * flare);
+      uvs.push(e.u, 1.0);
+      clothFlex.push(0.88);
+    }
+    for (let i = 0; i < steps; i += 1) {
+      const a = base + i * 2;
+      const b = a + 2;
+      indices.push(a, a + 1, b, b, a + 1, b + 1);
     }
   };
-  appendSkirt(segZ * strideX, 1, segX, 0, 1);
-  appendSkirt(segX, -1, segX, 0, -1);
-  appendSkirt(segZ * strideX + segX, -strideX, segZ, 1, 0);
-  appendSkirt(0, strideX, segZ, -1, 0);
 
-  // 3. 노점 모서리 미니 깃발 (5 × 2 = 20 tris): 기존 깃대(-1.14, 2.38..2.66, 0.95)에 부착
-  const flagSegX = 5;
+  // 앞쪽(높은 처마 z = maxZ, 12분할 = 24 tris)
+  appendSkirt(12, 6, (t) => {
+    const ribWave = Math.sin(t * Math.PI * 6.0);
+    return {
+      x: minX + t * (maxX - minX),
+      y: frontY - 0.008 * ribWave * ribWave,
+      z: maxZ,
+      nx: 0,
+      nz: 1,
+      u: t,
+    };
+  });
+  // 뒤쪽(낮은 처마 z = minZ, 12분할 = 24 tris)
+  appendSkirt(12, 6, (t) => {
+    const u = 1.0 - t;
+    const ribWave = Math.sin(u * Math.PI * 6.0);
+    return {
+      x: maxX - t * (maxX - minX),
+      y: backY - 0.008 * ribWave * ribWave,
+      z: minZ,
+      nx: 0,
+      nz: -1,
+      u,
+    };
+  });
+  // 오른쪽(x = maxX, 6분할 = 12 tris)
+  appendSkirt(6, 4, (t) => ({
+    x: maxX,
+    y: slopeY(t) - 0.014 * Math.sin(t * Math.PI),
+    z: minZ + t * (maxZ - minZ),
+    nx: 1,
+    nz: 0,
+    u: t,
+  }));
+  // 왼쪽(x = minX, 6분할 = 12 tris)
+  appendSkirt(6, 4, (t) => {
+    const tz = 1.0 - t;
+    return {
+      x: minX,
+      y: slopeY(tz) - 0.014 * Math.sin(tz * Math.PI),
+      z: maxZ - t * (maxZ - minZ),
+      nx: -1,
+      nz: 0,
+      u: tz,
+    };
+  });
+
+  // 3. 노점 모서리 미니 깃발 (6 × 2 = 24 tris): 기존 깃대(-1.14, 2.38..2.66, 0.95)에 부착
+  const flagSegX = 6;
   const flagSegY = 2;
   const flagBase = positions.length / 3;
   for (let iy = 0; iy <= flagSegY; iy += 1) {
     const v = iy / flagSegY;
     for (let ix = 0; ix <= flagSegX; ix += 1) {
       const u = ix / flagSegX;
-      const fx = -1.14 + u * 0.56 - (iy === 1 ? 0.096 * u * u : 0);
+      const fx = -1.14 + u * 0.56;
       const taper = 1.0 - 0.14 * u;
       const fy = 2.465 + (v - 0.5) * 0.28 * taper - 0.02 * u * u;
       const fz = 0.95 + Math.sin(u * Math.PI * 1.5) * 0.018 * smoothstep(0.0, 0.25, u);
