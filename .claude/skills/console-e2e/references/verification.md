@@ -23,6 +23,8 @@ Save the first frame before retrying. Distinguish first navigation in a new brow
 
 For a brief effect, start recording before the trigger or capture at a visible onset signal. Inspect the **saved** frame for the cue: a selector wait can finish after it vanished. A headless reconnect can change target or size; compare actual PNG dimensions and content with the capturing page's CSS viewport and DPR. Compare detached previews by **content** size, not outer frames. For transparency include realistic content behind it; for crowded 3D scenes include the same neighbors. A convenient FPS scene can hide the visibility bug.
 
+In [#3237](https://github.com/sbluemin/fleet-harness/pull/3237) we missed a blank browser panel on opening and sidebar labels wrapping mid-slide. A settled frame hides both. On the first run, timestamp each step: click → browser chrome ready → page content first visible. Record native and DOM left-edge `x` values in that first visible frame and count lines per label throughout the slide. The ≤0.4 px difference and one line per label were observations, not thresholds.
+
 ## Compare FPS on a shared GPU
 
 Alternate matched baseline and target samples without overlapping other rendering on that GPU. Keep duration and camera fixed. Both builds hitting a 60 Hz cap says little about underlying workload. Report frame timing separately from workload counters. For macOS focus-sensitive sampling, [with-owned-measurement](../scripts/with-owned-measurement.mjs) takes `--run-dir "$R" --scratch-dir <private-dir> --module <absolute.mjs>`; await all work in the default export. Exit 75 means another measurement is active, not a slow sample.
