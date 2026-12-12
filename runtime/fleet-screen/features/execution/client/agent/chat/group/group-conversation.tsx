@@ -428,11 +428,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       lastAnchorRef.current = null;
       endPinUntilRef.current = -Infinity;
       autoScrolling.current = false;
-      // 실제 도착 전에는 기존 창을 유지한다. 바닥 창으로 바로 바꾸면 이동 중인 구간이 비어 보인다.
-      nearBottomRef.current = false;
       chatRef.current?.removeAttribute("data-reading");
     },
     onScroll: (log) => {
+      // 실시간 행이 접수보다 먼저 와도 실제 전환이 시작되기까지는 기존 창을 유지한다.
+      nearBottomRef.current = false;
       programmaticTop.current = log.scrollTop;
       syncWindowForScroll(log, false);
     },
@@ -445,6 +445,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     },
   });
   const sentIndex = React.useMemo(() => sentId === null ? -1 : findItemIndexForEntryId(items, sentId), [items, sentId]);
+  // 이미 바닥을 보던 중에 접수를 기다리는 내 행 뒤로 다른 창의 발화나 응답이
+  // 들어오면 그 행까지는 평소처럼 따라간다. 과거 읽기와 전환 중에는 건너뛰지 않는다.
+  const hasLaterRow = React.useRef(false);
+  hasLaterRow.current = sentIndex >= 0 && sentIndex < layout.lastRenderable;
+  const sendOwnsScroll = React.useCallback(() =>
+    sendingToTail.current && !(nearBottomRef.current && hasLaterRow.current), [sendingToTail]);
   const pinnedIndices = React.useMemo<ReadonlySet<number>>(() => {
     if (!virtualized) return new Set<number>();
     const pinned = new Set<number>();
@@ -861,7 +867,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     }
 
-    if (sendingToTail.current) {
+    if (sendOwnsScroll()) {
       placed.current = { first, height: log.scrollHeight };
       return;
     }
@@ -935,7 +941,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
 
     const stabilizeScrollOnResize = (panelMotion: boolean) => {
       // 크기 측정은 계속하되 발신 중에는 패널 정착도 같은 프레임의 이동에 맡긴다.
-      if (sendingToTail.current) return;
+      if (sendOwnsScroll()) return;
       if (nearBottomRef.current) {
         const height = log.scrollHeight;
         placed.current = { first: placed.current?.first, height };
@@ -1024,7 +1030,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
       drawn?.disconnect();
     };
-  }, [sendingToTail, setFollowing, tryApplyPendingScrollRestore]);
+  }, [sendOwnsScroll, setFollowing, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
   React.useEffect(() => {

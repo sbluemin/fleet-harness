@@ -13,6 +13,7 @@ import { createServerStoreRegistry } from "../../../../../../core/client/src/run
 import { bindActiveServerForTest, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../../../shared/conversation/types.js";
+import { noteSentBubbleEcho, SentBubbleContext } from "../../../composer-primitives/sent-bubble.js";
 import { GroupConversation, type ConversationLogSnapshot } from "./group-conversation.js";
 import { ConversationCommodoreContext } from "./speaker-mark.js";
 import { VIRTUALIZE_MIN_ITEMS } from "./group-conversation-virtual.js";
@@ -271,6 +272,27 @@ describe("GroupConversation mount-window integration contracts", () => {
     render({ snapshot: makeSnapshot(shortEntries), language: "en" });
     expect(log.querySelectorAll("[data-virtual-spacer]").length).toBe(0);
     expect(log.querySelectorAll("[data-virtual-row]").length).toBe(shortEntries.length);
+  });
+
+  it("keeps other live messages in the tail while a local echo awaits its receipt", () => {
+    vi.stubGlobal("CSS", { escape: (value: string) => value.replace(/([^\w-])/gu, "\\$1") });
+    cleanups.push(() => vi.unstubAllGlobals());
+    const entries = Array.from({ length: 80 }, (_, i) => makeMessage(i));
+    const local = makeMessage(80);
+    const other = makeMessage(81, { speaker: HUMAN, text: local.text });
+    let clientSendId: string | undefined;
+    const composer = <SentBubbleContext.Consumer>{(begin) => (
+      <button onClick={(event) => { clientSendId = begin(event.currentTarget).clientSendId; }}>Send</button>
+    )}</SentBubbleContext.Consumer>;
+    const props = { composer, language: "en" } as const;
+    const { host, log, render } = mountConversation({ snapshot: makeSnapshot(entries), ...props });
+    act(() => { host.querySelector<HTMLButtonElement>(".group-chat-dock button")!.click(); });
+    expect(clientSendId).toBeTruthy();
+    act(() => { noteSentBubbleEcho(clientSendId, local.id); });
+    render({ snapshot: makeSnapshot([...entries, local]), ...props });
+    render({ snapshot: makeSnapshot([...entries, local, other]), ...props });
+    expect(log.querySelector(`[data-entry-id="${other.id}"]`)?.textContent).toContain(other.text);
+    expect(log.scrollTop).toBeGreaterThanOrEqual(log.scrollHeight - log.clientHeight - 1);
   });
 
   it("preserves reading row anchor on dynamic height changes, older history prepend, and new message append while scrolled up", () => {
