@@ -29,11 +29,14 @@ export interface UseColumnSplitWidthOptions {
   readonly containerWidth?: number;
   /** 분할 칸이 현재 열려 있는지(부모 폭 관찰 여부). */
   readonly active: boolean;
+  /** 더블클릭·Enter로 저장 폭을 건드리지 않고 최대 폭을 전환한다. */
+  readonly allowTemporaryExpand?: boolean;
   /** 분할 래퍼 ref (`parentElement.clientWidth` 실측 대상). */
   readonly splitRef: RefObject<HTMLElement | null>;
 }
 
 export interface ColumnSplitDividerHandlers {
+  readonly onDoubleClick?: () => void;
   readonly onPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onPointerMove: (event: PointerEvent<HTMLDivElement>) => void;
   readonly onPointerUp: (event: PointerEvent<HTMLDivElement>) => void;
@@ -59,30 +62,39 @@ export function useColumnSplitWidth({
   widthStorage = null,
   containerWidth: providedContainerWidth,
   active,
+  allowTemporaryExpand = false,
   splitRef,
 }: UseColumnSplitWidthOptions): UseColumnSplitWidthResult {
   const [desiredWidth, setDesiredWidth] = useState<number>(() => readColumnSplitWidth(widthStorage, spec));
   const [measuredContainerWidth, setMeasuredContainerWidth] = useState<number>(0);
   const [dragging, setDragging] = useState(false);
 
-  const dragRef = useRef<{ readonly pointerId: number; readonly startX: number; readonly startWidth: number } | null>(null);
-  const widthRef = useRef(desiredWidth);
-  widthRef.current = desiredWidth;
+  const [expanded, setExpanded] = useState(false);
+  const dragRef = useRef<{
+    readonly pointerId: number;
+    readonly startX: number;
+    readonly startWidth: number;
+    movedWidth?: number;
+  } | null>(null);
 
   // 저장소나 키가 바뀔 때 저장된 폭을 다시 읽고, 같은 탭·다른 인스턴스 쓰기를 구독한다.
   useEffect(() => {
     const syncWidth = () => {
       const next = readColumnSplitWidth(widthStorage, spec);
-      widthRef.current = next;
+      // 드래그 중 다른 창에서 저장한 폭을 포인터를 놓을 때 이전 값으로 덮어쓰지 않는다.
+      const drag = dragRef.current;
+      if (drag?.movedWidth !== undefined) drag.movedWidth = next;
       setDesiredWidth((current) => (current === next ? current : next));
     };
+    setExpanded(false);
     syncWidth();
     return widthStorage?.subscribe?.(spec.storageKey, syncWidth);
   }, [widthStorage, spec]);
 
-  // 분할 칸이 닫히거나 비활성화되면 진행 중인 드래그 표식을 정리한다.
+  // 닫았다가 다시 열 때는 임시 확장이 아닌 마지막 수동 조절 폭을 쓴다.
   useEffect(() => {
     if (!active) {
+      setExpanded(false);
       dragRef.current = null;
       setDragging(false);
     }
@@ -104,15 +116,14 @@ export function useColumnSplitWidth({
   }, [active, providedContainerWidth, splitRef]);
 
   const effectiveContainerWidth = providedContainerWidth ?? measuredContainerWidth;
-  const effectiveWidth = clampColumnSplitWidth(desiredWidth, effectiveContainerWidth, spec);
+  const preferredWidth = clampColumnSplitWidth(desiredWidth, effectiveContainerWidth, spec);
   const resizable = effectiveContainerWidth <= 0 || canResizeColumnSplit(effectiveContainerWidth, spec);
-  const maxWidth = effectiveContainerWidth > 0 ? maxColumnSplitWidth(effectiveContainerWidth, spec) : effectiveWidth;
+  const maxWidth = effectiveContainerWidth > 0 ? maxColumnSplitWidth(effectiveContainerWidth, spec) : preferredWidth;
+  const effectiveWidth = expanded ? maxWidth : preferredWidth;
 
-  const commitWidth = (next: number) => {
-    const clamped = clampColumnSplitWidth(next, effectiveContainerWidth, spec);
-    widthRef.current = clamped;
-    setDesiredWidth(clamped);
-    writeColumnSplitWidth(widthStorage, clamped, spec);
+  const toggleExpanded = () => {
+    if (!resizable || dragRef.current !== null) return;
+    setExpanded((current) => !current && preferredWidth < maxWidth);
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -139,7 +150,10 @@ export function useColumnSplitWidth({
       effectiveContainerWidth,
       spec,
     );
-    widthRef.current = next;
+    // 더블클릭 중에도 포인터 이벤트가 오므로 폭이 실제로 달라져야 드래그로 본다.
+    if (next === (activeDrag.movedWidth ?? activeDrag.startWidth)) return;
+    activeDrag.movedWidth = next;
+    setExpanded(false);
     setDesiredWidth(next);
   };
 
@@ -155,11 +169,18 @@ export function useColumnSplitWidth({
     } catch {
       // ignore
     }
-    writeColumnSplitWidth(widthStorage, widthRef.current, spec);
+    if (activeDrag.movedWidth !== undefined) {
+      writeColumnSplitWidth(widthStorage, activeDrag.movedWidth, spec);
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!resizable) return;
+    if (!resizable || dragRef.current !== null) return;
+    if (allowTemporaryExpand && event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (!event.repeat) toggleExpanded();
+      return;
+    }
     const next = resizeColumnSplitWithKeyboard(
       effectiveWidth,
       event.key,
@@ -169,7 +190,9 @@ export function useColumnSplitWidth({
     );
     if (next === effectiveWidth) return;
     event.preventDefault();
-    commitWidth(next);
+    setExpanded(false);
+    setDesiredWidth(next);
+    writeColumnSplitWidth(widthStorage, next, spec);
   };
 
   return {
@@ -179,6 +202,7 @@ export function useColumnSplitWidth({
     resizable,
     dragging,
     handlers: {
+      ...(allowTemporaryExpand ? { onDoubleClick: toggleExpanded } : {}),
       onPointerDown,
       onPointerMove,
       onPointerUp: finishDrag,
@@ -218,6 +242,8 @@ export function ColumnSplitDivider({ label, split, className }: ColumnSplitDivid
       aria-disabled={split.resizable ? undefined : true}
       tabIndex={split.resizable ? 0 : -1}
       className={classes}
+      aria-keyshortcuts={split.handlers.onDoubleClick ? "Enter" : undefined}
+      onDoubleClick={split.handlers.onDoubleClick}
       onPointerDown={split.handlers.onPointerDown}
       onPointerMove={split.handlers.onPointerMove}
       onPointerUp={split.handlers.onPointerUp}

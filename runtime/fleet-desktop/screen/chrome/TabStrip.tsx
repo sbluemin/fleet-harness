@@ -42,13 +42,23 @@ export interface TabStripProps {
   readonly onFlyoutPointerLeave?: (event: PointerEvent<HTMLDivElement>) => void;
 }
 
-function TabFavicon({ src }: { readonly src: string | null }): ReactElement {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showImage = src !== null && failedSrc !== src;
+function TabFavicon({
+  src,
+  monogram,
+  onError,
+}: {
+  readonly src: string | null;
+  readonly monogram: string | null;
+  readonly onError: () => void;
+}): ReactElement {
   return (
     <span className="fc-tab-icon">
-      {showImage ? (
-        <img src={src} alt="" draggable={false} onError={() => setFailedSrc(src)} />
+      {src !== null ? (
+        <img src={src} alt="" draggable={false} onError={onError} />
+      ) : monogram !== null ? (
+        <span className="fc-tab-icon-monogram" data-length={Array.from(monogram).length} aria-hidden="true">
+          {monogram}
+        </span>
       ) : (
         <GlobeGlyph />
       )}
@@ -67,7 +77,11 @@ export function TabStrip({
   onFlyoutPointerEnter,
   onFlyoutPointerLeave,
 }: TabStripProps): ReactElement {
-  const model = useMemo(() => deriveTabStripModel(state, t, undefined, autoCollapsed), [state, t, autoCollapsed]);
+  const [failedFavicons, setFailedFavicons] = useState<Readonly<Record<string, string>>>({});
+  const model = useMemo(
+    () => deriveTabStripModel(state, t, undefined, autoCollapsed, failedFavicons),
+    [state, t, autoCollapsed, failedFavicons],
+  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const hoverLeaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -293,7 +307,21 @@ export function TabStrip({
                 onClick={() => handleTabClick(tab)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab)}
               >
-                <TabFavicon src={tab.favicon} />
+                <TabFavicon
+                  src={tab.favicon}
+                  monogram={tab.collapsedMonogram}
+                  onError={() => {
+                    if (tab.favicon === null) return;
+                    const failedSrc = tab.favicon;
+                    setFailedFavicons((prev) => {
+                      const next: Record<string, string> = { [tab.id]: failedSrc };
+                      for (const other of state.chrome?.tabs ?? []) {
+                        if (other.favicon && prev[other.id] === other.favicon) next[other.id] = other.favicon;
+                      }
+                      return next;
+                    });
+                  }}
+                />
                 <span className="fc-tab-title">{tab.title}</span>
                 {tab.activeActor && (
                   <span

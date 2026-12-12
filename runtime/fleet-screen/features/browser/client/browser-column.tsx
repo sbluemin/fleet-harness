@@ -72,6 +72,7 @@ export function BrowserColumn({
     widthStorage,
     containerWidth: providedContainerWidth,
     active: open,
+    allowTemporaryExpand: true,
     splitRef,
   });
 
