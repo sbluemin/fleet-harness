@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { readOwnedRunReceipt } from './e2e-resources.mjs';
 
 // Public registry only: freshly registered fixtures, explicit receipts, no Desktop.
-test('Windows registry: independent runs, refusal and reviewed disposal', { skip: process.platform !== 'win32' }, t => {
+test('Windows registry: independent runs, refusal and whole-run disposal', { skip: process.platform !== 'win32' }, t => {
   const previous = process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID;
   process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = 'registry-only-synthetic-session';
   t.after(() => { if (previous === undefined) delete process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID; else process.env.FLEET_CONSOLE_WORKSPACE_SESSION_ID = previous; });
@@ -81,11 +81,10 @@ test('Windows registry: independent runs, refusal and reviewed disposal', { skip
   const localCache = path.join(appData(localOnly), 'Local', 'cache'); fs.writeFileSync(localCache, 'local only');
   const localList = inventory(localOnly);
   assert.deepEqual(localList.state.map(entry => entry.name), ['home/AppData/Local']);
-  assert.equal(item(apply(localOnly)).reason, 'unattributed_state'); assertData(localCache, 'local only');
   const unregisteredRoaming = path.join(appData(localOnly), 'Roaming'); fs.mkdirSync(unregisteredRoaming);
-  assert.equal(item(apply(localOnly, ...accepted(inventory(localOnly).stateDigest))).reason, 'unrecognized_content');
+  assert.equal(item(apply(localOnly)).reason, 'unrecognized_content');
   assert.ok(fs.existsSync(unregisteredRoaming)); assertData(localCache, 'local only'); fs.rmdirSync(unregisteredRoaming);
-  assert.equal(apply(localOnly, ...accepted(inventory(localOnly).stateDigest)).exit, 0);
+  assert.equal(apply(localOnly).exit, 0); assert.equal(fs.existsSync(localOnly.root), false);
 
   // Same spelling and private ownership do not register an AppData tree made after init.
   const profileEntry = path.join(appData(control), 'Local', 'profile-data');
@@ -99,9 +98,8 @@ test('Windows registry: independent runs, refusal and reviewed disposal', { skip
   assert.deepEqual(freshList.state.map(entry => entry.name), ['desktop', 'home/AppData/Local', 'home/AppData/Roaming']);
   assert.ok(freshList.state[1].listing.some(entry => entry.path === path.relative(runDir, cache)));
   assert.ok(freshList.state[2].listing.some(entry => entry.path === path.relative(runDir, settings)));
-  const plan = cli(subject, 'reclaim'); assert.equal(plan.doc.mode, 'plan'); assert.ok(item(plan).plan.stateNeedsDisposition);
+  const plan = cli(subject, 'reclaim'); assert.equal(plan.doc.mode, 'plan'); assert.equal(item(plan).plan.stateNeedsDisposition, false);
   assert.deepEqual(snapshot(subject), before); assertData(file, 'private'); assert.equal(inventory().stateDigest, digest);
-  assert.equal(item(apply(subject)).reason, 'unattributed_state');
   assert.equal(apply(subject, '--accept-state', digest).doc.error.code, 'usage');
   assert.equal(cli(subject, 'reclaim', '--apply', ...accepted(digest)).doc.error.code, 'evidence_required');
   assertData(cache, 'synthetic local'); assertData(settings, 'synthetic roaming');
@@ -140,5 +138,5 @@ test('Windows registry: independent runs, refusal and reviewed disposal', { skip
   assert.equal(closedRecord.acceptRef, accepted(fresh)[3]);
   assert.equal(closedRecord.evidence.bytes, fs.statSync(evidence).size);
   assert.match(closedRecord.evidence.sha256, /^[a-f0-9]{64}$/);
-  t.diagnostic(`Local only and Local/Roaming listed and kept by default; unregistered, unknown, replaced and junction entries refused; reviewed apply=${closed.exit} check=${check.exit}; no receipt details exported`);
+  t.diagnostic(`Local only reclaimed by default, Local/Roaming listed; unregistered, unknown, replaced and junction entries refused; reviewed apply=${closed.exit} check=${check.exit}; no receipt details exported`);
 });
