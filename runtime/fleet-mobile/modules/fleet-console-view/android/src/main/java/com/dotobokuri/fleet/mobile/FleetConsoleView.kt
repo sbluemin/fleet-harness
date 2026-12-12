@@ -31,18 +31,12 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
-import androidx.window.layout.FoldingFeature
-import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowMetricsCalculator
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.launch
 import java.util.WeakHashMap
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -141,7 +135,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     ViewCompat.requestApplyInsets(this)
     if (!hostStarted && !detached) {
       hostStarted = true
-      observeFoldingFeature()
+      observeFoldWindow()
       hostRegistered = true
       FleetMobileWarmup.onHostCreated()
       startOrAdoptHost()
@@ -199,22 +193,23 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
-  // A large viewport alone cannot distinguish a cover, a tablet or an unfolded display.
-  private fun observeFoldingFeature() {
+  private fun observeFoldWindow() {
+    if (detached || foldObserver != null) return
     val activity = appContext.currentActivity ?: return
-    foldObserver = CoroutineScope(Dispatchers.Main.immediate).launch {
-      WindowInfoTracker.getOrCreate(activity).windowLayoutInfo(activity)
-        .catch { unfolded = false; updateFoldWindow() }
-        .collect { layout ->
-          unfolded = layout.displayFeatures.any { it is FoldingFeature && it.state == FoldingFeature.State.FLAT }
-          updateFoldWindow()
-        }
+    foldObserver = observeUnfoldedDisplay(activity) { flat ->
+      unfolded = flat
+      updateFoldWindow()
     }
+  }
+
+  override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+    super.onWindowFocusChanged(hasWindowFocus)
+    if (hasWindowFocus) observeFoldWindow()
   }
 
   private fun updateFoldWindow() {
     val activity = appContext.currentActivity
-    val next = if (unfolded && activity != null) {
+    val next = if (unfolded && activity != null && display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
       // Window bounds include the docked IME. Subtract only system bars and cutouts.
       val bounds = WindowMetricsCalculator.getOrCreate().computeCurrentWindowMetrics(activity).bounds
       val density = resources.displayMetrics.density.toDouble()
@@ -227,6 +222,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     foldWindow = next
     // Switching displays can preserve IME visibility without sending a fresh IME transition.
     ViewCompat.requestApplyInsets(this)
+    if (imeInsets.bottom > 0) applyEdgePadding()
     republishAppearance()
   }
 
@@ -235,7 +231,7 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     val chromeChanged = chrome != chromeInsets
     chromeInsets = chrome
     imeInsets = ime
-    relayoutForInsets()
+    applyEdgePadding()
     if (chromeChanged) {
       emitInsets(chrome)
       updateFoldWindow()
@@ -247,7 +243,9 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     }
   }
 
-  private fun relayoutForInsets() {
+  private fun applyEdgePadding() {
+    if (edgeToEdge) setPadding(chromeInsets.left, 0, chromeInsets.right, imeInsets.bottom)
+    else setPadding(chromeInsets.left, chromeInsets.top, chromeInsets.right, maxOf(chromeInsets.bottom, imeInsets.bottom))
     layoutWebViews()
     post(::layoutWebViews)
   }
@@ -262,14 +260,14 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
     if (edgeToEdge) return
     edgeToEdge = true
     clearSystemBarScrim()
-    relayoutForInsets()
+    applyEdgePadding()
     emitPayload(mapOf("type" to "edge", "on" to true))
   }
 
   private fun leaveEdgeToEdge() {
     if (!edgeToEdge) return
     edgeToEdge = false
-    relayoutForInsets()
+    applyEdgePadding()
     emitPayload(mapOf("type" to "edge", "on" to false))
   }
 
@@ -399,13 +397,10 @@ internal class FleetConsoleView(context: Context, appContext: AppContext) : Expo
   }
 
   private fun layoutWebViews(width: Int = this.width, height: Int = this.height) {
-    // React Native may reset view padding during a configuration change. Use the same
-    // window insets even on the first layout after folding with the IME already open.
-    val insetLeft = chromeInsets.left
-    val insetTop = if (edgeToEdge) 0 else chromeInsets.top
-    val insetBottom = if (edgeToEdge) imeInsets.bottom else maxOf(chromeInsets.bottom, imeInsets.bottom)
-    val innerWidth = width - insetLeft - chromeInsets.right
-    val innerHeight = height - insetTop - insetBottom
+    val insetLeft = paddingLeft
+    val insetTop = paddingTop
+    val innerWidth = width - insetLeft - paddingRight
+    val innerHeight = height - insetTop - paddingBottom
     if (innerWidth <= 0 || innerHeight <= 0) return
     val childWidth = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
     val childHeight = View.MeasureSpec.makeMeasureSpec(innerHeight, View.MeasureSpec.EXACTLY)

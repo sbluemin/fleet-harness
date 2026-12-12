@@ -91,3 +91,16 @@
 .mobile-fold-list-foot-dot { color: var(--m-idle); }
 .mobile-fold-list-foot-dot[data-state="reconnecting"] { color: var(--m-running); }
 .mobile-fold-list-foot-dot[data-state="failed"] { color: var(--m-danger); }
+
+/* The first rotation onto a cover may have no full-height sample for this width yet.
+   Keep the focused field and send control visible; the notice and its actions remain scrollable. */
+@media (max-height: 240px) {
+  .mobile-frame[data-fold-input]:has(.objectives-cm-dock [contenteditable="true"]:focus) {
+    .mobile-frame-head > .mobile-top-bar, .mobile-shell > .mobile-primary-nav { display: none; }
+    .mobile-shell > .mobile-shell-content { --m-nav-space: 0px; }
+    .objectives-cm-dock .objectives-commodore-cli-gate {
+      max-height: max(28px, calc(100dvh - var(--m-safe-top, 0px) - 90px));
+      overflow-y: auto;
+    }
+  }
+}

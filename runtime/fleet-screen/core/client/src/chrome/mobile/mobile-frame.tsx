@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { commodoreListLoaded, subscribeCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
@@ -199,6 +199,16 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
   const frameRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   useChromeHeightProperty(headRef, frameRef, "--m-chrome-top");
+  // 접기 전부터 쓰던 입력창에만 짧은 커버의 여백 보정을 이어 준다. 면 수는 현재 슬롯만 따른다.
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const clear = () => frame.removeAttribute("data-fold-input");
+    if (foldWindow) frame.setAttribute("data-fold-input", "");
+    else if (!isEditableFocused(frame)) clear();
+    else frame.addEventListener("focusout", clear, { once: true });
+    return () => frame.removeEventListener("focusout", clear);
+  }, [foldWindow]);
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
