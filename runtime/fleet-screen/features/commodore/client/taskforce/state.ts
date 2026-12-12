@@ -5,6 +5,7 @@ import { createServerBucket, getActiveServer } from "../../../../core/client/src
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { CommodoreClientDeps } from "../deps.js";
 import { post } from "../request.js";
+import { noteSentBubbleEcho } from "../../../execution/client/composer-primitives/sent-bubble.js";
 import { TASKFORCE_ROUTE_NAMES, type TaskforceEvent, type TaskforceJudgingStatus, type TaskforceLedgerEntry, type TaskforceLedgerPage, type TaskforceState, type TaskforceSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 
 export const TASKFORCES_RETAIN_KEY = "commodore:taskforces";
@@ -202,9 +203,9 @@ function forgetTaskforce(bucket: TaskforcesBucket, server: ServerStore | null, i
   for (const listener of [...taskforceRemovedListeners]) listener(id, server);
 }
 
-async function taskforceRequestWithDeps<T>(deps: CommodoreClientDeps | null, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
+async function taskforceRequestWithDeps<T>(deps: CommodoreClientDeps | null, route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown, clientSendId?: string): Promise<T> {
   if (!deps) throw new Error("taskforce_unavailable");
-  return post<T>(deps.api, TASKFORCE_ROUTE_NAMES[route], body);
+  return post<T>(deps.api, TASKFORCE_ROUTE_NAMES[route], body, undefined, clientSendId);
 }
 
 export async function taskforceRequest<T>(route: keyof typeof TASKFORCE_ROUTE_NAMES, body: unknown): Promise<T> {
@@ -266,15 +267,16 @@ export function loadTaskforce(id: string, older = false, targetServer?: ServerSt
   return run;
 }
 
-export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown, onEntry?: (entry: TaskforceLedgerEntry) => void): Promise<TaskforceState | undefined> {
+export async function mutateTaskforce(route: Exclude<keyof typeof TASKFORCE_ROUTE_NAMES, "list" | "read" | "image">, body: unknown, onEntry?: (entry: TaskforceLedgerEntry) => void, clientSendId?: string): Promise<TaskforceState | undefined> {
   const { bucket, server } = resolveBucket();
   const owner = installedDeps;
-  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body);
+  const result = await taskforceRequestWithDeps<{ taskforce?: TaskforceState; entry?: TaskforceLedgerEntry; deleted?: string }>(owner, route, body, clientSendId);
   if (bucket.disposed || installedDeps !== owner) return;
   if (result.taskforce) {
     const id = result.taskforce.id;
     if ((readBucketTaskforce(bucket, id).state?.lastSeq ?? -1) <= result.taskforce.lastSeq) rememberState(bucket, result.taskforce);
     if (result.entry) {
+      if (!bucket.snapshots.get(id)?.entries.some((entry) => entry.seq === result.entry?.seq)) noteSentBubbleEcho(clientSendId, String(result.entry.seq));
       rememberEntries(bucket, id, [result.entry]);
       onEntry?.(result.entry);
     }
@@ -297,7 +299,10 @@ export function installTaskforces(next: CommodoreClientDeps): () => void {
     if (!event?.op?.startsWith("taskforce-")) return;
     const id = event.taskforceId;
     if (event.op === "taskforce-state") rememberState(bucket, event.state);
-    if (event.op === "taskforce-ledger") rememberEntries(bucket, id, [event.entry]);
+    if (event.op === "taskforce-ledger") {
+      if (event.entry.speaker.kind === "person") noteSentBubbleEcho(event.clientSendId, String(event.entry.seq));
+      rememberEntries(bucket, id, [event.entry]);
+    }
     if (event.op === "taskforce-removed") forgetTaskforce(bucket, server, id);
     if (event.op === "taskforce-judging") rememberJudging(bucket, event);
     emitBucket(bucket, server);

@@ -15,7 +15,7 @@ import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore 
 import { registerConnectionSwitchReset } from "../../../../../core/client/src/runtime/store-classification.js";
 import { getAgentState, subscribe as subscribeAgent } from "../store.js";
 import { readChatJournalEvent, type AgentChatContext } from "./chat-events.js";
-import { createChatSocketSession } from "./chat-store.js";
+import { createChatSocketSession, readLiveChatJournalEvent } from "./chat-store.js";
 import { composeGroupTimeline, EMPTY_CONVERSATION_JOURNAL, reduceConversationJournal, type ConversationJournal } from "./group-timeline.js";
 import { commodoreDisplayName } from "./group/speaker-mark.js";
 
@@ -376,7 +376,7 @@ export function installGroupTimeline(ctx: {
         },
         onEvent: (raw) => {
           if (disposed || held.get(objectiveRecord.id) !== current) return;
-          const row = readChatJournalEvent(raw);
+          const row = readLiveChatJournalEvent(raw);
           if (!row) return;
           stream.push(row);
         },

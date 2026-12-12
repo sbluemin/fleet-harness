@@ -190,7 +190,7 @@ export interface GroupConversationActions {
    * `attachmentIds` 는 사람이 입력창에 올린 이미지(실행 기능의 런치 첨부 id)다. 지휘관 또는 구성원 한 명에게만 실린다 —
    * id 하나는 한 세션에만 묶이므로 「모두」·사령관 받는 이에는 입력창이 싣지 않는다.
    */
-  readonly send: (target: GroupMessageTarget, text: string, attachmentIds?: readonly string[]) => Promise<GroupWriteResult>;
+  readonly send: (target: GroupMessageTarget, text: string, attachmentIds?: readonly string[], clientSendId?: string) => Promise<GroupWriteResult>;
   readonly stopAll: () => Promise<GroupWriteResult>;
   /** 보드 동작 — 입력창 위 제안 줄. 보드가 없는 대화(목표가 아닌 채팅)에는 없다. */
   readonly board?: GroupBoardActions;

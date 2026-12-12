@@ -906,7 +906,7 @@ interface CommodoreComposerProps {
   readonly cliModel?: string;
   /** 대화의 최신 실패가 CLI 원인이면 그 원인 — 새로 바뀔 때 C1 상태 줄을 다시 읽는다. */
   readonly cliFailure?: "missing" | "signedout" | null;
-  readonly sender?: (input: { readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[] }) => Promise<void | { readonly entryId: string }>;
+  readonly sender?: (input: { readonly clientSendId?: string; readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[] }) => Promise<void | { readonly entryId: string }>;
   /**
    * 초안 저장·포커스·수신함·메뉴 ID를 사령관 1:1 대화(`theaterId`)와 분리할 때 쓰는 선택 키(예: `card:<objectiveId>`, `board:<commodoreId>`).
    * 지정하면 전역 `registerComposerDraft`를 덮어쓰지 않고, 아바타 톤·`@` 참조 후보는 그대로 `theaterId`를 따른다.
@@ -1084,7 +1084,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     if (!usable || !message) return;
     // CLI가 없거나 로그인이 없으면 초안만 남긴다 — 상태 줄이 이유와 해결 동선을 이미 말한다.
     if (cliBlocked) return;
-    const accepted = beginSend(capsuleRef.current);
+    const { clientSendId, finish } = beginSend(capsuleRef.current);
     onClear(); setBudgetNotice(null); setMenuOpen(false);
     setSending(true);
     // 보내는 동안의 말풍선은 토큰 대신 「@제목」 평문이다 — 확정 줄이 오면 기록이 같은 자리에 토큰을 세운다.
@@ -1097,11 +1097,12 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
     const ids = draft.attachments.ids();
     const references = sent.references.map((reference) => reference.kind === "commodore" ? { kind: "commodore" as const, id: reference.id } : reference.id);
     // 실패하면 쓴 말과 이미지는 남는다 — 입력창 위 안내 줄이 이유를 말한다. 만료만 칩을 걷는다.
-    const deliver = sender ? sender({ text: message, attachmentIds: ids, references }) : messageCommodore(theaterId, message, ids, references);
+    const deliver = sender ? sender({ text: message, attachmentIds: ids, references, clientSendId }) : messageCommodore(theaterId, message, ids, references, { clientSendId });
     void deliver.then((receipt) => {
       finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
-      if (mounted.current && receipt) accepted(receipt.entryId);
+      finish(mounted.current && receipt ? receipt.entryId : undefined);
     }).catch((error) => {
+      finish();
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       if (error instanceof Error && error.message === "attachment_budget_exceeded") setBudgetNotice(ct("composer.attach.commodoreBudget"));
       else if (mounted.current) onFail(error);

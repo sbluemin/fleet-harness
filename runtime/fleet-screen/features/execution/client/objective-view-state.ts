@@ -95,7 +95,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
     setText: (text: string) => update({ text, revision: current.revision + 1, failed: false }),
     addFile: (file: File) => { attachments.add([file]); },
     removeAttachment: (key: string) => { attachments.remove(key); },
-    send: async (text: string): Promise<false | { readonly queueId?: string }> => {
+    send: async (text: string, clientSendId?: string): Promise<false | { readonly queueId?: string }> => {
       if (disposed || current.sending || attachments.read().uploading) return false;
       const revision = current.revision;
       const sent = attachments.read().items;
@@ -105,7 +105,7 @@ function createComposerDraft(objectiveId: string, originatingStore: ServerStore 
       update({ sending: true, failed: false });
       try {
         // 인용은 문면 끝 줄로 합성된다 — 서버가 말풍선 문면에서 그 줄을 떼어 칩으로 기록한다(`splitQuotedPrompt`).
-        const queueId = await messageAgentSession(objectiveId, composeQuotedPrompt(text, composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, undefined, originatingStore);
+        const queueId = await messageAgentSession(objectiveId, composeQuotedPrompt(text, composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, undefined, originatingStore, clientSendId);
         if (disposed) return {};
         attachments.releaseSent(sentKeys);
         quotes.releaseSent(sentQuotes.map((quote) => quote.key));

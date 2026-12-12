@@ -254,7 +254,7 @@ export type AgentChatStreamEvent =
     }
   | { readonly kind: "jobs"; readonly ids: readonly string[] }
   /** 아직 시작하지 않은 예약 지시의 전량 — `jobs`와 같은 REPLACE 시맨틱이고 라이브 전용이다. */
-  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[] }
+  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[]; readonly receipt?: { readonly clientSendId: string; readonly entryId: string } }
   /** 채팅 중 바꾼 모델·강도가 자식에 적용됐다. `effort`는 런치 어휘다(`null`은 모델 기본). */
   | {
       readonly kind: "coordinates";
@@ -555,7 +555,10 @@ export function readChatJournalEvent(raw: string): AgentChatJournalEvent | null 
         const attachments = typeof candidate.attachments === "number" && Number.isInteger(candidate.attachments) && candidate.attachments > 0 ? candidate.attachments : undefined;
         entries.push({ id: candidate.id, text: candidate.text, ...(attachments ? { attachments } : {}), ...(by ? { by } : {}) });
       }
-      return { ...journal, event: { kind: "queue", entries } };
+      const echo = event.receipt as { clientSendId?: unknown; entryId?: unknown } | undefined;
+      const receipt = typeof echo?.clientSendId === "string" && typeof echo.entryId === "string"
+        ? { clientSendId: echo.clientSendId, entryId: echo.entryId } : undefined;
+      return { ...journal, event: { kind: "queue", entries, ...(receipt ? { receipt } : {}) } };
     }
     case "coordinates": {
       const to = readCoordinatePair(event);

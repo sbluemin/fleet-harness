@@ -41,11 +41,11 @@ function harness() {
       http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
     },
   } as unknown as TaskforceRouteContext;
-  const route = async (name: string, body: Record<string, unknown>) => {
+  const route = async (name: string, body: Record<string, unknown>, headers?: Record<string, string>) => {
     routeBody = body;
     routeResult = { status: 0, value: null };
     const target = createTaskforceRoutes(ctx, store, { isKnownCommodore: () => true }).find((entry) => entry.name === name)!;
-    await target.handler({ req: { method: target.method } as never, res: {} as never, pathname: `/api/v1/${name}` });
+    await target.handler({ req: { method: target.method, headers } as never, res: {} as never, pathname: `/api/v1/${name}` });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
   const reopen = (): TaskforceStore =>
@@ -62,7 +62,9 @@ describe("taskforce ledger", () => {
     const taskforceId = (created.value.taskforce as { id: string }).id;
     expect((created.value.entry as { seq: number }).seq).toBe(1);
 
-    const first = await h.route("taskforce/post", { taskforceId, text: "사람의 말", mentions: [members[0]] });
+    const clientSendId = randomUUID();
+    const first = await h.route("taskforce/post", { taskforceId, text: "사람의 말", mentions: [members[0]] }, { "x-fleet-client-send": clientSendId });
+    expect(h.events.findLast((event) => event.op === "taskforce-ledger")).toMatchObject({ clientSendId, entry: first.value.entry });
     expect(first.status).toBe(200);
     const second = h.store.append(taskforceId, { speaker: { kind: "commodore", commodoreId: members[0]! }, text: "사령관의 말" });
     expect(second.entry.seq).toBeGreaterThan((first.value.entry as { seq: number }).seq);
@@ -87,6 +89,7 @@ describe("taskforce ledger", () => {
     // 재기동 복원 — 새 저장소 인스턴스가 같은 원장을 읽는다.
     const restored = h.reopen();
     const reread = restored.readLedger(taskforceId);
+    expect(reread.entries[1]).not.toHaveProperty("clientSendId");
     expect(reread.entries.map((entry) => [entry.seq, entry.text])).toEqual(
       entries.map((entry) => [entry.seq, entry.text]),
     );

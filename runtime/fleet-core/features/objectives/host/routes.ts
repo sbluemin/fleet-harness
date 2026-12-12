@@ -193,6 +193,12 @@ const openSharedFile = async (root: string, raw: string) => {
 };
 
 const ids = z.string().min(1).max(128);
+// 선택적 실시간 표시 힌트만 읽는다. 없거나 올바르지 않아도 본문의 전송 계약은 그대로다.
+const sendId = z.uuid();
+function sendCorrelation(req: http.IncomingMessage): { clientSendId?: string } {
+  const clientSendId = sendId.safeParse(req.headers?.["x-fleet-client-send"]).data;
+  return clientSendId ? { clientSendId } : {};
+}
 const language = z.enum(["en", "ko"]).optional();
 const objectiveRef = z.object({ objectiveId: ids, language });
 const missionRef = z.object({ objectiveId: ids, missionId: ids, language });
@@ -422,8 +428,8 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
       // 문면이 비어도 첨부가 있으면 보낼 말이다 — 둘 다 없으면 문면 길이 위반으로 거절한다.
       .superRefine((body, issue) => {
         if (!body.text && !body.attachmentIds?.length) issue.addIssue({ code: "too_small", origin: "string", minimum: 1, inclusive: true, path: ["text"], message: "text is required without attachmentIds" });
-      }), actions.message) },
-    { name: "conversation/broadcast", method: "POST", summary: "Send the person's words to the live Commander and members concurrently, including idle or restored chats, but skipping dormant terminals.", handler: json(objectiveRef.extend({ text: z.string().trim().min(1).max(MAX_CONTEXT) }).strict(), ({ objectiveId, text }) => launch.broadcast(objectiveId, text)) },
+      }), (body, req) => actions.message({ ...body, ...sendCorrelation(req) })) },
+    { name: "conversation/broadcast", method: "POST", summary: "Send the person's words to the live Commander and members concurrently, including idle or restored chats, but skipping dormant terminals.", handler: json(objectiveRef.extend({ text: z.string().trim().min(1).max(MAX_CONTEXT) }).strict(), ({ objectiveId, text }, req) => launch.broadcast(objectiveId, text, { actor: "human", ...sendCorrelation(req) })) },
     { name: "commander/steer", method: "POST", summary: "Tell the Commander (working or awaiting review) the person changed the board (one line, with the person's optional context quoted), clear the pending changes and the criteria it had judged met.", handler: json(objectiveRef.extend({ context }), actions.steer) },
     { name: "commander/next-cancel", method: "POST", summary: "Cancel the Commander's after-turn model reservation (or dismiss its failure): the session keeps its running model.", handler: json(objectiveRef, steerable(() => true, async ({ objectiveId }) => objective(await launch.commanderNextCancel(objectiveId)))) },
     { name: "palette-search", method: "POST", summary: "Search objectives by title for the command palette: open ones first, then completed ones, archived or not.", handler: json(z.object({ commodoreId: ids, language, query: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(50).optional() }), ({ commodoreId, query, limit }) => {

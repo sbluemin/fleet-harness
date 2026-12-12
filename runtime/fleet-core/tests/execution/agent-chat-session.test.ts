@@ -1208,7 +1208,8 @@ describe("AgentChatRegistry — stopping a turn", () => {
       expect(sends).toHaveLength(1);
     });
 
-    session.send("방향을 바꿔줘");
+    const clientSendId = "a06b670d-0142-4235-94e2-4397404175ad";
+    session.send("방향을 바꿔줘", { clientSendId, queueId: "receipt-2" });
     // 앞 턴이 닫히기를 기다리지 않는다. 기다리면 사용자가 고쳐 준 말이 이미 끝난 일에 도착한다.
     await vi.waitFor(() => { expect(sends).toHaveLength(2); });
     expect(sends[1]?.text).toBe("방향을 바꿔줘");
@@ -1221,6 +1222,13 @@ describe("AgentChatRegistry — stopping a turn", () => {
     // 돌려주면 화면은 거뒀다고 말하고 모델은 그 말을 읽는다.
     const queued = latestQueue(seen);
     expect(queued).toHaveLength(1);
+    expect(seen.at(-1)?.event).toMatchObject({ kind: "queue", receipt: { clientSendId, entryId: queued[0]!.id } });
+    // 같은 예약을 보는 늦은 구독자는 원래 입력창의 일회성 접수증을 받지 않는다.
+    const replay: AgentChatJournalEvent[] = [];
+    const off = session.subscribe((entry) => replay.push(entry));
+    off();
+    expect(latestQueue(replay)).toEqual(queued);
+    expect(JSON.stringify(replay)).not.toContain(clientSendId);
     expect(session.cancelQueued(queued[0]!.id)).toBe(false);
 
     // 자식이 집어갔다고 말한다. 이제서야 원장에 서고, 새 턴은 열리지 않는다.

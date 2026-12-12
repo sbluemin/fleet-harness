@@ -575,18 +575,19 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     const groupTarget: GroupMessageTarget = !sentTo ? { kind: "commander" }
       : sentTo.kind === "member" ? { kind: "member", objectiveId: sentTo.speaker.objectiveId! }
         : sentTo.kind === "all" ? { kind: "all" } : { kind: "commodore" };
-    const accepted = beginSend(capsuleRef.current);
+    const flight = groupTarget.kind === "commodore" ? null : beginSend(capsuleRef.current);
+    let entryId: string | undefined;
     setBusy(true);
     setNotice(null);
     try {
-      const result = await actions.send(groupTarget, composeQuotedPrompt(sentText.trim(), composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined);
+      const correlation: [string?] = flight?.clientSendId ? [flight.clientSendId] : [];
+      const result = await actions.send(groupTarget, composeQuotedPrompt(sentText.trim(), composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, ...correlation);
       const notice = describeSend(result, sentTo);
       // 방송은 전부 실패·건너뜀이어도 정상 응답이다. 이때는 다시 보낼 초안을 남긴다.
       if (!result.targets.some((entry) => entry.outcome === "sent")) {
         setNotice(notice);
         return;
       }
-      if (result.humanId) accepted(`human:${result.humanId}`);
       // 일부만 닿았어도 보낸 말이다 — 보낸 스냅샷만 걷고, 기다리는 동안 새로 쓴 말은 남긴다.
       const current = draft.read();
       draft.attachments.releaseSent(sentKeys);
@@ -596,11 +597,13 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         target: current.target === sentTo ? null : current.target,
         notice,
       });
+      if (result.humanId) entryId = `human:${result.humanId}`;
     } catch (error) {
       if (draft.attachments.noteSendFailure(error, ids) === "expired") return;
       const code = error instanceof Error ? error.message : "";
       setNotice({ tone: "warn", text: code === "attachment_budget_exceeded" ? ct("composer.attach.commodoreBudget") : /commodore_(?:inactive|disabled|stopping)/.test(code) ? t("group.notice.commodoreOff") : t("group.notice.failedSend") });
     } finally {
+      flight?.finish(entryId);
       setBusy(false);
     }
   };

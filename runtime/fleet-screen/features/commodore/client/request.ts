@@ -1,12 +1,12 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { serverReached } from "./board.js";
 
-export async function post<T>(api: ClientApiCapability, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+export async function post<T>(api: ClientApiCapability, path: string, body: unknown, signal?: AbortSignal, clientSendId?: string): Promise<T> {
   let response: Response;
   try {
     response = await api.fetch(path, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(clientSendId ? { "x-fleet-client-send": clientSendId } : {}) },
       body: JSON.stringify(body),
       ...(signal ? { signal } : {}),
     });

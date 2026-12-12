@@ -340,8 +340,14 @@ describe("agent chat mode routes", () => {
     await expect(harness.consoleControl.request(caller, { kind: "send", objectiveId, text: "Continue after a failure", liveOnly: true },
       () => harness.consoleControl.observe(objectiveId)?.output.outcome === "failed")).rejects.toThrow("delivery_superseded");
     expect(harness.sends).toHaveLength(1);
-    await send("The consultation reply is ready");
+    const humanInput = { id: "68ee98ea-5b3e-4764-aa24-a08b4f459857" };
+    const clientSendId = "cdb10c6a-3911-43eb-bfc2-cf7a2f2274a6";
+    await harness.consoleControl.request(caller, { kind: "send", objectiveId, text: "The consultation reply is ready", humanInput, clientSendId });
     await vi.waitFor(() => expect(harness.sends).toHaveLength(2));
+    expect(frames.find(({ raw }) => raw.includes(clientSendId))?.event).toMatchObject({
+      kind: "queue", receipt: { clientSendId, entryId: `human:${humanInput.id}` },
+    });
+    expect(harness.sends[1]).not.toContain(clientSendId);
     const followUp = harness.messageIds[1];
     expect(followUp).toBeTypeOf("string");
     harness.emitToLatest(result);
@@ -365,12 +371,14 @@ describe("agent chat mode routes", () => {
     const frames = await harness.openChatSocket(sessionId);
     const replayed = frames.length;
 
-    await harness.post(sessionId, "message", { text: "", attachmentIds: [id] });
+    const clientSendId = "ae13c576-3102-4f07-b344-025d667679ff";
+    await harness.post(sessionId, "message", { text: "", attachmentIds: [id] }, { "x-fleet-client-send": clientSendId });
 
     expect(harness.responses.at(-1)).toEqual({ status: 200, body: { delivered: true, chat: true, queueId: expect.any(String) } });
     const { queueId } = harness.responses.at(-1)!.body as { queueId: string };
+    expect(queueId).not.toBe(clientSendId);
     expect(frames.slice(replayed)).toContainEqual(expect.objectContaining({
-      event: { kind: "queue", entries: [{ id: queueId, text: "", attachments: 1 }] },
+      event: { kind: "queue", entries: [{ id: queueId, text: "", attachments: 1 }], receipt: { clientSendId, entryId: queueId } },
     }));
     // 자식은 첨부 지시 줄만 받는다 — Console이 지어낸 문장은 없다.
     await vi.waitFor(() => expect(harness.sends.at(-1)).toMatch(new RegExp(`^${LAUNCH_ATTACHMENT_INSTRUCTION_PREFIX}\\S+image\\.png$`)));
@@ -384,6 +392,7 @@ describe("agent chat mode routes", () => {
     expect(dispatch.event).toMatchObject({ kind: "dispatch", text: "", attachments: [{ id }] });
     expect(normalizeChatModeFrame(dispatch.raw, windowStart, Date.now(), { [queueId]: "receipt-1" }, id)).toEqual(CHAT_MODE_VECTORS.attachmentOnlyDispatch);
     expect(frames.map(({ raw }) => raw).join("\n")).not.toContain(hostPath);
+    expect(frames.filter(({ raw }) => raw.includes(clientSendId))).toHaveLength(1);
   });
 
   /**
@@ -847,10 +856,10 @@ ts: { createdAt, updatedAt: createdAt }};
     for (const cleanup of [...lifecycleCleanups].reverse()) await cleanup();
   });
 
-  async function dispatch(method: string, sessionId: string, action: string, body?: Record<string, unknown>, res?: http.ServerResponse): Promise<void> {
+  async function dispatch(method: string, sessionId: string, action: string, body?: Record<string, unknown>, res?: http.ServerResponse, headers?: http.IncomingHttpHeaders): Promise<void> {
     if (!route) throw new Error("Agent route was not registered");
     await route({
-      req: { method, url: `/api/v1/agent/sessions/${sessionId}/${action}`, ...(body ? { __body: body } : {}), on: () => {} } as unknown as TestRequest,
+      req: { method, headers, url: `/api/v1/agent/sessions/${sessionId}/${action}`, ...(body ? { __body: body } : {}), on: () => {} } as unknown as TestRequest,
       res: res ?? ({} as http.ServerResponse),
       pathname: `/api/v1/agent/sessions/${sessionId}/${action}`,
     });
@@ -890,7 +899,7 @@ ts: { createdAt, updatedAt: createdAt }};
       const body = responses.at(-1)?.body as { readonly sessions?: readonly Record<string, unknown>[] } | undefined;
       return body?.sessions ?? [];
     },
-    post: (sessionId: string, action: string, body?: Record<string, unknown>) => dispatch("POST", sessionId, action, body),
+    post: (sessionId: string, action: string, body?: Record<string, unknown>, headers?: http.IncomingHttpHeaders) => dispatch("POST", sessionId, action, body, undefined, headers),
     postAttachment: async (bytes: Buffer): Promise<void> => {
       if (!route) throw new Error("Agent route was not registered");
       const req = Object.assign(Readable.from([bytes]), { method: "POST", url: "/api/v1/agent/attachments" }) as unknown as http.IncomingMessage;

@@ -87,7 +87,7 @@ export interface CommodoreStore {
   readonly memory: CommodoreMemory;
   /** fleet-memory 정리 저장소 — 후보 선별·더티/재시도 상태·가역 보관·CAS·복구·로컬 기록의 단일 소유자. */
   readonly memoryConsolidation: CommodoreMemoryConsolidation;
-  transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput): CommodoreTranscriptEntry;
+  transcriptAppend(commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry;
   transcriptRead(commodoreId: string, options?: { readonly limit?: number; readonly before?: number }): CommodoreTranscriptPage;
   /** Clear 경계 뒤 미처리 사령관 연락 — 한 번 읽어 복원하며 화면 페이지 상한을 적용하지 않는다. */
   pendingReceived(commodoreId: string): readonly Extract<CommodoreTranscriptEntry, { kind: "received" }>[];
@@ -242,7 +242,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     return seq;
   };
 
-  const append = (commodoreId: string, input: CommodoreTranscriptInput): CommodoreTranscriptEntry => {
+  const append = (commodoreId: string, input: CommodoreTranscriptInput, clientSendId?: string): CommodoreTranscriptEntry => {
     const entry = { ...input, seq: seqOf(commodoreId) + 1, at: now() } as CommodoreTranscriptEntry;
     const parsed = commodoreTranscriptEntrySchema.safeParse(entry);
     if (!parsed.success) throw new CommodoreStoreError("invalid_request");
@@ -255,7 +255,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     if (last?.from === "commodore") lastResponses.set(commodoreId, last);
     const kept = compactIfLarge(file);
     if (kept) pruneImages(commodoreId, new Set(kept.flatMap((entry) => (entry.kind === "message" || entry.kind === "received") && entry.messageId ? [entry.messageId] : [])));
-    broadcast({ op: "transcript", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), entry: parsed.data });
+    broadcast({ op: "transcript", commodoreId, theaterIds: options.theaterIdsOf(commodoreId), entry: parsed.data, ...(clientSendId ? { clientSendId } : {}) });
     return parsed.data;
   };
 
@@ -406,7 +406,7 @@ export function createCommodoreStore(options: CommodoreStoreOptions): CommodoreS
     images,
     memory,
     memoryConsolidation,
-    transcriptAppend: (commodoreId, input) => append(commodoreId, input),
+    transcriptAppend: append,
     transcriptLast(commodoreId, from) {
       const cache = from === "commodore" ? lastResponses : lastMessages;
       const known = cache.get(commodoreId);

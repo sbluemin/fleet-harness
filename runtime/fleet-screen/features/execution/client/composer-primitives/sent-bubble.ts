@@ -1,8 +1,19 @@
 import { createContext, useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** 발신자가 실제로 접수한 행만 연결한다. 수신·기록 복원·다른 창의 같은 본문은 대상이 아니다. */
-type BeginSend = (capsule: HTMLElement | null) => (entryId: string) => void;
-export const SentBubbleContext = createContext<BeginSend>(() => () => {});
+type BeginSend = (capsule: HTMLElement | null) => { clientSendId?: string; finish: (entryId?: string) => void };
+const noMotion = { finish: () => {} };
+export const SentBubbleContext = createContext<BeginSend>(() => noMotion);
+
+// 실시간 통지가 HTTP 응답을 앞지를 수 있다. 한 요청에 한 번만, 보낸 화면에서만
+// 해당 행을 잠시 가린다. 저장·재생·중복 제거에는 서버의 기존 행 ID만 쓴다.
+const pendingEchoes = new Map<string, (entryId: string) => void>();
+export function noteSentBubbleEcho(clientSendId: string | undefined, entryId: string): void {
+  if (!clientSendId) return;
+  const accept = pendingEchoes.get(clientSendId);
+  pendingEchoes.delete(clientSendId);
+  accept?.(entryId);
+}
 
 interface SendSurface {
   readonly scope: string | null;
@@ -134,11 +145,15 @@ export function useSentBubble(surface: SendSurface) {
   const { logRef, scope } = surface;
   const current = useRef(surface);
   const active = useRef(false);
-  const generation = useRef(0);
+  const request = useRef<{ clientSendId?: string } | null>(null);
+  const forget = useCallback(() => {
+    if (request.current?.clientSendId) pendingEchoes.delete(request.current.clientSendId);
+    request.current = null;
+  }, []);
   const phase = useRef<{ waiting: boolean; restore: () => void } | null>(null);
-  const [departure, setDeparture] = useState<Departure | null>(null);
+  const [departure, setDeparture] = useState<(Departure & { ready: boolean }) | null>(null);
   const finish = useCallback((arrived: boolean) => {
-    if (!arrived) generation.current++;
+    if (!arrived) forget();
     if (!active.current) return;
     active.current = false;
     phase.current?.restore();
@@ -148,31 +163,48 @@ export function useSentBubble(surface: SendSurface) {
     if (!log) return;
     if (arrived) log.scrollTop = log.scrollHeight;
     current.current.onFinish(log, arrived);
-  }, [logRef]);
+  }, [forget, logRef]);
   const cancel = useCallback(() => finish(false), [finish]);
   const begin = useCallback<BeginSend>((capsule) => {
     const log = logRef.current;
-    if (!capsule || !log?.clientHeight || !capsule.isConnected) return () => {};
-    const ticket = ++generation.current;
+    if (!capsule || !log?.clientHeight || !capsule.isConnected) return noMotion;
+    forget();
+    const ticket = { clientSendId: globalThis.crypto?.randomUUID?.() };
+    request.current = ticket;
     const box = capsule.getBoundingClientRect();
     const field = capsule.querySelector<HTMLElement>("textarea, [contenteditable=true]");
     const inset = field ? field.getBoundingClientRect().left - box.left : 0;
     const style = getComputedStyle(capsule);
     const radius = parseFloat(style.borderTopLeftRadius);
     const background = style.backgroundColor;
-    return (entryId) => {
-      if (!entryId || generation.current !== ticket || log !== logRef.current || !log.clientHeight || !capsule.isConnected || log.closest("[inert]")) return;
-      generation.current++;
-      phase.current?.restore();
-      // 접수로 초안이 비워진 뒤 행이 늦게 오면, 한 프레임이라도 작아졌다 다시 커지지 않게 한다.
-      const previousMin = capsule.style.minHeight;
-      capsule.style.minHeight = `${box.height}px`;
-      phase.current = { waiting: true, restore: () => { capsule.style.minHeight = previousMin; } };
-      active.current = true;
-      current.current.onStart?.(log);
-      setDeparture({ entryId, capsule, box, inset, radius, background });
+    let echoed: string | undefined;
+    const claim = (entryId: string | undefined, ready: boolean) => {
+      if (request.current !== ticket) return;
+      if (ready) forget();
+      if (!entryId || log !== logRef.current || !log.clientHeight || !capsule.isConnected || log.closest("[inert]") || (echoed && entryId !== echoed)) {
+        if (echoed) cancel();
+        return;
+      }
+      if (!echoed) {
+        // 구형 서버가 상관키 없이 먼저 보여 준 행은 입력창으로 되돌리지 않는다.
+        if (ready) {
+          const row = current.current.findBubble(log, entryId)?.getBoundingClientRect();
+          if (row?.height && row.bottom > log.getBoundingClientRect().top && row.top < box.top) return;
+        }
+        phase.current?.restore();
+        // 초안이 비워져도 행이 올 때까지 출발 높이를 지킨다.
+        const previousMin = capsule.style.minHeight;
+        capsule.style.minHeight = `${box.height}px`;
+        phase.current = { waiting: true, restore: () => { capsule.style.minHeight = previousMin; } };
+        active.current = true;
+        current.current.onStart?.(log);
+      }
+      if (!ready) echoed = entryId;
+      setDeparture({ entryId, capsule, box, inset, radius, background, ready });
     };
-  }, [logRef]);
+    if (ticket.clientSendId) pendingEchoes.set(ticket.clientSendId, (id) => claim(id, false));
+    return { ...ticket, finish: (id) => claim(id, true) };
+  }, [cancel, forget, logRef]);
 
   useLayoutEffect(() => {
     const log = logRef.current;
@@ -188,13 +220,13 @@ export function useSentBubble(surface: SendSurface) {
       log?.removeEventListener("touchstart", cancel);
       log?.removeEventListener("pointerdown", cancel);
       log?.removeEventListener("keydown", key);
-      generation.current++;
+      forget();
       active.current = false;
       phase.current?.restore();
       phase.current = null;
       setDeparture(null);
     };
-  }, [cancel, logRef, scope]);
+  }, [cancel, forget, logRef, scope]);
   useLayoutEffect(() => {
     current.current = surface;
     const log = logRef.current;
@@ -202,6 +234,11 @@ export function useSentBubble(surface: SendSurface) {
     if (!departure.capsule.isConnected || !log.clientHeight || log.closest("[inert]")) { cancel(); return; }
     const target = surface.findBubble(log, departure.entryId);
     if (!target) return;
+    if (!departure.ready) {
+      const opacity = target.style.opacity;
+      target.style.opacity = "0";
+      return () => { target.style.opacity = opacity; };
+    }
     phase.current.restore();
     phase.current = { waiting: false, restore: animateSend(log, target, departure, current, finish) };
   });

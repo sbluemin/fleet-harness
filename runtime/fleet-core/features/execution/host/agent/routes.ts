@@ -4,6 +4,7 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { z } from "zod";
 
 import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeAgentMessageText, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
 import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
@@ -557,7 +558,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         ? { kind: "objectiveRecord" as const, objectiveId: input.rosterSpeaker.objectiveId, title: input.rosterSpeaker.title, roster: true as const }
         : chatOrigin(caller);
       const authored = origin?.kind === "plugin" && input.humanInput ? { ...origin, humanInput: input.humanInput } : origin;
-      await deliverMessage(objectiveId, input.text!, input.attachmentIds ?? [], reply, assertDeliveryCurrent, settled, authored, input.display !== undefined ? { display: input.display, ...(input.displayFormat ? { format: input.displayFormat } : {}) } : undefined);
+      await deliverMessage(objectiveId, input.text!, input.attachmentIds ?? [], reply, input.clientSendId, assertDeliveryCurrent, settled, authored, input.display !== undefined ? { display: input.display, ...(input.displayFormat ? { format: input.displayFormat } : {}) } : undefined);
       if (!response || response.status !== 200) throw new ConsoleControlError(response?.value?.error ?? "delivery_unavailable");
       return { objectiveId, delivery: "queued" };
     },
@@ -1033,10 +1034,11 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     }
     const attachmentIds = readAttachmentIds(body?.attachmentIds, res);
     if (attachmentIds === false) return true;
-    return deliverMessage(sessionId, text, attachmentIds, (status, value) => ctx.host.http.writeJson(res, status, value));
+    const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
+    return deliverMessage(sessionId, text, attachmentIds, (status, value) => ctx.host.http.writeJson(res, status, value), clientSendId);
   }
 
-  async function deliverMessage(sessionId: string, text: string, attachmentIds: readonly string[], reply: (status: number, value: unknown) => void, assertCurrent: () => void = () => {}, onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin, presentation?: { readonly display?: string; readonly format?: "markdown" | "text" }): Promise<boolean> {
+  async function deliverMessage(sessionId: string, text: string, attachmentIds: readonly string[], reply: (status: number, value: unknown) => void, clientSendId?: string, assertCurrent: () => void = () => {}, onSettled?: (outcome: "completed" | "succeeded" | "failed" | "interrupted" | "unknown") => void, by?: ChatOrigin, presentation?: { readonly display?: string; readonly format?: "markdown" | "text" }): Promise<boolean> {
     if (ctx.host.objectiveRecords.isTransitioning?.(sessionId)) { reply(409, { error: "objectiveRecord_busy" }); return true; }
     // 제어 바이트(C0/C1, 입력 공백 \t/\n/\r 제외)만 제거해 개행과 공백 의미를 그대로 보존한다.
     const sanitized = sanitizeAgentMessageText(text);
@@ -1115,7 +1117,7 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       const shown = splitDisplayQuotes(presentation?.display ?? text.trim());
       chat.send(
         prompt,
-        { ...receipt, display: shown.text, ...(presentation?.format ? { format: presentation.format } : {}), attachments: [...attachmentIds.map((id) => ({ id })), ...shown.attachments] },
+        { ...receipt, clientSendId, display: shown.text, ...(presentation?.format ? { format: presentation.format } : {}), attachments: [...attachmentIds.map((id) => ({ id })), ...shown.attachments] },
         onSettled,
         by,
       );

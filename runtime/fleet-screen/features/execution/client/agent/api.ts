@@ -74,10 +74,11 @@ export async function messageAgentSession(
   attachmentIds?: readonly string[],
   signal?: AbortSignal,
   targetStore?: ServerStore | null,
+  clientSendId?: string,
 ): Promise<string | undefined> {
   const response = await requestServer(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/message`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...(clientSendId ? { "x-fleet-client-send": clientSendId } : {}) },
     body: JSON.stringify({ text, ...(attachmentIds?.length ? { attachmentIds } : {}) }),
     signal,
   }, targetStore ?? getActiveServer());

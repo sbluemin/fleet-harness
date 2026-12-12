@@ -53,14 +53,14 @@ export function createTaskforceRoutes(
   store: TaskforceStore,
   hooks: TaskforceRouteHooks = {},
 ): readonly TaskforceRoute[] {
-  const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>) => Promise<unknown> | unknown): RouteHandler => async ({ req, res }) => {
+  const json = <S extends z.ZodTypeAny>(schema: S, run: (body: z.output<S>, req: http.IncomingMessage) => Promise<unknown> | unknown): RouteHandler => async ({ req, res }) => {
     if (req.method !== "POST") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
     const body = await ctx.host.http.readJsonBody<unknown>(req);
     const parsed = schema.safeParse(body ?? {});
     if (!parsed.success) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     try {
-      const value = await run(parsed.data);
+      const value = await run(parsed.data, req);
       ctx.host.http.writeJson(res, 200, value ?? { ok: true });
     } catch (error) { fail(res, error); }
     return true;
@@ -113,7 +113,8 @@ export function createTaskforceRoutes(
       const taskforce = read(taskforceId);
       return { taskforce, judging: judgingOf(taskforce), ...store.readLedger(taskforceId, { ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) }) };
     }) },
-    { name: TASKFORCE_ROUTE_NAMES.post, method: "POST", summary: "Post the person's utterance to a TaskForce.", handler: json(taskforcePostSchema, ({ taskforceId, text, mentions = [], replyTo, images = [] }) => {
+    { name: TASKFORCE_ROUTE_NAMES.post, method: "POST", summary: "Post the person's utterance to a TaskForce.", handler: json(taskforcePostSchema, ({ taskforceId, text, mentions = [], replyTo, images = [] }, req) => {
+      const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       read(taskforceId);
       for (const member of mentions) known(member);
       const decoded = images.map((image) => {
@@ -132,7 +133,7 @@ export function createTaskforceRoutes(
           speaker: { kind: "person" }, text, mentions,
           ...(replyTo !== undefined ? { replyTo } : {}),
           ...(saved.length ? { images: saved } : {}),
-        });
+        }, clientSendId);
         if (saved.length && entry.seq !== provisional) store.moveImages(taskforceId, provisional, entry.seq);
         return { taskforce: state, entry };
       } catch (error) {

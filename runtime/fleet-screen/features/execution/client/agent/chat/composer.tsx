@@ -369,10 +369,11 @@ export function AgentChatComposer({
     // 초안 저장소가 중복 발사·첨부 준비·성공/실패를 판정한다. 레이아웃 전환으로 이 입력창이
     // 내려가도 요청은 한 번만 끝나고, 돌아온 입력창이 같은 결말을 구독한다.
     if (attachments.some((attachment) => attachment.uploading)) return;
-    const accepted = beginSend(frameRef.current);
-    void draftState.send(text).then((receipt) => {
-      if (receipt && receipt.queueId) accepted(receipt.queueId);
-    });
+    const { clientSendId, finish } = beginSend(frameRef.current);
+    void draftState.send(text, clientSendId).then(
+      (receipt) => finish(receipt ? receipt.queueId : undefined),
+      () => finish(),
+    );
   }, [disabled, cliBlocked, draft, attachments, quotes, sending, catalog, clearArmed, runConsoleCommand, t, draftState, setDraft, beginSend]);
 
   /**

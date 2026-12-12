@@ -1039,7 +1039,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
   } as unknown as CommodoreRouteContext;
   let clock = 1_000;
   const store = createCommodoreStore({ dirOf: (theaterId) => (theaterId === "t1" ? objectivesDir : null), emit: (event) => events.push(event), now: now ?? (() => clock++), ...(maxRetainedImageBytes !== undefined ? { maxRetainedImageBytes } : {}) });
-  const route = async (name: string, body: Record<string, unknown>, hooks: CommodoreRouteHooks = {}, method?: string) => {
+  const route = async (name: string, body: Record<string, unknown>, hooks: CommodoreRouteHooks = {}, method?: string, headers?: Record<string, string>) => {
     routeBody = body;
     routeResult = { status: 0, value: null };
     const target = createCommodoreRoutes(ctx, store, { theaterIds: () => ["t1"], models: createModelRosterHost({}), ...hooks }).find((entry) => entry.name === name)!;
@@ -1048,7 +1048,7 @@ function harness(now?: () => number, maxRetainedImageBytes?: number) {
       writeHead: (status: number, headers: unknown) => { routeResult = { status, value: { headers } }; },
       end: (bytes: Uint8Array) => { routeResult.value = { ...(routeResult.value as object), bytes }; },
     };
-    await target.handler({ req: { method: method ?? target.method, url: `/${name}?${query}` } as never, res: res as never, pathname: name });
+    await target.handler({ req: { method: method ?? target.method, url: `/${name}?${query}`, headers } as never, res: res as never, pathname: name });
     return routeResult as { status: number; value: Record<string, unknown> & { state?: Record<string, unknown>; error?: string } };
   };
   return { ctx, store, events, route, objectivesDir, experiments: () => experiments, setExperiments: (next: Partial<typeof experiments>) => { experiments = resolveExperimentSettings({ ...experiments, ...next }); }, setAuthorized: (next: boolean) => { authorized = next; } };
@@ -1243,7 +1243,9 @@ describe("commodore theater state", () => {
     expect((await h.route("commodore/message", { commodoreId: "t1", text: `pasted ${MARK} note` }, hooks)).value.entry).toEqual(expect.objectContaining({ seq: 4, text: "pasted  note" }));
     expect(h.store.transcriptRead("t1").entries.at(-1)).not.toHaveProperty("references");
     const text = `Compare ${MARK} with ${MARK}${MARK}; prefer small objectives.`;
-    const sent = await h.route("commodore/message", { commodoreId: "t1", objectiveId: "o1", text, references: ["o2", "o3", "o4"] }, hooks);
+    const clientSendId = randomUUID();
+    const sent = await h.route("commodore/message", { commodoreId: "t1", objectiveId: "o1", text, references: ["o2", "o3", "o4"] }, hooks, "POST", { "x-fleet-client-send": clientSendId });
+    expect(h.events.findLast((event) => event.op === "transcript")).toMatchObject({ clientSendId, entry: sent.value.entry });
     const references = [{ id: "o2", title: "Scope o2" }, { id: "o3", title: "Scope o3" }, { id: "o4", title: "Scope o4" }];
     expect(sent.value.entry).toMatchObject({ seq: 5, kind: "message", text, objective: { id: "o1", title: "Small scope" }, references });
     expect(createCommodoreStore({ dirOf: () => h.objectivesDir, emit: () => undefined }).transcriptRead("t1").entries.at(-1)).toMatchObject({ objective: { id: "o1", title: "Small scope" }, references });
@@ -1252,6 +1254,7 @@ describe("commodore theater state", () => {
 
     const page = (await h.route("commodore/transcript", { commodoreId: "t1", limit: 2 })).value as { entries: { seq: number; kind: string }[]; hasMore: boolean };
     expect(page.entries.map((entry) => entry.seq)).toEqual([4, 5]);
+    expect(page.entries.at(-1)).not.toHaveProperty("clientSendId");
     expect(page.hasMore).toBe(true);
     const older = (await h.route("commodore/transcript", { commodoreId: "t1", limit: 3, before: 4 })).value as { entries: { seq: number }[]; hasMore: boolean };
     expect(older.entries.map((entry) => entry.seq)).toEqual([1, 2, 3]);

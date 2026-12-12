@@ -367,7 +367,7 @@ export type AgentChatStreamEvent =
    * 서버와 화면이 각자 말하게 되고, 그 둘이 어긋나는 순간 사용자는 취소되지 않은 지시를 취소된
    * 것으로 읽는다.
    */
-  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[] }
+  | { readonly kind: "queue"; readonly entries: readonly AgentChatQueueEntry[]; readonly receipt?: { readonly clientSendId: string; readonly entryId: string } }
   /**
    * 채팅 중 모델·강도를 바꿔 자식에 적용했다. 원장의 기록 줄이 되며, `effort`는 런치 어휘다
    * (`null`은 모델 기본).
