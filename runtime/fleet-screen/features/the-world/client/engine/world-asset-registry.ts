@@ -775,7 +775,8 @@ function applyRoofTileShader(mat: MeshStandardMaterial, weather: GlbWeatherUnifo
           float rowCoord = vWorldPosDetail.y * 4.6;
           float column = dot(vWorldPosDetail.xz, tangent) * 3.35;
           // 시점이 멀어지면 줄눈을 평균색으로 수렴시켜 첨탑의 깜박임을 줄인다.
-          float footprint = max(fwidth(rowCoord), fwidth(column));
+          // 원뿔·돔에서는 보간된 접선 자체의 변화가 아니라 표면 한 픽셀의 너비만 센다.
+          float footprint = max(fwidth(rowCoord), dot(fwidth(vWorldPosDetail.xz), abs(tangent)) * 3.35);
           float detail = 1.0 - smoothstep(0.14, 0.52, footprint);
           float rowIdx = floor(rowCoord);
           float colCoord = column + mod(rowIdx, 2.0) * 0.5;

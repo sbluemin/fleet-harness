@@ -1190,8 +1190,8 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
   const clothFlex: number[] = [];
   const indices: number[] = [];
 
-  const minX = -1.36;
-  const maxX = 1.36;
+  // x = ±0.38, ±1.15의 네 서까래 바로 위에 봉제선을 둔다. 양 끝은 짧은 돌출부다.
+  const ribs = [-1.36, -1.15, -0.9, -0.64, -0.38, -0.19, 0, 0.19, 0.38, 0.64, 0.9, 1.15, 1.36];
   const minZ = -1.14;
   const maxZ = 1.14;
   // district-tier1-b 전체 메시가 바닥판 제거 보정으로 -0.055 하강한 기둥 높이에 정확히 밀착
@@ -1201,7 +1201,7 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
   const slopeY = (tz: number): number => backY + tz * (frontY - backY);
 
   // 1. 천막 지붕 본체 (12 × 5 = 120 tris): 서까래 사이 미세한 처짐 + 앞뒤 완만한 천 곡선
-  const segX = 12;
+  const segX = ribs.length - 1;
   const segZ = 5;
   const roofBase = 0;
   for (let iz = 0; iz <= segZ; iz += 1) {
@@ -1209,19 +1209,15 @@ export function buildMarketAwningGeometry(invNodeMatrix: Matrix4): BufferGeometr
     const z = minZ + tz * (maxZ - minZ);
     const beamWeight = Math.sin(tz * Math.PI); // 앞뒤 보(tz=0,1)에서는 0, 중앙에서 1
     for (let ix = 0; ix <= segX; ix += 1) {
-      const tx = ix / segX;
-      const x = minX + tx * (maxX - minX);
-      const sideWeight = Math.sin(tx * Math.PI);
-      // 6개 스트라이프 베이 사이 부드러운 천 늘어짐
-      const ribWave = Math.sin(tx * Math.PI * 6.0);
-      const ribSag = -0.046 * ribWave * ribWave * (0.35 + 0.65 * beamWeight);
-      const catenarySag = -0.069 * beamWeight * (0.45 + 0.55 * sideWeight);
-      const y = slopeY(tz) + ribSag + catenarySag;
-
+      const x = ribs[ix]!;
+      const tx = (x + 1.36) / 2.72;
+      // 지지선에서는 고정하고, 지지선 사이만 처지게 해 바람이 불어도 들보가 천을 뚫지 않는다.
+      const bay = Math.abs(x) < 0.38 ? (x + 0.38) / 0.76 : (Math.abs(x) - 0.38) / 0.77;
+      const slack = Math.sin(Math.PI * Math.min(1, bay));
+      const y = slopeY(tz) + 0.028 - slack * (0.012 + 0.064 * beamWeight);
       positions.push(x, y, z);
       uvs.push(tx, tz * 0.84);
-      // 처마와 UV가 갈라지는 봉제선은 고정하고 안쪽 천과 끝자락만 흔든다.
-      clothFlex.push(0.52 * beamWeight * sideWeight);
+      clothFlex.push(0.48 * beamWeight * slack);
     }
   }
   const strideX = segX + 1;
