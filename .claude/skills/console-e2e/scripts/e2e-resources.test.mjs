@@ -61,14 +61,8 @@ const args = (run, ...rest) => [...rest, '--objective', run.objective, '--receip
 const resource = (result, index = 0) => result.document.results[index].resources[0];
 const reclaimApply = (run, ...extra) => cli(args(run, 'reclaim', '--apply', '--evidence', evidenceFile, ...extra));
 const stateDigest = (run) => resource(cli(args(run, 'list'))).inventory.stateDigest;
-/** Review-and-accept in one step: the digest of exactly what a `list` just showed. */
-const reclaimAll = (run) => {
-  const digest = stateDigest(run);
-  return reclaimApply(run, ...(digest ? ['--accept-state', digest, '--accept-ref', 'test:separate-authority'] : []));
-};
-
 function populate(runDir) {
-  for (const dir of ['home', 'tmp', 'root', 'console', 'claude', 'pathbin']) mkdirSync(path.join(runDir, dir), { recursive: true });
+  for (const dir of ['home', 'tmp', 'root', 'console', 'desktop', 'claude', 'claude-tmp', 'pathbin']) mkdirSync(path.join(runDir, dir), { recursive: true });
   writeFileSync(path.join(runDir, 'home', '.zsh_history'), ': 1;ls\n');
   writeFileSync(path.join(runDir, 'console', 'state.json'), '{}');
   writeFileSync(path.join(runDir, 'serve.log'), 'log\n');
@@ -199,8 +193,7 @@ describe('wrapper --fresh with a freshly initialised run directory', () => {
     }
     const listed = cli(args(run, 'list'), fleetOnlyEnv);
     assert.equal(listed.status, 1, listed.stdout + listed.stderr);
-    const digest = resource(listed).inventory.stateDigest;
-    const reclaimed = cli(args(run, 'reclaim', '--apply', '--evidence', evidenceFile, '--accept-state', digest, '--accept-ref', 'test-fixture'), fleetOnlyEnv);
+    const reclaimed = cli(args(run, 'reclaim', '--apply', '--evidence', evidenceFile), fleetOnlyEnv);
     assert.equal(reclaimed.status, 0, reclaimed.stdout + reclaimed.stderr);
   });
 
@@ -231,8 +224,10 @@ describe('list, check, and a reclaim plan are read-only', () => {
       const result = cli(args(run, ...command));
       assert.equal(result.status, 1, command.join(' '));
       assert.equal(resource(result).status, 'blocked');
-      assert.equal(resource(result).reason, 'unattributed_state');
-      assert.equal(resource(result).reclaimable, 'partial');
+      assert.equal(resource(result).reason, 'reclaim_pending');
+      assert.equal(resource(result).reclaimable, true);
+      assert.equal(resource(result).plan.stateNeedsDisposition, false);
+      assert.ok(resource(result).plan.remove.includes('console'));
       assert.equal(result.document.complete, false);
     }
     assert.deepEqual(readdirSync(run.runDir).sort(), before);
@@ -261,6 +256,7 @@ describe('reclaim --apply', () => {
     const run = newRun();
     populate(run.runDir);
     assert.equal(cli(args(run, 'reclaim', '--apply')).status, 2);
+    assert.equal(cli(args(run, 'reclaim', '--apply', '--evidence', run.receipt)).status, 2);
     const inside = path.join(run.runDir, 'evidence.txt');
     writeFileSync(inside, 'inside');
     assert.equal(cli(args(run, 'reclaim', '--apply', '--evidence', inside)).status, 2);
@@ -268,12 +264,18 @@ describe('reclaim --apply', () => {
     symlinkSync(evidenceFile, link);
     assert.equal(cli(args(run, 'reclaim', '--apply', '--evidence', link)).status, 2);
     assert.equal(existsSync(path.join(run.runDir, 'console')), true, 'a refused call changed nothing');
-    rmSync(inside);
-    const done = reclaimAll(run);
+    const disguised = path.join(run.runDir, '..proof');
+    writeFileSync(disguised, 'inside');
+    assert.equal(cli(args(run, 'reclaim', '--apply', '--evidence', disguised)).status, 2);
+    const done = reclaimApply(run);
     assert.equal(done.status, 0, done.stdout);
     assert.equal(resource(done).status, 'reclaimed');
     assert.equal(done.document.complete, true);
     assert.equal(resource(done).evidence.sha256.length, 64);
+    const { closed } = JSON.parse(readFileSync(run.receipt, 'utf8'));
+    assert.equal(closed.evidence.sha256, resource(done).evidence.sha256);
+    assert.equal(closed.acceptRef, undefined);
+    assert.equal(cli(args(run, 'check')).status, 0);
     assert.equal(existsSync(run.runDir), false);
   });
 
@@ -354,8 +356,8 @@ describe('live, unknown, and replaced runs are not deleted', () => {
     assert.equal(resource(cli(args(run, 'check'))).reason, 'update_active');
     rmSync(path.join(run.runDir, 'console', 'update-progress.json'));
     writeLock(run.runDir, deadPid());
-    assert.equal(resource(cli(args(run, 'check'))).reason, 'unattributed_state');
-    assert.equal(resource(reclaimAll(run)).status, 'reclaimed');
+    assert.equal(resource(cli(args(run, 'check'))).reason, 'reclaim_pending');
+    assert.equal(resource(reclaimApply(run)).status, 'reclaimed');
   });
 
   test('a replaced directory or symlink at the recorded path is reported and left untouched', () => {
@@ -389,11 +391,13 @@ describe('live, unknown, and replaced runs are not deleted', () => {
     assert.equal(existsSync(path.join(run.runDir, 'console')), true);
   });
 
-  test('another session\'s owner record blocks', () => {
+  test('another session\'s or a missing owner record blocks', () => {
     const run = newRun();
     writeFileSync(path.join(run.runDir, 'owner'), `${'0'.repeat(16)}\n`);
     assert.equal(resource(reclaimApply(run)).reason, 'owner_mismatch');
     assert.equal(existsSync(path.join(run.runDir, 'owner')), true);
+    rmSync(path.join(run.runDir, 'owner'));
+    assert.equal(resource(reclaimApply(run)).reason, 'owner_mismatch');
   });
 
   test('a canonical-slot record blocks', () => {
@@ -404,33 +408,39 @@ describe('live, unknown, and replaced runs are not deleted', () => {
   });
 });
 
-describe('unrecognised data, nested user artifacts, and partial failure', () => {
-  test('a default reclaim removes only attributable files and keeps all state, including nested user artifacts', () => {
+describe('whole-run reclamation and partial failure', () => {
+  test('default apply removes all registered run contents, including handoff and unfamiliar names, without following links', () => {
     const run = newRun();
     populate(run.runDir);
-    mkdirSync(path.join(run.runDir, 'console', 'exports', 'deep'), { recursive: true });
-    writeFileSync(path.join(run.runDir, 'console', 'exports', 'deep', 'report.md'), 'a person produced this during the handoff');
-    mkdirSync(path.join(run.runDir, 'home', '.cache', 'mine'), { recursive: true });
-    writeFileSync(path.join(run.runDir, 'home', '.cache', 'mine', 'notes.txt'), 'and this');
-    writeFileSync(path.join(run.runDir, 'tmp', 'scratch.txt'), 'and this one');
-    const result = reclaimApply(run);
-    assert.equal(result.status, 1);
-    assert.equal(resource(result).reason, 'unattributed_state');
-    assert.equal(readFileSync(path.join(run.runDir, 'console', 'exports', 'deep', 'report.md'), 'utf8'), 'a person produced this during the handoff');
-    assert.equal(readFileSync(path.join(run.runDir, 'home', '.cache', 'mine', 'notes.txt'), 'utf8'), 'and this');
-    assert.equal(readFileSync(path.join(run.runDir, 'tmp', 'scratch.txt'), 'utf8'), 'and this one');
-    assert.equal(existsSync(path.join(run.runDir, 'serve.log')), false, 'an attributable log was removed');
-    assert.equal(existsSync(path.join(run.runDir, 'pathbin', 'call-abc')), false, 'the wrapper\'s per-call links were removed');
-    assert.equal(existsSync(path.join(run.runDir, '.e2e-run.json')), true, 'the run stays identifiable');
-    assert.equal(existsSync(path.join(run.runDir, '.e2e-reclaiming')), false, 'the claim is released');
-    assert.ok(resource(result).remaining.some((entry) => entry.endsWith(`${path.sep}console`)));
-    // The evidence file alone, a wrong digest, and a digest of different content all leave it untouched.
-    for (const extra of [[], ['--accept-state', 'a'.repeat(64), '--accept-ref', 'r']]) {
-      const again = reclaimApply(run, ...extra);
-      assert.equal(again.status, 1);
-      assert.equal(existsSync(path.join(run.runDir, 'console', 'exports', 'deep', 'report.md')), true);
+    for (const file of ['console/exports/deep/report.md', 'home/report.md', 'tmp/tsx-501/extra', 'pathbin/call-abc/extra.sh', 'notes.txt', 'bin/helper']) {
+      const target = path.join(run.runDir, file);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, 'disposable run data');
     }
-    assert.equal(resource(reclaimApply(run, '--accept-state', 'a'.repeat(64), '--accept-ref', 'r')).reason, 'state_changed');
+    symlinkSync(receipts, path.join(run.runDir, 'output-link'));
+    symlinkSync(receipts, path.join(run.runDir, 'home', 'link'));
+    const result = reclaimApply(run);
+    assert.equal(result.status, 0, result.stdout);
+    assert.equal(resource(result).status, 'reclaimed');
+    assert.equal(existsSync(run.runDir), false);
+    assert.equal(readFileSync(evidenceFile, 'utf8'), 'cleanup evidence\n');
+  });
+
+  test('a replaced state directory or special file blocks disposal of the entire run', () => {
+    const run = newRun();
+    populate(run.runDir);
+    const desktop = path.join(run.runDir, 'desktop');
+    rmSync(desktop, { recursive: true });
+    symlinkSync(receipts, desktop);
+    assert.equal(reclaimApply(run).status, 1);
+    assert.equal(lstatSync(desktop).isSymbolicLink(), true);
+    rmSync(desktop);
+    const fifo = path.join(run.runDir, 'unknown');
+    assert.equal(spawnSync('mkfifo', [fifo]).status, 0);
+    assert.equal(resource(reclaimApply(run)).reason, 'unsafe_entry');
+    assert.equal(lstatSync(fifo).isFIFO(), true);
+    assert.equal(existsSync(path.join(run.runDir, 'serve.log')), true);
+    assert.equal(existsSync(path.join(run.runDir, 'console', 'state.json')), true);
   });
 
   test('an accepted digest is pinned to what was reviewed: a file added afterwards stops removal', () => {
@@ -443,54 +453,7 @@ describe('unrecognised data, nested user artifacts, and partial failure', () => 
     assert.equal(resource(result).reason, 'state_changed');
     assert.equal(readFileSync(path.join(run.runDir, 'console', 'added-after-review.md'), 'utf8'), 'new work');
     assert.equal(existsSync(path.join(run.runDir, 'home', '.zsh_history')), true);
-    // Reviewing again and accepting the new listing is the only way through.
-    assert.equal(resource(reclaimAll(run)).status, 'reclaimed');
-  });
-
-  test('a tsx or call directory holding anything but sockets or links is state, not attributable', () => {
-    const run = newRun();
-    populate(run.runDir);
-    writeFileSync(path.join(run.runDir, 'tmp', 'tsx-501', 'keep.txt'), 'x');
-    writeFileSync(path.join(run.runDir, 'pathbin', 'call-abc', 'extra.sh'), 'x');
-    const result = reclaimApply(run);
-    assert.equal(readFileSync(path.join(run.runDir, 'tmp', 'tsx-501', 'keep.txt'), 'utf8'), 'x');
-    assert.equal(readFileSync(path.join(run.runDir, 'pathbin', 'call-abc', 'extra.sh'), 'utf8'), 'x');
-    assert.equal(resource(result).reason, 'unattributed_state');
-  });
-
-  test('names this tool does not recognise are never removed, even with evidence and an accepted digest', () => {
-    const run = newRun();
-    populate(run.runDir);
-    writeFileSync(path.join(run.runDir, 'my-notes.txt'), 'a person wrote this');
-    writeFileSync(path.join(run.runDir, 'home', 'report.md'), 'a person wrote this too');
-    const result = reclaimAll(run);
-    assert.equal(result.status, 1);
-    assert.equal(resource(result).reason, 'unrecognized_content');
-    assert.deepEqual(resource(result).remaining.sort(), [path.join(run.runDir, 'home', 'report.md'), path.join(run.runDir, 'my-notes.txt')].sort());
-    assert.equal(readFileSync(path.join(run.runDir, 'my-notes.txt'), 'utf8'), 'a person wrote this');
-    assert.equal(existsSync(path.join(run.runDir, 'console')), true, 'with something unrecognised, state is not removed either');
-    assert.equal(reclaimAll(run).status, 1);
-    rmSync(path.join(run.runDir, 'my-notes.txt'));
-    rmSync(path.join(run.runDir, 'home', 'report.md'));
-    const done = reclaimAll(run);
-    assert.equal(resource(done).status, 'reclaimed');
-    assert.equal(existsSync(run.runDir), false);
-  });
-
-  test('a symlink in a known place is never followed; one at a recognised name is removed as a link only after review', () => {
-    const run = newRun();
-    populate(run.runDir);
-    const outside = path.join(base, 'outside');
-    mkdirSync(outside);
-    writeFileSync(path.join(outside, 'precious'), 'x');
-    symlinkSync(outside, path.join(run.runDir, 'tmp', 'link'));
-    symlinkSync(outside, path.join(run.runDir, 'claude-link'));
-    const result = reclaimAll(run);
-    assert.equal(resource(result).reason, 'unrecognized_content');
-    assert.equal(existsSync(path.join(run.runDir, 'claude-link')), true);
-    rmSync(path.join(run.runDir, 'claude-link'));
-    assert.equal(resource(reclaimAll(run)).status, 'reclaimed');
-    assert.equal(readFileSync(path.join(outside, 'precious'), 'utf8'), 'x');
+    assert.equal(resource(reclaimApply(run, '--accept-state', stateDigest(run), '--accept-ref', 'r')).status, 'reclaimed');
   });
 
   test('a partial failure shows in the remaining list and a repeat of the same call finishes it', () => {
@@ -500,7 +463,7 @@ describe('unrecognised data, nested user artifacts, and partial failure', () => 
     mkdirSync(locked);
     writeFileSync(path.join(locked, 'f'), 'x');
     chmodSync(locked, 0o500);
-    const first = reclaimAll(run);
+    const first = reclaimApply(run);
     assert.equal(first.status, 1);
     assert.equal(resource(first).status, 'blocked');
     assert.ok(resource(first).actions.failed.length > 0, JSON.stringify(resource(first)));
@@ -508,7 +471,7 @@ describe('unrecognised data, nested user artifacts, and partial failure', () => 
     assert.equal(existsSync(path.join(run.runDir, '.e2e-run.json')), true, 'marker kept so the retry can prove identity');
     assert.equal(cli(args(run, 'check')).status, 1);
     chmodSync(locked, 0o700);
-    const second = reclaimAll(run);
+    const second = reclaimApply(run);
     assert.equal(second.status, 0, second.stdout);
     assert.equal(resource(second).status, 'reclaimed');
     assert.equal(reclaimApply(run).status, 0);
@@ -533,7 +496,7 @@ describe('unrecognised data, nested user artifacts, and partial failure', () => 
   });
 });
 
-describe('accepting state is a narrow, per-run, reviewed act', () => {
+describe('optional state pinning is per-run', () => {
   test('--accept-state needs --accept-ref, exactly one receipt, and a plan never suggests a digest', () => {
     const a = newRun();
     const b = newRun();
@@ -560,11 +523,11 @@ describe('accepting state is a narrow, per-run, reviewed act', () => {
   test('the accepted ref is recorded with the closed receipt', () => {
     const run = newRun();
     populate(run.runDir);
-    assert.equal(resource(reclaimAll(run)).status, 'reclaimed');
-    assert.equal(JSON.parse(readFileSync(run.receipt, 'utf8')).closed.acceptRef, 'test:separate-authority');
+    assert.equal(resource(reclaimApply(run, '--accept-state', stateDigest(run), '--accept-ref', 'review')).status, 'reclaimed');
+    assert.equal(JSON.parse(readFileSync(run.receipt, 'utf8')).closed.acceptRef, 'review');
   });
 
-  test('a truncated listing can never be accepted as a whole', () => {
+  test('a display limit blocks an explicit pin, not default reclamation after a complete scan', () => {
     const run = newRun();
     populate(run.runDir);
     mkdirSync(path.join(run.runDir, 'root', 'many'));
@@ -572,11 +535,12 @@ describe('accepting state is a narrow, per-run, reviewed act', () => {
     const list = resource(cli(args(run, 'list')));
     assert.equal(list.inventory.listingComplete, false);
     assert.ok(list.inventory.state.some((entry) => entry.listingTruncated > 0));
-    const result = reclaimAll(run);
+    const result = reclaimApply(run, '--accept-state', list.inventory.stateDigest, '--accept-ref', 'review');
     assert.equal(result.status, 1);
     assert.equal(resource(result).reason, 'listing_truncated');
     assert.equal(existsSync(path.join(run.runDir, 'root', 'many', 'f0')), true);
-    assert.equal(existsSync(path.join(run.runDir, 'console', 'state.json')), true);
+    assert.equal(resource(reclaimApply(run)).status, 'reclaimed');
+    assert.equal(existsSync(run.runDir), false);
   });
 
   test('an edit that keeps the size, a rename, and a mode change after review all stop the removal', () => {
@@ -640,7 +604,7 @@ describe('mutual exclusion between reclaim and a starting run', () => {
     const sleeper = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
     try {
       writeFileSync(path.join(run.runDir, `.e2e-active.${sleeper.pid}`), `${sleeper.pid}\n`);
-      const blocked = reclaimAll(run);
+      const blocked = reclaimApply(run);
       assert.equal(resource(blocked).reason, 'wrapper_active');
       assert.equal(existsSync(path.join(run.runDir, 'home')), true);
       assert.equal(existsSync(path.join(run.runDir, '.e2e-reclaiming')), false);
@@ -663,36 +627,16 @@ describe('mutual exclusion between reclaim and a starting run', () => {
   });
 });
 
-describe('preserve', () => {
-  test('needs a request, keeper, and release; protects the whole run; reports remaining paths; can be cleared', () => {
-    const run = newRun();
-    populate(run.runDir);
-    assert.equal(cli(args(run, 'preserve', '--request-ref', 'ask:1', '--keeper', 'commander')).status, 2);
-    const kept = cli(args(run, 'preserve', '--request-ref', 'ask:1', '--keeper', 'the person', '--release', 'when they say so'));
-    assert.equal(kept.status, 0, kept.stdout);
-    assert.equal(resource(kept).status, 'preserved');
-    assert.equal(kept.document.preserved[0].requestRef, 'ask:1');
-    assert.ok(kept.document.preserved[0].remaining.includes(run.runDir));
-    const refused = reclaimApply(run);
-    assert.equal(refused.status, 0);
-    assert.equal(resource(refused).status, 'preserved');
-    assert.equal(existsSync(path.join(run.runDir, 'console', 'state.json')), true);
-    assert.equal(cli(args(run, 'check')).document.complete, true);
-    assert.equal(cli(args(run, 'preserve', '--clear', '--request-ref', 'ask:2')).status, 1, 'cleared: the run is a residual again');
-    assert.equal(resource(reclaimAll(run)).status, 'reclaimed');
-  });
-
-  test('refuses to preserve a replaced path and a run that no longer exists', () => {
-    const run = newRun();
-    renameSync(run.runDir, `${run.runDir}-m`);
-    mkdirSync(run.runDir);
-    const replaced = cli(args(run, 'preserve', '--request-ref', 'r', '--keeper', 'k', '--release', 'x'));
-    assert.equal(replaced.status, 2);
-    assert.equal(JSON.parse(readFileSync(run.receipt, 'utf8')).preserved, undefined);
-    const gone = newRun();
-    assert.equal(resource(reclaimApply(gone)).status, 'reclaimed');
-    assert.equal(cli(args(gone, 'preserve', '--request-ref', 'r', '--keeper', 'k', '--release', 'x')).status, 2);
-  });
+test('retired preservation requests cannot exempt a registered run or count as completion', () => {
+  const run = newRun();
+  populate(run.runDir);
+  assert.equal(cli(args(run, 'preserve', '--request-ref', 'old', '--keeper', 'tester', '--release', 'later')).status, 2);
+  const receipt = JSON.parse(readFileSync(run.receipt, 'utf8'));
+  receipt.preserved = { requestRef: 'old', keeper: 'tester', release: 'later', at: new Date().toISOString() };
+  writeFileSync(run.receipt, JSON.stringify(receipt));
+  assert.equal(cli(args(run, 'check')).document.complete, false);
+  assert.equal(resource(reclaimApply(run)).status, 'reclaimed');
+  assert.equal(existsSync(run.runDir), false);
 });
 
 describe('receipt handling', () => {

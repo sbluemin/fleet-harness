@@ -5,7 +5,7 @@ description: Prepare and seed an isolated Fleet Console and open it in this Obje
 
 # Console Handoff
 
-Deliver a Console a person can immediately exercise: this Objective's Fleet Browser already showing the requested state, not an empty server. Unlike `console-e2e`, **keep the handed-over instance and its Fleet Browser tab running for the handoff**; the Objective's Commander reclaims them before it completes unless the person asked to preserve them ([Run lifetime](../console-e2e/references/setup.md#run-lifetime-and-reclamation)).
+Deliver a Console a person can immediately exercise: this Objective's Fleet Browser already showing the requested state, not an empty server. Unlike `console-e2e`, **keep the handed-over instance and its Fleet Browser tab running for the handoff**; the Objective's Commander reclaims them before the Objective completes ([Run lifetime](../console-e2e/references/setup.md#run-lifetime-and-reclamation)).
 
 ## Inputs
 
@@ -27,5 +27,5 @@ Resolve values from the request and task context. Live turns spend real quota; c
 
 - Never stop/restart the user's Console or an unknown runtime.
 - Open the seeded URL in this Objective's Fleet Browser. Do not drive that instance as `console-e2e` or open it with agent-browser. Use the OS opener only when Fleet Browser is unavailable.
-- Keep the instance and its handoff tab running while the person is trying it; do not close the handoff tab or the user's other tabs. Unless the person asked to preserve the instance, after its last use the recorded session stops it through the existing route, and the Objective's Commander reclaims its confirmed consumables and records any remaining state before that Objective completes, under [Run lifetime](../console-e2e/references/setup.md#run-lifetime-and-reclamation). If no session can stop it, report completion as blocked. If a requested rebuild requires restart, re-read the lock, open the new URL in Fleet Browser, and send it.
-- Finish once seed state, PID, URL, the recorded stop session, and the Fleet Browser open (or the documented fallback) are verified and the handoff is delivered. Handoff is not proof that usability verification passed. Delivery does not end the instance's lifetime: report its owning objective, recorded stop session, and reclaim or preservation path to the Commander.
+- Keep the instance and its handoff tab running while the person is trying it; do not close the handoff tab or the user's other tabs. After its last use the recorded session stops it through the existing route, and the Objective's Commander reclaims the entire run directory and confirms its absence before that Objective completes, under [Run lifetime](../console-e2e/references/setup.md#run-lifetime-and-reclamation). If no session can stop it, report completion as blocked. If a requested rebuild requires restart, re-read the lock, open the new URL in Fleet Browser, and send it.
+- Finish once seed state, PID, URL, the recorded stop session, and the Fleet Browser open (or the documented fallback) are verified and the handoff is delivered. Handoff is not proof that usability verification passed. Delivery does not end the instance's lifetime: report its owning objective, recorded stop session, and run and receipt paths to the Commander.

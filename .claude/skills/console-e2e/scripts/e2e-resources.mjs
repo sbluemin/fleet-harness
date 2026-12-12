@@ -6,11 +6,10 @@
  *   list     --objective <id> --receipt <abs> [--receipt <abs>]...
  *   check    --objective <id> --receipt <abs> [--receipt <abs>]...
  *   reclaim  --objective <id> --receipt <abs> [--receipt <abs>]... [--apply --evidence <abs-file> [--accept-state <digest> --accept-ref <ref>]]
- *   preserve --objective <id> --receipt <abs> --request-ref <ref> --keeper <who> --release <condition> [--clear]
  *
- * Every command prints one JSON document (`--json` is accepted and changes nothing) and exits 0 when this objective's
- * responsibility is complete or only validly preserved, 1 while any of it remains, and 2 for a call, receipt, or
- * authority error. `reclaim` plans by default; only `--apply --evidence <file>` changes anything, and `list`, `check`,
+ * Every command prints one JSON document (`--json` is accepted and changes nothing). Exit 0 means `init` created
+ * the run or all named runs are gone, 1 means a run remains, and 2 means a call, receipt, or authority error.
+ * `reclaim` plans by default; only `--apply --evidence <file>` changes anything, and `list`, `check`,
  * and a plan never write.
  *
  * Authority is the conjunction of independent checks, never one of them:
@@ -21,24 +20,17 @@
  *   3. Nothing is running: no live, unreadable, in-publication, or update-owned Console lock, and no active wrapper-run
  *      command (`<run-dir>/.e2e-active.<pid>`). A reclaim first takes `<run-dir>/.e2e-reclaiming`, which the wrapper
  *      refuses to start under; each removal re-checks the directory, the claim, the lock, and the active records.
- *   4. What is removed is attributable. Documented log files, the wrapper's per-call PATH links, tsx sockets, and the init
- *      and claim records are removed by default. Everything the Console, an agent, or a person may have written (`console`,
- *      `root`, `claude`, the owned HOME's entries, the rest of `tmp`, fixtures) is state: it is listed with a content-free
- *      digest of its exact entries, kept by default, and removed only for a caller that already holds separate authority over
- *      exactly that state: `--accept-state <digest of a fresh list> --accept-ref <that authority>`, one receipt per call.
- *      The digest identifies the listed entries (path, type, inode, size, mode, nanosecond mtime and ctime, bound to the run);
- *      it is not a content hash, an approval, or evidence. It is printed only by `list`, never suggested by a plan, and a
- *      listing too long to show in full cannot be accepted. It is re-verified immediately before each tree is removed, so a
- *      change since the review needs a new `list` and a new decision. A name this tool does not know, a symlink where a
- *      directory belongs, a mount point, another user's file, or a special file is never removed, and while one exists no
- *      state is removed either.
+ *   4. The registered directory is the disposal boundary. After copying evidence out, reclaim the whole run, including
+ *      handoff state and unfamiliar names. Do not cross filesystems, follow links, or remove foreign or unsafe entries.
+ *      The full scan is checked again before removal. Only the displayed listing is capped. An optional --accept-state
+ *      and --accept-ref pair additionally pins one run to a complete `list` state digest; it grants no authority.
  * The receipt and marker are same-user files, so they are not a security boundary between OS accounts or between sessions
  * of one account. This command never sends a signal to a process and never stops a Console: stop through the
  * isolated-environment wrapper (`cli.mjs stop` with the same `--run-dir`) from the session that started it, then run it
- * again. It never touches a worktree, a Theater, a browser tab or session, the canonical Console slot, or any path it did
- * not create. It prints neither the receipt nonce nor any lock token. Evidence is checked to exist outside the run and
- * recorded by size and digest; it is not permission to delete data this tool does not attribute. The marker and owner
- * record go last, after the receipt records that removal began, so an interrupted run is resumed by the same inode.
+ * again. Reclaim never manages external worktrees, Theaters, browser tabs or sessions, or the canonical Console slot.
+ * It prints neither the receipt nonce nor any lock token. External evidence is recorded by size and digest; it does
+ * not replace identity or safety checks. The marker and owner record go last, after the receipt records that removal
+ * began, so an interrupted run is resumed by the same inode.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -64,17 +56,9 @@ const UPDATE_RUNNING_PHASES = new Set(['starting', 'preflight-ok', 'stopping-con
 const UPDATE_STALE_MS = 10 * 60 * 1000;
 const HOME_PROTECTED = ['.fleet', '.claude', '.codex', '.agent-browser', '.config', '.ssh', 'Library'];
 
-// What the wrapper and the documented fixtures create directly under a run directory. `tmp`, `pathbin` and `home` are
-// classified entry by entry below; the rest of TOP_DIRS is Console, agent, or fixture state.
-const TOP_DIRS = new Set(['root', 'console', 'desktop', 'claude', 'claude-tmp', 'pathbin', 'fake-claude', 'update-fixture', 'ios-build']);
-// Windows Desktop writes only in these state trees, tmp and the owned HOME. A POSIX
-// wrapper log or PATH entry at a Windows run root is not attributable by spelling alone.
-const WINDOWS_STATE_DIRS = new Set(['root', 'console', 'desktop', 'claude', 'claude-tmp', 'fake-claude']);
+// These runtime paths must be real directories when present, never substituted links or files.
+const RUN_DIRS = new Set(['root', 'console', 'desktop', 'claude', 'claude-tmp', 'home', 'tmp', 'pathbin', 'fake-claude', 'update-fixture', 'ios-build']);
 const TOP_FILES = new Set(['serve.log', 'owned-process.json', 'link.txt', 'emulator.log', 'away-cookies.json']);
-// Entries a shell, pnpm, node, or tsx leaves in the owned HOME. Anything else there may be a person's file.
-const HOME_NAMES = new Set(['.zsh_history', '.zsh_sessions', '.bash_history', '.bash_sessions', '.node_repl_history', '.lesshst',
-  '.viminfo', '.python_history', '.DS_Store', '.npm', '.cache', '.local', '.config', 'Library', '.terminfo']);
-const HOME_PREFIXES = ['.zcompdump'];
 const WINDOWS_APPDATA_DIRS = { local: ['Local'], roaming: ['Roaming'], both: ['Local', 'Roaming'] };
 
 const DELEGATED = [
@@ -144,7 +128,7 @@ function lstatOrNull(p, options) {
 
 function inside(child, parent) {
   const rel = path.relative(parent, child);
-  const outside = win ? rel === '..' || rel.startsWith(`..${path.sep}`) : rel.startsWith('..');
+  const outside = rel === '..' || rel.startsWith(`..${path.sep}`);
   return rel === '' || (!outside && !path.isAbsolute(rel));
 }
 
@@ -232,10 +216,6 @@ function validateReceiptShape(value) {
     if (!home || !isId(home.home) || !isId(home.AppData) || (!home.Local && !home.Roaming) ||
         (home.Local !== undefined && !isId(home.Local)) || (home.Roaming !== undefined && !isId(home.Roaming))) throw bad('Windows isolated HOME');
   }
-  const kept = value.preserved;
-  if (kept !== undefined && kept !== null) {
-    if (typeof kept !== 'object' || ![kept.requestRef, kept.keeper, kept.release, kept.at].every((field) => typeof field === 'string' && field.length > 0)) throw bad('preserved');
-  }
   if (value.closing !== undefined && value.closing !== null && (typeof value.closing !== 'object' || typeof value.closing.at !== 'string')) throw bad('closing');
   if (value.closed !== undefined && value.closed !== null && (typeof value.closed !== 'object' || typeof value.closed.at !== 'string')) throw bad('closed');
   return value;
@@ -271,7 +251,7 @@ function readReceipt(file) {
     throw new CliError('receipt_invalid', 'receipt is not valid JSON');
   }
   const receipt = validateReceiptShape(parsed);
-  if (win && (inside(file, runLayout(receipt.runDir.path).fleetDir) || receipt.controls?.file?.path !== file || !sameWindowsObject(file, receipt.controls.file))) throw new CliError('receipt_invalid', 'the external receipt file is not the registered object');
+  if (inside(file, runLayout(receipt.runDir.path).fleetDir) || (win && (receipt.controls?.file?.path !== file || !sameWindowsObject(file, receipt.controls.file)))) throw new CliError('receipt_invalid', 'the external receipt file is not the registered object');
   return receipt;
 }
 
@@ -328,7 +308,9 @@ function pidState(pid) {
 function updateActive(consoleDir) {
   let raw;
   const file = path.join(consoleDir, 'update-progress.json');
-  if (win && !lstatOrNull(file)) return false;
+  const stat = lstatOrNull(file);
+  if (!stat) return false;
+  if (!stat.isFile() || !owned(stat)) return true;
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
@@ -391,18 +373,9 @@ function observeLock(runDir) {
   return result;
 }
 
-function homeName(name) {
-  return HOME_NAMES.has(name) || HOME_PREFIXES.some((prefix) => name.startsWith(prefix));
-}
-
-/**
- * Walk one entry without following symlinks. Returns what would block its removal, the entry types seen, and a sorted
- * listing (relative path, type, inode, size, whole-second mtime) that identifies exactly what is there without reading
- * any content.
- */
+/** Walk without following links. The digest covers metadata, not file contents. */
 function scan(root, runDir, runDev, budget) {
   const issues = [];
-  const types = new Set();
   const lines = [];
   let entries = 0;
   let bytes = 0;
@@ -433,7 +406,6 @@ function scan(root, runDir, runDev, budget) {
       continue;
     }
     const type = stat.isSymbolicLink() ? 'symlink' : stat.isDirectory() ? 'dir' : stat.isFile() ? 'file' : stat.isSocket() ? 'socket' : 'special';
-    types.add(type);
     // One unambiguous row per entry (a JSON array, so no name can imitate a separator): path, type, inode, size, mode,
     // and nanosecond mtime and ctime, so an edit that keeps the size, a rename, or a chmod still changes the digest.
     lines.push([path.relative(runDir, current), type, String(stat.ino), String(stat.size), String(stat.mode), String(stat.mtimeNs), String(stat.ctimeNs)]);
@@ -453,18 +425,10 @@ function scan(root, runDir, runDev, budget) {
     }
   }
   lines.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  return { issues, types, entries, bytes, lines, digest: createHash('sha256').update(JSON.stringify(lines)).digest('hex') };
+  return { issues, entries, bytes, lines, digest: createHash('sha256').update(JSON.stringify(lines)).digest('hex') };
 }
 
-const TMP_CHILD = /^tsx-\d+$/;
-const PATHBIN_CHILD = /^call-/;
-
-/**
- * Classify what sits in a run directory. Only what this tool can attribute from its own structure is `attributed`
- * (documented log and fixture files, the wrapper's per-call PATH links, tsx sockets, the init and reclaim records). Anything
- * the Console, an agent, or a person may have written is `state`: it is listed with a content-free digest and removed only
- * under `--accept-state` for exactly that digest. A name this tool does not know is `unrecognized` and is never removed.
- */
+/** Attribute documented logs separately in `list`; both groups are disposable run contents. */
 function inventory(runDir, runDev, { flagNonce, runId, windowsHome }) {
   const budget = { count: 0 };
   const out = { control: [], stale: [], attributed: [], state: [], unrecognized: [], unsafe: [], emptyDirs: [], activeWrappers: 0, unverifiedWrappers: [], flagBusy: false, canonicalSlot: false, stateDigest: null, truncated: false };
@@ -479,16 +443,15 @@ function inventory(runDir, runDev, { flagNonce, runId, windowsHome }) {
     const result = scan(full, runDir, runDev, budget);
     if (result.issues.length > 0) {
       for (const issue of result.issues) out.unsafe.push({ path: issue.path, reason: issue.reason });
-      return null;
+      return;
     }
-    const entry = { name: display, path: full, kind, entries: result.entries, bytes: result.bytes, digest: result.digest, types: result.types, lines: result.lines };
+    const entry = { name: display, path: full, entries: result.entries, bytes: result.bytes, digest: result.digest, lines: result.lines };
     (kind === 'attributed' ? out.attributed : out.state).push(entry);
-    return entry;
   };
   // Only a fresh Windows init may bind these directories. Never infer provenance
   // from AppData's spelling or from the environment of the reclaim caller.
   const takeAppData = (full, stat) => {
-    if (!windowsHome || !stat.isDirectory() || !sameWindowsObject(full, windowsHome.AppData)) {
+    if (!windowsHome || !stat?.isDirectory() || !sameWindowsObject(full, windowsHome.AppData)) {
       out.unrecognized.push(full);
       return;
     }
@@ -536,8 +499,10 @@ function inventory(runDir, runDev, { flagNonce, runId, windowsHome }) {
       else out.activeWrappers += 1;
     } else if (name === 'canonical-console.pid') {
       out.canonicalSlot = true;
-    } else if (name === 'home' && stat.isDirectory() && !stat.isSymbolicLink()) {
-      if (win && windowsHome && !sameWindowsObject(full, windowsHome.home)) {
+    } else if (RUN_DIRS.has(name) && !stat.isDirectory()) {
+      out.unsafe.push({ path: full, reason: 'not_directory' });
+    } else if (win && name.toLowerCase() === 'home') {
+      if (windowsHome && !sameWindowsObject(full, windowsHome.home)) {
         out.unrecognized.push(full);
         continue;
       }
@@ -550,42 +515,12 @@ function inventory(runDir, runDev, { flagNonce, runId, windowsHome }) {
       }
       for (const child of children) {
         const childPath = path.join(full, child);
-        const childStat = lstatOrNull(childPath);
-        if (!childStat) continue;
-        if (win && child === 'AppData') takeAppData(childPath, childStat);
-        else if (childStat.isSymbolicLink() || !homeName(child)) out.unrecognized.push(childPath);
+        if (child.toLowerCase() === 'appdata') takeAppData(childPath, lstatOrNull(childPath));
         else take(childPath, `home/${child}`, 'state');
       }
       out.emptyDirs.push(full);
-    } else if ((name === 'tmp' || (!win && name === 'pathbin')) && stat.isDirectory() && !stat.isSymbolicLink()) {
-      let children;
-      try {
-        children = fs.readdirSync(full).sort();
-      } catch {
-        out.unsafe.push({ path: full, reason: 'unreadable' });
-        continue;
-      }
-      for (const child of children) {
-        const childPath = path.join(full, child);
-        const childStat = lstatOrNull(childPath);
-        if (!childStat) continue;
-        const shaped = (name === 'tmp' ? TMP_CHILD : PATHBIN_CHILD).test(child) && childStat.isDirectory() && !childStat.isSymbolicLink();
-        const entry = take(childPath, `${name}/${child}`, 'state');
-        if (!entry) continue;
-        const allowed = name === 'tmp' ? ['dir', 'socket'] : ['dir', 'symlink'];
-        if (!win && shaped && [...entry.types].every((type) => allowed.includes(type))) {
-          out.state.pop();
-          entry.kind = 'attributed';
-          out.attributed.push(entry);
-        }
-      }
-      out.emptyDirs.push(full);
-    } else if (!win && TOP_FILES.has(name) && plainFile) {
-      take(full, name, 'attributed');
-    } else if ((win ? WINDOWS_STATE_DIRS : TOP_DIRS).has(name) && stat.isDirectory() && !stat.isSymbolicLink()) {
-      take(full, name, 'state');
     } else {
-      out.unrecognized.push(full);
+      take(full, name, !win && TOP_FILES.has(name) && plainFile ? 'attributed' : 'state');
     }
   }
   if (out.state.length > 0) {
@@ -657,7 +592,7 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
     if (!ownerOk) return state('blocked', 'owner_mismatch', 'the directory belongs to another session; it was not touched', { reclaimable: false });
   }
 
-  if (win && !closing && !owner) return state('blocked', 'owner_mismatch', 'the open Windows run must still have its owner', { reclaimable: false });
+  if (!receipt.closing && !owner) return state('blocked', 'owner_mismatch', 'the open run must still have its owner', { reclaimable: false });
   if (identityOnly) {
     return !closing && owner && !receipt.closing
       ? state('owned', 'identity_verified', '')
@@ -690,10 +625,6 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
   } : undefined;
   const common = { lock: { state: lock.state }, ...(inv ? { inventory: inv } : {}), observed: { runDev: stat.dev, lockDigest: lock.digest, items, closing } };
 
-  if (receipt.preserved) {
-    const remaining = [runDir, ...[...items.attributed, ...items.state].map((entry) => entry.path), ...items.unrecognized, ...items.control];
-    return state('preserved', 'preserved', 'a recorded request keeps this run and everything under it', { preserved: receipt.preserved, remaining: [...new Set(remaining)], ...common });
-  }
   if (items.flagBusy) return state('blocked', 'reclaim_in_progress', 'another reclaim holds this run; wait for it to finish', { reclaimable: false, ...common });
   if (items.activeWrappers > 0) return state('blocked', 'wrapper_active', 'a wrapper-run command is still active in this run directory; let it end (or stop it through its own session), then run again', { reclaimable: false, ...common });
   if (items.unverifiedWrappers.length) return state('blocked', 'wrapper_exit_unverified', 'a wrapper marker remains without a verified command exit; the owning session must confirm its command and descendants have stopped before resolving the marker', { reclaimable: false, remaining: items.unverifiedWrappers, ...common });
@@ -709,29 +640,20 @@ function observeRun(receipt, { deep, accept = null, flagNonce = null, identityOn
     return state('blocked', 'canonical_slot', 'this run started a Console in a canonical checkout slot, which this tool never touches; stop it through the wrapper with the same --canonical-console-dir', { reclaimable: false, ...common });
   }
   const remaining = [...items.unrecognized, ...items.unsafe.map((entry) => entry.path)];
-  const accepted = items.stateDigest === null || (accept !== null && accept === items.stateDigest && !items.truncated);
+  if (remaining.length) {
+    const reason = items.unsafe.length ? 'unsafe_entry' : 'unrecognized_content';
+    return state('blocked', reason, 'unsafe entries or an unverified control or Windows profile block removal of the run', { reclaimable: false, remaining, ...common });
+  }
+  if (accept !== null && (accept !== items.stateDigest || items.truncated)) {
+    const truncated = accept === items.stateDigest && items.truncated;
+    return state('blocked', truncated ? 'listing_truncated' : 'state_changed',
+      truncated ? 'a truncated listing cannot be pinned' : 'the digest does not match this run and its current state', { reclaimable: false, ...common });
+  }
   const plan = {
-    remove: relList(runDir, [...items.attributed, ...items.stale]),
+    remove: relList(runDir, [...items.attributed, ...items.state, ...items.emptyDirs, ...items.stale, ...items.control, runDir]),
     state: items.state.map((entry) => entry.name),
-    stateNeedsDisposition: items.state.length > 0,
+    stateNeedsDisposition: false,
   };
-  if (items.unsafe.length > 0) {
-    return state('blocked', 'unsafe_entry', win ? 'an unsafe Windows entry blocks disposal of the run' : 'entries on another filesystem, owned by another user, special, or unreadable are kept; what is attributable can still be reclaimed', { reclaimable: win ? false : 'partial', remaining: [...new Set(remaining)], plan, ...common });
-  }
-  if (items.unrecognized.length > 0) {
-    return state('blocked', 'unrecognized_content', 'entries this tool does not recognise may be a person\'s data and are never removed here; resolve them by hand', { reclaimable: win ? false : 'partial', remaining: [...new Set(remaining)], plan, ...common });
-  }
-  if (!accepted) {
-    const reason = accept === null ? 'unattributed_state' : items.truncated && accept === items.stateDigest ? 'listing_truncated' : 'state_changed';
-    const detail = {
-      unattributed_state: 'Console, agent, and shell state may hold a person\'s data and is kept. Only a caller who already holds separate authority over exactly this state may name it with --accept-state and --accept-ref, after reading a fresh `list`',
-      listing_truncated: 'the state listing is too long to be shown in full, so it cannot be accepted as a whole; nothing in state was removed',
-      state_changed: 'the accepted digest does not match what is in the run now (or belongs to another run or an earlier listing); nothing in state was removed. Read a fresh `list` before deciding again',
-    }[reason];
-    return state('blocked', reason, detail, {
-      reclaimable: 'partial', remaining: items.state.map((entry) => entry.path), plan, ...common,
-    });
-  }
   return state('blocked', 'reclaim_pending', 'ready: run reclaim with --apply and --evidence to remove it', { reclaimable: true, plan, ...common });
 }
 
@@ -818,6 +740,7 @@ function recheck(receipt, lockDigest, flagNonce) {
   }
   let names = [];
   try { names = fs.readdirSync(runDir); } catch { return 'unreadable'; }
+  if (names.includes('canonical-console.pid')) return 'canonical_slot';
   for (const name of names) {
     const match = ACTIVE.exec(name);
     if (match) return pidState(Number(match[1])) === 'dead' ? 'wrapper_exit_unverified' : 'wrapper_active';
@@ -856,53 +779,32 @@ function applyReclaim(receipt, receiptFile, evidence, accept, acceptRef) {
       abandoned = abandoned ?? recheck(receipt, lockDigest, flagNonce);
       return abandoned;
     };
-    // Unrecognised or unsafe entries mean this tool cannot tell what the state belongs to, so state stays with them.
-    const stateAccepted = (items.stateDigest === null || (accept !== null && accept === items.stateDigest && !items.truncated)) && items.unrecognized.length === 0 && items.unsafe.length === 0;
     if (!closing) {
-      const attributed = [...items.attributed, ...items.stale.map((p) => ({ path: p, kind: 'stale' }))];
-      for (const target of attributed) {
+      // Remove `console` last so its lock outlasts everything that depends on it.
+      const ordered = [...items.attributed, ...items.state].sort((a, b) => Number(a.name === 'console') - Number(b.name === 'console'));
+      for (const target of ordered) {
         if (guard()) break;
-        if (target.kind === 'attributed') {
-          const again = scan(target.path, runDir, held.observed.runDev, { count: 0 });
-          if (again.issues.length > 0 || again.digest !== target.digest) {
-            failed.push({ path: path.relative(runDir, target.path), code: 'changed' });
-            continue;
-          }
+        const again = scan(target.path, runDir, held.observed.runDev, { count: 0 });
+        if (again.issues.length > 0 || again.digest !== target.digest) {
+          failed.push({ path: path.relative(runDir, target.path), code: 'state_changed' });
+          abandoned = 'state_changed';
+          break;
         }
-        const code = removeEntry(target.path, win && target.lines ? target.lines.map(([rel]) => path.join(runDir, rel)) : undefined);
+        if (guard()) break;
+        const code = removeEntry(target.path, win ? target.lines.map(([rel]) => path.join(runDir, rel)) : undefined);
         if (code) failed.push({ path: path.relative(runDir, target.path), code });
         else removed.push(path.relative(runDir, target.path));
       }
-      if (stateAccepted && items.state.length > 0) {
-        // `console` goes last, so its lock outlasts everything that depends on it.
-        const ordered = [...items.state].sort((a, b) => Number(a.name === 'console') - Number(b.name === 'console'));
-        for (const target of ordered) {
-          if (guard()) break;
-          // The content digest is recomputed immediately before each removal, so a restart or a new file since the plan stops it.
-          const again = scan(target.path, runDir, held.observed.runDev, { count: 0 });
-          if (again.issues.length > 0 || again.digest !== target.digest) {
-            failed.push({ path: path.relative(runDir, target.path), code: 'state_changed' });
-            abandoned = abandoned ?? 'state_changed';
-            break;
-          }
-          const code = removeEntry(target.path, win && target.lines ? target.lines.map(([rel]) => path.join(runDir, rel)) : undefined);
-          if (code) failed.push({ path: path.relative(runDir, target.path), code });
-          else removed.push(path.relative(runDir, target.path));
-        }
-      }
-      if (!guard()) {
-        for (const dir of items.emptyDirs) {
-          try {
-            if (win) win.remove(dir); else fs.rmdirSync(dir);
-            removed.push(path.relative(runDir, dir));
-          } catch {
-            // Not empty (kept entries) or already gone.
-          }
-        }
+      for (const dir of items.emptyDirs) {
+        if (guard()) break;
+        const code = removeEntry(dir);
+        if (code) failed.push({ path: path.relative(runDir, dir), code });
+        else removed.push(path.relative(runDir, dir));
       }
     }
-    const complete = !abandoned && failed.length === 0 && items.unrecognized.length === 0 && items.unsafe.length === 0 && (closing || (items.stateDigest === null || stateAccepted));
-    if (complete && !guard()) {
+    // Keep the marker for a retry if another top-level entry appeared during removal.
+    if (!failed.length && !guard() && fs.readdirSync(runDir).some(name => ![OWNER, MARKER, FLAG].includes(name))) abandoned = 'state_changed';
+    if (!failed.length && !abandoned) {
       // The marker is the proof of identity for a retry, so it goes only after the receipt records that removal began,
       // and the claim goes last so a wrapper cannot start between the marker and the directory.
       writeReceiptReplacing(receiptFile, { ...receipt, closing: { at: new Date().toISOString() } });
@@ -955,13 +857,12 @@ function closeReceipt(receipt, receiptFile, evidence, acceptRef = null) {
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  if (!['init', 'list', 'check', 'reclaim', 'preserve'].includes(command)) throw new CliError('usage', 'usage: e2e-resources.mjs init|list|check|reclaim|preserve --objective <id> --receipt <abs> [...]');
-  const options = { receipts: [], apply: false, clear: false };
-  const valued = new Map([['--objective', 'objective'], ['--run-dir', 'runDir'], ['--windows-home-appdata', 'windowsHomeAppData'], ['--evidence', 'evidence'], ['--accept-state', 'acceptState'], ['--accept-ref', 'acceptRef'], ['--request-ref', 'requestRef'], ['--keeper', 'keeper'], ['--release', 'release']]);
+  if (!['init', 'list', 'check', 'reclaim'].includes(command)) throw new CliError('usage', 'usage: e2e-resources.mjs init|list|check|reclaim --objective <id> --receipt <abs> [...]');
+  const options = { receipts: [], apply: false };
+  const valued = new Map([['--objective', 'objective'], ['--run-dir', 'runDir'], ['--windows-home-appdata', 'windowsHomeAppData'], ['--evidence', 'evidence'], ['--accept-state', 'acceptState'], ['--accept-ref', 'acceptRef']]);
   for (let i = 0; i < rest.length; i += 1) {
     const flag = rest[i];
     if (flag === '--apply') options.apply = true;
-    else if (flag === '--clear') options.clear = true;
     else if (flag === '--json') continue;
     else if (flag === '--receipt') {
       const value = rest[(i += 1)];
@@ -978,10 +879,9 @@ function parseArgs(argv) {
   if (options.receipts.length === 0) throw new CliError('usage', '--receipt is required');
   if (new Set(options.receipts).size !== options.receipts.length) throw new CliError('usage', 'a receipt was given twice');
   const only = (names) => {
-    const given = { runDir: '--run-dir', windowsHomeAppData: '--windows-home-appdata', evidence: '--evidence', acceptState: '--accept-state', acceptRef: '--accept-ref', requestRef: '--request-ref', keeper: '--keeper', release: '--release' };
+    const given = { runDir: '--run-dir', windowsHomeAppData: '--windows-home-appdata', evidence: '--evidence', acceptState: '--accept-state', acceptRef: '--accept-ref' };
     for (const [key, flag] of Object.entries(given)) if (options[key] !== undefined && !names.includes(key)) throw new CliError('usage', `${flag} does not apply to ${command}`);
     if (options.apply && command !== 'reclaim') throw new CliError('usage', `--apply does not apply to ${command}`);
-    if (options.clear && command !== 'preserve') throw new CliError('usage', `--clear does not apply to ${command}`);
   };
   if (command === 'init') {
     only(['runDir', 'windowsHomeAppData']);
@@ -992,7 +892,7 @@ function parseArgs(argv) {
     if (options.receipts.length !== 1) throw new CliError('usage', 'init takes exactly one --receipt');
   } else if (command === 'reclaim') {
     only(['evidence', 'acceptState', 'acceptRef']);
-    if ((options.acceptState === undefined) !== (options.acceptRef === undefined)) throw new CliError('usage', '--accept-state and --accept-ref go together: the digest names exactly what was reviewed, the ref names the separate authority over it');
+    if ((options.acceptState === undefined) !== (options.acceptRef === undefined)) throw new CliError('usage', '--accept-state and --accept-ref go together: the digest names exactly what was reviewed, the ref identifies the review');
     if (options.acceptState !== undefined) {
       if (!options.apply || !/^[0-9a-f]{64}$/.test(options.acceptState)) throw new CliError('usage', '--accept-state takes the 64-hex stateDigest of a fresh list, and only with --apply');
       if (options.receipts.length !== 1) throw new CliError('usage', '--accept-state is valid for exactly one --receipt; a digest never selects state in several runs');
@@ -1000,17 +900,6 @@ function parseArgs(argv) {
     }
     if (options.apply && !options.evidence) throw new CliError('evidence_required', '--apply needs --evidence <abs-file> outside the run');
     if (!options.apply && options.evidence) throw new CliError('usage', '--evidence is only used with --apply');
-  } else if (command === 'preserve') {
-    only(['requestRef', 'keeper', 'release']);
-    if (options.receipts.length !== 1) throw new CliError('usage', 'preserve takes exactly one --receipt');
-    const fields = options.clear ? ['requestRef'] : ['requestRef', 'keeper', 'release'];
-    for (const key of fields) {
-      const value = options[key];
-      if (typeof value !== 'string' || value.trim().length === 0 || value.length > 500 || /[\u0000-\u001f\u007f]/.test(value)) {
-        throw new CliError('usage', `--${key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)} is required (1-500 printable characters)`);
-      }
-    }
-    if (options.clear && (options.keeper !== undefined || options.release !== undefined)) throw new CliError('usage', '--clear takes only --request-ref');
   } else only([]);
   return { command, options };
 }
@@ -1082,9 +971,8 @@ function view(receipt, observed, mode) {
 }
 
 function summarize(results) {
-  const summary = { reclaimed: 0, already_gone: 0, preserved: 0, blocked: 0, errors: 0 };
+  const summary = { reclaimed: 0, already_gone: 0, blocked: 0, errors: 0 };
   const unexpected = [];
-  const preserved = [];
   let exit = 0;
   for (const result of results) {
     if (result.error) {
@@ -1097,18 +985,16 @@ function summarize(results) {
       if (resource.status === 'blocked') {
         unexpected.push({ receipt: result.receipt, path: resource.path, reason: resource.reason, remaining: resource.remaining ?? [resource.path] });
         if (exit === 0) exit = 1;
-      } else if (resource.status === 'preserved') {
-        preserved.push({ receipt: result.receipt, path: resource.path, requestRef: resource.preserved.requestRef, keeper: resource.preserved.keeper, release: resource.preserved.release, remaining: resource.remaining });
       }
     }
   }
-  return { summary, unexpected, preserved, complete: exit === 0, exit };
+  return { summary, unexpected, complete: exit === 0, exit };
 }
 
 function processReceipt(command, options, receiptFile) {
   try {
     return platformScope(() => {
-      if (win && (command === 'preserve' || options.apply)) win.writableReceipt = receiptFile;
+      if (win && options.apply) win.writableReceipt = receiptFile;
       return inspectReceipt(command, options, receiptFile);
     });
   } catch (error) {
@@ -1122,13 +1008,12 @@ function inspectReceipt(command, options, receiptFile) {
   const receipt = readReceipt(receiptFile);
   if (receipt.objective !== options.objective) throw new CliError('objective_mismatch', 'the receipt belongs to another objective; nothing was read further or changed');
   let observed;
-  if (command === 'preserve') {
-    observed = commandPreserve(receipt, receiptFile, options);
-  } else if (command === 'reclaim' && options.apply) {
+  if (command === 'reclaim' && options.apply) {
+    if (options.receipts.includes(options.evidence)) throw new CliError('evidence_invalid', 'a receipt is not an evidence copy');
     const evidence = checkEvidence(options.evidence, receipt.runDir.path);
     if (win) win.disposalRoot = receipt.runDir.path;
     observed = applyReclaim(receipt, receiptFile, evidence, options.acceptState ?? null, options.acceptRef ?? null);
-    observed.evidence = { path: evidence.path, bytes: evidence.bytes, sha256: evidence.sha256, note: 'recorded, not permission to remove data this tool does not recognise' };
+    observed.evidence = { path: evidence.path, bytes: evidence.bytes, sha256: evidence.sha256, note: 'recorded outside the run; identity and safety checks still apply' };
   } else {
     observed = observeRun(receipt, { deep: command === 'list', accept: null });
   }
@@ -1138,23 +1023,6 @@ function inspectReceipt(command, options, receiptFile) {
   if (observed.actions) out.resources[0].actions = observed.actions;
   if (observed.evidence) out.resources[0].evidence = observed.evidence;
   return out;
-}
-
-function commandPreserve(receipt, receiptFile, options) {
-  const current = observeRun(receipt, { deep: false });
-  if (current.status === 'already_gone') throw new CliError('nothing_to_preserve', 'the run no longer exists');
-  if (current.status === 'blocked' && ['path_replaced', 'marker_mismatch', 'owner_mismatch', 'symlink_component', 'foreign_owner', 'outside_allowed_root', 'main_checkout_unverified'].includes(current.reason)) {
-    throw new CliError('identity_mismatch', `refusing to preserve a path that is not the recorded run (${current.reason})`);
-  }
-  if (options.clear) {
-    if (!receipt.preserved) throw new CliError('not_preserved', 'this run has no preservation to clear');
-    const { preserved: _gone, ...rest } = receipt;
-    writeReceiptReplacing(receiptFile, { ...rest, preservationCleared: { at: new Date().toISOString(), requestRef: options.requestRef.trim(), previous: receipt.preserved } });
-    return observeRun({ ...rest }, { deep: false });
-  }
-  const preserved = { requestRef: options.requestRef.trim(), keeper: options.keeper.trim(), release: options.release.trim(), at: new Date().toISOString() };
-  writeReceiptReplacing(receiptFile, { ...receipt, preserved });
-  return observeRun({ ...receipt, preserved }, { deep: false });
 }
 
 export function run(argv) {
@@ -1175,9 +1043,9 @@ export function run(argv) {
     }
   }
   const results = options.receipts.map((file) => processReceipt(command, options, file));
-  const { summary, unexpected, preserved, complete, exit } = summarize(results);
+  const { summary, unexpected, complete, exit } = summarize(results);
   const mode = command === 'reclaim' ? (options.apply ? 'apply' : 'plan') : command;
-  return { exit, document: { schemaVersion: SCHEMA, command, mode, objective: options.objective, results, summary, unexpected, preserved, complete, delegated: DELEGATED, exit } };
+  return { exit, document: { schemaVersion: SCHEMA, command, mode, objective: options.objective, results, summary, unexpected, complete, delegated: DELEGATED, exit } };
 }
 
 function invokedDirectly() {
