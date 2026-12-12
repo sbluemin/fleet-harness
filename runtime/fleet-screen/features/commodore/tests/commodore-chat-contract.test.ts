@@ -590,6 +590,20 @@ describe("commodore objective panel visibility split (main chat vs objective pan
       "message:live",
     ]);
 
+    // 깨움 범위·스레드·바로 앞의 보드 조치만으로는 보고가 아니다. 이름과 순서는 글에 담긴 시점 그대로다.
+    expect(split.mainEntries.some((entry) => entry.kind === "message" && entry.report)).toBe(false);
+    const report = { blockId: "b1", objectives: [{ id: "o3", title: "이전 제목" }, { id: "o1", title: "결제 재시도 정책 정리" }] };
+    const wake = { seq: 28, at: 8_000, kind: "wake", reasons: ["review:2"], source: "wake" } as const;
+    const delta = { kind: "text-delta", source: "wake", report } as const;
+    const streamed = commodoreConversationEntries(t, "c1", [wake], [
+      { ...delta, text: "함께 " }, { ...delta, text: "확인했어." },
+      { kind: "text-delta", source: "mixed", text: "다녀와." },
+    ], objectives);
+    expect(streamed).toMatchObject([{ text: "함께 확인했어.", report }, { text: "다녀와." }]);
+    expect(streamed[1]).not.toHaveProperty("report");
+    const restored = commodoreConversationEntries(t, "c1", [wake, { seq: 29, at: 8_050, kind: "text", source: "wake", text: "함께 확인했어.", report }], [], objectives);
+    expect(restored).toMatchObject([{ text: "함께 확인했어.", report }]);
+
     // 기존 threadObjectiveId 사람 메시지(c19)는 메인 채팅에 목표 언급 토큰이 붙어 투영된다.
     const legacyPanelMsg = split.mainEntries.find((entry) => entry.kind === "message" && entry.id === "c19");
     expect(legacyPanelMsg && legacyPanelMsg.kind === "message" ? { text: legacyPanelMsg.text, references: legacyPanelMsg.references } : null).toEqual({

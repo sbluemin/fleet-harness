@@ -2490,6 +2490,79 @@ describe("commodore session", () => {
     await expect(session.turn({ reasons: ["routine"] })).rejects.toThrow("session_disposed");
   });
 
+  it("binds only declared wake reports to individual live and stored text blocks", async () => {
+    const h = harness();
+    const stub = agentStub();
+    const live: { text: string; report?: unknown }[] = [];
+    const a = { id: "o1", title: "Retry policy" };
+    const b = { id: "o2", title: "Link audit" };
+    const session = createCommodoreSession({
+      commodoreId: "t1", cwd: h.objectivesDir, theaterLabel: "t", theaterRoot: h.objectivesDir, agent: stub.agent, store: h.store,
+      coordinates: { model: "opus[1m]" }, boardTools: [],
+      objective: (id) => {
+        if (id === "unavailable") throw new Error("board unavailable");
+        return [a, b, { id: "other", title: "Not in scope" }].find((item) => item.id === id) ?? null;
+      },
+      onLive: (event) => { if (event.kind === "text-delta") live.push(event); },
+    });
+    const wake = { reasons: ["review:4"], scope: { woke: [a.id, b.id, "gone", "unavailable"].map((id) => ({ id, codes: ["review"] })) } };
+    const text = (text: string) => stub.emit({ kind: "text", text });
+    const tool = () => {
+      stub.emit({ kind: "tool-start", id: "read", name: "Read", input: {} });
+      stub.emit({ kind: "tool-end", id: "read", isError: false });
+    };
+    stub.setScript(async () => {
+      text("[[rep"); text("ort:o2,o1,o2]]\r"); text("\n**First** ");
+      b.title = "Renamed";
+      text("report"); tool();
+      text("["); text("details](url)"); tool();
+      text("[[report:o1,other]]\noutside"); tool();
+      text("[[report:o1,gone]]\nmissing"); tool();
+      text("[[report:unavailable]]\nlookup failed"); tool();
+      text("[[report:" + "x".repeat(10_000)); text("]]\noversized"); tool();
+      text("[[report:o2]]\nSecond");
+      stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn(wake);
+    expect(stub.sent[0]).toContain("[[report:");
+    const entries = h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "text");
+    expect(entries.map((entry) => entry.text)).toEqual(["**First** report", "[details](url)", "outside", "missing", "lookup failed", "oversized", "Second"]);
+    const first = entries[0]!.report;
+    expect(first).toEqual({ blockId: expect.any(String), objectives: [{ id: b.id, title: "Link audit" }, a] });
+    expect(entries.slice(1, -1).every((entry) => !entry.report)).toBe(true);
+    expect(entries.at(-1)!.report?.objectives).toEqual([b]);
+    expect(entries.at(-1)!.report?.blockId).not.toBe(first!.blockId);
+    expect(live.map(({ text }) => text).join("")).toBe(entries.map((entry) => entry.text).join(""));
+    expect(live.slice(0, 2).map((event) => event.report)).toEqual([first, first]);
+    expect(live.slice(2, -1).every((event) => !event.report)).toBe(true);
+    expect(live.at(-1)!.report).toEqual(entries.at(-1)!.report);
+    expect(h.store.transcriptLast("t1", "commodore")?.text).toBe("Second");
+
+    stub.setScript(async () => { text("[[report:o1"); stub.emit({ kind: "cancelled" }); });
+    await session.turn(wake);
+    stub.setScript(async () => { text("[[report:o1"); stub.emit({ kind: "input-started", id: "person" }); text("]]\nAfter interruption"); throw new Error("interrupted"); });
+    await session.turn(wake);
+    expect(live.at(-1)).toMatchObject({ text: "After interruption" });
+    expect(live.at(-1)).not.toHaveProperty("report");
+    expect(h.store.transcriptLast("t1", "commodore")?.text).toBe("After interruption");
+    expect(JSON.stringify([live, h.events])).not.toContain("[[report:");
+
+    // 사람이 끼어들 때 이전 표식이 완성되지 않아도 새 글의 첫 줄을 삼키지 않는다.
+    stub.setScript(async () => {
+      text("[[report:o"); stub.emit({ kind: "input-started", id: "person" });
+      text("[New](url) body"); stub.emit({ kind: "result", isError: false, source: "message" });
+    });
+    await session.turn(wake);
+    expect(live.at(-1)?.text).toBe("[New](url) body");
+    expect(live.at(-1)).not.toHaveProperty("report");
+    stub.setScript(async () => { text("[[report:o1]]\nLiteral"); stub.emit({ kind: "result", isError: false, source: "message" }); });
+    await session.turn({ ...wake, hasNonObjectiveWake: true, reasons: ["review:4", "routine"] });
+    expect(stub.sent.at(-1)).not.toContain("[[report:");
+    expect(live.at(-1)?.text).toBe("[[report:o1]]\nLiteral");
+    expect(live.at(-1)).not.toHaveProperty("report");
+    await session.dispose();
+  });
+
   it("classifies a turn failure, masks the cause in the local error log, and records one safe detail line", async () => {
     const h = harness();
     const stub = agentStub();
@@ -4392,6 +4465,7 @@ describe("commodore supervisor", () => {
       expect(liveWake).toMatchObject({ op: "live", live: { kind: "text-delta", text: "Review ready for o1.", turnId: wakeTurnId, source: "wake", threadObjectiveId: "o1" } });
       const wakeEntries = h.store.transcriptRead("t1").entries.filter((entry) => "turnId" in entry && entry.turnId === wakeTurnId);
       expect(wakeEntries.map((entry) => entry.kind)).toEqual(["wake", "wake-scope", "ask", "text", "result"]);
+      expect(wakeEntries[3]).not.toHaveProperty("report");
       for (const entry of wakeEntries) {
         expect(entry).toMatchObject({ turnId: wakeTurnId, source: "wake", threadObjectiveId: "o1" });
       }
@@ -4423,11 +4497,12 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       const steerTurnId = supervisor.status("t1")!.turn!.turnId;
       expect(supervisor.status("t1")!.turn).toEqual({ turnId: steerTurnId, source: "wake", threadObjectiveId: "o1", objectiveIds: ["o1"] });
-      sessions[0]!.emit({ kind: "text", text: "Before steer." });
+      expect(sessions[0]!.sent.at(-1)).toContain("[[report:");
+      sessions[0]!.emit({ kind: "text", text: "[[report:o1]]\nBefore steer." });
       const mainMsg = h.store.transcriptAppend("t1", { kind: "message", text: "Also summarize everything in main." });
       sessions[0]!.emit({ kind: "input-started", id: `m${mainMsg.seq}` });
       expect(supervisor.status("t1")!.turn).toEqual({ turnId: steerTurnId, source: "mixed", objectiveIds: ["o1"] });
-      sessions[0]!.emit({ kind: "text", text: "After steer for main." });
+      sessions[0]!.emit({ kind: "text", text: "[[report:o1]]\nAfter steer for main." });
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);
 
@@ -4435,6 +4510,8 @@ describe("commodore supervisor", () => {
       expect(steerTexts).toHaveLength(2);
       expect(steerTexts[0]).toMatchObject({ text: "Before steer.", turnId: steerTurnId, source: "wake", threadObjectiveId: "o1" });
       expect(steerTexts[1]).toMatchObject({ text: "After steer for main.", turnId: steerTurnId, source: "mixed" });
+      expect(steerTexts[0]!.report?.objectives).toEqual([{ id: "o1", title: "Retry policy" }]);
+      expect(steerTexts[1]).not.toHaveProperty("report");
       expect(steerTexts[1]).not.toHaveProperty("threadObjectiveId");
       const steerResult = h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "result" && "turnId" in entry && entry.turnId === steerTurnId)!;
       expect(steerResult).toMatchObject({ turnId: steerTurnId, source: "mixed" });
@@ -4450,11 +4527,13 @@ describe("commodore supervisor", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS + 10);
       const mixedTurn = supervisor.status("t1")!.turn!;
       expect(mixedTurn).toEqual({ turnId: expect.any(String), source: "mixed", objectiveIds: ["o2"] });
-      sessions[0]!.emit({ kind: "text", text: "Mixed reply." });
+      expect(sessions[0]!.sent.at(-1)).not.toContain("[[report:");
+      sessions[0]!.emit({ kind: "text", text: "[[report:o2]]\nMixed reply." });
       sessions[0]!.finish();
       await vi.advanceTimersByTimeAsync(10);
       const mixedText = h.store.transcriptRead("t1").entries.find((entry) => entry.kind === "text" && entry.turnId === mixedTurn.turnId)!;
-      expect(mixedText).toMatchObject({ turnId: mixedTurn.turnId, source: "mixed" });
+      expect(mixedText).toMatchObject({ turnId: mixedTurn.turnId, source: "mixed", text: "[[report:o2]]\nMixed reply." });
+      expect(mixedText).not.toHaveProperty("report");
       expect(mixedText).not.toHaveProperty("threadObjectiveId");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
   });

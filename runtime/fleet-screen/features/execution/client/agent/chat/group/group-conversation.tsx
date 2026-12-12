@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { MenuCheckGlyph, ChevronGlyph, useChromeHeightProperty } from "@fleet-console/ui/react";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { useConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
-import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
+import { useAvatarAccent, useAvatarToneOf } from "../../../../../workspace/client/avatar-accent.js";
 import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { getT as getCoreT } from "../../../../../../core/client/src/i18n/index.js";
 import { useOptionalActiveServerStore } from "../../../../../../core/client/src/runtime/screen-context.js";
@@ -20,7 +20,7 @@ import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
 import { useCodeBlockCopy } from "../code-block-copy.js";
 import { getT } from "../../i18n/index.js";
-import type { ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
+import type { ConversationMessageReport, ConversationParticipant, ConversationSpeaker, GroupTimelineEntry, GroupTimelineSnapshot } from "../../../../shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../../shared/chat-renderer.js";
 import { getGroupT } from "./group-chat-i18n.js";
 import { DispatchAlertNote, DispatchExchangeCard, DispatchFlowBlock } from "./dispatch-flow.js";
@@ -1997,6 +1997,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // TF 테두리 원천 — 이름 인라인과 같은 단일 출처(`speakerNameStyle`)의 톤 vars를 행에 싣는다.
   // 이 행 attrs만으로는 보이는 것이 바뀌지 않는다(읽는 규칙은 `.taskforce-conversation` 아래에만 둔다).
   const rowTone = speakerTone(speaker);
+  const commodoreReport = speaker.kind === "commodore" && !entry.via && entry.report && entry.report.objectives.length > 0 ? entry.report : null;
   return (
     <div className={`group-chat-agent${continued ? " is-continued" : ""}${showMark ? "" : " is-solo"}`} data-entry-id={entry.id} data-defer-layout={canDeferLayout || undefined} data-speaker-tone={rowTone ?? undefined} style={speakerNameStyle(rowTone)}>
       {showMark ? (
@@ -2016,6 +2017,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
         <div className={`group-chat-bubble is-agent is-markdown${clip.className}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
+            {commodoreReport ? <CommodoreReportGoals key={`${commodoreReport.blockId}:${commodoreReport.receivedAt ?? ""}`} report={commodoreReport} /> : null}
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
             {content?.body ?? (text.trim().length === 0
@@ -2032,6 +2034,60 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+const REPORT_GOAL_SETTLE_MS = 1120;
+const REPORT_GOAL_STAGGER_STEP_MS = 60;
+const REPORT_GOAL_STAGGER_MAX_MS = 120;
+
+function ReportGoalGlyph() {
+  return (
+    <svg className="group-chat-goal-glyph" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1" />
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 8 13.4 2.6" />
+      <path d="M10.9 2.6h2.5v2.5" />
+    </svg>
+  );
+}
+
+/**
+ * 사령관 응답 첫 줄의 명시적 보고 목표 표시 — 마운트 시 최종 이름 자리를 먼저 확보해 펼침 중 본문이 밀리지 않게 한다.
+ * `key={blockId:receivedAt}`와 최초 마운트 lazy `useState`로 경과 시간을 계산해 live → 확정 교체나 가상화 재마운트에서
+ * 애니메이션을 음수 `animationDelay`로 이어받고, 정착 상태는 CSS `animation-fill-mode: both`로 유지한다.
+ */
+function CommodoreReportGoals({ report }: { readonly report: ConversationMessageReport }) {
+  const toneOf = useAvatarToneOf();
+  const [elapsedMs] = React.useState<number | null>(() => (
+    typeof report.receivedAt === "number" && Number.isFinite(report.receivedAt)
+      ? Math.max(0, Date.now() - report.receivedAt)
+      : null
+  ));
+  const entering = elapsedMs !== null && elapsedMs < REPORT_GOAL_SETTLE_MS;
+  return (
+    <div className="group-chat-goal-row">
+      {report.objectives.map((objective, index) => {
+        const tone = toneOf(objectiveRecordAvatarKey(objective.id));
+        const delayStyle = entering
+          ? { animationDelay: `${Math.min(index * REPORT_GOAL_STAGGER_STEP_MS, REPORT_GOAL_STAGGER_MAX_MS) - elapsedMs}ms` }
+          : undefined;
+        return (
+          <span
+            key={objective.id}
+            className={`group-chat-goal-item is-tone-${tone}${entering ? " is-entering" : ""}`}
+          >
+            {entering ? <span className="group-chat-goal-bg" aria-hidden="true" style={delayStyle} /> : null}
+            <span className="group-chat-goal-glyph-wrap" aria-hidden="true" style={delayStyle}>
+              <ReportGoalGlyph />
+            </span>
+            <span className="group-chat-goal-label" style={delayStyle}>
+              {objective.title}
+            </span>
+          </span>
+        );
+      })}
     </div>
   );
 }
