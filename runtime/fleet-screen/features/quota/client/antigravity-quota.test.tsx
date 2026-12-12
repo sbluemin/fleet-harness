@@ -223,6 +223,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
   it("only signs out the confirmed CLI and rejects usage from a refresh started on its previous account", async () => {
     const mutations: unknown[] = [];
     let signedIn = true;
+    let authRevision = "observed-a";
     let finishOldRefresh!: (response: Response) => void;
     const api: ClientApiCapability = {
       fetch: async (path, init) => {
@@ -232,7 +233,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
           if (path === "quota/antigravity/logout") signedIn = false;
         }
         if (path === "quota/claude/auth") return jsonResponse({ provider: "claude", status: "signed_in", usageConnected: false });
-        if (path.startsWith("quota/antigravity/")) return jsonResponse({ provider: "antigravity", status: signedIn ? "signed_in" : "signed_out" });
+        if (path.startsWith("quota/antigravity/")) return jsonResponse({ provider: "antigravity", ...(signedIn ? { status: "signed_in", authRevision } : { status: "signed_out" }) });
         return jsonResponse(baseSummary(signedIn
           ? { status: "ok", windows: [{ id: "session", usedPercent: 42 }] }
           : { status: "signed_out" }, { status: "not_connected" }));
@@ -247,11 +248,17 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(mutations).toEqual([]);
     act(() => document.querySelector<HTMLButtonElement>('[role="alertdialog"] .fc-confirm__button--cancel')!.click());
     expect(mutations).toEqual([]);
+    act(signOut);
+    authRevision = "observed-b";
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await flushMicrotasks();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(mutations).toEqual([]);
     act(() => mounted.host.querySelector<HTMLButtonElement>(".quota-refresh")!.click());
     act(signOut);
     act(() => document.querySelector<HTMLButtonElement>('[role="alertdialog"] .fc-confirm__button--danger')!.click());
     await flushMicrotasks();
-    expect(mutations).toEqual([["quota/antigravity/logout", { confirmed: true }]]);
+    expect(mutations).toEqual([["quota/antigravity/logout", { confirmed: true, authRevision: "observed-b" }]]);
     finishOldRefresh(jsonResponse({ status: "ok", windows: [{ id: "session", usedPercent: 79 }] }));
     await flushMicrotasks();
     expect(getQuotaSummarySnapshot().data?.providers.antigravity).toEqual({ status: "signed_out" });

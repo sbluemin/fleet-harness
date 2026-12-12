@@ -5,14 +5,19 @@ export interface CliAuthState {
   readonly provider: CliAuthProvider;
   readonly status: "signed_in" | "signed_out" | "missing" | "unsupported" | "other_auth" | "unknown";
   readonly email?: string;
+  /** 로컬 로그인 관측의 불투명한 버전. 계정 식별자나 자격이 아니며 저장하지 않는다. */
+  readonly authRevision?: string;
   readonly busy?: "login" | "logout";
   readonly code?: "timeout" | "failed" | "unsupported";
   /** Claude 사용량 수집 동의. CLI 로그인 여부와 무관하다. */
   readonly usageConnected?: boolean;
 }
 
-export function isConfirmedCliLogout(body: Record<string, unknown>): boolean {
-  return Object.keys(body).length === 1 && body.confirmed === true;
+export function parseCliLogout(body: Record<string, unknown>) {
+  const { confirmed, authRevision } = body;
+  if (Object.keys(body).length !== 2 || confirmed !== true || typeof authRevision !== "string"
+    || !/^[A-Za-z0-9_-]{1,64}$/.test(authRevision)) return null;
+  return { confirmed, authRevision } as const;
 }
 
 export type LoginState = "pending" | "signed_in" | "denied" | "expired" | "failed" | "cancelled";

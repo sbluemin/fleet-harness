@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import type { ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import os from "node:os";
 import { isSupportedAgyVersion, parseAgyVersion, withAgyAutoUpdateDisabled } from "@fleet-console/agent-runtime/antigravity";
@@ -111,6 +112,7 @@ export function createCliAuth(deps: CliAuthDeps) {
   const inherited = deps.env ?? process.env;
   const env = provider === "claude" ? claudeLoginEnv(inherited) : withAgyAutoUpdateDisabled(inherited);
   let current: CliAuthState | undefined;
+  let authRevision: string | undefined;
   let lastCheck = 0;
   let reading: Promise<CliAuthState> | undefined;
   let busy: CliAuthState["busy"];
@@ -144,16 +146,25 @@ export function createCliAuth(deps: CliAuthDeps) {
     return exe;
   }
 
-  function observe(next: CliAuthState) {
+  function observe(next: CliAuthState): CliAuthState {
     lastCheck = Date.now();
-    // A failed status read is not a logout. Return it to the requester, but do not replace
-    // the last confirmed roster decision, forget quota or create a retry/event loop.
-    if (next.status === "unknown" || next.status === "missing" || next.status === "unsupported") return;
+    // An inconclusive status invalidates open confirmations, not the last roster decision.
+    if (next.status === "unknown" || next.status === "missing" || next.status === "unsupported") {
+      authRevision = undefined;
+      return next;
+    }
     const previous = current;
+    const changed = previous?.status !== next.status || previous.email !== next.email;
+    // Bind a confirmation to the observed sign-in, not to the most recent tab to read it.
+    // Without a reported identity we cannot detect a direct signed-in → signed-in replacement.
+    if (changed) authRevision = undefined;
+    if (next.status === "signed_in") authRevision ??= randomUUID();
     current = next;
-    if (previous?.status === next.status && previous.email === next.email) return;
-    deps.changed(next);
-    if (previous && !busy) deps.notify();
+    if (changed) {
+      deps.changed(next);
+      if (previous && !busy) deps.notify();
+    }
+    return authRevision ? { ...next, authRevision } : next;
   }
 
   async function probe(exe?: Executable, signal = lifetime.signal): Promise<CliAuthState> {
@@ -165,8 +176,7 @@ export function createCliAuth(deps: CliAuthDeps) {
       const code = error instanceof CliAuthError ? error.code : "failed";
       next = code === "missing" || code === "unsupported" ? { provider, status: code } : { provider, status: "unknown", code: code === "timeout" ? code : "failed" };
     }
-    if (!signal.aborted && !lifetime.signal.aborted) observe(next);
-    return next;
+    return signal.aborted || lifetime.signal.aborted ? next : observe(next);
   }
 
   async function view(state: CliAuthState): Promise<CliAuthState> {
@@ -186,18 +196,20 @@ export function createCliAuth(deps: CliAuthDeps) {
     // Cancelling or failing also ends the busy state, even when the account did not change.
     if (!lifetime.signal.aborted) deps.notify();
   }
-  async function begin(action: NonNullable<typeof busy>) {
+  async function begin(action: NonNullable<typeof busy>, confirmedRevision?: string) {
     if (busy) throw new CliAuthError("busy");
+    if (action === "logout" && (!confirmedRevision || confirmedRevision !== authRevision)) {
+      throw new CliAuthError("status_changed");
+    }
     busy = action;
     try {
-      const previous = current;
       await reading;
       executable = await resolve();
       const status = await probe(executable);
       if (status.status === "unknown") throw new CliAuthError(status.code ?? "failed");
       if (status.status === "other_auth") throw new CliAuthError("other_auth");
-      const sameAccount = status.status === "signed_in" && previous?.status === "signed_in" && previous.email === status.email;
-      if (action === "logout" ? !sameAccount : status.status !== "signed_out") throw new CliAuthError("status_changed");
+      const confirmed = status.status === "signed_in" && status.authRevision === confirmedRevision;
+      if (action === "logout" ? !confirmed : status.status !== "signed_out") throw new CliAuthError("status_changed");
       return executable;
     } catch (error) {
       release();
@@ -256,8 +268,8 @@ export function createCliAuth(deps: CliAuthDeps) {
     status: login.status,
     cancel: login.cancel,
     ...(claude ? { paste: (id: string, code: unknown) => canPaste ? claude.paste(id, code) : "not_pending" as const } : {}),
-    async logout() {
-      const exe = await begin("logout");
+    async logout(confirmedRevision?: string) {
+      const exe = await begin("logout", confirmedRevision);
       try {
         let failure: unknown;
         try {

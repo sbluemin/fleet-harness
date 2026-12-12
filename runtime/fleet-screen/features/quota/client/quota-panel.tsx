@@ -16,7 +16,7 @@ import {
   type ResetCredits,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { CliAuthProvider } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
-import { isLoginProvider, isHostQuotaProvider, sameProviderOrder, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { isLoginProvider, isHostQuotaProvider, PROVIDER_ORDER_DEFAULT, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { CodexAccounts, CurrentAccount } from "./codex-accounts.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { isSpendProvider, SpendSection, spendSetLabel, useBudgetEditor, type SpendProvider } from "./spend-section.js";
@@ -48,7 +48,8 @@ import {
 } from "./summary-store.js";
 import { useCliAuth } from "./cli-auth.js";
 import "./cli-auth-controls.css";
-import { getQuotaToolbarSetting, setQuotaProviderOrder, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
+import { getQuotaToolbarSetting, restoreQuotaProviderOrder, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
+import { MODEL_PROVIDER_ORDER } from "../../ai-gateway/client/model-provider-order.js";
 
 type T = Translate<QuotaMessageKey>;
 /** Console이 관리하는 로그인만 해당한다. CLI 로그아웃에는 별도 확인이 필요하다. */
@@ -689,13 +690,14 @@ export function LoginPasteForm({ api, provider, t }: { readonly api: ClientApiCa
 }
 
 /** 확인 대화상자의 수명은 이 서버·이 계정의 로그인 상태와 같다. */
-function CliSignOut({ provider, logout, t }: { provider: CliAuthProvider; logout: () => Promise<void>; t: T }) {
+function CliSignOut({ provider, identified, logout, t }: { provider: CliAuthProvider; identified: boolean; logout: () => Promise<void>; t: T }) {
   const [confirm, setConfirm] = useState(false);
+  const question = t(provider === "claude" ? "quota.cli.signOutClaude" : "quota.cli.signOutAgy");
   return <>
     <button type="button" className="fc-confirm__button fc-confirm__button--danger quota-cli-logout"
       onClick={() => setConfirm(true)}>{t("quota.login.logout")}</button>
     {confirm && <ConfirmDialog danger
-      question={t(provider === "claude" ? "quota.cli.signOutClaude" : "quota.cli.signOutAgy")}
+      question={identified ? question : `${question} ${t("quota.cli.unidentified")}`}
       cancelLabel={t("quota.login.cancel")}
       confirmLabel={t("quota.login.logout")}
       onCancel={() => setConfirm(false)}
@@ -742,7 +744,10 @@ export function CliAuthControls({ provider, api, status, t, now }: {
     if (auth.busy) return <span role="status">{t(auth.busy === "logout" ? "quota.cli.logoutBusy" : "quota.cli.loginBusy")}</span>;
     if (auth.status === "signed_in") return <>
       <bdi className="quota-cli-identity">{auth.email || t("quota.login.signedIn")}</bdi>
-      {!working && <CliSignOut key={`${quotaServerGeneration()}:${provider}:${auth.email ?? ""}`} provider={provider} t={t} logout={logout} />}
+      {!working && (auth.authRevision ? (
+        <CliSignOut key={`${quotaServerGeneration()}:${provider}:${auth.authRevision}`}
+          provider={provider} identified={!!auth.email} t={t} logout={logout} />
+      ) : <span>{t("quota.cli.localOnly")}</span>)}
     </>;
     if (auth.status === "signed_out") return loginButton;
     const reason = auth.status === "other_auth" ? "quota.cli.otherAuth"
@@ -759,7 +764,8 @@ export function CliAuthControls({ provider, api, status, t, now }: {
       {t("quota.cli.usage")}
     </label>}
     {error && <div className="quota-cli-error" role="alert">
-      {t(error === "migration" ? "quota.error.migration" : error === "usage" ? "quota.cli.usageFailed" : "quota.cli.logoutFailed")}
+      {t(error === "migration" ? "quota.error.migration" : error === "usage" ? "quota.cli.usageFailed"
+        : error === "changed" ? "quota.cli.statusChanged" : "quota.cli.logoutFailed")}
       {error === "logout" && auth?.status === "signed_in" && check}
     </div>}
   </div>;
@@ -1113,7 +1119,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
 }) {
   const t = useMemo(() => getT(locale, mobile), [locale, mobile]);
   const { data, checkedAt, now, requestError, refresh, saveBudget, antigravityRefreshing, refreshAntigravity } = useQuotaData(api);
-  const { providerOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
+  const { providerOrder, hasPersonalOrder } = useStoreSnapshot(subscribeQuotaToolbarSetting, getQuotaToolbarSetting);
   const logins = useStoreSnapshot(subscribeLogins, getLoginStates);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [spotlight, setSpotlight] = useState<{
@@ -1124,7 +1130,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
   const activeSpotlight = spotlight?.provider;
   const [accountsOpen, setAccountsOpen] = useState(false);
   const accountsId = useId();
-  const customOrder = !sameProviderOrder(providerOrder, PROVIDER_ORDER_DEFAULT);
+  const panelOrder = hasPersonalOrder ? providerOrder : MODEL_PROVIDER_ORDER;
   const hasData = data !== null;
 
   const fetchedAt = Math.max(0, ...PROVIDER_ORDER_DEFAULT.map((id) => providerDtoOf(data, id)?.fetchedAt ?? 0));
@@ -1248,12 +1254,12 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
             <p>{t("quota.loading.body")}</p>
           </div>
         ) : null}
-        {data && providerOrder.map(renderProvider)}
+        {data && panelOrder.map(renderProvider)}
       </div>
       <footer className="quota-footer">
-        <span>{t(customOrder ? "quota.order.custom" : "quota.order.default")}</span>
-        {customOrder ? (
-          <button type="button" onClick={() => void setQuotaProviderOrder(PROVIDER_ORDER_DEFAULT)}>{t("quota.order.restore")}</button>
+        <span>{t(hasPersonalOrder ? "quota.order.custom" : "quota.order.default")}</span>
+        {hasPersonalOrder ? (
+          <button type="button" onClick={() => void restoreQuotaProviderOrder()}>{t("quota.order.restore")}</button>
         ) : <span>{t("quota.order.drag")}</span>}
       </footer>
     </div>

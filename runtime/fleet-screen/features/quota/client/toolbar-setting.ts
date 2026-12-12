@@ -7,6 +7,7 @@ import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/
 
 import {
   PROVIDER_ORDER_DEFAULT,
+  isProviderId,
   sameProviderOrder,
   sanitizeProviderOrder,
   sanitizeProviderSet,
@@ -16,7 +17,7 @@ import {
 } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
 /**
- * 「도구모음 요약」에 세울 공급자와, 패널·글리프 줄·요약이 함께 따르는 표시 순서.
+ * 「도구모음 요약」에 세울 공급자와, 직접 순서를 바꾸면 패널과 요약이 함께 따르는 표시 순서.
  * 값은 Console 설정의 quota 문서에 살고, 팝업 바닥의 글리프 줄이 읽고 쓴다.
  *
  * 저장값이 없거나(키 없음·배열 아님) 아직 읽지 못했으면 지원하는 공급자 전부다 — 첫 사용자도 요약을
@@ -26,8 +27,10 @@ import {
 export interface QuotaToolbarSetting {
   /** 기본 순서로 정렬된 집합 — 누가 켜져 있는지만 담는다. 표시 순서는 `providerOrder`다. */
   readonly toolbarProviders: readonly ProviderId[];
-  /** 카드·글리프 줄·입력창 위 요약·모바일 목록이 따르는 순서. */
+  /** 레일·입력창 위 요약·모바일 목록이 따르는 순서. */
   readonly providerOrder: readonly ProviderId[];
+  /** 레일 기본값과 같은 순서를 직접 저장한 경우도 미설정과 구분한다. */
+  readonly hasPersonalOrder: boolean;
   /** 플러그인 문서를 한 번이라도 읽었는가(실패도 읽은 것으로 친다) — 읽기 전에는 요약을 그리지 않는다. */
   readonly loaded: boolean;
 }
@@ -35,6 +38,7 @@ export interface QuotaToolbarSetting {
 const DEFAULT_SETTING: QuotaToolbarSetting = {
   toolbarProviders: PROVIDER_ORDER_DEFAULT,
   providerOrder: PROVIDER_ORDER_DEFAULT,
+  hasPersonalOrder: false,
   loaded: false,
 };
 
@@ -79,6 +83,7 @@ function loadQuotaToolbarSetting(next: ClientSettingsCapability): void {
     persisted = {
       toolbarProviders: storedToolbarProviders(value?.toolbarProviders),
       providerOrder: sanitizeProviderOrder(value?.providerOrder),
+      hasPersonalOrder: Array.isArray(value?.providerOrder) && value.providerOrder.some(isProviderId),
       loaded: true,
     };
     if (pendingWrites > 0) return;
@@ -129,7 +134,13 @@ export function toggleQuotaToolbarProvider(id: ProviderId, shown: boolean): Prom
 export function setQuotaProviderOrder(order: readonly ProviderId[]): Promise<void> {
   const providerOrder = sanitizeProviderOrder(order);
   if (sameProviderOrder(providerOrder, setting.providerOrder)) return Promise.resolve();
-  return commitQuotaSetting({ providerOrder });
+  return commitQuotaSetting({ providerOrder, hasPersonalOrder: true });
+}
+
+/** 명시적 복구에만 저장 순서를 지워 레일과 팝오버가 각각의 기본 순서로 돌아간다. */
+export function restoreQuotaProviderOrder(): Promise<void> {
+  if (!setting.hasPersonalOrder) return Promise.resolve();
+  return commitQuotaSetting({ providerOrder: PROVIDER_ORDER_DEFAULT, hasPersonalOrder: false });
 }
 
 /** 키보드로 한 칸 옮긴다. 줄의 끝이면 저장하지 않는다. */
@@ -139,41 +150,32 @@ export function moveQuotaProvider(id: ProviderId, delta: -1 | 1): Promise<void> 
 
 /**
  * 낙관 반영 후 저장한다. 실패하면 마지막으로 저장된 값으로 되돌린다. 쓰기는 한 줄로 세운다.
- * 선택과 순서를 이 스냅샷 기준으로 함께 쓰되, 문서의 다른 필드는 펼쳐서 그대로 둔다.
+ * 표시 여부만 바꿔도 기본 순서가 개인 순서로 저장되지 않게, 요청한 필드만 최신 문서에 적용한다.
  */
 function commitQuotaSetting(
-  patch: Partial<Pick<QuotaToolbarSetting, "toolbarProviders" | "providerOrder">>,
+  patch: Pick<QuotaToolbarSetting, "toolbarProviders"> | Pick<QuotaToolbarSetting, "providerOrder" | "hasPersonalOrder">,
 ): Promise<void> {
   pendingWrites += 1;
-  const next: QuotaToolbarSetting = {
-    toolbarProviders: patch.toolbarProviders ?? setting.toolbarProviders,
-    providerOrder: patch.providerOrder ?? setting.providerOrder,
-    loaded: true,
-  };
-  setting = next;
+  setting = { ...setting, ...patch, loaded: true };
   emit();
-  // 낙관 스냅샷의 두 필드를 함께 쓴다. 직전 쓰기가 실패해도 뒤의 쓰기가 화면과 문서를 다시 맞춘다.
-  const storedPatch = {
-    toolbarProviders: [...next.toolbarProviders],
-    providerOrder: [...next.providerOrder],
-  };
   const capturedGeneration = switchGeneration;
   const run = writeChain.then(async () => {
     if (capturedGeneration !== switchGeneration) return;
-    const nextDocument = { ...document_, ...storedPatch };
+    const nextDocument = { ...document_ };
+    if ("toolbarProviders" in patch) nextDocument.toolbarProviders = [...patch.toolbarProviders];
+    else if (patch.hasPersonalOrder) nextDocument.providerOrder = [...patch.providerOrder];
+    else delete nextDocument.providerOrder;
     try {
       await capability?.write(nextDocument);
       if (capturedGeneration !== switchGeneration) return;
       document_ = nextDocument;
-      persisted = next;
-    } catch (error) {
-      if (capturedGeneration === switchGeneration) {
+      persisted = { ...persisted, ...patch, loaded: true };
+    } finally {
+      // 나중에 누른 항목이 남아 있으면 그 낙관 상태를 유지한다. 마지막 쓰기 후 실패분만 되돌린다.
+      if (capturedGeneration === switchGeneration && --pendingWrites === 0) {
         setting = persisted;
         emit();
       }
-      throw error;
-    } finally {
-      if (capturedGeneration === switchGeneration) pendingWrites -= 1;
     }
   });
   writeChain = run.catch(() => undefined);

@@ -168,11 +168,14 @@ describe("quota route handlers", () => {
 describe("Claude sign-in through the quota routes", () => {
   it("preserves paste and refuses unconfirmed or remote CLI actions before proxying", async () => {
     const gateway = { call: vi.fn(async () => ({ status: 200, payload: { accepted: true } })) } satisfies LoginGateway;
-    const logout = harness("POST", "/api/v1/quota/claude/logout", {});
-    await handleProviderLogin(logout.req, logout.res, logout.ctx, "claude", "logout", gateway, logout.service);
-    expect(logout.writes[0]?.status).toBe(400);
+    const confirmation = { confirmed: true, authRevision: "observed-a" };
+    for (const body of [{}, { confirmed: true }, { ...confirmation, extra: true }]) {
+      const logout = harness("POST", "/api/v1/quota/claude/logout", body);
+      await handleProviderLogin(logout.req, logout.res, logout.ctx, "claude", "logout", gateway, logout.service);
+      expect(logout.writes[0]?.status).toBe(400);
+    }
     for (const action of ["auth", "logout", "start"] as const) {
-      const local = harness(action === "auth" ? "GET" : "POST", `/api/v1/quota/antigravity/${action}`, action === "logout" ? { confirmed: true } : {});
+      const local = harness(action === "auth" ? "GET" : "POST", `/api/v1/quota/antigravity/${action}`, action === "logout" ? confirmation : {});
       const remote = { host: { ...local.ctx.host, isLocalCliRequest: () => false } };
       await handleProviderLogin(local.req, local.res, remote, "antigravity", action, gateway, local.service);
       expect(local.writes[0]?.status).toBe(403);
@@ -184,6 +187,9 @@ describe("Claude sign-in through the quota routes", () => {
     await handleProviderLogin(other.req, other.res, other.ctx, "codex", "paste", gateway, other.service);
     expect(other.writes[0]?.status).toBe(404);
     expect(gateway.call).toHaveBeenCalledTimes(1);
+    const confirmed = harness("POST", "/api/v1/quota/antigravity/logout", confirmation);
+    await handleProviderLogin(confirmed.req, confirmed.res, confirmed.ctx, "antigravity", "logout", gateway, confirmed.service);
+    expect(gateway.call).toHaveBeenLastCalledWith("antigravity", "logout", { body: confirmation });
   });
 });
 

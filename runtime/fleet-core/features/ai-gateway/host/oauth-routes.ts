@@ -3,7 +3,7 @@ import { CliAuthError } from "./cli-auth.js";
 import type { HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import type { HttpPort } from "@fleet-console/infra/http/host-ports";
 import type { LoginStart, LoginStatus } from "@fleet-console/ai-gateway";
-import { isConfirmedCliLogout, parseCodexMutation, type CliAuthState, type CodexLoginIntent } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { parseCliLogout, parseCodexMutation, type CliAuthState, type CodexLoginIntent } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
 import type { RouteHandler } from "@fleet-console/infra/http/routing";
 
@@ -28,7 +28,8 @@ export interface ConsoleOAuthRoutesTarget {
   status(loginId: string): LoginStatus | undefined;
   cancel(loginId: string): LoginStatus | undefined;
   auth?(): Promise<CliAuthState>;
-  logout?(id?: string): Promise<void | CliAuthState>;
+  /** Codex 계정 ID 또는 로컬 CLI 로그인 확인창이 받은 관측 버전. */
+  logout?(idOrRevision?: string): Promise<void | CliAuthState>;
   /**
    * 사람이 다른 기기에서 받은 코드를 진행 중인 로그인에 전한다. 코드가 없는 공급자는 이 라우트가 없다.
    * 코드는 응답·오류·로그에 싣지 않는다.
@@ -93,14 +94,15 @@ export function registerConsoleOAuthRoutes(
       return true;
     }
     const cliLogout = provider !== "codex" && route === "/logout";
+    const confirmation = cliLogout ? parseCliLogout(body as Record<string, unknown>) : null;
     const mutation = accounts ? parseCodexMutation(route.slice(1), body as Record<string, unknown>) : null;
-    if (cliLogout ? !isConfirmedCliLogout(body as Record<string, unknown>) : accounts ? !mutation : fields.length !== 0) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
+    if (cliLogout ? !confirmation : accounts ? !mutation : fields.length !== 0) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     try {
       if (route === "/start") {
         const intent = mutation?.action === "start" ? mutation.intent : undefined;
         ctx.host.http.writeJson(res, 200, intent ? await oauth.start(intent) : await oauth.start());
-      } else if (cliLogout) {
-        ctx.host.http.writeJson(res, 200, await oauth.logout!());
+      } else if (confirmation) {
+        ctx.host.http.writeJson(res, 200, await oauth.logout!(confirmation.authRevision));
       } else if (mutation?.action === "select") {
         await oauth.select!(mutation.id);
         ctx.host.http.writeJson(res, 200, { selected: true });

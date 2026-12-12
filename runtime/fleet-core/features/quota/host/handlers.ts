@@ -1,7 +1,7 @@
 import type http from "node:http";
 
 import type { QuotaRouteContext } from "./index.js";
-import { isConfirmedCliLogout, parseCodexMutation } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
+import { parseCliLogout, parseCodexMutation } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
 import type { ProviderDto, QuotaService, QuotaSummaryDto } from "@fleet-console/ai-gateway";
 
 import { isGatewayQuotaProviderId, loginActionsOf, type LoginAction, type LoginProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
@@ -335,8 +335,13 @@ export async function handleProviderLogin(
         return;
       }
       request = { body: { loginId: body.loginId } };
-    } else if (action === "logout" && provider !== "codex" && isConfirmedCliLogout(body)) {
-      request = { body: { confirmed: true } };
+    } else if (action === "logout" && provider !== "codex") {
+      const confirmation = parseCliLogout(body);
+      if (!confirmation) {
+        ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
+        return;
+      }
+      request = { body: confirmation };
     } else if (provider === "codex") {
       if (!parseCodexMutation(action, body)) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
@@ -344,7 +349,7 @@ export async function handleProviderLogin(
       }
       request = { body };
     } else {
-      if (action === "logout" || fields.length !== 0) {
+      if (fields.length !== 0) {
         ctx.host.http.writeJson(res, 400, { error: "invalid_login_request" });
         return;
       }

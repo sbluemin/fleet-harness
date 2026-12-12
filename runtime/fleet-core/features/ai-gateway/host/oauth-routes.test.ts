@@ -52,15 +52,17 @@ describe("Claude sign-in routes", () => {
     const target = { start: vi.fn(), status: vi.fn(), cancel: vi.fn(), logout: vi.fn(async () => signedOut), auth: vi.fn(async () => signedOut) };
     const remote = mount(target, false);
     expect((await remote.call("GET", "/auth")).write?.status).toBe(403);
-    expect((await remote.call("POST", "/logout", { confirmed: true })).write?.status).toBe(403);
+    const confirmation = { confirmed: true, authRevision: "observed-a" };
+    expect((await remote.call("POST", "/logout", confirmation)).write?.status).toBe(403);
     expect(target.auth).not.toHaveBeenCalled();
     const test = mount(target);
-    for (const body of [{}, { confirmed: false }, { confirmed: true, extra: 1 }]) {
+    for (const body of [{}, { confirmed: true }, { ...confirmation, confirmed: false }, { ...confirmation, authRevision: "" }, { ...confirmation, extra: 1 }]) {
       expect((await test.call("POST", "/logout", body)).write?.status).toBe(400);
     }
     expect(target.logout).not.toHaveBeenCalled();
-    expect((await test.call("POST", "/logout", { confirmed: true })).write).toEqual({ status: 200, payload: signedOut });
+    expect((await test.call("POST", "/logout", confirmation)).write).toEqual({ status: 200, payload: signedOut });
     expect(target.logout).toHaveBeenCalledOnce();
+    expect(target.logout).toHaveBeenCalledWith(confirmation.authRevision);
   });
 });
 
@@ -127,25 +129,46 @@ describe("official CLI authentication", () => {
         if (provider === "antigravity") expect(start.verificationUri).toBe("");
         await expect.poll(() => api.status(start.loginId)?.state).toBe("signed_in");
         expect(visible()).toBe(true);
-        expect(await api.auth()).toEqual({ provider, status: "signed_in", email: state.account, ...consent });
+        const signedIn = await api.auth();
+        expect(signedIn).toEqual({ provider, status: "signed_in", email: state.account, authRevision: expect.any(String), ...consent });
         expect(changed).toHaveBeenCalledTimes(2);
         expect(notify).toHaveBeenCalledOnce();
         state.logoutWorks = false;
-        await expect(api.logout()).rejects.toMatchObject({ code: "failed" });
+        await expect(api.logout(signedIn.authRevision)).rejects.toMatchObject({ code: "failed" });
         expect(notify).toHaveBeenCalledTimes(2);
         expect(visible()).toBe(true);
         state.account = "replacement@example.org";
-        await expect(api.logout()).rejects.toMatchObject({ code: "status_changed" });
+        await expect(api.logout(signedIn.authRevision)).rejects.toMatchObject({ code: "status_changed" });
         state.logoutWorks = true;
-        expect(await api.logout()).toEqual({ provider, status: "signed_out" });
+        const replacement = await api.auth();
+        expect(await api.logout(replacement.authRevision)).toEqual({ provider, status: "signed_out" });
         expect(commands.filter((x) => x.endsWith("logout"))).toEqual(Array(2).fill(provider === "claude" ? "auth logout" : "logout"));
         expect(visible()).toBe(false);
         state.loggedIn = true;
         state.account = "not an account private@test.example";
-        expect(await api.auth()).toEqual({ provider, status: "signed_in", ...consent });
+        expect(await api.auth()).toEqual({ provider, status: "signed_in", authRevision: expect.any(String), ...consent });
         expect(visible()).toBe(true);
       } finally { api.dispose(); }
     }
+  });
+
+  it.each(["claude", "antigravity"] as const)("rejects a stale %s confirmation after another tab observes an account change", async (provider) => {
+    const { api, state, commands } = fakeCli(provider);
+    try {
+      state.loggedIn = true;
+      const first = await api.auth();
+      state.account = "replacement@example.org";
+      const second = await api.auth(); // A separate local tab has already published account B.
+      await expect(api.logout(first.authRevision)).rejects.toMatchObject({ code: "status_changed" });
+      expect(second.authRevision).not.toBe(first.authRevision);
+      expect(state.loggedIn).toBe(true);
+      state.account = first.email!;
+      const restored = await api.auth();
+      await expect(api.logout(first.authRevision)).rejects.toMatchObject({ code: "status_changed" });
+      expect(commands.filter((cmd) => cmd.endsWith("logout"))).toHaveLength(0);
+      expect(await api.logout(restored.authRevision)).toEqual({ provider, status: "signed_out" });
+      expect(commands.filter((cmd) => cmd.endsWith("logout"))).toHaveLength(1);
+    } finally { api.dispose(); }
   });
 
   it("does not mistake a Claude API key or an unsupported agy command for subscription authentication", async () => {
@@ -153,14 +176,19 @@ describe("official CLI authentication", () => {
     const agy = fakeCli("antigravity");
     try {
       claude.state.loggedIn = true;
+      const subscription = await claude.api.auth();
       claude.state.authMethod = "api_key";
+      await expect(claude.api.logout(subscription.authRevision)).rejects.toMatchObject({ code: "other_auth" });
       expect(await claude.api.auth()).toEqual({ provider: "claude", status: "other_auth", usageConnected: false });
-      await expect(claude.api.logout()).rejects.toMatchObject({ code: "other_auth" });
       expect(claude.commands).not.toContain("auth logout");
+      agy.state.loggedIn = true;
+      const supported = await agy.api.auth();
+      const before = agy.commands.length;
       agy.state.version = "1.5.27";
+      await expect(agy.api.logout(supported.authRevision)).rejects.toMatchObject({ code: "unsupported" });
       expect(await agy.api.auth()).toEqual({ provider: "antigravity", status: "unsupported" });
       await expect(agy.api.start()).rejects.toMatchObject({ code: "unsupported" });
-      expect(agy.commands).toEqual(["--version", "--version"]);
+      expect(agy.commands.slice(before)).toEqual(["--version", "--version", "--version"]);
     } finally { claude.api.dispose(); agy.api.dispose(); }
   });
 

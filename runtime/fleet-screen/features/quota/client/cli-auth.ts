@@ -11,7 +11,7 @@ interface Snapshot {
   readonly auth: CliAuthState | null;
   readonly restricted: boolean;
   readonly working: boolean;
-  readonly error: "logout" | "usage" | "migration" | null;
+  readonly error: "logout" | "changed" | "usage" | "migration" | null;
 }
 
 const EMPTY: Snapshot = { auth: null, restricted: false, working: false, error: null };
@@ -107,24 +107,30 @@ export function useCliAuth(provider: CliAuthProvider, api: ClientApiCapability |
     if (!api || generation !== serverGeneration || slot.snapshot.working || slot.snapshot.auth?.busy) return;
     const phase = getLoginStates()[provider].phase;
     if (phase === "starting" || phase === "pending") return;
+    const authRevision = snapshot.auth?.authRevision;
     if (action === "logout") {
-      if (slot.snapshot.auth?.status !== "signed_in" || snapshot.auth?.email !== slot.snapshot.auth.email) return;
+      if (!authRevision || slot.snapshot.auth?.status !== "signed_in" || authRevision !== slot.snapshot.auth.authRevision) return;
     } else if (provider !== "claude") return;
     const revision = ++slot.revision;
     slot.publish({ ...slot.snapshot, working: true, error: null });
     let error: Snapshot["error"] = action;
+    function failureKind(status: unknown, code: unknown): Snapshot["error"] {
+      if (status === 409 && action === "logout" && code === "status_changed") return "changed";
+      if (status === 409 && action === "usage" && code === "quota_migration_pending") return "migration";
+      return action;
+    }
     try {
       const response = await api.fetch(action === "logout" ? `quota/${provider}/logout` : "quota/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "logout" ? { confirmed: true } : { provider, connected }),
+        body: JSON.stringify(action === "logout" ? { confirmed: true, authRevision } : { provider, connected }),
       });
       const result = await response.json();
       if (response.ok && (action === "logout" ? result?.provider === provider && result.status === "signed_out" : result?.providers?.claude)) error = null;
-      else if (action === "usage" && response.status === 409 && result?.error === "quota_migration_pending") error = "migration";
+      else error = failureKind(response.status, result?.error);
     } catch (cause) {
       const failure = cause as { status?: unknown; body?: { error?: unknown } } | null;
-      if (action === "usage" && failure?.status === 409 && failure.body?.error === "quota_migration_pending") error = "migration";
+      error = failureKind(failure?.status, failure?.body?.error);
     }
     if (revision !== slot.revision) return;
     slot.publish({ ...slot.snapshot, auth: null, working: false, error });

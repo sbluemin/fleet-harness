@@ -1,4 +1,4 @@
-const MODEL_PROVIDER_ORDER = ["claude", "codex", "antigravity", "anthropic", "gemini"] as const;
+export const MODEL_PROVIDER_ORDER = ["claude", "codex", "antigravity", "anthropic", "gemini"] as const;
 
 function providerRank(providerId: string | null | undefined): number {
   if (!providerId) return MODEL_PROVIDER_ORDER.length;
