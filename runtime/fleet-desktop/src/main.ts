@@ -1976,6 +1976,15 @@ async function boot(): Promise<void> {
             logger.info(`companion overlay permission ${phase} denied permission=${permission}`);
           },
         });
+        if (process.platform === "win32") {
+          try {
+            // hookWindowMessage는 반환값을 바꿀 수 없어 이 창에만 네이티브 처리기를 붙인다.
+            const install = createRequire(import.meta.url)(`./companion-overlay-${process.arch}.node`) as (handle: Buffer) => void;
+            install(win.getNativeWindowHandle());
+          } catch (error) {
+            logger.error(`companion overlay input unavailable: ${describeError(error)}`);
+          }
+        }
         const wc = win.webContents;
         wc.on("did-start-navigation", (_event, _url, isInPlace, isMainFrame) => {
           if (!isInPlace && isMainFrame) ownScreenSocketRelay.closeForSender(wc);

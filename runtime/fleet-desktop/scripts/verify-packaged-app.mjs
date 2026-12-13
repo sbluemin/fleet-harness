@@ -63,6 +63,10 @@ async function verifyApplication(application, platform) {
   await assertElectronArchitecture(application.fuseBinary, platform, expectedArchitecture);
   await assertFuses(application.fuseBinary);
   if (platform === "darwin") await assertMacComputerUseHelper(application.appBundle);
+  if (platform === "win32") {
+    const overlay = join(application.resourcesDirectory, "app.asar.unpacked", "dist", `companion-overlay-${expectedArchitecture}.node`);
+    await assertElectronArchitecture(overlay, platform, expectedArchitecture);
+  }
   if (platform === "win32") await assertWindowsComputerUseHelper(dirname(application.resourcesDirectory));
   await assertMacSignature(application, platform);
   if (platform === "win32" && requiresReleaseSignature) {

@@ -4,6 +4,8 @@ name: Windows Helper
 on:
   pull_request:
     paths:
+      - 'runtime/fleet-desktop/native/companion-windows/**'
+      - 'runtime/fleet-desktop/scripts/build-windows-overlay.mjs'
       - 'runtime/fleet-desktop/native/computer-use-windows/**'
       - 'runtime/fleet-desktop/scripts/build-computer-use-helper.mjs'
       - 'runtime/fleet-desktop/scripts/verify-packaged-app.mjs'
@@ -37,6 +39,12 @@ jobs:
         env:
           FLEET_REQUIRE_COMPUTER_USE_HELPER: '1'
         run: pnpm --filter @dotobokuri/fleet-desktop package:dir
+      - name: Load the packaged Companion module with x64 Electron
+        working-directory: runtime/fleet-desktop
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        run: >-
+          pnpm exec electron -e "require('node:assert/strict').equal(typeof require('./release/win-unpacked/resources/app.asar.unpacked/dist/companion-overlay-x64.node'), 'function')"
       - name: Launch the helper selected from the package
         env:
           FLEET_TEST_WINDOWS_PACKAGE: '1'
