@@ -157,6 +157,8 @@ export interface PlayerAndCameraController {
     readonly reducedMotion: boolean;
     readonly inputLocked: boolean;
     readonly focusActorPos: { readonly x: number; readonly z: number } | null;
+    /** 근거리 대화·상호작용 상대 좌표(지형 가림 시야 보정용, 없으면 `focusActorPos`를 사용). */
+    readonly sightPartnerPos?: { readonly x: number; readonly z: number } | null | undefined;
     readonly focusFraming?: CameraFocusFraming | undefined;
     /**
      * 드로어 대화 2샷이 놓일 화면 가로 중심(NDC, -1=왼쪽 끝 · 0=가운데 · 1=오른쪽 끝).
@@ -422,6 +424,46 @@ function computeCylinderSegmentClearance(
   return Math.min(desiredD, Math.max(minDist, tFirst * desiredD - pullMargin));
 }
 
+const TERRAIN_SIGHT_SAMPLES = [0.24, 0.40, 0.56, 0.70, 0.80, 0.88] as const;
+const TERRAIN_SIGHT_SUBJECT_Y_OFFSET = 0.62;
+const TERRAIN_SIGHT_CLEARANCE_MARGIN = 0.08;
+const TERRAIN_LOW_ANGLE_MAX_PITCH = 0.22;
+const TERRAIN_LOW_ANGLE_FULL_PITCH = 0.06;
+const MAX_TERRAIN_SIGHT_LIFT = 1.65;
+
+/**
+ * 카메라–대상(제독·대화 상대 흉부) 시선 선분에 중간 지형 능선·언덕이 실제로 닿을 때만
+ * 시야를 확보하는 연속적인 최소 수직 카메라 보정치(m)를 계산한다 (사용자 pitch/yaw 불변, 0-GC).
+ */
+function computeTerrainSightLift(
+  camX: number,
+  baseCamY: number,
+  camZ: number,
+  subjectX: number,
+  subjectGroundY: number,
+  subjectZ: number,
+  getGroundHeight: (x: number, z: number) => number,
+): number {
+  const targetY = subjectGroundY + TERRAIN_SIGHT_SUBJECT_Y_OFFSET;
+  const dx = camX - subjectX;
+  const dz = camZ - subjectZ;
+  if (dx * dx + dz * dz < 1.0) return 0;
+  let neededLift = 0;
+  for (let i = 0; i < TERRAIN_SIGHT_SAMPLES.length; i += 1) {
+    const t = TERRAIN_SIGHT_SAMPLES[i]!;
+    const sx = subjectX + dx * t;
+    const sz = subjectZ + dz * t;
+    const rayY = targetY + (baseCamY - targetY) * t;
+    const groundY = getGroundHeight(sx, sz);
+    const excess = groundY + TERRAIN_SIGHT_CLEARANCE_MARGIN - rayY;
+    if (excess > 0) {
+      const lift = excess / t;
+      if (lift > neededLift) neededLift = lift;
+    }
+  }
+  return neededLift > MAX_TERRAIN_SIGHT_LIFT ? MAX_TERRAIN_SIGHT_LIFT : neededLift;
+}
+
 export function createPlayerAndCameraController(): PlayerAndCameraController {
   const keys = new Set<string>();
   const player: PlayerState = {
@@ -459,6 +501,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let targetCamDist = 9.8;
   let smoothedEffDist = 9.8;
   let springArmDist = 9.8;
+  let terrainSightLift = 0;
   let smoothedEffPitch = 0.28;
   let smoothedFov = 44;
   let smoothedDistrictLateral = 0;
@@ -4066,6 +4109,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       // 1) 경량 실린더 차폐체(가로등·나무·건물·석문 기둥) 3-위스커(중앙/좌/우 프러스텀 여백) 스윕
       // 2) setCameraOccluders(objects)로 등록된 3D 메시/InstancedMesh(석문·담장·대형 수관) Box3 브로드페이즈 + 4-위스커 레이캐스트
       let finalDist = effDist;
+      const snapTerrainSightLift = snapSpringArmOnNextFrame || reduceMotion;
       const hasCylinderOccluders = opts.getCameraOccluders !== undefined;
       const hasMeshOccluders = occSourceObjects.length > 0;
       const useSpringArm =
@@ -4639,10 +4683,74 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       const czPos = lookZ + Math.cos(effYaw) * Math.cos(effPitch) * finalDist;
       const groundUnderCam = opts.getGroundHeight(cxPos, czPos);
       const rawCyPos = lookY + Math.sin(effPitch) * finalDist + barrelCamJitterY;
-      const cyPos = Math.max(groundUnderCam + 0.85, rawCyPos);
-      // 음수 피치로 하늘을 올려다볼 때 지면 충돌 가드(groundUnderCam + 0.85)를 유지한 채 시선만 상향 보정
+      const baseCyPos = Math.max(groundUnderCam + 0.85, rawCyPos);
+
+      let desiredTerrainLift = 0;
+      const allowTerrainSightLift =
+        opts.lifecycle === "open"
+        && opts.cameraMode === "follow"
+        && effPitch < TERRAIN_LOW_ANGLE_MAX_PITCH
+        && !overviewMode
+        && !aceChaseFraming
+        && !player.flying
+        && !player.diving
+        && !pondFraming
+        && !cinemaFraming
+        && !customizerFraming
+        && !districtFraming;
+      if (allowTerrainSightLift) {
+        const lowAngleU = Math.max(
+          0,
+          Math.min(1, (TERRAIN_LOW_ANGLE_MAX_PITCH - effPitch) / (TERRAIN_LOW_ANGLE_MAX_PITCH - TERRAIN_LOW_ANGLE_FULL_PITCH)),
+        );
+        const lowAngleWeight = lowAngleU * lowAngleU * (3 - 2 * lowAngleU);
+        desiredTerrainLift = computeTerrainSightLift(
+          cxPos,
+          baseCyPos,
+          czPos,
+          player.x,
+          player.y,
+          player.z,
+          opts.getGroundHeight,
+        );
+        const partnerPos = opts.sightPartnerPos ?? opts.focusActorPos;
+        if (partnerPos) {
+          const pdx = partnerPos.x - player.x;
+          const pdz = partnerPos.z - player.z;
+          if (pdx * pdx + pdz * pdz <= 144) {
+            const partnerGroundY = Math.max(-0.05, opts.getGroundHeight(partnerPos.x, partnerPos.z));
+            const partnerLift = computeTerrainSightLift(
+              cxPos,
+              baseCyPos,
+              czPos,
+              partnerPos.x,
+              partnerGroundY,
+              partnerPos.z,
+              opts.getGroundHeight,
+            );
+            if (partnerLift > desiredTerrainLift) {
+              desiredTerrainLift = partnerLift;
+            }
+          }
+        }
+        desiredTerrainLift *= lowAngleWeight;
+      }
+      if (snapTerrainSightLift) {
+        terrainSightLift = desiredTerrainLift;
+      } else if (desiredTerrainLift > 0 || terrainSightLift > 0) {
+        const terrainLiftLerp = 1 - Math.exp(-opts.dt * (desiredTerrainLift > terrainSightLift ? 8.5 : 5.0));
+        terrainSightLift += (desiredTerrainLift - terrainSightLift) * terrainLiftLerp;
+        if (desiredTerrainLift === 0 && terrainSightLift < 1e-4) {
+          terrainSightLift = 0;
+        }
+      }
+
+      const cyPos = baseCyPos + terrainSightLift;
+      // 음수 피치로 하늘을 올려다볼 때 지면 충돌 가드(groundUnderCam + 0.85)를 유지한 채 시선만 상향 보정한다.
+      // 지형 가림 보정으로 카메라가 올라간 만큼만 비례해 상향 보정을 덜어 경계 튐 없이 시야를 연다.
       const pitchDip = effPitch < 0 ? -Math.sin(effPitch) * finalDist : 0;
-      const skyLookLift = Math.min(pitchDip, Math.max(0, cyPos - rawCyPos));
+      const rawSkyLookLift = Math.min(pitchDip, Math.max(0, baseCyPos - rawCyPos));
+      const skyLookLift = Math.max(0, rawSkyLookLift - terrainSightLift * 0.85);
 
       opts.camera.position.set(cxPos, cyPos, czPos);
       opts.camera.lookAt(lookX, lookY + skyLookLift, lookZ);

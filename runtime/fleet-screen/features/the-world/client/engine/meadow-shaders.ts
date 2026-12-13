@@ -1,10 +1,87 @@
+import { Vector4 } from "three";
+
 /**
  * 초원 씬(meadow-scene.ts) 전용 WebGL2/GLSL3 셰이더 모음.
  * - 시냇물/연못 물결·카우스틱·강둑 거품·빗방울 파문 (`BROOK_*`)
  * - 우물/분수 동심원 수면 (`FOUNTAIN_WATER_*`)
  * - 심시티 구역 호버/선택 하이라이트 링 (`HIGHLIGHT_*`)
  * - 이중 레이어 모닥불 화염·숨 쉬는 숯불 글로우·상승 불티 (`CAMPFIRE_*`)
+ * - 저각도 근거리 수풀 시야 확보용 인스턴스별 부드러운 디더 페이드 (`SIGHT_FADE_*`)
  */
+
+export interface SightFadeUniforms {
+  /** xyz = 카메라 월드 좌표, w = 전역 시야 페이드 활성 가중치(0..1). */
+  readonly uSightCam: { value: Vector4 };
+  /** xyz = 제독(플레이어) 중심 월드 좌표, w = 가중치(0..1). */
+  readonly uSightTargetA: { value: Vector4 };
+  /** xyz = 대화·상호작용 상대 중심 월드 좌표, w = 가중치(0..1). */
+  readonly uSightTargetB: { value: Vector4 };
+}
+
+export function createSightFadeUniforms(): SightFadeUniforms {
+  return {
+    uSightCam: { value: new Vector4(0, 0, 0, 0) },
+    uSightTargetA: { value: new Vector4(0, 0, 0, 0) },
+    uSightTargetB: { value: new Vector4(0, 0, 0, 0) },
+  };
+}
+
+export const SIGHT_FADE_VERTEX_DECL_GLSL = /* glsl */ `
+uniform vec4 uSightCam;
+uniform vec4 uSightTargetA;
+uniform vec4 uSightTargetB;
+varying float vSightFade;
+
+float twSightTubeOcclusion(vec3 instCenter, vec3 camPos, vec3 targetPos, float weight, float midYOffset, float extraHorizPad) {
+  if (weight <= 0.005) return 0.0;
+  vec3 seg = targetPos - camPos;
+  float segLen = length(seg);
+  if (segLen <= 0.35) return 0.0;
+  vec3 segDir = seg / segLen;
+  vec3 bushMid = instCenter + vec3(0.0, midYOffset, 0.0);
+  float along = dot(bushMid - camPos, segDir);
+  float frontMask = smoothstep(-0.65, -0.05, along);
+  float behindTargetMask = 1.0 - smoothstep(segLen - 0.15, segLen + 0.65, along);
+  float nearMask = 1.0 - smoothstep(7.5, 11.5, along);
+  vec3 closest = camPos + segDir * clamp(along, 0.0, segLen);
+  vec3 delta = bushMid - closest;
+  float dXZ = max(0.0, length(delta.xz) - extraHorizPad);
+  float horizMask = 1.0 - smoothstep(0.58, 1.28, dXZ);
+  float aboveRayMask = 1.0 - smoothstep(0.42, 0.92, closest.y - bushMid.y);
+  float belowRayMask = 1.0 - smoothstep(0.50, 1.00, bushMid.y - closest.y);
+  return weight * frontMask * behindTargetMask * nearMask * horizMask * aboveRayMask * belowRayMask;
+}
+
+float twComputeSightFade(vec3 instCenter, float midYOffset, float extraHorizPad) {
+  if (uSightCam.w <= 0.005) return 0.0;
+  float occA = twSightTubeOcclusion(instCenter, uSightCam.xyz, uSightTargetA.xyz, uSightTargetA.w, midYOffset, extraHorizPad);
+  float occB = twSightTubeOcclusion(instCenter, uSightCam.xyz, uSightTargetB.xyz, uSightTargetB.w, midYOffset, extraHorizPad);
+  return clamp(max(occA, occB) * uSightCam.w, 0.0, 1.0);
+}
+`;
+
+export function makeSightFadeVertexComputeGlsl(midYOffset: number, extraHorizPad = 0): string {
+  return /* glsl */ `
+#ifdef USE_INSTANCING
+  vec3 twSightInstCenter = (modelMatrix * vec4(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2], 1.0)).xyz;
+#else
+  vec3 twSightInstCenter = vec3(modelMatrix[3][0], modelMatrix[3][1], modelMatrix[3][2]);
+#endif
+vSightFade = twComputeSightFade(twSightInstCenter, ${midYOffset.toFixed(3)}, ${extraHorizPad.toFixed(3)});
+`;
+}
+
+export const SIGHT_FADE_FRAGMENT_DECL_GLSL = /* glsl */ `
+varying float vSightFade;
+`;
+
+export const SIGHT_FADE_FRAGMENT_DITHER_GLSL = /* glsl */ `
+if (vSightFade > 0.005) {
+  float sightAlpha = mix(1.0, 0.14, vSightFade);
+  float sightNoise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  if (sightNoise > sightAlpha) discard;
+}
+`;
 
 /**
  * GLSL3 커스텀 `ShaderMaterial` 출력부 표준 ACES 톤매핑 + 색공간 변환.

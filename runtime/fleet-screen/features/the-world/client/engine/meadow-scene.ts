@@ -103,6 +103,11 @@ import {
   ROAD_RIBBON_DEPTH_FRAGMENT,
   ROAD_RIBBON_FRAGMENT,
   ROAD_RIBBON_VERTEX,
+  SIGHT_FADE_FRAGMENT_DECL_GLSL,
+  SIGHT_FADE_FRAGMENT_DITHER_GLSL,
+  SIGHT_FADE_VERTEX_DECL_GLSL,
+  createSightFadeUniforms,
+  makeSightFadeVertexComputeGlsl,
 } from "./meadow-shaders.js";
 import {
   createGateBannerTexture,
@@ -415,6 +420,8 @@ export interface MeadowSceneHandle {
   ): void;
   /** 외형 커스터마이저 클로즈업 시 카메라–대상 전경 풀잎·들꽃 가림을 부드럽게 걷어낸다(0-GC). */
   setCustomizerFoliageClearance(active: boolean, subjectX: number, subjectZ: number, camX: number, camZ: number): void;
+  /** 저각도 시점에서 제독·대화 상대를 가리는 근거리 수풀만 인스턴스 단위로 부드럽게 옅게 한다(0-GC). */
+  setFoliageSightFade(cam: Vector4, targetA: Vector4, targetB: Vector4): void;
   /** 배치된 커스텀 `.glb` 슬롯별 대표 월드 좌표(최대 8개/슬롯, 실측 탐험·장면 캡처 확인용). */
   getPlacedModelSamples(): Readonly<Record<string, readonly { readonly x: number; readonly z: number }[]>>;
   /** 활성 Git 펄스(미커밋 변경·파생 워크트리) 호박빛 3D 페넌트 요약(실측 검증용). */
@@ -563,6 +570,7 @@ export function createMeadowScene(
   root.add(dynamicTrophyGroup);
 
   const textures = createMeadowTexturePack();
+  const sightFadeUniforms = createSightFadeUniforms();
   const assetRegistry = createWorldAssetRegistry(options);
   assetRegistry.prewarmSlots(["trophy-statue", "streetlamp"]);
   const customBladePivots: Object3D[] = [];
@@ -898,11 +906,39 @@ mat3 twNormalMat3(mat3 m) {
         `,
       );
   };
+  const attachSightFadeToShader = (
+    shader: {
+      uniforms: Record<string, { value: unknown }>;
+      vertexShader: string;
+      fragmentShader: string;
+    },
+    midYOffset: number,
+    extraHorizPad = 0,
+  ): void => {
+    shader.uniforms["uSightCam"] = sightFadeUniforms.uSightCam;
+    shader.uniforms["uSightTargetA"] = sightFadeUniforms.uSightTargetA;
+    shader.uniforms["uSightTargetB"] = sightFadeUniforms.uSightTargetB;
+    shader.vertexShader = `${SIGHT_FADE_VERTEX_DECL_GLSL}\n${shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>\n${makeSightFadeVertexComputeGlsl(midYOffset, extraHorizPad)}`,
+    )}`;
+    shader.fragmentShader = `${SIGHT_FADE_FRAGMENT_DECL_GLSL}\n${shader.fragmentShader.replace(
+      "#include <color_fragment>",
+      `#include <color_fragment>\n${SIGHT_FADE_FRAGMENT_DITHER_GLSL}`,
+    )}`;
+  };
   // 수관의 잎 골 음영만 추가하고 공용 잎 재질과 풍향·계절 셰이더는 그대로 쓴다.
   const matCrown = ownMat(matFoliageBase.clone());
   matCrown.vertexColors = true;
   matCrown.customProgramCacheKey = matFoliageBase.customProgramCacheKey;
   matCrown.onBeforeCompile = matFoliageBase.onBeforeCompile;
+  // 수풀 전용 잎 재질: 수목 수관(`matCrown`)은 건드리지 않고 근거리 수풀 인스턴스만 개별 시야 페이드를 적용한다.
+  const matBushCrown = ownMat(matCrown.clone());
+  matBushCrown.customProgramCacheKey = () => "the-world-bush-foliage-v1";
+  matBushCrown.onBeforeCompile = (shader, renderer) => {
+    matFoliageBase.onBeforeCompile(shader, renderer);
+    attachSightFadeToShader(shader, 0.26, 0);
+  };
   const matBlossomBase = ownMat(new MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.78,
@@ -948,6 +984,13 @@ mat3 twNormalMat3(mat3 m) {
         }
         `,
       );
+  };
+  // 수풀 꽃송이 전용 재질: 건물 창틀 화분(`matBlossomBase`)과 분리해 가림 수풀 꽃송이만 잎 돔과 함께 옅어지게 한다.
+  const matBushBlossom = ownMat(matBlossomBase.clone());
+  matBushBlossom.customProgramCacheKey = () => "the-world-bush-blossom-v1";
+  matBushBlossom.onBeforeCompile = (shader, renderer) => {
+    matBlossomBase.onBeforeCompile(shader, renderer);
+    attachSightFadeToShader(shader, 0.0, 0.18);
   };
 
   // V1 마을·광장 정제 3D 화단 전용 머티리얼 (베벨 석재 연석·흙 침대·아치형 잎 로제트·5엽 꽃송이, 계절 적설 연동)
@@ -5700,9 +5743,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const rise = (seed - 0.5) * 0.16;
     // 연두색 고무 덩어리 + 원색 사탕 구슬 제거 → 부드러운 다층 잎 덤불 + 표면에 또렷이 핀 파스텔 꽃송이(야간 감광 연동)
     b.withFrame(bx, gy, bz, rotY, scale, () => {
-      b.add("leafCrown", matCrown, [0.0, 0.27 + rise * 0.5, 0.0], [0.98, 0.58 + rise, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
-      b.add("leafCrown", matCrown, [0.34, 0.23 - rise * 0.5, 0.16], [0.74, 0.50 - rise, 0.62], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
-      b.add("leafCrown", matCrown, [-0.26, 0.21, -0.20], [0.64 + rise, 0.48, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
+      b.add("leafCrown", matBushCrown, [0.0, 0.27 + rise * 0.5, 0.0], [0.98, 0.58 + rise, 0.92], [0.1, 0.3, 0], { color: 0x4b8f51, receiveShadow: true });
+      b.add("leafCrown", matBushCrown, [0.34, 0.23 - rise * 0.5, 0.16], [0.74, 0.50 - rise, 0.62], [0.2, 1.1, -0.1], { color: 0x66a860, receiveShadow: true });
+      b.add("leafCrown", matBushCrown, [-0.26, 0.21, -0.20], [0.64 + rise, 0.48, 0.62], [-0.1, 2.2, 0.1], { color: 0x417f48, receiveShadow: true });
 
       // 잎 돔 상단·측면 표면에 은은하고 또렷이 핀 파스텔 꽃송이 5송이 (낮 가시성 확보 · 야간 감광 연동)
       const blossomPts: readonly [number, number, number, number][] = [
@@ -5715,7 +5758,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       for (let bi = 0; bi < blossomPts.length; bi += 1) {
         const [fx, fy, fz, bs] = blossomPts[bi]!;
         const colHex = PASTEL_BLOSSOM_PALETTE[(bi + Math.floor(seed * PASTEL_BLOSSOM_PALETTE.length)) % PASTEL_BLOSSOM_PALETTE.length]!;
-        b.add("bushBloom", matBlossomBase, [fx, fy, fz], [bs * 1.24, bs * 0.66, bs * 1.24], [fz * 1.6, bi + seed, -fx * 1.4], {
+        b.add("bushBloom", matBushBlossom, [fx, fy, fz], [bs * 1.24, bs * 0.66, bs * 1.24], [fz * 1.6, bi + seed, -fx * 1.4], {
           color: colHex,
           receiveShadow: true,
         });
@@ -13741,6 +13784,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         customizerGlbClearActive = false;
         restoreAllCustomizerHiddenGlbFoliage();
       }
+    },
+    setFoliageSightFade(cam, targetA, targetB) {
+      sightFadeUniforms.uSightCam.value.copy(cam);
+      sightFadeUniforms.uSightTargetA.value.copy(targetA);
+      sightFadeUniforms.uSightTargetB.value.copy(targetB);
     },
     getPlacedModelSamples() {
       return lastPlacedModelSamples;
