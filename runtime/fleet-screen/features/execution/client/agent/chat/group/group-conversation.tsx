@@ -15,6 +15,7 @@ import { useViewMode } from "../../../../../../core/client/src/integration/view-
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { conversationActivityPhrase, useObjectiveMongleActivities } from "../../../avatar-activity.js";
 
+import { CommodoreMessageLinks } from "../../markdown-link-boundary.js";
 import { StreamedMarkdown } from "../../streamed-markdown.js";
 import { ChatDispatchAttachments } from "../chat-dispatch-attachments.js";
 import { ChatReferenceContext, ChatReferenceText } from "../chat-reference.js";
@@ -2029,6 +2030,12 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   // 보드 행위 줄(via)의 발화자는 사람·사령관뿐이라 원장 대상이 아니다 — 단추는 일반 머리 이름에만 선다.
   // 소속 칩 — 사령관·TF 대화가 준 섹션만. 지휘관·구성원 대화는 주지 않아 이름만이다.
   const section = sectionOf?.(speaker) ?? null;
+  const markdown = content?.body ?? (text.trim().length === 0
+    ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null
+    : <StreamedMarkdown text={text} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />);
+  const body = content?.fileTarget
+    ? <CommodoreMessageLinks target={content.fileTarget} language={language}>{markdown}</CommodoreMessageLinks>
+    : markdown;
   const name = open
     ? <button type="button" className="group-chat-speaker-hit is-name group-chat-agent-name" data-ledger-speaker={speaker.kind} aria-label={label} title={label} onClick={open}><SpeakerName speaker={speaker} avatarTone section={section} /></button>
     : <SpeakerName speaker={speaker} className="group-chat-agent-name" avatarTone section={section} />;
@@ -2057,9 +2064,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
           {/* 본문 칸 — 사람·지휘관 말풍선과 같은 자리(첨부 앞·마크다운 본문·바깥 OpenUI 답)다. 상한이 없으면 꾸밈 없는 블록이다. */}
           <div ref={clip.ref} className="group-chat-bubble-body">
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
-            {content?.body ?? (text.trim().length === 0
-              ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null
-              : <StreamedMarkdown text={text} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />)}
+            {body}
             {content?.footer}
           </div>
         </div>
@@ -2093,9 +2098,7 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
             {commodoreReport ? <CommodoreReportGoals report={commodoreReport} owner={speaker.commodoreId} open={onOpenReportObjective} /> : null}
             {/* 첨부는 사람 말풍선과 같은 자리(본문 앞)에 선다 — 문면 없이 첨부만 실은 말도 빈 말풍선이 아니다. */}
             {entry.attachments?.length ? <ChatDispatchAttachments attachments={entry.attachments} language={language ?? "en"} /> : null}
-            {content?.body ?? (text.trim().length === 0
-              ? entry.streaming ? <span className="group-chat-writing agent-chat-live-text">{t("group.streaming")}</span> : null
-              : <StreamedMarkdown text={text} streaming={entry.streaming} preserveStreamingDom className="agent-chat-answer-body markdown-body group-chat-md" language={language} siteLinks openui={openui} {...(openui && reply ? { onOpenUISend: reply } : {})} {...(openui && draft ? { onOpenUIDraft: draft } : {})} />)}
+            {body}
             {content?.footer}
           </div>
         </div>

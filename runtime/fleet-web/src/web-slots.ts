@@ -415,6 +415,7 @@ export function createWebSlots(options: CreateWebSlotsOptions = {}): WebSlotsHan
     systemBars: null,
     preferences: null,
     storage: null,
+    openLocalPath: null,
     openExternal(url: string): void {
       openSafeExternalUrl(win, url);
     },

@@ -1,6 +1,7 @@
 import type { OpenUIDraftPort, OpenUIOpenPort, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 export type { OpenUIDraftPort, OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "@fleet-console/markdown/openui";
 import type { ComposerQuote } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
+import type { ClientNavigateCapability } from "../../workspace/shared/navigation.js";
 import type { ComponentType, ReactNode } from "react";
 
 import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
@@ -14,6 +15,12 @@ import type { MongleActivity } from "@fleet-console/protocol/features/workspace/
  * event list and gets the same grammar Objective chat uses. The vocabulary is the public subset of the Objective chat stream
  * a plugin-owned session can produce, plus `note` for transcript dividers. Nothing here reaches a provider session.
  */
+
+export interface CommodoreFileTarget {
+  readonly commodoreId: string;
+  readonly navigate: ClientNavigateCapability;
+  readonly theaters: () => readonly { readonly theaterId: string; readonly status: "available" | "missing" }[];
+}
 
 /** Who opened a turn when it was not the person — a plugin acting for them. `label` is the shown name; without it the plugin id shows. */
 export interface AgentChatTranscriptOrigin {
@@ -178,7 +185,12 @@ export interface AgentConversationProps {
    */
   readonly decisionInComposer?: boolean;
   /** Optional domain-owned inline content and footer; omitted parts keep the standard message renderer. */
-  readonly messageContent?: (entry: Extract<GroupTimelineEntry, { kind: "message" }>) => { readonly body?: ReactNode; readonly footer?: ReactNode } | undefined;
+  readonly messageContent?: (entry: Extract<GroupTimelineEntry, { kind: "message" }>) => {
+    readonly body?: ReactNode;
+    readonly footer?: ReactNode;
+    /** Supplied by the conversation owner, never by Markdown. */
+    readonly fileTarget?: CommodoreFileTarget | undefined;
+  } | undefined;
   /** Below the working line — the plugin's own composer, or a way back. */
   readonly composer?: ReactNode;
   /** Seat the working line above the composer. "persistent" keeps the desktop Commodore capsule visible while reading history. */

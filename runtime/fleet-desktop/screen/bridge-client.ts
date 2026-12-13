@@ -225,6 +225,7 @@ export interface DesktopBridgeClient {
     setLocale(input: { readonly locale: string }): Promise<{ readonly ok: true }>;
     setAppearance(input: BridgeAppearanceInput): Promise<{ readonly ok: true }>;
     storageSet(input: BridgeStorageSetInput): Promise<BridgeStorageSetResult>;
+    openLocalPath(input: { readonly path: string }): Promise<BridgeOpenExternalResult>;
     openExternal(input: { readonly url: string }): Promise<BridgeOpenExternalResult>;
     windowMinimize(): Promise<{ readonly ok: true }>;
     windowToggleMaximize(): Promise<{ readonly ok: true }>;
@@ -411,6 +412,7 @@ export const PRELOAD_BRIDGE_METHODS = Object.freeze({
     "setLocale",
     "setAppearance",
     "storageSet",
+    "openLocalPath",
     "openExternal",
     "windowMinimize",
     "windowToggleMaximize",
@@ -1351,6 +1353,10 @@ export function createMemoryDesktopBridge(options: MemoryDesktopBridgeOptions = 
         storageMap.clear();
         for (const [k, v] of candidate) storageMap.set(k, v);
         return { ok: true };
+      },
+      async openLocalPath(input) {
+        record("shell.openLocalPath", input);
+        return { ok: false, reason: "unsupported" };
       },
       async openExternal(input) {
         record("shell.openExternal", input);

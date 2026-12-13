@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openChatFile } from "../core/client/src/integration/chat-file.js";
 import { bindTestStorage, type BoundTestStorage } from "../core/client/src/runtime/fake-slots.js";
 import type { PaneDescriptor } from "../features/workspace/shared/pane.js";
 import { parseFileRef, isAbsolute } from "@fleet-console/markdown/file-ref";
@@ -184,4 +185,22 @@ it("keeps file coordinates separate from schemes and absolute-path classificatio
   expect(parseFileRef("src/main.ts#L12C3")).toEqual({ path: "src/main.ts", line: 12, column: 3 });
   expect(parseFileRef("https://example.com/main.ts:12")).toBeNull();
   expect(parseFileRef("main.ts:0")).toBeNull();
+});
+
+it("never hands a remote or synthetic chat link to the local OS", async () => {
+  const openLocalPath = vi.fn(async () => ({ ok: true as const }));
+  const shell = { openLocalPath } as unknown as Parameters<typeof openChatFile>[3];
+  const server = {
+    connection: { kind: "remote" },
+    request: async () => Response.json({ kind: "document", canonicalPath: "/work/doc.pdf" }),
+  };
+  const servers = { active: () => server } as unknown as Parameters<typeof openChatFile>[2];
+  const request = { source: "agent-chat", objectiveId: "obj", theaterId: "t", path: "doc.pdf", pathKind: "theater-relative" } as const;
+  const gesture = { type: "click", isTrusted: true, button: 0 } as MouseEvent;
+  expect(await openChatFile(request, gesture, servers, shell)).toEqual({ ok: false, reason: "local_only" });
+  server.connection.kind = "home";
+  expect(await openChatFile(request, new MouseEvent("click"), servers, shell)).toMatchObject({ ok: false });
+  expect(openLocalPath).not.toHaveBeenCalled();
+  expect(await openChatFile(request, gesture, servers, shell)).toEqual({ ok: true });
+  expect(openLocalPath).toHaveBeenCalledWith("/work/doc.pdf");
 });

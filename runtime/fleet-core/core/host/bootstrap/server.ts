@@ -44,6 +44,7 @@ import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
+import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
 import { consoleRuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
@@ -340,6 +341,14 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     method: "POST",
     path: "/api/v1/deletions/:deletionId/restore",
     summary: "유예 중인 목표 또는 Theater 삭제를 복구합니다.",
+    category: "Observer",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: CHAT_FILE_PREVIEW_PATH,
+    summary: "채팅에서 선택한 작전 구역 파일을 읽기 전용으로 미리 봅니다.",
     category: "Observer",
     gate: "origin-write",
     transport: "http",
@@ -1228,6 +1237,11 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       return objectiveRecord && ownership?.entities.dirOf(objectiveRecord.commodoreId) ? objectiveRecord.commodoreId : null;
     },
   });
+  const objectiveContext = (id: string) => {
+    const node = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord
+      ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === id);
+    return node?.commodoreId && node.theaterId ? { commodoreId: node.commodoreId, theaterId: node.theaterId } : null;
+  };
   const workspacePaths: WorkspacePaths = {
     fleetDataDir,
     consoleDataDir: durablePaths.dir,
@@ -1241,6 +1255,18 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;
       const owner = node?.commodoreId ?? archiveStorage.board.owners().find((owner) => archiveStorage.board.list(owner.commodoreId).some((row) => row.id === objectiveId))?.commodoreId;
       return owner && ownership?.entities.dirOf(owner) && !ownership.isDeleting(owner) ? owner : null;
+    },
+    resolveObjectiveTheaterId: (objectiveId) => {
+      const owner = workspacePaths.resolveObjectiveOwner(objectiveId);
+      if (!owner) return null;
+      // 복원된 세션의 theaterId는 실행 cwd의 해시다. 구성원도 부모 보드의 명시적 배치를 먼저 쓴다.
+      const boardId = objectiveRecords.getChild(objectiveId)?.parent.id ?? objectiveId;
+      const board = archiveStorage.board.list(owner).find((row) => row.id === boardId);
+      const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;
+      for (const id of [board?.theaterId, node?.theaterId]) {
+        if (id && ownership?.theaterPath(owner, id)) return id;
+      }
+      return null;
     },
     resolveObjectivePath: (objectiveId) => {
       try {
@@ -1288,10 +1314,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     },
     objectiveRecords: {
       describe: objectiveRecordArchive.describe,
-      context: (id) => {
-        const node = objectiveRecords.get(id) ?? objectiveRecordArchive.describe(id)?.objectiveRecord ?? archiveStorage.board.owners().flatMap((owner) => archiveStorage.board.list(owner.commodoreId)).find((board) => board.id === id);
-        return node?.commodoreId && node.theaterId ? { commodoreId: node.commodoreId, theaterId: node.theaterId } : null;
-      },
+      context: objectiveContext,
       listArchived: objectiveRecordArchive.listArchived,
       archive: objectiveRecordArchive.archive,
       access: objectiveRecordArchive.access,
@@ -2323,6 +2346,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
     }
     if (pathname === "/api/v1/status") {
       handleStatus(req, res);
+      return;
+    }
+    if (pathname === CHAT_FILE_PREVIEW_PATH) {
+      runAsyncHandler(handleChatFilePreview(req, res), res);
       return;
     }
     if (pathname === "/api/v1/theaters/folder-listings") {
@@ -3392,7 +3419,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
   lifecycle.setShutdown(stopServer);
 
-  const { handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore } = createWorkspaceRoutes({ folderGrants, deletionCoordinator, isTerminalAuthorized, readJsonBody, writeJson });
+  const { handleChatFilePreview, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore } = createWorkspaceRoutes({
+    paths: workspacePaths, folderGrants, deletionCoordinator, isTerminalAuthorized, readJsonBody, writeJson,
+    localDesktop: (req) => isLoopbackListener(req) && clientKindOf(req) === "desktop",
+  });
 
   const { handleObserverReleaseNotes, handleUpdateProgress, handleUpdateCheck, handleUpdateApply } = createUpdatesRoutes({ releaseNotes, updateCheck, updateApply, durablePaths, release, version, channel, isExactConsoleOrigin, isLoopbackListener, readJsonBody, writeJson, readUrl, currentRuntime: () => ({ lockHandle, activeEndpoint, activeLockFile }), publishDesktopUpdateRequest, stopAfterAcceptedUpdateApply });
 

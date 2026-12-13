@@ -1,5 +1,9 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
+import type { CommodoreFileTarget } from "../../shared/chat-renderer.js";
+import { createChatFileLinkPorts, type FileFeedback } from "./chat-file-links.js";
+import { ChatFileDialog } from "./chat-file-dialog.js";
 import { OpenUIHttpsContext } from "./openui-boundary.js";
-import { createContext, useContext, useEffect, useRef, type MouseEventHandler, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useRef, type MouseEventHandler, type ReactNode } from "react";
 import type { RenderMarkdownOptions } from "@fleet-console/markdown/core";
 import { bindMarkdownLinkActivation, type MarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
 
@@ -24,4 +28,18 @@ export function MarkdownLinkBoundary({ resolveLink, onActivate, className, onCli
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current ? bindMarkdownLinkActivation(root.current, onActivate) : undefined, [onActivate]);
   return <OpenUIHttpsContext.Provider value={openUIChoose ?? null}><LinkResolverContext.Provider value={resolveLink}><div ref={root} className={className} onClick={onClick} onAuxClick={onAuxClick} data-fleet-link={fleetLink}>{children}</div></LinkResolverContext.Provider></OpenUIHttpsContext.Provider>;
+}
+
+// 태스크포스도 발화별로 소유자를 고정한다. 웹 링크는 전역 라우터가 그대로 맡는다.
+export function CommodoreMessageLinks({ target, language, children }: {
+  readonly target: CommodoreFileTarget;
+  readonly language: ConsoleLocale | undefined;
+  readonly children: ReactNode;
+}) {
+  const [feedback, setFeedback] = useState<FileFeedback | null>(null);
+  const links = useMemo(() => createChatFileLinkPorts(target, setFeedback), [target]);
+  return <MarkdownLinkBoundary className="group-chat-link-boundary" {...links}>
+    {children}
+    {feedback && <ChatFileDialog feedback={feedback} language={language} dismiss={() => setFeedback(null)} />}
+  </MarkdownLinkBoundary>;
 }

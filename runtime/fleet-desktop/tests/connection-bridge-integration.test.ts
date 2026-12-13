@@ -779,6 +779,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
       "shell.managedWslInspect",
       "shell.managedWslList",
       "shell.openExternal",
+      "shell.openLocalPath",
       "shell.setAppearance",
       "shell.setLocale",
       "shell.signalReady",
@@ -1181,6 +1182,7 @@ describe("Criterion 6 IPC-entry managed lifecycle refusal and exhaustive documen
     await callAction("shell.setLocale", { locale: "ko" });
     await callAction("shell.setAppearance", { scheme: "dark", background: "#121212", foreground: "#f0f1f2" });
     await callAction("shell.storageSet", { entries: [{ key: "c:home:theme", value: "dark" }] });
+    await callAction("shell.openLocalPath", { path: "unsupported" });
     await callAction("shell.openExternal", { url: "https://example.com/docs" });
     await callAction("shell.windowMinimize", {});
     await callAction("shell.windowToggleMaximize", {});

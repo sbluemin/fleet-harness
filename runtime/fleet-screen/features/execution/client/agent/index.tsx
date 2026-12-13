@@ -19,6 +19,7 @@ import { disposeObjectiveViewState, installObjectiveViewState } from "../objecti
 import { clearObjectiveMarks, pruneObjectiveMarks } from "../objective-marks.js";
 import "./agent-cli.css";
 import { BROWSER_COMPANION_ID, openBrowserCompanion } from "./browser-companion.js";
+import { ChatFileDialog } from "./chat-file-dialog.js";
 import { useObjectiveLinks } from "./objective-links.js";
 import { MobileSurfaceProvider, mobileObjectiveOf, useMobileSurface } from "./mobile-surface.js";
 import { clearComposerInbox, pushComposerInbox } from "./chat/composer-inbox.js";
@@ -334,7 +335,6 @@ function AgentObjectiveView({ context }: { readonly context: ObjectiveRenderCont
 }
 
 function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderContext }) {
-  const t = getT(context.language ?? "en");
   const mobileSurface = useMobileSurface();
   const state = useAgentState();
   const observed = state.sessions[context.objectiveId];
@@ -348,13 +348,11 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
     navigate: context.navigate,
     openCompanion: () => openBrowserCompanion(context),
   });
-  const fileLinkFailure = links.fileLinkFailure;
   // 모바일의 살아 있는 그룹 채팅 루트는 1:1 원장 대신 그룹 대화를 세운다(데스크톱 가운데 칸과 같은 화면).
   const groupStatus = useGroupConversationStatus(context.objectiveRecord);
   const openUIOpen = useGroupClusters().find((cluster) => cluster.conversation?.objectiveId === context.objectiveId)?.conversation?.openUIOpen;
   const chatView = (
-    <OpenUINavigationContext.Provider value={openUIOpen ?? null}><AgentChatView context={context} models={installedModels} fileLinkError={fileLinkFailure === null ? null
-      : t(fileLinkFailure === "unsupported" ? "terminal.fileLink.unsupported" : "terminal.fileLink.failed")} /></OpenUINavigationContext.Provider>
+    <OpenUINavigationContext.Provider value={openUIOpen ?? null}><AgentChatView context={context} models={installedModels} /></OpenUINavigationContext.Provider>
   );
   return (
     <MarkdownLinkBoundary className="agent-stream-host" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
@@ -364,6 +362,7 @@ function AgentObjectiveBody({ context }: { readonly context: ObjectiveRenderCont
           ? <MobileGroupConversation root={context.objectiveRecord} language={context.language ?? "en"}>{chatView}</MobileGroupConversation>
           : chatView}
       {links.card}
+      {links.fileFeedback && <ChatFileDialog feedback={links.fileFeedback} language={context.language} dismiss={links.dismissFile} />}
     </MarkdownLinkBoundary>
   );
 }

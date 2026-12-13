@@ -153,6 +153,7 @@ function makeStubHandlers(): DesktopBridgeHandlers {
     "shell.setLocale": () => ({ ok: true }),
     "shell.setAppearance": () => ({ ok: true }),
     "shell.storageSet": () => ({ ok: true }),
+    "shell.openLocalPath": () => ({ ok: false, reason: "unsupported" }),
     "shell.openExternal": () => ({ ok: true }),
     "shell.windowMinimize": () => ({ ok: true }),
     "shell.windowToggleMaximize": () => ({ ok: true }),
@@ -637,10 +638,12 @@ describe("--own-screen boot sequence and home-server seam", () => {
       pageEvents: { emitPresentationChanged: () => {}, emitHostRequest: () => {}, emitAttachment: () => {} },
       lang: () => "en",
     });
+    const openLocalPath = vi.fn(async () => "");
     const controller = createOwnScreenController({
       platform: "darwin",
       appVersion: "0.49.2",
       initialLocale: "en",
+      openLocalPath,
       deviceStorage,
       desktopState,
       openExternal: async (url) => {
@@ -711,6 +714,18 @@ describe("--own-screen boot sequence and home-server seam", () => {
     expect(desktopState.locale.load()).toBe("ko");
     await controller.handlers["shell.openExternal"]({ url: "https://example.com" }, mainCaller);
     expect(openedUrls).toEqual(["https://example.com"]);
+
+    const folder = fs.realpathSync.native(makeTempDir());
+    const open = (name: string) => controller.handlers["shell.openLocalPath"]({ path: path.join(folder, name) }, mainCaller);
+    fs.mkdirSync(path.join(folder, "Demo.app"));
+    fs.mkdirSync(path.join(folder, "folder.pdf"));
+    for (const name of ["script.js", "setup.exe", "shortcut.lnk", "Demo.app/inside.pdf", "doc.pdf"]) fs.writeFileSync(path.join(folder, name), "test");
+    for (const name of ["script.js", "setup.exe", "shortcut.lnk", "Demo.app/inside.pdf", "folder.pdf"]) {
+      expect(await open(name)).toMatchObject({ ok: false });
+    }
+    expect(openLocalPath).not.toHaveBeenCalled();
+    expect(await open("doc.pdf")).toEqual({ ok: true });
+    expect(openLocalPath).toHaveBeenCalledWith(path.join(folder, "doc.pdf"));
 
     // setAppearance enforces sRGB #rrggbb / #rrggbbaa hex colors and keeps last valid value + logs on invalid input
     const appearanceLogs: string[] = [];

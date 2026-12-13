@@ -22,6 +22,7 @@ export interface WorkspacePaths {
   resolveCommodoreTheaterPath(commodoreId: string, theaterId: string): string | null;
   listCommodoreTheaters(commodoreId: string): readonly { readonly id: string; readonly label: string }[];
   resolveObjectiveOwner(objectiveId: string): string | null;
+  resolveObjectiveTheaterId?(objectiveId: string): string | null;
   resolveObjectivePath?(objectiveId: string): string | null;
   /** 목표 세션에만 붙는 launch 시점 작업 범위. 일반 세션은 undefined다. */
   resolveObjectiveAdditionalDirectories?(objectiveId: string): readonly string[] | undefined;

@@ -368,6 +368,7 @@ export function createShellSlot(
     systemBars: null,
     preferences: null,
     storage,
+    openLocalPath: (path) => bridge.shell.openLocalPath({ path }),
     openExternal(url) {
       void bridge.shell.openExternal({ url });
     },

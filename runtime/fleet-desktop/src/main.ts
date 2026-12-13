@@ -2074,6 +2074,7 @@ async function boot(): Promise<void> {
       ...(chromeBand !== undefined ? { initialBandHeight: chromeBand } : {}),
       deviceStorage: ownScreenDeviceStorage,
       desktopState,
+      openLocalPath: (file) => shell.openPath(file),
       openExternal: (external) => shell.openExternal(external),
       getWindow: () => window,
       connections: {

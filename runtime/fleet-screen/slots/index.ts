@@ -208,6 +208,8 @@ export interface ShellSlot {
   readonly storage: DeviceStorage | null;
   /** Open a link outside the screen. */
   openExternal(url: string): void;
+  /** User-activated, home-only canonical document, checked by both core and Desktop main. */
+  readonly openLocalPath?: ((path: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | null;
   /** Window commands. Null where there is no window to command. */
   readonly window: WindowControls | null;
   /** Hardware or gesture "back". Null where the platform has none. */

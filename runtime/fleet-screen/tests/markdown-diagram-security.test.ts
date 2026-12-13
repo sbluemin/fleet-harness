@@ -215,10 +215,32 @@ describe("diagram hydrator security", () => {
   });
 });
 
+it("keeps Commodore and Taskforce file references within the speaker’s single available Theater", async () => {
+  const openFile = vi.fn(async () => ({ ok: false as const, reason: "outside_theater" as const }));
+  const onFailure = vi.fn();
+  const theaters = [{ theaterId: "owned", status: "available" as const }];
+  const ports = createChatFileLinkPorts({ commodoreId: "speaker", navigate: { openFile }, theaters: () => theaters }, onFailure);
+  const root = document.createElement("div");
+  root.innerHTML = renderMarkdown('<a href="docs/result.png" data-md-commodore-id="other" data-md-theater-id="other">result</a>', { resolveLink: ports.resolveLink, siteLinks: true }).html;
+  const dispose = bindMarkdownLinkActivation(root, ports.onActivate);
+  const link = root.querySelector("a")!;
+  link.click();
+  expect(openFile).toHaveBeenCalledWith({ theaterId: "owned", commodoreId: "speaker", path: "docs/result.png", pathKind: "theater-relative", source: "agent-chat" }, expect.any(MouseEvent));
+  await Promise.resolve();
+  expect(onFailure).toHaveBeenLastCalledWith(expect.objectContaining({ content: "outsideTheater" }));
+  theaters.push({ theaterId: "also-owned", status: "available" });
+  link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(onFailure).toHaveBeenLastCalledWith(expect.objectContaining({ content: "ambiguous" }));
+  theaters.length = 0;
+  link.click();
+  expect(openFile).toHaveBeenCalledTimes(1);
+  dispose();
+});
+
 it("delegates only host-classified Markdown links without trusting source metadata", async () => {
   const openFile = vi.fn(async () => ({ ok: false as const, reason: "no_handler" as const }));
   const onFailure = vi.fn();
-  const ports = createChatFileLinkPorts("objective-theater", { openFile }, onFailure);
+  const ports = createChatFileLinkPorts({ theaterId: "objective-theater", objectiveId: "objective", navigate: { openFile } }, onFailure);
   const container = document.createElement("div");
   const windows = String.raw`C:\Users\hbkang\Desktop\99. Cowork\PPW_플랫폼서비스_설정기능_사전점의_체크리스트_20261007.md`;
   container.innerHTML = renderMarkdown('[file](src/main.ts#L12C3) [web](https://example.com) <a data-md-link-kind="file" data-md-path="secret">forged</a> [bad](javascript:alert(1)) [coord](src/api/server.ts:10:9) [num](javascript:1) [data](data:text/html;base64,PHNjcmlwdD4=) [vb](vbscript:MsgBox(1)) [scheme](C:alert(1))' + ` [drive](<${windows}>)`, { resolveLink: ports.resolveLink, siteLinks: true }).html;
@@ -227,33 +249,33 @@ it("delegates only host-classified Markdown links without trusting source metada
   const click = new MouseEvent("click", { bubbles: true, cancelable: true });
   file!.dispatchEvent(click);
   expect(click.defaultPrevented).toBe(true);
-  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", path: "src/main.ts", pathKind: "theater-relative", line: 12, column: 3, source: "agent-chat" });
+  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", objectiveId: "objective", path: "src/main.ts", pathKind: "theater-relative", line: 12, column: 3, source: "agent-chat" }, expect.any(MouseEvent));
   const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
   file!.dispatchEvent(enter);
   expect(enter.defaultPrevented).toBe(true);
   expect(openFile).toHaveBeenCalledTimes(2);
   expect(web!.getAttribute("href")).toBe("https://example.com");
   expect(web!.getAttribute("rel")).toContain("noopener");
-  // 채팅 답의 사이트 링크는 주소를 글자로 보이지 않으므로 목적지는 title로 남는다.
-  expect(web!.getAttribute("title")).toBe("https://example.com");
+  expect(web!.dataset.mdDestination).toBe("https://example.com");
+  expect(file!.dataset.mdDestination).toBe("src/main.ts#L12C3");
   expect(forged!.hasAttribute("data-md-link-kind")).toBe(false);
   expect(container.querySelector('[href^="javascript:"]')).toBeNull();
   const coord = [...container.querySelectorAll("a")].find((anchor) => anchor.textContent === "coord")!;
   coord.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", path: "src/api/server.ts", pathKind: "theater-relative", line: 10, column: 9, source: "agent-chat" });
+  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", objectiveId: "objective", path: "src/api/server.ts", pathKind: "theater-relative", line: 10, column: 9, source: "agent-chat" }, expect.any(MouseEvent));
   const drive = [...container.querySelectorAll("a")].find((anchor) => anchor.textContent === "drive")!;
   drive.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", path: windows.replaceAll("\\", "/"), pathKind: "absolute", source: "agent-chat" });
+  expect(openFile).toHaveBeenLastCalledWith({ theaterId: "objective-theater", objectiveId: "objective", path: windows.replaceAll("\\", "/"), pathKind: "absolute", source: "agent-chat" }, expect.any(MouseEvent));
   for (const label of ["bad", "num", "data", "vb", "scheme"]) {
     const blocked = [...container.querySelectorAll("a")].find((anchor) => anchor.textContent === label)!;
     expect(blocked.getAttribute("href")).toBeNull();
     expect(blocked.hasAttribute("data-md-link-kind")).toBe(false);
   }
   await Promise.resolve();
-  expect(onFailure).toHaveBeenLastCalledWith("unsupported");
+  expect(onFailure).toHaveBeenLastCalledWith(expect.objectContaining({ content: "unsupported" }));
   openFile.mockRejectedValueOnce(new Error("transport unavailable"));
   drive.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
-  await waitFor(() => onFailure.mock.calls.at(-1)?.[0] === "failed");
+  await waitFor(() => onFailure.mock.calls.at(-1)?.[0]?.content === "failed");
   dispose();
   const after = new MouseEvent("click", { bubbles: true, cancelable: true });
   file!.dispatchEvent(after);
@@ -355,7 +377,7 @@ it("strips raw HTML forms, buttons, inputs, and form attributes while preserving
 // 가리키면 속성을 제거하되, 외부 http(s) URL(경로가 `/s/`·`/_multi/`라도 외부 출처)과 정상 파일 링크·앵커는 유지한다.
 it("strips app-origin /s/ and /_multi/ relay/control paths from Markdown href/src/srcset while preserving external URLs and normal links", () => {
   const openFile = vi.fn(async () => ({ ok: false as const, reason: "no_handler" as const }));
-  const ports = createChatFileLinkPorts("objective-theater", { openFile }, vi.fn());
+  const ports = createChatFileLinkPorts({ theaterId: "objective-theater", objectiveId: "objective", navigate: { openFile } }, vi.fn());
   const appOrigin = window.location.origin;
 
   const blockedInputs = [

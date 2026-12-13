@@ -34,6 +34,9 @@ import type { ChromeBridgeWireHandlerMap } from "./browser-chrome-bridge/types.j
 import type { CompanionController } from "./companion-controller.js";
 import type { RemoteStreamPublisher } from "./remote-stream-publisher.js";
 import type { ConnectionJoinExecutor } from "./connection-join.js";
+import fs from "node:fs";
+import path from "node:path";
+import { isChatDocument } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 import { HOME_CONNECTION_ID, type ConnectionProjection, type ConnectionRegistry } from "./connection-registry.js";
 import type { ConnectionRelay } from "./connection-relay.js";
 import type { ConnectionSocketRelay } from "./connection-socket-relay.js";
@@ -288,6 +291,7 @@ export interface OwnScreenControllerDeps {
   readonly initialBandHeight?: number;
   readonly deviceStorage: DeviceStorage;
   readonly desktopState: Pick<DesktopState, "locale">;
+  readonly openLocalPath?: (path: string) => Promise<string>;
   readonly openExternal: (url: string) => Promise<void>;
   readonly getWindow: () => OwnScreenWindowLike | null;
   readonly connections?: OwnScreenConnectionsPorts;
@@ -471,6 +475,17 @@ export function createOwnScreenController(deps: OwnScreenControllerDeps): OwnScr
       return result;
     },
 
+    "shell.openLocalPath": async ({ path: file }) => {
+      const rejected = { ok: false, reason: "unsupported" } as const;
+      if (!deps.openLocalPath || !path.isAbsolute(file) || !isChatDocument(file)) return rejected;
+      try {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || (process.platform !== "win32" && (stat.mode & 0o111))) return rejected;
+        const real = fs.realpathSync.native(file);
+        if (file !== real || !isChatDocument(real)) return rejected;
+        return await deps.openLocalPath(real) ? { ok: false, reason: "failed" } : { ok: true };
+      } catch { return rejected; }
+    },
     "shell.openExternal": async ({ url }) => {
       try {
         await deps.openExternal(url);
