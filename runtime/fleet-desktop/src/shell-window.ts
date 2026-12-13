@@ -245,17 +245,16 @@ export function defaultParkViewport(content: Rectangle): ParkViewport {
 }
 
 /**
- * CDP 에 필요한 nonzero viewport 를 유지하되 캡션 단추 입력을 가로채지 않도록 창 오른쪽 아래 한 픽셀에 걸친다(#2423).
- * 단, Electron 43 macOS 에서는 한 픽셀만 걸치면 setVisible(false) 후에도 rAF 가 돈다. 숨기기 직전 이동은 늦으므로
- * 최초 주차부터 불투명한 Console 뒤, 기본 타이틀바 아래에 둔다. origin 변경으로 페이지 크기는 바꾸지 않는다.
+ * Electron 43 에서는 창 모서리에 한 픽셀만 걸치면 setVisible(false) 후에도 rAF 가 돈다. 숨기기 직전 이동은 늦으므로
+ * 최초 주차부터 불투명한 Console 뒤, 캡션 단추 입력(#2423)을 피하는 기본 타이틀바 아래에 둔다.
+ * CDP 에 필요한 nonzero viewport 를 유지하고 origin 변경으로 페이지 크기는 바꾸지 않는다.
  */
-export function parkedNativeBounds(viewport: ParkViewport, content: Rectangle, platform: NodeJS.Platform = process.platform): Rectangle {
+export function parkedNativeBounds(viewport: ParkViewport, content: Rectangle): Rectangle {
   const maxW = Math.max(1, content.width);
   const maxH = Math.max(1, content.height);
-  const mac = platform === "darwin";
   return {
-    x: mac ? 0 : maxW - 1,
-    y: mac ? Math.min(CONVERSATION_TOP_ROW, maxH - 1) : maxH - 1,
+    x: 0,
+    y: Math.min(CONVERSATION_TOP_ROW, maxH - 1),
     width: Math.max(1, Math.min(Math.max(1, viewport.width), maxW)),
     height: Math.max(1, Math.min(Math.max(1, viewport.height), maxH)),
   };

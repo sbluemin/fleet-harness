@@ -431,6 +431,7 @@ interface LiveView {
   attached: boolean;
   parent: PageHost | null;
   sleeping: boolean;
+  focusEmulated: boolean;
   idleTimer: unknown;
   repaint: { ready: Promise<void>; finish: () => void } | null;
   busy: number;
@@ -666,13 +667,35 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (entry.idleTimer !== null) cancel(entry.idleTimer);
     entry.idleTimer = null;
   };
-  const wake = (entry: LiveView): void => {
+  const focusMethod = "Emulation.setFocusEmulationEnabled";
+  const setFocusEmulation = async (entry: LiveView, enabled: boolean): Promise<void> => {
+    const target = entry.view.webContents.debugger;
+    try {
+      if (!target.isAttached()) return;
+      entry.focusEmulated = enabled;
+      await target.sendCommand(focusMethod, { enabled });
+    } catch {
+      if (entry.focusEmulated === enabled) entry.focusEmulated = !enabled;
+    }
+  };
+  // Windows 에서는 불투명한 Console 뒤의 뷰를 그리려면 포커스 에뮬레이션이 필요하다.
+  // 사람 탭은 한 번만 켜도 이후 타이머 제한이 약해지므로 단순 로딩·표시에는 켜지 않는다.
+  const needsFocus = (entry: LiveView): boolean => {
+    const { id } = entry.spec;
+    return viewIsAgentTab(entry.spec) || entry.casting || watched.has(id) || remoteWatched.has(id) || streamJpegFallbacks.has(id);
+  };
+  const wake = (entry: LiveView, visual = false): void => {
     cancelIdle(entry);
-    if (!entry.sleeping) return;
-    entry.sleeping = false;
     const contents = entry.view.webContents;
-    contents.setBackgroundThrottling(false);
-    entry.view.setVisible(true);
+    const focus = visual || needsFocus(entry);
+    if (entry.sleeping) {
+      entry.sleeping = false;
+      contents.setBackgroundThrottling(false);
+      entry.view.setVisible(true);
+      if (!focus) contents.invalidate();
+    }
+    if (!focus || entry.focusEmulated || entry.repaint) return;
+    const focused = setFocusEmulation(entry, true);
     // macOS 에서는 hidden/0×0 캡처가 불안정하다. 주차 크기를 유지하고, 이전 표면 대신
     // 깨어난 문서의 첫 paint 뒤에 캡처한다. 이동·모달로 RAF 가 막혀도 CDP 를 가두지 않는다.
     let resolve!: () => void;
@@ -687,17 +710,19 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     };
     const timer = schedule(finish, 1_000);
     entry.repaint = { ready, finish };
-    contents.invalidate();
-    void contents.executeJavaScriptInIsolatedWorld(8, [{
-      code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
-    }]).then(finish, finish);
+    void focused.then(async () => {
+      if (entry.repaint?.ready !== ready || contents.isDestroyed()) return;
+      contents.invalidate();
+      await contents.executeJavaScriptInIsolatedWorld(8, [{
+        code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+      }]);
+    }).then(finish, finish);
   };
   const reconcileRendering = (entry: LiveView, idle = false): void => {
     const { id } = entry.spec;
     const contents = entry.view.webContents;
     if (live.get(id) !== entry || contents.isDestroyed()) return;
-    if (entry.presented || viewIsAgentTab(entry.spec) || entry.busy || entry.casting || entry.dialogOpen || entry.heldPrompt
-      || watched.has(id) || remoteWatched.has(id) || streamJpegFallbacks.has(id) || pendingPopups.has(id)
+    if (entry.presented || needsFocus(entry) || entry.busy || entry.dialogOpen || entry.heldPrompt || pendingPopups.has(id)
       || contents.isLoading?.() || contents.isCurrentlyAudible?.()) {
       wake(entry);
     } else if (!entry.sleeping && entry.idleTimer === null) {
@@ -705,6 +730,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         contents.setBackgroundThrottling(true);
         entry.view.setVisible(false);
         entry.sleeping = true;
+        if (entry.focusEmulated) void setFocusEmulation(entry, false);
       } else {
         entry.idleTimer = schedule(() => {
           entry.idleTimer = null;
@@ -714,9 +740,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     }
   };
   // 겹치는 명령은 마지막 응답(캡처는 큐 만료 포함)까지 함께 유지한다.
-  const hold = (entry: LiveView): (() => void) => {
+  const hold = (entry: LiveView, visual: boolean): (() => void) => {
     entry.busy++;
-    wake(entry);
+    wake(entry, visual && !entry.presented);
     return () => {
       entry.busy--;
       reconcileRendering(entry);
@@ -1096,6 +1122,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       attached: false,
       parent: shell,
       sleeping: false,
+      focusEmulated: false,
       idleTimer: null,
       repaint: null,
       busy: 0,
@@ -1388,7 +1415,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   const enqueueCapture = (id: number, entry: LiveView, capture: ViewportCapture, compose: NonNullable<DesktopBrowserViewsDeps["composeCapture"]>): void => {
     if (capturesWaiting >= CAPTURE_QUEUE_LIMIT) { push({ results: [{ id, error: "browser_capture_busy" }] }); return; }
     const token = session;
-    const releaseHold = hold(entry);
+    const releaseHold = hold(entry, true);
     let expired = false;
     let settled = false;
     let release: (() => void) | null = null;
@@ -1464,14 +1491,16 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       entry.agentKeys.push({ type: command.params.type === "keyUp" ? "keyUp" : "keyDown", code: command.params.code, at: Date.now() });
       if (entry.agentKeys.length > 64) entry.agentKeys.splice(0, entry.agentKeys.length - 64);
     }
-    const release = hold(entry);
+    const { method, params } = command;
+    const visual = method === "Page.captureScreenshot" || method === "Page.startScreencast" || method.startsWith("Input.");
+    const release = hold(entry, visual);
     const dispatch = async () => {
-      const { method, params } = command;
-      if (entry.repaint && (method === "Page.captureScreenshot" || method === "Page.startScreencast" || method === "Page.stopScreencast")) {
+      if (entry.repaint && (visual || method === "Page.stopScreencast")) {
         await entry.repaint.ready;
         if (live.get(command.viewId) !== entry) throw new Error("desktop_view_missing");
       }
       const result = await entry.view.webContents.debugger.sendCommand(method, params);
+      if (method === focusMethod) entry.focusEmulated = params.enabled === true;
       if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
       return result;
     };

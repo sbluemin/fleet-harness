@@ -102,6 +102,8 @@ function fakeView(partition: string, created: Array<{ partition: string; closed:
     }),
     setWindowOpenHandler: (handler: OpenHandler) => { record.openHandler = handler; },
     getURL: () => "https://opener.example/page",
+    invalidate: vi.fn(),
+    executeJavaScriptInIsolatedWorld: async () => true,
     beginFrameSubscription: () => { record.frameSubs.begin += 1; },
     endFrameSubscription: () => { record.frameSubs.end += 1; },
     loadURL: async (url: string) => { record.loaded.push(url); },
@@ -265,27 +267,11 @@ describe("desktop native browser views across a Console restart", () => {
     expect(surface.dispose).toHaveBeenCalled();
   });
 
-  it("parks macOS views behind Console below the caption buttons without shrinking their viewport", () => {
+  it("parks views behind Console below the caption buttons without shrinking their viewport", () => {
     const content = { x: 0, y: 0, width: 1200, height: 800 };
-    expect(parkedNativeBounds({ width: 900, height: 700 }, content, "darwin")).toEqual({ x: 0, y: 52, width: 900, height: 700 });
-    expect(parkedNativeBounds(content, content, "darwin")).toEqual({ ...content, y: 52 });
-    expect(parkedNativeBounds(content, { ...content, height: 32 }, "darwin").y).toBe(31);
-  });
-
-  it.each(["win32", "linux"] as const)("parks a hidden native view on one pixel of the bottom-right corner on %s", (platform) => {
-    const content = { x: 0, y: 0, width: 1200, height: 800 };
-    const bounds = parkedNativeBounds({ width: 900, height: 700 }, content, platform);
-    expect(bounds.width).toBe(900);
-    expect(bounds.height).toBe(700);
-    // 창과 겹치는 부분은 오른쪽 아래 한 픽셀뿐이다 — 왼쪽 위(캡션 단추) 쪽에는 걸치지 않는다.
-    expect(Math.max(0, Math.min(content.width, bounds.x + bounds.width) - Math.max(0, bounds.x))).toBe(1);
-    expect(Math.max(0, Math.min(content.height, bounds.y + bounds.height) - Math.max(0, bounds.y))).toBe(1);
-    expect(bounds.x).toBe(content.width - 1);
-    expect(bounds.y).toBe(content.height - 1);
-    // 창보다 큰 viewport 도 크기는 content 안으로 줄고, 겹침은 여전히 한 픽셀이다.
-    const clamped = parkedNativeBounds({ width: 5000, height: 5000 }, content, platform);
-    expect([clamped.width, clamped.height]).toEqual([1200, 800]);
-    expect([clamped.x, clamped.y]).toEqual([1199, 799]);
+    expect(parkedNativeBounds({ width: 900, height: 700 }, content)).toEqual({ x: 0, y: 52, width: 900, height: 700 });
+    expect(parkedNativeBounds({ width: 5000, height: 5000 }, content)).toEqual({ ...content, y: 52 });
+    expect(parkedNativeBounds(content, { ...content, height: 32 }).y).toBe(31);
   });
 });
 
@@ -414,6 +400,10 @@ describe("managed browser auth and on-demand frames", () => {
     const timers = new Set<() => void>();
     const visible = vi.fn();
     const throttle = vi.fn();
+    const focus = "Emulation.setFocusEmulationEnabled";
+    const focusStates = () => created[0]!.sent.filter(({ method }) => method === focus).map(({ params }) => params.enabled);
+    let confirmFocus!: () => void;
+    const firstFocus = new Promise<void>((done) => { confirmFocus = done; });
     let painted!: () => void;
     const repaint = vi.fn(() => new Promise<void>((done) => { painted = done; }));
     const publish = (next: DesktopBrowserSnapshot): void => {
@@ -427,6 +417,12 @@ describe("managed browser auth and on-demand frames", () => {
       createView: (partition) => {
         const page = fakeView(partition, created);
         page.setVisible = visible;
+        const send = page.webContents.debugger.sendCommand;
+        page.webContents.debugger.sendCommand = async (method, params) => {
+          const reply = send(method, params);
+          if (method === focus && params?.enabled) await firstFocus;
+          return reply;
+        };
         Object.assign(page.webContents, { setBackgroundThrottling: throttle, invalidate: vi.fn(), executeJavaScriptInIsolatedWorld: repaint });
         return page;
       },
@@ -461,10 +457,14 @@ describe("managed browser auth and on-demand frames", () => {
       for (const fire of [...timers]) fire();
       expect(visible).toHaveBeenLastCalledWith(false);
       expect(throttle).toHaveBeenLastCalledWith(true);
+      expect(focusStates()).toEqual([]);
       // 한 번의 깨우기를 공유하되 첫 paint 전의 낡은 표면은 채팅 캡처와 원격 구독 모두에 내주지 않는다.
       publish({ ...lifetime, generation: 2, watchedViewIds: ["view-1"], commands: [
         { id: 1, viewId: "view-1", method: "Page.captureScreenshot", params: { format: "jpeg" } },
       ] });
+      await vi.waitFor(() => expect(focusStates()).toEqual([true]));
+      expect(repaint).not.toHaveBeenCalled();
+      confirmFocus();
       await vi.waitFor(() => expect(repaint).toHaveBeenCalledOnce());
       expect(visible).toHaveBeenLastCalledWith(true);
       expect(throttle).toHaveBeenLastCalledWith(false);
@@ -518,12 +518,26 @@ describe("managed browser auth and on-demand frames", () => {
       expect(legacyFramePosts).toHaveLength(0);
       for (const fire of [...timers]) fire();
       expect(visible).toHaveBeenLastCalledWith(false);
+      expect(focusStates()).toEqual([true, false]);
       publish({ ...lifetime, generation: 4, views: [{ ...view("view-1"), agent: true }] });
+      await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(2));
+      expect(focusStates()).toEqual([true, false, true]);
       await vi.waitFor(() => expect(visible).toHaveBeenLastCalledWith(true));
       painted();
       await vi.waitFor(() => expect(timers.size).toBe(0));
       publish({ ...lifetime, generation: 5, views: [view("view-1")] });
       await vi.waitFor(() => expect(timers.size).toBeGreaterThan(0));
+      for (const fire of [...timers]) fire();
+      // 구형 Console 이 직접 켠 포커스도 유휴 진입 시 해제한다.
+      publish({ ...lifetime, generation: 6, commands: [{ id: 2, viewId: "view-1", method: focus, params: { enabled: true } }] });
+      await vi.waitFor(() => expect(timers.size).toBeGreaterThan(0));
+      for (const fire of [...timers]) fire();
+      expect(focusStates()).toEqual([true, false, true, false, true, false]);
+      publish({ ...lifetime, generation: 7, commands: [{ id: 3, viewId: "view-1", method: "Input.insertText", params: { text: "x" } }] });
+      await vi.waitFor(() => expect(repaint).toHaveBeenCalledTimes(3));
+      expect(created[0]!.commands).not.toContain("Input.insertText");
+      painted();
+      await vi.waitFor(() => expect(created[0]!.commands).toContain("Input.insertText"));
     } finally {
       views.stop();
     }
@@ -626,7 +640,7 @@ describe("managed browser auth and on-demand frames", () => {
       // Native pane placement follows pane bounds as usual; local watch streams without remote file-chooser/permission interception
       expect(created[0]!.bounds.mock.calls.at(-1)?.[0]).toEqual(paneBounds);
       expect(shell.present).toHaveBeenCalled();
-      expect(watchEvents).toEqual([{ id: "agent-1", watching: true }]);
+      await vi.waitFor(() => expect(watchEvents).toEqual([{ id: "agent-1", watching: true }]));
       expect(remoteWatchEvents).toEqual([]);
       expect(created[0]!.commands).not.toContain("Page.setInterceptFileChooserDialog");
 
