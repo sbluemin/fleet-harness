@@ -878,10 +878,16 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
       expect(spaceAfterBSame.activeAction).toMatchObject({ tabId: tab1.id, tool: "wait_for", participantId: "part-a" });
       expect(afterBSameEnd.tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBe("part-a");
 
-      // End B's session and finish A's call -> between calls, A's target stays tab1 (not tabB).
-      service.endAgentSession(OBJECTIVE, "turn", callerB.participantId);
+      // Even before B's session ends, once A finishes its wait_for on tab1 (between calls),
+      // last active participant is A on tab1 so B's idle tabB is NOT included in agentTabIds.
       releaseWaitA();
       await waitCallA;
+      const betweenCallsWithIdleB = service.state(OBJECTIVE).spaces.find((s) => s.id === "commodore:c1")!;
+      expect(betweenCallsWithIdleB.driving).toBe(true);
+      expect(betweenCallsWithIdleB.activeAction).toBeNull();
+      expect(betweenCallsWithIdleB.agentTabIds).toEqual([tab1.id]);
+
+      service.endAgentSession(OBJECTIVE, "turn", callerB.participantId);
       const betweenCalls = service.state(OBJECTIVE).spaces.find((s) => s.id === "commodore:c1")!;
       expect(betweenCalls.driving).toBe(true);
       expect(betweenCalls.activeAction).toBeNull();
