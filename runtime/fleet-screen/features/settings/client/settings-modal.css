@@ -31,9 +31,6 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   --settings-modal-rule-soft: color-mix(in oklch, var(--text-primary) 9%, transparent);
   --settings-modal-rule-strong: color-mix(in oklch, var(--text-primary) 16%, transparent);
   --settings-modal-row-hover: color-mix(in oklch, var(--text-primary) 2.8%, transparent);
-  --settings-modal-switch-off-track: oklch(88% 0 0);
-  --settings-modal-switch-off-rim: oklch(75% 0 0);
-  --settings-modal-switch-off-knob: oklch(100% 0 0);
   display: grid;
   grid-template-columns: 252px minmax(0, 1fr);
   width: min(1040px, 100%);
@@ -48,32 +45,29 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   animation: settings-modal-in var(--duration-base) var(--ease-spring);
 }
 
-/* 다크 설정 모달 — 단일 연속 바탕(#121212 = L18.2%) 위에서 구분선·비활성 스위치 트랙 가독성을 보정한다. */
+/* 다크 설정 모달 — 단일 연속 바탕(#121212 = L18.2%) 위에서 기존 모달 팔레트와 theme.css 제어 토큰을 잇는다. */
 :root[data-view-mode="desktop"]:not([data-theme="light"]) .settings-modal {
   --dialog-face: oklch(18.2% 0 0);
-  --hairline: oklch(31% 0 0);
-  --hairline-strong: oklch(40% 0 0);
-  --surface-rim-strong: oklch(40% 0 0);
+  --hairline: oklch(29.3% 0 0);
+  --hairline-strong: var(--control-switch-off-rim);
+  --surface-rim-strong: var(--control-switch-off-rim);
   --text-tertiary: oklch(64.3% 0 0);
   --settings-modal-tab-selected: oklch(26% 0 0);
   --settings-modal-tab-ink: var(--text-primary);
   --settings-modal-close-ink: var(--text-tertiary);
-  --settings-modal-divider: oklch(24.5% 0 0);
-  --settings-modal-switch-off-track: oklch(27% 0 0);
-  --settings-modal-switch-off-rim: oklch(40% 0 0);
-  --settings-modal-switch-off-knob: oklch(74% 0 0);
+  --settings-modal-divider: var(--hairline-column);
 }
 
-/* 라이트 설정 모달 — 흰 바탕 위에서 슬라이더 손잡이 테두리·그림자 대비를 확보해 묻힘을 없앤다. */
+/* 라이트 설정 모달 — 흰 바탕 위에서 theme.css의 슬라이더 손잡이 테두리·그림자 토큰으로 대비를 확보한다. */
 :root[data-theme="light"] .settings-modal .fleet-slider {
-  --slider-face: radial-gradient(circle, var(--gauge-face) 0 8.5px, oklch(56% 0 0) 9px 9.8px, transparent 10.3px);
-  --slider-face-focus: radial-gradient(circle, var(--gauge-face) 0 8.5px, oklch(56% 0 0) 9px 9.8px, transparent 10.3px 11.5px, var(--focus-wash) 12px 13.5px, transparent 14px);
-  --gauge-face-lift: 0 1px 4px oklch(22% 0 0 / 32%);
-  --gauge-face-lift-strong: 0 2px 8px oklch(22% 0 0 / 42%);
+  --slider-face: radial-gradient(circle, var(--gauge-face) 0 8.5px, var(--gauge-face-rim) 9px 9.8px, transparent 10.3px);
+  --slider-face-focus: radial-gradient(circle, var(--gauge-face) 0 8.5px, var(--gauge-face-rim) 9px 9.8px, transparent 10.3px 11.5px, var(--focus-wash) 12px 13.5px, transparent 14px);
+  --gauge-face-lift: var(--gauge-slider-lift);
+  --gauge-face-lift-strong: var(--gauge-slider-lift-strong);
 }
 
 /* 켜진 토글 — 데스크톱 설정 모달은 다크·라이트 모두 강조색 트랙(--settings-accent, 실측 #326bcb) 위에 밝은 손잡이
-   #f5f5f5(97%)를 세운다. 손잡이 대비 4.7:1. 꺼진 토글과 설정 밖 스위치는 테마의 중립 슬롯 그대로다. */
+   #f5f5f5(97%)를 세운다. 손잡이 대비 4.7:1. 꺼진 토글은 theme.css의 --control-switch-off-* 토큰을 소비한다. */
 :root[data-view-mode="desktop"] :is(.settings-modal, .commodore-palette) {
   --quiet-switch-track: var(--settings-accent);
   --quiet-switch-rim: var(--settings-accent);
@@ -81,11 +75,11 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 
 .settings-modal .settings-switch {
-  border-color: var(--settings-modal-switch-off-rim);
-  background: var(--settings-modal-switch-off-track);
+  border-color: var(--control-switch-off-rim);
+  background: var(--control-switch-off-track);
 }
 .settings-modal .settings-switch-knob {
-  background: var(--settings-modal-switch-off-knob);
+  background: var(--control-switch-off-knob);
 }
 
 /* display 규칙이 UA [hidden]을 덮어쓰지 않도록 모달 내부 숨김 요소를 명시 차단한다. */
@@ -95,29 +89,21 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 
 @keyframes settings-modal-scrim-in { from { opacity: 0; } }
 @keyframes settings-modal-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
+/* 검색 이동 강조 — 왼쪽 세로 띠 없이 중립 배경 워시만 부드럽게 감쌌다 빠진다. */
 @keyframes settings-modal-search-hit {
-  0% {
-    background: var(--aurora-glow);
-    box-shadow: inset 2px 0 0 var(--aurora);
-  }
-  35% {
-    background: color-mix(in oklch, var(--aurora) 6%, transparent);
-    box-shadow: inset 2px 0 0 var(--aurora);
-  }
-  65% {
-    background: var(--aurora-glow);
-    box-shadow: inset 2px 0 0 var(--aurora);
-  }
-  100% {
-    background: transparent;
-    box-shadow: inset 2px 0 0 transparent;
-  }
+  0% { background: color-mix(in oklch, var(--text-primary) 9%, transparent); }
+  35% { background: color-mix(in oklch, var(--text-primary) 4.5%, transparent); }
+  65% { background: color-mix(in oklch, var(--text-primary) 8%, transparent); }
+  100% { background: transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-modal-scrim,
-  .settings-modal,
-  .settings-modal .is-settings-search-hit {
+  .settings-modal {
     animation: none;
+  }
+  .settings-modal :is(.is-settings-search-hit, [data-settings-search-hit="true"]) {
+    animation: none;
+    background: var(--wash-selected);
   }
 }
 
@@ -447,6 +433,13 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   background: var(--wash-selected);
   color: var(--text-primary);
 }
+.settings-modal-scroll[data-section="archive"] .archive-retention-impact.is-safe {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
 .settings-modal-scroll[data-section="archive"] .archive-sheet-toolbar {
   padding-bottom: 12px;
   border-bottom-color: var(--settings-modal-rule-soft);
@@ -581,12 +574,12 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   border-radius: var(--radius-md);
 }
 
-/* 하위 종속 행(데스크톱 컴패니언 등) — 좌측 1px 수직선으로 종속 관계만 조용히 드러낸다. */
+/* 하위 종속 행(원격 미리보기·데스크톱 컴패니언 등) — 왼쪽 세로 띠 없이 순수 여백 들여쓰기와 글자 위계로만 표현한다. */
 .settings-modal .settings-pane .global-settings-row.experiments-sub-row {
-  margin-inline-start: 4px;
-  padding-inline-start: 20px;
-  border-left: 1px solid var(--settings-modal-rule-strong);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  margin-inline-start: -10px;
+  padding-inline-start: 28px;
+  border-left: 0;
+  border-radius: var(--radius-md);
 }
 
 /* 단축키 묶음 — 중첩 박스 없이 본문 축에 맞추고 56px 행 높이와 우측 컨트롤 정렬을 통일한다. */

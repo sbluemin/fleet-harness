@@ -592,19 +592,23 @@ const FALLBACK_SELECTORS: Readonly<Record<string, string>> = {
 };
 
 /**
- * `data-settings-item` 속성으로 대상을 먼저 찾고, 없으면 `fallbackId`나 기존 섹션 앵커로 내려간다.
+ * `data-settings-item` 속성으로 대상을 먼저 찾고, `allowFallback`이 참일 때만 `fallbackId`나 기존 섹션 앵커로 내려간다.
  * 대상이 닫힌 `<details>` 안에 있으면 즉시 펼쳐 가시화한다.
  */
 export function resolveSettingsItemElement(
   root: HTMLElement,
   request: SettingsRevealRequest,
+  options?: { readonly allowFallback?: boolean },
 ): HTMLElement | null {
+  const allowFallback = options?.allowFallback ?? true;
   const byId = root.querySelector<HTMLElement>(`[data-settings-item="${escapeAttrValue(request.itemId)}"]`);
-  const byFallbackId = !byId && request.fallbackId
-    ? root.querySelector<HTMLElement>(`[data-settings-item="${escapeAttrValue(request.fallbackId)}"]`)
-    : null;
-  let target = byId ?? byFallbackId;
-  if (!target) {
+  let target: HTMLElement | null = byId;
+  if (!target && allowFallback) {
+    target = request.fallbackId
+      ? root.querySelector<HTMLElement>(`[data-settings-item="${escapeAttrValue(request.fallbackId)}"]`)
+      : null;
+  }
+  if (!target && allowFallback) {
     const selector = FALLBACK_SELECTORS[request.itemId]
       ?? (request.fallbackId ? FALLBACK_SELECTORS[request.fallbackId] : undefined);
     if (selector) {

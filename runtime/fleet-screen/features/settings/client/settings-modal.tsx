@@ -87,7 +87,9 @@ export function SettingsModalHost({ visible, mobile }: {
 }
 
 const SEARCH_HIT_DURATION_MS = 2300;
-const REVEAL_OBSERVER_TIMEOUT_MS = 4000;
+const REVEAL_LAZY_TIMEOUT_MS = 4000;
+const REVEAL_SWITCH_TIMEOUT_MS = 800;
+const REVEAL_FAST_FALLBACK_MS = 180;
 
 function highlightQueryMatch(text: string, query: string): ReactNode {
   const needle = query.trim();
@@ -307,27 +309,34 @@ function SettingsModal({ section }: { readonly section: string | null }) {
       });
     };
 
-    const tryLocate = (): boolean => {
+    const tryLocate = (allowFallback: boolean): boolean => {
       if (cancelled) return true;
-      const target = resolveSettingsItemElement(scrollEl, revealRequest);
+      const target = resolveSettingsItemElement(scrollEl, revealRequest, { allowFallback });
       if (!target) return false;
       applyHighlightAndFocus(target);
       return true;
     };
 
-    if (!tryLocate()) {
+    // 대기·관찰 구간에서는 정확 대상(`[data-settings-item]`)만 찾는다 — 원격 보조 탭 전환이나 lazy 마운트 전에
+    // 섹션 폴백(`.remote-section` 등)이 먼저 걸리는 레이스를 차단하고, 대기 만료 후에만 폴백을 허용한다.
+    if (!tryLocate(false)) {
+      const waitMs = activeId === "archive"
+        ? REVEAL_LAZY_TIMEOUT_MS
+        : revealRequest.revealKey
+          ? REVEAL_SWITCH_TIMEOUT_MS
+          : REVEAL_FAST_FALLBACK_MS;
       if (typeof MutationObserver !== "undefined") {
         observer = new MutationObserver(() => {
-          tryLocate();
+          tryLocate(false);
         });
         observer.observe(scrollEl, { childList: true, subtree: true, attributes: true });
       }
       timeoutId = window.setTimeout(() => {
         if (!cancelled) {
-          tryLocate();
+          tryLocate(true);
           cleanupPending();
         }
-      }, REVEAL_OBSERVER_TIMEOUT_MS);
+      }, waitMs);
     }
 
     return () => {

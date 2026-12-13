@@ -156,8 +156,11 @@
      것이 실측으로 확인됐다. 이 채널은 색이 아니라 그 순서를 테마별로 정한다.
      다크은 var 간접으로 base 값을 상속하고, 라이트만 자기 값으로 분화한다. */
   --gauge-face: var(--text-primary);
+  --gauge-face-rim: transparent;
   --gauge-face-lift: 0 1px 3px oklch(0% 0 0 / 55%);
   --gauge-face-lift-strong: 0 2px 8px oklch(0% 0 0 / 62%);
+  --gauge-slider-lift: var(--gauge-face-lift);
+  --gauge-slider-lift-strong: var(--gauge-face-lift-strong);
   --gauge-fill: var(--brass);
   --gauge-apex: var(--apex);
   --gauge-crest: var(--crest);
@@ -519,6 +522,9 @@
   --control-tint-fill: color-mix(in oklab, var(--brass) 9%, transparent);
   --control-tint-ink: color-mix(in oklab, var(--brass-ink) 55%, var(--text-primary));
   --control-open-rim: color-mix(in oklab, var(--brass) 56%, var(--surface-rim));
+  --control-switch-off-track: oklch(27% 0 0);
+  --control-switch-off-rim: oklch(40% 0 0);
+  --control-switch-off-knob: oklch(74% 0 0);
   /* 키보드 포커스는 외곽선이 아니라 은은한 면이다 — hover 워시보다 한 단 짙어 hover와 함께 서도 갈린다.
      안쪽 그림자 한 겹으로 칠해 요소 자신의 바탕·반경을 그대로 따른다(전역 :focus-visible). */
   --focus-wash: color-mix(in oklch, var(--text-primary) 11%, transparent);
@@ -815,8 +821,11 @@
      게이트 티어(MAX)는 결(--gauge-texture)을 걷고 표류(--gauge-drift)를 멈춰 워시 한 겹으로
      남긴다 — 종이 위에서 흐르는 금속 결은 계기가 아니라 소음이다. */
   --gauge-face: oklch(99% 0 0);
+  --gauge-face-rim: oklch(56% 0 0);
   --gauge-face-lift: 0 1px 3px oklch(30% 0 0 / 26%);
   --gauge-face-lift-strong: 0 2px 8px oklch(30% 0 0 / 34%);
+  --gauge-slider-lift: 0 1px 4px oklch(22% 0 0 / 32%);
+  --gauge-slider-lift-strong: 0 2px 8px oklch(22% 0 0 / 42%);
   --gauge-fill: var(--brass-deep);
   --gauge-apex: oklch(64% 0.1 296);
   --gauge-crest: oklch(66% 0.1 48);
@@ -886,6 +895,9 @@
   --control-field: oklch(99.3% 0 0);
   --control-wash: oklch(30% 0 0 / 6.5%);
   --control-wash-hover: oklch(30% 0 0 / 3.5%);
+  --control-switch-off-track: oklch(88% 0 0);
+  --control-switch-off-rim: oklch(75% 0 0);
+  --control-switch-off-knob: oklch(100% 0 0);
 
   --shadow-soft: 0 1px 0 0 oklch(99.5% 0 0 / 70%) inset, 0 18px 38px -22px oklch(30% 0 0 / 26%);
   --shadow-floating: 0 1px 0 0 oklch(99.5% 0 0 / 80%) inset, 0 32px 60px -28px oklch(28% 0 0 / 30%);
@@ -1017,6 +1029,12 @@
   --control-field: oklch(95% 0 0 / 4.5%);
   --control-wash: oklch(95% 0 0 / 7%);
   --control-wash-hover: oklch(95% 0 0 / 4%);
+  --control-switch-off-track: oklch(27% 0 0);
+  --control-switch-off-rim: oklch(40% 0 0);
+  --control-switch-off-knob: oklch(74% 0 0);
+  --gauge-face-rim: transparent;
+  --gauge-slider-lift: var(--gauge-face-lift);
+  --gauge-slider-lift-strong: var(--gauge-face-lift-strong);
 
   --provider-claude: oklch(76% 0.085 62);
 
@@ -1274,6 +1292,9 @@
 
   /* 계기 — 채움은 읽기 단계 회색(시안의 진행 막대), 손잡이는 면, 경고 단만 신호를 빌린다. */
   --gauge-face: var(--m-surface);
+  --gauge-face-rim: transparent;
+  --gauge-slider-lift: var(--gauge-face-lift);
+  --gauge-slider-lift-strong: var(--gauge-face-lift-strong);
   --gauge-fill: var(--m-text-nav);
   --gauge-apex: var(--apex);
   --gauge-crest: var(--crest);
@@ -1358,6 +1379,9 @@
   --control-wash-hover: var(--m-chip);
   --control-hover-rim: var(--m-hairline-strong);
   --control-tint-ink: var(--m-text);
+  --control-switch-off-track: var(--m-chip);
+  --control-switch-off-rim: var(--m-hairline-strong);
+  --control-switch-off-knob: var(--m-text-muted);
 
   --quiet-switch-track: var(--m-inverse);
   --quiet-switch-rim: var(--m-inverse);
