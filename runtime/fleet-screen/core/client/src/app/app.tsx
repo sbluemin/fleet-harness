@@ -69,7 +69,7 @@ import { resolveConsoleLanguage } from "../../../../features/updates/client/what
 import { setDeviceLocale } from "../i18n/index.js";
 import { abortReleaseNotesFetch, requestReleaseNotes } from "../../../../features/updates/client/whatsnew.js";
 import { subscribeObjectiveActivityTracking } from "../../../../features/workspace/client/sidebar/objective-records-side-bar-store.js";
-import { MobileFrame } from "../chrome/mobile/mobile-frame.js";
+import { MobileFrame, MobileRouteStage } from "../chrome/mobile/mobile-frame.js";
 import { MobileArchiveOutcomeContext } from "../chrome/mobile/mobile-commander-actions.js";
 import { setMobileDestination } from "../chrome/mobile/mobile-store.js";
 import { MobileActionToast, recallArchivedTitle } from "../chrome/mobile/mobile-toast.js";
@@ -117,6 +117,12 @@ export function App({ managed, connectionId, stopOverlayOpen }: AppProps = {}) {
   const lightMotion = settings.state?.lightMotion === true;
   const lowerUnfocusedFrameRate = settings.state?.lowerUnfocusedFrameRate !== false;
   useEffect(() => observeStateMotion({ reduceMotion: lightMotion, lowerUnfocusedFrameRate }), [lightMotion, lowerUnfocusedFrameRate]);
+  useEffect(() => {
+    const root = document.documentElement;
+    if (lightMotion) root.dataset.reduceMotion = "on";
+    else delete root.dataset.reduceMotion;
+    return () => { delete root.dataset.reduceMotion; };
+  }, [lightMotion]);
   // 3D 아바타 솜결 강도 — 서버 설정이 바뀌면 공용 3D 렌더러에 즉시 반영한다.
   const avatarFuzz = settings.state?.avatarFuzz ?? DEFAULT_AVATAR_FUZZ;
   useEffect(() => {
@@ -800,14 +806,30 @@ function ConnectedApp({ managed, connectionId, stopOverlayOpen = false }: AppPro
                 상단 막대 아래에 놓는다. 상자는 만들지 않는다(display: contents). */}
             {mobileLayout ? null : shellBars}
             {(() => {
+              const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+              const isSettingsRoute = normalizedPath === SCREEN_ROUTE_PATHS.settings;
+              const isKnownMobileRoute = isSettingsRoute || normalizedPath === SCREEN_ROUTE_PATHS.objectives;
               const routeContent = (
                 <main className="console-route-content">
-                  <Routes>
-                    <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                    <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={mobileLayout || stopOverlayOpen ? null : deletionToast} />} />
-                    <Route path={SCREEN_ROUTE_PATHS.settings} element={mobileLayout ? <MobileSettingsPage key={`settings:${activeServerKey}`} /> : <SettingsRouteAdapter />} />
-                    <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
-                  </Routes>
+                  {mobileLayout ? (
+                    isKnownMobileRoute ? (
+                      <MobileRouteStage
+                        isSettings={isSettingsRoute}
+                        activeServerKey={activeServerKey}
+                        objectives={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={null} />}
+                        settings={<MobileSettingsPage key={`settings:${activeServerKey}`} />}
+                      />
+                    ) : (
+                      <Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />
+                    )
+                  ) : (
+                    <Routes>
+                      <Route path={SCREEN_ROUTE_PATHS.root} element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                      <Route path={SCREEN_ROUTE_PATHS.objectives} element={<ObjectiveRecords aliasEditor={commodoreAliasEditor} state={state} onArchived={enqueueArchive} deletionToast={stopOverlayOpen ? null : deletionToast} />} />
+                      <Route path={SCREEN_ROUTE_PATHS.settings} element={<SettingsRouteAdapter />} />
+                      <Route path="*" element={<Navigate to={SCREEN_ROUTE_PATHS.objectives} replace />} />
+                    </Routes>
+                  )}
                 </main>
               );
               // The mobile frame sits outside the routes: the home's shortcut sheet reaches every destination,

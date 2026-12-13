@@ -23,6 +23,7 @@ import { requestRailPanelSoloWidth, useRailPanelWidthReset } from "../rail/rail-
 import { setPaneWidth, usePaneWidths } from "./pane-width-store.js";
 import { usePaneIndex, type HostPaneContext, type RailEntryBinding } from "./pane-registry.js";
 import { closePane, focusPane, getPaneStoreSnapshot, openPane, replacePaneParams, resetSurfacePanes, useFocusedPaneId, useRailPanes } from "./pane-store.js";
+import "../mobile/mobile-overlay-motion.css";
 
 /**
  * 레일 표면 — 활성 엔트리가 세우는 페인들을 담는 그릇.
@@ -178,6 +179,17 @@ export const RailSurface = memo(function RailSurface({
   const selectedExtra = singlePane ? (visibleExtras.find(({ instance }) => instance.paneId === focusedPaneId) ?? visibleExtras.at(-1)) : undefined;
   const standing = useMemo(() => overlayDetails || singlePane ? [] : visibleExtras, [overlayDetails, singlePane, visibleExtras]);
 
+  // 모바일 단일 페인(singlePane) 전용 primary ↔ detail 방향성 전환 — 데스크톱 멀티페인은 건드리지 않는다.
+  const singlePaneKey = singlePane ? (selectedExtra ? `detail:${selectedExtra.instance.instanceId}` : "primary") : "";
+  const prevSinglePaneRef = useRef<{ key: string; isDetail: boolean }>({ key: singlePaneKey, isDetail: Boolean(selectedExtra) });
+  const singlePaneMotionRef = useRef<"" | "push" | "pop">("");
+  if (singlePane && prevSinglePaneRef.current.key !== singlePaneKey) {
+    const nextIsDetail = Boolean(selectedExtra);
+    singlePaneMotionRef.current = nextIsDetail ? "push" : "pop";
+    prevSinglePaneRef.current = { key: singlePaneKey, isDetail: nextIsDetail };
+  }
+  const singlePaneMotion = singlePane ? singlePaneMotionRef.current : "";
+
   // 표면 폭 실측. 이 숫자는 **호스트 안에서만** 산다 — ctx로 흘리면 렌더마다 컨텍스트가
   // 새로 만들어져 본문이 다시 그려진다(계약이 `ctx.width`를 힌트로만 두는 이유).
   useLayoutEffect(() => {
@@ -277,6 +289,7 @@ export const RailSurface = memo(function RailSurface({
       params={primaryInstance?.params ?? EMPTY_PARAMS}
       visible={!singlePane || !selectedExtra}
       singlePane={singlePane}
+      singlePaneMotion={singlePane && !selectedExtra ? singlePaneMotion : ""}
       focused={focusedPaneId === primary.id}
       theaterId={theaterId}
       commodoreId={commodoreId}
@@ -311,6 +324,7 @@ export const RailSurface = memo(function RailSurface({
           params={instance.params}
           visible={instance.visible && (!singlePane || instance.instanceId === selectedExtra?.instance.instanceId)}
           singlePane={singlePane}
+          singlePaneMotion={singlePane && instance.instanceId === selectedExtra?.instance.instanceId ? singlePaneMotion : ""}
           overlay={overlayDetails && instance.visible}
           returnFocus={returnFocus}
           focused={focusedPaneId === descriptor.id}
@@ -361,6 +375,7 @@ interface PaneHostProps {
   readonly width?: number;
   readonly overlay?: boolean;
   readonly singlePane?: boolean;
+  readonly singlePaneMotion?: "" | "push" | "pop";
   readonly returnFocus?: () => HTMLElement | null;
 }
 
@@ -393,6 +408,7 @@ function PaneHost({
   width,
   overlay = false,
   singlePane = false,
+  singlePaneMotion = "",
   returnFocus,
 }: PaneHostProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -506,7 +522,7 @@ function PaneHost({
     <div
       ref={paneRef}
       id={`rail-pane-${descriptor.id}`}
-      className={`rail-pane role-${descriptor.role}${focused ? " is-focused" : ""}${visible ? "" : " is-parked"}${width === undefined ? "" : " is-sized"}${overlay ? " is-overlay" : ""}`}
+      className={`rail-pane role-${descriptor.role}${focused ? " is-focused" : ""}${visible ? "" : " is-parked"}${width === undefined ? "" : " is-sized"}${overlay ? " is-overlay" : ""}${singlePane && visible && singlePaneMotion ? (singlePaneMotion === "push" ? " mobile-ov-push" : " mobile-ov-pop") : ""}`}
       data-pane={descriptor.id}
       hidden={!visible}
       aria-hidden={visible ? undefined : true}

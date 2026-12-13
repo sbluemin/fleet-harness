@@ -44,6 +44,7 @@ import {
   useMobileTool,
 } from "./mobile-store.js";
 import "../../styles/rail.css";
+import "./mobile-overlay-motion.css";
 import "./mobile-tools-search.css";
 
 type ToolCardTone = "amber" | "awaiting" | "cerulean" | "teal" | "plum" | "indigo" | "neutral";
@@ -100,6 +101,9 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
   const backRef = useRef<HTMLButtonElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const prevToolOpenRef = useRef(tool !== null);
+  const returningFromTool = tool === null && prevToolOpenRef.current;
+  prevToolOpenRef.current = tool !== null;
 
   // 더보기 루트는 좌측 글래스 드로어(menu) + 우측 전체 화면 설정(gear) 원형 상단 막대를 올린다.
   useClaimMobileBar(tool === null
@@ -263,7 +267,7 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
     const orderedCards = [...cards, ...pluginCards].sort((left, right) => Number(left.desktopOnly) - Number(right.desktopOnly));
 
     return (
-      <section className="mobile-plugin-list is-more-grid" aria-label={t("mobile.list.more")}>
+      <section className={`mobile-plugin-list is-more-grid${returningFromTool ? " mobile-ov-pop" : ""}`} aria-label={t("mobile.list.more")}>
         <div className="mobile-tools-scroll">
           {orderedCards.length === 0 ? <p className="mobile-plugin-list-empty">{t("mobile.plugins.empty")}</p> : (
             <div className="mobile-tools-grid">
@@ -316,7 +320,7 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
 
   const title = binding ? resolveLocalizedText(binding.entry.title, language) : t("mobile.list.more");
   // 플러그인 CSS에 공개하는 배치 신호 — 내부 호스트 클래스 대신 시트 문맥만 판별한다.
-  return <section className="mobile-tool-sheet" data-host-surface="mobile-sheet" aria-label={title}>
+  return <section className="mobile-tool-sheet mobile-ov-push" data-host-surface="mobile-sheet" aria-label={title}>
     <header className="mobile-tool-sheet-bar">
       <button type="button" ref={backRef} onClick={back} aria-label={t("mobile.tools.back")}><ChevronGlyph direction="left" /> <span>{t("mobile.tools.back")}</span></button>
       <h1>{title}</h1>

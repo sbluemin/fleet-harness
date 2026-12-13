@@ -8,6 +8,8 @@ import { getIdleArrivalIds } from "../../../../../features/execution/client/obje
 import { useT } from "../../i18n/index.js";
 import type { ConsoleState } from "../../integration/types.js";
 import { formatRemaining } from "./mobile-attention.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "./mobile-motion.js";
+import "./mobile-overlay-motion.css";
 
 const SHOW_MS = 6000;
 
@@ -44,7 +46,8 @@ export function MobileRequestBanner({ state, viewingObjectiveId, onOpen }: {
     setNow(Date.now());
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     const fold = window.setTimeout(() => setLeaving(true), SHOW_MS);
-    const gone = window.setTimeout(() => setShown(null), SHOW_MS + 200);
+    const leaveMs = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : 200;
+    const gone = window.setTimeout(() => setShown(null), SHOW_MS + leaveMs);
     return () => { window.clearInterval(tick); window.clearTimeout(fold); window.clearTimeout(gone); };
   }, [shown]);
 
@@ -56,7 +59,7 @@ export function MobileRequestBanner({ state, viewingObjectiveId, onOpen }: {
   const title = objectiveRecord?.title ?? "";
   const kind = t("mobile.banner.computer", { time: formatRemaining(shown.expiresAt - now) });
   return (
-    <div className={`mobile-request-banner${leaving ? " is-leaving" : ""}`} role="status" aria-live="polite">
+    <div className={`mobile-request-banner${leaving ? " is-leaving" : ""}`} data-motion="banner" role="status" aria-live="polite">
       {objectiveRecord ? <ObjectiveStatusIcon objectiveRecord={objectiveRecord} status={resolveObjectiveMarkVisual({ activity: resolveObjectiveActivity(objectiveRecord, state.objectiveRecordRuntime), objectiveId: objectiveRecord.id, idleArrivalIds: getIdleArrivalIds() })} size={28} decorative /> : null}
       <span className="mobile-request-banner-copy">
         <span>{t("mobile.banner.title", { title })}</span>

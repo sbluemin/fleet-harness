@@ -1,7 +1,7 @@
 import { pluginRuntimeState } from "../../../../../features/execution/client/objective-activity.js";
 import { publishConversationClusters, publishConversationSubject } from "../../../../../features/workspace/client/conversation/conversation-slots.js";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
 import type { ObjectiveKindDescriptor, ObjectiveRuntimeHydration, ObjectiveRuntimeState } from "../../../../../features/execution/shared/client-contract.js";
@@ -17,11 +17,13 @@ import { useCommandBoardEnabled, useCommandBoardSettingKnown } from "../../../..
 import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
+import { MOBILE_MOTION_MS, isMobileReducedMotion, spawnFrozenExitGhost } from "./mobile-motion.js";
 import { MobilePluginScreen } from "./mobile-plugin-screen.js";
 import { MobileSessionView } from "./mobile-session-view.js";
+import { MobileTabPager, type PrimaryTabIndex } from "./mobile-tab-pager.js";
 import { MobileTools } from "./mobile-tools.js";
-import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileTool } from "./mobile-store.js";
-import { openMobileConversation, openMobileHome } from "./mobile-shortcut-sheet.js";
+import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination, useMobileTool, type MobileDestination } from "./mobile-store.js";
+import { openMobileConversation, openMobileDrawer, openMobileHome } from "./mobile-shortcut-sheet.js";
 import { useConsoleState } from "../../hooks/use-store.js";
 import { MobileArchiveScreen } from "./mobile-archive-screen.js";
 import { MobileSearchScreen } from "./mobile-search-screen.js";
@@ -30,11 +32,28 @@ import { MobileConversationInfo } from "./mobile-conversation-info.js";
 import { MobileHome } from "./mobile-home.js";
 import { MobileFoldList, MobileFoldWidth } from "./mobile-fold-list.js";
 import { openMobileHomeCommodore, useMobileConsoleArrival, useMobileConsolesSeamless, useMobileFirstPaintSignal } from "./mobile-consoles.js";
-import { useCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
+import { readMobileCommodoreId, useCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
 import { requestCommodoreCreate } from "../../../../../features/commodore/client/commodore-create-modal.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
 import { closeMobileObjective, readMobileObjectiveId, replaceMobileObjectiveId } from "./mobile-objective-url.js";
 import "../../styles/mobile.css";
+import "./mobile-transition.css";
+
+function detailDepth(dest: MobileDestination): number {
+  if (dest.kind === "search" && dest.scope === "archive") return 2;
+  if (dest.kind === "plugin" && dest.entryId !== "commodore") return 2;
+  if (dest.kind === "attention" || dest.kind === "command-board" || dest.kind === "archive" || dest.kind === "search") return 1;
+  return 0;
+}
+
+function detailIdentity(dest: MobileDestination, serverKey: string): string | null {
+  if (dest.kind === "attention") return `${serverKey}:attention`;
+  if (dest.kind === "command-board") return `${serverKey}:command-board:${dest.commodoreId ?? ""}`;
+  if (dest.kind === "archive") return `${serverKey}:archive`;
+  if (dest.kind === "search") return `${serverKey}:search:${dest.scope ?? "all"}`;
+  if (dest.kind === "plugin" && dest.entryId !== "commodore") return `${serverKey}:plugin:${dest.entryId}`;
+  return null;
+}
 
 /**
  * `/objectives` 안의 화면. 홈은 대화 목록이고 — 열린 Objective이 `?op=` 한 곳에 있으면 그 Objective 화면이 홈 자리에 선다.
@@ -136,48 +155,6 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     onCloseObjective(objectiveId);
   };
 
-  let content;
-  if (destination.kind === "attention") {
-    content = <MobileAttentionScreen key={activeServerKey} />;
-  } else if (destination.kind === "command-board") {
-    content = <MobileCommandBoardScreen key={activeServerKey} commodoreId={destination.commodoreId ?? null} />;
-  } else if (destination.kind === "archive") {
-    content = <MobileArchiveScreen key={activeServerKey} state={consoleState} />;
-  } else if (destination.kind === "search") {
-    content = <MobileSearchScreen key={`${activeServerKey}:${destination.scope ?? "all"}`} state={consoleState} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />;
-  } else if (destination.kind === "plugins") {
-    content = <MobileTools key={activeServerKey} theme={theme} language={language} />;
-  } else if (destination.kind === "plugin") {
-    // 목적지·서버마다 화면을 새로 세운다 — 앞 목적지나 이전 서버의 막대 깊이·history·페인 상태를 물려받지 않게.
-    content = <MobilePluginScreen key={`${activeServerKey}:${destination.entryId}`} entryId={destination.entryId} theme={theme} language={language} />;
-  } else if (selectedObjective) {
-    const infoOpen = destination.kind === "info";
-    content = (
-      <>
-        <MobileSessionView
-          key={`${activeServerKey}:${selectedObjective.id}`}
-          objectiveRecord={selectedObjective}
-          theme={theme}
-          language={language}
-          objectiveRecordKinds={objectiveRecordKinds}
-          capabilities={capabilities}
-          active={activeObjectiveId === selectedObjective.id}
-          runtimeState={pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, selectedObjective.id)}
-          objectiveRecordRuntime={objectiveRecordRuntime}
-          onActivate={() => onSelectObjective(selectedObjective.id)}
-          onClose={() => closeObjective(selectedObjective.id)}
-          bodyObjective={bodyNode ? { objectiveRecord: bodyNode, runtimeState: pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, bodyNode.id), onClose: () => selectNestedBody(selectedObjective.id, null) } : null}
-          covered={infoOpen}
-        />
-        {/* 대화 정보는 대화 화면 위에 선다 — 아래 본문은 내려가지 않아 PTY 크기와 ⋮ 항목이 그대로다. */}
-        {infoOpen ? <MobileConversationInfo key={`${activeServerKey}:${selectedObjective.id}`} objectiveRecord={selectedObjective} bodyOwner={bodyNode ?? selectedObjective} onArchive={() => { rememberArchivedTitle(selectedObjective.id, selectedObjective.title); closeObjective(selectedObjective.id); }} /> : null}
-      </>
-    );
-  } else {
-    // 심리스·오프라인 상태에서는 이 콘솔에 사령관이 아직 없어도 홈 목록·전환 UI를 세운다.
-    content = showHome ? <MobileHome state={consoleState} /> : <MobileEmptyHome />;
-  }
-
   // r7 — 실제 compact 화면이 커밋된 뒤 셸에 한 번 알린다(빈 MobileEmptyHome 상태에서는 보내지 않는다).
   const paintedKind = destination.kind === "plugin"
     ? destination.entryId === "commodore" ? "commodore" as const : "other" as const
@@ -197,6 +174,250 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
   const split = useContext(MobileFoldWidth) !== null && (conversation || destination.kind === "info"
     || (destination.kind === "plugin" && destination.entryId === "objectives"));
   const owner = destination.kind === "plugin" ? destination.params?.commodoreId : selectedObjective?.commodoreId;
+
+  // ── Primary 3-tab index & keep-mounted neighbor state ───────────────────
+  const infoOpen = destination.kind === "info" && selectedObjective !== null;
+  const currentDetailKey = detailIdentity(destination, activeServerKey);
+  const currentDetailDepth = detailDepth(destination);
+
+  const livePrimaryTab: PrimaryTabIndex | null = showNav
+    ? (destination.kind === "plugins" ? 2 : conversation ? 1 : 0)
+    : infoOpen
+      ? 1
+      : activeTool !== null && destination.kind === "plugins"
+        ? 2
+        : null;
+
+  const lastPrimaryTabRef = useRef<PrimaryTabIndex>(livePrimaryTab ?? 0);
+  if (livePrimaryTab !== null) lastPrimaryTabRef.current = livePrimaryTab;
+  const activeTab: PrimaryTabIndex = livePrimaryTab ?? lastPrimaryTabRef.current;
+
+  const [dragNeighborTab, setDragNeighborTab] = useState<PrimaryTabIndex | null>(null);
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<PrimaryTabIndex>>(() => new Set([activeTab]));
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.has(activeTab) ? prev : new Set(prev).add(activeTab)));
+  }, [activeTab]);
+  useEffect(() => {
+    setVisitedTabs(new Set([activeTab]));
+    setDragNeighborTab(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset keep-mounted tabs cleanly on server change
+  }, [activeServerKey]);
+
+  // ── Bottom nav live indicator sync (zero React re-renders during drag) ──
+  const navRef = useRef<HTMLElement>(null);
+  const handleDragProgress = useCallback((progress: number | null) => {
+    const nav = navRef.current;
+    if (!nav) return;
+    if (progress === null) {
+      nav.classList.remove("is-scrubbing");
+      nav.style.setProperty("--m-nav-index", String(lastPrimaryTabRef.current));
+      return;
+    }
+    nav.classList.add("is-scrubbing");
+    nav.style.setProperty("--m-nav-index", progress.toFixed(4));
+  }, []);
+
+  useEffect(() => {
+    const nav = navRef.current;
+    if (!nav) return;
+    nav.classList.remove("is-scrubbing");
+    nav.style.setProperty("--m-nav-index", String(activeTab));
+  }, [activeTab, showNav]);
+
+  const handleSelectPrimaryTab = useCallback((tab: PrimaryTabIndex): boolean => {
+    if (tab === 0) {
+      openMobileHome();
+      return true;
+    }
+    if (tab === 2) {
+      setMobileDestination({ kind: "plugins" });
+      return true;
+    }
+    // Tab 1 (Conversation): only commit when an objective or commodore is already selected;
+    // otherwise preserve existing behavior (open drawer without silently inventing a recipient).
+    if (readMobileObjectiveId() !== null || readMobileCommodoreId() !== null) {
+      openMobileConversation();
+      return true;
+    }
+    openMobileDrawer();
+    return false;
+  }, []);
+
+  // ── Detail push/pop transition tracking (frozen-clone exit avoids ghost back-layers) ─
+  const detailNode: ReactNode = currentDetailKey === null ? null
+    : destination.kind === "attention" ? <MobileAttentionScreen key={activeServerKey} />
+    : destination.kind === "command-board" ? <MobileCommandBoardScreen key={activeServerKey} commodoreId={destination.commodoreId ?? null} />
+    : destination.kind === "archive" ? <MobileArchiveScreen key={activeServerKey} state={consoleState} />
+    : destination.kind === "search" ? <MobileSearchScreen key={`${activeServerKey}:${destination.scope ?? "all"}`} state={consoleState} scope={destination.scope} onBack={() => setMobileDestination(destination.scope === "archive" ? { kind: "archive" } : { kind: "home" })} />
+    : destination.kind === "plugin" ? <MobilePluginScreen key={`${activeServerKey}:${destination.entryId}`} entryId={destination.entryId} theme={theme} language={language} />
+    : null;
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const detailLayerRef = useRef<HTMLDivElement>(null);
+  const detailGhostCancelRef = useRef<(() => void) | null>(null);
+  const committedDetailRef = useRef<{ readonly key: string | null; readonly depth: number; readonly serverKey: string }>({
+    key: currentDetailKey,
+    depth: currentDetailDepth,
+    serverKey: activeServerKey,
+  });
+  const latestDetailRef = useRef<{ readonly key: string | null; readonly depth: number; readonly serverKey: string }>({
+    key: currentDetailKey,
+    depth: currentDetailDepth,
+    serverKey: activeServerKey,
+  });
+  latestDetailRef.current = { key: currentDetailKey, depth: currentDetailDepth, serverKey: activeServerKey };
+
+  // Purely derived from committed state (never mutating refs or calling setState during render).
+  const committedDetail = committedDetailRef.current;
+  const sameDetailServer = committedDetail.serverKey === activeServerKey;
+  const detailEnterMode: "push" | "pop" | "none" = !sameDetailServer || currentDetailKey === null || committedDetail.key === currentDetailKey
+    ? "none"
+    : committedDetail.key !== null && currentDetailDepth < committedDetail.depth
+      ? "pop"
+      : "push";
+  const [baseReturning, setBaseReturning] = useState(false);
+
+  // Spawn frozen exit ghost cleanly in layout cleanup right before detail layer unmounts on pop.
+  useLayoutEffect(() => {
+    const layer = detailLayerRef.current;
+    const stage = stageRef.current;
+    const prev = committedDetailRef.current;
+    committedDetailRef.current = { key: currentDetailKey, depth: currentDetailDepth, serverKey: activeServerKey };
+
+    if (prev.serverKey !== activeServerKey) {
+      detailGhostCancelRef.current?.();
+      detailGhostCancelRef.current = null;
+      setBaseReturning(false);
+    } else if (prev.key !== currentDetailKey) {
+      const poppedToBase = prev.key !== null && currentDetailKey === null;
+      const pushed = currentDetailKey !== null && (prev.key === null || currentDetailDepth >= prev.depth);
+      if (pushed) {
+        detailGhostCancelRef.current?.();
+        detailGhostCancelRef.current = null;
+        setBaseReturning(false);
+      } else if (poppedToBase) {
+        setBaseReturning(true);
+      }
+    }
+
+    if (!currentDetailKey || !layer || !stage) return;
+    const mountedKey = currentDetailKey;
+    const mountedDepth = currentDetailDepth;
+    const mountedServerKey = activeServerKey;
+    return () => {
+      const next = latestDetailRef.current;
+      if (next.serverKey !== mountedServerKey) return;
+      if (next.key === mountedKey) return;
+      const isPop = next.key === null || next.depth < mountedDepth;
+      if (!isPop) return;
+      detailGhostCancelRef.current?.();
+      detailGhostCancelRef.current = spawnFrozenExitGhost(
+        stage,
+        layer,
+        "mobile-detail-layer is-pop-exit",
+        MOBILE_MOTION_MS.pop,
+      );
+    };
+  }, [currentDetailKey, currentDetailDepth, activeServerKey]);
+
+  useEffect(() => () => {
+    detailGhostCancelRef.current?.();
+    detailGhostCancelRef.current = null;
+  }, [activeServerKey]);
+
+  useEffect(() => {
+    if (!baseReturning) return;
+    const duration = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.pop;
+    const timer = window.setTimeout(() => setBaseReturning(false), duration + 30);
+    return () => window.clearTimeout(timer);
+  }, [baseReturning]);
+
+  // ── Conversation info push/pop overlay over MobileSessionView ───────────
+  const infoNode: ReactNode = infoOpen && selectedObjective ? (
+    <MobileConversationInfo
+      key={`${activeServerKey}:${selectedObjective.id}`}
+      objectiveRecord={selectedObjective}
+      bodyOwner={bodyNode ?? selectedObjective}
+      onArchive={() => { rememberArchivedTitle(selectedObjective.id, selectedObjective.title); closeObjective(selectedObjective.id); }}
+    />
+  ) : null;
+  const infoLayerRef = useRef<HTMLDivElement>(null);
+  const infoGhostCancelRef = useRef<(() => void) | null>(null);
+  const latestInfoRef = useRef<{ readonly open: boolean; readonly hasObjective: boolean; readonly serverKey: string }>({
+    open: infoOpen,
+    hasObjective: selectedObjective !== null,
+    serverKey: activeServerKey,
+  });
+  latestInfoRef.current = { open: infoOpen, hasObjective: selectedObjective !== null, serverKey: activeServerKey };
+
+  useLayoutEffect(() => {
+    const layer = infoLayerRef.current;
+    const container = convWrapRef.current;
+    if (infoOpen) {
+      infoGhostCancelRef.current?.();
+      infoGhostCancelRef.current = null;
+    }
+    if (!infoOpen || !layer || !container) return;
+    const mountedServerKey = activeServerKey;
+    return () => {
+      const next = latestInfoRef.current;
+      if (next.serverKey !== mountedServerKey) return;
+      if (next.open || !next.hasObjective) return;
+      infoGhostCancelRef.current?.();
+      infoGhostCancelRef.current = spawnFrozenExitGhost(
+        container,
+        layer,
+        "mobile-info-layer is-exit",
+        MOBILE_MOTION_MS.pop,
+      );
+    };
+  }, [infoOpen, activeServerKey]);
+
+  useEffect(() => () => {
+    infoGhostCancelRef.current?.();
+    infoGhostCancelRef.current = null;
+  }, [activeServerKey]);
+
+  // ── Tab 1 sub-transition (Commodore <-> Objective) & Fold right-pane swap ─
+  const convIdentity = selectedObjective
+    ? `obj:${selectedObjective.id}`
+    : (owner ?? selectedCommodoreId) ? `cm:${owner ?? selectedCommodoreId}` : "empty";
+  const convWrapRef = useRef<HTMLDivElement>(null);
+  const prevConvRef = useRef<{ readonly id: string; readonly isObj: boolean; readonly serverKey: string }>({
+    id: convIdentity,
+    isObj: selectedObjective !== null,
+    serverKey: activeServerKey,
+  });
+  useEffect(() => {
+    const prev = prevConvRef.current;
+    const isObj = selectedObjective !== null;
+    prevConvRef.current = { id: convIdentity, isObj, serverKey: activeServerKey };
+    if (prev.serverKey !== activeServerKey || prev.id === convIdentity || prev.id === "empty" || convIdentity === "empty") return;
+    const node = convWrapRef.current;
+    if (!node || typeof node.animate !== "function") return;
+    const reduced = isMobileReducedMotion();
+    if (reduced) {
+      node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOBILE_MOTION_MS.reducedFade, easing: "linear" });
+      return;
+    }
+    if (split) {
+      node.animate(
+        [{ transform: "translate3d(14px, 0, 0)", opacity: 0.72 }, { transform: "translate3d(0, 0, 0)", opacity: 1 }],
+        { duration: 210, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    } else if (!prev.isObj && isObj && activeTab === 1) {
+      node.animate(
+        [{ transform: "translate3d(100%, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }],
+        { duration: MOBILE_MOTION_MS.push, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    } else if (prev.isObj && !isObj && activeTab === 1) {
+      node.animate(
+        [{ transform: "translate3d(-24%, 0, 0)", opacity: 0.78 }, { transform: "translate3d(0, 0, 0)", opacity: 1 }],
+        { duration: MOBILE_MOTION_MS.pop, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+    }
+  }, [activeServerKey, activeTab, convIdentity, selectedObjective, split]);
+
   const selectConversation = (id: string) => {
     const target = commodores.find((item) => item.commodoreId === id);
     if (!target) return;
@@ -205,15 +426,112 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
     // 같은 목적지 안에서는 페인을 다시 마운트하지 않으므로 현재 페인의 수신자도 바꾼다.
     if (commodorePage) capabilities.rail.open("commodore", { commodoreId: id });
   };
+
+  // ── Build the 3 primary tab panes ───────────────────────────────────────
+  const homePane = showHome ? <MobileHome key={`home:${activeServerKey}`} state={consoleState} /> : <MobileEmptyHome />;
+
+  const otherPluginMounted = (destination.kind === "plugin" && destination.entryId !== "commodore") || activeTool !== null;
+  const hasCommodoreTarget = (owner ?? selectedCommodoreId) !== null;
+  const mountCommodoreTab = !otherPluginMounted && hasCommodoreTarget && (
+    activeTab === 1 || visitedTabs.has(1) || dragNeighborTab === 1
+  );
+
+  const conversationBody: ReactNode = selectedObjective ? (
+    <>
+      <div className={`mobile-session-under${infoOpen ? " is-under-info" : ""}`}>
+        <MobileSessionView
+          key={`${activeServerKey}:${selectedObjective.id}`}
+          objectiveRecord={selectedObjective}
+          theme={theme}
+          language={language}
+          objectiveRecordKinds={objectiveRecordKinds}
+          capabilities={capabilities}
+          active={activeObjectiveId === selectedObjective.id && activeTab === 1 && currentDetailKey === null}
+          runtimeState={pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, selectedObjective.id)}
+          objectiveRecordRuntime={objectiveRecordRuntime}
+          onActivate={() => onSelectObjective(selectedObjective.id)}
+          onClose={() => closeObjective(selectedObjective.id)}
+          bodyObjective={bodyNode ? { objectiveRecord: bodyNode, runtimeState: pluginRuntimeState(objectiveRecordRuntime, objectiveRecordRuntimeHydration, bodyNode.id), onClose: () => selectNestedBody(selectedObjective.id, null) } : null}
+          covered={infoOpen}
+        />
+      </div>
+      {/* 대화 정보는 대화 화면 위에 선다 — 아래 본문은 내려가지 않아 PTY 크기와 ⋮ 항목이 그대로다. */}
+      {infoOpen ? (
+        <div ref={infoLayerRef} className="mobile-info-layer is-enter">
+          {infoNode}
+        </div>
+      ) : null}
+    </>
+  ) : mountCommodoreTab ? (
+    <MobilePluginScreen
+      key={`${activeServerKey}:commodore`}
+      entryId="commodore"
+      theme={theme}
+      language={language}
+      active={activeTab === 1 && currentDetailKey === null}
+      passive
+    />
+  ) : (activeTab === 1 || dragNeighborTab === 1) ? (
+    <div className="mobile-tab-empty-conv">
+      <p>{t("mobile.home.noCommodore")}</p>
+      <button type="button" className="mobile-pill-secondary" onClick={openMobileDrawer}>{t("mobile.list.shortcutsAria")}</button>
+    </div>
+  ) : null;
+
+  const conversationPane = (
+    <div ref={convWrapRef} className="mobile-conv-pane-wrap">
+      {conversationBody}
+    </div>
+  );
+
+  const mountMoreTab = activeTab === 2 || visitedTabs.has(2) || dragNeighborTab === 2 || activeTool !== null;
+  const morePane = mountMoreTab ? <MobileTools key={`tools:${activeServerKey}`} theme={theme} language={language} /> : null;
+
+  const detailActive = currentDetailKey !== null;
+  const swipeBlocked = detailActive || infoOpen || activeTool !== null;
+
   return (
-    <main className="mobile-shell">
+    <main className="mobile-shell" data-active-tab={showNav ? activeTab : undefined}>
       {split && <MobileFoldList key={activeServerKey} selectedId={owner ?? selectedCommodoreId} onSelect={selectConversation} />}
-      <div className="mobile-shell-content">{content}</div>
-      {showNav && <nav className="mobile-primary-nav" aria-label={t("mobile.list.shortcutsAria")}>
-        <button type="button" aria-label={t("conversation.rail.origin.home")} aria-current={destination.kind === "home" && !conversation ? "page" : undefined} onClick={openMobileHome}><MobileIcon name="home" /></button>
-        <button type="button" aria-label={t("mobile.nav.conversation")} aria-current={conversation ? "page" : undefined} onClick={openMobileConversation}><MobileIcon name="chat" /></button>
-        <button type="button" aria-label={t("mobile.list.more")} aria-current={destination.kind === "plugins" ? "page" : undefined} onClick={() => setMobileDestination({ kind: "plugins" })}><MobileIcon name="grid" /></button>
-      </nav>}
+      <div className="mobile-shell-content">
+        <div ref={stageRef} className="mobile-shell-stage">
+          <div className={`mobile-shell-base${detailActive ? " is-pushed-under" : ""}${baseReturning ? " is-pop-returning" : ""}`}>
+            <MobileTabPager
+              activeTab={activeTab}
+              covered={detailActive}
+              swipeEnabled={showNav && !swipeBlocked}
+              onSelectTab={handleSelectPrimaryTab}
+              onDragProgress={handleDragProgress}
+              onDragTargetChange={setDragNeighborTab}
+              panes={[homePane, conversationPane, morePane]}
+            />
+          </div>
+          {detailActive ? (
+            <div
+              ref={detailLayerRef}
+              key={currentDetailKey}
+              className={`mobile-detail-layer${detailEnterMode === "push" ? " is-push-enter" : detailEnterMode === "pop" ? " is-pop-enter" : ""}`}
+            >
+              {detailNode}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {showNav && (
+        <nav
+          ref={navRef}
+          className="mobile-primary-nav has-indicator"
+          style={{ "--m-nav-index": String(activeTab) } as CSSProperties}
+          aria-label={t("mobile.list.shortcutsAria")}
+        >
+          <span className="mobile-primary-nav-rail" aria-hidden="true">
+            <span className="mobile-primary-nav-indicator" />
+          </span>
+          <button type="button" aria-label={t("conversation.rail.origin.home")} aria-current={activeTab === 0 ? "page" : undefined} onClick={openMobileHome}><MobileIcon name="home" /></button>
+          <button type="button" aria-label={t("mobile.nav.conversation")} aria-current={activeTab === 1 ? "page" : undefined} onClick={openMobileConversation}><MobileIcon name="chat" /></button>
+          <button type="button" aria-label={t("mobile.list.more")} aria-current={activeTab === 2 ? "page" : undefined} onClick={() => setMobileDestination({ kind: "plugins" })}><MobileIcon name="grid" /></button>
+        </nav>
+      )}
     </main>
   );
 }

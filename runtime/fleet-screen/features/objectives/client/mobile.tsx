@@ -20,6 +20,7 @@ import { openResultWindow, openSharedFolderWindow } from "./result-window.js";
 import { bytesLabel, groupSharedFolderEntries } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -48,8 +49,9 @@ export const OBJECTIVE_MOBILE_DETAIL_PANE = "objectives-mobile-detail";
 
 const TOAST_MS = 6_000;
 const SHEET_CLOSE_MS = 220;
-const SHEET_DISMISS_PX = 110;
+const SHEET_DISMISS_PX = 100;
 const SHEET_DRAG_SLOP_PX = 6;
+const SHEET_FLICK_VELOCITY = 0.45;
 const WORKING = new Set(["running"]);
 /** 시안 아이콘 문법 — 24 viewBox, 선 1.7, 둥근 끝. */
 const Icon = ({ children, size = 20 }: { readonly children: ReactNode; readonly size?: number }) => (
@@ -1292,20 +1294,32 @@ interface SheetControl {
   readonly close: () => void;
   readonly dismissImmediate: () => void;
   readonly closing: boolean;
+  readonly dragging: boolean;
   readonly drag: number;
+  readonly scrimOpacity: number | null;
   readonly handle: {
     readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
     readonly onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
-    readonly onPointerUp: () => void;
-    readonly onPointerCancel: () => void;
+    readonly onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    readonly onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void;
   };
 }
 
-/** 하단 시트의 닫기 — ×·스크림·Escape·손잡이 끌어내리기가 모두 닫는 몸짓을 거친 뒤 onClose 를 부른다. */
+/** 하단 시트의 닫기 — ×·스크림·Escape·손잡이/머리 끌어내리기가 현재 위치에서 점프 없이 닫힘 애니메이션을 거친 뒤 onClose 를 부른다. */
 function useBottomSheet(onClose: () => void): SheetControl {
   const [closing, setClosing] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [drag, setDrag] = useState(0);
-  const dragStart = useRef<{ readonly y: number; readonly moved: boolean } | null>(null);
+  const [scrimOpacity, setScrimOpacity] = useState<number | null>(null);
+  const dragStart = useRef<{
+    pointerId: number;
+    y: number;
+    lastY: number;
+    lastTime: number;
+    velocity: number;
+    moved: boolean;
+    height: number;
+  } | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -1314,11 +1328,15 @@ function useBottomSheet(onClose: () => void): SheetControl {
   }, []);
   const close = useCallback(() => {
     if (closing) return;
+    setDragging(false);
+    setDrag(0);
+    setScrimOpacity(null);
     setClosing(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : SHEET_CLOSE_MS;
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
       onCloseRef.current();
-    }, SHEET_CLOSE_MS);
+    }, delay);
   }, [closing]);
   const dismissImmediate = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -1327,27 +1345,65 @@ function useBottomSheet(onClose: () => void): SheetControl {
     }
     onCloseRef.current();
   }, []);
-  // 손잡이에서 끌어내리기 — 6 넘게 움직이면 따라오고, 110 넘게 끌고 놓으면 닫는다.
-  const onPointerUp = () => {
-    const moved = dragStart.current?.moved === true;
+  // 손잡이·머리에서 끌어내리기 — 임계값(거리 또는 속도)을 넘으면 현재 위치에서 곧장 100%로 이어 닫고, 미만이면 0px로 부드럽게 복귀한다.
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragStart.current;
     dragStart.current = null;
-    if (moved && drag > SHEET_DISMISS_PX) close();
-    else setDrag(0);
+    if (!start || start.pointerId !== event.pointerId) return;
+    const dy = Math.max(0, event.clientY - start.y);
+    if (start.moved && (dy > SHEET_DISMISS_PX || (dy > 24 && start.velocity > SHEET_FLICK_VELOCITY))) {
+      close();
+      return;
+    }
+    setDragging(false);
+    setDrag(0);
+    setScrimOpacity(null);
   };
   return {
     close,
     dismissImmediate,
     closing,
+    dragging,
     drag,
+    scrimOpacity,
     handle: {
-      onPointerDown: (event) => { event.currentTarget.setPointerCapture(event.pointerId); dragStart.current = { y: event.clientY, moved: false }; },
+      onPointerDown: (event) => {
+        if (closing) return;
+        if (event.currentTarget.classList.contains("objectives-m-sheet-head")
+          && event.target instanceof Element
+          && event.target.closest("button, a, input, textarea, select") !== null) {
+          return;
+        }
+        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+        const sheetEl = event.currentTarget.closest<HTMLElement>(".objectives-m-sheet");
+        dragStart.current = {
+          pointerId: event.pointerId,
+          y: event.clientY,
+          lastY: event.clientY,
+          lastTime: performance.now(),
+          velocity: 0,
+          moved: false,
+          height: Math.max(180, sheetEl?.offsetHeight ?? 420),
+        };
+      },
       onPointerMove: (event) => {
         const start = dragStart.current;
-        if (!start) return;
+        if (!start || start.pointerId !== event.pointerId) return;
         const dy = event.clientY - start.y;
         if (!start.moved && Math.abs(dy) < SHEET_DRAG_SLOP_PX) return;
-        dragStart.current = { ...start, moved: true };
-        setDrag(Math.max(0, dy));
+        start.moved = true;
+        const now = performance.now();
+        const dt = now - start.lastTime;
+        if (dt > 0) {
+          const instant = (event.clientY - start.lastY) / dt;
+          start.velocity = start.velocity * 0.4 + instant * 0.6;
+          start.lastY = event.clientY;
+          start.lastTime = now;
+        }
+        const offset = Math.max(0, dy);
+        setDragging(true);
+        setDrag(offset);
+        setScrimOpacity(Math.max(0, Math.min(1, 1 - offset / start.height)));
       },
       onPointerUp,
       onPointerCancel: onPointerUp,
@@ -1377,10 +1433,23 @@ function BottomSheet({ sheet, t, title, busy, focusOnOpen, children, foot }: { r
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div className={`objectives-m-sheet-layer${sheet.closing ? " is-closing" : ""}`}>
-        <div className="objectives-m-scrim" onClick={sheet.close} />
-        <div ref={dialogRef} tabIndex={focusOnOpen ? -1 : undefined} className={`objectives-m-sheet${sheet.drag > 0 ? " is-dragging" : ""}`} role="dialog" aria-modal="true" aria-label={title} aria-busy={busy || undefined} style={sheet.drag > 0 ? { transform: `translateY(${sheet.drag}px)` } : undefined}>
+        <div
+          className="objectives-m-scrim"
+          style={sheet.dragging && sheet.scrimOpacity !== null ? { opacity: sheet.scrimOpacity, transition: "none", animation: "none" } : undefined}
+          onClick={sheet.close}
+        />
+        <div
+          ref={dialogRef}
+          tabIndex={focusOnOpen ? -1 : undefined}
+          className={`objectives-m-sheet${sheet.dragging ? " is-dragging" : ""}`}
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          aria-busy={busy || undefined}
+          style={sheet.dragging ? { transform: `translateY(${sheet.drag}px)` } : undefined}
+        >
           <div className="objectives-m-sheet-handle" {...sheet.handle}><i /></div>
-          <div className="objectives-m-sheet-head">
+          <div className="objectives-m-sheet-head" {...sheet.handle}>
             <h2>{title}</h2>
             <button type="button" data-press="r1" className="objectives-m-sheet-x" aria-label={t("objectives.detail.close")} onClick={sheet.close}><CloseIcon /></button>
           </div>

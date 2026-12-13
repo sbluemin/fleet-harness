@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { MobileBarMenuItem } from "../../../../../features/workspace/shared/pane.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "./mobile-motion.js";
+import "./mobile-overlay-motion.css";
 
 /**
  * ⋮ 메뉴 — ⋮ 바로 아래 오른쪽에 붙는 작은 판. 배경은 어둡게 하지 않고 투명 덮개만 둔다.
@@ -37,11 +39,12 @@ export function MobileMenu({ caption, items, label, onClose }: {
     if (closingRef.current) return;
     closingRef.current = true;
     setLeaving(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : Math.min(100, MOBILE_MOTION_MS.menuOut);
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       onCloseRef.current();
       after?.();
-    }, 100);
+    }, delay);
   };
   const closeImmediately = () => {
     clearCloseTimer();
@@ -77,7 +80,7 @@ export function MobileMenu({ caption, items, label, onClose }: {
   return (
     <PopupPortal open layerId={layerId} mode="modal">
       <div className="mobile-menu-cover" role="presentation" aria-hidden="true" />
-      <div className={`mobile-menu${leaving ? " is-leaving" : ""}`} role="menu" aria-label={label} ref={panelRef} onKeyDown={onKeyDown}>
+      <div className={`mobile-menu${leaving ? " is-leaving" : ""}`} data-motion="menu" role="menu" aria-label={label} ref={panelRef} onKeyDown={onKeyDown}>
         {caption ? <div className="mobile-menu-caption">{caption}</div> : null}
         {ordered.map((item) => (
           <button

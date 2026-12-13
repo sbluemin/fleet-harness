@@ -34,6 +34,7 @@ import { ConfirmDialog } from "@fleet-console/ui/react";
 import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
 import { MobileSheet } from "../../../../core/client/src/chrome/mobile/mobile-sheet.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../../core/client/src/chrome/mobile/mobile-motion.js";
 import { pushBackLayer } from "../../../../core/client/src/chrome/mobile/mobile-back.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "../../../../core/client/src/chrome/mobile/mobile-overlay-history.js";
 import { getConsoleRouteBase } from "../../../../core/client/src/integration/console-location.js";
@@ -466,7 +467,23 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
   const t = taskforceT(language);
   const [details, setDetails] = useState(false);
   const [card, setCard] = useState<TaskforceCard>("settings");
+  const [leaving, setLeaving] = useState(false);
+  const leaveTimerRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const { state } = useTaskforce(id);
+  useEffect(() => () => {
+    if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
+  }, []);
+  const requestClose = useCallback(() => {
+    if (leaveTimerRef.current !== null) return;
+    setLeaving(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.pop;
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      onCloseRef.current();
+    }, delay);
+  }, []);
   // 하드웨어·브라우저 뒤로가 TaskForce 화면보다 ⓘ 상세 시트를 먼저 닫도록 열려 있는 동안만 뒤로 겹침과 history 항목을 올린다.
   // 시트 자체는 MobileSheet(PopupPortal)가 .console-area-popup-root(z-index 92)로 올려 태스크포스 화면(z-index 89) 위에 그린다.
   useEffect(() => {
@@ -478,9 +495,9 @@ function TaskforceMobileScreen({ id, language, onClose }: { readonly id: string;
       if (historyId !== null) releaseOverlayHistory(historyId);
     };
   }, [details]);
-  return <div className="taskforce-mobile-screen">
+  return <div className={`taskforce-mobile-screen${leaving ? " is-leaving" : ""}`}>
     <header>
-      <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={onClose}><MobileIcon name="back" /></button>
+      <button type="button" className="mobile-bar-button" aria-label={t("taskforce.closeDialog")} onClick={requestClose}><MobileIcon name="back" /></button>
       <div className="mobile-conv-pill"><span className="mobile-conv-pill-copy"><strong>{state?.name}</strong></span></div>
       <MobileContextRail scope={{ kind: "surface", surfaceId: SURFACE, params: { taskforceId: id } }} />
       <button type="button" className="mobile-bar-button" aria-label={t("taskforce.overview")} aria-haspopup="dialog" onClick={() => { setCard("settings"); setDetails(true); }}><MobileIcon name="info" /></button>

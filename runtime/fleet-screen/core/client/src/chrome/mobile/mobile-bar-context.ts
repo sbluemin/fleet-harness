@@ -12,6 +12,12 @@ import { claimMobileBar, releaseMobileBar, type MobileBarState } from "./mobile-
  */
 export const MobileBarContext = createContext<ClientMobileBarCapability | null>(null);
 
+/**
+ * 비활성 탭이나 `/settings` 뒤에 가려진 `/objectives` 트리처럼 화면에는 살아 있지만 현재 활성 화면이 아닌
+ * 영역이 상단 막대와 뒤로 레이어를 가로채지 못하게 막는 컨텍스트(기본값 true).
+ */
+export const MobileBarActiveContext = createContext<boolean>(true);
+
 export function useMobileBarCapabilityValue(): ClientMobileBarCapability | null {
   return useContext(MobileBarContext);
 }
@@ -22,6 +28,9 @@ export function useMobileBarCapabilityValue(): ClientMobileBarCapability | null 
  * 플러그인이 스스로 깊이를 내리면(뒤로를 거치지 않고) 쌓아 둔 항목을 걷어 낸다.
  */
 export function useMobilePluginBar(fallback: { readonly title: string }): ClientMobileBarCapability {
+  const barActive = useContext(MobileBarActiveContext);
+  const barActiveRef = useRef(barActive);
+  barActiveRef.current = barActive;
   const ownerRef = useRef<symbol>(Symbol("mobile-plugin-bar"));
   const specRef = useRef<MobileBarSpec | null>(null);
   const pushedRef = useRef(0);
@@ -36,6 +45,10 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
   fallbackTitleRef.current = fallback.title;
 
   const publish = (spec: MobileBarSpec | null) => {
+    if (!barActiveRef.current) {
+      releaseMobileBar(ownerRef.current);
+      return;
+    }
     const state: MobileBarState = spec === null
       ? { variant: "centered", title: fallbackTitleRef.current, leading: "back" }
       : {
@@ -55,10 +68,26 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
 
   useEffect(() => {
     const owner = ownerRef.current;
+    if (!barActive) {
+      layerRef.current?.();
+      layerRef.current = null;
+      releaseMobileBar(owner);
+      return;
+    }
+    if ((specRef.current?.depth ?? 0) > 0 && layerRef.current === null) {
+      layerRef.current = pushBackLayer(() => window.history.back());
+    }
+    publish(specRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [barActive]);
+
+  useEffect(() => {
+    const owner = ownerRef.current;
     // 자식 페인의 effect가 이 effect보다 먼저 돈다 — 페인이 화면과 같은 커밋에 서면(rail.open을 먼저 부른 진입) 이미 선언한
     // 막대가 있다. 그때 기본 막대로 덮으면 보조 줄·⋮가 사라지므로, 선언된 것이 있으면 그것을 올린다.
     publish(specRef.current);
     const onPop = () => {
+      if (!barActiveRef.current) return;
       if (swallowRef.current > 0) { swallowRef.current -= 1; return; }
       const spec = specRef.current;
       if (!spec || spec.depth <= 0 || pushedRef.current <= 0) return;
@@ -104,8 +133,10 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
       }
       fromPopRef.current = false;
       // 상세가 쌓여 있는 동안 하드웨어 뒤로는 그것을 하나 걷는다(브라우저 뒤로와 같은 history 한 칸).
-      if (depth > 0 && layerRef.current === null) layerRef.current = pushBackLayer(() => window.history.back());
-      if (depth === 0 && layerRef.current !== null) { layerRef.current(); layerRef.current = null; }
+      if (barActiveRef.current) {
+        if (depth > 0 && layerRef.current === null) layerRef.current = pushBackLayer(() => window.history.back());
+        if (depth === 0 && layerRef.current !== null) { layerRef.current(); layerRef.current = null; }
+      }
       publish(specRef.current);
     },
     leave(fold, run) {
@@ -161,9 +192,10 @@ function pluginPill(spec: MobileBarSpec, pill: NonNullable<MobileBarSpec["pill"]
  * 화면이 내려가면 막대를 거둔다. `null`이면 지금은 올리지 않는다(다른 화면이 위를 덮고 있는 동안 막대를 양보한다).
  */
 export function useClaimMobileBar(state: MobileBarState | null): void {
+  const barActive = useContext(MobileBarActiveContext);
   const ownerRef = useRef<symbol>(Symbol("mobile-screen-bar"));
   useEffect(() => {
-    if (state) claimMobileBar(ownerRef.current, state);
+    if (barActive && state) claimMobileBar(ownerRef.current, state);
     else releaseMobileBar(ownerRef.current);
   });
   useEffect(() => {

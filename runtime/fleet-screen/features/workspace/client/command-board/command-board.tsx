@@ -71,6 +71,7 @@ import {
   useCommandBoardState,
 } from "./command-board-store.js";
 import { CommandBoardGlyph } from "../components/command-board-glyph.js";
+import "../../../../core/client/src/chrome/mobile/mobile-overlay-motion.css";
 import "./command-board.css";
 
 export { CommandBoardGlyph };
@@ -2402,6 +2403,14 @@ export function MobileCommandBoard({
   const board = useCommandBoardData(true);
   const toneOf = useAvatarToneOf();
   const [activeTab, setActiveTab] = useState<CommandBoardColumnId>("fresh");
+  const activeTabIndex = Math.max(0, COMMAND_BOARD_COLUMNS.findIndex((col) => col.id === activeTab));
+  const prevTabRef = useRef({ id: activeTab, index: activeTabIndex });
+  const tabMotionRef = useRef("");
+  if (prevTabRef.current.id !== activeTab) {
+    tabMotionRef.current = activeTabIndex >= prevTabRef.current.index ? " mobile-ov-tab-forward" : " mobile-ov-tab-backward";
+    prevTabRef.current = { id: activeTab, index: activeTabIndex };
+  }
+  const tabMotionClass = tabMotionRef.current;
   const [selectedCommodore, setSelectedCommodore] = useState<string | null>(initialCommodoreId);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [decisionTarget, setDecisionTarget] = useState<PersonHoldTarget>();
@@ -2484,7 +2493,7 @@ export function MobileCommandBoard({
         })}
       </div>
 
-      <div className="command-board-mobile-cards">
+      <div key={activeTab} className={`command-board-mobile-cards${tabMotionClass}`}>
         {tabItems.length > 0 ? tabItems.map((item) => {
           const comm = commodoreMap.get(item.commodoreId);
           if (!comm) return null;
