@@ -1,5 +1,5 @@
-/* 목표 보드(Command Board) — 트렐로 스타일 단일 52px 헤더 · 통합 필터 팝오버 · 제목 우선 카드 ·
-   독립 열 스크롤 · 하단 플로팅 독 · 반응형 상세/지시 패널(드로어·모달) · 가드레일 드래그 지시.
+/* 목표 보드(Command Board) — 심리스 미니멀리즘 오픈 캔버스 4열 · 단일 52px 헤더 · 글자·여백 필터 요약 ·
+   옅은 목표 카드 · 독립 열 스크롤 · 하단 경량 글래스 보기 독 · 중앙 글래스 상세 · 가드레일 드래그 지시.
    색은 theme.css 토큰만 소비하며, 신호색은 상태에만, 정체성 톤은 아바타·이름·전송 단추에만 쓴다. */
 
 .command-board {
@@ -85,7 +85,7 @@
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
-  background: var(--control-rest);
+  background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   flex: none;
@@ -115,9 +115,13 @@
   gap: var(--space-1);
   height: 28px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--hairline-strong);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
   background: var(--control-field);
+}
+
+.command-board-search:focus-within {
+  box-shadow: var(--field-focus-edge);
 }
 
 .command-board-search svg {
@@ -176,16 +180,16 @@
   gap: 6px;
   height: 28px;
   padding: 0 10px;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--radius-xs);
-  background: var(--control-rest);
+  background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--t-sm);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast), border-color var(--duration-fast);
+  transition: background var(--duration-fast), color var(--duration-fast);
 }
 
 .command-board-filter-trigger:hover {
@@ -195,7 +199,6 @@
 
 .command-board-filter-trigger.is-active {
   background: var(--wash-selected);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
 }
 
@@ -206,17 +209,9 @@
 }
 
 .command-board-filter-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--brass);
-  color: var(--text-on-brass);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-bold);
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -227,10 +222,12 @@
   z-index: 40;
   width: 288px;
   max-width: calc(100 * var(--console-vw) - 32px);
-  padding: 10px;
+  padding: var(--space-3);
   border-radius: var(--popover-radius);
-  background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow), 0 12px 32px rgb(0 0 0 / 34%);
+  background: color-mix(in oklch, var(--popover-face) 86%, transparent);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  box-shadow: var(--popover-surface-shadow), 0 14px 34px rgb(0 0 0 / 38%);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -238,6 +235,13 @@
   transform-origin: top right;
   animation: command-board-pop-in var(--duration-base) var(--ease-spring) both;
   -webkit-app-region: no-drag;
+}
+
+:root[data-theme="light"] .command-board-popover {
+  background: var(--popover-face);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--popover-surface-shadow);
 }
 
 .command-board-popover.is-closing {
@@ -298,8 +302,8 @@
 
 .command-board-popover-chips {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .command-board-popover-input {
@@ -484,17 +488,20 @@
 }
 
 .command-board-filter-btn {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-xs);
-  background: var(--control-rest);
+  gap: var(--popover-row-gap);
+  width: 100%;
+  min-height: 30px;
+  padding: 0 var(--popover-row-inline);
+  border: 0;
+  border-radius: var(--popover-row-radius);
+  background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
+  font-size: var(--popover-font-size);
+  font-weight: var(--weight-regular);
+  text-align: left;
   white-space: nowrap;
   flex: none;
   cursor: pointer;
@@ -507,19 +514,15 @@
 
 .command-board-filter-btn[aria-pressed="true"] {
   background: var(--wash-selected);
-  border-color: var(--hairline-strong);
   color: var(--text-primary);
+  font-weight: var(--weight-medium);
 }
 
 .command-board-filter-btn.is-attention[aria-pressed="true"] {
-  background: var(--warn-glow);
-  border-color: var(--warn);
   color: var(--warn-ink);
 }
 
 .command-board-filter-btn.is-overdue[aria-pressed="true"] {
-  background: var(--coral-glow);
-  border-color: var(--coral);
   color: var(--coral-ink);
 }
 
@@ -551,58 +554,79 @@
   opacity: 0.9;
 }
 
-/* 활성 필터 요약 칩 띠 (필터가 있을 때만 표시) */
+/* 외부 적용 필터 범위·해제 줄 — 칩 나열 대신 글자와 여백으로 정돈 */
 .command-board-active-filters {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  padding: 6px var(--space-4);
-  border-bottom: 1px solid var(--hairline-column);
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: 7px var(--space-5);
+  border-bottom: 1px solid var(--surface-rule-soft);
   background: var(--canvas-abyss);
+}
+
+.command-board-active-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) 6px;
+  min-width: 0;
+}
+
+.command-board-active-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.command-board-active-sep {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  opacity: 0.55;
+  user-select: none;
 }
 
 .command-board-active-label {
   font-size: var(--t-xs);
   color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .command-board-active-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
+  height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
+  transition: background var(--duration-fast);
 }
 
 .command-board-active-chip:hover {
   background: var(--wash-hover);
-  border-color: var(--hairline-strong);
 }
 
 .command-board-active-chip.is-attention {
-  background: var(--warn-glow);
-  border-color: var(--warn);
   color: var(--warn-ink);
 }
 
 .command-board-active-chip.is-overdue {
-  background: var(--coral-glow);
-  border-color: var(--coral);
   color: var(--coral-ink);
 }
 
 .command-board-active-chip-x {
-  opacity: 0.7;
+  color: var(--text-tertiary);
+  opacity: 0.8;
 }
 
 /* 키보드 포커스 — Fleet 중립 워시 계약(--focus-face) */
@@ -619,6 +643,9 @@
 .command-board-quick-add-submit:focus-visible,
 .command-board-link-btn:focus-visible,
 .command-board-card:has(.command-board-card-title:focus-visible),
+.command-board-card-quick-btn:focus-visible,
+.command-board-dispatch-link:focus-visible,
+.command-board-narrow-col-btn:focus-visible,
 .command-board-review-pill:focus-visible,
 .command-board-card-move-btn:focus-visible,
 .command-board-triage-ask-reply:focus-visible,
@@ -652,49 +679,94 @@
   overflow: hidden;
 }
 
-/* ── 트렐로 4열 칸반 캔버스 (열별 독립 수직 스크롤) ── */
+/* ── 오픈 캔버스 4열 칸반 (열 외곽 박스·그림자 제거, 빈 열 동일 폭 유지, 하단 독 가림 방지) ── */
+.command-board-narrow-cols {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--surface-rule-soft);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.command-board-narrow-cols::-webkit-scrollbar {
+  display: none;
+}
+
+.command-board-narrow-col-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.command-board-narrow-col-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.command-board-narrow-col-count {
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
 .command-board-canvas {
   flex: 1;
   min-height: 0;
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: var(--space-3) var(--space-4) 64px;
+  padding: var(--space-4) var(--space-5) 72px;
   box-sizing: border-box;
 }
 
 .command-board-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(216px, 1fr));
-  /* 행을 캔버스 높이에 묶는다 — 암묵 auto 행은 카드 수만큼 늘어나 열의 max-height: 100%를 무력화하고, 캔버스가 넘친 카드를 잘라 스크롤이 사라진다. */
+  /* 행을 캔버스 높이에 묶어 빈 열·긴 열 모두 동일 폭·하단 독 위 안전 영역을 유지한다. */
   grid-template-rows: minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--space-5);
   height: 100%;
-  align-items: start;
+  align-items: stretch;
   animation: command-board-stage-in var(--duration-base) var(--ease-spring) both;
 }
 
 .command-board-col {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  height: 100%;
   max-height: 100%;
-  padding: 10px var(--space-2) var(--space-2);
-  border: 1px solid color-mix(in oklch, var(--hairline) 55%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--canvas-side) 88%, var(--canvas-abyss));
-  box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  box-shadow: none;
   box-sizing: border-box;
-  transition: box-shadow var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  transition: box-shadow var(--duration-fast) ease, background var(--duration-fast) ease;
 }
 
 .command-board-col.is-drop-valid {
-  border-color: color-mix(in oklch, var(--aurora) 72%, var(--hairline));
-  box-shadow: inset 0 0 0 1.5px var(--aurora), 0 4px 16px rgb(0 0 0 / 24%);
+  background: color-mix(in oklch, var(--aurora-glow) 45%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--aurora) 68%, transparent);
 }
 
 .command-board-col.is-drop-invalid {
-  border-color: color-mix(in oklch, var(--coral) 72%, var(--hairline));
-  box-shadow: inset 0 0 0 1.5px var(--coral);
+  background: color-mix(in oklch, var(--coral-glow) 40%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--coral) 68%, transparent);
 }
 
 .command-board-col-head {
@@ -702,22 +774,35 @@
   flex: none;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-1);
-  padding: 2px 6px var(--space-2);
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 2px var(--space-2);
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--surface-rule-soft);
+  box-sizing: border-box;
 }
 
 .command-board-col-head-left {
   display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: baseline;
+  gap: 7px;
   min-width: 0;
 }
 
+.command-board-col-head-right {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  flex: none;
+}
+
 .command-board-col-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
   flex: none;
+  align-self: center;
+  transform: translateY(-0.5px);
 }
 
 .command-board-col-dot.is-fresh { background: var(--text-tertiary); }
@@ -729,24 +814,18 @@
   font-size: var(--t-sm);
   font-weight: var(--weight-bold);
   letter-spacing: -0.01em;
+  line-height: 18px;
   color: var(--text-primary);
   white-space: nowrap;
 }
 
 .command-board-col-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
+  display: inline-block;
   font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
-  box-sizing: border-box;
 }
 
 .command-board-col-count.is-bumped {
@@ -805,18 +884,17 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 3px 2px 18px;
+  padding: 2px 2px 56px;
 }
 
 .command-board-col-empty {
-  padding: var(--space-5) var(--space-3);
-  border: 1px dashed color-mix(in oklch, var(--hairline) 60%, transparent);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--surface-panel) 45%, transparent);
-  text-align: center;
+  padding: var(--space-4) var(--space-1);
+  border: 0;
+  background: transparent;
+  text-align: left;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .command-board-drop-placeholder {
@@ -961,24 +1039,29 @@
   height: 11px;
 }
 
-/* ── 제목 우선 트렐로 스타일 카드 ── */
+/* ── 옅은 독립 목표 카드 (그림자·호버 점프 제거, 중립 워시로 정숙화) ── */
 .command-board-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 10px 11px 10px;
-  border: 1px solid color-mix(in oklch, var(--hairline) 72%, transparent);
+  padding: 11px var(--space-3) 10px;
+  border: 1px solid color-mix(in oklch, var(--hairline) 55%, transparent);
   border-radius: var(--radius-md);
   background: var(--surface-panel);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 14%);
+  box-shadow: none;
   cursor: pointer;
   container-type: inline-size;
   transition:
-    transform var(--duration-fast) var(--ease-spring),
-    box-shadow var(--duration-fast) var(--ease-spring),
+    box-shadow var(--duration-fast) ease,
     border-color var(--duration-fast) ease,
     background var(--duration-fast) ease,
     opacity var(--duration-fast) ease;
+}
+
+/* 라이트 테마에서 열 박스를 걷은 뒤 #fcfcfc 캔버스 위 독립 카드 옅은 면 유지 */
+:root[data-theme="light"] .command-board-card {
+  background: color-mix(in oklch, var(--ink-deep) 52%, var(--surface-panel));
+  border-color: color-mix(in oklch, var(--hairline) 68%, transparent);
 }
 
 .command-board-card:hover:not(.is-dragging),
@@ -987,10 +1070,8 @@
 }
 
 .command-board-card:hover:not(.is-dragging) {
-  border-color: var(--hairline-strong);
+  border-color: color-mix(in oklch, var(--hairline-strong) 72%, transparent);
   background: var(--surface-panel-raised);
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 28%);
 }
 
 .command-board-card.is-selected {
@@ -1000,11 +1081,10 @@
 
 .command-board-card.is-dragging {
   z-index: 8;
-  opacity: 0.72;
+  opacity: 0.68;
   border-color: var(--hairline-strong);
   background: var(--surface-panel-raised);
-  transform: rotate(-1.5deg) scale(1.02);
-  box-shadow: 0 12px 26px rgb(0 0 0 / 38%);
+  box-shadow: 0 10px 24px rgb(0 0 0 / 28%);
   cursor: grabbing;
 }
 
@@ -1012,9 +1092,9 @@
   animation: command-board-card-settle var(--duration-base) var(--ease-spring);
 }
 
+/* 지시 접수(원래 열 잔류) 시 카드 전면 채색 대신 조용한 하단 접수 레일로 구별 */
 .command-board-card.is-move-pending {
-  border-color: var(--aurora);
-  background: color-mix(in oklch, var(--aurora-glow) 42%, var(--surface-panel));
+  border-color: color-mix(in oklch, var(--aurora) 42%, var(--hairline));
 }
 
 .command-board-card.is-menu-open {
@@ -1022,37 +1102,35 @@
 }
 
 .command-board-card.is-done:not(.is-selected) {
-  opacity: 0.82;
+  opacity: 0.84;
 }
 
-/* 카드 하단 가장자리 플로팅 퀵액션 필 — 제목·메타 배지·사령관 이름·진행 막대를 전혀 가리지 않는다 */
+/* 카드 푸터 우측 인라인 퀵액션 — 호버·키보드 포커스 시에만 드러나며 카드 밖으로 튀어나가지 않는다 */
 .command-board-card-actions {
   position: absolute;
-  top: calc(100% - 8px);
-  right: 8px;
-  height: 22px;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
   z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  padding: 0 4px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-pill);
-  background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow);
+  gap: 2px;
+  padding-left: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: linear-gradient(90deg, transparent, var(--surface-panel-raised) 14px);
+  box-shadow: none;
   opacity: 0;
-  transform: translateY(-3px) scale(0.96);
   pointer-events: none;
   box-sizing: border-box;
-  transition: opacity var(--duration-fast) var(--ease-spring), transform var(--duration-fast) var(--ease-spring);
+  transition: opacity var(--duration-fast) ease;
 }
 
 .command-board-card:hover .command-board-card-actions,
-.command-board-card:has(.command-board-card-title:focus-visible) .command-board-card-actions,
-.command-board-card.is-menu-open .command-board-card-actions,
-.command-board-card-actions:focus-within {
+.command-board-card:focus-within .command-board-card-actions,
+.command-board-card.is-menu-open .command-board-card-actions {
   opacity: 1;
-  transform: translateY(0) scale(1);
   pointer-events: auto;
 }
 
@@ -1140,19 +1218,18 @@
   height: 12px;
 }
 
-/* 빠른 지시 — 플로팅 퀵액션 필 맨 앞의 아이콘 + 텍스트 라벨 버튼(아이콘 단독 금지) */
+/* 빠른 지시 — 중립 워시 인라인 컨트롤(아이콘 + 라벨 유지, 키보드 포커스는 --focus-face 계약 준수) */
 .command-board-card-quick-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
-  margin-right: 2px;
-  padding: 0 7px 0 6px;
+  height: 22px;
+  padding: 0 6px;
   border: 0;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 18%, transparent);
-  color: var(--cb-tone-ink, var(--text-primary));
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-secondary);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -1163,13 +1240,15 @@
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
-.command-board-card-quick-btn:hover,
-.command-board-card-quick-btn:focus-visible {
-  background: color-mix(in oklch, var(--cb-tone-body, var(--brass)) 32%, transparent);
+.command-board-card-quick-btn:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
 }
 
 .command-board-card-quick-btn:focus-visible {
   outline: none;
+  color: var(--text-primary);
+  box-shadow: var(--focus-face);
 }
 
 .command-board-card-quick-btn svg {
@@ -1222,16 +1301,15 @@
 @media (hover: none) {
   .command-board-card-actions.has-quick {
     position: static;
+    transform: none;
     display: inline-flex;
-    align-self: flex-end;
     height: auto;
-    margin-top: var(--space-2);
+    margin-top: 0;
     padding: 0;
     border: 0;
     background: transparent;
     box-shadow: none;
     opacity: 1;
-    transform: none;
     pointer-events: auto;
   }
 
@@ -1314,37 +1392,47 @@
   text-overflow: ellipsis;
 }
 
-/* Row 3: 트렐로 배지 문법 메타 줄 — 호버 시에도 절대 가려지지 않는다 */
+.command-board-card-recent-k {
+  color: var(--text-tertiary);
+}
+
+/* Row 3: 칩 배경 없는 글자·도트·여백 인라인 메타 줄 */
 .command-board-card-badges {
-  margin-top: 7px;
+  margin-top: var(--space-2);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 3px 6px;
   font-size: var(--t-xs);
   color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.command-board-card-badges > * + *::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--text-tertiary);
+  opacity: 0.45;
+  font-weight: var(--weight-regular);
 }
 
 .command-board-meta-item {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-tertiary);
   flex: none;
   font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-sizing: border-box;
 }
 
 .command-board-meta-item.is-icon-only {
-  padding: 0 4px;
-  background: transparent;
   color: var(--text-tertiary);
 }
 
@@ -1355,29 +1443,27 @@
 }
 
 .command-board-meta-item.is-done {
-  background: var(--positive-glow);
+  background: transparent;
   color: var(--positive-ink);
+  font-weight: var(--weight-medium);
 }
 
 .command-board-live-tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: var(--aurora-glow);
+  padding: 0;
+  background: transparent;
   flex: none;
   color: var(--aurora-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
-  box-sizing: border-box;
 }
 
 .command-board-live-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: var(--radius-pill);
   background: var(--aurora);
   flex: none;
@@ -1387,10 +1473,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: var(--warn-glow);
+  padding: 0;
+  background: transparent;
   max-width: 100%;
   min-width: 0;
   color: var(--warn-ink);
@@ -1399,24 +1483,20 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-sizing: border-box;
 }
 
 .command-board-due {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--radius-xs);
-  background: var(--control-rest);
-  color: var(--text-secondary);
+  padding: 0;
+  background: transparent;
+  color: var(--text-tertiary);
   font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex: none;
-  box-sizing: border-box;
 }
 
 .command-board-due svg {
@@ -1426,20 +1506,24 @@
 }
 
 .command-board-due.is-overdue {
-  background: var(--coral-glow);
+  background: transparent;
   color: var(--coral-ink);
   font-weight: var(--weight-bold);
 }
 
-/* Row 4: 카드 푸터 사령관 레인 (1280 4열에서도 전체 이름 표시, 호버 퀵액션과 독립) */
+/* Row 4: 카드 푸터 사령관 레인 */
 .command-board-card-foot {
   position: relative;
-  margin-top: var(--space-2);
+  margin-top: 9px;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
   gap: 6px;
-  min-height: 20px;
+  min-height: 22px;
+}
+
+.command-board-card-foot.is-actions-only {
+  justify-content: flex-end;
 }
 
 .command-board-card-owner {
@@ -1506,24 +1590,21 @@
 .command-board-done-stamp {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: var(--radius-xs);
-  background: var(--positive-glow);
+  padding: 0;
+  background: transparent;
   color: var(--positive-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  box-sizing: border-box;
 }
 
 .command-board-progress {
   margin-top: var(--space-2);
   height: 3px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklch, var(--hairline) 80%, transparent);
+  background: color-mix(in oklch, var(--hairline) 75%, transparent);
   overflow: hidden;
 }
 
@@ -1539,45 +1620,89 @@
   background: var(--positive);
 }
 
+/* 검토 대기(일반) vs 내 차례(personHold) — 보라 채움 제거, 2px 좌측선 + 보라 글자·이유·바로가기 */
+.command-board-holds-stack {
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  border-left: 2px solid var(--apex);
+  padding-left: var(--space-2);
+}
+
 .command-board-review-pill {
   margin-top: 6px;
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 5px;
+  gap: 6px;
   max-width: 100%;
-  padding: 2px 7px;
-  border-radius: var(--radius-xs);
-  background: var(--apex-glow);
-  color: var(--apex-ink);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
   font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.35;
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
   box-sizing: border-box;
 }
 
 .command-board-card .command-board-review-pill.is-decision {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 1px 5px;
-  padding-block: 4px;
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  padding: 4px 5px;
+  margin: 0 -5px;
   border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--apex-ink);
   cursor: pointer;
   text-align: start;
   overflow-wrap: anywhere;
+  transition: background var(--duration-fast) ease;
+}
+
+.command-board-card .command-board-review-pill.is-decision + .command-board-review-pill.is-decision {
+  margin-top: 3px;
+  padding-top: 6px;
+  border-top: 1px solid var(--surface-rule-soft);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 .command-board-card .command-board-review-pill.is-decision:hover {
-  box-shadow: inset 0 0 0 100vmax var(--wash-hover);
+  background: var(--wash-hover);
 }
 
-.command-board-review-pill.is-decision .command-board-review-text {
-  grid-column: 2;
+.command-board-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--apex-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-bold);
+  line-height: 1.35;
+}
+
+.command-board-review-arrow {
+  flex: none;
+  font-weight: var(--weight-medium);
+  opacity: 0.72;
+  transition: transform var(--duration-fast) ease, opacity var(--duration-fast) ease;
+}
+
+.command-board-review-pill.is-decision:hover .command-board-review-arrow {
+  transform: translateX(2px);
+  opacity: 1;
 }
 
 .command-board-review-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: var(--radius-pill);
   background: var(--apex);
   flex: none;
@@ -1596,22 +1721,55 @@
   min-width: 0;
 }
 
+.command-board-review-pill.is-decision .command-board-review-text {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
 .command-board-dispatch-bar {
   margin-top: var(--space-2);
+  padding-top: 7px;
+  border-top: 1px solid var(--surface-rule-soft);
   display: flex;
   flex-wrap: wrap;
   overflow-wrap: anywhere;
   align-items: center;
   gap: 6px;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--aurora-glow);
+  background: transparent;
   color: var(--aurora-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
+  line-height: 1.35;
 }
 
-/* ── 하단 플로팅 보기 독 (보드 · 사령관별 · 검토 대기함) ── */
+.command-board-dispatch-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.command-board-dispatch-link {
+  border: 0;
+  border-radius: var(--radius-xs);
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.command-board-dispatch-link:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+/* ── 하단 경량 글래스 보기 독 (보드 · 사령관별 · 검토 대기함) ── */
 .command-board-dock {
   position: absolute;
   bottom: var(--space-3);
@@ -1621,11 +1779,20 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
-  border: 1px solid color-mix(in oklch, var(--hairline-strong) 70%, transparent);
+  padding: var(--space-1);
+  border: 0;
   border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--popover-face) 80%, transparent);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  box-shadow: var(--popover-surface-shadow), 0 12px 28px rgb(0 0 0 / 34%);
+}
+
+:root[data-theme="light"] .command-board-dock {
   background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow), 0 10px 28px rgb(0 0 0 / 34%), 0 2px 8px rgb(0 0 0 / 22%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--popover-surface-shadow);
 }
 
 .command-board-dock-btn {
@@ -1643,7 +1810,7 @@
   font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+  transition: background var(--duration-fast) var(--ease-spring), color var(--duration-fast) ease;
 }
 
 .command-board-dock-btn svg {
@@ -1661,21 +1828,12 @@
   background: var(--wash-selected);
   color: var(--text-primary);
   font-weight: var(--weight-bold);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--hairline-strong) 65%, transparent);
 }
 
 .command-board-dock-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--apex-glow);
-  color: var(--apex-ink);
-  font-size: var(--t-2xs);
+  font-size: var(--t-xs);
   font-weight: var(--weight-bold);
+  color: var(--apex-ink);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2150,13 +2308,15 @@
 
 .command-board-quick-composer:focus-within {
   border-color: var(--hairline-strong);
+  box-shadow: var(--field-focus-edge);
 }
 
 .command-board-quick-input {
   field-sizing: content;
-  min-height: calc(1.45em + 2px);
-  max-height: calc(2 * 1.45em + 2px);
-  padding: 3px 0 0;
+  min-height: 22px;
+  max-height: 88px;
+  padding: 2px 0;
+  line-height: 1.45;
   overflow-y: auto;
 }
 
@@ -2207,13 +2367,13 @@
   }
 }
 
-/* ── 사령관별 가로 스윔레인 (보기 2 · sticky 헤더 상단 누출 수정) ── */
+/* ── 사령관별 가로 스윔레인 (보기 2 · 오픈 캔버스 구분선 + 하단 독 여유) ── */
 .command-board-swim-scroll {
   flex: 1;
   min-height: 0;
   min-width: 0;
   overflow: auto;
-  padding: 0 var(--space-4) 68px;
+  padding: 0 var(--space-5) 108px;
   box-sizing: border-box;
 }
 
@@ -2227,34 +2387,35 @@
   z-index: 4;
   display: grid;
   grid-template-columns: repeat(4, minmax(210px, 1fr));
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-2) var(--space-2);
+  gap: var(--space-4);
+  padding: var(--space-3) 0 var(--space-2);
   box-sizing: border-box;
-  border-bottom: 1px solid var(--hairline-column);
+  border-bottom: 1px solid var(--surface-rule-soft);
   background: var(--canvas-abyss);
 }
 
 .command-board-swim-col-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
-  padding: 0 6px;
+  padding: 0 2px;
 }
 
 .command-board-lanes {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
+  gap: var(--space-5);
+  margin-top: var(--space-4);
   animation: command-board-stage-in var(--duration-base) var(--ease-spring) both;
 }
 
 .command-board-lane {
-  border: 1px solid color-mix(in oklch, var(--hairline) 55%, transparent);
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--canvas-side) 88%, var(--canvas-abyss));
-  box-shadow: 0 2px 10px rgb(0 0 0 / 16%);
-  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid var(--surface-rule-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding-bottom: var(--space-4);
 }
 
 .command-board-lane-head {
@@ -2262,7 +2423,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: 0 0 var(--space-2);
 }
 
 .command-board-lane-toggle {
@@ -2310,8 +2471,8 @@
 .command-board-lane-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(210px, 1fr));
-  gap: var(--space-2);
-  padding: 0 var(--space-2) 14px;
+  gap: var(--space-4);
+  padding: 0 0 14px;
   box-sizing: border-box;
 }
 
@@ -2369,7 +2530,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-5) var(--space-4) 96px;
+  padding: var(--space-5) var(--space-4) 112px;
 }
 
 .command-board-triage {
@@ -2624,9 +2785,9 @@
     align-items: start;
   }
 
-  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-review-pill) {
+  .command-board-triage-list :is(.command-board-card-col-badge, .command-board-card-title, .command-board-review-pill, .command-board-holds-stack) {
     grid-column: 1;
-    justify-self: start;
+    justify-self: stretch;
     margin-block: 0;
   }
 
@@ -2942,10 +3103,130 @@
   flex: 1;
   display: grid;
   place-items: center;
-  padding: var(--space-6);
+  padding: var(--space-6) var(--space-4) 88px;
   text-align: center;
   color: var(--text-tertiary);
   font-size: var(--t-md);
+}
+
+.command-board-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 380px;
+}
+
+.command-board-empty-card.is-triage-empty {
+  margin: var(--space-6) auto;
+  text-align: center;
+}
+
+.command-board-empty-title {
+  margin: 0;
+  font-size: var(--t-base);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+}
+
+.command-board-empty-desc {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+/* ── 좁은 폭(390px 데스크톱 웹 포함) 헤더 무겹침 · 팝오버 안전 배치 · 열 스냅 ── */
+@container (max-width: 680px) {
+  .command-board-narrow-cols {
+    display: flex;
+  }
+
+  .command-board-canvas {
+    padding: var(--space-3) var(--space-3) 72px;
+    scroll-snap-type: x mandatory;
+  }
+
+  .command-board-grid {
+    grid-template-columns: repeat(4, minmax(256px, 84%));
+    gap: var(--space-4);
+  }
+
+  .command-board-col {
+    scroll-snap-align: start;
+  }
+
+  .command-board-dock {
+    max-width: calc(100cqi - 16px);
+    padding: 3px;
+  }
+
+  .command-board-dock-btn {
+    height: 28px;
+    padding: 0 9px;
+    gap: 4px;
+    font-size: var(--t-xs);
+  }
+}
+
+@container (max-width: 560px) {
+  .command-board-shell-bar {
+    padding: 0 var(--space-3);
+    gap: 6px;
+  }
+
+  .command-board-archive-btn,
+  .command-board-filter-label {
+    display: none;
+  }
+
+  .command-board-primary-btn {
+    padding: 0 10px;
+    font-size: var(--t-xs);
+  }
+
+  .command-board-shell-bar.is-search-open .command-board-header-left {
+    display: none;
+  }
+
+  .command-board-shell-bar.is-search-open .command-board-header-right {
+    flex: 1;
+    justify-content: space-between;
+  }
+
+  .command-board-shell-bar.is-search-open .command-board-search {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .command-board-shell-bar.is-search-open .command-board-search-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .command-board-shell-bar .command-board-popover-anchor {
+    position: static;
+  }
+
+  .command-board-shell-bar .command-board-popover {
+    right: var(--space-2);
+    top: calc(100% + 4px);
+    width: min(288px, calc(100cqi - 16px));
+    max-width: calc(100cqi - 16px);
+  }
+
+  .command-board-active-filters {
+    padding: 6px var(--space-3);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .command-board-popover,
+  .command-board-dock {
+    background: var(--popover-face);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* ── 모바일 지휘판(390px) ── */
@@ -3242,6 +3523,9 @@
   .command-board-quick-add-submit:focus-visible,
   .command-board-link-btn:focus-visible,
   .command-board-card:has(.command-board-card-title:focus-visible),
+  .command-board-card-quick-btn:focus-visible,
+  .command-board-dispatch-link:focus-visible,
+  .command-board-narrow-col-btn:focus-visible,
   .command-board-review-pill:focus-visible,
   .command-board-card-move-btn:focus-visible,
   .command-board-triage-ask-reply:focus-visible,
