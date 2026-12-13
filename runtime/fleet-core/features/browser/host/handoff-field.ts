@@ -168,12 +168,17 @@ export const HANDOFF_FIELD_FUNCTION = String.raw`function(reveal) {
   };
 
   let state;
+  let popup = null;
   const role = roleOf(el);
   if (el instanceof HTMLSelectElement) {
     state = [el.selectedIndex, Array.from(el.selectedOptions, o => [o.index, o.value, o.text])];
   } else if (el instanceof HTMLInputElement) {
     if (el.type === 'checkbox' || el.type === 'radio') state = [el.checked, el.indeterminate];
-    else if (role === 'combobox') state = [el.value, controlledSelectedOf(el)];
+    else if (role === 'combobox') {
+      state = el.value;
+      const controlled = controlledSelectedOf(el);
+      if (controlled.length) popup = JSON.stringify(controlled);
+    }
     else state = el.value;
   } else if (el instanceof HTMLTextAreaElement) {
     state = el.value;
@@ -189,19 +194,19 @@ export const HANDOFF_FIELD_FUNCTION = String.raw`function(reveal) {
   } else if (role === 'listbox') {
     state = selectedOptionsOf(el);
   } else if (role === 'combobox') {
+    const controlled = controlledSelectedOf(el);
     const nestedListboxes = Array.from(el.querySelectorAll('[role="listbox"]'), selectedOptionsOf);
     state = [
       nestedComboboxInput ? nestedComboboxInput.value : null,
       displayTextOf(el),
       el.getAttribute('aria-valuetext') ?? '',
       el.getAttribute('data-value') ?? '',
-      controlledSelectedOf(el),
-      nestedListboxes,
     ];
+    if (controlled.length || nestedListboxes.length) popup = JSON.stringify([controlled, nestedListboxes]);
   } else if (role === 'textbox' || role === 'searchbox' || isContentEditableRoot(el)) {
     state = el.textContent ?? '';
   } else {
     state = (el.getAttribute('aria-pressed') || '').trim().toLowerCase();
   }
-  return { label, kind, state: JSON.stringify([kind, state]) };
+  return { label, kind, state: JSON.stringify([kind, state]), popup };
 }`;

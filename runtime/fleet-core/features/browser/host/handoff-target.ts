@@ -32,7 +32,9 @@ export async function prepareHandoffTarget(client: CdpClient, sessionId: string,
           return { label: before.label, compare(){
             const after = read(false);
             if (!after || before.kind !== after.kind) return 'unknown';
-            return before.state === after.state ? 'unchanged' : 'changed';
+            if (before.state !== after.state) return 'changed';
+            if (before.popup !== null && after.popup !== null && before.popup !== after.popup) return 'changed';
+            return 'unchanged';
           }};
         }`,
       }, sessionId);
