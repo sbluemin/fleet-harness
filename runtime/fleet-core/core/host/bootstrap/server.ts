@@ -1256,7 +1256,18 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       const owner = node?.commodoreId ?? archiveStorage.board.owners().find((owner) => archiveStorage.board.list(owner.commodoreId).some((row) => row.id === objectiveId))?.commodoreId;
       return owner && ownership?.entities.dirOf(owner) && !ownership.isDeleting(owner) ? owner : null;
     },
-    resolveObjectiveTheaterId: (objectiveId) => objectiveContext(objectiveId)?.theaterId ?? null,
+    resolveObjectiveTheaterId: (objectiveId) => {
+      const owner = workspacePaths.resolveObjectiveOwner(objectiveId);
+      if (!owner) return null;
+      // 복원된 세션의 theaterId는 실행 cwd의 해시다. 구성원도 부모 보드의 명시적 배치를 먼저 쓴다.
+      const boardId = objectiveRecords.getChild(objectiveId)?.parent.id ?? objectiveId;
+      const board = archiveStorage.board.list(owner).find((row) => row.id === boardId);
+      const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;
+      for (const id of [board?.theaterId, node?.theaterId]) {
+        if (id && ownership?.theaterPath(owner, id)) return id;
+      }
+      return null;
+    },
     resolveObjectivePath: (objectiveId) => {
       try {
         const node = objectiveRecords.get(objectiveId) ?? objectiveRecordArchive.describe(objectiveId)?.objectiveRecord;

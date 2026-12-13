@@ -982,6 +982,35 @@ describe("console static and terminal ticket boundary", () => {
     expect(response.status).toBe(401);
   });
 
+  it("uses the restored board placement for relative Commander and member links when the session Theater ID hashes the metadata cwd", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const childId = "22222222-2222-4222-8222-222222222222";
+    const fixture = await startFixture({ compactPaths: true, beforeCreateServer: ({ fleetDataDir }) => {
+      const alpha = path.join(fleetDataDir, "Alpha");
+      fs.mkdirSync(path.join(alpha, "src"), { recursive: true });
+      fs.writeFileSync(path.join(alpha, "src", "ambiguous.ts"), "Alpha");
+      const root = fs.realpathSync.native(alpha);
+      const theaterId = workspaceHash(root);
+      const at = new Date(1).toISOString();
+      const storage = seedDurableObjectives(fleetDataDir, { id: theaterId, path: root, realpath: root, label: "Alpha", registeredAt: at, lastOpenedAt: at }, []);
+      const { commodoreId, directory } = storage.board.owners()[0]!;
+      fs.mkdirSync(directory, { recursive: true });
+      const cwd = fs.realpathSync.native(directory);
+      const ts = { createdAt: 1, updatedAt: 1 };
+      const session = { harness: "claude-code" } as const;
+      const record = { id, commodoreId, cwd, theaterId: workspaceHash(cwd), title: "Restored", ts, session, restoredDormant: true };
+      storage.save({ version: STATE_VERSION, objectiveRecords: [{ ...record, sessions: [{ id: childId, ts, session, restoredDormant: true }] }] });
+      storage.board.save(commodoreId, { ...record, theaterId, theaterIdExplicit: true, rank: 0, note: "", missions: [] });
+    } });
+    for (const objectiveId of [id, childId]) {
+      const response = await fetch(new URL("api/v1/theaters/chat-file-preview", fixture.endpoint), {
+        method: "POST", headers: { origin: new URL(fixture.endpoint).origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ objectiveId, path: "src/ambiguous.ts" }),
+      });
+      expect(await response.json(), objectiveId).toEqual({ kind: "text", text: "Alpha" });
+    }
+  });
+
   it("requires an authorized origin and an owned root for sandboxed chat previews", async () => {
     const fixture = await startFixture();
     const preview = (origin: string) => fetch(`${fixture.endpoint}api/v1/theaters/chat-file-preview`, {
