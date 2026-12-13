@@ -1577,8 +1577,8 @@
   font-variant-ligatures: none;
 }
 
-/* 말풍선 안의 표는 내용 폭까지만. 글자 비율·줄은 공유 시트가 진다. */
-:is(.agent-chat, .group-chat) .markdown-body table {
+/* 말풍선 안의 표는 내용 폭까지만. 글자 비율·줄은 공유 시트가 진다. OpenUI 표는 자체 틀이 폭과 스크롤을 맡는다. */
+:is(.agent-chat, .group-chat) .markdown-body table:not(.openui-table) {
   width: fit-content;
   max-width: 100%;
 }
@@ -3755,6 +3755,8 @@
 [data-mobile-surface] .agent-chat .markdown-body p { margin: 0 0 10px; }
 
 [data-mobile-surface] .agent-chat .markdown-body > :last-child { margin-bottom: 0; }
+[data-mobile-surface] .agent-chat .markdown-body > .openui-block:not(:first-child) { margin-top: var(--space-3); }
+[data-mobile-surface] .agent-chat .markdown-body > .openui-block:not(:last-child) { margin-bottom: var(--space-3); }
 
 /* 폰 응답의 복사는 동작 줄이 진다 — 코드 블록 머리 줄은 두지 않는다. */
 [data-mobile-surface] .agent-chat .markdown-body pre { margin: 0 0 10px; }
@@ -4352,6 +4354,22 @@
   border-radius: 14px 14px 14px 5px;
   background: var(--surface-panel-raised);
 }
+.agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream):has(.openui) {
+  min-width: min(520px, 88%);
+}
+.agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream) .openui {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-width: 0;
+}
+.agent-chat.is-conversation :is(.agent-chat-answer, .agent-chat-stream) :is(.openui-block, .openui) {
+  --openui-surface: var(--surface-panel-raised);
+}
+.agent-chat :is(.openui-frame, .openui-table-frame, .openui-compare) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overflow-y: clip;
+}
 .agent-chat.is-conversation .agent-chat-answer .agent-chat-answer-kicker { display: none; }
 .agent-chat.is-conversation .agent-chat-answer-body > :first-child,
 .agent-chat.is-conversation .agent-chat-stream > :first-child { margin-top: 0; }
@@ -4456,18 +4474,28 @@
 :root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble { border-color: transparent; }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-dispatch-bubble :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md *, .agent-chat-dispatch-text) { color: inherit; }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-row { max-width: none; padding-right: 28px; }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-row:has(.openui) { padding-right: 12px; }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-name { color: var(--m-text-muted); font-weight: var(--weight-regular); }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  --agent-chat-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
   padding: 12px 16px;
   border-radius: 22px;
-  background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg));
+  background: var(--agent-chat-bubble-face);
 }
 :root[data-mobile-scheme="light"] [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream) {
+  --agent-chat-bubble-face: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
   border-color: transparent;
-  background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg));
+  background: var(--agent-chat-bubble-face);
 }
-/* 말풍선 안 표·코드는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. */
-[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body :is(table, :not(pre) > code) { background: var(--m-bg); }
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box > :is(.agent-chat-answer, .agent-chat-stream):has(.openui) {
+  width: 100%;
+  min-width: 0;
+}
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box :is(.openui-block, .openui) {
+  --openui-surface: var(--agent-chat-bubble-face);
+}
+/* 말풍선 안 표·코드는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. OpenUI 표는 자체 틀을 따른다. */
+[data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body :is(table:not(.openui-table), :not(pre) > code) { background: var(--m-bg); }
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-end-note { padding-top: 4px; text-align: center; }
 
 @media (orientation: landscape) and (max-height: 520px) {

@@ -3333,10 +3333,14 @@ html[data-window-drag="true"] .the-world-root :is(
 
 .the-world-chat-md .openui {
   inline-size: 100%;
+  max-inline-size: 100%;
+  min-width: 0;
 }
 
-.the-world-chat-md .openui-frame {
+.the-world-chat-md :is(.openui-frame, .openui-table-frame, .openui-compare) {
+  max-inline-size: 100%;
   overflow-x: auto;
+  overflow-y: clip;
 }
 
 @scope (.the-world-chat-md) to (.openui-block) {
@@ -18593,27 +18597,33 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   background: var(--world-read-bubble-ask-hover);
 }
 
-.the-world-root .the-world-chat-md.markdown-body pre {
-  border-color: var(--world-read-border-subtle);
-  background: var(--world-read-field);
+.the-world-root .the-world-chat-md :is(.openui-block, .openui) {
+  --openui-surface: var(--world-read-card);
 }
 
-.the-world-root .the-world-chat-md.markdown-body pre .code-block-toolbar {
-  background: var(--world-read-glass-sub);
-  border-bottom-color: var(--world-read-border-subtle);
-}
+@scope (.the-world-root .the-world-chat-md) to (.openui-block) {
+  .the-world-root .the-world-chat-md.markdown-body pre {
+    border-color: var(--world-read-border-subtle);
+    background: var(--world-read-field);
+  }
 
-.the-world-root .the-world-chat-md.markdown-body a {
-  color: var(--world-ink-cerulean);
-}
+  .the-world-root .the-world-chat-md.markdown-body pre .code-block-toolbar {
+    background: var(--world-read-glass-sub);
+    border-bottom-color: var(--world-read-border-subtle);
+  }
 
-.the-world-root .the-world-chat-md.markdown-body :is(th, td) {
-  border-color: var(--world-read-border-subtle);
-}
+  .the-world-root .the-world-chat-md.markdown-body a {
+    color: var(--world-ink-cerulean);
+  }
 
-.the-world-root .the-world-chat-md.markdown-body th {
-  background: var(--world-read-glass-sub);
-  color: var(--world-hud-ink-strong);
+  .the-world-root .the-world-chat-md.markdown-body :is(th, td) {
+    border-color: var(--world-read-border-subtle);
+  }
+
+  .the-world-root .the-world-chat-md.markdown-body th {
+    background: var(--world-read-glass-sub);
+    color: var(--world-hud-ink-strong);
+  }
 }
 
 .the-world-root .the-world-chat-target-pill,
@@ -19857,6 +19867,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 :root[data-theme="light"] .the-world-root .the-world-real-chat-host .group-chat-bubble.is-agent,
 .the-world-root .the-world-real-chat-host .group-chat-bubble.is-agent {
+  --group-chat-bubble-face: var(--world-read-card);
   background: var(--world-read-card);
   border: 1px solid var(--world-read-border-subtle);
   color: var(--world-hud-ink-strong);

@@ -1092,6 +1092,7 @@
 
 .commander-flow-stage-body {
   position: relative;
+  min-width: 0;
   max-width: 72ch;
   color: var(--text-primary);
   font-size: var(--t-md);
@@ -1102,6 +1103,22 @@
 .commander-flow-stage-body:has(.markdown-body table, .openui) {
   max-width: 100%;
   width: 100%;
+}
+
+.commander-flow-stage-body :is(.openui-block, .openui) {
+  --openui-surface: var(--canvas-abyss);
+}
+
+.commander-flow-stage-body .openui {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-width: 0;
+}
+
+.commander-flow-stage-body :is(.openui-frame, .openui-table-frame, .openui-compare) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overflow-y: clip;
 }
 
 .commander-flow-stage-body.is-folded {
@@ -1493,7 +1510,24 @@
   line-height: 1.5;
 }
 
-:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body .markdown-body :is(pre, table, :not(pre) > code) {
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread:has(.commander-flow-stage-body .openui) {
+  padding-right: 12px;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-content:has(> .commander-flow-stage-body .openui) {
+  width: 100%;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body:has(.markdown-body table, .openui) {
+  width: 100%;
+  min-width: 0;
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body :is(.openui-block, .openui) {
+  --openui-surface: var(--m-bubble-face);
+}
+
+:root[data-view-mode="mobile"] .commander-flow-stage.is-thread .commander-flow-stage-body .markdown-body :is(pre, table:not(.openui-table), :not(pre) > code) {
   background: var(--m-bg);
 }
 

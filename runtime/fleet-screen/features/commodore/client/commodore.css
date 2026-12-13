@@ -373,9 +373,10 @@ button.objectives-commodore-trail-entry { cursor: pointer; }
 .objectives-commodore-inbox .markdown-body pre,
 .objectives-commodore-inbox .markdown-body pre code,
 .objectives-commodore-inbox .markdown-body .code-block code { white-space: pre-wrap; overflow-x: hidden; overflow-wrap: anywhere; }
-.objectives-commodore-inbox .markdown-body table { overflow-x: hidden; overflow-wrap: anywhere; table-layout: fixed; }
+.objectives-commodore-inbox .markdown-body table:not(.openui-table) { overflow-x: hidden; overflow-wrap: anywhere; table-layout: fixed; }
 /* 서랍의 표는 가로로 흐르지 않으므로(넘치면 잘린다) 공용 머리칸의 한 줄 고정을 풀어 칸 안에서 줄을 바꾼다. */
-.objectives-commodore-inbox .markdown-body table th { white-space: normal; }
+.objectives-commodore-inbox .markdown-body table:not(.openui-table) th { white-space: normal; }
+.objectives-commodore-inbox :is(.openui-frame, .openui-table-frame, .openui-compare) { max-inline-size: 100%; overflow-x: auto; overflow-y: clip; }
 .objectives-commodore-older { justify-self: center; }
 
 .objectives-commodore-section { display: grid; gap: 8px; }
@@ -854,7 +855,9 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   }
 }
 /* 메인 Console 사령관·태스크포스 AI 말풍선 — 짧은 답과 일반 표는 내용폭으로 서고, 긴 답·넓은 표는 대화 열의 88%까지 펼쳐진다.
-   OpenUI 카드는 flex-start 아래에서 내용 최소폭(약 480px)으로 쪼그라드므로 OpenUI가 든 말풍선만 88% 폭을 유지한다.
+   OpenUI는 inline-size containment 때문에 flex-start 아래에서 접힐 수 있어 최소 폭을 보장하되, 넓은 화면에서 짧은 카드가
+   무작정 88%까지 늘어나 빈 여백이 생기지 않도록 기본(560px)·넓은 데이터(표·비교·폼·스니펫 760px)로 단계를 나누고
+   긴 본문과 함께 오면 88%까지 자연스럽게 따른다. 우측 패널 열림 등 좁은 대화 열(<=600px)에서는 96%까지 넓혀 잘림을 막는다.
    사람 말풍선·더 월드 서랍·컴패니언·모바일은 data-chat-width 조건 밖이라 기존 규칙을 그대로 유지한다. */
 :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-agent {
   max-width: 100%;
@@ -866,8 +869,18 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   max-width: 88%;
 }
 :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
-  width: 88%;
+  min-width: min(560px, 88%);
+  max-width: 88%;
   box-sizing: border-box;
+}
+:root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui :where(.openui-table, .openui-compare, .openui-form, .openui-snippet)) {
+  min-width: min(760px, 88%);
+}
+@container group-chat (max-width: 600px) {
+  :root:not([data-view-mode="mobile"]) :is(.objectives-commodore-conversation, .taskforce-conversation)[data-chat-width] .group-chat-bubble.is-agent:has(.openui) {
+    min-width: 96%;
+    max-width: 96%;
+  }
 }
 /* 폭 글리프 — 바깥 틀은 가운데 칸, 안의 기둥은 대화가 쓰는 폭이다. */
 .commodore-chat-width-frame { fill: none; stroke: currentColor; stroke-width: 1.4; }
