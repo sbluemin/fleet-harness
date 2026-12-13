@@ -513,11 +513,23 @@
 
 /* 레일의 사령관 설정 묶음(세로 칩 캡슐)도 레일 칩과 같은 유리 칩 재질이다. */
 .the-world-root .the-world-real-chat-host .commodore-composer-chips.is-rail {
+  gap: 0;
+  overflow: hidden;
   border-color: var(--wdc-border-subtle);
   background: var(--world-drawer-rail-chip-bg);
   backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   -webkit-backdrop-filter: var(--world-glass-blur-chip, blur(12px) saturate(150%));
   box-shadow: inset 0 1px 0 var(--wdc-highlight), var(--wdc-hud-shadow);
+}
+.the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip {
+  border: 0;
+  border-radius: 0;
+}
+.the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:first-child {
+  border-radius: 13px 13px 0 0;
+}
+.the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:last-child {
+  border-radius: 0 0 13px 13px;
 }
 .the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"],
 .the-world-root .the-world-real-chat-host .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:hover:not(:disabled) {

@@ -19,7 +19,7 @@ import { useLongPress } from "../long-press.js";
 import { useConsoleState } from "../../../../core/client/src/hooks/use-store.js";
 import { commanderObjectiveId, type ClusterIndex, type ClusterLayout } from "../objective-clusters.js";
 import { KeyedAvatar, ObjectiveAvatar, clusterWorkingMembers, mongleStateOfMark } from "../avatars.js";
-import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type MongleRole, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectivesToolUse, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";
@@ -692,17 +692,62 @@ export function ClusterRowProgressRing({ progress }: { readonly progress: Object
   </>;
 }
 
-/**
- * 줄 앞 표식 — 지휘관 아바타와, 지금 일하는(진행·부름·안 본 답) 구성원 미니 아바타 최대 셋. 지휘관의 얼굴은 자기 상태를 말하고
- * (플러그인 글리프·사람 차례이 있으면 그것), 미니가 누가 함께 일하는지 말한다. 접근성 이름은 줄의 가장 급한 상태 하나다.
- */
-export function ClusterRowAvatar({ item, rowState, label, decorative = false, size: full = 30 }: {
+const HEADER_WORKING_STATES: ReadonlySet<MongleState> = new Set(["running", "awaiting", "unseen"]);
+
+export interface ClusterAvatarMiniInput {
+  readonly id: string;
+  readonly avatarKey: string;
+  readonly state: MongleState;
+  readonly activityObjectiveId?: string | null;
+}
+
+export interface ClusterRowAvatarSidebarProps {
+  readonly variant?: "sidebar";
   readonly item: SideBarRowItem;
   readonly rowState: ObjectiveClusterRowGlyph | ObjectiveMarkVisual;
   readonly label: string;
   readonly decorative?: boolean;
   readonly size?: number;
+}
+
+export interface ClusterRowAvatarHeaderProps {
+  readonly variant: "header";
+  readonly lead: {
+    readonly key: string;
+    readonly role: MongleRole;
+    readonly state: MongleState;
+    readonly label: string;
+    readonly activityObjectiveId?: string | null;
+    readonly figure?: boolean;
+  };
+  readonly members: readonly ClusterAvatarMiniInput[];
+  readonly decorative?: boolean;
+  readonly size?: number;
+}
+
+export type ClusterRowAvatarProps = ClusterRowAvatarSidebarProps | ClusterRowAvatarHeaderProps;
+
+function ClusterAvatarComposite({ full, placement, leadNode, miniNodes }: {
+  readonly full: number;
+  readonly placement: "sidebar" | "header";
+  readonly leadNode: ReactNode;
+  readonly miniNodes: readonly ReactNode[];
 }) {
+  if (miniNodes.length === 0) return <>{leadNode}</>;
+  return (
+    <span
+      className={`side-bar-cluster-avatars${placement === "header" ? " is-header" : ""}`}
+      style={{ width: full, height: full }}
+    >
+      {leadNode}
+      <span className="side-bar-cluster-avatars-minis" aria-hidden="true">
+        {miniNodes}
+      </span>
+    </span>
+  );
+}
+
+function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, size: full = 30 }: ClusterRowAvatarSidebarProps) {
   const { row, anchor, layout } = item;
   // 지휘관의 얼굴은 다른 표면과 같은 기준(`mongleStateOf`)을 지난다 — 줄의 글리프는 시작 전·검토 대기·완료라는 사실로,
   // 활동은 뿌리 칩의 표식(구성원 활동을 끌어올린 공개 축, 안 본 답 포함)으로 넘긴다. 뿌리가 없으면 줄의 가장 급한 표식이다.
@@ -726,19 +771,69 @@ export function ClusterRowAvatar({ item, rowState, label, decorative = false, si
     : anchor
     ? <ObjectiveAvatar objectiveRecord={anchor.objectiveRecord} role="commander" state={commanderState} size={size} label={label} decorative={decorative} />
     : <KeyedAvatar avatarKey={objectiveRecordAvatarKey(layout.cluster.root ?? layout.cluster.avatarObjectiveId ?? layout.cluster.id)} role="commander" state={commanderState} activityObjectiveId={layout.cluster.root} size={size} label={label} decorative={decorative} />;
-  if (working.length === 0) return commander;
   return (
-    <span className="side-bar-cluster-avatars" style={{ width: full, height: full }}>
-      {commander}
-      <span className="side-bar-cluster-avatars-minis" aria-hidden="true">
-        {working.map((entry) => (
-          <span key={entry.objectiveRecord.id} className="side-bar-cluster-avatars-mini">
-            <ObjectiveAvatar objectiveRecord={entry.objectiveRecord} role="member" state={mongleStateOfMark(entry.mark)} size={14} label="" decorative />
-          </span>
-        ))}
-      </span>
-    </span>
+    <ClusterAvatarComposite
+      full={full}
+      placement="sidebar"
+      leadNode={commander}
+      miniNodes={working.map((entry) => (
+        <span key={entry.objectiveRecord.id} className="side-bar-cluster-avatars-mini">
+          <ObjectiveAvatar objectiveRecord={entry.objectiveRecord} role="member" state={mongleStateOfMark(entry.mark)} size={14} label="" decorative />
+        </span>
+      ))}
+    />
   );
+}
+
+function ClusterRowAvatarHeader({ lead, members, decorative = true, size: full = 80 }: ClusterRowAvatarHeaderProps) {
+  // 상단 부유 헤더에서는 작업 중 구성원을 우선하되 유휴 구성원까지 포함해 최대 3명을 보여 2/7/15명 묶음을 표현한다.
+  const prioritized = [
+    ...members.filter((member) => HEADER_WORKING_STATES.has(member.state)),
+    ...members.filter((member) => !HEADER_WORKING_STATES.has(member.state)),
+  ].slice(0, 3);
+  const leadSize = prioritized.length > 0 ? Math.round(full * 26 / 30) : full;
+  const miniSize = Math.round(full * 14 / 30);
+  const leadNode = (
+    <KeyedAvatar
+      avatarKey={lead.key}
+      role={lead.role}
+      state={lead.state}
+      activityObjectiveId={lead.activityObjectiveId}
+      size={leadSize}
+      label={lead.label}
+      decorative={decorative}
+      figure={lead.figure}
+    />
+  );
+  return (
+    <ClusterAvatarComposite
+      full={full}
+      placement="header"
+      leadNode={leadNode}
+      miniNodes={prioritized.map((member) => (
+        <span key={member.id} className="side-bar-cluster-avatars-mini">
+          <KeyedAvatar
+            avatarKey={member.avatarKey}
+            role="member"
+            state={member.state}
+            activityObjectiveId={member.activityObjectiveId}
+            size={miniSize}
+            label=""
+            decorative
+          />
+        </span>
+      ))}
+    />
+  );
+}
+
+/**
+ * 줄 앞 표식 및 상단 부유 아바타 공용 컴포넌트 — 지휘관 아바타와 구성원 미니 최대 셋을 한 규격(지휘관 86.67%, 미니 46.67%)으로 그린다.
+ * 사이드바는 지금 일하는(진행·부름·안 본 답) 구성원만 표시하고, 상단 부유 헤더(`variant="header"`)는 작업 중 구성원을 우선해 유휴 포함 최대 3명을 표시한다.
+ */
+export function ClusterRowAvatar(props: ClusterRowAvatarProps) {
+  if (props.variant === "header") return <ClusterRowAvatarHeader {...props} />;
+  return <ClusterRowAvatarSidebar {...props} />;
 }
 
 /**

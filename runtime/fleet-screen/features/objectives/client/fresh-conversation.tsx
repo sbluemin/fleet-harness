@@ -383,6 +383,20 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
         tooltip: t("objectives.commander.title"),
       },
       members,
+      ...(members.length > 0 ? {
+        roster: {
+          count: 1 + members.length,
+          triggerMode: "chip" as const,
+          leadEntry: {
+            id: objectiveId,
+            name: t("objectives.commander.title"),
+            avatarKey: objectiveRecordAvatarKey(objectiveId),
+            role: "commander" as const,
+            state: objective.done ? "done" as const : "fresh" as const,
+            active: true,
+          },
+        },
+      } : {}),
     };
   },
   profileFooter: (ctx, close) => {

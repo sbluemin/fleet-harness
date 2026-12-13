@@ -37,6 +37,14 @@ export interface ContextRailMeasure {
   readonly stale?: boolean;
 }
 
+/** 통합 컨텍스트 플라이아웃 안에서 세션별로 제공하는 개별 조작(원장 전환·사령관 대화 열기 등). */
+export interface ContextRailSessionAction {
+  readonly id: string;
+  readonly label: string;
+  readonly active?: boolean;
+  readonly onPress: () => void;
+}
+
 export interface ContextRailSession {
   /** 카드 열기·접기와 `/context`의 좌표. 같은 세션은 언제나 같은 id다. */
   readonly id: string;
@@ -52,6 +60,8 @@ export interface ContextRailSession {
   readonly focus: boolean;
   /** 자동 압축 안내 같은 세션 고유의 꼬리 문구 키가 필요하면 제공자가 준다. 없으면 공통 문구. */
   readonly footnote?: string;
+  /** 통합 컨텍스트 플라이아웃에서 세션별로 노출할 개별 조작. */
+  readonly actions?: readonly ContextRailSessionAction[];
 }
 
 export type ContextRailScope =

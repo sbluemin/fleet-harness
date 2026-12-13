@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
+import { selectNestedBody } from "../../../../../../core/client/src/integration/store.js";
 import { useT } from "../../../../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.js";
@@ -9,8 +10,16 @@ import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../work
 import { useConversationClusters } from "../../../../../workspace/client/conversation/conversation-slots.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailMeasure, ContextRailSession } from "../../../../../workspace/shared/context-rail.js";
+import { openObjectivePopup } from "../../../../../objectives/client/objectives-panel.js";
 import type { AgentChatContext } from "../chat-events.js";
+import { setCommanderLedger } from "./commander-ledger.js";
 import { useGroupClusters, useGroupConversationStatus, useParticipantContexts } from "../group-timeline-store.js";
+
+function openGroupLedger(rootId: string, objectiveId: string | null): void {
+  const commander = objectiveId === rootId;
+  setCommanderLedger(rootId, commander);
+  selectNestedBody(rootId, commander ? null : objectiveId);
+}
 
 /**
  * 목표(Objective) 대화의 컨텍스트 레일 제공자. 지휘관 카드 하나와 구성원마다 카드 하나를 낸다 — 내용은 원장의 컨텍스트 창과 같은 내역이다.
@@ -41,6 +50,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
   };
   if (scope.kind !== "objective" || root === null || !rootRecord) return null;
   const board = clusters.find((cluster) => cluster.conversation?.objectiveId === root)?.conversation;
+  const nestedIds = new Set(nested.map((record) => record.id));
   const sessions: ContextRailSession[] = [{
     id: root,
     name: board ? t("cluster.picker.coordinator") : rootRecord.title,
@@ -48,17 +58,58 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
     measure: measureOf(contexts.get(root) ?? null),
     focus: scope.bodyObjectiveId === root,
     avatar: faceOf(root, "commander"),
+    ...(scope.bodyObjectiveId !== root ? {
+      actions: [{
+        id: "return-group",
+        label: t("conversation.rail.returnGroup"),
+        onPress: () => { openGroupLedger(root, null); },
+      }],
+    } : {}),
   }];
   const seen = new Set<string>([root]);
   for (const member of board?.members ?? []) {
     if (!member.objectiveId || seen.has(member.objectiveId)) continue;
     seen.add(member.objectiveId);
-    sessions.push({ id: member.objectiveId, name: member.name, role: "member", measure: measureOf(contexts.get(member.objectiveId) ?? null), focus: scope.bodyObjectiveId === member.objectiveId, avatar: faceOf(member.objectiveId, "member") });
+    const memberId = member.objectiveId;
+    const hasSession = nestedIds.has(memberId);
+    const viewing = scope.bodyObjectiveId === memberId;
+    sessions.push({
+      id: memberId,
+      name: member.name,
+      role: "member",
+      measure: measureOf(contexts.get(memberId) ?? null),
+      focus: viewing,
+      avatar: faceOf(memberId, "member"),
+      actions: [hasSession ? {
+        id: "ledger",
+        label: viewing ? t("conversation.rail.returnGroup") : t("conversation.rail.openLedger"),
+        active: viewing,
+        onPress: () => { openGroupLedger(root, viewing ? null : memberId); },
+      } : {
+        id: "crew",
+        label: t("conversation.rail.viewCrew"),
+        onPress: () => { openObjectivePopup(root, "crew"); },
+      }],
+    });
   }
   for (const record of nested) {
     if (seen.has(record.id)) continue;
     seen.add(record.id);
-    sessions.push({ id: record.id, name: record.title, role: "member", measure: measureOf(contexts.get(record.id) ?? null), focus: scope.bodyObjectiveId === record.id, avatar: faceOf(record.id, "member") });
+    const viewing = scope.bodyObjectiveId === record.id;
+    sessions.push({
+      id: record.id,
+      name: record.title,
+      role: "member",
+      measure: measureOf(contexts.get(record.id) ?? null),
+      focus: viewing,
+      avatar: faceOf(record.id, "member"),
+      actions: [{
+        id: "ledger",
+        label: viewing ? t("conversation.rail.returnGroup") : t("conversation.rail.openLedger"),
+        active: viewing,
+        onPress: () => { openGroupLedger(root, viewing ? null : record.id); },
+      }],
+    });
   }
   // 기록된 목표의 데스크톱 대화는 공급자별 쿼터 링을 입력창 위 줄 대신 레일 카드 맨 아래(브라우저 칩 아래)에 세운다.
   return <>{children(sessions, undefined, { accent, quota: desktop && board?.recordedObjective === true })}</>;

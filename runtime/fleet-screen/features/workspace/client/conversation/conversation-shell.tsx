@@ -33,6 +33,7 @@ import { useTheaterInboxState } from "../theater-inbox/store.js";
 import { useDesktopRailEntries, type RailEntryBinding } from "../../../../core/client/src/chrome/pane/pane-registry.js";
 import { SETTINGS_RAIL_ENTRY_ID } from "../../../settings/client/settings-entry.js";
 import { objectiveRecordAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
+import { CaptionTipHost } from "../components/caption-actions.js";
 import { TheaterGlyph } from "../components/theater-glyph.js";
 import { AvatarEditor, KeyedAvatar, ObjectiveAvatar, objectiveRecordAvatarRole, objectiveRecordMongleState } from "../avatars.js";
 import { useAvatarAccent } from "../avatar-accent.js";
@@ -1240,13 +1241,20 @@ function ConversationToolbar({ context, lead = null, tail = null, band }: { read
   );
 }
 
+const EditProfileGlyph = () => (
+  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M11.4 2.6a1.4 1.4 0 0 1 2 2L5.6 12.4 2.5 13.5l1.1-3.1 7.8-7.8Z" />
+  </svg>
+);
+
 /**
  * 대화(사령관·TaskForce·지휘관·목표)에서 상단 이름 pill 을 눌렀을 때 열리는 초경량 정체성 프로필 팝오버.
  * 아바타 편집(`AvatarEditor`)과 인라인 이름 수정(`PanelIdentityName`), 표면별 보조 꼬리(`footer`)를 채팅창 안에 통합한다.
  */
-function ConversationProfilePopover({ title, avatar, onRename, subject = "surface", footer, anchorRef, onClose }: {
+function ConversationProfilePopover({ title, avatar, mark, onRename, subject = "surface", footer, anchorRef, onClose }: {
   readonly title: string;
   readonly avatar: { readonly key: string; readonly role: import("@fleet-console/protocol/features/workspace/shared/avatars").MongleRole; readonly label: string; readonly state?: MongleState; readonly activityObjectiveId?: string | null } | null;
+  readonly mark?: ReactNode;
   readonly onRename: ((title: string) => void) | null;
   readonly subject?: "objective" | "surface";
   readonly footer: ReactNode;
@@ -1301,7 +1309,8 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
       }
       onClose();
       if (reason === "escape") {
-        anchorRef.current?.querySelector<HTMLElement>(".conversation-pill-details")?.focus();
+        (anchorRef.current?.querySelector<HTMLElement>(".conversation-avatar-profile-btn")
+          ?? anchorRef.current?.querySelector<HTMLElement>(".conversation-pill-details"))?.focus();
       }
     },
   });
@@ -1318,7 +1327,7 @@ function ConversationProfilePopover({ title, avatar, onRename, subject = "surfac
         <div className="conversation-panel-identity conversation-profile-identity">
           {avatar
             ? <AvatarEditor avatarKey={avatar.key} role={avatar.role} state={avatar.state ?? "idle"} activityObjectiveId={avatar.activityObjectiveId} size={56} label={avatar.label} figure={avatar.role === "commodore"} />
-            : null}
+            : mark ? <span className="conversation-panel-identity-mark" aria-hidden="true">{mark}</span> : null}
           <PanelIdentityName title={title} onRename={onRename ?? undefined} subject={subject} />
         </div>
         {footer ? <div className="conversation-profile-extra">{footer}</div> : null}
@@ -1390,7 +1399,8 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   const avatarHeader = descriptor.avatarHeader?.(context) ?? null;
   const hasAvatarHeader = avatarHeader !== null;
   const rename = descriptor.rename?.(context) ?? null;
-  const profileAvailable = !hasAvatarHeader && (avatar !== null || rename !== null);
+  const hasStageHeaderProfile = hasAvatarHeader && !avatarHeader.context && avatarHeader.stage !== undefined && rename !== null;
+  const profileAvailable = (!hasAvatarHeader && (avatar !== null || rename !== null)) || hasStageHeaderProfile;
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
   const contextRailFlyout = useContextRailState().flyout;
@@ -1435,6 +1445,25 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
   };
   const headerLeadChip = chipCommodoreId === null ? undefined : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
   const pillLabel = profileAvailable ? t("conversation.pill.profileAria", { title }) : title;
+  const avatarHeaderControls = (hasStageHeaderProfile || hasActions) ? (
+    <>
+      {hasStageHeaderProfile ? (
+        <CaptionTipHost label={pillLabel}>
+          <button
+            type="button"
+            className="fleet-caption-action conversation-avatar-profile-btn"
+            aria-label={pillLabel}
+            aria-expanded={profileOpen}
+            onPointerDown={(event) => { event.stopPropagation(); }}
+            onClick={handlePillPress}
+          >
+            <EditProfileGlyph />
+          </button>
+        </CaptionTipHost>
+      ) : null}
+      {hasActions ? <FeatureErrorBoundary fallback={null}>{actions}</FeatureErrorBoundary> : null}
+    </>
+  ) : null;
   return (
     <>
     <div className={`conversation-column${surfaceHeaderConfig ? " has-avatar-header" : ""}`}>
@@ -1444,8 +1473,11 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
           <ConversationAvatarHeader
             config={surfaceHeaderConfig}
             title={title}
+            controls={avatarHeaderControls}
             groupAriaLabel={t("conversation.pill.avatarGroupAria", { title })}
             takeover={pill.takeover}
+            externalOverlayOpen={profileOpen}
+            onRosterOpen={closeProfile}
           />
         ) : (
           <ConversationPill
@@ -1468,6 +1500,7 @@ function ConversationSurfaceColumn({ descriptor, selection, language, theme, sup
         <ConversationProfilePopover
           title={title}
           avatar={avatar}
+          mark={!avatar && descriptor.mark ? descriptor.mark() : undefined}
           onRename={rename}
           footer={profileFooter}
           anchorRef={pillRowRef}
@@ -1645,6 +1678,23 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
   const headerLeadChip = chipCommodoreId === null
     ? undefined
     : <ObjectiveChipCommodore commodoreId={chipCommodoreId} onPress={() => { openCommodoreConversation(chipCommodoreId); }} />;
+  const objectiveHeaderMembers = isObjectiveCluster ? buildObjectiveHeaderMembers({
+    rootId: objectiveRecord.id,
+    cluster: cluster ?? clusterRoot?.cluster ?? null,
+    nested,
+    state,
+    clusters: clusterIndex.clusters,
+    activeMemberId: bodyOwner !== objectiveRecord ? bodyOwner.id : null,
+    formatLedgerAria: (name) => t("conversation.pill.memberLedgerAria", { name }),
+    formatCrewAria: (name) => t("conversation.pill.memberCrewAria", { name }),
+    onSelectMember: (member) => {
+      if (member.hasSession) {
+        openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
+      } else {
+        openObjectivePopup(objectiveRecord.id, "crew");
+      }
+    },
+  }) : [];
   const clusterHeaderConfig = isObjectiveCluster ? {
     lead: {
       key: objectiveRecordAvatarKey(objectiveRecord.id),
@@ -1654,23 +1704,24 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
       activityObjectiveId: objectiveRecord.id,
       tooltip: t("chrome.objectiveRecordSearch.roleCommander"),
     },
-    members: buildObjectiveHeaderMembers({
-      rootId: objectiveRecord.id,
-      cluster: cluster ?? clusterRoot?.cluster ?? null,
-      nested,
-      state,
-      clusters: clusterIndex.clusters,
-      activeMemberId: bodyOwner !== objectiveRecord ? bodyOwner.id : null,
-      formatLedgerAria: (name) => t("conversation.pill.memberLedgerAria", { name }),
-      formatCrewAria: (name) => t("conversation.pill.memberCrewAria", { name }),
-      onSelectMember: (member) => {
-        if (member.hasSession) {
-          openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
-        } else {
-          openObjectivePopup(objectiveRecord.id, "crew");
-        }
+    members: objectiveHeaderMembers,
+    ...(objectiveHeaderMembers.length > 0 ? {
+      roster: {
+        count: 1 + objectiveHeaderMembers.length,
+        triggerMode: "chip" as const,
+        leadEntry: {
+          id: objectiveRecord.id,
+          name: t("conversation.pill.roleCommander"),
+          avatarKey: objectiveRecordAvatarKey(objectiveRecord.id),
+          role: objectiveRecordAvatarRole(objectiveRecord),
+          state: objectiveMongleState,
+          activityObjectiveId: objectiveRecord.id,
+          active: bodyOwner === objectiveRecord,
+          ariaLabel: t("conversation.pill.returnGroup"),
+          onPress: () => { openLedger(objectiveRecord.id, null); },
+        },
       },
-    }),
+    } : {}),
   } : null;
 
   return (

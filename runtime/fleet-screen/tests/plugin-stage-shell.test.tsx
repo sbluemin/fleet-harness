@@ -191,9 +191,23 @@ function setupShellHarness() {
     shortcuts: {},
   } as unknown as Parameters<typeof hydrateGlobalSettings>[0], store);
 
+  const onUnifiedAction = vi.fn();
   // Register a lightweight context-rail provider for SURFACE_WITH_RAIL_ID so we observe ContextRail hide/restore.
   cleanups.push(registerContextRailProvider(({ scope, children }) => {
     if (scope.kind !== "surface" || scope.surfaceId !== SURFACE_WITH_RAIL_ID) return null;
+    if (scope.params.multi) {
+      return children([
+        contextSession,
+        {
+          id: "ctx-session-2",
+          name: "Scout",
+          role: "member" as const,
+          focus: false,
+          measure: { occupied: 6000, max: 10000, slices: [{ name: "Messages", tokens: 4500 }], memoryFiles: [], mcpTools: [], skills: [] },
+          actions: [{ id: "open-ledger", label: "Open ledger", onPress: onUnifiedAction }],
+        },
+      ]);
+    }
     return children([contextSession]);
   }));
 
@@ -251,7 +265,7 @@ function setupShellHarness() {
     root!.render(<Harness />);
   });
 
-  return { store, fake, worldActiveRef, onWorldClose };
+  return { store, fake, worldActiveRef, onWorldClose, onUnifiedAction };
 }
 
 describe("plugin stage shell integration", () => {
@@ -315,7 +329,7 @@ describe("plugin stage shell integration", () => {
   });
 
   it("hides right conversation rail chrome on Plugins entry, restores it on return, and avoids false reappearance on non-sidebar bodies", () => {
-    const { store } = setupShellHarness();
+    const { store, onUnifiedAction } = setupShellHarness();
 
     // 1) Conversation with ContextRail OPEN and ConversationWorkbench OPEN.
     act(() => {
@@ -358,6 +372,31 @@ describe("plugin stage shell integration", () => {
     const railChip = mountNode!.querySelector<HTMLButtonElement>(".context-rail-chip:has(.context-rail-pct)")!;
     act(() => { railChip.click(); });
     expect(getContextRailState(store).flyout).toBe(contextSession.id);
+    act(() => { railChip.click(); });
+    expect(getContextRailState(store).flyout).toBeNull();
+
+    // Multi-session conversations collapse into a single unified context button showing peak % and participant count,
+    // while keeping per-participant breakdowns, actions, and Escape focus restoration intact.
+    act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, { multi: true }, store); });
+    const unifiedChips = mountNode!.querySelectorAll<HTMLButtonElement>("[data-context-unified]");
+    expect(unifiedChips).toHaveLength(1);
+    const unifiedTrigger = unifiedChips[0]!;
+    expect(unifiedTrigger.querySelector(".context-rail-unified-count")?.textContent).toBe("2");
+    expect(unifiedTrigger.querySelector(".context-rail-unified-ring-pct")?.textContent).toBe("60%");
+    act(() => { unifiedTrigger.click(); });
+    const unifiedRows = mountNode!.querySelectorAll<HTMLButtonElement>(".context-rail-unified-head");
+    expect(unifiedRows).toHaveLength(2);
+    act(() => { unifiedRows[1]!.click(); });
+    expect(mountNode!.querySelector(".context-rail-unified-card-body")?.textContent).toContain("Messages");
+    const actionBtn = mountNode!.querySelector<HTMLButtonElement>(".context-rail-unified-action")!;
+    expect(actionBtn.textContent).toBe("Open ledger");
+    act(() => { actionBtn.click(); });
+    expect(onUnifiedAction).toHaveBeenCalledTimes(1);
+    expect(getContextRailState(store).flyout).toBeNull();
+    act(() => { unifiedTrigger.click(); });
+    act(() => { unifiedTrigger.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(unifiedTrigger);
+    expect(getContextRailState(store).flyout).toBeNull();
 
     // 2) Enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> ContextRail does NOT appear.
     act(() => { navBtn.click(); });

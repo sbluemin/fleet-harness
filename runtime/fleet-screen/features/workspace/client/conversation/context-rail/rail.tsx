@@ -19,8 +19,35 @@ import "./context-rail.css";
 export type Translate = ReturnType<typeof useT>;
 
 const EMPTY_EXTRAS: readonly ContextRailExtraItem[] = [];
+/** 다인 대화(지휘관 목표·태스크포스)의 우측 통합 컨텍스트 버튼 좌표. */
+const UNIFIED_CONTEXT_KEY = "context-rail:unified";
 /** 레일 맨 아래 플릿 브라우저 칩의 말풍선·위치 좌표. 세션 id·보조 칩 키와 겹치지 않는다. */
 const BROWSER_CHIP_KEY = "context-rail:browser";
+
+type RailFlyoutValue =
+  | { readonly kind: "session"; readonly session: ContextRailSession }
+  | { readonly kind: "unified"; readonly sessions: readonly ContextRailSession[]; readonly initialSessionId: string | null }
+  | { readonly kind: "extra"; readonly item: ContextRailExtraItem };
+
+function peakSessionOf(sessions: readonly ContextRailSession[]): {
+  readonly session: ContextRailSession | null;
+  readonly measure: ContextRailMeasure | null;
+  readonly ratio: number;
+} {
+  let bestSession: ContextRailSession | null = null;
+  let bestMeasure: ContextRailMeasure | null = null;
+  let bestRatio = -1;
+  for (const session of sessions) {
+    if (!session.measure) continue;
+    const ratio = ratioOf(session.measure);
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      bestSession = session;
+      bestMeasure = session.measure;
+    }
+  }
+  return { session: bestSession, measure: bestMeasure, ratio: bestRatio < 0 ? 0 : bestRatio };
+}
 const CHILD_MENU_SELECTOR = ".commodore-routines-menu, .commodore-routines-scrim, .objectives-menu, .avatar-editor-popover";
 const NESTED_OVERLAY_SELECTOR = `${CHILD_MENU_SELECTOR}, [role='menu'], [role='dialog'], [data-popup-mode='modal']`;
 
@@ -88,21 +115,41 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
   const [bubbleId, setBubbleId] = React.useState<string | null>(null);
   const broughtIntoView = React.useRef<string | null>(null);
   const showSessions = ordered.length > 0;
+  const isUnified = ordered.length > 1;
+  const peak = React.useMemo(() => peakSessionOf(ordered), [ordered]);
   // 플릿 브라우저 칩은 레일이 설 때 늘 맨 아래에 선다.
   const browser = useBrowserRailChip();
   const showOverlay = !hidden;
   const flyoutId = state.flyout;
-  const item = ordered.find((session) => session.id === flyoutId)
-    ?? extras.find((extra) => !extra.onPress && contextRailExtraFlyoutId(extra.id) === flyoutId);
-  const { present, surfaceRef } = useAnchoredPopover<ContextRailSession | ContextRailExtraItem>({
-    active: showOverlay && item && flyChip?.id === flyoutId ? { ...flyChip, value: item } : null,
+  const isUnifiedFlyout = isUnified && (flyoutId === UNIFIED_CONTEXT_KEY || ordered.some((session) => session.id === flyoutId));
+  const anchorFlyoutId = isUnifiedFlyout ? UNIFIED_CONTEXT_KEY : flyoutId;
+  const flyoutValue = React.useMemo<RailFlyoutValue | null>(() => {
+    if (flyoutId === null) return null;
+    if (isUnifiedFlyout) {
+      return {
+        kind: "unified",
+        sessions: ordered,
+        initialSessionId: flyoutId === UNIFIED_CONTEXT_KEY ? null : flyoutId,
+      };
+    }
+    const single = ordered.find((session) => session.id === flyoutId);
+    if (single) return { kind: "session", session: single };
+    const extra = extras.find((candidate) => !candidate.onPress && contextRailExtraFlyoutId(candidate.id) === flyoutId);
+    if (extra) return { kind: "extra", item: extra };
+    return null;
+  }, [flyoutId, isUnifiedFlyout, ordered, extras]);
+  const { present, surfaceRef } = useAnchoredPopover<RailFlyoutValue>({
+    active: showOverlay && flyoutValue && anchorFlyoutId !== null && flyChip?.id === anchorFlyoutId
+      ? { id: anchorFlyoutId, anchor: flyChip.anchor, value: flyoutValue }
+      : null,
     side: "right",
     onSuperseded: () => {
       if (getContextRailState().flyout === flyoutId) setContextFlyout(null);
     },
   });
-  const openExtra = present && "panelTitle" in present.value ? present.value : null;
-  const bubbleSession = showSessions ? ordered.find((session) => session.id === bubbleId && session.id !== state.flyout) ?? null : null;
+  const openPanel = present !== null && (present.value.kind === "extra" || present.value.kind === "unified");
+  const bubbleUnified = isUnified && bubbleId === UNIFIED_CONTEXT_KEY && !isUnifiedFlyout;
+  const bubbleSession = showSessions && !isUnified ? ordered.find((session) => session.id === bubbleId && session.id !== state.flyout) ?? null : null;
   const bubbleExtra = extras.find((item) => contextRailExtraFlyoutId(item.id) === bubbleId && contextRailExtraFlyoutId(item.id) !== state.flyout) ?? null;
   // 마우스가 칩 위에 있으면 그 칩이 이긴다. 포커스는 키보드(:focus-visible)일 때만 말풍선을 연다.
   const syncBubble = () => setBubbleId(overId.current ?? focusId.current);
@@ -140,7 +187,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       event.stopPropagation();
       const trigger = flyoutId === headerSessionId
         ? overlayRef.current?.closest(".conversation-column")?.querySelector<HTMLElement>("[data-context-header-trigger]")
-        : chipRefs.current.get(flyoutId)?.querySelector("button");
+        : (anchorFlyoutId !== null ? chipRefs.current.get(anchorFlyoutId)?.querySelector("button") : null);
       setContextFlyout(null);
       trigger?.focus({ preventScroll: true });
     };
@@ -150,12 +197,12 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [flyoutId, headerSessionId, showOverlay]);
+  }, [flyoutId, anchorFlyoutId, headerSessionId, showOverlay]);
 
   React.useEffect(() => {
-    if (!showOverlay || flyoutId === null || item) return;
+    if (!showOverlay || flyoutId === null || flyoutValue) return;
     if (!sessions.some((session) => session.id === flyoutId)) setContextFlyout(null);
-  }, [sessions, item, showOverlay, flyoutId]);
+  }, [sessions, flyoutValue, showOverlay, flyoutId]);
 
   const placeFloating = React.useCallback((scrollIntoView: boolean) => {
     const stack = stackRef.current;
@@ -164,13 +211,13 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     const top = overflow && stack.scrollTop > 1;
     const bottom = overflow && stack.scrollTop + stack.clientHeight < stack.scrollHeight - 1;
     setFade((current) => current.top === top && current.bottom === bottom ? current : { top, bottom });
-    const node = flyoutId === null ? null : chipRefs.current.get(flyoutId);
-    if (flyoutId !== null && node && scrollIntoView && broughtIntoView.current !== flyoutId) {
+    const node = anchorFlyoutId === null ? null : chipRefs.current.get(anchorFlyoutId);
+    if (anchorFlyoutId !== null && node && scrollIntoView && broughtIntoView.current !== anchorFlyoutId) {
       const top = node.offsetTop;
       const bottom = top + node.offsetHeight;
       if (top < stack.scrollTop) stack.scrollTop = top;
       else if (bottom > stack.scrollTop + stack.clientHeight) stack.scrollTop = bottom - stack.clientHeight;
-      broughtIntoView.current = flyoutId;
+      broughtIntoView.current = anchorFlyoutId;
     }
     if (!node) broughtIntoView.current = null;
     const overlay = overlayRef.current;
@@ -183,15 +230,15 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     }
     const bubbleNode = bubbleId === null ? null : chipRefs.current.get(bubbleId) ?? null;
     if (bubbleNode) setBubbleTop(Math.max(0, bubbleNode.offsetTop - stack.scrollTop + 6));
-  }, [flyoutId, bubbleId]);
+  }, [anchorFlyoutId, bubbleId]);
 
   React.useLayoutEffect(() => {
     placeFloating(true);
     // 첫 마운트에 이미 열린 요청도 실제 버튼이 붙은 뒤부터 전환한다.
-    const anchor = flyoutId && chipRefs.current.get(flyoutId)?.querySelector("button");
-    if (!anchor || !flyoutId) setFlyChip(null);
-    else if (flyChip?.anchor !== anchor || flyChip.id !== flyoutId) setFlyChip({ id: flyoutId, anchor });
-  }, [placeFloating, ordered, extras, flyChip, flyoutId, showOverlay]);
+    const anchor = anchorFlyoutId && chipRefs.current.get(anchorFlyoutId)?.querySelector("button");
+    if (!anchor || !anchorFlyoutId) setFlyChip(null);
+    else if (flyChip?.anchor !== anchor || flyChip.id !== anchorFlyoutId) setFlyChip({ id: anchorFlyoutId, anchor });
+  }, [placeFloating, ordered, extras, flyChip, anchorFlyoutId, showOverlay]);
   // 창 높이 변화나 레일 내부 높이 변동에 맞춰 칩 줄의 넘침·페이드와 플라이아웃 위치를 다시 잰다.
   React.useLayoutEffect(() => {
     const stack = stackRef.current;
@@ -221,14 +268,33 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
             className="context-rail-stack"
             onScroll={() => placeFloating(false)}
             onKeyDown={(event) => {
-              if (event.key !== "Tab" || event.shiftKey || event.target !== present?.anchor || present.id !== flyoutId) return;
+              if (event.key !== "Tab" || event.shiftKey || event.target !== present?.anchor || present.id !== anchorFlyoutId) return;
               const next = surfaceRef.current?.querySelector<HTMLElement>("button:not(:disabled), [tabindex='0']");
               if (next) { event.preventDefault(); next.focus(); }
             }}
             {...(fade.top ? { "data-fade-top": "" } : {})}
             {...(fade.bottom ? { "data-fade-bottom": "" } : {})}
           >
-            {showSessions ? ordered.map((session) => (
+            {showSessions ? (isUnified ? (
+              <div
+                key={UNIFIED_CONTEXT_KEY}
+                className="context-rail-chip-slot"
+                ref={(node) => {
+                  if (node) chipRefs.current.set(UNIFIED_CONTEXT_KEY, node);
+                  else chipRefs.current.delete(UNIFIED_CONTEXT_KEY);
+                }}
+              >
+                <UnifiedContextChip
+                  sessions={ordered}
+                  peak={peak}
+                  open={isUnifiedFlyout}
+                  t={t}
+                  onToggle={() => setContextFlyout(isUnifiedFlyout ? null : UNIFIED_CONTEXT_KEY)}
+                  onHover={(hover) => { overId.current = hover ? UNIFIED_CONTEXT_KEY : overId.current === UNIFIED_CONTEXT_KEY ? null : overId.current; syncBubble(); }}
+                  onFocusChange={(focused) => { focusId.current = focused ? UNIFIED_CONTEXT_KEY : focusId.current === UNIFIED_CONTEXT_KEY ? null : focusId.current; syncBubble(); }}
+                />
+              </div>
+            ) : ordered.map((session) => (
               <div
                 key={session.id}
                 className="context-rail-chip-slot"
@@ -246,7 +312,7 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
                   onFocusChange={(focused) => { focusId.current = focused ? session.id : focusId.current === session.id ? null : focusId.current; syncBubble(); }}
                 />
               </div>
-            )) : null}
+            ))) : null}
             {settings != null ? (
               <>
                 {showSessions ? <hr className="context-rail-divider is-group" /> : null}
@@ -311,7 +377,14 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
               </>
             ) : null}
           </div>
-          {bubbleSession ? (
+          {bubbleUnified ? (
+            <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
+              <strong>{`${t("conversation.rail.title")} · ${t(ordered.length === 1 ? "conversation.pill.rosterCount_one" : "conversation.pill.rosterCount_other", { count: ordered.length })}`}</strong>
+              {peak.session && peak.measure
+                ? <span className="context-rail-bubble-usage">{t("conversation.rail.unifiedBubbleDetail", { name: peak.session.name, percent: String(percentOf(peak.measure)) })}</span>
+                : <span className="context-rail-bubble-plain">{t("conversation.rail.unmeasuredShort")}</span>}
+            </div>
+          ) : bubbleSession ? (
             <div className="context-rail-bubble" style={{ top: bubbleTop }} aria-hidden="true">
               <strong>{bubbleSession.name}</strong>
               {bubbleSession.measure
@@ -332,15 +405,17 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
           {present ? (
             <div
               ref={surfaceRef}
-              className={`context-rail-fly anchored-popover${openExtra ? " is-panel" : ""}`}
+              className={`context-rail-fly anchored-popover${openPanel ? " is-panel" : ""}`}
               style={flyBounds}
               data-context-rail-keep
             >
               <div className="anchored-popover-window">
                 <div key={present.id} className="anchored-popover-content">
-                  {"panelTitle" in present.value
-                    ? <RailPanel item={present.value} t={t} />
-                    : <ContextCard session={present.value} open forced state={state} t={t} />}
+                  {present.value.kind === "extra"
+                    ? <RailPanel item={present.value.item} t={t} />
+                    : present.value.kind === "unified"
+                      ? <UnifiedContextPanel sessions={present.value.sessions} peak={peak} initialSessionId={present.value.initialSessionId} state={state} t={t} />
+                      : <ContextCard session={present.value.session} open forced state={state} t={t} />}
                 </div>
               </div>
             </div>
@@ -412,6 +487,152 @@ function ContextExtraChip({ item, open, onToggle, onHover, onFocusChange }: {
       <span className="context-rail-extra-icon" aria-hidden="true">{item.icon}</span>
       <span className="context-rail-extra-val">{item.value}</span>
     </button>
+  );
+}
+
+function UnifiedContextChip({ sessions, peak, open, t, onToggle, onHover, onFocusChange }: {
+  readonly sessions: readonly ContextRailSession[];
+  readonly peak: { readonly session: ContextRailSession | null; readonly measure: ContextRailMeasure | null; readonly ratio: number };
+  readonly open: boolean;
+  readonly t: Translate;
+  readonly onToggle: () => void;
+  readonly onHover: (hover: boolean) => void;
+  readonly onFocusChange: (focused: boolean) => void;
+}) {
+  const count = sessions.length;
+  const measure = peak.measure;
+  const label = measure
+    ? t("conversation.rail.unifiedAria", { count: String(count), percent: String(percentOf(measure)) })
+    : t("conversation.rail.unifiedUnmeasuredAria", { count: String(count) });
+  return (
+    <button
+      type="button"
+      className={`context-rail-chip is-unified${measure?.stale ? " is-stale" : ""}${toneOf(measure)}`}
+      data-context-rail-keep
+      data-context-unified=""
+      aria-expanded={open}
+      aria-label={label}
+      onClick={onToggle}
+      onPointerEnter={() => onHover(true)}
+      onPointerLeave={() => onHover(false)}
+      onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) onFocusChange(true); }}
+      onBlur={() => onFocusChange(false)}
+    >
+      <span className="context-rail-unified-count" aria-hidden="true">{count}</span>
+      <span className="context-rail-ring">
+        <ContextRing ratio={peak.ratio} unmeasured={measure === null} />
+        <span className="context-rail-ring-face">
+          <span className={`context-rail-pct context-rail-unified-ring-pct${measure ? "" : " is-none"}`}>
+            {measure ? `${percentOf(measure)}%` : "—"}
+          </span>
+        </span>
+      </span>
+      <span className="context-rail-extra-val">{t("conversation.rail.shortTitle")}</span>
+    </button>
+  );
+}
+
+function UnifiedContextPanel({ sessions, peak, initialSessionId, state, t }: {
+  readonly sessions: readonly ContextRailSession[];
+  readonly peak: { readonly session: ContextRailSession | null; readonly measure: ContextRailMeasure | null; readonly ratio: number };
+  readonly initialSessionId: string | null;
+  readonly state: ContextRailState;
+  readonly t: Translate;
+}) {
+  const [expandedId, setExpandedId] = React.useState<string | null>(initialSessionId);
+  React.useEffect(() => {
+    if (initialSessionId !== null) setExpandedId(initialSessionId);
+  }, [initialSessionId]);
+  const close = () => setContextFlyout(null);
+  const subtitle = peak.measure
+    ? t("conversation.rail.unifiedSubtitle", { count: String(sessions.length), percent: String(percentOf(peak.measure)) })
+    : t("conversation.rail.unifiedSubtitleUnmeasured", { count: String(sessions.length) });
+  return (
+    <section className="context-rail-panel context-rail-unified-panel" aria-label={t("conversation.rail.title")}>
+      <header className="context-rail-panel-head">
+        <div className="context-rail-panel-title-group">
+          <strong className="context-rail-panel-title">{t("conversation.rail.title")}</strong>
+          <span className="context-rail-panel-sub">{subtitle}</span>
+        </div>
+        <div className="context-rail-panel-actions">
+          <button
+            type="button"
+            className="context-rail-panel-close"
+            aria-label={t("conversation.rail.closePanel")}
+            title={t("conversation.rail.closePanel")}
+            onClick={close}
+          >✕</button>
+        </div>
+      </header>
+      <div className="context-rail-panel-body is-flush">
+        <div className="context-rail-unified-list" role="list">
+          {sessions.map((session) => {
+            const measure = session.measure;
+            const expanded = expandedId === session.id;
+            const pct = measure ? percentOf(measure) : null;
+            const tone = toneOf(measure);
+            const barWidth = `${Math.max(0, Math.min(100, ratioOf(measure) * 100)).toFixed(1)}%`;
+            const detailId = `context-rail-unified-detail-${session.id}`;
+            return (
+              <div
+                key={session.id}
+                role="listitem"
+                className={`context-rail-unified-item${expanded ? " is-expanded" : ""}${session.focus ? " is-focus" : ""}${tone}`}
+              >
+                <button
+                  type="button"
+                  className="context-rail-unified-head"
+                  aria-expanded={expanded}
+                  aria-controls={detailId}
+                  onClick={() => setExpandedId((current) => (current === session.id ? null : session.id))}
+                >
+                  <span className="context-rail-unified-avatar" aria-hidden="true">{session.avatar}</span>
+                  <span className="context-rail-unified-meta">
+                    <span className="context-rail-unified-name">{session.name}</span>
+                    <span className="context-rail-unified-tokens">
+                      {measure ? summaryOf(measure) : t("conversation.rail.unmeasuredShort")}
+                    </span>
+                    <span className="context-rail-unified-bar" aria-hidden="true">
+                      <i className={`context-rail-unified-bar-fill${tone}`} style={{ width: barWidth }} />
+                    </span>
+                  </span>
+                  <span className={`context-rail-unified-pct${measure ? "" : " is-none"}${tone}`}>
+                    {pct !== null ? `${pct}%` : "—"}
+                  </span>
+                  <ChevronGlyph direction={expanded ? "down" : "right"} className="context-rail-chev" />
+                </button>
+                {expanded ? (
+                  <div id={detailId} className="context-rail-unified-detail">
+                    {session.actions && session.actions.length > 0 ? (
+                      <div className="context-rail-unified-actions">
+                        {session.actions.map((action) => (
+                          <button
+                            key={action.id}
+                            type="button"
+                            className={`context-rail-unified-action${action.active ? " is-active" : ""}`}
+                            onClick={() => {
+                              close();
+                              action.onPress();
+                            }}
+                          >
+                            {action.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    <div className="context-rail-unified-card-body">
+                      {measure
+                        ? <ContextBody sessionId={session.id} measure={measure} footnote={session.footnote} state={state} t={t} />
+                        : <p className="context-rail-muted">{t("conversation.rail.unmeasured")}</p>}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
   );
 }
 

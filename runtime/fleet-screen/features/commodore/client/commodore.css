@@ -1776,14 +1776,14 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
    칸마다 글자 없이 칸에 맞춘 글리프 하나(귀퉁이 역할 표식·개수 배지)만 서고, 이름·모델·강도는 레일 왼쪽 말풍선(.commodore-rail-tip)과 접근 이름이 말한다.
    누르면 같은 팝오버가 레일 왼쪽으로 열린다(꼬리 없음). 폰은 입력창 위 줄의 가로 칩 그대로다. */
 .commodore-composer-chips.is-rail {
-  flex-direction: column; align-items: stretch; gap: 0; height: auto;
-  width: var(--context-rail-chip-width, 58px); box-sizing: border-box; overflow: hidden;
-  border: 1px solid var(--hairline); border-radius: 14px;
-  background: color-mix(in oklch, var(--surface-capsule) 86%, transparent); backdrop-filter: blur(10px);
+  flex-direction: column; align-items: stretch; gap: 2px; height: auto;
+  width: var(--context-rail-chip-width, 58px); box-sizing: border-box; overflow: visible;
+  border: 1px solid transparent; border-radius: 14px;
+  background: transparent; backdrop-filter: none;
 }
 .commodore-composer-chips.is-rail .commodore-composer-chip {
-  justify-content: center; width: 100%; height: 44px; padding: 0; border-radius: 0;
-  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+  justify-content: center; width: 100%; height: 44px; padding: 0; border-radius: 14px;
+  transition: background var(--duration-fast) var(--ease-glide), border-color var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide), box-shadow var(--duration-fast) var(--ease-glide);
 }
 .commodore-composer-chips.is-rail .commodore-composer-chip:hover:not(:disabled) { background: var(--wash-hover); color: var(--text-primary); }
 .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] { background: var(--wash-selected); color: var(--text-primary); }
@@ -1794,9 +1794,9 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-chips.is-rail .commodore-composer-chip-mark.is-off > :first-child { opacity: 0.45; }
 .commodore-composer-chips.is-rail .commodore-composer-chip-count {
   position: absolute; top: -5px; right: -9px; min-width: 14px; height: 14px; padding: 0 3px;
-  background: var(--surface-panel-raised); box-shadow: 0 0 0 1.5px var(--surface-capsule); font-size: var(--t-2xs); line-height: 14px;
+  background: var(--surface-panel-raised); box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss)); font-size: var(--t-2xs); line-height: 14px;
 }
-.commodore-composer-chips-div { flex: none; width: 34px; height: 0; margin: 0 auto; border: 0; border-top: 1px solid var(--hairline-strong); }
+.commodore-composer-chips-div { flex: none; width: 24px; height: 0; margin: 0 auto; border: 0; border-top: 1px solid var(--surface-rule-soft); }
 /* 레일 칸의 이름표 — 레일 칩 말풍선(.context-rail-bubble)과 같은 모양이다. 팝업 층에 그려 레일 스크롤 상자에 잘리지 않는다. */
 .commodore-rail-tip {
   position: fixed; z-index: var(--z-overlay); display: grid; gap: 1px; max-width: 320px;

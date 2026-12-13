@@ -23,7 +23,7 @@ export interface ConversationSurfaceContext {
 export type ConversationPanelLayout = "read" | "fill";
 
 
-/** 대화 상단 아바타 헤더에 대표 아바타 옆으로 나란히 서는 구성원 항목. */
+/** 대화 상단 아바타 헤더의 명단 팝오버 항목. */
 export interface ConversationHeaderMember {
   readonly id: string;
   readonly name: string;
@@ -36,11 +36,27 @@ export interface ConversationHeaderMember {
   readonly onPress?: () => void;
 }
 
+/** 대화 상단 알칩의 명단 팝오버 구성(인원 수·제목·지휘관 항목). */
+export interface ConversationHeaderRosterConfig {
+  /** 알칩과 팝오버 제목에 표시할 총 참여 인원 수. */
+  readonly count: number;
+  readonly subtitle?: string;
+  /** 지휘관 등 리드까지 명단 맨 앞에 표시할 때(원장 복귀 등). */
+  readonly leadEntry?: ConversationHeaderMember;
+  /**
+   * 알칩에서 명단 팝오버를 여는 방식:
+   * - `chip`: 제목은 비활성 텍스트로 두고 오른쪽 `N명 ▾` 칩 버튼이 명단을 연다(지휘관 목표).
+   * - `pill`: 알칩 본체(`방 이름 · N명 ▾`) 전체가 명단 팝오버 트리거로 동작한다(태스크포스).
+   */
+  readonly triggerMode?: "chip" | "pill";
+}
+
 /** 모바일 초상 헤더 어휘를 공유하는 데스크톱 아바타 헤더 구성(독립 아바타 + 아래 둥근 이름 알약). */
 export interface ConversationAvatarHeaderConfig {
   /** 이 세션의 컨텍스트는 우측 칩 대신 대표 아바타와 이름표에서 연다. */
   readonly context?: import("./context-rail.js").ContextRailSession | undefined;
-  readonly lead: {
+  /** 대표 아바타(사령관·지휘관). 태스크포스처럼 대등 사령관 스택을 쓰는 표면은 생략하고 `stage`를 넘긴다. */
+  readonly lead?: {
     readonly key: string;
     readonly role: MongleRole;
     readonly label: string;
@@ -50,7 +66,11 @@ export interface ConversationAvatarHeaderConfig {
     readonly tooltip?: string;
     readonly ariaLabel?: string;
   };
+  /** 좌측 사이드바 복수 아바타 컴포넌트(예: `TaskforceStack`)를 80×80 상단 무대에 그대로 올린다. */
+  readonly stage?: ReactNode;
   readonly members?: readonly ConversationHeaderMember[];
+  /** 명단 팝오버 설정 — 구성원이 있는 지휘관 목표나 태스크포스에서 전원 명단을 연다. */
+  readonly roster?: ConversationHeaderRosterConfig;
 }
 
 export interface ConversationSurfaceDescriptor {

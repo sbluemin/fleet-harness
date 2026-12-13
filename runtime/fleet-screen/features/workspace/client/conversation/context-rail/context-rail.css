@@ -132,7 +132,7 @@
 }
 
 .context-rail-chip-slot { position: relative; }
-.context-rail-divider { width: var(--context-rail-chip-width); flex: none; margin: 0; border: 0; border-top: 1px solid var(--hairline-strong); }
+.context-rail-divider { width: 24px; flex: none; margin: 0 auto; border: 0; border-top: 1px solid var(--surface-rule-soft); }
 
 .context-rail-card {
   --context-rail-ink: var(--ink-fog);
@@ -317,9 +317,9 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-arc-track { stroke: var(--ink-veil); }
 .context-rail-arc-fill { stroke: var(--context-rail-ink); transition: stroke-dasharray var(--duration-fast); }
 
-/* 칩 — 58×64, 지름 40 링 안에 26px 얼굴, 아래에 % 한 줄. 이름은 말풍선으로만 나온다.
-   비활성 hover는 절제된 중립 상승, 활성/열림은 주인 아바타 시그니처 테두리·틴트·잉크,
-   키보드 포커스는 외곽 중립 포커스 링(--rail-focus-ring)으로 세 채널을 분리한다. */
+/* 칩 — 58×64, 지름 40 링 안에 26px 얼굴(통합 버튼은 최고 % 수치), 아래에 %/라벨 한 줄. 이름은 말풍선으로만 나온다.
+   심리스 미니멀리즘: 비활성 기본은 테두리·채움을 비워 캔버스와 하나의 연속 표면으로 읽히게 두고(클릭 영역 무축소),
+   호버(--wash-hover) · 키보드 포커스(--focus-face + --rail-focus-ring) · 선택/열림(--rail-active-*) 4상태를 뚜렷하게 분리한다. */
 .context-rail-chip {
   --context-rail-ink: var(--text-primary);
   position: relative;
@@ -331,10 +331,10 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   align-content: center;
   gap: 1px;
   padding: 4px 0 3px;
-  border: 1px solid var(--hairline);
+  border: 1px solid transparent;
   border-radius: 14px;
-  background: color-mix(in oklab, var(--surface-capsule) 86%, transparent);
-  backdrop-filter: var(--context-rail-chip-backdrop);
+  background: transparent;
+  backdrop-filter: none;
   color: var(--text-primary);
   font: inherit;
   line-height: 1.2;
@@ -346,15 +346,56 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-chip.is-critical { --context-rail-ink: var(--coral); }
 .context-rail-chip.is-stale { opacity: 0.55; }
 .context-rail-chip:hover {
-  background: color-mix(in oklab, var(--surface-panel-raised) 92%, transparent);
-  border-color: var(--hairline-strong);
+  background: var(--wash-hover);
+  border-color: transparent;
 }
 .context-rail-chip:focus-visible {
-  box-shadow: var(--rail-focus-ring);
+  box-shadow: var(--focus-face), var(--rail-focus-ring);
   outline: none;
 }
 .context-rail-pct { font-family: var(--font-code); font-size: var(--t-xs); font-weight: var(--weight-medium); }
 .context-rail-pct.is-none { color: var(--text-tertiary); font-weight: var(--weight-regular); }
+
+/* 다인 대화(지휘관 목표·태스크포스) 단일 통합 컨텍스트 버튼 — 최고 사용량 원호 링 + 인원 배지 + 짧은 라벨. */
+.context-rail-chip.is-unified {
+  height: 64px;
+  gap: 2px;
+  padding: 4px 0 4px;
+  color: var(--text-secondary);
+}
+.context-rail-chip.is-unified:where(:not([aria-expanded="true"], [aria-pressed="true"], .is-open)):is(:hover, :focus-visible) {
+  color: var(--text-primary);
+}
+.context-rail-unified-ring-pct {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.context-rail-unified-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--surface-panel-raised);
+  color: var(--text-primary);
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.context-rail-chip.is-unified[aria-expanded="true"] .context-rail-unified-count {
+  border-color: var(--rail-active-border);
+}
 
 .context-rail-ring { position: relative; width: 40px; height: 40px; }
 .context-rail-ring-arc { position: absolute; inset: 0; transform: rotate(-90deg); }
@@ -458,27 +499,28 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
 .context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-pct.is-none {
   color: var(--rail-active-ink);
 }
-/* 사령관 레일 설정 묶음 세로 칩 — 캡슐 내부의 열린 칸도 공용 아바타 시그니처와 독립 포커스 링으로 통일한다. */
-.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:first-child {
-  border-radius: 13px 13px 0 0;
-}
-.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:last-child {
-  border-radius: 0 0 13px 13px;
+/* 사령관 레일 설정 묶음 세로 칩 — 심리스 미니멀리즘으로 비활성 카드 테두리를 덜어내고, 각 칸이 동일한 4상태(기본/호버/포커스/선택)를 따른다. */
+.context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip {
+  border: 1px solid transparent;
+  border-radius: 14px;
 }
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--text-primary), inset 0 0 0 3.5px var(--surface-capsule);
+  box-shadow: var(--focus-face), var(--rail-focus-ring);
+  color: var(--text-primary);
   outline: none;
 }
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"],
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:hover:not(:disabled) {
-  background: var(--rail-active-bg-solid);
+  background: var(--rail-active-bg);
+  border-color: var(--rail-active-border);
   color: var(--rail-active-ink);
-  box-shadow: inset 0 0 0 1px var(--rail-active-border);
+  box-shadow: none;
 }
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"]:focus-visible {
-  background: var(--rail-active-bg-solid);
+  background: var(--rail-active-bg);
+  border-color: var(--rail-active-border);
   color: var(--rail-active-ink);
-  box-shadow: inset 0 0 0 1px var(--rail-active-border), inset 0 0 0 2.5px var(--rail-active-bg-solid), inset 0 0 0 4px var(--text-primary);
+  box-shadow: var(--focus-face), var(--rail-focus-ring);
   outline: none;
 }
 .context-rail-overlay .commodore-composer-chips.is-rail .commodore-composer-chip[aria-expanded="true"] .commodore-composer-chip-count,
@@ -543,7 +585,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   height: 6px;
   border-radius: 50%;
   background: var(--aurora);
-  box-shadow: 0 0 0 1.5px var(--surface-capsule);
+  box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss));
   pointer-events: none;
 }
 .context-rail-chip:is([aria-expanded="true"], [aria-pressed="true"], .is-open) .context-rail-extra-dot {
@@ -554,8 +596,8 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
    에이전트가 쓰는 동안은 오른쪽 위 aurora 점(상태 채널)이 말한다 — 두 채널을 한 색으로 합치지 않는다. */
 .context-rail-chip.is-browser[aria-disabled="true"] { cursor: default; color: var(--text-tertiary); }
 .context-rail-chip.is-browser[aria-disabled="true"]:hover {
-  background: color-mix(in oklab, var(--surface-capsule) 86%, transparent);
-  border-color: var(--hairline);
+  background: transparent;
+  border-color: transparent;
 }
 .context-rail-browser-live {
   position: absolute;
@@ -565,7 +607,7 @@ svg.context-rail-chev { display: block; width: 10px; height: 10px; }
   height: 6px;
   border-radius: 50%;
   background: var(--aurora);
-  box-shadow: 0 0 0 2px var(--surface-glass), 0 0 6px var(--aurora);
+  box-shadow: 0 0 0 1.5px var(--conversation-surface, var(--canvas-abyss)), 0 0 6px var(--aurora);
   pointer-events: none;
 }
 .context-rail-chip.is-browser.is-open .context-rail-browser-live {
@@ -661,6 +703,161 @@ html[data-window-drag="true"] .context-rail-fly {
 .context-rail-panel-foot {
   flex: none;
   border-top: 1px solid var(--popover-divider);
+}
+
+/* 다인 통합 컨텍스트 플라이아웃 — 참여자 전원 요약 목록과 펼침 상세(ContextBody + 개별 조작). */
+.context-rail-unified-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.context-rail-unified-item {
+  border-radius: var(--radius-md);
+  transition: background var(--duration-fast) var(--ease-glide);
+}
+.context-rail-unified-item.is-expanded {
+  background: var(--wash-selected);
+}
+.context-rail-unified-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide);
+}
+.context-rail-unified-head:hover {
+  background: var(--wash-hover);
+}
+.context-rail-unified-head:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+.context-rail-unified-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+}
+.context-rail-unified-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.context-rail-unified-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-rail-unified-item.is-focus .context-rail-unified-name {
+  font-weight: var(--weight-bold);
+}
+.context-rail-unified-tokens {
+  font-family: var(--font-code);
+  font-size: var(--t-2xs);
+  color: var(--text-tertiary);
+}
+.context-rail-unified-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-veil);
+  overflow: hidden;
+}
+:root[data-theme="light"] .context-rail-unified-bar {
+  background: var(--ink-mid);
+}
+.context-rail-unified-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
+  transition: width var(--duration-fast);
+}
+.context-rail-unified-bar-fill.is-warn {
+  background: var(--warn);
+}
+.context-rail-unified-bar-fill.is-critical {
+  background: var(--coral);
+}
+.context-rail-unified-pct {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--font-code);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+.context-rail-unified-pct.is-warn {
+  color: var(--warn-ink);
+}
+.context-rail-unified-pct.is-critical {
+  color: var(--coral-ink);
+}
+.context-rail-unified-pct.is-none {
+  color: var(--text-tertiary);
+  font-weight: var(--weight-regular);
+}
+.context-rail-unified-detail {
+  padding: 6px 10px 10px;
+  border-top: 1px solid var(--popover-divider);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.context-rail-unified-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.context-rail-unified-action {
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xs);
+  background: var(--surface-capsule);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background var(--duration-fast), border-color var(--duration-fast);
+}
+.context-rail-unified-action:hover {
+  background: var(--wash-hover);
+  border-color: var(--hairline-strong);
+}
+.context-rail-unified-action:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+.context-rail-unified-action.is-active {
+  background: var(--wash-selected);
+  border-color: var(--hairline-strong);
+}
+.context-rail-unified-card-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--space-2);
+  font-size: var(--t-xs);
 }
 
 .context-rail-hchip {
