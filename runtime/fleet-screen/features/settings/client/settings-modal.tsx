@@ -87,7 +87,7 @@ export function SettingsModalHost({ visible, mobile }: {
 }
 
 const SEARCH_HIT_DURATION_MS = 2300;
-const REVEAL_MAX_ATTEMPTS = 8;
+const REVEAL_OBSERVER_TIMEOUT_MS = 4000;
 
 function highlightQueryMatch(text: string, query: string): ReactNode {
   const needle = query.trim();
@@ -114,7 +114,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const saving = serverSettings.savingFields;
   const [query, setQuery] = useState("");
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
-  const [headerAction, setHeaderAction] = useState<ReactNode>(null);
+  const [headerAction, setHeaderAction] = useState<{ readonly sectionId: SettingsSectionId; readonly node: ReactNode } | null>(null);
   const [revealRequest, setRevealRequest] = useState<SettingsRevealRequest | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
@@ -204,10 +204,19 @@ function SettingsModal({ section }: { readonly section: string | null }) {
   const themeReady = displaySettings.state !== null;
   const themeSaving = displaySettings.savingFields.has("theme");
 
-  // 섹션 전환 시 이전 섹션의 헤더 액션을 비운다.
-  useLayoutEffect(() => {
-    setHeaderAction(null);
-  }, [activeId]);
+  // 섹션별 헤더 액션을 활성 섹션 ID와 묶어 보관한다 — 자식 useLayoutEffect가 부모보다 먼저 실행돼도
+  // 새로 등록된 액션(예: 단축키 '모두 기본값으로')이 부모 effect에 지워지지 않고, 이전 섹션의 정리 호출도
+  // 새 섹션의 액션을 덮어쓰지 못한다.
+  const registerHeaderAction = useCallback(
+    (node: ReactNode) => {
+      setHeaderAction((previous) => {
+        if (node === null) return previous?.sectionId === activeId ? null : previous;
+        return { sectionId: activeId, node };
+      });
+    },
+    [activeId],
+  );
+  const visibleHeaderAction = headerAction?.sectionId === activeId ? headerAction.node : null;
 
   const select = useCallback((next: SettingsSectionId) => {
     suppressSettingsHelpHover();
@@ -234,58 +243,96 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     }
   }, [activeId]);
 
-  // 검색 점프 요청이 현재 활성 섹션에 도착하면 접힘 전개·레이아웃 정착 후 대상 항목이 가시 영역에 안착하도록 스크롤·강조·포커스한다.
+  // 검색 점프 요청이 현재 활성 섹션에 도착하면 React.lazy/Suspense 마운트·접힘 전개 완료까지
+  // MutationObserver로 기다린 뒤 대상 항목이 가시 영역에 안착하도록 스크롤·강조·포커스한다.
   useEffect(() => {
     if (!revealRequest || revealRequest.sectionId !== activeId) return;
     if (handledRevealSeqRef.current === revealRequest.seq) return;
-    let cancelled = false;
-    let rafId = 0;
-    let attempt = 0;
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) return;
 
-    const tryLocate = () => {
-      if (cancelled) return;
-      const scrollEl = scrollRef.current;
-      if (!scrollEl) return;
-      const target = resolveSettingsItemElement(scrollEl, revealRequest);
-      if (!target) {
-        attempt += 1;
-        if (attempt < REVEAL_MAX_ATTEMPTS) {
-          rafId = requestAnimationFrame(tryLocate);
-        }
-        return;
+    let cancelled = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    let observer: MutationObserver | null = null;
+    let timeoutId: number | null = null;
+
+    const cleanupPending = () => {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
       }
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+
+    const applyHighlightAndFocus = (target: HTMLElement) => {
       handledRevealSeqRef.current = revealRequest.seq;
-      // 접힘(<details> 등)이 방금 열렸을 수 있으므로 한 프레임 뒤 최종 좌표를 계산한다.
-      rafId = requestAnimationFrame(() => {
+      cleanupPending();
+      // 접힘(<details>·자동 정리 패널 등)이 useSettingsRevealKey로 방금 열렸을 수 있으므로
+      // 레이아웃이 완전히 정착한 뒤(이중 rAF) 최종 스크롤 좌표·강조 펄스·포커스를 적용한다.
+      raf1 = requestAnimationFrame(() => {
         if (cancelled) return;
-        const scroller = target.closest<HTMLElement>(".archive-sheet-body") ?? scrollEl;
-        const cRect = scroller.getBoundingClientRect();
-        const tRect = target.getBoundingClientRect();
-        if (cRect.height > 0) {
-          const desiredTop = scroller.scrollTop + (tRect.top - cRect.top) - Math.max(24, (cRect.height - tRect.height) * 0.34);
-          const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-          scroller.scrollTop = Math.max(0, Math.min(desiredTop, maxTop));
-        }
-        if (hitTimerRef.current !== null) {
-          window.clearTimeout(hitTimerRef.current);
-          hitTimerRef.current = null;
-        }
-        target.classList.remove("is-settings-search-hit");
-        void target.offsetWidth;
-        target.classList.add("is-settings-search-hit");
-        hitTimerRef.current = window.setTimeout(() => {
+        raf2 = requestAnimationFrame(() => {
+          if (cancelled || !target.isConnected) return;
+          const scroller = target.closest<HTMLElement>(".archive-sheet-body") ?? scrollEl;
+          const cRect = scroller.getBoundingClientRect();
+          const tRect = target.getBoundingClientRect();
+          if (cRect.height > 0) {
+            const desiredTop = scroller.scrollTop + (tRect.top - cRect.top) - Math.max(24, (cRect.height - tRect.height) * 0.34);
+            const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+            scroller.scrollTop = Math.max(0, Math.min(desiredTop, maxTop));
+          }
+          if (hitTimerRef.current !== null) {
+            window.clearTimeout(hitTimerRef.current);
+            hitTimerRef.current = null;
+          }
           target.classList.remove("is-settings-search-hit");
-          hitTimerRef.current = null;
-        }, SEARCH_HIT_DURATION_MS);
-        if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
-        target.focus({ preventScroll: true });
+          delete target.dataset.settingsSearchHit;
+          void target.offsetWidth;
+          target.classList.add("is-settings-search-hit");
+          target.dataset.settingsSearchHit = "true";
+          hitTimerRef.current = window.setTimeout(() => {
+            target.classList.remove("is-settings-search-hit");
+            delete target.dataset.settingsSearchHit;
+            hitTimerRef.current = null;
+          }, SEARCH_HIT_DURATION_MS);
+          if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+          target.focus({ preventScroll: true });
+        });
       });
     };
 
-    rafId = requestAnimationFrame(tryLocate);
+    const tryLocate = (): boolean => {
+      if (cancelled) return true;
+      const target = resolveSettingsItemElement(scrollEl, revealRequest);
+      if (!target) return false;
+      applyHighlightAndFocus(target);
+      return true;
+    };
+
+    if (!tryLocate()) {
+      if (typeof MutationObserver !== "undefined") {
+        observer = new MutationObserver(() => {
+          tryLocate();
+        });
+        observer.observe(scrollEl, { childList: true, subtree: true, attributes: true });
+      }
+      timeoutId = window.setTimeout(() => {
+        if (!cancelled) {
+          tryLocate();
+          cleanupPending();
+        }
+      }, REVEAL_OBSERVER_TIMEOUT_MS);
+    }
+
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      cleanupPending();
     };
   }, [activeId, revealRequest]);
 
@@ -464,7 +511,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
                 </h2>
               </div>
               <div className="settings-modal-head-right">
-                {headerAction ? <div className="settings-modal-head-action">{headerAction}</div> : null}
+                {visibleHeaderAction ? <div className="settings-modal-head-action">{visibleHeaderAction}</div> : null}
                 <div className="settings-modal-head-utils">
                   <div className="settings-modal-theme-switch" role="group" aria-label={t("settings.theme.aria")}>
                     <button
@@ -514,7 +561,7 @@ function SettingsModal({ section }: { readonly section: string | null }) {
               {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
               <div className="settings-pane settings-modal-sections">
                 <SettingsSectionEscape.Provider value={sectionEscape}>
-                  <SettingsModalHeaderAction.Provider value={setHeaderAction}>
+                  <SettingsModalHeaderAction.Provider value={registerHeaderAction}>
                     <SettingsRevealContext.Provider value={revealRequest}>
                       {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
                     </SettingsRevealContext.Provider>

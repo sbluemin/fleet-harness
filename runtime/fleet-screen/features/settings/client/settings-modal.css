@@ -816,14 +816,16 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   background: var(--settings-modal-row-hover);
 }
 
-/* 실험 기능 — 금색 알약 칩을 조용한 인라인 라벨(`AI 확장 · 실험`)로 정리하고 안내문 좌측선을 맞춘다. */
+/* 실험 기능 — 금색 알약 칩(box-shadow 1px 테두리 포함)을 조용한 순수 인라인 라벨(`AI 확장 · 실험`)로 정리한다. */
 .settings-modal .settings-pane .experimental-badge {
   display: inline-flex;
   align-items: center;
+  margin: 0;
   padding: 0;
-  border: 0;
+  border: none;
   border-radius: 0;
-  background: none;
+  background: transparent;
+  box-shadow: none;
   color: var(--warn-ink);
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
@@ -902,7 +904,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 
 /* 검색 점프 하이라이트 펄스 */
-.settings-modal .is-settings-search-hit {
+.settings-modal :is(.is-settings-search-hit, [data-settings-search-hit="true"]) {
   border-radius: var(--radius-md);
   animation: settings-modal-search-hit 2.2s var(--ease-spring) forwards;
 }
