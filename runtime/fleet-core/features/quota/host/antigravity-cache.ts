@@ -2,6 +2,13 @@ import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
+import {
+  MAX_WINDOWS,
+  attachProviderQuotaRisk,
+  isQuotaScope,
+  sanitizeWindowPeriod,
+  withoutLapsedWindows,
+} from "@fleet-console/ai-gateway";
 import { createDurableJsonStore } from "@fleet-console/infra";
 import {
   ANTIGRAVITY_POLL_INTERVAL_MS,
@@ -14,7 +21,7 @@ import {
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "antigravity-quota-cache.json";
 /** Gateway `MAX_WINDOWS`(8)와 맞춘 공통 버킷 상한. 초과 응답은 자르지 않고 오류로 거절한다. */
-export const ANTIGRAVITY_MAX_WINDOWS = 8;
+export const ANTIGRAVITY_MAX_WINDOWS = MAX_WINDOWS;
 
 /**
  * CLI 조회기(`antigravity-usage.ts`)와 캐시 호스트가 공유하는 고정 오류 코드 화이트리스트.
@@ -97,7 +104,6 @@ const NON_OK_STATUSES: readonly Exclude<ProviderStatus, "ok">[] = [
   "error",
 ];
 const ALLOWED_ERROR_CODES: ReadonlySet<string> = new Set(ANTIGRAVITY_ERROR_CODES);
-const SCOPE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const SCOPE_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const LABEL_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N} ._/+()-]{0,47}$/u;
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
@@ -130,14 +136,6 @@ function safeTime(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-function isQuotaScope(value: unknown): value is QuotaScope {
-  if (typeof value !== "string") return false;
-  if (value === "auto") return true;
-  if (value.startsWith("model:")) return SCOPE_SLUG_PATTERN.test(value.slice("model:".length));
-  if (value.startsWith("pool:")) return SCOPE_SLUG_PATTERN.test(value.slice("pool:".length));
-  return false;
-}
-
 function sanitizeLabel(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
@@ -156,8 +154,9 @@ export function sanitizeAntigravityErrorCode(value: unknown): AntigravityErrorCo
 }
 
 /**
- * CLI가 생산하는 쿼터 창 필드(`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`)만 엄격하게 검증한다.
+ * CLI가 생산하는 쿼터 창 필드(`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`, `period?`)만 엄격하게 검증한다.
  * `usedPercent`가 없으면 사용률을 모르는 창으로 그대로 두고, 있으면 [0, 100] 유한수여야 한다.
+ * 파생 판정(`risk`)은 영속화하지 않으며 읽기 시점에 `fetchedAt` 기준으로 다시 계산한다.
  */
 function sanitizeWindow(value: unknown): QuotaWindow | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
@@ -183,12 +182,18 @@ function sanitizeWindow(value: unknown): QuotaWindow | undefined {
     resetsAt = safeTime(record.resetsAt);
     if (resetsAt === undefined) return undefined;
   }
+  let period: QuotaWindow["period"];
+  if (record.period !== undefined) {
+    period = sanitizeWindowPeriod(record.period);
+    if (period === undefined) return undefined;
+  }
   return {
     id: record.id as WindowId,
     ...(usedPercent !== undefined ? { usedPercent } : {}),
     ...(scope !== undefined ? { scope } : {}),
     ...(label !== undefined ? { label } : {}),
     ...(resetsAt !== undefined ? { resetsAt } : {}),
+    ...(period !== undefined ? { period } : {}),
   };
 }
 
@@ -287,14 +292,32 @@ export function createAntigravityQuotaCacheStore(deps: { readonly dataDir: strin
   };
 }
 
-function failureDto(
+function staleOrError(
   lastSuccess: AntigravityLastGood | null,
-  status: Exclude<ProviderStatus, "ok">,
+  at: number,
   message?: AntigravityErrorCode,
 ): ProviderDto {
-  return lastSuccess !== null
-    ? { ...lastSuccess, status, ...(message !== undefined ? { message } : {}) }
-    : { status, ...(message !== undefined ? { message } : {}) };
+  const failure: ProviderDto = { status: "error", ...(message !== undefined ? { message } : {}) };
+  if (lastSuccess === null) return failure;
+  return withoutLapsedWindows({ ...lastSuccess, status: "stale", ...(message !== undefined ? { message } : {}) }, at)
+    ?? failure;
+}
+
+function presentRead(value: ProviderDto, at: number): ProviderDto {
+  if (value.status === "stale") {
+    const kept = withoutLapsedWindows(value, at);
+    if (kept === null) {
+      return { status: "error", ...(value.message !== undefined ? { message: value.message } : {}) };
+    }
+    return attachProviderQuotaRisk(kept, at);
+  }
+  if (value.status === "ok") {
+    if (!value.windows || value.windows.length === 0) return value;
+    const kept = withoutLapsedWindows(value, at);
+    if (kept === null) return INITIAL_ANTIGRAVITY_QUOTA;
+    return attachProviderQuotaRisk(kept, at);
+  }
+  return value;
 }
 
 function isAbortError(error: unknown): boolean {
@@ -302,16 +325,19 @@ function isAbortError(error: unknown): boolean {
     || (error instanceof Error && error.name === "AbortError");
 }
 
-function sanitizeNonOkResult(raw: unknown, lastSuccess: AntigravityLastGood | null): ProviderDto {
+function parseNonOkResult(raw: unknown): {
+  readonly status: Exclude<ProviderStatus, "ok">;
+  readonly message?: AntigravityErrorCode;
+} {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return failureDto(lastSuccess, "error", "antigravity_invalid_response");
+    return { status: "error", message: "antigravity_invalid_response" };
   }
   const record = raw as Record<string, unknown>;
   const status = NON_OK_STATUSES.includes(record.status as Exclude<ProviderStatus, "ok">)
     ? record.status as Exclude<ProviderStatus, "ok">
     : "error";
   const message = sanitizeAntigravityErrorCode(record.message);
-  return failureDto(lastSuccess, status, message);
+  return { status, ...(message !== undefined ? { message } : {}) };
 }
 
 export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): AntigravityQuotaCache {
@@ -368,9 +394,19 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
     return next;
   };
 
+  const clearPersisted = (): Promise<void> => {
+    const store = deps.store;
+    if (!store?.clear) return Promise.resolve();
+    const next = writeChain.then(async () => {
+      await store.clear?.(scopeKey);
+    }).catch(() => undefined);
+    writeChain = next;
+    return next;
+  };
+
   const refresh = (): Promise<ProviderDto> => {
     if (inFlight !== null) return inFlight;
-    if (lifetime.signal.aborted) return Promise.resolve(current);
+    if (lifetime.signal.aborted) return Promise.resolve(presentRead(current, now()));
     // 수동 새로고침이 먼저 돌면 그 끝에서 다음 자동 조회를 다시 잡으므로, 그사이 예약은 필요 없다.
     if (pollTimer !== undefined) {
       clearTimeout(pollTimer);
@@ -380,26 +416,37 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
     const task = (async (): Promise<ProviderDto> => {
       try {
         const raw: unknown = await deps.readUsage(signal);
-        if (signal.aborted) return current;
+        if (signal.aborted) return presentRead(current, now());
+        const at = now();
         if (typeof raw === "object" && raw !== null && !Array.isArray(raw) && (raw as Record<string, unknown>).status === "ok") {
-          const success = sanitizeLastGood(raw, now());
+          const success = sanitizeLastGood(raw, at);
           if (success) {
             lastSuccess = success;
             current = success;
             observedHere = true;
             await persistLastGood(success);
-            return current;
+            return presentRead(current, now());
           }
-          current = failureDto(lastSuccess, "error", "antigravity_invalid_response");
-          return current;
+          current = staleOrError(lastSuccess, at, "antigravity_invalid_response");
+          return presentRead(current, at);
         }
-        current = sanitizeNonOkResult(raw, lastSuccess);
+        const nonOk = parseNonOkResult(raw);
+        if (nonOk.status === "error" || nonOk.status === "stale") {
+          current = staleOrError(lastSuccess, at, nonOk.message);
+          return presentRead(current, at);
+        }
+        // 확정된 로그아웃·만료·미연결·구독 없음: 이전 계정의 마지막 성공값과 영속 캐시를 지운다.
+        lastSuccess = null;
+        observedHere = false;
+        current = nonOk;
+        await clearPersisted();
         return current;
       } catch (error: unknown) {
-        if (signal.aborted) return current;
+        if (signal.aborted) return presentRead(current, now());
+        const at = now();
         const code: AntigravityErrorCode = isAbortError(error) ? "antigravity_timeout" : "antigravity_refresh_failed";
-        current = failureDto(lastSuccess, "error", code);
-        return current;
+        current = staleOrError(lastSuccess, at, code);
+        return presentRead(current, at);
       }
     })().finally(() => {
       if (inFlight === task) {
@@ -413,11 +460,19 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
 
   return {
     read(): ProviderDto {
-      return current;
+      return presentRead(current, now());
     },
     readForRouting(): ProviderDto {
+      const at = now();
       const { status, fetchedAt, windows } = current;
-      if (status === "ok" && observedHere) return current;
+      if (status === "ok" && observedHere) {
+        const live = withoutLapsedWindows(current, at);
+        if (live !== null) return live;
+        if (fetchedAt !== undefined && windows) {
+          return { status: "stale", fetchedAt, windows: windows.map(({ id, scope }) => ({ id, ...(scope ? { scope } : {}) })) };
+        }
+        return { status: "error" };
+      }
       if ((status === "ok" || status === "stale" || status === "error") && fetchedAt !== undefined && windows) {
         // 복원·조회 실패 시에는 어느 풀의 관측이 얼마나 오래됐는지만 남긴다.
         return { status: "stale", fetchedAt, windows: windows.map(({ id, scope }) => ({ id, ...(scope ? { scope } : {}) })) };

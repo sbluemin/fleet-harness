@@ -7,12 +7,22 @@ import {
   withAgyAutoUpdateDisabled,
   type AgyExecutable,
 } from "@fleet-console/agent-runtime/antigravity";
-import { GATEWAY_MODELS } from "@fleet-console/ai-gateway";
+import {
+  GATEWAY_MODELS,
+  HOUR_MS,
+  WEEK_MS,
+  object as asRecord,
+  poolQuotaScope,
+  safeTimestamp,
+  windowPeriod,
+} from "@fleet-console/ai-gateway";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import type {
   ProviderDto,
   QuotaScope,
   QuotaWindow,
+  QuotaWindowPeriod,
+  WindowDurationBasis,
   WindowId,
 } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 
@@ -27,8 +37,8 @@ const MAX_OUTPUT_BYTES = 512 * 1024;
 const KILL_GRACE_MS = 500;
 const LABEL_MAX_LENGTH = 40;
 const SAFE_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 .+-]{0,39}$/;
-const SCOPE_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const WSL_UNC_PATTERN = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\/]+)/i;
+const DURATION_MS_PATTERN = /\b(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)\b/;
 
 export interface AntigravityCommandRunRequest {
   readonly command: string;
@@ -217,7 +227,7 @@ export function parseAntigravityUsageOutput(
     if (!isAcceptablePayloadStatus(payload.status)) {
       return { kind: "result", dto: errorResult("antigravity_refresh_failed") };
     }
-    const windows = extractQuotaWindows(payload);
+    const windows = extractQuotaWindows(payload, fetchedAt);
     if (!windows) {
       return { kind: "result", dto: errorResult("antigravity_invalid_response") };
     }
@@ -512,12 +522,6 @@ function positiveTimeout(value: number | undefined, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 function parseSingleJsonObject(stdout: string): Record<string, unknown> | null {
   const trimmed = stdout.trim();
   if (!trimmed) return null;
@@ -619,7 +623,7 @@ function isTimeoutText(text: string): boolean {
 
 // ── `command.data.groups[].buckets[]` → `QuotaWindow[]` ───────────────────────
 
-function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWindow[] | null {
+function extractQuotaWindows(payload: Record<string, unknown>, fetchedAt: number): readonly QuotaWindow[] | null {
   const command = asRecord(payload.command);
   if (normalizedCommandName(command) !== "usage") return null;
   const data = asRecord(command?.data);
@@ -655,25 +659,28 @@ function extractQuotaWindows(payload: Record<string, unknown>): readonly QuotaWi
       const resetsAt = safeTimestamp(bucket.reset_time);
       if (hasResetTime && resetsAt === undefined) return null;
 
-      const bucketName = sanitizeLabelText(bucket.name);
+      const rawBucketName = sanitizeLabelText(bucket.name);
+      const bucketName = normalizeBucketLabelName(rawBucketName);
       const bucketId = typeof bucket.id === "string" ? bucket.id.trim() : "";
       const windowRaw = typeof bucket.window === "string" ? bucket.window.trim() : "";
-      const id = inferWindowId(windowRaw, bucketName ?? "", bucketId);
+      const id = inferWindowId(windowRaw, rawBucketName ?? "", bucketId);
+      const period = inferWindowPeriod(windowRaw, rawBucketName ?? "", bucketId, resetsAt, fetchedAt);
       const label = buildWindowLabel(groupName, bucketName, id, multiGroup);
       const explicitModel = bucket.model_id ?? bucket.modelId ?? bucket.model;
-      const cadence = bucketName ? classifyCadence(bucketName) : classifyCadence(bucketId);
+      const cadence = rawBucketName ? classifyCadence(rawBucketName) : classifyCadence(bucketId);
       const scope = explicitModel !== undefined
         ? catalogModelScope(explicitModel) ?? "model:unknown"
         : catalogModelScope(bucketId) ?? catalogModelScope(bucket.name)
-          ?? (cadence || bucketName === groupName || !bucketName && !bucketId ? groupScope : "model:unknown");
+          ?? (cadence || rawBucketName === groupName || !rawBucketName && !bucketId ? groupScope : "model:unknown");
 
-      // Emit strictly the cache-preserved QuotaWindow fields (`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`).
+      // Emit strictly the cache-preserved QuotaWindow fields (`id`, `usedPercent?`, `scope?`, `label?`, `resetsAt?`, `period?`).
       windows.push({
         id,
         ...(usedPercent !== undefined ? { usedPercent } : {}),
         ...(scope ? { scope } : {}),
         ...(label ? { label } : {}),
         ...(resetsAt !== undefined ? { resetsAt } : {}),
+        ...(period ? { period } : {}),
       });
     }
   }
@@ -691,31 +698,91 @@ function inferWindowId(windowRaw: string, bucketName: string, bucketId: string):
   return bucketName || bucketId ? "model" : "cycle";
 }
 
-function classifyCadence(raw: string): WindowId | undefined {
+function parseNumericDurationMs(raw: string): number | undefined {
   const text = raw.trim().toLowerCase().replace(/[_-]+/g, " ");
   if (!text) return undefined;
-
   // Numeric duration strings (e.g. "5h", "5 hours", "7d", "7 days", "1 week", "24h", "30 days", "18000s").
-  const durationMatch = /\b(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks)\b/.exec(text);
-  if (durationMatch) {
-    const amount = Number(durationMatch[1]);
-    const unit = durationMatch[2]!;
-    if (Number.isFinite(amount) && amount > 0) {
-      const hours = unit.startsWith("s")
-        ? amount / 3600
-        : unit.startsWith("m")
-          ? amount / 60
-          : unit.startsWith("h")
-            ? amount
-            : unit.startsWith("d")
-              ? amount * 24
-              : amount * 24 * 7;
-      if (hours <= 20) return "session";
-      if (hours >= 5 * 24 && hours <= 10 * 24) return "weekly";
-      return "cycle";
+  const match = DURATION_MS_PATTERN.exec(text);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  const unit = match[2]!;
+  if (!Number.isFinite(amount) || amount <= 0) return undefined;
+  const ms = unit.startsWith("s")
+    ? amount * 1_000
+    : unit.startsWith("m")
+      ? amount * 60_000
+      : unit.startsWith("h")
+        ? amount * HOUR_MS
+        : unit.startsWith("d")
+          ? amount * 24 * HOUR_MS
+          : amount * WEEK_MS;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+function parseNamedDurationMs(raw: string): number | undefined {
+  const text = raw.trim().toLowerCase().replace(/[_-]+/g, " ");
+  if (!text) return undefined;
+  if (/\bfive\s+hour\b/.test(text)) return 5 * HOUR_MS;
+  if (/\b(?:weekly|seven\s+day|one\s+week)\b/.test(text)) return WEEK_MS;
+  if (/\b(?:daily|one\s+day)\b/.test(text)) return 24 * HOUR_MS;
+  return undefined;
+}
+
+/**
+ * Only attaches `period` when a verified exact duration exists and any present `resetsAt`
+ * is consistent with an active fixed window `(fetchedAt, fetchedAt + durationMs]`.
+ * Never invents a period for ambiguous keywords (`session`, `rolling`, `monthly`, `cycle`).
+ */
+function inferWindowPeriod(
+  windowRaw: string,
+  bucketName: string,
+  bucketId: string,
+  resetsAt: number | undefined,
+  fetchedAt: number,
+): QuotaWindowPeriod | undefined {
+  let durationMs: number | undefined;
+  let durationBasis: WindowDurationBasis | undefined;
+  if (windowRaw.length > 0) {
+    const numeric = parseNumericDurationMs(windowRaw);
+    if (numeric !== undefined) {
+      durationMs = numeric;
+      durationBasis = "upstream";
+    } else {
+      const named = parseNamedDurationMs(windowRaw);
+      if (named !== undefined) {
+        durationMs = named;
+        durationBasis = "catalog";
+      } else {
+        return undefined;
+      }
     }
+  } else {
+    const inferred = parseNumericDurationMs(bucketName)
+      ?? parseNamedDurationMs(bucketName)
+      ?? parseNumericDurationMs(bucketId)
+      ?? parseNamedDurationMs(bucketId);
+    if (inferred === undefined) return undefined;
+    durationMs = inferred;
+    durationBasis = "catalog";
   }
 
+  if (resetsAt !== undefined && (resetsAt <= fetchedAt || resetsAt - fetchedAt > durationMs)) {
+    return undefined;
+  }
+  return windowPeriod(durationMs, durationBasis, resetsAt);
+}
+
+function classifyCadence(raw: string): WindowId | undefined {
+  const durationMs = parseNumericDurationMs(raw);
+  if (durationMs !== undefined) {
+    const hours = durationMs / HOUR_MS;
+    if (hours <= 20) return "session";
+    if (hours >= 5 * 24 && hours <= 10 * 24) return "weekly";
+    return "cycle";
+  }
+
+  const text = raw.trim().toLowerCase().replace(/[_-]+/g, " ");
+  if (!text) return undefined;
   if (/\b(?:session|five\s+hour|hourly|short)\b/.test(text)) return "session";
   if (/\b(?:weekly|seven\s+day|one\s+week)\b/.test(text)) return "weekly";
   if (/\b(?:daily|one\s+day|monthly|cycle)\b/.test(text)) return "cycle";
@@ -729,17 +796,34 @@ const GENERIC_CADENCE_NAMES = new Set([
   "5-hour",
   "5 hour",
   "5 hours",
+  "five hour",
+  "five-hour",
   "weekly",
   "7d",
   "7-day",
   "7 day",
   "7 days",
+  "seven day",
+  "seven-day",
   "1 week",
+  "one week",
+  "one-week",
   "daily",
   "24h",
+  "one day",
+  "one-day",
   "cycle",
   "monthly",
 ]);
+
+function normalizeBucketLabelName(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const stripped = value
+    .replace(/\s+limit(?:\s+remaining)?$/i, "")
+    .replace(/\s+remaining$/i, "")
+    .trim();
+  return stripped.length > 0 ? stripped : value;
+}
 
 function buildWindowLabel(
   groupName: string | undefined,
@@ -767,9 +851,21 @@ function buildWindowLabel(
 }
 
 function finalizeSafeLabel(value: string): string | undefined {
-  const truncated = value.trim().slice(0, LABEL_MAX_LENGTH).replace(/[\s.-]+$/, "").trim();
-  if (!truncated || !SAFE_LABEL_PATTERN.test(truncated)) return undefined;
-  return truncated;
+  const trimmed = value.trim();
+  let bounded = trimmed;
+  if (bounded.length > LABEL_MAX_LENGTH) {
+    const slice = bounded.slice(0, LABEL_MAX_LENGTH);
+    const nextChar = bounded[LABEL_MAX_LENGTH];
+    if (nextChar !== undefined && !/[\s.-]/.test(nextChar)) {
+      const lastBreak = Math.max(slice.lastIndexOf(" "), slice.lastIndexOf("-"));
+      bounded = lastBreak > 0 ? slice.slice(0, lastBreak) : slice;
+    } else {
+      bounded = slice;
+    }
+  }
+  const cleaned = bounded.replace(/[\s.-]+$/, "").trim();
+  if (!cleaned || !SAFE_LABEL_PATTERN.test(cleaned)) return undefined;
+  return cleaned;
 }
 
 function usedPercentFromRemainingFraction(fraction: number): number {
@@ -809,41 +905,10 @@ function sanitizeLabelText(value: unknown): string | undefined {
   return normalized.length > 0 ? normalized : undefined;
 }
 
-function scopeSlug(raw: string): string | undefined {
-  const slug = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64)
-    .replace(/-+$/, "");
-  return SCOPE_SLUG_PATTERN.test(slug) ? slug : undefined;
-}
-
 function poolScope(raw: string): QuotaScope | undefined {
-  const slug = scopeSlug(raw);
-  if (!slug) return undefined;
+  const scope = poolQuotaScope(raw);
+  if (!scope) return undefined;
   // Proven Antigravity Gemini group spellings map to the catalog's `pool:gemini`;
   // ambiguous or unproven group names keep their own slug and remain unknown to routing.
-  return slug === "gemini-models" ? "pool:gemini" : `pool:${slug}`;
-}
-
-function safeTimestamp(value: unknown): number | undefined {
-  let result: number | undefined;
-  if (typeof value === "number" && Number.isFinite(value)) {
-    result = value < 1e12 ? value * 1_000 : value;
-  } else if (typeof value === "string") {
-    const trimmed = value.trim();
-    if (!trimmed) return undefined;
-    if (/^[1-9]\d{9,14}$/.test(trimmed)) {
-      const parsed = Number(trimmed);
-      if (Number.isFinite(parsed)) result = parsed < 1e12 ? parsed * 1_000 : parsed;
-    } else {
-      const parsed = Date.parse(trimmed);
-      if (Number.isFinite(parsed)) result = parsed;
-    }
-  }
-  if (result === undefined || !Number.isFinite(result) || result < 0) return undefined;
-  const rounded = Math.round(result);
-  return Number.isSafeInteger(rounded) ? rounded : undefined;
+  return scope === "pool:gemini-models" ? "pool:gemini" : scope;
 }

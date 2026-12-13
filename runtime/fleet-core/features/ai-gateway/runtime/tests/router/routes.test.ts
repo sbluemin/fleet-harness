@@ -996,6 +996,38 @@ describe("delegation assignment", () => {
     expect(buildGatewayCandidates({ delegationModels: [neon, carbon], quota: mixedCriticalSnap }, t0 + min).candidates.map((c) => [c.model, c.pressure])).toEqual([
       ["antigravity--gemini-4-carbon", "unknown"],
     ]);
+
+    // 5) period가 포함된 Antigravity 창은 Claude/Codex와 동일하게 observation: "fresh", sustainableHeadroom, pace 압박을 산출한다.
+    const FIVE_H = 5 * hour;
+    const withPeriodSnap = parseGatewayQuotaSnapshot({
+      providers: {
+        antigravity: {
+          status: "ok",
+          fetchedAt: t0,
+          windows: [
+            // 20% 경과(남은 4h / 5h) 시점에 26% 사용 → paceRatio = 1.3(elevated), headroom = 0.74 / 0.8 = 0.925
+            { id: "session", scope: "pool:gemini", usedPercent: 26, resetsAt: t0 + 4 * hour, period: { durationMs: FIVE_H, durationBasis: "upstream", startsAt: t0 - hour, startsAtBasis: "derived" } },
+          ],
+        },
+        codex: {
+          status: "ok",
+          fetchedAt: t0,
+          // 전 공급자 공통 [0, 100] 검증: 범위 밖 usedPercent는 버려진다.
+          windows: [{ id: "session", usedPercent: 150, resetsAt: t0 + hour }],
+        },
+      },
+    });
+    expect(withPeriodSnap?.codex?.windows).toBeUndefined();
+    expect(buildGatewayCandidates({ delegationModels: [carbon], quota: withPeriodSnap }, t0 + min).candidates).toMatchObject([
+      { model: "antigravity--gemini-4-carbon", pressure: "elevated" },
+    ]);
+    expect(buildGatewayLoadout({ delegationModels: [carbon], quota: withPeriodSnap }, t0 + min).quotaPools["antigravity:pool:gemini"]).toEqual({
+      observation: "fresh",
+      ageSeconds: 60,
+      remainingPercent: 74,
+      sustainableHeadroom: 0.925,
+      recovery: { inSeconds: 14_340, remainingPercent: 100 },
+    });
   });
 });
 

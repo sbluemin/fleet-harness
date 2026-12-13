@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { CredentialResolverDeps } from "../../src/transport/credentials.js";
 import { createQuotaService } from "../../src/quota/service.js";
-import { sanitizeProviderError } from "../../src/quota/windows.js";
+import { deriveQuotaWindowRisk } from "../../src/quota/pressure.js";
+import { sanitizeProviderError, sanitizeWindowPeriod } from "../../src/quota/windows.js";
 import { fetchClaudeUsage } from "../../src/upstream/anthropic/quota.js";
 
 function claudeCredentials(subscriptionType = "max", rateLimitTier?: string): CredentialResolverDeps {
@@ -104,5 +105,25 @@ describe("claude plan naming", () => {
       fetch: fetchImpl,
     });
     expect(result).toMatchObject({ status: "ok", plan: "Max 20x" });
+  });
+});
+
+describe("window period and reset boundary guards", () => {
+  it("omits pace and elapsed derivation at the exact reset boundary and rejects malformed periods", () => {
+    const durationMs = 5 * 3_600_000;
+    const resetsAt = 1_760_000_000_000;
+    const risk = deriveQuotaWindowRisk(
+      { usedPercent: 60, resetsAt, period: { durationMs, startsAt: resetsAt - durationMs } },
+      resetsAt,
+    );
+    expect(risk).toEqual({ cadence: "session", recoveryHalfLifeMs: durationMs / 2, pressure: "ok" });
+    expect(sanitizeWindowPeriod({ durationMs, durationBasis: "upstream", startsAt: resetsAt - durationMs, startsAtBasis: "derived" })).toEqual({
+      durationMs,
+      durationBasis: "upstream",
+      startsAt: resetsAt - durationMs,
+      startsAtBasis: "derived",
+    });
+    expect(sanitizeWindowPeriod({ durationMs, durationBasis: "guessed" })).toBeUndefined();
+    expect(sanitizeWindowPeriod({ durationMs, durationBasis: "upstream", startsAt: -1 })).toBeUndefined();
   });
 });

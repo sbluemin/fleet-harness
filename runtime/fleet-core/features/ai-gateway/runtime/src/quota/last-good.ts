@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createDurableJsonStore } from "@fleet-console/infra";
 
 import type { CreditBalance, CredentialMethod, ProviderSuccess, QuotaWindow, ResetCredits, WindowId } from "./types.js";
-import { isQuotaScope, titleCase } from "./windows.js";
+import { isQuotaScope, sanitizeWindowPeriod, titleCase } from "./windows.js";
 
 /**
  * 공급자별 마지막 성공 사용량. 자리는 호스트가 넘긴다 — 이 모듈은 데이터 루트를 찾지 않는다.
@@ -61,22 +61,7 @@ function sanitizeWindow(value: unknown): QuotaWindow | undefined {
   // 은퇴한 풀의 창은 scope를 비우면 공유 제한으로 둔갑해 배정을 그르치므로 버린다.
   if (rawScope !== undefined && scope === undefined) return undefined;
   const resetsAt = safeTime(window.resetsAt);
-  let period: QuotaWindow["period"];
-  if (typeof window.period === "object" && window.period !== null && !Array.isArray(window.period)) {
-    const raw = window.period as Record<string, unknown>;
-    const durationMs = finite(raw.durationMs);
-    const durationBasis = raw.durationBasis === "upstream" || raw.durationBasis === "catalog" ? raw.durationBasis : undefined;
-    if (durationMs !== undefined && durationMs > 0 && durationBasis !== undefined) {
-      const startsAt = safeTime(raw.startsAt);
-      const startsAtBasis = raw.startsAtBasis === "upstream" || raw.startsAtBasis === "derived" ? raw.startsAtBasis : undefined;
-      period = {
-        durationMs,
-        durationBasis,
-        ...(startsAt !== undefined ? { startsAt } : {}),
-        ...(startsAtBasis !== undefined ? { startsAtBasis } : {}),
-      };
-    }
-  }
+  const period = sanitizeWindowPeriod(window.period);
   let amounts: QuotaWindow["amounts"];
   if (typeof window.amounts === "object" && window.amounts !== null && !Array.isArray(window.amounts)) {
     const raw = window.amounts as Record<string, unknown>;
