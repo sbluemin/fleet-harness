@@ -8,7 +8,6 @@ import { closeTheaterInbox, readTheaterInbox } from "../../../../features/worksp
 import { refreshAvatarBook } from "../../../../features/workspace/client/avatar-events.js";
 import { getExpandedSurfaceState, closeExpandedSurface } from "../chrome/expanded-surface/store.js";
 import { closePane, getPaneStoreSnapshot } from "../chrome/pane/pane-store.js";
-import { closeRailPanel } from "../chrome/rail/rail-store.js";
 import { getMobileDestination, getMobileSheetStack, setMobileDestination, syncMobileDestinationUrl } from "../chrome/mobile/mobile-store.js";
 import { runAfterSheetRelease } from "../chrome/mobile/mobile-sheet-host.js";
 import { showMobileToast } from "../chrome/mobile/mobile-toast.js";

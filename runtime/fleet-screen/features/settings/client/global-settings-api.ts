@@ -8,7 +8,7 @@ import { getActiveServer, requestServer } from "../../../core/client/src/runtime
 import type { ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import { normalizeUiFont } from "./ui-font.js";
 import { type ConsoleLanguagePreference, type GlobalSettingsMutationResult, type GlobalSettingsState } from "../../../core/client/src/integration/types.js";
-import { REMOTE_AUTO_PORT_MAX, REMOTE_AUTO_PORT_MIN, REMOTE_PORT_MAX, REMOTE_PORT_MIN, isValidRemoteAccessAcknowledgment, isValidRemoteAccessId, isValidRemoteAccessPort, isValidRemoteAccessState, isValidRemoteFingerprint, isValidRemoteTimestamp, type RemoteAccessClass, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessLinkSummary, type RemoteAccessPairedDevice, type RemoteAccessStatus } from "../../remote-access/client/contracts.js";
+import { isValidRemoteAccessId, isValidRemoteAccessState, isValidRemoteFingerprint, isValidRemoteTimestamp, type RemoteAccessClass, type RemoteAccessInterface, type RemoteAccessLink, type RemoteAccessLinkSummary, type RemoteAccessPairedDevice, type RemoteAccessStatus } from "../../remote-access/client/contracts.js";
 
 export async function fetchGlobalSettingsState(
   signal?: AbortSignal,

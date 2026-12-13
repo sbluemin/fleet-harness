@@ -667,11 +667,6 @@ export function connectObjectiveRecordsSse(options?: { readonly snapshotsAlready
   getOrCreateController(store).connect(options);
 }
 
-/** 재연결·깨우기는 연결 구현이 소유하므로 화면 측 전역 wake 리스너는 더 설치하지 않는다. */
-export function installObjectiveRecordsSseWake(): void {
-  // no-op (계약 6.1: 재연결은 ServerConnection 소유)
-}
-
 export function reconnectObjectiveRecordsSseNow(): void {
   const store = getActiveServer();
   if (!store) return;

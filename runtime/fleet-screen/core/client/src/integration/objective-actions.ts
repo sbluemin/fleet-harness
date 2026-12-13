@@ -2,8 +2,6 @@
 
 import { ApiError, archiveObjective } from "../../../../features/execution/client/objective-records.js";
 import { type ObjectiveArchiveReceipt } from "@fleet-console/protocol/features/objectives/shared/records/archive";
-import type { ClientFeatureDescriptor } from "../../../../features/workspace/shared/feature-surfaces.js";
-import type { ObjectiveRecord } from "./types.js";
 import { getActiveServer } from "../runtime/server-bucket.js";
 import { fetchObjectiveRecords } from "./api.js";
 import {
@@ -27,11 +25,6 @@ const archivingObjectiveIds = new Set<string>();
 
 function archivingKey(objectiveId: string, serverId: string | null = getActiveServer()?.id ?? null): string {
   return `${serverId ?? "__unbound__"}:${objectiveId}`;
-}
-
-/** 보관 요청이 날아가는 중인가 — 그 사이 도착한 늦은 동작(예: 재개 뒤의 포커스)이 사라질 패널을 다시 세우지 않게 한다. */
-export function isArchivingObjective(objectiveId: string): boolean {
-  return archivingObjectiveIds.has(archivingKey(objectiveId));
 }
 
 // 사람이 Objective을 치우는 단일 경로: Core 보관 → 화면 정리 → 재수화.
@@ -67,5 +60,3 @@ export async function archiveObjectiveFromUi(objectiveId: string): Promise<Archi
 }
 
 // ─── resume ────────────────────────────────────────────────────────────────────
-
-

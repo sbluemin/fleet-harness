@@ -1,7 +1,6 @@
 import type { ClaudeProcessSpawner } from "@fleet-console/agent-runtime/claude";
 import type { AgentOptionsService } from "@fleet-console/infra";
 import type { ApiCatalogEntry } from "@fleet-console/infra/http/catalog";
-import type { RouteHandler, UpgradeHandler } from "@fleet-console/infra/http/routing";
 import type { RouteRegistry, UpgradeRegistry } from "./route-registry/registry.js";
 
 import type { ConsoleRuntimeHost, ConsoleRuntimeContext } from "../../../features/execution/host/context.js";

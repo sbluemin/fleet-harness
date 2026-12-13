@@ -422,12 +422,6 @@ export function toggleCommandBoardCommodoreFilter(
   updateBucket(bucket, { selectedCommodores: next });
 }
 
-export function clearCommandBoardCommodoreFilter(targetServer?: ServerStore | null): void {
-  const bucket = resolveBucket(targetServer);
-  if (bucket.selectedCommodores.size === 0) return;
-  updateBucket(bucket, { selectedCommodores: EMPTY_SET });
-}
-
 export function setCommandBoardOnlyAttention(onlyAttention: boolean, targetServer?: ServerStore | null): void {
   const bucket = resolveBucket(targetServer);
   if (bucket.onlyAttention === onlyAttention) return;

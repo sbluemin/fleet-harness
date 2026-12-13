@@ -1,12 +1,9 @@
 import * as React from "react";
-import { getConsoleAreaRect, getConsoleAreaWidth, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
+import { getConsoleAreaRect, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
-import { groupModelsByLaunchProvider, isLaunchProviderGlyphId, launchProviderCaption, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
-import type { MobileModelReset } from "./mobile-host.js";
 import { MobileSettingsRowLabelContext, Select, useMobileSettingsHost } from "./mobile-host.js";
 import { SegmentedThumb } from "@fleet-console/ui/react";
-import { type ExperimentModelOption } from "@fleet-console/protocol/features/settings/shared/experiments";
 import type { SettingsSectionDescriptor } from "../shared/types.js";
 
 // 실험 설정의 순수 도우미 — 브라우저 번들은 이 진입점만 공유 shim으로 노출되므로 여기서도 낸다.
@@ -66,25 +63,6 @@ export interface SettingsToggleProps {
    * 걸면 키보드로 막 누른 스위치에서 포커스가 문서로 빠져, 다음 Space가 허공에 떨어진다.
    */
   readonly busy?: boolean;
-}
-
-export interface SettingsCheckboxProps {
-  /** `"mixed"`는 묶음 머리 전용이다 — 아래 항목이 일부만 골라진 상태. */
-  readonly checked: boolean | "mixed";
-  /** 혼합 상태에서 누르면 무엇이 되는지는 호출부가 정한다(보통 전부 끄기). */
-  readonly onChange: (next: boolean) => void;
-  readonly label: string;
-  /** 이름 아래 한 줄. 무엇을 고르는지가 이름만으로 서지 않을 때 쓴다. */
-  readonly description?: string;
-  /** 이름을 CLI가 보고한 철자 그대로 보일 때 mono로 세운다. */
-  readonly monoLabel?: boolean;
-  readonly disabled?: boolean;
-}
-
-export interface SettingsFieldProps {
-  readonly label: string;
-  readonly hint?: string;
-  readonly children: React.ReactNode;
 }
 
 export interface SettingsSliderProps {
@@ -612,58 +590,6 @@ export function SettingsToggle({ checked, onChange, label, ariaLabel, disabled =
   );
 }
 
-/**
- * 집합에서 여럿을 고르는 자리의 한 모양. 스위치와 갈리는 기준은 모양 취향이 아니라 **뜻**이다 —
- * 스위치는 "이 설정 하나를 켠다/끈다"이고, 체크박스는 "이 목록에서 쓸 것을 고른다"이다. 목록
- * 하나에 독립 설정용 스위치를 개수만큼 세우면 각 스위치가 낱말 하나를 지는 벽이 되고, 같은
- * 카드의 단일 설정과 목록 항목이 같은 무게로 읽힌다.
- *
- * 그래서 이 컨트롤은 스위치를 대체하지 않는다. 불리언 설정은 계속 `SettingsToggle`이 진다.
- */
-export function SettingsCheckbox({ checked, onChange, label, description, monoLabel = false, disabled = false }: SettingsCheckboxProps): React.ReactElement {
-  const id = React.useId();
-  const descriptionId = React.useId();
-  const inputRef = React.useRef<HTMLInputElement | null>(null);
-  // 혼합 상태는 속성이 아니라 DOM 프로퍼티라 렌더 뒤에 직접 세운다.
-  React.useEffect(() => {
-    if (inputRef.current) inputRef.current.indeterminate = checked === "mixed";
-  }, [checked]);
-  return (
-    <label className="fc-settings-check" htmlFor={id}>
-      <input
-        id={id}
-        ref={inputRef}
-        className="fc-settings-check__input"
-        type="checkbox"
-        checked={checked === true}
-        disabled={disabled}
-        aria-describedby={description ? descriptionId : undefined}
-        onChange={(event) => onChange(event.currentTarget.checked)}
-      />
-      <span className="fc-settings-check__copy">
-        <span className={monoLabel ? "fc-settings-check__label is-mono" : "fc-settings-check__label"}>{label}</span>
-        {description ? <span className="fc-settings-check__desc" id={descriptionId}>{description}</span> : null}
-      </span>
-    </label>
-  );
-}
-
-const MODEL_PICKER_POPUP_MIN_WIDTH_PX = 260;
-const MODEL_PICKER_VIEWPORT_MARGIN_PX = 8;
-
-/**
- * useSelect는 트리거 폭으로 팝업을 놓는다. 여기서 최소 폭을 넓힌 뒤에는 뷰포트 안으로 다시
- * 잠가야 한다 — CSS min-width로만 넓히면 오른쪽 끝에 선 좁은 트리거의 팝업이 화면 밖으로 나간다.
- */
-export function widenModelPickerPopup(style: React.CSSProperties, minimumWidth = MODEL_PICKER_POPUP_MIN_WIDTH_PX): React.CSSProperties {
-  if (typeof style.left !== "number" || typeof style.width !== "number") return style;
-  const margin = MODEL_PICKER_VIEWPORT_MARGIN_PX;
-  const viewportWidth = Math.max(0, getConsoleAreaWidth());
-  const width = Math.min(Math.max(style.width, minimumWidth), Math.max(0, viewportWidth - 2 * margin));
-  const left = Math.min(Math.max(style.left, margin), Math.max(margin, viewportWidth - width - margin));
-  return { ...style, left, width };
-}
-
 export function SettingsSlider({
   value,
   min,
@@ -775,19 +701,3 @@ const VALUE_KEYS = new Set([
   "ArrowDown", "ArrowLeft", "ArrowRight", "ArrowUp",
   "End", "Home", "PageDown", "PageUp",
 ]);
-
-export function SettingsField({ label, hint, children }: SettingsFieldProps): React.ReactElement {
-  const labelId = React.useId();
-  const hintId = React.useId();
-  return (
-    <div className="fc-settings-field" role="group" aria-labelledby={labelId} aria-describedby={hint ? hintId : undefined}>
-      <div className="fc-settings-field__label" id={labelId}>
-        {label}
-      </div>
-      {hint ? <div className="fc-settings-field__hint" id={hintId}>{hint}</div> : null}
-      <div className="fc-settings-field__control">
-        {children}
-      </div>
-    </div>
-  );
-}

@@ -7,7 +7,6 @@ import {
   COMMODORE_CHANNEL,
   EMPTY_RUN_TOTALS,
   type CommodoreAsk,
-  type CommodoreEvent,
   type CommodoreRunStatus,
   type CommodoreState,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";

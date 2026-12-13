@@ -1,7 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
-import { Readable, type Duplex } from "node:stream";
+import type { Duplex } from "node:stream";
 import tls from "node:tls";
 
 import { DESKTOP_SCREEN_PERMISSION_REPORT_AGENT } from "@fleet-console/protocol/desktop";
@@ -1305,9 +1305,4 @@ export function createConnectionRelay(deps: ConnectionRelayDeps): ConnectionRela
       cancelAll();
     },
   };
-}
-
-/** Node Readable을 Web ReadableStream으로 바꿀 때 쓰는 보조(테스트·호출자 편의). */
-export function toWebStream(nodeReadable: Readable): ReadableStream<Uint8Array> {
-  return Readable.toWeb(nodeReadable) as unknown as ReadableStream<Uint8Array>;
 }

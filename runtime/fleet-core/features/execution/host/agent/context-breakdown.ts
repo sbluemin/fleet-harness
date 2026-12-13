@@ -548,23 +548,3 @@ export function contextDetailRowsOf(
     skills: (usage.skills ?? []).map((skill) => classifySkill(skill, real(skill.tokens), resolved)),
   };
 }
-
-/** MCP 도구 목록의 행. 채팅 원장과 상주 세션이 같은 출처 분류를 쓴다. */
-export function mcpToolRowsOf(
-  usage: RuntimeContextUsage,
-  real: (tokens: number) => number = (tokens) => tokens,
-  provenance?: ContextProvenance,
-): AgentContextBreakdown["mcpTools"] {
-  const resolved = buildResolvedProvenance(provenance);
-  return (usage.mcpTools ?? []).map((tool) => classifyMcpTool(tool, real(tool.tokens), resolved));
-}
-
-/** 스킬 목록의 행. 채팅 원장과 상주 세션이 같은 출처 분류를 쓴다. */
-export function skillRowsOf(
-  usage: RuntimeContextUsage,
-  real: (tokens: number) => number = (tokens) => tokens,
-  provenance?: ContextProvenance,
-): AgentContextBreakdown["skills"] {
-  const resolved = buildResolvedProvenance(provenance);
-  return (usage.skills ?? []).map((skill) => classifySkill(skill, real(skill.tokens), resolved));
-}

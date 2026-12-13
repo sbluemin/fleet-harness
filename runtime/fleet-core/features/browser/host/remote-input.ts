@@ -13,7 +13,6 @@
 import {
   isRemoteBrowserInputBatch,
   type RemoteBrowserImeEvent,
-  type RemoteBrowserInputBatch,
   type RemoteBrowserKeyEvent,
   type RemoteBrowserMouseEvent,
   type RemoteBrowserPermissionPrompt,

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { ArchiveGlyph } from "../../../../../features/workspace/client/components/archive-glyph.js";
 import { TheWorldGlyph } from "../../../../../features/the-world/client/index.js";
-import type { PaletteCommandEntry, PaletteCommandGroup, PaletteGlyphId } from "../../integration/palette-commands.js";
+import type { PaletteCommandEntry, PaletteGlyphId } from "../../integration/palette-commands.js";
 import { CommandBoardGlyph } from "../../../../../features/workspace/client/components/command-board-glyph.js";
 import { TheaterGlyph } from "../../../../../features/workspace/client/components/theater-glyph.js";
 import { TaskforceIcon } from "../../../../../features/workspace/client/sidebar/sidebar-menu-icons.js";
@@ -41,19 +41,6 @@ const LINE_GLYPHS: Readonly<Record<Exclude<PaletteGlyphId, "rail-entry">, ReactN
   "console-flow": <CommandBoardGlyph size={16} strokeWidth={1.5} />,
   "console-the-world": <TheWorldGlyph strokeWidth={1.5} />,
 };
-
-const SECTION_GLYPHS: Readonly<Record<"recent" | PaletteCommandGroup, ReactNode>> = {
-  recent: <Glyph><circle cx="8" cy="8" r="6" /><path d="M8 4.8V8l2.2 1.4" /></Glyph>,
-  "current-objectiveRecord": <Glyph><rect x="3" y="3" width="10" height="10" rx="2" /></Glyph>,
-  theater: LINE_GLYPHS.theater,
-  view: LINE_GLYPHS["view-status-axis"],
-  panel: LINE_GLYPHS["console-rail"],
-  console: LINE_GLYPHS["console-settings"],
-};
-
-export function PaletteSectionGlyph({ section }: { readonly section: "recent" | PaletteCommandGroup }) {
-  return <span className="objective-search-section-glyph" aria-hidden="true">{SECTION_GLYPHS[section]}</span>;
-}
 
 /** 패널 검색 결과(파일 문서) 행의 선행 글리프 — 그 패널을 여는 레일 엔트리의 등록 아이콘을 그대로 쓴다. */
 export function PaletteRailIcon({ icon }: { readonly icon: ReactNode | (() => ReactNode) | undefined }) {

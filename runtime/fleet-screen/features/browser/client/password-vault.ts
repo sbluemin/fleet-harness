@@ -80,12 +80,6 @@ export function passwordSiteLabel(origin: string): string {
   }
 }
 
-export function filterSavedPasswords(entries: readonly SavedPassword[], query: string): readonly SavedPassword[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return entries;
-  return entries.filter((entry) => entry.origin.toLowerCase().includes(needle) || entry.username.toLowerCase().includes(needle));
-}
-
 /** 사람이 적은 사이트 주소를 금고가 받는 출처로 고친다. 스킴이 없으면 https 로 본다. */
 export function passwordOriginDraft(raw: string): string | null {
   const trimmed = raw.trim();

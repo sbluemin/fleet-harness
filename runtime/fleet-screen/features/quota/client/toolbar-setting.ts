@@ -11,8 +11,6 @@ import {
   sameProviderOrder,
   sanitizeProviderOrder,
   sanitizeProviderSet,
-  shiftProviderOrder,
-  toggledProviderSet,
   type ProviderId,
 } from "@fleet-console/protocol/features/quota/shared/provider-order";
 
@@ -123,13 +121,6 @@ export function subscribeQuotaToolbarSetting(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** 한 공급자를 넣거나 뺀다 — 직전 쓰기가 끝나기 전에 연달아 눌러도 낙관 반영된 집합 위에 얹힌다. 순서는 건드리지 않는다. */
-export function toggleQuotaToolbarProvider(id: ProviderId, shown: boolean): Promise<void> {
-  const current = setting.toolbarProviders;
-  if (current.includes(id) === shown) return Promise.resolve();
-  return commitQuotaSetting({ toolbarProviders: toggledProviderSet(current, id) });
-}
-
 /** 표시 순서를 바꾼다. 문서의 다른 필드(도구모음 선택 포함)는 그대로 둔다. */
 export function setQuotaProviderOrder(order: readonly ProviderId[]): Promise<void> {
   const providerOrder = sanitizeProviderOrder(order);
@@ -141,11 +132,6 @@ export function setQuotaProviderOrder(order: readonly ProviderId[]): Promise<voi
 export function restoreQuotaProviderOrder(): Promise<void> {
   if (!setting.hasPersonalOrder) return Promise.resolve();
   return commitQuotaSetting({ providerOrder: PROVIDER_ORDER_DEFAULT, hasPersonalOrder: false });
-}
-
-/** 키보드로 한 칸 옮긴다. 줄의 끝이면 저장하지 않는다. */
-export function moveQuotaProvider(id: ProviderId, delta: -1 | 1): Promise<void> {
-  return setQuotaProviderOrder(shiftProviderOrder(setting.providerOrder, id, delta));
 }
 
 /**

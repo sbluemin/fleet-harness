@@ -9,10 +9,6 @@
   --objectives-radius-add-row: 8px;
 }
 
-/* 탭 칸 — 사이드바 폭을 그대로 채운다(폭 상한이 없다). 첫 묶음은 탭 바 밑선이 갈라 주므로 머리선을 겹쳐 긋지 않는다. */
-.objectives-tab-body { padding-top: 4px; }
-.objectives-tab-body > .objectives-group:first-child { padding-top: 0; }
-.objectives-tab-body > .objectives-extension-current { margin-top: 6px; }
 .objectives-crew-group > .objectives-members { border-top: 0; padding-top: 0; }
 /* 지휘관 이름은 입력칸이 아니라 글자다 — 숨은 복제(::after)가 첫 칸을 차지하면 글자가 둘째 줄로 밀려 표식과 어긋난다. */
 .objectives-member.is-commander .objectives-member-role-fit { color: var(--text-primary); }
@@ -22,7 +18,6 @@
    초점은 범위 낱말처럼 황동 글자와 이름 밑줄로 자리를 말한다. */
 .objectives-section-chev { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--text-tertiary); transition: transform var(--duration-fast), color var(--duration-fast); }
 .objectives-section-chev svg { width: 11px; height: 11px; }
-@keyframes objectives-breathe { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
 .objectives-detail.is-busy .objectives-note:read-only { cursor: default; color: var(--text-secondary); }
 .objectives-detail.is-busy .objectives-row-main:disabled { cursor: default; opacity: 0.6; }
 
@@ -382,39 +377,6 @@ html[data-window-drag="true"] .objectives-cal { -webkit-app-region: no-drag; }
 .objectives-att-x:hover { color: var(--coral); border-color: var(--coral); }
 /* 누를 수만 있는 기기에는 hover 가 없다 — 지우기 과녁은 늘 보인다. */
 @media (hover: none) { .objectives-att-x { opacity: 1; } }
-.objectives-att-slot { display: inline-flex; }
-.objectives-att-add { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: -5px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--text-tertiary); cursor: pointer; transition: color var(--duration-fast), background var(--duration-fast); }
-.objectives-att-add svg { width: 16px; height: 16px; }
-.objectives-att-add:hover:not(:disabled), .objectives-att-add:focus-visible { color: var(--brass-ink); background: var(--brass-glow); outline: none; }
-.objectives-att-add:disabled { cursor: default; opacity: 0.6; }
-.objectives-att-tip {
-  position: fixed;
-  /* 문서 끝으로 포털된 잠깐의 설명 — 부유 패널 위에도 서야 해서 overlay 단을 쓴다. */
-  z-index: calc(var(--z-overlay) + 1);
-  pointer-events: none;
-  display: grid;
-  gap: 2px;
-  width: max-content;
-  max-width: min(260px, calc(100 * var(--console-vw) - 32px));
-  padding: var(--space-2) var(--space-3);
-  /* 공통 팝업 표면(theme.css --popover-*) — 모든 테마에서 불투명한 한 장의 면이다. */
-  border: 1px solid var(--popover-rim);
-  border-radius: var(--radius-md);
-  background: var(--popover-face);
-  box-shadow: var(--popover-shadow);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-regular);
-  line-height: 1.6;
-  text-align: left;
-}
-.objectives-att-tip[hidden] { display: none; }
-.objectives-att-tip b { color: var(--text-primary); font-weight: var(--weight-medium); }
-/* 끌어놓기 — 구획 전체 테두리와 워시, 가운데 한 줄. 겹판이라 본문 자리를 밀지 않는다. */
-.objectives-att-drop { position: absolute; inset: 4px; z-index: 2; display: grid; place-items: center; border-radius: var(--radius-md); background: color-mix(in oklch, var(--brass) 9%, color-mix(in oklch, var(--surface-panel) 90%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--brass) 60%, transparent); color: var(--brass-ink); font-size: var(--t-sm); pointer-events: none; }
-.objectives-att-drop span { display: inline-flex; align-items: center; gap: 8px; }
-.objectives-att-drop svg { width: 16px; height: 16px; }
 .objectives-att-spin { width: 12px; height: 12px; border: 1.5px solid var(--text-tertiary); border-top-color: transparent; border-radius: 50%; animation: objectives-att-spin 0.9s linear infinite; animation-name: var(--state-motion, objectives-att-spin); }
 @keyframes objectives-att-spin { to { transform: rotate(360deg); } }
 .objectives-att-err { font-size: var(--t-xs); color: var(--coral); }
@@ -425,7 +387,7 @@ html[data-window-drag="true"] .objectives-cal { -webkit-app-region: no-drag; }
 .objectives-att-view-step.is-next { right: var(--space-2); }
 .objectives-att-view-step:hover:not(:disabled) { color: var(--text-primary); }
 .objectives-att-view-step:disabled { opacity: 0.35; cursor: default; }
-@media (prefers-reduced-motion: reduce) { .objectives-att-spin { animation: none; } .objectives-att-add, .objectives-att-open, .objectives-att-x { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .objectives-att-spin { animation: none; } .objectives-att-open, .objectives-att-x { transition: none; } }
 @media (prefers-reduced-motion: reduce) { .objectives-records.is-open .objectives-records-inner { animation: none; } }
 
 /* 짚은 임무(목록 행과 함께) — 그 노드는 brass, 선행은 aurora, 들어오는 선도 aurora */
@@ -584,22 +546,6 @@ button.objectives-followup-meta:focus-visible { border-radius: var(--radius-xs);
 .objectives-origin-goto svg { width: 12px; height: 12px; }
 button.objectives-row-main:hover .objectives-origin-goto { color: var(--brass-ink); }
 
-/* 확장 회차는 상태 색을 쓰지 않는다 — 숫자 칩과 구분선, 이전 회고의 접힘으로 범위를 나눈다. */
-.objectives-extension-chip { display: inline-flex; align-items: center; align-self: flex-start; box-sizing: border-box; min-width: 0; width: max-content; max-width: 100%; padding: 1px 6px; border: 1px solid var(--hairline); border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-secondary); font: var(--t-2xs)/1.5 var(--font-ui); white-space: normal; overflow-wrap: anywhere; }
-.objectives-extension-divider { display: flex; align-items: center; gap: 8px; margin: 8px 14px 3px; font: var(--t-2xs)/1.5 var(--font-ui); color: var(--text-tertiary); }
-.objectives-extension-divider::after { content: ""; height: 1px; flex: 1; background: var(--hairline); }
-.objectives-extension-current { margin: 0 14px 8px; }
-.objectives-extension-current > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.objectives-extension-current time, .objectives-extension-time { font: var(--t-2xs)/1.5 var(--font-ui); color: var(--text-tertiary); }
-.objectives-extension-time { display: block; margin: 4px 14px; }
-.objectives-extension-request { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 0; font-size: var(--t-xs); line-height: 1.5; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
-.objectives-extension-request b { font-size: var(--t-2xs); font-weight: var(--weight-medium); color: var(--text-tertiary); }
-.objectives-extension-past { border-top: 1px solid var(--hairline); }
-.objectives-extension-past > summary { padding: 8px 14px; font: var(--t-xs)/1.5 var(--font-ui); color: var(--text-secondary); cursor: pointer; overflow-wrap: anywhere; }
-.objectives-extension-past > summary:hover { background: var(--control-rest-hover); }
-.objectives-extension-past > summary:focus-visible { box-shadow: var(--focus-face); }
-.objectives-extension-past > .objectives-extension-request { margin: 2px 14px 8px; }
-
 /* 회고 — 두 표, 읽기 전용. 줄 사이 가는 선만 두고 칸은 반씩 나눈다. */
 .objectives-retro { display: flex; flex-direction: column; gap: 10px; padding: 2px 14px 8px; }
 .objectives-retro-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: var(--t-sm); }
@@ -692,13 +638,6 @@ button.objectives-result-open:focus-visible { color: var(--brass-ink); box-shado
 .objectives-decision-meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-family: var(--font-ui); font-size: var(--t-2xs); color: var(--text-tertiary); }
 .objectives-decision-meta span { display: inline-flex; align-items: center; gap: 4px; }
 .objectives-decision-meta .objectives-avatar { width: 14px; height: 14px; }
-
-/* 합쳐 온 목표의 출처 — 받은 목표의 브리핑 아래 읽기 전용 줄. 상세의 다른 줄과 같은 안쪽 선(22px, 한 열에서는 14px)에 선다. */
-.objectives-merged-trail { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-left: 22px; padding-right: 20px; }
-.objectives-merged-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding-top: 6px; border-top: 1px dashed var(--hairline-strong); font-size: var(--t-xs); color: var(--text-tertiary); }
-.objectives-merged-src { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
-.objectives-merged-src svg { width: 11px; height: 11px; flex: none; }
-
 
 /* ── 구성원 모델 변경 ─────────────────────────────────────────
    개시한 구성원의 행은 실행값 그대로 서고, 바꾼 경과(바꿨습니다·이번 턴 뒤·바뀌지 않음)는 모델 칩의 말풍선이 말한다. 바뀌지 않았으면 coral 말풍선이다. */

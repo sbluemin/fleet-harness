@@ -103,19 +103,6 @@ export function agentCliCommandForId(cliId: string | undefined): string | null {
   return null;
 }
 
-export function applyAgentCliPathEnvOverlay(
-  env: NodeJS.ProcessEnv,
-  cliId: string | undefined,
-  userPaths: Readonly<Record<string, string>>,
-): NodeJS.ProcessEnv {
-  const cliCommand = agentCliCommandForId(cliId);
-  if (!cliCommand) return env;
-  const envName = OVERRIDE_ENV_BY_COMMAND[cliCommand];
-  const userPath = userPaths[cliCommand];
-  if (!envName || !userPath || (env[envName]?.trim().length ?? 0) > 0) return env;
-  return { ...env, [envName]: userPath };
-}
-
 function resolveConfiguredPath(
   executablePath: string,
   env: NodeJS.ProcessEnv,

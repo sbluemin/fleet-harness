@@ -1,7 +1,6 @@
-import { getViewedCommodoreId, getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
+import { getViewedTheaterId, useViewedTheaterId } from "../integration/viewed-theater.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-
 
 import { takeKeyboardShortcutsReturnFocus } from "../integration/shortcuts.js";
 import { fetchObjectiveRecords, restoreDeletion, type DeferredDeletionReceipt } from "../integration/api.js";

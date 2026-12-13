@@ -65,12 +65,6 @@ interface GeminiPriceSchedule {
   readonly fromDecember2026: GeminiTokenPrice;
 }
 
-const doubled = (price: GeminiTokenPrice): GeminiTokenPrice => ({
-  input: price.input * 2n,
-  output: price.output * 2n,
-  cached: price.cached * 2n,
-});
-
 /** Carbon은 2026-12-01부터 단가가 2배가 된다. */
 const CARBON_PRICES: Readonly<Record<GeminiPriceTier, GeminiPriceSchedule>> = {
   standard: {

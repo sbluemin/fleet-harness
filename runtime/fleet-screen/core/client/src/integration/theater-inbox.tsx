@@ -8,7 +8,7 @@ import { useViewMode } from "./view-mode-store.js";
 import { createTheaterSettingsInboxSection, THEATER_MEMBERSHIP_PAGE_ID, THEATER_SETTINGS_SECTION_ID } from "../../../../features/settings/client/theater-settings-inbox.js";
 import { readZoneCommodore, useCommodoreList, useZoneCommodore } from "../../../../features/commodore/client/commodore-list.js";
 import { openCommodoreMobile, useCommodoreEnabled } from "../../../../features/commodore/client/commodore-state.js";
-import { closeTheaterInbox, openTheaterInbox, readTheaterInboxState, selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
+import { closeTheaterInbox, readTheaterInboxState, selectTheaterInboxPage, theaterInboxCapability, useTheaterInboxState } from "../../../../features/workspace/client/theater-inbox/store.js";
 import { TheaterInboxPanel } from "../../../../features/workspace/client/theater-inbox/theater-inbox-panel.js";
 import { TheaterGlyph } from "../../../../features/workspace/client/components/theater-glyph.js";
 import type { ResolvedTheaterInboxSection } from "../../../../features/workspace/client/theater-inbox/section-states.js";

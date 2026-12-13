@@ -1,5 +1,3 @@
-import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
-import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
 import { readEntryPalette, type EntryPalette } from "./entry-page.js";
 
 interface DesktopTitleBarOverlay {
@@ -21,41 +19,10 @@ export interface DesktopThemeSnapshot {
   readonly entry?: EntryPalette;
 }
 
-const DESKTOP_THEME_PATH = "/api/v1/desktop/theme";
-const DESKTOP_THEME_EVENTS_PATH = "/api/v1/desktop/theme/events";
-const DESKTOP_THEME_EVENT = "desktop:theme";
 const ELECTRON_COLOR_PATTERN = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
 const MIN_TITLE_BAR_OVERLAY_HEIGHT = 24;
 const MAX_TITLE_BAR_OVERLAY_HEIGHT = 128;
 const DESKTOP_THEME_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-
-export type DesktopThemeSynchronizer = DesktopEventStream;
-
-export interface DesktopThemeSynchronizerDeps {
-  readonly applyTheme: (snapshot: DesktopThemeSnapshot) => void;
-  readonly fetch?: typeof fetch;
-  readonly reconnectDelayMs?: number;
-  readonly setTimeout?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>;
-  readonly clearTimeout?: (timer: ReturnType<typeof setTimeout>) => void;
-}
-
-const MAX_DESKTOP_THEME_SSE_BUFFER_CHARS = 64 * 1024;
-
-export function createDesktopThemeSynchronizer(deps: DesktopThemeSynchronizerDeps): DesktopThemeSynchronizer {
-  return createDesktopEventStream<DesktopThemeSnapshot>({
-    snapshotPath: DESKTOP_THEME_PATH,
-    eventsPath: DESKTOP_THEME_EVENTS_PATH,
-    eventName: DESKTOP_THEME_EVENT,
-    parseSnapshot: readDesktopThemeSnapshot,
-    apply: deps.applyTheme,
-    maxFrameChars: MAX_DESKTOP_THEME_SSE_BUFFER_CHARS,
-    normalizeOrigin: normalizeConsoleOrigin,
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-    ...(deps.reconnectDelayMs !== undefined ? { reconnectDelayMs: deps.reconnectDelayMs } : {}),
-    ...(deps.setTimeout ? { setTimeout: deps.setTimeout } : {}),
-    ...(deps.clearTimeout ? { clearTimeout: deps.clearTimeout } : {}),
-  });
-}
 
 /**
  * 받아들일 수 있는 필드만 골라 새로 만든다. 팔레트가 어긋나도 제목 표시줄 색은 살린다 — 둘은 따로 쓰인다.
@@ -88,8 +55,4 @@ function isTitleBarOverlayHeight(value: unknown): value is number {
     && Number.isInteger(value)
     && value >= MIN_TITLE_BAR_OVERLAY_HEIGHT
     && value <= MAX_TITLE_BAR_OVERLAY_HEIGHT;
-}
-
-function normalizeConsoleOrigin(origin: string): string {
-  return normalizeAnyConsoleOrigin(origin, "desktop_theme_origin_invalid");
 }

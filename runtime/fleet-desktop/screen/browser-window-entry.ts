@@ -641,21 +641,6 @@ export interface ResolvedDetachedBrowserWindowBridge {
   readonly missingTopics: readonly string[];
 }
 
-export function isDetachedBrowserWindowBridge(value: unknown): value is DetachedBrowserWindowBridgeClient {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Record<string, unknown>;
-  const bootstrap = candidate.bootstrap as Record<string, unknown> | undefined;
-  return Boolean(
-    bootstrap
-    && bootstrap.document === "browser-window"
-    && candidate.chrome
-    && candidate.pages
-    && candidate.window
-    && candidate.popups
-    && candidate.on,
-  );
-}
-
 /**
  * Resolves `window.fleetDesktop` for `browser-window.html`.
  *

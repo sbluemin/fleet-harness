@@ -227,6 +227,3 @@ function readAccessClass(req: http.IncomingMessage): AccessClass | null {
   if (requested === null || requested === "full") return "full";
   return requested === "monitoring" ? "monitoring" : null;
 }
-function readUrl(req: http.IncomingMessage): URL {
-  return new URL(req.url ?? "/", "http://127.0.0.1");
-}

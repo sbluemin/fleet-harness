@@ -15,7 +15,7 @@ import type {
   WorldVillageSpec,
 } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
-import { playDistrictHover, playDistrictSelect } from "../engine/world-audio.js";
+import { playDistrictSelect } from "../engine/world-audio.js";
 import { getWorldT } from "../i18n/index.js";
 import { resolveApprovalCommodoreId } from "../standup/standup-status-adapter.js";
 import { suspendTheWorld } from "../world-store.js";

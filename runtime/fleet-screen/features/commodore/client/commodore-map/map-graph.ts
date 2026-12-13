@@ -254,11 +254,6 @@ export function matchMapQuery(graph: MapGraph, query: string): ReadonlySet<strin
   return hits;
 }
 
-/** 호버 이웃 — 직접 연결된 노드 전부. */
-export function mapNeighbors(graph: MapGraph, id: string): ReadonlySet<string> {
-  return new Set(graph.adjacent.get(id) ?? []);
-}
-
 /** 종류 단추 — 갈래 여섯, 같은 목표 노드, 명시 링크. */
 export type MapChipKey = MapBranchKey | "objective" | "link";
 

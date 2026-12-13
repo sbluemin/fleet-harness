@@ -479,10 +479,6 @@ function applyObserverStatusInBucket(bucket: ServerConsoleBucket, status: Observ
   });
 }
 
-export function applyObserverStatus(status: ObserverStatus): void {
-  applyObserverStatusInBucket(getBucket(), status);
-}
-
 export function applyServerObserverStatus(store: ServerStore, status: ObserverStatus): void {
   applyObserverStatusInBucket(getBucket(store), status);
 }
@@ -533,10 +529,6 @@ export function readServerInjectedTheme(): ThemeId | null {
   if (document.documentElement.getAttribute("data-theme-source") !== "server") return null;
   return readThemeId(document.documentElement.getAttribute("data-theme"));
 }
-
-/** 미전환 기능 코드(`objective-records-side-bar-store.ts`) 호환 스텁. 새 화면은 `titleBar.cutouts`를 쓴다. */
-export function getDesktopZoomFactor(): number { return 1; }
-export function subscribeDesktopZoomFactor(_listener: () => void): () => void { return () => undefined; }
 
 /** 특정 서버의 DTO 캐시를 초기화한다(`incompatible` 재부팅·테스트용). 사람 초안 슬롯은 건드리지 않는다. */
 export function resetServerConsoleDtoCache(store: ServerStore): void {
@@ -875,10 +867,6 @@ export function requestObjectiveKeyboardFocus(objectiveId: string): void {
       requestId: (sharedState.keyboardFocusRequest?.requestId ?? 0) + 1,
     },
   });
-}
-
-export function clearPendingSideBarSignals(): void {
-  setState({ pendingSideBarAddTheater: null });
 }
 
 export function openKeyboardShortcuts(): void {

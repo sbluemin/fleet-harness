@@ -17,7 +17,7 @@ import { MissionDockSplit } from "../../execution/client/agent/chat/group/missio
 import { memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { openObjectiveDetail } from "./unified-detail-nav.js";
 import { FRESH_SURFACE_ID } from "./surface-ids.js";
-import { loadObjective, findAnyObjective, findFinishedObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
+import { loadObjective, findAnyObjective, subscribeFinishedObjectivesStore, focusObjective, listedObjectiveSummaries, subscribeObjective, subscribeObjectiveOrFinished } from "./objectives-state.js";
 
 /**
  * 대화 중심 화면의 「시작 전」 목표 — 지휘관 Objective 이 아직 없는 목표를 첫 메시지가 없는 대화처럼 가운데 칸에 세운다.
@@ -71,17 +71,6 @@ export function freshConversationObjectiveId(): string | null {
   if (current?.surfaceId !== FRESH_SURFACE_ID) return null;
   const objectiveId = current.params.objectiveId;
   return typeof objectiveId === "string" ? objectiveId : null;
-}
-
-/**
- * 가운데 완료 화면이 세운 보관된 완료 목표 — 살아 있는 목록에 없고 읽어 둔 끝난 목표에만 있는 레코드. 팝업도 같은 레코드를 읽는다.
- * 없으면 null. 같은 상태면 같은 참조다.
- */
-export function shownFinishedObjective(): Objective | null {
-  const objectiveId = freshConversationObjectiveId();
-  if (!objectiveId) return null;
-  const finished = findFinishedObjective(objectiveId);
-  return finished !== null && findAnyObjective(objectiveId) === finished ? finished : null;
 }
 
 /** 가운데 칸이나 끝난 목표가 바뀌면 깨운다. */

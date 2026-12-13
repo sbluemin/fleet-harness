@@ -1,8 +1,6 @@
 import type { AppUpdater } from "electron-updater";
 import semver from "semver";
 
-import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
-import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
 
 /**
  * 셸이 자기 자신을 갈아 끼우는 일.
@@ -19,15 +17,6 @@ import { createDesktopEventStream, type DesktopEventStream } from "./desktop-eve
  * 재실행이 두 번 일어나므로, 이 경로는 그 예약을 쓰지 않는다.
  */
 
-const SHELL_UPDATE_PATH = "/api/v1/desktop/shell-update";
-const SHELL_UPDATE_COMMAND_PATH = "/api/v1/desktop/shell-update/command";
-const SHELL_UPDATE_COMMAND_EVENTS_PATH = "/api/v1/desktop/shell-update/command/events";
-const SHELL_UPDATE_COMMAND_EVENT = "desktop:shell-update-command";
-const MAX_SHELL_UPDATE_SSE_BUFFER_CHARS = 8 * 1024;
-const COMMAND_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
-const SHELL_UPDATE_COMMANDS = ["check", "download", "restart"] as const;
-
-export type ShellUpdateCommand = (typeof SHELL_UPDATE_COMMANDS)[number];
 export type ShellUpdateStage = "idle" | "available" | "downloading" | "ready" | "error";
 
 export interface ShellUpdateSnapshot {
@@ -35,11 +24,6 @@ export interface ShellUpdateSnapshot {
   readonly version: string | null;
   readonly percent: number | null;
   readonly failure: string | null;
-}
-
-interface ShellUpdateCommandSnapshot {
-  readonly command: ShellUpdateCommand | null;
-  readonly commandId: string | null;
 }
 
 export interface ShellUpdater {
@@ -232,75 +216,4 @@ export function createShellUpdater(deps: CreateShellUpdaterDeps): ShellUpdater {
   };
 
   return { check, download, restart, snapshot: () => state };
-}
-
-export type ShellUpdateCommandSynchronizer = DesktopEventStream;
-
-export interface ShellUpdateCommandSynchronizerDeps {
-  /** 창이 시킨 일. 같은 표로 두 번 불리지 않는다. */
-  readonly perform: (command: ShellUpdateCommand) => void;
-  readonly fetch?: typeof fetch;
-  readonly reconnectDelayMs?: number;
-  readonly setTimeout?: (callback: () => void, delay: number) => ReturnType<typeof setTimeout>;
-  readonly clearTimeout?: (timer: ReturnType<typeof setTimeout>) => void;
-}
-
-export function createShellUpdateCommandSynchronizer(deps: ShellUpdateCommandSynchronizerDeps): ShellUpdateCommandSynchronizer {
-  const handledCommandIds = new Set<string>();
-  return createDesktopEventStream<ShellUpdateCommandSnapshot>({
-    snapshotPath: SHELL_UPDATE_COMMAND_PATH,
-    eventsPath: SHELL_UPDATE_COMMAND_EVENTS_PATH,
-    eventName: SHELL_UPDATE_COMMAND_EVENT,
-    parseSnapshot: parseShellUpdateCommand,
-    apply: (snapshot) => {
-      if (snapshot.commandId === null || snapshot.command === null) return;
-      // 재연결하면 콘솔은 걸려 있던 명령을 다시 들려준다. 그 반복을 두 번의 수행으로 받아들이면
-      // 사용자는 앱이 저 혼자 재시작하는 것을 본다.
-      if (handledCommandIds.has(snapshot.commandId)) return;
-      handledCommandIds.add(snapshot.commandId);
-      deps.perform(snapshot.command);
-    },
-    maxFrameChars: MAX_SHELL_UPDATE_SSE_BUFFER_CHARS,
-    normalizeOrigin: (origin) => normalizeAnyConsoleOrigin(origin, "desktop_shell_update_origin_invalid"),
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-    ...(deps.reconnectDelayMs !== undefined ? { reconnectDelayMs: deps.reconnectDelayMs } : {}),
-    ...(deps.setTimeout ? { setTimeout: deps.setTimeout } : {}),
-    ...(deps.clearTimeout ? { clearTimeout: deps.clearTimeout } : {}),
-  });
-}
-
-export function parseShellUpdateCommand(value: unknown): ShellUpdateCommandSnapshot | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const entry = value as Record<string, unknown>;
-  const { command, commandId } = entry;
-  if (command === null && commandId === null) return { command: null, commandId: null };
-  if (typeof commandId !== "string" || !COMMAND_ID_PATTERN.test(commandId)) return null;
-  if (typeof command !== "string" || !SHELL_UPDATE_COMMANDS.includes(command as ShellUpdateCommand)) return null;
-  return { command: command as ShellUpdateCommand, commandId };
-}
-
-/**
- * 상태는 셸만 알고 창은 읽기만 한다. 게시가 닿지 않아도(옛 콘솔이면 404) 갱신 자체는 계속 돈다 —
- * 그때 잃는 것은 화면의 표시뿐이다.
- */
-export function createShellUpdatePublisher(deps: {
-  readonly fetch: typeof fetch;
-  readonly origin: () => string | null;
-  readonly log: (message: string) => void;
-}): (snapshot: ShellUpdateSnapshot) => void {
-  return (snapshot) => {
-    const origin = deps.origin();
-    if (origin === null) return;
-    void deps.fetch(`${origin}${SHELL_UPDATE_PATH}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", Origin: origin },
-      body: JSON.stringify(snapshot),
-    }).then((response) => {
-      if (!response.ok && response.status !== 401 && response.status !== 404) {
-        deps.log(`shell update publish rejected with ${response.status}`);
-      }
-    }).catch((error: unknown) => {
-      deps.log(`shell update publish failed: ${error instanceof Error ? error.message : String(error)}`);
-    });
-  };
 }

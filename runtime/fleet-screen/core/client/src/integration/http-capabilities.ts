@@ -1,7 +1,4 @@
-import * as React from "react";
 import { assertObjectiveRecord, ApiError } from "../../../../features/execution/client/objective-records.js";
-import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { getScreenStorage } from "../runtime/screen-runtime.js";
 import {
   getBoundActiveServerAccess,

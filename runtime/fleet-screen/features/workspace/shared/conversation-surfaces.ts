@@ -2,7 +2,6 @@ import type { MongleRole, MongleState } from "@fleet-console/protocol/features/w
 import type { ConversationPillOwner } from "./conversation-pill.js";
 import type { ReactNode } from "react";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
-import type { ObjectiveCluster } from "../../objectives/shared/objective-clusters.js";
 /** 가운데 칸에 선 플러그인 대화가 받는 문맥. `params` 는 연 쪽이 넘긴 값 그대로다(호스트는 해석하지 않는다). */
 export interface ConversationSurfaceContext {
   readonly params: Readonly<Record<string, unknown>>;

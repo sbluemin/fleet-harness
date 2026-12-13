@@ -863,13 +863,6 @@
   --gauge-face-lift: 0 0 0 transparent;
 }
 
-/* 체크 목록(P-5) — 묶음 카드 안의 행: [체크 상자 20][이름 17 / 설명 13], 최소 높이 52. */
-:root .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check { min-height: 52px; padding: 12px 16px; background: var(--m-surface); border-radius: 4px; }
-:root .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:active { background: var(--m-selected); }
-:root .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:first-child { border-top-left-radius: 22px; border-top-right-radius: 22px; }
-:root .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:last-child { border-bottom-left-radius: 22px; border-bottom-right-radius: 22px; }
-.fc-settings-card.is-mobile .fc-settings-check__label { color: var(--m-text); font-size: var(--m-fs-body); line-height: 23px; }
-.fc-settings-card.is-mobile .fc-settings-check__desc { color: var(--m-text-muted); font-size: var(--m-fs-caption); line-height: 18px; }
 
 /* 모델별 추론 강도 칩(AI Gateway 하위 화면) — 제목 아래 한 줄로 전체 폭을 쓴다. */
 /* AI Gateway 모델 추가 — 폰에서는 팔레트가 대화의 모델 시트(.mobile-sheet)와 같은 바텀시트로 선다: 덮개 + 위가 둥근 면.

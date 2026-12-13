@@ -3,7 +3,6 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import {
-  DESKTOP_DEVELOPMENT_ENV,
   DESKTOP_OWNER_ID_ENV,
   DESKTOP_OWNER_KIND_ENV,
   DESKTOP_PROTOCOL_VERSION,

@@ -380,20 +380,6 @@ export function setExpandedSurfaceWeights(weights: readonly number[]): void {
   setBucketState(bucket, { ...state, instances });
 }
 
-/** 열려 있는 페인 중 focus 대상의 인덱스. 없으면 -1. */
-export function focusedExpandedSurfaceIndex(): number {
-  const current = getExpandedSurfaceState();
-  return current.instances.findIndex(
-    (instance) => instance.instanceId === current.focusedInstanceId,
-  );
-}
-
-export function focusExpandedSurfaceByIndex(index: number): void {
-  const target = getExpandedSurfaceState().instances[index];
-  if (!target) return;
-  focusExpandedSurface(target.instanceId);
-}
-
 export function useExpandedSurfaces(): ExpandedSurfaceState {
   return useSyncExternalStore(
     subscribeExpandedSurfaces,

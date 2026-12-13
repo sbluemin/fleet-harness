@@ -376,17 +376,6 @@ export function computeEmulatedViewportFit(
 }
 
 /**
- * V1/고칠 것 2: 모바일·태블릿 등 고정 뷰포트 에뮬레이션 시 네이티브 페이지 뷰를 페이지 영역 중앙에 배치한다.
- * 반응형(`responsive`)이거나 유효 크기가 없으면 컨테이너 rect 그대로를 반환한다.
- */
-export function computeEmulatedViewportRect(
-  container: Rectangle,
-  viewport: { readonly preset: string; readonly width: number; readonly height: number } | null | undefined,
-): Rectangle {
-  return computeEmulatedViewportFit(container, viewport).rect;
-}
-
-/**
  * `window.open` 의 기능 문자열이 창(팝업)을 요구하는가. HTML 명세처럼 `noopener`·`noreferrer` 는 창 기능이 아니라서, 그것뿐이면
  * 탭이다. Shift 클릭도 disposition 은 `new-window` 이지만 기능이 비어 있어 창이 아니다.
  */

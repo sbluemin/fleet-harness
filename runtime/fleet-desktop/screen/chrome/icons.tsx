@@ -266,14 +266,6 @@ export function AgentGlyph({ size = 10 }: GlyphProps): ReactElement {
   );
 }
 
-export function GuardCursorGlyph({ size = 18 }: GlyphProps): ReactElement {
-  return (
-    <svg viewBox="0 0 20 20" width={size} height={size} aria-hidden="true" focusable="false">
-      <path d="M3.5 2.5 16.5 10.5 10.5 11.8 7.8 17.5Z" />
-    </svg>
-  );
-}
-
 export function MoreGlyph({ size = 16, className = "fc-more-glyph" }: GlyphProps): ReactElement {
   return (
     <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" focusable="false" className={className}>

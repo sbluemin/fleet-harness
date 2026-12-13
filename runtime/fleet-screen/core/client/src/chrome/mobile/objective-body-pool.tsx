@@ -52,10 +52,6 @@ interface ObjectiveBodySize {
 
 const PoolRegistryContext = createContext<PoolRegistry | null>(null);
 
-export function useObjectiveBodyPoolAvailable(): boolean {
-  return useContext(PoolRegistryContext) !== null;
-}
-
 export function ObjectiveBodySlot({ objectiveId, config, className = "" }: {
   readonly objectiveId: string;
   readonly config: ObjectiveBodyConfig;

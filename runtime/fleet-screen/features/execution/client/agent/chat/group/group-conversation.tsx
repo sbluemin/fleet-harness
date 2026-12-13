@@ -96,7 +96,7 @@ export interface GroupConversationProps {
   /** 한 참여자의 원장을 이 자리에 연다 — 셸의 구성원 본문 선택으로 연결한다. */
   readonly onOpenLedger?: (objectiveId: string) => void;
   /**
-   * 사령관 행위 줄에서 그 행위의 기록을 연다 — 임무 14 계약(`useOpenBoardActionRecord()` 가 돌려주는 함수)과 같은 모양이다.
+   * 사령관 행위 줄에서 그 행위의 기록을 연다.
    * 기록이 없는 줄이면 여는 쪽이 아무 일도 하지 않으므로 단추는 늘 둔다.
    */
   readonly onOpenReportObjective?: AgentConversationProps["onOpenReportObjective"];

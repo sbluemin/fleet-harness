@@ -1,4 +1,3 @@
-import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 /** 서버 `server.ts`의 채널 이름과 같은 값 — 사용자 화면에 보내는 사건. */
@@ -42,14 +41,4 @@ export function getObjectiveReveal(objectiveId: string): ObjectiveReveal | null 
 export function subscribeObjectiveReveals(listener: () => void): () => void {
   revealListeners.add(listener);
   return () => { revealListeners.delete(listener); };
-}
-
-/** 패널 안 허용 요청에 답한다. 실패(이미 풀린 요청·실험 꺼짐)는 던진다 — 카드가 다시 누르게 한다. */
-export async function answerUseRequest(api: ClientApiCapability, input: { readonly objectiveId: string; readonly requestId: string; readonly capability: "computer"; readonly decision: "deny" | "always"; readonly language: "en" | "ko" }): Promise<void> {
-  const response = await api.fetch(`experiments/sessions/${encodeURIComponent(input.objectiveId)}/use-requests/${encodeURIComponent(input.requestId)}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ decision: input.decision, capability: input.capability, language: input.language }),
-  });
-  if (!response.ok) throw new Error(`use_request_${response.status}`);
 }

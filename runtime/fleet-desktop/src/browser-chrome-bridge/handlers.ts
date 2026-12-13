@@ -2,8 +2,6 @@ import {
   CHROME_BRIDGE_ACTIONS,
   CHROME_BRIDGE_ACTION_LIST,
   validateChromeBridgeCall,
-  type ChromeActionArgs,
-  type ChromeActionResult,
   type ChromeBridgeActionKey,
   type ChromeBridgeActionName,
   type ChromeBridgeClient,

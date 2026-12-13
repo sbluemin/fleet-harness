@@ -22,17 +22,6 @@ export interface MapLayout {
   readonly bounds: { readonly minX: number; readonly maxX: number; readonly minY: number; readonly maxY: number };
 }
 
-/** 그리기 크기 힌트(상대 단위) — 고르기 반경·라벨 자리가 함께 읽는다. */
-export function mapNodeSize(kind: MapNodeKind): number {
-  switch (kind) {
-    case "core": return 1;
-    case "branch": return 0.55;
-    case "description": return 0.5;
-    case "topic": case "objective": return 0.4;
-    case "memory": return 0.3;
-  }
-}
-
 /** 시안 갈래 각도(도, 0° = +x, y는 아래가 +) — 설명·기억 4갈래를 균등하게 둔다. */
 const MOCKUP_ANGLE: Record<MapBranchKey, number> = {
   description: -90,

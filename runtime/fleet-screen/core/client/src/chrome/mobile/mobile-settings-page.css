@@ -373,9 +373,6 @@
 .mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row,
 .mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:first-child,
 .mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:last-child,
-.mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check,
-.mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:first-child,
-.mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:last-child,
 .mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > :not(.fc-settings-row),
 .mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > :first-child:not(.fc-settings-row),
 .mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > :last-child:not(.fc-settings-row) {
@@ -383,8 +380,7 @@
   background: transparent;
 }
 
-.mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:active,
-.mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:active {
+.mobile-settings-page .mobile-settings-detail .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:active {
   background: var(--m-selected);
 }
 
