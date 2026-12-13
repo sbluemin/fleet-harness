@@ -4,7 +4,7 @@
 
 A successful click did nothing below the fold. Scroll into view, refresh the target after rendering, and compare its `getBoundingClientRect()` center with `document.elementFromPoint(x,y)` in viewport CSS pixels. A child is fine; an overlay, a WebGL canvas or another row explains a miss. Scope repeated controls to the intended article. Check the resulting event and committed state. For a moved anchor, test both new and old locations; a correctly painted object can retain yesterday's hitbox.
 
-Menus render in portals, so a container count missed them. A mounted node can also be hidden. Read visible trigger and menu rectangles in one frame, including submenu edges, clipping and scroll. For a long list, check actual drawn rows and the last reachable row. If order matters, trace `pointerdown`, focus, key, click, blur and target in capture phase before changing code. A synthetic click skips part of that sequence.
+Menus render in portals, so a container count missed them. A mounted node can also be hidden. In [#3303](https://github.com/sbluemin/fleet-harness/pull/3303), a 360px layout check missed a keyboard bug: focus stayed on the trigger because the menu was still `visibility: hidden` when `.focus()` ran. Open the popover by keyboard, check `document.activeElement` as soon as the menu appears, then check where the first arrow key moves focus. Read visible trigger and menu rectangles in one frame, including submenu edges, clipping and scroll. For a long list, check actual drawn rows and the last reachable row. If order matters, trace `pointerdown`, focus, key, click, blur and target in capture phase before changing code. A synthetic click skips part of that sequence.
 
 ## Activation and layout
 
