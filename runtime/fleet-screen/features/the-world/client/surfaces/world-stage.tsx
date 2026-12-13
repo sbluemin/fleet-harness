@@ -1859,6 +1859,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       // 점호 중 대화창을 열면 광장 점호 구도·카메라를 유지하고 드로어 클로즈업 전환만 억제한다.
       interactionMode: standupChatActive ? "closed" : store.interactionMode,
       selectedActorId: standupChatActive ? null : store.selectedActorId,
+      standupChatFocusActorId: standupChatActive ? store.selectedActorId : null,
       overlayLocked: overlayInputLocked || standupChatActive,
     });
   }, [
@@ -3199,6 +3200,22 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     if (!req || store.lifecycle !== "open") return;
     clearSidebarFocusRequest();
     clearPendingDiveArrival();
+    const snap = getWorldStoreSnapshot();
+    if (snap.standupOpen && req.kind === "commodore" && req.commodoreId) {
+      const chatOpenInStandup = snap.interactionMode !== "closed";
+      if (chatOpenInStandup) {
+        const tNow = getWorldT(deps.commodore.language());
+        if (!guardDrawerDraft(rootRef.current, pushToast, tNow)) {
+          return;
+        }
+      }
+      playDistrictSelect();
+      syncStandupCommodoreTarget(req.commodoreId, {
+        openMode: chatOpenInStandup ? "chat" : undefined,
+        ensureInFilter: true,
+      });
+      return;
+    }
     selectDistrict(null);
     closeStandup();
     closeDistrictContextMenu();
@@ -3305,7 +3322,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       triggerArrivalReaction();
       openArrivalDrawer();
     }
-  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, store.lifecycle, store.sidebarFocusRequest]);
+  }, [approachRoundtableAndArrive, clearPendingDiveArrival, deps, pushToast, store.lifecycle, store.sidebarFocusRequest, syncStandupCommodoreTarget]);
 
   // 캔버스 클릭 & 구역/제독 호버 피킹 (드래그 회전과 구분)
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
