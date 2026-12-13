@@ -949,6 +949,19 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(errorsRes.content[0]!.text).toContain("req-slow-500");
       expect(errorsRes.content[0]!.text).not.toContain("req-very-slow");
 
+      // wait_for(network_url_contains) matches non-sensitive query values and >512-char paths while returning sanitized URL and never matching redacted secrets
+      const longSeg = `${"a".repeat(520)}/final-tail`;
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-search-q", loaderId: "l1", type: "Fetch", request: { method: "GET", url: `http://127.0.0.1/api/search/${longSeg}?q=widget&token=secret-wait-val` } }, sessionId: viewId });
+      desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-search-q", response: { status: 200, mimeType: "application/json" } }, sessionId: viewId });
+      desktop.emit({ method: "Network.loadingFinished", params: { requestId: "req-search-q", encodedDataLength: 16 }, sessionId: viewId });
+      const waitQuery = parseJson(await waitFor.execute({ condition: { network_url_contains: "final-tail?q=widget" }, timeout_ms: 200 }, ctx) as { content: { type: string; text: string }[] });
+      expect(waitQuery.matched).toBe(true);
+      expect((waitQuery.request as Record<string, unknown>).requestId).toBe("req-search-q");
+      expect(String((waitQuery.request as Record<string, unknown>).url)).not.toContain("secret-wait-val");
+      expect(String((waitQuery.request as Record<string, unknown>).url)).not.toContain("widget");
+      const waitSecretOracle = parseJson(await waitFor.execute({ condition: { network_url_contains: "secret-wait-val" }, timeout_ms: 60 }, ctx) as { content: { type: string; text: string }[] });
+      expect(waitSecretOracle.matched).toBe(false);
+
       // responseBody recovers after transient No data found race
       desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-race", loaderId: "l1", type: "Fetch", request: { method: "POST", url: "http://127.0.0.1/api/race" } }, sessionId: viewId });
       desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-race", response: { status: 500, mimeType: "application/json" } }, sessionId: viewId });
@@ -1624,6 +1637,327 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     } finally {
       await service.dispose();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("A3: allowlist-first network diagnostics, durationMs, explicit previous-navigation failures, and tab/space boundaries", async () => {
+    const responseBodies = new Map<string, { body: string; base64Encoded: boolean }>([
+      ["req-diag", { body: JSON.stringify({ error: "not_found", code: "TASK_MISSING", verification_code: "991234", access_token: "tok-secret-123", detail: "bad input" }), base64Encoded: false }],
+      ["req-login", { body: JSON.stringify({ access_token: "login-secret", user: "alice" }), base64Encoded: false }],
+      ["req-prev-500", { body: JSON.stringify({ error: "upstream_down", code: "UPSTREAM_TIMEOUT", refresh_token: "ref-secret" }), base64Encoded: false }],
+    ]);
+    let releaseRaceBody: ((value: { body: string; base64Encoded: boolean }) => void) | null = null;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Network.getResponseBody") {
+        if (params.requestId === "req-prev-race") {
+          return new Promise<{ body: string; base64Encoded: boolean }>((resolve) => {
+            releaseRaceBody = resolve;
+          });
+        }
+        const hit = responseBodies.get(String(params.requestId));
+        if (hit) return hit;
+        throw new Error("Network.getResponseBody: No data found for resource with given identifier");
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const readNet = specs.find((s) => s.id === "read_network_requests")!;
+    const callerA = { participantId: "p-a", spaceId: "commodore:c1", ownerId: "op-a" };
+    const callerB = { participantId: "p-b", spaceId: "commodore:c2", ownerId: "op-b" };
+    const ctxA = { sessionLabel: OBJECTIVE, ...callerA, signal: new AbortController().signal } as never;
+    const ctxB = { sessionLabel: OBJECTIVE, ...callerB, signal: new AbortController().signal } as never;
+    try {
+      const tabA1 = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+      const tabA2 = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+      const tabB = await service.createTab(OBJECTIVE, null, "agent", { caller: callerB });
+      const tabHuman = await service.createTab(OBJECTIVE, null, "user");
+      const viewA1 = service.viewIdOfTab(OBJECTIVE, tabA1.id)!;
+
+      // 1) Sanitization: URL strips userinfo/hash/query values; headers allowlist-first; JSON body masks sensitive keys & secrets
+      desktop.emit({
+        method: "Network.requestWillBeSent",
+        params: {
+          requestId: "req-diag",
+          loaderId: "L1",
+          timestamp: 100.1,
+          type: "Fetch",
+          request: {
+            method: "POST",
+            url: "http://alice:hunter2@127.0.0.1:8080/api/orders?page=2&token=supersecret#access_token=fragsecret",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Fixture-Trace": "trace-42",
+              "X-Request-Id": "Bearer sneaky-token-in-allowed-header",
+              "Authorization": "Bearer top-secret",
+              "Cookie": "sid=abc123",
+              "X-Api-Key": "k-999",
+            },
+            postData: JSON.stringify({
+              item: "widget",
+              quantity: 3,
+              code: "TASK_MISSING",
+              oauth_code: "oauth-secret-code",
+              password: "my-password",
+              authToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature",
+              note: "Bearer inline-secret-val",
+            }),
+          },
+        },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.responseReceived",
+        params: {
+          requestId: "req-diag",
+          response: {
+            status: 422,
+            statusText: "Unprocessable Entity",
+            mimeType: "application/json",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Fixture-Trace": "resp-trace-42",
+              "Location": "http://bob:pw@127.0.0.1:8080/next?code=oauth123#id_token=xyz",
+              "Set-Cookie": "sid=secret-cookie; HttpOnly",
+              "WWW-Authenticate": "Bearer realm=api",
+            },
+          },
+        },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.loadingFinished",
+        params: { requestId: "req-diag", timestamp: 100.345, encodedDataLength: 88 },
+        sessionId: viewA1,
+      });
+
+      // Sensitive endpoint (/api/login): requestBody and response body both omitted
+      desktop.emit({
+        method: "Network.requestWillBeSent",
+        params: {
+          requestId: "req-login",
+          loaderId: "L1",
+          timestamp: 101.0,
+          type: "Fetch",
+          request: {
+            method: "POST",
+            url: "http://127.0.0.1:8080/api/login",
+            headers: { "Content-Type": "application/json" },
+            postData: JSON.stringify({ username: "alice", password: "pw" }),
+          },
+        },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.responseReceived",
+        params: { requestId: "req-login", response: { status: 401, statusText: "Unauthorized", mimeType: "application/json", headers: {} } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.loadingFinished",
+        params: { requestId: "req-login", timestamp: 101.05, encodedDataLength: 42 },
+        sessionId: viewA1,
+      });
+
+      // Multipart upload: requestBody omitted as unsupported_content_type
+      desktop.emit({
+        method: "Network.requestWillBeSent",
+        params: {
+          requestId: "req-multipart",
+          loaderId: "L1",
+          timestamp: 102.0,
+          type: "Fetch",
+          request: {
+            method: "POST",
+            url: "http://127.0.0.1:8080/api/upload",
+            headers: { "Content-Type": "multipart/form-data; boundary=---123" },
+            postData: "-----123\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nsecret-file-bytes",
+          },
+        },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.responseReceived",
+        params: { requestId: "req-multipart", response: { status: 200, statusText: "OK", mimeType: "application/json", headers: {} } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.loadingFinished",
+        params: { requestId: "req-multipart", timestamp: 102.02, encodedDataLength: 10 },
+        sessionId: viewA1,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // List output shows sanitized URL + durationMs, never leaks userinfo/query values/hash
+      const listRes = await readNet.execute({ tabId: tabA1.id }, ctxA) as { content: { type: string; text: string }[]; isError?: boolean };
+      expect(listRes.isError).toBe(false);
+      const listText = listRes.content[0]!.text;
+      expect(listText).toContain("req-diag POST 422 Fetch http://127.0.0.1:8080/api/orders?page=[omitted]&token=[redacted] 88B 245ms");
+      expect(listText).not.toContain("hunter2");
+      expect(listText).not.toContain("supersecret");
+      expect(listText).not.toContain("fragsecret");
+
+      // Detail output returns allowlisted headers, omitted counts, masked requestBody & response body
+      const detail = parseJson(await readNet.execute({ tabId: tabA1.id, requestId: "req-diag" }, ctxA) as { content: { type: string; text: string }[] });
+      expect(detail.durationMs).toBe(245);
+      expect(detail.status).toBe(422);
+      expect(detail.statusText).toBe("Unprocessable Entity");
+      expect(detail.navigation).toBe("current");
+      expect(detail.url).toBe("http://127.0.0.1:8080/api/orders?page=[omitted]&token=[redacted]");
+      expect(detail.requestHeaders).toEqual({ "content-type": "application/json", "x-fixture-trace": "trace-42" });
+      expect(detail.omittedRequestHeaders).toBe(4); // Authorization, Cookie, X-Api-Key, and X-Request-Id with Bearer
+      expect(detail.responseHeaders).toEqual({
+        "content-type": "application/json",
+        "x-fixture-trace": "resp-trace-42",
+        location: "http://127.0.0.1:8080/next?code=[redacted]",
+      });
+      expect(detail.omittedResponseHeaders).toBe(2); // Set-Cookie, WWW-Authenticate
+      expect(detail.requestBody).toEqual({
+        omitted: false,
+        contentType: "application/json",
+        bytes: expect.any(Number),
+        summary: { item: "widget", quantity: 3, code: "TASK_MISSING", oauth_code: "[redacted]", password: "[redacted]", authToken: "[redacted]", note: "[redacted]" },
+      });
+      const parsedBody = JSON.parse(String(detail.body));
+      expect(parsedBody).toEqual({ error: "not_found", code: "TASK_MISSING", verification_code: "[redacted]", access_token: "[redacted]", detail: "bad input" });
+
+      // Sensitive endpoint omits requestBody & response body
+      const loginDetail = parseJson(await readNet.execute({ tabId: tabA1.id, requestId: "req-login" }, ctxA) as { content: { type: string; text: string }[] });
+      expect(loginDetail.requestBody).toMatchObject({ omitted: true, reason: "sensitive_endpoint" });
+      expect(loginDetail.body).toBeNull();
+      expect(loginDetail.bodyUnavailableReason).toBe("sensitive_endpoint");
+
+      // Multipart omits requestBody
+      const multipartDetail = parseJson(await readNet.execute({ tabId: tabA1.id, requestId: "req-multipart" }, ctxA) as { content: { type: string; text: string }[] });
+      expect(multipartDetail.requestBody).toMatchObject({ omitted: true, reason: "unsupported_content_type" });
+      expect(JSON.stringify(multipartDetail)).not.toContain("secret-file-bytes");
+
+      // 2) Previous navigation failures only (explicit opt-in)
+      desktop.emit({
+        method: "Network.requestWillBeSent",
+        params: { requestId: "req-prev-500", loaderId: "L1", timestamp: 103.0, type: "Fetch", request: { method: "POST", url: "http://127.0.0.1:8080/api/submit" } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.responseReceived",
+        params: { requestId: "req-prev-500", response: { status: 500, statusText: "Internal Server Error", mimeType: "application/json", headers: { "X-Fixture-Trace": "prev-500" } } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.loadingFinished",
+        params: { requestId: "req-prev-500", timestamp: 103.12, encodedDataLength: 45 },
+        sessionId: viewA1,
+      });
+      // Uncached failure (no body available)
+      desktop.emit({
+        method: "Network.requestWillBeSent",
+        params: { requestId: "req-prev-nocache", loaderId: "L1", timestamp: 103.2, type: "Fetch", request: { method: "POST", url: "http://127.0.0.1:8080/api/nocache" } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.responseReceived",
+        params: { requestId: "req-prev-nocache", response: { status: 502, statusText: "Bad Gateway", mimeType: "text/plain", headers: {} } },
+        sessionId: viewA1,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      // In-flight prefetch racing with Page.frameNavigated: completes right after navigation
+      desktop.emit({
+        method: "Network.requestWillBeSent",
+        params: { requestId: "req-prev-race", loaderId: "L1", timestamp: 103.3, type: "Fetch", request: { method: "POST", url: "http://127.0.0.1:8080/api/race-nav" } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.responseReceived",
+        params: { requestId: "req-prev-race", response: { status: 503, statusText: "Service Unavailable", mimeType: "application/json", headers: {} } },
+        sessionId: viewA1,
+      });
+      desktop.emit({
+        method: "Network.loadingFinished",
+        params: { requestId: "req-prev-race", timestamp: 103.35, encodedDataLength: 36 },
+        sessionId: viewA1,
+      });
+
+      // Navigate to L2 while req-prev-race prefetch is still in flight
+      desktop.emit({
+        method: "Page.frameNavigated",
+        params: { frame: { id: "F1", loaderId: "L2", url: "http://127.0.0.1:8080/done" } },
+        sessionId: viewA1,
+      });
+      expect(releaseRaceBody).not.toBeNull();
+      releaseRaceBody!({ body: JSON.stringify({ code: "SERVICE_OVERLOADED", access_token: "race-secret" }), base64Encoded: false });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      // Default (include_previous_navigation omitted/false) excludes previous navigation in list and detail
+      const afterNavDefault = await readNet.execute({ tabId: tabA1.id }, ctxA) as { content: { type: string; text: string }[] };
+      expect(afterNavDefault.content[0]!.text).toBe("(no requests recorded)");
+      const prevDetailBlocked = await readNet.execute({ tabId: tabA1.id, requestId: "req-prev-500" }, ctxA) as { content: { type: string; text: string }[]; isError: boolean };
+      expect(prevDetailBlocked.isError).toBe(true);
+      expect(parseJson(prevDetailBlocked).error).toBe("browser_request_unknown");
+
+      // Explicit include_previous_navigation: true shows ONLY failures (not 200 req-multipart) with [prev-nav] marker
+      const afterNavPrev = await readNet.execute({ tabId: tabA1.id, include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[] };
+      expect(afterNavPrev.content[0]!.text).toContain("[prev-nav] req-prev-500 POST 500");
+      expect(afterNavPrev.content[0]!.text).toContain("[prev-nav] req-prev-nocache POST 502");
+      expect(afterNavPrev.content[0]!.text).not.toContain("req-multipart");
+
+      // Previous navigation detail with cached body (and masked refresh_token)
+      const prevDetail = parseJson(await readNet.execute({ tabId: tabA1.id, requestId: "req-prev-500", include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[] });
+      expect(prevDetail.navigation).toBe("previous");
+      expect(prevDetail.durationMs).toBe(120);
+      expect(prevDetail.responseHeaders).toEqual({ "x-fixture-trace": "prev-500" });
+      expect(JSON.parse(String(prevDetail.body))).toEqual({ error: "upstream_down", code: "UPSTREAM_TIMEOUT", refresh_token: "[redacted]" });
+
+      // In-flight prefetch that completed after Page.frameNavigated populates previousNavigationBodies
+      const prevRaceDetail = parseJson(await readNet.execute({ tabId: tabA1.id, requestId: "req-prev-race", include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[] });
+      expect(prevRaceDetail.navigation).toBe("previous");
+      expect(prevRaceDetail.status).toBe(503);
+      expect(JSON.parse(String(prevRaceDetail.body))).toEqual({ code: "SERVICE_OVERLOADED", access_token: "[redacted]" });
+
+      // Previous navigation detail without cached body returns metadata + body: null + bodyUnavailableReason (not error)
+      const prevNoCache = parseJson(await readNet.execute({ tabId: tabA1.id, requestId: "req-prev-nocache", include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[] });
+      expect(prevNoCache.navigation).toBe("previous");
+      expect(prevNoCache.status).toBe(502);
+      expect(prevNoCache.body).toBeNull();
+      expect(prevNoCache.bodyUnavailableReason).toBe("not_cached_before_navigation");
+
+      // Tab isolation: tabA2 in the same space cannot read tabA1's requestId
+      const wrongTabRes = await readNet.execute({ tabId: tabA2.id, requestId: "req-prev-500", include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[]; isError: boolean };
+      expect(wrongTabRes.isError).toBe(true);
+      expect(parseJson(wrongTabRes).error).toBe("browser_request_unknown");
+
+      // 3) Space boundary: foreign space tab and default-space human tab are rejected with browser_space_foreign
+      const foreignSpaceRes = await readNet.execute({ tabId: tabA1.id, include_previous_navigation: true }, ctxB) as { content: { type: string; text: string }[]; isError: boolean };
+      expect(foreignSpaceRes.isError).toBe(true);
+      expect(parseJson(foreignSpaceRes).error).toBe("browser_space_foreign");
+
+      const humanTabRes = await readNet.execute({ tabId: tabHuman.id }, ctxA) as { content: { type: string; text: string }[]; isError: boolean };
+      expect(humanTabRes.isError).toBe(true);
+      expect(parseJson(humanTabRes).error).toBe("browser_space_foreign");
+
+      // Own-space read still works when the person has taken control of callerA's space
+      service.setControl(OBJECTIVE, callerA.spaceId, "take");
+      const whileUserControls = await readNet.execute({ tabId: tabA1.id, include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[]; isError: boolean };
+      expect(whileUserControls.isError).toBe(false);
+      expect(whileUserControls.content[0]!.text).toContain("req-prev-500");
+
+      // 4) Second navigation (L3) replaces previousNavigationFailures -> L1 failures disappear
+      desktop.emit({
+        method: "Page.frameNavigated",
+        params: { frame: { id: "F1", loaderId: "L3", url: "http://127.0.0.1:8080/next-page" } },
+        sessionId: viewA1,
+      });
+      const afterSecondNav = await readNet.execute({ tabId: tabA1.id, include_previous_navigation: true }, ctxA) as { content: { type: string; text: string }[] };
+      expect(afterSecondNav.content[0]!.text).toBe("(no requests recorded)");
+    } finally {
+      await service.dispose();
     }
   });
 });
