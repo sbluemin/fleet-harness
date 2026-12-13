@@ -4103,14 +4103,16 @@ export class BrowserService {
 
   // ---------- 입력 ----------
 
-  async mouse(objectiveId: string, input: { type: "move" | "down" | "up" | "click" | "wheel"; x: number; y: number; button?: "left" | "right" | "middle"; clickCount?: number; deltaX?: number; deltaY?: number; modifiers?: Modifiers; silentPointer?: boolean }, tabId?: string | null): Promise<void> {
+  async mouse(objectiveId: string, input: { type: "move" | "down" | "up" | "click" | "wheel"; x: number; y: number; button?: "left" | "right" | "middle"; clickCount?: number; deltaX?: number; deltaY?: number; modifiers?: Modifiers; silentPointer?: boolean; pointerAt?: { readonly x: number; readonly y: number } }, tabId?: string | null): Promise<void> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const button = input.button ?? "left";
     const modifiers = modifierBits(input.modifiers ?? { alt: false, ctrl: false, meta: false, shift: false });
-    // 페이지 마우스 이벤트의 clientX/Y 는 정수다 — ControlGuard(notePointer)에는 비축소 CSS 좌표를, CDP 에는 fitScale 보정 좌표를 보낸다.
-    const pointerBase = { x: Math.round(input.x), y: Math.round(input.y) };
+    // 페이지 마우스 이벤트의 clientX/Y 는 정수다 — ControlGuard(notePointer)에는 에뮬레이션 프레임 기준 좌표를, CDP 에는 fitScale 보정 좌표를 보낸다.
+    const pointerBase = input.pointerAt
+      ? { x: Math.round(input.pointerAt.x), y: Math.round(input.pointerAt.y) }
+      : { x: Math.round(input.x), y: Math.round(input.y) };
     this.guardInput(op, tab);
     const scale = await this.ensureInputScale(client, tab, op);
     this.guardInput(op, tab);
@@ -4130,14 +4132,16 @@ export class BrowserService {
     if (input.type === "up" || input.type === "click") { op.pointer = null; await client.send("Input.dispatchMouseEvent", { ...base, type: "mouseReleased", button, clickCount }, tab.sessionId); }
   }
 
-  async click(objectiveId: string, x: number, y: number, options: { button?: "left" | "right" | "middle"; clickCount?: number } = {}, tabId?: string | null): Promise<void> {
+  async click(objectiveId: string, x: number, y: number, options: { button?: "left" | "right" | "middle"; clickCount?: number; pointerAt?: { readonly x: number; readonly y: number } } = {}, tabId?: string | null): Promise<void> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     const button = options.button ?? "left";
     const count = options.clickCount ?? 1;
     const buttons = button === "left" ? 1 : button === "right" ? 2 : 4;
-    const pointerBase = { x: Math.round(x), y: Math.round(y) };
+    const pointerBase = options.pointerAt
+      ? { x: Math.round(options.pointerAt.x), y: Math.round(options.pointerAt.y) }
+      : { x: Math.round(x), y: Math.round(y) };
     this.guardInput(op, tab);
     const scale = await this.ensureInputScale(client, tab, op);
     this.guardInput(op, tab);
@@ -4242,7 +4246,7 @@ export class BrowserService {
           throw new BrowserPolicyError("browser_ref_unknown", "Target changed before action dispatch; observe again and retry.", { ref });
         }
       }
-      const probe = await client.send<{ result: { value?: { ok: boolean; reason?: string; x: number; y: number; disabled: boolean; hit: { tag: string; id: string | null; text: string; disabled: boolean; selector: string } | null } } }>("Runtime.callFunctionOn", {
+      const probe = await client.send<{ result: { value?: { ok: boolean; reason?: string; x: number; y: number; scale?: number; disabled: boolean; hit: { tag: string; id: string | null; text: string; disabled: boolean; selector: string } | null } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
         functionDeclaration: HIT_TEST_FUNCTION,
@@ -4255,8 +4259,10 @@ export class BrowserService {
       if (!value.ok) throw new BrowserPolicyError("browser_ref_unresolved", `${ref} could not be clicked (${value.reason ?? "unknown"}).`, { ref });
       const x = Number.isFinite(value.x) ? value.x : (center?.x ?? 0);
       const y = Number.isFinite(value.y) ? value.y : (center?.y ?? 0);
+      const vvScale = typeof value.scale === "number" && Number.isFinite(value.scale) && value.scale > 0 ? value.scale : 1;
+      const pointerAt = vvScale !== 1 ? { x: x * vvScale, y: y * vvScale } : undefined;
       this.throwIfAborted(signal);
-      await this.click(objectiveId, x, y, { button, clickCount }, tabId);
+      await this.click(objectiveId, x, y, { button, clickCount, ...(pointerAt ? { pointerAt } : {}) }, tabId);
       return { dispatched: true, x: Math.round(x), y: Math.round(y), button, clickCount, ref, hit: value.hit, note: null };
     } catch (error) {
       this.rethrowStaleRef(ref, error);
@@ -4273,16 +4279,16 @@ export class BrowserService {
     this.throwIfAborted(signal);
     const { objectId, backendNodeId } = await this.resolveRef(client, tab, ref);
     try {
-      const prep = await client.send<{ result: { value?: { connected: boolean; visible: boolean; scrolled: boolean; x: number; y: number } } }>("Runtime.callFunctionOn", {
+      const prep = await client.send<{ result: { value?: { connected: boolean; visible: boolean; scrolled: boolean; x: number; y: number; scale?: number } } }>("Runtime.callFunctionOn", {
         objectId,
         returnByValue: true,
         functionDeclaration: `function(){
           const el = this;
-          if (!el || !el.isConnected) return { connected: false, visible: false, scrolled: false, x: 0, y: 0 };
+          if (!el || !el.isConnected) return { connected: false, visible: false, scrolled: false, x: 0, y: 0, scale: 1 };
           const doc = el.ownerDocument || document;
           const win = doc.defaultView || window;
           const cs = win.getComputedStyle(el);
-          if (cs.display === 'none' || cs.visibility === 'hidden') return { connected: true, visible: false, scrolled: false, x: 0, y: 0 };
+          if (cs.display === 'none' || cs.visibility === 'hidden') return { connected: true, visible: false, scrolled: false, x: 0, y: 0, scale: 1 };
           const inView = (node, w) => {
             if (!node.getBoundingClientRect || !w) return false;
             const r = node.getBoundingClientRect();
@@ -4304,7 +4310,7 @@ export class BrowserService {
           }
           if (!inView(el, win)) { el.scrollIntoView({ block: 'center', inline: 'center' }); scrolled = true; }
           const r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-          if (r.width < 1 || r.height < 1) return { connected: true, visible: false, scrolled, x: 0, y: 0 };
+          if (r.width < 1 || r.height < 1) return { connected: true, visible: false, scrolled, x: 0, y: 0, scale: 1 };
           let vx = r.left + r.width / 2, vy = r.top + r.height / 2;
           let walkWin = win;
           while (walkWin && walkWin !== window.top) {
@@ -4320,7 +4326,7 @@ export class BrowserService {
           const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
           const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
           const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
-          return { connected: true, visible: true, scrolled, x: (vx - vvLeft) * vvScale, y: (vy - vvTop) * vvScale };
+          return { connected: true, visible: true, scrolled, x: vx - vvLeft, y: vy - vvTop, scale: vvScale };
         }`,
       }, tab.sessionId);
       const prepVal = prep?.result?.value;
@@ -4329,13 +4335,28 @@ export class BrowserService {
       this.throwIfAborted(signal);
       let x = prepVal?.x ?? 0;
       let y = prepVal?.y ?? 0;
+      let vvScale = typeof prepVal?.scale === "number" && Number.isFinite(prepVal.scale) && prepVal.scale > 0 ? prepVal.scale : 1;
       if (!prepVal || prepVal.scrolled || (!Number.isFinite(x) || !Number.isFinite(y))) {
         const center = await this.stableBoxCenter(client, tab, backendNodeId, signal);
-        x = center.x;
-        y = center.y;
+        this.throwIfAborted(signal);
+        const settled = await client.send<{ result: { value?: { x: number; y: number; scale?: number } | null } }>("Runtime.callFunctionOn", {
+          objectId,
+          returnByValue: true,
+          functionDeclaration: HOVER_POINT_FUNCTION,
+        }, tab.sessionId).catch(() => null);
+        const settledVal = settled?.result?.value;
+        if (settledVal && Number.isFinite(settledVal.x) && Number.isFinite(settledVal.y)) {
+          x = settledVal.x;
+          y = settledVal.y;
+          vvScale = typeof settledVal.scale === "number" && Number.isFinite(settledVal.scale) && settledVal.scale > 0 ? settledVal.scale : 1;
+        } else {
+          x = center.x;
+          y = center.y;
+        }
       }
+      const pointerAt = vvScale !== 1 ? { x: x * vvScale, y: y * vvScale } : undefined;
       this.throwIfAborted(signal);
-      await this.mouse(objectiveId, { type: "move", x, y }, tabId);
+      await this.mouse(objectiveId, { type: "move", x, y, ...(pointerAt ? { pointerAt } : {}) }, tabId);
       return { dispatched: true, ref, method: "hover", x: Math.round(x), y: Math.round(y) };
     } catch (error) {
       this.rethrowStaleRef(ref, error);
@@ -4409,7 +4430,7 @@ export class BrowserService {
   private async probePoint(objectiveId: string, x: number, y: number, tabId?: string | null): Promise<BrowserClickDispatch["hit"]> {
     const info = await this.inspectAt(objectiveId, x, y, tabId);
     if (!info) return null;
-    const disabled = await this.evaluate<boolean>(objectiveId, `(() => { const vv = window.visualViewport; const s = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1; const lx = (${Math.round(x)} / s) + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0); const ly = (${Math.round(y)} / s) + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0); const el = document.elementFromPoint(lx, ly); if (!el) return false; const node = el; return !!(node.disabled || node.getAttribute?.('aria-disabled') === 'true' || node.closest?.('[disabled], [aria-disabled="true"]')); })()`, tabId);
+    const disabled = await this.evaluate<boolean>(objectiveId, `(() => { const vv = window.visualViewport; const lx = ${Math.round(x)} + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0); const ly = ${Math.round(y)} + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0); const el = document.elementFromPoint(lx, ly); if (!el) return false; const node = el; return !!(node.disabled || node.getAttribute?.('aria-disabled') === 'true' || node.closest?.('[disabled], [aria-disabled="true"]')); })()`, tabId);
     return { tag: info.tag, id: info.id, text: info.text.slice(0, 120), disabled: disabled.value === true, selector: info.selector };
   }
 
@@ -6122,23 +6143,48 @@ const HIT_TEST_FUNCTION = `function () {
   const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
   const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
   const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
-  const vx = (x - vvLeft) * vvScale;
-  const vy = (y - vvTop) * vvScale;
-  const rect = { x: Math.round((x - r.width / 2 - vvLeft) * vvScale), y: Math.round((y - r.height / 2 - vvTop) * vvScale), width: Math.round(r.width * vvScale), height: Math.round(r.height * vvScale) };
-  if (!top) return { ok: false, reason: 'no_hit', x: vx, y: vy, rect, disabled, hit: null };
+  // Chromium Input.dispatchMouseEvent 는 시각 뷰포트 CSS 좌표에 page_scale_factor 를 자체 적용한다.
+  // 여기서 visualViewport.scale 을 다시 곱하면 모바일 자동 축소(<1)와 핀치 줌(>1) 모두 오클릭된다.
+  const vx = x - vvLeft;
+  const vy = y - vvTop;
+  const rect = { x: Math.round(x - r.width / 2 - vvLeft), y: Math.round(y - r.height / 2 - vvTop), width: Math.round(r.width), height: Math.round(r.height) };
+  if (!top) return { ok: false, reason: 'no_hit', x: vx, y: vy, scale: vvScale, rect, disabled, hit: null };
   const within = el === top || el.contains(top);
   const hit = desc(top);
-  if (!within) return { ok: false, reason: 'occluded', x: vx, y: vy, rect, disabled, hit };
-  if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, rect, disabled: true, hit };
-  return { ok: true, x: vx, y: vy, rect, disabled: false, hit };
+  if (!within) return { ok: false, reason: 'occluded', x: vx, y: vy, scale: vvScale, rect, disabled, hit };
+  if (disabled) return { ok: false, reason: 'disabled', x: vx, y: vy, scale: vvScale, rect, disabled: true, hit };
+  return { ok: true, x: vx, y: vy, scale: vvScale, rect, disabled: false, hit };
+}`;
+
+/** ref 호버 스크롤 안정화 직후 — 동일 출처 iframe 과 시각 뷰포트 오프셋을 반영한 CSS 중심점을 다시 읽는다. */
+const HOVER_POINT_FUNCTION = `function () {
+  const el = this.nodeType === 3 ? this.parentElement : this;
+  if (!el || !el.isConnected || !el.getBoundingClientRect) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return null;
+  let vx = r.left + r.width / 2, vy = r.top + r.height / 2;
+  let walkWin = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+  while (walkWin && walkWin !== window.top) {
+    let frameEl = null;
+    try { frameEl = walkWin.frameElement; } catch { break; }
+    if (!frameEl) break;
+    const fr = frameEl.getBoundingClientRect();
+    vx += fr.left + (frameEl.clientLeft || 0);
+    vy += fr.top + (frameEl.clientTop || 0);
+    walkWin = walkWin.parent;
+  }
+  const vv = window.visualViewport;
+  const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+  const vvLeft = vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+  const vvTop = vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+  return { x: vx - vvLeft, y: vy - vvTop, scale: vvScale };
 }`;
 
 /** 페이지 안에서 실행 — 뷰포트 좌표에서 포인터 입력이 닿는 요소. 열린 shadow root 와 변환되지 않은 같은 출처 프레임은 안쪽 요소까지 내려간다. */
 const ELEMENT_AT_POINT_FUNCTION = `function (x, y) {
   const vv = window.visualViewport;
-  const vvScale = vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
-  x = (x / vvScale) + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0);
-  y = (y / vvScale) + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0);
+  x = x + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0);
+  y = y + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0);
   let doc = document, el = null;
   for (let depth = 0; depth < 16; depth += 1) {
     let cur = doc.elementFromPoint(x, y);
