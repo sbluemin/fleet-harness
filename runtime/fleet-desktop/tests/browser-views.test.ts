@@ -404,6 +404,11 @@ describe("managed browser auth and on-demand frames", () => {
     let releaseCapture: (() => void) | null = null;
     const initialJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9, 0x10]);
     let clock = 5_000;
+    const timers = new Set<() => void>();
+    const visible = vi.fn();
+    const throttle = vi.fn();
+    let painted!: () => void;
+    const repaint = vi.fn(() => new Promise<void>((done) => { painted = done; }));
     const publish = (next: DesktopBrowserSnapshot): void => {
       lifetime = next;
       streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
@@ -412,7 +417,12 @@ describe("managed browser auth and on-demand frames", () => {
       shell: () => shell,
       consoleContents: () => null,
       surface: { apply: vi.fn(), target: () => null, lastPage: () => null, inputLocked: () => false, refresh: vi.fn(), dispose: vi.fn() },
-      createView: (partition) => fakeView(partition, created),
+      createView: (partition) => {
+        const page = fakeView(partition, created);
+        page.setVisible = visible;
+        Object.assign(page.webContents, { setBackgroundThrottling: throttle, invalidate: vi.fn(), executeJavaScriptInIsolatedWorld: repaint });
+        return page;
+      },
       product: () => "Chrome/150.0",
       userAgent: () => "Mozilla/5.0 Chrome/150.0",
       auth: () => ({ token: "lock-token", ownerId: "owner-1" }),
@@ -424,18 +434,32 @@ describe("managed browser auth and on-demand frames", () => {
       }),
       now: () => clock,
       schedule: (cb, ms) => {
-        const handle = { ms, cancelled: false };
-        if (ms === 0) queueMicrotask(() => { if (!handle.cancelled) cb(); });
-        return handle;
+        const fire = () => { if (timers.delete(fire)) cb(); };
+        timers.add(fire);
+        if (ms === 0) queueMicrotask(fire);
+        return fire;
       },
-      cancel: (handle) => { (handle as { cancelled: boolean }).cancelled = true; },
+      cancel: (handle) => { timers.delete(handle as () => void); },
       fetch: fetch as typeof globalThis.fetch,
     });
     const screencastParams = (): Record<string, unknown>[] => created[0]!.sent.filter((command) => command.method === "Page.startScreencast").map((command) => command.params);
     try {
       await views.start(ORIGIN);
       await vi.waitFor(() => expect(created).toHaveLength(1));
-      publish({ ...lifetime, generation: 2, watchedViewIds: ["view-1"] });
+      for (const fire of [...timers]) fire();
+      expect(visible).toHaveBeenLastCalledWith(false);
+      expect(throttle).toHaveBeenLastCalledWith(true);
+      // 한 번의 깨우기를 공유하되 첫 paint 전의 낡은 표면은 채팅 캡처와 원격 구독 모두에 내주지 않는다.
+      publish({ ...lifetime, generation: 2, watchedViewIds: ["view-1"], commands: [
+        { id: 1, viewId: "view-1", method: "Page.captureScreenshot", params: { format: "jpeg" } },
+      ] });
+      await vi.waitFor(() => expect(repaint).toHaveBeenCalledOnce());
+      expect(visible).toHaveBeenLastCalledWith(true);
+      expect(throttle).toHaveBeenLastCalledWith(false);
+      expect(created[0]!.commands).not.toContain("Page.captureScreenshot");
+      expect(views.getViewForStream?.("view-1")?.watching).toBe(false);
+      painted();
+      await vi.waitFor(() => expect(created[0]!.commands).toContain("Page.captureScreenshot"));
       await vi.waitFor(() => expect(views.getViewForStream?.("view-1")?.watching).toBe(true));
 
       // 폴백을 켜기 전에는 Page.startScreencast 가 시작되지 않는다(GPU 캡처와 동시 실행 금지).
@@ -480,9 +504,18 @@ describe("managed browser auth and on-demand frames", () => {
       publish({ ...lifetime, generation: 3, watchedViewIds: [] });
       await vi.waitFor(() => expect(created[0]!.commands.filter((method) => method === "Page.stopScreencast")).toHaveLength(2));
       expect(legacyFramePosts).toHaveLength(0);
+      for (const fire of [...timers]) fire();
+      expect(visible).toHaveBeenLastCalledWith(false);
+      publish({ ...lifetime, generation: 4, views: [{ ...view("view-1"), agent: true }] });
+      await vi.waitFor(() => expect(visible).toHaveBeenLastCalledWith(true));
+      painted();
+      await vi.waitFor(() => expect(timers.size).toBe(0));
+      publish({ ...lifetime, generation: 5, views: [view("view-1")] });
+      await vi.waitFor(() => expect(timers.size).toBeGreaterThan(0));
     } finally {
       views.stop();
     }
+    expect(timers.size).toBe(0);
   });
 
   it("keeps view bounds on the surface page and leaves the logical viewport to the console emulation", async () => {

@@ -430,7 +430,12 @@ interface LiveView {
   readonly contentsId: number | undefined;
   attached: boolean;
   parent: PageHost | null;
-  visibleSet: boolean;
+  sleeping: boolean;
+  idleTimer: unknown;
+  repaint: { ready: Promise<void>; finish: () => void } | null;
+  busy: number;
+  casting: boolean;
+  dialogOpen: boolean;
   presented: boolean | null;
   lastScale: number | null;
   heldPrompt: HeldPromptDialog | null;
@@ -452,6 +457,8 @@ interface LiveView {
  * `alive` 가 거짓이 되면(만료·중지·뷰 소멸) 늦게 도착한 CDP 응답으로 native 처리를 이어 가지 않는다.
  */
 async function captureWithoutEmulation(entry: LiveView, capture: ViewportCapture, compose: NonNullable<DesktopBrowserViewsDeps["composeCapture"]>, alive: () => boolean): Promise<{ data: string }> {
+  if (entry.repaint) await entry.repaint.ready;
+  if (!alive()) throw new Error("browser_capture_expired");
   const target = entry.view.webContents.debugger;
   const metrics = await target.sendCommand("Page.getLayoutMetrics", {});
   if (!alive()) throw new Error("browser_capture_expired");
@@ -629,12 +636,16 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (!remoteWatched.delete(id)) return;
     setFileChooserIntercept(id, false);
     deps.onRemoteWatch?.(id, false);
+    const entry = live.get(id);
+    if (entry) reconcileRendering(entry);
   };
   const stopWatch = (id: string): void => {
     stopRemoteWatch(id);
     if (!watched.delete(id)) return;
     stopStreamJpegFallback(id);
     deps.onWatch?.(id, false);
+    const entry = live.get(id);
+    if (entry) reconcileRendering(entry);
   };
   /**
    * 통합 원격 스트림 송신기의 JPEG 폴백 — GPU 캡처 불가 또는 에뮬레이션 뷰포트일 때만 활성화된다.
@@ -650,6 +661,68 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     disposed: boolean;
   }
   const streamJpegFallbacks = new Map<string, StreamJpegFallbackState>();
+  // 주차는 입력·배치 정책이다. 렌더링은 실제 소비자가 없는 사람 탭만 잠시 뒤에 쉰다.
+  const cancelIdle = (entry: LiveView): void => {
+    if (entry.idleTimer !== null) cancel(entry.idleTimer);
+    entry.idleTimer = null;
+  };
+  const wake = (entry: LiveView): void => {
+    cancelIdle(entry);
+    if (!entry.sleeping) return;
+    entry.sleeping = false;
+    const contents = entry.view.webContents;
+    contents.setBackgroundThrottling(false);
+    entry.view.setVisible(true);
+    // macOS 에서는 hidden/0×0 캡처가 불안정하다. 주차 크기를 유지하고, 이전 표면 대신
+    // 깨어난 문서의 첫 paint 뒤에 캡처한다. 이동·모달로 RAF 가 막혀도 CDP 를 가두지 않는다.
+    let resolve!: () => void;
+    const ready = new Promise<void>((done) => { resolve = done; });
+    const finish = (): void => {
+      if (entry.repaint?.ready !== ready) return;
+      cancel(timer);
+      entry.repaint = null;
+      resolve();
+      const { id } = entry.spec;
+      if (live.get(id) === entry && watched.has(id)) deps.onWatch?.(id, true);
+    };
+    const timer = schedule(finish, 1_000);
+    entry.repaint = { ready, finish };
+    contents.invalidate();
+    void contents.executeJavaScriptInIsolatedWorld(8, [{
+      code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))",
+    }]).then(finish, finish);
+  };
+  const reconcileRendering = (entry: LiveView, idle = false): void => {
+    const { id } = entry.spec;
+    const contents = entry.view.webContents;
+    if (live.get(id) !== entry || contents.isDestroyed()) return;
+    if (entry.presented || viewIsAgentTab(entry.spec) || entry.busy || entry.casting || entry.dialogOpen || entry.heldPrompt
+      || watched.has(id) || remoteWatched.has(id) || streamJpegFallbacks.has(id) || pendingPopups.has(id)
+      || contents.isLoading?.() || contents.isCurrentlyAudible?.()) {
+      wake(entry);
+    } else if (!entry.sleeping && entry.idleTimer === null) {
+      if (idle) {
+        contents.setBackgroundThrottling(true);
+        entry.view.setVisible(false);
+        entry.sleeping = true;
+      } else {
+        entry.idleTimer = schedule(() => {
+          entry.idleTimer = null;
+          reconcileRendering(entry, true);
+        }, 2_000);
+      }
+    }
+  };
+  // 겹치는 명령은 마지막 응답(캡처는 큐 만료 포함)까지 함께 유지한다.
+  const hold = (entry: LiveView): (() => void) => {
+    entry.busy++;
+    wake(entry);
+    return () => {
+      entry.busy--;
+      reconcileRendering(entry);
+    };
+  };
+
   const stopStreamJpegFallback = (id: string, options: { readonly notify?: boolean } = {}): void => {
     const state = streamJpegFallbacks.get(id);
     if (!state) return;
@@ -658,7 +731,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     state.timer = null;
     streamJpegFallbacks.delete(id);
     if (options.notify === false) return;
-    const contents = live.get(id)?.view.webContents;
+    const entry = live.get(id);
+    if (entry) reconcileRendering(entry);
+    const contents = entry?.view.webContents;
     if (!contents || (typeof contents.isDestroyed === "function" && contents.isDestroyed())) return;
     if (typeof contents.debugger?.sendCommand !== "function") return;
     void contents.debugger.sendCommand("Page.stopScreencast").catch(() => undefined);
@@ -702,6 +777,14 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       disposed: false,
     };
     streamJpegFallbacks.set(id, state);
+    wake(entry);
+    void startFallback(entry, state, profile);
+  };
+  const startFallback = async (entry: LiveView, state: StreamJpegFallbackState, profile: ViewerCaptureProfile): Promise<void> => {
+    const id = entry.spec.id;
+    const contents = entry.view.webContents;
+    if (entry.repaint) await entry.repaint.ready;
+    if (state.disposed || contents.isDestroyed()) return;
     if (typeof contents.debugger?.sendCommand === "function") {
       void contents.debugger.sendCommand("Page.startScreencast", {
         format: "jpeg",
@@ -758,14 +841,18 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   function reconcileWatched(ids: ReadonlySet<string>, remoteIds: ReadonlySet<string>): void {
     for (const id of [...watched]) if (!ids.has(id) || !live.has(id)) stopWatch(id);
     for (const id of ids) {
-      if (!live.has(id) || watched.has(id)) continue;
+      const entry = live.get(id);
+      if (!entry || watched.has(id)) continue;
       watched.add(id);
-      deps.onWatch?.(id, true);
+      wake(entry);
+      if (!entry.repaint) deps.onWatch?.(id, true);
     }
     for (const id of [...remoteWatched]) if (!remoteIds.has(id) || !live.has(id)) stopRemoteWatch(id);
     for (const id of remoteIds) {
-      if (!live.has(id) || remoteWatched.has(id)) continue;
+      const entry = live.get(id);
+      if (!entry || remoteWatched.has(id)) continue;
       remoteWatched.add(id);
+      wake(entry);
       setFileChooserIntercept(id, true);
       deps.onRemoteWatch?.(id, true);
     }
@@ -873,7 +960,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     return {
       view: entry.view,
       attached: entry.attached,
-      watching: watched.has(viewId),
+      watching: watched.has(viewId) && !entry.repaint,
       emulated: metrics.emulated,
       cssWidth: metrics.cssWidth,
       cssHeight: metrics.cssHeight,
@@ -921,11 +1008,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (boundsChanged || viewportChanged) {
       deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
     }
-    // 이 통합에서는 hidden/0×0 대신 visible + z-order parking — macOS CDP 실험에서 더 안정적이었다.
-    if (!entry.visibleSet) {
-      entry.view.setVisible(true);
-      entry.visibleSet = true;
-    }
+    if (presented) wake(entry);
     const presentationChanged = parentChanged || entry.presented !== presented;
     const inputLocked = presented && deps.surface.inputLocked();
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
@@ -935,6 +1018,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       entry.presented = presented;
       if (presented) host.present(entry.view);
       else host.park(entry.view);
+    }
+    if (!presented && (presentationChanged || viewIsAgentTab(entry.spec) || (!entry.sleeping && entry.idleTimer === null))) {
+      reconcileRendering(entry);
     }
     // Parked behind Console but still holding focus leaves keyboard input on an invisible page.
     if (reclaimFocus) {
@@ -1009,7 +1095,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       contentsId,
       attached: false,
       parent: shell,
-      visibleSet: false,
+      sleeping: false,
+      idleTimer: null,
+      repaint: null,
+      busy: 0,
+      casting: false,
+      dialogOpen: false,
       presented: null,
       lastScale: null,
       heldPrompt: null,
@@ -1070,9 +1161,14 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     view.setBounds(initialBounds);
     entry.lastBounds = initialBounds;
     view.setVisible(true);
-    entry.visibleSet = true;
+    // Chromium 이 만든 guest 도 일반 탭과 똑같이 시작한다.
+    contents.setBackgroundThrottling?.(false);
     shell.park(view);
     entry.presented = false;
+    const activityChanged = () => reconcileRendering(entry);
+    contents.on("did-start-loading", () => wake(entry));
+    contents.on("did-stop-loading", activityChanged);
+    contents.on("audio-state-changed", activityChanged);
     // 페이지가 연 창은 Console 이 받을 때 opener 와 같은 스페이스의 새 탭으로 연다. 창 기능을 단 window.open(팝업)은 Chrome 의 팝업처럼
     // opener 가 결과를 돌려받고 스스로 닫을 수 있고, 탭형 열기(target=_blank·기능 없는 window.open·수정키 클릭·form POST)는 opener 를
     // 그대로 두고(noopener 면 Chromium 이 끊는다) 새 탭에 열린다. 받을 수 없으면(옛 Console, 탭 상한) 지금처럼 같은 뷰에서 연다.
@@ -1097,7 +1193,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // 잠긴 페이지가 초점을 얻으면(뷰 사이 Tab 이동 등) 사람의 키가 에이전트가 모는 페이지로 향한다 — 곧바로 거둔다.
     contents.on("focus", () => {
       const current = live.get(spec.id);
-      if (current?.spec.visible && deps.surface.inputLocked()) { try { current.parent?.reclaimFocus(); } catch { /* 창이 먼저 닫혔다. */ } }
+      if (current && (!current.presented || deps.surface.inputLocked())) { try { current.parent?.reclaimFocus(); } catch { /* 창이 먼저 닫혔다. */ } }
     });
     // 대화상자에 답할 줄 아는 콘솔일 때만 OS 상자를 거둔다 — 옛 콘솔에서는 기본 동작이 유일한 답할 길이다.
     const releaseDialog = spec.pageDialogs === true ? holdPageDialogs(contents) : () => undefined;
@@ -1106,6 +1202,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       if (!current) return;
       entry.heldPrompt = null;
       current.reply(accept, promptText);
+      activityChanged();
       if (emitClosed && entry.attached) {
         push({ events: [{ viewId: spec.id, method: "Page.javascriptDialogClosed", params: { result: accept, userInput: accept ? promptText : "" } }] });
       }
@@ -1127,6 +1224,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         let frameUrl = "";
         try { frameUrl = event.senderFrame?.url || contents.getURL() || ""; } catch { frameUrl = ""; }
         let settled = false;
+        wake(entry);
         entry.heldPrompt = {
           reply: (accept, promptText) => {
             if (settled) return;
@@ -1160,6 +1258,10 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         if (method === "Runtime.consoleAPICalled" && isPasswordConsoleDebuggerParams(params, passwordPrefix)) return;
         // CDP 가 대화상자에 답했다 — 쥐고 있던 콜백은 이미 쓰인 것이라 버린다.
         if (method === "Page.javascriptDialogClosed") releaseDialog(null);
+        if (method === "Page.javascriptDialogOpening" || method === "Page.javascriptDialogClosed") {
+          entry.dialogOpen = method === "Page.javascriptDialogOpening";
+          activityChanged();
+        }
         // OS 창이 하던 대로 키보드를 대화상자로 옮긴다 — 사람이 이 페이지에 초점을 두고 있었을 때만. Console 입력은 빼앗지 않는다.
         if (method === "Page.javascriptDialogOpening" && spec.pageDialogs === true && contents.isFocused()) deps.surface.focusPageDialog?.();
         push({ events: [{ viewId: spec.id, method, params: (params ?? {}) as Record<string, unknown> }] });
@@ -1250,6 +1352,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       held.reply(false, "");
     }
     live.delete(id);
+    cancelIdle(entry);
+    entry.repaint?.finish();
     if (entry.contentsId !== undefined && liveByContentsId.get(entry.contentsId) === entry) {
       liveByContentsId.delete(entry.contentsId);
     }
@@ -1284,12 +1388,14 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   const enqueueCapture = (id: number, entry: LiveView, capture: ViewportCapture, compose: NonNullable<DesktopBrowserViewsDeps["composeCapture"]>): void => {
     if (capturesWaiting >= CAPTURE_QUEUE_LIMIT) { push({ results: [{ id, error: "browser_capture_busy" }] }); return; }
     const token = session;
+    const releaseHold = hold(entry);
     let expired = false;
     let settled = false;
     let release: (() => void) | null = null;
     const settle = (outcome: { result?: unknown; error?: string }): void => {
       if (settled) return;
       settled = true;
+      releaseHold();
       // 중지나 다른 콘솔로의 이동 뒤에는 새 연결의 outbox 로 옛 명령의 답을 흘리지 않는다.
       if (session === token) push({ results: [{ id, ...outcome }] });
     };
@@ -1342,6 +1448,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       const accept = command.params.accept === true;
       const promptText = typeof command.params.promptText === "string" ? command.params.promptText : "";
       held.reply(accept, promptText);
+      reconcileRendering(entry);
       push({
         events: [{ viewId: entry.spec.id, method: "Page.javascriptDialogClosed", params: { result: accept, userInput: accept ? promptText : "" } }],
         results: [{ id: command.id, result: {} }],
@@ -1357,7 +1464,18 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       entry.agentKeys.push({ type: command.params.type === "keyUp" ? "keyUp" : "keyDown", code: command.params.code, at: Date.now() });
       if (entry.agentKeys.length > 64) entry.agentKeys.splice(0, entry.agentKeys.length - 64);
     }
-    entry.view.webContents.debugger.sendCommand(command.method, command.params)
+    const release = hold(entry);
+    const dispatch = async () => {
+      const { method, params } = command;
+      if (entry.repaint && (method === "Page.captureScreenshot" || method === "Page.startScreencast" || method === "Page.stopScreencast")) {
+        await entry.repaint.ready;
+        if (live.get(command.viewId) !== entry) throw new Error("desktop_view_missing");
+      }
+      const result = await entry.view.webContents.debugger.sendCommand(method, params);
+      if (method === "Page.startScreencast" || method === "Page.stopScreencast") entry.casting = method === "Page.startScreencast";
+      return result;
+    };
+    dispatch().finally(release)
       .then((result) => { if (session === token) push({ results: [{ id: command.id, result }] }); })
       .catch((error: unknown) => { if (session === token) push({ results: [{ id: command.id, error: error instanceof Error ? error.message : "desktop_command_failed" }] }); });
   };
