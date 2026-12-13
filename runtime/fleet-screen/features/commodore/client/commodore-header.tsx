@@ -1,3 +1,4 @@
+import { AvatarWorkingSlot } from "../../workspace/client/avatar-working-slot.js";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { mongleStateOf, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
@@ -105,7 +106,9 @@ function CommodoreHeaderMark({ theater, language, theaterInbox, boardPersonDecis
       onFocus={peek(true)}
       onBlur={peek(false)}
     >
-      {glyph}
+      <AvatarWorkingSlot size={32} working={view?.run.phase === "turn"} glyph={view?.run.step ?? "work"}>
+        {glyph}
+      </AvatarWorkingSlot>
       {total > 0 ? <span className="objectives-commodore-mark-badge" aria-hidden="true">{total}</span> : null}
     </button>
   );

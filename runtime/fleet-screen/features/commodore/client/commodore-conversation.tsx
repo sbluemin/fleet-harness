@@ -648,6 +648,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
         role: "commodore",
         label,
         state: commodoreMongleState(view, readTheater(params.commodoreId).objectives),
+        workingGlyph: view?.run.phase === "turn" ? view.run.step ?? "work" : null,
       },
     };
   },

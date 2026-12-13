@@ -4752,6 +4752,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-drawer-portrait {
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;

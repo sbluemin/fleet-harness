@@ -60,7 +60,7 @@ function stops(gradient: CanvasGradient, colors: readonly string[]) {
 }
 
 /** 90×40 좌표계. 캔버스마다 한 번만 도구와 그리기 함수를 만든다. */
-export function createWorkingPainter(c: CanvasRenderingContext2D) {
+export function createWorkingPainter(c: CanvasRenderingContext2D, compact = false) {
   let time = 0;
   const wave = (period: number, shift = 0) => Math.sin(tau * (time / period - shift));
   const linear = (x: number, y: number, u: number, v: number, ...colors: string[]) =>
@@ -121,17 +121,20 @@ export function createWorkingPainter(c: CanvasRenderingContext2D) {
     dot(x, y, r, radial(x - 0.32 * r, y - 0.45 * r, 1.55 * r, "#fffde3", "#ffdb68", "#bb5619", "#ffda62"));
 
   function capsule(weights: Weights, light: boolean) {
+    const width = compact ? 40 : 90;
     if (light) {
-      rect(0, 0, 90, 40, 20, "#f1f1f2");
+      rect(0, 0, width, 40, 20, "#f1f1f2");
     } else {
-      rect(0, 0, 90, 40, 20, linear(0, 0, 0, 40, "#363636", "#303030", "#303030", "#2d2d2d"));
-      rect(0.35, 0.35, 89.3, 39.3, 19.65, null, linear(0, 0, 0, 40, "#ffffff1b", "#ffffff05", "#0000001e"), 0.62);
+      rect(0, 0, width, 40, 20, linear(0, 0, 0, 40, "#363636", "#303030", "#303030", "#2d2d2d"));
+      rect(0.35, 0.35, width - 0.7, 39.3, 19.65, null, linear(0, 0, 0, 40, "#ffffff1b", "#ffffff05", "#0000001e"), 0.62);
     }
     for (let i = 0; i < 3; i++) {
       let intensity = 0;
-      for (const [glyph, { weight }] of weights) intensity += weight * beat(glyph, i, time);
-      const v = light ? Math.round(198 - 70 * intensity) : Math.round(107 + 94 * intensity);
-      dot(45.5 + 12.3 * i, 20.36 - 1.38 * intensity, 2.95 + 0.55 * intensity, `rgb(${v},${v},${v + 2})`);
+      for (const [glyph, { weight }] of weights) intensity += weight * beat(compact && glyph === "one" ? "work" : glyph, i, time);
+      const v = light ? Math.round((compact ? 159 : 198) - 70 * intensity) : Math.round(107 + 94 * intensity);
+      const ink = `rgb(${v},${v},${v + 2})`;
+      if (compact) dot(12.2 + 7.8 * i, 30 - 1.1 * intensity, 2.2 + 0.44 * intensity, ink);
+      else dot(45.5 + 12.3 * i, 20.36 - 1.38 * intensity, 2.95 + 0.55 * intensity, ink);
     }
   }
 
@@ -446,7 +449,10 @@ export function createWorkingPainter(c: CanvasRenderingContext2D) {
     c.lineCap = "round";
     c.lineJoin = "round";
     capsule(weights, light);
-    c.translate(24, 20 + 0.24 * wave(3.8));
+    if (compact) {
+      c.translate(20, 14.3 + 0.2 * wave(3.8));
+      c.scale(0.76, 0.76);
+    } else c.translate(24, 20 + 0.24 * wave(3.8));
     c.save();
     c.translate(0, 9.7);
     c.scale(1, 0.18);
