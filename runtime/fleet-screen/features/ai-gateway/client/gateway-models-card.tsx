@@ -60,7 +60,7 @@ function ProviderMark({ provider }: { readonly provider: LaunchProviderGlyphId }
 }
 
 /** 모델 페이지 「공급자 연결」 — OAuth 로그인과 API 키 입력 모두 해당 공급자 행에서 진행한다. */
-export function AiGatewayProviderList({ title, note }: { readonly title?: string; readonly note?: string } = {}): React.ReactElement {
+export function AiGatewayProviderList({ title, note, stageSearch }: { readonly stageSearch?: string; readonly title?: string; readonly note?: string } = {}): React.ReactElement {
   const activeServer = useOptionalActiveServerStore();
   const mobile = useMobileSettingsHost() !== null;
   const locale = useTerminalLocale();
@@ -79,7 +79,9 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
   }, [activeServer]);
 
   const heading = title ?? t("terminal.settings.aiGatewayProviders");
+  const flat = !mobile && stageSearch !== undefined;
   if (!state) {
+    if (flat) return <p className="models-note">{settings.loading ? t("terminal.settings.loading") : t("terminal.settings.unavailable")}</p>;
     return (
       <SettingsGroup ariaLabel={heading}>
         <p className="global-settings-help">{settings.loading ? t("terminal.settings.loading") : t("terminal.settings.unavailable")}</p>
@@ -92,25 +94,37 @@ export function AiGatewayProviderList({ title, note }: { readonly title?: string
   const keyAuthOf = (providerId: string): ModelAuthProviderState | undefined =>
     auth.state?.providers.find((entry) => entry.provider === providerId);
 
+  const query = stageSearch?.trim().toLowerCase();
+  const matches = new Set(providers.filter(({ id }) => {
+    if (!query) return true;
+    const accounts = id === "codex" ? quota?.codexAccounts?.rows.map((row) => [row.email, row.workspace, row.shortTag].join(" ")) : [];
+    return [id, t(PROVIDER_LABEL[id]), t(PROVIDER_TRANSPORT[id]), ...(accounts ?? [])].join(" ").toLowerCase().includes(query);
+  }).map(({ id }) => id));
+  // Keep login forms and account transitions mounted while searching.
+  const content = (
+    <>
+      {!mobile && note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
+      {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
+      {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
+      {providers.map((provider) => (
+        <ProviderLoginRow
+          key={provider.id}
+          hidden={!matches.has(provider.id)}
+          provider={provider}
+          // 모델 가용성의 ok는 Claude 사용량 조회 동의를 뜻하지 않는다.
+          status={quota?.providers[provider.id]?.status ?? (provider.id === "codex" ? state.aiGatewayLogin.codex : null) ?? null}
+          quotaProvider={quota?.providers[provider.id]}
+          keyAuth={keyAuthOf(provider.id)}
+          busy={auth.busyProvider === provider.id}
+          accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
+        />
+      ))}
+      {query && matches.size === 0 && <p className="models-note">{getModelsT(locale)("models.emptyProviders")}</p>}
+    </>
+  );
   return (
     <div className="ai-gateway-models">
-      <SettingsGroup ariaLabel={heading} title={heading} {...(mobile && note ? { note } : {})}>
-        {!mobile && note ? <p className="global-settings-help ai-gateway-providers-note">{note}</p> : null}
-        {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
-        {auth.error ? <p className="global-settings-error" role="alert">{auth.error}</p> : null}
-        {providers.map((provider) => (
-          <ProviderLoginRow
-            key={provider.id}
-            provider={provider}
-            // 모델 가용성의 ok는 Claude 사용량 조회 동의를 뜻하지 않는다.
-            status={quota?.providers[provider.id]?.status ?? (provider.id === "codex" ? state.aiGatewayLogin.codex : null) ?? null}
-            quotaProvider={quota?.providers[provider.id]}
-            keyAuth={keyAuthOf(provider.id)}
-            busy={auth.busyProvider === provider.id}
-            accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
-          />
-        ))}
-      </SettingsGroup>
+      {flat ? content : <SettingsGroup ariaLabel={heading} title={heading} {...(mobile && note ? { note } : {})}>{content}</SettingsGroup>}
     </div>
   );
 }
@@ -137,7 +151,8 @@ export function AiGatewayCompactCard(): React.ReactElement {
   );
 }
 
-function ProviderLoginRow({ provider, status, quotaProvider, keyAuth, busy, accounts }: {
+function ProviderLoginRow({ hidden, provider, status, quotaProvider, keyAuth, busy, accounts }: {
+  readonly hidden: boolean;
   readonly accounts: CodexAccountsDto | undefined;
   readonly provider: AiGatewayCatalogProvider;
   readonly status: string | null;
@@ -158,7 +173,7 @@ function ProviderLoginRow({ provider, status, quotaProvider, keyAuth, busy, acco
   const [expanded, setExpanded] = React.useState(true);
   const listId = React.useId();
   return (
-    <div className="ai-gateway-login-row">
+    <div className="ai-gateway-login-row" hidden={hidden}>
       {accounts && quotaApi ? (
         <button type="button" className="quota-account-toggle ai-gateway-codex-toggle" aria-expanded={expanded}
           aria-controls={listId} onClick={() => setExpanded(!expanded)}>

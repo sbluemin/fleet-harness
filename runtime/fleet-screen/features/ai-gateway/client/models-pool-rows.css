@@ -56,8 +56,8 @@
   transition: background-color var(--duration-fast) var(--ease-glide);
 }
 
-.models-pool-row:hover {
-  background: color-mix(in oklch, var(--text-primary) 2%, transparent);
+.models-pool-row:is(:hover, :focus-within) {
+  background: var(--wash-hover);
 }
 
 .models-pool-row .models-pool-name {
@@ -348,8 +348,12 @@
 
 /* ── 좁은 폭 2행 정렬 폴백 ── */
 @container (max-width: 490px) {
+  .models-pool-cols { grid-template-columns: minmax(0, 1fr) 163px 98px 25px; gap: 5px; }
+  .models-pool-opt { padding-inline: 1px; gap: 2px; }
+}
+@container models (max-width: 640px) {
   .models-pool-cols {
-    grid-template-columns: minmax(0, 1fr) 98px 25px;
+    grid-template-columns: minmax(0, 1fr) 98px 36px;
     gap: 7px 10px;
   }
   .models-pool-legend {
@@ -379,7 +383,7 @@
 
 @container (max-width: 370px) {
   .models-pool-cols {
-    grid-template-columns: minmax(0, 1fr) 82px 25px;
+    grid-template-columns: minmax(0, 1fr) 71px 36px;
     column-gap: 6px;
   }
   .models-pool-opt {
@@ -390,6 +394,26 @@
     width: 5px;
     height: 3px;
   }
+}
+
+/* Keep every grid cell mounted: revealing controls must not reflow names. */
+@media (hover: hover) and (forced-colors: none) {
+  @container models (width > 640px) {
+    .models-pool-row:not(:hover, :focus-within, :has([aria-expanded="true"])) {
+      .models-pool-x, .models-pool-opt:not(.is-on), .models-slide-marker,
+      .models-slide button[aria-checked="false"] { opacity: 0; }
+      .models-slide, .models-speed3 .fc-select__trigger { background: transparent; box-shadow: none; }
+      .models-slide button[aria-checked="true"] { color: var(--text-primary); }
+    }
+  }
+}
+@container models (max-width: 640px) {
+  .models-pool-opt, .models-slide, .models-speed3 .fc-select__trigger { height: 38px; }
+  .models-pool-row .models-pool-x { width: 36px; height: 36px; justify-self: end; }
+}
+@container (max-width: 320px) {
+  .models-pool-cols { grid-template-columns: minmax(0, 1fr) 61px 36px; gap: 6px; }
+  .models-pool-opt.is-on::before { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
