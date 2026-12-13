@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 import type { PersonHoldTarget } from "@fleet-console/protocol/features/objectives/shared/types";
-import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { PopupPortal, usePopupDismiss, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
@@ -2596,17 +2597,80 @@ function MoveStatusMenu({
   readonly returnFocusTo?: () => HTMLElement | null;
 }) {
   const t = useT();
+  const isPortaled = variant === "card";
+  const layerId = usePopupLayerId();
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const options = useMemo(() => availableCommandBoardMoves(from), [from]);
   const menuMotion = usePresenceMotion(open);
+  const [portalLayout, setPortalLayout] = useState<{
+    readonly left: number;
+    readonly top: number;
+    readonly maxWidth: number;
+    readonly openUp: boolean;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!isPortaled) return;
+    if (!menuMotion.mounted) {
+      setPortalLayout(null);
+      return;
+    }
+    if (!open || !anchorRef.current || !menuRef.current) return;
+
+    const edgeMargin = 8;
+    const gap = 6;
+    const dockClearance = 68;
+    const anchorEl = anchorRef.current;
+    const menuEl = menuRef.current;
+    const area = getConsoleAreaRect();
+    const origin = getFixedOrigin(menuEl);
+    const triggerRect = anchorEl.getBoundingClientRect();
+    const cardEl = anchorEl.closest<HTMLElement>(".command-board-card");
+    const boardEl = anchorEl.closest<HTMLElement>(".command-board");
+    const dockEl = boardEl?.querySelector<HTMLElement>(".command-board-view-dock") ?? null;
+    const cardRect = cardEl?.getBoundingClientRect() ?? null;
+    const boardRect = boardEl?.getBoundingClientRect() ?? null;
+    const dockRect = dockEl?.getBoundingClientRect() ?? null;
+
+    const minLeft = Math.max(area.left, boardRect ? boardRect.left : area.left) + edgeMargin;
+    const maxRight = Math.min(area.right, boardRect ? boardRect.right : area.right) - edgeMargin;
+    const availableWidth = Math.max(160, Math.floor(maxRight - minLeft));
+    const measuredWidth = Math.max(menuEl.offsetWidth, menuEl.getBoundingClientRect().width, 196);
+    const menuWidth = Math.min(availableWidth, measuredWidth);
+    const preferredRight = cardRect ? cardRect.right : triggerRect.right;
+    const rawLeft = preferredRight - menuWidth;
+    const clampedLeft = Math.max(minLeft, Math.min(rawLeft, Math.max(minLeft, maxRight - menuWidth)));
+
+    const minTop = Math.max(area.top, boardRect ? boardRect.top : area.top) + edgeMargin;
+    const boardBottom = Math.min(area.bottom, boardRect ? boardRect.bottom : area.bottom);
+    const defaultMaxBottom = boardBottom - dockClearance;
+    const maxBottom = dockRect && dockRect.height > 0
+      ? Math.min(defaultMaxBottom, dockRect.top - edgeMargin)
+      : defaultMaxBottom;
+    const menuHeight = Math.max(menuEl.offsetHeight, menuEl.getBoundingClientRect().height, 84);
+    const belowTop = triggerRect.bottom + gap;
+    const aboveTop = triggerRect.top - menuHeight - gap;
+    const fitsBelow = belowTop + menuHeight <= maxBottom;
+    const fitsAbove = aboveTop >= minTop;
+    const openUp = !fitsBelow && (fitsAbove || (triggerRect.top - minTop) > (maxBottom - triggerRect.bottom));
+    const rawTop = openUp ? aboveTop : belowTop;
+    const clampedTop = Math.max(minTop, Math.min(rawTop, Math.max(minTop, maxBottom - menuHeight)));
+
+    setPortalLayout({
+      left: Math.round(clampedLeft - origin.x),
+      top: Math.round(clampedTop - origin.y),
+      maxWidth: availableWidth,
+      openUp,
+    });
+  }, [isPortaled, menuMotion.mounted, open, options.length]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (anchorRef.current && !anchorRef.current.contains(event.target as Node)) {
-        onOpenChange(false);
-      }
+      const target = event.target as Node;
+      if (anchorRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      onOpenChange(false);
     };
     document.addEventListener("mousedown", onPointerDown);
     return () => document.removeEventListener("mousedown", onPointerDown);
@@ -2614,9 +2678,15 @@ function MoveStatusMenu({
 
   usePopupDismiss({
     open,
-    surfaceRef: anchorRef,
-    dismissOnOutsidePointer: false,
+    layerId: isPortaled ? layerId : undefined,
+    surfaceRef: isPortaled ? menuRef : anchorRef,
+    anchorRefs: isPortaled ? [anchorRef] : undefined,
+    dismissOnOutsidePointer: isPortaled,
     dismissOnEscape: true,
+    dismissOnResize: isPortaled,
+    dismissOnScroll: isPortaled
+      ? (event) => !menuRef.current?.contains(event.target as Node)
+      : false,
     onDismiss: (reason) => {
       onOpenChange(false);
       if (reason === "escape") returnFocusTo?.()?.focus();
@@ -2627,7 +2697,7 @@ function MoveStatusMenu({
     if (!open) return;
     requestAnimationFrame(() => {
       const first = menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]");
-      first?.focus();
+      first?.focus({ preventScroll: true });
     });
   }, [open]);
 
@@ -2640,8 +2710,61 @@ function MoveStatusMenu({
     const next = event.key === "ArrowDown"
       ? (cur + 1 + items.length) % items.length
       : (cur - 1 + items.length) % items.length;
-    items[next]?.focus();
+    items[next]?.focus({ preventScroll: true });
   };
+
+  const portalStyle: CSSProperties | undefined = isPortaled
+    ? portalLayout
+      ? { left: portalLayout.left, top: portalLayout.top, maxWidth: portalLayout.maxWidth }
+      : { left: 0, top: 0, visibility: "hidden" }
+    : undefined;
+
+  const menuSurface = menuMotion.mounted ? (
+    <div
+      ref={menuRef}
+      className={[
+        "command-board-menu-popover",
+        "command-board-move-menu",
+        variant === "inspector" ? "is-left" : "",
+        isPortaled ? "is-portaled" : "",
+        isPortaled && portalLayout?.openUp ? "is-up" : "",
+        menuMotion.closing ? "is-closing" : "",
+      ].filter(Boolean).join(" ")}
+      style={portalStyle}
+      data-motion-state={menuMotion.motionState}
+      role="menu"
+      aria-label={t("commandBoard.move.menuLabel")}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={handleMenuKeyDown}
+      onAnimationEnd={(event) => {
+        if (menuMotion.closing && event.target === event.currentTarget) menuMotion.finishClosing();
+      }}
+    >
+      <div className="command-board-move-menu-head">{t("commandBoard.move.menuLabel")}</div>
+      {options.length > 0 ? options.map((opt) => {
+        const colMeta = COMMAND_BOARD_COLUMNS.find((c) => c.id === opt.to)!;
+        return (
+          <button
+            key={opt.to}
+            type="button"
+            role="menuitem"
+            className="command-board-menu-item command-board-move-menu-item"
+            data-command-board-move-to={opt.to}
+            onClick={() => {
+              onOpenChange(false);
+              onSelect(opt.to);
+            }}
+          >
+            <span className={`command-board-col-dot is-${opt.to}`} aria-hidden="true" />
+            <span className="command-board-move-menu-col">{t(colMeta.labelKey)}</span>
+            <span className="command-board-move-menu-sub">{t(opt.labelKey)}</span>
+          </button>
+        );
+      }) : (
+        <div className="command-board-popover-empty">{t("commandBoard.move.menuEmpty")}</div>
+      )}
+    </div>
+  ) : null;
 
   return (
     <div className={variant === "card" ? "command-board-move-anchor-card" : "command-board-popover-anchor"} ref={anchorRef}>
@@ -2661,44 +2784,11 @@ function MoveStatusMenu({
         <MoveGlyph />
         {variant === "inspector" ? <span>{t("commandBoard.move.menuLabel")}</span> : null}
       </button>
-      {menuMotion.mounted ? (
-        <div
-          ref={menuRef}
-          className={`command-board-menu-popover command-board-move-menu${variant === "inspector" ? " is-left" : ""}${menuMotion.closing ? " is-closing" : ""}`}
-          data-motion-state={menuMotion.motionState}
-          role="menu"
-          aria-label={t("commandBoard.move.menuLabel")}
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={handleMenuKeyDown}
-          onAnimationEnd={(event) => {
-            if (menuMotion.closing && event.target === event.currentTarget) menuMotion.finishClosing();
-          }}
-        >
-          <div className="command-board-move-menu-head">{t("commandBoard.move.menuLabel")}</div>
-          {options.length > 0 ? options.map((opt) => {
-            const colMeta = COMMAND_BOARD_COLUMNS.find((c) => c.id === opt.to)!;
-            return (
-              <button
-                key={opt.to}
-                type="button"
-                role="menuitem"
-                className="command-board-menu-item command-board-move-menu-item"
-                data-command-board-move-to={opt.to}
-                onClick={() => {
-                  onOpenChange(false);
-                  onSelect(opt.to);
-                }}
-              >
-                <span className={`command-board-col-dot is-${opt.to}`} aria-hidden="true" />
-                <span className="command-board-move-menu-col">{t(colMeta.labelKey)}</span>
-                <span className="command-board-move-menu-sub">{t(opt.labelKey)}</span>
-              </button>
-            );
-          }) : (
-            <div className="command-board-popover-empty">{t("commandBoard.move.menuEmpty")}</div>
-          )}
-        </div>
-      ) : null}
+      {isPortaled ? (
+        <PopupPortal open={menuMotion.mounted} layerId={layerId} mode="modal">
+          {menuSurface}
+        </PopupPortal>
+      ) : menuSurface}
     </div>
   );
 }

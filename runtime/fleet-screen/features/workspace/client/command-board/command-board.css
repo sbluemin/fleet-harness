@@ -1169,6 +1169,21 @@
   min-width: 196px;
 }
 
+.command-board-move-menu.is-portaled {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  z-index: 40;
+  transform-origin: top right;
+}
+
+.command-board-move-menu.is-portaled.is-up {
+  right: auto;
+  bottom: auto;
+  transform-origin: bottom right;
+}
+
 .command-board-move-menu.is-left {
   left: 0;
   right: auto;
