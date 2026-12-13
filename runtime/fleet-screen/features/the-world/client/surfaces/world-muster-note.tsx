@@ -25,7 +25,9 @@ export interface WorldMusterNoteProps {
   readonly deps: Pick<TheWorldClientDeps, "sendMessageToCommodore"> &
     Partial<Pick<TheWorldClientDeps, "readCommodores" | "subscribeCommodores">>;
   readonly locale: ConsoleLocale | undefined;
-  readonly onOpenChat: (actorId: string) => void;
+  readonly initialResultBatch?: MusterNoteFrozenBatch | null | undefined;
+  readonly onOpenChat: (actorId: string, activeBatch: MusterNoteFrozenBatch | null) => void;
+  readonly onClearSavedResult?: (() => void) | undefined;
   readonly onSendingChange?: ((sending: boolean) => void) | undefined;
   readonly onClose: () => void;
 }
@@ -63,7 +65,9 @@ export const WorldMusterNote = memo(function WorldMusterNote({
   standupEntries,
   deps,
   locale,
+  initialResultBatch,
   onOpenChat,
+  onClearSavedResult,
   onSendingChange,
   onClose,
 }: WorldMusterNoteProps) {
@@ -72,8 +76,11 @@ export const WorldMusterNote = memo(function WorldMusterNote({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mountedRef = useRef(true);
   const dispatchLockRef = useRef(false);
-  const phaseRef = useRef<MusterNotePhase>("compose");
-  const frozenBatchRef = useRef<MusterNoteFrozenBatch | null>(null);
+  const [draftText, setDraftText] = useState("");
+  const [phase, setPhase] = useState<MusterNotePhase>(() => (initialResultBatch ? "result" : "compose"));
+  const [frozenBatch, setFrozenBatch] = useState<MusterNoteFrozenBatch | null>(() => initialResultBatch ?? null);
+  const phaseRef = useRef<MusterNotePhase>(phase);
+  const frozenBatchRef = useRef<MusterNoteFrozenBatch | null>(frozenBatch);
 
   const [commodores, setCommodores] = useState<readonly ConsoleCommodoreSummary[]>(
     () => deps.readCommodores?.() ?? [],
@@ -134,16 +141,19 @@ export const WorldMusterNote = memo(function WorldMusterNote({
     });
   }, [recipients]);
 
-  const [draftText, setDraftText] = useState("");
-  const [phase, setPhase] = useState<MusterNotePhase>("compose");
-  const [frozenBatch, setFrozenBatch] = useState<MusterNoteFrozenBatch | null>(null);
-
   phaseRef.current = phase;
+  frozenBatchRef.current = frozenBatch;
 
   const setFrozenBatchSynced = useCallback((next: MusterNoteFrozenBatch | null) => {
     frozenBatchRef.current = next;
     setFrozenBatch(next);
   }, []);
+
+  const handleCloseExplicit = useCallback(() => {
+    if (dispatchLockRef.current) return;
+    onClearSavedResult?.();
+    onClose();
+  }, [onClearSavedResult, onClose]);
 
   // Esc는 점호 전체를 닫지 않고 한마디 내부 단계(확인→작성→점호 복귀)만 닫는다. 전송 중에는 잠근다.
   useEffect(() => {
@@ -158,11 +168,11 @@ export const WorldMusterNote = memo(function WorldMusterNote({
         setPhase("compose");
         return;
       }
-      onClose();
+      handleCloseExplicit();
     };
     window.addEventListener("keydown", onWindowKeyDown, true);
     return () => window.removeEventListener("keydown", onWindowKeyDown, true);
-  }, [onClose, setFrozenBatchSynced]);
+  }, [handleCloseExplicit, setFrozenBatchSynced]);
 
   // 패널 내부 키 입력이 월드 전역 단축키(C/E/F/M/P/Tab/Enter 등)로 새지 않도록 버블 단계에서 차단한다.
   useEffect(() => {
@@ -276,13 +286,14 @@ export const WorldMusterNote = memo(function WorldMusterNote({
 
   const handleStartNewNote = useCallback(() => {
     if (dispatchLockRef.current) return;
+    onClearSavedResult?.();
     setFrozenBatchSynced(null);
     setDraftText("");
     setPhase("compose");
     window.requestAnimationFrame(() => {
       textareaRef.current?.focus();
     });
-  }, [setFrozenBatchSynced]);
+  }, [onClearSavedResult, setFrozenBatchSynced]);
 
   const summary = useMemo(() => {
     if (!frozenBatch) return null;
@@ -471,7 +482,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
                 type="button"
                 className="the-world-standup-secondary-btn"
                 data-testid="world-muster-note-cancel"
-                onClick={onClose}
+                onClick={handleCloseExplicit}
               >
                 {t("cancelBtn")}
               </button>
@@ -651,7 +662,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
                       data-testid={`world-muster-note-open-chat-${entry.recipient.commodoreId}`}
                       aria-label={t("openChatAria", { name: entry.recipient.name })}
                       disabled={phase === "sending"}
-                      onClick={() => onOpenChat(entry.recipient.actorId)}
+                      onClick={() => onOpenChat(entry.recipient.actorId, frozenBatchRef.current)}
                     >
                       <WorldIcon name="chat" size={11} tone="cerulean" />
                       <span>{t("openChatBtn")}</span>
@@ -696,7 +707,7 @@ export const WorldMusterNote = memo(function WorldMusterNote({
                 className="the-world-standup-primary-btn"
                 data-testid="world-muster-note-done"
                 disabled={phase === "sending"}
-                onClick={onClose}
+                onClick={handleCloseExplicit}
               >
                 {t("doneBtn")}
               </button>

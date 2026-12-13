@@ -726,30 +726,34 @@ describe("in-world permission approval flow", () => {
       sendMessageToCommodore,
     } as unknown as TheWorldClientDeps;
 
-    render(
-      <WorldStandupOverlay
-        open
-        sessionOpen
-        entries={[]}
-        allEntries={[]}
-        filterMode="all"
-        agendaCount={0}
-        totalCommodoreCount={allCommodores.length}
-        focusedCommodoreId={null}
-        clearedIds={new Set()}
-        celebratedCommodoreId={null}
-        deps={deps}
-        locale="ko"
-        onChangeFilter={vi.fn()}
-        onSelectCommodore={vi.fn()}
-        onStepCommodore={vi.fn()}
-        onCheckOffCommodore={vi.fn()}
-        onOpenChat={onOpenChat}
-        onOpenObjective={vi.fn()}
-        onResetCleared={vi.fn()}
-        onClose={vi.fn()}
-      />,
-    );
+    const renderStandup = (open: boolean) => {
+      render(
+        <WorldStandupOverlay
+          open={open}
+          sessionOpen={open}
+          entries={[]}
+          allEntries={[]}
+          filterMode="all"
+          agendaCount={0}
+          totalCommodoreCount={allCommodores.length}
+          focusedCommodoreId={null}
+          clearedIds={new Set()}
+          celebratedCommodoreId={null}
+          deps={deps}
+          locale="ko"
+          onChangeFilter={vi.fn()}
+          onSelectCommodore={vi.fn()}
+          onStepCommodore={vi.fn()}
+          onCheckOffCommodore={vi.fn()}
+          onOpenChat={onOpenChat}
+          onOpenObjective={vi.fn()}
+          onResetCleared={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    };
+
+    renderStandup(true);
 
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open"]')!.click();
@@ -771,7 +775,22 @@ describe("in-world permission approval flow", () => {
     expect(container.querySelector('[data-testid="world-muster-note-result-row-dori"]')?.getAttribute("data-delivery-status")).toBe("uncertain");
     expect(sendMessageToCommodore).toHaveBeenCalledTimes(3);
 
-    // Retry failed: must call ONLY bori, never tori (sent) or dori (uncertain)
+    // Open follow-up chat for uncertain recipient -> standup hides (open=false) -> returns (open=true)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open-chat-dori"]')!.click();
+    });
+    expect(onOpenChat).toHaveBeenCalledWith("commodore:dori");
+
+    renderStandup(false);
+    expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
+
+    renderStandup(true);
+    expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-tori"]')?.getAttribute("data-delivery-status")).toBe("sent");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-bori"]')?.getAttribute("data-delivery-status")).toBe("failed");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-dori"]')?.getAttribute("data-delivery-status")).toBe("uncertain");
+
+    // Retry failed after restoring from chat: must call ONLY bori, never tori (sent) or dori (uncertain)
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-retry-failed"]')!.click();
     });
@@ -782,10 +801,14 @@ describe("in-world permission approval flow", () => {
     expect(container.querySelector('[data-testid="world-muster-note-result-row-dori"]')?.getAttribute("data-delivery-status")).toBe("uncertain");
     expect(container.querySelector('[data-testid="world-muster-note-retry-failed"]')).toBeNull();
 
-    // User can open existing chat for uncertain recipient to inspect delivery manually
+    // Explicit close clears preserved result so next open starts fresh in compose phase
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open-chat-dori"]')!.click();
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-done"]')!.click();
     });
-    expect(onOpenChat).toHaveBeenCalledWith("commodore:dori");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-muster-note-textarea"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
   });
 });

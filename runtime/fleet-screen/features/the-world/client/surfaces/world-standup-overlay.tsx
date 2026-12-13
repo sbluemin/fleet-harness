@@ -5,6 +5,7 @@ import { MongleAvatar } from "../../../workspace/client/components/mongle-avatar
 import type { WorldQuestApprovalSummary } from "../../shared/world-types.js";
 import type { TheWorldClientDeps } from "../deps.js";
 import { getWorldT } from "../i18n/index.js";
+import type { MusterNoteFrozenBatch } from "../standup/muster-note-delivery.js";
 import type { StandupCommodoreEntry, StandupFilterMode } from "../standup/standup-status-adapter.js";
 import { useStandupSession } from "../standup/use-standup-session.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
@@ -97,6 +98,8 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   );
   const [musterNoteOpen, setMusterNoteOpen] = useState(false);
   const [musterNoteSending, setMusterNoteSending] = useState(false);
+  const [savedMusterBatch, setSavedMusterBatch] = useState<MusterNoteFrozenBatch | null>(null);
+  const restoreMusterOnOpenRef = useRef(false);
   const rosterRef = useRef<HTMLDivElement | null>(null);
   const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -150,10 +153,34 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     });
   }, []);
 
+  const clearSavedMusterResult = useCallback(() => {
+    restoreMusterOnOpenRef.current = false;
+    setSavedMusterBatch(null);
+  }, []);
+
+  const handleOpenMusterNoteChat = useCallback(
+    (actorId: string, activeBatch: MusterNoteFrozenBatch | null) => {
+      if (activeBatch) {
+        setSavedMusterBatch(activeBatch);
+        restoreMusterOnOpenRef.current = true;
+      }
+      onOpenChat(actorId);
+    },
+    [onOpenChat],
+  );
+
   useEffect(() => {
     if (!open) {
       setMusterNoteOpen(false);
       setMusterNoteSending(false);
+      if (!restoreMusterOnOpenRef.current) {
+        setSavedMusterBatch(null);
+      }
+      return;
+    }
+    if (restoreMusterOnOpenRef.current) {
+      restoreMusterOnOpenRef.current = false;
+      setMusterNoteOpen(true);
     }
   }, [open]);
 
@@ -575,6 +602,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   const handleHeaderEndClick = () => {
     if (musterNoteSending) return;
     if (musterNoteOpen) {
+      clearSavedMusterResult();
       setMusterNoteOpen(false);
     }
     if (totalCount > 0 && !inSummaryView) {
@@ -752,7 +780,14 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
               aria-pressed={musterNoteOpen}
               aria-label={musterNoteOpen ? tNote("backToStandupAria") : tNote("entryAria")}
               disabled={musterNoteSending}
-              onClick={() => setMusterNoteOpen((prev) => !prev)}
+              onClick={() => {
+                if (musterNoteOpen) {
+                  clearSavedMusterResult();
+                  setMusterNoteOpen(false);
+                } else {
+                  setMusterNoteOpen(true);
+                }
+              }}
             >
               <WorldIcon name="note" size={12} tone="amber" />
               <span>{musterNoteOpen ? tNote("backToStandupBtn") : tNote("entryBtn")}</span>
@@ -808,9 +843,14 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
             subscribeCommodores: deps.subscribeCommodores,
           }}
           locale={locale}
-          onOpenChat={onOpenChat}
+          initialResultBatch={savedMusterBatch}
+          onOpenChat={handleOpenMusterNoteChat}
+          onClearSavedResult={clearSavedMusterResult}
           onSendingChange={setMusterNoteSending}
-          onClose={() => setMusterNoteOpen(false)}
+          onClose={() => {
+            clearSavedMusterResult();
+            setMusterNoteOpen(false);
+          }}
         />
       ) : (
         <>
