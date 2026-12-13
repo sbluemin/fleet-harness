@@ -15114,7 +15114,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px 5px;
+  padding: 5px 10px 3px;
   flex-shrink: 0;
 }
 
@@ -15278,7 +15278,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 10px 4px;
+  padding: 1px 8px 3px;
   background: transparent;
   flex-shrink: 0;
 }
@@ -15406,8 +15406,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-standup-stage-head-bar {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 12px 2px;
+  gap: 3px;
+  padding: 2px 10px;
   flex-shrink: 0;
 }
 
@@ -15476,18 +15476,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-standup-stage {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 4px 12px 8px;
+  gap: 4px;
+  padding: 3px 10px 6px;
   flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
   scrollbar-width: thin;
   scrollbar-color: oklch(100% 0 none / 28%) transparent;
-}
-
-.the-world-standup-stage-wrap.has-overflow-below .the-world-standup-stage {
-  padding-bottom: 48px;
-  scroll-padding-bottom: 48px;
 }
 
 .the-world-standup-scroll-fade {
@@ -15568,35 +15563,29 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-standup-ask-item {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   border-radius: var(--radius-md);
   border: 1px solid var(--world-read-border-subtle);
   background: var(--world-read-glass-sub);
-  padding: 6px 8px;
+  padding: 5px 8px;
 }
 
-.the-world-standup-item-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.the-world-standup-item-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  color: var(--world-hud-ink-muted);
+.the-world-standup-defer-btn.is-ask-corner {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  z-index: 2;
+  height: 20px;
+  padding: 0 7px;
 }
 
 .the-world-standup-report {
   border-radius: var(--radius-md);
   background: var(--world-read-glass-sub);
-  padding: 6px 10px;
+  padding: 4px 8px;
   flex-shrink: 0;
 }
 
@@ -15860,7 +15849,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 12px 8px;
+  padding: 4px 10px 5px;
   border-top: 1px solid var(--world-read-divider);
   background: oklch(14% 0.02 258 / 72%);
   flex-shrink: 0;
@@ -19170,6 +19159,123 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-root .the-world-standup-asks-slot {
   border-color: transparent;
   background: transparent;
+}
+
+/* 점호 도크 한정 컴팩트 질문 카드: 350px 도크 내부 200px 예산 내 단일 질문·선택지·전송 전체 노출 */
+.the-world-root .the-world-standup-dock .the-world-asks-stack {
+  gap: 4px;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision {
+  padding: 0;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-head:not(:has(.group-chat-link)) {
+  display: none;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-head {
+  padding-right: 80px;
+  min-height: 20px;
+  gap: 5px;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-handed {
+  margin: 0;
+  padding: 2px 7px;
+  padding-right: 80px;
+  gap: 6px;
+  font-size: var(--t-2xs);
+  line-height: 1.3;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-handed-label {
+  padding: 0 6px;
+  font-size: var(--t-2xs);
+  line-height: 1.3;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:not(:has(> .group-card-handed)) > .group-card-question:not(.group-card-question ~ .group-card-question) > :first-child {
+  padding-right: 80px;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-question {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 6px;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-question > :not(.group-card-choice) {
+  grid-column: 1 / -1;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-header {
+  margin: 0;
+  padding: 0 6px;
+  font-size: var(--t-2xs);
+  line-height: 1.3;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-title {
+  margin: 0;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.32;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-choice {
+  padding: 4px 7px;
+  gap: 1px;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-choice-pick {
+  font-size: var(--t-xs);
+  line-height: 1.25;
+  gap: 5px;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-key {
+  width: 16px;
+  height: 16px;
+  font-size: var(--t-2xs);
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-choice-sub {
+  padding-left: 21px;
+  font-size: var(--t-2xs);
+  line-height: 1.25;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-own {
+  height: 26px;
+  padding: 3px 8px;
+  font-size: var(--t-2xs);
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision .group-card-send {
+  height: 26px;
+  padding: 0 12px;
+  font-size: var(--t-2xs);
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:has(> .group-card-question):not(:has(> .group-card-question ~ .group-card-question)):not(:has(.group-card-error, .group-card-route, .group-card-send.is-quiet)) {
+  position: relative;
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:has(> .group-card-question):not(:has(> .group-card-question ~ .group-card-question)):not(:has(.group-card-error, .group-card-route, .group-card-send.is-quiet)) .group-card-own {
+  width: calc(100% - 82px);
+}
+
+.the-world-root .the-world-standup-dock .the-world-asks-stack .group-card.is-decision:has(> .group-card-question):not(:has(> .group-card-question ~ .group-card-question)):not(:has(.group-card-error, .group-card-route, .group-card-send.is-quiet)) .group-card-foot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  margin: 0;
+  padding: 0;
 }
 
 .the-world-root .the-world-standup-review-row {

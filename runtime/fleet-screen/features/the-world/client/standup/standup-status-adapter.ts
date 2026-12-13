@@ -248,6 +248,48 @@ function trimNonEmpty(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function formatStandupTime(ts: number | null | undefined): string | null {
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return null;
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return null;
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function formatMissionActivityLine(
+  mission: WorldQuestMissionSummary,
+  goalTitle: string | null,
+  t: ReturnType<typeof getWorldT>,
+): string | null {
+  const title = trimNonEmpty(mission.title);
+  if (!title) return null;
+  const timeLabel = formatStandupTime(mission.doneAt ?? mission.activityAt);
+  let stateLabel: string;
+  if (mission.status === "completed") {
+    stateLabel = t("theWorld.standup.activityCompleted");
+  } else if (mission.status === "review") {
+    stateLabel = t("theWorld.standup.activityReview");
+  } else if (mission.status === "active") {
+    stateLabel = t("theWorld.standup.activityActive");
+  } else if (mission.progressDone > 0 && mission.progressTotal > 0) {
+    stateLabel = t("theWorld.standup.activityPaused");
+  } else {
+    stateLabel = t("theWorld.standup.activityRegistered");
+  }
+  const hasProgress =
+    mission.progressTotal > 0
+    && (mission.status !== "dormant" || mission.progressDone > 0);
+  const statusWithProgress = hasProgress
+    ? `${stateLabel} (${mission.progressDone}/${mission.progressTotal})`
+    : stateLabel;
+  const parts: string[] = [];
+  if (timeLabel) parts.push(timeLabel);
+  parts.push(statusWithProgress);
+  if (title !== goalTitle) parts.push(title);
+  return parts.join(" · ");
+}
+
 function indexMissionsByCommodore(
   missions: readonly WorldQuestMissionSummary[] | undefined,
 ): ReadonlyMap<string, readonly WorldQuestMissionSummary[]> {
@@ -395,7 +437,10 @@ export function buildStandupEntries(params: {
       ?? trimNonEmpty(actor.objectiveTitle)
       ?? null;
 
-    const primaryMission = activeObjectives[0] ?? reviewMissions[0] ?? dormantObjectives[0] ?? null;
+    const primaryMission =
+      activeObjectives[0]
+      ?? reviewMissions[0]
+      ?? (dormantObjectives[0] && dormantObjectives[0].progressDone > 0 ? dormantObjectives[0] : null);
     const ratioLabel =
       primaryMission && primaryMission.progressTotal > 0
         ? t("theWorld.standup.reportProgressRatio", {
@@ -420,6 +465,7 @@ export function buildStandupEntries(params: {
       progress = t("theWorld.standup.summaryDoneOnly", { count: doneCount });
     }
 
+    // 개별 안건 카드(승인·질문·검토)가 이미 표시하는 내용은 중복하지 않고 오류·정체 등 독립 막힘만 유지
     let blocker: string | null = null;
     if (view?.run.phase === "error" || view?.run.phase === "retrying" || view?.run.failedMessage) {
       blocker =
@@ -438,16 +484,6 @@ export function buildStandupEntries(params: {
       blocker = stalledTitle
         ? t("theWorld.standup.reportStalledTitle", { title: stalledTitle })
         : t("theWorld.standup.reportStalledCount", { count: stalledIds.length });
-    } else if (firstApprovalSummary) {
-      blocker = firstApprovalSummary;
-    } else if (firstAskPrompt) {
-      blocker = firstAskPrompt;
-    } else if (reviewObjectives.length > 0) {
-      const waitingReview = reviewObjectives.find((r) => r.personWaiting) ?? reviewObjectives[0]!;
-      const waitingTitle = trimNonEmpty(waitingReview.title);
-      if (waitingTitle) {
-        blocker = t("theWorld.standup.reportReviewWaiting", { title: waitingTitle });
-      }
     }
 
     const activity: string[] = [];
@@ -460,17 +496,19 @@ export function buildStandupEntries(params: {
       activity.push(text);
     };
     pushActivity(liveWork);
+    const recentMissions = [
+      ...activeObjectives,
+      ...reviewMissions,
+      ...dormantObjectives,
+      ...completedObjectives,
+    ].sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
     const seenMissionIds = new Set<string>();
-    for (const mission of [...activeObjectives, ...reviewMissions, ...dormantObjectives, ...completedObjectives]) {
+    for (const mission of recentMissions) {
       if (activity.length >= MAX_STANDUP_ACTIVITY_ITEMS) break;
       const key = mission.objectiveId ?? mission.id;
       if (seenMissionIds.has(key)) continue;
       seenMissionIds.add(key);
-      const title = trimNonEmpty(mission.title);
-      if (!title) continue;
-      pushActivity(
-        mission.progressTotal > 0 ? `${title} (${mission.progressDone}/${mission.progressTotal})` : title,
-      );
+      pushActivity(formatMissionActivityLine(mission, goal, t));
     }
 
     const report: StandupCommodoreReport = {

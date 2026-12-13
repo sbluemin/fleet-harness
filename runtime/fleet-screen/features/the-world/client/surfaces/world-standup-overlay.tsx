@@ -251,10 +251,19 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     const behavior: ScrollBehavior = prefersReduced ? "auto" : "smooth";
 
     if (target === "more") {
-      stageEl.scrollBy({
-        top: Math.max(120, Math.round(stageEl.clientHeight * 0.72)),
-        behavior,
-      });
+      const remainingBelow = stageEl.scrollHeight - stageEl.clientHeight - stageEl.scrollTop;
+      if (remainingBelow <= stageEl.clientHeight) {
+        if (typeof stageEl.scrollTo === "function") {
+          stageEl.scrollTo({ top: stageEl.scrollHeight, behavior });
+        } else {
+          stageEl.scrollTop = stageEl.scrollHeight;
+        }
+      } else {
+        stageEl.scrollBy({
+          top: Math.max(120, Math.round(stageEl.clientHeight * 0.72)),
+          behavior,
+        });
+      }
       return;
     }
 
@@ -438,6 +447,13 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     }
     syncStageOverflow();
   }, [activityExpanded, open, syncStageOverflow]);
+
+  useEffect(() => {
+    if (!open || showingSummary) return;
+    syncStageOverflow();
+    const rafId = window.requestAnimationFrame(syncStageOverflow);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [open, reopenedKeys, showingSummary, syncStageOverflow]);
 
   const handleDeferItem = useCallback((key: string) => {
     session.defer(key);
@@ -1061,27 +1077,17 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
                     return (
                       <div
                         key={askId}
-                        className="the-world-standup-ask-item"
+                        className={`the-world-standup-ask-item${deferred ? " is-reopened" : ""}`}
                         data-standup-ask-id={askId}
                       >
-                        <div className="the-world-standup-item-bar">
-                          <span className="the-world-standup-item-tag">
-                            <WorldIcon name="bell" size={11} tone="cerulean" />
-                            <span>
-                              {deferred
-                                ? t("theWorld.standup.reopenedAskTag")
-                                : t("theWorld.standup.askItemTag")}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="the-world-standup-defer-btn"
-                            data-standup-defer-key={key}
-                            onClick={() => handleDeferItem(key)}
-                          >
-                            {t("theWorld.standup.deferBtn")}
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          className="the-world-standup-defer-btn is-ask-corner"
+                          data-standup-defer-key={key}
+                          onClick={() => handleDeferItem(key)}
+                        >
+                          {t("theWorld.standup.deferBtn")}
+                        </button>
                         {deps.renderCommodoreAsks(focused.commodoreId, askId, handleAskAnswered)}
                       </div>
                     );
