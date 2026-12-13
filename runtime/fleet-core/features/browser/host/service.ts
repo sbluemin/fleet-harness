@@ -14,6 +14,7 @@ import { acceptBrowserPasswordResult, browserPasswordDispatchError, BrowserPassw
 import { macEditCommand, modifierBits, parseKeyChord, type Modifiers } from "./keys.js";
 import { applyRemoteInputBatch, applySelectChoice, createRemoteSelectRegistry, probeSelectPresence, probeSelectTarget, RemoteInputError, type RemoteBatchResult, type RemoteInputCommand, type RemotePointerState } from "./remote-input.js";
 import { DESKTOP_BROWSER_POPUP_EVENT, type BrowserPageDialog, type DesktopEngine } from "./desktop-engine.js";
+import { isSensitiveNetworkPath, sanitizeHeaders, sanitizeNetworkUrl, sanitizeResponseBody, summarizeRequestBody, type NetworkRequestBodySummary } from "./network-diagnostics.js";
 import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isDesktopRecordCommand, isDesktopRecordReply, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, sanitizeDesktopBrowserSpaceAvatar, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserRecordParams, type DesktopBrowserSpaceAvatar, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type DesktopRecordCommand, type DesktopRecordReply, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
@@ -46,6 +47,8 @@ const BODY_LIMIT = 64 * 1024;
 const NETWORK_BODY_MAX_ENTRIES = 40;
 const NETWORK_BODY_MAX_TOTAL_BYTES = 1024 * 1024;
 const NETWORK_BODY_PREFETCH_MAX_SIZE = 256 * 1024;
+const PREVIOUS_NAV_FAILURE_LIMIT = 20;
+const PREVIOUS_NAV_BODY_MAX_TOTAL_BYTES = 512 * 1024;
 const AMBIGUOUS_CANDIDATE_LIMIT = 20;
 const SIDE_EFFECT_SETTLE_MS = 500;
 const UPLOAD_MAX_FILES = 10;
@@ -142,7 +145,53 @@ export type BrowserState = BrowserObjectiveState;
 export type BrowserStateListener = (state: BrowserState) => void;
 
 export interface ConsoleEntry { readonly at: number; readonly level: string; readonly text: string; readonly url?: string; readonly line?: number }
-export interface NetworkEntry { requestId: string; loaderId: string; at: number; finishedAt?: number; method: string; url: string; type: string; status: number | null; mimeType: string | null; size: number; failed: string | null; finished: boolean }
+export interface NetworkEntry {
+  requestId: string;
+  loaderId: string;
+  at: number;
+  finishedAt?: number;
+  startedMonotonic?: number;
+  finishedMonotonic?: number;
+  durationMs: number | null;
+  method: string;
+  url: string;
+  type: string;
+  status: number | null;
+  statusText: string | null;
+  mimeType: string | null;
+  size: number;
+  failed: string | null;
+  finished: boolean;
+  requestHeaders: Record<string, string>;
+  responseHeaders: Record<string, string>;
+  omittedRequestHeaders: number;
+  omittedResponseHeaders: number;
+  requestBody: NetworkRequestBodySummary | null;
+  navigation?: "current" | "previous";
+}
+export interface NetworkRequestDetail {
+  readonly requestId: string;
+  readonly method: string;
+  readonly url: string;
+  readonly status: number | null;
+  readonly statusText: string | null;
+  readonly type: string;
+  readonly mimeType: string | null;
+  readonly size: number;
+  readonly failed: string | null;
+  readonly finished: boolean;
+  readonly durationMs: number | null;
+  readonly navigation: "current" | "previous";
+  readonly requestHeaders: Record<string, string>;
+  readonly responseHeaders: Record<string, string>;
+  readonly omittedRequestHeaders: number;
+  readonly omittedResponseHeaders: number;
+  readonly requestBody: NetworkRequestBodySummary | null;
+  readonly body: string | null;
+  readonly base64: boolean;
+  readonly truncated: boolean;
+  readonly bodyUnavailableReason?: string;
+}
 export interface BrowserFailedRequestSummary { readonly method: string; readonly status: number | null; readonly path: string; readonly requestId?: string; readonly error?: string }
 export interface BrowserPendingRequestSummary { readonly method: string; readonly path: string; readonly requestId: string }
 export interface BrowserSideEffects { readonly openedTabIds?: readonly string[]; readonly failedRequests?: readonly BrowserFailedRequestSummary[]; readonly pendingRequests?: readonly BrowserPendingRequestSummary[]; readonly consoleErrors?: number }
@@ -286,6 +335,9 @@ interface Tab {
   network: Map<string, NetworkEntry>;
   networkBodies: Map<string, CachedResponseBody>;
   networkBodyPending: Map<string, Promise<void>>;
+  loaderId?: string;
+  previousNavigationFailures: Map<string, NetworkEntry>;
+  previousNavigationBodies: Map<string, CachedResponseBody>;
   refs: Map<string, number>;
   /** backendDOMNodeId → 소속 프레임 id(동일 출처 iframe 대상의 격리 문맥 생성에 쓴다). */
   refFrames: Map<number, string>;
@@ -2417,7 +2469,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -2498,7 +2550,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -2624,6 +2676,8 @@ export class BrowserService {
     tab.network.clear();
     tab.networkBodies.clear();
     tab.networkBodyPending.clear();
+    tab.previousNavigationFailures.clear();
+    tab.previousNavigationBodies.clear();
     tab.console.length = 0;
     tab.refs.clear();
     const remainingSpaceTabs = this.spaceTabs(op, tab.spaceId);
@@ -3048,12 +3102,46 @@ export class BrowserService {
         // 문서가 바뀌면 select 캐시도 버린다 — 이전 문서의 판정을 새 문서에 쓰지 않는다.
         tab.selectProbe = null;
         // 파비콘은 새 문서의 것이 도착할 때까지 이전 것을 둔다 — 탭이 점으로 깜빡이지 않게.
-        // 새 문서의 loader 가 아닌 요청은 이전 페이지의 것 — 문서 요청 자체는 남긴다.
+        // 새 문서의 loader 가 아닌 요청은 이전 페이지의 것 — 직전 1회 탐색의 실패 건만 제한된 캐시로 옮긴다.
+        const newLoaderId = typeof p.frame?.loaderId === "string" ? p.frame.loaderId : "";
+        const isNewDocument = !newLoaderId || newLoaderId !== tab.loaderId;
+        const clearedFailures: NetworkEntry[] = [];
+        const clearedBodies = new Map<string, CachedResponseBody>();
         for (const [id, entry] of tab.network) {
           if (entry.loaderId !== p.frame?.loaderId) {
+            const isFailure = (entry.status !== null && entry.status >= 400) || entry.failed !== null;
+            if (isFailure) {
+              clearedFailures.push({ ...entry, navigation: "previous" });
+              const body = tab.networkBodies.get(id);
+              if (body && !isSensitiveNetworkPath(entry.url)) clearedBodies.set(id, body);
+            } else {
+              tab.networkBodyPending.delete(id);
+            }
             tab.network.delete(id);
             tab.networkBodies.delete(id);
-            tab.networkBodyPending.delete(id);
+          }
+        }
+        if (isNewDocument) {
+          if (newLoaderId) tab.loaderId = newLoaderId;
+          tab.previousNavigationFailures.clear();
+          tab.previousNavigationBodies.clear();
+          const keptFailures = clearedFailures.slice(-PREVIOUS_NAV_FAILURE_LIMIT);
+          for (const failure of keptFailures) {
+            tab.previousNavigationFailures.set(failure.requestId, failure);
+          }
+          for (const id of [...tab.networkBodyPending.keys()]) {
+            if (!tab.network.has(id) && !tab.previousNavigationFailures.has(id)) {
+              tab.networkBodyPending.delete(id);
+            }
+          }
+          let prevBodyBytes = 0;
+          for (let i = keptFailures.length - 1; i >= 0; i -= 1) {
+            const failure = keptFailures[i]!;
+            const cached = clearedBodies.get(failure.requestId);
+            if (!cached) continue;
+            if (prevBodyBytes + cached.bytes > PREVIOUS_NAV_BODY_MAX_TOTAL_BYTES) continue;
+            tab.previousNavigationBodies.set(failure.requestId, cached);
+            prevBodyBytes += cached.bytes;
           }
         }
         tab.refs.clear();
@@ -3113,21 +3201,69 @@ export class BrowserService {
           const oldest = tab.network.keys().next().value;
           if (oldest) { tab.network.delete(oldest); tab.networkBodies.delete(oldest); tab.networkBodyPending.delete(oldest); }
         }
-        tab.network.set(p.requestId, { requestId: p.requestId, loaderId: String(p.loaderId ?? ""), at: Date.now(), method: p.request?.method ?? "GET", url: p.request?.url ?? "", type: p.type ?? "Other", status: null, mimeType: null, size: 0, failed: null, finished: false });
+        const rawUrl = typeof p.request?.url === "string" ? p.request.url : "";
+        const sanitizedReqHeaders = sanitizeHeaders(p.request?.headers, "request");
+        const requestBody = summarizeRequestBody(rawUrl, p.request?.headers, p.request?.postData, p.request?.hasPostData);
+        const startedMonotonic = typeof p.timestamp === "number" && Number.isFinite(p.timestamp) ? p.timestamp : undefined;
+        tab.network.set(p.requestId, {
+          requestId: p.requestId,
+          loaderId: String(p.loaderId ?? ""),
+          at: Date.now(),
+          ...(startedMonotonic !== undefined ? { startedMonotonic } : {}),
+          durationMs: null,
+          method: p.request?.method ?? "GET",
+          url: sanitizeNetworkUrl(rawUrl),
+          type: p.type ?? "Other",
+          status: null,
+          statusText: null,
+          mimeType: null,
+          size: 0,
+          failed: null,
+          finished: false,
+          requestHeaders: sanitizedReqHeaders.headers,
+          responseHeaders: {},
+          omittedRequestHeaders: sanitizedReqHeaders.omittedCount,
+          omittedResponseHeaders: 0,
+          requestBody,
+          navigation: "current",
+        });
         return;
       }
-      case "Network.responseReceived": { const entry = tab.network.get(p.requestId); if (entry) { entry.status = p.response?.status ?? null; entry.mimeType = p.response?.mimeType ?? null; } return; }
+      case "Network.responseReceived": {
+        const entry = tab.network.get(p.requestId);
+        if (entry) {
+          entry.status = p.response?.status ?? null;
+          entry.statusText = typeof p.response?.statusText === "string" ? p.response.statusText : null;
+          entry.mimeType = p.response?.mimeType ?? null;
+          const sanitizedResHeaders = sanitizeHeaders(p.response?.headers, "response");
+          entry.responseHeaders = sanitizedResHeaders.headers;
+          entry.omittedResponseHeaders = sanitizedResHeaders.omittedCount;
+        }
+        return;
+      }
       case "Network.loadingFinished": {
         const entry = tab.network.get(p.requestId);
         if (entry) {
           entry.finished = true;
           entry.finishedAt = Date.now();
+          if (typeof p.timestamp === "number" && Number.isFinite(p.timestamp)) entry.finishedMonotonic = p.timestamp;
+          entry.durationMs = this.computeNetworkDurationMs(entry);
           entry.size = p.encodedDataLength ?? 0;
           if (this.shouldPrefetchResponseBody(entry)) this.prefetchResponseBody(tab, entry.requestId);
         }
         return;
       }
-      case "Network.loadingFailed": { const entry = tab.network.get(p.requestId); if (entry) { entry.finished = true; entry.finishedAt = Date.now(); entry.failed = p.errorText ?? "failed"; } return; }
+      case "Network.loadingFailed": {
+        const entry = tab.network.get(p.requestId);
+        if (entry) {
+          entry.finished = true;
+          entry.finishedAt = Date.now();
+          if (typeof p.timestamp === "number" && Number.isFinite(p.timestamp)) entry.finishedMonotonic = p.timestamp;
+          entry.durationMs = this.computeNetworkDurationMs(entry);
+          entry.failed = p.errorText ?? "failed";
+        }
+        return;
+      }
       default: return;
     }
   }
@@ -4875,7 +5011,22 @@ export class BrowserService {
     return entries.slice(-(options.limit ?? 100));
   }
 
-  networkRequests(objectiveId: string, options: { tabId?: string | null; pattern?: string; resourceType?: string; includeDataUrls?: boolean; errorsOnly?: boolean; limit?: number } = {}): NetworkEntry[] {
+  private computeNetworkDurationMs(entry: NetworkEntry): number | null {
+    if (!entry.finished) return null;
+    if (
+      typeof entry.startedMonotonic === "number" &&
+      typeof entry.finishedMonotonic === "number" &&
+      entry.finishedMonotonic >= entry.startedMonotonic
+    ) {
+      return Math.max(0, Math.round((entry.finishedMonotonic - entry.startedMonotonic) * 1000));
+    }
+    if (typeof entry.finishedAt === "number") {
+      return Math.max(0, Math.round(entry.finishedAt - entry.at));
+    }
+    return 0;
+  }
+
+  networkRequests(objectiveId: string, options: { tabId?: string | null; pattern?: string; resourceType?: string; includeDataUrls?: boolean; errorsOnly?: boolean; includePreviousNavigation?: boolean; limit?: number } = {}): NetworkEntry[] {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, options.tabId);
     let regex: RegExp | null = null;
@@ -4885,7 +5036,10 @@ export class BrowserService {
       : null;
     const includeDataUrls = options.includeDataUrls === true;
     const errorsOnly = options.errorsOnly === true;
-    const entries = [...tab.network.values()].filter((entry) => {
+    const pool = options.includePreviousNavigation === true
+      ? [...tab.previousNavigationFailures.values(), ...tab.network.values()]
+      : [...tab.network.values()];
+    const entries = pool.filter((entry) => {
       if (!includeDataUrls && entry.url.startsWith("data:")) return false;
       if (errorsOnly && !((entry.status !== null && entry.status >= 400) || entry.failed !== null)) return false;
       if (allowedTypes && allowedTypes.size > 0 && !allowedTypes.has(entry.type.toLowerCase())) return false;
@@ -4895,8 +5049,28 @@ export class BrowserService {
     return entries.slice(-(options.limit ?? 100));
   }
 
+  /** 상세 네트워크 조회가 실제 페이지 CDP 호출(Network.getResponseBody)을 필요로 하는지 판별한다. */
+  networkDetailNeedsPage(objectiveId: string, tabId: string | null | undefined, requestId: string, includePreviousNavigation = false): boolean {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return false;
+    const tab = tabId ? op.tabs.get(tabId) : (op.activeTabId ? op.tabs.get(op.activeTabId) : undefined);
+    if (!tab) return false;
+    const current = tab.network.get(requestId);
+    if (current) {
+      if (tab.networkBodies.has(requestId)) return false;
+      if (isSensitiveNetworkPath(current.url)) return false;
+      if (current.failed !== null && current.status === null) return false;
+      return true;
+    }
+    if (includePreviousNavigation && tab.previousNavigationFailures.has(requestId)) {
+      return false;
+    }
+    return false;
+  }
+
   private shouldPrefetchResponseBody(entry: NetworkEntry): boolean {
     if (entry.url.startsWith("data:")) return false;
+    if (isSensitiveNetworkPath(entry.url)) return false;
     if (entry.status !== null && entry.status >= 400) return entry.size <= NETWORK_BODY_PREFETCH_MAX_SIZE * 2;
     if (entry.size > NETWORK_BODY_PREFETCH_MAX_SIZE) return false;
     const mime = entry.mimeType ?? "";
@@ -4905,13 +5079,15 @@ export class BrowserService {
   }
 
   private storeCachedResponseBody(tab: Tab, requestId: string, body: string, base64: boolean): { body: string; base64: boolean; truncated: boolean } {
-    const truncated = body.length > BODY_LIMIT;
-    const clipped = truncated ? body.slice(0, BODY_LIMIT) : body;
+    const entry = tab.network.get(requestId);
+    const sanitized = sanitizeResponseBody(entry?.mimeType ?? null, body, base64);
+    const truncated = sanitized.body.length > BODY_LIMIT;
+    const clipped = truncated ? sanitized.body.slice(0, BODY_LIMIT) : sanitized.body;
     const bytes = Buffer.byteLength(clipped, "utf8");
     if (tab.networkBodies.has(requestId)) tab.networkBodies.delete(requestId);
-    tab.networkBodies.set(requestId, { body: clipped, base64, truncated, bytes });
+    tab.networkBodies.set(requestId, { body: clipped, base64: sanitized.base64, truncated, bytes });
     let totalBytes = 0;
-    for (const entry of tab.networkBodies.values()) totalBytes += entry.bytes;
+    for (const item of tab.networkBodies.values()) totalBytes += item.bytes;
     while (tab.networkBodies.size > NETWORK_BODY_MAX_ENTRIES || (totalBytes > NETWORK_BODY_MAX_TOTAL_BYTES && tab.networkBodies.size > 1)) {
       const oldestKey = tab.networkBodies.keys().next().value;
       if (oldestKey === undefined) break;
@@ -4919,7 +5095,31 @@ export class BrowserService {
       tab.networkBodies.delete(oldestKey);
       if (oldest) totalBytes -= oldest.bytes;
     }
-    return { body: clipped, base64, truncated };
+    return { body: clipped, base64: sanitized.base64, truncated };
+  }
+
+  private storePreviousNavigationBody(tab: Tab, requestId: string, entry: NetworkEntry, body: string, base64: boolean): void {
+    if (isSensitiveNetworkPath(entry.url)) return;
+    const sanitized = sanitizeResponseBody(entry.mimeType ?? null, body, base64);
+    const truncated = sanitized.body.length > BODY_LIMIT;
+    const clipped = truncated ? sanitized.body.slice(0, BODY_LIMIT) : sanitized.body;
+    const bytes = Buffer.byteLength(clipped, "utf8");
+    if (bytes > PREVIOUS_NAV_BODY_MAX_TOTAL_BYTES) return;
+    let totalBytes = 0;
+    for (const item of tab.previousNavigationBodies.values()) totalBytes += item.bytes;
+    if (tab.previousNavigationBodies.has(requestId)) {
+      totalBytes -= tab.previousNavigationBodies.get(requestId)!.bytes;
+      tab.previousNavigationBodies.delete(requestId);
+    }
+    while (totalBytes + bytes > PREVIOUS_NAV_BODY_MAX_TOTAL_BYTES && tab.previousNavigationBodies.size > 0) {
+      const oldestKey = tab.previousNavigationBodies.keys().next().value;
+      if (oldestKey === undefined) break;
+      totalBytes -= tab.previousNavigationBodies.get(oldestKey)!.bytes;
+      tab.previousNavigationBodies.delete(oldestKey);
+    }
+    if (totalBytes + bytes <= PREVIOUS_NAV_BODY_MAX_TOTAL_BYTES) {
+      tab.previousNavigationBodies.set(requestId, { body: clipped, base64: sanitized.base64, truncated, bytes });
+    }
   }
 
   private prefetchResponseBody(tab: Tab, requestId: string): void {
@@ -4927,11 +5127,19 @@ export class BrowserService {
     if (!client || tab.networkBodies.has(requestId) || tab.networkBodyPending.has(requestId)) return;
     const fetchOnce = async (): Promise<void> => {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (!tab.network.has(requestId) || tab.networkBodies.has(requestId)) return;
+        const inCurrent = tab.network.has(requestId);
+        const inPrevious = tab.previousNavigationFailures.has(requestId);
+        if ((!inCurrent && !inPrevious) || tab.networkBodies.has(requestId) || tab.previousNavigationBodies.has(requestId)) return;
         try {
           const result = await client.send<{ body: string; base64Encoded: boolean }>("Network.getResponseBody", { requestId }, tab.sessionId);
-          if (!tab.network.has(requestId)) return;
-          this.storeCachedResponseBody(tab, requestId, result.body, result.base64Encoded);
+          if (tab.network.has(requestId)) {
+            this.storeCachedResponseBody(tab, requestId, result.body, result.base64Encoded);
+            return;
+          }
+          const prevEntry = tab.previousNavigationFailures.get(requestId);
+          if (prevEntry) {
+            this.storePreviousNavigationBody(tab, requestId, prevEntry, result.body, result.base64Encoded);
+          }
           return;
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
@@ -4952,6 +5160,13 @@ export class BrowserService {
     const tab = this.tab(op, tabId);
     const entry = tab.network.get(requestId);
     if (!entry) throw new BrowserPolicyError("browser_request_unknown", `Request ${requestId} is not in this tab's log.`);
+    if (isSensitiveNetworkPath(entry.url)) {
+      throw new BrowserPolicyError(
+        "browser_response_body_unavailable",
+        `Response body for ${requestId} (${entry.method} ${entry.status ?? "pending"} ${entry.url}) is omitted because the endpoint is sensitive.`,
+        { requestId, status: entry.status, finished: entry.finished, size: entry.size, reason: "sensitive_endpoint" },
+      );
+    }
     const client = await this.engineClient();
     const retryDelays = [0, 40, 80, 120];
     let lastUnavailable = false;
@@ -4986,6 +5201,75 @@ export class BrowserService {
       );
     }
     throw new BrowserPolicyError("browser_response_body_unavailable", `Response body for ${requestId} is unavailable.`);
+  }
+
+  async networkRequestDetail(
+    objectiveId: string,
+    requestId: string,
+    options: { tabId?: string | null; includePreviousNavigation?: boolean } = {},
+  ): Promise<NetworkRequestDetail> {
+    const op = this.objectiveRecord(objectiveId);
+    const tab = this.tab(op, options.tabId);
+    const buildMeta = (entry: NetworkEntry, navigation: "current" | "previous") => ({
+      requestId: entry.requestId,
+      method: entry.method,
+      url: entry.url,
+      status: entry.status,
+      statusText: entry.statusText,
+      type: entry.type,
+      mimeType: entry.mimeType,
+      size: entry.size,
+      failed: entry.failed,
+      finished: entry.finished,
+      durationMs: entry.durationMs,
+      navigation,
+      requestHeaders: entry.requestHeaders,
+      responseHeaders: entry.responseHeaders,
+      omittedRequestHeaders: entry.omittedRequestHeaders,
+      omittedResponseHeaders: entry.omittedResponseHeaders,
+      requestBody: entry.requestBody,
+    });
+
+    const current = tab.network.get(requestId);
+    if (current) {
+      const meta = buildMeta(current, "current");
+      if (isSensitiveNetworkPath(current.url)) {
+        return { ...meta, body: null, base64: false, truncated: false, bodyUnavailableReason: "sensitive_endpoint" };
+      }
+      if (current.failed !== null && current.status === null) {
+        return { ...meta, body: null, base64: false, truncated: false, bodyUnavailableReason: "network_failed" };
+      }
+      try {
+        const res = await this.responseBody(objectiveId, requestId, tab.id);
+        return { ...meta, body: res.body, base64: res.base64, truncated: res.truncated };
+      } catch (error) {
+        if (error instanceof BrowserPolicyError && error.code === "browser_response_body_unavailable") {
+          const reason = typeof error.detail?.reason === "string" ? error.detail.reason : error.message;
+          return { ...meta, body: null, base64: false, truncated: false, bodyUnavailableReason: reason };
+        }
+        throw error;
+      }
+    }
+
+    if (options.includePreviousNavigation === true) {
+      const prev = tab.previousNavigationFailures.get(requestId);
+      if (prev) {
+        const meta = buildMeta(prev, "previous");
+        if (isSensitiveNetworkPath(prev.url)) {
+          return { ...meta, body: null, base64: false, truncated: false, bodyUnavailableReason: "sensitive_endpoint" };
+        }
+        const pending = tab.networkBodyPending.get(requestId);
+        if (pending) await pending;
+        const cached = tab.previousNavigationBodies.get(requestId);
+        if (cached) {
+          return { ...meta, body: cached.body, base64: cached.base64, truncated: cached.truncated };
+        }
+        const reason = prev.failed !== null && prev.status === null ? "network_failed" : "not_cached_before_navigation";
+        return { ...meta, body: null, base64: false, truncated: false, bodyUnavailableReason: reason };
+      }
+    }
+
+    throw new BrowserPolicyError("browser_request_unknown", `Request ${requestId} is not in this tab's log.`);
   }
 
   /** F1: 액션 실행 직전 스페이스 탭·대상 탭의 콘솔 오류·네트워크 실패 기준선을 찍는다. */

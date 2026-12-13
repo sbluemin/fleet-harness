@@ -145,8 +145,13 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           if (mode === "read" || mode === "write") input.tabId = service.agentTab(objectiveId, caller, input.tabId, mode);
           else if (mode === "open") input.tabId = input.tabId || service.currentTabOf(objectiveId, caller.participantId) ? service.agentTab(objectiveId, caller, input.tabId, "write") : null;
           target = typeof input.tabId === "string" ? input.tabId : null;
+          // 네트워크 진단은 자기 스페이스·쓰기 가능 탭으로만 제한한다(사람 제어 중 읽기는 허용).
+          if (id === "read_network_requests" && target !== null) service.assertOwnTab(objectiveId, caller, target);
           // 대화상자가 이미 떠 있으면 페이지에 닿는 호출은 시작하지 않는다 — 「보내지 않았다」고 말할 수 있는 것은 이 자리뿐이다.
-          if (target !== null && mode !== "none" && mode !== "change" && touchesPage(id, input)) { const open = service.tabDialog(objectiveId, target); if (open) return dialogOpen(open, false); }
+          const needsPage = touchesPage(id, input)
+            && !(id === "read_network_requests" && typeof input.requestId === "string" && target !== null
+              && service.networkDetailNeedsPage?.(objectiveId, target, input.requestId, input.include_previous_navigation === true) === false);
+          if (target !== null && mode !== "none" && mode !== "change" && needsPage) { const open = service.tabDialog(objectiveId, target); if (open) return dialogOpen(open, false); }
           const actionToken = service.beginActiveAction?.(objectiveId, caller, id, target, summarizeActionLabel(id, input)) ?? 0;
           try {
             return await run(input, objectiveId, signal, caller);
@@ -428,11 +433,35 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { pattern: { type: "string" }, limit: { type: "number" }, tabId: TAB_ID }, additionalProperties: false,
   }, "read", async (args, objectiveId) => text(service.consoleMessages(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, limit: args.limit }).map((entry) => `${new Date(entry.at).toISOString()} [${entry.level}] ${entry.text}${entry.url ? ` (${entry.url}:${entry.line ?? 0})` : ""}`).join("\n") || "(no console messages)"));
 
-  const network = spec("read_network_requests", "List network requests made by the tab since last navigation, or fetch a response body by requestId (max 64 KB). Supports pattern (regex), resourceType, errors_only (status >= 400 or failed), and includeDataUrls.", {
-    type: "object", properties: { pattern: { type: "string" }, resourceType: { type: "string", description: "Filter by resource type (e.g. XHR, Fetch, Document); comma-separated allowed." }, errors_only: { type: "boolean", description: "Keep only failed requests or status >= 400." }, includeDataUrls: { type: "boolean", description: "Include inline data: URIs (default false)." }, limit: { type: "number" }, requestId: { type: "string" }, tabId: TAB_ID }, additionalProperties: false,
+  const network = spec("read_network_requests", "List network requests made by the tab since last navigation, or inspect one request's sanitized diagnostic metadata and response body by requestId (max 64 KB). Supports pattern (regex), resourceType, errors_only (status >= 400 or failed), include_previous_navigation (failed requests from the immediately preceding navigation only, default false), and includeDataUrls.", {
+    type: "object",
+    properties: {
+      pattern: { type: "string" },
+      resourceType: { type: "string", description: "Filter by resource type (e.g. XHR, Fetch, Document); comma-separated allowed." },
+      errors_only: { type: "boolean", description: "Keep only failed requests or status >= 400." },
+      include_previous_navigation: { type: "boolean", description: "Include failed requests (status >= 400 or network error) from the immediately preceding navigation (default false)." },
+      includeDataUrls: { type: "boolean", description: "Include inline data: URIs (default false)." },
+      limit: { type: "number" },
+      requestId: { type: "string" },
+      tabId: TAB_ID,
+    },
+    additionalProperties: false,
   }, "read", async (args, objectiveId) => {
-    if (typeof args.requestId === "string") return text(await service.responseBody(objectiveId, args.requestId, args.tabId ?? null));
-    return text(service.networkRequests(objectiveId, { tabId: args.tabId ?? null, pattern: args.pattern, resourceType: typeof args.resourceType === "string" ? args.resourceType : undefined, includeDataUrls: args.includeDataUrls === true, errorsOnly: args.errors_only === true, limit: args.limit }).map((entry) => `${entry.requestId} ${entry.method} ${entry.status ?? (entry.failed ? "FAILED" : "…")} ${entry.type} ${entry.url}${entry.failed ? ` (${entry.failed})` : ""}${entry.size ? ` ${entry.size}B` : ""}`).join("\n") || "(no requests recorded)");
+    const includePreviousNavigation = args.include_previous_navigation === true;
+    if (typeof args.requestId === "string") {
+      return text(await service.networkRequestDetail(objectiveId, args.requestId, { tabId: args.tabId ?? null, includePreviousNavigation }));
+    }
+    return text(
+      service.networkRequests(objectiveId, {
+        tabId: args.tabId ?? null,
+        pattern: args.pattern,
+        resourceType: typeof args.resourceType === "string" ? args.resourceType : undefined,
+        includeDataUrls: args.includeDataUrls === true,
+        errorsOnly: args.errors_only === true,
+        includePreviousNavigation,
+        limit: args.limit,
+      }).map((entry) => `${entry.navigation === "previous" ? "[prev-nav] " : ""}${entry.requestId} ${entry.method} ${entry.status ?? (entry.failed ? "FAILED" : "…")} ${entry.type} ${entry.url}${entry.failed ? ` (${entry.failed})` : ""}${entry.size ? ` ${entry.size}B` : ""}${entry.durationMs !== null ? ` ${entry.durationMs}ms` : ""}`).join("\n") || "(no requests recorded)",
+    );
   });
 
   const javascript = spec("javascript_tool", "Execute JavaScript in the page and return the awaited, JSON-serialized result. Its effects live only in this page session and are never written to source files, so it serves inspection and debugging; a UI change is made in source code.", {
