@@ -128,7 +128,7 @@ export const browserKo: Record<keyof typeof browserEn, string> = {
   "terminal.browser.handoff.extend": "+2분 연장",
   "terminal.browser.handoff.return": "에이전트에게 돌려주기",
   "terminal.browser.handoff.returnCompleted": "완료하고 반환",
-  "terminal.browser.handoff.returnIncomplete": "하지 않고 반환",
+  "terminal.browser.handoff.returnIncomplete": "미완료로 반환",
   "terminal.browser.handoff.sameSiteScopeOne": "같은 사이트의 다른 열린 탭 1개에서도 로그인 상태가 공유될 수 있어요.",
   "terminal.browser.handoff.sameSiteScope": "같은 사이트의 다른 열린 탭 {count}개에서도 로그인 상태가 공유될 수 있어요.",
   "terminal.browser.handoff.sameOriginScopeOne": "같은 출처의 다른 열린 탭 1개에서도 로그인 상태가 공유될 수 있어요.",

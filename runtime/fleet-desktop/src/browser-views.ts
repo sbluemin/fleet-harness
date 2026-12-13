@@ -443,6 +443,40 @@ const BROWSER_PROMPT_INSTALL_SCRIPT = `(() => {
   });
 })();`;
 
+/**
+ * B1: macOS에서 탭 전환·숨김 시 내려가는 뷰에 열린 네이티브 `<select>` 팝업(NSMenu)을 닫기 위해
+ * shadowRoot 및 동일 출처 iframe까지 활성 요소를 추적해 blur하고, 실제 요소를 blur했는지 돌려준다.
+ */
+const BLUR_ACTIVE_ELEMENT_SCRIPT = `(() => {
+  let doc = document;
+  let active = doc.activeElement;
+  for (let depth = 0; depth < 16 && active; depth++) {
+    if (active.shadowRoot && active.shadowRoot.activeElement) {
+      active = active.shadowRoot.activeElement;
+      continue;
+    }
+    if (active.tagName === "IFRAME") {
+      try {
+        const innerDoc = active.contentDocument;
+        if (innerDoc && innerDoc.activeElement) {
+          doc = innerDoc;
+          active = innerDoc.activeElement;
+          continue;
+        }
+      } catch {
+        break;
+      }
+    }
+    break;
+  }
+  const owner = active?.ownerDocument ?? doc;
+  if (!active || active === owner.body || active === owner.documentElement || typeof active.blur !== "function") {
+    return false;
+  }
+  active.blur();
+  return true;
+})()`;
+
 interface HeldPromptDialog {
   readonly reply: (accept: boolean, promptText: string) => void;
 }
@@ -1070,6 +1104,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
     }
     if (presented) wake(entry);
+    const wasPresented = entry.presented === true;
     const presentationChanged = parentChanged || entry.presented !== presented;
     const inputLocked = presented && deps.surface.inputLocked();
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
@@ -1086,6 +1121,30 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // Parked behind Console but still holding focus leaves keyboard input on an invisible page.
     if (reclaimFocus) {
       try { host.reclaimFocus(); } catch { /* window gone */ }
+    }
+    // B1: macOS AppKit 네이티브 <select> 팝업은 park/reclaimFocus만으로 닫히지 않으므로
+    // 내려가는 뷰의 활성 요소를 blur한 뒤 새 표시 뷰로 포커스를 넘기거나(잠금/부재 시 reclaimFocus) 메뉴 추적을 끝낸다.
+    if (wasPresented && !presented && !entry.view.webContents.isDestroyed() && typeof entry.view.webContents.executeJavaScriptInIsolatedWorld === "function") {
+      void entry.view.webContents.executeJavaScriptInIsolatedWorld(8, [{ code: BLUR_ACTIVE_ELEMENT_SCRIPT }])
+        .catch(() => false)
+        .then((blurred) => {
+          if (blurred !== true || entry.presented || live.get(entry.spec.id) !== entry) return;
+          let shown: LiveView | null = null;
+          for (const candidate of live.values()) {
+            if (candidate !== entry && candidate.presented === true && !candidate.view.webContents.isDestroyed()) {
+              shown = candidate;
+              break;
+            }
+          }
+          if (shown && !deps.surface.inputLocked()) {
+            try { shown.view.webContents.focus?.(); } catch { /* window gone */ }
+          } else {
+            const fallbackHost = entry.parent ?? deps.shell();
+            if (fallbackHost && !fallbackHost.isDestroyed()) {
+              try { fallbackHost.reclaimFocus(); } catch { /* window gone */ }
+            }
+          }
+        });
     }
   };
 

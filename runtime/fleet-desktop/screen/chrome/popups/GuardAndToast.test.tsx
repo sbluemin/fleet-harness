@@ -294,16 +294,28 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
         pointer: null,
       },
     });
+    // C2: when displayed tab differs from requested tab, "View requested tab" is directly visible in the card
+    // (not hidden in disclosure, not duplicated in details), stays accessible when minimized, and switches only on click.
     expect(actions.selectTab).not.toHaveBeenCalled();
     const mismatchPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
     // C3: general (non-login) request does NOT show same-site login scope note.
     expect(mismatchPill.querySelector(".fc-guard-scope")).toBeNull();
     expect(mismatchPill.textContent).toContain("Viewing a different tab");
-    act(() => mismatchPill.querySelector<HTMLButtonElement>(".is-details")!.click());
-    const viewTabBtn = mismatchPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-view-tab")!;
-    expect(viewTabBtn).not.toBeNull();
-    act(() => viewTabBtn.click());
+    const directViewTabBtns = mismatchPill.querySelectorAll<HTMLButtonElement>(".fc-guard-button.is-view-tab");
+    expect(directViewTabBtns).toHaveLength(1);
+    act(() => directViewTabBtns[0]!.click());
     expect(actions.selectTab).toHaveBeenCalledWith({ surface: base.surface, tabId: "tab-1" });
+    // Expanding details must not duplicate the "View requested tab" button.
+    act(() => mismatchPill.querySelector<HTMLButtonElement>(".is-details")!.click());
+    expect(mismatchPill.querySelectorAll(".fc-guard-button.is-view-tab")).toHaveLength(1);
+    expect(mismatchPill.querySelector(".fc-guard-details .is-view-tab")).toBeNull();
+    // Minimized slim bar still keeps "View requested tab" accessible on a different tab.
+    act(() => mismatchPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-minimize")!.click());
+    expect(mismatchPill.classList.contains("is-minimized")).toBe(true);
+    const slimViewTabBtn = mismatchPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-view-tab")!;
+    expect(slimViewTabBtn).not.toBeNull();
+    act(() => slimViewTabBtn.click());
+    expect(actions.selectTab).toHaveBeenCalledTimes(2);
 
     // Manual user takeover (non-asked) uses plain return without outcome (unknown).
     renderWith({

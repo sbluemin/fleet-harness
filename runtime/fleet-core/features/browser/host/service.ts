@@ -287,6 +287,8 @@ interface Tab {
   networkBodies: Map<string, CachedResponseBody>;
   networkBodyPending: Map<string, Promise<void>>;
   refs: Map<string, number>;
+  /** backendDOMNodeId → 소속 프레임 id(동일 출처 iframe 대상의 격리 문맥 생성에 쓴다). */
+  refFrames: Map<number, string>;
   /** 마지막으로 보낸 prefers-color-scheme(`""` 은 시스템). 아직 보내지 않았으면 없다. */
   emulatedScheme?: string;
   /** V1(3): Emulation.setDeviceMetricsOverride 에 현재 적용된 비례 축소 배율(`0.25..1`). CDP 포인터 좌표 보정에 쓴다. */
@@ -2000,21 +2002,24 @@ export class BrowserService {
       let currentTab = currentTabId ? op.tabs.get(currentTabId) : undefined;
       let target: HandoffTarget | null | undefined;
       const ref = input.ref;
-      if (ref && !isLoginHandoffAttention({ reason, kind: input.kind })) {
+      if (ref) {
         target = null;
-        const tab = currentTab;
-        const node = tab?.refs.get(ref);
-        if (tab && workTabId && tab.frameId && node && this.client && tab.ownerId === caller.ownerId && this.writable(tab, caller) && !this.tabDialog(objectiveId, tab.id)) {
-          const generation = space.controlGeneration;
-          const current = () => !signal.aborted && op.spaces.get(space.id) === space && space.control === "agent" && space.controlGeneration === generation
-            && op.tabs.get(workTabId) === tab && op.currentTabs.get(caller.participantId) === workTabId && tab.refs.get(ref) === node;
-          target = await prepareHandoffTarget(this.client, tab.sessionId, tab.frameId, node, current);
-          if (!current()) {
-            target?.release();
-            target = null;
-            this.assertAgentControl(objectiveId, space.id);
-            if (signal.aborted || op.spaces.get(space.id) !== space || space.controlGeneration !== generation) throw new Error("browser_call_interrupted");
-            currentTab = undefined;
+        if (!isLoginHandoffAttention({ reason, kind: input.kind })) {
+          const tab = currentTab;
+          const node = tab?.refs.get(ref);
+          const nodeFrameId = node !== undefined ? (tab?.refFrames.get(node) ?? tab?.frameId ?? null) : null;
+          if (tab && workTabId && node && this.client && tab.ownerId === caller.ownerId && this.writable(tab, caller) && !this.tabDialog(objectiveId, tab.id)) {
+            const generation = space.controlGeneration;
+            const current = () => !signal.aborted && op.spaces.get(space.id) === space && space.control === "agent" && space.controlGeneration === generation
+              && op.tabs.get(workTabId) === tab && op.currentTabs.get(caller.participantId) === workTabId && tab.refs.get(ref) === node;
+            target = await prepareHandoffTarget(this.client, tab.sessionId, nodeFrameId, node, current);
+            if (!current()) {
+              target?.release();
+              target = null;
+              this.assertAgentControl(objectiveId, space.id);
+              if (signal.aborted || op.spaces.get(space.id) !== space || space.controlGeneration !== generation) throw new Error("browser_call_interrupted");
+              currentTab = undefined;
+            }
           }
         }
       }
@@ -2023,7 +2028,7 @@ export class BrowserService {
       this.cancelRecordings((entry) => entry.spaceId === space.id);
       space.handoffResult = { requester: caller.participantId, outcome: null, target };
       space.attention = {
-        reason: target && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
+        reason: target?.label && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
         ...(input.kind ? { kind: input.kind } : {}),
         requestedAt: started,
         expiresAt: started + limit,
@@ -2412,7 +2417,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), refs: new Map(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -2493,7 +2498,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), refs: new Map(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -3052,6 +3057,7 @@ export class BrowserService {
           }
         }
         tab.refs.clear();
+        tab.refFrames.clear();
         this.emitState(op);
         // 교차 출처 항해로 렌더러가 바뀌면 페이지의 innerWidth 는 그대로여도 컴포지터가 창 표면(1280×657)으로
         // 되돌아가 스크린캐스트 프레임이 창 크기로 온다. 에뮬레이션을 다시 걸어야 프레임이 뷰포트를 따른다.
@@ -3959,6 +3965,11 @@ export class BrowserService {
     interface FrameTreeNode { frame: { id: string; url?: string; securityOrigin?: string }; childFrames?: FrameTreeNode[] }
     const frameTreeRes = await client.send<{ frameTree?: FrameTreeNode }>("Page.getFrameTree", {}, tab.sessionId).catch(() => null);
     const rootFrame = frameTreeRes?.frameTree;
+    const mainFrameId = typeof rootFrame?.frame?.id === "string" ? rootFrame.frame.id : tab.frameId;
+    if (mainFrameId && !tab.frameId) tab.frameId = mainFrameId;
+    if (mainFrameId) {
+      for (const node of nodes) if (node.backendDOMNodeId !== undefined) tab.refFrames.set(node.backendDOMNodeId, mainFrameId);
+    }
     if (!rootFrame?.childFrames?.length) return { nodes, crossOriginByBackend };
 
     const originOf = (frame: { url?: string; securityOrigin?: string }): string | null => {
@@ -4025,7 +4036,10 @@ export class BrowserService {
       for (const node of prefixedNodes) {
         nodes.push(node);
         byNodeId.set(node.nodeId, node);
-        if (node.backendDOMNodeId !== undefined) byBackend.set(node.backendDOMNodeId, node);
+        if (node.backendDOMNodeId !== undefined) {
+          byBackend.set(node.backendDOMNodeId, node);
+          tab.refFrames.set(node.backendDOMNodeId, child.id);
+        }
       }
     }
 

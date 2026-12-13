@@ -2999,6 +2999,7 @@
 
 .fc-guard.is-user.is-asked .fc-guard-pill.is-minimized {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   width: max-content;
@@ -3007,7 +3008,12 @@
   overflow: visible;
   min-height: 40px;
   padding: 6px 8px 6px 10px;
-  border-radius: var(--radius-pill);
+  border-radius: 20px;
+}
+
+.fc-guard.is-user.is-asked .fc-guard-pill.is-minimized .fc-guard-button {
+  padding: 4px 8px;
+  font-size: var(--t-xs);
 }
 
 .fc-guard-slim-title {
