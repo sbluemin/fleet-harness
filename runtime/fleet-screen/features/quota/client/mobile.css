@@ -64,15 +64,6 @@
   letter-spacing: 0.04em;
 }
 
-.quota-m-updated {
-  flex: none;
-  margin-left: auto;
-  color: var(--m-text-faint, var(--text-tertiary));
-  font-size: var(--m-fs-micro, var(--t-2xs));
-  font-weight: var(--weight-regular);
-  white-space: nowrap;
-}
-
 .quota-m-group {
   display: flex;
   flex-direction: column;

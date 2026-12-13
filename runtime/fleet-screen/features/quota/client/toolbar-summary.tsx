@@ -22,7 +22,7 @@ import { useAnchoredPopover } from "@fleet-console/ui/anchored-popover";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { isHostQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
+import { sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { accountLabels } from "./codex-accounts.js";
 import { displayPercent, isFinitePercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
@@ -33,7 +33,6 @@ import {
   elapsed,
   elapsedMarkPercent,
   formatCountdown,
-  formatUpdatedAgo,
   hasReadableWindows,
   isMeasuredWindow,
   isUnqueriedHostProvider,
@@ -119,8 +118,8 @@ export interface RingPresentation {
   readonly showPercent: boolean;
 }
 
-function readableWindows(id: ProviderId, provider: ProviderDto | undefined): readonly QuotaWindow[] {
-  if (!hasReadableWindows(id, provider)) return [];
+function readableWindows(provider: ProviderDto | undefined): readonly QuotaWindow[] {
+  if (!hasReadableWindows(provider)) return [];
   // 집계 창은 형제 풀의 합이다 — 풀이 있으면 그 풀들이 공급자를 대변한다.
   const windows = provider?.windows ?? [];
   const pools = windows.filter((window) => window.isAggregate !== true);
@@ -241,7 +240,7 @@ export function toolbarReadings(
     .filter((id) => shown.includes(id))
     .map((id) => {
       const provider = providerDtoOf(data, id);
-      const lines = summaryLines(readableWindows(id, provider));
+      const lines = summaryLines(readableWindows(provider));
       const spendPercent = lines.length === 0 && provider?.spend?.budget !== undefined ? provider.spend.usedPercent : undefined;
       return { id, lines, ...(isFinitePercent(spendPercent) ? { spendPercent } : {}) };
     });
@@ -259,7 +258,7 @@ export function summaryLines(all: readonly QuotaWindow[]): readonly MeasuredQuot
     const pool = window.scope?.startsWith("pool:") ? window.scope : "";
     byPool.set(pool, [...(byPool.get(pool) ?? []), window]);
   }
-  if ([...byPool.keys()].some((pool) => pool !== "")) {
+  if (byPool.size > 1) {
     return [...byPool.values()].flatMap((pool) => {
       const urgent = mostUrgentWindow(pool);
       return urgent === null ? [] : [urgent];
@@ -302,8 +301,8 @@ export function ringPresentationOf(
   const provider = reading.account?.quota ?? providerDtoOf(data, reading.id);
   const loading = data === null;
   const status = provider?.status;
-  const readable = !loading && hasReadableWindows(reading.id, provider);
-  const windows = readable ? readableWindows(reading.id, provider) : [];
+  const readable = !loading && hasReadableWindows(provider);
+  const windows = readable ? readableWindows(provider) : [];
   const primary = mostUrgentWindow(windows);
 
   const percent = primary !== null
@@ -855,7 +854,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           const name = [providerName("codex", mobile), identity, state].filter(Boolean).join(" · ");
           return {
             id: "codex", account: { id: row.id, name, quota: row.quota, selected },
-            lines: summaryLines(readableWindows("codex", row.quota)),
+            lines: summaryLines(readableWindows(row.quota)),
           };
         })
       : [reading];
@@ -1133,7 +1132,6 @@ function QuotaHoverCard({
   const ring = ringPresentationOf(reading, data);
   const provider = ring.provider;
   const name = reading.account?.name ?? providerName(reading.id, mobile);
-  const hostRead = isHostQuotaProvider(reading.id);
 
   useEffect(() => {
     setNow(Date.now());
@@ -1297,17 +1295,9 @@ function QuotaHoverCard({
             </p>
           ) : null}
 
-          {hostRead && provider?.status === "error" && provider.fetchedAt !== undefined ? (
-            <p className="quota-hover-card__notice quota-hover-card__notice--error">
-              {t("quota.hover.antigravity.errorCached", { t: elapsed(provider.fetchedAt, now) })}
-            </p>
-          ) : ring.stale ? (
+          {ring.stale ? (
             <p className="quota-hover-card__notice quota-hover-card__notice--stale">
               {t("quota.hover.stale", { t: elapsed(provider?.fetchedAt, now) })}
-            </p>
-          ) : hostRead && provider?.fetchedAt !== undefined ? (
-            <p className="quota-hover-card__status">
-              {formatUpdatedAgo(provider.fetchedAt, now, t)}
             </p>
           ) : null}
         </div>

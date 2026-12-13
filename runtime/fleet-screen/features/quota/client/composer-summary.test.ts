@@ -29,6 +29,7 @@ const {
   reorderVisibleProviders,
   requestQuotaPanelOpen,
   ringPresentationOf,
+  summaryLines,
   toolbarReadings,
 } = await import("./toolbar-summary.js");
 const { connectQuotaSummaryApi, publishQuotaSummary } = await import("./summary-store.js");
@@ -206,6 +207,46 @@ describe("rail quota ring percent and reorder contracts", () => {
     const antigravityRail = ringPresentationOf(byId("antigravity"), data, "rail");
     expect(antigravityRail.elevated).toBe(true);
     expect(antigravityRail.showPercent).toBe(true);
+
+    // Single scoped pool (e.g. Antigravity Gemini 5h + weekly) keeps two short+long lines and elevates on risk pressure.
+    const scopedData = makeQuotaData({
+      antigravity: {
+        status: "ok",
+        fetchedAt: 1_000,
+        windows: [
+          {
+            id: "weekly",
+            scope: "pool:gemini-models",
+            usedPercent: 35,
+            period: { durationMs: 7 * 86_400_000, durationBasis: "catalog" },
+            risk: { cadence: "weekly", elapsedFraction: 0.14, paceRatio: 2.5, pressure: "critical" },
+          },
+          {
+            id: "session",
+            scope: "pool:gemini-models",
+            usedPercent: 47,
+            period: { durationMs: 5 * 3_600_000, durationBasis: "catalog" },
+            risk: { cadence: "session", elapsedFraction: 0.44, paceRatio: 1.07, pressure: "ok" },
+          },
+          { id: "weekly", scope: "pool:claude-and-gpt-models", usedPercent: 99 },
+        ],
+      },
+    });
+    const agyReading = toolbarReadings(scopedData, ["antigravity"], PROVIDER_ORDER_DEFAULT)[0]!;
+    expect(agyReading.lines.map((line) => [line.id, line.usedPercent])).toEqual([["session", 47], ["weekly", 35]]);
+    const agyRing = ringPresentationOf(agyReading, scopedData, "top");
+    expect(agyRing.severity).toBe("critical");
+    expect(agyRing.elevated).toBe(true);
+    expect(agyRing.pillLines).toEqual([
+      { percent: 47, severity: "normal" },
+      { percent: 35, severity: "critical" },
+    ]);
+    // Distinct pools still collapse to one most-urgent line per pool.
+    expect(summaryLines([
+      { id: "session", scope: "pool:a", usedPercent: 20 },
+      { id: "weekly", scope: "pool:a", usedPercent: 60 },
+      { id: "weekly", scope: "pool:b", usedPercent: 40 },
+    ]).map((line) => [line.scope, line.usedPercent])).toEqual([["pool:a", 60], ["pool:b", 40]]);
 
     // Disconnected and loading rings never show percent or placeholders in rail.
     const geminiRail = ringPresentationOf(byId("gemini"), data, "rail");

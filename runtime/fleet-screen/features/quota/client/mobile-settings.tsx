@@ -11,7 +11,7 @@ import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
 import type { CodexAccountsDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, isMeasuredWindow, meterSeverity, needsConsoleLogin, useQuotaData, visibleCredits, windowLabel, type LogoutProvider } from "./quota-panel.js";
+import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, isMeasuredWindow, meterSeverity, needsConsoleLogin, useQuotaData, visibleCredits, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
 import { isHostQuotaProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
@@ -47,7 +47,7 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
           ? data.codexAccounts
           : null;
         const name = providerName(id, true);
-        const readable = hasReadableWindows(id, provider);
+        const readable = hasReadableWindows(provider);
         const unqueried = isUnqueriedHostProvider(id, provider);
         const login = needsConsoleLogin(id, provider.status);
         // 기존 모바일 로그인(intent 없는 legacy start/logout)은 계정이 없거나 선택된 계정이 1번(primary)일 때만 동작한다.
@@ -68,7 +68,6 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
               ) : provider.plan ? (
                 <span className="quota-m-plan">{displayPlanName(id, provider.plan)}</span>
               ) : null}
-              {hostRead && provider.fetchedAt !== undefined ? <small className="quota-m-updated">{formatUpdatedAgo(provider.fetchedAt, now, t)}</small> : null}
             </h3>
             <div className="quota-m-group">
               {codexAccounts ? (
@@ -117,11 +116,7 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                       <span className="quota-m-copy">{t("quota.antigravity.unqueried")}</span>
                     </div>
                   ) : null}
-                  {hostRead && readable && provider.status === "error" && provider.fetchedAt !== undefined ? (
-                    <div className="quota-m-row">
-                      <span className="quota-m-copy">{t("quota.antigravity.errorCached", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
-                    </div>
-                  ) : hostRead && readable && provider.status === "stale" ? (
+                  {readable && provider.status === "stale" ? (
                     <div className="quota-m-row">
                       <span className="quota-m-copy">{t("quota.stale", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
                     </div>
@@ -207,7 +202,7 @@ function CodexAccountList({ accounts, now, locale, t }: {
       {accounts.rows.map((row) => {
         const selected = row.id === accounts.selectedId;
         const { label, meta } = accountLabels(row, t, accounts.rows);
-        const readable = hasReadableWindows("codex", row.quota);
+        const readable = hasReadableWindows(row.quota);
         const windows = readable ? row.quota.windows ?? [] : [];
         const balance = readable ? row.quota.creditBalance : undefined;
         const resetCredits = readable ? visibleCredits(row.quota.credits) : null;
@@ -379,7 +374,7 @@ function summary(locale: ConsoleLocale): string | null {
   const t = getT(locale, true);
   for (const id of getQuotaToolbarSetting().providerOrder) {
     const provider = providerDtoOf(data, id);
-    if (!hasReadableWindows(id, provider)) continue;
+    if (!hasReadableWindows(provider)) continue;
     const line = summaryLines(provider?.windows ?? [])[0];
     if (line !== undefined) return `${mobileWindowLabel(line, t)} ${t("quota.meter.used", { pct: displayPercent(line.usedPercent) })}`;
   }

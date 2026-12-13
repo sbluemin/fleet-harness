@@ -10,7 +10,7 @@ import { CodexAccounts, CurrentAccount } from "../../quota/client/codex-accounts
 import type { CodexAccountsDto, ProviderDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { startLogin, getLoginStates, logoutQuotaProvider, subscribeLogins } from "../../quota/client/provider-login.js";
 import { CliAuthControls, LOGIN_BODY_KEY, loginExpiredBody, LoginProgress, useQuotaData } from "../../quota/client/quota-panel.js";
-import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
+import { getQuotaApi, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, quotaServerGeneration, subscribeQuotaApi, subscribeQuotaSummary } from "../../quota/client/summary-store.js";
 import { useMobileSettingsHost } from "../../settings/client/mobile-host.js";
 import { SettingsGroup } from "../../settings/client/preferences-context.js";
 import {
@@ -113,7 +113,7 @@ export function AiGatewayProviderList({ title, note, stageSearch }: { readonly s
           provider={provider}
           // 모델 가용성의 ok는 Claude 사용량 조회 동의를 뜻하지 않는다.
           status={quota?.providers[provider.id]?.status ?? (provider.id === "codex" ? state.aiGatewayLogin.codex : null) ?? null}
-          quotaProvider={quota?.providers[provider.id]}
+          quotaProvider={providerDtoOf(quota, provider.id)}
           keyAuth={keyAuthOf(provider.id)}
           busy={auth.busyProvider === provider.id}
           accounts={provider.id === "codex" ? quota?.codexAccounts : undefined}
