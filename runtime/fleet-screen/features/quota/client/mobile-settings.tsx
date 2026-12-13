@@ -4,13 +4,14 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
+import { accountLabels } from "./codex-accounts.js";
 import { clampPercent, displayPercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
-import type { QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, isMeasuredWindow, meterSeverity, needsConsoleLogin, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
+import type { CodexAccountsDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, isMeasuredWindow, meterSeverity, needsConsoleLogin, useQuotaData, visibleCredits, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
 import { isHostQuotaProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
@@ -42,109 +43,234 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
       {providerOrder.map((id) => {
         const hostRead = isHostQuotaProvider(id);
         const provider = providerDtoOf(data, id) ?? (hostRead ? UNQUERIED_HOST_PROVIDER : UNREPORTED_PROVIDER);
+        const codexAccounts = id === "codex" && data.codexAccounts && data.codexAccounts.rows.length > 0
+          ? data.codexAccounts
+          : null;
         const name = providerName(id, true);
         const readable = hasReadableWindows(id, provider);
         const unqueried = isUnqueriedHostProvider(id, provider);
         const login = needsConsoleLogin(id, provider.status);
+        // 기존 모바일 로그인(intent 없는 legacy start/logout)은 계정이 없거나 선택된 계정이 1번(primary)일 때만 동작한다.
+        // 계정 목록이 있어도 선택된 1번 계정이 만료·로그아웃 상태면 기존 재로그인/로그아웃 경로를 보존한다.
+        const showLegacyCodexLogin = id === "codex" && login && (
+          !codexAccounts || codexAccounts.rows.some((row) => row.id === codexAccounts.selectedId && row.primary)
+        );
         const windows = readable ? provider.windows ?? [] : [];
         return (
           <section className="quota-m-provider" key={id} data-provider={id}>
             <h3 className="quota-m-head">
               <span className={`quota-m-mark quota-provider__mark quota-provider__mark--${id}`} aria-hidden="true">{providerGlyph(id)}</span>
               <span className="quota-m-head-name">{name}</span>
-              {provider.plan ? <span className="quota-m-plan">{displayPlanName(id, provider.plan)}</span> : null}
+              {codexAccounts ? (
+                <span className="quota-m-plan">
+                  {t(codexAccounts.rows.length === 1 ? "quota.accounts.single" : "quota.accounts.shortCount", { n: codexAccounts.rows.length })}
+                </span>
+              ) : provider.plan ? (
+                <span className="quota-m-plan">{displayPlanName(id, provider.plan)}</span>
+              ) : null}
               {hostRead && provider.fetchedAt !== undefined ? <small className="quota-m-updated">{formatUpdatedAgo(provider.fetchedAt, now, t)}</small> : null}
             </h3>
             <div className="quota-m-group">
-              {id === "claude" || id === "antigravity" ? (
-                <CliAuthControls provider={id} api={api} status={provider.status} t={t} now={now} />
-              ) : id === "codex" && login ? (
-                <LoginRows api={api} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} />
-              ) : null}
-              {readable && isSpendProvider(id) && provider.spend !== undefined ? (
-                <SpendRows
-                  provider={id}
-                  spend={provider.spend}
-                  {...(provider.block !== undefined ? { block: provider.block } : {})}
-                  locale={locale}
-                  t={t}
-                  saveBudget={(usd) => saveBudget(id, usd)}
-                />
-              ) : null}
-              {windows.map((window, index) => {
-                const severity = meterSeverity(window);
-                const label = mobileWindowLabel(window, t);
-                // 사용률을 모르는 창은 수치 자리에 빈 값(–)만 두고 막대를 그리지 않는다.
-                const used = isMeasuredWindow(window) ? window.usedPercent : undefined;
-                const reset = window.resetsAt === undefined ? null : t("mobile.usage.reset", { t: countdownText(window.resetsAt - now, locale) });
-                return (
-                  <div className="quota-m-row" key={`${window.id}-${window.label ?? index}`}>
-                    <span className="quota-m-copy">
-                      <span className="quota-m-meter-head">
-                        <span className="quota-m-meter-label">{label}</span>
-                        <span className={`quota-m-meter-pct is-${severity}`} {...(used === undefined ? { "aria-label": t("quota.meter.usedUnknown") } : {})}>
-                          {used === undefined ? "–" : t("quota.meter.used", { pct: displayPercent(used) })}
-                        </span>
+              {codexAccounts ? (
+                <>
+                  {showLegacyCodexLogin ? (
+                    <LoginRows api={api} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} />
+                  ) : null}
+                  <CodexAccountList accounts={codexAccounts} now={now} locale={locale} t={t} />
+                </>
+              ) : (
+                <>
+                  {id === "claude" || id === "antigravity" ? (
+                    <CliAuthControls provider={id} api={api} status={provider.status} t={t} now={now} />
+                  ) : showLegacyCodexLogin ? (
+                    <LoginRows api={api} expired={provider.status === "expired"} now={now} locale={locale} t={t} logout={logout} />
+                  ) : null}
+                  {readable && isSpendProvider(id) && provider.spend !== undefined ? (
+                    <SpendRows
+                      provider={id}
+                      spend={provider.spend}
+                      {...(provider.block !== undefined ? { block: provider.block } : {})}
+                      locale={locale}
+                      t={t}
+                      saveBudget={(usd) => saveBudget(id, usd)}
+                    />
+                  ) : null}
+                  {windows.map((window, index) => (
+                    <div className="quota-m-row" key={`${window.id}-${window.scope ?? window.label ?? index}`}>
+                      <WindowMeterContent window={window} now={now} locale={locale} t={t} />
+                    </div>
+                  ))}
+                  {readable && provider.creditBalance ? (
+                    <div className="quota-m-row" data-credit-balance={provider.creditBalance.unlimited ? "unlimited" : "balance"}>
+                      <span className="quota-m-copy">
+                        {creditBalanceText(provider.creditBalance, locale, t)}
+                        {provider.creditBalance.overageLimitReached ? <small>{t("quota.creditBalance.overage")}</small> : null}
                       </span>
-                      {reset ? <small>{reset}</small> : null}
-                      {used !== undefined ? (
-                        <span className="quota-m-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={displayPercent(clampPercent(used))}>
-                          <i className={`is-${severity}`} style={{ width: `${clampPercent(used)}%` }} />
-                        </span>
-                      ) : null}
-                    </span>
-                  </div>
-                );
-              })}
-              {readable && provider.creditBalance ? (
-                <div className="quota-m-row" data-credit-balance={provider.creditBalance.unlimited ? "unlimited" : "balance"}>
-                  <span className="quota-m-copy">
-                    {creditBalanceText(provider.creditBalance, locale, t)}
-                    {provider.creditBalance.overageLimitReached ? <small>{t("quota.creditBalance.overage")}</small> : null}
-                  </span>
-                </div>
-              ) : null}
-              {hostRead && antigravityRefreshing && !readable ? (
-                <div className="quota-m-row" role="status">
-                  <span className="quota-m-copy">{t("quota.antigravity.loading")}</span>
-                </div>
-              ) : unqueried ? (
-                <div className="quota-m-row">
-                  <span className="quota-m-copy">{t("quota.antigravity.unqueried")}</span>
-                </div>
-              ) : null}
-              {hostRead && readable && provider.status === "error" && provider.fetchedAt !== undefined ? (
-                <div className="quota-m-row">
-                  <span className="quota-m-copy">{t("quota.antigravity.errorCached", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
-                </div>
-              ) : hostRead && readable && provider.status === "stale" ? (
-                <div className="quota-m-row">
-                  <span className="quota-m-copy">{t("quota.stale", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
-                </div>
-              ) : !readable && !login && !unqueried && !(hostRead && antigravityRefreshing) ? (
-                <div className="quota-m-row">
-                  <span className="quota-m-copy">{statusLine(id, provider.status, t)}</span>
-                </div>
-              ) : null}
-              {hostRead ? (
-                <button
-                  type="button"
-                  className="quota-m-row quota-m-action"
-                  disabled={antigravityRefreshing}
-                  aria-busy={antigravityRefreshing || undefined}
-                  onClick={refreshAntigravity}
-                >
-                  <span className="quota-m-copy">
-                    {t(antigravityRefreshing ? "quota.antigravity.refreshing" : "quota.refresh")}
-                  </span>
-                  <ChevronGlyph direction="right" className="quota-m-caret" />
-                </button>
-              ) : null}
+                    </div>
+                  ) : null}
+                  {hostRead && antigravityRefreshing && !readable ? (
+                    <div className="quota-m-row" role="status">
+                      <span className="quota-m-copy">{t("quota.antigravity.loading")}</span>
+                    </div>
+                  ) : unqueried ? (
+                    <div className="quota-m-row">
+                      <span className="quota-m-copy">{t("quota.antigravity.unqueried")}</span>
+                    </div>
+                  ) : null}
+                  {hostRead && readable && provider.status === "error" && provider.fetchedAt !== undefined ? (
+                    <div className="quota-m-row">
+                      <span className="quota-m-copy">{t("quota.antigravity.errorCached", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
+                    </div>
+                  ) : hostRead && readable && provider.status === "stale" ? (
+                    <div className="quota-m-row">
+                      <span className="quota-m-copy">{t("quota.stale", { provider: name, t: elapsed(provider.fetchedAt, now) })}</span>
+                    </div>
+                  ) : !readable && !login && !unqueried && !(hostRead && antigravityRefreshing) ? (
+                    <div className="quota-m-row">
+                      <span className="quota-m-copy">{statusLine(id, provider.status, t)}</span>
+                    </div>
+                  ) : null}
+                  {hostRead ? (
+                    <button
+                      type="button"
+                      className="quota-m-row quota-m-action"
+                      disabled={antigravityRefreshing}
+                      aria-busy={antigravityRefreshing || undefined}
+                      onClick={refreshAntigravity}
+                    >
+                      <span className="quota-m-copy">
+                        {t(antigravityRefreshing ? "quota.antigravity.refreshing" : "quota.refresh")}
+                      </span>
+                      <ChevronGlyph direction="right" className="quota-m-caret" />
+                    </button>
+                  ) : null}
+                </>
+              )}
             </div>
           </section>
         );
       })}
     </div>
+  );
+}
+
+function WindowMeterContent({ window, now, locale, t }: {
+  readonly window: QuotaWindow;
+  readonly now: number;
+  readonly locale: ConsoleLocale;
+  readonly t: ReturnType<typeof getT>;
+}) {
+  const severity = meterSeverity(window);
+  const label = mobileWindowLabel(window, t);
+  // 사용률을 모르는 창은 수치 자리에 빈 값(–)만 두고 막대를 그리지 않는다.
+  const used = isMeasuredWindow(window) ? window.usedPercent : undefined;
+  const reset = window.resetsAt !== undefined && Number.isFinite(window.resetsAt)
+    ? t("mobile.usage.reset", { t: countdownText(window.resetsAt - now, locale) })
+    : null;
+  return (
+    <span className="quota-m-copy">
+      <span className="quota-m-meter-head">
+        <span className="quota-m-meter-label">{label}</span>
+        <span className={`quota-m-meter-pct is-${severity}`} {...(used === undefined ? { "aria-label": t("quota.meter.usedUnknown") } : {})}>
+          {used === undefined ? "–" : t("quota.meter.used", { pct: displayPercent(used) })}
+        </span>
+      </span>
+      {reset ? <small>{reset}</small> : null}
+      {used !== undefined ? (
+        <span className="quota-m-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={displayPercent(clampPercent(used))}>
+          <i className={`is-${severity}`} style={{ width: `${clampPercent(used)}%` }} />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * 폰의 Codex 계정별 조회 목록 — 기존 Codex 묶음 카드 안에서 계정 식별·요금제·사용 중 표시와
+ * 계정별 한도·초기화·크레딧을 읽기 전용으로 나란히 비교한다(계정 전환·추가·해제 조작은 두지 않는다).
+ */
+function CodexAccountList({ accounts, now, locale, t }: {
+  readonly accounts: CodexAccountsDto;
+  readonly now: number;
+  readonly locale: ConsoleLocale;
+  readonly t: ReturnType<typeof getT>;
+}) {
+  return (
+    <>
+      {accounts.selectedId === null ? (
+        <div className="quota-m-row quota-m-account-banner" role="status">
+          <span className="quota-m-copy">
+            <small>{t("quota.accounts.none")}</small>
+          </span>
+        </div>
+      ) : null}
+      {accounts.rows.map((row) => {
+        const selected = row.id === accounts.selectedId;
+        const { label, meta } = accountLabels(row, t, accounts.rows);
+        const readable = hasReadableWindows("codex", row.quota);
+        const windows = readable ? row.quota.windows ?? [] : [];
+        const balance = readable ? row.quota.creditBalance : undefined;
+        const resetCredits = readable ? visibleCredits(row.quota.credits) : null;
+        return (
+          <article
+            className="quota-m-account"
+            key={row.id}
+            data-account-id={row.id}
+            data-selected={selected ? "true" : undefined}
+          >
+            <header className="quota-m-account-head">
+              <span className="quota-m-account-id">
+                <span className="quota-m-account-name"><bdi>{label}</bdi></span>
+                {meta !== "" ? <small className="quota-m-account-meta"><bdi>{meta}</bdi></small> : null}
+              </span>
+              {row.quota.plan || selected ? (
+                <span className="quota-m-account-badges">
+                  {row.quota.plan ? <span className="quota-m-plan">{displayPlanName("codex", row.quota.plan)}</span> : null}
+                  {selected ? <span className="quota-m-using"><span aria-hidden="true">✓</span> {t("quota.accounts.using")}</span> : null}
+                </span>
+              ) : null}
+            </header>
+            {windows.length > 0 ? (
+              <div className="quota-m-account-metrics">
+                {windows.map((window, index) => (
+                  <div className="quota-m-account-window" key={`${window.id}-${window.scope ?? window.label ?? index}`}>
+                    <WindowMeterContent window={window} now={now} locale={locale} t={t} />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {balance || resetCredits ? (
+              <div
+                className="quota-m-account-credit"
+                {...(balance ? { "data-credit-balance": balance.unlimited ? "unlimited" : "balance" } : {})}
+              >
+                {balance ? (
+                  <span className="quota-m-copy">
+                    {creditBalanceText(balance, locale, t)}
+                    {balance.overageLimitReached ? <small>{t("quota.creditBalance.overage")}</small> : null}
+                  </span>
+                ) : null}
+                {resetCredits ? (
+                  <span className="quota-m-copy">
+                    {t("quota.credits", { n: resetCredits.available })}
+                    {resetCredits.nextExpiresAt !== undefined && Number.isFinite(resetCredits.nextExpiresAt) ? (
+                      <small>{t("quota.credits.expiry", { t: countdownText(resetCredits.nextExpiresAt - now, locale) })}</small>
+                    ) : null}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            {row.refreshing ? (
+              <p className="quota-m-account-note" role="status">{t("quota.accounts.loading")}</p>
+            ) : !readable ? (
+              <p className="quota-m-account-note">{statusLine("codex", row.quota.status, t)}</p>
+            ) : row.quota.status === "stale" ? (
+              <p className="quota-m-account-note">{t("quota.stale", { provider: "Codex", t: elapsed(row.quota.fetchedAt, now) })}</p>
+            ) : null}
+          </article>
+        );
+      })}
+    </>
   );
 }
 
@@ -235,7 +361,7 @@ function countdownText(ms: number, locale: ConsoleLocale): string {
 
 /** 읽을 수 있는 한도가 없는 공급자의 한 줄 — 팝업과 같은 문구 키를 쓴다. */
 function statusLine(id: ProviderId, status: string, t: ReturnType<typeof getT>): string {
-  if (status === "signed_out") {
+  if (status === "signed_out" || (id === "codex" && status === "not_connected")) {
     const key = signedOutMessageKey(id);
     if (key !== undefined) return t(key);
   }
