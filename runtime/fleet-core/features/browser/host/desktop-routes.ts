@@ -1,12 +1,18 @@
 import type * as http from "node:http";
-import { DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, isDesktopBrowserRelay } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay } from "@fleet-console/protocol/desktop";
 import type { DesktopEngine } from "./desktop-engine.js";
 import type { BrowserService } from "./service.js";
+
+export interface DesktopBrowserSseSubscriber {
+  readonly owner: string;
+  /** `desktop:browser:commands` 경량 명령 델타 수신 가능 여부(구형 셸은 false). */
+  readonly commandDelta: boolean;
+}
 
 interface BrowserDesktopRouteDeps {
   readonly desktopEngine: DesktopEngine;
   readonly browserService: BrowserService;
-  readonly desktopBrowserSseSubscribers: Map<http.ServerResponse, string>;
+  readonly desktopBrowserSseSubscribers: Map<http.ServerResponse, DesktopBrowserSseSubscriber>;
   /** 루프백이 아니면 엔진 채널은 존재하지 않는 것처럼 404. */
   readonly isLoopbackListener: (req: http.IncomingMessage) => boolean;
   /**
@@ -46,8 +52,12 @@ export function createBrowserDesktopRouter(deps: BrowserDesktopRouteDeps) {
     res.writeHead(200, withSecurityHeaders({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache" }));
     res.write(":connected\n\n");
     desktopEngine.subscriberOpened(MANAGER_OWNER);
-    desktopBrowserSseSubscribers.set(res, MANAGER_OWNER);
     browserService.reconcile();
+    const commandDelta = hasDesktopBrowserCapability(
+      req.headers[DESKTOP_BROWSER_CAPABILITIES_HEADER],
+      DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
+    );
+    desktopBrowserSseSubscribers.set(res, { owner: MANAGER_OWNER, commandDelta });
     res.write(encodeSseData(DESKTOP_BROWSER_EVENT, snapshotFor()));
     const keepalive = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(":keepalive\n\n"); }, 25_000);
     res.on("close", () => { clearInterval(keepalive); desktopBrowserSseSubscribers.delete(res); desktopEngine.subscriberClosed(MANAGER_OWNER); browserService.reconcile(); });

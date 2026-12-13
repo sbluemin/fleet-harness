@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-history.js";
-import { DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { WebContentsView } from "electron";
 import { parkedNativeBounds } from "../src/shell-window.js";
@@ -851,6 +851,133 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     contentsRef!.ipc.emit("fleet-browser:prompt", cancelEvent, { message: "cancel?", defaultPrompt: "" });
     contentsRef!.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     expect(cancelEvent.returnValue).toBeNull();
+    views.stop();
+  });
+
+  it("advertises command-delta capability, executes deltas in order without reapplying surface, deduplicates across full snapshots, and guards epoch/generation", async () => {
+    const encoder = new TextEncoder();
+    const initialChrome = {
+      browserId: "global",
+      spaces: [],
+      tabs: [{ id: "view-1", spaceId: "default", url: "https://a.example", title: "A", favicon: "data:image/png;base64,AQID", loading: false, canGoBack: false, canGoForward: false }],
+      activeTabId: "view-1",
+      viewport: { preset: "responsive" as const, width: 1200, height: 800, setBy: null },
+      driving: false,
+      profile: null,
+      defaultProfile: null,
+      available: true,
+      reason: null,
+    };
+    let lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "epoch-1",
+      views: [{ ...view("view-1"), visible: true }],
+      commands: [],
+      surface: { id: "surf-1", browserId: "global", mode: "pane" },
+      chrome: initialChrome,
+    };
+    const sseHeaders: Record<string, string>[] = [];
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const relays: DesktopBrowserRelay[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const { pathname } = new URL(String(input));
+      if (pathname === DESKTOP_BROWSER_RELAY_PATH) {
+        relays.push(JSON.parse(String(init?.body ?? "{}")) as DesktopBrowserRelay);
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === DESKTOP_BROWSER_PATH) return Response.json(lifetime);
+      if (pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        const hdrs: Record<string, string> = {};
+        new Headers(init?.headers).forEach((v, k) => { hdrs[k] = v; });
+        sseHeaders.push(hdrs);
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streams.push(controller);
+            controller.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
+          },
+        }));
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; sent?: Array<{ method: string; params: Record<string, unknown> }>; contents: EventEmitter }> = [];
+    const surfaceApply = vi.fn();
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 2, reclaimFocus: vi.fn() } satisfies PageHost;
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: {
+        apply: surfaceApply,
+        target: () => ({ host: shell, page: { x: 0, y: 0, width: 1200, height: 800 } }),
+        lastPage: () => ({ width: 1200, height: 800 }),
+        inputLocked: () => false,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: (partition) => fakeView(partition, created),
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    await views.start(REMOTE);
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    expect(sseHeaders[0]?.[DESKTOP_BROWSER_CAPABILITIES_HEADER]).toContain(DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY);
+    // Wait for initial attach + snapshot apply to settle.
+    await vi.waitFor(() => expect(created).toHaveLength(1));
+    const applyBeforeDelta = surfaceApply.mock.calls.length;
+
+    const pushDelta = (delta: DesktopBrowserCommandsDelta) => {
+      streams.at(-1)!.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify(delta)}\n\n`));
+    };
+    const pushFull = (snap: DesktopBrowserSnapshot) => {
+      streams.at(-1)!.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(snap)}\n\n`));
+    };
+
+    // Ordered command deltas execute without re-invoking surface.apply.
+    pushDelta({ generation: 2, epoch: "epoch-1", commands: [{ id: 1, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "c1" } }] });
+    pushDelta({
+      generation: 3,
+      epoch: "epoch-1",
+      commands: [
+        { id: 2, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "c2" } },
+        { id: 3, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "c3" } },
+      ],
+    });
+    // Stale generation & mismatched epoch deltas must be ignored.
+    pushDelta({ generation: 2, epoch: "epoch-1", commands: [{ id: 99, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "stale-gen" } }] });
+    pushDelta({ generation: 4, epoch: "epoch-other", commands: [{ id: 100, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "wrong-epoch" } }] });
+
+    await vi.waitFor(() => expect(created[0]!.sent?.map((s) => s.params.expression)).toEqual(["c1", "c2", "c3"]));
+    expect(surfaceApply.mock.calls.length).toBe(applyBeforeDelta);
+
+    // Full snapshot repeating id=2,3 plus new id=4 (e.g. old Console or state update / reconnect) must deduplicate id=2,3 and run id=4 once.
+    lifetime = {
+      ...lifetime,
+      generation: 5,
+      commands: [
+        { id: 2, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "c2" } },
+        { id: 3, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "c3" } },
+        { id: 4, viewId: "view-1", method: "Runtime.evaluate", params: { expression: "c4" } },
+      ],
+    };
+    pushFull(lifetime);
+    await vi.waitFor(() => expect(created[0]!.sent?.map((s) => s.params.expression)).toEqual(["c1", "c2", "c3", "c4"]));
+    expect(surfaceApply.mock.calls.length).toBe(applyBeforeDelta + 1);
+
+    // After Console restart (new epoch), full snapshot resets lifetime and accepts new-epoch command id=1 again.
+    lifetime = {
+      ...lifetime,
+      generation: 1,
+      epoch: "epoch-2",
+      views: [{ ...view("view-2"), visible: true }],
+      commands: [],
+    };
+    pushFull(lifetime);
+    await vi.waitFor(() => expect(created).toHaveLength(2));
+    pushDelta({ generation: 2, epoch: "epoch-2", commands: [{ id: 1, viewId: "view-2", method: "Runtime.evaluate", params: { expression: "e2-c1" } }] });
+    await vi.waitFor(() => expect(created[1]!.sent?.map((s) => s.params.expression)).toEqual(["e2-c1"]));
+
     views.stop();
   });
 });

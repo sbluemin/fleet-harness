@@ -1,7 +1,20 @@
+import http from "node:http";
 import { describe, expect, it, vi } from "vitest";
-import type { DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import {
+  DESKTOP_BROWSER_CAPABILITIES_HEADER,
+  DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
+  DESKTOP_BROWSER_COMMANDS_EVENT,
+  DESKTOP_BROWSER_EVENT,
+  DESKTOP_BROWSER_EVENTS_PATH,
+  DESKTOP_BROWSER_PATH,
+  DESKTOP_BROWSER_RELAY_PATH,
+  type DesktopBrowserCommandsDelta,
+  type DesktopBrowserSnapshot,
+} from "@fleet-console/protocol/desktop";
 
+import { encodeSseData, withSecurityHeaders } from "../core/host/transport/http-infra.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
+import { createBrowserDesktopRouter, type DesktopBrowserSseSubscriber } from "../features/browser/host/desktop-routes.js";
 
 /**
  * 네이티브 뷰 엔진의 수명 계약 — 호스트 셸이 붙어 있는 동안 탭 생성이 뷰 생성·부착으로 풀리고, 세션 명령이 스냅샷으로
@@ -135,5 +148,216 @@ describe("desktop native browser engine", () => {
     expect(engine.connected).toBe(true);
     expect(published.at(-1)?.views).toHaveLength(kept);
     expect(engine.surfaceState()).not.toBeNull();
+  });
+
+  it("negotiates command-delta SSE per subscriber, keeps legacy and multi-client compat, and resyncs pending commands on reconnect", async () => {
+    const subscribers = new Map<http.ServerResponse, DesktopBrowserSseSubscriber>();
+    const engine: DesktopEngine = new DesktopEngine({
+      publish: (snapshot, host) => {
+        let full: string | null = null;
+        let empty: string | null = null;
+        for (const [res, sub] of subscribers) {
+          if (res.destroyed) continue;
+          if (sub.owner === host) {
+            full ??= encodeSseData(DESKTOP_BROWSER_EVENT, snapshot);
+            res.write(full);
+          } else {
+            empty ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: snapshot.generation, epoch: snapshot.epoch, views: [], commands: [] });
+            res.write(empty);
+          }
+        }
+      },
+      publishCommands: (delta, host) => {
+        let deltaFrame: string | null = null;
+        let fullFrame: string | null = null;
+        for (const [res, sub] of subscribers) {
+          if (res.destroyed || sub.owner !== host) continue;
+          if (sub.commandDelta) {
+            if (delta.commands.length === 0) continue;
+            deltaFrame ??= encodeSseData(DESKTOP_BROWSER_COMMANDS_EVENT, delta);
+            res.write(deltaFrame);
+          } else {
+            fullFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, engine.snapshot());
+            res.write(fullFrame);
+          }
+        }
+      },
+      log: () => {},
+    });
+
+    const router = createBrowserDesktopRouter({
+      desktopEngine: engine,
+      browserService: { reconcile: () => {} } as never,
+      desktopBrowserSseSubscribers: subscribers,
+      isLoopbackListener: () => true,
+      managerGate: () => "ok",
+      readJsonBody: async (req) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      },
+      writeJson: (res, status, body) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); },
+      writeNoContent: (res) => { res.writeHead(204); res.end(); },
+      withSecurityHeaders,
+      encodeSseData,
+    });
+
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (!(await router({ req, res, pathname: url.pathname }))) { res.writeHead(404); res.end(); }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+    type ParsedFrame = { readonly event: string; readonly data: unknown };
+    const openSse = async (headers: Record<string, string>) => {
+      const abort = new AbortController();
+      const frames: ParsedFrame[] = [];
+      const res = await fetch(`${origin}${DESKTOP_BROWSER_EVENTS_PATH}`, { headers: { Accept: "text/event-stream", ...headers }, signal: abort.signal });
+      expect(res.status).toBe(200);
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const pump = (async () => {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            for (let idx; (idx = buf.indexOf("\n\n")) !== -1;) {
+              const raw = buf.slice(0, idx);
+              buf = buf.slice(idx + 2);
+              let ev = "";
+              const dataLines: string[] = [];
+              for (const line of raw.split("\n")) {
+                if (line.startsWith("event:")) ev = line.slice(6).trim();
+                else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+              }
+              if (ev && dataLines.length > 0) frames.push({ event: ev, data: JSON.parse(dataLines.join("\n")) });
+            }
+          }
+        } catch { /* aborted */ }
+      })();
+      return { frames, close: async () => { abort.abort(); await pump; } };
+    };
+
+    const deltaClient = await openSse({ [DESKTOP_BROWSER_CAPABILITIES_HEADER]: DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY });
+    const legacyClient = await openSse({});
+    try {
+      await vi.waitFor(() => {
+        expect(deltaClient.frames).toHaveLength(1);
+        expect(legacyClient.frames).toHaveLength(1);
+      });
+      expect(deltaClient.frames[0]!.event).toBe(DESKTOP_BROWSER_EVENT);
+      expect(legacyClient.frames[0]!.event).toBe(DESKTOP_BROWSER_EVENT);
+
+      // Prepare one attached view + surface + chrome with base64 favicon.
+      const ctx = await engine.send<{ browserContextId: string }>("Target.createBrowserContext", {});
+      const creating = engine.send<{ targetId: string }>("Target.createTarget", { browserContextId: ctx.browserContextId, url: "https://a.example" });
+      await vi.waitFor(() => expect((deltaClient.frames.at(-1)!.data as DesktopBrowserSnapshot).views).toHaveLength(1));
+      const viewId = (deltaClient.frames.at(-1)!.data as DesktopBrowserSnapshot).views[0]!.id;
+      await fetch(`${origin}${DESKTOP_BROWSER_RELAY_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attached: [viewId], sizes: [{ viewId, width: 1200, height: 800, scale: 2 }] }),
+      });
+      await creating;
+      engine.bindView(viewId, "global");
+      engine.openSurface("global", "pane");
+      await engine.send("Target.activateTarget", { targetId: viewId });
+      const favicon = `data:image/png;base64,${Buffer.alloc(1024, 7).toString("base64")}`;
+      engine.setChrome({
+        browserId: "global",
+        spaces: [],
+        tabs: [{ id: viewId, spaceId: "default", url: "https://a.example", title: "Tab A", favicon, loading: false, canGoBack: false, canGoForward: false }],
+        activeTabId: viewId,
+        viewport: { preset: "responsive", width: 1200, height: 800, setBy: null },
+        driving: false,
+        profile: null,
+        defaultProfile: null,
+        available: true,
+        reason: null,
+      });
+      await vi.waitFor(() => expect((deltaClient.frames.at(-1)!.data as DesktopBrowserSnapshot).chrome?.tabs[0]?.favicon).toBe(favicon));
+      await vi.waitFor(() => expect((legacyClient.frames.at(-1)!.data as DesktopBrowserSnapshot).chrome?.tabs[0]?.favicon).toBe(favicon));
+
+      const deltaBase = deltaClient.frames.length;
+      const legacyBase = legacyClient.frames.length;
+
+      // Single dispatch + batch dispatchMany: delta client receives only lightweight command deltas in exact order; legacy client receives full snapshots.
+      const p1 = engine.send("Runtime.evaluate", { expression: "step-1" }, viewId);
+      const p23 = engine.dispatchMany([
+        { sessionId: viewId, method: "Runtime.evaluate", params: { expression: "step-2" } },
+        { sessionId: viewId, method: "Runtime.evaluate", params: { expression: "step-3" } },
+      ]);
+
+      await vi.waitFor(() => expect(deltaClient.frames.length).toBe(deltaBase + 2));
+      await vi.waitFor(() => expect(legacyClient.frames.length).toBe(legacyBase + 2));
+
+      const d1 = deltaClient.frames[deltaBase]!;
+      const d2 = deltaClient.frames[deltaBase + 1]!;
+      expect(d1.event).toBe(DESKTOP_BROWSER_COMMANDS_EVENT);
+      expect(d2.event).toBe(DESKTOP_BROWSER_COMMANDS_EVENT);
+      expect("views" in (d1.data as Record<string, unknown>)).toBe(false);
+      expect("chrome" in (d1.data as Record<string, unknown>)).toBe(false);
+      const cmd1 = (d1.data as DesktopBrowserCommandsDelta).commands[0]!;
+      const [cmd2, cmd3] = (d2.data as DesktopBrowserCommandsDelta).commands;
+      expect([cmd1.params.expression, cmd2!.params.expression, cmd3!.params.expression]).toEqual(["step-1", "step-2", "step-3"]);
+      expect(cmd1.id < cmd2!.id && cmd2!.id < cmd3!.id).toBe(true);
+
+      // Legacy client still received full desktop:browser snapshots with views + chrome + pending commands.
+      const l2 = legacyClient.frames[legacyBase + 1]!;
+      expect(l2.event).toBe(DESKTOP_BROWSER_EVENT);
+      expect((l2.data as DesktopBrowserSnapshot).chrome?.tabs[0]?.favicon).toBe(favicon);
+      expect((l2.data as DesktopBrowserSnapshot).commands.map((c) => c.id)).toEqual([cmd1.id, cmd2!.id, cmd3!.id]);
+
+      // Completing cmd1 via relay emits 0 frames to delta client, and full snapshot to legacy client.
+      await fetch(`${origin}${DESKTOP_BROWSER_RELAY_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ results: [{ id: cmd1.id, result: { ok: 1 } }] }),
+      });
+      await expect(p1).resolves.toEqual({ ok: 1 });
+      await vi.waitFor(() => expect(legacyClient.frames.length).toBe(legacyBase + 3));
+      expect((legacyClient.frames[legacyBase + 2]!.data as DesktopBrowserSnapshot).commands.map((c) => c.id)).toEqual([cmd2!.id, cmd3!.id]);
+      expect(deltaClient.frames.length).toBe(deltaBase + 2);
+
+      // Reconnect while cmd2 & cmd3 are pending and cmd4 is queued during disconnect: initial snapshot resyncs full state + all pending commands.
+      await deltaClient.close();
+      const p4 = engine.send("Runtime.evaluate", { expression: "step-4" }, viewId);
+      const reconnected = await openSse({ [DESKTOP_BROWSER_CAPABILITIES_HEADER]: DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY });
+      try {
+        await vi.waitFor(() => expect(reconnected.frames.length).toBeGreaterThanOrEqual(1));
+        expect(reconnected.frames[0]!.event).toBe(DESKTOP_BROWSER_EVENT);
+        const snap = reconnected.frames[0]!.data as DesktopBrowserSnapshot;
+        expect(snap.views.map((v) => v.id)).toEqual([viewId]);
+        expect(snap.chrome?.tabs[0]?.favicon).toBe(favicon);
+        expect(snap.commands.map((c) => c.params.expression)).toEqual(["step-2", "step-3", "step-4"]);
+
+        const httpSnap = await (await fetch(`${origin}${DESKTOP_BROWSER_PATH}`)).json() as DesktopBrowserSnapshot;
+        expect(httpSnap.commands.map((c) => c.params.expression)).toEqual(["step-2", "step-3", "step-4"]);
+
+        await fetch(`${origin}${DESKTOP_BROWSER_RELAY_PATH}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            results: [
+              { id: cmd2!.id, result: { ok: 2 } },
+              { id: cmd3!.id, result: { ok: 3 } },
+              { id: snap.commands[2]!.id, result: { ok: 4 } },
+            ],
+          }),
+        });
+        await expect(p23).resolves.toEqual([{ ok: 2 }, { ok: 3 }]);
+        await expect(p4).resolves.toEqual({ ok: 4 });
+      } finally {
+        await reconnected.close();
+      }
+    } finally {
+      await deltaClient.close();
+      await legacyClient.close();
+      for (const [res] of subscribers) res.end();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { DESKTOP_BROWSER_SHELL_VIEW, type DesktopBrowserChrome, type DesktopBrowserHello, type DesktopBrowserPageDialog, type DesktopBrowserCommand, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopBrowserSurface, type DesktopBrowserView, type ViewerCaptureQuality } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_SHELL_VIEW, type DesktopBrowserChrome, type DesktopBrowserCommandsDelta, type DesktopBrowserHello, type DesktopBrowserPageDialog, type DesktopBrowserCommand, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopBrowserSurface, type DesktopBrowserView, type ViewerCaptureQuality } from "@fleet-console/protocol/desktop";
 import { CdpError, type CdpClient, type CdpEvent, type CdpListener } from "./cdp.js";
 
 /**
@@ -78,6 +78,11 @@ function dialogAnswered(dialogId: string): string {
 export interface DesktopEngineDeps {
   /** 스냅샷이 바뀌었다 — 호스트 셸에는 전체를, 다른 셸에는 빈 스냅샷을 보낸다. */
   readonly publish: (snapshot: DesktopBrowserSnapshot, host: string | null) => void;
+  /**
+   * 명령만 새로 걸렸거나(`commands.length > 0`) 결과·시간 초과·대화상자로 완료·취소(`commands.length === 0`)됐을 때.
+   * 없으면 `publish` 로 전체 스냅샷을 보낸다.
+   */
+  readonly publishCommands?: (delta: DesktopBrowserCommandsDelta, host: string | null) => void;
   readonly log: (message: string) => void;
 }
 
@@ -271,11 +276,13 @@ export class DesktopEngine implements CdpClient {
     if (body.hello) this.identities.set(owner, body.hello);
     if (owner !== this.host) return;
     if (body.surface && body.surface.id === this.surface?.id && body.surface.status === "closed") this.closeSurface(body.surface.id);
+    let viewsChanged = false;
     // 팝업은 셸이 이미 만든 뷰다(opener 관계는 셸 쪽 Chromium 에만 있다). opener 의 자리를 이어받아 등록하고, 탭으로 받는 일은
     // opener 세션의 이벤트로 서비스에 넘긴다. opener 를 모르면 등록하지 않는다 — 셸은 받아 주지 않은 팝업을 스스로 닫는다.
     for (const popup of body.popups ?? []) {
       const opener = this.views.get(popup.openerViewId);
       if (!opener || this.views.has(popup.viewId)) continue;
+      viewsChanged = true;
       this.views.set(popup.viewId, { id: popup.viewId, objectiveId: opener.objectiveId, partition: opener.partition, profile: opener.profile, url: "about:blank", attached: true, active: false, agent: opener.agent, size: null, frameSeq: 0 });
       this.emit({ method: DESKTOP_BROWSER_POPUP_EVENT, params: { targetId: popup.viewId, url: popup.url, ...(popup.background ? { background: true } : {}), ...(popup.loaded ? { loaded: true } : {}), ...(popup.windowPopup ? { windowPopup: true } : {}) }, sessionId: opener.id });
     }
@@ -288,6 +295,7 @@ export class DesktopEngine implements CdpClient {
     }
     for (const id of body.detached ?? []) {
       if (!this.views.has(id)) continue;
+      viewsChanged = true;
       // 셸이 뷰를 잃었다(디버거 부착 실패·렌더러 사망) — 부착을 기다리던 탭 생성도 지금 실패한다.
       this.dropView(id);
       this.emit({ method: "Target.detachedFromTarget", params: { sessionId: id, targetId: id }, sessionId: id });
@@ -298,10 +306,12 @@ export class DesktopEngine implements CdpClient {
       view.size = { width: size.width, height: size.height, scale: size.scale > 0 ? size.scale : 1 };
       this.emit({ method: "Fleet.viewResized", params: { width: view.size.width, height: view.size.height, scale: view.size.scale }, sessionId: size.viewId });
     }
+    let removedResults = 0;
     for (const entry of body.results ?? []) {
       const waiting = this.pending.get(entry.id);
       if (!waiting) continue;
       this.pending.delete(entry.id);
+      removedResults += 1;
       clearTimeout(waiting.timer);
       if (entry.error !== undefined) waiting.reject(new CdpError(waiting.command.method, -32000, entry.error)); else waiting.resolve(entry.result ?? {});
     }
@@ -328,12 +338,12 @@ export class DesktopEngine implements CdpClient {
         };
         view.answering = null;
         const opened = view.dialog;
-        this.failPendingFor(view.id, (method) => new PageDialogOpenError(method, opened));
-        this.publish();
+        if (this.failPendingFor(view.id, (method) => new PageDialogOpenError(method, opened)) > 0) this.publishCommandDelta([]);
       } else if (event.method === "Page.javascriptDialogClosed" || (event.method === "Page.frameNavigated" && !(event.params.frame as { parentId?: unknown } | undefined)?.parentId)) { view.dialog = null; view.answering = null; }
       this.emit({ method: event.method, params: event.params, sessionId: event.viewId });
     }
-    if ((body.attached?.length ?? 0) + (body.detached?.length ?? 0) + (body.popups?.length ?? 0) > 0 || (body.results?.length ?? 0) > 0) this.publish();
+    if ((body.attached?.length ?? 0) > 0 || viewsChanged) this.publish();
+    else if (removedResults > 0) this.publishCommandDelta([]);
   }
 
   // ---------- CdpClient ----------
@@ -645,53 +655,74 @@ export class DesktopEngine implements CdpClient {
     this.failPendingFor(id, "desktop_view_closed");
   }
 
-  private failPendingFor(viewId: string, reason: string | ((method: string) => Error)): void {
+  private failPendingFor(viewId: string, reason: string | ((method: string) => Error)): number {
+    let failed = 0;
     for (const [commandId, entry] of this.pending) {
       if (entry.command.viewId !== viewId) continue;
       this.pending.delete(commandId);
+      failed += 1;
       clearTimeout(entry.timer);
       entry.reject(typeof reason === "string" ? new CdpError(entry.command.method, -32000, reason) : reason(entry.command.method));
     }
+    return failed;
   }
 
   private dispatch<T>(viewId: string, method: string, params: Record<string, unknown>): Promise<T> {
-    const waiting = this.enqueueCommand<T>(viewId, method, params);
-    this.publish();
+    const { command, waiting } = this.enqueueCommand<T>(viewId, method, params);
+    this.publishCommandDelta([command]);
     return waiting;
   }
 
   /**
-   * 여러 CDP 명령을 **한 스냅샷에 실어** 보낸다 — 원격 입력 배치가 이벤트 수만큼 왕복하지 않게 한다.
-   * 셸은 스냅샷의 명령을 배열 순서대로 실행하고, 결과는 한 relay flush 로 돌아온다. 뷰 세션의 명령만 받는다
+   * 여러 CDP 명령을 **한 델타에 실어** 보낸다 — 원격 입력 배치가 이벤트 수만큼 왕복하지 않게 한다.
+   * 셸은 명령을 배열 순서대로 실행하고, 결과는 한 relay flush 로 돌아온다. 뷰 세션의 명령만 받는다
    * (`Target.*`·`Fleet.*` 같은 엔진 라우팅은 배치 경로에서 쓰지 않는다).
    */
   async dispatchMany(commands: readonly { readonly method: string; readonly params: Record<string, unknown>; readonly sessionId: string }[]): Promise<unknown[]> {
     if (commands.length === 0) return [];
     if (!this.connected) throw new CdpError("desktop", -32000, "desktop_browser_disconnected");
+    const dispatched: DesktopBrowserCommand[] = [];
     const waits = commands.map((command) => {
       const view = this.views.get(command.sessionId);
       if (!view) return Promise.reject(new CdpError(command.method, -32601, "desktop_engine_unsupported"));
       if (view.dialog) return Promise.reject(new PageDialogOpenError(command.method, view.dialog));
       const { browserContextId: _context, ...rest } = command.params;
-      return this.enqueueCommand<unknown>(command.sessionId, command.method, rest);
+      const entry = this.enqueueCommand<unknown>(command.sessionId, command.method, rest);
+      dispatched.push(entry.command);
+      return entry.waiting;
     });
-    this.publish();
+    if (dispatched.length > 0) this.publishCommandDelta(dispatched);
     return Promise.all(waits);
   }
 
-  private enqueueCommand<T>(viewId: string, method: string, params: Record<string, unknown>): Promise<T> {
+  private enqueueCommand<T>(viewId: string, method: string, params: Record<string, unknown>): { readonly command: DesktopBrowserCommand; readonly waiting: Promise<T> } {
     const id = this.nextCommandId++;
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new CdpError(method, -32000, "desktop_command_timeout")); this.publish(); }, COMMAND_TIMEOUT_MS);
-      this.pending.set(id, { command: { id, viewId, method, params }, resolve: resolve as (value: unknown) => void, reject, timer });
+    const command: DesktopBrowserCommand = { id, viewId, method, params };
+    const waiting = new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new CdpError(method, -32000, "desktop_command_timeout")); this.publishCommandDelta([]); }, COMMAND_TIMEOUT_MS);
+      this.pending.set(id, { command, resolve: resolve as (value: unknown) => void, reject, timer });
     });
+    return { command, waiting };
   }
 
   private emit(event: CdpEvent): void { for (const listener of this.listeners) listener(event); }
 
   /**
-   * 셸에 스냅샷을 알린다. 명령은 결과가 올 때까지 `pending` 에 남으므로, 여러 명령을 한 번에 보낼 때는
-   * `dispatchMany` 가 이 함수를 한 번만 부른다(입력 배치 N개 → publish 1회).
+   * 명령 변경(dispatch·결과 완료·시간 초과·대화상자 취소)만 알린다.
+   * `publishCommands` 가 있으면 views·chrome 직렬화를 건너뛰고 델타 구독자에게 새 명령만 내리며, 구형 구독자는
+   * 전송 계층이 전체 스냅샷으로 폴백한다.
+   */
+  private publishCommandDelta(commands: readonly DesktopBrowserCommand[]): void {
+    this.generation += 1;
+    if (this.deps.publishCommands) {
+      this.deps.publishCommands({ generation: this.generation, epoch: this.epoch, commands }, this.host);
+      return;
+    }
+    this.deps.publish(this.snapshot(), this.host);
+  }
+
+  /**
+   * 셸에 스냅샷을 알린다. 상태(views·surface·chrome·watch·tabOpens)가 바뀔 때 전체 스냅샷을 내린다.
    */
   private publish(): void {
     this.generation += 1;
