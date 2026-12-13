@@ -424,6 +424,74 @@ function computeCylinderSegmentClearance(
   return Math.min(desiredD, Math.max(minDist, tFirst * desiredD - pullMargin));
 }
 
+const SPRING_ARM_LOOKAHEAD_ARC = 0.44;
+const SPRING_ARM_LOOKAHEAD_LEAD = 0.08;
+
+/**
+ * 수동 지상 follow 회전 진행 방향(`rotDir`) 앞쪽 원기둥 차폐체의 경계 각도와 접선 거리를 연속 계산해
+ * 충돌 경계 진입 직전의 급격한 스프링암 당김과 지면 높이 단차를 완화한다 (0-GC).
+ */
+function computeCylinderLookaheadClearance(
+  armOriginX: number,
+  armOriginY: number,
+  armOriginZ: number,
+  effYaw: number,
+  cosPitch: number,
+  dirY: number,
+  topDirY: number,
+  effDist: number,
+  rotDir: number,
+  occX: number,
+  occZ: number,
+  centerPadR: number,
+  outerPadR: number,
+  isTree: boolean,
+  coreR2: number,
+  occMinY: number,
+  occMaxY: number,
+  minDist: number,
+): number {
+  const vx = occX - armOriginX;
+  const vz = occZ - armOriginZ;
+  const centerDistSq = vx * vx + vz * vz;
+  if (centerDistSq <= coreR2) return effDist;
+  const centerDist = Math.sqrt(centerDistSq);
+  const safeCosPitch = Math.max(0.1, cosPitch);
+  const horizArm = Math.max(0.1, effDist * safeCosPitch);
+  if (centerDist - centerPadR >= horizArm) return effDist;
+
+  const tAlong = Math.min(1, centerDist / horizArm);
+  const effHitR = Math.max(centerPadR, outerPadR + 0.14 + 0.48 * tAlong);
+  if (centerDist <= effHitR + 0.01) return effDist;
+
+  let dYaw = Math.atan2(vx, vz) - effYaw;
+  while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+  while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+  const alpha = dYaw * rotDir - Math.asin(Math.min(0.999, effHitR / centerDist));
+  if (alpha <= -0.04 || alpha >= SPRING_ARM_LOOKAHEAD_ARC) return effDist;
+
+  // 원기둥 접선 직후(α≈0)는 원호 기울기가 수직에 가까워 접선 거리보다 앞면 쪽 여유를 두어 1프레임 낙차를 흡수한다.
+  const tangentHoriz = Math.sqrt(Math.max(0, centerDistSq - effHitR * effHitR));
+  const edgeDist = Math.min(effDist, Math.max(minDist, (tangentHoriz - effHitR * 0.35) / safeCosPitch - 0.42));
+  if (edgeDist >= effDist) return effDist;
+
+  const tEnter = Math.max(0.02, (centerDist - centerPadR) / horizArm);
+  const tExit = Math.min(isTree ? 1.08 : 1.0, (centerDist + centerPadR) / horizArm);
+  const yEnter = armOriginY + dirY * effDist * tEnter;
+  const yExit = armOriginY + dirY * effDist * tExit;
+  const yTopEnter = armOriginY + topDirY * effDist * tEnter;
+  const yTopExit = armOriginY + topDirY * effDist * tExit;
+  if (
+    Math.max(yEnter, yExit, yTopEnter, yTopExit) < occMinY - 0.35
+    || Math.min(yEnter, yExit, yTopEnter, yTopExit) > occMaxY + 0.35
+  ) {
+    return effDist;
+  }
+
+  const u = Math.max(0, (alpha - SPRING_ARM_LOOKAHEAD_LEAD) / (SPRING_ARM_LOOKAHEAD_ARC - SPRING_ARM_LOOKAHEAD_LEAD));
+  return edgeDist + (effDist - edgeDist) * u;
+}
+
 const TERRAIN_SIGHT_SAMPLES = [0.24, 0.40, 0.56, 0.70, 0.80, 0.88] as const;
 const TERRAIN_SIGHT_SUBJECT_Y_OFFSET = 0.62;
 const TERRAIN_SIGHT_CLEARANCE_MARGIN = 0.08;
@@ -785,6 +853,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
   let lastSpringArmDrawerCenter = Number.NaN;
   let lastSpringArmDrawerAspect = Number.NaN;
   let lastSpringArmMinAllowed = 0;
+  let lastSpringArmSoftMinAllowed = 9.8;
+  let lastSpringArmLookaheadDir = 0;
+  let springArmLookaheadDir = 0;
+  let springArmLookaheadWeight = 0;
+  let pendingManualYawDelta = 0;
 
   // 드로어/커스터마이저 정지 프레임 3D 레이캐스트 재계산 생략 캐시
   let lastFocusClearValid = false;
@@ -2698,7 +2771,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
       if (panelCamSnapshot !== null && (prevFocusFraming === "drawer" || prevFocusFraming === "customizer")) {
         panelCamSnapshot.manualAdjusted = true;
       }
-      camYaw -= dx * 0.0062;
+      const yawStep = -dx * 0.0062;
+      camYaw += yawStep;
+      pendingManualYawDelta += yawStep;
       if (overviewMode) {
         chaseManualOrbitTimer = 2.4;
         chasePitch = Math.max(0.08, Math.min(0.85, chasePitch + dy * 0.0042));
@@ -4150,6 +4225,45 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           ? (Math.abs(exclX - lastSpringArmExclX) < 1e-5 && Math.abs(exclZ - lastSpringArmExclZ) < 1e-5 && Math.abs(exclR - lastSpringArmExclR) < 1e-5)
           : Number.isNaN(lastSpringArmExclX);
         const drawerArmActive = drawerFraming && opts.focusActorPos !== null;
+        const manualYawDelta = pendingManualYawDelta;
+        pendingManualYawDelta = 0;
+        const manualGroundFollow =
+          opts.cameraMode === "follow"
+          && !drawerArmActive
+          && !customizerFraming
+          && !districtFraming
+          && !cinemaFraming
+          && !aceChaseFraming
+          && !player.flying
+          && !takeoffCharging
+          && !takeoffAscending
+          && autoDialogueYaw === null
+          && !sittingAtCampfire
+          && (Math.abs(manualYawDelta) > 1e-4 || focusManualOrbitTimer > 0);
+        if (snapSpringArmOnNextFrame || !manualGroundFollow) {
+          springArmLookaheadDir = 0;
+          springArmLookaheadWeight = 0;
+        } else if (!reduceMotion) {
+          if (Math.abs(manualYawDelta) > 1e-4) {
+            springArmLookaheadDir = manualYawDelta > 0 ? 1 : -1;
+            springArmLookaheadWeight += (1 - springArmLookaheadWeight) * (1 - Math.exp(-opts.dt * 14.0));
+          } else if (springArmLookaheadWeight > 0) {
+            springArmLookaheadWeight *= Math.exp(-opts.dt * 4.0);
+            if (springArmLookaheadWeight < 1e-3) {
+              springArmLookaheadWeight = 0;
+              springArmLookaheadDir = 0;
+            }
+          }
+        } else {
+          springArmLookaheadWeight = 0;
+          springArmLookaheadDir = 0;
+        }
+        const lookaheadActive =
+          manualGroundFollow
+          && !snapSpringArmOnNextFrame
+          && !reduceMotion
+          && springArmLookaheadWeight > 1e-3
+          && springArmLookaheadDir !== 0;
         let drawerArmBaseX = 0;
         let drawerArmBaseY = 0;
         let drawerArmBaseZ = 0;
@@ -4178,6 +4292,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           && occCacheVersion === lastSpringArmOccVersion
           && curOccRef === lastSpringArmOccRef
           && curOccLen === lastSpringArmOccLen
+          && (lookaheadActive ? springArmLookaheadDir : 0) === lastSpringArmLookaheadDir
           && Math.abs(armOriginX - lastSpringArmOriginX) < 1e-4
           && Math.abs(armOriginY - lastSpringArmOriginY) < 1e-4
           && Math.abs(armOriginZ - lastSpringArmOriginZ) < 1e-4
@@ -4186,9 +4301,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           && Math.abs(effDist - lastSpringArmDist) < 1e-4;
 
         let minAllowedDist = effDist;
+        let softMinAllowed = effDist;
 
         if (canReuseSpringArm) {
           minAllowedDist = lastSpringArmMinAllowed;
+          softMinAllowed = lastSpringArmSoftMinAllowed;
         } else if (drawerArmActive) {
           // `cameraTarget`은 이전 프레임 `springArmDist` 기준 가로 이동을 품고 있으므로,
           // 스프링암 판정은 `effDist` 자체의 목표 가로 이동으로 `resolveDrawerTwoShotView`와 동일한
@@ -4270,15 +4387,29 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           lastSpringArmDrawerCenter = drawerScreenCenterNdc;
           lastSpringArmDrawerAspect = drawerAspect;
           lastSpringArmMinAllowed = minAllowedDist;
+          lastSpringArmSoftMinAllowed = effDist;
+          lastSpringArmLookaheadDir = 0;
         } else {
         if (hasCylinderOccluders) {
           let occluders: readonly CameraOccluder[];
           if (opts.queryCameraOccludersInBox) {
-            const qMinX = Math.min(armOriginX, baseCamX) - 1.6;
-            const qMaxX = Math.max(armOriginX, baseCamX) + 1.6;
-            const qMinZ = Math.min(armOriginZ, baseCamZ) - 1.6;
-            const qMaxZ = Math.max(armOriginZ, baseCamZ) + 1.6;
-            opts.queryCameraOccludersInBox(qMinX, qMinZ, qMaxX, qMaxZ, occCylinderQueryScratch);
+            let qMinX = Math.min(armOriginX, baseCamX);
+            let qMaxX = Math.max(armOriginX, baseCamX);
+            let qMinZ = Math.min(armOriginZ, baseCamZ);
+            let qMaxZ = Math.max(armOriginZ, baseCamZ);
+            if (lookaheadActive) {
+              const lookMidYaw = effYaw + springArmLookaheadDir * (SPRING_ARM_LOOKAHEAD_ARC * 0.5);
+              const lookEndYaw = effYaw + springArmLookaheadDir * SPRING_ARM_LOOKAHEAD_ARC;
+              const lookMidCamX = armOriginX + Math.sin(lookMidYaw) * cosPitch * effDist;
+              const lookMidCamZ = armOriginZ + Math.cos(lookMidYaw) * cosPitch * effDist;
+              const lookEndCamX = armOriginX + Math.sin(lookEndYaw) * cosPitch * effDist;
+              const lookEndCamZ = armOriginZ + Math.cos(lookEndYaw) * cosPitch * effDist;
+              qMinX = Math.min(qMinX, lookMidCamX, lookEndCamX);
+              qMaxX = Math.max(qMaxX, lookMidCamX, lookEndCamX);
+              qMinZ = Math.min(qMinZ, lookMidCamZ, lookEndCamZ);
+              qMaxZ = Math.max(qMaxZ, lookMidCamZ, lookEndCamZ);
+            }
+            opts.queryCameraOccludersInBox(qMinX - 1.6, qMinZ - 1.6, qMaxX + 1.6, qMaxZ + 1.6, occCylinderQueryScratch);
             occluders = occCylinderQueryScratch;
           } else {
             occluders = curOccRef!;
@@ -4378,6 +4509,31 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
                   }
                 }
               }
+              if (lookaheadActive) {
+                const softPulled = computeCylinderLookaheadClearance(
+                  armOriginX,
+                  armOriginY,
+                  armOriginZ,
+                  effYaw,
+                  cosPitch,
+                  dirY,
+                  topDirY,
+                  effDist,
+                  springArmLookaheadDir,
+                  occ.x,
+                  occ.z,
+                  occ.radius + (isTree ? 0.56 : 0.42),
+                  occ.radius + (isTree ? 0.36 : 0.24),
+                  isTree,
+                  coreR2,
+                  occMinY,
+                  occMaxY,
+                  MIN_SPRING_ARM_DIST,
+                );
+                if (softPulled < softMinAllowed) {
+                  softMinAllowed = softPulled;
+                }
+              }
             }
           }
         }
@@ -4465,11 +4621,27 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         lastSpringArmOccLen = curOccLen;
         lastSpringArmDrawer = false;
         lastSpringArmMinAllowed = minAllowedDist;
+        lastSpringArmSoftMinAllowed = softMinAllowed;
+        lastSpringArmLookaheadDir = lookaheadActive ? springArmLookaheadDir : 0;
         }
 
         if (snapSpringArmOnNextFrame) {
           springArmDist = Math.min(effDist, minAllowedDist);
           snapSpringArmOnNextFrame = false;
+        } else if (manualGroundFollow) {
+          const weightedSoftDist =
+            !reduceMotion && springArmLookaheadWeight > 0 && softMinAllowed < effDist
+              ? effDist - (effDist - softMinAllowed) * springArmLookaheadWeight
+              : effDist;
+          const targetArmDist = Math.min(minAllowedDist, weightedSoftDist);
+          const armLerp = reduceMotion
+            ? 1
+            : 1 - Math.exp(-opts.dt * (targetArmDist < springArmDist ? 22.0 : 4.8));
+          springArmDist += (targetArmDist - springArmDist) * armLerp;
+          // 수동 지상 follow에서 실제 충돌 상한을 어떤 프레임에서도 초과하지 않는다.
+          if (springArmDist > minAllowedDist) {
+            springArmDist = minAllowedDist;
+          }
         } else {
           const armLerp = reduceMotion
             ? 1
@@ -4654,6 +4826,9 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         }
       } else {
         lastFocusClearValid = false;
+        springArmLookaheadDir = 0;
+        springArmLookaheadWeight = 0;
+        pendingManualYawDelta = 0;
         springArmDist = effDist;
         if (opts.lifecycle === "open") {
           snapSpringArmOnNextFrame = false;
