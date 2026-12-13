@@ -181,8 +181,8 @@ export interface AgentConversationProps {
   readonly messageContent?: (entry: Extract<GroupTimelineEntry, { kind: "message" }>) => { readonly body?: ReactNode; readonly footer?: ReactNode } | undefined;
   /** Below the working line — the plugin's own composer, or a way back. */
   readonly composer?: ReactNode;
-  /** Seat the working line as one row directly above the composer. Omitted on read-only records. */
-  readonly inlineWorking?: boolean;
+  /** Seat the working line above the composer. "persistent" keeps the desktop Commodore capsule visible while reading history. */
+  readonly inlineWorking?: boolean | "persistent";
   /** Replace only the inline working line with the turn activity or the TaskForce judging roster. */
   readonly workingCapsule?: "commodore" | "taskforce";
   /** Opt this conversation into the host's plugin summaries (the quota ring) in the row above the composer. Desktop conversations seat them at the bottom of the context rail instead, so the row never shows them there. Omitted on read-only records. */

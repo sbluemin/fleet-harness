@@ -105,7 +105,7 @@ export interface GroupConversationProps {
   /** 진행 줄 아래의 입력창. */
   readonly composer?: React.ReactNode;
   /** 쓰기 가능한 사령관·그룹 대화에서만 진행 줄을 입력창 위 한 줄로 세운다. */
-  readonly inlineWorking?: boolean;
+  readonly inlineWorking?: AgentConversationProps["inlineWorking"];
   readonly workingCapsule?: AgentConversationProps["workingCapsule"];
   /** 진행 줄과 같은 줄 오른쪽 끝에 호스트 요약(쿼터 링)을 세운다 — 쓰기 가능한 데스크톱 사령관 대화만 켠다. 결정 대기 중에도 남는다(가운데는 결정 줄이 차지한다). */
   readonly composerTopEntries?: boolean;
@@ -139,7 +139,7 @@ export interface GroupConversationProps {
   readonly decision?: { readonly line: React.ReactNode; readonly card: React.ReactNode } | null;
   /**
    * 데스크톱 — 표면의 입력창이 `decision`을 캡슐과 한 몸(입력 셸)으로 직접 세운다. 이 대화는 조각을 그리지 않고, 결정이 기다리는 동안
-   * 기록을 독 윗선에서 끝내며(`data-decision-row`) 진행 줄 자리를 결정에 내준다. 폰은 이 값을 읽지 않는다.
+   * 기록을 독 윗선에서 끝낸다(`data-decision-row`). 사령관 작업 칩은 셸 위에 남는다. 폰은 이 값을 읽지 않는다.
    */
   readonly decisionInComposer?: boolean;
   /** 컴퓨터를 지금 조작하는 참여자 — 진행 줄의 그 사람 뒤에 「· 컴퓨터 사용」 꼬리가 붙는다. */
@@ -1182,7 +1182,10 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const decisionInTop = decision !== null && !decisionInShell && !renderComposerWithWorking && inlineWorking && desktopDock;
   // 데스크톱 쿼터 링은 컨텍스트 레일 맨 아래에 선다 — 입력창 위 줄에는 세우지 않는다(폰은 원래 이 줄에 요약을 세우지 않는다).
   const topEntriesHere = composerTopEntries && !desktopDock;
-  // 데스크톱 진행 줄은 일하는 이가 있을 때만 선다 — 쉬는 동안 입력창 위에 빈 높이를 남기지 않는다. 결정이 기다리면 결정이 먼저다.
+  // 사령관 작업 칩은 읽는 동안에도, 입력 셸에 결정이 들어와도 같은 독 자리를 지킨다.
+  const keepWorkingChip = desktopDock && inlineWorking && inlineWorkingRow === "persistent"
+    && workingCapsule === "commodore" && snapshot.working.length > 0 && !decisionInTop;
+  // 데스크톱 진행 줄은 일하는 이가 있을 때만 선다 — 쉬는 동안 입력창 위에 빈 높이를 남기지 않는다.
   const topRowHere = !desktopDock || composerLead !== null || snapshot.working.length > 0;
 
   const renderItemAt = (index: number): React.ReactNode => {
@@ -1477,7 +1480,8 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         {decision && !decisionInTop && !decisionInShell ? decision.card : null}
         {decision && !decisionInTop && !decisionInShell ? decision.line : null}
         {renderComposerWithWorking ? <SentBubbleContext.Provider value={beginSend}>{renderComposerWithWorking(workingLine)}</SentBubbleContext.Provider> : <>
-          {decisionInShell
+          {keepWorkingChip ? <div className="group-chat-working-track">{workingLine}</div> : null}
+          {keepWorkingChip || decisionInShell
             ? null
             : decision && !decisionInTop
               ? <ComposerTopEntries start={composerLead} omitEntries={!(inlineWorking && topEntriesHere)} />

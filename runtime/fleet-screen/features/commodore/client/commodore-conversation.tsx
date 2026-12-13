@@ -555,7 +555,7 @@ function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, 
       onOpenReportObjective={openChatObjective}
       openBoardAction={openBoardAction}
       openUIOpen={openUIOpen}
-      inlineWorking={!readOnly}
+      inlineWorking={readOnly ? false : "persistent"}
       composerTopEntries={!readOnly}
       composerSettings={!readOnly}
       chatWidth={chatWidth}
