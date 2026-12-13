@@ -1,4 +1,5 @@
 import type { BaseWindow, Rectangle, TitleBarOverlayOptions, WebContents, WebContentsView } from "electron";
+import { CONVERSATION_TOP_ROW } from "./window-policy.js";
 
 /**
  * Fleet Desktop 의 창 골격 — BaseWindow 와 Console WebContentsView 를 한 몸으로 다룬다.
@@ -36,7 +37,7 @@ export interface DesktopViewStack {
     sourceView: WebContentsView,
     windowPointDip: { readonly x: number; readonly y: number },
   ): DesktopViewPointerTarget | null;
-  /** CDP 는 살아 있지만 Console 뒤에 두고, 창 오른쪽 아래 모서리 한 픽셀에만 걸쳐 입력을 받을 자리를 없앤다(`parkedNativeBounds`). */
+  /** 불투명한 Console 뒤에 두고 캡션 단추 영역을 피한다(`parkedNativeBounds`). */
   parkBrowser(view: WebContentsView): void;
   /** Console 앞, veil 아래 — 사용자가 보고 만지는 자리. */
   presentBrowser(view: WebContentsView): void;
@@ -244,18 +245,17 @@ export function defaultParkViewport(content: Rectangle): ParkViewport {
 }
 
 /**
- * Parking native bounds: viewport 크기는 유지하고, 창 콘텐츠 오른쪽 아래 모서리에 한 픽셀만 걸치도록 origin 을 옮긴다.
- * 뷰가 창에 붙어 있고 창과 겹쳐야 CDP 가 살아 있고(0×0·창 밖 전체는 불안정), 겹친 한 픽셀 밖은 창이 그리지도 입력을 받지도 않는다.
- * origin 이 (0,0) 이던 때는 Console 뒤에 숨은 뷰가 창 왼쪽 위(캡션 단추 자리)의 입력을 간헐적으로 가로챘다 — 그 자리는 어떤 단추도 없는 모서리여야 한다.
- * width/height 는 항상 ≥1 — 0×0 은 이 통합에서 CDP 를 불안정하게 만든다.
- * 창보다 큰 viewport 는 content 안으로 clamp — 크기가 Console coverage 를 벗어나지 않게.
+ * CDP 에 필요한 nonzero viewport 를 유지하되 캡션 단추 입력을 가로채지 않도록 창 오른쪽 아래 한 픽셀에 걸친다(#2423).
+ * 단, Electron 43 macOS 에서는 한 픽셀만 걸치면 setVisible(false) 후에도 rAF 가 돈다. 숨기기 직전 이동은 늦으므로
+ * 최초 주차부터 불투명한 Console 뒤, 기본 타이틀바 아래에 둔다. origin 변경으로 페이지 크기는 바꾸지 않는다.
  */
-export function parkedNativeBounds(viewport: ParkViewport, content: Rectangle): Rectangle {
+export function parkedNativeBounds(viewport: ParkViewport, content: Rectangle, platform: NodeJS.Platform = process.platform): Rectangle {
   const maxW = Math.max(1, content.width);
   const maxH = Math.max(1, content.height);
+  const mac = platform === "darwin";
   return {
-    x: maxW - 1,
-    y: maxH - 1,
+    x: mac ? 0 : maxW - 1,
+    y: mac ? Math.min(CONVERSATION_TOP_ROW, maxH - 1) : maxH - 1,
     width: Math.max(1, Math.min(Math.max(1, viewport.width), maxW)),
     height: Math.max(1, Math.min(Math.max(1, viewport.height), maxH)),
   };

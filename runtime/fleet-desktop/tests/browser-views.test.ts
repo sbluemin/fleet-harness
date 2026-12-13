@@ -265,9 +265,16 @@ describe("desktop native browser views across a Console restart", () => {
     expect(surface.dispose).toHaveBeenCalled();
   });
 
-  it("parks a hidden native view on one pixel of the window's bottom-right corner so it cannot take input elsewhere", () => {
+  it("parks macOS views behind Console below the caption buttons without shrinking their viewport", () => {
     const content = { x: 0, y: 0, width: 1200, height: 800 };
-    const bounds = parkedNativeBounds({ width: 900, height: 700 }, content);
+    expect(parkedNativeBounds({ width: 900, height: 700 }, content, "darwin")).toEqual({ x: 0, y: 52, width: 900, height: 700 });
+    expect(parkedNativeBounds(content, content, "darwin")).toEqual({ ...content, y: 52 });
+    expect(parkedNativeBounds(content, { ...content, height: 32 }, "darwin").y).toBe(31);
+  });
+
+  it.each(["win32", "linux"] as const)("parks a hidden native view on one pixel of the bottom-right corner on %s", (platform) => {
+    const content = { x: 0, y: 0, width: 1200, height: 800 };
+    const bounds = parkedNativeBounds({ width: 900, height: 700 }, content, platform);
     expect(bounds.width).toBe(900);
     expect(bounds.height).toBe(700);
     // 창과 겹치는 부분은 오른쪽 아래 한 픽셀뿐이다 — 왼쪽 위(캡션 단추) 쪽에는 걸치지 않는다.
@@ -276,7 +283,7 @@ describe("desktop native browser views across a Console restart", () => {
     expect(bounds.x).toBe(content.width - 1);
     expect(bounds.y).toBe(content.height - 1);
     // 창보다 큰 viewport 도 크기는 content 안으로 줄고, 겹침은 여전히 한 픽셀이다.
-    const clamped = parkedNativeBounds({ width: 5000, height: 5000 }, content);
+    const clamped = parkedNativeBounds({ width: 5000, height: 5000 }, content, platform);
     expect([clamped.width, clamped.height]).toEqual([1200, 800]);
     expect([clamped.x, clamped.y]).toEqual([1199, 799]);
   });
@@ -446,6 +453,11 @@ describe("managed browser auth and on-demand frames", () => {
     try {
       await views.start(ORIGIN);
       await vi.waitFor(() => expect(created).toHaveLength(1));
+      created[0]!.contents.emit("did-start-loading");
+      for (const fire of [...timers]) fire();
+      expect(visible).not.toHaveBeenCalledWith(false);
+      created[0]!.contents.emit("did-stop-loading");
+      expect(visible).not.toHaveBeenCalledWith(false);
       for (const fire of [...timers]) fire();
       expect(visible).toHaveBeenLastCalledWith(false);
       expect(throttle).toHaveBeenLastCalledWith(true);
@@ -558,10 +570,10 @@ describe("managed browser auth and on-demand frames", () => {
     publish({ ...lifetime, generation: 2, chrome: chrome("user") });
     // 시청 측 크기는 Console 이 뷰포트 에뮬레이션으로 세운다 — 셸은 뷰 bounds 를 바꾸지 않는다.
     await vi.waitFor(() => expect(created[0]!.bounds.mock.calls.at(-1)?.[0]).toEqual(page));
-    expect(created[1]!.bounds.mock.calls.at(-1)?.[0]).toEqual({ x: 899, y: 699, width: 900, height: 700 });
+    expect(created[1]!.bounds.mock.calls.at(-1)?.[0]).toEqual(parkedNativeBounds({ width: 900, height: 700 }, shell.contentBounds()));
     publish({ ...lifetime, generation: 3, chrome: chrome("agent") });
     await vi.waitFor(() => expect(created[0]!.bounds.mock.calls.at(-1)?.[0]).toEqual(page));
-    expect(created[1]!.bounds.mock.calls.at(-1)?.[0]).toEqual({ x: 899, y: 699, width: 900, height: 700 });
+    expect(created[1]!.bounds.mock.calls.at(-1)?.[0]).toEqual(parkedNativeBounds({ width: 900, height: 700 }, shell.contentBounds()));
     views.stop();
   });
 
