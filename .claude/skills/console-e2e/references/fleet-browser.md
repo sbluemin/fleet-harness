@@ -1,10 +1,14 @@
 # Fleet Browser
 
-When the CLI stalls, open the [isolated URL](setup.md#read-the-lock-without-the-token) in a new tab and address that tab explicitly. Loopback belongs to the browser's host. This is a visible pane with shared cookies, not a headless or clean profile. Use a test origin, not real accounts. Close just the test tab afterwards; keep a [handoff](../../console-handoff/SKILL.md) open.
+Start ordinary web checks here. Open the [isolated URL](setup.md#read-the-lock-without-the-token) in a new tab, keep its `tabId` and target it explicitly. Loopback belongs to the browser's host. This pane is visible, not headless. All spaces share one profile, including cookies and login state. Use a test origin and synthetic data; never clear the shared profile or use real accounts.
+
+Observe the starting state, perform the action and verify its effect. Close only your test tab on success or failure; keep a [handoff](../../console-handoff/SKILL.md) open. On `browser_user_in_control`, pause rather than switching drivers. If cleanup is blocked, report the open tab and server.
+
+If Fleet Browser is unavailable or the check needs a clean profile, direct CDP or a script before page load, record the limitation and use [agent-browser](agent-browser.md). A failing product check isn't a reason to switch.
 
 ## Coordinate viewport changes
 
-A resize once affected sibling tabs ([#2928](https://github.com/sbluemin/fleet-harness/pull/2928)). [#2950](https://github.com/sbluemin/fleet-harness/pull/2950) added tab scope. Check the connected `resize_window` schema: when `tabId` is absent or omitted, the whole space can change. Prefer a dedicated driver for shared-space width tests. Restore the original scope and size; remeasure after layout settles.
+A resize once affected sibling tabs ([#2928](https://github.com/sbluemin/fleet-harness/pull/2928)). [#2950](https://github.com/sbluemin/fleet-harness/pull/2950) added tab scope. Check the connected `resize_window` schema: when `tabId` is absent or omitted, the whole space can change. Target your own tab. If the tool cannot isolate the resize, use the fallback instead of resizing siblings. Restore the original scope and size; remeasure after layout settles.
 
 Two useful **review hypotheses**, not reproduced failures: does [changing color scheme alone](https://github.com/sbluemin/fleet-harness/pull/2950#discussion_r4813079595) preserve pane-following width? Does [restoring desktop inside a mobile space](https://github.com/sbluemin/fleet-harness/pull/2950#discussion_r4813079601) restore the target without changing siblings?
 

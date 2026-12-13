@@ -33,7 +33,7 @@ A `404` from `/observer/status` or `/api/v1/ai-gateway/status` was a guessed rou
 
 ### Run lifetime and reclamation
 
-`cli.mjs console stop` returned `Unknown fleet console command: console` and left the lock. `cli.mjs` already is the Console entry; `start` or `restart` can reuse a detached server, so prefer managed `serve`. Closing `agent-browser` doesn't stop `serve`; stopping `serve` doesn't remove its data. Save useful captures outside the run, [close the browser session](agent-browser.md#cleanup) or just the test tab, then use:
+`cli.mjs console stop` returned `Unknown fleet console command: console` and left the lock. `cli.mjs` already is the Console entry; `start` or `restart` can reuse a detached server, so prefer managed `serve`. Closing a browser doesn't stop `serve`; stopping `serve` doesn't remove its data. Save useful captures outside the run, close only your [Fleet Browser tab](fleet-browser.md) or [fallback session](agent-browser.md#cleanup), then use:
 
 ```bash
 node "$S/isolated-env.mjs" --run-dir "$R" -- node "$W/runtime/fleet-console/dist/cli.mjs" stop

@@ -8,4 +8,4 @@ Splitting CSS can pass the browser and fail the static check: a definition in an
 pnpm --filter @fleet-console/screen test tests/design-contract.test.ts -t 'requires every referenced custom property to have a CSS definition or runtime injection' --reporter=verbose
 ```
 
-Check affected tests, types and builds separately. [Compare headed screenshots](../../console-e2e/references/verification.md#compare-against-an-approved-mock) region by region against the intended result or mock in Dark and Light. `agent-browser` defaults to headless; pass `--headed` for this comparison. Note missing states or themes rather than inferring them from a build.
+Check affected tests, types and builds separately. [Compare headed screenshots](../../console-e2e/references/verification.md#compare-against-an-approved-mock) region by region against the intended result or mock in Dark and Light. Use [Fleet Browser](../../console-e2e/references/fleet-browser.md) first. If the [agent-browser fallback](../../console-e2e/references/agent-browser.md) is needed, pass `--headed` for this comparison. Note missing states or themes rather than inferring them from a build.

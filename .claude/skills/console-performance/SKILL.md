@@ -11,6 +11,8 @@ description: Measure Fleet Console renderer jank, typing or drag lag, and growin
 
 The installed Desktop renderer normally exposes neither CDP nor a DevTools menu. Restarting it can lose both work and the slowdown. Leave the person's window and processes alone. Prefer an isolated `console-e2e` build. For live comparison use a [separate guarded client](references/read-only-client.md) with the same visible panels, mode and CSS viewport. Use isolated data for writes, PTY interaction and session resume.
 
+Before comparing runs, check `agent-browser session list` for leftover browsers competing for CPU or GPU. [Close only your own stale sessions](../console-e2e/references/agent-browser.md#cleanup); defer a contaminated comparison rather than stopping someone else's work. These probes need direct CDP, so use the [agent-browser fallback](../console-e2e/references/agent-browser.md#open-with-instrumentation), not the shared Fleet Browser profile.
+
 ## Find the cost per event
 
 1. [Measure one interaction](references/measurement.md) against a control. A pooled composer can be present but inert; a dormant panel may have no composer. Check where the keystrokes landed.

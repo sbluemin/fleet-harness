@@ -1,6 +1,6 @@
 # Compare a live Console from a separate renderer
 
-Even a panel move can persist layout (`PATCH /api/v1/objectives/records/:objectiveId`). Attach a fresh `fleet-console-e2e-*` agent-browser session with [readonly-client-init.js](../scripts/readonly-client-init.js) as `--init-script` before navigation. Match the CSS viewport (physical pixels divided by display scale). Keep real input and reloads off the person's window.
+Even a panel move can persist layout (`PATCH /api/v1/objectives/records/:objectiveId`). The shared Fleet Browser profile is unsuitable here. Start a fresh `fleet-console-e2e-*` [agent-browser fallback session](../../console-e2e/references/agent-browser.md#open-with-instrumentation) with [readonly-client-init.js](../scripts/readonly-client-init.js) as `--init-script` before navigation. Match the CSS viewport (physical pixels divided by display scale). Keep real input and reloads off the person's window.
 
 The script filters fetch (GET/HEAD, selected Objectives `state` and `objective/get` POSTs and a role-less chat ticket), redirects non-GET XHR, suppresses beacons and drops sends on sockets matching `agent`. It isn't a network sandbox. Check the current routes and `window.__fleetE2E` instrumentation before relying on it. If the interaction could write, resize a PTY or resume a session, reproduce it on an isolated server instead.
 
