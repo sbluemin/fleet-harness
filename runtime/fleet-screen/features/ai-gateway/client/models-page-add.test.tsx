@@ -8,7 +8,7 @@ import type { AiGatewayCatalogProvider, AiGatewayProviderId } from "../../settin
 import type { PoolEntryView, RoutingPoolData } from "../../commodore/client/commodore-routing-pool.js";
 import { getT as getCommodoreT } from "../../commodore/client/i18n/index.js";
 import { getModelsT } from "./i18n.js";
-import { AddModelsCard } from "./models-page.js";
+import { ModelCatalog } from "./models-page.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -49,21 +49,18 @@ function render(pool: RoutingPoolData): HTMLElement {
   mountNode = document.createElement("div");
   document.body.append(mountNode);
   root = createRoot(mountNode);
-  act(() => root!.render(<AddModelsCard t={getModelsT("en")} ct={getCommodoreT("en")} pool={pool} onRemove={() => {}} />));
+  act(() => root!.render(<ModelCatalog query="" provider="all" t={getModelsT("en")} ct={getCommodoreT("en")} pool={pool} onRemove={() => {}} />));
   return mountNode;
 }
 
-describe("AddModelsCard", () => {
-  it("lists only signed-in providers' models, in the groups and the filter chips", () => {
+describe("ModelCatalog", () => {
+  it("lists only signed-in providers' models and adds the selected model", () => {
     // Gemini는 이미 풀에 담겨 있지만 Gemini는 로그인하지 않았다 — 담기 목록에서는 빠진다(풀 목록 쪽 표시는 이 카드 밖이다).
     const pool = fakePool(["claude"], ["gemini-neon"]);
     const node = render(pool);
 
-    const chips = [...node.querySelectorAll(".models-filter-chip")].map((chip) => chip.textContent);
-    expect(chips).toEqual(["All", "Claude"]);
     const rows = [...node.querySelectorAll(".models-add-name")].map((row) => row.firstChild?.textContent);
     expect(rows).toEqual(["Claude Opus"]);
-    expect(node.querySelector(".models-add-signin")).toBeNull();
 
     const row = node.querySelector<HTMLButtonElement>(".models-add-row.is-draggable");
     act(() => row!.click());

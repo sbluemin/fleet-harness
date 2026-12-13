@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
-import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
+import { StagePopup } from "./stage-popup.js";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
@@ -22,7 +22,6 @@ import { loadGlobalPlugins, setGlobalPlugin, setGlobalPluginReach, useGlobalPlug
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import "./commodore-routines.css";
 import "./global-plugins.css";
-import "./commodore-plugins-stage.css";
 import "../../settings/client/settings-modal.css";
 
 type T = Translate<CommodoreMessageKey>;
@@ -2020,48 +2019,6 @@ function matchesComponentFilter(entry: PluginCatalogEntry, filter: StageComponen
   if (filter === "mcp") return entry.components.mcp > 0;
   if (filter === "skills") return entry.components.skills > 0;
   return entry.components.hooks > 0;
-}
-
-function StagePopup({ label, icon, triggerKey, children }: {
-  readonly label: string;
-  readonly icon: ReactNode;
-  readonly triggerKey: string;
-  readonly children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const layerId = usePopupLayerId();
-  const anchor = useRef<HTMLButtonElement>(null);
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  const anchorRefs = useMemo(() => [anchor], []);
-  const close = () => setOpen(false);
-  usePopupDismiss({
-    open, layerId, surfaceRef, anchorRefs, outsidePolicy: "topmost",
-    dismissOnResize: true, dismissOnBlur: true,
-    dismissOnScroll: (event) => event.target === anchor.current?.closest(".commodore-plugins-stage-scroll"),
-    onDismiss: close,
-  });
-  useLayoutEffect(() => {
-    const menu = surfaceRef.current;
-    if (!open || !menu || !anchor.current) return;
-    const area = getConsoleAreaRect(getOwnerWindow(menu));
-    const origin = getFixedOrigin(menu);
-    const rect = anchor.current.getBoundingClientRect();
-    const right = rect.right - origin.x;
-    const bottom = rect.bottom - origin.y + 6;
-    const above = rect.top - origin.y - 6;
-    menu.style.maxWidth = `${area.width - 16}px`;
-    menu.style.left = `${Math.max(8, Math.min(right, area.width - 8) - menu.offsetWidth)}px`;
-    const flip = bottom + menu.offsetHeight > area.height - 8 && above > area.height - bottom;
-    menu.style.maxHeight = `${(flip ? above : area.height - bottom) - 8}px`;
-    menu.style.top = `${flip ? above - menu.offsetHeight : bottom}px`;
-  }, [open]);
-  usePopupFocus({ open, layerId, containerRef: surfaceRef, autoFocus: true, trapTab: true, returnFocusRef: anchor });
-  return <>
-    <button type="button" ref={anchor} className="commodore-stage-icon" data-trigger-key={triggerKey} aria-label={label} title={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>{icon}</button>
-    <PopupPortal open={open} layerId={layerId} mode="modal">
-      {open ? <div ref={surfaceRef} role="dialog" aria-label={label} className="commodore-stage-popup">{children(close)}</div> : null}
-    </PopupPortal>
-  </>;
 }
 
 function RemovePluginAction({ t, disabled, onRemove }: { readonly t: T; readonly disabled: boolean; readonly onRemove: () => void }) {
