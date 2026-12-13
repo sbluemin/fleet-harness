@@ -1188,6 +1188,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let lastSyncedWidth = 0;
   let lastSyncedHeight = 0;
   let lastSyncedDpr = 0;
+  const viewProj = new Matrix4();
+  const syncViewProjAndDecorFrustum = (): void => {
+    camera.updateMatrixWorld();
+    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    christmasDecor.syncFrustum(viewProj);
+  };
   const syncSize = () => {
     const parent = config.canvas.parentElement;
     if (!parent) return;
@@ -1232,6 +1238,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       && currentLifecycle !== "suspended"
     ) {
       lastRenderNow = -1_000;
+      syncViewProjAndDecorFrustum();
       if (lastRenderStats.bloomEnabled && bloomPipeline) {
         bloomPipeline.composer.render();
       } else {
@@ -1274,7 +1281,6 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   config.canvas.addEventListener("wheel", onWheel, { passive: false });
 
   // rAF 제로-할당 스크래치 객체들 & 호이스팅 콜백
-  const viewProj = new Matrix4();
   const tempPos = new Vector3();
   const tempTint = new Vector3();
   const warmLightDirScratch = new Vector3(0.5, 0.35, 0.7).normalize();
@@ -3227,8 +3233,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       void prewarmBloomShaders(ensureBloomPipeline());
     }
 
-    camera.updateMatrixWorld();
-    viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    syncViewProjAndDecorFrustum();
 
     const fuzz = config.getFuzz();
 
@@ -5352,6 +5357,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     captureSnapshotDataUrl() {
       if (disposed) return null;
       try {
+        syncViewProjAndDecorFrustum();
         if (lastRenderStats.bloomEnabled && bloomPipeline) {
           bloomPipeline.composer.render();
         } else {

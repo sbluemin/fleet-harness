@@ -4,11 +4,15 @@ import {
   Color,
   ConeGeometry,
   DoubleSide,
+  DynamicDrawUsage,
+  Frustum,
   Group,
   InstancedMesh,
+  Matrix4,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Scene,
+  Sphere,
 } from "three";
 
 import {
@@ -55,6 +59,7 @@ export interface ChristmasDecorationsHandle {
     streetlampPoles: readonly StreetlampPoleAnchor[],
   ): void;
   setWeather(mode: WorldWeatherMode): void;
+  syncFrustum(viewProj: Matrix4): void;
   update(elapsed: number, nightFactor: number): void;
   getStats(): ChristmasDecorationStats;
   dispose(): void;
@@ -62,6 +67,74 @@ export interface ChristmasDecorationsHandle {
 
 const WORLD_BOUND_RADIUS = 168;
 const BROOK_CLEARANCE_M = 2.0;
+const SPATIAL_CELL_SIZE_M = 20;
+const SPATIAL_SPHERE_MARGIN_M = 0.25;
+
+interface SpatialCellRun {
+  readonly start: number;
+  readonly count: number;
+  readonly sphere: Sphere;
+  visible: boolean;
+}
+
+interface SpatialCulledBucket {
+  readonly mesh: InstancedMesh;
+  readonly srcMatrices: Float32Array;
+  readonly srcColors: Float32Array | null;
+  readonly runs: readonly SpatialCellRun[];
+}
+
+const spatialInstMatScratch = new Matrix4();
+const spatialInstSphereScratch = new Sphere();
+
+function buildSpatialCulledBucket(mesh: InstancedMesh): SpatialCulledBucket | null {
+  // 시야 밖 개체의 그림자 누락을 막기 위해 그림자 투사 버킷은 컬링에서 제외한다.
+  if (mesh.castShadow || mesh.count === 0) return null;
+  if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+  const baseSphere = mesh.geometry.boundingSphere;
+  if (!baseSphere) return null;
+
+  const count = mesh.count;
+  const rawMatrices = mesh.instanceMatrix.array as Float32Array;
+  const rawColors = mesh.instanceColor ? (mesh.instanceColor.array as Float32Array) : null;
+  const srcMatrices = new Float32Array(rawMatrices.subarray(0, count * 16));
+  const srcColors = rawColors ? new Float32Array(rawColors.subarray(0, count * 3)) : null;
+
+  // 원본 인스턴스 순서를 보존한 채 20m XZ 셀 연속 구간으로 묶어 별도 재정렬 없이 부분 복사한다.
+  const runs: SpatialCellRun[] = [];
+  let runStart = 0;
+  let prevCellX = 0;
+  let prevCellZ = 0;
+  let runSphere = new Sphere();
+
+  for (let i = 0; i < count; i += 1) {
+    const mOff = i * 16;
+    const cellX = Math.floor(rawMatrices[mOff + 12]! / SPATIAL_CELL_SIZE_M);
+    const cellZ = Math.floor(rawMatrices[mOff + 14]! / SPATIAL_CELL_SIZE_M);
+    if (i === 0) {
+      prevCellX = cellX;
+      prevCellZ = cellZ;
+    } else if (cellX !== prevCellX || cellZ !== prevCellZ) {
+      runSphere.radius += SPATIAL_SPHERE_MARGIN_M;
+      runs.push({ start: runStart, count: i - runStart, sphere: runSphere, visible: true });
+      runStart = i;
+      prevCellX = cellX;
+      prevCellZ = cellZ;
+      runSphere = new Sphere();
+    }
+    spatialInstMatScratch.fromArray(rawMatrices, mOff);
+    spatialInstSphereScratch.copy(baseSphere).applyMatrix4(spatialInstMatScratch);
+    runSphere.union(spatialInstSphereScratch);
+  }
+  runSphere.radius += SPATIAL_SPHERE_MARGIN_M;
+  runs.push({ start: runStart, count: count - runStart, sphere: runSphere, visible: true });
+
+  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+  if (mesh.instanceColor) mesh.instanceColor.setUsage(DynamicDrawUsage);
+  mesh.frustumCulled = false;
+
+  return { mesh, srcMatrices, srcColors, runs };
+}
 
 const TONE_ACCENT_HEX: Readonly<Record<IdentityTone, number>> = {
   crimson: 0xdc2626,
@@ -307,6 +380,10 @@ export function createChristmasDecorations(
   let lastLayoutSig = "";
   let compiledGroup: Group | null = null;
   let disposed = false;
+  const spatialBuckets: SpatialCulledBucket[] = [];
+  const frustumScratch = new Frustum();
+  const lastProj = new Matrix4();
+  let hasLastProj = false;
 
   let stats: ChristmasDecorationStats = {
     visible: false,
@@ -328,6 +405,8 @@ export function createChristmasDecorations(
   }
 
   function clearCompiledGroup(): void {
+    spatialBuckets.length = 0;
+    hasLastProj = false;
     if (!compiledGroup) return;
     rootGroup.remove(compiledGroup);
     disposeObjectTree(compiledGroup);
@@ -1122,10 +1201,15 @@ export function createChristmasDecorations(
     compiledGroup = b.build("christmas-decorations-instanced");
     for (const mesh of compiledGroup.children) {
       if (!(mesh instanceof InstancedMesh)) continue;
-      if (mesh.material === matStar) mesh.geometry = foldedStar();
-      else if (mesh.geometry instanceof ConeGeometry) mesh.geometry = drapedCone(mesh.geometry);
-      else continue;
-      mesh.computeBoundingSphere();
+      if (mesh.material === matStar) {
+        mesh.geometry = foldedStar();
+        mesh.computeBoundingSphere();
+      } else if (mesh.geometry instanceof ConeGeometry) {
+        mesh.geometry = drapedCone(mesh.geometry);
+        mesh.computeBoundingSphere();
+      }
+      const spatialBucket = buildSpatialCulledBucket(mesh);
+      if (spatialBucket) spatialBuckets.push(spatialBucket);
     }
     rootGroup.add(compiledGroup);
 
@@ -1145,10 +1229,58 @@ export function createChristmasDecorations(
   function setWeather(mode: WorldWeatherMode): void {
     currentWeather = mode;
     rootGroup.visible = mode === "snow";
+    hasLastProj = false;
     stats = {
       ...stats,
       visible: rootGroup.visible,
     };
+  }
+
+  function syncFrustum(viewProj: Matrix4): void {
+    if (disposed || !rootGroup.visible || spatialBuckets.length === 0) return;
+    if (hasLastProj && lastProj.equals(viewProj)) return;
+    lastProj.copy(viewProj);
+    hasLastProj = true;
+    frustumScratch.setFromProjectionMatrix(viewProj);
+
+    for (let bi = 0; bi < spatialBuckets.length; bi += 1) {
+      const bucket = spatialBuckets[bi]!;
+      const { runs, mesh } = bucket;
+      let changed = false;
+      let visibleCount = 0;
+      for (let ri = 0; ri < runs.length; ri += 1) {
+        const run = runs[ri]!;
+        const vis = frustumScratch.intersectsSphere(run.sphere);
+        if (vis !== run.visible) {
+          run.visible = vis;
+          changed = true;
+        }
+        if (vis) visibleCount += run.count;
+      }
+      if (!changed) continue;
+      if (visibleCount === 0) {
+        mesh.count = 0;
+        mesh.visible = false;
+        continue;
+      }
+      const dstMat = mesh.instanceMatrix.array as Float32Array;
+      const dstCol = mesh.instanceColor ? (mesh.instanceColor.array as Float32Array) : null;
+      let writeIdx = 0;
+      for (let ri = 0; ri < runs.length; ri += 1) {
+        const run = runs[ri]!;
+        if (!run.visible) continue;
+        const end = run.start + run.count;
+        dstMat.set(bucket.srcMatrices.subarray(run.start * 16, end * 16), writeIdx * 16);
+        if (dstCol && bucket.srcColors) {
+          dstCol.set(bucket.srcColors.subarray(run.start * 3, end * 3), writeIdx * 3);
+        }
+        writeIdx += run.count;
+      }
+      mesh.count = writeIdx;
+      mesh.visible = true;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
   }
 
   function update(elapsed: number, nightFactor: number): void {
@@ -1183,6 +1315,7 @@ export function createChristmasDecorations(
     group: rootGroup,
     syncLayout,
     setWeather,
+    syncFrustum,
     update,
     getStats,
     dispose,
