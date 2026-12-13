@@ -8,7 +8,7 @@ import { openBrowserHandoffTab, useCommodoreBrowserHandoff } from "../../../brow
 import { AnchoredAvatarEditor, KeyedAvatar } from "../avatars.js";
 import { useLongPress } from "../long-press.js";
 import { useTheaterContributionMark, useTheaterHeaderLive, useTheaterHeaderSelected } from "../theater-contributions.js";
-import { RowToolUse } from "./side-bar-cluster-row.js";
+import { SidebarToolUseTitle } from "./tool-use-title.js";
 
 /**
  * 사이드바 머리 한 줄 — 사령관 section 이 `TheaterInfo` 모양으로 선다. `id` 와 `commodore.id` 는 그 사령관 UUID 이고,
@@ -122,7 +122,7 @@ export function TheaterSectionHeader({
   const displayName = theater.commodore?.alias ?? theater.label;
   // 대화가 없는 사령관은 둘째 줄을 비운다 — 빈 상태 문구를 행마다 되풀이하지 않고 이름 한 줄로 선다. 작업 중 물결과 도구 줄은 그대로다.
   const summaryText = lastResponse && lastResponse.length > 0 ? lastResponse : null;
-  // 사령관이 자기 세션으로 플릿 브라우저를 쓰는 동안 둘째 줄이 그 도구를 말한다 — 목표 줄이 지휘관의 사용을 말하는 것과 같은 문구·물결이다.
+  // 사령관이 자기 세션으로 플릿 브라우저·컴퓨터를 쓰는 동안 제목이 지휘관 행과 같은 보라 톤·물결로 그 상태를 말한다.
   // 그 사령관의 목표가 쓰는 것은 목표 줄의 몫이고, 자기 아바타를 가진 행(TaskForce)은 사령관이 아니다.
   const localBrowsing = useCommodoreBrowserUse(avatarOverride || presentation ? null : theater.commodore?.id ?? null);
   const browsing = presentation?.browsing ?? localBrowsing;
@@ -140,6 +140,7 @@ export function TheaterSectionHeader({
   const headerClassName = [
     "side-bar-theater-header",
     "side-bar-theater-header--split",
+    rowTool ? "is-tool-using" : "",
     active ? "is-active" : "",
     selected ? "is-current" : "",
     "is-card",
@@ -263,7 +264,7 @@ export function TheaterSectionHeader({
             ref={activateRef}
             type="button"
             className="side-bar-theater-activate"
-            aria-label={displayName}
+            aria-label={rowToolLabel ? `${displayName}, ${rowToolLabel}` : displayName}
             aria-haspopup="dialog"
             onClick={select}
             onKeyDown={handleKeyDown}
@@ -273,7 +274,13 @@ export function TheaterSectionHeader({
           {mark === null ? avatarOverride ?? avatarAnchor(true) : null}
           <span className="side-bar-theater-text">
             <span className="unified-row-line">
-              <span className={`side-bar-theater-name${live ? " is-live" : ""}`} onClick={select} onDoubleClick={(event) => { event.stopPropagation(); onStartAliasEdit(theater.id); }}>{displayName}</span>
+              <SidebarToolUseTitle
+                text={displayName}
+                toolUsing={rowTool !== null}
+                titleClassName={`side-bar-theater-name${live && !rowTool ? " is-live" : ""}`}
+                onClick={select}
+                onDoubleClick={(event) => { event.stopPropagation(); onStartAliasEdit(theater.id); }}
+              />
               {browserHandoff ? (
                 <button
                   type="button"
@@ -290,12 +297,7 @@ export function TheaterSectionHeader({
               ) : null}
               {accessory}
             </span>
-            {summaryText !== null || rowTool !== null ? (
-              <span className={`side-bar-theater-swap${rowTool ? " is-tool-using" : ""}`}>
-                {summaryText !== null ? <span className="side-bar-theater-sub">{summaryText}</span> : null}
-                <RowToolUse tool={rowTool} label={rowToolLabel} />
-              </span>
-            ) : null}
+            {summaryText !== null ? <span className="side-bar-theater-sub">{summaryText}</span> : null}
           </span>
           {computerOperators.length > 0 ? (
             <span className="side-bar-theater-computer-stops">

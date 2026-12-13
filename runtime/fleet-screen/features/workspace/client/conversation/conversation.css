@@ -1306,25 +1306,6 @@ button.conversation-pill-details {
   animation: none;
 }
 
-/* 사령관 카드의 둘째 줄 — 사령관이 자기 세션으로 플릿 브라우저를 쓰는 동안 요약 자리에 목표 줄과 같은 도구 문구가 선다. */
-.side-bar-theater-swap {
-  display: grid;
-  min-width: 0;
-}
-
-.side-bar-theater-swap > * {
-  grid-area: 1 / 1;
-  min-width: 0;
-}
-
-.side-bar-theater-swap > .side-bar-theater-sub {
-  transition: opacity var(--duration-fast) ease;
-}
-
-.side-bar-theater-swap.is-tool-using > .side-bar-theater-sub {
-  opacity: 0;
-}
-
 .side-bar-cluster-row-use {
   display: flex;
   align-items: center;
@@ -2052,11 +2033,11 @@ button.conversation-pill-details {
   width: 32px;
   height: 32px;
 }
-.console-shell.is-objective-records-view .side-bar-theater-header.is-card .side-bar-theater-name {
+.console-shell.is-objective-records-view .side-bar-theater-header.is-card :is(.side-bar-tool-title-box, .side-bar-theater-name) {
   font-size: var(--t-base);
   font-weight: var(--weight-medium);
 }
-.console-shell.is-objective-records-view .side-bar-theater-header.is-card .side-bar-theater-name:not(.is-live) {
+.console-shell.is-objective-records-view .side-bar-theater-header.is-card:not(.is-tool-using) .side-bar-theater-name:not(.is-live) {
   color: var(--text-primary);
 }
 .side-bar-theater-sub {
@@ -2639,6 +2620,7 @@ html[data-titlebar-leading="true"] .console-body.is-conversation[data-objective-
   .side-bar-theater-name,
   .side-bar-theater-sub,
   .side-bar-cluster-row-title,
+  .side-bar-tool-title-crest,
   .side-bar-cluster-row-fraction,
   .side-bar-command-board-label,
   .sidebar-roster-failure-text

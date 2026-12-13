@@ -683,6 +683,9 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 .commodore-objective-panel-item.is-open .side-bar-cluster-row--compact-objective {
   background: transparent;
 }
+.commodore-objective-panel-item.is-unread .side-bar-cluster-row--compact-objective .side-bar-tool-title-box {
+  font-weight: var(--weight-medium);
+}
 .commodore-objective-panel-item.is-unread .side-bar-cluster-row--compact-objective .side-bar-cluster-row-title {
   color: var(--text-primary);
   font-weight: var(--weight-medium);
