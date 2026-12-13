@@ -1878,10 +1878,16 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   animation: commodore-settings-title-in var(--duration-base) var(--ease-glide) both;
 }
 @keyframes commodore-settings-title-in { from { opacity: 0; } }
-.commodore-settings-popover-title strong { font-family: var(--font-ui); font-size: var(--t-md); font-weight: var(--weight-bold); color: var(--text-primary); }
-.commodore-settings-popover-scope { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-tertiary); font-size: var(--t-xs); }
+.commodore-settings-popover-title strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-ui); font-size: var(--t-md); font-weight: var(--weight-bold); color: var(--text-primary); }
+.commodore-settings-popover-scope { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-tertiary); font-size: var(--t-xs); }
 .commodore-settings-popover-insignia { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
 .commodore-settings-popover-scope b { color: var(--text-secondary); font-weight: var(--weight-bold); }
+.commodore-settings-popover-notice {
+  flex: none; display: grid; gap: 2px; padding: 8px var(--popover-row-inline);
+  border-bottom: 1px solid var(--popover-divider); font-size: var(--t-xs); line-height: 1.45; color: var(--text-secondary);
+}
+.commodore-settings-popover-notice b { color: var(--text-primary); font-weight: var(--weight-medium); }
+.commodore-settings-popover-footer { display: flex; flex-direction: column; gap: var(--popover-list-gap); margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--popover-divider); }
 
 /* ── 라우팅 풀 칩 글리프 겹침(박스 없는 ProviderMark 순수 마크) · 팝오버 · '?' 모션 ── */
 .commodore-pool-stack { --halo: var(--surface-panel); display: inline-flex; align-items: center; }
@@ -2216,8 +2222,12 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
 .commodore-composer-coord > .commodore-composer-row:hover { background: var(--wash-hover); }
 .commodore-composer-row:focus-visible { outline: none; background: var(--wash-hover); box-shadow: var(--focus-face); }
 .commodore-composer-row.is-active { font-weight: var(--weight-bold); cursor: default; }
+.commodore-composer-row.is-active.is-reconfirmable { cursor: pointer; }
 .commodore-composer-row.is-extra { min-height: var(--popover-row); }
 .commodore-composer-row.is-extra.is-active { background: var(--wash-selected); }
+.commodore-composer-reset-wrap { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--popover-divider); }
+.commodore-composer-row.is-reset { color: var(--text-secondary); }
+.commodore-composer-row.is-reset:hover { color: var(--text-primary); background: var(--wash-hover); }
 .commodore-composer-row.is-extra .objectives-commodore-judgment,
 .commodore-composer-row.is-extra .objectives-commodore-judgment svg { width: 16px; height: 16px; }
 .commodore-composer-row-head { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }

@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
 
-import { ModelCoordinatePicker, type ModelCoordinatePickerExtra } from "../../ai-gateway/client/components/model-coordinate-picker.js";
+import { ModelCoordinatePicker, type ModelCoordinatePickerExtra, type ModelCoordinatePopoverHeader } from "../../ai-gateway/client/components/model-coordinate-picker.js";
+import { useRoleThresholds } from "../../ai-gateway/client/components/model-coordinate-list.js";
 import { canonicalModelId as sdkCanonicalModelId, type ModelRoster } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, type LaunchProviderGlyphId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { roleGuide, type RoleGuide } from "../../commodore/client/commodore-intelligence.js";
+import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "../../commodore/client/commodore-glyphs.js";
 import type { LocalizedText, Translate } from "@fleet-console/i18n";
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ClientModelsCapability } from "../../ai-gateway/shared/model-ports.js";
@@ -154,8 +157,10 @@ interface LaunchControlProps {
   readonly unset?: boolean;
   /** 메뉴 맨 위의 한 줄 — 개시한 구성원은 지금 실행 중인 모델과 고르면 언제 바뀌는지를 말한다. */
   readonly head?: ReactNode;
-  /** 열 때 모델 목록(1단계)부터 — 배정 메뉴는 특별 항목을 먼저 보여야 한다. */
-  readonly startAtList?: boolean;
+  /** 팝오버 머리(제목·범위·표식). */
+  readonly popover?: ModelCoordinatePopoverHeader;
+  /** 지능 점수 안내의 역할과 기준. */
+  readonly guide?: RoleGuide | null;
   /** 모델 목록 맨 위의 선택. 구성원 메뉴의 「라우팅」이 여기 선다. */
   readonly extras?: readonly ModelCoordinatePickerExtra[];
   /** 지금 값과 같은 좌표를 다시 골라도 알린다 — 구성원 칩은 그 재확정으로 사람의 선택(소유)을 굳힌다. 지휘관 메뉴에는 넘기지 않는다. */
@@ -167,7 +172,7 @@ function useLaunchRoster(): ModelRoster | null {
   return useModelRoster(models, "launch");
 }
 
-export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, startAtList = false, head, extras, reconfirm = false }: LaunchControlProps) {
+export function LaunchControl({ t, model, effort, locked, onChange, trigger, triggerLabel, triggerText, triggerTitle, unset = false, head, popover, guide = null, extras, reconfirm = false }: LaunchControlProps) {
   const roster = useLaunchRoster();
   return (
     <ModelCoordinatePicker
@@ -176,14 +181,15 @@ export function LaunchControl({ t, model, effort, locked, onChange, trigger, tri
       // 비어 있으면 Console 기본 좌표를 보인다. 아직 고르지 않은 메뉴는 기본 모델을 추정하지 않는다.
       {...(unset ? {} : { fallback: DEFAULT_LAUNCH })}
       onChange={onChange}
-      startAt={startAtList ? "list" : "focused"}
+      autoEffort
+      guide={guide}
       locked={locked}
       {...(reconfirm ? { reconfirm } : {})}
+      {...(popover ? { popover } : {})}
       labels={{
         menu: triggerLabel ?? t("objectives.launch.menuAria"),
         effort: t("objectives.commander.effortAria"),
         auto: t("objectives.commander.effortAuto"),
-        back: t("objectives.launch.backToModels"),
         loading: t("objectives.launch.loading"),
         empty: t("objectives.launch.empty"),
         off: t("objectives.launch.off"),
@@ -303,12 +309,13 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
   const launched = member.sessionName !== null && state !== "closed";
   const display = memberLaunchDisplay(member, launched, t, rows);
   const triggerLabel = t("objectives.members.modelAria", { role: member.role });
-  const routing = [{ id: "member-routing", label: t("objectives.members.assigned"), hint: t("objectives.members.assignedHint"), active: member.launch === null, ...(touchable ? {} : { disabled: true }), onPick: onClearLaunch }];
+  const popover: ModelCoordinatePopoverHeader = { title: member.role, scope: t("objectives.members.modelScope") };
+  const routing = [{ id: "member-routing", label: t("objectives.members.assigned"), hint: t("objectives.members.assignedHint"), icon: <CommodoreJudgmentMark />, active: member.launch === null, ...(touchable ? {} : { disabled: true }), onPick: onClearLaunch }];
   if (launched) {
     // 띄운 구성원 — 행은 실행값이다. 고른 값은 곧바로 또는 이번 턴 뒤 바뀌고, 그 경과는 칩 곁 말풍선(폰은 행의 설명 줄)이 말한다.
     const reserved = member.next && !member.next.failed ? member.next : null;
     return (
-      <LaunchControl t={t} model={reserved ? reserved.model : member.model} effort={reserved ? reserved.effort : member.effort} locked={!touchable} startAtList reconfirm triggerLabel={triggerLabel} extras={routing}
+      <LaunchControl t={t} model={reserved ? reserved.model : member.model} effort={reserved ? reserved.effort : member.effort} locked={!touchable} reconfirm triggerLabel={triggerLabel} popover={popover} extras={routing}
         triggerText={display.text} triggerTitle={display.title}
         head={<><b>{t(state === "ended" ? "objectives.members.menuHead.last" : "objectives.members.menuHead.running", { model: display.label })}</b><span>{t(state === "ended" ? "objectives.members.menuHead.dormant" : state === "idle" ? "objectives.members.menuHead.idle" : "objectives.members.menuHead.working")}</span></>}
         onChange={(choice) => { const model = choice.model ?? reserved?.model ?? member.model; if (model) onPickLaunched({ mode: "model", model, effort: choice.effort }); }} />
@@ -316,7 +323,7 @@ export function MemberLaunchControl({ t, objective: _objective, member, state, r
   }
   const picked = pickedLaunch(member);
   return (
-    <LaunchControl t={t} model={picked?.model} effort={picked?.effort} locked={!touchable} startAtList={!picked} unset={!picked} reconfirm triggerLabel={triggerLabel} extras={routing}
+    <LaunchControl t={t} model={picked?.model} effort={picked?.effort} locked={!touchable} unset={!picked} reconfirm triggerLabel={triggerLabel} popover={popover} extras={routing}
       triggerText={picked ? display.text : <span className="objectives-launch-model">{display.label}</span>} triggerTitle={display.title}
       onChange={(next) => { const model = next.model ?? picked?.model; if (model) onPatchLaunch({ mode: "model", model, effort: next.effort }); }} />
   );
@@ -350,14 +357,21 @@ interface CommanderLaunchControlProps {
  * 띄운 구성원과 같은 방식으로 칩은 현재 실행 모델을, 메뉴는 현재/예약 선택과 전환 시점 안내를 보인다.
  */
 export function CommanderLaunchControl({ t, commander, state, rows, touchable, onPick }: CommanderLaunchControlProps) {
+  const thresholds = useRoleThresholds();
   const display = commanderLaunchDisplay(commander, t, rows);
   const next = commander.next ?? null;
   const reserved = next && !next.failed ? next : null;
   const triggerLabel = t("objectives.members.modelAria", { role: t("objectives.commander.title") });
+  const popover: ModelCoordinatePopoverHeader = {
+    icon: <CommodoreRoleInsignia role="commander" className="commodore-settings-popover-insignia" />,
+    title: t("objectives.commander.modelTitle"),
+    scope: t("objectives.commander.modelScope"),
+  };
   const showHead = commander.started || state !== "closed";
   const dormant = state === "ended" || state === "closed";
   return (
-    <LaunchControl t={t} model={reserved ? reserved.model : commander.model} effort={reserved ? reserved.effort : commander.effort} locked={!touchable} startAtList triggerLabel={triggerLabel}
+    <LaunchControl t={t} model={reserved ? reserved.model : commander.model} effort={reserved ? reserved.effort : commander.effort} locked={!touchable} triggerLabel={triggerLabel} popover={popover}
+      guide={roleGuide("lead", thresholds)}
       triggerText={display.text} triggerTitle={display.title}
       {...(showHead ? {
         head: <><b>{t(dormant ? "objectives.members.menuHead.last" : "objectives.members.menuHead.running", { model: display.label })}</b><span>{t(dormant ? "objectives.members.menuHead.dormant" : state === "idle" ? "objectives.members.menuHead.idle" : "objectives.members.menuHead.working")}</span></>,

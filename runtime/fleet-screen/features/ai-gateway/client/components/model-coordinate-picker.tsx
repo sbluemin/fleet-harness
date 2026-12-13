@@ -1,42 +1,54 @@
 import * as React from "react";
 
 import type { ObjectiveLaunchVariantRow } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { canonicalModelId, findRosterRow, resolveRosterCoordinate, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { findRosterRow, type ModelRoster, type ModelRosterRow } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import {
   PopupPortal,
   getOwnerDocument,
-  isDomElement,
-  isDomNode,
+  getOwnerWindow,
   usePopupDismiss,
   usePopupLayerId,
 } from "@fleet-console/ui/popup-layer";
+import { getT as getCommodoreT } from "../../../commodore/client/i18n/index.js";
+import type { RoleGuide } from "../../../commodore/client/commodore-intelligence.js";
 import { useMobileSettingsHost, MobileSettingsRowLabelContext, type MobileCoordinateChoiceProps } from "../../../settings/client/mobile-host.js";
-import { EffortTrack, resolveRowEffort } from "../../../execution/client/composer-primitives/effort-track.js";
-import { launchProviderCaption, launchProviderFromGroupId, launchProviderFromModelId, launchProviderGlyph, removedLaunchProviderName, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";
+import { launchProviderGlyph, type LaunchProviderGlyphId } from "./launch-provider-glyphs.js";
+import {
+  ModelCoordinateList,
+  modelCoordinateDisplay,
+  prettyModelId,
+  rosterCoordinateWords,
+  rosterProviderOf,
+  useCoordinateLocale,
+  type ModelCoordinateDisplay,
+  type ModelCoordinateExtra,
+  type ModelCoordinateListLabels,
+  type ModelCoordinateReset,
+  type ModelCoordinateSpeedValue,
+  type ModelCoordinateValue,
+} from "./model-coordinate-list.js";
 
 /**
- * 모델·강도 좌표 하나를 고르는 Console의 단일 선택기.
+ * 모델·강도·속도 좌표 하나를 고르는 Console의 단일 선택기.
  *
- * 원천은 모델 로스터(`ctx.models.read(target)`) 하나다. 트리거는 「[공급자 글리프] 모델 · 강도」 한 줄이고, 누르면
- * 맵 우클릭 메뉴와 같은 문법의 메뉴가 선다: 공급자 행에 마우스를 올리면 우측 플라이아웃 하위 메뉴에 그 공급자의 모델 행이 뜨고 →
- * 행을 고르면 그 모델 한 줄과 강도 트랙만 남는 2단계(모델 이름을 다시 누르면 목록). 강도 트랙은 행이 내놓는 사다리 전체를 게이트 없이 펼친다.
- *
- * 저장값이 로스터 밖이면(Gateway에서 끈 모델) 그 id를 「꺼짐」 띠에 세우고 트리거에 `labels.off` 표식을 단다 —
- * 값을 지우거나 첫 행으로 바꿔 보이면 다음 저장이 사용자의 선택을 조용히 덮는다. 로스터가 비고 값도 없으면
- * 실행이 서는 최후 폴백 좌표를 `labels.fallback` 표식과 함께 보인다.
- *
- * 메시지 카탈로그를 갖지 않는다 — 문구는 호출부가 현지화해 `labels`로 넘긴다. 모양은 호스트 CSS(`fc-coord-*`)가 진다.
+ * 원천은 모델 로스터(`ctx.models.read(target)`) 하나다. 데스크톱에서는 사령관/지휘관 모델 선택기와 동일한
+ * `ModelCoordinateList` + `.commodore-settings-popover` 팝오버를 공유해 공급자 묶음·인라인 강도/속도 트랙·지능 안내를
+ * 한 문법으로 펼친다. 모바일에서는 호스트의 좌표 시트(`MobileCoordinateChoice`)를 띄운다.
  */
 
-export interface ModelCoordinateValue {
-  readonly model?: string;
-  readonly effort?: string;
-  /** `speed`를 켠 선택기에서만 쓴다 — 속도 지원 모델에 고른 속도(일반 `standard`·Fast·Ultrafast). */
-  readonly speed?: "standard" | "fast" | "ultrafast";
-}
+export {
+  modelCoordinateDisplay,
+  prettyModelId,
+  rosterCoordinateWords,
+  rosterProviderOf,
+  type ModelCoordinateDisplay,
+  type ModelCoordinateExtra as ModelCoordinatePickerExtra,
+  type ModelCoordinateSpeedValue,
+  type ModelCoordinateValue,
+};
 
-/** 속도 지원 모델의 일반·Fast·Ultrafast를 따로 세운다. 로스터 행 id는 그대로이고, 선택기 안에서만 상위 등급 행을 펼친다. */
+/** 속도 지원 모델의 일반·Fast·Ultrafast. 데스크톱은 인라인 속도 트랙을 열고, 모바일은 상위 등급 행을 펼친다. */
 export interface ModelCoordinateSpeed {
   /** Fast 행에 붙는 낱말(「Fast」). */
   readonly fastLabel: string;
@@ -44,69 +56,50 @@ export interface ModelCoordinateSpeed {
   readonly ultrafastLabel?: string;
 }
 
-export interface ModelCoordinatePickerExtra {
-  readonly id: string;
-  readonly label: string;
-  readonly hint?: string;
-  /** 낱말 앞 글리프(장식). 색·크기는 호출부 CSS가 진다. */
-  readonly icon?: React.ReactNode;
-  readonly active: boolean;
-  readonly disabled?: boolean;
-  readonly onPick: () => void;
-}
-
-export interface ModelCoordinatePickerLabels {
+export interface ModelCoordinatePickerLabels extends ModelCoordinateListLabels {
   /** 메뉴·트리거의 접근 이름. */
   readonly menu: string;
-  /** 강도 트랙의 접근 이름. */
-  readonly effort: string;
-  /** 강도가 정해지지 않았을 때의 낱말(「자동」). */
-  readonly auto: string;
-  /** 2단계에서 목록으로 돌아가는 행의 접근 이름. */
-  readonly back: string;
-  readonly loading: string;
-  /** 로스터가 비었을 때 메뉴에 서는 안내. */
-  readonly empty?: string;
-  /** 로스터 밖 저장값의 표식과 띠 머리(「꺼짐」). */
-  readonly off?: string;
-  /** 제거된 공급자의 표식과 띠 머리. 안내는 메뉴 띠 안에서만 보인다. */
-  readonly providerRemoved?: string;
-  readonly chooseAnotherModel?: string;
-  /** 로스터가 비어 최후 폴백으로 설 때의 표식(「폴백」). */
-  readonly fallback?: string;
   /** 잠긴 트리거의 툴팁 둘째 줄. */
   readonly locked?: string;
+}
+
+export interface ModelCoordinatePopoverHeader {
+  /** 머리 왼쪽 제목 앞 역할 표식(선택). */
+  readonly icon?: React.ReactNode;
+  /** 머리 제목. 생략하면 `labels.menu`를 쓴다. */
+  readonly title?: string;
+  /** 제목 옆 적용 범위 안내(예: 「이 목표의 지휘관에만 적용」). */
+  readonly scope?: React.ReactNode;
 }
 
 export interface ModelCoordinatePickerProps {
   /** 로스터. `null`은 아직 읽는 중이다. */
   readonly roster: ModelRoster | null;
   readonly value: ModelCoordinateValue;
-  readonly onChange: (next: { readonly model?: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast" }) => void;
+  readonly onChange: (next: { readonly model?: string; readonly effort?: string; readonly speed?: ModelCoordinateSpeedValue }) => void;
   /**
-   * 켜면 속도 지원 모델(`fastSupported`·`ultrafastSupported` 행)이 일반 행과 「· Fast」·「· Ultrafast」 행으로 따로 선다.
-   * `value.speed`를 읽고, 그런 모델을 고르면 `onChange`에 `speed`(일반도 `standard`로 명시)를 싣는다. 켜지 않은 선택기는 지금과 같다.
+   * 켜면 속도 지원 모델(`fastSupported`·`ultrafastSupported` 행)에서 속도 선택을 허용한다.
+   * 데스크톱은 활성 행의 인라인 속도 트랙을 열고, 모바일은 상위 등급 행을 펼쳐 `{ model, speed }`로 되돌린다.
    */
   readonly speed?: ModelCoordinateSpeed;
   /** 값이 비었을 때 서는 좌표 — 표시에만 쓰고 저장하지 않는다. */
   readonly fallback?: ModelCoordinateValue;
-  /** `track`: 행의 사다리 전체(EffortTrack). `none`: 모델만 고른다(행을 고르면 곧 닫힌다). */
+  /** `track`: 활성 행 안에서 강도 트랙을 펼친다. `none`: 모델만 고르고 곧 닫힌다. */
   readonly effort?: "track" | "none";
-  /**
-   * @deprecated 확정 방식은 하나다 — 강도를 누르면(또는 Enter) 한 번 알리고 닫는다. 이 값은 받기만 하고 쓰지 않는다.
-   * Fleet 1.215.0에서 제거한다.
-   */
-  readonly commit?: "immediate" | "on-close";
-  /** 열 때 목록부터(`list`) 또는 고른 모델의 강도 단계부터(`focused`). */
-  readonly startAt?: "list" | "focused";
+  /** 「자동」(강도 비움) 슬롯을 강도 트랙 맨 앞에 세운다. */
+  readonly autoEffort?: boolean;
+  /** 지능 점수 안내의 역할과 기준. null이면 추천 기준선 없이 그린다. */
+  readonly guide?: RoleGuide | null;
   readonly locked?: boolean;
   readonly disabled?: boolean;
   /**
    * 지금 값과 같은 좌표를 다시 확정해도 `onChange`로 알린다 — 같은 값의 재확정 자체가 결정인 호출부(예: 누가 고른 값인지를
-   * 기록하는 칸)만 켠다. 기본은 같은 값을 버린다(저장·세션 전환 없음). 고르지 않고 닫기·Esc는 어느 쪽이든 알리지 않는다.
+   * 기록하는 칸)만 켠다. 기본은 같은 값을 버린다.
    */
   readonly reconfirm?: boolean;
   readonly labels: ModelCoordinatePickerLabels;
+  /** 팝오버 머리(제목·범위·표식). */
+  readonly popover?: ModelCoordinatePopoverHeader;
   readonly trigger?: {
     /** `inline`: 글자 한 줄. `field`: 설정 행의 선택 상자. `glyph`: `node` 하나. */
     readonly variant?: "inline" | "field" | "glyph";
@@ -118,62 +111,72 @@ export interface ModelCoordinatePickerProps {
     readonly prefix?: React.ReactNode;
     readonly className?: string;
   };
-  /** 메뉴 맨 위 한 줄. */
+  /** 팝오버 머리 아래 상태·전환 시점 안내 줄. */
   readonly head?: React.ReactNode;
-  /** 모델 행 위의 선택 방식. 하나라도 active 면 모델 행은 선택으로 서지 않는다. 고르면 메뉴가 닫힌다. */
-  readonly extras?: readonly ModelCoordinatePickerExtra[];
+  /** 모델 행 위의 선택 방식(예: 「라우팅」). 하나라도 active면 모델 행은 선택으로 서지 않는다. */
+  readonly extras?: readonly ModelCoordinateExtra[];
   readonly extrasCaption?: string;
-  /** 메뉴 맨 아래 슬롯. 안의 `role=menuitem*` 버튼은 메뉴의 키보드 순회에 합류한다. */
+  /** 팝오버 맨 아래 슬롯. */
   readonly footer?: React.ReactNode;
-  /** 「기본값 사용」 — 값이 바뀐 상태일 때만 넘긴다. 고르면 메뉴가 닫힌다. */
-  readonly reset?: { readonly label: string; readonly description?: string; readonly onSelect: () => void };
-  /** 메뉴 폭(px). */
+  /** 「기본값 사용」 — 값이 바뀐 상태일 때만 넘긴다. 고르면 팝오버가 닫힌다. */
+  readonly reset?: ModelCoordinateReset;
+  /** 팝오버 최대 폭(px). 기본 520px. */
   readonly menuWidth?: number;
   readonly menuClassName?: string;
-  /** 폰 좌표 시트의 모델 행 아래 설명 한 줄(예: 「사령관 추천 · MED부터」). 데스크톱 메뉴는 읽지 않는다. */
+  /** 폰 좌표 시트의 모델 행 아래 설명 한 줄(예: 「사령관 추천 · MED부터」). 데스크톱 팝오버는 `guide`를 쓴다. */
   readonly rowNote?: (row: ModelRosterRow) => string | null;
 }
 
 export type { MobileCoordinateChoiceProps as ModelCoordinateMobileProps } from "../../../settings/client/mobile-host.js";
 
-const MENU_MARGIN = 12;
-const OFF_GROUP_ID = "off";
+const POPOVER_MAX_WIDTH = 520;
+const POPOVER_GAP = 6;
+const VIEWPORT_MARGIN = 8;
 
-const menuItems = (root: HTMLElement): HTMLButtonElement[] => [...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled),[role="menuitemradio"]:not(:disabled),[role="menuitemcheckbox"]:not(:disabled)')];
-
-const Chevron = ({ back }: { readonly back?: boolean }) => (
-  <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {back ? <path d="M7.5 2.5L4 6l3.5 3.5" /> : <path d="M4.5 2.5L8 6l-3.5 3.5" />}
-  </svg>
-);
-
-/** 로스터 밖 id의 읽을 수 있는 이름 — 접두와 공급자 칸을 벗긴 뒤 다듬는다. */
-export function prettyModelId(model: string): string {
-  const id = canonicalModelId(model);
-  const bare = id.includes("--") ? id.slice(id.lastIndexOf("--") + 2) : id;
-  return bare.replace(/\[1m\]$/u, "-1M").split(/[-_]+/u).filter(Boolean)
-    .map((token) => (/^(gpt|o\d|glm|qwen)/iu.test(token) ? token.toUpperCase() : token.charAt(0).toUpperCase() + token.slice(1))).join(" ");
+interface CoordinatePopoverPlacement {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly maxHeight: number;
 }
 
-/** 모델 id의 공급자 — 로스터에 있으면 그 띠, 없으면 id에서 읽는다. */
-export function rosterProviderOf(roster: ModelRoster | null, model: string | undefined): LaunchProviderGlyphId | null {
-  if (!model) return null;
-  const row = findRosterRow(roster, model);
-  const group = row ? roster?.find((candidate) => candidate.rows.includes(row)) : undefined;
-  return (group ? launchProviderFromGroupId(group.id) : null) ?? launchProviderFromModelId(canonicalModelId(model));
-}
-
-/** 「Opus」·「HIGH」 — 트리거와 메뉴가 같은 낱말을 쓴다. 로스터에 없는 모델은 id를 다듬어 쓴다. */
-export function rosterCoordinateWords(roster: ModelRoster | null, value: ModelCoordinateValue, autoLabel: string): { readonly model: string; readonly effort: string } {
-  const row = value.model ? findRosterRow(roster, value.model) : null;
-  const model = row?.label ?? (value.model ? prettyModelId(value.model) : "");
-  // 강도를 받지 않는 모델(사다리가 없는 행)은 강도를 말하지 않는다 — 저장값에 남은 이전 강도는 실행에 실리지 않는다.
-  if (row && (row.chips?.length ?? 0) === 0) return { model, effort: "" };
-  const chip = row?.chips?.find((candidate) => candidate.id === value.effort);
+function placeCoordinatePopover(
+  trigger: HTMLElement,
+  panel: HTMLElement | null,
+  maxWidth: number,
+): CoordinatePopoverPlacement {
+  const area = getConsoleAreaRect(getOwnerWindow(trigger));
+  const origin = getFixedOrigin(panel ?? trigger);
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.max(0, Math.min(maxWidth, area.width - VIEWPORT_MARGIN * 2));
+  // 우측 정렬된 트리거(목표 상세 구성원·설정 행)는 오른쪽 끝을 맞춰 열고, 화면 좌우 여백 안으로 반드시 가둔다.
+  const preferredLeft = rect.right - width >= area.left + VIEWPORT_MARGIN
+    ? rect.right - width
+    : rect.left;
+  const clampedLeft = Math.max(
+    area.left + VIEWPORT_MARGIN,
+    Math.min(preferredLeft, area.right - width - VIEWPORT_MARGIN),
+  );
+  const spaceBelow = area.bottom - VIEWPORT_MARGIN - (rect.bottom + POPOVER_GAP);
+  const spaceAbove = (rect.top - POPOVER_GAP) - (area.top + VIEWPORT_MARGIN);
+  const openBelow = spaceBelow >= 300 || spaceBelow >= spaceAbove;
+  const maxHeight = Math.max(140, openBelow ? spaceBelow : spaceAbove);
+  const naturalHeight = panel ? Math.min(panel.scrollHeight, maxHeight) : Math.min(440, maxHeight);
+  const viewportTop = openBelow
+    ? rect.bottom + POPOVER_GAP
+    : Math.max(area.top + VIEWPORT_MARGIN, rect.top - POPOVER_GAP - naturalHeight);
   return {
-    model,
-    effort: chip?.label ?? (value.effort && value.effort !== "auto" ? value.effort.toUpperCase() : autoLabel),
+    left: clampedLeft - origin.x,
+    top: viewportTop - origin.y,
+    width,
+    maxHeight,
   };
+}
+
+function focusableIn(panel: HTMLElement | null): HTMLElement[] {
+  if (!panel) return [];
+  const selector = "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+  return Array.from(panel.querySelectorAll<HTMLElement>(selector)).filter((node) => node.getClientRects().length > 0);
 }
 
 function ProviderMark({ provider, className }: { readonly provider: LaunchProviderGlyphId | null; readonly className: string }) {
@@ -183,16 +186,16 @@ function ProviderMark({ provider, className }: { readonly provider: LaunchProvid
 
 export function ModelCoordinatePicker(props: ModelCoordinatePickerProps): React.ReactElement | null {
   const mobileHost = useMobileSettingsHost();
-  const inner = useSpeedRows(props);
-  if (mobileHost?.CoordinateChoice && !inner.trigger?.node) return <MobileCoordinateTrigger {...inner} Sheet={mobileHost.CoordinateChoice} />;
-  return <DesktopCoordinatePicker {...inner} />;
+  if (mobileHost?.CoordinateChoice && !props.trigger?.node) {
+    return <MobileCoordinateTriggerWithSpeed {...props} Sheet={mobileHost.CoordinateChoice} />;
+  }
+  return <DesktopCoordinatePicker {...props} />;
 }
 
-/** 선택기 안에서만 쓰는 상위 속도 행의 모델 표기 — 저장·실행 id가 아니다. 모델 id에는 `#`이 없다. */
+/** 모바일 시트에서만 쓰는 상위 속도 행의 모델 표기 — 저장·실행 id가 아니다. 모델 id에는 `#`이 없다. */
 const FAST_ROW_SUFFIX = "#fast";
 const ULTRAFAST_ROW_SUFFIX = "#ultrafast";
 
-/** 상위 속도 행을 붙인 로스터 — 일반 행 뒤에 지원하는 등급 행이 순서대로 선다. */
 function withSpeedRows(roster: ModelRoster | null, speed: ModelCoordinateSpeed): ModelRoster | null {
   if (!roster) return roster;
   return roster.map((group) => ({
@@ -225,10 +228,6 @@ function withSpeedRows(roster: ModelRoster | null, speed: ModelCoordinateSpeed):
   }));
 }
 
-/**
- * `speed`를 켠 선택기의 안쪽 속성 — 상위 속도 행을 펼친 로스터, 그 행을 가리키는 값, 그리고 고른 행을 `{ model, speed }`로 되돌리는
- * `onChange`. 저장값의 속도는 그 모델이 지금도 그 등급을 받을 때만 그 행으로 선다(아니면 일반 행 — 읽을 때 무시한다).
- */
 function useSpeedRows(props: ModelCoordinatePickerProps): ModelCoordinatePickerProps {
   const { roster, speed, value, onChange } = props;
   const fastLabel = speed?.fastLabel;
@@ -266,57 +265,6 @@ function useSpeedRows(props: ModelCoordinatePickerProps): ModelCoordinatePickerP
   };
 }
 
-export interface ModelCoordinateDisplay {
-  readonly shown: ModelCoordinateValue;
-  readonly words: { readonly model: string; readonly effort: string };
-  readonly provider: LaunchProviderGlyphId | null;
-  readonly badge: string | null;
-  readonly off: boolean;
-  /** 저장값의 제거된 공급자 이름. 폴백을 표시할 때도 메뉴 띠에 남는다. */
-  readonly removedProvider: string | null;
-  /** 트리거가 꺼진 저장값 자체를 말하고 있는지(취소선). 로스터가 비어 폴백 좌표를 보일 때는 아니다. */
-  readonly struck: boolean;
-  /** 트리거의 hover 글 — 낱말과 표식을 「 · 」로 잇는다. */
-  readonly title: string;
-}
-
-/**
- * 트리거가 말할 좌표와 표식. 값이 있으면 그 값(로스터 밖이면 「꺼짐」 — 다시 켜면 그대로 돌아온다), 없으면 기본 좌표.
- * 로스터가 비면 실행이 서는 최후 폴백 좌표를 「폴백」 표식과 함께 보인다(저장값은 메뉴의 꺼짐 띠에 남는다).
- */
-export function modelCoordinateDisplay(
-  roster: ModelRoster | null,
-  value: ModelCoordinateValue,
-  fallback: ModelCoordinateValue | undefined,
-  labels: Pick<ModelCoordinatePickerLabels, "auto" | "off" | "fallback" | "providerRemoved">,
-): ModelCoordinateDisplay {
-  const stored = value.model ? value : null;
-  const off = Boolean(stored?.model) && roster !== null && !findRosterRow(roster, stored!.model);
-  const removedProvider = removedLaunchProviderName(stored?.model, off);
-  let shown: ModelCoordinateValue = stored ?? { model: fallback?.model, effort: value.effort ?? fallback?.effort };
-  let badge: string | null = off ? (removedProvider ? labels.providerRemoved : labels.off) ?? null : null;
-  if (roster !== null && (!stored || roster.length === 0)) {
-    const resolved = resolveRosterCoordinate(roster, stored ? { effort: stored.effort } : {}, { model: fallback?.model, effort: value.effort ?? fallback?.effort });
-    shown = { model: resolved.model, ...(resolved.effort ? { effort: resolved.effort } : {}) };
-    if (resolved.reason === "roster_empty") badge = labels.fallback ?? null;
-  }
-  const struck = off && shown === stored;
-  // 제거된 공급자의 저장값은 그 강도로 다시 설 길이 없다 — 강도는 말하지 않고, 공급자 이름이 글리프 자리를 맡는다.
-  const named = struck && removedProvider !== null;
-  const plain = rosterCoordinateWords(roster, shown, labels.auto);
-  const words = named ? { model: plain.model, effort: "" } : plain;
-  return {
-    shown,
-    words,
-    provider: rosterProviderOf(roster, shown.model),
-    badge,
-    off,
-    removedProvider,
-    struck,
-    title: [named ? `${removedProvider} ${words.model}` : words.model, words.effort, badge].filter(Boolean).join(" · "),
-  };
-}
-
 function useDisplay(props: ModelCoordinatePickerProps): ModelCoordinateDisplay {
   return modelCoordinateDisplay(props.roster, props.value, props.fallback, props.labels);
 }
@@ -334,188 +282,117 @@ function TriggerText({ display, prefix }: { readonly display: ModelCoordinateDis
 }
 
 function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.ReactElement | null {
-  const { roster, value, onChange, labels, trigger, head, extras, extrasCaption, footer, reset, locked = false, disabled = false } = props;
-  const effortMode = props.effort ?? "track";
-  const startAtList = props.startAt === "list";
+  const {
+    roster,
+    value,
+    fallback,
+    onChange,
+    speed,
+    effort: effortMode = "track",
+    autoEffort = false,
+    guide = null,
+    reconfirm = false,
+    labels,
+    popover,
+    trigger,
+    head,
+    extras,
+    extrasCaption,
+    footer,
+    reset,
+    locked = false,
+    disabled = false,
+    menuWidth,
+    menuClassName,
+  } = props;
+  const ct = getCommodoreT(useCoordinateLocale());
   const display = useDisplay(props);
-  const groups = React.useMemo(() => {
-    const listed = roster ?? [];
-    if (!display.off || !value.model) return listed;
-    // 꺼진 저장값은 「꺼짐」 띠에 그대로 세운다 — 사라지면 첫 행이 골라진 것처럼 읽힌다.
-    return [...listed, { id: OFF_GROUP_ID, label: (display.removedProvider ? labels.providerRemoved : labels.off) ?? value.model, rows: [{ id: value.model, label: prettyModelId(value.model), launch: { model: value.model } }] }];
-  }, [roster, display.off, display.removedProvider, value.model, labels.off, labels.providerRemoved]);
-  const rows = React.useMemo(() => groups.flatMap((group) => group.rows), [groups]);
-  // 메뉴에서 방금 고른 값 — 저장이 돌아오기 전에도 2단계가 그 모델로 선다. 값이 돌아오거나 메뉴가 닫히면 거둔다.
-  const [picked, setPicked] = React.useState<{ readonly model: string; readonly effort?: string } | null>(null);
-  const extraActive = extras?.some((extra) => extra.active) ?? false;
-  const activeModel = picked?.model ?? (extraActive ? null : display.shown.model ?? null);
-  const currentEffort = picked ? picked.effort : display.shown.effort;
   const [open, setOpen] = React.useState(false);
-  // 확정은 한 번이다. 모델 행과 다른 강도 단 선택은 미리보기(staged)만 갱신하고, 이미 고른 강도 단을 다시 한 번 누르거나
-  // Enter를 치는 순간 그 좌표를 한 번 알리고 닫는다. 강도를 받지 않는 행·모델만 고르는 선택기는 행이 곧 확정이다.
-  // 미리보기를 바꾼 뒤 바깥을 누르거나 Tab으로 나가면 고른 좌표로 한 번 확정하고, Esc는 아무것도 저장하지 않는다.
-  // 그래서 한 번의 선택은 늘 저장(세션 전환) 한 번이다.
-  const staged = React.useRef<{ readonly model: string; readonly effort?: string } | null>(null);
-  const notify = (next: { readonly model: string; readonly effort?: string } | null) => {
-    if (!next || locked || (!props.reconfirm && next.model === value.model && (next.effort ?? "") === (value.effort ?? ""))) return;
-    onChange(next);
-  };
-  const closeMenu = (mode: "commit" | "cancel", refocus = false) => {
-    const last = staged.current;
-    staged.current = null;
-    setHoveredGroupId(null);
-    setOpen(false);
-    if (mode === "commit") notify(last);
-    if (refocus) triggerRef.current?.focus();
-  };
-  const settle = (next: { readonly model: string; readonly effort?: string }) => {
-    staged.current = null;
-    setHoveredGroupId(null);
-    notify(next);
-    setOpen(false);
-    triggerRef.current?.focus();
-  };
-  React.useEffect(() => { if (locked || disabled) { staged.current = null; setHoveredGroupId(null); setOpen(false); } }, [locked, disabled]);
-  React.useEffect(() => { setPicked(null); }, [value.model, value.effort, open]);
-  const [focused, setFocused] = React.useState(!startAtList);
-  const [hoveredGroupId, setHoveredGroupId] = React.useState<string | null>(null);
+  const [placement, setPlacement] = React.useState<CoordinatePopoverPlacement | null>(null);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const menuRef = React.useRef<HTMLDivElement | null>(null);
-  const subMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const groupItemRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
   const focusIntent = React.useRef<"first" | "last" | null>(null);
-  const subFocusIntent = React.useRef<boolean>(false);
   const layerId = usePopupLayerId();
-  const [pos, setPos] = React.useState<React.CSSProperties>({});
-  const [subPos, setSubPos] = React.useState<React.CSSProperties>({});
-  const menuWidth = props.menuWidth;
-  // 문서 리스너는 열릴 때 한 번 붙는다 — 그 뒤 렌더의 값(value·staged)으로 닫도록 최신 닫기 함수를 ref로 읽는다.
-  const closeMenuRef = React.useRef(closeMenu);
-  closeMenuRef.current = closeMenu;
-  const chosenRow: ObjectiveLaunchVariantRow | null = activeModel ? findRosterRow(groups, activeModel) : null;
-  const showTrack = effortMode === "track" && focused && chosenRow !== null && (chosenRow.chips?.length ?? 0) > 0;
-  const focusSubMenu = React.useCallback((groupId: string) => {
-    if (hoveredGroupId === groupId && subMenuRef.current) {
-      subFocusIntent.current = false;
-      const items = menuItems(subMenuRef.current);
-      (items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0])?.focus();
-      return;
+  const panelId = React.useId();
+  const titleId = React.useId();
+  const maxWidth = menuWidth ?? POPOVER_MAX_WIDTH;
+
+  const close = React.useCallback((refocus: boolean) => {
+    setOpen(false);
+    if (refocus) {
+      const target = triggerRef.current;
+      if (target) {
+        getOwnerWindow(target)?.focus?.();
+        target.focus({ preventScroll: true });
+      }
     }
-    subFocusIntent.current = true;
-    setHoveredGroupId(groupId);
-  }, [hoveredGroupId]);
+  }, []);
 
+  React.useEffect(() => {
+    if (locked || disabled) setOpen(false);
+  }, [locked, disabled]);
+
+  // 열려 있는 동안 창 크기·패널 폭·스크롤·행 펼침에 맞춰 팝오버를 화면 안으로 유지한다.
   React.useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !menuRef.current) return;
-    const area = getConsoleAreaRect();
-    const origin = getFixedOrigin(menuRef.current);
-    const rect = triggerRef.current.getBoundingClientRect();
-    const width = menuRef.current.getBoundingClientRect().width;
-    const left = Math.max(area.left + MENU_MARGIN, Math.min(rect.left, area.right - width - MENU_MARGIN)) - origin.x;
-    const below = rect.bottom + 6;
-    const height = menuRef.current?.offsetHeight ?? 320;
-    const top = (below + height > area.bottom - MENU_MARGIN ? Math.max(area.top + MENU_MARGIN, rect.top - height - 6) : below) - origin.y;
-    setPos({ left, top });
-  }, [open, groups.length, activeModel, focused, menuWidth, footer]);
+    if (!open) { setPlacement(null); return; }
+    const triggerEl = triggerRef.current;
+    if (!triggerEl) return;
+    setPlacement(placeCoordinatePopover(triggerEl, panelRef.current, maxWidth));
+    let frame = 0;
+    let last = "";
+    const track = () => {
+      const currentTrigger = triggerRef.current;
+      if (currentTrigger?.isConnected) {
+        const next = placeCoordinatePopover(currentTrigger, panelRef.current, maxWidth);
+        const key = `${Math.round(next.left)},${Math.round(next.top)},${Math.round(next.width)},${Math.round(next.maxHeight)}`;
+        if (key !== last) {
+          last = key;
+          setPlacement(next);
+        }
+      }
+      frame = window.requestAnimationFrame(track);
+    };
+    frame = window.requestAnimationFrame(track);
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, maxWidth]);
 
-  const hoveredGroup = React.useMemo(
-    () => (hoveredGroupId ? groups.find((group) => group.id === hoveredGroupId) ?? null : null),
-    [groups, hoveredGroupId],
-  );
-
+  // 열릴 때 선택된 행이 스크롤 밖에 있으면 시야 안으로 가져오고, 키보드 열기 의도가 있으면 초점을 옮긴다.
   React.useLayoutEffect(() => {
-    if (!open || showTrack || !hoveredGroup || !menuRef.current || !subMenuRef.current) return;
-    const area = getConsoleAreaRect();
-    const origin = getFixedOrigin(subMenuRef.current);
-    const menuRect = menuRef.current.getBoundingClientRect();
-    const rowEl = groupItemRefs.current.get(hoveredGroup.id);
-    const rowRect = rowEl ? rowEl.getBoundingClientRect() : menuRect;
-    const subRect = subMenuRef.current.getBoundingClientRect();
-    const width = subRect.width || 200;
-    const height = subMenuRef.current.offsetHeight || subRect.height || 180;
-    const gap = 4;
-    const rightLeft = menuRect.right + gap;
-    const winLeft = rightLeft + width <= area.right - MENU_MARGIN
-      ? rightLeft
-      : Math.max(area.left + MENU_MARGIN, menuRect.left - width - gap);
-    const idealTop = rowRect.top - 6;
-    const winTop = Math.max(area.top + MENU_MARGIN, Math.min(idealTop, area.bottom - height - MENU_MARGIN));
-    setSubPos({ left: winLeft - origin.x, top: winTop - origin.y });
-  }, [open, showTrack, hoveredGroup, pos]);
-
-  React.useLayoutEffect(() => {
-    if (!open || !subFocusIntent.current || !subMenuRef.current) return;
-    subFocusIntent.current = false;
-    const items = menuItems(subMenuRef.current);
-    (items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0])?.focus();
-  }, [open, hoveredGroup]);
-
-  React.useLayoutEffect(() => {
-    if (!open || !focusIntent.current || !menuRef.current) return;
-    const items = menuItems(menuRef.current);
-    const target = focusIntent.current === "last" ? items.at(-1) : items[0];
+    if (!open || !panelRef.current) return;
+    const activeRow = panelRef.current.querySelector<HTMLElement>('.commodore-composer-row-line.is-active, .commodore-composer-row.is-extra.is-active');
+    activeRow?.scrollIntoView?.({ block: "nearest" });
+    if (!focusIntent.current) return;
+    const radios = Array.from(panelRef.current.querySelectorAll<HTMLButtonElement>('[role="radio"]:not(:disabled)'));
+    const target = focusIntent.current === "last" ? radios.at(-1) : (radios.find((el) => el.getAttribute("aria-checked") === "true") ?? radios[0]);
     focusIntent.current = null;
-    target?.focus();
-  }, [open, focused, groups.length]);
+    target?.focus({ preventScroll: true });
+  }, [open]);
 
+  const anchorRefs = React.useMemo(() => [triggerRef] as const, []);
   usePopupDismiss({
     open,
     layerId,
-    surfaceRef: menuRef,
-    anchorRefs: [triggerRef, subMenuRef],
+    surfaceRef: panelRef,
+    anchorRefs,
     dismissOnOutsidePointer: true,
     dismissOnEscape: true,
     outsidePolicy: "topmost",
-    onDismiss: (reason) => closeMenuRef.current(reason === "escape" ? "cancel" : "commit", reason === "escape"),
+    onDismiss: (reason) => close(reason === "escape"),
   });
 
-  React.useEffect(() => {
-    if (!open) return;
-    const ownerDoc = getOwnerDocument(menuRef.current) ?? document;
-    const onKey = (event: KeyboardEvent) => {
-      if (!isDomNode(event.target)) return;
-      const inMain = menuRef.current?.contains(event.target) ?? false;
-      const inSub = subMenuRef.current?.contains(event.target) ?? false;
-      if (!inMain && !inSub) return;
-      // 캔버스가 window keydown에서 Space를 삼켜 button의 keyup 클릭이 사라진다 — 체크 항목만 여기서 한 번 누른다.
-      if (!event.repeat && (event.key === " " || event.code === "Space") && isDomElement(event.target)) {
-        const check = event.target.closest<HTMLButtonElement>("[role='menuitemcheckbox']");
-        if (check) { event.preventDefault(); event.stopPropagation(); check.click(); return; }
-      }
-      const container = inSub ? subMenuRef.current! : menuRef.current!;
-      const items = menuItems(container);
-      const index = items.indexOf(event.target as HTMLButtonElement);
-      if (index < 0) return;
-      if (inSub && event.key === "ArrowLeft") {
-        event.preventDefault();
-        event.stopPropagation();
-        const groupBtn = hoveredGroupId ? groupItemRefs.current.get(hoveredGroupId) : null;
-        setHoveredGroupId(null);
-        (groupBtn ?? menuItems(menuRef.current!)[0])?.focus();
-        return;
-      }
-      if (inMain && event.key === "ArrowRight") {
-        const groupId = (event.target as HTMLElement).dataset.groupId;
-        if (groupId) {
-          event.preventDefault();
-          event.stopPropagation();
-          focusSubMenu(groupId);
-          return;
-        }
-      }
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        items[(index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
-      } else if (event.key === "Home") { event.preventDefault(); items[0]?.focus(); }
-      else if (event.key === "End") { event.preventDefault(); items.at(-1)?.focus(); }
-      else if (event.key === "Tab" && (event.shiftKey ? index === 0 : index === items.length - 1)) {
-        // 메뉴 밖으로 나가는 Tab — 고른 모델을 확정해 닫고 트리거로 초점을 돌려 브라우저가 그다음으로 가게 한다.
-        closeMenuRef.current("commit", true);
-      }
-    };
-    ownerDoc.addEventListener("keydown", onKey);
-    return () => { ownerDoc.removeEventListener("keydown", onKey); };
-  }, [open, hoveredGroupId, focusSubMenu]);
+  const onPanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Tab") return;
+    const items = focusableIn(panelRef.current);
+    if (items.length === 0) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const active = getOwnerDocument(panelRef.current)?.activeElement ?? document.activeElement;
+    if (event.shiftKey) {
+      if (active === first) { event.preventDefault(); last.focus({ preventScroll: true }); }
+      return;
+    }
+    if (active === last) { event.preventDefault(); first.focus({ preventScroll: true }); }
+  };
 
   const variant = trigger?.variant ?? (trigger?.node ? "glyph" : "inline");
   const title = trigger?.title ?? (trigger?.text ? undefined : display.title);
@@ -526,21 +403,14 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
     return <span className={`${triggerClass} is-locked`} title={[title, labels.locked].filter(Boolean).join("\n") || undefined}>{text}</span>;
   }
 
-  const providerOfRow = (row: ObjectiveLaunchVariantRow) => {
-    const group = groups.find((candidate) => candidate.rows.includes(row));
-    return group && group.id !== OFF_GROUP_ID ? launchProviderFromGroupId(group.id) ?? launchProviderFromModelId(row.launch.model) : null;
+  const handlePick = (next: { readonly model?: string; readonly effort?: string; readonly speed?: ModelCoordinateSpeedValue }) => {
+    if (locked) return;
+    onChange(next);
+    if (effortMode === "none") close(true);
   };
-  const pickRow = (row: ObjectiveLaunchVariantRow) => {
-    const model = row.launch.model ?? row.id;
-    // 모델만 고르는 선택기·강도를 받지 않는 행은 행이 곧 확정이다.
-    if (effortMode === "none" || (row.chips?.length ?? 0) === 0) { settle({ model }); return; }
-    const chosenEffort = resolveRowEffort(row, currentEffort ?? null) ?? undefined;
-    const next = { model, ...(chosenEffort ? { effort: chosenEffort } : {}) };
-    setPicked(next);
-    staged.current = next;
-    setHoveredGroupId(null);
-    setFocused(true);
-  };
+
+  const closeLabel = ct("commodore.composerSettings.close");
+  const headerTitle = popover?.title ?? labels.menu;
 
   return (
     <>
@@ -549,23 +419,19 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
         type="button"
         className={triggerClass}
         disabled={disabled}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         aria-label={labels.menu}
         title={trigger?.node ? labels.menu : title}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           focusIntent.current = event.key === "ArrowUp" ? "last" : "first";
-          setHoveredGroupId(null);
-          setFocused(!startAtList);
           setOpen(true);
         }}
         onClick={(event) => {
-          // 열린 메뉴의 트리거를 다시 누르는 것은 바깥 누름과 같다 — 고른 모델이 있으면 한 번 확정하고 닫는다.
-          if (open) { closeMenu("commit"); return; }
-          setHoveredGroupId(null);
-          setFocused(!startAtList);
+          if (open) { close(false); return; }
           if (event.detail === 0) focusIntent.current = "first";
           setOpen(true);
         }}
@@ -574,145 +440,70 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
       </button>
       {/* 팝업 층 포털 — 확대 표면은 transform 조상이라 fixed가 그 안에 갇히고 overflow에 잘린다. */}
       <PopupPortal open={open} layerId={layerId} mode="modal">
-        <>
+        {open ? (
           <div
-            ref={menuRef}
-            className={["fc-coord-menu", showTrack ? "is-focused" : "", props.menuClassName ?? ""].filter(Boolean).join(" ")}
-            role="menu"
-            aria-label={labels.menu}
-            style={{ ...pos, minWidth: menuWidth }}
-            // 강도 트랙에서의 Tab은 목록 항목의 경계 Tab처럼 지금 미리보기 좌표로 한 번 확정하고 닫는다(Shift+Tab도 같다).
-            onKeyDown={(event) => {
-              if (event.key === "Tab" && isDomElement(event.target) && event.target.closest(".effort-track")) {
-                event.stopPropagation();
-                closeMenu("commit", true);
-              }
+            ref={panelRef}
+            id={panelId}
+            className={["commodore-settings-popover", "is-coord-popover", menuClassName ?? ""].filter(Boolean).join(" ")}
+            role="dialog"
+            aria-labelledby={titleId}
+            onKeyDown={onPanelKeyDown}
+            style={placement === null ? { visibility: "hidden" } : {
+              left: placement.left,
+              top: placement.top,
+              width: placement.width,
+              maxHeight: placement.maxHeight,
             }}
           >
-            {head ? <div className="fc-coord-menu-head" onMouseEnter={() => setHoveredGroupId(null)}>{head}</div> : null}
-            {showTrack && chosenRow ? (
-              <>
-                <button type="button" role="menuitem" className="fc-coord-menu-item fc-coord-menu-back" onClick={() => { setHoveredGroupId(null); setFocused(false); }} aria-label={labels.back}>
-                  <span className="fc-coord-menu-chev" aria-hidden="true"><Chevron back /></span>
-                  <ProviderMark provider={providerOfRow(chosenRow)} className="fc-coord-menu-provider" />
-                  <span className="fc-coord-menu-label fc-coord-menu-back-label">{chosenRow.label}</span>
-                  <span className="fc-coord-menu-effort-word">{chosenRow.chips?.find((chip) => chip.launch.effort === resolveRowEffort(chosenRow, currentEffort ?? null))?.label ?? labels.auto}</span>
-                </button>
-                {/* 게이트는 고정 개방 — 행이 내놓는 사다리 전체가 한 축에 펼쳐진다. */}
-                <div className="fc-coord-menu-track">
-                  <EffortTrack
-                    row={chosenRow}
-                    apexPinnedOpen
-                    value={resolveRowEffort(chosenRow, currentEffort ?? null)}
-                    // 다른 단을 누르거나 끄는 동안·방향키는 미리보기다. 이미 고른 단을 다시 누르거나 Enter를 치면 그 강도로 한 번 확정하고 닫는다.
-                    onChange={(next) => {
-                      const model = chosenRow.launch.model ?? chosenRow.id;
-                      const preview = { model, ...(next ? { effort: next } : {}) };
-                      setPicked(preview);
-                      staged.current = preview;
-                    }}
-                    onSettle={(next) => settle({ model: chosenRow.launch.model ?? chosenRow.id, ...(next ? { effort: next } : {}) })}
-                    autoLabel={labels.auto}
-                    autoValueText={labels.auto}
-                    ariaLabel={labels.effort}
-                  />
+            <div className="commodore-settings-popover-clip">
+              <div className="commodore-settings-popover-head">
+                <div className="commodore-settings-popover-title">
+                  <span className="commodore-settings-popover-title-in">
+                    <strong id={titleId} title={headerTitle}>{popover?.icon ?? null}{headerTitle}</strong>
+                    {popover?.scope ? <span className="commodore-settings-popover-scope">{popover.scope}</span> : null}
+                  </span>
                 </div>
-              </>
-            ) : (
-              <>
-                {extras?.length ? (
-                  <div className="fc-coord-menu-group" onMouseEnter={() => setHoveredGroupId(null)}>
-                    {extras?.map((extra) => (
-                      <button key={extra.id} type="button" role="menuitemradio" aria-checked={extra.active} disabled={extra.disabled} className={`fc-coord-menu-item fc-coord-menu-extra${extra.active ? " is-active" : ""}`} onClick={() => { staged.current = null; extra.onPick(); setOpen(false); }}>
-                        {extra.icon ?? null}
-                        <span className="fc-coord-menu-label">{extra.label}{extra.hint ? <span className="fc-coord-menu-hint">{extra.hint}</span> : null}</span>
-                        {extra.active ? <span className="fc-coord-menu-chev" aria-hidden="true"><Chevron /></span> : null}
-                      </button>
-                    ))}
-                    {extrasCaption ? <p className="fc-coord-menu-caption fc-coord-menu-note">{extrasCaption}</p> : null}
-                    <div className="fc-coord-menu-divider" role="separator" />
-                  </div>
-                ) : null}
-                {groups.length > 0 ? (
-                  <div className="fc-coord-menu-group">
-                    {groups.map((group) => {
-                      const provider = group.id === OFF_GROUP_ID ? null : launchProviderFromGroupId(group.id);
-                      const groupLabel = provider ? launchProviderCaption(provider) : group.label;
-                      const activeGroupRow = activeModel !== null
-                        ? group.rows.find((row) => canonicalModelId(row.launch.model ?? row.id) === canonicalModelId(activeModel)) ?? null
-                        : null;
-                      const hasActiveRow = activeGroupRow !== null;
-                      const isHovered = hoveredGroup?.id === group.id;
-                      return (
-                        <button
-                          key={group.id}
-                          ref={(node) => {
-                            if (node) groupItemRefs.current.set(group.id, node);
-                            else groupItemRefs.current.delete(group.id);
-                          }}
-                          type="button"
-                          role="menuitem"
-                          aria-haspopup="menu"
-                          aria-expanded={isHovered}
-                          data-group-id={group.id}
-                          className={`fc-coord-menu-item fc-coord-menu-provider-item${hasActiveRow ? " is-active" : ""}${isHovered ? " is-open" : ""}${group.id === OFF_GROUP_ID ? " is-off" : ""}`}
-                          onMouseEnter={() => setHoveredGroupId(group.id)}
-                          onPointerEnter={() => setHoveredGroupId(group.id)}
-                          onFocus={() => setHoveredGroupId(group.id)}
-                          onClick={() => focusSubMenu(group.id)}
-                        >
-                          {provider ? <ProviderMark provider={provider} className="fc-coord-menu-provider" /> : null}
-                          <span className="fc-coord-menu-label">{groupLabel}</span>
-                          {activeGroupRow ? <span className="fc-coord-menu-hint">{activeGroupRow.label}</span> : null}
-                          <span className="fc-coord-menu-chev" aria-hidden="true"><Chevron /></span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                {roster === null ? <div className="fc-coord-menu-empty">{labels.loading}</div> : null}
-                {roster !== null && roster.length === 0 && labels.empty ? <div className="fc-coord-menu-empty">{labels.empty}</div> : null}
-              </>
-            )}
-            {reset ? (
-              <div className="fc-coord-menu-group" onMouseEnter={() => setHoveredGroupId(null)}>
-                <div className="fc-coord-menu-divider" role="separator" />
-                <button type="button" role="menuitem" className="fc-coord-menu-item fc-coord-menu-reset" onClick={() => { staged.current = null; reset.onSelect(); setHoveredGroupId(null); setOpen(false); triggerRef.current?.focus(); }}>
-                  <span className="fc-coord-menu-label">{reset.label}{reset.description ? <span className="fc-coord-menu-hint">{reset.description}</span> : null}</span>
+                <button
+                  type="button"
+                  className="commodore-composer-panel-close"
+                  aria-label={closeLabel}
+                  title={closeLabel}
+                  onClick={() => close(true)}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" /></svg>
                 </button>
               </div>
-            ) : null}
-            {footer ? <div className="fc-coord-menu-footer" onMouseEnter={() => setHoveredGroupId(null)}>{footer}</div> : null}
-          </div>
-          {!showTrack && hoveredGroup ? (
-            <div
-              ref={subMenuRef}
-              className={["fc-coord-menu", "fc-coord-submenu", props.menuClassName ?? ""].filter(Boolean).join(" ")}
-              role="menu"
-              aria-label={hoveredGroup.id === OFF_GROUP_ID ? hoveredGroup.label : (launchProviderFromGroupId(hoveredGroup.id) ? launchProviderCaption(launchProviderFromGroupId(hoveredGroup.id)!) : hoveredGroup.label)}
-              style={subPos}
-            >
-              {hoveredGroup.id === OFF_GROUP_ID && display.removedProvider && labels.chooseAnotherModel ? (
-                <p className="fc-coord-menu-caption fc-coord-menu-note">{labels.chooseAnotherModel}</p>
-              ) : null}
-              <div className="fc-coord-menu-group">
-                {hoveredGroup.rows.map((row) => {
-                  const active = activeModel !== null && canonicalModelId(row.launch.model ?? row.id) === canonicalModelId(activeModel);
-                  return (
-                    <button key={row.id} type="button" role="menuitemradio" aria-checked={active} className={`fc-coord-menu-item${active ? " is-active" : ""}`} onClick={() => pickRow(row)}>
-                      {hoveredGroup.id === OFF_GROUP_ID && display.removedProvider ? <span className="fc-coord-provider-name">{display.removedProvider}</span> : null}
-                      <span className="fc-coord-menu-label">{row.label}</span>
-                      {active && effortMode === "track" ? <span className="fc-coord-menu-chev" aria-hidden="true"><Chevron /></span> : null}
-                    </button>
-                  );
-                })}
+              {head ? <div className="commodore-settings-popover-notice">{head}</div> : null}
+              <div className="commodore-composer-panel-body">
+                <ModelCoordinateList
+                  roster={roster}
+                  value={value}
+                  {...(fallback ? { fallback } : {})}
+                  labels={labels}
+                  ariaLabel={labels.menu}
+                  effort={effortMode}
+                  autoEffort={autoEffort}
+                  speed={speed !== undefined}
+                  reconfirm={reconfirm}
+                  guide={guide}
+                  {...(extras ? { extras } : {})}
+                  {...(extrasCaption ? { extrasCaption } : {})}
+                  {...(reset ? { reset: { ...reset, onSelect: () => { reset.onSelect(); close(true); } } } : {})}
+                  onPick={handlePick}
+                />
+                {footer ? <div className="commodore-settings-popover-footer">{footer}</div> : null}
               </div>
             </div>
-          ) : null}
-        </>
+          </div>
+        ) : null}
       </PopupPortal>
     </>
   );
+}
+
+function MobileCoordinateTriggerWithSpeed(props: ModelCoordinatePickerProps & { readonly Sheet: React.ComponentType<MobileCoordinateChoiceProps> }): React.ReactElement | null {
+  const inner = useSpeedRows(props);
+  return <MobileCoordinateTrigger {...inner} Sheet={props.Sheet} />;
 }
 
 /** 폰: 값 줄(「{모델} · {강도}」 + 표식)만 서고, 누르면 호스트의 좌표 시트가 선다. */
@@ -721,7 +512,7 @@ function MobileCoordinateTrigger(props: ModelCoordinatePickerProps & { readonly 
   const display = useDisplay(props);
   const rowLabel = React.useContext(MobileSettingsRowLabelContext);
   const [open, setOpen] = React.useState(false);
-  // 데스크톱 메뉴와 같은 확정 규칙 — 시트가 「확정」으로 알린 선택(강도 탭, 강도 없는 모델)은 한 번 알리고 시트는 스스로 닫힌다.
+  // 데스크톱과 같은 확정 규칙 — 시트가 「확정」으로 알린 선택(강도 탭, 강도 없는 모델)은 한 번 알리고 시트는 스스로 닫힌다.
   // 모델 탭은 강도 단계로 넘어가는 초안일 뿐이고, 그 상태로 시트를 닫으면(뒤로·바깥) 고른 모델로 한 번 확정한다.
   const draftRef = React.useRef<{ readonly model: string; readonly effort?: string } | null>(null);
   const [draft, setDraft] = React.useState<{ readonly model: string; readonly effort?: string } | null>(null);
@@ -757,7 +548,7 @@ function MobileCoordinateTrigger(props: ModelCoordinatePickerProps & { readonly 
           {...(labels.off ? { offLabel: labels.off } : {})}
           {...(labels.providerRemoved ? { providerRemovedLabel: labels.providerRemoved } : {})}
           {...(labels.chooseAnotherModel ? { chooseAnotherModelLabel: labels.chooseAnotherModel } : {})}
-          // 모델을 고른 초안이 있으면 선택 방식은 선택으로 서지 않는다 — 데스크톱 메뉴처럼 고른 모델과 그 강도 탭이 선다.
+          // 모델을 고른 초안이 있으면 선택 방식은 선택으로 서지 않는다 — 데스크톱 팝오버처럼 고른 모델과 그 강도 탭이 선다.
           {...(extras ? { extras: extras.map((extra) => ({ ...extra, active: draft ? false : extra.active, onPick: () => { keepDraft(null); extra.onPick(); } })) } : {})}
           {...(reset ? { reset: { ...reset, onSelect: () => { keepDraft(null); reset.onSelect(); } } } : {})}
           {...(props.rowNote ? { rowNote: props.rowNote } : {})}

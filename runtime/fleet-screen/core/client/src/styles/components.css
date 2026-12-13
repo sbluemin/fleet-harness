@@ -4969,7 +4969,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 
 /* 캔버스 메뉴의 모든 그룹 머리글이 이 한 규칙을 쓴다 — 공급자 밴드, 실행 종류 이름, 최하단 Etc가
    각자 머리글 문법을 가지면 같은 목록 안에서 머리글과 첫 항목 사이 간격이 그룹마다 달라진다.
-   대화 입력창의 모델 메뉴(.agent-chat-coord-pop-caption)와 설정의 모델 선택기(.fc-coord-menu-caption)도
+   대화 입력창의 모델 메뉴(.agent-chat-coord-pop-caption)도
    같은 머리글이라 크기·말투는 여기 한 곳이 정한다 — 공통 팝업의 구역 머리 문법(12px 보통 굵기 보조색 문장형,
    대문자·자간 없음)으로, 설정 모달의 묶음 제목과 같은 말투다. */
 .objective-launch-variant-caption {
@@ -9984,9 +9984,9 @@ button.fc-inline-ref:focus-visible {
   text-transform: uppercase;
 }
 
-/* ── 모델 좌표 선택기(ModelCoordinatePicker) ─────────────────────────────────────────────
-   Console의 모든 모델·강도 선택이 같은 트리거·같은 메뉴 문법을 쓴다. 원형은 Objectives 지휘관 메뉴(맵 우클릭과 같은 문법)다.
-   트리거 변형: inline(글자 한 줄) · field(설정 행의 값 자리 — 아래 「행 값」) · glyph(아이콘 하나). */
+/* ── 모델 좌표 선택기 트리거(ModelCoordinatePicker) ───────────────────────────────────────
+   Console의 모델·강도 선택 트리거 변형: inline(글자 한 줄) · field(설정 행의 값 자리 — 아래 「행 값」) · glyph(아이콘 하나).
+   데스크톱 팝오버와 목록은 사령관/지휘관 선택기(.commodore-settings-popover · .commodore-composer-coord)를 공유한다. */
 .fc-coord-trigger { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 6px; margin-left: -6px; border: 1px solid transparent; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); font-family: var(--font-ui); font-size: var(--t-xs); letter-spacing: 0.04em; cursor: pointer; }
 .fc-coord-trigger:hover, .fc-coord-trigger[aria-expanded="true"] { color: var(--text-primary); background: color-mix(in oklch, var(--brass) 10%, transparent); }
 .fc-coord-trigger:focus-visible { box-shadow: var(--focus-face); }
@@ -10034,69 +10034,11 @@ button.fc-inline-ref:focus-visible {
 .fc-coord-trigger-effort { color: var(--brass-ink); text-transform: uppercase; }
 /* 꺼짐·폴백은 상태다 — 신호 토큰(warn)이 말한다. */
 .fc-coord-trigger-badge { padding: 0 5px; border: 1px solid color-mix(in oklch, var(--warn) 40%, transparent); border-radius: var(--radius-pill); color: var(--warn-ink); font-size: var(--t-2xs); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
-/* body 포털 메뉴 — 설정 모달(z 90)·시트 스크림 같은 전면 덮개 안에서도 열리므로 오버레이 층에 선다. */
-/* 껍데기(면·테두리·라운드·그림자·행 상태)는 공통 팝업 표면이고, 행은 목록형 32px다. 그 안의 내용 배치는 호출부가 소유한다. */
-.fc-coord-menu {
-  position: fixed;
-  width: var(--popover-width);
-  min-width: var(--popover-min-width);
-  z-index: var(--z-overlay);
-  padding: var(--popover-pad);
-  --focus-face: inset 0 0 0 100vmax var(--wash-hover);
-  border: 0;
-  border-radius: var(--popover-radius);
-  background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow);
-  display: flex; flex-direction: column;
-  gap: var(--popover-list-gap);
-  max-height: min(520px, calc(100vh - 24px)); overflow-y: auto; scrollbar-width: none;
-  max-width: calc(100 * var(--console-vw) - 24px);
-}
-.fc-coord-menu::-webkit-scrollbar { display: none; }
-.fc-coord-menu-head { display: grid; gap: 2px; margin: 0 0 5px; padding: 8px 12px; border-bottom: 1px solid var(--popover-divider); font-size: var(--t-sm); line-height: 1.45; color: var(--text-secondary); }
-.fc-coord-menu-head b { color: var(--text-primary); font-weight: var(--weight-medium); }
-.fc-coord-menu-group { display: flex; flex-direction: column; gap: var(--popover-list-gap); }
-/* 공유 머리글(.objective-launch-variant-caption)과 같은 문장형 크기·굵기·색(12px 보통 굵기 보조색, 대문자·자간 없음) —
-   그 클래스 없이 이것만 다는 플러그인 머리글도 같은 말투로 선다. */
-.fc-coord-menu-caption { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) 12px 6px; font-family: var(--font-ui); font-size: var(--t-sm); font-weight: var(--weight-regular); color: var(--text-secondary); }
-.fc-coord-menu-caption.is-off { color: var(--warn-ink); }
-.fc-coord-menu-caption.fc-coord-menu-note { padding: 2px 12px 4px 14px; font-family: inherit; color: var(--text-tertiary); }
-.fc-coord-menu-item { display: flex; align-items: center; gap: var(--popover-row-gap); width: 100%; min-height: var(--popover-row); padding: 0 var(--popover-row-inline); border: 0; border-radius: var(--popover-row-radius); background: transparent; color: var(--text-primary); font-family: var(--font-ui); font-size: var(--popover-font-size);
-  line-height: var(--popover-line-height);
-  letter-spacing: 0; text-align: left; cursor: pointer; transition: background var(--duration-fast); font-weight: var(--weight-regular); }
-.fc-coord-menu-item:hover { background: var(--wash-hover); }
-.fc-coord-menu-item:focus-visible { box-shadow: none; background: var(--wash-hover); }
-.fc-coord-menu-item.is-active { background: var(--wash-selected); }
-.fc-coord-menu-item:disabled { cursor: default; opacity: var(--control-disabled-opacity, 0.45); }
-.fc-coord-menu-item:disabled:hover { background: transparent; }
-.fc-coord-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fc-coord-menu-item .fc-coord-menu-label { padding-left: 4px; }
-.fc-coord-menu-hint { font-size: var(--t-sm); color: var(--text-tertiary); font-family: var(--font-ui); }
-.fc-coord-menu-extra .fc-coord-menu-label, .fc-coord-menu-reset .fc-coord-menu-label { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
-.fc-coord-menu-extra, .fc-coord-menu-reset { padding-block: 6px; }
-.fc-coord-menu-provider-item { gap: 8px; }
-.fc-coord-menu-provider-item .fc-coord-menu-hint { margin-left: auto; font-size: var(--t-xs); white-space: nowrap; }
-.fc-coord-menu-provider-item .fc-coord-menu-chev { margin-left: 2px; }
-.fc-coord-menu-provider-item.is-open { background: var(--wash-hover); }
-.fc-coord-menu-provider-item.is-off { color: var(--warn-ink); }
-.fc-coord-menu-footer { display: flex; flex-direction: column; gap: var(--popover-list-gap); }
-.fc-coord-submenu { z-index: calc(var(--z-overlay) + 1); }
-.fc-coord-menu-chev { display: inline-grid; place-items: center; width: 12px; height: 12px; color: var(--text-secondary); margin-left: auto; }
-.fc-coord-menu-chev svg { width: 10px; height: 10px; }
-.fc-coord-menu-back { color: var(--text-primary); position: relative; justify-content: center; padding-left: 30px; padding-right: 30px; gap: 8px; }
-.fc-coord-menu-back .fc-coord-menu-chev { position: absolute; left: var(--space-2); top: 50%; transform: translateY(-50%); }
-.fc-coord-menu-back .fc-coord-menu-label { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fc-coord-menu-provider { margin-left: 2px; }
-.fc-coord-menu-track { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px var(--space-2) 10px; }
-.fc-coord-menu-track .effort-track-value { display: none; }
-.fc-coord-menu-effort-word { flex: none; font-family: var(--font-ui); font-size: var(--t-sm); color: var(--text-secondary); }
-.fc-coord-menu-divider { height: var(--popover-divider-width); flex: none; margin: var(--popover-divider-space); background: var(--popover-divider); }
-.fc-coord-menu-empty { padding: 8px 12px; font-family: var(--font-ui); font-size: var(--t-sm); color: var(--text-tertiary); }
-.fc-coord-menu-provider.is-claude, .fc-coord-trigger-provider.is-claude { --launch-provider-tone: var(--provider-claude); }
-.fc-coord-menu-provider.is-codex, .fc-coord-trigger-provider.is-codex { --launch-provider-tone: var(--provider-codex); }
-.fc-coord-menu-provider.is-gemini, .fc-coord-trigger-provider.is-gemini { --launch-provider-tone: var(--provider-gemini); }
-.fc-coord-menu-provider.is-antigravity, .fc-coord-trigger-provider.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
-.fc-coord-menu-provider.is-anthropic, .fc-coord-trigger-provider.is-anthropic { --launch-provider-tone: var(--provider-anthropic); }
+.fc-coord-trigger-provider.is-claude { --launch-provider-tone: var(--provider-claude); }
+.fc-coord-trigger-provider.is-codex { --launch-provider-tone: var(--provider-codex); }
+.fc-coord-trigger-provider.is-gemini { --launch-provider-tone: var(--provider-gemini); }
+.fc-coord-trigger-provider.is-antigravity { --launch-provider-tone: var(--provider-antigravity); }
+.fc-coord-trigger-provider.is-anthropic { --launch-provider-tone: var(--provider-anthropic); }
 /* 빈 로스터의 폴백 띠 머리 — 새 세션·캔버스·채팅 좌표가 공급자 띠 대신 그린다. 폴백은 상태라 warn이 말하고, 길 안내는 brass 잉크다.
    공급자 캡션(대문자·자간)을 물려받지 않는 문장이다 — 호출부는 캡션 클래스를 섞지 않는다. */
 .roster-fallback-note { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--space-2); margin: 0; padding: 6px var(--space-2) 4px; font-family: var(--font-ui); font-size: var(--t-xs); line-height: 1.45; letter-spacing: 0; text-transform: none; color: var(--text-tertiary); white-space: normal; }

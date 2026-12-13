@@ -197,8 +197,7 @@ export interface UseWorldShortcutsOptions {
 const EXTERNAL_CONSOLE_SURFACE_SELECTOR = [
   '[aria-modal="true"]:not([hidden])',
   ".approval-surface:not([hidden])",
-  ".fc-coord-menu:not([hidden])",
-  ".fc-coord-submenu:not([hidden])",
+  ".commodore-settings-popover:not([hidden]):not([inert])",
   ".fc-model-picker__popup:not([hidden])",
   ".fc-select__popup:not([hidden])",
   ".quota-popover:not([hidden])",
