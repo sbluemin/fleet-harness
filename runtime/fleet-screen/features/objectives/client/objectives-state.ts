@@ -692,6 +692,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       if (state.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) cachedBoardIds.add(commodoreId);
     }
     const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
+    const cachedArchivedEntries = [...bucket.archivedById.entries()];
     // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
     void (installedCommodore?.waitForListRefresh?.() ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
@@ -721,6 +722,12 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
         if (bucket.finishedStartedReconnectGen.get(commodoreId) === reconnectGen) continue;
         if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
         else loadFinishedObjectives(commodoreId, activeStore);
+      }
+      // 단건 조회해 둔 보관 목표도 단절 중 영구 삭제·복원 여부를 다시 맞춘다.
+      for (const [objectiveId, cached] of cachedArchivedEntries) {
+        if (liveIds && !liveIds.has(cached.commodoreId)) continue;
+        if (bucket.removedOwners.has(cached.commodoreId) || bucket.prunedOwners.has(cached.commodoreId) || !bucket.archivedById.has(objectiveId)) continue;
+        void loadObjective(objectiveId, activeStore).catch(() => undefined);
       }
     });
   });
@@ -1092,7 +1099,11 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
   const task = post<{ objective: Objective }>(api, "/objective/get", { objectiveId }).then(({ objective }) => {
     if (capturedGeneration !== bucket.generation || resolveStore() !== originatingStore) return objective;
     if (bucket.removedOwners.has(objective.commodoreId)) throw new Error("unknown_objective");
-    if (objective.archived) {
+    if (objective.removed) {
+      if (forgetArchivedObjectiveInBucket(bucket, objective.id)) {
+        bucket.finishedRevision += 1; noteFinished();
+      }
+    } else if (objective.archived) {
       bucket.archivedById.set(objective.id, objective);
       if (objective.done && bucket.finishedByOwner.has(objective.commodoreId)) {
         const previous = bucket.finishedByOwner.get(objective.commodoreId)!;
@@ -1101,6 +1112,18 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
       bucket.finishedRevision += 1; noteFinished();
     } else upsertObjectiveLocally(objective, undefined, originatingStore);
     return objective;
+  }).catch((error: unknown) => {
+    if (
+      capturedGeneration === bucket.generation
+      && resolveStore() === originatingStore
+      && error instanceof Error
+      && (error.message === "unknown_objective" || error.message === "objective_removed")
+    ) {
+      if (forgetArchivedObjectiveInBucket(bucket, objectiveId)) {
+        bucket.finishedRevision += 1; noteFinished();
+      }
+    }
+    throw error;
   }).finally(() => {
     if (capturedGeneration === bucket.generation && bucket.objectiveRequests.get(objectiveId) === task) {
       bucket.objectiveRequests.delete(objectiveId);
