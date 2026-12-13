@@ -1205,8 +1205,10 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     await engine.close();
   });
 
-  it("reports a field change only to the requester after an actual return, not on timeout or stop", async () => {
+  it("reports a field change only to the requester after an actual return, distinguishes unknown from omitted ref, and tracks unlabeled targets", async () => {
     let stallComparison = false;
+    let resolvedLabel: string | null = "처리 등급";
+    let comparisonResult: "changed" | "unchanged" | "unknown" = "changed";
     const desktop = createV3StubDesktop((method, params) => {
       if (method === "Accessibility.getFullAXTree") return { nodes: [
         { nodeId: "1", role: { value: "RootWebArea" }, childIds: ["2"] },
@@ -1216,9 +1218,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       if (method === "DOM.resolveNode" && params.executionContextId === 7 && params.backendNodeId === 42) return { object: { objectId: "field" } };
       if (method === "Runtime.callFunctionOn" && params.objectId === "field") return { result: { objectId: "comparison" } };
       if (method === "Runtime.callFunctionOn" && params.objectId === "comparison") {
-        if (!String(params.functionDeclaration).includes("compare")) return { result: { value: "처리 등급" } };
+        if (!String(params.functionDeclaration).includes("compare")) return { result: { value: resolvedLabel } };
         if (stallComparison) return new Promise(() => {});
-        return { result: { value: "changed" } };
+        return { result: { value: comparisonResult } };
       }
     });
     const service = new BrowserService({
@@ -1233,7 +1235,8 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       const page = await service.readPage(OBJECTIVE, { tabId: tab.id });
       const ref = page.text.match(/ref_\w+/)![0];
       const handoff = createBrowserToolSpecs({ service, screenshots: {} as never }).find(s => s.id === "handoff")!;
-      const request = () => handoff.execute({ action: "request", reason: "선택해 주세요", ref, timeout_ms: 0 }, { ...caller, signal, sessionLabel: OBJECTIVE } as never);
+      const request = (extra: Record<string, unknown> = { ref }) =>
+        handoff.execute({ action: "request", reason: "선택해 주세요", timeout_ms: 0, ...extra }, { ...caller, signal, sessionLabel: OBJECTIVE } as never);
       const timedOut = parseJson(await request() as { content: { type: string; text: string }[] });
       expect(timedOut).toMatchObject({ returned: false, outcome: null });
       expect(timedOut).not.toHaveProperty("targetChange");
@@ -1243,6 +1246,31 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(await wait("other")).not.toHaveProperty("targetChange");
       expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "changed" });
       expect(await wait()).not.toHaveProperty("targetChange");
+
+      // C3/B4: duplicate or missing label (label: null) still tracks change without prefixing an ambiguous label.
+      resolvedLabel = null;
+      comparisonResult = "unchanged";
+      await request();
+      expect(service.state(OBJECTIVE).spaces.find(s => s.id === caller.spaceId)?.attention?.reason).toBe("선택해 주세요");
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "unchanged" });
+
+      // C3: ref passed with kind: "login" or stale ref reports targetChange: "unknown" without reading values.
+      resolvedLabel = "처리 등급";
+      await request({ ref, kind: "login" });
+      expect(service.state(OBJECTIVE).spaces.find(s => s.id === caller.spaceId)?.attention?.reason).toBe("선택해 주세요");
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "unknown" });
+
+      await request({ ref: "ref_missing" });
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      expect(await wait()).toMatchObject({ returned: true, outcome: "completed", targetChange: "unknown" });
+
+      // Omitting ref keeps targetChange omitted.
+      await request({});
+      service.setControl(OBJECTIVE, caller.spaceId, "return", undefined, "completed");
+      expect(await wait()).not.toHaveProperty("targetChange");
+
       await request();
       service.setControl(OBJECTIVE, caller.spaceId, "stop");
       expect(await wait()).not.toHaveProperty("targetChange");

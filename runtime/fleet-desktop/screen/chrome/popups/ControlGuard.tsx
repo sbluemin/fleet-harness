@@ -403,6 +403,20 @@ export function ControlGuard({
                   {titleText}
                 </strong>
               )}
+              {handoff.isDifferentTab && handoff.requestedTabId && (
+                <button
+                  className="fc-guard-button is-view-tab"
+                  type="button"
+                  onClick={() => {
+                    void actions.selectTab({
+                      surface: state.surface,
+                      tabId: handoff.requestedTabId!,
+                    });
+                  }}
+                >
+                  {t("control.viewRequestedTab")}
+                </button>
+              )}
               <button
                 className="fc-guard-button is-return-primary"
                 type="button"
@@ -460,20 +474,6 @@ export function ControlGuard({
                     {handoff.requestedTabLabel && ` · ${t("control.detailTarget")}: ${handoff.requestedTabLabel}`}
                   </p>
                   <div className="fc-guard-actions">
-                    {handoff.isDifferentTab && handoff.requestedTabId && (
-                      <button
-                        className="fc-guard-button is-view-tab"
-                        type="button"
-                        onClick={() => {
-                          void actions.selectTab({
-                            surface: state.surface,
-                            tabId: handoff.requestedTabId!,
-                          });
-                        }}
-                      >
-                        {t("control.viewRequestedTab")}
-                      </button>
-                    )}
                     {attention?.expiresAt !== undefined && (
                       <button
                         className="fc-guard-button is-extend"
@@ -528,6 +528,20 @@ export function ControlGuard({
                     </span>
                   )}
                 </span>
+                {handoff.isDifferentTab && handoff.requestedTabId && (
+                  <button
+                    className="fc-guard-button is-view-tab"
+                    type="button"
+                    onClick={() => {
+                      void actions.selectTab({
+                        surface: state.surface,
+                        tabId: handoff.requestedTabId!,
+                      });
+                    }}
+                  >
+                    {t("control.viewRequestedTab")}
+                  </button>
+                )}
                 <button
                   className="fc-guard-button is-return-incomplete"
                   type="button"

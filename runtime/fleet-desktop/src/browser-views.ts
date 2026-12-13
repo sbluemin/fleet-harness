@@ -1081,6 +1081,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
     }
     if (presented) wake(entry);
+    const wasPresented = entry.presented === true;
     const presentationChanged = parentChanged || entry.presented !== presented;
     const inputLocked = presented && deps.surface.inputLocked();
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
@@ -1089,7 +1090,13 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     if (presentationChanged) {
       entry.presented = presented;
       if (presented) host.present(entry.view);
-      else host.park(entry.view);
+      else {
+        // B1: macOS 등에서 탭 전환 시 내려가는 뷰의 열린 네이티브 <select> 팝업 메뉴가 새 탭 위에
+        // 남지 않도록 주차 직전 한 번 숨겨 AppKit/Chromium 팝업을 닫고, 슬립 전이면 렌더링 유지용 가시성을 복원한다.
+        if (wasPresented && !entry.sleeping) entry.view.setVisible(false);
+        host.park(entry.view);
+        if (wasPresented && !entry.sleeping) entry.view.setVisible(true);
+      }
     }
     if (!presented && (presentationChanged || viewIsAgentTab(entry.spec) || (!entry.sleeping && entry.idleTimer === null))) {
       reconcileRendering(entry);

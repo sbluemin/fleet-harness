@@ -257,10 +257,15 @@ describe("desktop native browser views across a Console restart", () => {
     expect(created).toHaveLength(2);
     expect(created[1]?.closed).toBe(false);
     // 표면이 사라지면(창을 접거나 닫음) 뷰는 닫히지 않고 메인 창 뒤에 주차된다.
+    // B1: presented true -> false 전환 시 주차 직전 setVisible(false)로 열린 네이티브 select 팝업을 닫고 가시성을 복원한다.
+    const visibilityEvents: string[] = [];
+    native.setVisible = vi.fn((shown: boolean) => { visibilityEvents.push(`visible:${String(shown)}`); });
+    mainHost.park.mockImplementationOnce(() => { visibilityEvents.push("park"); });
     target = null;
     views.places();
     expect(childHost.remove).toHaveBeenLastCalledWith(native);
     expect(mainHost.park).toHaveBeenLastCalledWith(native);
+    expect(visibilityEvents).toEqual(["visible:false", "park", "visible:true"]);
     expect(created[1]?.closed).toBe(false);
     views.stop();
     expect(created[1]?.closed).toBe(true);
