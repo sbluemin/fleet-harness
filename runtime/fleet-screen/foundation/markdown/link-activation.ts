@@ -1,11 +1,17 @@
 export interface MarkdownLinkTarget {
   readonly kind: string;
   readonly data: Record<string, string>;
+  /** 채팅 인라인 링크 툴팁에 표시할 목적지 문구(생략 시 href 또는 링크 텍스트). */
+  readonly destination?: string;
 }
 
 export type MarkdownLinkActivation = (kind: string, data: Record<string, string>, event: MouseEvent | KeyboardEvent) => void;
 
-export function bindMarkdownLinkActivation(container: HTMLElement, activate: MarkdownLinkActivation): () => void {
+export function bindMarkdownLinkActivation(
+  container: HTMLElement,
+  activate: MarkdownLinkActivation,
+  filter?: (kind: string) => boolean,
+): () => void {
   const handle = (event: MouseEvent | KeyboardEvent) => {
     if (event.defaultPrevented) return;
     if (event.type === "keydown" && (event as KeyboardEvent).key !== "Enter") return;
@@ -13,6 +19,8 @@ export function bindMarkdownLinkActivation(container: HTMLElement, activate: Mar
     const element = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
     const link = element?.closest<HTMLAnchorElement>("a[data-md-link-kind]");
     if (!link || !container.contains(link)) return;
+    const kind = link.dataset.mdLinkKind ?? "";
+    if (filter && !filter(kind)) return;
     event.preventDefault();
     if (event.type === "keydown" && (event as KeyboardEvent).repeat) return;
     const data: Record<string, string> = Object.create(null);
@@ -31,7 +39,7 @@ export function bindMarkdownLinkActivation(container: HTMLElement, activate: Mar
         data[name.charAt(0).toLowerCase() + name.slice(1)] = value;
       }
     }
-    activate(link.dataset.mdLinkKind ?? "", data, event);
+    activate(kind, data, event);
   };
   container.addEventListener("click", handle);
   container.addEventListener("keydown", handle);
