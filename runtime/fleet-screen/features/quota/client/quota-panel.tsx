@@ -131,15 +131,9 @@ export const UNREPORTED_PROVIDER: ProviderDto = { status: "error" };
 /** 호스트가 직접 읽는 공급자(Antigravity)의 첫 조회 전 상태(구버전 서버에서 필드가 빠진 경우도 동일). */
 export const UNQUERIED_HOST_PROVIDER: ProviderDto = { status: "not_connected" };
 
-/**
- * 한도 창을 화면에 그릴 수 있는 상태인가.
- * 호스트가 직접 읽는 공급자(Antigravity)는 이후 자동·수동 조회가 실패해도(`error`·`signed_out` 등)
- * 마지막 성공 `windows`가 남아 있으면 그대로 표시한다.
- */
-export function hasReadableWindows(id: ProviderId, provider: ProviderDto | undefined): boolean {
-  if (provider === undefined) return false;
-  if (provider.status === "ok" || provider.status === "stale") return true;
-  return isHostQuotaProvider(id) && (provider.windows?.length ?? 0) > 0;
+/** 한도 창을 화면에 그릴 수 있는 상태인가. 실패 후 캐시 유지도 공통 `stale`로 받는다. */
+export function hasReadableWindows(provider: ProviderDto | undefined): boolean {
+  return provider !== undefined && (provider.status === "ok" || provider.status === "stale");
 }
 
 /** 호스트가 직접 읽는 공급자가 아직 한 번도 조회되지 않은 상태인가(Console이 막 떠 첫 자동 조회 전 등). */
@@ -148,12 +142,6 @@ export function isUnqueriedHostProvider(id: ProviderId, provider: ProviderDto | 
   if (provider === undefined) return true;
   if (provider.fetchedAt !== undefined || (provider.windows?.length ?? 0) > 0) return false;
   return provider.status === "not_connected" || provider.status === "ok";
-}
-
-/** 마지막 성공 시각 이후 경과 시간만 로컬 시계로 표기한다(절대 시각을 쓰지 않는다). */
-export function formatUpdatedAgo(fetchedAt: number, now: number, t: T): string {
-  const minutes = Math.max(0, Math.floor((now - fetchedAt) / 60_000));
-  return minutes < 1 ? t("quota.updated.now") : t("quota.antigravity.updatedAgo", { t: elapsed(fetchedAt, now) });
 }
 
 export function needsConsoleLogin(id: ProviderId, status: ProviderStatus | undefined): id is LoginProvider {
@@ -712,23 +700,26 @@ function CliSignOut({ provider, identified, logout, t, buttonClassName = "fc-con
   </>;
 }
 
+function previewDurationMs(window: QuotaWindow): number {
+  if (window.period?.durationMs !== undefined) return window.period.durationMs;
+  if (window.id === "session") return 5 * 3_600_000;
+  if (window.id === "weekly") return 7 * DAY_MS;
+  return Number.POSITIVE_INFINITY;
+}
+
 /** 모델 › 공급자 행에서 보여 줄 최대 2개의 실제 사용량 창. 동의 전이나 미측정 창은 비워 둔다. */
-function previewWindowsFor(provider: CliAuthProvider, quota: ProviderDto | undefined, usageAllowed: boolean): readonly QuotaWindow[] {
-  if (!quota) return [];
-  if (provider === "claude") {
-    if (!usageAllowed || (quota.status !== "ok" && quota.status !== "stale")) return [];
-    const measured = (quota.windows ?? []).filter(isMeasuredWindow);
-    const primary = (["session", "weekly"] as const)
-      .map((id) => measured.find((w) => w.id === id && !w.scope))
-      .filter((w): w is MeasuredQuotaWindow => w !== undefined);
-    if (primary.length > 0) return primary;
-    const pools = measured.filter((w) => w.isAggregate !== true);
-    return (pools.length > 0 ? pools : measured).slice(0, 2);
-  }
-  if (!hasReadableWindows("antigravity", quota)) return [];
-  const measured = (quota.windows ?? []).filter(isMeasuredWindow);
+function previewWindowsFor(quota: ProviderDto | undefined, usageAllowed: boolean): readonly QuotaWindow[] {
+  if (!usageAllowed || !hasReadableWindows(quota)) return [];
+  const measured = (quota?.windows ?? []).filter(isMeasuredWindow);
   const pools = measured.filter((w) => w.isAggregate !== true);
-  return (pools.length > 0 ? pools : measured).slice(0, 2);
+  const candidates = pools.length > 0 ? pools : measured;
+  const primary = (["session", "weekly"] as const)
+    .map((id) => candidates.find((w) => w.id === id && !w.scope))
+    .filter((w): w is MeasuredQuotaWindow => w !== undefined);
+  if (primary.length > 0) return primary;
+  return [...candidates]
+    .sort((a, b) => previewDurationMs(a) - previewDurationMs(b))
+    .slice(0, 2);
 }
 
 /** 사용량 조회 여부와 CLI 인증은 다르다. 원격에서는 기존 Claude 로그인과 사용량 동의만 허용한다. */
@@ -775,11 +766,10 @@ export function CliAuthControls({ provider, api, status, quota, layout = "inline
   ) : null;
   if (layout === "models" && !restricted && api && login.phase === "idle" && auth && !auth.busy && auth.status === "signed_in") {
     const usageAllowed = provider === "claude" ? usage === true : true;
-    const previewWindows = previewWindowsFor(provider, quota, usageAllowed);
-    const planVisible = quota?.plan && (provider === "claude"
-      ? usageAllowed && (quota.status === "ok" || quota.status === "stale")
-      : hasReadableWindows("antigravity", quota) || quota.status === "ok" || quota.status === "stale");
-    const detail = planVisible ? displayPlanName(provider, quota.plan!) : "";
+    const previewWindows = previewWindowsFor(quota, usageAllowed);
+    const detail = quota?.plan && usageAllowed && hasReadableWindows(quota)
+      ? displayPlanName(provider, quota.plan)
+      : "";
     return <>
       {consentControl && <span className="ai-gateway-login-control">{consentControl}</span>}
       <div className="ai-gateway-codex-accounts quota-cli-accounts" data-cli={provider} aria-busy={working}>
@@ -869,7 +859,7 @@ function ProviderCard({
   const name = id === "claude" ? "Claude" : providerName(id, mobile);
   const cli = id === "claude" || id === "antigravity";
   const hostRead = isHostQuotaProvider(id);
-  const readable = hasReadableWindows(id, provider);
+  const readable = hasReadableWindows(provider);
   const unqueried = isUnqueriedHostProvider(id, provider);
   // 지출 카드의 예산 폼은 머리줄 단추와 본문이 같은 상태를 본다 — 이 카드가 편집 상태를 소유한다.
   const spendProvider: SpendProvider | undefined =
@@ -905,9 +895,7 @@ function ProviderCard({
         <div className="quota-signed-out">{t("quota.antigravity.unqueried")}</div>
       ) : null}
       {(provider.status === "signed_out" || (provider.status === "not_connected" && isSpendProvider(id))) && signedOutMessageKey(id) !== undefined ? (
-        readable
-          ? <StatusStrip kind="error">{t(signedOutMessageKey(id)!)}</StatusStrip>
-          : <div className="quota-signed-out">{t(signedOutMessageKey(id)!)}</div>
+        <div className="quota-signed-out">{t(signedOutMessageKey(id)!)}</div>
       ) : null}
       {onOpenProviderModels && isSpendProvider(id) && (provider.status === "signed_out" || provider.status === "not_connected") && (
         <button type="button" className="quota-button" onClick={onOpenProviderModels}>{t("quota.login.action")}</button>
@@ -921,9 +909,6 @@ function ProviderCard({
         const match = provider.message?.match(/^Certificate verification failed \(([A-Za-z0-9_]+)\)$/);
         if (match?.[1] !== undefined) {
           return <StatusStrip kind="error">{t("quota.error.tls", { provider: name, code: match[1] })}</StatusStrip>;
-        }
-        if (hostRead && readable && provider.fetchedAt !== undefined) {
-          return <StatusStrip kind="error">{t("quota.antigravity.errorCached", { provider: name, t: elapsed(provider.fetchedAt, now) })}</StatusStrip>;
         }
         return <div className="quota-error">{t("quota.error", { provider: name })}</div>;
       })() : null}
@@ -1248,7 +1233,7 @@ export function QuotaPanel({ api, locale, labelId, mobile = false, spotlightProv
 
   const renderReadings = ({ quota }: { quota: ProviderDto }) => <>
     {quota.status === "stale" && <StatusStrip kind="stale">{t("quota.stale", { provider: "Codex", t: elapsed(quota.fetchedAt, now) })}</StatusStrip>}
-    {hasReadableWindows("codex", quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
+    {hasReadableWindows(quota) && <QuotaReadings provider={quota} now={now} locale={locale} t={t} />}
   </>;
   const renderProvider = (id: ProviderId) => id === "codex" && accounts?.rows.length ? (
     <section key={id} className={`quota-provider${activeSpotlight === id ? " quota-provider--spotlight" : ""}`} data-provider={id}>

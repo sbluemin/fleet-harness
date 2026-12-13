@@ -121,9 +121,9 @@ describe("readAntigravityUsage (mock CLI)", () => {
       { name: "Pro", window: "weekly", remaining_fraction: null },
     ]), "", 0, 7);
     expect(partial).toEqual({ kind: "result", dto: { status: "ok", fetchedAt: 7, windows: [
-      { id: "session", usedPercent: 25, scope: "pool:g", label: "G - 5 hour" },
+      { id: "session", usedPercent: 25, scope: "pool:g", label: "G - 5 hour", period: { durationMs: 5 * 3_600_000, durationBasis: "upstream" } },
       { id: "weekly", scope: "pool:g", label: "G - Weekly", resetsAt: Date.parse("2026-12-04T05:00:00Z") },
-      { id: "weekly", scope: "model:unknown", label: "G - Pro" },
+      { id: "weekly", scope: "model:unknown", label: "G - Pro", period: { durationMs: 7 * 24 * 3_600_000, durationBasis: "catalog" } },
     ] } });
     // Single non-generic groups retain pool scopes, exact model buckets take priority over group scope,
     // and tiny positive remaining fractions never round up to 100% (exhausted).
@@ -135,8 +135,8 @@ describe("readAntigravityUsage (mock CLI)", () => {
       ] }] } },
     }), "", 0, 9);
     expect(singleGroup).toEqual({ kind: "result", dto: { status: "ok", fetchedAt: 9, windows: [
-      { id: "weekly", usedPercent: 99.6, scope: "pool:claude-and-gpt-models", label: "Claude and GPT models - Weekly" },
-      { id: "session", usedPercent: 99.999999, scope: "model:claude-sonnet-5-5", label: "Claude and GPT models - Sonnet 5.5" },
+      { id: "weekly", usedPercent: 99.6, scope: "pool:claude-and-gpt-models", label: "Claude and GPT models - Weekly", period: { durationMs: 7 * 24 * 3_600_000, durationBasis: "upstream" } },
+      { id: "session", usedPercent: 99.999999, scope: "model:claude-sonnet-5-5", label: "Claude and GPT models - Sonnet 5.5", period: { durationMs: 5 * 3_600_000, durationBasis: "upstream" } },
       { id: "model", usedPercent: 100, scope: "model:claude-opus-5-5", label: "Claude and GPT models - Claude-Opus-5.5" },
     ] } });
     const geminiModels = parseAntigravityUsageOutput(JSON.stringify({
@@ -146,8 +146,8 @@ describe("readAntigravityUsage (mock CLI)", () => {
       ] } },
     }), "", 0, 10);
     expect(geminiModels).toEqual({ kind: "result", dto: { status: "ok", fetchedAt: 10, windows: [
-      { id: "session", usedPercent: 40, scope: "pool:gemini", label: "Gemini models - 5 hour" },
-      { id: "weekly", usedPercent: 80, scope: "pool:gemini-4", label: "Gemini 4 - Weekly" },
+      { id: "session", usedPercent: 40, scope: "pool:gemini", label: "Gemini models - 5 hour", period: { durationMs: 5 * 3_600_000, durationBasis: "upstream" } },
+      { id: "weekly", usedPercent: 80, scope: "pool:gemini-4", label: "Gemini 4 - Weekly", period: { durationMs: 7 * 24 * 3_600_000, durationBasis: "upstream" } },
     ] } });
     for (const remaining_fraction of [1.2, -0.1, "0.5", true]) {
       const bad = parseAntigravityUsageOutput(wrap([{ name: "a", remaining_fraction: 0.5 }, { name: "b", remaining_fraction }]));
@@ -158,6 +158,99 @@ describe("readAntigravityUsage (mock CLI)", () => {
     const eight = Array.from({ length: 8 }, (_, i) => ({ name: `m${i}`, remaining_fraction: 0.5 }));
     const ok = parseAntigravityUsageOutput(wrap(eight));
     expect(ok.kind === "result" && ok.dto.windows).toHaveLength(8);
+  });
+
+  it("derives verified fixed-window periods, strips redundant Limit Remaining labels, and omits period for uncertain or contradictory clocks", () => {
+    const fetchedAt = Date.parse("2026-12-13T14:52:00Z");
+    const weeklyReset = Date.parse("2026-12-20T02:16:00Z");
+    const fiveHourReset = Date.parse("2026-12-13T17:26:00Z");
+    const HOUR_MS = 3_600_000;
+    const WEEK_MS = 7 * 24 * HOUR_MS;
+
+    const realShape = parseAntigravityUsageOutput(JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.65, reset_time: "2026-12-20T02:16:00Z" },
+                { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.53, reset_time: "2026-12-13T17:26:00Z" },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.99, reset_time: "2026-12-13T17:26:00Z" },
+              ],
+            },
+          ],
+        },
+      },
+    }), "", 0, fetchedAt);
+
+    expect(realShape).toEqual({
+      kind: "result",
+      dto: {
+        status: "ok",
+        fetchedAt,
+        windows: [
+          {
+            id: "weekly",
+            usedPercent: 35,
+            scope: "pool:gemini",
+            label: "Gemini Models - Weekly",
+            resetsAt: weeklyReset,
+            period: { durationMs: WEEK_MS, durationBasis: "catalog", startsAt: weeklyReset - WEEK_MS, startsAtBasis: "derived" },
+          },
+          {
+            id: "session",
+            usedPercent: 47,
+            scope: "pool:gemini",
+            label: "Gemini Models - Five Hour",
+            resetsAt: fiveHourReset,
+            period: { durationMs: 5 * HOUR_MS, durationBasis: "upstream", startsAt: fiveHourReset - 5 * HOUR_MS, startsAtBasis: "derived" },
+          },
+          {
+            id: "session",
+            usedPercent: 1,
+            scope: "pool:claude-and-gpt-models",
+            label: "Claude and GPT models - Five Hour",
+            resetsAt: fiveHourReset,
+            period: { durationMs: 5 * HOUR_MS, durationBasis: "upstream", startsAt: fiveHourReset - 5 * HOUR_MS, startsAtBasis: "derived" },
+          },
+        ],
+      },
+    });
+
+    // Ambiguous/unrecognized windows, already-lapsed resets, resets beyond durationMs, and missing durations never fabricate `period`.
+    const guarded = parseAntigravityUsageOutput(JSON.stringify({
+      command: {
+        name: "usage",
+        data: {
+          groups: [{
+            name: "Alpha Beta Gamma Delta",
+            buckets: [
+              { name: "Five Hour", window: "rolling", remaining_fraction: 0.5, reset_time: "2026-12-13T17:26:00Z" },
+              { name: "Monthly", window: "monthly", remaining_fraction: 0.5, reset_time: "2026-12-20T02:16:00Z" },
+              { name: "Session", remaining_fraction: 0.5, reset_time: "2026-12-13T17:26:00Z" },
+              { name: "5h lapsed", window: "5h", remaining_fraction: 0.5, reset_time: "2026-12-13T14:52:00Z" },
+              { name: "5h oversized", window: "5h", remaining_fraction: 0.5, reset_time: "2026-12-14T14:52:00Z" },
+              { name: "Epsilon Zeta Eta Theta Iota", remaining_fraction: 0.5 },
+            ],
+          }],
+        },
+      },
+    }), "", 0, fetchedAt);
+
+    expect(guarded.kind).toBe("result");
+    if (guarded.kind === "result") {
+      expect(guarded.dto.windows?.map((w) => w.period)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+      // Over-40-char custom label trims cleanly at a word boundary rather than chopping mid-word.
+      expect(guarded.dto.windows?.[5]?.label).toBe("Alpha Beta Gamma Delta - Epsilon Zeta");
+    }
   });
 
   it("does not wake a stopped WSL distro for a UNC AGY_BIN", async () => {

@@ -12,7 +12,7 @@
 
 import { findCauseCode } from "../transport/upstream-sse.js";
 import type { CredentialResolverDeps } from "../transport/credentials.js";
-import type { ProviderDto, QuotaScope, QuotaWindowPeriod, WindowDurationBasis } from "./types.js";
+import type { ProviderDto, QuotaScope, QuotaWindowPeriod, WindowDurationBasis, WindowStartBasis } from "./types.js";
 
 const MODEL_SCOPE_PREFIX = "model:";
 const POOL_SCOPE_PREFIX = "pool:";
@@ -91,6 +91,35 @@ export function windowPeriod(
     durationMs: rounded,
     durationBasis,
     ...(startsAt !== undefined ? { startsAt, startsAtBasis: "derived" as const } : {}),
+  };
+}
+
+export function sanitizeWindowPeriod(value: unknown): QuotaWindowPeriod | undefined {
+  const raw = object(value);
+  if (!raw) return undefined;
+  const durationMs = raw.durationMs;
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs <= 0 || durationMs > MAX_WINDOW_DURATION_MS) {
+    return undefined;
+  }
+  const durationBasis: WindowDurationBasis | undefined = raw.durationBasis === "upstream" || raw.durationBasis === "catalog"
+    ? raw.durationBasis
+    : undefined;
+  if (durationBasis === undefined) return undefined;
+  let startsAt: number | undefined;
+  if (raw.startsAt !== undefined) {
+    if (typeof raw.startsAt !== "number" || !Number.isSafeInteger(raw.startsAt) || raw.startsAt < 0) return undefined;
+    startsAt = raw.startsAt;
+  }
+  let startsAtBasis: WindowStartBasis | undefined;
+  if (raw.startsAtBasis !== undefined) {
+    if (raw.startsAtBasis !== "upstream" && raw.startsAtBasis !== "derived") return undefined;
+    if (startsAt !== undefined) startsAtBasis = raw.startsAtBasis;
+  }
+  return {
+    durationMs,
+    durationBasis,
+    ...(startsAt !== undefined ? { startsAt } : {}),
+    ...(startsAtBasis !== undefined ? { startsAtBasis } : {}),
   };
 }
 

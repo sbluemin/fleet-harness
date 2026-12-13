@@ -1,6 +1,6 @@
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 
-import type { ProviderDto, ProviderStatus, QuotaSummaryDto } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
+import type { ProviderDto, ProviderStatus, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { MODEL_ROSTER_CHANGED_CHANNEL } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { CLI_AUTH_CHANGED_CHANNEL, type CliAuthProvider } from "@fleet-console/protocol/features/ai-gateway/shared/oauth";
@@ -21,7 +21,6 @@ const POLL_MS = 60_000;
 
 export interface AntigravityRefreshState {
   readonly inFlight: boolean;
-  readonly transportError: boolean;
 }
 
 export interface QuotaSummarySnapshot {
@@ -42,7 +41,7 @@ const VALID_PROVIDER_STATUSES: ReadonlySet<string> = new Set<ProviderStatus>([
   "error",
 ]);
 
-const IDLE_ANTIGRAVITY: AntigravityRefreshState = { inFlight: false, transportError: false };
+const IDLE_ANTIGRAVITY: AntigravityRefreshState = { inFlight: false };
 
 let snapshot: QuotaSummarySnapshot = { data: null, checkedAt: 0 };
 let antigravityState: AntigravityRefreshState = IDLE_ANTIGRAVITY;
@@ -94,30 +93,41 @@ function isValidProviderDto(value: unknown): value is ProviderDto {
   return typeof status === "string" && VALID_PROVIDER_STATUSES.has(status);
 }
 
+function liveCachedWindows(previous: ProviderDto | undefined, now: number): readonly QuotaWindow[] | null {
+  if (previous?.windows === undefined || previous.windows.length === 0) return null;
+  const remaining = previous.windows.filter((window) => window.resetsAt === undefined || window.resetsAt > now);
+  return remaining.length > 0 ? remaining : null;
+}
+
 /**
- * 수동 새로고침이 실패해도(오류 DTO 또는 HTTP/네트워크 실패) 직전에 성공해 둔
- * `windows`·`fetchedAt` 등 캐시 표시 값을 보존한다.
+ * 수동 새로고침이 실패해도(전송 실패 또는 창 없는 오류 DTO) 직전 캐시의 아직 만료되지 않은
+ * 창을 `status: "stale"`로 보존한다. 모든 창이 만료됐거나 인증/구독 종결 상태이면 캐시를 버린다.
  */
 export function mergeAntigravityDto(
   previous: ProviderDto | undefined,
   incoming: ProviderDto | undefined,
+  now = Date.now(),
 ): ProviderDto {
-  if (incoming?.status === "signed_out" || incoming?.status === "not_connected") return incoming;
-  const hasPreviousCache = previous !== undefined && (previous.windows !== undefined || previous.fetchedAt !== undefined);
-  if (incoming === undefined) {
-    return hasPreviousCache ? { ...previous, status: "error" } : { status: "error" };
-  }
   if (
-    incoming.status !== "ok"
-    && incoming.windows === undefined
-    && incoming.fetchedAt === undefined
-    && hasPreviousCache
+    incoming?.status === "signed_out"
+    || incoming?.status === "not_connected"
+    || incoming?.status === "expired"
+    || incoming?.status === "no_subscription"
   ) {
-    return {
-      ...previous,
-      status: incoming.status,
-      ...(incoming.message !== undefined ? { message: incoming.message } : {}),
-    };
+    return incoming;
+  }
+  const message = incoming?.message;
+  if (incoming === undefined || (incoming.status === "error" && incoming.windows === undefined && incoming.fetchedAt === undefined)) {
+    const remaining = liveCachedWindows(previous, now);
+    if (remaining !== null && previous !== undefined) {
+      return {
+        ...previous,
+        windows: remaining,
+        status: "stale",
+        ...(message !== undefined ? { message } : {}),
+      };
+    }
+    return { status: "error", ...(message !== undefined ? { message } : {}) };
   }
   return incoming;
 }
@@ -287,7 +297,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
   if (originStore !== null && !isServerBootAuthorized(originStore)) return;
   const capturedGeneration = switchGeneration;
   const revision = invalidatedAt;
-  emitAntigravity({ inFlight: true, transportError: false });
+  emitAntigravity({ inFlight: true });
   try {
     const response = await capability.fetch("quota/antigravity/refresh", {
       method: "POST",
@@ -304,7 +314,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     summarySeq += 1;
     antigravityLatest = { seq: summarySeq, dto: nextDto };
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, nextDto) : snapshot.data;
-    antigravityState = { inFlight: false, transportError: false };
+    antigravityState = IDLE_ANTIGRAVITY;
     emit({ ...snapshot, data: nextData });
   } catch {
     if (capturedGeneration !== switchGeneration || revision !== invalidatedAt || originStore !== getActiveServer()) return;
@@ -313,7 +323,7 @@ export async function refreshAntigravityQuota(explicitApi?: ClientApiCapability)
     summarySeq += 1;
     antigravityLatest = { seq: summarySeq, dto: fallbackDto };
     const nextData = snapshot.data !== null ? withAntigravityDto(snapshot.data, fallbackDto) : snapshot.data;
-    antigravityState = { inFlight: false, transportError: true };
+    antigravityState = IDLE_ANTIGRAVITY;
     emit({ ...snapshot, data: nextData });
   }
 }

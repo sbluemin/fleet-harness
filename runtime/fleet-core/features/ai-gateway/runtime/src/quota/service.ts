@@ -3,7 +3,7 @@ import type { AuthService } from "../auth/types.js";
 import { fetchClaudeUsage } from "../upstream/anthropic/quota.js";
 import { createCodexOAuth, type CodexOAuth } from "../oauth/codex/login.js";
 import { defaultCredentialDeps, type CredentialResolverDeps } from "../transport/credentials.js";
-import { deriveQuotaWindowRisk } from "./pressure.js";
+import { attachProviderQuotaRisk } from "./pressure.js";
 import type { CodexAccountsDto, CodexAccountView } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { codexQuotaKey, isLastGoodKey, QUOTA_LAST_GOOD_PROVIDERS, type CodexQuotaKey, type QuotaLastGoodProviderId, type QuotaLastGoodStore } from "./last-good.js";
 import type { ProviderDto, ProviderResult, ProviderSuccess, QuotaSummaryDto } from "./types.js";
@@ -127,6 +127,18 @@ function isProviderSuccess(value: ProviderResult): value is ProviderSuccess {
   return value.status === "ok"
     && Array.isArray(value.windows)
     && typeof value.fetchedAt === "number";
+}
+
+/** 리셋이 지난 창과 만료가 지난 크레딧을 뺀다. 창이 있었는데 하나도 남지 않으면 null. */
+export function withoutLapsedWindows(value: ProviderDto, at: number): ProviderDto | null {
+  const windows = value.windows ?? [];
+  const current = windows.filter((window) => window.resetsAt === undefined || window.resetsAt > at);
+  if (windows.length > 0 && current.length === 0) return null;
+  // 크레딧도 창과 같다. 가장 이른 만료가 지나면 남은 개수를 알 수 없으므로 뺀다.
+  const creditsLapsed = value.credits?.nextExpiresAt !== undefined && value.credits.nextExpiresAt <= at;
+  if (current.length === windows.length && !creditsLapsed) return value;
+  const { credits, ...rest } = value;
+  return { ...rest, windows: current, ...(credits && !creditsLapsed ? { credits } : {}) };
 }
 
 export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
@@ -255,7 +267,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     const pending = inFlight.get(id);
     if (pin && pending) return pending.task;
     const cached = cache.get(id);
-    if (!force && cached && cached.expiresAt > now() && (!pin || withoutLapsed(cached.value, now()) !== null)) {
+    if (!force && cached && cached.expiresAt > now() && (!pin || withoutLapsedWindows(cached.value, now()) !== null)) {
       const value = presentable(cached.value);
       if (value.status !== "error" || cached.value.status === "error") return value;
       cache.delete(id);
@@ -367,7 +379,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     const method = result.method ?? previous?.method;
     // 잔액은 사용량 응답 안에 같이 오므로 이번 값이 우선이고, 없을 때만 이전 값을 잇는다.
     const creditBalance = result.creditBalance ?? previous?.creditBalance;
-    const kept = previous === undefined ? null : withoutLapsed({
+    const kept = previous === undefined ? null : withoutLapsedWindows({
       ...previous,
       status: "ok",
       fetchedAt: at,
@@ -413,41 +425,13 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
   /** stale 값을 지금 시각에 맞춰 다듬는다. 리셋이 지나 남은 창이 없으면 `failure`를 돌려준다. */
   function presentable(value: ProviderDto, at = now(), failure?: ProviderDto): ProviderDto {
     if (value.status !== "stale") return value;
-    return withoutLapsed(value, at)
+    return withoutLapsedWindows(value, at)
       ?? failure
       ?? { status: "error", ...(value.message ? { message: value.message } : {}) };
   }
 
-  /** 리셋이 지난 창과 만료가 지난 크레딧을 뺀다. 창이 있었는데 하나도 남지 않으면 null. */
-  function withoutLapsed(value: ProviderDto, at: number): ProviderDto | null {
-    const windows = value.windows ?? [];
-    const current = windows.filter((window) => window.resetsAt === undefined || window.resetsAt > at);
-    if (windows.length > 0 && current.length === 0) return null;
-    // 크레딧도 창과 같다. 가장 이른 만료가 지나면 남은 개수를 알 수 없으므로 뺀다.
-    const creditsLapsed = value.credits?.nextExpiresAt !== undefined && value.credits.nextExpiresAt <= at;
-    if (current.length === windows.length && !creditsLapsed) return value;
-    const { credits, ...rest } = value;
-    return { ...rest, windows: current, ...(credits && !creditsLapsed ? { credits } : {}) };
-  }
-
-  /**
-   * Risk is derived against `fetchedAt` rather than the current clock: a
-   * summary can be served from cache for minutes, and re-timing the reading on
-   * every read would let pace decay while nothing was actually spent.
-   */
   function withRisk(provider: ProviderDto): ProviderDto {
-    if (!provider.windows || provider.windows.length === 0) return provider;
-    const at = typeof provider.fetchedAt === "number" && Number.isFinite(provider.fetchedAt)
-      ? provider.fetchedAt
-      : now();
-    return {
-      ...provider,
-      // 사용률을 모르는 창(`usedPercent` 없음)에는 판정을 만들지 않는다.
-      windows: provider.windows.map((window) => {
-        const usedPercent = window.usedPercent;
-        return usedPercent === undefined ? window : { ...window, risk: deriveQuotaWindowRisk({ ...window, usedPercent }, at) };
-      }),
-    };
+    return attachProviderQuotaRisk(provider, now());
   }
 
   async function loadCodex(force: boolean): Promise<ProviderDto | undefined> {
@@ -473,7 +457,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
     const rows = accounts.rows.map(({ id, primary, shortTag, email, workspace }) => {
       const key = accountKeys.get(id)!;
       const cached = cache.get(key);
-      const current = cached && withoutLapsed(cached.value, at);
+      const current = cached && withoutLapsedWindows(cached.value, at);
       const refreshing = !cached || !current || cached.expiresAt <= at || inFlight.has(key);
       if (refreshing) expired = true;
       return {
@@ -519,7 +503,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         if (!value || (typeof value.fetchedAt === "number" && now() - value.fetchedAt > STALE_TTL_MS)) {
           return { status: "error", message: "Quota has not been refreshed." };
         }
-        return withRisk(id.startsWith("codex:") ? withoutLapsed(value, now()) ?? { status: "error" } : value);
+        return withRisk(id.startsWith("codex:") ? withoutLapsedWindows(value, now()) ?? { status: "error" } : value);
       };
       const key = deps.listCodexAccounts ? selectedKey() : "codex";
       return { providers: {
@@ -538,7 +522,7 @@ export function createQuotaService(deps: QuotaServiceDeps): QuotaService {
         const waitsOnUpstream = cached.value.status !== "not_connected";
         if (cached.expiresAt <= at && waitsOnUpstream) expired = true;
         // stale은 조회 경로와 같은 판정(남은 창이 없으면 오류)을, 성공값은 창이 모두 지나면 기다림을 고른다.
-        const value = cached.value.status === "stale" ? presentable(cached.value, at) : withoutLapsed(cached.value, at);
+        const value = cached.value.status === "stale" ? presentable(cached.value, at) : withoutLapsedWindows(cached.value, at);
         return value === null ? null : withRisk(value);
       };
       const claude = read("claude");

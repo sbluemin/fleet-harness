@@ -19,6 +19,7 @@
 
 import {
   QUOTA_PACE_ELEVATED,
+  type ProviderDto,
   type QuotaCadence,
   type QuotaWindowPressure,
   type QuotaWindowRisk,
@@ -83,9 +84,9 @@ export function deriveQuotaWindowRisk(window: QuotaWindowRiskInput, at: number):
   const startsAt = window.period?.startsAt
     ?? (window.resetsAt !== undefined && window.resetsAt > durationMs ? window.resetsAt - durationMs : undefined);
   const resetBoundary = window.resetsAt ?? (startsAt !== undefined ? startsAt + durationMs : undefined);
-  // A reading taken past the boundary belongs to a cycle that already closed;
+  // A reading taken at or past the boundary belongs to a cycle that already closed;
   // its percent says nothing about the cycle now running.
-  const stale = resetBoundary !== undefined && at > resetBoundary;
+  const stale = resetBoundary !== undefined && at >= resetBoundary;
   let elapsedFraction: number | undefined;
   let paceRatio: number | undefined;
   let projectedExhaustionAt: number | undefined;
@@ -113,5 +114,25 @@ export function deriveQuotaWindowRisk(window: QuotaWindowRiskInput, at: number):
     ...(projectedExhaustionAt !== undefined ? { projectedExhaustionAt } : {}),
     recoveryHalfLifeMs: Math.round(durationMs / 2),
     pressure: windowPressure(window.usedPercent, paceRatio),
+  };
+}
+
+/**
+ * Risk is derived against `fetchedAt` rather than the current clock: a
+ * summary can be served from cache for minutes, and re-timing the reading on
+ * every read would let pace decay while nothing was actually spent.
+ */
+export function attachProviderQuotaRisk(provider: ProviderDto, fallbackNow = Date.now()): ProviderDto {
+  if (!provider.windows || provider.windows.length === 0) return provider;
+  const at = typeof provider.fetchedAt === "number" && Number.isFinite(provider.fetchedAt)
+    ? provider.fetchedAt
+    : fallbackNow;
+  return {
+    ...provider,
+    // 사용률을 모르는 창(`usedPercent` 없음)에는 판정을 만들지 않는다.
+    windows: provider.windows.map((window) => {
+      const usedPercent = window.usedPercent;
+      return usedPercent === undefined ? window : { ...window, risk: deriveQuotaWindowRisk({ ...window, usedPercent }, at) };
+    }),
   };
 }

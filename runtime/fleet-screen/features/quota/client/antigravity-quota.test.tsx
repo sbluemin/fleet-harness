@@ -13,7 +13,7 @@ import { quotaSettingsSection } from "./mobile-settings.js";
 import { CodexAccounts } from "./codex-accounts.js";
 import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
-import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
+import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, mergeAntigravityDto, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
 import { ringPresentationOf, toolbarReadings } from "./toolbar-summary.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -203,7 +203,7 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     await flushMicrotasks();
     expect(calls.filter((c) => c.path === "quota/antigravity/refresh")).toHaveLength(1);
 
-    // 4. Subsequent refresh failure (HTTP 500 / transport error) does not block other providers and preserves cached 25% window + error strip
+    // 4. Subsequent refresh failure (HTTP 500 / transport error) does not block other providers and preserves cached 25% window as stale
     claudeUsed = 44;
     nextAgyResponse = async () => jsonResponse({ error: "boom" }, false, 500);
     act(() => { globalRefresh.click(); });
@@ -212,18 +212,106 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     expect(mounted.host.querySelector<HTMLElement>('[data-provider="claude"]')?.textContent).toContain("44%");
     expect(agySection().textContent).toContain("25%");
     expect(agySection().textContent).toContain("5m ago");
-    expect(agySection().querySelector(".quota-strip--error")).not.toBeNull();
+    expect(agySection().querySelector(".quota-strip--stale")).not.toBeNull();
+    expect(agySection().querySelector(".quota-strip--error")).toBeNull();
 
-    // Toolbar readings still surface the cached Antigravity window even in error state
-    const readings = toolbarReadings(getQuotaSummarySnapshot().data, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT);
-    const agyReading = readings.find((r) => r.id === "antigravity");
-    expect(agyReading?.lines.map((line) => line.usedPercent)).toEqual([25]);
+    // Toolbar readings still surface the cached Antigravity window in stale state
+    const staleData = getQuotaSummarySnapshot().data;
+    const readings = toolbarReadings(staleData, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT);
+    const agyReading = readings.find((r) => r.id === "antigravity")!;
+    expect(agyReading.lines.map((line) => line.usedPercent)).toEqual([25]);
+    expect(ringPresentationOf(agyReading, staleData)).toMatchObject({ stale: true, disconnected: false });
+
+    // mergeAntigravityDto drops lapsed windows on fallback and clears cache on terminal auth/subscription statuses
+    const cachedWithReset: ProviderDto = {
+      status: "ok",
+      fetchedAt: t0,
+      windows: [
+        { id: "session", usedPercent: 40, resetsAt: t0 + 1_000 },
+        { id: "weekly", usedPercent: 20, resetsAt: t0 + 10_000 },
+      ],
+    };
+    expect(mergeAntigravityDto(cachedWithReset, undefined, t0 + 2_000)).toMatchObject({
+      status: "stale",
+      windows: [{ id: "weekly", usedPercent: 20, resetsAt: t0 + 10_000 }],
+    });
+    expect(mergeAntigravityDto(cachedWithReset, undefined, t0 + 20_000)).toEqual({ status: "error" });
+    expect(mergeAntigravityDto(cachedWithReset, { status: "expired" }, t0 + 500)).toEqual({ status: "expired" });
+    expect(mergeAntigravityDto(cachedWithReset, { status: "no_subscription" }, t0 + 500)).toEqual({ status: "no_subscription" });
 
     // 모든 창의 사용률을 모르면 도구모음 링은 수치 없는 빈 링이다.
     const unknownOnly = baseSummary({ status: "ok", windows: [{ id: "weekly", label: "Weekly" }], fetchedAt: t0 });
     const unknownReading = toolbarReadings(unknownOnly, PROVIDER_ORDER_DEFAULT, PROVIDER_ORDER_DEFAULT).find((r) => r.id === "antigravity")!;
     expect(unknownReading.lines).toEqual([]);
     expect(ringPresentationOf(unknownReading, unknownOnly)).toMatchObject({ percent: null, disconnected: false, pillLines: [] });
+  });
+
+  it("renders shared risk severity, elapsed tick, projection hatch, and forecast for Antigravity while omitting them on uncertain windows", async () => {
+    const t0 = Date.now();
+    const agy: ProviderDto = {
+      status: "ok",
+      fetchedAt: t0,
+      windows: [
+        {
+          id: "weekly",
+          scope: "pool:gemini-models",
+          label: "Gemini Models - Weekly",
+          usedPercent: 35,
+          resetsAt: t0 + 6 * 86_400_000,
+          period: { durationMs: 7 * 86_400_000, durationBasis: "catalog" },
+          risk: {
+            cadence: "weekly",
+            elapsedFraction: 0.14,
+            paceRatio: 2.5,
+            projectedExhaustionAt: t0 + 2 * 86_400_000 + 10 * 3_600_000,
+            pressure: "critical",
+          },
+        },
+        {
+          id: "session",
+          scope: "pool:gemini-models",
+          label: "Gemini Models - Five Hour",
+          usedPercent: 47,
+          resetsAt: t0 + 2 * 3_600_000,
+          risk: { pressure: "ok" },
+        },
+        {
+          id: "weekly",
+          scope: "pool:gemini-models",
+          label: "Unknown Usage",
+          resetsAt: t0 + 5 * 86_400_000,
+        },
+      ],
+    };
+    const api: ClientApiCapability = {
+      fetch: vi.fn(async () => jsonResponse(baseSummary(agy))),
+      subscribe: vi.fn(() => () => {}),
+      resync: vi.fn(),
+    };
+    const mounted = mount(createElement(QuotaPanel, { api, locale: "en", labelId: "q-risk" }));
+    root = mounted.root;
+    await flushMicrotasks();
+
+    const meters = [...mounted.host.querySelectorAll<HTMLElement>('[data-provider="antigravity"] .quota-meter')];
+    expect(meters).toHaveLength(3);
+
+    // Risk-bearing weekly window shows critical severity, elapsed tick, projection hatch, and forecast note.
+    expect(meters[0]!.classList.contains("quota-meter--critical")).toBe(true);
+    expect(meters[0]!.querySelector(".quota-meter__elapsed")).not.toBeNull();
+    expect(meters[0]!.querySelector(".quota-meter__projection")).not.toBeNull();
+    expect(meters[0]!.querySelector(".quota-meter__forecast")?.textContent).toContain("Out in 2d 10h");
+
+    // Window without period/projection draws neither elapsed tick, projection hatch, nor forecast.
+    expect(meters[1]!.classList.contains("quota-meter--normal")).toBe(true);
+    expect(meters[1]!.querySelector(".quota-meter__elapsed")).toBeNull();
+    expect(meters[1]!.querySelector(".quota-meter__projection")).toBeNull();
+    expect(meters[1]!.querySelector(".quota-meter__forecast")).toBeNull();
+
+    // Unmeasured window draws no progressbar, elapsed tick, projection, or forecast.
+    expect(meters[2]!.querySelector('[role="progressbar"]')).toBeNull();
+    expect(meters[2]!.querySelector(".quota-meter__elapsed")).toBeNull();
+    expect(meters[2]!.querySelector(".quota-meter__projection")).toBeNull();
+    expect(meters[2]!.querySelector(".quota-meter__forecast")).toBeNull();
   });
 
   it.each([true, false].flatMap((panel) => [
