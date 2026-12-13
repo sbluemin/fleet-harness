@@ -829,6 +829,7 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
             </p>
             {group.rows.map((row) => {
               const model = row.launch.model ?? row.id;
+              const rowProvider = provider ?? launchProviderFromModelId(model);
               const active = activeModel !== null && !display.off && findRosterRow(roster, activeModel) === row;
               const hasTrack = active && (row.chips?.length ?? 0) > 0;
               const hasSpeed = active && speedSupported(row);
@@ -843,9 +844,9 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
                   <button type="button" role="radio" aria-checked={active} className={`commodore-composer-row${active ? " is-active" : ""}`} onClick={() => pickRow(row)}>
                     {recommended ? <span className="commodore-rec-wash" aria-hidden="true" /> : null}
                     <span className="commodore-composer-row-head">
-                      {active ? <Check on className="commodore-composer-chosen-tick" /> : null}
-                      {provider === null ? <ProviderMark provider={launchProviderFromModelId(model)} /> : null}
-                      <span className="commodore-composer-row-label">{row.label}</span>
+                      <Check on={active} className="commodore-composer-chosen-tick" />
+                      <ProviderMark provider={rowProvider} />
+                      <span className="commodore-composer-row-label" title={row.label}>{row.label}</span>
                     </span>
                     <RowIntelligence t={t} guide={guide} row={row} />
                   </button>
@@ -902,8 +903,13 @@ function CoordinateList({ t, roster, value, fallback, labels, ariaLabel, judgmen
           <p className="commodore-composer-group-caption is-off">{display.removedProvider ? labels.providerRemoved : labels.off}</p>
           <div className="commodore-composer-row-line is-active">
             <span className="commodore-composer-row is-active is-off" aria-current="true">
-              {display.removedProvider ? <span className="fc-coord-provider-name">{display.removedProvider}</span> : null}
-              <span className="commodore-composer-row-label">{offRow.label}</span>
+              <span className="commodore-composer-row-head">
+                <Check on className="commodore-composer-chosen-tick" />
+                {display.removedProvider
+                  ? <span className="fc-coord-provider-name">{display.removedProvider}</span>
+                  : <ProviderMark provider={launchProviderFromModelId(offRow.model)} />}
+                <span className="commodore-composer-row-label" title={offRow.label}>{offRow.label}</span>
+              </span>
             </span>
           </div>
           <p className="commodore-composer-panel-note">{t("commodore.board.launch.chooseAnotherModel")}</p>
