@@ -335,6 +335,7 @@ export interface WorldRuntimeHandle {
     readonly cameraMode: WorldCameraMode;
     readonly interactionMode: WorldInteractionMode;
     readonly selectedActorId: string | null;
+    readonly standupChatFocusActorId?: string | null | undefined;
     readonly overlayLocked?: boolean | undefined;
   }): void;
   /** 숨겨진 상주 상태에서 복귀할 때 캔버스/카메라 종횡비를 즉시 동기화한다. */
@@ -1175,6 +1176,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   let overlayInputLocked = false;
   let selectedActorId: string | null = null;
   let prevSelectedActorId: string | null = null;
+  let standupChatFocusActorId: string | null = null;
+  let standupChatPanX = 0;
+  let standupChatPanZ = 0;
+  const standupChatLookTargetScratch = new Vector3();
   let hoveredActorId: string | null = null;
   let playerHovered = false;
 
@@ -2622,9 +2627,12 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.focusActorPos = focusedMotion ? focusActorPosScratch : null;
     playerUpdateScratch.focusFraming = focusFraming;
     // 좌측 드로어 오른쪽 가시 영역 [edge, cssWidth]의 가로 중심 NDC = edge / cssWidth.
-    const drawerEdgePx = focusFraming === "drawer" || (!playerCtrl.player.diving && (roundtableFocusActive || roundtableFocusBlend > 0))
-      ? Math.max(0, Math.min(cssWidth, config.getDrawerEdgePx?.() ?? 0))
-      : 0;
+    const drawerEdgePx =
+      focusFraming === "drawer"
+      || standupChatFocusActorId !== null
+      || (!playerCtrl.player.diving && (roundtableFocusActive || roundtableFocusBlend > 0))
+        ? Math.max(0, Math.min(cssWidth, config.getDrawerEdgePx?.() ?? 0))
+        : 0;
     const drawerScreenCenterNdc = cssWidth > 0 ? drawerEdgePx / cssWidth : 0;
     playerUpdateScratch.focusScreenCenterX = focusFraming === "drawer" ? drawerScreenCenterNdc : 0;
     if (focusFraming === "drawer" && focusedMotion) {
@@ -2696,6 +2704,77 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       camera.position.lerp(roundtableCamPosScratch, roundtableFocusBlend);
       playerCtrl.cameraTarget.lerp(roundtableCamTargetScratch, roundtableFocusBlend);
       camera.lookAt(playerCtrl.cameraTarget);
+    }
+
+    // 점호 중 대화창이 열려 있을 때: 점호 구도·소집은 유지하되 선택 사령관이 서랍 오른쪽 가시 영역 중앙에 보이도록 카메라 중심만 가로 보정하고 닫으면 복원한다.
+    let targetStandupPanX = 0;
+    let targetStandupPanZ = 0;
+    if (
+      standupChatFocusActorId !== null
+      && !playerCtrl.player.diving
+      && !customizerOpen
+      && !cinemaActiveNow
+      && !pondViewOpen
+      && !playerCtrl.isOverviewMode()
+      && roundtableFocusBlend === 0
+    ) {
+      const standupFocusMotion = director.motions.get(standupChatFocusActorId) ?? null;
+      if (standupFocusMotion) {
+        const fwdX = playerCtrl.cameraTarget.x - camera.position.x;
+        const fwdY = playerCtrl.cameraTarget.y - camera.position.y;
+        const fwdZ = playerCtrl.cameraTarget.z - camera.position.z;
+        const horizLen = Math.hypot(fwdX, fwdZ);
+        const fwdLen = Math.hypot(fwdX, fwdY, fwdZ);
+        if (horizLen > 1e-4 && fwdLen > 1e-4) {
+          const rightX = -fwdZ / horizLen;
+          const rightZ = fwdX / horizLen;
+          const actorY = Math.max(-0.05, meadow.getGroundHeight(standupFocusMotion.x, standupFocusMotion.z)) + 0.85;
+          const depthToActor = Math.max(
+            2.5,
+            ((standupFocusMotion.x - camera.position.x) * fwdX
+              + (actorY - camera.position.y) * fwdY
+              + (standupFocusMotion.z - camera.position.z) * fwdZ) / fwdLen,
+          );
+          const fallbackCenterNdc = Math.min(0.48, 560 / Math.max(640, cssWidth)) * 0.96;
+          const centerNdc = drawerEdgePx > 0 ? drawerScreenCenterNdc : fallbackCenterNdc;
+          const halfWidthAtActor = depthToActor * Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+          const actorRightOffset =
+            (standupFocusMotion.x - playerCtrl.cameraTarget.x) * rightX
+            + (standupFocusMotion.z - playerCtrl.cameraTarget.z) * rightZ;
+          const desiredShift = actorRightOffset - halfWidthAtActor * centerNdc;
+          targetStandupPanX = rightX * desiredShift;
+          targetStandupPanZ = rightZ * desiredShift;
+        }
+      }
+    }
+    const standupPanAlpha = reduceMotionNow ? 1 : 1 - Math.exp(-dt * 8.0);
+    standupChatPanX += (targetStandupPanX - standupChatPanX) * standupPanAlpha;
+    standupChatPanZ += (targetStandupPanZ - standupChatPanZ) * standupPanAlpha;
+    if (
+      standupChatFocusActorId === null
+      && Math.abs(standupChatPanX) < 0.002
+      && Math.abs(standupChatPanZ) < 0.002
+    ) {
+      standupChatPanX = 0;
+      standupChatPanZ = 0;
+    }
+    if (
+      (standupChatPanX !== 0 || standupChatPanZ !== 0)
+      && !playerCtrl.player.diving
+      && !customizerOpen
+      && !cinemaActiveNow
+      && !pondViewOpen
+      && !playerCtrl.isOverviewMode()
+      && roundtableFocusBlend === 0
+    ) {
+      camera.position.x += standupChatPanX;
+      camera.position.z += standupChatPanZ;
+      standupChatLookTargetScratch.set(
+        playerCtrl.cameraTarget.x + standupChatPanX,
+        playerCtrl.cameraTarget.y,
+        playerCtrl.cameraTarget.z + standupChatPanZ,
+      );
+      camera.lookAt(standupChatLookTargetScratch);
     }
 
     if (playerEmoteHop > 0) {
@@ -4662,6 +4741,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       currentCameraMode = opts.cameraMode;
       currentInteractionMode = opts.interactionMode;
       selectedActorId = opts.selectedActorId;
+      standupChatFocusActorId = opts.standupChatFocusActorId ?? null;
       if (opts.overlayLocked !== undefined) {
         overlayInputLocked = opts.overlayLocked;
       }

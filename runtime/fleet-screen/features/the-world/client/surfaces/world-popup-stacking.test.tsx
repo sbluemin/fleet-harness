@@ -1197,6 +1197,26 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
         act(() => { openStandup("cmd-1"); });
         expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+        // Preserving standup during chat pops chat first on Escape, then standup on the next Escape.
+        act(() => { openActorPanel("commodore:cmd-1", "chat", null, { preserveStandup: true }); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
+        expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
+
+        act(() => { openStandup("cmd-1"); });
+        act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+        act(() => { closeActorInteraction(); });
+
+        act(() => { openStandup("cmd-1"); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
         act(() => { openWarRoom(); });
         expect(getWorldStoreSnapshot().standupOpen).toBe(false);
         expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
@@ -1886,5 +1906,18 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => { openRoundtableMeeting("tf-removed"); });
     flushRaf();
     expect(mountNode!.querySelector('[data-testid^="taskforce-input-"]')).toBeNull();
+
+    // During standup, 1st Escape from the auto-focused persisted commodore composer closes chat and keeps standup open.
+    act(() => { openStandup("cmd-1"); });
+    act(() => { openActorPanel("commodore:cmd-1", "chat", null, { preserveStandup: true }); });
+    flushRaf();
+    const standupCmd1Input = mountNode!.querySelector<HTMLElement>('[data-testid="commodore-input-commodore:cmd-1"]')!;
+    Object.defineProperty(standupCmd1Input, "isContentEditable", { value: true, configurable: true });
+    expect(document.activeElement).toBe(standupCmd1Input);
+    pressKey(standupCmd1Input, "Escape");
+    expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+    expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+    expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
+    expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
   });
 });

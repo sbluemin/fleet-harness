@@ -203,7 +203,10 @@ export const WorldPanelModal = memo(function WorldPanelModal({
           && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
         ) {
           target.blur();
-          return;
+          // 점호 중 자동 포커스된 사령관 채팅 컴포저는 대상별 외부 초안이 보존되므로 Esc 1회로 대화를 닫고 점호로 복귀한다.
+          if (!(store.standupOpen && !approvalPanelOpen && isPersistedCommodoreComposerField(target))) {
+            return;
+          }
         }
         if (approvalPanelOpen) {
           setApprovalPanelOpen(false);

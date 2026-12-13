@@ -15109,6 +15109,69 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   border-color: color-mix(in oklab, var(--world-ink-teal) 56%, oklch(100% 0 none / 20%));
 }
 
+/* 점호 중 사령관 대화창이 열려 있을 때 좌측 드로어 오른쪽 하단에 뜨는 간소한 축소바 */
+
+.the-world-standup-compact-bar {
+  position: absolute;
+  left: calc(var(--world-drawer-edge, 0px) + (100% - var(--world-drawer-edge, 0px)) / 2);
+  bottom: var(--world-drawer-gap, 12px);
+  transform: translateX(-50%);
+  z-index: 26;
+  width: min(620px, calc(100% - var(--world-drawer-edge, 0px) - 24px));
+  max-width: calc(100% - var(--world-drawer-edge, 0px) - 24px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  border-radius: var(--world-radius-sheet);
+  border: 1px solid var(--world-read-border);
+  background: var(--world-read-glass);
+  color: var(--world-hud-ink-strong);
+  box-shadow: var(--world-read-shadow), inset 0 1px 0 var(--world-read-highlight);
+  backdrop-filter: var(--world-glass-blur-sheet);
+  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
+  overflow: hidden;
+  font-family: var(--font-ui);
+  pointer-events: auto;
+}
+
+.the-world-standup-compact-bar.is-celebrated {
+  border-color: color-mix(in oklab, var(--world-ink-amber) 68%, var(--world-read-border));
+}
+
+.the-world-standup-compact-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.the-world-standup-compact-count {
+  font-size: var(--t-2xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--world-hud-ink-muted);
+  white-space: nowrap;
+}
+
+.the-world-standup-compact-roster {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.the-world-standup-compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.the-world-standup-compact-return-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .the-world-standup-head {
   display: flex;
   align-items: center;
