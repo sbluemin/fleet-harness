@@ -32,6 +32,7 @@ import {
   SRGBColorSpace,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
 } from "three";
@@ -1286,6 +1287,17 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const warmLightDirScratch = new Vector3(0.5, 0.35, 0.7).normalize();
   const playerPosVec = new Vector3();
   const focusActorPosScratch = { x: 0, z: 0 };
+  const sightPartnerPosScratch = { x: 0, z: 0 };
+  const sightCamScratch = new Vector4(0, 0, 0, 0);
+  const sightTargetAScratch = new Vector4(0, 0, 0, 0);
+  const sightTargetBScratch = new Vector4(0, 0, 0, 0);
+  let lastNearActorId: string | null = null;
+  let sightFadeActiveWeight = 0;
+  let sightFadePartnerId: string | null = null;
+  let sightFadePartnerWeight = 0;
+  let sightFadePartnerX = 0;
+  let sightFadePartnerY = 0;
+  let sightFadePartnerZ = 0;
   const actorLiftScratch: MutableActorLiftResult = { waddleLift: 0, hopLift: 0, totalLift: 0, jumpVel: 0 };
   const actorFinalPoseScratch: MutableActorPoseSurface = { worldAnim: "idle", expression: "normal", blush: 0 };
   const worldPerfStatsScratch = {
@@ -2488,6 +2500,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     reducedMotion: false,
     inputLocked: false,
     focusActorPos: null,
+    sightPartnerPos: null,
     focusFraming: "none",
     focusScreenCenterX: 0,
     drawerAvatarOccluders: undefined,
@@ -2632,6 +2645,15 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.reducedMotion = config.isReducedMotion();
     playerUpdateScratch.inputLocked = interacting || customizerOpen || cinemaActiveNow || isFishingActive || pondViewOpen || overlayInputLocked;
     playerUpdateScratch.focusActorPos = focusedMotion ? focusActorPosScratch : null;
+    const prevNearMotion = lastNearActorId ? director.motions.get(lastNearActorId) ?? null : null;
+    const terrainSightPartner = focusedMotion ?? prevNearMotion;
+    if (terrainSightPartner) {
+      sightPartnerPosScratch.x = terrainSightPartner.x;
+      sightPartnerPosScratch.z = terrainSightPartner.z;
+      playerUpdateScratch.sightPartnerPos = sightPartnerPosScratch;
+    } else {
+      playerUpdateScratch.sightPartnerPos = null;
+    }
     playerUpdateScratch.focusFraming = focusFraming;
     // 좌측 드로어 오른쪽 가시 영역 [edge, cssWidth]의 가로 중심 NDC = edge / cssWidth.
     const drawerEdgePx =
@@ -2967,6 +2989,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       companionFlightCtxScratch,
     );
     const nearId = (playerCtrl.player.flying || playerCtrl.player.diving) ? null : nearIdRaw;
+    lastNearActorId = nearId;
     const nearMotion = nearId ? director.motions.get(nearId) : undefined;
     framePositions.nearActorDist = nearMotion
       ? Math.hypot(nearMotion.x - playerCtrl.player.x, nearMotion.z - playerCtrl.player.z)
@@ -3603,6 +3626,85 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       camera.position.x,
       camera.position.z,
     );
+    const wantSightFadeMode =
+      currentLifecycle === "open"
+      && currentCameraMode === "follow"
+      && !playerCtrl.isOverviewMode()
+      && !p.flying
+      && !p.diving
+      && !cinemaActiveNow
+      && !customizerOpen
+      && !pondViewOpen;
+    let targetSightActive = 0;
+    if (wantSightFadeMode) {
+      const camDy = camera.position.y - (p.y + 0.72);
+      const camHoriz = Math.hypot(camera.position.x - p.x, camera.position.z - p.z);
+      const camElevAngle = Math.atan2(camDy, Math.max(0.25, camHoriz));
+      if (camElevAngle < 0.24) {
+        const lowU = Math.max(0, Math.min(1, (0.24 - camElevAngle) / 0.12));
+        targetSightActive = lowU * lowU * (3 - 2 * lowU);
+      }
+    }
+    if (targetSightActive > 0 || sightFadeActiveWeight > 0 || sightFadePartnerWeight > 0) {
+      const sightActiveLerp = reduceMotionNow
+        ? 1
+        : 1 - Math.exp(-dt * (targetSightActive > sightFadeActiveWeight ? 8.5 : 6.0));
+      sightFadeActiveWeight += (targetSightActive - sightFadeActiveWeight) * sightActiveLerp;
+      if (targetSightActive === 0 && sightFadeActiveWeight < 1e-3) {
+        sightFadeActiveWeight = 0;
+      }
+
+      // 대화·근접 상호작용 상대가 바뀌면 이전 대상 페이드를 0으로 부드럽게 되돌린 뒤 새 대상으로 전환해 경계 튐을 방지한다.
+      let desiredPartnerMotion: typeof focusedMotion = null;
+      const candidatePartner = focusedMotion ?? nearMotion ?? null;
+      if (targetSightActive > 0 && candidatePartner) {
+        const pdx = candidatePartner.x - p.x;
+        const pdz = candidatePartner.z - p.z;
+        if (pdx * pdx + pdz * pdz <= 144) {
+          desiredPartnerMotion = candidatePartner;
+        }
+      }
+      const desiredPartnerId = desiredPartnerMotion ? desiredPartnerMotion.spec.id : null;
+      if (desiredPartnerId === sightFadePartnerId) {
+        if (desiredPartnerMotion) {
+          sightFadePartnerX = desiredPartnerMotion.x;
+          sightFadePartnerY = Math.max(-0.05, meadow.getGroundHeight(desiredPartnerMotion.x, desiredPartnerMotion.z)) + 0.72;
+          sightFadePartnerZ = desiredPartnerMotion.z;
+        }
+        const targetPartnerW = desiredPartnerMotion ? 1 : 0;
+        const partnerLerp = reduceMotionNow
+          ? 1
+          : 1 - Math.exp(-dt * (targetPartnerW > sightFadePartnerWeight ? 8.5 : 6.0));
+        sightFadePartnerWeight += (targetPartnerW - sightFadePartnerWeight) * partnerLerp;
+        if (targetPartnerW === 0 && sightFadePartnerWeight < 1e-3) {
+          sightFadePartnerWeight = 0;
+        }
+      } else if (sightFadePartnerWeight <= 0.02 || reduceMotionNow) {
+        sightFadePartnerId = desiredPartnerId;
+        if (desiredPartnerMotion) {
+          sightFadePartnerX = desiredPartnerMotion.x;
+          sightFadePartnerY = Math.max(-0.05, meadow.getGroundHeight(desiredPartnerMotion.x, desiredPartnerMotion.z)) + 0.72;
+          sightFadePartnerZ = desiredPartnerMotion.z;
+          sightFadePartnerWeight = reduceMotionNow ? 1 : 0;
+        } else {
+          sightFadePartnerWeight = 0;
+        }
+      } else {
+        const prevMotion = sightFadePartnerId ? director.motions.get(sightFadePartnerId) : undefined;
+        if (prevMotion) {
+          sightFadePartnerX = prevMotion.x;
+          sightFadePartnerY = Math.max(-0.05, meadow.getGroundHeight(prevMotion.x, prevMotion.z)) + 0.72;
+          sightFadePartnerZ = prevMotion.z;
+        }
+        const partnerOutLerp = 1 - Math.exp(-dt * 9.0);
+        sightFadePartnerWeight += (0 - sightFadePartnerWeight) * partnerOutLerp;
+      }
+
+      sightCamScratch.set(camera.position.x, camera.position.y, camera.position.z, sightFadeActiveWeight);
+      sightTargetAScratch.set(p.x, p.y + 0.72, p.z, 1);
+      sightTargetBScratch.set(sightFadePartnerX, sightFadePartnerY, sightFadePartnerZ, sightFadePartnerWeight);
+      meadow.setFoliageSightFade(sightCamScratch, sightTargetAScratch, sightTargetBScratch);
+    }
     const camToPlayerDx = photobombSubjectX - camera.position.x;
     const camToPlayerDz = photobombSubjectZ - camera.position.z;
     const camToPlayerLenSq = camToPlayerDx * camToPlayerDx + camToPlayerDz * camToPlayerDz;
