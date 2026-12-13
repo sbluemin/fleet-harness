@@ -349,6 +349,9 @@ importers:
       jsdom:
         specifier: ^29.1.1
         version: 29.1.1(@noble/hashes@2.2.0)
+      node-gyp:
+        specifier: 12.4.0
+        version: 12.4.0
       pretendard:
         specifier: ^1.3.9
         version: 1.3.9
