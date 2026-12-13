@@ -14851,21 +14851,36 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   z-index: 72;
 }
 
-.the-world-standup-anchor[data-standup-band="above"]::after {
+.the-world-standup-anchor[data-standup-band="above"]::after,
+.the-world-standup-anchor[data-standup-band="below"]::after {
   content: "";
   position: absolute;
   left: 50%;
-  top: 100%;
-  width: 1px;
+  width: 1.5px;
   height: var(--standup-tether-h, 0px);
+  pointer-events: none;
+}
+
+.the-world-standup-anchor[data-standup-band="above"]::after {
+  top: 100%;
   transform-origin: top center;
   transform: translateX(-50%) rotate(var(--standup-tether-angle, 0deg));
   background: linear-gradient(
     to bottom,
-    color-mix(in oklab, var(--world-hud-ink-strong) 42%, transparent),
-    transparent
+    color-mix(in oklab, var(--world-hud-ink-strong) 68%, transparent),
+    color-mix(in oklab, var(--world-hud-ink-strong) 18%, transparent)
   );
-  pointer-events: none;
+}
+
+.the-world-standup-anchor[data-standup-band="below"]::after {
+  bottom: 100%;
+  transform-origin: bottom center;
+  transform: translateX(-50%) rotate(var(--standup-tether-angle, 0deg));
+  background: linear-gradient(
+    to top,
+    color-mix(in oklab, var(--world-hud-ink-strong) 68%, transparent),
+    color-mix(in oklab, var(--world-hud-ink-strong) 18%, transparent)
+  );
 }
 
 .the-world-standup-anchor.is-focused[data-standup-band="above"]::after,
@@ -14873,8 +14888,18 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   width: 2px;
   background: linear-gradient(
     to bottom,
-    color-mix(in oklab, var(--world-ink-amber) 92%, transparent),
-    color-mix(in oklab, var(--world-ink-amber) 34%, transparent)
+    color-mix(in oklab, var(--world-ink-amber) 94%, transparent),
+    color-mix(in oklab, var(--world-ink-amber) 42%, transparent)
+  );
+}
+
+.the-world-standup-anchor.is-focused[data-standup-band="below"]::after,
+.the-world-standup-anchor[data-body-hovered="true"][data-standup-band="below"]::after {
+  width: 2px;
+  background: linear-gradient(
+    to top,
+    color-mix(in oklab, var(--world-ink-amber) 94%, transparent),
+    color-mix(in oklab, var(--world-ink-amber) 42%, transparent)
   );
 }
 

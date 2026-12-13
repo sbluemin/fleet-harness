@@ -155,13 +155,29 @@ const STANDUP_FULL_OFFSETS: readonly (readonly [number, number])[] = [
   [84, -84],
 ];
 const STANDUP_PILL_X_OFFSETS: readonly number[] = [
-  0, -18, 18, -36, 36, -56, 56, -78, 78, -102, 102, -128, 128, -156, 156,
+  0, -14, 14, -28, 28, -44, 44, -62, 62,
 ];
 const STANDUP_PILL_ABOVE_Y_OFFSETS: readonly number[] = [
-  -4, -30, -56, -82, -108,
+  -4, -30, -56, -82,
 ];
 const STANDUP_PILL_BELOW_Y_OFFSETS: readonly number[] = [
   0, 26,
+];
+const STANDUP_PILL_BODY_CLOSE_OFFSETS: readonly (readonly [number, number, "above" | "below"])[] = [
+  [0, -27, "above"],
+  [0, -32, "above"],
+  [-14, -27, "above"],
+  [14, -27, "above"],
+  [-14, -32, "above"],
+  [14, -32, "above"],
+  [-26, -27, "above"],
+  [26, -27, "above"],
+  [0, 27, "below"],
+  [0, 32, "below"],
+  [-14, 27, "below"],
+  [14, 27, "below"],
+  [-26, 27, "below"],
+  [26, 27, "below"],
 ];
 
 function estimateStandupPillWidthPx(name: string, hasBadge: boolean): number {
@@ -1994,7 +2010,8 @@ export const WorldLabelsOverlay = memo(
             }
             return overlapArea;
           };
-          const computeFaceOverlap = (
+          const computeOtherFaceOverlap = (
+            selfKey: string,
             cx: number,
             cy: number,
             boxW: number,
@@ -2007,6 +2024,7 @@ export const WorldLabelsOverlay = memo(
             let overlapArea = 0;
             for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
               const face = standupFaceBoxes[fi]!;
+              if (face.actorKey === selfKey) continue;
               const ox = Math.min(cx + halfW + facePad, face.right) - Math.max(cx - halfW - facePad, face.left);
               if (ox <= 0) continue;
               const oy = Math.min(cy + facePad, face.bottom) - Math.max(top - facePad, face.top);
@@ -2014,6 +2032,57 @@ export const WorldLabelsOverlay = memo(
               overlapArea += ox * oy;
             }
             return overlapArea;
+          };
+          const computeOwnCoreOverlap = (
+            cx: number,
+            cy: number,
+            boxW: number,
+            boxH: number,
+            baseX: number,
+            bodyY: number,
+          ): number => {
+            const halfW = boxW * 0.5;
+            const top = cy - boxH;
+            const ox = Math.min(cx + halfW, baseX + 18) - Math.max(cx - halfW, baseX - 18);
+            if (ox <= 0) return 0;
+            const oy = Math.min(cy, bodyY + 14) - Math.max(top, bodyY - 14);
+            if (oy <= 0) return 0;
+            return ox * oy;
+          };
+          const countOwnershipConflicts = (
+            selfKey: string,
+            cx: number,
+            cy: number,
+            boxH: number,
+            baseX: number,
+            bodyY: number,
+          ): number => {
+            const pillMidY = cy - boxH * 0.5;
+            const selfDist = Math.hypot(cx - baseX, pillMidY - bodyY);
+            const dy = bodyY - pillMidY;
+            const checkSeg = Math.abs(dy) >= 16;
+            const minSegY = Math.min(pillMidY, bodyY);
+            const maxSegY = Math.max(pillMidY, bodyY);
+            let conflicts = 0;
+            for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
+              const other = standupFaceBoxes[fi]!;
+              if (other.actorKey === selfKey || other.feetY > dockMaxY + 40) continue;
+              const otherMidX = (other.left + other.right) * 0.5;
+              const otherMidY = (other.top + other.bottom) * 0.5;
+              const closerToOther = Math.hypot(cx - otherMidX, pillMidY - otherMidY) + 2 < selfDist;
+              let blocksSeg = false;
+              if (checkSeg && otherMidY > minSegY + 6 && otherMidY < maxSegY - 6) {
+                const t = (otherMidY - pillMidY) / dy;
+                const segX = cx + (baseX - cx) * t;
+                if (segX >= other.left - 4 && segX <= other.right + 4) {
+                  blocksSeg = true;
+                }
+              }
+              if (closerToOther || blocksSeg) {
+                conflicts += 1;
+              }
+            }
+            return conflicts;
           };
 
           for (let i = 0; i < slotCount; i += 1) {
@@ -2037,10 +2106,27 @@ export const WorldLabelsOverlay = memo(
               );
             const anchorY = Math.max(actorUpperMinY, Math.min(baseMaxY, slot.y));
 
+            let hasActorBehind = false;
+            if (isMultiRowStandup && slot.key.startsWith("actor:")) {
+              for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
+                const other = standupFaceBoxes[fi]!;
+                if (other.actorKey === slot.key || other.feetY > dockMaxY + 40) continue;
+                if (
+                  other.left < slot.baseX + 30
+                  && other.right > slot.baseX - 30
+                  && other.top < slot.headY - 10
+                ) {
+                  hasActorBehind = true;
+                  break;
+                }
+              }
+            }
+            const isMiddleRow = isMultiRowStandup && !slot.isFrontEdge && hasActorBehind;
+
             let chosenX = anchorX;
             let chosenY = anchorY;
             let chosenBand: "above" | "below" = "above";
-            let bestTier = 3; // 0: pill=0 & face=0, 1: pill=0 & face>0, 2: pill>0
+            let bestTier = 5; // 0: pill=0 & intervening=0 & ownCore=0 & otherFace=0, 1: pill=0 & intervening=0 & ownCore=0, 2: pill=0 & intervening=0, 3: pill=0 & intervening>0, 4: pill>0
             let bestScore = Infinity;
 
             const tryCandidate = (
@@ -2050,14 +2136,28 @@ export const WorldLabelsOverlay = memo(
               idealY: number,
             ): boolean => {
               const pillOv = computePillOverlap(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
-              const faceOv = computeFaceOverlap(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
-              const drift = Math.abs(candX - anchorX) * 1.45 + Math.abs(candY - idealY) * 0.9;
-              const tier = pillOv === 0 ? (faceOv === 0 ? 0 : 1) : 2;
+              const conflicts = countOwnershipConflicts(slot.key, candX, candY, slot.boxHeight, slot.baseX, slot.bodyY);
+              const otherFaceOv = computeOtherFaceOverlap(slot.key, candX, candY, slot.boxWidth, slot.boxHeight, isFull);
+              const ownCoreOv = computeOwnCoreOverlap(candX, candY, slot.boxWidth, slot.boxHeight, slot.baseX, slot.bodyY);
+              const drift = Math.abs(candX - anchorX) * 1.6 + Math.abs(candY - idealY) * 0.9;
+              const tier = pillOv > 0
+                ? 4
+                : conflicts > 0
+                  ? 3
+                  : ownCoreOv > 0
+                    ? 2
+                    : otherFaceOv > 0
+                      ? 1
+                      : 0;
               const score = tier === 0
                 ? drift
                 : tier === 1
-                  ? faceOv * 8 + drift
-                  : pillOv * 32 + faceOv * 4 + drift;
+                  ? otherFaceOv * 3 + drift
+                  : tier === 2
+                    ? ownCoreOv * 10 + otherFaceOv * 3 + drift
+                    : tier === 3
+                      ? conflicts * 1200 + otherFaceOv * 4 + drift
+                      : pillOv * 32 + conflicts * 1200 + drift;
               if (tier < bestTier || (tier === bestTier && score < bestScore)) {
                 bestTier = tier;
                 bestScore = score;
@@ -2065,7 +2165,7 @@ export const WorldLabelsOverlay = memo(
                 chosenY = candY;
                 chosenBand = band;
               }
-              return tier === 0 && drift <= 24;
+              return tier === 0 && drift <= 22;
             };
 
             if (isFull) {
@@ -2097,8 +2197,25 @@ export const WorldLabelsOverlay = memo(
                   }
                 }
               }
-              // 2) 뒷줄·중간줄(또는 발밑 자리가 부족한 앞줄): 본인 머리 위 + 대열 최상단 위 다중 레인 탐색
-              if (bestTier > 0 || bestScore > 24) {
+              // 2) 근접 후보: 타인에게 더 가까워지거나 몸이 끼지 않도록 본인 몸 중심 ±27~32px(머리·발 부근) 후보를 먼저 탐색한다.
+              if ((isMiddleRow || !slot.isFrontEdge) && (bestTier > 0 || bestScore > 22)) {
+                for (let ci = 0; ci < STANDUP_PILL_BODY_CLOSE_OFFSETS.length; ci += 1) {
+                  const [ox, bodyDy, band] = STANDUP_PILL_BODY_CLOSE_OFFSETS[ci]!;
+                  const candX = Math.max(minSafeX, Math.min(maxSafeX, anchorX + ox));
+                  const candCeiling = computeStandupHudCeiling(candX, halfW);
+                  const candHudMinY = candCeiling + slot.boxHeight + 4;
+                  const candMaxY = Math.max(candHudMinY, dockMaxY);
+                  const rawY = slot.bodyY + bodyDy + slot.boxHeight * 0.5;
+                  if (band === "below" && rawY > candMaxY + 2) continue;
+                  const candY = Math.max(candHudMinY, Math.min(candMaxY, rawY));
+                  const idealCloseY = band === "above"
+                    ? slot.bodyY - 27 + slot.boxHeight * 0.5
+                    : slot.bodyY + 27 + slot.boxHeight * 0.5;
+                  if (tryCandidate(candX, candY, band, idealCloseY)) break;
+                }
+              }
+              // 3) 뒷줄(또는 근접 자리가 찼을 때): 본인 머리 위 가까운 레인 우선 탐색
+              if (bestTier > 1 || (bestTier === 1 && !isMiddleRow && bestScore > 48)) {
                 const idealAboveY = Math.max(actorUpperMinY, Math.min(baseMaxY, slot.headY - 4));
                 let aboveSettled = false;
                 for (let yi = 0; yi < STANDUP_PILL_ABOVE_Y_OFFSETS.length && !aboveSettled; yi += 1) {
@@ -2125,8 +2242,8 @@ export const WorldLabelsOverlay = memo(
                   }
                 }
               }
-              // 3) 필 간 겹침 0 보장 폴백: 국소 오프셋에서 겹침 0 자리를 못 찾았으면 상단/하단 레인 전체를 수평 스윕한다.
-              if (bestTier >= 2) {
+              // 4) 필 간 겹침 0 보장 폴백: 국소 오프셋에서 겹침 0 자리를 못 찾았으면 상단/하단 레인 수평 스윕
+              if (bestTier >= 4) {
                 const sweepLaneYs: number[] = [];
                 for (let lane = 0; lane < 5; lane += 1) {
                   const ly = crowdHeadTopY - 4 - lane * STANDUP_PILL_LANE_STEP_Y;
@@ -2144,7 +2261,7 @@ export const WorldLabelsOverlay = memo(
                     tryCandidate(cx, Math.min(baseMaxY, ly), "above", crowdHeadTopY - 4);
                   }
                 }
-                if (bestTier >= 2 && hasBelowRoom) {
+                if (bestTier >= 4 && hasBelowRoom) {
                   const belowY = Math.min(baseMaxY, slot.feetY + slot.boxHeight + 4);
                   for (let cx = minSafeX; cx <= maxSafeX; cx += 14) {
                     tryCandidate(cx, belowY, "below", belowY);
@@ -2166,22 +2283,27 @@ export const WorldLabelsOverlay = memo(
               if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
               if (slot.el.dataset.labelDriftY !== driftYStr) slot.el.dataset.labelDriftY = driftYStr;
               if (slot.el.dataset.standupBand !== chosenBand) slot.el.dataset.standupBand = chosenBand;
+              const tetherTargetY = chosenBand === "above" ? slot.headY : slot.feetY;
+              const tetherOriginY = chosenBand === "above" ? chosenY : chosenY - slot.boxHeight;
               const tetherDx = slot.baseX - chosenX;
-              const tetherDy = slot.headY - chosenY;
+              const tetherDy = chosenBand === "above"
+                ? tetherTargetY - tetherOriginY
+                : tetherOriginY - tetherTargetY;
               const tetherDist = Math.hypot(tetherDx, tetherDy);
               const showTether =
-                chosenBand === "above"
-                && slot.headY <= dockMaxY + 40
-                && tetherDy >= 8
-                && tetherDist >= 12;
+                slot.headY <= dockMaxY + 40
+                && tetherDy >= 6
+                && tetherDist >= 10;
               const tetherLen = showTether
-                ? Math.min(130, Math.max(0, Math.round(tetherDist - 4)))
+                ? Math.min(92, Math.max(0, Math.round(tetherDist - 3)))
                 : 0;
               const tetherAngleDeg = showTether
-                ? -(Math.atan2(tetherDx, tetherDy) * 180) / Math.PI
+                ? chosenBand === "above"
+                  ? -(Math.atan2(tetherDx, tetherDy) * 180) / Math.PI
+                  : (Math.atan2(tetherDx, tetherDy) * 180) / Math.PI
                 : 0;
-              const tetherVal = tetherLen >= 8 ? `${tetherLen}px` : "0px";
-              const tetherAngleVal = tetherLen >= 8 ? `${tetherAngleDeg.toFixed(1)}deg` : "0deg";
+              const tetherVal = tetherLen >= 7 ? `${tetherLen}px` : "0px";
+              const tetherAngleVal = tetherLen >= 7 ? `${tetherAngleDeg.toFixed(1)}deg` : "0deg";
               if (slot.el.style.getPropertyValue("--standup-tether-h") !== tetherVal) {
                 slot.el.style.setProperty("--standup-tether-h", tetherVal);
               }

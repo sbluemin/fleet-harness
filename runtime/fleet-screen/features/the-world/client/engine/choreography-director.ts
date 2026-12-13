@@ -2174,7 +2174,13 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const wellRayX = viewerX + t * (PLAZA_LAYOUT.well.x - viewerX);
       if (x < wellRayX + 2.55) return false;
     }
-    if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.55) return false;
+    if (Math.hypot(x - MAILBOX_POS.x, z - MAILBOX_POS.z) < 1.85) return false;
+    // 우체통(MAILBOX_POS) 정면 카메라 시선 뒤쪽·옆 얼굴 가림 구역 회피
+    if (z < MAILBOX_POS.z + 0.35 && z > MAILBOX_POS.z - 2.8) {
+      const t = (z - camZ) / (MAILBOX_POS.z - camZ);
+      const mailRayX = viewerX + t * (MAILBOX_POS.x - viewerX);
+      if (Math.abs(x - mailRayX) < 1.45) return false;
+    }
     if (Math.hypot(x - PARADE_BELL_POS.x, z - PARADE_BELL_POS.z) < 2.45) return false;
     // 소집 종루(PARADE_BELL_POS) 정면 시야 뒤쪽 음영 구역 회피
     if (x < PARADE_BELL_POS.x + 1.0 && z > PARADE_BELL_POS.z - 2.65 && z < PARADE_BELL_POS.z + 0.7) return false;
@@ -2574,6 +2580,14 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       return true;
     };
 
+    const isStaggeredFromAdjacentRows = (x: number, z: number, minAdjDx: number): boolean => {
+      for (let i = 0; i < picked.length; i += 1) {
+        const p = picked[i]!;
+        if (Math.abs(p.z - z) < 2.85 && Math.abs(p.x - x) < minAdjDx) return false;
+      }
+      return true;
+    };
+
     const tryAcceptSlot = (
       rawX: number,
       rawZ: number,
@@ -2582,6 +2596,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       minSlotDist: number,
       allowSnap: boolean,
       requireStepForward = true,
+      minAdjDx = 0,
     ): boolean => {
       let x = rawX;
       let z = rawZ;
@@ -2594,6 +2609,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       if (!isClearOfPlazaProps(x, z)) return false;
       if (!isFarFromPicked(x, z, minSlotDist)) return false;
+      if (minAdjDx > 0 && !isStaggeredFromAdjacentRows(x, z, minAdjDx)) return false;
       if (requireStepForward) {
         const step = computeStandupStepForwardTarget(null, x, z, viewerX, viewerZ);
         if (step.x === x && step.z === z) return false;
@@ -2641,6 +2657,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       minSlotDist: number,
       xStep: number,
       extraWidth: number,
+      minAdjDx: number,
     ): void => {
       for (let ri = 0; ri < rowSpecs.length && picked.length < count; ri += 1) {
         const spec = rowSpecs[ri]!;
@@ -2674,7 +2691,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const dx = offsets[oi]!;
           const cx = arcCenterX + dx;
           const cz = spec.zBase - spec.curve * dx * dx;
-          if (!tryAcceptSlot(cx, cz, ri, minClearance, minSlotDist, false)) {
+          if (!tryAcceptSlot(cx, cz, ri, minClearance, minSlotDist, false, true, minAdjDx)) {
             // 소품 가장자리에서 미세 보정(±0.45m)으로 자연스러운 열 정렬 유지
             const nudges: readonly [number, number][] = [
               [0, 0.35],
@@ -2683,7 +2700,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               [dx >= 0 ? -0.38 : 0.38, 0.25],
             ];
             for (const [nx, nz] of nudges) {
-              if (tryAcceptSlot(cx + nx, cz + nz, ri, minClearance, minSlotDist, false)) {
+              if (tryAcceptSlot(cx + nx, cz + nz, ri, minClearance, minSlotDist, false, true, minAdjDx)) {
                 break;
               }
             }
@@ -2692,9 +2709,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
     };
 
-    if (picked.length < count) fillAmphitheaterPass(2, 1.72, 1.84, 0);
-    if (picked.length < count) fillAmphitheaterPass(1, 1.58, 1.68, 0.8);
-    if (picked.length < count) fillAmphitheaterPass(1, 1.46, 1.56, 2.0);
+    if (picked.length < count) fillAmphitheaterPass(2, 1.76, 1.90, 0, 0.72);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.60, 1.72, 0.8, 0.56);
+    if (picked.length < count) fillAmphitheaterPass(1, 1.46, 1.56, 2.0, 0);
 
     // 최후 폴백: navGrid.snapToOpen 결과를 반드시 기존 슬롯 최소 간격과 대조해 중복 배치 차단
     let fallbackIdx = 0;
