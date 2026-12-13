@@ -138,7 +138,8 @@ const allowed = { enabled: true, language: "en" } as const;
 
 describe("Fleet Computer Use", () => {
   async function pendingFront(platform: "win32" | "darwin", dispatch = "not_sent") {
-    const f = setup(true, { platform });
+    const f = setup(true, { platform, appConcurrency: true });
+    if (platform === "win32") f.rows = [{ ...sample, appKey: "aumid:fixture!app" }];
     await f.invoke("computer_apps", {});
     await f.invoke("computer_state", { window: "w1" });
     const base = f.replies.getMockImplementation()!;
@@ -179,6 +180,21 @@ describe("Fleet Computer Use", () => {
       expect(result.isError).toBe(true);
       expect(f.calls("bringToFront")).toHaveLength(0);
     }
+  });
+
+  it("holds foreground across observation until the retry has restored the previous app", async () => {
+    const f = await pendingFront("win32");
+    f.rows = [...f.rows, { ...sample, pid: 987, windowId: 888, app: "Other", appKey: "aumid:other!app", title: "Other" }];
+    const other = /^(w\d+) "Other"/mu.exec(text(await f.invoke("computer_apps", {}, "second")))![1]!;
+    await f.invoke("computer_state", { window: other }, "second");
+    expect(text(await f.action({ action: "bring_to_front" }))).toContain("no click sent");
+    const second = f.invoke("computer_action", { window: other, action: "click", target: "e1", reason: "test" }, "second");
+    await f.invoke("computer_state", { window: "w1" });
+    await f.action({ action: "click", target: "e1" });
+    expect(text(await second)).toContain("sent;");
+    const ops = f.replies.mock.calls.map(([r]) => r).filter(r => r.method === "restoreFront" || r.method === "act");
+    expect(ops.map(r => r.method)).toEqual(["act", "act", "restoreFront", "act"]);
+    expect(ops[3]?.params.windowId).toBe(888);
   });
 
   it("preserves uncertain dispatch when both the foreground click and cleanup fail", async () => {

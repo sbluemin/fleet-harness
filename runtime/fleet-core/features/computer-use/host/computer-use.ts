@@ -93,6 +93,7 @@ interface FrontRetry {
   window: string;
   expires: number;
   focusToken?: string;
+  finish?: () => Promise<void>;
   observed?: { targets: Set<string>; view?: string };
 }
 
@@ -191,6 +192,8 @@ class SharedResourceGate {
     foreground: new ResourceLock(),
     clipboard: new ResourceLock(),
   };
+
+  reserveForeground(signal: AbortSignal) { return this.locks.foreground.acquire(signal); }
 
   async withResources<T>(resources: readonly SharedResource[], signal: AbortSignal, run: () => Promise<T>): Promise<T> {
     if (resources.length === 0) {
@@ -533,6 +536,7 @@ export class ComputerUseService {
   }
 
   private resetSessionReferences(session: CallerSession): void {
+    void session.frontRetry?.finish?.();
     delete session.frontRetry;
     session.windows.clear();
     session.liveWindows.clear();
@@ -878,7 +882,7 @@ export class ComputerUseService {
       permissionRequest = await this.requestMissingPermissions(client);
       this.assertActive(session, callSignal);
       session.stage = "helper_request";
-      if (tool === "computer_open" && session.frontRetry) await this.restoreFront(session, client);
+      if (tool === "computer_open" && session.frontRetry) await this.restoreFront(session);
       switch (tool) {
         case "computer_apps": output = withOk(await this.list(session, client, (args as { query?: string }).query, callSignal)); break;
         case "computer_open": output = await this.open(session, args as OpenArgs, actor, callSignal); break;
@@ -890,7 +894,7 @@ export class ComputerUseService {
           try { output = await work; }
           finally {
             session.clipboardCleanup = null;
-            if (action.action !== "bring_to_front" && session.frontRetry?.focusToken) await this.restoreFront(session, client);
+            if (action.action !== "bring_to_front" && session.frontRetry?.focusToken) await this.restoreFront(session);
           }
           break;
         }
@@ -899,7 +903,7 @@ export class ComputerUseService {
       this.assertActive(session, callSignal);
       return output!;
     } catch (cause) {
-      if (session.frontRetry && session.client) await this.restoreFront(session, session.client);
+      if (session.frontRetry && session.client) await this.restoreFront(session);
       if (cause instanceof AppBusyError) {
         return output = reject(
           "computer_use_app_busy",
@@ -1265,11 +1269,29 @@ export class ComputerUseService {
     }
   }
 
-  private async restoreFront(session: CallerSession, client: FleetHelperClient) {
-    const focusToken = session.frontRetry?.focusToken;
+  private async restoreFront(session: CallerSession) {
+    const retry = session.frontRetry;
     delete session.frontRetry;
-    // The native guard also restores on click, expiry and shutdown. Cleanup must never change the dispatch verdict.
-    if (focusToken && client.live) await client.request("restoreFront", { focusToken }).catch(() => undefined);
+    await retry?.finish?.();
+  }
+
+  // Keep the same FIFO reservation across tool calls. A second helper borrowing focus
+  // during observation would otherwise look like a user switch to the native guard.
+  private async reserveFront(session: CallerSession, client: FleetHelperClient, signal: AbortSignal, actor: string, window: string) {
+    const release = await this.shared.reserveForeground(signal);
+    try { this.assertActive(session, signal); } catch (error) { release(); throw error; }
+    const focusToken = randomUUID();
+    let cleanup: Promise<void> | undefined;
+    const finish = () => {
+      clearTimeout(timer);
+      // Cleanup is idempotent and must not change the dispatch verdict. Keep the
+      // expired ticket until the next call so a late click cannot fall back to background.
+      return cleanup ??= client.request("restoreFront", { focusToken }).then(release, release);
+    };
+    const timer = setTimeout(finish, 60_000);
+    timer.unref();
+    session.frontRetry = { actor, window, focusToken, expires: Date.now() + 60_000, finish };
+    return focusToken;
   }
 
   private async act(session: CallerSession, client: FleetHelperClient, args: ActionArgs, actor: string, callSignal: AbortSignal, onClipboard: (value: ClipboardRestoration) => void, didSend: () => void): Promise<DeviceOutput> {
@@ -1291,14 +1313,12 @@ export class ComputerUseService {
     let clipboard: ClipboardRestoration | undefined;
     try {
       if (args.action === "bring_to_front") {
-        const focusToken = randomUUID();
-        session.frontRetry = { actor, window: args.window, focusToken, expires: Date.now() + 60_000 };
-        await this.shared.withResources(["foreground"], callSignal, async () => {
-          this.assertActive(session, callSignal);
-          this.assertOwnsApp(session, lease.appKey, lease.appLabel);
-          const response = await client.request("bringToFront", { ...address(window), focusToken });
-          if (response.active !== true) throw new FleetHelperError("foreground_unavailable");
-        });
+        const focusToken = await this.reserveFront(session, client, callSignal, actor, args.window);
+        this.assertActive(session, callSignal);
+        this.assertOwnsApp(session, lease.appKey, lease.appLabel);
+        if (!retry || Date.now() >= retry.expires) throw new FleetHelperError("foreground_retry_unavailable");
+        const response = await client.request("bringToFront", { ...address(window), focusToken });
+        if (response.active !== true) throw new FleetHelperError("foreground_unavailable");
         this.views.get(actor)?.delete(args.window);
         return withOk(textResult(`Brought ${args.window} to front; no click sent. Call computer_state on ${args.window}, recheck the target, then click once within 60 seconds. Focus is restored if still owned; end the session to cancel.`));
       }
@@ -1324,7 +1344,7 @@ export class ComputerUseService {
       this.assertActive(session, callSignal);
       this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window);
       const target = { ...address(window), ref: args.target };
-      const needed: readonly SharedResource[] = retry?.focusToken ? ["foreground"] : this.resourcesForAction(args);
+      const needed: readonly SharedResource[] = retry?.focusToken ? [] : this.resourcesForAction(args);
       const reply = await this.shared.withResources(needed, callSignal, async () => {
         this.assertActive(session, callSignal);
         this.assertOwnsApp(session, lease.appKey, lease.appLabel);
