@@ -880,7 +880,7 @@ code.hljs {
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: var(--openui-surface);
+  background: transparent;
   container: openui / inline-size;
   animation: openui-enter var(--duration-fast) var(--ease-glide) both;
 }
@@ -1516,7 +1516,8 @@ code.hljs {
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body .openui table.openui-table,
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body .openui table.openui-table { border: 0; background: none; }
 .markdown-body .openui .openui-table :is(th, td), .markdown-body .openui .openui-table :is(th, td) + :is(th, td) { border-left: 0; border-bottom: 0; }
-.markdown-body .openui .openui-table th { border-bottom: 1px solid var(--hairline); }
+.markdown-body .openui .openui-table thead th,
+.markdown-body .openui .openui-table thead th + th { border-bottom: 1px solid var(--hairline); }
 
 @media (prefers-reduced-motion: reduce) {
   .openui,
