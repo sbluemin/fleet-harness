@@ -17,10 +17,13 @@ import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/sh
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
+import { resultFileUrl, sharedFileUrl } from "./file-urls.js";
 import { bytesLabel, groupSharedFolderEntries } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { isMobileReducedMotion, MOBILE_MOTION_MS } from "../../../core/client/src/chrome/mobile/mobile-motion.js";
+import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { BriefMarkdown } from "@fleet-console/markdown/brief";
 import "@fleet-console/markdown/styles.css";
@@ -561,7 +564,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
     const menu = usable ? { menu: { label: t("objectives.mobile.menuLabel"), caption: title, items } } : {};
     // 프로필은 둥근 ‹ · ⋮ 만 — 이름·상태는 본문 머리가 말한다. 구역은 한 단 더 깊고, ‹ 는 프로필로 돌아온다.
     if (section === null) mobileBar.set({ title: "", round: true, depth: 0, ...menu });
-    else mobileBar.set({ title: t(`objectives.tabs.${section}`), subtitle: title, round: true, depth: 1, onBack: () => setSection(null), ...menu });
+    else mobileBar.set({ title: t(`objectives.tabs.${section}`), subtitle: title, round: true, surface: "glass", depth: 1, onBack: () => setSection(null), ...menu });
   }, [mobileBar, visible, title, section, menuKey, t, personActions, tidy, archivable, settingsHost, rename, archive]);
 
   // 대화 정보 화면은 호스트가 고른 구역(`detailTab`)만 그린다. `mobileFace=strip` 은 그 화면의 프로필에 오늘·마감과 지금 할 일만 싣는다.
@@ -672,40 +675,42 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
         </> : activeTab === "crew" ? <>
           <CrewSection objective={objective} objectiveRecords={objectiveRecords} t={t} crew={crew} onOpenSession={openSession} />
           {/* 임무 — 구성원 탭 맨 아래. 폰은 그래프 대신 글 목록이다 — 머리는 맡은 사람(구성원이 없으면 지휘관), 끝남은 줄 끝의 체크가 말한다. */}
-          {objective.missions.length > 0 ? <>
-            <h2 className="objectives-m-glab">
-              <span>{t("objectives.missions.title")}</span>
-              <span className="objectives-m-glab-count">{t("objectives.missions.count", { done: objective.missions.filter((m) => m.done).length, total: objective.missions.length })}</span>
-            </h2>
-            <div className="objectives-m-grp">
-              {objective.missions.map((mission, index) => {
-                const member = mission.member ? objective.members.find((candidate) => candidate.id === mission.member) : undefined;
-                const latestLine = mission.records.at(-1)?.lines[0]?.trim();
-                const missionResults = objective.results.filter((entry) => entry.sourceMissionId === mission.id);
-                return (
-                  <div key={mission.id} className={`objectives-m-row is-mission${mission.done ? " is-done" : ""}`}>
-                    {member ? <MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} /> : <CommanderMark objective={objective} objectiveRecords={objectiveRecords} />}
-                    {/* 폰은 임무 팝업이 없다 — 이름이 있으면 그 아래에 상세 전문을, 없으면 상세 전문을 그대로 세워 지시를 다 읽게 한다. */}
-                    <span className="objectives-m-tx">
-                      <span className="objectives-m-mission-head">
-                        <span className="objectives-m-mission-n">{index + 1}</span>
-                        <span>{mission.title || mission.text}</span>
+          {objective.missions.length > 0 ? (
+            <section className="objectives-m-section" aria-label={t("objectives.missions.title")}>
+              <h2 className="objectives-m-glab">
+                <span>{t("objectives.missions.title")}</span>
+                <span className="objectives-m-glab-count">{t("objectives.missions.count", { done: objective.missions.filter((m) => m.done).length, total: objective.missions.length })}</span>
+              </h2>
+              <div className="objectives-m-grp">
+                {objective.missions.map((mission, index) => {
+                  const member = mission.member ? objective.members.find((candidate) => candidate.id === mission.member) : undefined;
+                  const latestLine = mission.records.at(-1)?.lines[0]?.trim();
+                  const missionResults = objective.results.filter((entry) => entry.sourceMissionId === mission.id);
+                  return (
+                    <div key={mission.id} className={`objectives-m-row is-mission${mission.done ? " is-done" : ""}`}>
+                      {member ? <MemberMark objective={objective} member={member} objectiveRecords={objectiveRecords} /> : <CommanderMark objective={objective} objectiveRecords={objectiveRecords} />}
+                      {/* 폰은 임무 팝업이 없다 — 이름이 있으면 그 아래에 상세 전문을, 없으면 상세 전문을 그대로 세워 지시를 다 읽게 한다. */}
+                      <span className="objectives-m-tx">
+                        <span className="objectives-m-mission-head">
+                          <span className="objectives-m-mission-n">{index + 1}</span>
+                          <span>{mission.title || mission.text}</span>
+                        </span>
+                        {mission.title ? <span className="objectives-m-detail">{mission.text}</span> : null}
+                        {latestLine ? <span className="objectives-m-mission-record">{latestLine}</span> : null}
+                        {missionResults.length > 0 ? (
+                          <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultViewer(objective.id, missionResults[0]!.id, event.currentTarget)}>
+                            <ResultsIcon size={14} />
+                            <span>{t("objectives.graph.results", { count: missionResults.length })}</span>
+                          </button>
+                        ) : null}
                       </span>
-                      {mission.title ? <span className="objectives-m-detail">{mission.text}</span> : null}
-                      {latestLine ? <span className="objectives-m-mission-record">{latestLine}</span> : null}
-                      {missionResults.length > 0 ? (
-                        <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultViewer(objective.id, missionResults[0]!.id, event.currentTarget)}>
-                          <ResultsIcon size={14} />
-                          <span>{t("objectives.graph.results", { count: missionResults.length })}</span>
-                        </button>
-                      ) : null}
-                    </span>
-                    {mission.done ? <span className="objectives-m-mission-done"><CheckIcon size={18} /></span> : null}
-                  </div>
-                );
-              })}
-            </div>
-          </> : null}
+                      {mission.done ? <span className="objectives-m-mission-done"><CheckIcon size={18} /></span> : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
         </> : null}
       </div>
       {overlays}
@@ -940,13 +945,20 @@ function RetroCard({ objective, t }: { readonly objective: Objective; readonly t
   return (
     <section className="objectives-m-card objectives-m-retro" aria-label={t("objectives.retro.title")}>
       <h3 className="objectives-m-card-label">{t("objectives.retro.title")}</h3>
-      {open ? <Retrospective
-        t={t}
-        by={handoff.by}
-        good={handoff.retrospective?.wentWell.map((pair) => ({ text: pair.point, aside: pair.because })) ?? []}
-        regret={handoff.retrospective?.fellShort.map((pair) => ({ text: pair.point, aside: pair.ifOnly })) ?? []}
-      /> : null}
-      <button type="button" data-press="r1" className="objectives-m-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{t(open ? "objectives.mobile.brief.less" : "objectives.mobile.brief.more")}</button>
+      <div className={`objectives-m-collapse${open ? " is-open" : ""}`} aria-hidden={!open} inert={!open ? true : undefined}>
+        <div className="objectives-m-collapse-inner">
+          <Retrospective
+            t={t}
+            by={handoff.by}
+            good={handoff.retrospective?.wentWell.map((pair) => ({ text: pair.point, aside: pair.because })) ?? []}
+            regret={handoff.retrospective?.fellShort.map((pair) => ({ text: pair.point, aside: pair.ifOnly })) ?? []}
+          />
+        </div>
+      </div>
+      <button type="button" data-press="r1" className={`objectives-m-more${open ? " is-open" : ""}`} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span>{t(open ? "objectives.mobile.brief.less" : "objectives.mobile.brief.more")}</span>
+        <span className="objectives-m-more-ic" aria-hidden="true"><Chevron open size={14} /></span>
+      </button>
     </section>
   );
 }
@@ -1069,34 +1081,102 @@ function CrewSection({ objective, objectiveRecords, t, crew, onOpenSession }: { 
 function BriefCard({ objective, t, language, api, say }: { readonly objective: Objective; readonly t: T; readonly language: ConsoleLocale; readonly api: PaneContext["api"]; readonly say: (text: string) => void }) {
   const openBriefLink = useObjectiveBriefOpenLink();
   const [open, setOpen] = useState(false);
+  const [clamped, setClamped] = useState(true);
   const [overflows, setOverflows] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
+  const collapsedHeightRef = useRef<number | null>(null);
+  const animTimerRef = useRef<number | null>(null);
   const brief = objective.note.trim();
+
   useLayoutEffect(() => {
     const element = textRef.current;
-    if (!element || open) return;
-    setOverflows(element.scrollHeight > element.clientHeight + 1);
-  }, [brief, open]);
+    if (!element || !clamped) return;
+    const clientH = element.clientHeight;
+    if (clientH > 0) collapsedHeightRef.current = clientH;
+    setOverflows(element.scrollHeight > clientH + 1);
+  }, [brief, clamped]);
+
+  useEffect(() => () => {
+    if (animTimerRef.current !== null) window.clearTimeout(animTimerRef.current);
+  }, []);
+
+  const toggleBrief = useCallback(() => {
+    const nextOpen = !open;
+    const wrap = wrapRef.current;
+    const text = textRef.current;
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
+    if (!wrap || !text || isMobileReducedMotion()) {
+      if (wrap) { wrap.style.height = ""; wrap.style.transition = ""; }
+      setOpen(nextOpen);
+      setClamped(!nextOpen);
+      return;
+    }
+    const startHeight = wrap.getBoundingClientRect().height;
+    if (nextOpen) {
+      if (clamped && startHeight > 0) collapsedHeightRef.current = startHeight;
+      setOpen(true);
+      setClamped(false);
+      wrap.style.transition = "none";
+      wrap.style.height = `${startHeight}px`;
+      requestAnimationFrame(() => {
+        const endHeight = text.scrollHeight;
+        wrap.style.transition = "";
+        wrap.style.height = `${endHeight}px`;
+        animTimerRef.current = window.setTimeout(() => {
+          animTimerRef.current = null;
+          wrap.style.height = "";
+        }, 250);
+      });
+    } else {
+      const targetHeight = collapsedHeightRef.current ?? Math.min(startHeight, 66);
+      setOpen(false);
+      wrap.style.transition = "none";
+      wrap.style.height = `${startHeight}px`;
+      void wrap.offsetHeight;
+      requestAnimationFrame(() => {
+        wrap.style.transition = "";
+        wrap.style.height = `${targetHeight}px`;
+        animTimerRef.current = window.setTimeout(() => {
+          animTimerRef.current = null;
+          setClamped(true);
+          wrap.style.height = "";
+        }, 250);
+      });
+    }
+  }, [clamped, open]);
+
   const total = objective.criteria.length;
   const met = criteriaMet(objective);
+  const doneCriteria = total > 0 && met >= total;
   const attached = objective.attachments.length > 0;
   if (!brief && !attached && total === 0) return null;
   return (
-    <section className="objectives-m-card" aria-label={t("objectives.objective.memo")}>
+    <section className="objectives-m-card objectives-m-brief-sec" aria-label={t("objectives.objective.memo")}>
       {brief || attached ? <h3 className="objectives-m-card-label">{t("objectives.objective.memo")}</h3> : null}
       <NoteAttachments objective={objective} t={t} touchable={!objective.done} error={null} sending={0}
         onRemove={(attachment) => { void post(api, "/attachment/remove", { objectiveId: objective.id, attachmentId: attachment.id, language }).catch((error: unknown) => say(bandFailure(t, error, { message: false, talk: false }))); }} />
       {brief ? (
         <>
-          <BriefMarkdown ref={textRef} text={brief} className={`objectives-m-brief${open ? "" : " is-clamped"}`} onOpenLink={openBriefLink} />
-          {overflows || open ? <button type="button" data-press="r1" className="objectives-m-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{t(open ? "objectives.mobile.brief.less" : "objectives.mobile.brief.more")}</button> : null}
+          <div ref={wrapRef} className="objectives-m-brief-wrap">
+            <BriefMarkdown ref={textRef} text={brief} className={`objectives-m-brief${clamped ? " is-clamped" : ""}`} onOpenLink={openBriefLink} />
+          </div>
+          {overflows || open ? (
+            <button type="button" data-press="r1" className={`objectives-m-more${open ? " is-open" : ""}`} aria-expanded={open} onClick={toggleBrief}>
+              <span>{t(open ? "objectives.mobile.brief.less" : "objectives.mobile.brief.more")}</span>
+              <span className="objectives-m-more-ic" aria-hidden="true"><Chevron open size={14} /></span>
+            </button>
+          ) : null}
         </>
       ) : null}
       {total > 0 ? (
-        <>
+        <div className="objectives-m-meter-block">
           <p className="objectives-m-criteria">{t("objectives.mobile.criteria", { met, total })}</p>
-          <div className="objectives-m-meter" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={met} aria-label={t("objectives.criteria.title")}><i style={{ width: `${(met / total) * 100}%` }} /></div>
-        </>
+          <div className="objectives-m-meter" role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={met} aria-label={t("objectives.criteria.title")}><i className={doneCriteria ? "is-done" : undefined} style={{ width: `${(met / total) * 100}%` }} /></div>
+        </div>
       ) : null}
     </section>
   );
@@ -1134,6 +1214,20 @@ function CriteriaCard({ objective, t }: { readonly objective: Objective; readonl
   );
 }
 
+/** 증거·공유 폴더 행의 56×42 썸네일 또는 톤 아이콘 타일 — 이미지 로드 실패 시 아이콘 폴백으로 안전하게 전환한다. */
+function ArtifactThumb({ src, fallback }: { readonly src: string | null; readonly fallback: ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  if (src && !failed) {
+    return (
+      <span className="objectives-m-art-thumb" aria-hidden="true">
+        <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(true)} />
+      </span>
+    );
+  }
+  return <span className="objectives-m-art-tile" aria-hidden="true">{fallback}</span>;
+}
+
 /** 증거·공유 폴더(`shared/`) 실제 열람 묶음 — 목표 탭에서 각 결과물·공유 파일을 한 번 눌러 뷰어로 연다. */
 function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFailed, sharedTruncated, t }: {
   readonly objective: Objective;
@@ -1143,6 +1237,8 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
   readonly sharedTruncated: boolean;
   readonly t: T;
 }) {
+  const activeServer = useOptionalActiveServerStore();
+  const resolveMedia = (path: string) => (activeServer ?? getActiveServer())?.mediaUrl(path) ?? path;
   const hasResults = objective.results.length > 0;
   const hasShared = sharedOrdered.length > 0 || sharedFailed;
   if (!hasResults && !hasShared) return null;
@@ -1163,9 +1259,10 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                   ? `${entry.owner}/${entry.repo} #${entry.number} · ${t(`objectives.results.pr.${entry.observation.state}`)}`
                   : (entry.note ?? entry.url);
               const isImage = entry.kind === "evidence" && entry.mediaType !== "text/plain";
+              const thumbSrc = isImage ? resolveMedia(resultFileUrl(objective.id, entry)) : null;
               return (
-                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav" onClick={(event) => openResultViewer(objective.id, entry.id, event.currentTarget)}>
-                  <span className="objectives-m-prow-ic">{isImage ? <ImageIcon /> : <ResultsIcon />}</span>
+                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" onClick={(event) => openResultViewer(objective.id, entry.id, event.currentTarget)}>
+                  <ArtifactThumb src={thumbSrc} fallback={isImage ? <ImageIcon /> : <ResultsIcon />} />
                   <span className="objectives-m-tx">
                     <span className="objectives-m-row-title">{title}</span>
                     {sub ? <span className="objectives-m-detail">{sub}</span> : null}
@@ -1194,9 +1291,11 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                 const name = slash >= 0 ? entry.path.slice(slash + 1) : entry.path;
                 const dir = slash > 0 ? entry.path.slice(0, slash) : "";
                 const meta = [dir || null, bytesLabel(entry.bytes)].filter(Boolean).join(" · ");
+                const isImage = entry.kind === "image";
+                const thumbSrc = isImage ? resolveMedia(sharedFileUrl(objective.id, entry.path)) : null;
                 return (
-                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget)}>
-                    <span className="objectives-m-prow-ic">{entry.kind === "image" ? <ImageIcon /> : <ResultsIcon />}</span>
+                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav is-artifact" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget)}>
+                    <ArtifactThumb src={thumbSrc} fallback={isImage ? <ImageIcon /> : <ResultsIcon />} />
                     <span className="objectives-m-tx">
                       <span className="objectives-m-row-title">{name}</span>
                       {meta ? <span className="objectives-m-detail is-mono">{meta}</span> : null}
@@ -1277,14 +1376,14 @@ const answerText = (decision: Decision, declinedText: string): string => {
 function DecisionHistory({ objective, t }: { readonly objective: Objective; readonly t: T }) {
   if (objective.decisions.length === 0) return null;
   return (
-    <>
+    <section className="objectives-m-section" aria-label={t("objectives.decisions.title")}>
       <h2 className="objectives-m-glab">{t("objectives.decisions.title")}</h2>
-      <section className="objectives-m-ucard">
+      <div className="objectives-m-ucard">
         {[...objective.decisions].reverse().map((decision) => (
           <p key={decision.id} className="objectives-m-ucard-p"><LinkText text={decision.question.text} /><br /><span className="objectives-m-answer">→ {answerText(decision, t("objectives.decisions.declined"))}</span></p>
         ))}
-      </section>
-    </>
+      </div>
+    </section>
   );
 }
 

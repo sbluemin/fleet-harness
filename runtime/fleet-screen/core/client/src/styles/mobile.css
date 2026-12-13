@@ -1190,6 +1190,27 @@
    부드럽게 투명해져 상자 끝 가로 잘림이나 단색 띠 없이 본문이 뒤로 비친다. */
 .mobile-frame-head { position: absolute; top: 0; right: 0; left: 0; z-index: 2; display: flex; flex-direction: column; min-width: 0; padding-top: var(--m-safe-top, 0px); pointer-events: none; background: transparent; }
 .mobile-frame-head::before { content: ""; position: absolute; top: 0; right: 0; left: 0; z-index: -1; height: calc(var(--m-safe-top, 0px) + 84px); pointer-events: none; background: var(--m-fade-top); }
+.mobile-frame-head[data-bar-surface="glass"]::before {
+  height: 100%;
+  bottom: 0;
+  background: color-mix(in srgb, var(--m-bg) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(1.35);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  transition: border-color 180ms ease;
+}
+.mobile-frame:has(.mobile-info-screen.is-segmented) .mobile-frame-head[data-bar-surface="glass"]::before {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.mobile-frame:has(.mobile-info-screen:not(.is-segmented)[data-scrolled="true"]) .mobile-frame-head[data-bar-surface="glass"]::before {
+  border-bottom: 1px solid var(--m-hairline);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mobile-frame-head[data-bar-surface="glass"]::before {
+    background: color-mix(in srgb, var(--m-bg) 96%, transparent);
+  }
+}
 .mobile-frame-head:not(:has(> .mobile-top-bar))::before { height: auto; bottom: 0; background: linear-gradient(to bottom, color-mix(in srgb, var(--m-bg) 90%, transparent) 0, color-mix(in srgb, var(--m-bg) 80%, transparent) 100%); }
 .mobile-frame-head .console-shell-bars { display: flex; flex-direction: column; pointer-events: auto; }
 /* 시트·선택 팝업은 화면이 아니라 겹침이다 — 그 안에 서는 화면 부품(프로필 시트의 설정 목록·도구 시트의 플러그인 본문)은 막대 몫을 비우지 않는다. */
@@ -1935,17 +1956,32 @@ html[data-view-mode="mobile"] .app-toast-action {
 }
 .mobile-home-chip-caret { flex: none; color: var(--m-text-faint); }
 
+.mobile-info-screen.is-segmented { padding-top: 0; }
 .mobile-info-segments {
   position: sticky;
   top: 0;
-  z-index: 2;
+  z-index: 3;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--m-chrome-top) calc(12px + var(--m-safe-right, 0px)) 0 calc(12px + var(--m-safe-left, 0px));
+  background: color-mix(in srgb, var(--m-bg) 86%, transparent);
+  backdrop-filter: blur(20px) saturate(1.35);
+  -webkit-backdrop-filter: blur(20px) saturate(1.35);
+  border: 0;
+  border-bottom: 1px solid var(--m-hairline);
+  border-radius: 0;
+}
+.mobile-info-segments-row {
+  position: relative;
   display: flex;
-  gap: 4px;
-  margin: 0 14px 8px;
-  padding: 4px;
-  background: var(--m-surface);
-  border: 1px solid var(--m-hairline-strong);
-  border-radius: 16px;
+  width: 100%;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mobile-info-segments {
+    background: color-mix(in srgb, var(--m-bg) 96%, transparent);
+  }
 }
 .mobile-info-seg {
   position: relative;
@@ -1953,23 +1989,30 @@ html[data-view-mode="mobile"] .app-toast-action {
   flex: 1;
   align-items: center;
   justify-content: center;
-  gap: 5px;
   min-width: 0;
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 8px;
   color: var(--m-text-muted);
-  font-size: var(--m-fs-caption);
+  font-size: var(--m-fs-secondary);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   background: transparent;
   border: 0;
-  border-radius: 12px;
-  --pr-r: 12px;
+  border-radius: 0;
+  --pr-r: 10px;
+  transition: color 180ms ease;
+}
+.mobile-info-seg-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
 }
 .mobile-info-seg.is-on {
-  color: var(--m-on-inverse);
+  color: var(--m-text);
   font-weight: var(--weight-bold);
-  background: var(--m-inverse);
+  background: transparent;
 }
 .mobile-info-seg-dot {
   flex: none;
@@ -1978,8 +2021,21 @@ html[data-view-mode="mobile"] .app-toast-action {
   background: var(--m-awaiting);
   border-radius: 50%;
 }
-.mobile-info-seg.is-on .mobile-info-seg-dot { background: var(--m-on-inverse); }
-.mobile-info-screen.is-segmented .mobile-info-body { padding-top: 4px; }
+.mobile-info-seg.is-on .mobile-info-seg-dot { background: var(--m-awaiting); }
+.mobile-info-seg-indicator {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--m-text);
+  pointer-events: none;
+  will-change: transform, width;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mobile-info-screen.is-segmented .mobile-info-body { padding-top: 8px; }
 
 .mobile-folder-target { display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
 .mobile-folder-target-label { color: var(--m-text-muted); font-size: var(--m-fs-caption); font-weight: var(--weight-medium); }

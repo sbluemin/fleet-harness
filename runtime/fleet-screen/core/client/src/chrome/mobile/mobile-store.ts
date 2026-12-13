@@ -350,6 +350,7 @@ export interface MobileBarState {
   readonly onBack?: () => void;
   readonly hidden?: boolean;
   readonly round?: boolean;
+  readonly surface?: "glass";
   readonly actions?: readonly MobileBarAction[];
   readonly menu?: { readonly label: string; readonly caption?: string; readonly items: readonly MobileBarMenuItem[] };
 }
@@ -366,7 +367,7 @@ export function useMobileBar(): MobileBarState | null {
 
 function barSignature(state: MobileBarState): string {
   return JSON.stringify({
-    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, t: state.title, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true,
+    v: state.variant, p: state.pill?.key, pr: state.portrait?.key, t: state.title, s: state.subtitle, l: state.leading, b: state.onBack !== undefined, h: state.hidden === true, r: state.round === true, sf: state.surface ?? null,
     a: state.actions?.map((action) => [action.id, action.label, action.pressed]),
     m: state.menu ? [state.menu.label, state.menu.caption, state.menu.items.map((item) => [item.id, item.label, item.destructive, item.disabled, item.checked])] : null,
   });

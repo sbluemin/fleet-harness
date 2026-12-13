@@ -208,7 +208,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
 
   // 상단 막대와 연결·상태 띠는 화면 위에 떠 있다 — 본문은 그 뒤로 흐르고, 화면의 스크롤 영역은 이 높이(`--m-chrome-top`)만큼 위를 비운다.
   // 막대 상태도 구독해, 화면이 막대를 올리거나 숨기는 커밋에 이 틀도 서서 그 그림에서 바로 다시 잰다(다음 프레임으로 미루지 않는다).
-  useMobileBar();
+  const bar = useMobileBar();
   const frameRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   useChromeHeightProperty(headRef, frameRef, "--m-chrome-top");
@@ -375,7 +375,7 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     <MobileAttentionProvider rows={rows}>
       <div ref={frameRef} className="mobile-frame" lang={locale}
         style={listWidth === null ? undefined : { "--m-fold-list-width": `${listWidth}px` } as CSSProperties}>
-        <div ref={headRef} className="mobile-frame-head">
+        <div ref={headRef} className="mobile-frame-head" data-bar-surface={bar?.surface}>
           <MobileTopBar />
           {/* 연결·상태 띠는 상단 막대 바로 아래에 선다(S-34). */}
           {bands}
