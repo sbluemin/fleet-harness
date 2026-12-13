@@ -404,7 +404,7 @@ export function buildStandupEntries(params: {
         })
         : null;
     const liveWork =
-      trimNonEmpty(actor.workTicker?.text)
+      trimNonEmpty(actor.workTicker?.label)
       ?? (statusInfo.status === "running" ? trimNonEmpty(statusInfo.stepLabel) : null);
     const latestCompletedTitle = trimNonEmpty(completedObjectives[0]?.title);
     let progress: string | null = null;
