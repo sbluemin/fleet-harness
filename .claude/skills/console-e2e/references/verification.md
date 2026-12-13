@@ -23,6 +23,10 @@ Save the first frame before retrying. Distinguish first navigation in a new brow
 
 For a brief effect, start recording before the trigger or capture at a visible onset signal. Inspect the **saved** frame for the cue: a selector wait can finish after it vanished. A headless reconnect can change target or size; compare actual PNG dimensions and content with the capturing page's CSS viewport and DPR. Compare detached previews by **content** size, not outer frames. For transparency include realistic content behind it; for crowded 3D scenes include the same neighbors. A convenient FPS scene can hide the visibility bug.
 
+For motion evidence, decode the saved clip and check the frame count and duration against the recording response (`frames`, `durationMs` for Fleet Record). Look for the intended intermediate state, such as a panel edge between its start and end positions. A still or repeated endpoints can't show how it moved. In one 0.3 s transition at 2× scale, separating capture from compression yielded 10 frames instead of 4. Neither count is a pass threshold.
+
+Hash the original file bytes, not a re-encoded preview. For attached evidence, compare that SHA-256 with `sha256` in the board’s `evidence` response for the same result ID. Fleet Record stop and `result_seal` don't return a digest; if you can't read back the result, report the hash comparison as unverified.
+
 In [#3237](https://github.com/sbluemin/fleet-harness/pull/3237) we missed a blank browser panel on opening and sidebar labels wrapping mid-slide. A settled frame hides both. On the first run, timestamp each step: click → browser chrome ready → page content first visible. Record native and DOM left-edge `x` values in that first visible frame and count lines per label throughout the slide. The ≤0.4 px difference and one line per label were observations, not thresholds.
 
 ## Compare FPS on a shared GPU
