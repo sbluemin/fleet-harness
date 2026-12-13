@@ -25,6 +25,7 @@ internal sealed partial class HelperService
     private sealed record FrontLease(Guid Token, FrontWindow Target, FrontWindow? Original, int InnerPid, long Since)
     {
         public Timer? Expiry { get; set; }
+        public string? RestorationNote { get; set; }
         // Even if focus came back to the target, an intervening user switch ends our ownership.
         public bool OwnsFront() => FrontWindow.Capture(Target.Handle) == Target &&
             ForegroundEvents.FirstSince(Since, h => h != Target.Handle) == null && GetForegroundWindow() == Target.Handle;
@@ -99,9 +100,13 @@ internal sealed partial class HelperService
             if (front is not { } lease || (expected != null && !ReferenceEquals(lease, expected))) return false;
             front = null;
             lease.Expiry?.Dispose();
-            if (lease.Original is not { } original || original == lease.Target ||
-                FrontWindow.Capture(original.Handle) != original || !lease.OwnsFront()) return false;
-            return SwitchFront(lease.Target.Handle, original.Handle);
+            if (lease.Original == lease.Target) return false; // The target was already in front.
+            var restored = lease.Original is { } original && FrontWindow.Capture(original.Handle) == original &&
+                lease.OwnsFront() && SwitchFront(lease.Target.Handle, original.Handle);
+            // Keep the first outcome even when expiry released the lease during observation.
+            var ms = Math.Max(1, (int)Math.Ceiling(Stopwatch.GetElapsedTime(lease.Since).TotalMilliseconds));
+            lease.RestorationNote = $"foreground_borrowed:{ms}ms {(restored ? "restored" : "not_restored")}";
+            return restored;
         }
     }
 
@@ -121,13 +126,20 @@ internal sealed partial class HelperService
         lock (frontGate) lease = front;
         if (lease == null && !p.ContainsKey("focusToken")) return Act(p, record, ct);
         if (lease == null || !p.ContainsKey("focusToken") || FocusToken(p) != lease.Token) throw FrontUnavailable();
+        Obj? reply = null;
         try
         {
             if (Json.Text(p["action"]) != "click" || p.ContainsKey("menu") || p["processStartedAt"] == null)
                 throw new HelperError("invalid_params", "focusToken requires a single addressed click");
             p.Remove("focusToken");
-            return Act(p, record, ct, lease);
+            reply = Act(p, record, ct, lease);
+            return reply;
         }
-        finally { ReleaseFront(lease); }
+        finally
+        {
+            ReleaseFront(lease);
+            if (lease.RestorationNote is { } note && reply?.GetValueOrDefault("notes") is List<string> notes)
+                notes.Add(note);
+        }
     }
 }
