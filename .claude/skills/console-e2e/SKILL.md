@@ -1,6 +1,6 @@
 ---
 name: console-e2e
-description: Reproduce and verify Fleet Console in a real browser or Electron Desktop. Use agent-browser for browser runs and Fleet Browser as fallback; keep Electron CDP/native workflows for Desktop. Use console-handoff when the user will try the instance themselves.
+description: Reproduce and verify Fleet Console in a real browser or Electron Desktop. Use Fleet Browser first for web checks, falling back to agent-browser only when Fleet Browser is unavailable or lacks a required capability; keep Electron CDP/native workflows for Desktop. Use console-handoff when the user will try the instance themselves.
 ---
 
 # Console E2E
@@ -11,7 +11,7 @@ Reproduce the person's action in the build you changed. Start with the symptom: 
 
 | What are you testing? | Start here |
 |---|---|
-| Browser UI | [Build and serve](references/setup.md) → [agent-browser](references/agent-browser.md). If the driver won't run, use [Fleet Browser](references/fleet-browser.md). |
+| Browser UI | [Build and serve](references/setup.md) → [Fleet Browser](references/fleet-browser.md). Use [agent-browser](references/agent-browser.md) only if Fleet Browser is unavailable or lacks a required capability (e.g. direct CDP, pre-navigation scripts or a clean profile). Record why. |
 | Electron windows, native input, packaged app | [Desktop](references/desktop.md). A web pass missed bugs in the native view layered above the page. |
 | An existing board, conversation, large group or first boot | [Seed profiles](references/seed.md) or [migration and onboarding](references/setup.md#first-start-with-existing-data) |
 | Agent launch, tools or provider traffic | [Claude state](references/claude-state.md), [fake turns](references/setup.md#no-cost-fake-claude), [real routing](references/live-agent-prompt-testing.md) |

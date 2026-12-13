@@ -1,16 +1,24 @@
-# Browser field notes
+# agent-browser fallback
+
+Use this when [Fleet Browser](fleet-browser.md) is unavailable or can't do the check. Record why. Each new local launch under a different session name starts another daemon and Chrome for Testing with its own helpers. On 2026-12-13, 16 unclosed sessions left 153 helpers using about 500% CPU in aggregate. Background 3D pages kept rendering with `--disable-renderer-backgrounding`; agent-browser 0.44.0 defaults to an hour of idle time.
 
 ## Open with instrumentation
 
-Start with a fresh session on the [test server](setup.md). Run the driver in its usual environment, separate from the server wrapper. Keep the literal name across shell calls. For a direct launch use Chrome for Testing rather than a personal browser profile.
+Use one fresh name per isolated run, not per command or retry. Run the driver outside the [test server](setup.md) wrapper. Launch Chrome for Testing, never a personal profile. For a single Bash script, register [cleanup](#cleanup) before opening so a failed check also closes the browser:
 
 ```bash
+set -e
 A=fleet-console-e2e-$(date +%s)-$$
 printf '%s\n' "$A"
-agent-browser --session "$A" --headed false open --init-script "$S/page-diagnostics.js" "http://127.0.0.1:$PORT/console/objectives"
+trap 'node "$S/close-owned-session.mjs" "$A" || exit 1' EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+agent-browser --session "$A" --idle-timeout 5m --headed false open --init-script "$S/page-diagnostics.js" "http://127.0.0.1:$PORT/console/objectives"
 agent-browser --session "$A" wait --load domcontentloaded
 agent-browser --session "$A" snapshot -i
+# Run the checks and collect diagnostics here, before the script exits.
 ```
+
+Across separate shells, omit the traps. Set `A` to the printed literal name in each shell, reuse `--session "$A"` and run `node "$S/close-owned-session.mjs" "$A"` on success or failure. Confirm that name disappeared from `agent-browser session list` before replacing it. Never close all sessions or guess ownership from a prefix. The timeout is a backstop: set it longer than gaps between CLI calls, including external CDP sampling. After expiry, relaunch with the original hooks before continuing.
 
 Use the port from [isolated-lock](setup.md#read-the-lock-without-the-token). The daemon keeps its original launch mode; use a new session with `--headed` for visible browser checks. Start full 3D scenes with browser defaults: the Companion replay's SwiftShader flags are specific to that check.
 
@@ -56,4 +64,4 @@ Check `window.__fleetE2EMockHits` **and** the rendered state on a free request. 
 
 `node "$S/close-owned-session.mjs" "$A"` closes just this session. On 2026-12-13 the session vanished but `ps` returned `EPERM`; treating that as a live daemon blocked a replacement. The [helper](../scripts/close-owned-session.mjs) now probes the recorded PID with signal 0 when `ps` fails. `ESRCH` means gone. A live PID is a different result; don't kill it by number.
 
-For `Resource temporarily unavailable (os error 35)`, `daemon may be busy or unresponsive`, timeouts or an `Unidentified` key flood, save the symptoms, bound the stuck command and close that session. Replay in a **new** session with fresh hooks, or switch to [Fleet Browser](fleet-browser.md). A working control isolates a driver problem; it doesn't disprove the original report. Then [stop the test server](setup.md#run-lifetime-and-reclamation).
+For `Resource temporarily unavailable (os error 35)`, `daemon may be busy or unresponsive`, timeouts or an `Unidentified` key flood, save the symptoms, bound the stuck command and close that session. Replay in a **new** session with fresh hooks, or retry in [Fleet Browser](fleet-browser.md) if it now supports the check. A working control isolates a driver problem; it doesn't disprove the original report. Then [stop the test server](setup.md#run-lifetime-and-reclamation).

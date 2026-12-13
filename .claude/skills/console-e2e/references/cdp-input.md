@@ -1,5 +1,7 @@
 # Exact CDP input
 
+For web checks requiring raw CDP, use the [instrumented fallback session](agent-browser.md#open-with-instrumentation) for `$A`.
+
 ## One key press
 
 On macOS with agent-browser 0.27.0, one Escape produced thousands of `Unidentified` / `Minus` keydowns. Raw CDP with `nativeVirtualKeyCode: 27` reproduced it: 27 is `kVK_ANSI_Minus` on Mac. [cdp-input](../scripts/cdp-input.mjs) omits that field. [Replace a flooded session](agent-browser.md#cleanup) before measuring.

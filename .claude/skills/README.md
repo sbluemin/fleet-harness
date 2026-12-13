@@ -8,7 +8,7 @@ Use `name` matching the directory and a plain, single-line `description` (≤500
 
 | When the request sounds like… | Start here | What changes the answer? |
 |---|---|---|
-| “Escape fired behind the modal” / “Let me try it” | console-e2e / console-handoff | Reproduce in the affected browser or Desktop; a trial instance stays open. For an unavailable browser driver try Fleet Browser; a browser tab cannot test a Windows tray action. |
+| “Escape fired behind the modal” / “Let me try it” | console-e2e / console-handoff | Reproduce in the affected browser or Desktop; a trial instance stays open. For web checks, use agent-browser only when Fleet Browser is unavailable or lacks a required capability; a browser tab cannot test a Windows tray action. |
 | “Typing slows down” / “The loop takes too many calls” | console-performance / ai-gateway-loop-optimization | Measure renderer work per event vs provider requests per fixed task. |
 | “The chips look different” / “Which interaction should we use?” | design-sweep / product-proposal | Compare rendered peers vs interactive alternatives. |
 | “Too many wrappers” | clean-code | Follow consumers before folding an apparent proxy. |
