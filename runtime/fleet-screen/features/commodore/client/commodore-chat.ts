@@ -7,7 +7,7 @@ import type { Translate } from "@fleet-console/i18n";
 import { skippedMessageReasons, undeliveredMessageSeqs, cliBlockedMessageSeqs } from "@fleet-console/protocol/features/commodore/shared/contracts/delivery";
 import { commodoreCliCause } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
 import { BOARD_TOOL_NAMES, COMMODORES_TOOL_NAMES } from "@fleet-console/protocol/features/commodore/shared/tool-names";
-import type { CommodoreAsk, CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
+import type { CommodoreAsk, CommodoreLiveEvent, CommodoreReport, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreBoardObjective as Objective } from "../../objectives/shared/commodore-board-client.js";
 import { readCommodore } from "./commodore-state.js";
 import { ENDED_ASK_CODES } from "./commodore-ask.js";
@@ -231,6 +231,32 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
   const out: AgentConversationEntry[] = [];
   // 실패한 턴의 1줄 요약 — 바로 뒤의 재시도 예약(error 줄)이 같은 실패를 한 줄로 잇는다.
   let failureDetail: string | undefined;
+  // 보관 성공 전용 archive/remove 도구는 후속 사령관 응답의 보고 목표 줄로 통합한다.
+  // 텍스트 없이 턴이 닫히면 기록이 사라지지 않게 보드 행위 줄로 폴백한다.
+  let pendingArchiveTools: Extract<CommodoreTranscriptEntry, { kind: "tool" }>[] = [];
+  const flushUnreportedArchiveTools = () => {
+    if (pendingArchiveTools.length === 0) return;
+    for (const tool of pendingArchiveTools) {
+      const archived = tool.archived ?? [];
+      const reason = actionReason(theaterId, index, tool) ?? "";
+      const action = actionWord(t, tool.action!);
+      const multi = archived.length > 1;
+      for (const item of archived) {
+        out.push({
+          kind: "board-action",
+          id: multi ? `c${tool.seq}:${item.id}` : `c${tool.seq}`,
+          at: tool.at,
+          speaker: commodore,
+          objectiveId: item.id,
+          action,
+          actionKey: tool.action!,
+          target: { id: item.id, label: item.title },
+          text: reason,
+        });
+      }
+    }
+    pendingArchiveTools = [];
+  };
   for (const [position, entry] of entries.entries()) {
     switch (entry.kind) {
       case "message": {
@@ -260,16 +286,25 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
       }
       case "text":
         if (entry.text.trim()) {
+          const report = pendingArchiveTools.length > 0
+            ? mergeArchiveReport(entry.report, pendingArchiveTools, `archive:c${entry.seq}`)
+            : entry.report;
+          pendingArchiveTools = [];
           out.push({ kind: "message", id: `c${entry.seq}`, at: entry.at, objectiveId: "", speaker: commodore, text: entry.text, format: "markdown", streaming: false,
-            ...(entry.report ? { report: entry.report } : {}) });
+            ...(report ? { report } : {}) });
         }
         break;
       case "tool": {
+        if (isPureArchivedTool(entry)) {
+          pendingArchiveTools.push(entry);
+          break;
+        }
         const boardAction = commodoreBoardActionFromTool(t, theaterId, index, commodore, entry);
         if (boardAction) out.push(boardAction);
         break;
       }
       case "result":
+        flushUnreportedArchiveTools();
         if (entry.outcome === "error") {
           if (hiddenFailures.has(position)) { failureDetail = undefined; break; }
           // 바로 뒤의 재시도 예약(error 줄)이 같은 실패다 — 두 줄 경고 대신 그 한 줄에 요약을 실어 보낸다.
@@ -280,11 +315,13 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
         break;
       // 세션 교대 자체는 세우지 않고, 고른 모델 대신 다른 모델로 돈다는 안내만 남긴다 — 사람이 모델을 다시 골라야 할 수 있다.
       case "session": {
+        flushUnreportedArchiveTools();
         const fallback = entry.reason ? fallbackWord(t, entry.reason) : "";
         if (fallback) out.push({ kind: "note", id: `c${entry.seq}`, at: entry.at, text: fallback });
         break;
       }
       case "error": {
+        flushUnreportedArchiveTools();
         const detail = failureDetail ?? entry.detail;
         failureDetail = undefined;
         if (hiddenFailures.has(position)) break;
@@ -312,6 +349,8 @@ export function commodoreConversationEntries(t: T, theaterId: string, entries: r
           action: t("commodore.board.ask.answered"), actionKey: "ask-answered", correlationId: entry.askId, target: {}, text: entry.answers.map((answer) => `${answer.question}\n\n→ ${answerWords(answer)}`).join("\n\n") });
         break;
       case "wake":
+        flushUnreportedArchiveTools();
+        break;
       case "compacted":
       case "thinking":
       case "undelivered":
@@ -684,6 +723,29 @@ function describeTurn(t: T, bucket: readonly AgentChatTranscriptEntry[], ordinal
   };
 }
 
+function isPureArchivedTool(entry: Extract<CommodoreTranscriptEntry, { kind: "tool" }>): boolean {
+  return entry.ok !== false && (entry.action === "archive" || entry.action === "remove") && !!entry.archived?.length && !entry.deletedCount;
+}
+
+function mergeArchiveReport(
+  existing: CommodoreReport | undefined,
+  tools: readonly Extract<CommodoreTranscriptEntry, { kind: "tool" }>[],
+  fallbackBlockId: string,
+): CommodoreReport | undefined {
+  const archived = tools.flatMap((tool) => tool.archived ?? []);
+  if (!archived.length) return existing;
+  const seen = new Set((existing?.objectives ?? []).map((item) => item.id));
+  const missing: { readonly id: string; readonly title: string }[] = [];
+  for (const item of archived) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    missing.push(item);
+  }
+  if (!missing.length) return existing;
+  const objectives = [...(existing?.objectives ?? []), ...missing];
+  return existing ? { ...existing, objectives } : { blockId: fallbackBlockId, objectives };
+}
+
 export function commodoreBoardActionFromTool(
   t: T,
   theaterId: string,
@@ -694,7 +756,10 @@ export function commodoreBoardActionFromTool(
   if (!entry.action || entry.ok === false) return null;
   // 해낸 자문 답은 그 답의 말풍선(보드의 자문 기록)이 말한다 — 같은 행위를 가운데 줄로 겹쳐 세우지 않는다.
   if (entry.action === "consult_answer") return null;
-  const target = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
+  // 보관 성공 전용 archive/remove 는 별도 「목표 정리」 흐름 카드 대신 후속 사령관 응답의 보고 목표 줄로 통합한다.
+  if (isPureArchivedTool(entry)) return null;
+  const rawTarget = createdCommodoreTarget(entry) ?? objectiveTarget(t, index, entry.objectiveId, entry.title);
+  const target = entry.deletedCount && !rawTarget.id && entry.title ? { label: entry.title } : rawTarget;
   const targetState = createdCommodoreTarget(entry) ? undefined : objectiveLiveStatus(t, index, entry.objectiveId);
   return {
     kind: "board-action",
@@ -740,6 +805,14 @@ function toolDetail(t: T, tool: Extract<CommodoreTranscriptEntry, { kind: "tool"
   const action = actionWord(t, tool.action);
   const created = createdCommodoreTarget(tool);
   if (created) return { detail: `${action} · ${CONVERSATION_REFERENCE_MARK}`, references: [created] };
+  if (tool.archived?.length) {
+    const references = tool.archived.map((item) => ({ id: item.id, label: item.title }));
+    const parts = references.map(() => CONVERSATION_REFERENCE_MARK);
+    if (tool.deletedCount && tool.title && !tool.archived.some((item) => item.id === tool.objectiveId)) {
+      parts.push(tool.title);
+    }
+    return { detail: `${action} · ${parts.join(", ")}`, references };
+  }
   if (!index) return { detail: [action, tool.title].filter(Boolean).join(" · ") };
   const target = objectiveTarget(t, index, tool.objectiveId, tool.title);
   if (target.id && target.label) return { detail: `${action} · ${CONVERSATION_REFERENCE_MARK}`, references: [{ id: target.id, label: target.label }] };

@@ -24,7 +24,7 @@ import {
   isObjectivePanelDockedOpen,
   subscribeObjectivePanel,
 } from "./commodore-objective-panel-store.js";
-import { openReferencedObjective, useCommodoreReferenceHost } from "./commodore-reference-input.js";
+import { useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { commodoreMongleState } from "./commodore-header.js";
 import { CommodoreMapScreen } from "./commodore-map/map-view.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
@@ -469,7 +469,7 @@ export function CommodoreBrowserTabPreviews({
  * 신경망 지도(`CommodoreMapScreen`), 화면공유 미리보기,
  * 보드 행위·OpenUI 탐색 경로를 얹는다.
  */
-function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly theaterId: string | null; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
+function CommodoreConversationBody({ commodoreId, readOnly, startMap, language, onBack }: { readonly commodoreId: string; readonly readOnly: boolean; readonly startMap: { readonly node: string | null } | null; readonly language: "en" | "ko"; readonly onBack: () => void }) {
   const t = getT(language);
   const reveal = useCommodoreReveal(commodoreId);
   const boardAsk = useCommandBoardAsk(commodoreId);
@@ -496,7 +496,6 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     setCommodoreMapMode(commodoreId, "chat");
   }, [activeBoardAsk, commodoreId]);
 
-  const screenTheaterId = theaterId ?? "";
   const references = useCommodoreReferenceHost(t, commodoreId);
   const openUIOpen = useCommodoreOpenUIPort(commodoreId, undefined, openCommodoreConversation);
   // 행위 줄과 기록 참조는 가운데 칸의 목표 대화로 간다. 우측 사령관 패널의 열림은 바꾸지 않는다.
@@ -504,9 +503,9 @@ function CommodoreConversationBody({ commodoreId, theaterId, readOnly, startMap,
     label: t("commodore.trail.open"),
     open: (entry) => {
       if (entry.objectiveId.startsWith("commodore:")) references.open?.(entry.objectiveId);
-      else if (entry.objectiveId && screenTheaterId) openReferencedObjective(screenTheaterId, entry.objectiveId);
+      else if (entry.objectiveId) openCommanderConversation(commodoreId, entry.objectiveId);
     },
-  }), [t, screenTheaterId, references]);
+  }), [t, commodoreId, references]);
 
   const mapMode = useCommodoreMapMode(commodoreId);
   const editRequest = useCommodoreMapEditRequest(commodoreId);
@@ -678,7 +677,7 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   },
   render: (ctx) => {
     const params = readParams(ctx.params);
-    return params ? <CommodoreConversationBody commodoreId={params.commodoreId} theaterId={params.theaterId} readOnly={params.readOnly} startMap={params.map} language={ctx.language} onBack={ctx.close} /> : null;
+    return params ? <CommodoreConversationBody commodoreId={params.commodoreId} readOnly={params.readOnly} startMap={params.map} language={ctx.language} onBack={ctx.close} /> : null;
   },
   sidePanel: (ctx) => {
     const params = readParams(ctx.params);

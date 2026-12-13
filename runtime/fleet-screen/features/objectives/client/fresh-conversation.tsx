@@ -47,7 +47,7 @@ export function openFreshConversation(objectiveId: string, theaterId?: string, o
   if (!port || !port.isActive()) return false;
   void loadObjective(objectiveId).catch(() => {});
   const known = findObjective(objectiveId);
-  const target = theaterId ?? known?.theaterId;
+  const target = (theaterId || undefined) ?? known?.theaterId;
   // 부르는 쪽이 사령관을 알면(출처 따라가기) 아직 읽지 못한 보관 목표에도 사령관의 사이드바를 그대로 둔다.
   const commodoreId = owner ?? known?.commodoreId;
   return port.open(FRESH_SURFACE_ID, { objectiveId, ...(target ? { theaterId: target } : {}), ...(commodoreId ? { commodoreId } : {}) });
@@ -100,7 +100,6 @@ export function subscribeFreshConversation(listener: () => void): () => void {
 const objectiveIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.objectiveId === "string" ? params.objectiveId : null);
 /** 살아 있는 목록에서, 없으면 읽어 둔 끝난 목표(보관)에서 — 완료 화면과 그 입력창의 보드 동작이 같은 레코드를 읽는다. */
 const findObjective = (objectiveId: string | null): Objective | null => (objectiveId === null ? null : findAnyObjective(objectiveId));
-const theaterIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.theaterId === "string" ? params.theaterId : null);
 const commodoreIdOf = (params: Readonly<Record<string, unknown>>): string | null => (typeof params.commodoreId === "string" && params.commodoreId ? params.commodoreId : null);
 /** 지휘관 Objective 이 목록에 섰다 — 보관 describe 요약(완료로 보관된 지휘관)은 세지 않는다. */
 const commanderLive = (objectiveId: string): boolean => listedObjectiveSummaries().some((summary) => summary.id === objectiveId);
@@ -178,7 +177,7 @@ function FreshProposalItem({ objective, proposal, t }: {
   );
 }
 
-function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, composer }: { readonly objectiveId: string; readonly theaterId: string | null; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined }) {
+function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { readonly objectiveId: string; readonly language: "en" | "ko"; readonly onClose: () => void; readonly composer: (() => ReactNode) | undefined }) {
   const t = getT(language);
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
@@ -204,7 +203,7 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
     else if ((objective === null && !waiting() && !failedNow()) || objective?.removed) onClose();
   }, [live, objective, objectiveId, onClose, pending, failed]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!objective) {
-    if (!failed || theaterId === null) return null;
+    if (!failed) return null;
     return (
       <div className="objectives-fresh-conversation">
         <div className="objectives-fresh-start">
@@ -230,7 +229,7 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
             <div className="objectives-fresh-head-row">
               <div className="objectives-fresh-badges">
                 <span className="objectives-fresh-label">
-                  {objective.done ? t("objectives.graph.state.done") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}
+                  {objective.done ? t("objectives.graph.state.done") : objective.archived ? t("objectives.members.archived") : <><span className="objectives-fresh-ring" aria-hidden="true" />{t("objectives.state.fresh")}</>}
                 </span>
                 {dueLabel && dueDate ? (
                   <span className={`objectives-fresh-due${overdue ? " is-overdue" : ""}`} title={dueDate}>
@@ -333,7 +332,7 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
         </div>
       </MissionDockSplit>
       {/* 입력창은 호스트의 그룹 입력창이다 — 시작 전에는 구상·개시, 완료한 목표는 지휘관에게 가는 말과 범위 넓히기 칩을 받는다(보드 동작 계약). */}
-      {composer ? composer() : (
+      {composer ? composer() : objective.archived ? null : (
         <footer className="objectives-fresh-foot">
           <div className="objectives-fresh-composer" aria-disabled="true">{t("objectives.fresh.composer")}</div>
         </footer>
@@ -346,7 +345,10 @@ function FreshObjectiveBody({ objectiveId, theaterId, language, onClose, compose
 export const freshConversationSurface: ConversationSurfaceDescriptor = {
   id: FRESH_SURFACE_ID,
   title: (ctx) => findObjective(objectiveIdOf(ctx.params))?.title ?? getT(ctx.language)("objectives.state.fresh"),
-  subtitle: (ctx) => getT(ctx.language)(findObjective(objectiveIdOf(ctx.params))?.done ? "objectives.graph.state.done" : "objectives.state.fresh"),
+  subtitle: (ctx) => {
+    const objective = findObjective(objectiveIdOf(ctx.params));
+    return getT(ctx.language)(objective?.done ? "objectives.graph.state.done" : objective?.archived ? "objectives.members.archived" : "objectives.state.fresh");
+  },
   // 얼굴은 사이드바 줄의 표식과 같은 지휘관 아바타다(줄이 `avatarObjectiveId` 로 고르는 키).
   avatar: (ctx) => {
     const objectiveId = objectiveIdOf(ctx.params);
@@ -407,6 +409,6 @@ export const freshConversationSurface: ConversationSurfaceDescriptor = {
   commodoreId: (ctx) => findObjective(objectiveIdOf(ctx.params))?.commodoreId ?? commodoreIdOf(ctx.params),
   render: (ctx) => {
     const objectiveId = objectiveIdOf(ctx.params);
-    return objectiveId ? <FreshObjectiveBody objectiveId={objectiveId} theaterId={theaterIdOf(ctx.params)} language={ctx.language} onClose={ctx.close} composer={ctx.composer} /> : null;
+    return objectiveId ? <FreshObjectiveBody objectiveId={objectiveId} language={ctx.language} onClose={ctx.close} composer={ctx.composer} /> : null;
   },
 };

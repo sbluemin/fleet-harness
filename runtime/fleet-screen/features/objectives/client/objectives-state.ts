@@ -107,6 +107,8 @@ interface ObjectivesStateBucket {
    * 가운데 칸의 완료 화면(범위 넓히기 입력창)이 같은 레코드를 읽는다. 보는 사람의 편의라 메모리에만 둔다.
    */
   readonly finishedByOwner: Map<string, readonly Objective[]>;
+  /** 단건 조회(`/objective/get`)로 읽어 둔 보관 목표(미완료 포함) — `/finished` 재로딩으로 지워지지 않는다. */
+  readonly archivedById: Map<string, Objective>;
   readonly finishedInflight: Set<string>;
   /** 마지막 읽기가 실패한 Theater — 완료 화면이 오류와 다시 시도를 보인다. 다음 읽기가 성공하면 걷힌다. */
   readonly finishedFailed: Set<string>;
@@ -162,6 +164,7 @@ function createBucket(): ObjectivesStateBucket {
     describedRevision: 0,
     objectiveRecordLocations: new Map(),
     finishedByOwner: new Map(),
+    archivedById: new Map(),
     finishedInflight: new Set(),
     finishedFailed: new Set(),
     finishedDirty: new Set(),
@@ -210,6 +213,7 @@ function disposeBucket(bucket: ObjectivesStateBucket): void {
   bucket.describedRevision += 1;
   bucket.objectiveRecordLocations.clear();
   bucket.finishedByOwner.clear();
+  bucket.archivedById.clear();
   bucket.finishedInflight.clear();
   bucket.finishedFailed.clear();
   bucket.finishedDirty.clear();
@@ -518,6 +522,12 @@ function pruneMissingOwnersInBucket(bucket: ObjectivesStateBucket, liveIds: Read
     bucket.prunedOwners.add(commodoreId);
     finishedChanged = true;
   }
+  for (const [id, objective] of [...bucket.archivedById]) {
+    if (liveIds.has(objective.commodoreId)) continue;
+    bucket.archivedById.delete(id);
+    bucket.prunedOwners.add(objective.commodoreId);
+    finishedChanged = true;
+  }
   for (const commodoreId of [...bucket.finishedInflight]) {
     if (!liveIds.has(commodoreId)) {
       bucket.finishedInflight.delete(commodoreId);
@@ -605,10 +615,17 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     if (event.op === "remove") {
       rememberObjectiveLocation(bucket, event.objectiveId, "deleted");
       forgetObjectiveFollowups(event.objectiveId, activeStore);
+      const removedArchived = forgetArchivedObjectiveInBucket(bucket, event.objectiveId);
       setBoard(event.commodoreId, { objectives: current.objectives.filter((objective) => objective.id !== event.objectiveId) }, activeStore);
+      if (removedArchived) { bucket.finishedRevision += 1; noteFinished(); }
       return;
     }
     if (!event.objective) return;
+    if (event.objective.archived && bucket.archivedById.has(event.objectiveId)) {
+      bucket.archivedById.set(event.objectiveId, event.objective);
+      bucket.finishedRevision += 1;
+      noteFinished();
+    }
     upsertObjectiveLocally(event.objective, event.order, activeStore);
   });
   initialBucket.objectiveRecordLocations.clear();
@@ -627,6 +644,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     const bucket = getBucket(activeStore);
     rememberObjectiveLocation(bucket, objectiveId, "active");
     bucket.unknownToServer.delete(objectiveId);
+    if (bucket.archivedById.delete(objectiveId)) { bucket.finishedRevision += 1; noteFinished(); }
     if (!isStoreAllowedToRequest(activeStore)) return;
     const capturedGeneration = bucket.generation;
     // 부모의 upsert와 자식 복원은 같은 사건열이다. 명시 복원 뒤에만 메타데이터를 다시 읽는다.
@@ -652,6 +670,10 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
     } else if (bucket.described.delete(objectiveId)) {
       bucket.describedRevision += 1;
     }
+    if (forgetArchivedObjectiveInBucket(bucket, objectiveId)) {
+      bucket.finishedRevision += 1;
+      noteFinished();
+    }
     removeObjectiveLocally(objectiveId, activeStore);
   });
   /**
@@ -670,6 +692,7 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
       if (state.loaded && !bucket.loadRetries.get(commodoreId)?.permanent) cachedBoardIds.add(commodoreId);
     }
     const cachedFinishedIds = new Set<string>(bucket.finishedByOwner.keys());
+    const cachedArchivedEntries = [...bucket.archivedById.entries()];
     // 비활성 중 삭제된 사령관 id로 /objectives/state·/finished를 보내지 않게 진행 중인 사령관 목록 갱신을 먼저 기다린다.
     void (installedCommodore?.waitForListRefresh?.() ?? Promise.resolve(false)).then((listRefreshed) => {
       if (
@@ -699,6 +722,12 @@ export function installObjectiveState(ctx: ObjectivesClientDeps, commodore?: Com
         if (bucket.finishedStartedReconnectGen.get(commodoreId) === reconnectGen) continue;
         if (bucket.finishedInflight.has(commodoreId)) bucket.finishedDirty.add(commodoreId);
         else loadFinishedObjectives(commodoreId, activeStore);
+      }
+      // 단건 조회해 둔 보관 목표도 단절 중 영구 삭제·복원 여부를 다시 맞춘다.
+      for (const [objectiveId, cached] of cachedArchivedEntries) {
+        if (liveIds && !liveIds.has(cached.commodoreId)) continue;
+        if (bucket.removedOwners.has(cached.commodoreId) || bucket.prunedOwners.has(cached.commodoreId) || !bucket.archivedById.has(objectiveId)) continue;
+        void loadObjective(objectiveId, activeStore).catch(() => undefined);
       }
     });
   });
@@ -764,6 +793,7 @@ export function upsertObjectiveLocally(objective: Objective, order?: readonly st
   // 복원 후 도착한 옛 보관 DTO도, 보관 후 도착한 옛 활성 DTO도 최신 위치 사건을 뒤집지 못한다.
   if (location === "active" && objective.archived) return;
   if (objective.archived || isClosedObjective(bucket, objective.id)) { removeObjectiveLocally(objective.id, store); return; }
+  if (bucket.archivedById.delete(objective.id)) { bucket.finishedRevision += 1; noteFinished(); }
   const current = bucket.boards.get(objective.commodoreId) ?? EMPTY;
   const exists = current.objectives.some((candidate) => candidate.id === objective.id);
   const merged = exists ? current.objectives.map((candidate) => (candidate.id === objective.id ? objective : candidate)) : [objective, ...current.objectives];
@@ -1037,13 +1067,24 @@ export function subscribeFinishedObjectivesStore(listener: () => void): () => vo
   return () => { finishedListeners.delete(listener); };
 }
 
-/** 살아 있는 목록에서, 없으면 읽어 둔 끝난 목표에서 찾는다. */
+function forgetArchivedObjectiveInBucket(bucket: ObjectivesStateBucket, objectiveId: string): boolean {
+  let changed = bucket.archivedById.delete(objectiveId);
+  for (const [commodoreId, list] of bucket.finishedByOwner) {
+    if (!list.some((row) => row.id === objectiveId)) continue;
+    bucket.finishedByOwner.set(commodoreId, list.filter((row) => row.id !== objectiveId));
+    changed = true;
+  }
+  return changed;
+}
+
+/** 살아 있는 목록에서, 없으면 단건 조회해 둔 보관 목표와 읽어 둔 끝난 목표에서 찾는다. */
 export function findAnyObjective(objectiveId: string, targetStore?: ServerStore | null): Objective | null {
-  for (const state of getBucket(targetStore).boards.values()) {
+  const bucket = getBucket(targetStore);
+  for (const state of bucket.boards.values()) {
     const found = state.objectives.find((objective) => objective.id === objectiveId);
     if (found) return found;
   }
-  return findFinishedObjective(objectiveId, targetStore);
+  return bucket.archivedById.get(objectiveId) ?? findFinishedObjective(objectiveId, targetStore);
 }
 
 /** 이미 존재하는 목표는 id로 수화한다. 화면 Theater로 소유자를 다시 추론하지 않는다. */
@@ -1058,12 +1099,31 @@ export function loadObjective(objectiveId: string, targetStore?: ServerStore | n
   const task = post<{ objective: Objective }>(api, "/objective/get", { objectiveId }).then(({ objective }) => {
     if (capturedGeneration !== bucket.generation || resolveStore() !== originatingStore) return objective;
     if (bucket.removedOwners.has(objective.commodoreId)) throw new Error("unknown_objective");
-    if (objective.archived) {
-      const previous = bucket.finishedByOwner.get(objective.commodoreId) ?? [];
-      bucket.finishedByOwner.set(objective.commodoreId, [...previous.filter((row) => row.id !== objective.id), objective]);
+    if (objective.removed) {
+      if (forgetArchivedObjectiveInBucket(bucket, objective.id)) {
+        bucket.finishedRevision += 1; noteFinished();
+      }
+    } else if (objective.archived) {
+      bucket.archivedById.set(objective.id, objective);
+      if (objective.done && bucket.finishedByOwner.has(objective.commodoreId)) {
+        const previous = bucket.finishedByOwner.get(objective.commodoreId)!;
+        bucket.finishedByOwner.set(objective.commodoreId, [...previous.filter((row) => row.id !== objective.id), objective]);
+      }
       bucket.finishedRevision += 1; noteFinished();
     } else upsertObjectiveLocally(objective, undefined, originatingStore);
     return objective;
+  }).catch((error: unknown) => {
+    if (
+      capturedGeneration === bucket.generation
+      && resolveStore() === originatingStore
+      && error instanceof Error
+      && (error.message === "unknown_objective" || error.message === "objective_removed")
+    ) {
+      if (forgetArchivedObjectiveInBucket(bucket, objectiveId)) {
+        bucket.finishedRevision += 1; noteFinished();
+      }
+    }
+    throw error;
   }).finally(() => {
     if (capturedGeneration === bucket.generation && bucket.objectiveRequests.get(objectiveId) === task) {
       bucket.objectiveRequests.delete(objectiveId);
@@ -1081,9 +1141,17 @@ export function applyObjectiveResponse(objective: Objective, targetStore?: Serve
   const store = resolveStore(targetStore);
   const bucket = getBucket(store);
   if (bucket.removedOwners.has(objective.commodoreId)) return;
+  let archivedUpdated = false;
+  if (objective.archived && bucket.archivedById.has(objective.id)) {
+    bucket.archivedById.set(objective.id, objective);
+    archivedUpdated = true;
+  }
   const finished = objective.archived ? bucket.finishedByOwner.get(objective.commodoreId) : undefined;
   if (finished?.some((row) => row.id === objective.id)) {
     bucket.finishedByOwner.set(objective.commodoreId, finished.map((row) => (row.id === objective.id ? objective : row)));
+    archivedUpdated = true;
+  }
+  if (archivedUpdated) {
     bucket.finishedRevision += 1; noteFinished();
   }
   upsertObjectiveLocally(objective, undefined, store);
@@ -1099,13 +1167,15 @@ export function subscribeObjectiveOrFinished(listener: () => void): () => void {
 export function forgetObjectiveOwner(commodoreId: string, targetStore?: ServerStore | null): void {
   const bucket = getBucket(targetStore);
   bucket.removedOwners.add(commodoreId);
+  const archivedOwned = [...bucket.archivedById.values()].filter((objective) => objective.commodoreId === commodoreId);
   const ids = new Set([
     ...(bucket.removedOwnerObjectiveIds.get(commodoreId) ?? []),
-    ...[...(bucket.boards.get(commodoreId)?.objectives ?? []), ...(bucket.finishedByOwner.get(commodoreId) ?? [])].flatMap((objective) => [objective.id, ...objective.members.map((member) => member.id)]),
+    ...[...(bucket.boards.get(commodoreId)?.objectives ?? []), ...(bucket.finishedByOwner.get(commodoreId) ?? []), ...archivedOwned].flatMap((objective) => [objective.id, ...objective.members.map((member) => member.id)]),
     ...bucket.objectiveRecordsSnapshot.filter((row) => row.commodoreId === commodoreId).map((row) => row.id),
   ]);
   bucket.boards.delete(commodoreId); bucket.boardsRevision += 1; bucket.inflight.delete(commodoreId); bucket.loadRetries.delete(commodoreId); bucket.refreshAfterReconnect.delete(commodoreId);
   bucket.finishedByOwner.delete(commodoreId); bucket.finishedInflight.delete(commodoreId); bucket.finishedFailed.delete(commodoreId); bucket.finishedDirty.delete(commodoreId); bucket.views.delete(commodoreId);
+  for (const objective of archivedOwned) bucket.archivedById.delete(objective.id);
   for (const [id, row] of bucket.described) if (row?.commodoreId === commodoreId) { bucket.described.delete(id); ids.add(id); }
   for (const id of ids) {
     bucket.objectiveRequests.delete(id);
@@ -1347,7 +1417,7 @@ function showObjectiveConversation(objectiveId: string, theaterId: string): bool
     return true;
   }
   const objective = findAnyObjective(objectiveId);
-  if (!objective || (objective.commander.started && !objective.done)) return false;
+  if (!objective || (!objective.archived && objective.commander.started && !objective.done)) return false;
   // 목표의 theaterId 는 등록 Theater 가 아니다 — 호스트가 오른쪽 패널·도구모음의 Theater 를 사령관으로 고르게 함께 싣는다.
   return conversation.open(FRESH_SURFACE_ID, { objectiveId, theaterId, commodoreId: objective.commodoreId });
 }

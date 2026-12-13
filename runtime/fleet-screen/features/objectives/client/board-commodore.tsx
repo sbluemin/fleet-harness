@@ -8,7 +8,7 @@ import { commanderMongleState, ObjectiveAvatar } from "./objective-avatar.js";
 import { goToObjective } from "./fresh-conversation.js";
 import { HandedFollowupCard } from "./handed-followups.js";
 import { HandedInboxDetail, HandedInboxQuick } from "./handed-inbox.js";
-import { extendObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, noteAlive, openObjectiveFromCluster, openObjectiveOnPhone, readBoard, revealObjective, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveSummaries } from "./objectives-state.js";
+import { extendObjective, findAnyObjective, findFinishedObjective, finishedObjectives, finishedObjectivesLoaded, loadFinishedObjectives, noteAlive, openObjectiveFromCluster, openObjectiveOnPhone, readBoard, revealObjective, subscribeFinishedObjectivesStore, subscribeObjective, useObjectiveSummaries } from "./objectives-state.js";
 
 /** 지휘관이 돌고 있는 목표 — 개시했고, 끝나지 않았고, 사람의 검토·인계를 기다리지 않는다. */
 export function isRunningObjective(objective: Objective): boolean {
@@ -114,7 +114,10 @@ export const commodoreBoard: CommodoreBoardClient = {
   finishedLoaded: finishedObjectivesLoaded,
   loadFinished: loadFinishedObjectives,
   subscribeFinished: subscribeFinishedObjectivesStore,
-  findFinished: (id) => { const objective = findFinishedObjective(id); return objective ? project(objective) : null; },
+  findFinished: (id) => {
+    const known = findFinishedObjective(id) ?? findAnyObjective(id);
+    return known?.archived ? project(known) : null;
+  },
   openObjective: goToObjective,
   openObjectiveFromCluster,
   openObjectiveOnPhone,

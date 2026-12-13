@@ -174,14 +174,16 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   // TF로만 깬 턴(quietText)은 자유 텍스트를 1:1 기록에 남기지 않는다. 도구 호출은 그대로 남는다.
   let textBuffer = "";
   let reportLine: ReportLine | undefined;
+  let activeTextReport: CommodoreReport | undefined;
+  const pendingArchivedObjectives: { readonly id: string; readonly title: string }[] = [];
   let quietText = false;
   const turnTextBlocks: string[] = [];
   let thinkingBuffer = "";
   const pendingTools = new Map<string, { readonly name: string; readonly input: unknown }>();
   // 거절 코드 — 세션 이벤트(tool-end)는 결과를 싣지 않으므로, 도구를 감싸 결과의 `error` 한 낱말만 호출 id·이름으로 기억한다.
   const toolErrors = new Map<string, string>();
-  // 보드 쓰기 결과의 objectiveId — `add` 처럼 id가 결과에만 있는 쓰기를 기록 한 줄에 남긴다. 호출 id로 기억한다.
-  const toolResultObjectives = new Map<string, { objectiveId?: string; title?: string }>();
+  // 보드 쓰기 결과의 objectiveId·보관 결과 — `add`/`archive`/`remove` 처럼 결과가 대상을 정하는 쓰기를 기록 한 줄에 남긴다.
+  const toolResultObjectives = new Map<string, ResolvedToolResultInfo>();
   // 생성 결과는 UUID·별칭만 보관한다. 호출 id가 없는 호스트는 같은 별칭의 완료 순서로 연결한다.
   const createdCommodores: { readonly callId?: string; readonly commodoreId: string; readonly alias: string }[] = [];
   let turnActions = 0;
@@ -220,19 +222,26 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   const appendText = (text: string) => {
     if (!text) return;
     textBuffer += text;
-    const report = reportLine?.report;
+    if (!activeTextReport && !quietText) {
+      activeTextReport = resolveTextReport(reportLine?.report, pendingArchivedObjectives);
+    }
+    const report = activeTextReport;
     options.onLive?.({ kind: "text-delta", ...turnMeta(), text, ...(report ? { report } : {}) });
     stepReporter?.observe({ kind: "text-delta", text });
   };
   const flushText = (steering = false) => {
     const meta = turnMeta();
-    const report = reportLine?.report;
     if (reportLine) appendText(reportLine.finish(steering));
+    const report = activeTextReport;
     if (textBuffer.trim()) {
       turnTextBlocks.push(textBuffer);
-      if (!quietText) record({ kind: "text", ...meta, text: clip(textBuffer, MAX_TRANSCRIPT_TEXT), ...(report ? { report } : {}) });
+      if (!quietText) {
+        record({ kind: "text", ...meta, text: clip(textBuffer, MAX_TRANSCRIPT_TEXT), ...(report ? { report } : {}) });
+        if (pendingArchivedObjectives.length > 0 && report) pendingArchivedObjectives.length = 0;
+      }
     }
     textBuffer = "";
+    activeTextReport = undefined;
     if (thinkingBuffer.trim() && !quietText) record({ kind: "thinking", ...meta, text: clip(thinkingBuffer, MAX_TRANSCRIPT_TEXT) });
     thinkingBuffer = "";
   };
@@ -241,7 +250,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     const described = describeTool(name, input, boardWrites);
     if (described.counts && ok !== false) turnActions += 1;
     const error = ok === false ? (id && toolErrors.get(id)) || (isCommodoreServer ? toolErrors.get(`name:${described.name}`) : undefined) : undefined;
-    // 성공한 보드 쓰기는 결과의 objectiveId·제목을 잇는다 — `add` 의 id는 결과에만 있다.
+    // 성공한 보드 쓰기는 결과의 objectiveId·제목·보관 대상을 잇는다 — `add`/`archive`/`remove` 는 결과에만 있다.
     // 이름 일치는 호출 id가 result와 tool-end를 잇지 못하는 경로의 예비라 쓰기 호출에만 쓴다.
     const writes = isCommodoreServer ? boardWrites.get(described.name) : undefined;
     const isWrite = !!described.action && (writes?.has(described.action) ?? false);
@@ -251,26 +260,88 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     if (isCommodoreServer) toolResultObjectives.delete(`name:${described.name}`);
     if (id) toolErrors.delete(id);
     if (isCommodoreServer) toolErrors.delete(`name:${described.name}`);
+    const isArchiveAction = described.action === "archive" || described.action === "remove";
+    const archived = isArchiveAction && resultInfo?.archived?.length ? resultInfo.archived : undefined;
+    const deletedCount = isArchiveAction && resultInfo?.deletedCount ? resultInfo.deletedCount : undefined;
+    if (archived) {
+      for (const target of archived) {
+        if (pendingArchivedObjectives.length >= MAX_SCOPE_ITEMS) break;
+        if (!pendingArchivedObjectives.some((existing) => existing.id === target.id)) {
+          pendingArchivedObjectives.push(target);
+        }
+      }
+    }
     const objectiveId = described.objectiveId ?? resultInfo?.objectiveId;
     const title = described.title ?? resultInfo?.title;
     const args = input as { action?: unknown; alias?: unknown } | undefined;
     const createdIndex = isCommodoreServer && COMMODORES_TOOL_NAMES.has(described.name) && args?.action === "create"
       ? createdCommodores.findIndex((created) => created.callId ? created.callId === id : created.alias === args.alias) : -1;
     const created = createdIndex >= 0 ? createdCommodores.splice(createdIndex, 1)[0] : undefined;
-    record({ kind: "tool", ...turnMeta(), name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(ok === undefined ? {} : { ok }), ...(described.action ? { action: described.action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(created && ok !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
+    record({ kind: "tool", ...turnMeta(), name: described.name, ...(described.summary ? { summary: described.summary } : {}), ...(ok === undefined ? {} : { ok }), ...(described.action ? { action: described.action } : {}), ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}), ...(archived ? { archived } : {}), ...(deletedCount ? { deletedCount } : {}), ...(created && ok !== false ? { action: "create", commodoreId: created.commodoreId, alias: created.alias } : {}), ...(error ? { error } : {}) });
   };
-  /** 거절 코드와 생성한 사령관의 공개 좌표만 기억한다 — 결과 자체는 그대로 돌려준다. */
+  /** 거절 코드와 생성한 사령관의 공개 좌표·보관 대상을 기억한다 — 결과 자체는 그대로 돌려준다. */
   const observed = (tool: ConsoleMcpTool): ConsoleMcpTool => ({
     ...tool,
     execute: async (args, context) => {
+      const beforeTitles = new Map<string, string>();
+      const callObj = args && typeof args === "object" && !Array.isArray(args) ? args as { action?: unknown; objectiveIds?: unknown } : undefined;
+      const isArchiveCall = boardWrites.has(tool.name) && (callObj?.action === "archive" || callObj?.action === "remove");
+      if (isArchiveCall && Array.isArray(callObj?.objectiveIds)) {
+        for (const rawId of callObj.objectiveIds) {
+          if (typeof rawId !== "string" || rawId.length === 0 || rawId.length > 128) continue;
+          try {
+            const title = options.objective?.(rawId)?.title.trim();
+            if (title) beforeTitles.set(rawId, title.slice(0, 200));
+          } catch { /* 조회 실패는 도구 실행을 막지 않는다 */ }
+        }
+      }
       const result = await tool.execute(args, context);
       const code = errorCodeOf(result);
+      const isErrorResult = (result as { isError?: boolean } | null)?.isError === true;
       if (code) { if (context.toolCallId) toolErrors.set(context.toolCallId, code); toolErrors.set(`name:${tool.name}`, code); }
-      else if (boardWrites.has(tool.name)) {
-        // `add` 처럼 id가 결과에만 있는 보드 쓰기 — 기록 한 줄이 그 말 아래 묶음을 잇는다.
+      else if (!isErrorResult && boardWrites.has(tool.name)) {
+        // `add`/`archive`/`remove` 처럼 결과가 대상을 정하는 보드 쓰기 — 기록 한 줄과 후속 응답이 그 대상을 잇는다.
         // 호출 id가 result와 tool-end를 잇지 못하는 경로도 있어 이름으로도 남긴다(거절 코드와 같은 관행).
-        const info = resultObjectiveOf(result);
-        if (info.objectiveId || info.title) {
+        const rawInfo = resultObjectiveOf(result);
+        const resolveTitle = (objectiveId: string): string | undefined => {
+          try {
+            const title = options.objective?.(objectiveId)?.title.trim();
+            if (title) return title.slice(0, 200);
+          } catch { /* 보관 전 스냅숏으로 폴백한다 */ }
+          return beforeTitles.get(objectiveId);
+        };
+        let archived: { readonly id: string; readonly title: string }[] | undefined;
+        let deletedCount: number | undefined;
+        let objectiveId = rawInfo.objectiveId;
+        let title = rawInfo.title;
+        if (isArchiveCall) {
+          const archivedIds = rawInfo.archivedIds ?? [];
+          const deletedIds = rawInfo.deletedIds ?? [];
+          if (archivedIds.length > 0) {
+            const resolved = archivedIds.flatMap((id) => {
+              const label = resolveTitle(id);
+              return label ? [{ id, title: label }] : [];
+            });
+            if (resolved.length === archivedIds.length) archived = resolved;
+          }
+          if (deletedIds.length > 0) {
+            deletedCount = deletedIds.length;
+            if (deletedIds.length === 1) {
+              objectiveId = deletedIds[0];
+              title = beforeTitles.get(deletedIds[0]!) ?? resolveTitle(deletedIds[0]!);
+            }
+          } else if (archived?.length === 1) {
+            objectiveId = archived[0]!.id;
+            title = archived[0]!.title;
+          }
+        }
+        const info: ResolvedToolResultInfo = {
+          ...(objectiveId ? { objectiveId } : {}),
+          ...(title ? { title } : {}),
+          ...(archived?.length ? { archived } : {}),
+          ...(deletedCount ? { deletedCount } : {}),
+        };
+        if (info.objectiveId || info.title || info.archived?.length || info.deletedCount) {
           if (context.toolCallId) toolResultObjectives.set(context.toolCallId, info);
           toolResultObjectives.set(`name:${tool.name}`, info);
         }
@@ -465,7 +536,7 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       if (!session) await this.start();
       if (!session) throw new Error("session_disposed");
       // 결말은 턴마다 하나 — 전 턴의 잔재가 이번 결말이 되지 않게 비운다.
-      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); toolResultObjectives.clear(); createdCommodores.length = 0; steeredMeta.clear();
+      turnActions = 0; turnResult = null; compactionFailed = false; textBuffer = ""; activeTextReport = undefined; pendingArchivedObjectives.length = 0; quietText = !!input.quietText; turnTextBlocks.length = 0; thinkingBuffer = ""; pendingTools.clear(); toolErrors.clear(); toolResultObjectives.clear(); createdCommodores.length = 0; steeredMeta.clear();
       const turnId = input.turnId ?? `t_${randomUUID()}`;
       const inferredSource: CommodoreTurnSource = input.source ?? inferTurnSource(input);
       reportLine = inferredSource === "wake" && !input.hasNonObjectiveWake && !quietText && input.scope?.woke.length
@@ -715,8 +786,37 @@ function describeTool(rawName: string, input: unknown, boardWrites: ReadonlyMap<
   }
 }
 
-/** 보드 쓰기 결과의 objectiveId·제목 — `add` 처럼 id가 결과에만 있는 보드 쓰기를 기록이 잇는다. */
-function resultObjectiveOf(result: unknown): { objectiveId?: string; title?: string } {
+interface ResolvedToolResultInfo {
+  readonly objectiveId?: string;
+  readonly title?: string;
+  readonly archived?: readonly { readonly id: string; readonly title: string }[];
+  readonly deletedCount?: number;
+}
+
+/** 명시적 `[[report:...]]` 대상과 이 턴에서 보관 성공한 목표를 중복 없이 하나의 보고 묶음으로 합친다. */
+function resolveTextReport(
+  explicit: CommodoreReport | undefined,
+  archived: readonly { readonly id: string; readonly title: string }[],
+): CommodoreReport | undefined {
+  if (!archived.length) return explicit;
+  const objectives: { readonly id: string; readonly title: string }[] = [];
+  const seen = new Set<string>();
+  for (const item of explicit?.objectives ?? []) {
+    if (seen.has(item.id) || objectives.length >= MAX_SCOPE_ITEMS) continue;
+    seen.add(item.id);
+    objectives.push(item);
+  }
+  for (const item of archived) {
+    if (seen.has(item.id) || objectives.length >= MAX_SCOPE_ITEMS) continue;
+    seen.add(item.id);
+    objectives.push(item);
+  }
+  if (!objectives.length) return undefined;
+  return { blockId: explicit?.blockId ?? randomUUID(), objectives };
+}
+
+/** 보드 쓰기 결과의 objectiveId·제목·보관/삭제 id — `add`/`archive`/`remove` 처럼 결과가 대상을 정하는 보드 쓰기를 기록이 잇는다. */
+function resultObjectiveOf(result: unknown): { objectiveId?: string; title?: string; archivedIds?: readonly string[]; deletedIds?: readonly string[] } {
   if (!result || typeof result !== "object") return {};
   const record = result as Record<string, unknown>;
   // MCP 경계를 넘어 structuredContent가 벗겨진 결과도 잇는다 — 첫 텍스트 블록의 JSON을 읽는다(크기 상한 안).
@@ -741,12 +841,32 @@ function resultObjectiveOf(result: unknown): { objectiveId?: string; title?: str
     const fromText = textJson?.[key];
     return typeof fromText === "string" && fromText ? fromText : undefined;
   };
+  const pickIds = (key: string): readonly string[] | undefined => {
+    const raw = Array.isArray(structured?.[key]) ? structured[key] : Array.isArray(textJson?.[key]) ? textJson[key] : undefined;
+    if (!raw) return undefined;
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+      if (typeof item !== "string" || item.length === 0 || item.length > 128 || seen.has(item)) continue;
+      seen.add(item);
+      out.push(item);
+      if (out.length >= MAX_SCOPE_ITEMS) break;
+    }
+    return out.length > 0 ? out : undefined;
+  };
   const stored = asRecord(structured?.stored) ?? asRecord(textJson?.stored);
   const storedTitle = typeof stored?.title === "string" ? stored.title : undefined;
   const title = (storedTitle ?? pick("title"))?.slice(0, 200) || undefined;
-  const objectiveId = pick("objectiveId");
-  if (objectiveId && (objectiveId.length < 1 || objectiveId.length > 128)) return title ? { title } : {};
-  return { ...(objectiveId ? { objectiveId } : {}), ...(title ? { title } : {}) };
+  const rawObjectiveId = pick("objectiveId");
+  const objectiveId = rawObjectiveId && rawObjectiveId.length >= 1 && rawObjectiveId.length <= 128 ? rawObjectiveId : undefined;
+  const archivedIds = pickIds("archived");
+  const deletedIds = pickIds("deleted");
+  return {
+    ...(objectiveId ? { objectiveId } : {}),
+    ...(title ? { title } : {}),
+    ...(archivedIds ? { archivedIds } : {}),
+    ...(deletedIds ? { deletedIds } : {}),
+  };
 }
 
 /** 도구 호출의 거절 코드 — structuredContent.error 또는 JSON 텍스트의 error. snake_case 한 낱말만 받는다. */
