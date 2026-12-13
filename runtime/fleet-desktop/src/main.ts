@@ -657,7 +657,7 @@ async function boot(): Promise<void> {
         webPreferences: {
           ...(profile === null ? { partition } : { session: browserProfileSession(profile) }),
           preload: desktopResources.browserPromptPreloadPath,
-          focusOnNavigation: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: false,
+          focusOnNavigation: false, nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true,
         },
       });
       // 뷰 출처 표식보다 먼저. 파티션 세션은 이 생성에서 처음 생긴다. 프로필 세션도 여기서 같은 UA 로 다시 맞춘다.

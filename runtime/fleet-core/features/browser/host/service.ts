@@ -2263,7 +2263,8 @@ export class BrowserService {
       client.send("Network.enable", { maxResourceBufferSize: 5_000_000, maxTotalBufferSize: 20_000_000 }, tab.sessionId),
       client.send("Log.enable", {}, tab.sessionId),
       client.send("DOM.enable", {}, tab.sessionId),
-      client.send("Emulation.setFocusEmulationEnabled", { enabled: true }, tab.sessionId),
+      // 사람 탭은 Desktop 이 숨은 탭 조작·감시 동안만 포커스를 에뮬레이션한다. 상시 활성화하면 유휴 탭도 계속 그린다.
+      ...(actor === "agent" ? [client.send("Emulation.setFocusEmulationEnabled", { enabled: true }, tab.sessionId)] : []),
       ...(this.identity ? [client.send("Emulation.setUserAgentOverride", { userAgent: this.identity.userAgent, platform: process.platform === "darwin" ? "MacIntel" : process.platform === "win32" ? "Win32" : "Linux x86_64", userAgentMetadata: this.identity.metadata }, tab.sessionId)] : []),
     ]);
     // 첫 이동보다 먼저 건다 — 메인 월드라 페이지가 보는 window.chrome 이 Chrome 과 같아진다. 실패해도 탭은 연다.
