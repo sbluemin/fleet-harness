@@ -1864,33 +1864,43 @@ export const WorldLabelsOverlay = memo(
         if (isStandup && slotCount > 0) {
           // 점호 3D 요약 카드(소규모 4명 이하) + 다열 콤팩트 이름표(5명+, 예: 18명) 비겹침 배치:
           // 1) 모든 점호 사령관 이름표를 숨김 없이 유지해 18명 전원을 식별·클릭 가능하게 한다.
-          // 2) 앞줄 사령관은 도크 위 발밑 띠를 우선 사용하고, 중간·뒷줄은 실제 정수리 위 다중 레인에서
-          //    필 간 겹침 0을 최우선, 얼굴 비가림을 차선으로 배치한다.
-          let minStandupDist = Number.POSITIVE_INFINITY;
+          // 2) 이탈자(화면 하단 밖 등)의 거리가 상한을 왜곡하지 않도록 유효 화면 내 대열의 중앙값 거리 기준으로
+          //    정수리 최상단(`crowdHeadTopY`)을 산정한다.
+          const dockMaxY = vh - standupDockClearanceRef.current;
+          const inViewDists: number[] = [];
           let standupActorCount = 0;
           for (let i = 0; i < slotCount; i += 1) {
             const s = pool[i]!;
             if (!s.key.startsWith("actor:")) continue;
             standupActorCount += 1;
-            if (s.distance > 0 && s.distance < minStandupDist) {
-              minStandupDist = s.distance;
+            if (s.headY >= TOP_HUD_CLEARANCE_PX * 0.5 && s.headY <= dockMaxY && s.distance > 0) {
+              inViewDists.push(s.distance);
             }
           }
+          inViewDists.sort((a, b) => a - b);
+          const medianStandupDist = inViewDists.length > 0
+            ? inViewDists[Math.floor(inViewDists.length * 0.5)]!
+            : Number.NaN;
           let crowdHeadTopY = Number.POSITIVE_INFINITY;
+          let fallbackInViewHeadY = Number.POSITIVE_INFINITY;
           for (let i = 0; i < slotCount; i += 1) {
             const s = pool[i]!;
             if (!s.key.startsWith("actor:")) continue;
-            if (!Number.isFinite(minStandupDist) || s.distance <= minStandupDist + 8.5) {
+            if (s.headY < TOP_HUD_CLEARANCE_PX * 0.5 || s.headY > dockMaxY) continue;
+            if (s.headY < fallbackInViewHeadY) fallbackInViewHeadY = s.headY;
+            if (!Number.isFinite(medianStandupDist) || Math.abs(s.distance - medianStandupDist) <= 8.5) {
               if (s.headY < crowdHeadTopY) crowdHeadTopY = s.headY;
             }
           }
           if (!Number.isFinite(crowdHeadTopY)) {
-            crowdHeadTopY = pool[0]!.headY;
+            crowdHeadTopY = Number.isFinite(fallbackInViewHeadY)
+              ? fallbackInViewHeadY
+              : Math.min(dockMaxY, pool[0]!.headY);
           }
           const formationMinY = crowdHeadTopY - STANDUP_PILL_MAX_ABOVE_HEADS_PX;
           const isMultiRowStandup = standupActorCount > STANDUP_FULL_CARD_MAX_PARTICIPANTS;
 
-          // 앞줄(발밑 앞쪽에 다른 사령관이 서 있지 않은 최전면 열) 판정
+          // 앞줄(유효 화면 내 발밑 앞쪽에 다른 사령관이 서 있지 않은 최전면 열) 판정
           for (let i = 0; i < slotCount; i += 1) {
             const s = pool[i]!;
             if (!isMultiRowStandup || !s.key.startsWith("actor:")) {
@@ -1900,7 +1910,7 @@ export const WorldLabelsOverlay = memo(
             let blockedInFront = false;
             for (let fi = 0; fi < standupFaceBoxes.length; fi += 1) {
               const other = standupFaceBoxes[fi]!;
-              if (other.actorKey === s.key) continue;
+              if (other.actorKey === s.key || other.feetY > dockMaxY + 40) continue;
               if (
                 other.left < s.baseX + 26
                 && other.right > s.baseX - 26
@@ -2007,7 +2017,6 @@ export const WorldLabelsOverlay = memo(
             const minSafeX = sidebarInsetRef.current + EDGE_SAFE_PADDING_PX + halfW;
             const maxSafeX = Math.max(minSafeX, vw - EDGE_SAFE_PADDING_PX - halfW);
             const anchorX = Math.max(minSafeX, Math.min(maxSafeX, slot.x));
-            const dockMaxY = vh - standupDockClearanceRef.current;
             const baseCeiling = computeStandupHudCeiling(anchorX, halfW);
             const baseHudMinY = baseCeiling + slot.boxHeight + 4;
             const baseMaxY = Math.max(baseHudMinY, dockMaxY);
@@ -2036,7 +2045,7 @@ export const WorldLabelsOverlay = memo(
             ): boolean => {
               const pillOv = computePillOverlap(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
               const faceOv = computeFaceOverlap(candX, candY, slot.boxWidth, slot.boxHeight, isFull);
-              const drift = Math.abs(candX - anchorX) * 1.15 + Math.abs(candY - idealY);
+              const drift = Math.abs(candX - anchorX) * 1.45 + Math.abs(candY - idealY) * 0.9;
               const tier = pillOv === 0 ? (faceOv === 0 ? 0 : 1) : 2;
               const score = tier === 0
                 ? drift
@@ -2151,12 +2160,27 @@ export const WorldLabelsOverlay = memo(
               if (slot.el.dataset.anchorY !== anchorYStr) slot.el.dataset.anchorY = anchorYStr;
               if (slot.el.dataset.labelDriftY !== driftYStr) slot.el.dataset.labelDriftY = driftYStr;
               if (slot.el.dataset.standupBand !== chosenBand) slot.el.dataset.standupBand = chosenBand;
-              const tetherGap = chosenBand === "above" && Math.abs(chosenX - slot.baseX) <= 22
-                ? Math.min(44, Math.max(0, Math.round(slot.headY - chosenY)))
+              const tetherDx = slot.baseX - chosenX;
+              const tetherDy = slot.headY - chosenY;
+              const tetherDist = Math.hypot(tetherDx, tetherDy);
+              const showTether =
+                chosenBand === "above"
+                && slot.headY <= dockMaxY + 40
+                && tetherDy >= 8
+                && tetherDist >= 12;
+              const tetherLen = showTether
+                ? Math.min(130, Math.max(0, Math.round(tetherDist - 4)))
                 : 0;
-              const tetherVal = tetherGap >= 10 ? `${tetherGap}px` : "0px";
+              const tetherAngleDeg = showTether
+                ? -(Math.atan2(tetherDx, tetherDy) * 180) / Math.PI
+                : 0;
+              const tetherVal = tetherLen >= 8 ? `${tetherLen}px` : "0px";
+              const tetherAngleVal = tetherLen >= 8 ? `${tetherAngleDeg.toFixed(1)}deg` : "0deg";
               if (slot.el.style.getPropertyValue("--standup-tether-h") !== tetherVal) {
                 slot.el.style.setProperty("--standup-tether-h", tetherVal);
+              }
+              if (slot.el.style.getPropertyValue("--standup-tether-angle") !== tetherAngleVal) {
+                slot.el.style.setProperty("--standup-tether-angle", tetherAngleVal);
               }
             }
             applyAnchorPosition(

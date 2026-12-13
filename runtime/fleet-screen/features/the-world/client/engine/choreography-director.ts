@@ -558,6 +558,8 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const STANDUP_DISPERSE_SPEED_MPS = 3.2;
   const STANDUP_FAREWELL_BASE_SEC = 0.65;
   const STANDUP_FAREWELL_STAGGER_SEC = 0.07;
+  const STANDUP_MAX_ALIGN_SEC = 1.65;
+  const STANDUP_MAX_STEP_SEC = 1.0;
 
   interface StandupParticipantRuntime {
     state: StandupActorPresentationState;
@@ -570,6 +572,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
     steppedForward: boolean;
     bellAlignDelay: number;
     pendingBellWarp: boolean;
+    moveElapsedSec: number;
     idleLookOffsetYaw: number;
     idleLookTimer: number;
   }
@@ -2084,6 +2087,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function triggerWelcomeBriefing(playerX: number, playerZ: number, speech: string): string | null {
+    if (standupActive || standupDismissals.size > 0) return null;
     let best: LiveActorMotion | null = null;
     let bestDist = Infinity;
     for (const m of motionList) {
@@ -2204,6 +2208,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       steppedForward: options?.steppedForward ?? state.isFocused,
       bellAlignDelay: 0,
       pendingBellWarp: false,
+      moveElapsedSec: 0,
       idleLookOffsetYaw: (((indexHint % 5) - 2) * 0.08),
       idleLookTimer: 2.2 + (indexHint % 6) * 0.55,
     };
@@ -2376,6 +2381,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
 
       assignStandupMoveTarget(m, ps, targetX, targetZ, viewer.x, viewer.z);
+      entry.moveElapsedSec = 0;
       ps.rallying = true;
       ps.rallyHoldTimer = Math.max(ps.rallyHoldTimer, 20.0);
       ps.stuckTimer = 0;
@@ -2492,8 +2498,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       return;
     }
 
-    // 재소집 시 진행 중이던 해산 인사·흩어짐을 즉시 중단하고 새 점호에 합류시킨다.
+    // 재소집 시 진행 중이던 해산 인사·흩어짐과 입장 웰컴 브리핑을 즉시 종료하고 새 점호에 합류시킨다.
     standupDismissals.clear();
+    welcomeBriefing = null;
 
     const nextIds = new Set<string>();
     let nextFocusedId: string | null = null;
@@ -2595,20 +2602,21 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     // 중·대규모(5명+, 예: 18명) 및 소규모 보충:
-    // 뒷줄 사령관까지 호명 전진(0.95m) 시 얼굴·이름표 공간이 확보되도록 열 깊이(Δz=2.15m)와
-    // 좌우 간격(xStep=2.02m)을 넓힌 엇갈림 원형극장 다열 대형으로 겹침 없이 배치한다.
+    // 1열 중앙 창을 열고 열별 원근 보정 간격·비대칭 엇갈림(0.5 / 0 / 0.35)으로
+    // 3열 중심 넓은 반원 대형을 구성해 뒷줄 얼굴·전진 시 시인성을 확보한다.
     const rowSpecs: ReadonlyArray<{
       readonly zBase: number;
       readonly curve: number;
       readonly stagger: number;
+      readonly xStepScale: number;
       readonly maxHalfX: number;
       readonly minAbsX?: number;
     }> = [
-      { zBase: -0.35, curve: 0.018, stagger: 0, maxHalfX: 5.8 },
-      { zBase: -2.50, curve: 0.016, stagger: 0.5, maxHalfX: 6.8 },
-      { zBase: -4.65, curve: 0.014, stagger: 0, maxHalfX: 7.4 },
-      { zBase: -6.55, curve: 0.010, stagger: 0.5, maxHalfX: 7.8, minAbsX: 2.2 },
-      { zBase: 0.95, curve: 0.018, stagger: 0.5, maxHalfX: 7.6, minAbsX: 3.4 },
+      { zBase: -0.25, curve: 0.022, stagger: 0.5, xStepScale: 1.04, maxHalfX: 6.4 },
+      { zBase: -2.65, curve: 0.018, stagger: 0, xStepScale: 1.08, maxHalfX: 7.4 },
+      { zBase: -5.00, curve: 0.012, stagger: 0.35, xStepScale: 1.16, maxHalfX: 8.0 },
+      { zBase: -6.85, curve: 0.008, stagger: 0.65, xStepScale: 1.18, maxHalfX: 8.2, minAbsX: 2.0 },
+      { zBase: 0.95, curve: 0.018, stagger: 0.5, xStepScale: 1.05, maxHalfX: 7.6, minAbsX: 3.4 },
     ];
 
     const fillAmphitheaterPass = (
@@ -2619,22 +2627,28 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     ): void => {
       for (let ri = 0; ri < rowSpecs.length && picked.length < count; ri += 1) {
         const spec = rowSpecs[ri]!;
+        const rowXStep = xStep * spec.xStepScale;
         const limitX = spec.maxHalfX + extraWidth;
         const minAbsX = spec.minAbsX ?? 0;
         const offsets: number[] = [];
         if (spec.stagger === 0) {
           if (minAbsX <= 0.01) offsets.push(0);
-          for (let step = 1; step * xStep <= limitX + 0.05; step += 1) {
-            const dx = step * xStep;
+          for (let step = 1; step * rowXStep <= limitX + 0.05; step += 1) {
+            const dx = step * rowXStep;
             if (dx >= minAbsX) {
               offsets.push(-dx, dx);
             }
           }
         } else {
-          for (let step = 0; (step + 0.5) * xStep <= limitX + 0.05; step += 1) {
-            const dx = (step + 0.5) * xStep;
-            if (dx >= minAbsX) {
-              offsets.push(-dx, dx);
+          for (let step = 0; ; step += 1) {
+            const dxRight = (step + spec.stagger) * rowXStep;
+            const dxLeft = (step + (1 - spec.stagger)) * rowXStep;
+            if (dxRight > limitX + 0.05 && dxLeft > limitX + 0.05) break;
+            if (dxLeft <= limitX + 0.05 && dxLeft >= minAbsX) {
+              offsets.push(-dxLeft);
+            }
+            if (dxRight <= limitX + 0.05 && dxRight >= minAbsX) {
+              offsets.push(dxRight);
             }
           }
         }
@@ -2742,6 +2756,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     if (commodores.length === 0) return;
 
     standupDismissals.clear();
+    welcomeBriefing = null;
     standupViewerX = viewerX;
     standupViewerZ = viewerZ;
     standupHasAllocatedSlots = true;
@@ -2823,6 +2838,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       if (distToGoal <= 0.12) {
         entry.bellAlignDelay = 0;
         entry.pendingBellWarp = false;
+        entry.moveElapsedSec = 0;
         m.x = goalX;
         m.z = goalZ;
         m.tx = goalX;
@@ -2840,7 +2856,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         STANDUP_BELL_MAX_DELAY_SEC,
         STANDUP_BELL_BASE_DELAY_SEC + distToBell * STANDUP_BELL_DIST_FACTOR,
       );
-      entry.pendingBellWarp = distToGoal > 9.5;
+      // 원거리(9.5m 초과)뿐 아니라 제독 남쪽·카메라 뒤편에서 시작해 가로막힐 수 있는 인원도 스테이징 합류로 안정 정렬한다.
+      entry.pendingBellWarp = distToGoal > 9.5 || m.z > viewerZ - 1.2;
+      entry.moveElapsedSec = 0;
       ps.rallyArrived = false;
       m.hopBoost = Math.max(m.hopBoost, 0.72);
 
@@ -3595,7 +3613,11 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         }
 
         // 동행 사령관 편대(함께 산책 V자 행렬 · 모닥불 합석 · 하늘 순찰 V자 편대 비행 · 작업 시 개별 자동 복귀)
-        const slotIndex = companionActorIds.indexOf(m.spec.id);
+        // 단, 광장 아침 점호·해산 진행 중에는 월드 동행 행렬이 점호 대형·해산에 양보한다.
+        const standupYieldsCompanion =
+          (standupActive && standupParticipants.has(m.spec.id))
+          || standupDismissals.has(m.spec.id);
+        const slotIndex = standupYieldsCompanion ? -1 : companionActorIds.indexOf(m.spec.id);
         if (slotIndex >= 0) {
           const dutyActive = m.spec.state === "running" || m.spec.needsAttention;
           if (dutyActive) {
@@ -3985,7 +4007,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
 
         // 입장 웰컴 브리핑: 가장 가까운 사령관이 제독 앞 ~2.4m까지 달려와 점프·손흔들기 + 4.8초간 브리핑 말풍선 연출
         if (welcomeBriefing && welcomeBriefing.actorId === m.spec.id) {
-          if (isFocused || (companionCtx?.playerFlying ?? false)) {
+          if (
+            isFocused
+            || standupActive
+            || standupDismissals.has(m.spec.id)
+            || (companionCtx?.playerFlying ?? false)
+          ) {
             welcomeBriefing = null;
           } else {
             welcomeBriefing.timer -= dt;
@@ -4277,30 +4304,52 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               if (ps.rallyArrived) {
                 if (distToTarget > 0.14 || ps.route.length > 0) {
                   ps.rallyArrived = false;
+                  activeStandupEntry.moveElapsedSec = 0;
                   moveSpeed = targetSpeed;
                 } else {
+                  activeStandupEntry.moveElapsedSec = 0;
                   moveSpeed = 0;
                 }
-              } else if (distToTarget < 0.55 && ps.route.length > 0) {
-                const nextHop = ps.route.shift()!;
-                m.tx = nextHop.x;
-                m.tz = nextHop.z;
-                ps.faceX = nextHop.faceX;
-                ps.faceZ = nextHop.faceZ;
-                ps.stuckTimer = 0;
-                moveSpeed = STANDUP_RALLY_SPEED_MPS;
-              } else if (distToTarget <= 0.10 && ps.route.length === 0) {
-                ps.rallyArrived = true;
-                m.x = m.tx;
-                m.z = m.tz;
-                ps.stuckTimer = 0;
-                ps.replanCount = 0;
-                m.hopBoost = Math.max(m.hopBoost, activeStandupEntry.steppedForward ? 0.52 : 0.32);
-                moveSpeed = 0;
-              } else if (ps.route.length === 0 && distToTarget < 1.35) {
-                moveSpeed = targetSpeed * Math.max(0.32, distToTarget / 1.35);
               } else {
-                moveSpeed = targetSpeed;
+                activeStandupEntry.moveElapsedSec += dt;
+                const maxMoveSec = isLocalStep ? STANDUP_MAX_STEP_SEC : STANDUP_MAX_ALIGN_SEC;
+                if (activeStandupEntry.moveElapsedSec >= maxMoveSec) {
+                  // 장애물·경로 차단으로 일정 시간 내 미도착 시 슬롯으로 안정 합류시켜 화면 밖 이탈/고착을 원천 차단한다.
+                  m.x = goalX;
+                  m.z = goalZ;
+                  m.tx = goalX;
+                  m.tz = goalZ;
+                  ps.route.length = 0;
+                  ps.rallyArrived = true;
+                  ps.stuckTimer = 0;
+                  ps.replanCount = 0;
+                  activeStandupEntry.moveElapsedSec = 0;
+                  m.yaw = Math.atan2(viewerX - goalX, viewerZ - goalZ);
+                  m.hopBoost = Math.max(m.hopBoost, activeStandupEntry.steppedForward ? 0.52 : 0.36);
+                  spawnBurst(m.x, 1.4, m.z, 0xfde047, 8);
+                  moveSpeed = 0;
+                } else if (distToTarget < 0.55 && ps.route.length > 0) {
+                  const nextHop = ps.route.shift()!;
+                  m.tx = nextHop.x;
+                  m.tz = nextHop.z;
+                  ps.faceX = nextHop.faceX;
+                  ps.faceZ = nextHop.faceZ;
+                  ps.stuckTimer = 0;
+                  moveSpeed = STANDUP_RALLY_SPEED_MPS;
+                } else if (distToTarget <= 0.10 && ps.route.length === 0) {
+                  ps.rallyArrived = true;
+                  activeStandupEntry.moveElapsedSec = 0;
+                  m.x = m.tx;
+                  m.z = m.tz;
+                  ps.stuckTimer = 0;
+                  ps.replanCount = 0;
+                  m.hopBoost = Math.max(m.hopBoost, activeStandupEntry.steppedForward ? 0.52 : 0.32);
+                  moveSpeed = 0;
+                } else if (ps.route.length === 0 && distToTarget < 1.35) {
+                  moveSpeed = targetSpeed * Math.max(0.32, distToTarget / 1.35);
+                } else {
+                  moveSpeed = targetSpeed;
+                }
               }
             }
           }
@@ -5124,6 +5173,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               if (
                 ps.rallying
                 && !ps.rallyArrived
+                && !activeStandupEntry
                 && ps.route.length === 0
                 && distToFinal < 2.4
                 && goalProgress < 0.28
@@ -5193,14 +5243,28 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
                 ps.replanCount = 0;
                 ps.goalDistCheckPrev = Infinity;
               } else {
-                m.tx = m.x;
-                m.tz = m.z;
-                m.moving = false;
-                actualSpeed = 0;
-                if (ps.rallying) {
+                if (activeStandupEntry && activeStandupEntry.hasBaseSlot) {
+                  // 점호 참여자는 막힌 위치에 주저앉지 않고 본인 배정 슬롯(또는 전진 좌표)으로 정확히 안착한다.
+                  const settleX = activeStandupEntry.steppedForward ? activeStandupEntry.stepX : activeStandupEntry.baseX;
+                  const settleZ = activeStandupEntry.steppedForward ? activeStandupEntry.stepZ : activeStandupEntry.baseZ;
+                  m.x = settleX;
+                  m.z = settleZ;
+                  m.tx = settleX;
+                  m.tz = settleZ;
+                  m.moving = false;
+                  actualSpeed = 0;
                   ps.rallyArrived = true;
+                  activeStandupEntry.moveElapsedSec = 0;
                 } else {
-                  ps.waitTimer = 0.55 + Math.random() * 0.7;
+                  m.tx = m.x;
+                  m.tz = m.z;
+                  m.moving = false;
+                  actualSpeed = 0;
+                  if (ps.rallying) {
+                    ps.rallyArrived = true;
+                  } else {
+                    ps.waitTimer = 0.55 + Math.random() * 0.7;
+                  }
                 }
                 ps.stuckTimer = 0;
                 ps.replanCount = 0;
@@ -5510,19 +5574,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       for (let i = 0; i < motionList.length; i += 1) {
         const actor = motionList[i]!;
         const actorId = actor.spec.id;
-        const stEntry = standupActive ? standupParticipants.get(actorId) ?? null : null;
-        const stPs = stEntry ? patrolStates.get(actorId) : undefined;
-        const standupLocked = Boolean(
-          stEntry
-          && (
-            stPs?.rallyArrived === true
-            || (
-              stEntry.hasBaseSlot
-              && (!stPs || stPs.route.length === 0)
-              && Math.hypot(actor.x - stEntry.baseX, actor.z - stEntry.baseZ) < 2.2
-            )
-          ),
-        );
+        // 점호 참여자는 집결·전진·복귀 전 구간에서 플레이어/군중 밀림에 의해 화면 밖으로 밀리지 않도록 잠금 유지한다.
+        const standupLocked = standupActive && standupParticipants.has(actorId);
         lockedFormationFlags[i] =
           (roundtableActive && roundtableParticipants.has(actorId))
           || standupLocked

@@ -14858,17 +14858,23 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   top: 100%;
   width: 1px;
   height: var(--standup-tether-h, 0px);
-  transform: translateX(-50%);
-  background: linear-gradient(to bottom, oklch(100% 0 none / 34%), transparent);
+  transform-origin: top center;
+  transform: translateX(-50%) rotate(var(--standup-tether-angle, 0deg));
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--world-hud-ink-strong) 42%, transparent),
+    transparent
+  );
   pointer-events: none;
 }
 
 .the-world-standup-anchor.is-focused[data-standup-band="above"]::after,
 .the-world-standup-anchor[data-body-hovered="true"][data-standup-band="above"]::after {
+  width: 2px;
   background: linear-gradient(
     to bottom,
-    color-mix(in oklab, var(--world-ink-amber) 76%, oklch(100% 0 none / 24%)),
-    transparent
+    color-mix(in oklab, var(--world-ink-amber) 92%, transparent),
+    color-mix(in oklab, var(--world-ink-amber) 34%, transparent)
   );
 }
 
@@ -18237,7 +18243,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   color: var(--world-hud-ink-strong);
 }
 
-.the-world-root .the-world-standup-pill:hover {
+.the-world-root .the-world-standup-pill:hover,
+.the-world-root .the-world-standup-anchor[data-body-hovered="true"] .the-world-standup-pill {
   border-color: color-mix(in oklab, var(--world-ink-amber) 50%, var(--world-read-border));
   background: var(--world-hud-glass-hover);
 }
@@ -18247,11 +18254,13 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 .the-world-root .the-world-standup-pill.is-focused {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 72%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-glass-strong));
+  border-color: color-mix(in oklab, var(--world-ink-amber) 90%, var(--world-read-border));
+  background: color-mix(in oklab, var(--world-ink-amber) 28%, var(--world-read-glass-strong));
+  font-weight: var(--weight-bold);
+  transform: scale(1.06);
   box-shadow:
     var(--world-read-shadow),
-    0 0 0 1px color-mix(in oklab, var(--world-ink-amber) 28%, transparent),
+    0 0 0 2px color-mix(in oklab, var(--world-ink-amber) 45%, transparent),
     inset 0 1px 0 var(--world-read-highlight);
 }
 
