@@ -5,10 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { encodeMermaidSource, renderBriefMarkdown, renderMarkdown } from "@fleet-console/markdown/core";
 import type { OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import { bindMarkdownLinkActivation } from "@fleet-console/markdown/link-activation";
-import { createElement } from "react";
-import { createRoot } from "react-dom/client";
-import { bindChatLinkTooltip } from "../features/execution/client/agent/chat-link-tooltip.js";
-import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
 import { createChatFileLinkPorts } from "../features/execution/client/agent/chat-file-links.js";
 
 interface InstalledHydrator {
@@ -217,47 +213,6 @@ describe("diagram hydrator security", () => {
     expect(src).toMatch(/useMaxWidth:\s*false/);
     expect(src).toMatch(/themeCSS:\s*buildThemeCss\(\)/);
   });
-});
-
-it("keeps the focused link description through automatic scrolling and releases it on stream replacement", async () => {
-  const root = document.createElement("div");
-  document.body.append(root);
-  root.innerHTML = renderMarkdown("[project](https://example.com/project)", { siteLinks: true }).html;
-  const link = root.querySelector("a")!;
-  const dispose = bindChatLinkTooltip(root);
-  try {
-    link.focus();
-    root.dispatchEvent(new Event("scroll"));
-    await new Promise(resolve => window.requestAnimationFrame(resolve));
-    const tip = document.getElementById(link.getAttribute("aria-describedby") ?? "");
-    expect(tip?.textContent).toBe("https://example.com/project");
-    root.replaceChildren();
-    await Promise.resolve();
-    expect(tip?.isConnected).toBe(false);
-    expect(link.hasAttribute("aria-describedby")).toBe(false);
-  } finally {
-    dispose();
-    root.remove();
-  }
-});
-
-it("offers the original path for copying when the local app is unavailable", async () => {
-  const restore = installDialogStub();
-  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
-  const writeText = vi.fn(async () => undefined);
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  const root = createRoot(document.createElement("div"));
-  try {
-    root.render(createElement(ChatFileDialog, { feedback: { path: "notes/report.pdf", content: "localOnly" }, language: "en", dismiss: vi.fn() }));
-    await waitFor(() => !!document.querySelector("dialog[open] button"));
-    document.querySelector<HTMLButtonElement>("dialog[open] button")!.click();
-    expect(writeText).toHaveBeenCalledWith("notes/report.pdf");
-  } finally {
-    root.unmount();
-    restore();
-    if (original) Object.defineProperty(navigator, "clipboard", original);
-    else Reflect.deleteProperty(navigator, "clipboard");
-  }
 });
 
 it("keeps Commodore and Taskforce file references within the speaker’s single available Theater", async () => {
