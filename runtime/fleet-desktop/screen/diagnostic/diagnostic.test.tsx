@@ -147,6 +147,7 @@ describe("Diagnostic screen", () => {
           realCalls.push({ method: "storageSet", args });
           return { ok: true };
         },
+        async openLocalPath() { return { ok: false, reason: "unsupported" }; },
         async openExternal(args) {
           realCalls.push({ method: "openExternal", args });
           if (!args.url.startsWith("https://")) {

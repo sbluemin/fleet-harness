@@ -1,4 +1,5 @@
 import { useOpenUIOpenPort } from "./openui-boundary.js";
+import { bindChatLinkTooltip } from "./chat-link-tooltip.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
 import { renderMarkdown } from "@fleet-console/markdown/core";
 import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
@@ -174,6 +175,7 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   const streamingClass = streaming ? `${className ?? ""} is-streaming`.trim() : className;
   const html = completedHtml ?? streamedHtml;
   const root = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => siteLinks && root.current ? bindChatLinkTooltip(root.current) : undefined, [siteLinks]);
   const preserved = React.useRef(false);
   // 한 번 흐른 인스턴스는 확정 뒤에도 DOM을 직접 맞춘다. dangerouslySetInnerHTML로 돌아가면
   // 그려 둔 SVG가 통째로 갈아끼워져 그림이 비었다가 다시 그려진다.

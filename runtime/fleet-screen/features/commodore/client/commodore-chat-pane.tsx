@@ -33,6 +33,7 @@ import { subscribeCommodoreSettingsOutcome } from "./commodore-settings-outcome.
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import {
   commodoreConversationRenderer,
+  commodoreFileTarget,
   commodoreLedgerRenderer,
   loadCommodore,
   loadTranscript,
@@ -492,6 +493,8 @@ export function CommodoreChatPane({
                     language={language}
                     commodoreId={commodoreId}
                     speakerSection={speakerSection}
+                    messageContent={entry => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
+                      ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined}
                     commodoreActivity={activity}
                     loading={!transcriptLoaded}
                     empty={t("commodore.log.empty")}

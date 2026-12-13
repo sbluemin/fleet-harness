@@ -328,6 +328,7 @@ export function createMobileShellSlots(options: CreateMobileShellSlotsOptions = 
     systemBars,
     preferences,
     storage,
+    openLocalPath: null,
     openExternal,
     window: null,
     back,

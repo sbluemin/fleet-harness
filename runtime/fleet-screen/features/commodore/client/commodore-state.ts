@@ -7,7 +7,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { createServerBucket, getActiveServer, subscribeActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 
-import type { AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
+import type { CommodoreFileTarget, AgentChatTranscriptProps, AgentConversationProps, AgentDecisionCardProps, AgentLedgerProps } from "../../execution/shared/chat-renderer.js";
 import type { ModelRoster, ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import type { ClientApiCapability } from "@fleet-console/protocol/foundation/infra/src/http/client-ports";
 import { useModelRoster } from "../../ai-gateway/client/use-model-roster.js";
@@ -820,6 +820,18 @@ export function commodoreLedgerRenderer(): ComponentType<AgentLedgerProps> | nul
 /** 대화 중심 화면의 대화 렌더러 — Objective 대화와 같은 말풍선 화면(호스트 `ctx.chat.Conversation`). */
 export function commodoreConversationRenderer(): ComponentType<AgentConversationProps> | null {
   return installed?.chat.Conversation ?? null;
+}
+
+// 발화자가 소유한 작전 구역만 클릭 시점에 다시 읽는다. 다른 서버로 전환됐으면 열지 않는다.
+export function commodoreFileTarget(commodoreId: string): CommodoreFileTarget | undefined {
+  const server = getActiveServer();
+  if (!installed?.navigate || !server) return undefined;
+  return {
+    commodoreId,
+    navigate: installed.navigate,
+    theaters: () => getActiveServer() === server
+      ? readCommodoreList(server).find(row => row.commodoreId === commodoreId)?.theaters ?? [] : [],
+  };
 }
 
 /** 사령관의 질문 카드 — 지휘관·구성원 그룹 대화의 결정 카드와 같은 컴포넌트(호스트 `ctx.chat.DecisionCard`). 설치 전이면 null. */

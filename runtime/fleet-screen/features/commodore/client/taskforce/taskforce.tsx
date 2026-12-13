@@ -23,7 +23,7 @@ import { commodoreSectionLabel, readCommodoreList, subscribeCommodoreList, useCo
 import { openCommodoreConversation } from "../commodore-conversation.js";
 import { CommodoreChatWidthButton, useCommodoreChatWidth } from "../commodore-chat-width.js";
 import { attachToCommodoreComposer, CommodoreComposer, disposeCommodoreDraft, subscribeCommodoreDraftsDisposed } from "../commodore-inbox-section.js";
-import { commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
+import { commodoreFileTarget, commodoreConversationRenderer, openCommodoreMobile } from "../commodore-state.js";
 import { openCommanderConversation } from "../../../workspace/client/commander-tab/commander-navigation.js";
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
@@ -585,7 +585,8 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
     const owner = entry.speaker.kind === "commodore" ? entry.speaker.commodoreId : undefined;
     // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
     const recipients = owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members) ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
-    return { ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(recipients ? { footer: recipients } : {}) };
+    return { fileTarget: owner && state?.members.includes(owner) ? commodoreFileTarget(owner) : undefined,
+      ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(recipients ? { footer: recipients } : {}) };
   };
   const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
   // 판단 중 표시는 사령관 1:1 채팅과 같은 자리·형태(대화 독의 working 줄)로 낸다. 별도 cards 줄을 세우지 않는다.

@@ -17,7 +17,7 @@ import { CliFailureCard } from "../../../../../commodore/client/commodore-cli-st
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
 import { ComputerUseStopButton, useAllObjectiveUseRequests, useComputerActor, useObjectiveComputerOperators, type ObjectiveUseRequest } from "../../../../../computer-use/client/computer-screen-share.js";
 import { BrowserActivityLines } from "../../../../../browser/client/browser-activity.js";
-import { getT } from "../../i18n/index.js";
+import { ChatFileDialog } from "../../chat-file-dialog.js";
 import { MarkdownLinkBoundary } from "../../markdown-link-boundary.js";
 import { useObjectiveLinks } from "../../objective-links.js";
 import { isGroupConversationRoot, useGroupClusters, useGroupConversationStatus, useGroupTimeline } from "../group-timeline-store.js";
@@ -116,7 +116,7 @@ function RootBody({ root, language, phone = false, links, children }: { readonly
   const commanderLedger = useCommanderLedgerChosen(root.id);
   if (commanderLedger) return <MemberLedger root={root} member={root} language={language}>{children}</MemberLedger>;
   return links
-    ? <GroupLinkBoundary root={root} language={language} ports={links}>{(fileLinkError) => <RootConversation root={root} language={language} phone={phone} fileLinkError={fileLinkError} />}</GroupLinkBoundary>
+    ? <GroupLinkBoundary root={root} language={language} ports={links}><RootConversation root={root} language={language} phone={phone} /></GroupLinkBoundary>
     : <RootConversation root={root} language={language} phone={phone} />;
 }
 
@@ -128,16 +128,15 @@ function GroupLinkBoundary({ root, language, ports, children }: {
   readonly root: ObjectiveRecord;
   readonly language: "en" | "ko";
   readonly ports: GroupLinkPorts;
-  readonly children: (fileLinkError: string | null) => React.ReactNode;
+  readonly children: React.ReactNode;
 }) {
   const { navigate, openObjectiveBrowser } = ports;
   const openCompanion = React.useCallback(() => openObjectiveBrowser?.(), [openObjectiveBrowser]);
   const links = useObjectiveLinks({ objectiveId: root.id, theaterId: root.theaterId, language, navigate, openCompanion });
-  const t = getT(language);
-  const fileLinkError = links.fileLinkFailure === null ? null : t(links.fileLinkFailure === "unsupported" ? "terminal.fileLink.unsupported" : "terminal.fileLink.failed");
   return (
     <MarkdownLinkBoundary className="group-chat-link-boundary" onClick={links.onLinkClick} onAuxClick={links.onLinkClick} fleetLink="self" openUIChoose={links.choose} {...links.fileLinks}>
-      {children(fileLinkError)}
+      {children}
+      {links.fileFeedback && <ChatFileDialog feedback={links.fileFeedback} language={language} dismiss={links.dismissFile} />}
       {links.card}
     </MarkdownLinkBoundary>
   );
@@ -159,7 +158,7 @@ function useGroupUseRequests(rootObjectiveId: string | null): readonly Objective
   }, [rootObjectiveId, state.nestedObjectiveRecords, requests]);
 }
 
-function RootConversation({ root, language, phone = false, fileLinkError = null }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; readonly fileLinkError?: string | null }) {
+function RootConversation({ root, language, phone = false }: { readonly root: ObjectiveRecord; readonly language: "en" | "ko"; readonly phone?: boolean; }) {
   const snapshot = useLocalizedSnapshot(useGroupTimeline(root.id), language);
   const actions = useGroupConversationActions(root.id);
   const useRequests = useGroupUseRequests(root.id);
@@ -199,7 +198,6 @@ function RootConversation({ root, language, phone = false, fileLinkError = null 
           onResend={resendCliFailure}
         />
       ) : null}
-      {fileLinkError !== null ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{fileLinkError}</div> : null}
     </>
   );
   // 답 단추(OpenUI)는 이 말의 화자에게 기존 대화 전송 계약으로 보낸다. 초안 단추는 보내지 않고 입력창에 채운다.

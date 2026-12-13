@@ -982,6 +982,19 @@ describe("console static and terminal ticket boundary", () => {
     expect(response.status).toBe(401);
   });
 
+  it("requires an authorized origin and an owned root for sandboxed chat previews", async () => {
+    const fixture = await startFixture();
+    const preview = (origin: string) => fetch(`${fixture.endpoint}api/v1/theaters/chat-file-preview`, {
+      method: "POST", headers: { origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ theaterId: "unknown", path: "file.txt" }),
+    });
+    expect((await preview("http://evil.example")).status).toBe(401);
+    const response = await preview(new URL(fixture.endpoint).origin);
+    expect(await response.json()).toEqual({ kind: "error", reason: "outside_theater" });
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
   it("rejects update apply without an exact console Origin", async () => {
     const fixture = await startFixture({
       release: { channel: "stable", version: "1.0.0", packageRoot: "/pkg" },

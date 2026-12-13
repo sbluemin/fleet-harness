@@ -34,7 +34,7 @@ export interface RenderMarkdownOptions {
   readonly copyAriaLabel?: (language: string) => string;
   /**
    * 외부 http(s) 링크를 「사이트 아이콘 + 밑줄 이름」 인라인 링크로 그린다(AI 응답 본문 전용).
-   * 맨 주소·`<주소>`는 호스트와 줄인 경로로 접고, 원문은 title에 둔다. 아이콘은 번들 글리프뿐이라 네트워크 요청이 없다.
+   * 맨 주소·`<주소>`는 호스트와 줄인 경로로 접고, 원문은 툴팁에 둔다. 아이콘은 번들 글리프뿐이라 네트워크 요청이 없다.
    */
   readonly siteLinks?: boolean;
   /**
@@ -563,6 +563,9 @@ function decorateLinks(document: Document, resolveLink: RenderMarkdownOptions["r
         }
       }
       link.dataset.mdLinkData = JSON.stringify(target.data);
+      if (siteLinks && target.kind === "file" && target.data.path) {
+        decorateChatLink(link, safeDecodeUri(href), fileIconSvg(target.data.path));
+      }
       continue;
     }
     if (FILE_COORDINATE_HREF.test(href) || WINDOWS_DRIVE_HREF.test(href)) {
@@ -586,9 +589,21 @@ function decorateSiteLink(link: HTMLAnchorElement, href: string): void {
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   const label = link.textContent ?? "";
   if (isBareAutolink(label, href)) link.textContent = shortLinkLabel(url);
-  if (!link.hasAttribute("title")) link.setAttribute("title", safeDecodeUri(href));
+  decorateChatLink(link, safeDecodeUri(href), siteIconSvg(siteIconName(url.hostname)));
+}
+
+function fileIconSvg(path: string): string {
+  const image = /\.(?:png|jpe?g|webp|gif|svg|avif|bmp|ico|tiff?|heic|heif)$/i.test(path);
+  const glyph = image
+    ? '<rect x="1.5" y="2" width="13" height="12" rx="2"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2 12 3-3 2 2 4-5 3.5 4"/>'
+    : '<path d="M3 1.5h6l4 4v9H3zM9 1.5v4h4M6 9h4m-4 2.5h3"/>';
+  return `<svg class="md-site-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${glyph}</svg>`;
+}
+
+function decorateChatLink(link: HTMLAnchorElement, destination: string, icon: string): void {
+  link.removeAttribute("title");
+  link.dataset.mdDestination = destination;
   link.classList.add("md-site-link");
-  const icon = siteIconSvg(siteIconName(url.hostname));
   // 아이콘은 atomic inline이라 Chromium이 단어 결합자(U+2060)와 무관하게 그 뒤에서 줄을 나눈다. 아이콘과 이름의 첫 글자를
   // nowrap 래퍼 하나에 묶어 아이콘만 윗줄 끝에 남지 않게 한다. 첫 글자만 묶으므로 긴 이름의 줄바꿈은 그대로다.
   // 이름이 강조·코드 등 요소로 시작하면 래퍼는 그 요소 전체를 감싼다 — 아이콘이 코드 상자나 굵은 글자색 안으로 들어가지 않고

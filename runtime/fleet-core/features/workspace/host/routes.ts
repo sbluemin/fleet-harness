@@ -1,3 +1,6 @@
+import { withSecurityHeaders } from "../../../core/host/transport/http-infra.js";
+import { inspectChatFile, resolveChatRoot } from "./chat-file.js";
+import type { WorkspacePaths } from "./path-port.js";
 import type * as http from "node:http";
 import { listTheaterFolders, TheaterFolderListError, type createFolderGrantStore } from "./theaters/theater-domain.js";
 import { DeferredDeletionError, type createDeferredDeletionCoordinator } from "./deferred-deletion.js";
@@ -8,6 +11,8 @@ type TheaterFolderListBody = { readonly path?: unknown };
 type TheaterFolderGrantBody = { readonly path?: unknown };
 
 interface WorkspaceRouteDeps {
+  readonly paths: WorkspacePaths;
+  readonly localDesktop: (req: http.IncomingMessage) => boolean;
   readonly folderGrants: ReturnType<typeof createFolderGrantStore>;
   readonly deletionCoordinator: Pick<ReturnType<typeof createDeferredDeletionCoordinator>, "restore">;
   readonly isTerminalAuthorized: (req: http.IncomingMessage) => boolean;
@@ -18,6 +23,20 @@ interface WorkspaceRouteDeps {
 
 export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
   const { folderGrants, deletionCoordinator, isTerminalAuthorized, readJsonBody, writeJson } = deps;
+  async function handleChatFilePreview(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (req.method !== "POST") return writeJson(res, 405, { error: "Method not allowed" });
+    if (!isTerminalAuthorized(req)) return writeJson(res, 401, { error: "unauthorized" });
+    const body = await readJsonBody<Record<string, unknown>>(req);
+    if (!isPlainObject(body) || typeof body.path !== "string") return writeJson(res, 400, { error: "invalid_path" });
+    const root = resolveChatRoot(deps.paths, body, body.path);
+    const preview = root ? inspectChatFile(root, body.path, deps.localDesktop(req)) : { kind: "error", reason: "outside_theater" };
+    res.writeHead(200, withSecurityHeaders({
+      "Content-Type": "application/json",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    }));
+    res.end(JSON.stringify(preview));
+  }
+
   async function handleTheaterFoldersList(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (req.method !== "POST") {
       writeJson(res, 405, { error: "Method not allowed" });
@@ -86,7 +105,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
     }
   }
 
-  return { handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore };
+  return { handleChatFilePreview, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

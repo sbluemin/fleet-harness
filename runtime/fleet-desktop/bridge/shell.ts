@@ -464,6 +464,13 @@ export const SHELL_BRIDGE_ACTIONS = {
     detachedAllowed: false,
     validate: validateStorageSetArgs,
   }),
+  openLocalPath: defineShellAction<"shell.openLocalPath", { readonly path: string }, BridgeOpenExternalResult>({
+    name: "shell.openLocalPath",
+    budget: { capacity: 3, refillPerSecond: 1 },
+    detachedAllowed: false,
+    validate: (raw) => isPlainRecord(raw) && typeof raw.path === "string" && raw.path.length > 0 && raw.path.length <= 4096
+      ? { path: raw.path } : null,
+  }),
   openExternal: defineShellAction<"shell.openExternal", { readonly url: string }, BridgeOpenExternalResult>({
     name: "shell.openExternal",
     budget: { capacity: 5, refillPerSecond: 2 },

@@ -369,6 +369,8 @@ export interface ShellSlot {
   readonly storage: DeviceStorage | null;
   /** Open a link outside the screen. */
   openExternal(url: string): void;
+  /** User-activated, home-only canonical document, checked by both core and Desktop main. */
+  readonly openLocalPath?: ((path: string) => Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>) | null;
   /** Window commands. Null where there is no window to command. */
   readonly window: WindowControls | null;
   /** Hardware or gesture "back". Null where the platform has none. */
@@ -897,3 +899,4 @@ Checked against `fa05e9bf9`, the final commit of the pull request. Every path an
 | v0.54 | 2026-12-03 | Section 7 relay rule 5 (Commodore, facts from the screen-web commander, checked against the screen-web lane's `request-order.md` rules 1 and 3 and `request-gate.ts`): the screen has no per-server request budget of 6. Its request gate queues only `GET`/`HEAD` to servers not in view (none during the first paint of the server in view, then two at once over all servers, and none started while five requests are in flight); requests to the server in view and non-`GET` requests go straight to the runtime's connection pool (six sockets per origin in a browser and on Mobile, twelve per server on the Desktop relay, where an overflow waits in the agent queue). |
 | v0.55 | 2026-12-03 | Final (mission 29). Every section was checked against the final commit `fa05e9bf9`; the new appendix lists where each section lives. Sentences brought to the code: the entry module is `fleet-web/src/main.tsx` (section 2), the eleven test files that used both sides were split (section 2), the allow-list is empty (section 3), the compatibility folders are under `fleet-web/src/compat/` (section 9). The status line says the document revision is not the API contract version (1.0). |
 | v0.56 | 2026-12-11 | Sections 5, 6.1, 7, 7.1, 7.2: API contract minor raised to `2.1` (`API_CONTRACT_MINOR = 1`). Replaced the two per-connection screen SSE streams (`/api/v1/objectives/events`, `/api/v1/agent/events`) with one unified ticketed `events` WebSocket (`POST /api/v1/events/ticket` → `GET /api/v1/events/ws?ticket=<value>`, admitted for both `full` and `monitoring` sessions, JSON `{event, data}` text frames with 30s `heartbeat`). Removed client SSE consumption and Mobile `/app/v1/events*` SSE multiplexers; kept server SSE routes as backward-compatible adapters for already-installed 2.0 Desktop shells and Mobile apps. |
+| v0.57 | 2026-12-13 | Section 6.2 adds optional ShellSlot.openLocalPath for direct user activation of allowlisted documents on Desktop home only. Web and mobile supply null. |

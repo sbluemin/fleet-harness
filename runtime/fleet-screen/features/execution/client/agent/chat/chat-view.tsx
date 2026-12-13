@@ -136,11 +136,9 @@ function formatMobileTimeBreak(at: number, now: number, language: "en" | "ko"): 
 export function AgentChatView({
   context,
   models,
-  fileLinkError = null,
 }: {
   readonly context: ObjectiveRenderContext;
   readonly models?: ClientModelsCapability;
-  readonly fileLinkError?: string | null;
 }) {
   const t = getT(context.language ?? "en");
   const live = context.bodyLive !== false;
@@ -963,9 +961,6 @@ export function AgentChatView({
         : state.errorCode === "chat_turn_failed"
           ? <div className="agent-chat-sys agent-chat-sys--error">{t("terminal.chat.turnFailed")}</div>
           : null}
-      {fileLinkError !== null
-        ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{fileLinkError}</div>
-        : null}
       {stopFailed
         ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.stopFailed")}</div>
         : null}

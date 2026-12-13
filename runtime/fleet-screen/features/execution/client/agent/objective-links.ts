@@ -4,7 +4,7 @@ import type { ClientNavigateCapability } from "../../../workspace/shared/navigat
 import * as React from "react";
 
 import { useBrowserEngine } from "../../../browser/client/browser-engine.js";
-import { createChatFileLinkPorts } from "./chat-file-links.js";
+import { createChatFileLinkPorts, type FileFeedback } from "./chat-file-links.js";
 import { createChatLinkInterceptor, openObjectiveLink, useLinkOpenChoice, type LinkOpenAt } from "./link-open.js";
 
 /** 링크를 연 Objective — 카드의 「Objective 브라우저」 행과 수정키 손짓이 이 Objective 의 브라우저로 간다. */
@@ -28,8 +28,9 @@ export interface ObjectiveLinks {
   readonly onLinkClick: (event: React.MouseEvent<HTMLElement>) => void;
   /** 채팅 링크 경계의 파일 링크 포트(분류·열기). */
   readonly fileLinks: ReturnType<typeof createChatFileLinkPorts>;
-  /** 파일 링크를 열지 못한 사유 — 다음 열기 시도가 걷는다. */
-  readonly fileLinkFailure: "unsupported" | "failed" | null;
+  /** 파일 미리보기 또는 거절 사유. */
+  readonly fileFeedback: FileFeedback | null;
+  readonly dismissFile: () => void;
   /** 어디서 열지 묻는 카드 — 부른 뷰가 제 트리에 둔다. */
   readonly card: React.ReactNode;
 }
@@ -56,7 +57,7 @@ export function useObjectiveLinks(target: ObjectiveLinkTarget): ObjectiveLinks {
   ), [objectiveId, openCompanion, availability]);
   const choose = React.useCallback((url: string, at: LinkOpenAt) => linkOpen.choose(url, at), [linkOpen.choose]);
   const onLinkClick = React.useMemo(() => createChatLinkInterceptor(choose, openDirect), [choose, openDirect]);
-  const [fileLinkFailure, setFileLinkFailure] = React.useState<"unsupported" | "failed" | null>(null);
-  const fileLinks = React.useMemo(() => createChatFileLinkPorts(theaterId, navigate, setFileLinkFailure, objectiveId), [theaterId, navigate, objectiveId]);
-  return { choose, openDirect, onLinkClick, fileLinks, fileLinkFailure, card: linkOpen.card };
+  const [fileFeedback, setFileFeedback] = React.useState<FileFeedback | null>(null);
+  const fileLinks = React.useMemo(() => createChatFileLinkPorts({ theaterId, objectiveId, navigate }, setFileFeedback), [theaterId, navigate, objectiveId]);
+  return { choose, openDirect, onLinkClick, fileLinks, fileFeedback, dismissFile: () => setFileFeedback(null), card: linkOpen.card };
 }

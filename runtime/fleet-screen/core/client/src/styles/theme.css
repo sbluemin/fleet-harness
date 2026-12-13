@@ -138,6 +138,8 @@
      라이트만 L 42~46% 리터럴로 오버라이드해 자기 glow 틴트 위에서도 AA(4.5:1)를 지킨다.
      배경·테두리·도트·비콘은 계속 base 신호 토큰을 쓴다 — ink는 color(텍스트) 선언 전용이다. */
   --brass-ink: var(--brass);
+  /* 탐색 전용 — 상태·위치와 분리한다. */
+  --link-ink: oklch(74% 0.13 258);
   --aurora-ink: var(--aurora);
   --coral-ink: var(--coral);
   --warn-ink: var(--warn);
@@ -788,6 +790,7 @@
   --positive-glow: oklch(50% 0.12 160 / 15%);
 
   --brass-ink: var(--text-primary);
+  --link-ink: oklch(47% 0.165 260);
   --aurora-ink: oklch(42% 0.09 210);
   /* 컨텍스트 레일 칩 hover·열림 강조 — 밝은 배경 위에서 비활성 이웃 칩과 뚜렷이 구분되는 고대비 청록(AA). */
   --context-rail-accent: oklch(44% 0.095 195);
@@ -1430,6 +1433,7 @@
   --m-scrim: rgb(0 0 0 / 69.7%);
   /* Doctrine: 합성 그림자 목록에서도 링을 지키는 무채색 무그림자 값. */
   --m-shadow: 0 0 transparent;
+  --link-ink: oklch(74% 0.13 258);
   --m-awaiting: #6fc6d6;
   --m-running: #d9b46a;
   --m-idle: #74c99a;
@@ -1507,6 +1511,7 @@
   --m-scrim: rgb(0 0 0 / 50%);
   /* Doctrine: 무채색 팝오버 그림자(깊이 예외). */
   --m-shadow: 0 10px 20px -3px #1c1c1c1a, 0 4px 6px -4px #1c1c1c1a, 0 0 0 1px #1c1c1c01;
+  --link-ink: oklch(47% 0.165 260);
   --m-awaiting: #0f7487;
   --m-running: #8f6512;
   --m-idle: #1a7a4b;

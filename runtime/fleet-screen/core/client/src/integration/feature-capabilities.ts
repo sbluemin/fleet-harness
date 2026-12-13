@@ -18,7 +18,9 @@ import { getViewModeSnapshot, subscribeViewMode } from "./view-mode-store.js";
 import { SETTINGS_PANE_ID } from "../../../../features/settings/client/settings-entry.js";
 import { openSettingsSurface } from "../../../../features/settings/client/settings-door.js";
 import { createClientCapabilities } from "./http-capabilities.js";
-import type { ActiveServerAccess } from "../runtime/server-bucket.js";
+import { openChatFile } from "./chat-file.js";
+import { getScreenSlots } from "../runtime/screen-runtime.js";
+import { getBoundActiveServerAccess, type ActiveServerAccess } from "../runtime/server-bucket.js";
 
 import { loadModelRoster, readModelRoster, refreshModelRoster, rosterModelOptions, subscribeModelRoster } from "../../../../features/ai-gateway/client/model-roster-store.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState, isSavingGlobalSettingsField, setGlobalSettingsField, subscribe as subscribeGlobalSettings } from "../../../../features/settings/client/global-settings-store.js";
@@ -299,11 +301,14 @@ export function createHostCapabilities(
       },
     },
     navigate: {
-      openFile: async (request) => {
+      openFile: async (request, gesture) => {
         const binding = readBindings().find((item) => item.entry.handles?.openFile);
         const handler = binding?.entry.handles?.openFile;
-        if (!handler) return { ok: false, reason: "no_handler" };
-        if (!request.objectiveId && !isKnownTheater(request.theaterId)) return { ok: false, reason: "not_found" };
+        if (request.theaterId && !request.objectiveId && !isKnownTheater(request.theaterId)) return { ok: false, reason: "not_found" };
+        if (!handler || !request.theaterId) {
+          if (!request.theaterId && request.pathKind !== "absolute") return { ok: false, reason: "not_found" };
+          return openChatFile(request, gesture, dependencies.servers ?? getBoundActiveServerAccess(), getScreenSlots()?.shell);
+        }
         const target = await handler(request, capabilities);
         if ("ok" in target) {
           if (target.ok) capabilities.rail.open(binding!.entry.id);
