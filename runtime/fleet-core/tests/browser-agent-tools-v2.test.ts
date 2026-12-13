@@ -892,6 +892,27 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
       expect(betweenCalls.driving).toBe(true);
       expect(betweenCalls.activeAction).toBeNull();
       expect(betweenCalls.agentTabIds).toEqual([tab1.id]);
+
+      // Creating a replacement working tab retargets both live activeActions and between-call target away from the old tab.
+      let tabA2Id = "";
+      await service.agentCall(OBJECTIVE, undefined, async () => {
+        const tokCreate = service.beginActiveAction(OBJECTIVE, callerA, "tabs_create", null, "tabs_create");
+        try {
+          const created = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+          tabA2Id = created.id;
+          const duringCreate = service.state(OBJECTIVE).spaces.find((s) => s.id === "commodore:c1")!;
+          expect(duringCreate.activeAction).toMatchObject({ tabId: tabA2Id, tool: "tabs_create", participantId: "part-a" });
+          expect(duringCreate.agentTabIds).toEqual([tabA2Id]);
+        } finally {
+          service.endActiveAction(OBJECTIVE, callerA, tokCreate);
+        }
+      }, callerA);
+      const afterCreateBetweenCalls = service.state(OBJECTIVE).spaces.find((s) => s.id === "commodore:c1")!;
+      expect(afterCreateBetweenCalls.driving).toBe(true);
+      expect(afterCreateBetweenCalls.activeAction).toBeNull();
+      expect(afterCreateBetweenCalls.agentTabIds).toEqual([tabA2Id]);
+      await service.closeTab(OBJECTIVE, tabA2Id);
+      service.setCurrentTab(OBJECTIVE, callerA, tab1.id);
       service.endAgentSession(OBJECTIVE, "turn", callerA.participantId);
 
       // C3 host: parallel operators in same space -> activeParticipantId + activeOperators + individual stop

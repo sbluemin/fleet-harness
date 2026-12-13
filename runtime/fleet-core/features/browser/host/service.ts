@@ -1852,11 +1852,49 @@ export class BrowserService {
     return { ...attention, sameSiteOtherTabCount: count };
   }
 
+  /** 이 스페이스에서 에이전트가 현재 활성 대상으로 점유 중인 탭 id 집합(로컬 가드와 원격 입력 문이 함께 쓴다). */
+  private spaceAgentTargetTabIds(
+    op: ObjectiveBrowser,
+    space: Space | undefined,
+    activeActions?: readonly DesktopBrowserActiveAction[],
+    activeCallParticipants?: ReadonlySet<string>,
+  ): Set<string> {
+    const targetTabIds = new Set<string>();
+    if (!space?.agentSession) {
+      for (const tabId of op.currentTabs.values()) targetTabIds.add(tabId);
+      return targetTabIds;
+    }
+    const actions = activeActions ?? this.spaceActiveActionsList(op, space);
+    let callParticipants = activeCallParticipants;
+    if (!callParticipants) {
+      const collected = new Set<string>();
+      for (const p of op.callParticipants.values()) {
+        if (op.participantSpaces.get(p) === space.id) collected.add(p);
+      }
+      callParticipants = collected;
+    }
+    if (actions.length > 0 || callParticipants.size > 0) {
+      for (const entry of actions) targetTabIds.add(entry.tabId);
+      for (const participantId of callParticipants) {
+        if (space.activeActions.has(participantId)) continue;
+        const candidate = space.agentSession.participants.get(participantId)?.target ?? op.currentTabs.get(participantId) ?? null;
+        if (candidate) targetTabIds.add(candidate);
+      }
+    } else {
+      // 작업 사이(실행 중 호출 없음): 마지막으로 활동한 참가자(`last`)의 실제 대상 탭만 활성 대상으로 유지해
+      // 이전에 다른 탭을 열었던 유휴 참가자의 탭이 보라 테두리로 오인되지 않게 한다.
+      const lastParticipant = space.agentSession.last;
+      const lastActivity = space.agentSession.participants.get(lastParticipant);
+      const candidate = lastActivity?.target ?? op.currentTabs.get(lastParticipant) ?? null;
+      if (candidate) targetTabIds.add(candidate);
+    }
+    return targetTabIds;
+  }
+
   state(objectiveId: string): BrowserObjectiveState {
     const op = this.objectiveRecord(objectiveId);
     const { available, reason, executionHost } = this.availability();
     const active = this.activeSpace(op);
-    const agentTabs = new Set(op.currentTabs.values());
     // 디폴트가 맨 앞, 그 뒤로 지금 있는 사령관들. 목록에 없는데 탭이 남은 스페이스(지워지는 중인 사령관)는 끝에 붙는다.
     const spaceIds = [...new Set([DESKTOP_BROWSER_DEFAULT_SPACE_ID, ...(this.deps.commodores?.() ?? []).map(commodoreBrowserSpaceId), ...[...op.tabs.values()].map((tab) => tab.spaceId), ...[...op.spaces.values()].filter((space) => space.agentSession || space.control === "user").map((space) => space.id)])];
     const avatarBySpace = this.deps.spaceAvatars?.(objectiveId, spaceIds) ?? null;
@@ -1884,26 +1922,7 @@ export class BrowserService {
           activeOperators.push({ participantId, actor, tabId, active: isActive });
         }
       }
-      const targetTabIds = new Set<string>();
-      if (space?.agentSession) {
-        if (activeActions.length > 0 || activeCallParticipants.size > 0) {
-          for (const entry of activeActions) targetTabIds.add(entry.tabId);
-          for (const participantId of activeCallParticipants) {
-            if (space.activeActions.has(participantId)) continue;
-            const candidate = space.agentSession.participants.get(participantId)?.target ?? op.currentTabs.get(participantId) ?? null;
-            if (candidate) targetTabIds.add(candidate);
-          }
-        } else {
-          // 작업 사이(실행 중 호출 없음): 마지막으로 활동한 참가자(`last`)의 실제 대상 탭만 활성 대상으로 유지해
-          // 이전에 다른 탭을 열었던 유휴 참가자의 탭이 보라 테두리로 오인되지 않게 한다.
-          const lastParticipant = space.agentSession.last;
-          const lastActivity = space.agentSession.participants.get(lastParticipant);
-          const candidate = lastActivity?.target ?? op.currentTabs.get(lastParticipant) ?? null;
-          if (candidate) targetTabIds.add(candidate);
-        }
-      } else {
-        for (const tabId of agentTabs) targetTabIds.add(tabId);
-      }
+      const targetTabIds = this.spaceAgentTargetTabIds(op, space, activeActions, activeCallParticipants);
       const activeAction = this.primaryActiveAction(op, activeActions);
       const pointer = this.spacePointerFor(op, space, targetTabIds);
       return {
@@ -2631,10 +2650,10 @@ export class BrowserService {
     }
   }
 
-  /** 사람 입력의 문 — 에이전트가 지금 그 스페이스를 사용 중이고 그 탭이 에이전트의 작업 탭일 때만 막는다(로컬 가드와 동일). */
+  /** 사람 입력의 문 — 에이전트가 지금 그 스페이스를 사용 중이고 그 탭이 에이전트의 활성 작업 탭일 때만 막는다(로컬 가드와 동일). */
   private assertHumanMayOperate(op: ObjectiveBrowser, tab: Tab): void {
     const space = op.spaces.get(tab.spaceId);
-    if (!this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) && space?.agentSession != null && [...op.currentTabs.values()].includes(tab.id)) {
+    if (!this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) && space?.agentSession != null && this.spaceAgentTargetTabIds(op, space).has(tab.id)) {
       throw new BrowserPolicyError("browser_agent_in_control", AGENT_IN_CONTROL_MESSAGE, { spaceId: tab.spaceId, tabId: tab.id });
     }
   }
@@ -2949,8 +2968,25 @@ export class BrowserService {
       this.bindParticipant(op, caller);
       const callerSpace = op.spaces.get(caller.spaceId);
       const activity = callerSpace?.agentSession?.participants.get(caller.participantId);
-      if (activity && (activity.target === null || !callerSpace?.activeActions.has(caller.participantId))) {
+      if (activity) {
         activity.target = tab.id;
+      }
+      if (callerSpace) {
+        const live = callerSpace.activeActions.get(caller.participantId);
+        if (live) {
+          callerSpace.activeActions.set(caller.participantId, { ...live, tabId: tab.id });
+        } else if (activity?.action) {
+          callerSpace.activeActions.set(caller.participantId, {
+            token: activity.token,
+            participantId: caller.participantId,
+            tabId: tab.id,
+            actor: this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, caller.spaceId) || "",
+            tool: activity.action,
+            summary: activity.action,
+            startedAt: Date.now(),
+          });
+        }
+        this.syncSpaceTabBadges(op, callerSpace);
       }
     }
     // 에이전트의 탭은 사람 화면을 빼앗지 않는다. 사람이 그 스페이스의 빈 화면을 보고 있었다면 셸이 이 탭을 띄워 달라고 요청한다.
