@@ -159,6 +159,7 @@ export function messagePromptText(entry: {
     const objectives = references.flatMap((reference, index) => !reference.kind ? [`${token(index)} ${JSON.stringify({ id: reference.id, title: reference.title })}`] : []);
     const commodores = references.flatMap((reference, index) => reference.kind === "commodore" ? [`${token(index)} ${JSON.stringify({ id: reference.id, alias: reference.title })}`] : []);
     const plugins = references.flatMap((reference, index) => reference.kind === "plugin" ? [`${token(index)} ${JSON.stringify({ id: reference.id, name: reference.title })}`] : []);
+    // 레거시 저장 기록 읽기 호환 전용 — 신규 입력에서는 `kind: "file"` 참조를 생성하지 않는다.
     const files = references.flatMap((reference, index) => reference.kind === "file" ? [`${token(index)} ${JSON.stringify({ path: reference.path ?? reference.id, name: reference.title })}`] : []);
     if (objectives.length) lines.push("Objectives the person referenced inline as [@n] (read them with your board tools):", ...objectives);
     if (commodores.length) lines.push("Commodores the person mentioned inline as [@cn]; relay what they ask with commodores message:", ...commodores);

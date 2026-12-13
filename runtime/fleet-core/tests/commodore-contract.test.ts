@@ -1270,21 +1270,8 @@ describe("commodore theater state", () => {
     expect((await h.route("commodore/retry", { commodoreId: "t1" }))).toMatchObject({ status: 409, value: { error: "commodore_not_retrying" } });
   });
 
-  it("validates installed plugin and Theater-relative file references on commodore/message and formats [@p]/[@f] headers without leaking file contents", async () => {
+  it("validates installed plugin references on commodore/message, rejects new file references, and preserves legacy [@f] prompt read compatibility", async () => {
     const h = harness();
-    const theaterRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-comm-file-")));
-    const outsideRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-comm-out-")));
-    dirs.push(theaterRoot, outsideRoot);
-    fs.mkdirSync(path.join(theaterRoot, "src"), { recursive: true });
-    fs.writeFileSync(path.join(theaterRoot, "src", "main.ts"), "TOP_SECRET_FILE_BODY_SHOULD_NOT_APPEAR");
-    fs.writeFileSync(path.join(outsideRoot, "secret.txt"), "OUTSIDE");
-    fs.symlinkSync(path.join(outsideRoot, "secret.txt"), path.join(theaterRoot, "escape.txt"));
-
-    const paths = {
-      listCommodoreTheaters: (id: string) => id === "t1" ? [{ id: "th1", label: "Main" }] : [],
-      resolveCommodoreTheaterPath: (owner: string, id: string) => owner === "t1" && id === "th1" ? theaterRoot : null,
-      resolveObjectiveOwner: () => null,
-    } as unknown as import("../features/workspace/host/path-port.js").WorkspacePaths;
     const plugins = {
       listGlobal: () => ["helper@team", "lint@team"],
       resolve: (ids: readonly string[]) => ids.includes("helper@team") ? [{ id: "helper@team", name: "Helper", path: "/unused", mcpServers: {}, env: {} }] : [],
@@ -1294,7 +1281,6 @@ describe("commodore theater state", () => {
       run: () => ({ phase: "idle" }),
       objective: (id) => ({ id, commodoreId: "t1", title: `Obj ${id}` }),
       plugins,
-      paths,
     };
 
     // 미설치 플러그인 거절.
@@ -1304,16 +1290,14 @@ describe("commodore theater state", () => {
       references: [{ kind: "plugin", id: "uninstalled@team" }],
     }, hooks)).toMatchObject({ status: 409, value: { error: "plugin_not_found" } });
 
-    // 심볼릭 링크·경계 밖 파일 거절.
-    for (const badPath of ["escape.txt", "../secret.txt", path.join(theaterRoot, "src", "main.ts"), "missing.ts"]) {
-      expect(await h.route("commodore/message", {
-        commodoreId: "t1",
-        text: `Check ${MARK}`,
-        references: [{ kind: "file", path: badPath }],
-      }, hooks)).toMatchObject({ status: 400, value: { error: "invalid_ref" } });
-    }
+    // 신규 파일 참조 입력은 스키마 경계에서 400 invalid_request로 거절한다.
+    expect(await h.route("commodore/message", {
+      commodoreId: "t1",
+      text: `Check ${MARK}`,
+      references: [{ kind: "file", path: "src/main.ts" }],
+    }, hooks)).toMatchObject({ status: 400, value: { error: "invalid_request" } });
 
-    // 엔티티(목표+동료 사령관) 합계 상한(3)은 유지하되, 플러그인·파일을 섞어 총 5개(<=12)는 허용.
+    // 엔티티(목표+동료 사령관) 합계 상한(3)은 유지하되, 플러그인을 섞어 총 4개(<=12)는 허용.
     expect(await h.route("commodore/message", {
       commodoreId: "t1",
       text: `${MARK}${MARK}${MARK}${MARK}`,
@@ -1322,12 +1306,11 @@ describe("commodore theater state", () => {
 
     const sent = await h.route("commodore/message", {
       commodoreId: "t1",
-      text: `Review ${MARK} with ${MARK} and ${MARK} on ${MARK} (${MARK})`,
+      text: `Review ${MARK} with ${MARK} and ${MARK} (${MARK})`,
       references: [
         "o1",
         { kind: "plugin", id: "helper@team" },
         { kind: "plugin", id: "lint@team" },
-        { kind: "file", path: "src/main.ts" },
         "o2",
       ],
     }, hooks);
@@ -1337,11 +1320,10 @@ describe("commodore theater state", () => {
       { id: "o1", title: "Obj o1" },
       { kind: "plugin", id: "helper@team", title: "Helper" },
       { kind: "plugin", id: "lint@team", title: "lint" },
-      { kind: "file", id: "src/main.ts", title: "main.ts", path: "src/main.ts" },
       { id: "o2", title: "Obj o2" },
     ]);
 
-    // messagePromptText: [@p]·[@f] 헤더(내용 미포함) + 기존 [@n]/[@cn] 호환.
+    // messagePromptText: [@p] 헤더 + 기존 [@n]/[@cn] 및 레거시 저장 기록의 [@f] 읽기 호환.
     const prompt = messagePromptText({
       text: `Check ${MARK} ${MARK} ${MARK} ${MARK}`,
       references: [
@@ -1356,8 +1338,6 @@ describe("commodore theater state", () => {
     expect(prompt).toContain('[@p3] {"id":"helper@team","name":"Helper"}');
     expect(prompt).toContain('[@f4] {"path":"src/main.ts","name":"main.ts"}');
     expect(prompt).toContain("Check [@1] [@c2] [@p3] [@f4]");
-    expect(prompt).not.toContain("TOP_SECRET_FILE_BODY");
-    expect(prompt).not.toContain(theaterRoot);
   });
 
   it("validates threadObjectiveId ownership on commodore/message and aligns transcriptRead pages to opening wake boundaries", async () => {

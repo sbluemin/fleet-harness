@@ -19,7 +19,7 @@ import { DeckCheckIcon, DeckChevronLeft, DeckChevronRight } from "./inline-ref-i
 export interface UnifiedDeckItem {
   readonly id: string;
   readonly label: string;
-  /** 검색 필터링에 추가로 매칭할 키워드(파일 경로·플러그인 id·작전 구역 등). */
+  /** 검색 필터링에 추가로 매칭할 키워드(플러그인 id·작전 구역 등). */
   readonly searchText?: string;
   readonly desc?: string;
   /** 오른쪽 끝 현재 값 텍스트(예: "Opus", "High", "다크"). */
@@ -85,10 +85,8 @@ export function useUnifiedDeckController(options: {
   readonly triggerKey: string;
   readonly sections: readonly UnifiedDeckSection[];
   readonly chooseSectionTitle: string;
-  /** true 면 클라이언트가 이미 서버 필터링된 섹션을 그대로 둔다(예: 파일 제안은 이미 쿼리됨). */
-  readonly skipFilterSectionIds?: ReadonlySet<string>;
 }): UnifiedDeckController {
-  const { open, mode, query, triggerKey, sections: rawSections, chooseSectionTitle, skipFilterSectionIds } = options;
+  const { open, mode, query, triggerKey, sections: rawSections, chooseSectionTitle } = options;
   const [submenuParentId, setSubmenuParentId] = useState<string | null>(null);
   const [submenuQuery, setSubmenuQuery] = useState("");
   const [activeIndexState, setActiveIndexState] = useState(0);
@@ -135,13 +133,11 @@ export function useUnifiedDeckController(options: {
     const needle = query.trim().toLowerCase();
     const out: UnifiedDeckSection[] = [];
     for (const section of rawSections) {
-      const items = skipFilterSectionIds?.has(section.id)
-        ? section.items
-        : section.items.filter((item) => matchesDeckQuery(item, needle));
+      const items = section.items.filter((item) => matchesDeckQuery(item, needle));
       if (items.length > 0) out.push({ id: section.id, title: section.title, items });
     }
     return out;
-  }, [open, submenuParent, submenuQuery, query, rawSections, chooseSectionTitle, skipFilterSectionIds]);
+  }, [open, submenuParent, submenuQuery, query, rawSections, chooseSectionTitle]);
 
   const flatRows = useMemo(
     () => sections.flatMap((section) => section.items),

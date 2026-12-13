@@ -33,8 +33,6 @@ import type { CommodoreStore } from "./store.js";
 import type { MemoryConsolidationRequestResult } from "./memory-consolidation-types.js";
 import { COMMODORE_EFFORTS, EMPTY_RUN_TOTALS, MAX_COMMODORE_ENTITY_REFERENCES, MAX_COMMODORE_REFERENCES, MAX_DESCRIPTION, MAX_TRANSCRIPT_PAGE, MAX_TRANSCRIPT_TEXT, type CommodoreMessageReference, type CommodoreRunStatus, type CommodoreState } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreCliStatusView } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
-import { validateChatFileReference } from "../../workspace/host/chat-file.js";
-import type { WorkspacePaths } from "../../workspace/host/path-port.js";
 
 /**
  * 「사령관 기록」 서랍이 부르는 라우트 — 이미지 사본 읽기만 GET이고 나머지는 POST + JSON, 같은 origin 의 Console 만 지난다. 화면은 응답이 아니라
@@ -59,8 +57,6 @@ export interface CommodoreRouteHooks {
   readonly models?: Pick<ModelRosterHost, "personModel">;
   /** 마켓플레이스 등록부와 카탈로그. 없으면 플러그인 라우트는 commodore_unavailable 로 거절한다. */
   readonly plugins?: import("./plugins.js").CommodorePlugins;
-  /** 작전 구역 파일 경계 검증용 경로 포트. 없으면 파일 참조를 거절한다. */
-  readonly paths?: WorkspacePaths;
   /** 플러그인 MCP 인증. 없으면 인증 라우트는 commodore_unavailable 로 거절한다. */
   readonly pluginAuth?: import("./plugin-auth.js").CommodorePluginAuth;
   /** 키·토큰·버전이 바뀐 플러그인 — 전역 목록에 있으면 모든 사령관의 다음 턴이 새 세션으로 이어진다. */
@@ -396,7 +392,7 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
       read(commodoreId);
       return view(commodoreId, store.routineRemove(commodoreId, routineId, "person"));
     }) },
-    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings), ready peer Commodores ({kind: commodore, id}), installed global plugins ({kind: plugin, id}), or validated Theater-relative file paths ({kind: file, path, theaterId?}); the current Commodore decides what to relay. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: z.array(z.union([ids, z.object({ kind: z.literal("commodore"), id: ids }).strict(), z.object({ kind: z.literal("plugin"), id: pluginIdSchema }).strict(), z.object({ kind: z.literal("file"), path: z.string().min(1).max(1024), theaterId: ids.optional() }).strict()])).min(1).max(MAX_COMMODORE_REFERENCES).optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
+    { name: "commodore/message", method: "POST", summary: "Send the person's message to this Commodore. Optional threadObjectiveId attributes a message sent from an objective panel to that owned objective. Inline U+FFFC references name owned objectives (id strings), ready peer Commodores ({kind: commodore, id}), or installed global plugins ({kind: plugin, id}); the current Commodore decides what to relay. Refused while the experiment or board is unavailable.", handler: json(commodoreRef.extend({ text: z.string().trim().min(1).max(MAX_TRANSCRIPT_TEXT), objectiveId: ids.optional(), threadObjectiveId: ids.optional(), references: z.array(z.union([ids, z.object({ kind: z.literal("commodore"), id: ids }).strict(), z.object({ kind: z.literal("plugin"), id: pluginIdSchema }).strict()])).min(1).max(MAX_COMMODORE_REFERENCES).optional(), attachmentIds: z.array(ids).max(MAX_COMMODORE_MESSAGE_IMAGES).optional() }).strict(), ({ commodoreId, text: raw, objectiveId, threadObjectiveId, references: referenceIds = [], attachmentIds = [] }, req) => {
       const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       read(commodoreId);
       // 서버가 권위다 — 종료·Clear 중이거나 보드가 없으면 기록에 남기기 전에 거절한다.
@@ -434,20 +430,9 @@ export function createCommodoreRoutes(ctx: CommodoreRouteContext, store: Commodo
           if (!hooks.acceptsMessage?.(ref.id)) throw new CommodoreStoreError("commodore_unavailable");
           return { kind: "commodore" as const, id: ref.id, title: peer.alias ?? "Commodore" };
         }
-        if (ref.kind === "plugin") {
-          if (!globalInstalled?.has(ref.id)) throw new CommodoreStoreError("plugin_not_found");
-          const title = (hooks.plugins?.displayName?.(ref.id) || hooks.plugins?.resolve?.([ref.id])?.[0]?.name || splitPluginId(ref.id).plugin).slice(0, 200);
-          return { kind: "plugin" as const, id: ref.id, title };
-        }
-        if (!hooks.paths) throw new CommodoreStoreError("invalid_ref");
-        const fileScope = ref.theaterId !== undefined
-          ? { commodoreId, theaterId: ref.theaterId }
-          : (objectiveId || threadObjectiveId)
-            ? { objectiveId: objectiveId ?? threadObjectiveId }
-            : { commodoreId };
-        const validated = validateChatFileReference(hooks.paths, fileScope, ref.path);
-        if (!validated.ok) throw new CommodoreStoreError("invalid_ref");
-        return { kind: "file" as const, id: validated.path, title: validated.name.slice(0, 200), path: validated.path };
+        if (!globalInstalled?.has(ref.id)) throw new CommodoreStoreError("plugin_not_found");
+        const title = (hooks.plugins?.displayName?.(ref.id) || hooks.plugins?.resolve?.([ref.id])?.[0]?.name || splitPluginId(ref.id).plugin).slice(0, 200);
+        return { kind: "plugin" as const, id: ref.id, title };
       });
       if (new Set(references.map((ref) => `${ref.kind ?? "objective"}:${ref.id}`)).size !== references.length) {
         throw new CommodoreStoreError("invalid_request");

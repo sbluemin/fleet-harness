@@ -1,6 +1,5 @@
 import { withSecurityHeaders } from "../../../core/host/transport/http-infra.js";
-import { inspectChatFile, resolveChatRoot, suggestChatFiles } from "./chat-file.js";
-import { MAX_CHAT_FILE_SUGGEST_QUERY } from "@fleet-console/protocol/features/workspace/shared/chat-file";
+import { inspectChatFile, resolveChatRoot } from "./chat-file.js";
 import type { WorkspacePaths } from "./path-port.js";
 import type * as http from "node:http";
 import { listTheaterFolders, TheaterFolderListError, type createFolderGrantStore } from "./theaters/theater-domain.js";
@@ -36,27 +35,6 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
       "Content-Security-Policy": "default-src 'none'; sandbox",
     }));
     res.end(JSON.stringify(preview));
-  }
-
-  async function handleChatFileSuggest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    if (req.method !== "POST") return writeJson(res, 405, { error: "Method not allowed" });
-    if (!isTerminalAuthorized(req)) return writeJson(res, 401, { error: "unauthorized" });
-    const body = await readJsonBody<Record<string, unknown>>(req);
-    if (!isPlainObject(body)) return writeJson(res, 400, { error: "invalid_request" });
-    for (const key of ["commodoreId", "theaterId", "objectiveId"] as const) {
-      if (body[key] !== undefined && typeof body[key] !== "string") {
-        return writeJson(res, 400, { error: "invalid_request" });
-      }
-    }
-    if (body.query !== undefined && (typeof body.query !== "string" || body.query.length > MAX_CHAT_FILE_SUGGEST_QUERY)) {
-      return writeJson(res, 400, { error: "invalid_request" });
-    }
-    const result = suggestChatFiles(deps.paths, body, typeof body.query === "string" ? body.query : undefined);
-    res.writeHead(200, withSecurityHeaders({
-      "Content-Type": "application/json",
-      "Content-Security-Policy": "default-src 'none'; sandbox",
-    }));
-    res.end(JSON.stringify(result));
   }
 
   async function handleTheaterFoldersList(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -127,7 +105,7 @@ export function createWorkspaceRoutes(deps: WorkspaceRouteDeps) {
     }
   }
 
-  return { handleChatFilePreview, handleChatFileSuggest, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore };
+  return { handleChatFilePreview, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

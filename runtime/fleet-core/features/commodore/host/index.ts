@@ -319,7 +319,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   });
   const commodoreRoutes = createCommodoreRoutes(context, store, {
     ...(deps.models ? { models: deps.models } : {}),
-    sidebar, plugins, paths: deps.paths, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
+    sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: (id) => deps.readCliStatus!(supervisor.coordinates(id)?.model ?? "") } : {}),
     theaterIds, summary,
     list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => summary(id)),
