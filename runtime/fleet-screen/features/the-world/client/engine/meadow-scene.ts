@@ -208,6 +208,11 @@ const HIGH_TIER_ROOF_PRESETS: readonly RoofTonePreset[] = [
   { dl: 0.046, satScale: 0.84, undertoneHex: 0x8f97a6, undertoneMix: 0.12 },
 ];
 
+/** 정문 기둥과 진입로 끝점이 같은 문턱을 사용한다. */
+function villageGateRadius(v: WorldVillageSpec): number {
+  return v.radius - 0.25;
+}
+
 function isStonePavedVillage(v: WorldVillageSpec): boolean {
   return v.overallTier >= 3 || resolveEffectiveVillageTheme(v) === "citadel";
 }
@@ -4127,6 +4132,64 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     };
   }
 
+  // 포장 리본과 울타리가 같은 굽이를 따라가도록 국소 법선을 공유한다.
+  function sampleRoadFrame(seg: RoadSegment, t: number) {
+    const pt = sampleRoadPoint(seg, t);
+    const pPrev = sampleRoadPoint(seg, Math.max(0, t - 0.015));
+    const pNext = sampleRoadPoint(seg, Math.min(1, t + 0.015));
+    const tx = pNext.x - pPrev.x;
+    const tz = pNext.z - pPrev.z;
+    const tLen = Math.max(1e-4, Math.hypot(tx, tz));
+    return { x: pt.x, z: pt.z, dirX: pt.dirX, dirZ: pt.dirZ, nx: -tz / tLen, nz: tx / tLen };
+  }
+
+  function distSqPointToSegment2D(
+    px: number,
+    pz: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+  ): number {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const ab2 = abx * abx + abz * abz;
+    let t = ab2 > 1e-9 ? ((px - ax) * abx + (pz - az) * abz) / ab2 : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const dx = px - (ax + abx * t);
+    const dz = pz - (az + abz * t);
+    return dx * dx + dz * dz;
+  }
+
+  function isFenceSpanClearOfRoads(ax: number, az: number, bx: number, bz: number, margin = 0.45): boolean {
+    const plazaClear = 4.6 + margin;
+    if (distSqPointToSegment2D(0, -1.6, ax, az, bx, bz) < plazaClear * plazaClear) {
+      return false;
+    }
+    const fMinX = Math.min(ax, bx);
+    const fMaxX = Math.max(ax, bx);
+    const fMinZ = Math.min(az, bz);
+    const fMaxZ = Math.max(az, bz);
+    for (let si = 0; si < precomputedRoads.length; si += 1) {
+      const ps = precomputedRoads[si]!;
+      if (fMaxX < ps.minX || fMinX > ps.maxX || fMaxZ < ps.minZ || fMinZ > ps.maxZ) continue;
+      const seg = ps.seg;
+      const segLen = Math.hypot(ps.vx, ps.vz);
+      if (segLen < 0.001) continue;
+      const reqDist = roadRibbonHalfWidth(seg.width) + margin;
+      const reqDist2 = reqDist * reqDist;
+      const samples = Math.max(4, Math.ceil(segLen / 0.5));
+      for (let i = 0; i <= samples; i += 1) {
+        const pt = sampleRoadPoint(seg, i / samples);
+        if (distSqPointToSegment2D(pt.x, pt.z, ax, az, bx, bz) < reqDist2) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   /** 도로까지 최단 거리 계산 (포장도로 정점 컬러 & 풀잎 제외 마스크용, 0-GC 공간 격자 조회) */
   function minRoadDistance(x: number, z: number): { dist: number; halfWidth: number } {
     const pz = z + 1.6;
@@ -4287,7 +4350,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return h;
   }
 
-  // 외곽 지평선 원경 수목 띠 (r = 182..242m, ~240그루, 충돌체 0, 공유 InstancedMesh 2 draw calls, 0-GC)
+  // 외곽 지평선 원경 수목 띠 (r = 182..248m, 앞층 132·뒤층 104 = 최대 236그루, 충돌체 0, 공유 InstancedMesh 2 draw calls, 0-GC)
   function createHorizonCanopyGeometry(): BufferGeometry {
     const positions: number[] = [];
     const normals: number[] = [];
@@ -4353,7 +4416,9 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     return geo;
   }
 
-  const HORIZON_TREE_COUNT = 240;
+  const HORIZON_FRONT_COUNT = 132;
+  const HORIZON_BACK_COUNT = 104;
+  const HORIZON_TREE_COUNT = HORIZON_FRONT_COUNT + HORIZON_BACK_COUNT;
   const horizonTrunkGeo = new CylinderGeometry(0.22, 0.42, 1.0, 5);
   horizonTrunkGeo.translate(0, 0.5, 0);
   const horizonCanopyGeo = createHorizonCanopyGeometry();
@@ -4596,19 +4661,26 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   pondWaterMesh.receiveShadow = true;
   root.add(pondWaterMesh);
 
-  const horizonPaletteNear = [0x3b7a54, 0x4c8b60, 0x5d9462, 0x306a4a, 0x628f57, 0x3f7b64] as const;
-  const horizonPaletteFar = [0x4a8074, 0x578c82, 0x42736b, 0x63968c, 0x528371, 0x48797e] as const;
+  const horizonPaletteNear = [0x285a3d, 0x326a46, 0x3d754c, 0x224e37, 0x44784a, 0x2c6047] as const;
+  const horizonPaletteFar = [0x6a9d94, 0x76a89f, 0x5f918b, 0x80b0a8, 0x6e9f93, 0x66979c] as const;
   const horizonColorScratch = new Color();
   const horizonDummy = new Object3D();
-
+  // 기존 예산(240그루 이하 · 2 draw calls) 안에서 앞층(산기슭 132) · 뒤층(능선 104)으로 크기·간격·명암 분리
   let horizonPlanted = 0;
   for (let i = 0; i < HORIZON_TREE_COUNT; i += 1) {
-    const baseAngle = (i / HORIZON_TREE_COUNT) * Math.PI * 2;
-    const angleJitter = (hash2(i * 1.91, 3.73) - 0.5) * 0.085;
-    // 알프스 능선 군락 느낌을 위해 약간의 군집 파동 + 거리 분포(182..242m)
-    const groveWave = Math.sin(baseAngle * 7.0 + 0.6) * 8.5 + Math.cos(baseAngle * 13.0) * 5.0;
-    const rawR = 183.0 + hash2(i * 4.37, 11.29) * 58.0 + groveWave * 0.42;
-    const distR = Math.max(182.0, Math.min(242.0, rawR));
+    const isBackLayer = i >= HORIZON_FRONT_COUNT;
+    const layerIdx = isBackLayer ? i - HORIZON_FRONT_COUNT : i;
+    const layerCount = isBackLayer ? HORIZON_BACK_COUNT : HORIZON_FRONT_COUNT;
+    const baseAngle = (isBackLayer ? Math.PI / layerCount : 0) + (layerIdx / layerCount) * Math.PI * 2;
+    const angleJitter = (hash2(i * 1.91, 3.73) - 0.5) * (isBackLayer ? 0.052 : 0.036);
+    const minR = isBackLayer ? 216.0 : 182.0;
+    const maxR = isBackLayer ? 248.0 : 204.0;
+    const waveAmp = isBackLayer ? 5.0 : 3.4;
+    const groveWave =
+      Math.sin(baseAngle * (isBackLayer ? 5.0 : 7.0) + (isBackLayer ? 1.7 : 0.6)) * waveAmp
+      + Math.cos(baseAngle * (isBackLayer ? 9.0 : 13.0)) * (waveAmp * 0.55);
+    const rawR = minR + hash2(i * 4.37, 11.29) * (maxR - minR) + groveWave * 0.42;
+    const distR = Math.max(minR, Math.min(maxR, rawR));
     const ang = baseAngle + angleJitter;
     const tx = Math.cos(ang) * distR;
     const tz = Math.sin(ang) * distR;
@@ -4622,19 +4694,20 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       continue;
     }
 
-    // 침엽 첨탑 · 중간 가문비 · 둥근 활엽 3종 실루엣 비율과 높이·폭·색조 변주를 넓혀 반복 원뿔 느낌 해소
+    // 침엽 첨탑 · 중간 가문비 · 둥근 활엽 3종 실루엣을 근경 수목과 어울리는 크기로 축소하고 앞뒤 층 스케일 분리
     const shapeRoll = hash2(i * 7.13, 2.17);
     const isBroad = shapeRoll > 0.64;
     const isSlenderSpire = shapeRoll < 0.28;
-    const distFrac = (distR - 182.0) / 60.0;
-    const sizeBoost = 0.85 + distFrac * 0.65 + hash2(i * 3.19, 8.41) * 0.78;
-    const widthJitter = 0.78 + hash2(i * 9.41, 4.73) * 0.54;
-    const heightJitter = 0.76 + hash2(i * 6.83, 1.97) * 0.62;
-    const trunkH = (isBroad ? 1.65 : isSlenderSpire ? 2.55 : 2.15) * sizeBoost;
-    const trunkR = (isBroad ? 0.72 : 0.48) * sizeBoost;
+    const sizeBoost = isBackLayer
+      ? 0.68 + hash2(i * 3.19, 8.41) * 0.22
+      : 0.90 + hash2(i * 3.19, 8.41) * 0.32;
+    const widthJitter = 0.88 + hash2(i * 9.41, 4.73) * 0.24;
+    const heightJitter = 0.88 + hash2(i * 6.83, 1.97) * 0.24;
+    const trunkH = (isBroad ? 1.15 : isSlenderSpire ? 1.65 : 1.40) * sizeBoost;
+    const trunkR = (isBroad ? 0.42 : 0.30) * sizeBoost;
     const yaw = hash2(tx * 0.3, tz * 0.3) * Math.PI * 2;
-    const tiltX = (hash2(i * 5.1, 1.3) - 0.5) * 0.11;
-    const tiltZ = (hash2(i * 2.7, 9.1) - 0.5) * 0.11;
+    const tiltX = (hash2(i * 5.1, 1.3) - 0.5) * 0.09;
+    const tiltZ = (hash2(i * 2.7, 9.1) - 0.5) * 0.09;
 
     horizonDummy.position.set(tx, groundY - 0.52, tz);
     horizonDummy.rotation.set(tiltX, yaw, tiltZ);
@@ -4642,24 +4715,24 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     horizonDummy.updateMatrix();
     horizonTrunkInst.setMatrixAt(horizonPlanted, horizonDummy.matrix);
 
-    const baseW = isBroad ? 2.85 : isSlenderSpire ? 1.55 : 2.05;
-    const baseH = isBroad ? 1.78 : isSlenderSpire ? 3.35 : 2.68;
+    const baseW = isBroad ? 1.85 : isSlenderSpire ? 1.10 : 1.45;
+    const baseH = isBroad ? 1.80 : isSlenderSpire ? 2.55 : 2.18;
     const canopyW = baseW * sizeBoost * widthJitter;
     const canopyH = baseH * sizeBoost * heightJitter;
-    const canopyDepth = canopyW * (0.86 + hash2(i * 2.19, 7.31) * 0.28);
+    const canopyDepth = canopyW * (0.88 + hash2(i * 2.19, 7.31) * 0.24);
     horizonDummy.position.set(tx, groundY - 0.52 + trunkH * 0.70, tz);
     horizonDummy.rotation.set(tiltX, yaw, tiltZ);
     horizonDummy.scale.set(canopyW, canopyH, canopyDepth);
     horizonDummy.updateMatrix();
     horizonCanopyInst.setMatrixAt(horizonPlanted, horizonDummy.matrix);
 
-    const pal = distFrac > 0.48 ? horizonPaletteFar : horizonPaletteNear;
+    const pal = isBackLayer ? horizonPaletteFar : horizonPaletteNear;
     horizonColorScratch.setHex(pal[Math.floor(hash2(i * 8.17, 5.29) * pal.length) % pal.length]!);
-    // 미세 명도·채도 변주로 원경 숲 능선에 유기적 깊이감 부여
+    // 앞층(짙고 선명) · 뒤층(밝고 서늘) 명암 대비가 섞이지 않도록 절제된 미세 변주 적용
     horizonColorScratch.offsetHSL(
-      (hash2(i * 1.37, 9.91) - 0.5) * 0.04,
-      (hash2(i * 3.81, 2.47) - 0.5) * 0.08,
-      (hash2(i * 6.13, 7.09) - 0.5) * 0.07,
+      (hash2(i * 1.37, 9.91) - 0.5) * 0.025,
+      (hash2(i * 3.81, 2.47) - 0.5) * 0.05,
+      (hash2(i * 6.13, 7.09) - 0.5) * 0.035,
     );
     horizonCanopyInst.setColorAt(horizonPlanted, horizonColorScratch);
     horizonPlanted += 1;
@@ -5688,7 +5761,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   function addFenceRun(
     b: InstancedBucketBuilder, ax: number, az: number, bx: number, bz: number, posts: number,
     clear: (x: number, z: number, r: number) => void = addGrassClearZone,
-  ): void {
+  ): boolean {
+    if (!isFenceSpanClearOfRoads(ax, az, bx, bz)) return false;
     const yaw = Math.atan2(bx - ax, bz - az);
     const dx = (bx - ax) / Math.max(1, posts - 1);
     const dz = (bz - az) / Math.max(1, posts - 1);
@@ -5701,6 +5775,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       clear(px, pz, 0.42);
       if (i < posts - 1) addFenceRails(b, px, py, pz, px + dx, pz + dz);
     }
+    return true;
   }
 
   function addHangingStreetlamp(b: InstancedBucketBuilder, lx: number, lz: number, armYaw = 0, registerLight = true): void {
@@ -7984,7 +8059,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     }
 
     // 3. 마을 입구 문주(Blender 정문 아치 GLB 우선, 폴백 유지) + 성문 배너/현판 텍스처 + 마을 푯말
-    const gateDist = v.radius - 0.25;
+    const gateDist = villageGateRadius(v);
     const gx = v.x + gateCos * gateDist;
     const gz = v.z + gateSin * gateDist;
     const perpX = -gateSin;
@@ -8945,7 +9020,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const gateCos = Math.cos(v.gateAngle);
     const gateSin = Math.sin(v.gateAngle);
     const gateFaceYaw = Math.atan2(gateCos, gateSin);
-    const gateDist = v.radius - 0.25;
+    const gateDist = villageGateRadius(v);
     const perpX = -gateSin;
     const perpZ = gateCos;
     const gateHalfW = 1.95;
@@ -9911,15 +9986,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
           const az = zs[i]!;
           const bx = xs[i + 1]!;
           const bz = zs[i + 1]!;
-          const abx = bx - ax;
-          const abz = bz - az;
-          const ab2 = abx * abx + abz * abz;
-          let t = ab2 > 1e-6 ? ((x - ax) * abx + (z - az) * abz) / ab2 : 0;
-          if (t < 0) t = 0;
-          else if (t > 1) t = 1;
-          const dx = x - (ax + abx * t);
-          const dz = z - (az + abz * t);
-          const d2 = dx * dx + dz * dz;
+          const d2 = distSqPointToSegment2D(x, z, ax, az, bx, bz);
           if (d2 < minD2) minD2 = d2;
         }
         const norm = Math.sqrt(minD2) / c.halfW;
@@ -9974,20 +10041,12 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         const uStep = i / steps;
         const tRaw = -extT + uStep * (1 + extT * 2);
         const t = Math.max(0, Math.min(1, tRaw));
-        const pt = sampleRoadPoint(seg, t);
+        const pt = sampleRoadFrame(seg, t);
         const extraAlong = (tRaw - t) * segLen;
         const cx = pt.x + pt.dirX * extraAlong;
         const cz = pt.z + pt.dirZ * extraAlong;
-
-        const tNext = Math.min(1, t + 0.015);
-        const tPrev = Math.max(0, t - 0.015);
-        const pN = sampleRoadPoint(seg, tNext);
-        const pP = sampleRoadPoint(seg, tPrev);
-        const tx = pN.x - pP.x;
-        const tz = pN.z - pP.z;
-        const tLen = Math.max(0.0001, Math.hypot(tx, tz));
-        const sideX = -tz / tLen;
-        const sideZ = tx / tLen;
+        const sideX = pt.nx;
+        const sideZ = pt.nz;
 
         for (let ci = 0; ci < COLS; ci += 1) {
           const offsetFrac = (ci / (COLS - 1)) * 2 - 1; // -1, -0.5, 0, 0.5, 1
@@ -10006,8 +10065,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
               let dGate = Math.abs(Math.atan2(dzH, dxH) - hv.gateAngle);
               if (dGate > Math.PI) dGate = Math.PI * 2 - dGate;
               const gateBlend = 1 - smoothstep(0.32, 0.62, dGate);
-              const innerR = hv.radius + (1 - gateBlend) * 0.35 - gateBlend * 0.10;
-              const outerR = hv.radius + 1.65 + (1 - gateBlend) * 2.20;
+              const innerR = hv.radius + (1 - gateBlend) * 0.35 - gateBlend * 0.65;
+              const outerR = hv.radius + 0.35 + (1 - gateBlend) * 3.50;
               if (dPlaza < outerR) {
                 const fadeIntoStone = 1 - smoothstep(innerR, outerR, dPlaza);
                 const radialEdge = Math.hypot(edgeVal, fadeIntoStone * 1.18) + fadeIntoStone * 0.16;
@@ -10162,7 +10221,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const v = villages[vi]!;
       const gCos = Math.cos(v.gateAngle);
       const gSin = Math.sin(v.gateAngle);
-      const gateInnerR = isStonePavedVillage(v) ? v.radius + 0.25 : v.radius - 0.15;
+      const gateInnerR = villageGateRadius(v);
       const gateInnerX = v.x + gCos * gateInnerR;
       const gateInnerZ = v.z + gSin * gateInnerR;
       const gateOuterX = v.x + gCos * (v.radius + 2.8);
@@ -10388,8 +10447,8 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
             let dGate = Math.abs(Math.atan2(dzV, dxV) - v.gateAngle);
             if (dGate > Math.PI) dGate = Math.PI * 2 - dGate;
             const gateBlend = 1 - smoothstep(0.32, 0.62, dGate);
-            const innerR = v.radius + (1 - gateBlend) * 0.25 - gateBlend * 0.15;
-            const outerR = v.radius + 1.35 + (1 - gateBlend) * 2.10;
+            const innerR = v.radius + (1 - gateBlend) * 0.25 - gateBlend * 0.55;
+            const outerR = v.radius + 0.25 + (1 - gateBlend) * 3.20;
             if (dv < outerR) {
               const m = smoothstep(innerR, outerR, dv);
               if (m < roadMask) roadMask = m;
@@ -10554,30 +10613,32 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
         addHangingStreetlamp(bucketBuilder, lx, lz, armYaw, true);
       }
 
-      // 긴 오솔길 중간 굽이에 소박한 목장 울타리(4기둥) + 반대편 디딤돌 포인트 배치
+      // 긴 오솔길 중간 굽이에 소박한 목장 울타리(4기둥) — 도로 침범 시 반대편 1회 재시도 후 불가 시 생략
       if (segLen >= 24) {
         const midT = 0.44 + (si % 3) * 0.08;
         const fSide = si % 2 === 0 ? -1 : 1;
         const fSpanT = Math.min(0.14, 3.6 / segLen);
-        const pA = sampleRoadPoint(seg, Math.max(0.15, midT - fSpanT));
-        const pB = sampleRoadPoint(seg, Math.min(0.85, midT + fSpanT));
-        const fOff = seg.width + 1.55;
-        const fax = pA.x + pA.perpX * fOff * fSide;
-        const faz = pA.z + pA.perpZ * fOff * fSide;
-        const fbx = pB.x + pB.perpX * fOff * fSide;
-        const fbz = pB.z + pB.perpZ * fOff * fSide;
-        const fmx = (fax + fbx) * 0.5;
-        const fmz = (faz + fbz) * 0.5;
-        const fenceClear =
-          !isInBrookChannel(fax, faz, 1.6)
-          && !isInBrookChannel(fbx, fbz, 1.6)
-          && !isInBrookChannel(fmx, fmz, 1.6)
-          && Math.hypot(fmx, fmz) > 17.5
-          && Math.hypot(fmx, fmz) < WORLD_PLAY_RADIUS - 4.0
-          && !zones.some((z) => z.kind !== "plaza" && Math.hypot(fmx - z.x, fmz - z.z) < z.radius + 3.2)
-          && !villages.some((v) => Math.hypot(fmx - v.x, fmz - v.z) < v.radius + 3.5);
-        if (fenceClear) {
-          addFenceRun(bucketBuilder, fax, faz, fbx, fbz, 4);
+        const pA = sampleRoadFrame(seg, Math.max(0.15, midT - fSpanT));
+        const pB = sampleRoadFrame(seg, Math.min(0.85, midT + fSpanT));
+        const fOff = roadRibbonHalfWidth(seg.width) + 1.15;
+        for (const side of [fSide, -fSide]) {
+          const fax = pA.x + pA.nx * fOff * side;
+          const faz = pA.z + pA.nz * fOff * side;
+          const fbx = pB.x + pB.nx * fOff * side;
+          const fbz = pB.z + pB.nz * fOff * side;
+          const fmx = (fax + fbx) * 0.5;
+          const fmz = (faz + fbz) * 0.5;
+          const fenceClear =
+            !isInBrookChannel(fax, faz, 1.6)
+            && !isInBrookChannel(fbx, fbz, 1.6)
+            && !isInBrookChannel(fmx, fmz, 1.6)
+            && Math.hypot(fmx, fmz) > 17.5
+            && Math.hypot(fmx, fmz) < WORLD_PLAY_RADIUS - 4.0
+            && !zones.some((z) => z.kind !== "plaza" && Math.hypot(fmx - z.x, fmz - z.z) < z.radius + 3.2)
+            && !villages.some((v) => Math.hypot(fmx - v.x, fmz - v.z) < v.radius + 3.5);
+          if (fenceClear && addFenceRun(bucketBuilder, fax, faz, fbx, fbz, 4)) {
+            break;
+          }
         }
       }
     }
