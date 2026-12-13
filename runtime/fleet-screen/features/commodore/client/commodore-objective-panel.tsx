@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
@@ -30,6 +30,16 @@ import { CommodoreAvatar } from "./commodore-avatar.js";
 import { actionFailureWord, commodoreConsultationCutoff } from "./commodore-chat.js";
 import { openCommodoreConversation, revealCommodoreTurn } from "./commodore-conversation-nav.js";
 import { fillCommodoreComposerDraft } from "./commodore-inbox-section.js";
+import {
+  clampObjectivePanelHeight,
+  computeObjectivePanelTimelineBounds,
+  decideLiveHeightStabilization,
+  evaluateObjectivePanelHeightSpring,
+  OBJECTIVE_PANEL_LIVE_DEBOUNCE_MS,
+  OBJECTIVE_PANEL_LIVE_OMEGA,
+  OBJECTIVE_PANEL_MIN_HEIGHT_PX,
+  OBJECTIVE_PANEL_STRUCTURAL_OMEGA,
+} from "./commodore-objective-panel-height.js";
 import {
   evaluateCriticallyDampedSpring,
   mixScalar,
@@ -109,6 +119,29 @@ interface PanelSpringRuntime {
     readonly compactWidth: number;
   } | null;
   stageEl: HTMLElement | null;
+}
+
+type HeightSyncReason = "instant" | "structural" | "live";
+
+interface HeightSpringRuntime {
+  h: number;
+  v: number;
+  from: number;
+  speed: number;
+  target: number;
+  omega: number;
+  startMs: number;
+  active: boolean;
+  rafId: number;
+  initialized: boolean;
+  liveDebounceTimer: ReturnType<typeof setTimeout> | null;
+  liveLockedAtCap: boolean;
+  highWaterH: number;
+  timelineStickToBottom: boolean;
+  composerFocused: boolean;
+  pointerOverOtherRow: boolean;
+  heldTimelineEl: HTMLDivElement | null;
+  lastNaturalH: number;
 }
 
 function prefersReducedMotion(): boolean {
@@ -244,6 +277,14 @@ export function CommodoreObjectivePanel({
   const widthStorage = useOptionalScreenStorage()?.device ?? null;
   const splitRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const columnRef = useRef<HTMLDivElement | null>(null);
+  const shellHeadRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const listWrapRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const listContentRef = useRef<HTMLDivElement | null>(null);
+  const expandedTimelineRef = useRef<HTMLDivElement | null>(null);
   const drawerColumnRef = useRef<HTMLDivElement | null>(null);
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -297,6 +338,11 @@ export function CommodoreObjectivePanel({
     splitRef,
   });
   const settledSplitWidth = widthSplit.effectiveWidth + OBJECTIVE_PANEL_SPLIT_CHROME_PX;
+
+  const setColumnRef = useCallback((node: HTMLDivElement | null) => {
+    columnRef.current = node;
+    drawerColumnRef.current = isDrawerViewport ? node : null;
+  }, [isDrawerViewport]);
 
   const [mountedForExit, setMountedForExit] = useState(visible);
   const springRef = useRef<PanelSpringRuntime>({
@@ -758,6 +804,692 @@ export function CommodoreObjectivePanel({
     }
   }, [drafts, canSend, sendingId, commodoreId, t]);
 
+  const autoHeight = !isDrawerViewport;
+  const autoHeightRef = useRef(autoHeight);
+  autoHeightRef.current = autoHeight;
+  const expandedIdRef = useRef(expandedId);
+  expandedIdRef.current = expandedId;
+  const widthDraggingRef = useRef(widthSplit.dragging);
+  widthDraggingRef.current = widthSplit.dragging;
+
+  const heightSpringRef = useRef<HeightSpringRuntime>({
+    h: 0,
+    v: 0,
+    from: 0,
+    speed: 0,
+    target: 0,
+    omega: OBJECTIVE_PANEL_STRUCTURAL_OMEGA,
+    startMs: 0,
+    active: false,
+    rafId: 0,
+    initialized: false,
+    liveDebounceTimer: null,
+    liveLockedAtCap: false,
+    highWaterH: 0,
+    timelineStickToBottom: true,
+    composerFocused: false,
+    pointerOverOtherRow: false,
+    heldTimelineEl: null,
+    lastNaturalH: 0,
+  });
+
+  const clearHeightDebounce = useCallback(() => {
+    const hrt = heightSpringRef.current;
+    if (hrt.liveDebounceTimer !== null) {
+      clearTimeout(hrt.liveDebounceTimer);
+      hrt.liveDebounceTimer = null;
+    }
+  }, []);
+
+  const cancelHeightRaf = useCallback(() => {
+    const hrt = heightSpringRef.current;
+    if (hrt.rafId !== 0) {
+      cancelAnimationFrame(hrt.rafId);
+      hrt.rafId = 0;
+    }
+    hrt.active = false;
+  }, []);
+
+  const releaseTimelineHoldLock = useCallback(() => {
+    const hrt = heightSpringRef.current;
+    if (hrt.heldTimelineEl) {
+      hrt.heldTimelineEl.style.maxHeight = "";
+      hrt.heldTimelineEl = null;
+    }
+  }, []);
+
+  const isComposerActivelyFocused = useCallback((): boolean => {
+    const hrt = heightSpringRef.current;
+    const cardEl = cardRef.current;
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    const domFocused = Boolean(
+      cardEl
+      && activeEl instanceof Element
+      && cardEl.contains(activeEl)
+      && activeEl.closest(".commodore-objective-panel-composer") !== null,
+    );
+    return hrt.composerFocused || domFocused;
+  }, []);
+
+  const syncTimelineHoldLock = useCallback(() => {
+    const hrt = heightSpringRef.current;
+    const tlEl = expandedTimelineRef.current;
+    const shouldHold = autoHeightRef.current
+      && expandedIdRef.current !== null
+      && (!hrt.timelineStickToBottom || isComposerActivelyFocused() || hrt.pointerOverOtherRow);
+
+    if (hrt.heldTimelineEl && hrt.heldTimelineEl !== tlEl) {
+      hrt.heldTimelineEl.style.maxHeight = "";
+      hrt.heldTimelineEl = null;
+    }
+    if (!tlEl) return;
+
+    if (shouldHold) {
+      if (hrt.heldTimelineEl !== tlEl) {
+        const currentH = Math.round(tlEl.getBoundingClientRect().height || tlEl.clientHeight);
+        if (currentH > 0) {
+          tlEl.style.maxHeight = `${currentH}px`;
+          hrt.heldTimelineEl = tlEl;
+        }
+      }
+    } else if (hrt.heldTimelineEl === tlEl) {
+      tlEl.style.maxHeight = "";
+      hrt.heldTimelineEl = null;
+    }
+  }, [isComposerActivelyFocused]);
+
+  const getPanelMaxHeight = useCallback((): number => {
+    const columnEl = columnRef.current;
+    const shellHeadEl = shellHeadRef.current;
+    if (!columnEl || !shellHeadEl || columnEl.clientHeight <= 0) return 0;
+    return Math.max(OBJECTIVE_PANEL_MIN_HEIGHT_PX, columnEl.clientHeight - shellHeadEl.offsetHeight);
+  }, []);
+
+  const measurePanelNaturalHeight = useCallback((): number => {
+    const cardEl = cardRef.current;
+    const searchWrapEl = searchWrapRef.current;
+    const listEl = listRef.current;
+    const listContentEl = listContentRef.current;
+    if (!cardEl || !searchWrapEl || !listEl || !listContentEl) return OBJECTIVE_PANEL_MIN_HEIGHT_PX;
+    const cardStyle = typeof getComputedStyle === "function" ? getComputedStyle(cardEl) : null;
+    const borderY = cardStyle
+      ? (Number.parseFloat(cardStyle.borderTopWidth) || 0) + (Number.parseFloat(cardStyle.borderBottomWidth) || 0)
+      : Math.max(0, cardEl.offsetHeight - cardEl.clientHeight) || 2;
+    const listStyle = typeof getComputedStyle === "function" ? getComputedStyle(listEl) : null;
+    const padY = listStyle
+      ? (Number.parseFloat(listStyle.paddingTop) || 0) + (Number.parseFloat(listStyle.paddingBottom) || 0)
+      : 14;
+    const searchH = searchWrapEl.getBoundingClientRect().height || searchWrapEl.offsetHeight;
+    const contentH = listContentEl.getBoundingClientRect().height || listContentEl.offsetHeight;
+    return Math.ceil(borderY + searchH + padY + contentH);
+  }, []);
+
+  const clampListScroll = useCallback(() => {
+    const listEl = listRef.current;
+    if (!listEl) return;
+    const maxScroll = Math.max(0, listEl.scrollHeight - listEl.clientHeight);
+    if (listEl.scrollTop > maxScroll) {
+      listEl.scrollTop = maxScroll;
+    }
+  }, []);
+
+  const syncListScrollVisuals = useCallback((isMoving = false, targetH?: number, naturalH?: number, maxH?: number) => {
+    const cardEl = cardRef.current;
+    const listWrapEl = listWrapRef.current;
+    const listEl = listRef.current;
+    if (!cardEl || !listWrapEl || !listEl) return;
+
+    if (!autoHeightRef.current) {
+      delete cardEl.dataset.scrollable;
+      delete cardEl.dataset.heightSpring;
+      const overflow = listEl.scrollHeight - listEl.clientHeight > 2;
+      listWrapEl.dataset.listScrollTop = overflow && listEl.scrollTop > 4 ? "true" : "false";
+      listWrapEl.dataset.listScrollBottom = overflow && listEl.scrollHeight - listEl.clientHeight - listEl.scrollTop > 4 ? "true" : "false";
+      return;
+    }
+
+    const resolvedMaxH = maxH ?? getPanelMaxHeight();
+    const resolvedTarget = targetH ?? heightSpringRef.current.target;
+    const resolvedNatural = naturalH ?? heightSpringRef.current.lastNaturalH;
+    const domOverflow = listEl.scrollHeight - listEl.clientHeight > 2;
+    const scrollable = isMoving
+      ? (resolvedMaxH > 0 && (resolvedTarget >= resolvedMaxH - 1 || resolvedNatural > resolvedMaxH + 1))
+      : domOverflow;
+
+    cardEl.dataset.scrollable = scrollable ? "true" : "false";
+    cardEl.dataset.heightSpring = isMoving ? "moving" : "settled";
+    listWrapEl.dataset.listScrollTop = scrollable && listEl.scrollTop > 4 ? "true" : "false";
+    listWrapEl.dataset.listScrollBottom = scrollable && listEl.scrollHeight - listEl.clientHeight - listEl.scrollTop > 4 ? "true" : "false";
+  }, [getPanelMaxHeight]);
+
+  const applyPanelHeight = useCallback((px: number, maxH: number, isMoving: boolean) => {
+    const cardEl = cardRef.current;
+    if (!cardEl || !autoHeightRef.current) return;
+    const clamped = clampObjectivePanelHeight(px, maxH);
+    cardEl.style.height = `${clamped.toFixed(2)}px`;
+    syncListScrollVisuals(isMoving, heightSpringRef.current.target, heightSpringRef.current.lastNaturalH, maxH);
+  }, [syncListScrollVisuals]);
+
+  const settleHeightImmediate = useCallback((targetH: number, maxH: number) => {
+    cancelHeightRaf();
+    const hrt = heightSpringRef.current;
+    const clamped = clampObjectivePanelHeight(targetH, maxH);
+    hrt.h = clamped;
+    hrt.v = 0;
+    hrt.from = clamped;
+    hrt.speed = 0;
+    hrt.target = clamped;
+    hrt.initialized = true;
+    applyPanelHeight(clamped, maxH, false);
+    clampListScroll();
+    syncListScrollVisuals(false, clamped, hrt.lastNaturalH, maxH);
+  }, [cancelHeightRaf, applyPanelHeight, clampListScroll, syncListScrollVisuals]);
+
+  const startHeightSpring = useCallback((targetH: number, maxH: number, omega: number) => {
+    const hrt = heightSpringRef.current;
+    const clampedTarget = clampObjectivePanelHeight(targetH, maxH);
+    if (
+      !hrt.initialized
+      || prefersReducedMotion()
+      || isViewportResizing()
+      || widthDraggingRef.current
+      || typeof requestAnimationFrame !== "function"
+    ) {
+      settleHeightImmediate(clampedTarget, maxH);
+      return;
+    }
+    if (hrt.active && Math.abs(hrt.target - clampedTarget) < 0.5 && hrt.omega === omega) {
+      return;
+    }
+    if (Math.abs(hrt.h - clampedTarget) < 0.5 && Math.abs(hrt.v) < 8) {
+      settleHeightImmediate(clampedTarget, maxH);
+      return;
+    }
+
+    cancelHeightRaf();
+    hrt.from = hrt.h;
+    hrt.speed = hrt.v;
+    hrt.target = clampedTarget;
+    hrt.omega = omega;
+    hrt.startMs = performance.now();
+    hrt.active = true;
+
+    const tick = (now: number) => {
+      if (!hrt.active || !autoHeightRef.current) return;
+      const liveMaxH = getPanelMaxHeight();
+      if (liveMaxH <= 0) {
+        cancelHeightRaf();
+        return;
+      }
+      if (prefersReducedMotion() || isViewportResizing() || widthDraggingRef.current) {
+        settleHeightImmediate(Math.min(liveMaxH, hrt.target), liveMaxH);
+        return;
+      }
+      const boundedTarget = clampObjectivePanelHeight(hrt.target, liveMaxH);
+      const sample = evaluateObjectivePanelHeightSpring(
+        hrt.from,
+        hrt.speed,
+        boundedTarget,
+        Math.max(0, now - hrt.startMs) / 1000,
+        liveMaxH,
+        hrt.omega,
+      );
+      hrt.h = sample.value;
+      hrt.v = sample.velocity;
+      if (sample.settled) {
+        settleHeightImmediate(boundedTarget, liveMaxH);
+        return;
+      }
+      applyPanelHeight(hrt.h, liveMaxH, true);
+      hrt.rafId = requestAnimationFrame(tick);
+    };
+    hrt.rafId = requestAnimationFrame(tick);
+  }, [cancelHeightRaf, getPanelMaxHeight, settleHeightImmediate, applyPanelHeight]);
+
+  const syncPanelHeight = useCallback((reason: HeightSyncReason) => {
+    if (!autoHeightRef.current) return;
+    const cardEl = cardRef.current;
+    const maxH = getPanelMaxHeight();
+    if (!cardEl || maxH <= 0) return;
+
+    const hrt = heightSpringRef.current;
+    const bounds = computeObjectivePanelTimelineBounds(maxH);
+    cardEl.style.setProperty("--objective-panel-timeline-max-h", `${bounds.maxHeightPx}px`);
+    cardEl.style.setProperty("--objective-panel-timeline-live-floor", `${bounds.liveFloorPx}px`);
+
+    if (reason !== "live") {
+      releaseTimelineHoldLock();
+    }
+
+    const naturalH = measurePanelNaturalHeight();
+    hrt.lastNaturalH = naturalH;
+    const desiredH = clampObjectivePanelHeight(naturalH, maxH);
+
+    if (reason === "instant") {
+      clearHeightDebounce();
+      hrt.liveLockedAtCap = desiredH >= maxH - 1;
+      hrt.highWaterH = desiredH;
+      settleHeightImmediate(desiredH, maxH);
+      return;
+    }
+
+    if (reason === "structural") {
+      clearHeightDebounce();
+      hrt.liveLockedAtCap = desiredH >= maxH - 1;
+      hrt.highWaterH = desiredH;
+      if (desiredH < maxH) clampListScroll();
+      startHeightSpring(desiredH, maxH, OBJECTIVE_PANEL_STRUCTURAL_OMEGA);
+      return;
+    }
+
+    // reason === "live": 4-stage live stabilization
+    const tlEl = expandedTimelineRef.current;
+    const timelineOverflowing = Boolean(
+      tlEl
+      && tlEl.scrollHeight - tlEl.clientHeight > 2
+      && tlEl.clientHeight >= bounds.maxHeightPx - 4,
+    );
+    const decision = decideLiveHeightStabilization({
+      desiredHeightPx: desiredH,
+      maxHeightPx: maxH,
+      currentTargetPx: hrt.target,
+      highWaterHeightPx: hrt.highWaterH,
+      liveLockedAtCap: hrt.liveLockedAtCap,
+      timelineOverflowing,
+      timelineStickToBottom: hrt.timelineStickToBottom,
+      composerFocused: isComposerActivelyFocused(),
+      pointerOverOtherRow: hrt.pointerOverOtherRow,
+    });
+
+    if (decision.action === "hold") {
+      hrt.liveLockedAtCap = decision.liveLockedAtCap;
+      clearHeightDebounce();
+      syncTimelineHoldLock();
+      syncListScrollVisuals(hrt.active, hrt.target, naturalH, maxH);
+      return;
+    }
+
+    if (decision.action === "noop") {
+      hrt.liveLockedAtCap = decision.liveLockedAtCap;
+      syncListScrollVisuals(hrt.active, hrt.target, naturalH, maxH);
+      return;
+    }
+
+    const commitLiveExpand = () => {
+      clearHeightDebounce();
+      if (!autoHeightRef.current) return;
+      const freshMaxH = getPanelMaxHeight();
+      if (freshMaxH <= 0) return;
+      const freshBounds = computeObjectivePanelTimelineBounds(freshMaxH);
+      const freshTl = expandedTimelineRef.current;
+      const freshOverflow = Boolean(
+        freshTl
+        && freshTl.scrollHeight - freshTl.clientHeight > 2
+        && freshTl.clientHeight >= freshBounds.maxHeightPx - 4,
+      );
+      const freshNatural = measurePanelNaturalHeight();
+      hrt.lastNaturalH = freshNatural;
+      const freshDecision = decideLiveHeightStabilization({
+        desiredHeightPx: freshNatural,
+        maxHeightPx: freshMaxH,
+        currentTargetPx: hrt.target,
+        highWaterHeightPx: hrt.highWaterH,
+        liveLockedAtCap: hrt.liveLockedAtCap,
+        timelineOverflowing: freshOverflow,
+        timelineStickToBottom: hrt.timelineStickToBottom,
+        composerFocused: isComposerActivelyFocused(),
+        pointerOverOtherRow: hrt.pointerOverOtherRow,
+      });
+      if (freshDecision.action === "hold") {
+        hrt.liveLockedAtCap = freshDecision.liveLockedAtCap;
+        syncTimelineHoldLock();
+        syncListScrollVisuals(hrt.active, hrt.target, freshNatural, freshMaxH);
+        return;
+      }
+      if (freshDecision.action === "noop") {
+        hrt.liveLockedAtCap = freshDecision.liveLockedAtCap;
+        syncListScrollVisuals(hrt.active, hrt.target, freshNatural, freshMaxH);
+        return;
+      }
+      const nextH = freshDecision.targetHeightPx;
+      if (nextH - hrt.target < 2) return;
+      hrt.highWaterH = nextH;
+      if (nextH >= freshMaxH - 1) hrt.liveLockedAtCap = true;
+      startHeightSpring(nextH, freshMaxH, OBJECTIVE_PANEL_LIVE_OMEGA);
+    };
+
+    if (decision.action === "expand-now") {
+      clearHeightDebounce();
+      hrt.highWaterH = decision.highWaterHeightPx;
+      hrt.liveLockedAtCap = decision.liveLockedAtCap;
+      startHeightSpring(decision.targetHeightPx, maxH, OBJECTIVE_PANEL_LIVE_OMEGA);
+      return;
+    }
+
+    clearHeightDebounce();
+    hrt.liveDebounceTimer = setTimeout(commitLiveExpand, OBJECTIVE_PANEL_LIVE_DEBOUNCE_MS);
+  }, [
+    getPanelMaxHeight,
+    releaseTimelineHoldLock,
+    measurePanelNaturalHeight,
+    settleHeightImmediate,
+    clearHeightDebounce,
+    clampListScroll,
+    startHeightSpring,
+    isComposerActivelyFocused,
+    syncTimelineHoldLock,
+    syncListScrollVisuals,
+  ]);
+
+  const handleTimelineElementChange = useCallback((el: HTMLDivElement | null) => {
+    const hrt = heightSpringRef.current;
+    if (hrt.heldTimelineEl && hrt.heldTimelineEl !== el) {
+      hrt.heldTimelineEl.style.maxHeight = "";
+      hrt.heldTimelineEl = null;
+    }
+    expandedTimelineRef.current = el;
+  }, []);
+
+  const handleTimelineStickToBottomChange = useCallback((stickToBottom: boolean) => {
+    const hrt = heightSpringRef.current;
+    if (hrt.timelineStickToBottom === stickToBottom) return;
+    hrt.timelineStickToBottom = stickToBottom;
+    if (!stickToBottom) {
+      clearHeightDebounce();
+      syncTimelineHoldLock();
+      return;
+    }
+    syncTimelineHoldLock();
+    if (autoHeightRef.current && expandedIdRef.current !== null && !hrt.liveLockedAtCap) {
+      syncPanelHeight("live");
+    }
+  }, [clearHeightDebounce, syncTimelineHoldLock, syncPanelHeight]);
+
+  const handleComposerFocusChange = useCallback((focused: boolean) => {
+    const hrt = heightSpringRef.current;
+    if (hrt.composerFocused === focused) return;
+    hrt.composerFocused = focused;
+    if (focused) {
+      clearHeightDebounce();
+      syncTimelineHoldLock();
+      return;
+    }
+    syncTimelineHoldLock();
+    if (autoHeightRef.current && expandedIdRef.current !== null && !hrt.liveLockedAtCap) {
+      syncPanelHeight("live");
+    }
+  }, [clearHeightDebounce, syncTimelineHoldLock, syncPanelHeight]);
+
+  const handleCardPointerMove = useCallback((event: PointerEvent<HTMLElement>) => {
+    if (!autoHeightRef.current || expandedIdRef.current === null) {
+      if (heightSpringRef.current.pointerOverOtherRow) {
+        heightSpringRef.current.pointerOverOtherRow = false;
+        syncTimelineHoldLock();
+      }
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    const itemEl = target?.closest<HTMLElement>("[data-objective-panel-item]") ?? null;
+    const sectionToggle = target?.closest<HTMLElement>("[data-objective-panel-section-toggle]") ?? null;
+    const overOther = Boolean(
+      (itemEl && itemEl.dataset.objectivePanelItem !== expandedIdRef.current)
+      || sectionToggle,
+    );
+    const hrt = heightSpringRef.current;
+    if (hrt.pointerOverOtherRow === overOther) return;
+    hrt.pointerOverOtherRow = overOther;
+    if (overOther) {
+      clearHeightDebounce();
+      syncTimelineHoldLock();
+      return;
+    }
+    syncTimelineHoldLock();
+    if (!hrt.liveLockedAtCap) {
+      syncPanelHeight("live");
+    }
+  }, [clearHeightDebounce, syncTimelineHoldLock, syncPanelHeight]);
+
+  const handleCardPointerLeave = useCallback(() => {
+    const hrt = heightSpringRef.current;
+    if (!hrt.pointerOverOtherRow) return;
+    hrt.pointerOverOtherRow = false;
+    syncTimelineHoldLock();
+    if (autoHeightRef.current && expandedIdRef.current !== null && !hrt.liveLockedAtCap) {
+      syncPanelHeight("live");
+    }
+  }, [syncTimelineHoldLock, syncPanelHeight]);
+
+  const hasAnyRows = totalCount > 0;
+  const expandedGoal = expandedId ? goalById.get(expandedId) : undefined;
+  const expandedRow = useMemo(() => {
+    if (!expandedId) return undefined;
+    const matchesExpanded = (item: SideBarRowItem) => commanderObjectiveId(item.layout.cluster) === expandedId;
+    return visibleActive.find(matchesExpanded)
+      ?? visibleFresh.find(matchesExpanded)
+      ?? visibleCompleted.find(matchesExpanded);
+  }, [expandedId, visibleActive, visibleFresh, visibleCompleted]);
+  const expandedRowGlyph = expandedRow?.row.glyph ?? "";
+  const expandedErrorText = expandedId ? (sendError[expandedId] ?? "") : "";
+
+  const structuralSignature = useMemo(() => [
+    commodoreId,
+    expandedId ?? "",
+    expandedRowGlyph,
+    expandedErrorText ? "err" : "",
+    notStartedOpen ? "1" : "0",
+    completedOpen ? "1" : "0",
+    filterOpen ? "1" : "0",
+    filter,
+    query,
+    hasAnyRows ? "1" : "0",
+    visibleActive.map((item) => commanderObjectiveId(item.layout.cluster) ?? item.layout.cluster.id).join(","),
+    notStartedOpen ? visibleFresh.map((item) => commanderObjectiveId(item.layout.cluster) ?? item.layout.cluster.id).join(",") : "",
+    completedOpen ? visibleCompleted.map((item) => commanderObjectiveId(item.layout.cluster) ?? item.layout.cluster.id).join(",") : "",
+  ].join("|"), [
+    commodoreId,
+    expandedId,
+    expandedRowGlyph,
+    expandedErrorText,
+    notStartedOpen,
+    completedOpen,
+    filterOpen,
+    filter,
+    query,
+    hasAnyRows,
+    visibleActive,
+    visibleFresh,
+    visibleCompleted,
+  ]);
+
+  const liveSignature = useMemo(() => {
+    if (!expandedId) return "";
+    const items = expandedTimeline?.items ?? [];
+    let textLen = 0;
+    for (const item of items) {
+      if (item.kind === "consult") textLen += item.text.length;
+      else if (item.kind === "main-ref") textLen += item.excerpt.length;
+    }
+    const boardActions = expandedTimeline?.boardActions ?? [];
+    const lastActionId = boardActions.length > 0 ? boardActions[boardActions.length - 1]!.id : "";
+    const holdsCount = expandedGoal?.inboxHolds.length ?? 0;
+    const missionsCount = expandedGoal?.missions.length ?? 0;
+    const briefLen = expandedGoal?.brief?.length ?? 0;
+    return `${expandedId}:${expandedTimeline?.latestActivityAt ?? 0}:${items.length}:${textLen}:${boardActions.length}:${lastActionId}:${holdsCount}:${missionsCount}:${briefLen}`;
+  }, [expandedId, expandedTimeline, expandedGoal]);
+
+  const prevHeightContextRef = useRef({
+    commodoreId,
+    visible,
+    isDrawerViewport,
+    expandedId,
+    structuralSignature,
+    liveSignature,
+    effectiveWidth: widthSplit.effectiveWidth,
+  });
+
+  useLayoutEffect(() => {
+    const prev = prevHeightContextRef.current;
+    prevHeightContextRef.current = {
+      commodoreId,
+      visible,
+      isDrawerViewport,
+      expandedId,
+      structuralSignature,
+      liveSignature,
+      effectiveWidth: widthSplit.effectiveWidth,
+    };
+
+    const hrt = heightSpringRef.current;
+    const cardEl = cardRef.current;
+
+    if (!visible) {
+      cancelHeightRaf();
+      clearHeightDebounce();
+      releaseTimelineHoldLock();
+      return;
+    }
+
+    if (isDrawerViewport) {
+      cancelHeightRaf();
+      clearHeightDebounce();
+      releaseTimelineHoldLock();
+      hrt.initialized = false;
+      hrt.liveLockedAtCap = false;
+      hrt.highWaterH = 0;
+      if (cardEl) {
+        cardEl.style.height = "";
+        cardEl.style.removeProperty("--objective-panel-timeline-max-h");
+        cardEl.style.removeProperty("--objective-panel-timeline-live-floor");
+      }
+      syncListScrollVisuals(false);
+      return;
+    }
+
+    const resetExpandedSession = prev.commodoreId !== commodoreId
+      || prev.expandedId !== expandedId
+      || !prev.visible
+      || prev.isDrawerViewport;
+
+    if (resetExpandedSession) {
+      hrt.timelineStickToBottom = true;
+      hrt.pointerOverOtherRow = false;
+      if (prev.commodoreId !== commodoreId || prev.expandedId !== expandedId) {
+        hrt.composerFocused = false;
+      }
+      releaseTimelineHoldLock();
+    }
+
+    if (!prev.visible || prev.isDrawerViewport || prev.commodoreId !== commodoreId || !hrt.initialized) {
+      hrt.initialized = false;
+      syncPanelHeight("instant");
+      return;
+    }
+
+    if (widthSplit.dragging || isViewportResizing() || prev.effectiveWidth !== widthSplit.effectiveWidth) {
+      syncPanelHeight("instant");
+      return;
+    }
+
+    if (prev.structuralSignature !== structuralSignature) {
+      syncPanelHeight("structural");
+      return;
+    }
+
+    if (prev.liveSignature !== liveSignature) {
+      syncPanelHeight("live");
+    }
+  }, [
+    commodoreId,
+    visible,
+    isDrawerViewport,
+    expandedId,
+    structuralSignature,
+    liveSignature,
+    widthSplit.dragging,
+    widthSplit.effectiveWidth,
+    cancelHeightRaf,
+    clearHeightDebounce,
+    releaseTimelineHoldLock,
+    syncListScrollVisuals,
+    syncPanelHeight,
+  ]);
+
+  // 도킹 자동 높이: 열 크기·콘텐츠 비동기 변화(OpenUI/마크다운/흐름 접기)·모션 감소 설정 전환을 감지한다.
+  useEffect(() => {
+    if (!visible || isDrawerViewport) return;
+    const columnEl = columnRef.current;
+    const shellHeadEl = shellHeadRef.current;
+    const searchWrapEl = searchWrapRef.current;
+    const listContentEl = listContentRef.current;
+    if (!columnEl || !shellHeadEl || !listContentEl) return;
+
+    let lastColH = columnEl.clientHeight;
+    let lastColW = columnEl.clientWidth;
+    let lastHeadH = shellHeadEl.offsetHeight;
+
+    const columnObserver = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+        const colH = columnEl.clientHeight;
+        const colW = columnEl.clientWidth;
+        const headH = shellHeadEl.offsetHeight;
+        if (colH === lastColH && colW === lastColW && headH === lastHeadH) return;
+        lastColH = colH;
+        lastColW = colW;
+        lastHeadH = headH;
+        syncPanelHeight("instant");
+      });
+    columnObserver?.observe(columnEl);
+    columnObserver?.observe(shellHeadEl);
+
+    const contentObserver = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => {
+        if (widthDraggingRef.current || isViewportResizing()) {
+          syncPanelHeight("instant");
+        } else if (expandedIdRef.current !== null) {
+          syncPanelHeight("live");
+        } else {
+          syncPanelHeight("structural");
+        }
+      });
+    contentObserver?.observe(listContentEl);
+    if (searchWrapEl) contentObserver?.observe(searchWrapEl);
+
+    const onReducedMotionChange = () => {
+      const hrt = heightSpringRef.current;
+      if (prefersReducedMotion() && hrt.active) {
+        const maxH = getPanelMaxHeight();
+        if (maxH > 0) settleHeightImmediate(Math.min(maxH, hrt.target), maxH);
+      }
+    };
+    const onWindowResize = () => {
+      syncPanelHeight("instant");
+    };
+    const reducedMedia = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
+    reducedMedia?.addEventListener?.("change", onReducedMotionChange);
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", onWindowResize);
+    }
+
+    return () => {
+      columnObserver?.disconnect();
+      contentObserver?.disconnect();
+      reducedMedia?.removeEventListener?.("change", onReducedMotionChange);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("resize", onWindowResize);
+      }
+    };
+  }, [visible, isDrawerViewport, syncPanelHeight, getPanelMaxHeight, settleHeightImmediate]);
+
+  useEffect(() => () => {
+    cancelHeightRaf();
+    clearHeightDebounce();
+    releaseTimelineHoldLock();
+  }, [cancelHeightRaf, clearHeightDebounce, releaseTimelineHoldLock]);
+
   const commodoreSwitched = prevContextRef.current.commodoreId !== commodoreId;
   const shouldRender = commodoreSwitched ? visible : (visible || mountedForExit);
   if (!shouldRender) return null;
@@ -842,7 +1574,7 @@ export function CommodoreObjectivePanel({
           />
         </ol>
         {objectiveId !== null ? (
-          <ObjectiveAccordionFold open={isExpanded}>
+          <ObjectiveAccordionFold open={isExpanded} autoHeight={autoHeight}>
             <ObjectiveExpandedBody
               commodoreId={commodoreId}
               commodoreName={name}
@@ -850,6 +1582,7 @@ export function CommodoreObjectivePanel({
               objective={goal}
               rowItem={item}
               open={isExpanded}
+              autoHeight={autoHeight}
               language={language}
               t={t}
               timeline={timeline}
@@ -858,6 +1591,9 @@ export function CommodoreObjectivePanel({
               onOpenBoardRecord={handleOpenBoardRecord}
               onOpenUISend={sendOpenUI}
               onOpenUIDraft={draftOpenUI}
+              onTimelineElementChange={isExpanded ? handleTimelineElementChange : undefined}
+              onStickToBottomChange={isExpanded ? handleTimelineStickToBottomChange : undefined}
+              onComposerFocusChange={isExpanded ? handleComposerFocusChange : undefined}
               draft={drafts[objectiveId] ?? ""}
               onDraftChange={(value) => setDrafts((prev) => ({ ...prev, [objectiveId]: value }))}
               onSend={() => { void handleSend(objectiveId); }}
@@ -871,7 +1607,6 @@ export function CommodoreObjectivePanel({
     );
   };
 
-  const hasAnyRows = totalCount > 0;
   const hasVisibleRows = visibleCount > 0;
   const filterLabel = (option: PanelFilter) => (
     option === "all"
@@ -899,7 +1634,7 @@ export function CommodoreObjectivePanel({
 
   const panelElement = (
     <div
-      ref={isDrawerViewport ? drawerColumnRef : undefined}
+      ref={setColumnRef}
       className={`commodore-objective-panel-column${isDrawerViewport ? " is-drawer" : ""}${isDrawerViewport && lockMotionRender ? " is-animating" : ""}`}
       style={columnStyle}
       data-objective-panel-column=""
@@ -908,7 +1643,7 @@ export function CommodoreObjectivePanel({
       data-opening-guard={isDrawerViewport && openingGuardRender ? "true" : undefined}
       aria-hidden={isDrawerViewport && closing ? "true" : undefined}
     >
-      <div className="commodore-objective-panel-shell-head">
+      <div ref={shellHeadRef} className="commodore-objective-panel-shell-head">
         <div
           className="commodore-objective-panel-tabs"
           role="tablist"
@@ -939,6 +1674,7 @@ export function CommodoreObjectivePanel({
         />
       </div>
       <aside
+        ref={cardRef}
         id={goalsPanelId}
         role="tabpanel"
         aria-labelledby={goalsTabId}
@@ -946,8 +1682,10 @@ export function CommodoreObjectivePanel({
         style={accent ?? undefined}
         data-objective-panel=""
         data-drawer={isDrawerViewport ? "true" : undefined}
+        onPointerMove={autoHeight ? handleCardPointerMove : undefined}
+        onPointerLeave={autoHeight ? handleCardPointerLeave : undefined}
       >
-        <div className="commodore-objective-panel-search-wrap">
+        <div ref={searchWrapRef} className="commodore-objective-panel-search-wrap">
           <div className="commodore-objective-panel-top-row">
             <div className="commodore-objective-panel-search">
               <span className="commodore-objective-panel-search-icon" aria-hidden="true"><SearchGlyph /></span>
@@ -1015,40 +1753,57 @@ export function CommodoreObjectivePanel({
             </div>
           ) : null}
         </div>
-        <div className="commodore-objective-panel-list">
-          {!hasAnyRows ? (
-            <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
-          ) : !hasVisibleRows ? (
-            <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
-          ) : (
-            <>
-              {visibleActive.map(renderObjectiveItem)}
-              {visibleFresh.length > 0 ? (
-                <ObjectiveStatusSection
-                  key="not-started"
-                  section="not-started"
-                  idBase={sectionIdBase}
-                  label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
-                  open={isSectionOpen("not-started")}
-                  onToggle={() => handleToggleSection("not-started")}
-                >
-                  {visibleFresh.map(renderObjectiveItem)}
-                </ObjectiveStatusSection>
-              ) : null}
-              {visibleCompleted.length > 0 ? (
-                <ObjectiveStatusSection
-                  key="completed"
-                  section="completed"
-                  idBase={sectionIdBase}
-                  label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
-                  open={isSectionOpen("completed")}
-                  onToggle={() => handleToggleSection("completed")}
-                >
-                  {visibleCompleted.map(renderObjectiveItem)}
-                </ObjectiveStatusSection>
-              ) : null}
-            </>
-          )}
+        <div
+          ref={listWrapRef}
+          className="commodore-objective-panel-list-wrap"
+          data-list-scroll-top="false"
+          data-list-scroll-bottom="false"
+        >
+          <div
+            ref={listRef}
+            className="commodore-objective-panel-list"
+            onScroll={() => {
+              syncListScrollVisuals(heightSpringRef.current.active);
+            }}
+          >
+            <div ref={listContentRef} className="commodore-objective-panel-list-content">
+              {!hasAnyRows ? (
+                <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyList")}</p>
+              ) : !hasVisibleRows ? (
+                <p className="commodore-objective-panel-empty">{t("commodore.panel.emptyFiltered")}</p>
+              ) : (
+                <>
+                  {visibleActive.map(renderObjectiveItem)}
+                  {visibleFresh.length > 0 ? (
+                    <ObjectiveStatusSection
+                      key="not-started"
+                      section="not-started"
+                      idBase={sectionIdBase}
+                      label={t("commodore.panel.notStartedSection", { n: visibleFresh.length })}
+                      open={isSectionOpen("not-started")}
+                      autoHeight={autoHeight}
+                      onToggle={() => handleToggleSection("not-started")}
+                    >
+                      {visibleFresh.map(renderObjectiveItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+                  {visibleCompleted.length > 0 ? (
+                    <ObjectiveStatusSection
+                      key="completed"
+                      section="completed"
+                      idBase={sectionIdBase}
+                      label={t("commodore.panel.completedSection", { n: visibleCompleted.length })}
+                      open={isSectionOpen("completed")}
+                      autoHeight={autoHeight}
+                      onToggle={() => handleToggleSection("completed")}
+                    >
+                      {visibleCompleted.map(renderObjectiveItem)}
+                    </ObjectiveStatusSection>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </div>
         </div>
       </aside>
     </div>
@@ -1124,6 +1879,7 @@ function ObjectiveStatusSection({
   idBase,
   label,
   open,
+  autoHeight,
   onToggle,
   children,
 }: {
@@ -1131,6 +1887,7 @@ function ObjectiveStatusSection({
   readonly idBase: string;
   readonly label: string;
   readonly open: boolean;
+  readonly autoHeight: boolean;
   readonly onToggle: () => void;
   readonly children: ReactNode;
 }) {
@@ -1162,7 +1919,7 @@ function ObjectiveStatusSection({
           </span>
         </button>
       </div>
-      <ObjectiveSectionFold id={bodyId} open={open}>
+      <ObjectiveSectionFold id={bodyId} open={open} autoHeight={autoHeight}>
         <div className="commodore-objective-panel-section-items">
           {children}
         </div>
@@ -1171,20 +1928,34 @@ function ObjectiveStatusSection({
   );
 }
 
-/** 상태 섹션 접기·펼치기 래퍼 — 초기 펼침에서는 전환 없이 즉시 표시하고, 접힌 섹션은 전환 완료 후 DOM에서 비운다. */
+/** 상태 섹션 접기·펼치기 래퍼 — 도킹 자동 높이 모드에서는 외부 스프링이 신축을 전담하므로 DOM을 즉시 반영하고, 드로어에서는 기존 grid-template-rows 전환을 유지한다. */
 function ObjectiveSectionFold({
   id,
   open,
+  autoHeight,
   children,
 }: {
   readonly id: string;
   readonly open: boolean;
+  readonly autoHeight: boolean;
   readonly children: ReactNode;
 }) {
   const [mounted, setMounted] = useState(open);
   const [expanded, setExpanded] = useState(open);
+  const skipRevealRef = useRef(open);
 
   useEffect(() => {
+    if (!open) {
+      skipRevealRef.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (autoHeight) {
+      setMounted(open);
+      setExpanded(open);
+      return;
+    }
     if (open) {
       if (!mounted) {
         setMounted(true);
@@ -1219,7 +1990,23 @@ function ObjectiveSectionFold({
       setMounted(false);
     }, ACCORDION_CLOSE_MS);
     return () => clearTimeout(timer);
-  }, [open, mounted, expanded]);
+  }, [autoHeight, open, mounted, expanded]);
+
+  if (autoHeight) {
+    if (!open) {
+      return <div id={id} hidden aria-hidden="true" />;
+    }
+    return (
+      <div
+        id={id}
+        className={`commodore-objective-panel-section-fold is-open${skipRevealRef.current ? "" : " is-auto-height"}`}
+      >
+        <div className="commodore-objective-panel-section-fold-inner">
+          {children}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1242,18 +2029,32 @@ function ObjectiveSectionFold({
   );
 }
 
-/** 아코디언 펼침·접힘 전환 래퍼 — 닫힌 행의 타임라인 DOM은 유지하지 않고, 열고 닫을 때만 부드럽게 높이를 전환한다. */
+/** 아코디언 펼침·접힘 전환 래퍼 — 도킹 자동 높이 모드에서는 최종 자연 높이를 즉시 측정할 수 있게 본문을 바로 마운트·언마운트하고, 드로어에서는 기존 grid-template-rows 전환을 유지한다. */
 function ObjectiveAccordionFold({
   open,
+  autoHeight,
   children,
 }: {
   readonly open: boolean;
+  readonly autoHeight: boolean;
   readonly children: ReactNode;
 }) {
   const [mounted, setMounted] = useState(open);
   const [expanded, setExpanded] = useState(open);
+  const skipRevealRef = useRef(open);
 
   useEffect(() => {
+    if (!open) {
+      skipRevealRef.current = false;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (autoHeight) {
+      setMounted(open);
+      setExpanded(open);
+      return;
+    }
     if (open) {
       setMounted(true);
       if (prefersReducedMotion() || typeof requestAnimationFrame === "undefined") {
@@ -1281,7 +2082,18 @@ function ObjectiveAccordionFold({
       setMounted(false);
     }, ACCORDION_CLOSE_MS);
     return () => clearTimeout(timer);
-  }, [open, mounted]);
+  }, [autoHeight, open, mounted]);
+
+  if (autoHeight) {
+    if (!open) return null;
+    return (
+      <div className={`commodore-objective-panel-accordion is-open${skipRevealRef.current ? "" : " is-auto-height"}`}>
+        <div className="commodore-objective-panel-accordion-inner">
+          {children}
+        </div>
+      </div>
+    );
+  }
 
   if (!mounted) return null;
 
@@ -1309,6 +2121,7 @@ function ObjectiveExpandedBody({
   objective,
   rowItem,
   open,
+  autoHeight,
   language,
   t,
   timeline,
@@ -1317,6 +2130,9 @@ function ObjectiveExpandedBody({
   onOpenBoardRecord,
   onOpenUISend,
   onOpenUIDraft,
+  onTimelineElementChange,
+  onStickToBottomChange,
+  onComposerFocusChange,
   draft,
   onDraftChange,
   onSend,
@@ -1330,6 +2146,7 @@ function ObjectiveExpandedBody({
   readonly objective: CommodoreBoardObjective | undefined;
   readonly rowItem: SideBarRowItem;
   readonly open: boolean;
+  readonly autoHeight: boolean;
   readonly language: "en" | "ko";
   readonly t: ReturnType<typeof getT>;
   readonly timeline: ObjectivePanelTimeline | undefined;
@@ -1338,6 +2155,9 @@ function ObjectiveExpandedBody({
   readonly onOpenBoardRecord: (request: BoardActionRecordRequest) => void;
   readonly onOpenUISend: (text: string) => void;
   readonly onOpenUIDraft: (text: string) => void;
+  readonly onTimelineElementChange?: ((el: HTMLDivElement | null) => void) | undefined;
+  readonly onStickToBottomChange?: ((stickToBottom: boolean) => void) | undefined;
+  readonly onComposerFocusChange?: ((focused: boolean) => void) | undefined;
   readonly draft: string;
   readonly onDraftChange: (value: string) => void;
   readonly onSend: () => void;
@@ -1348,8 +2168,14 @@ function ObjectiveExpandedBody({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
-  const programmaticScrollRef = useRef(false);
+  const programmaticScrollTargetRef = useRef<number | null>(null);
   const [scrollEdge, setScrollEdge] = useState<{ readonly top: boolean; readonly bottom: boolean }>({ top: false, bottom: false });
+
+  const setScrollNode = useCallback((node: HTMLDivElement | null) => {
+    scrollRef.current = node;
+    onTimelineElementChange?.(node);
+  }, [onTimelineElementChange]);
+
   const commanderSpeaker = useMemo<ConversationSpeaker>(
     () => ({ kind: "commander", objectiveId, name: t("commodore.panel.consultCommander") }),
     [objectiveId, t],
@@ -1378,10 +2204,10 @@ function ObjectiveExpandedBody({
   const snapToBottom = useCallback((el: HTMLDivElement) => {
     const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
     if (Math.abs(el.scrollTop - targetTop) > 1) {
-      programmaticScrollRef.current = true;
+      programmaticScrollTargetRef.current = targetTop;
       el.scrollTop = targetTop;
       requestAnimationFrame(() => {
-        programmaticScrollRef.current = false;
+        programmaticScrollTargetRef.current = null;
       });
     }
     syncScrollEdges(el);
@@ -1390,23 +2216,35 @@ function ObjectiveExpandedBody({
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (!programmaticScrollRef.current) {
-      stickToBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 16;
+    const expected = programmaticScrollTargetRef.current;
+    if (expected !== null && Math.abs(el.scrollTop - expected) <= 2) {
+      programmaticScrollTargetRef.current = null;
+    } else {
+      programmaticScrollTargetRef.current = null;
+      const nextStick = el.scrollHeight - el.clientHeight - el.scrollTop <= 16;
+      if (stickToBottomRef.current !== nextStick) {
+        stickToBottomRef.current = nextStick;
+        onStickToBottomChange?.(nextStick);
+      }
     }
     syncScrollEdges(el);
-  }, [syncScrollEdges]);
+  }, [syncScrollEdges, onStickToBottomChange]);
 
   const jumpToLatest = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    stickToBottomRef.current = true;
+    if (!stickToBottomRef.current) {
+      stickToBottomRef.current = true;
+      onStickToBottomChange?.(true);
+    }
     snapToBottom(el);
-  }, [snapToBottom]);
+  }, [snapToBottom, onStickToBottomChange]);
 
   // 목표를 처음 펼치거나 다른 목표로 전환할 때만 바닥 고정을 초기화해 최신 항목으로 맞춘다.
   useLayoutEffect(() => {
     if (!open) return;
     stickToBottomRef.current = true;
+    onStickToBottomChange?.(true);
     const el = scrollRef.current;
     if (!el) return;
     snapToBottom(el);
@@ -1414,7 +2252,7 @@ function ObjectiveExpandedBody({
       if (stickToBottomRef.current && scrollRef.current) snapToBottom(scrollRef.current);
     });
     return () => cancelAnimationFrame(frame);
-  }, [objectiveId, open, snapToBottom]);
+  }, [objectiveId, open, snapToBottom, onStickToBottomChange]);
 
   // 새 항목이 도착했을 때는 사용자가 바닥을 보고 있을 때만 따라가고, 위로 스크롤해 읽는 중이면 위치를 유지한다.
   useLayoutEffect(() => {
@@ -1541,7 +2379,11 @@ function ObjectiveExpandedBody({
         data-scroll-top={scrollEdge.top ? "true" : undefined}
         data-scroll-bottom={scrollEdge.bottom ? "true" : undefined}
       >
-        <div className="commodore-objective-panel-timeline" ref={scrollRef} onScroll={handleScroll}>
+        <div
+          className={`commodore-objective-panel-timeline${autoHeight && !isDone && !isFresh ? " has-live-floor" : ""}`}
+          ref={setScrollNode}
+          onScroll={handleScroll}
+        >
           <div className="commodore-objective-panel-timeline-content" ref={contentRef}>
             <ChatReferenceContext.Provider value={references}>
               {renderedEntries.length === 0 ? (
@@ -1685,7 +2527,16 @@ function ObjectiveExpandedBody({
         ) : null}
       </div>
       {error ? <p className="commodore-objective-panel-error" role="alert">{error}</p> : null}
-      <div className="commodore-objective-panel-composer">
+      <div
+        className="commodore-objective-panel-composer"
+        onFocusCapture={() => onComposerFocusChange?.(true)}
+        onBlurCapture={(event) => {
+          const nextTarget = event.relatedTarget;
+          if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+            onComposerFocusChange?.(false);
+          }
+        }}
+      >
         <input
           type="text"
           className="commodore-objective-panel-input"

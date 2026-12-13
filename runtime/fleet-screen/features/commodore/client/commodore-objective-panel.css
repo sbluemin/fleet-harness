@@ -119,7 +119,7 @@
   opacity: 1;
 }
 
-/* 패널 열 래퍼 — 바깥 상단 탭 + 전체 폭 가로 구분선 + 기존 둥근 목표 패널 카드를 3단으로 세로 적층한다. */
+/* 패널 열 래퍼 — 바깥 상단 탭 + 전체 폭 가로 구분선 + 목표 패널 카드를 상단 기준(y = 52px)으로 세로 적층한다. */
 .commodore-objective-panel-column {
   flex: 0 0 auto;
   min-width: 0;
@@ -127,6 +127,8 @@
   height: 100%;
   display: flex;
   flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
   box-sizing: border-box;
 }
 
@@ -157,9 +159,10 @@
 }
 
 .commodore-objective-panel {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
-  min-height: 0;
+  min-height: 128px;
+  max-height: calc(100% - var(--objective-panel-top));
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -172,7 +175,15 @@
   font-family: var(--font-ui);
   /* 사령관 메인 채팅(.group-chat)과 같은 코드 서체 채널을 공유한다. */
   --agent-chat-font: var(--font-code);
+  --objective-panel-timeline-max-h: min(460px, 50vh);
+  --objective-panel-timeline-live-floor: 200px;
   box-sizing: border-box;
+}
+
+.commodore-objective-panel.is-drawer {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 
 :root[data-theme="light"]:not([data-view-mode="mobile"]) .commodore-objective-panel {
@@ -520,16 +531,71 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   font-weight: var(--weight-medium);
 }
 
-/* 목록 영역 */
+/* 목록 영역 — 고정 스크롤 거터로 내부 스크롤 전환 시 가로 폭 흔들림을 차단하고, 상·하단 페이드로 넘침을 알린다. */
+.commodore-objective-panel-list-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.commodore-objective-panel-list-wrap::before,
+.commodore-objective-panel-list-wrap::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--duration-fast) ease;
+}
+
+.commodore-objective-panel-list-wrap::before {
+  top: 0;
+  height: 18px;
+  background: linear-gradient(to bottom, var(--surface-panel) 0%, transparent 100%);
+}
+
+.commodore-objective-panel-list-wrap::after {
+  bottom: 0;
+  height: 22px;
+  background: linear-gradient(to top, var(--surface-panel) 0%, transparent 100%);
+}
+
+.commodore-objective-panel-list-wrap[data-list-scroll-top="true"]::before,
+.commodore-objective-panel-list-wrap[data-list-scroll-bottom="true"]::after {
+  opacity: 1;
+}
+
 .commodore-objective-panel-list {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 2px 10px 12px;
   display: flex;
   flex-direction: column;
+}
+
+.commodore-objective-panel:not(.is-drawer)[data-scrollable="false"] .commodore-objective-panel-list {
+  scrollbar-color: transparent transparent;
+}
+
+.commodore-objective-panel:not(.is-drawer)[data-scrollable="false"] .commodore-objective-panel-list::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+/* 자연 높이 측정 대상 래퍼(flex: 0 0 auto로 부모 카드 높이에 의해 찌그러지지 않는다). */
+.commodore-objective-panel-list-content {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
   gap: 3px;
+  min-width: 0;
 }
 
 .commodore-objective-panel-empty {
@@ -964,13 +1030,37 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   opacity: 1;
 }
 
+@keyframes commodore-objective-panel-reveal {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.commodore-objective-panel:not(.is-drawer) .commodore-objective-panel-section-fold,
+.commodore-objective-panel:not(.is-drawer) .commodore-objective-panel-accordion {
+  transition: none;
+}
+
+.commodore-objective-panel-section-fold.is-auto-height,
+.commodore-objective-panel-accordion.is-auto-height {
+  animation: commodore-objective-panel-reveal var(--duration-fast) var(--ease-glide);
+}
+
 .commodore-objective-panel-timeline {
-  max-height: min(460px, 50vh);
+  max-height: var(--objective-panel-timeline-max-h);
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   font-family: var(--font-ui);
   font-size: var(--font-body-size);
+}
+
+.commodore-objective-panel:not(.is-drawer) .commodore-objective-panel-timeline.has-live-floor {
+  min-height: var(--objective-panel-timeline-live-floor);
 }
 
 .commodore-objective-panel-timeline-content {
@@ -1464,6 +1554,8 @@ html[data-viewport-resizing="true"] :is(
   .commodore-objective-panel-row-open,
   .commodore-objective-panel-chevron,
   .commodore-objective-panel-open-link,
+  .commodore-objective-panel-list-wrap::before,
+  .commodore-objective-panel-list-wrap::after,
   .commodore-objective-panel-timeline-wrap::before,
   .commodore-objective-panel-timeline-wrap::after,
   .commodore-objective-panel-jump-latest,
