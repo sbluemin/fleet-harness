@@ -168,7 +168,8 @@ function mountStage(inspectGate?: Promise<void>) {
     },
   });
 
-  const fake = createFakeScreenSlots({ connections: [conn], appVersion: "1.0.0", layout: "wide" });
+  popupHost = document.createElement("div");
+  const fake = createFakeScreenSlots({ popupRoot: popupHost, connections: [conn], appVersion: "1.0.0", layout: "wide" });
   cleanups.push(bindScreenSlotsForTest(fake.slots));
 
   const registry = createServerStoreRegistry({
@@ -205,7 +206,6 @@ function mountStage(inspectGate?: Promise<void>) {
   cleanups.push(installGlobalPlugins(consoleEvents));
 
   mountNode = document.createElement("div");
-  popupHost = document.createElement("div");
   document.body.append(mountNode, popupHost);
   root = createRoot(mountNode);
   act(() => {
@@ -227,7 +227,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     const searchInput = mountNode!.querySelector<HTMLInputElement>(".commodore-palette-input")!;
     act(() => { setInputValue(searchInput, "Dock"); });
     expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
-    const detailTrigger = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="card-detail:dock-mcp@official"]')!;
+    const detailTrigger = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="card-open:dock-mcp@official"]')!;
     await act(async () => {
       detailTrigger.click();
       await Promise.resolve();
@@ -241,7 +241,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
     act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-search-clear")!.click(); });
 
-    // Top 2-tab bar (Plugins / Marketplaces) is the sole entry into marketplaces, supports ArrowRight/Escape/Browse return.
+    // Top 2-tab bar (Plugins / Marketplaces) supports ArrowRight/Escape/Browse return.
     const tabs = [...mountNode!.querySelectorAll<HTMLButtonElement>('.commodore-plugins-tabs [role="tab"]')];
     expect(tabs).toHaveLength(2);
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
@@ -252,18 +252,30 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     expect(mountNode!.querySelector(".commodore-marketplaces")).not.toBeNull();
     act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
-    act(() => { tabs[1]!.click(); });
-    const browseBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-market-card button")].find((el) => el.textContent === "Browse")!;
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-toolbar .fc-btn")!.click(); });
+    expect(document.activeElement).toBe(mountNode!.querySelector(".commodore-marketplaces-add input"));
+    act(() => { setInputValue(mountNode!.querySelector<HTMLInputElement>(".commodore-palette-input")!, "org/official"); });
+    expect(mountNode!.querySelectorAll(".commodore-market-row")).toHaveLength(1);
+    const browseBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-market-row button")].find((el) => el.textContent === "Browse")!;
     act(() => { browseBtn.click(); });
     expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
     expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(2);
-    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-palette-filters .commodore-palette-chip")!.click(); });
+    const filter = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="filter"]')!;
+    act(() => { filter.click(); });
+    const mcp = [...popupHost!.querySelectorAll("button")].find((button) => button.textContent === "MCP")!;
+    act(() => { mcp.click(); });
+    expect(mountNode!.querySelectorAll(".commodore-stage-card")).toHaveLength(1);
+    expect(mountNode!.querySelector(".commodore-stage-card")!.textContent).toContain("Dock MCP");
+    act(() => { mcp.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(popupHost!.querySelector('[role="dialog"]')).toBeNull();
+    act(() => { mountNode!.querySelector<HTMLButtonElement>(".commodore-stage-summary")!.click(); });
 
     const openMyBtn = mountNode!.querySelector<HTMLButtonElement>('[data-stage-open-my="1"]')!;
     act(() => { openMyBtn.click(); });
     const myViewBtn = mountNode!.querySelector<HTMLButtonElement>('[data-trigger-key="my-view:brief-skill@official"]')!;
+    act(() => { myViewBtn.click(); });
     await act(async () => {
-      myViewBtn.click();
+      popupHost!.querySelector<HTMLButtonElement>("button")!.click();
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -282,7 +294,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
 
     // Installing a plugin with hook commands must stop at TrustPanel before posting /global/set.
     const guardCard = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("Guard Hook"))!;
-    const installBtn = [...guardCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    const installBtn = [...guardCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.getAttribute("aria-label")?.startsWith("Install "))!;
     await act(async () => {
       installBtn.click();
       await Promise.resolve();
@@ -338,7 +350,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
 
     // Opening remove confirmation again and confirming actually sends installed=false.
     act(() => { removeBtn.click(); });
-    const confirmRemoveBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-plugin-detail-notice-actions button")].find((el) => el.textContent === "Remove")!;
+    const confirmRemoveBtn = [...mountNode!.querySelectorAll<HTMLButtonElement>(".commodore-plugin-detail-notice-actions button")].find((el) => el.textContent === "Press again to remove")!;
     await act(async () => {
       confirmRemoveBtn.click();
       await Promise.resolve();
@@ -471,7 +483,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
 
     // 1) Start install on Server A; switch to Server B while inspect is in-flight; resolve stale inspect.
     const safeCard = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Safe Skill"))!;
-    const safeInstallBtn = [...safeCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    const safeInstallBtn = [...safeCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.getAttribute("aria-label")?.startsWith("Install "))!;
     act(() => { safeInstallBtn.click(); });
     expect(resolveInspectA).not.toBeNull();
 
@@ -497,7 +509,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     await flush();
 
     const lateTrustCard = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Late Trust"))!;
-    const lateTrustBtn = [...lateTrustCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    const lateTrustBtn = [...lateTrustCard.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.getAttribute("aria-label")?.startsWith("Install "))!;
     await act(async () => {
       lateTrustBtn.click();
       await Promise.resolve();
@@ -535,7 +547,7 @@ describe("GlobalPluginsStage (Option A hub)", () => {
     resolveInspectA = null;
     const beforeUnmountCount = serverAMutations.length;
     const safeCardAgain = [...mountNode!.querySelectorAll<HTMLElement>(".commodore-stage-card")].find((el) => el.textContent?.includes("ServerA Safe Skill"))!;
-    const safeInstallAgain = [...safeCardAgain.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent === "Install")!;
+    const safeInstallAgain = [...safeCardAgain.querySelectorAll<HTMLButtonElement>("button")].find((el) => el.getAttribute("aria-label")?.startsWith("Install "))!;
     act(() => { safeInstallAgain.click(); });
     expect(resolveInspectA).not.toBeNull();
 
