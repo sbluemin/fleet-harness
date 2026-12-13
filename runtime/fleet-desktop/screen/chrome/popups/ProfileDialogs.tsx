@@ -221,7 +221,7 @@ export function ChromeImportDialog({
       <label className="fc-dialog-row">
         <span className="fc-dialog-key">{t("import.source")}</span>
         <select
-          className="fc-select"
+          className="fc-dialog-select"
           disabled={busy}
           aria-label="Google Chrome"
           value={effectiveProfile}

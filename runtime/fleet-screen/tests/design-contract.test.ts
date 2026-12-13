@@ -122,7 +122,6 @@ const RAW_FONT_SIZE_EXEMPT_SELECTORS = [
   ".app-toast-close",
   ".directory-browser-close",
   ".directory-browser-sector-advance",
-  ".whatsnew-close",
   ".alerts-icon-badge",
   // 승인 시안 §2의 검색 입력 글자 15px — 사다리(t-md 13·t-base 14·t-lg 17) 사이에 없는 Grok 원본 값이다.
   "#objective-search-input",
@@ -1522,6 +1521,9 @@ describe("Console core design contract", () => {
     expect(bodyBlock).toContain("min-height: 0;");
     expect(bodyBlock).toContain("overflow: auto;");
     expect(bodyChildrenBlock).toContain("flex: none;");
+    expect(components).toMatch(/\.fc-select\.whatsnew-version-select \{[^}]*min-width: 0;/);
+    expect(components).toMatch(/\.whatsnew-version-select \.fc-select__trigger \{[^}]*min-height: var\(--whatsnew-control\);/);
+    expect(components).toMatch(/\.whatsnew-card button:focus-visible \{[^}]*box-shadow: var\(--focus-face\);/);
   });
 
   it("keeps the mobile palette a complete root overlay that no Console theme can leak into", () => {
