@@ -37,6 +37,13 @@ import {
   OBJECTIVE_PANEL_WIDTH_KEY,
 } from "../../../core/client/src/runtime/screen-storage.js";
 import {
+  computeObjectivePanelTimelineBounds,
+  decideLiveHeightStabilization,
+  evaluateObjectivePanelHeightSpring,
+  OBJECTIVE_PANEL_LIVE_DELTA_THRESHOLD_PX,
+  OBJECTIVE_PANEL_MIN_HEIGHT_PX,
+} from "../client/commodore-objective-panel-height.js";
+import {
   closeObjectivePanelDrawer,
   isObjectivePanelDockedOpen,
   isObjectivePanelVisible,
@@ -1139,5 +1146,85 @@ describe("commodore report marker re-entry and live settlement contract", () => 
       cleanup();
       vi.useRealTimers();
     }
+  });
+
+  it("sizes docked objective panel height with overshoot-free spring continuity and 4-stage live stabilization", () => {
+    const maxH = 720;
+    // 임계 감쇠 스프링은 목표 높이로 단조 수렴하며 상한을 넘지 않고, 도중 반전 시 위치·속도를 연속 승계한다.
+    let prev = 220;
+    for (const t of [0.02, 0.06, 0.12, 0.2, 0.35]) {
+      const sample = evaluateObjectivePanelHeightSpring(220, 0, 520, t, maxH);
+      expect(sample.value).toBeGreaterThanOrEqual(prev);
+      expect(sample.value).toBeLessThanOrEqual(520);
+      prev = sample.value;
+    }
+    const mid = evaluateObjectivePanelHeightSpring(220, 0, 520, 0.06, maxH);
+    const reversedStart = evaluateObjectivePanelHeightSpring(mid.value, mid.velocity, 220, 0, maxH);
+    expect(reversedStart.value).toBeCloseTo(mid.value, 3);
+    expect(reversedStart.velocity).toBeCloseTo(mid.velocity, 3);
+    const capped = evaluateObjectivePanelHeightSpring(680, 1200, maxH + 200, 0.05, maxH);
+    expect(capped.value).toBeLessThanOrEqual(maxH);
+    const settled = evaluateObjectivePanelHeightSpring(220, 0, 520, 1, maxH);
+    expect(settled).toEqual({ value: 520, velocity: 0, settled: true });
+
+    const bounds = computeObjectivePanelTimelineBounds(maxH);
+    expect(bounds.liveFloorPx).toBeGreaterThanOrEqual(140);
+    expect(bounds.liveFloorPx).toBeLessThanOrEqual(220);
+    expect(bounds.maxHeightPx).toBeGreaterThanOrEqual(bounds.liveFloorPx);
+
+    const base = {
+      desiredHeightPx: 460,
+      maxHeightPx: maxH,
+      currentTargetPx: 420,
+      highWaterHeightPx: 420,
+      liveLockedAtCap: false,
+      timelineOverflowing: false,
+      timelineStickToBottom: true,
+      composerFocused: false,
+      pointerOverOtherRow: false,
+    };
+
+    // 규칙 B: 소폭 증가(<72px)는 디바운스, 누적 72px 이상 증가는 즉시 완만 확장
+    expect(decideLiveHeightStabilization(base)).toEqual({ action: "debounce", targetHeightPx: 460 });
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: 420 + OBJECTIVE_PANEL_LIVE_DELTA_THRESHOLD_PX })).toEqual({
+      action: "expand-now",
+      targetHeightPx: 420 + OBJECTIVE_PANEL_LIVE_DELTA_THRESHOLD_PX,
+      highWaterHeightPx: 420 + OBJECTIVE_PANEL_LIVE_DELTA_THRESHOLD_PX,
+      liveLockedAtCap: false,
+    });
+
+    // 규칙 C: 과거 읽기(!stickToBottom)·인라인 입력 포커스·다른 행 호버·타임라인 상한 도달 시 외곽 확장 보류/잠금
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: 540, timelineStickToBottom: false })).toMatchObject({
+      action: "hold",
+      deferred: true,
+      liveLockedAtCap: false,
+    });
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: 540, composerFocused: true })).toMatchObject({
+      action: "hold",
+      deferred: true,
+      liveLockedAtCap: false,
+    });
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: 540, pointerOverOtherRow: true })).toMatchObject({
+      action: "hold",
+      deferred: true,
+      liveLockedAtCap: false,
+    });
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: 540, timelineOverflowing: true })).toMatchObject({
+      action: "hold",
+      liveLockedAtCap: true,
+    });
+
+    // 규칙 D: 펼친 동안 실시간 축소 금지(High-Water Mark 유지) + 상한 도달 시 즉시 잠금
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: 380, currentTargetPx: 420, highWaterHeightPx: 420 })).toEqual({
+      action: "noop",
+      liveLockedAtCap: false,
+    });
+    expect(decideLiveHeightStabilization({ ...base, desiredHeightPx: maxH + 120 })).toEqual({
+      action: "expand-now",
+      targetHeightPx: maxH,
+      highWaterHeightPx: maxH,
+      liveLockedAtCap: true,
+    });
+    expect(evaluateObjectivePanelHeightSpring(OBJECTIVE_PANEL_MIN_HEIGHT_PX, 0, 50, 1, maxH).value).toBe(OBJECTIVE_PANEL_MIN_HEIGHT_PX);
   });
 });
