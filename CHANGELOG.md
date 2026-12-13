@@ -5,6 +5,45 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.346.0] - 2026-12-13
+
+### fleet-console
+
+#### Added
+- Fleet Browser network inspection now reports request duration, bounded diagnostic headers and request summaries with credentials redacted, and opt-in lookup of failed requests from the immediately preceding navigation within the tab and space boundary.
+
+#### Changed
+- Render objective links in chat replies with the same inline link style and target icon as file and URL links, opening the referenced objective on click.
+- Unified the `@` and `/` composer experience across Commodore, Objective Commander, and TaskForce chats with full-width popovers, sticky section headers, nested `/` settings menus, keyboard auto-scroll, and inline colored references for installed plugins and conversations.
+- Flow is now available to everyone. Track every Commodore's objectives from the sidebar, mobile home, shortcut, or command palette without first turning on an experiment.
+- Expand selected evidence and shared folder files directly in place inside the objective detail list instead of pinning previews at the top of the section.
+- Unified Commander and member model selection in Objective details with the shared model picker used by Commodore settings, removing the legacy cascading submenu while preserving per-member scope and idle/working switch timing.
+- Aligned Commander and member row hover highlights in Objective details with the rounded corners of success criteria rows.
+- Redesign OpenUI visual blocks in chat to blend seamlessly with conversation text, with cleaner tables, calmer status cues, smoother tab and collapsible transitions, and balanced dark and light readability.
+- Selecting an objective from the sidebar or Flow now opens a unified detail panel beside your Commodore conversation or live board instead of separate goal, member, and evidence popups.
+- Chat file previews, objective evidence, shared files, and brief attachments now share one full-screen media viewer with next/previous navigation for multi-item sets.
+- Antigravity usage meters now show burn-pace warnings, elapsed markers, projected exhaustion, and stale cache notices consistently with Claude and Codex while keeping `agy` CLI usage reads.
+- Fleet Browser now protects another agent's active tab from accidental edits, closures, and space-wide resizes, and scopes non-login handoffs to the requested tab so unrelated tabs keep running while manual control and login handoffs retain full-space protection.
+
+#### Fixed
+- Antigravity models such as Neon can now launch Commanders and appear in the model list when only `agy` is installed, without requiring the Claude Code CLI, while unavailable runtimes report their own missing CLI.
+- Prevent agents from overwriting values you edited after returning browser control by requiring fresh page observation, and stop in-flight waits immediately when you take manual control.
+
+### fleet-desktop
+
+#### Added
+- On macOS and Windows, agents can share short animated WebP clips of Fleet Browser tabs and permitted app windows to show how an interaction works.
+
+#### Fixed
+- Keep remaining agents' names and progress visible in Fleet Browser when another agent finishes a quick action, and avoid showing the active control border on a tab you are viewing while an agent operates a different tab by distinguishing it in the bottom status chip.
+- On Windows, clicking a Commodore in Desktop Companion now opens the chat on the first click, even after closing it.
+
+### fleet-mobile
+
+#### Changed
+- Show per-account Codex usage inside the mobile Usage card (identity, plan, active status, quota limits, reset times, and credits) for read-only comparison.
+- Mobile Flow now uses a cleaner continuous objective list with avatar-based Commodore filters, an animated tab underline, thin progress bars, and smooth directional transitions across tab, filter, and progress updates.
+
 ## [1.345.0] - 2026-12-13
 
 ### fleet-console
