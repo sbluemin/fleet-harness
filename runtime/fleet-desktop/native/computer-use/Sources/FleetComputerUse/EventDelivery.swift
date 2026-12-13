@@ -164,7 +164,8 @@ struct EventSequence {
     to win: WindowInfo,
     using symbols: WindowSymbols,
     revalidate: () throws -> Void,
-    onPosted: () -> Void = {}
+    onPosted: () -> Void = {},
+    post: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
   ) async throws {
     try Task.checkCancellation()
     try revalidate()
@@ -174,7 +175,9 @@ struct EventSequence {
     }
     for step in beforeFocusPrimer {
       try Task.checkCancellation()
-      step.event.postToPid(win.key.pid)
+      // Even a nominally offscreen primer reaches some applications as a click.
+      if step.event.type == .leftMouseDown { onPosted() }
+      post(step.event, win.key.pid)
       if step.delayAfter > 0 { try await pause(step.delayAfter) }
     }
     // 프라이머 도중 창이 사라졌다면 실제 제스처/키 입력은 시작하지 않는다.
@@ -182,7 +185,7 @@ struct EventSequence {
     for step in events {
       try Task.checkCancellation()
       onPosted()
-      step.event.postToPid(win.key.pid)
+      post(step.event, win.key.pid)
       if step.delayAfter > 0 { try await pause(step.delayAfter) }
     }
   }

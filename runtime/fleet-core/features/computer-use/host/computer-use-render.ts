@@ -29,7 +29,10 @@ const hint: Record<string, string> = {
   internal: "The Fleet Computer Use helper could not complete the request.",
   clipboard_prepare_failed: "The clipboard could not be prepared.",
   user_busy: "The user is typing or using the pointer. Retry shortly.",
-  foreground_unavailable: "The app could not be brought to the front; focus was returned.",
+  foreground_unavailable: "Could not confirm the requested front window. Stop and check computer_state.",
+  foreground_required: "No safe background input path.",
+  foreground_retry_unavailable: "Stop. No eligible unsent click on this window.",
+  foreground_target_changed: "Stop. The target was not rechecked after activation or the window changed.",
   foreground_unsupported: "Keys cannot reach this sheet. Use its element ids from computer_state.",
 };
 
@@ -204,6 +207,7 @@ export function renderAction(args: ActionArgs, reply: HelperAction, windowChange
   const code = verified ? "verified" : reply.observation === "changes" ? "changes" : reply.observation === "none" ? "no_visible_change" : "effect_unknown";
   const verdict = verified ? `verified: ${verified}` : code === "changes" ? "sent; changes:" : code === "no_visible_change" ? "sent; no visible change" : "sent; effect unknown";
   const lines = [`${actionTarget(args)}${reply.via ? ` via ${reply.via}` : ""}: ${verdict}`];
+  if (args.action === "click" && (code === "no_visible_change" || code === "effect_unknown")) lines.push("Verify with computer_state or computer_verify; do not replay the click.");
   const elementChanges = reply.changes.filter(({ op }) => op === "+" || op === "-" || op === "~");
   const changes = [...elementChanges.map(({ op, element }) => `${op} ${elementLine(element)}`), ...windowChanges];
   const shown = changes.slice(0, 30);
@@ -214,7 +218,7 @@ export function renderAction(args: ActionArgs, reply: HelperAction, windowChange
   if (args.action === "set_value" || reply.notes.includes("ax_value_set")) lines.push(os === "win32" ? "note: App change events may not fire." : "note: Setting an AX value may not fire app change events.");
   lines.push(...borrowedNotes(reply.notes));
   if (reply.via === "event+focus" || reply.notes.includes("focus_record_used")) lines.push("note: Focus signal sent only to the target; the app may treat its window as active. No foreground switch requested.");
-  if (reply.notes.includes("app_took_focus")) lines.push(`note: The app brought itself to the front; ${reply.notes.includes("focus_not_restored") ? "focus was NOT returned to the user's app; tell the user." : "focus was returned."} If the input had no effect, foreground:true may reach it.`);
+  if (reply.notes.includes("app_took_focus")) lines.push(`note: The app brought itself to the front; ${reply.notes.includes("focus_not_restored") ? "focus was NOT returned to the user's app; tell the user." : "focus was returned."}`);
   if (reply.via === "foreground") lines.push(`note: App was brought to the front${reply.foregroundMs ? ` for ${reply.foregroundMs}ms` : ""}; ${reply.notes.includes("focus_not_restored") ? "focus was NOT returned to the user's app; tell the user." : reply.notes.includes("focus_restored") ? "focus returned to the user's app." : "it was already in front."}`);
   if (reply.notes.includes("menu_closed_on_restore")) lines.push("note: Menu closed when focus returned. To choose an item, use menu with the menu-bar item's ID as target.");
   if (reply.notes.includes("key_window_click")) lines.push("note: Sent a click to the target field before the shortcut; the app or page may react to the click.");

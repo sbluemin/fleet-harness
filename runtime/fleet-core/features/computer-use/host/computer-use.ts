@@ -7,7 +7,7 @@ import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, C
 import { COMPUTER_USE_PERMISSIONS, type ComputerUseOs, type ComputerUsePermission, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
 import { computerUseTools, computerUseToolsFor } from "./computer-use-tools.js";
 import { dragPoint, InvalidComputerUseParameters, isElementId, parseDeviceInput, type Action, type ActionArgs, type DeviceTool, type OpenArgs, type Point, type StateArgs, type VerifyArgs } from "./computer-use-input.js";
-import { gateResult, nativeRole, offeredAction, renderAction, renderApps, renderError, renderOpen, renderSessionEnd, renderSessionStatus, renderState, renderVerify, windowLine } from "./computer-use-render.js";
+import { textResult, gateResult, nativeRole, offeredAction, renderAction, renderApps, renderError, renderOpen, renderSessionEnd, renderSessionStatus, renderState, renderVerify, windowLine } from "./computer-use-render.js";
 
 const IDLE_TIMEOUT_MS = 5 * 60_000;
 /** 같은 권한의 macOS 요청 창은 이 간격 안에서 한 번만 띄운다. 에이전트가 거듭 호출해도 창이 쌓이지 않게 한다. */
@@ -88,7 +88,16 @@ interface AppLease {
   normalizedPath?: string;
 }
 
+interface FrontRetry {
+  actor: string;
+  window: string;
+  expires: number;
+  focusToken?: string;
+  observed?: { targets: Set<string>; view?: string };
+}
+
 interface CallerSession {
+  frontRetry?: FrontRetry;
   readonly id: string;
   readonly owner: string;
   readonly lifetime: AbortController;
@@ -524,6 +533,7 @@ export class ComputerUseService {
   }
 
   private resetSessionReferences(session: CallerSession): void {
+    delete session.frontRetry;
     session.windows.clear();
     session.liveWindows.clear();
     for (const actor of session.actors) this.views.delete(actor);
@@ -868,6 +878,7 @@ export class ComputerUseService {
       permissionRequest = await this.requestMissingPermissions(client);
       this.assertActive(session, callSignal);
       session.stage = "helper_request";
+      if (tool === "computer_open" && session.frontRetry) await this.restoreFront(session, client);
       switch (tool) {
         case "computer_apps": output = withOk(await this.list(session, client, (args as { query?: string }).query, callSignal)); break;
         case "computer_open": output = await this.open(session, args as OpenArgs, actor, callSignal); break;
@@ -877,7 +888,10 @@ export class ComputerUseService {
           const work = this.act(session, client, action, actor, callSignal, (value) => { clipboard = value; }, () => { sent = true; });
           if (action.action === "paste") session.clipboardCleanup = work.then(() => clipboard, () => clipboard);
           try { output = await work; }
-          finally { session.clipboardCleanup = null; }
+          finally {
+            session.clipboardCleanup = null;
+            if (action.action !== "bring_to_front" && session.frontRetry?.focusToken) await this.restoreFront(session, client);
+          }
           break;
         }
         case "computer_verify": output = await this.verify(session, client, args as VerifyArgs, callSignal); break;
@@ -885,6 +899,7 @@ export class ComputerUseService {
       this.assertActive(session, callSignal);
       return output!;
     } catch (cause) {
+      if (session.frontRetry && session.client) await this.restoreFront(session, session.client);
       if (cause instanceof AppBusyError) {
         return output = reject(
           "computer_use_app_busy",
@@ -1215,6 +1230,10 @@ export class ComputerUseService {
         views.set(args.window, { id: view, frame: { ...observed.frame }, width: image.width, height: image.height });
         this.views.set(actor, views);
       }
+      const retry = session.frontRetry;
+      if (retry?.focusToken && retry.actor === actor && retry.window === args.window && !viewOnly && !args.expand) {
+        retry.observed = { targets: new Set(elements.map(({ ref }) => ref)), view };
+      }
       const result = renderState(args.window, observed, elements, omitted, args.expand, view, viewOnly === true, this.os, imageNote);
       return view && image ? { ...result, content: [...result.content, { type: "image", data: image.data, mimeType: image.mime }] } : result;
     } catch (error) {
@@ -1246,7 +1265,23 @@ export class ComputerUseService {
     }
   }
 
+  private async restoreFront(session: CallerSession, client: FleetHelperClient) {
+    const focusToken = session.frontRetry?.focusToken;
+    delete session.frontRetry;
+    // The native guard also restores on click, expiry and shutdown. Cleanup must never change the dispatch verdict.
+    if (focusToken && client.live) await client.request("restoreFront", { focusToken }).catch(() => undefined);
+  }
+
   private async act(session: CallerSession, client: FleetHelperClient, args: ActionArgs, actor: string, callSignal: AbortSignal, onClipboard: (value: ClipboardRestoration) => void, didSend: () => void): Promise<DeviceOutput> {
+    const retry = session.frontRetry;
+    const eligible = retry && retry.window === args.window && retry.actor === actor && Date.now() < retry.expires;
+    if (args.action === "bring_to_front" && (!eligible || retry.focusToken)) throw new FleetHelperError("foreground_retry_unavailable");
+    if (retry?.focusToken) {
+      if (!eligible || args.action !== "click" || args.foreground || args.menu || !retry.observed ||
+          !(args.target ? retry.observed.targets.has(args.target) : args.view && retry.observed.view === args.view)) {
+        throw new FleetHelperError("foreground_target_changed");
+      }
+    } else delete session.frontRetry;
     await this.ensureInputAllowed(client, callSignal);
     // foreground 대체 경로는 macOS 헬퍼만 가진다. Windows는 메시지 경로와 UIA+전경 복원(결정 b753a115)으로 대신한다.
     if (args.foreground && this.os === "win32") throw new InvalidComputerUseParameters("foreground is not supported on Windows; controls without a background path already borrow focus briefly and restore it.");
@@ -1255,6 +1290,18 @@ export class ComputerUseService {
     const { lease, acquired } = this.acquireAppLease(session, appTargetForWindow(window, this.os));
     let clipboard: ClipboardRestoration | undefined;
     try {
+      if (args.action === "bring_to_front") {
+        const focusToken = randomUUID();
+        session.frontRetry = { actor, window: args.window, focusToken, expires: Date.now() + 60_000 };
+        await this.shared.withResources(["foreground"], callSignal, async () => {
+          this.assertActive(session, callSignal);
+          this.assertOwnsApp(session, lease.appKey, lease.appLabel);
+          const response = await client.request("bringToFront", { ...address(window), focusToken });
+          if (response.active !== true) throw new FleetHelperError("foreground_unavailable");
+        });
+        this.views.get(actor)?.delete(args.window);
+        return withOk(textResult(`Brought ${args.window} to front; no click sent. Call computer_state on ${args.window}, recheck the target, then click once within 60 seconds. Focus is restored if still owned; end the session to cancel.`));
+      }
       const element = args.target ? this.issuedElement(known, args.target) : undefined;
       const end = dragPoint(args.to);
       const point = args.x !== undefined && args.y !== undefined ? { x: args.x, y: args.y } : undefined;
@@ -1277,7 +1324,7 @@ export class ComputerUseService {
       this.assertActive(session, callSignal);
       this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window);
       const target = { ...address(window), ref: args.target };
-      const needed = this.resourcesForAction(args);
+      const needed: readonly SharedResource[] = retry?.focusToken ? ["foreground"] : this.resourcesForAction(args);
       const reply = await this.shared.withResources(needed, callSignal, async () => {
         this.assertActive(session, callSignal);
         this.assertOwnsApp(session, lease.appKey, lease.appLabel);
@@ -1298,11 +1345,19 @@ export class ComputerUseService {
           const plain = args.format === undefined || args.format === "text";
           params = { ...target, ref: args.target ?? focus.focusedRef, action: "key", key: "cmd+v", requireEditableFocus: true, ...(plain ? { text: args.text } : {}) };
         } else {
-          params = { ...target, action: args.action, expectedFrame: view?.frame, name, ...point, text: args.text, key: args.key, direction: args.direction, pages: args.pages, foreground: args.foreground, menu: args.menu, to: end ?? (args.to ? { ref: args.to } : undefined) };
+          params = { ...target, focusToken: retry?.focusToken, action: args.action, expectedFrame: view?.frame, name, ...point, text: args.text, key: args.key, direction: args.direction, pages: args.pages, foreground: retry?.focusToken ? undefined : args.foreground, menu: args.menu, to: end ?? (args.to ? { ref: args.to } : undefined) };
         }
         try {
           this.assertActive(session, callSignal);
-          const result = await client.request("act", params);
+          const result = await client.request("act", params).catch((error: unknown) => {
+            if (!retry?.focusToken && args.action === "click" && !args.foreground && !args.menu && error instanceof FleetHelperError &&
+                !error.uncertain && (error.code === "foreground_required" || error.code === "background_unavailable")) {
+              session.frontRetry = { actor, window: args.window, expires: Date.now() + 60_000 };
+              return null;
+            }
+            throw error;
+          });
+          if (!result) return null;
           if (!result.sent || !result.via || !["ax", "event", "event+focus", "foreground", "message", "message+keystate", "uia"].includes(result.via)) throw new FleetHelperError("timeout", true);
           didSend();
           return result;
@@ -1314,6 +1369,7 @@ export class ComputerUseService {
         }
       });
       this.assertActive(session, callSignal);
+      if (!reply) return { code: "not_sent:foreground_required", result: textResult(`click ${args.window}: not sent: foreground_required — No background path. Call computer_action with action bring_to_front, window ${args.window} and reason, then computer_state to recheck before one click.`, true) };
       const changes: string[] = [];
       for (const change of reply.windowsChanged ?? []) {
         if (change.op === "+" && change.window.processStartedAt > 0 && change.window.onCurrentSpace && change.window.title.trim()) {

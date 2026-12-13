@@ -28,7 +28,7 @@ internal static class SelfCheckPolicy
 
 internal sealed partial class HelperService : IDisposable
 {
-    private enum Fault { None, SelfCheck, Symbols, Hang, HangAfterSend }
+    private enum Fault { None, SelfCheck, Symbols, Hang, HangAfterSend, FailDuringSend }
 
     internal readonly WindowCatalog Catalog = new();
     internal UiaSession? UiaOrNull;
@@ -47,6 +47,7 @@ internal sealed partial class HelperService : IDisposable
             // Test-only: block the next request to exercise the 15 s watchdog (`hang`) or its "sent but unobserved" result (`hang_after_send`).
             "hang" => Fault.Hang,
             "hang_after_send" => Fault.HangAfterSend,
+            "fail_during_send" => Fault.FailDuringSend,
             _ => Fault.None,
         };
     }
@@ -108,14 +109,21 @@ internal sealed partial class HelperService : IDisposable
                 return new Obj();
             case "windows": return Windows(p);
             case "snapshot": return Snapshot(p, ct);
+            case "bringToFront": return BringToFront(p, ct);
+            case "restoreFront": return RestoreFront(p);
+            case "act" when fault == Fault.FailDuringSend:
+                record.MarkDispatching();
+                throw new HelperError("background_unavailable", "post_message_failed");
             case "act" when fault == Fault.HangAfterSend:
                 record.Confirmed("message", new List<string>());
                 Clock.Pause(int.MaxValue, ct);
                 return new Obj();
             case "act":
                 if (fault is Fault.SelfCheck or Fault.Symbols) throw new HelperError("self_check_failed", check.GetValueOrDefault("reason") as string ?? "");
-                return Act(p, record, ct);
-            case "focus": return Focus(p, ct);
+                return ActWithFront(p, record, ct);
+            case "focus":
+                lock (frontGate) if (front != null) throw FrontUnavailable();
+                return Focus(p, ct);
             case "recheck":
                 Params.ValidateKeys(p, Params.Keys());
                 return Recheck(ct);
@@ -127,6 +135,7 @@ internal sealed partial class HelperService : IDisposable
                 return new Obj();
             case "shutdown":
                 Params.ValidateKeys(p, Params.Keys());
+                ReleaseFront();
                 HideCursor(false);
                 return new Obj();
             default: throw new HelperError("invalid_params", "unknown method");
@@ -480,6 +489,7 @@ internal sealed partial class HelperService : IDisposable
 
     public void Dispose()
     {
+        ReleaseFront();
         try { cursor?.Dispose(); } catch { }
     }
 }

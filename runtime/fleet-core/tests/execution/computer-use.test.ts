@@ -137,6 +137,74 @@ const objective = (id: string, computerUse?: ObjectiveRecord["computerUse"]): Ob
 const allowed = { enabled: true, language: "en" } as const;
 
 describe("Fleet Computer Use", () => {
+  async function pendingFront(platform: "win32" | "darwin", dispatch = "not_sent") {
+    const f = setup(true, { platform });
+    await f.invoke("computer_apps", {});
+    await f.invoke("computer_state", { window: "w1" });
+    const base = f.replies.getMockImplementation()!;
+    let first = true;
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "act" && first) {
+        first = false;
+        return { error: { code: platform === "win32" ? "background_unavailable" : "foreground_required", dispatch } };
+      }
+      if (request.method === "bringToFront") return { active: true };
+      if (request.method === "restoreFront") return { restored: true };
+      return base(request);
+    });
+    const result = text(await f.action({ action: "click", target: "e1" }));
+    expect(result).toContain(dispatch === "not_sent" ? "not sent: foreground_required" : "dispatch unknown");
+    expect(f.calls("bringToFront")).toHaveLength(0);
+    return f;
+  }
+
+  it.each(["win32", "darwin"] as const)("%s: explicit foreground after known non-dispatch requires new state and consumes one token", async (platform) => {
+    const f = await pendingFront(platform);
+    expect(text(await f.action({ action: "bring_to_front" }))).toContain("no click sent");
+    expect(f.calls("act")).toHaveLength(1);
+    await f.invoke("computer_state", { window: "w1" });
+    expect(text(await f.action({ action: "click", target: "e1" }))).toContain("do not replay");
+    const token = f.calls("bringToFront")[0]!.focusToken;
+    expect(token).toEqual(expect.any(String));
+    expect(f.calls("act")[1]).toMatchObject({ action: "click", focusToken: token });
+    expect(f.calls("restoreFront")).toEqual([{ focusToken: token }]);
+    expect(text(await f.action({ action: "bring_to_front" }))).toContain("foreground_retry_unavailable");
+    expect(f.calls("bringToFront")).toHaveLength(1);
+  });
+
+  it("does not offer foreground after ambiguous dispatch or to a different actor", async () => {
+    for (const dispatch of ["unknown", "not_sent"]) {
+      const f = await pendingFront("win32", dispatch);
+      const result = await f.action({ action: "bring_to_front" }, dispatch === "unknown" ? undefined : "other");
+      expect(result.isError).toBe(true);
+      expect(f.calls("bringToFront")).toHaveLength(0);
+    }
+  });
+
+  it("preserves uncertain dispatch when both the foreground click and cleanup fail", async () => {
+    const f = await pendingFront("win32");
+    await f.action({ action: "bring_to_front" });
+    await f.invoke("computer_state", { window: "w1", image: true });
+    const base = f.replies.getMockImplementation()!;
+    f.replies.mockImplementation(async (request) => {
+      if (request.method === "act") return { error: { code: "timeout", dispatch: "unknown" } };
+      if (request.method === "restoreFront") return { error: { code: "internal" } };
+      return base(request);
+    });
+    expect(text(await f.action({ action: "click", view: "v1", x: 24, y: 30 }))).toContain("dispatch unknown");
+    expect(text(await f.action({ action: "bring_to_front" }))).toContain("foreground_retry_unavailable");
+    expect(f.calls("act")).toHaveLength(2);
+    expect(f.calls("restoreFront")).toHaveLength(1);
+  });
+
+  it("rejects a stale target and releases focus even before native click dispatch", async () => {
+    const f = await pendingFront("darwin");
+    await f.action({ action: "bring_to_front" });
+    expect(text(await f.action({ action: "click", target: "e1" }))).toContain("foreground_target_changed");
+    expect(f.calls("act")).toHaveLength(1);
+    expect(f.calls("restoreFront")).toHaveLength(1);
+  });
+
   it("does not start the helper for status or disabled use; reports capture identity and releases on end", async () => {
     const f = setup();
     expect(text(await f.invoke("computer_session", { op: "status" }))).toContain("helper not started");
@@ -600,10 +668,10 @@ describe("Fleet Computer Use", () => {
     await f.invoke("computer_state", { window: "w1" });
     const reply = { sent: true, via: "foreground", foregroundMs: 420, changes: [], observation: "unobservable", notes: ["foreground", "focus_restored"] };
     f.replies.mockResolvedValueOnce({ windows: f.rows }).mockResolvedValueOnce(reply);
-    expect(text(await f.action({ action: "click", target: "e1", foreground: true }))).toBe("click e1 via foreground: sent; effect unknown\nnote: App was brought to the front for 420ms; focus returned to the user's app.");
+    expect(text(await f.action({ action: "click", target: "e1", foreground: true }))).toBe("click e1 via foreground: sent; effect unknown\nVerify with computer_state or computer_verify; do not replay the click.\nnote: App was brought to the front for 420ms; focus returned to the user's app.");
     expect(f.calls("act").at(-1)).toMatchObject({ action: "click", ref: "e1", foreground: true });
     f.replies.mockResolvedValueOnce({ windows: f.rows }).mockResolvedValueOnce({ sent: true, via: "event+focus", changes: [], observation: "unobservable", notes: ["focus_record_used", "app_took_focus", "focus_restored"] });
-    expect(text(await f.action({ action: "click", target: "e1" }))).toContain("note: The app brought itself to the front; focus was returned. If the input had no effect, foreground:true may reach it.");
+    expect(text(await f.action({ action: "click", target: "e1" }))).toContain("note: The app brought itself to the front; focus was returned.");
     f.replies.mockResolvedValueOnce({ windows: f.rows }).mockResolvedValueOnce({ ...reply, notes: ["foreground", "focus_not_restored"] });
     expect(text(await f.action({ action: "key", key: "cmd+delete", foreground: true }))).toContain("focus was NOT returned to the user's app; tell the user.");
     f.replies.mockResolvedValueOnce({ windows: f.rows }).mockResolvedValueOnce({ ...reply, notes: ["foreground"], foregroundMs: undefined });

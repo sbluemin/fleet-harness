@@ -265,6 +265,29 @@ public class PersistentWireTests
     }
 
     [Fact]
+    public void FailedMessageDuringDispatchIsNotSafeToRepeat()
+    {
+        using var helper = new HelperProcess("fail_during_send");
+        helper.Send(1, "act", new { pid = 4, windowId = 1, processStartedAt = 1.7e9, action = "click", x = 1, y = 1 });
+        var error = helper.Reply(1)["error"]!;
+        Assert.Equal("background_unavailable", error["code"]!.GetValue<string>());
+        Assert.Equal("unknown", error["dispatch"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ATokenCannotAuthorizeAClickWithoutALiveLease()
+    {
+        using var helper = new HelperProcess();
+        var focusToken = Guid.NewGuid();
+        helper.Send(1, "act", new { focusToken, pid = 4, windowId = 1, processStartedAt = 1.7e9, action = "click", x = 1, y = 1 });
+        var error = helper.Reply(1)["error"]!;
+        Assert.Equal("foreground_unavailable", error["code"]!.GetValue<string>());
+        Assert.Equal("not_sent", error["dispatch"]!.GetValue<string>());
+        helper.Send(2, "restoreFront", new { focusToken });
+        Assert.False(helper.Reply(2)["result"]!["restored"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public void WatchdogTimesOutAfterFifteenSecondsAndExits()
     {
         using var helper = new HelperProcess("hang");
@@ -274,7 +297,7 @@ public class PersistentWireTests
         var reply = helper.Reply(1, 25_000);
         Assert.InRange(watch.ElapsedMilliseconds, 14_000, 19_000);
         Assert.Equal("timeout", reply["error"]!["code"]!.GetValue<string>());
-        Assert.Null(reply["error"]!["dispatch"]); // only `act` carries dispatch
+        Assert.Null(reply["error"]!["dispatch"]);
         Assert.True(helper.WaitForExit(3_000));
         Assert.Equal(1, helper.ExitCode);
     }

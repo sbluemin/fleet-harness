@@ -33,6 +33,7 @@ private struct ActionRequest {
     // 실측으로 확인한 클릭·키·입력만 받는다(eb7cf15c, 가상 머신). 오른쪽 클릭은 누름만 늦게 실제 포인터 자리로 들어가고 뗌이 사라졌고(3/4),
     // 두 번 클릭은 한 번만, 스크롤은 하나도 닿지 않았다.
     if [.click, .key, .type].contains(action) { allowed.insert("foreground") }
+    if action == .click && p["foreground"] == nil { allowed.insert("focusToken") }
     try validateKeys(p, allowed: allowed)
     if p["foreground"] != nil && jsonBool(p["foreground"]) == nil { throw HelperError("invalid_params", "foreground") }
     let foreground = jsonBool(p["foreground"]) == true
@@ -276,6 +277,7 @@ private struct Expectation {
   private var hoverTask: Task<Void, Never>?
   private var check: Object = ["ok": false, "reason": "not_ready", "ms": 0]
   private let activation = ActivationGuard()
+  let frontLease = FrontLease()
 
   init() {
     let fault = ProcessInfo.processInfo.environment["FLEET_COMPUTER_USE_FAULT"].flatMap(Fault.init(rawValue:))
@@ -347,11 +349,41 @@ private struct Expectation {
       if let query, !query.isEmpty { result["installed"] = WindowCatalog.installed(query: query) }
       return result
     case "snapshot": return try await snapshot(p)
+    case "bringToFront":
+      try validateKeys(p, allowed: ["pid", "windowId", "processStartedAt", "focusToken"])
+      let token = try FrontLease.token(p["focusToken"])
+      let (pid, id, started) = try windowAddress(p)
+      guard let started, started > 0 else { throw HelperError("invalid_params", "processStartedAt") }
+      let permissions = HelperPermissions()
+      guard permissions.allowed else { throw permissions.error }
+      guard fault == nil, check["ok"] as? Bool == true else { throw HelperError("self_check_failed") }
+      try await Foreground.waitForIdle()
+      try await frontLease.bring(token, window(pid, id, started: started))
+      return ["active": true]
+    case "restoreFront":
+      try validateKeys(p, allowed: ["focusToken"])
+      return ["restored": await frontLease.restore(try FrontLease.token(p["focusToken"]))]
     case "act":
-      // 장애를 주입한 경우 대상 조회나 입력 준비에도 들어가지 않는다.
       if fault != nil { throw HelperError("self_check_failed", check["reason"] as? String ?? "") }
+      if let raw = p["focusToken"] {
+        let token = try FrontLease.token(raw)
+        do {
+          var result = try await act(p, record: record, token: token)
+          let restored = await frontLease.restore(token)
+          let notes = (result["notes"] as? [String] ?? []) + [restored ? "focus_restored" : "focus_not_restored"]
+          result["notes"] = notes
+          record.confirmed(via: "foreground", notes: notes)
+          return result
+        } catch {
+          await frontLease.restore(token)
+          throw error
+        }
+      }
+      guard !frontLease.busy else { throw HelperError("foreground_unavailable") }
       return try await act(p, record: record)
-    case "focus": return try await focus(p)
+    case "focus":
+      guard !frontLease.busy else { throw HelperError("foreground_unavailable") }
+      return try await focus(p)
     case "recheck":
       try validateKeys(p, allowed: [])
       return await recheck()
@@ -363,6 +395,7 @@ private struct Expectation {
       return [:]
     case "shutdown":
       try validateKeys(p, allowed: [])
+      await frontLease.restore()
       hideCursor(animated: false)
       return [:]
     default: throw HelperError("invalid_params", "unknown method")
@@ -641,7 +674,7 @@ private struct Expectation {
     return result
   }
 
-  private func act(_ p: Object, record: DispatchRecord) async throws -> Object {
+  private func act(_ p: Object, record: DispatchRecord, token: UUID? = nil) async throws -> Object {
     let actionStart = clockNow()
     let request = try ActionRequest(p)
     let requiredFrame = try expectedFrame(p)
@@ -650,6 +683,10 @@ private struct Expectation {
     let permissions = HelperPermissions()
     guard permissions.allowed else { throw permissions.error }
     guard check["ok"] as? Bool == true else { throw HelperError("self_check_failed", check["reason"] as? String ?? "") }
+    if let token {
+      guard started != nil else { throw HelperError("invalid_params", "processStartedAt") }
+      try frontLease.check(token, win)
+    }
     guard win.key.launched != nil else { throw HelperError.unavailable() }
     // 최소화·숨김 창은 앞으로 올리지 않고 요소 동작·값 설정·스크롤만 보낸다. 입력칸 포커스를 확인할 수 없어 타이핑·키·드래그는
     // 보내기 전에 거절한다(dbdbe742 실측: type은 no_editable_focus, set_value·AXPress·스크롤 이벤트는 반영).
@@ -700,6 +737,7 @@ private struct Expectation {
         guard CFEqual(currentFocus, typingElement) else { throw HelperError("no_editable_focus") }
       }
       if needsTargetFocus, let node { _ = try focusTarget(node, in: win, root: before.root, mayFocus: false) }
+      if let token { try frontLease.check(token, current) }
       if requiresKeyWindow, !AXReader.focusedWindow(win, root: before.root) { throw HelperError.unavailable(message: "target_not_key_window") }
     }
 
@@ -709,7 +747,12 @@ private struct Expectation {
       let hitRole = hit.flatMap { AXReader.attribute($0, kAXRoleAttribute) as? String }
       let hitActions = node?.actions ?? hit.map(AXReader.actions) ?? []
       let custom = !hitActions.contains(kAXPressAction) && (hitRole == nil || ["AXGroup", "AXUnknown", "AXLayoutArea", "AXWindow"].contains(hitRole!))
-      return try factory.pointer(action, win: win, point: point, focus: detected == .webkit || detected == .electron || (detected == .appkit && custom))
+      let needsFocus = detected == .webkit || detected == .electron || (detected == .appkit && custom)
+      if request.name == .click, needsFocus, win.visible, !win.front,
+         FrontLease.needsExplicitFront(engine: detected, hitRole: hitRole, hasFocusRecord: symbols.hasFocusRecord, focused: AXReader.reportsFocusedWindow(win)) {
+        throw HelperError("foreground_required")
+      }
+      return try factory.pointer(action, win: win, point: point, focus: needsFocus)
     }
 
     // 적중 검사가 대상(또는 그 자손)일 때만 클릭한다. 다른 요소에 맞으면 프라이머 없이 지금 동작을 유지한다.
@@ -734,7 +777,7 @@ private struct Expectation {
     case .click, .doubleClick, .rightClick:
       switch request.name {
       case .click:
-        if node?.actions.contains(kAXPressAction) == true { axAction = kAXPressAction }
+        if token == nil, node?.actions.contains(kAXPressAction) == true { axAction = kAXPressAction }
         pulse = .click
       case .rightClick:
         if node?.actions.contains(kAXShowMenuAction) == true { axAction = kAXShowMenuAction }
@@ -745,7 +788,13 @@ private struct Expectation {
         let p = try localPoint(node: node, explicit: request.point, in: win)
         point = p
         let action: PointerAction = request.name == .click ? .click : request.name == .rightClick ? .rightClick : .doubleClick
-        sequence = try clickSequence(action, at: p)
+        if token != nil {
+          // The target is already key. A focus record or offscreen primer can undo that.
+          sequence = try factory.pointer(.click, win: win, point: p, focus: false)
+          notes.append("foreground")
+        } else {
+          sequence = try clickSequence(action, at: p)
+        }
       } else { point = try? localPoint(node: node, explicit: nil, in: win) }
     case .scroll:
       let p = try localPoint(node: node, explicit: request.point, in: win)
@@ -894,11 +943,11 @@ private struct Expectation {
       let rc = AXReader.set(element, attribute, value)
       guard rc == .success else { throw failedAX(rc, defaultCode: "not_settable") }
     }
-    if sequence != nil { activation.watch(pid) }
+    if sequence != nil && token == nil { activation.watch(pid) }
     defer { activation.stopWatching() }
     if let sequence {
       if sequence.needsFocus { via = "event+focus"; notes.append("focus_record_used") }
-      else { via = "event" }
+      else { via = token == nil ? "event" : "foreground" }
       if request.name == .type || typingElement != nil { await cursor?.pulse(.typing(true)) }
       if end != nil { await cursor?.pulse(.dragBegin) }
       let destination = end
@@ -909,8 +958,7 @@ private struct Expectation {
       var posted = false
       do {
         if let windowPrimer {
-          try await windowPrimer.send(to: win, using: symbols, revalidate: revalidate)
-          // 프라이머는 페이지에 닿지 않으므로, 창이 key가 된 것을 확인하지 못하면 입력 전에 거절해도 보낸 입력이 없다.
+          try await windowPrimer.send(to: win, using: symbols, revalidate: revalidate, onPosted: { posted = true })
           guard try await settleReportedKeyWindow(win, root: before.root) else { throw HelperError("no_editable_focus", "key_window_unconfirmed") }
         }
         if let primer {
@@ -934,16 +982,15 @@ private struct Expectation {
         // 클릭이나 실제 이벤트가 이미 페이지에 갔으므로 "보내지 않음"으로 바꾸지 않는다.
         if clicked, (error as? HelperError)?.code != "timeout" { throw HelperError("timeout", "key_window_click_sent") }
         if posted, (error as? HelperError)?.code != "timeout" { throw HelperError("timeout", "event_delivery_interrupted") }
-        // 프라이머 전송 중의 HelperError(재검증 실패)는 실제 클릭 이벤트 전에만 난다(EventSequence.send).
         // 그 밖의 오류(취소 등)는 클릭이 반쯤 나간 뒤일 수 있으므로 전송 불명으로 올린다.
         if primer != nil, !(error is HelperError) { throw HelperError("timeout", "key_window_click_unknown") }
         throw error
       }
-      record.confirmed(via: via, notes: notes)
+      record.confirmed(via: via, notes: token == nil ? notes : notes + ["focus_not_restored"])
       if request.name == .type || typingElement != nil { await cursor?.pulse(.typing(false)) }
       if let dragging { await dragging.value; await cursor?.pulse(.dragEnd) }
     }
-    record.confirmed(via: via, notes: notes)
+    record.confirmed(via: via, notes: token == nil ? notes : notes + ["focus_not_restored"])
     // 피드백 모션은 관측 주기와 병행한다. 전송은 이미 끝났고 이후에는 관측만 한다.
     let feedback = pulse.map { kind in Task { @MainActor in await self.cursor?.pulse(kind) } }
     defer { feedback?.cancel() }
