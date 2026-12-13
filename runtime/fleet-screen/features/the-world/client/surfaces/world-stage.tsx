@@ -194,7 +194,7 @@ import {
 } from "./world-labels-overlay.js";
 import { computeMailboxCounts, WorldMailbox, type WorldMailboxItem } from "./world-mailbox.js";
 import { WorldMinimap, type WorldMinimapHandle } from "./world-minimap.js";
-import { WorldPanelModal } from "./world-panel-modal.js";
+import { guardDrawerDraft, WorldPanelModal } from "./world-panel-modal.js";
 import { WorldPhotoStudio } from "./world-photo-studio.js";
 import { WorldQuestBoardModal } from "./world-quest-board.js";
 import { WorldRoutineBoardModal } from "./world-routine-board.js";
@@ -215,6 +215,7 @@ import {
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
+import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
 import { WorldWarRoom } from "./world-war-room.js";
 
@@ -1848,18 +1849,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.selectedDistrictId !== null
     || pondViewOpen;
 
+  const standupChatActive = store.standupOpen && store.interactionMode !== "closed";
   useEffect(() => {
     runtimeRef.current?.setMode({
       lifecycle: store.lifecycle,
       resumeDive: store.resumeDive,
       timeMode: store.timeMode,
       cameraMode: store.cameraMode,
-      interactionMode: store.interactionMode,
-      selectedActorId: store.selectedActorId,
-      overlayLocked: overlayInputLocked,
+      // 점호 중 대화창을 열면 광장 점호 구도·카메라를 유지하고 드로어 클로즈업 전환만 억제한다.
+      interactionMode: standupChatActive ? "closed" : store.interactionMode,
+      selectedActorId: standupChatActive ? null : store.selectedActorId,
+      overlayLocked: overlayInputLocked || standupChatActive,
     });
   }, [
     overlayInputLocked,
+    standupChatActive,
     store.cameraMode,
     store.interactionMode,
     store.lifecycle,
@@ -2577,7 +2581,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
           },
         );
         pulseStandupCelebration(entry.commodoreId);
-        if (autoClear && !allClearedNow) {
+        if (autoClear && !allClearedNow && getWorldStoreSnapshot().interactionMode === "closed") {
           const nextPending = activeList.find(
             (e) => e.commodoreId !== entry.commodoreId && !nextCleared.has(e.commodoreId),
           );
@@ -2602,6 +2606,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleRingParadeBell = useCallback(() => {
     if (getWorldStoreSnapshot().standupOpen) {
+      closeActorInteraction();
       closeStandup();
       return;
     }
@@ -2821,6 +2826,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleSelectStandupCommodore = useCallback(
     (commodoreId: string) => {
+      const snap = getWorldStoreSnapshot();
+      const entry = standupEntriesRef.current.find((e) => e.commodoreId === commodoreId);
+      const chatOpenInStandup = snap.standupOpen && snap.interactionMode !== "closed";
+      if (chatOpenInStandup && entry) {
+        if (snap.selectedActorId === entry.actorId && snap.standupFocusedCommodoreId === commodoreId) {
+          return;
+        }
+        const tNow = getWorldT(deps.commodore.language());
+        if (!guardDrawerDraft(rootRef.current, pushToast, tNow)) {
+          return;
+        }
+      }
       playDistrictSelect();
       if (
         standupFilterModeRef.current === "agenda"
@@ -2829,14 +2846,18 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         setStandupFilterMode("all");
       }
       setStandupFocusedCommodore(commodoreId);
-      const entry = standupEntriesRef.current.find((e) => e.commodoreId === commodoreId);
       if (entry) {
         standupHookRef.current?.onFocusActor(
           toStandupPresentationState(entry, commodoreId, standupClearedIdsRef.current),
         );
+        if (chatOpenInStandup) {
+          deps.ensureCommodoreTranscript(commodoreId);
+          deps.syncSelectedCommodoreInConsole?.(commodoreId);
+          openActorPanel(entry.actorId, "chat", null, { preserveStandup: true });
+        }
       }
     },
-    [toStandupPresentationState],
+    [deps, pushToast, toStandupPresentationState],
   );
 
   const handleChangeStandupFilter = useCallback(
@@ -2926,8 +2947,29 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleOpenStandupChat = useCallback((actorId: string) => {
     playDistrictSelect();
-    openActorPanel(actorId, "chat", null);
-  }, []);
+    const entry = standupEntriesByActorId.get(actorId)
+      ?? standupEntriesRef.current.find((e) => e.actorId === actorId)
+      ?? null;
+    if (entry) {
+      deps.ensureCommodoreTranscript(entry.commodoreId);
+      deps.syncSelectedCommodoreInConsole?.(entry.commodoreId);
+      setStandupFocusedCommodore(entry.commodoreId);
+      standupHookRef.current?.onFocusActor(
+        toStandupPresentationState(entry, entry.commodoreId, standupClearedIdsRef.current),
+      );
+    }
+    openActorPanel(actorId, "chat", null, { preserveStandup: true });
+  }, [deps, standupEntriesByActorId, toStandupPresentationState]);
+
+  const handleReturnToStandupFromChat = useCallback(() => {
+    const tNow = getWorldT(deps.commodore.language());
+    if (!guardDrawerDraft(rootRef.current, pushToast, tNow)) {
+      return;
+    }
+    playDistrictSelect();
+    closeActorInteraction();
+    blurStrandedHudControl(rootRef.current);
+  }, [deps, pushToast]);
 
   const handleOpenStandupObjective = useCallback(
     (commodoreId: string, objectiveId: string) => {
@@ -4262,13 +4304,38 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps]);
 
   const handleSwitchPanelActor = useCallback((nextActor: WorldActorSpec, nextMode: WorldActorPanelMode) => {
+    if (getWorldStoreSnapshot().standupOpen) {
+      if (nextActor.role === "commodore" && nextActor.commodoreId) {
+        const nextCommodoreId = nextActor.commodoreId;
+        if (
+          standupFilterModeRef.current === "agenda"
+          && !standupAgendaEntriesRef.current.some((e) => e.commodoreId === nextCommodoreId)
+        ) {
+          setStandupFilterMode("all");
+        }
+        setStandupFocusedCommodore(nextCommodoreId);
+        const entry = standupEntriesRef.current.find((e) => e.commodoreId === nextCommodoreId);
+        if (entry) {
+          standupHookRef.current?.onFocusActor(
+            toStandupPresentationState(entry, nextCommodoreId, standupClearedIdsRef.current),
+          );
+        }
+        deps.ensureCommodoreTranscript(nextCommodoreId);
+        deps.syncSelectedCommodoreInConsole?.(nextCommodoreId);
+      } else {
+        const timelineId = nextActor.rootObjectiveId ?? nextActor.objectiveId ?? null;
+        if (timelineId) deps.ensureObjectiveTimeline(timelineId);
+      }
+      openActorPanel(nextActor.id, nextMode, null, { preserveStandup: true });
+      return;
+    }
     approachActorAndArrive(nextActor.id, {
       openMode: nextMode,
       greet: "emote",
       impactSound: "select",
       syncConsoleCommodore: true,
     });
-  }, [approachActorAndArrive]);
+  }, [approachActorAndArrive, deps, toStandupPresentationState]);
 
   const handleSelectVillageBiome = useCallback((commodoreId: string, biome: WorldVillageBiome) => {
     setVillageBiome(commodoreId, biome);
@@ -6147,6 +6214,26 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onOpenObjective={handleOpenStandupObjective}
             onResetCleared={handleResetStandupCleared}
             onClose={handleCloseStandup}
+          />
+          <WorldStandupCompactBar
+            open={
+              store.standupOpen
+              && !store.photoMode
+              && !store.cinemaMode
+              && !anyModalOpen
+              && !pondViewOpen
+              && panelMode !== null
+              && !approvalsOpen
+              && selectedDistrict === null
+            }
+            entries={visibleStandupEntries}
+            focusedCommodoreId={store.standupFocusedCommodoreId}
+            clearedIds={standupClearedIds}
+            celebratedCommodoreId={standupCelebratedId}
+            locale={locale}
+            onSelectCommodore={handleSelectStandupCommodore}
+            onStepCommodore={handleStepStandupCommodore}
+            onReturnToStandup={handleReturnToStandupFromChat}
           />
           <WorldChatLog
             actors={snapshot.actors}

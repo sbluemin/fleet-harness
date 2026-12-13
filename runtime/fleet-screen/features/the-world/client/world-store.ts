@@ -1970,7 +1970,13 @@ export function openActorDialogue(actorId: string): void {
   openActorPanel(actorId, "chat", null);
 }
 
-export function openActorPanel(actorId: string, mode: WorldActorPanelMode, objectiveId?: string | null): void {
+export function openActorPanel(
+  actorId: string,
+  mode: WorldActorPanelMode,
+  objectiveId?: string | null,
+  options?: { readonly preserveStandup?: boolean | undefined },
+): void {
+  const preserveStandup = options?.preserveStandup === true && storeRef.state.standupOpen;
   storeRef.state = {
     ...storeRef.state,
     ...CLOSED_HUD_POPOVERS,
@@ -1991,7 +1997,7 @@ export function openActorPanel(actorId: string, mode: WorldActorPanelMode, objec
     mailboxOpen: false,
     roundtableOpen: false,
     ...ROUNDTABLE_MEETING_RESET,
-    ...STANDUP_RESET,
+    ...(preserveStandup ? {} : STANDUP_RESET),
     ...CINEMA_RESET,
     photoMode: false,
     overviewMode: false,
