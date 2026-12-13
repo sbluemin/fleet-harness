@@ -154,6 +154,8 @@ export interface DesktopBrowserActiveAction {
   readonly tool: string;
   readonly summary: string;
   readonly startedAt: number;
+  /** V1: 이 동작을 실행 중인 에이전트 참가자 id(병렬 작업자 보존·구분용). */
+  readonly participantId?: string;
 }
 
 /** C3: 같은 스페이스 안에서 현재 브라우저를 병렬 조작 중인 개별 에이전트 요약(개별 표시·중지용). */
@@ -214,6 +216,8 @@ export interface DesktopBrowserChromeSpace {
   readonly pointer?: DesktopBrowserPointer | null;
   /** C2: 스페이스 내 현재 에이전트 동작(사람이 다른 탭을 보는 중에도 백그라운드 작업 칩으로 표시). */
   readonly activeAction?: DesktopBrowserActiveAction | null;
+  /** V1/V2: 같은 스페이스에서 지금 실행 중인 에이전트 동작 전체 목록(탭·참가자별 유지). */
+  readonly activeActions?: readonly DesktopBrowserActiveAction[];
   /** C3: 같은 스페이스 안에서 현재 브라우저를 병렬 조작 중인 개별 에이전트 목록(개별 표시·중지용). */
   readonly activeOperators?: readonly DesktopBrowserSpaceOperator[];
 }
@@ -268,7 +272,8 @@ function isDesktopBrowserActiveAction(value: unknown): value is DesktopBrowserAc
     && isShortText(value.actor, 256)
     && isShortText(value.tool, 128)
     && isShortText(value.summary, 512)
-    && isFiniteNumber(value.startedAt) && value.startedAt >= 0;
+    && isFiniteNumber(value.startedAt) && value.startedAt >= 0
+    && (value.participantId === undefined || isSafeId(value.participantId));
 }
 
 function isDesktopBrowserSpaceOperator(value: unknown): value is DesktopBrowserSpaceOperator {
@@ -302,6 +307,7 @@ export function isDesktopBrowserChrome(value: unknown): value is DesktopBrowserC
       && (space.attention === undefined || space.attention === null || isDesktopBrowserAttention(space.attention))
       && (space.pointer === undefined || space.pointer === null || isDesktopBrowserPointer(space.pointer))
       && (space.activeAction === undefined || space.activeAction === null || isDesktopBrowserActiveAction(space.activeAction))
+      && (space.activeActions === undefined || (Array.isArray(space.activeActions) && space.activeActions.length <= 32 && space.activeActions.every(isDesktopBrowserActiveAction)))
       && (space.activeOperators === undefined || (Array.isArray(space.activeOperators) && space.activeOperators.length <= 32 && space.activeOperators.every(isDesktopBrowserSpaceOperator))))
     && value.tabs.every((tab) => isRecord(tab) && isSafeId(tab.id) && isSafeId(tab.spaceId) && isShortText(tab.url, 4096) && isShortText(tab.title, 1024) && isFaviconUrl(tab.favicon)
       && typeof tab.loading === "boolean" && typeof tab.canGoBack === "boolean" && typeof tab.canGoForward === "boolean"

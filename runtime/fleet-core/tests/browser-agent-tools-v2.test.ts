@@ -830,6 +830,64 @@ describe("browser agent tools v3 (A1~A3, F1, fixes #1/#2/#5, C3 host)", () => {
 
       const tabB = await service.createTab(OBJECTIVE, null, "agent", { caller: callerB });
 
+      // V1 + V2 host: B finishing a short click on tabB or tab1 preserves A's activeAction/actor on tab1,
+      // and agentTabIds tracks actual active target tabs rather than idle currentTabs.
+      let releaseWaitA!: () => void;
+      const waitCallA = service.agentCall(OBJECTIVE, undefined, async (sig) => {
+        const tokA = service.beginActiveAction(OBJECTIVE, callerA, "wait_for", tab1.id, "wait text");
+        try {
+          await new Promise<void>((resolve) => {
+            releaseWaitA = resolve;
+            sig.addEventListener("abort", () => resolve(), { once: true });
+          });
+        } finally {
+          service.endActiveAction(OBJECTIVE, callerA, tokA);
+        }
+      }, callerA);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      // B performs a short click on tabB and finishes while A is still waiting on tab1.
+      await service.agentCall(OBJECTIVE, undefined, async () => {
+        const tokB = service.beginActiveAction(OBJECTIVE, callerB, "act", tabB.id, "click submit");
+        const midState = service.state(OBJECTIVE);
+        const midSpace = midState.spaces.find((s) => s.id === "commodore:c1")!;
+        expect(midSpace.activeActions?.map((a) => `${a.participantId}:${a.tabId}`).sort()).toEqual([
+          `part-a:${tab1.id}`,
+          `part-b:${tabB.id}`,
+        ]);
+        expect([...midSpace.agentTabIds].sort()).toEqual([tab1.id, tabB.id].sort());
+        service.endActiveAction(OBJECTIVE, callerB, tokB);
+      }, callerB);
+
+      const afterBEnd = service.state(OBJECTIVE);
+      const spaceAfterBEnd = afterBEnd.spaces.find((s) => s.id === "commodore:c1")!;
+      expect(spaceAfterBEnd.activeAction).toMatchObject({ tabId: tab1.id, tool: "wait_for", participantId: "part-a" });
+      expect(spaceAfterBEnd.activeActions).toHaveLength(1);
+      expect(spaceAfterBEnd.activeActions?.[0]).toMatchObject({ tabId: tab1.id, tool: "wait_for", participantId: "part-a" });
+      expect(spaceAfterBEnd.agentTabIds).toEqual([tab1.id]);
+      expect(afterBEnd.tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBe("part-a");
+      expect(afterBEnd.tabs.find((t) => t.id === tabB.id)?.activeParticipantId).toBeUndefined();
+
+      // B also performs a short click on the SAME tab (tab1) and finishes -> A's badge/action on tab1 survives.
+      await service.agentCall(OBJECTIVE, undefined, async () => {
+        const tokBSame = service.beginActiveAction(OBJECTIVE, callerB, "act", tab1.id, "click same");
+        service.endActiveAction(OBJECTIVE, callerB, tokBSame);
+      }, callerB);
+      const afterBSameEnd = service.state(OBJECTIVE);
+      const spaceAfterBSame = afterBSameEnd.spaces.find((s) => s.id === "commodore:c1")!;
+      expect(spaceAfterBSame.activeAction).toMatchObject({ tabId: tab1.id, tool: "wait_for", participantId: "part-a" });
+      expect(afterBSameEnd.tabs.find((t) => t.id === tab1.id)?.activeParticipantId).toBe("part-a");
+
+      // End B's session and finish A's call -> between calls, A's target stays tab1 (not tabB).
+      service.endAgentSession(OBJECTIVE, "turn", callerB.participantId);
+      releaseWaitA();
+      await waitCallA;
+      const betweenCalls = service.state(OBJECTIVE).spaces.find((s) => s.id === "commodore:c1")!;
+      expect(betweenCalls.driving).toBe(true);
+      expect(betweenCalls.activeAction).toBeNull();
+      expect(betweenCalls.agentTabIds).toEqual([tab1.id]);
+      service.endAgentSession(OBJECTIVE, "turn", callerA.participantId);
+
       // C3 host: parallel operators in same space -> activeParticipantId + activeOperators + individual stop
       let abortedA = false;
       let abortedB = false;
