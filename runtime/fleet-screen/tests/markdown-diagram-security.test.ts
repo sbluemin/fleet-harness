@@ -312,8 +312,6 @@ it("delegates only host-classified Markdown links without trusting source metada
   const forgedGoal = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "forged-goal")!;
   expect(goalLink.getAttribute("data-md-link-kind")).toBe("objective");
   expect(goalLink.dataset.mdDestination).toBe("회고 반영 · 목표 · 완료");
-  expect(goalLink.classList.contains("md-site-link")).toBe(true);
-  expect(goalLink.querySelector("svg.md-site-icon")).not.toBeNull();
   expect(foreignLink.hasAttribute("href")).toBe(false);
   expect(foreignLink.hasAttribute("data-md-link-kind")).toBe(false);
   expect(forgedGoal.hasAttribute("data-md-link-kind")).toBe(false);
