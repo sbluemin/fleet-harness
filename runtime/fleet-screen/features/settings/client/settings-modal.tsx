@@ -14,8 +14,10 @@ import { getPaneStoreSnapshot } from "../../../core/client/src/chrome/pane/pane-
 import { closeRailPanel, openRailPanel, useRailActivePanelId } from "../../../core/client/src/chrome/rail/rail-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry.js";
+import { useOptionalScreenSlots } from "../../../core/client/src/runtime/screen-context.js";
 import { useBrowserEngine } from "../../browser/client/browser-engine.js";
 import { ensureDisplaySettingsLoaded, loadGlobalSettings, useDeviceDisplaySettingsStore, useGlobalSettingsStore } from "./global-settings-store.js";
+import { suppressSettingsHelpHover } from "./preferences-context.js";
 import {
   browserSettingsSectionVisible,
   buildCoreSettingsSections,
@@ -24,20 +26,36 @@ import {
   renderSettingsSection,
   resolveSettingsSectionId,
   SearchIcon,
+  selectConsoleTheme,
   useNativeBrowserSettingsCapability,
   type SettingsSectionId,
 } from "./sections.js";
-import { closeSettingsModal, openSettingsModal, setSettingsModalSection, SettingsSectionEscape, useSettingsModal } from "./settings-door.js";
+import {
+  closeSettingsModal,
+  openSettingsModal,
+  setSettingsModalSection,
+  SettingsModalHeaderAction,
+  SettingsSectionEscape,
+  useSettingsModal,
+} from "./settings-door.js";
 import { SETTINGS_PANE_ID, SETTINGS_RAIL_ENTRY_ID, pluginSettingsSectionId } from "./settings-entry.js";
 import { buildChips, hostSectionOf, type SettingsChip } from "./settings-pane.js";
+import {
+  buildSettingsSearchItems,
+  matchSettingsSearchItems,
+  resolveSettingsItemElement,
+  SettingsRevealContext,
+  type SettingsRevealRequest,
+  type SettingsSearchItem,
+} from "./settings-search-index.js";
 import "./settings-modal.css";
 
 /**
- * 데스크톱 설정 — 대화 중심 화면 가운데 모달.
+ * 데스크톱 설정 — 대화 중심 화면 가운데 모달(심리스 미니멀리즘).
  *
- * 왼쪽은 범주 목록(글리프 + 이름, 고른 행은 은은한 면), 오른쪽은 범주 제목 아래 소제목별 둥근 묶음 카드다. 본문은
- * 레일 페인과 같은 섹션 렌더러를 쓴다 — 그릇만 다르다(settings-door.ts). 검색은 왼쪽 목록을 거른다: 찾는 동안에도
- * 오른쪽 본문은 그대로 서 있고, Enter 는 첫 결과로 간다.
+ * 왼쪽은 항목 단위 전체 검색과 범주 목록, 오른쪽은 비스크롤 상단 바(제목·?·인플레이스 다크/라이트 전환·닫기)와
+ * 독립 스크롤 본문이다. 항목 검색에서 Enter·클릭하면 해당 섹션으로 옮기고 접힌 영역을 펼친 뒤, 대상 항목이
+ * 추가 스크롤 없이 즉시 가시 영역에 들어오도록 scrollTop을 맞추고 강조 펄스를 준다.
  */
 export function SettingsModalHost({ visible, mobile }: {
   /** 대화 중심 화면이 지금 그려져 있는가(데스크톱 + ObjectiveRecords 화면). */
@@ -68,17 +86,43 @@ export function SettingsModalHost({ visible, mobile }: {
   return visible && modal.open ? <SettingsModal section={modal.section} /> : null;
 }
 
+const SEARCH_HIT_DURATION_MS = 2300;
+const REVEAL_MAX_ATTEMPTS = 8;
+
+function highlightQueryMatch(text: string, query: string): ReactNode {
+  const needle = query.trim();
+  if (needle === "") return text;
+  const idx = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark>{text.slice(idx, idx + needle.length)}</mark>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
+
 function SettingsModal({ section }: { readonly section: string | null }) {
   const t = useT();
   const locale = useConsoleLocale();
   const registry = useFeatureRegistry();
+  const slots = useOptionalScreenSlots();
   const serverSettings = useGlobalSettingsStore();
   const displaySettings = useDeviceDisplaySettingsStore();
   const state = serverSettings.state;
   const saving = serverSettings.savingFields;
   const [query, setQuery] = useState("");
+  const [searchActiveIdx, setSearchActiveIdx] = useState(0);
+  const [headerAction, setHeaderAction] = useState<ReactNode>(null);
+  const [revealRequest, setRevealRequest] = useState<SettingsRevealRequest | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const revealSeqRef = useRef(0);
+  const handledRevealSeqRef = useRef(0);
+  const hitTimerRef = useRef<number | null>(null);
   const id = useId();
   const layerId = usePopupLayerId();
   const sectionEscape = useRef<(() => boolean) | null>(null);
@@ -87,7 +131,13 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     const controller = new AbortController();
     void loadGlobalSettings(controller.signal);
     void ensureDisplaySettingsLoaded(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (hitTimerRef.current !== null) {
+        window.clearTimeout(hitTimerRef.current);
+        hitTimerRef.current = null;
+      }
+    };
   }, []);
 
   // 처음 손이 닿는 자리는 지금 보는 범주다 — 검색에 커서를 세우면 열자마자 입력 상태가 되어 시끄럽다.
@@ -110,26 +160,146 @@ function SettingsModal({ section }: { readonly section: string | null }) {
 
   const engine = useBrowserEngine();
   const nativeBrowser = useNativeBrowserSettingsCapability();
-  const coreSections = buildCoreSettingsSections(t, state, browserSettingsSectionVisible({ ...nativeBrowser, state, engine }));
-  const pluginSections = collectPluginSettingsSections(registry.providers, locale, t);
+  const browserVisible = browserSettingsSectionVisible({ ...nativeBrowser, state, engine });
+  const coreSections = useMemo(
+    () => buildCoreSettingsSections(t, state, browserVisible),
+    [t, state, browserVisible],
+  );
+  const pluginSections = useMemo(
+    () => collectPluginSettingsSections(registry.providers, locale, t),
+    [registry.providers, locale, t],
+  );
   const chips = useMemo(() => buildChips(coreSections, pluginSections), [coreSections, pluginSections]);
   const available = useMemo(() => new Set<string>(chips.map((chip) => chip.id)), [chips]);
   const activeId = resolveSettingsSectionId(hostSectionOf(section, coreSections, pluginSections), available) ?? "appearance";
   const active = chips.find((chip) => chip.id === activeId) ?? null;
-  const trimmed = query.trim().toLowerCase();
-  const listed = trimmed === "" ? chips : chips.filter((chip) => chip.haystack.includes(trimmed));
-  const activeError = isDisplaySettingsSection(activeId) ? displaySettings.error : serverSettings.error;
-  const activeListed = listed.some((chip) => chip.id === activeId);
 
-  const select = (next: SettingsSectionId) => {
+  const hasRemoteAccess = state === null || state.remoteAccess !== undefined;
+  const hasCompanion = slots?.shell.companion != null;
+
+  const searchItems = useMemo(
+    () => buildSettingsSearchItems({
+      t,
+      locale,
+      available,
+      coreSections,
+      pluginSections,
+      objectiveRecordKinds: registry.objectiveRecordKinds,
+      hasRemoteAccess,
+      hasCompanion,
+    }),
+    [t, locale, available, coreSections, pluginSections, registry.objectiveRecordKinds, hasRemoteAccess, hasCompanion],
+  );
+
+  const trimmed = query.trim();
+  const isSearching = trimmed !== "";
+  const matchedItems = useMemo(
+    () => (isSearching ? matchSettingsSearchItems(searchItems, trimmed) : []),
+    [isSearching, searchItems, trimmed],
+  );
+  const clampedActiveIdx = matchedItems.length === 0 ? 0 : Math.min(searchActiveIdx, matchedItems.length - 1);
+
+  const activeError = isDisplaySettingsSection(activeId) ? displaySettings.error : serverSettings.error;
+  const activeTheme = displaySettings.state?.theme ?? "dark";
+  const themeReady = displaySettings.state !== null;
+  const themeSaving = displaySettings.savingFields.has("theme");
+
+  // 섹션 전환 시 이전 섹션의 헤더 액션을 비운다.
+  useLayoutEffect(() => {
+    setHeaderAction(null);
+  }, [activeId]);
+
+  const select = useCallback((next: SettingsSectionId) => {
+    suppressSettingsHelpHover();
+    setRevealRequest(null);
+    setQuery("");
+    setSearchActiveIdx(0);
     setSettingsModalSection(next);
-  };
+  }, []);
+
+  const jumpToItem = useCallback((item: SettingsSearchItem) => {
+    suppressSettingsHelpHover();
+    revealSeqRef.current += 1;
+    setRevealRequest({
+      seq: revealSeqRef.current,
+      sectionId: item.sectionId,
+      itemId: item.id,
+      ...(item.revealKey ? { revealKey: item.revealKey } : {}),
+      ...(item.fallbackId ? { fallbackId: item.fallbackId } : {}),
+    });
+    setQuery("");
+    setSearchActiveIdx(0);
+    if (item.sectionId !== activeId) {
+      setSettingsModalSection(item.sectionId);
+    }
+  }, [activeId]);
+
+  // 검색 점프 요청이 현재 활성 섹션에 도착하면 접힘 전개·레이아웃 정착 후 대상 항목이 가시 영역에 안착하도록 스크롤·강조·포커스한다.
+  useEffect(() => {
+    if (!revealRequest || revealRequest.sectionId !== activeId) return;
+    if (handledRevealSeqRef.current === revealRequest.seq) return;
+    let cancelled = false;
+    let rafId = 0;
+    let attempt = 0;
+
+    const tryLocate = () => {
+      if (cancelled) return;
+      const scrollEl = scrollRef.current;
+      if (!scrollEl) return;
+      const target = resolveSettingsItemElement(scrollEl, revealRequest);
+      if (!target) {
+        attempt += 1;
+        if (attempt < REVEAL_MAX_ATTEMPTS) {
+          rafId = requestAnimationFrame(tryLocate);
+        }
+        return;
+      }
+      handledRevealSeqRef.current = revealRequest.seq;
+      // 접힘(<details> 등)이 방금 열렸을 수 있으므로 한 프레임 뒤 최종 좌표를 계산한다.
+      rafId = requestAnimationFrame(() => {
+        if (cancelled) return;
+        const scroller = target.closest<HTMLElement>(".archive-sheet-body") ?? scrollEl;
+        const cRect = scroller.getBoundingClientRect();
+        const tRect = target.getBoundingClientRect();
+        if (cRect.height > 0) {
+          const desiredTop = scroller.scrollTop + (tRect.top - cRect.top) - Math.max(24, (cRect.height - tRect.height) * 0.34);
+          const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          scroller.scrollTop = Math.max(0, Math.min(desiredTop, maxTop));
+        }
+        if (hitTimerRef.current !== null) {
+          window.clearTimeout(hitTimerRef.current);
+          hitTimerRef.current = null;
+        }
+        target.classList.remove("is-settings-search-hit");
+        void target.offsetWidth;
+        target.classList.add("is-settings-search-hit");
+        hitTimerRef.current = window.setTimeout(() => {
+          target.classList.remove("is-settings-search-hit");
+          hitTimerRef.current = null;
+        }, SEARCH_HIT_DURATION_MS);
+        if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+      });
+    };
+
+    rafId = requestAnimationFrame(tryLocate);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [activeId, revealRequest]);
 
   const handleDismiss = useCallback((reason: PopupDismissReason) => {
-    // 검색이 서 있는 동안의 첫 Esc 는 검색을 거둔다(레일 페인과 같은 층위 문법).
-    if (reason === "escape" && sectionEscape.current?.()) return;
+    // LIFO: 열린 자식 팝업(? 도움말·메뉴·단축키 기록)은 usePopupDismiss 스택이 먼저 소비한다.
+    // 그다음 섹션 내부 Esc(내부 검색·삭제 대기) → 전역 검색 비우기 → 모달 닫기 순으로 내려간다.
+    if (reason === "escape" && sectionEscape.current?.()) {
+      suppressSettingsHelpHover();
+      return;
+    }
     if (reason === "escape" && trimmed !== "") {
+      suppressSettingsHelpHover();
       setQuery("");
+      setSearchActiveIdx(0);
       return;
     }
     closeSettingsModal();
@@ -163,6 +333,24 @@ function SettingsModal({ section }: { readonly section: string | null }) {
     buttons[next]?.click();
   };
 
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!isSearching) return;
+    if (event.key === "ArrowDown" && matchedItems.length > 0) {
+      event.preventDefault();
+      setSearchActiveIdx((prev) => (prev + 1) % matchedItems.length);
+      return;
+    }
+    if (event.key === "ArrowUp" && matchedItems.length > 0) {
+      event.preventDefault();
+      setSearchActiveIdx((prev) => (prev - 1 + matchedItems.length) % matchedItems.length);
+      return;
+    }
+    if (event.key === "Enter" && matchedItems.length > 0) {
+      event.preventDefault();
+      jumpToItem(matchedItems[clampedActiveIdx] ?? matchedItems[0]!);
+    }
+  };
+
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
       <div className="settings-modal-scrim">
@@ -173,64 +361,168 @@ function SettingsModal({ section }: { readonly section: string | null }) {
           aria-modal="true"
           aria-labelledby={`${id}-title`}
         >
-        <nav className="settings-modal-nav" aria-label={t("settings.pane.chipsAria")}>
-          <div className="settings-modal-search">
-            <SearchIcon />
-            <input
-              type="search"
-              value={query}
-              placeholder={t("settings.search.placeholder")}
-              aria-label={t("settings.search.aria")}
-              autoComplete="off"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || listed.length === 0) return;
-                event.preventDefault();
-                select(listed[0]!.id);
-                setQuery("");
-              }}
-            />
-          </div>
-          <div ref={navRef} className="settings-modal-tabs" role="tablist" aria-orientation="vertical" aria-label={t("settings.pane.chipsAria")} onKeyDown={handleNavKeyDown}>
-            {listed.length === 0 ? <p className="settings-modal-empty">{t("settings.search.empty")}</p> : listed.map((chip, index) => (
+          <nav className="settings-modal-nav" aria-label={t("settings.pane.chipsAria")}>
+            <div className="settings-modal-search">
+              <SearchIcon />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={query}
+                placeholder={t("settings.search.placeholder")}
+                aria-label={t("settings.search.aria")}
+                autoComplete="off"
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSearchActiveIdx(0);
+                }}
+                onKeyDown={handleSearchKeyDown}
+              />
               <button
-                key={chip.id}
-                id={`${id}-tab-${chip.id}`}
                 type="button"
-                role="tab"
-                className="settings-modal-tab"
-                aria-selected={chip.id === activeId}
-                aria-controls={`${id}-panel`}
-                tabIndex={chip.id === activeId || (index === 0 && !activeListed) ? 0 : -1}
-                onClick={() => select(chip.id)}
+                className="settings-modal-search-clear"
+                aria-label={t("archive.searchClear")}
+                hidden={query === ""}
+                onClick={() => {
+                  setQuery("");
+                  setSearchActiveIdx(0);
+                  searchInputRef.current?.focus();
+                }}
               >
-                <span className="settings-modal-tab-glyph" aria-hidden="true">{sectionGlyph(chip)}</span>
-                <span className="settings-modal-tab-label">{chip.label}</span>
+                ×
               </button>
-            ))}
-          </div>
-        </nav>
-        <section className="settings-modal-main">
-          <button type="button" className="settings-modal-close" aria-label={t("conversation.panel.close")} title={t("conversation.panel.close")} onClick={closeSettingsModal}>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-          </button>
-          {/* 섹션 전환은 재마운트다 — 한 플러그인 섹션의 렌더 실패가 다음 섹션으로 번지지 않고, 스크롤도 맨 위에서 선다. */}
-          <div key={activeId} id={`${id}-panel`} className="settings-modal-scroll" data-section={activeId} role="tabpanel" aria-labelledby={`${id}-tab-${activeId}`}>
-            <header className="settings-modal-head">
-              <h2 id={`${id}-title`} className="settings-modal-title">
-                {active?.label ?? t("settings.title")}
-                {active?.help ? <SettingsHelp title={active.label}>{active.help}</SettingsHelp> : null}
-              </h2>
-            </header>
-            {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
-            {/* 카드·행 문법은 레일 페인의 것을 그대로 받고(settings-pane), 모달 그릇의 여백·둥근 면만 덧입힌다(settings-modal.css). */}
-            <div className="settings-pane settings-modal-sections">
-              <SettingsSectionEscape.Provider value={sectionEscape}>
-                {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
-              </SettingsSectionEscape.Provider>
             </div>
-          </div>
-        </section>
+            <div
+              ref={navRef}
+              className="settings-modal-tabs"
+              role="tablist"
+              aria-orientation="vertical"
+              aria-label={t("settings.pane.chipsAria")}
+              hidden={isSearching}
+              onKeyDown={handleNavKeyDown}
+            >
+              {chips.map((chip) => (
+                <button
+                  key={chip.id}
+                  id={`${id}-tab-${chip.id}`}
+                  type="button"
+                  role="tab"
+                  className="settings-modal-tab"
+                  aria-selected={chip.id === activeId}
+                  aria-controls={`${id}-panel`}
+                  tabIndex={chip.id === activeId ? 0 : -1}
+                  onClick={() => select(chip.id)}
+                >
+                  <span className="settings-modal-tab-glyph" aria-hidden="true">{sectionGlyph(chip)}</span>
+                  <span className="settings-modal-tab-label">{chip.label}</span>
+                </button>
+              ))}
+            </div>
+            <div
+              className="settings-modal-results"
+              role="listbox"
+              aria-label={t("settings.pane.resultsAria")}
+              hidden={!isSearching}
+            >
+              {isSearching ? (
+                matchedItems.length === 0 ? (
+                  <p className="settings-modal-empty">{t("settings.search.empty")}</p>
+                ) : (
+                  <>
+                    <div className="settings-modal-result-count">
+                      {t("settings.search.resultsCount", { count: matchedItems.length })}
+                    </div>
+                    {matchedItems.map((item, index) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="option"
+                        aria-selected={index === clampedActiveIdx}
+                        className={`settings-modal-result${index === clampedActiveIdx ? " is-active" : ""}`}
+                        onMouseEnter={() => setSearchActiveIdx(index)}
+                        onClick={() => jumpToItem(item)}
+                      >
+                        <span className="settings-modal-result-glyph" aria-hidden="true">
+                          {sectionGlyphById(item.sectionId)}
+                        </span>
+                        <span className="settings-modal-result-title">
+                          {highlightQueryMatch(item.label, trimmed)}
+                        </span>
+                        <span className="settings-modal-result-path">{item.path}</span>
+                      </button>
+                    ))}
+                  </>
+                )
+              ) : null}
+            </div>
+          </nav>
+          <section className="settings-modal-main">
+            <header className="settings-modal-header">
+              <div className="settings-modal-head-left">
+                <h2 id={`${id}-title`} className="settings-modal-title">
+                  <span className="settings-modal-title-text">{active?.label ?? t("settings.title")}</span>
+                  {active?.help ? <SettingsHelp title={active.label}>{active.help}</SettingsHelp> : null}
+                </h2>
+              </div>
+              <div className="settings-modal-head-right">
+                {headerAction ? <div className="settings-modal-head-action">{headerAction}</div> : null}
+                <div className="settings-modal-head-utils">
+                  <div className="settings-modal-theme-switch" role="group" aria-label={t("settings.theme.aria")}>
+                    <button
+                      type="button"
+                      className="settings-modal-theme-btn"
+                      aria-pressed={activeTheme === "dark"}
+                      disabled={!themeReady || themeSaving}
+                      onClick={() => selectConsoleTheme("dark", activeTheme)}
+                    >
+                      <MoonGlyph />
+                      <span className="settings-modal-theme-label">{t("settings.theme.group.dark")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="settings-modal-theme-btn"
+                      aria-pressed={activeTheme === "light"}
+                      disabled={!themeReady || themeSaving}
+                      onClick={() => selectConsoleTheme("light", activeTheme)}
+                    >
+                      <SunGlyph />
+                      <span className="settings-modal-theme-label">{t("settings.theme.group.light")}</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="settings-modal-close"
+                    aria-label={t("conversation.panel.close")}
+                    title={t("conversation.panel.close")}
+                    onClick={closeSettingsModal}
+                  >
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+                  </button>
+                </div>
+              </div>
+            </header>
+            {/* 섹션 전환은 재마운트다 — 한 플러그인 섹션의 렌더 실패가 다음 섹션으로 번지지 않고, 스크롤도 맨 위에서 선다.
+                테마 전환은 activeId를 바꾸지 않으므로 현재 스크롤 위치가 그대로 유지된다. */}
+            <div
+              key={activeId}
+              ref={scrollRef}
+              id={`${id}-panel`}
+              className="settings-modal-scroll"
+              data-section={activeId}
+              role="tabpanel"
+              aria-labelledby={`${id}-tab-${activeId}`}
+            >
+              {activeError ? <p className="global-settings-error" role="alert">{activeError}</p> : null}
+              <div className="settings-pane settings-modal-sections">
+                <SettingsSectionEscape.Provider value={sectionEscape}>
+                  <SettingsModalHeaderAction.Provider value={setHeaderAction}>
+                    <SettingsRevealContext.Provider value={revealRequest}>
+                      {renderSettingsSection(activeId, state, saving, pluginSections, t, displaySettings)}
+                    </SettingsRevealContext.Provider>
+                  </SettingsModalHeaderAction.Provider>
+                </SettingsSectionEscape.Provider>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </PopupPortal>
@@ -239,10 +531,31 @@ function SettingsModal({ section }: { readonly section: string | null }) {
 
 /** 범주의 글리프 — 코어 섹션과 코어가 아는 플러그인 섹션은 자기 그림을, 그 밖의 플러그인 섹션은 조절기 그림을 쓴다. */
 function sectionGlyph(chip: SettingsChip): ReactNode {
-  return GLYPHS[chip.id] ?? GLYPHS.fallback;
+  return sectionGlyphById(chip.id);
+}
+
+function sectionGlyphById(sectionId: string): ReactNode {
+  return GLYPHS[sectionId] ?? GLYPHS.fallback;
 }
 
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.3, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+
+function MoonGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M12.4 9.7A5.1 5.1 0 0 1 6.3 3.6a5.2 5.2 0 1 0 6.1 6.1Z" {...stroke} />
+    </svg>
+  );
+}
+
+function SunGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="2.8" {...stroke} />
+      <path d="M8 2.2v1.3M8 12.5v1.3M2.2 8h1.3M12.5 8h1.3M3.9 3.9l.9.9M11.2 11.2l.9.9M12.1 3.9l-.9.9M4.8 11.2l-.9.9" {...stroke} />
+    </svg>
+  );
+}
 
 const GLYPHS: Readonly<Record<string, ReactNode>> = {
   appearance: (

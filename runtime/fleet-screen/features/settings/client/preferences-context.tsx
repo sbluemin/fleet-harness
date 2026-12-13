@@ -175,6 +175,38 @@ function MobileClamp({ className, id, children }: { readonly className: string; 
  * data-placement 문법). 전역 등록부는 두지 않는다 — 다른 팁을 여는 pointerdown이 곧
  * 앞선 팁의 바깥 클릭이라, 한 번에 하나만 열리는 규칙이 조정 없이 성립한다.
  */
+const helpHoverGuardDocs = new WeakSet<Document>();
+let suppressHelpHover = false;
+let lastHelpPointer: { x: number; y: number } | null = null;
+
+function ensureHelpPointerGuard(doc: Document | null | undefined): void {
+  if (!doc || helpHoverGuardDocs.has(doc)) return;
+  helpHoverGuardDocs.add(doc);
+  doc.addEventListener(
+    "pointermove",
+    (event: PointerEvent) => {
+      if (
+        lastHelpPointer
+        && Math.abs(event.clientX - lastHelpPointer.x) < 2
+        && Math.abs(event.clientY - lastHelpPointer.y) < 2
+      ) {
+        return;
+      }
+      lastHelpPointer = { x: event.clientX, y: event.clientY };
+      suppressHelpHover = false;
+    },
+    { passive: true },
+  );
+}
+
+/**
+ * Esc 닫힘이나 섹션 재렌더 직후 포인터가 가만히 있는 상태에서 같은 자리의 「?」가
+ * mouseenter로 즉시 다시 뜨지 않도록 실제 pointermove(>=2px) 전까지 호버 미리보기를 막는다.
+ */
+export function suppressSettingsHelpHover(): void {
+  suppressHelpHover = true;
+}
+
 export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProps): React.ReactElement {
   const autoId = React.useId();
   const bubbleId = id ?? autoId;
@@ -194,6 +226,8 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
     }
   };
   const close = React.useCallback(() => {
+    clearCloseTimer();
+    suppressHelpHover = true;
     setOpen(false);
     setPinned(false);
   }, []);
@@ -226,7 +260,10 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
     }
   }, [open]);
 
-  React.useEffect(() => clearCloseTimer, []);
+  React.useEffect(() => {
+    ensureHelpPointerGuard(wrapRef.current?.ownerDocument ?? (typeof document !== "undefined" ? document : null));
+    return clearCloseTimer;
+  }, []);
 
   // 모바일에서는 「?」 칩이 없다 — 설명이 행 아래 한 줄로 서고, 언제나 보인다.
   if (mobileHost) return <MobileClamp className="settings-help-line" id={bubbleId}>{children}</MobileClamp>;
@@ -236,6 +273,7 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
       ref={wrapRef}
       className="settings-help-tip"
       onMouseEnter={() => {
+        if (suppressHelpHover) return;
         clearCloseTimer();
         setOpen(true);
       }}
@@ -261,6 +299,7 @@ export function SettingsHelpTip({ ariaLabel, id, children }: SettingsHelpTipProp
             return;
           }
           clearCloseTimer();
+          suppressHelpHover = false;
           setOpen(true);
           setPinned(true);
         }}
@@ -356,16 +395,18 @@ export interface SettingsItemProps {
   readonly badge?: React.ReactNode;
   /** 모바일에서 행 전체를 흐리게 하고 누름을 막는다. 컨트롤의 `disabled`는 따로 준다. */
   readonly disabled?: boolean;
+  /** 모달 항목 검색 점프 앵커(`data-settings-item`). */
+  readonly itemId?: string;
   readonly children: React.ReactNode;
 }
 
-export function SettingsItem({ label, labelId, helpTip, hint, icon, badge, disabled, children }: SettingsItemProps): React.ReactElement {
+export function SettingsItem({ label, labelId, helpTip, hint, icon, badge, disabled, itemId, children }: SettingsItemProps): React.ReactElement {
   const mobileHost = useMobileSettingsHost();
   if (mobileHost) {
     return <SettingsRow label={label} hint={hint} helpTip={helpTip} icon={icon} badge={badge} disabled={disabled}>{children}</SettingsRow>;
   }
   return (
-    <div className="global-settings-row">
+    <div className="global-settings-row" data-settings-item={itemId}>
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">
           {labelId ? <span id={labelId}>{label}</span> : label}
@@ -449,14 +490,16 @@ export interface SettingsGroupProps {
   readonly title?: React.ReactNode;
   readonly titleHelp?: React.ReactNode;
   readonly note?: string;
+  /** 모달 항목 검색 점프 앵커(`data-settings-item`). */
+  readonly itemId?: string;
   readonly children: React.ReactNode;
 }
 
-export function SettingsGroup({ ariaLabel, title, titleHelp, note, children }: SettingsGroupProps): React.ReactElement {
+export function SettingsGroup({ ariaLabel, title, titleHelp, note, itemId, children }: SettingsGroupProps): React.ReactElement {
   const mobileHost = useMobileSettingsHost();
   if (mobileHost) {
     return (
-      <section className="fc-settings-card is-mobile" aria-label={ariaLabel}>
+      <section className="fc-settings-card is-mobile" aria-label={ariaLabel} data-settings-item={itemId}>
         {title ? <h3 className="fc-settings-card__title">{title}</h3> : null}
         <div className="fc-settings-card__body">{children}</div>
         {titleHelp || note ? <div className="fc-settings-card__desc">{titleHelp}{note}</div> : null}
@@ -464,7 +507,7 @@ export function SettingsGroup({ ariaLabel, title, titleHelp, note, children }: S
     );
   }
   return (
-    <section className="global-settings-card" aria-label={ariaLabel}>
+    <section className="global-settings-card" aria-label={ariaLabel} data-settings-item={itemId}>
       {title ? <h3 className="global-settings-card-title">{title}{titleHelp}</h3> : null}
       {children}
     </section>

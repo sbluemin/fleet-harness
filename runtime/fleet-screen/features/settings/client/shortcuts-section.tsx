@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import { getOwnerWindow, usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import type { CompanionPanelDescriptor } from "../../execution/shared/client-contract.js";
 
 import { SettingsHelp } from "../../../core/client/src/chrome/components/settings-help.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
+import { SettingsModalHeaderAction } from "./settings-door.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useFeatureRegistry } from "../../../core/client/src/integration/feature-registry-context.js";
 import {
@@ -195,22 +196,47 @@ export function ShortcutsCard({ state, saving }: {
     { group: "companion", title: t("settings.shortcuts.groupCompanion") },
   ];
   const disabled = saving || state === null;
+  const setModalHeaderAction = useContext(SettingsModalHeaderAction);
+  const resetAllLabel = t("settings.shortcuts.resetAll");
+  const handleResetAll = useCallback(() => {
+    void setGlobalSettingsField("shortcuts", {});
+    setNotes({});
+  }, []);
+
+  // 설정 모달 안에서는 모달 헤더가 이미 「단축키 ?」 제목을 보여주므로 본문 중복 제목을 걷고
+  // 「모두 기본값으로」 액션만 비스크롤 모달 헤더 우측 슬롯에 투영한다.
+  useLayoutEffect(() => {
+    if (!setModalHeaderAction) return;
+    setModalHeaderAction(
+      <button
+        type="button"
+        className="fc-settings-reset settings-modal-reset-all"
+        disabled={disabled || !anyCustom}
+        onClick={handleResetAll}
+      >
+        {resetAllLabel}
+      </button>,
+    );
+    return () => setModalHeaderAction(null);
+  }, [setModalHeaderAction, disabled, anyCustom, handleResetAll, resetAllLabel]);
 
   return (
-    <section ref={sectionRef} className="global-settings-card" aria-label={t("settings.shortcuts.title")}>
-      <h2 className="global-settings-card-title">
-        {t("settings.shortcuts.title")}
-        <SettingsHelp title={t("settings.shortcuts.title")}>{t("settings.shortcuts.help")}</SettingsHelp>
-        <span className="global-settings-card-title-spacer" />
-        <button
-          type="button"
-          className="fc-settings-reset"
-          disabled={disabled || !anyCustom}
-          onClick={() => { persist({}); setNotes({}); }}
-        >
-          {t("settings.shortcuts.resetAll")}
-        </button>
-      </h2>
+    <section ref={sectionRef} className="global-settings-card" data-settings-item="shortcuts-root" aria-label={t("settings.shortcuts.title")}>
+      {setModalHeaderAction ? null : (
+        <h2 className="global-settings-card-title">
+          {t("settings.shortcuts.title")}
+          <SettingsHelp title={t("settings.shortcuts.title")}>{t("settings.shortcuts.help")}</SettingsHelp>
+          <span className="global-settings-card-title-spacer" />
+          <button
+            type="button"
+            className="fc-settings-reset"
+            disabled={disabled || !anyCustom}
+            onClick={handleResetAll}
+          >
+            {resetAllLabel}
+          </button>
+        </h2>
+      )}
       <div className="global-settings-shortcut-groups">
         {groups.map(({ group, title }) => {
           const groupRows = rows.filter((row) => row.group === group);
@@ -223,7 +249,7 @@ export function ShortcutsCard({ state, saving }: {
                 const custom = isCustom(row);
                 const note = notes[row.commandId];
                 return (
-                  <div key={row.commandId} className="global-settings-row global-settings-shortcut-row">
+                  <div key={row.commandId} className="global-settings-row global-settings-shortcut-row" data-settings-item={`shortcut-${row.commandId}`}>
                     <div className="global-settings-row-text">
                       <p className="global-settings-resp-title">{row.title}</p>
                       {note ? (

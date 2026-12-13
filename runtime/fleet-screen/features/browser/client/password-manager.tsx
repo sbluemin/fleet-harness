@@ -98,8 +98,8 @@ export function PasswordManagerCard() {
 
   return (
     <>
-      <SettingsGroup title={t("terminal.browser.passwords.offer")} ariaLabel={t("terminal.browser.passwords.offer")}>
-        <SettingsItem label={t("terminal.browser.passwords.offer")} hint={t("terminal.browser.passwords.offerHint")}>
+      <SettingsGroup title={t("terminal.browser.passwords.password")} ariaLabel={t("terminal.browser.passwords.password")}>
+        <SettingsItem itemId="browser-password-offer" label={t("terminal.browser.passwords.offer")} hint={t("terminal.browser.passwords.offerHint")}>
           <SettingsToggle
             checked={vault?.offerToSave === true}
             disabled={vault === null || busy}
@@ -108,7 +108,7 @@ export function PasswordManagerCard() {
           />
         </SettingsItem>
       </SettingsGroup>
-      <SettingsGroup title={t("terminal.browser.passwords.title")} ariaLabel={t("terminal.browser.passwords.title")}>
+      <SettingsGroup itemId="browser-password-list" title={t("terminal.browser.passwords.title")} ariaLabel={t("terminal.browser.passwords.title")}>
         {alert ? <p role="alert">{alert}</p> : null}
         {vault && !vault.available ? <p role="status">{messageFor(t, new PasswordVaultError(vault.reason ?? "encryption_unavailable"))}</p> : null}
         <div className="settings-password-toolbar">
@@ -137,7 +137,7 @@ export function PasswordManagerCard() {
         </ul>
       </SettingsGroup>
       {vault && vault.neverSaveOrigins.length > 0 ? (
-        <SettingsGroup title={t("terminal.browser.passwords.neverTitle")} ariaLabel={t("terminal.browser.passwords.neverTitle")}>
+        <SettingsGroup itemId="browser-password-never" title={t("terminal.browser.passwords.neverTitle")} ariaLabel={t("terminal.browser.passwords.neverTitle")}>
           <ul className="settings-password-list">
             {vault.neverSaveOrigins.map((origin) => (
               <li key={origin} className="settings-password-never">

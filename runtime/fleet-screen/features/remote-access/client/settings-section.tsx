@@ -16,6 +16,7 @@ import { PairDeviceDialog } from "./pair-device-dialog.js";
 import { forgetRemoteHost, probeRemoteHost, refreshRemoteHosts, renameRemoteHost, useRemoteHosts, type RemoteHost, type RemoteHostReach } from "./remote-hosts.js";
 import { createRemoteAccessLink, fetchRemoteAccessStatus, revokeRemoteAccessDevice, revokeRemoteAccessLink, revokeRemoteAccessSession, rotateRemoteIdentity } from "../../settings/client/global-settings-api.js";
 import { setGlobalSettingsField, useGlobalSettingsStore } from "../../settings/client/global-settings-store.js";
+import { useSettingsRevealKey } from "../../settings/client/settings-search-index.js";
 import { pushMobileSheet } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 
 type T = Translate<CoreMessageKey>;
@@ -79,6 +80,9 @@ function DesktopRemoteAccess({ remote, saving }: { readonly remote: RemoteAccess
   const hosts = useRemoteHosts();
   const { status, refresh } = useRemoteAccessStatus(remote);
   const [subTab, setSubTab] = useState<RemoteSubTab>("share");
+  useSettingsRevealKey("remote-share", () => setSubTab("share"));
+  useSettingsRevealKey("remote-advanced", () => setSubTab("share"));
+  useSettingsRevealKey("remote-connect", () => setSubTab("connect"));
   const [link, setLink] = useState<RemoteAccessLink | null>(null);
   const [monitoringOnly, setMonitoringOnly] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -320,7 +324,7 @@ function RemoteHostsCard({ hosts }: { readonly hosts: readonly RemoteHost[] }) {
   const showAddButton = !useSlotServers || manage !== null;
 
   return (
-    <div className="remote-group" data-remote-card="hosts">
+    <div className="remote-group" data-remote-card="hosts" data-settings-item="connectivity-remote-connect">
       <div className="remote-card-head">
         <p className="remote-card-title">
           {t("settings.remote.hosts.title")}
@@ -599,6 +603,7 @@ function RemoteShareFlow({
   useEffect(() => {
     if (status?.listener.lastError === "remote_port_unavailable") setAdvancedOpen(true);
   }, [status?.listener.lastError]);
+  useSettingsRevealKey("remote-advanced", () => setAdvancedOpen(true));
 
   const presentation = buildRemoteEndpointPresentation(draft);
   const dirty = !remoteAccessStateEquals(draft, remote);
@@ -684,7 +689,7 @@ function RemoteShareFlow({
   const showDashboard = listening && !editingRoute;
 
   return (
-    <div className="remote-share-flow">
+    <div className="remote-share-flow" data-settings-item="connectivity-remote-share">
       {showDashboard ? (
         <>
           <div className="remote-group" data-remote-card="listener">
@@ -1095,7 +1100,7 @@ function RemoteShareFlow({
       )}
 
       {/* 고급 네트워크 · 포트 · 인증서 신원 (기본 접힘 — 필요할 때만 펼친다) */}
-      <div className="remote-advanced" data-remote-card="identity">
+      <div className="remote-advanced" data-remote-card="identity" data-settings-item="connectivity-remote-advanced">
         <button
           type="button"
           className="remote-advanced-toggle"

@@ -138,7 +138,7 @@ export function AiGatewayCompactCard(): React.ReactElement {
   const t = getModelsT(locale);
   return (
     <SettingsGroup ariaLabel={t("models.title")}>
-      <div className="ai-gateway-pool-row ai-gateway-moved-row">
+      <div className="ai-gateway-pool-row ai-gateway-moved-row" data-settings-item="gateway-models">
         <span className="ai-gateway-moved-glyph" aria-hidden="true"><ModelsGlyph /></span>
         <div className="ai-gateway-pool-text">
           <p className="ai-gateway-pool-title">{t("models.movedNotice")}</p>

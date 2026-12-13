@@ -1,4 +1,4 @@
-import { createContext, useSyncExternalStore, type RefObject } from "react";
+import { createContext, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { getConsoleRouteBase, navigateConsoleRoute } from "../../../core/client/src/integration/console-location.js";
 import { setMobileDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
@@ -15,6 +15,9 @@ import { getViewModeSnapshot } from "../../../core/client/src/integration/view-m
 
 /** The mounted section may consume Escape without taking ownership of the modal focus or scrim. */
 export const SettingsSectionEscape = createContext<RefObject<(() => boolean) | null> | null>(null);
+
+/** The mounted section may project an inline action (e.g. Reset all) into the modal's non-scrolling header. */
+export const SettingsModalHeaderAction = createContext<((action: ReactNode) => void) | null>(null);
 
 interface SettingsModalState {
   readonly open: boolean;
