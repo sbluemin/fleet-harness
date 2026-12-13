@@ -1960,4 +1960,208 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       await service.dispose();
     }
   });
+
+  it("A1: protects another participant's tab from writes/close/space-wide resize and exposes ownership/viewportOverride metadata in tabs_context", async () => {
+    const desktop = createV3StubDesktop((method) => {
+      if (method === "Runtime.evaluate") return { result: { value: 2 } };
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+      actorLabel: (pid) => ({ "part-a": "Alpha", "part-b": "Beta" }[pid] ?? ""),
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (id: string) => specs.find((s) => s.id === id)!;
+    const callerA = { participantId: "part-a", spaceId: "commodore:c1", ownerId: "obj-a" };
+    const callerB = { participantId: "part-b", spaceId: "commodore:c1", ownerId: "obj-b" };
+    const ctxA = { sessionLabel: OBJECTIVE, ...callerA, signal: new AbortController().signal } as never;
+    const ctxB = { sessionLabel: OBJECTIVE, ...callerB, signal: new AbortController().signal } as never;
+    try {
+      const tabA = await service.createTab(OBJECTIVE, null, "agent", { caller: callerA });
+      const tabB = await service.createTab(OBJECTIVE, null, "agent", { caller: callerB });
+      const userTab = await service.createTab(OBJECTIVE, null, "user", { spaceId: "commodore:c1" });
+      const foreignTab = await service.createTab(OBJECTIVE, null, "user", { spaceId: "commodore:other" });
+
+      // 1) Other participant writes and tabs_close without force are refused with tab_owned_by_other
+      for (const [name, args] of [
+        ["act", { action: "click", target: { selector: "#btn" }, tabId: tabA.id }],
+        ["form_input", { ref: "ref_o1_1", value: "hi", tabId: tabA.id }],
+        ["computer", { action: "left_click", coordinate: [10, 10], tabId: tabA.id }],
+        ["javascript_tool", { code: "1+1", tabId: tabA.id }],
+        ["navigate", { url: "https://example.com/", tabId: tabA.id }],
+        ["tabs_close", { tabId: tabA.id }],
+      ] as const) {
+        const res = await tool(name).execute(args, ctxB) as { isError: boolean; content: { type: string; text?: string }[] };
+        expect(res.isError, `${name} should be refused`).toBe(true);
+        const body = parseJson(res);
+        expect(body.error).toBe("tab_owned_by_other");
+        expect(body.tabId).toBe(tabA.id);
+        expect(body.spaceId).toBe("commodore:c1");
+        expect(body.owner).toBe("Alpha");
+      }
+
+      // 2) Foreign space still returns browser_space_foreign; reading other participant's tab and writing unoccupied user tab remain allowed
+      const foreignClose = await tool("tabs_close").execute({ tabId: foreignTab.id }, ctxB) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(foreignClose.isError).toBe(true);
+      expect(parseJson(foreignClose).error).toBe("browser_space_foreign");
+
+      const readOther = await tool("read_console_messages").execute({ tabId: tabA.id }, ctxB) as { isError: boolean };
+      expect(readOther.isError).toBe(false);
+
+      const writeUserTab = await tool("javascript_tool").execute({ code: "1+1", tabId: userTab.id }, ctxB) as { isError: boolean };
+      expect(writeUserTab.isError).toBe(false);
+
+      // 3) Space-wide resize_window without force is refused when another participant owns a tab; tab-scoped colorScheme-only resize and force:true succeed
+      const blockedSpaceResize = await tool("resize_window").execute({ preset: "mobile" }, ctxB) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(blockedSpaceResize.isError).toBe(true);
+      expect(parseJson(blockedSpaceResize).error).toBe("tab_owned_by_other");
+
+      const colorOnlyResize = await tool("resize_window").execute({ tabId: tabB.id, colorScheme: "dark" }, ctxB) as { isError: boolean };
+      expect(colorOnlyResize.isError).toBe(false);
+
+      const forcedSpaceResize = await tool("resize_window").execute({ preset: "tablet", force: true }, ctxB) as { isError: boolean };
+      expect(forcedSpaceResize.isError).toBe(false);
+
+      // 4) tabs_context exposes owner, ownedByYou, activeActor, busy, and colorScheme-only viewportOverride
+      const tokenB = service.beginActiveAction(OBJECTIVE, callerB, "act", tabB.id, "click submit");
+      try {
+        const ctxRes = await tool("tabs_context").execute({}, ctxA) as { isError: boolean; content: { type: string; text?: string }[] };
+        expect(ctxRes.isError).toBe(false);
+        const tabs = parseJson(ctxRes).tabs as Record<string, unknown>[];
+        const rowA = tabs.find((t) => t.tabId === tabA.id)!;
+        const rowB = tabs.find((t) => t.tabId === tabB.id)!;
+        const rowUser = tabs.find((t) => t.tabId === userTab.id)!;
+        expect(rowA).toMatchObject({ owner: "Alpha", ownedByYou: true });
+        expect(rowA.busy).toBeUndefined();
+        expect(rowB).toMatchObject({
+          owner: "Beta",
+          activeActor: "Beta",
+          busy: true,
+          viewportOverride: expect.objectContaining({ colorScheme: "dark" }),
+        });
+        expect(rowB.ownedByYou).toBeUndefined();
+        expect(rowUser.owner).toBe("user");
+      } finally {
+        service.endActiveAction(OBJECTIVE, callerB, tokenB);
+      }
+
+      // 5) tabs_close with force:true closes another participant's tab
+      const forcedClose = await tool("tabs_close").execute({ tabId: tabA.id, force: true }, ctxB) as { isError: boolean };
+      expect(forcedClose.isError).toBe(false);
+      expect(service.state(OBJECTIVE).tabs.some((t) => t.id === tabA.id)).toBe(false);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("A2: invalidates prior refs after user control return without touching DOM and clears stale state on fresh observation", async () => {
+    let resolveNodeCalls = 0;
+    let callFunctionCalls = 0;
+    let mouseDispatchCalls = 0;
+    let detachOldNode = false;
+    const desktop = createV3StubDesktop((method, params) => {
+      if (method === "Accessibility.getFullAXTree") {
+        return {
+          nodes: [
+            { nodeId: "1", role: { value: "RootWebArea" }, name: { value: "Page" }, childIds: ["2"] },
+            { nodeId: "2", parentId: "1", role: { value: "button" }, name: { value: "Submit" }, backendDOMNodeId: 701 },
+          ],
+        };
+      }
+      if (method === "DOM.resolveNode") {
+        resolveNodeCalls += 1;
+        if (detachOldNode) throw new Error("Could not find node with given id");
+        return { object: { objectId: "obj-btn" } };
+      }
+      if (method === "Runtime.callFunctionOn") {
+        callFunctionCalls += 1;
+        const fn = String(params.functionDeclaration ?? "");
+        if (fn.includes("getBoundingClientRect") && fn.includes("editable")) {
+          return { result: { value: { tag: "button", type: null, editable: false, connected: true, visible: true, enabled: true, checked: null, value: null, text: "Submit", attributes: {} } } };
+        }
+        if (fn.includes("inView")) {
+          return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
+        }
+        return { result: { value: { ok: true, x: 50, y: 50, disabled: false, hit: { tag: "button", id: null, text: "Submit", disabled: false, selector: "button" } } } };
+      }
+      if (method === "Input.dispatchMouseEvent") {
+        mouseDispatchCalls += 1;
+        return {};
+      }
+      return undefined;
+    });
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "manager" }),
+      log: () => {},
+      desktop: desktop as unknown as DesktopEngine,
+      defaultProfile: { read: () => null, write: () => {} },
+    });
+    const specs = createBrowserToolSpecs({ service, screenshots: {} as never });
+    const tool = (id: string) => specs.find((s) => s.id === id)!;
+    const caller = { participantId: "p1", spaceId: "commodore:c1", ownerId: "obj-1" };
+    const ctx = { sessionLabel: OBJECTIVE, ...caller, signal: new AbortController().signal } as never;
+    try {
+      const tab = await service.createTab(OBJECTIVE, null, "agent", { caller, show: true });
+      const internalTab = (service as unknown as { objectiveRecords: Map<string, { tabs: Map<string, { url: string }> }> })
+        .objectiveRecords.get(OBJECTIVE)!.tabs.get(tab.id)!;
+      internalTab.url = "https://example.com/login";
+
+      // 1) Observe issues a valid ref
+      const obs1 = await tool("observe").execute({}, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(obs1.isError).toBe(false);
+      const refMatch = /\[(ref_o\d+_\d+)\]/.exec(String(parseJson(obs1).text ?? ""));
+      expect(refMatch).not.toBeNull();
+      const staleRef = refMatch![1]!;
+
+      // 2) User takes control, URL changes (and DOM would detach old node), then user returns control
+      service.setControl(OBJECTIVE, caller.spaceId, "take");
+      internalTab.url = "https://example.com/dashboard";
+      detachOldNode = true;
+      service.setControl(OBJECTIVE, caller.spaceId, "return");
+
+      // 3) All mutating ref paths fail with browser_ref_stale_after_user_control (never browser_ref_unknown) and never touch DOM
+      resolveNodeCalls = 0;
+      callFunctionCalls = 0;
+      mouseDispatchCalls = 0;
+      for (const [name, args] of [
+        ["act", { action: "click", target: { ref: staleRef } }],
+        ["act", { action: "click", target: { selector: "button", within: { ref: staleRef } } }],
+        ["form_input", { ref: staleRef, value: "abc" }],
+        ["computer", { action: "left_click", ref: staleRef }],
+      ] as const) {
+        const res = await tool(name).execute(args, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+        expect(res.isError, `${name} should block stale ref`).toBe(true);
+        const body = parseJson(res);
+        expect(body).toMatchObject({
+          error: "browser_ref_stale_after_user_control",
+          tabId: tab.id,
+          ref: staleRef,
+          currentTabId: tab.id,
+          displayedTabId: tab.id,
+          url: "https://example.com/dashboard",
+          urlChanged: true,
+          previousUrl: "https://example.com/login",
+        });
+      }
+      expect(resolveNodeCalls).toBe(0);
+      expect(callFunctionCalls).toBe(0);
+      expect(mouseDispatchCalls).toBe(0);
+
+      // 4) Fresh observation clears stale state and new ref succeeds
+      detachOldNode = false;
+      const obs2 = await tool("observe").execute({}, ctx) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(obs2.isError).toBe(false);
+      const freshRef = /\[(ref_o\d+_\d+)\]/.exec(String(parseJson(obs2).text ?? ""))![1]!;
+      expect(freshRef).not.toBe(staleRef);
+      const clickFresh = await tool("act").execute({ action: "click", target: { ref: freshRef } }, ctx) as { isError: boolean };
+      expect(clickFresh.isError).toBe(false);
+    } finally {
+      await service.dispose();
+    }
+  });
 });

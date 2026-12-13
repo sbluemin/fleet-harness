@@ -590,7 +590,10 @@ describe("session browser host contract", () => {
           }
           const otherCaller = { participantId: "other", spaceId: foreign.spaceId, ownerId: foreign.spaceId };
           const foreignViewport = service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).viewport;
-          expect((await client.callTool({ name: "resize_window", arguments: { width: 640, height: 480 } })).isError).not.toBe(true);
+          const blockedResize = await client.callTool({ name: "resize_window", arguments: { width: 640, height: 480 } });
+          expect(blockedResize.isError).toBe(true);
+          expect(JSON.stringify(blockedResize.content)).toContain("tab_owned_by_other");
+          expect((await client.callTool({ name: "resize_window", arguments: { width: 640, height: 480, force: true } })).isError).not.toBe(true);
           expect(service.agentTabs(BROWSER_GLOBAL_ID, otherCaller, false).viewport).toEqual(foreignViewport);
           expect(service.agentTabs(BROWSER_GLOBAL_ID, { participantId: "own", spaceId: scopeId, ownerId: scopeId }, false).viewport).toMatchObject({ width: 640, height: 480 });
           // 사람이 제어를 가져가면 조작 호출은 셸로 아무것도 보내지 않고 거절되고, 읽기는 된다.
