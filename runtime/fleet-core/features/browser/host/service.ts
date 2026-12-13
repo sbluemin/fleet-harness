@@ -298,6 +298,8 @@ interface Tab {
   readonly spaceId: string;
   /** 이 탭을 연 묶음(`BrowserCaller.ownerId`). 사람이 열었으면 null 이다. */
   readonly ownerId: string | null;
+  /** A1: 이 탭을 연 참가자 id. 사람이 열었으면 null 이다. */
+  readonly createdByParticipantId?: string | null;
   /** 페이지 팝업으로 열린 탭이면 `window.open` 을 부른 탭. 팝업이 닫히면 이 탭으로 돌아간다. */
   readonly openerTabId?: string;
   /**
@@ -342,6 +344,12 @@ interface Tab {
   refs: Map<string, number>;
   /** backendDOMNodeId → 소속 프레임 id(동일 출처 iframe 대상의 격리 문맥 생성에 쓴다). */
   refFrames: Map<number, string>;
+  /** A2: 사람 제어 반환 시 무효화된 이전 ref 집합 — 재관찰 전까지 쓰기/조작에 쓰면 browser_ref_stale_after_user_control 로 차단한다. */
+  staleAfterUserControlRefs: Set<string>;
+  /** A2: 마지막으로 관찰(observe/read_page/find)하여 ref를 발급했을 때의 탭 URL. */
+  lastObservedUrl?: string;
+  /** A2: 사람 제어 반환 시점 이전의 기준 URL(오류 detail의 previousUrl/urlChanged 계산용). */
+  staleAfterUserControlPreviousUrl?: string;
   /** 마지막으로 보낸 prefers-color-scheme(`""` 은 시스템). 아직 보내지 않았으면 없다. */
   emulatedScheme?: string;
   /** V1(3): Emulation.setDeviceMetricsOverride 에 현재 적용된 비례 축소 배율(`0.25..1`). CDP 포인터 좌표 보정에 쓴다. */
@@ -382,6 +390,12 @@ interface Space {
    * 사람이 로그인하는 중에 다음 턴이 말없이 페이지를 가져가면 안 되기 때문이다. 메모리 상태라 Console 이 다시 뜨면 `agent` 다.
    */
   control: DesktopBrowserControl;
+  /** C1: 잠금 범위. 비로그인 `handoff`는 `"tab"`, 명시적 수동 전체 제어·로그인/공유 세션 보호는 `"space"`. */
+  controlScope: "space" | "tab" | null;
+  /** C1: `controlScope === "tab"`일 때 잠긴 대상 탭 id. */
+  controlTabId: string | null;
+  /** C1: 현재 잠금을 건 주체(`"user"` 수동 제어 vs `"handoff"` 에이전트 인계). */
+  controlBy: "user" | "handoff" | null;
   /** 비동기 대상 확인 중 수동 인수와 반환이 모두 끝난 경우도 구분한다. */
   controlGeneration?: number;
   /** 에이전트가 `handoff` 로 사람에게 부탁한 일. 사람이 제어를 돌려주면 지운다. */
@@ -403,6 +417,8 @@ interface Space {
   handoffReschedulers: Set<() => void>;
   /** 제어가 돌아오기를 기다리는 `handoff` 호출들을 깨우는 함수. */
   controlWaiters: Set<() => void>;
+  /** B2: 수동 제어·잠금 전환 시 진행 중 `wait_for`를 즉시 깨우는 리스너 목록. */
+  controlLockListeners: Set<{ readonly tabId: string | null; readonly notify: (error: BrowserPolicyError) => void }>;
 }
 
 /** Console 전체의 브라우저 하나. 필드 이름은 옛 Objective 단위에서 왔다. */
@@ -680,6 +696,7 @@ const AGENT_SESSION_IDLE_MS = 5 * 60_000;
 export const BROWSER_HANDOFF_MAX_MS = 240_000;
 /** 사람이 제어 중일 때 조작 호출이 받는 말. 에이전트가 읽는 문구다 — '프롬프트 자문'을 거친 문구만 쓴다. */
 const USER_IN_CONTROL_MESSAGE = 'This action was not dispatched because the person controls this space. Call handoff with action "wait" instead of retrying it.';
+const USER_IN_CONTROL_TAB_MESSAGE = 'This action was not dispatched because the person controls this tab. Call handoff with action "wait" instead of retrying it.';
 /** 에이전트가 작업 탭을 모는 동안 사람 입력이 받는 말. */
 const AGENT_IN_CONTROL_MESSAGE = "This input was not dispatched because the agent is driving this tab. Take control of its space before sending input.";
 
@@ -906,9 +923,12 @@ export class BrowserService {
 
     this.assertCanRecord();
     if (command.action === "stop") {
-      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
       const entry = this.recordings.get(id);
-      if (!entry) throw new BrowserPolicyError("record_not_found", "Recording is not active.");
+      if (!entry) {
+        this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
+        throw new BrowserPolicyError("record_not_found", "Recording is not active.");
+      }
+      this.assertAgentControl(BROWSER_GLOBAL_ID, entry.spaceId, { tabId: entry.tabId });
       if (entry.participantId !== caller.participantId) {
         throw new BrowserPolicyError("browser_space_foreign", "You can only stop your own recording.");
       }
@@ -923,9 +943,10 @@ export class BrowserService {
       try {
         return await this.agentCall(BROWSER_GLOBAL_ID, signal, async (callSignal) => {
           const reply = await this.sendRecordCommand({ command });
-          if (this.recordings.get(id) !== entry || callSignal.aborted || op.spaces.get(entry.spaceId)?.control === "user") {
+          const blocked = this.isControlBlocked(op, entry.spaceId, { tabId: entry.tabId });
+          if (this.recordings.get(id) !== entry || callSignal.aborted || blocked) {
             this.recordings.delete(id);
-            throw new BrowserPolicyError(op.spaces.get(entry.spaceId)?.control === "user" ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
+            throw new BrowserPolicyError(blocked ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
           }
           if (!isDesktopRecordReply(reply) || reply.status !== "stopped") {
             throw new BrowserPolicyError("record_invalid_reply", "Desktop returned an invalid recording reply.");
@@ -943,12 +964,13 @@ export class BrowserService {
     if (this.recordings.has(id)) throw new BrowserPolicyError("record_busy", "Recording already exists.");
     const startCommand = command;
     return this.agentCall(BROWSER_GLOBAL_ID, signal, async (callSignal) => {
-      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
+      const targetTabId = typeof req.tabId === "string" && req.tabId ? req.tabId : this.currentTabOf(BROWSER_GLOBAL_ID, caller.participantId);
+      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId, { tabId: targetTabId });
       const tabId = this.agentTab(BROWSER_GLOBAL_ID, caller, req.tabId, "write");
       const op = this.objectiveRecord(BROWSER_GLOBAL_ID);
       const tab = op.tabs.get(tabId);
       if (!tab) throw new BrowserPolicyError("browser_tab_not_found", `Tab ${tabId} is not open. Check tabs_context.`, { tabId });
-      this.assertAgentControl(BROWSER_GLOBAL_ID, tab.spaceId);
+      this.assertAgentControl(BROWSER_GLOBAL_ID, tab.spaceId, { tabId: tab.id });
       const openDialog = this.tabDialog(BROWSER_GLOBAL_ID, tabId);
       if (openDialog) {
         throw new BrowserPolicyError("browser_dialog_open", this.pageDialogNotice(BROWSER_GLOBAL_ID, caller.spaceId, tabId, openDialog, false), { tabId, dialogId: openDialog.id });
@@ -965,10 +987,11 @@ export class BrowserService {
       this.recordings.set(id, entry);
       try {
         const reply = await this.sendRecordCommand({ viewId: tab.targetId, command: startCommand });
-        if (this.recordings.get(id) !== entry || callSignal.aborted || op.tabs.get(tab.id) !== tab || op.spaces.get(tab.spaceId)?.control === "user") {
+        const blocked = this.isControlBlocked(op, tab.spaceId, { tabId: tab.id });
+        if (this.recordings.get(id) !== entry || callSignal.aborted || op.tabs.get(tab.id) !== tab || blocked) {
           this.recordings.delete(id);
           this.dispatchRecordCancel(id);
-          throw new BrowserPolicyError(op.spaces.get(tab.spaceId)?.control === "user" ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
+          throw new BrowserPolicyError(blocked ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
         }
         if (!isDesktopRecordReply(reply) || reply.status !== "started") {
           this.recordings.delete(id);
@@ -1146,7 +1169,7 @@ export class BrowserService {
   private space(op: ObjectiveBrowser, spaceId: string): Space {
     let space = op.spaces.get(spaceId);
     if (!space) {
-      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", attention: null, pointer: null, activeAction: null, activeActionToken: 0, handoffReschedulers: new Set(), controlWaiters: new Set() };
+      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", controlScope: null, controlTabId: null, controlBy: null, attention: null, pointer: null, activeAction: null, activeActionToken: 0, handoffReschedulers: new Set(), controlWaiters: new Set(), controlLockListeners: new Set() };
       if (op.pane) space.viewport = { ...space.viewport, width: op.pane.width, height: op.pane.height };
       op.spaces.set(spaceId, space);
     }
@@ -1276,6 +1299,100 @@ export class BrowserService {
   }
 
   /**
+   * A1: 탭의 소유/점유 상태를 계산한다 — 활성 호출 중 참가자, 현재 작업 탭(`currentTabs`) 보유자, 생성 참가자를 종합한다.
+   */
+  private tabOccupancy(op: ObjectiveBrowser, tab: Tab): {
+    ownerParticipantId: string | null;
+    activeParticipantId: string | null;
+    busy: boolean;
+    busyParticipantIds: Set<string>;
+    currentHolderIds: string[];
+  } {
+    const space = op.spaces.get(tab.spaceId);
+    const activityOf = (pid: string) => space?.agentSession?.participants.get(pid);
+    const busyParticipantIds = new Set<string>();
+    if (tab.activeParticipantId && activityOf(tab.activeParticipantId)?.action !== "tabs_context") {
+      busyParticipantIds.add(tab.activeParticipantId);
+    }
+    if (space?.agentSession) {
+      for (const [pid, activity] of space.agentSession.participants) {
+        if (activity?.action !== null && activity?.action !== undefined && activity.action !== "tabs_context" && (activity.target ?? op.currentTabs.get(pid)) === tab.id) {
+          busyParticipantIds.add(pid);
+        }
+      }
+    }
+    const currentHolderIds: string[] = [];
+    for (const [pid, tid] of op.currentTabs) {
+      if (tid === tab.id) currentHolderIds.push(pid);
+    }
+    const activeParticipantId = (tab.activeParticipantId && activityOf(tab.activeParticipantId)?.action !== "tabs_context" ? tab.activeParticipantId : null) ?? [...busyParticipantIds][0] ?? null;
+    const ownerParticipantId = activeParticipantId ?? tab.createdByParticipantId ?? currentHolderIds[0] ?? null;
+    return {
+      ownerParticipantId,
+      activeParticipantId,
+      busy: busyParticipantIds.size > 0,
+      busyParticipantIds,
+      currentHolderIds,
+    };
+  }
+
+  private participantDisplayName(participantId: string): string {
+    return this.resolveActorLabel(participantId) || participantId;
+  }
+
+  /** A1: 호출자 이외의 참가자가 이 탭을 활성 점유·작업 탭 보유·생성 소유 중이면 그 소유자 정보를 돌려준다. */
+  private otherTabOwner(op: ObjectiveBrowser, tab: Tab, caller: BrowserCaller): {
+    participantId: string;
+    owner: string;
+    activeActor?: string;
+    busy: boolean;
+  } | null {
+    const occ = this.tabOccupancy(op, tab);
+    const activeOther = [...occ.busyParticipantIds].find((pid) => pid !== caller.participantId);
+    if (activeOther) {
+      const owner = this.participantDisplayName(activeOther);
+      return { participantId: activeOther, owner, activeActor: tab.activeActor || owner, busy: true };
+    }
+    // 원래 생성·소유 참가자는 다른 참가자의 유휴 tabs_select 때문에 자기 탭에서 잠기지 않는다.
+    if (tab.createdByParticipantId === caller.participantId) return null;
+    const holderOther = occ.currentHolderIds.find((pid) => pid !== caller.participantId);
+    if (holderOther) {
+      const owner = this.participantDisplayName(holderOther);
+      const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
+      return { participantId: holderOther, owner, ...(activeActor ? { activeActor } : {}), busy: occ.busy };
+    }
+    if (tab.createdByParticipantId && tab.createdByParticipantId !== caller.participantId) {
+      const owner = this.participantDisplayName(tab.createdByParticipantId);
+      const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
+      return { participantId: tab.createdByParticipantId, owner, ...(activeActor ? { activeActor } : {}), busy: occ.busy };
+    }
+    return null;
+  }
+
+  /** A1: 다른 참가자가 소유·점유 중인 탭에 대한 쓰기/닫기/리사이즈를 기본 거부한다. */
+  private assertNotOwnedByOther(op: ObjectiveBrowser, tab: Tab, caller: BrowserCaller, action: "write" | "close" | "resize", force = false): void {
+    if (force) return;
+    const other = this.otherTabOwner(op, tab, caller);
+    if (!other) return;
+    const verb = action === "close" ? "closed" : action === "resize" ? "resized" : "modified";
+    const guidance = action === "close" || action === "resize"
+      ? "Use your own tab or pass force: true to override."
+      : "Use your own tab (or open a new tab with navigate/tabs_create) instead of modifying another participant's tab.";
+    throw new BrowserPolicyError(
+      "tab_owned_by_other",
+      `Tab ${tab.id} is currently owned by ${other.owner}${other.busy ? " (active call in progress)" : ""} and cannot be ${verb} by you. ${guidance}`,
+      {
+        tabId: tab.id,
+        spaceId: tab.spaceId,
+        owner: other.owner,
+        ownerParticipantId: other.participantId,
+        ...(other.activeActor ? { activeActor: other.activeActor } : {}),
+        ...(other.busy ? { busy: true } : {}),
+      },
+    );
+  }
+
+  /**
    * 에이전트 호출의 대상 탭을 정한다. tabId 를 주면 그 탭(다른 스페이스면 읽기만), 없으면 그 참가자의 작업 탭이다.
    * 사람이 띄운 탭은 결코 기본 대상이 되지 않는다.
    */
@@ -1289,10 +1406,15 @@ export class BrowserService {
         const label = this.deps.spaceLabel?.(objectiveId, tab.spaceId) || tab.spaceId;
         throw new BrowserPolicyError("browser_space_read_only", `Tab ${tabId} is in the ${label} space and is read-only to you.`, { tabId, spaceId: tab.spaceId });
       }
+      if (access === "write") this.assertNotOwnedByOther(op, tab, caller, "write");
       return tab.id;
     }
     const current = this.currentTab(op, caller.participantId);
     if (!current) throw new BrowserPolicyError("browser_tab_not_found", "You have no current tab. Open one with navigate, or pass a tabId from tabs_context.", { tabId: null });
+    if (access === "write") {
+      const tab = op.tabs.get(current);
+      if (tab) this.assertNotOwnedByOther(op, tab, caller, "write");
+    }
     return current;
   }
 
@@ -1314,11 +1436,38 @@ export class BrowserService {
   }
 
   /** 그 호출자가 닫거나 작업 탭으로 삼을 수 있는 탭인지 확인한다 — 아니면 거절한다. */
-  assertOwnTab(objectiveId: string, caller: BrowserCaller, tabId: string): void {
+  assertOwnTab(objectiveId: string, caller: BrowserCaller, tabId: string, options?: { checkOwnership?: boolean; force?: boolean; action?: "write" | "close" | "resize" }): void {
     const op = this.objectiveRecord(objectiveId);
     const tab = op.tabs.get(tabId);
     if (!tab) throw new BrowserPolicyError("browser_tab_not_found", `Tab ${tabId} is not open. Check tabs_context.`, { tabId });
     if (!this.writable(tab, caller)) throw new BrowserPolicyError("browser_space_foreign", "Only tabs you can write to can be your current tab or be closed by you.", { tabId, spaceId: tab.spaceId });
+    if (options?.checkOwnership) this.assertNotOwnedByOther(op, tab, caller, options.action ?? "close", options.force === true);
+  }
+
+  /** A1: 스페이스 일괄 `resize_window`가 같은 스페이스의 다른 참가자 탭에 전파되지 않도록 가드한다. */
+  assertSpaceResizeAllowed(objectiveId: string, caller: BrowserCaller, options?: { force?: boolean }): void {
+    if (options?.force === true) return;
+    const op = this.objectiveRecord(objectiveId);
+    const blocked: { tab: Tab; other: NonNullable<ReturnType<BrowserService["otherTabOwner"]>> }[] = [];
+    for (const tab of this.spaceTabs(op, caller.spaceId)) {
+      const other = this.otherTabOwner(op, tab, caller);
+      if (other) blocked.push({ tab, other });
+    }
+    if (blocked.length === 0) return;
+    const first = blocked[0]!;
+    throw new BrowserPolicyError(
+      "tab_owned_by_other",
+      `Cannot resize the entire space because tab ${first.tab.id} is owned by ${first.other.owner}. Pass an explicit tabId to resize only your tab, or pass force: true to resize the whole space.`,
+      {
+        tabId: first.tab.id,
+        spaceId: caller.spaceId,
+        owner: first.other.owner,
+        ownerParticipantId: first.other.participantId,
+        ...(first.other.activeActor ? { activeActor: first.other.activeActor } : {}),
+        ...(first.other.busy ? { busy: true } : {}),
+        otherTabIds: blocked.map((entry) => entry.tab.id),
+      },
+    );
   }
 
   /** 그 참가자의 작업 탭(없으면 null). */
@@ -1328,15 +1477,16 @@ export class BrowserService {
   }
 
   /**
-   * 표시 탭과 작업 탭의 관계를 판정한다 — 둘 다 호출자와 같은 과제(ownerId)·스페이스일 때만
-   * `same` / `different` 를 돌려주고, 외부·타 과제·사람 탭·미확인은 `unknown` 으로 접는다.
+   * 표시 탭과 작업 탭의 관계를 판정한다 — 작업 탭은 호출자와 같은 과제(ownerId)·스페이스여야 하고,
+   * 표시 탭은 사령관 스페이스에서는 같은 스페이스 내 타 목표 탭도 `different`로 판정한다(디폴트 스페이스·타 스페이스는 `unknown`).
    */
   tabRelation(objectiveId: string, caller: BrowserCaller, tabId?: string | null): "same" | "different" | "unknown" {
     if (!caller.ownerId) return "unknown";
     const op = this.objectiveRecords.get(objectiveId);
     if (!op || !op.activeTabId) return "unknown";
     const active = op.tabs.get(op.activeTabId);
-    if (!active || active.spaceId !== caller.spaceId || active.ownerId !== caller.ownerId) return "unknown";
+    if (!active || active.spaceId !== caller.spaceId) return "unknown";
+    if (caller.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID && active.ownerId !== caller.ownerId) return "unknown";
     const workingId = typeof tabId === "string" && tabId.length > 0 ? tabId : op.currentTabs.get(caller.participantId) ?? null;
     if (!workingId) return "unknown";
     const working = op.tabs.get(workingId);
@@ -1363,11 +1513,67 @@ export class BrowserService {
    * 에이전트가 보는 탭 목록 — 자기 스페이스에서 쓸 수 있는 탭, 또는 `all` 이면 모든 스페이스. 디폴트 스페이스의 호출자에게
    * `tabs` 는 자기 묶음이 연 탭뿐이고, 같은 스페이스의 나머지(사람·다른 세션의 탭)는 `all` 목록에 읽기 전용으로 보인다.
    */
-  agentTabs(objectiveId: string, caller: BrowserCaller, all: boolean): { space: { id: string; label: string }; currentTabId: string | null; tabs: { tabId: string; url: string; title: string; current?: true; displayed?: true; dialog?: BrowserPageDialog }[]; viewport: { width: number; height: number; preset: ViewportPreset }; spaces?: { id: string; label: string; yours: boolean; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true }[] }[] } {
+  agentTabs(objectiveId: string, caller: BrowserCaller, all: boolean): {
+    space: { id: string; label: string };
+    currentTabId: string | null;
+    tabs: {
+      tabId: string;
+      url: string;
+      title: string;
+      current?: true;
+      displayed?: true;
+      dialog?: BrowserPageDialog;
+      owner?: string;
+      ownedByYou?: true;
+      activeActor?: string;
+      busy?: true;
+      viewportOverride?: { width: number; height: number; preset: ViewportPreset; colorScheme?: "light" | "dark" | null };
+    }[];
+    viewport: { width: number; height: number; preset: ViewportPreset };
+    spaces?: { id: string; label: string; yours: boolean; tabs: { tabId: string; url: string; title: string; displayed?: true; readOnly?: true }[] }[];
+  } {
     const op = this.objectiveRecord(objectiveId);
     const current = this.currentTab(op, caller.participantId);
     const label = (spaceId: string) => this.deps.spaceLabel?.(objectiveId, spaceId) ?? "";
-    const row = (tab: Tab) => ({ tabId: tab.id, url: tab.url, title: tab.title, ...(tab.id === current ? { current: true as const } : {}), ...(tab.id === op.activeTabId ? { displayed: true as const } : {}), ...this.dialogOf(tab) });
+    const row = (tab: Tab) => {
+      const occ = this.tabOccupancy(op, tab);
+      const owner = occ.ownerParticipantId
+        ? this.participantDisplayName(occ.ownerParticipantId)
+        : tab.ownerId === null && (tab.createdByParticipantId === null || tab.createdByParticipantId === undefined)
+          ? "user"
+          : tab.ownerId
+            ? this.participantDisplayName(tab.ownerId)
+            : undefined;
+      const ownedByYou = tab.createdByParticipantId
+        ? tab.createdByParticipantId === caller.participantId
+        : (tab.id === current || tab.activeParticipantId === caller.participantId);
+      const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
+      const hasViewportOverride = tab.viewport !== undefined || tab.colorScheme !== undefined;
+      const viewportOverride = hasViewportOverride
+        ? (() => {
+            const effective = this.viewportFor(op, tab);
+            return {
+              width: effective.width,
+              height: effective.height,
+              preset: effective.preset,
+              ...(tab.colorScheme !== undefined ? { colorScheme: tab.colorScheme } : {}),
+            };
+          })()
+        : undefined;
+      return {
+        tabId: tab.id,
+        url: tab.url,
+        title: tab.title,
+        ...(tab.id === current ? { current: true as const } : {}),
+        ...(tab.id === op.activeTabId ? { displayed: true as const } : {}),
+        ...this.dialogOf(tab),
+        ...(owner ? { owner } : {}),
+        ...(ownedByYou ? { ownedByYou: true as const } : {}),
+        ...(activeActor ? { activeActor } : {}),
+        ...(occ.busy ? { busy: true as const } : {}),
+        ...(viewportOverride ? { viewportOverride } : {}),
+      };
+    };
     const own = this.space(op, caller.spaceId);
     const result = { space: { id: caller.spaceId, label: label(caller.spaceId) }, currentTabId: current, tabs: this.spaceTabs(op, caller.spaceId).filter((tab) => this.writable(tab, caller)).map(row), viewport: { width: own.viewport.width, height: own.viewport.height, preset: own.viewport.preset } };
     if (!all) return result;
@@ -1600,7 +1806,7 @@ export class BrowserService {
           activeOperators.push({ participantId, actor, tabId, active: isActive });
         }
       }
-      return { id, kind, label: this.deps.spaceLabel?.(objectiveId, id) ?? "", ...(avatar ? { avatar } : {}), driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null, ...(activeOperators.length > 0 ? { activeOperators } : {}) };
+      return { id, kind, label: this.deps.spaceLabel?.(objectiveId, id) ?? "", ...(avatar ? { avatar } : {}), driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", ...(space?.control === "user" && space.controlScope ? { controlScope: space.controlScope, controlTabId: space.controlTabId } : {}), attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null, ...(activeOperators.length > 0 ? { activeOperators } : {}) };
     });
     const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
     const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };
@@ -1951,8 +2157,20 @@ export class BrowserService {
       return space.control;
     }
     if (action === "take") {
-      if (space.control !== "user") { space.handoffResult = undefined; space.control = "user"; this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`); }
+      const wasUser = space.control === "user";
+      if (!wasUser) {
+        space.handoffResult = undefined;
+        space.control = "user";
+        this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`);
+      } else if (space.controlScope === "tab") {
+        this.deps.log(`control escalated to full space by the person in ${op.objectiveId} space ${spaceId}`);
+      }
+      // 명시적 수동 제어는 항상 스페이스 전체 보호로 우선 적용한다.
+      space.controlScope = "space";
+      space.controlTabId = null;
+      space.controlBy = "user";
       this.cancelRecordings((entry) => entry.spaceId === spaceId);
+      this.notifyControlLocked(op, space);
       // 사람이 제어를 가져오면 시청 측 맞춤은 그 자리에서 끝난다 — 실행 측은 자기 크기로 돌아간다.
       this.clearRemoteFit(op, space, { reapply: true });
       this.emitState(op);
@@ -2018,7 +2236,11 @@ export class BrowserService {
   }
 
   private releaseControl(space: Space, returned = false): void {
+    const prevControlTabId = space.controlScope === "tab" ? space.controlTabId : null;
     space.control = "agent";
+    space.controlScope = null;
+    space.controlTabId = null;
+    space.controlBy = null;
     space.controlGeneration = (space.controlGeneration ?? 0) + 1;
     const request = space.handoffResult;
     if (request && request.target !== undefined) {
@@ -2027,14 +2249,115 @@ export class BrowserService {
       else request.target?.release();
       delete request.target;
     }
+    if (returned) for (const op of this.objectiveRecords.values()) if (op.spaces.get(space.id) === space) { this.invalidateRefsAfterUserControl(op, space.id, prevControlTabId); break; }
     space.attention = null;
     for (const wake of [...space.controlWaiters]) wake();
   }
 
+  /**
+   * A2: 사람 제어 반환 시 이전 ref를 무효화해 재관찰 전 쓰기/조작을 차단한다.
+   * `targetTabId`가 있으면 해당 탭(및 같은 스페이스의 표시 탭), 없으면 스페이스의 모든 탭을 무효화한다.
+   */
+  private invalidateRefsAfterUserControl(op: ObjectiveBrowser, spaceId: string, targetTabId?: string | null): void {
+    const targets = new Set<Tab>();
+    if (targetTabId) {
+      const target = op.tabs.get(targetTabId);
+      if (target && target.spaceId === spaceId) targets.add(target);
+      const displayed = op.activeTabId ? op.tabs.get(op.activeTabId) : undefined;
+      if (displayed && displayed.spaceId === spaceId) targets.add(displayed);
+    } else {
+      for (const tab of op.tabs.values()) {
+        if (tab.spaceId === spaceId) targets.add(tab);
+      }
+    }
+    for (const tab of targets) {
+      if (tab.refs.size > 0) {
+        if (!tab.staleAfterUserControlPreviousUrl) {
+          tab.staleAfterUserControlPreviousUrl = tab.lastObservedUrl ?? tab.url;
+        }
+        for (const key of tab.refs.keys()) tab.staleAfterUserControlRefs.add(key);
+        tab.refs.clear();
+      }
+    }
+  }
+
+  /** A2: 사람 제어 중 항해로 ref가 비워질 때도 이전 ref를 stale 집합으로 보존해 제어 반환 후 오류 코드를 유지한다. */
+  private clearTabRefsOnNavigation(op: ObjectiveBrowser | undefined, tab: Tab, previousUrl: string): void {
+    const userControlled = op ? this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) : false;
+    if (userControlled && tab.refs.size > 0) {
+      if (!tab.staleAfterUserControlPreviousUrl) {
+        tab.staleAfterUserControlPreviousUrl = tab.lastObservedUrl ?? previousUrl;
+      }
+      for (const key of tab.refs.keys()) tab.staleAfterUserControlRefs.add(key);
+    }
+    tab.refs.clear();
+  }
+
+  private isControlBlocked(
+    op: ObjectiveBrowser,
+    spaceId: string,
+    options?: { readonly tabId?: string | null; readonly spaceWide?: boolean; readonly newTab?: boolean },
+  ): boolean {
+    const space = op.spaces.get(spaceId);
+    if (!space || space.control !== "user") return false;
+    if (space.controlScope !== "tab" || !space.controlTabId) return true;
+    if (options?.spaceWide === true) return true;
+    if (options?.newTab === true) return false;
+    const tabId = options?.tabId ?? null;
+    return tabId === null || tabId === space.controlTabId;
+  }
+
+  private userInControlError(space: Space): BrowserPolicyError {
+    const scope: "space" | "tab" = space.controlScope === "tab" && space.controlTabId ? "tab" : "space";
+    const controlledBy = space.controlBy === "handoff"
+      ? (space.attention?.actor || "handoff")
+      : "user";
+    const reason = space.attention?.reason ?? "The person took manual control of this space.";
+    const targetTabId = scope === "tab" ? space.controlTabId : (space.attention?.tabId ?? null);
+    return new BrowserPolicyError(
+      "browser_user_in_control",
+      scope === "tab" ? USER_IN_CONTROL_TAB_MESSAGE : USER_IN_CONTROL_MESSAGE,
+      { spaceId: space.id, scope, controlledBy, reason, targetTabId },
+    );
+  }
+
+  private notifyControlLocked(op: ObjectiveBrowser, space: Space): void {
+    for (const entry of [...space.controlLockListeners]) {
+      if (this.isControlBlocked(op, space.id, { tabId: entry.tabId })) {
+        entry.notify(this.userInControlError(space));
+      }
+    }
+  }
+
+  /** B2: 수동 제어·잠금 전환 시 진행 중 `wait_for`를 타임아웃 전에 즉시 깨운다. */
+  onControlLocked(
+    objectiveId: string,
+    tabId: string | null | undefined,
+    notify: (error: BrowserPolicyError) => void,
+  ): () => void {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return () => {};
+    const resolvedTabId = typeof tabId === "string" && tabId ? tabId : null;
+    const spaceId = resolvedTabId ? op.tabs.get(resolvedTabId)?.spaceId ?? null : null;
+    if (!spaceId) return () => {};
+    const space = this.space(op, spaceId);
+    const entry = { tabId: resolvedTabId, notify };
+    space.controlLockListeners.add(entry);
+    return () => { space.controlLockListeners.delete(entry); };
+  }
+
   /** 사람이 제어 중이면 조작 호출을 거절한다 — 페이지와 탭에는 아무것도 가지 않는다. 읽기는 이 문을 지나지 않는다. */
-  assertAgentControl(objectiveId: string, spaceId: string): void {
-    const space = this.objectiveRecords.get(objectiveId)?.spaces.get(spaceId);
-    if (space?.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId });
+  assertAgentControl(
+    objectiveId: string,
+    spaceId: string,
+    options?: { readonly tabId?: string | null; readonly spaceWide?: boolean; readonly newTab?: boolean },
+  ): void {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return;
+    if (this.isControlBlocked(op, spaceId, options)) {
+      const space = op.spaces.get(spaceId)!;
+      throw this.userInControlError(space);
+    }
   }
 
   /**
@@ -2049,15 +2372,16 @@ export class BrowserService {
     if (input.action === "request") {
       const reason = typeof input.reason === "string" ? input.reason.trim() : "";
       if (!reason) throw new BrowserPolicyError("browser_handoff_reason_required", "request needs a reason: one sentence saying what the person should do.");
-      if (space.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId: space.id });
+      if (space.control === "user") throw this.userInControlError(space);
       const workTabId = op.currentTabs.get(caller.participantId);
       const currentTabId = workTabId ?? op.activeTabId;
       let currentTab = currentTabId ? op.tabs.get(currentTabId) : undefined;
       let target: HandoffTarget | null | undefined;
       const ref = input.ref;
+      const isLogin = isLoginHandoffAttention({ reason, kind: input.kind });
       if (ref) {
         target = null;
-        if (!isLoginHandoffAttention({ reason, kind: input.kind })) {
+        if (!isLogin) {
           const tab = currentTab;
           const node = tab?.refs.get(ref);
           const nodeFrameId = node !== undefined ? (tab?.refFrames.get(node) ?? tab?.frameId ?? null) : null;
@@ -2069,7 +2393,7 @@ export class BrowserService {
             if (!current()) {
               target?.release();
               target = null;
-              this.assertAgentControl(objectiveId, space.id);
+              this.assertAgentControl(objectiveId, space.id, { spaceWide: true });
               if (signal.aborted || op.spaces.get(space.id) !== space || space.controlGeneration !== generation) throw new Error("browser_call_interrupted");
               currentTab = undefined;
             }
@@ -2077,8 +2401,13 @@ export class BrowserService {
         }
       }
       const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, space.id) || "";
+      // C1: 로그인·공유 세션 보호는 스페이스 전체를 잠그고, 일반 요청은 요청 탭만 잠가 무관한 탭 작업을 유지한다.
+      const lockTabId = !isLogin && currentTab?.spaceId === caller.spaceId ? currentTab.id : null;
       space.control = "user";
-      this.cancelRecordings((entry) => entry.spaceId === space.id);
+      space.controlScope = lockTabId ? "tab" : "space";
+      space.controlTabId = lockTabId;
+      space.controlBy = "handoff";
+      this.cancelRecordings((entry) => entry.spaceId === space.id && (lockTabId === null || entry.tabId === lockTabId));
       space.handoffResult = { requester: caller.participantId, outcome: null, target };
       space.attention = {
         reason: target?.label && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
@@ -2088,7 +2417,8 @@ export class BrowserService {
         ...(currentTab?.spaceId === caller.spaceId ? { tabId: currentTab.id, tabTitle: currentTab.title } : {}),
         ...(actor ? { actor } : {}),
       };
-      this.deps.log(`control handed to the person in ${op.objectiveId} space ${space.id}`);
+      this.notifyControlLocked(op, space);
+      this.deps.log(`control handed to the person in ${op.objectiveId} space ${space.id} (${space.controlScope}${lockTabId ? `:${lockTabId}` : ""})`);
       this.emitState(op);
     } else if (space.control === "user" && space.attention) {
       space.attention = { ...space.attention, expiresAt: Math.max(space.attention.expiresAt ?? 0, started + limit) };
@@ -2167,14 +2497,15 @@ export class BrowserService {
 
   /** 에이전트 입력의 마지막 문 — 도구가 시작된 뒤 사람이 제어를 가져가도 남은 입력이 페이지로 가지 않는다. */
   private guardInput(op: ObjectiveBrowser, tab: Tab): void {
-    if (op.spaces.get(tab.spaceId)?.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId: tab.spaceId });
+    if (this.isControlBlocked(op, tab.spaceId, { tabId: tab.id })) {
+      throw this.userInControlError(op.spaces.get(tab.spaceId)!);
+    }
   }
 
   /** 사람 입력의 문 — 에이전트가 지금 그 스페이스를 사용 중이고 그 탭이 에이전트의 작업 탭일 때만 막는다(로컬 가드와 동일). */
   private assertHumanMayOperate(op: ObjectiveBrowser, tab: Tab): void {
     const space = op.spaces.get(tab.spaceId);
-    const control = space?.control ?? "agent";
-    if (control === "agent" && space?.agentSession != null && [...op.currentTabs.values()].includes(tab.id)) {
+    if (!this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) && space?.agentSession != null && [...op.currentTabs.values()].includes(tab.id)) {
       throw new BrowserPolicyError("browser_agent_in_control", AGENT_IN_CONTROL_MESSAGE, { spaceId: tab.spaceId, tabId: tab.id });
     }
   }
@@ -2402,7 +2733,7 @@ export class BrowserService {
   pageDialogNotice(objectiveId: string, callerSpaceId: string, tabId: string | null, dialog: BrowserPageDialog, dispatched: boolean): string {
     const op = this.objectiveRecord(objectiveId);
     const spaceId = tabId ? op.tabs.get(tabId)?.spaceId ?? null : null;
-    const personHolds = spaceId !== null && spaceId === callerSpaceId && op.spaces.get(spaceId)?.control === "user";
+    const personHolds = spaceId !== null && spaceId === callerSpaceId && this.isControlBlocked(op, spaceId, { tabId });
     const answerHint = dialog.type === "prompt"
       ? "Answer it with the computer action accept_dialog (pass prompt_text to submit text) or dismiss_dialog and this dialog_id on this tab, then read the page again."
       : "Answer it with the computer action accept_dialog or dismiss_dialog and this dialog_id on this tab, then read the page again.";
@@ -2470,7 +2801,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, createdByParticipantId: caller?.participantId ?? null, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -2551,7 +2882,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, createdByParticipantId: opener.createdByParticipantId ?? null, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), staleAfterUserControlRefs: new Set(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -2682,6 +3013,8 @@ export class BrowserService {
     tab.previousNavigationBodies.clear();
     tab.console.length = 0;
     tab.refs.clear();
+    tab.staleAfterUserControlRefs.clear();
+    tab.staleAfterUserControlPreviousUrl = undefined;
     const remainingSpaceTabs = this.spaceTabs(op, tab.spaceId);
     for (const [participant, id] of [...op.currentTabs]) {
       if (id !== tab.id) continue;
@@ -2701,6 +3034,10 @@ export class BrowserService {
     }
     const space = op.spaces.get(tab.spaceId);
     if (space?.pointer?.tabId === tab.id) space.pointer = null;
+    if (space?.control === "user" && space.controlScope === "tab" && space.controlTabId === tab.id) {
+      if (space.handoffResult) space.handoffResult.outcome = "unknown";
+      this.releaseControl(space, false);
+    }
     this.remotePointers.delete(tab.id);
     if (this.pendingFileChooser?.tabId === tab.id) this.pendingFileChooser = null;
     this.cleanupStagedWhere((entry) => entry.tabId === tab.id);
@@ -2805,6 +3142,7 @@ export class BrowserService {
   private async refreshTab(client: CdpClient, tab: Tab): Promise<void> {
     const owner = this.findTab(tab.sessionId)?.op;
     const scope = owner ? this.historyScope(owner) : null;
+    const previousUrl = tab.url;
     try {
       const history = await client.send<{ currentIndex: number; entries: { url: string; title: string }[] }>("Page.getNavigationHistory", {}, tab.sessionId);
       const entry = history.entries[history.currentIndex];
@@ -2825,7 +3163,7 @@ export class BrowserService {
         this.setTabFaviconData(owner, tab, null);
       }
     } catch { /* 탭이 닫히는 중 */ }
-    tab.refs.clear();
+    this.clearTabRefsOnNavigation(owner, tab, previousUrl);
   }
 
   /** 페이지가 돌려준 아이콘 값 — 상대 경로는 이미 절대 URL 로 풀렸다. 그릴 수 없는 값은 버린다. */
@@ -3098,6 +3436,7 @@ export class BrowserService {
             fileChooser: this.remotePrompts.fileChooser?.tabId === tab.id ? null : this.remotePrompts.fileChooser,
           };
         }
+        const previousUrl = tab.url;
         tab.frameId = typeof p.frame?.id === "string" ? p.frame.id : tab.frameId;
         tab.url = p.frame?.url ?? tab.url;
         tab.title = "";
@@ -3147,7 +3486,7 @@ export class BrowserService {
             prevBodyBytes += cached.bytes;
           }
         }
-        tab.refs.clear();
+        this.clearTabRefsOnNavigation(op, tab, previousUrl);
         tab.refFrames.clear();
         this.emitState(op);
         // 교차 출처 항해로 렌더러가 바뀌면 페이지의 innerWidth 는 그대로여도 컴포지터가 창 표면(1280×657)으로
@@ -4205,6 +4544,8 @@ export class BrowserService {
 
   private rememberRef(tab: Tab, ref: string, backendNodeId: number): void {
     // A2: 기존 관찰 세대의 ref를 보존하되 메모리 상한(2000)만 LRU로 유지한다.
+    tab.staleAfterUserControlRefs.delete(ref);
+    tab.lastObservedUrl = tab.url;
     if (tab.refs.has(ref)) tab.refs.delete(ref);
     tab.refs.set(ref, backendNodeId);
     while (tab.refs.size > 2000) {
@@ -4229,6 +4570,9 @@ export class BrowserService {
     const scope = options.within ? await this.targetRef(objectiveId, options.within, options.tabId) : null;
     const scopeBackend = scope ? tab.refs.get(scope) : null;
     const tree = await this.collectFullAXTree(client, tab);
+    tab.staleAfterUserControlRefs.clear();
+    tab.staleAfterUserControlPreviousUrl = undefined;
+    tab.lastObservedUrl = tab.url;
     const observationId = `o${++this.observationSerial}`;
     const byId = new Map(tree.nodes.map((node) => [node.nodeId, node]));
     const interactive = options.filter === "interactive";
@@ -4754,6 +5098,27 @@ export class BrowserService {
   }
 
   private async resolveRef(client: CdpClient, tab: Tab, ref: string): Promise<{ objectId: string; backendNodeId: number }> {
+    if (tab.staleAfterUserControlRefs.has(ref)) {
+      const op = this.findTab(tab.sessionId)?.op;
+      const previousUrl = tab.staleAfterUserControlPreviousUrl;
+      const url = tab.url;
+      const urlChanged = previousUrl !== undefined && previousUrl !== url;
+      const displayedTabId = op?.activeTabId ?? null;
+      const currentTabId = tab.id;
+      throw new BrowserPolicyError(
+        "browser_ref_stale_after_user_control",
+        `${ref} is stale because control was returned after user interaction${urlChanged ? ` (URL changed from ${previousUrl} to ${url})` : ""}. Re-observe the page with observe, read_page, or find before acting.`,
+        {
+          tabId: tab.id,
+          ref,
+          currentTabId,
+          displayedTabId,
+          url,
+          urlChanged,
+          ...(previousUrl ? { previousUrl } : {}),
+        },
+      );
+    }
     const backendNodeId = tab.refs.get(ref);
     if (backendNodeId === undefined) throw new BrowserPolicyError("browser_ref_unknown", `${ref} is not a current element reference. Call observe, read_page, or find again and use a fresh ref.`);
     try {

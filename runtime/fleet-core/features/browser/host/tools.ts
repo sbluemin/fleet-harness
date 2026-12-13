@@ -83,7 +83,8 @@ export const BROWSER_MCP_INSTRUCTIONS = [
   "Your current-tab selection is private; tabs are shared. For tab-targeted calls, omitted tabId uses your current-tab selection: the tab in your space that you last opened, navigated, or chose with tabs_select. Other agents and the person never change it. Closing the selected tab clears it.",
   "Calls do not switch the displayed tab; tabs_select(show:true) reveals a tab.",
   "tabs_context(all:true) lists the other spaces. Tabs in other spaces, and tabs in the default space that you did not open, are read-only and require explicit tabId; JavaScript is refused there.",
-  "The person can take control of your space. While they have control, calls that change browser state, and all JavaScript calls, are refused with browser_user_in_control.",
+  "Within a shared space, tabs owned or occupied by another participant are protected from writes, tabs_close, and space-wide resize_window (tab_owned_by_other). Use your own tab, pass explicit tabId for single-tab resize, or pass force:true on tabs_close/resize_window when overriding is intended.",
+  "The person can take control of your space (or hold the requested tab during a non-login handoff, while login handoffs and explicit manual control lock the whole space). While locked, calls that change the locked tab/space state, all JavaScript calls, and in-flight wait_for on manual takeover are refused with browser_user_in_control. When control returns to the agent, prior element refs are invalidated (browser_ref_stale_after_user_control); re-observe with observe, read_page, or find before acting.",
 ].join("\n\n");
 
 /** 열린 대화상자가 막는 호출인가 — 대화상자에 답하는 동작, 페이지에 닿지 않는 기다림, 이미 모아 둔 기록 읽기는 그대로 간다. */
@@ -140,7 +141,26 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           requestedTabId = typeof input.tabId === "string" && input.tabId ? input.tabId : null;
           const mode = typeof access === "function" ? access(input) : access;
           // 사람이 제어 중이면 조작 호출은 대상 탭을 정하기도 전에 멈춘다 — 페이지에도 탭에도 아무것도 가지 않는다.
-          if (mode === "write" || mode === "open" || mode === "change") service.assertAgentControl(objectiveId, caller.spaceId);
+          // C1: 비로그인 인계는 요청 탭만 잠그고, 수동 전체 제어·로그인 보호는 스페이스 전체를 잠근다.
+          if (mode === "write") {
+            const controlTabId = requestedTabId ?? service.currentTabOf?.(objectiveId, caller.participantId) ?? null;
+            service.assertAgentControl(objectiveId, caller.spaceId, { tabId: controlTabId });
+          } else if (mode === "open") {
+            const controlTabId = requestedTabId ?? service.currentTabOf?.(objectiveId, caller.participantId) ?? null;
+            service.assertAgentControl(objectiveId, caller.spaceId, controlTabId ? { tabId: controlTabId } : { newTab: true });
+          } else if (mode === "change") {
+            if (id === "tabs_create") {
+              service.assertAgentControl(objectiveId, caller.spaceId, { newTab: true });
+            } else if (id === "tabs_close") {
+              service.assertAgentControl(objectiveId, caller.spaceId, { tabId: requestedTabId });
+            } else if (id === "tabs_select") {
+              service.assertAgentControl(objectiveId, caller.spaceId, { tabId: requestedTabId, spaceWide: input.show === true });
+            } else if (id === "resize_window") {
+              service.assertAgentControl(objectiveId, caller.spaceId, requestedTabId ? { tabId: requestedTabId } : { spaceWide: true });
+            } else {
+              service.assertAgentControl(objectiveId, caller.spaceId, { tabId: requestedTabId, spaceWide: !requestedTabId });
+            }
+          }
           // 대상 탭은 여기서 한 번 정한다 — 이후 서비스 호출은 늘 명시 tabId 를 받으므로 사람이 띄운 탭으로 새지 않는다.
           if (mode === "read" || mode === "write") input.tabId = service.agentTab(objectiveId, caller, input.tabId, mode);
           else if (mode === "open") input.tabId = input.tabId || service.currentTabOf(objectiveId, caller.participantId) ? service.agentTab(objectiveId, caller, input.tabId, "write") : null;
@@ -166,6 +186,10 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
         if (error instanceof BrowserPolicyError && error.code === "browser_user_in_control") {
           const tabRelation = service.tabRelation(objectiveId, caller, target ?? requestedTabId);
           return text({ error: error.code, message: error.message, ...error.detail, tabRelation }, true);
+        }
+        if (error instanceof BrowserPolicyError && error.code === "browser_ref_stale_after_user_control") {
+          const currentTabId = typeof service.currentTabOf === "function" ? service.currentTabOf(objectiveId, caller.participantId) : (error.detail.currentTabId ?? null);
+          return text({ error: error.code, message: error.message, ...error.detail, currentTabId }, true);
         }
         return failure(error);
       }
@@ -468,21 +492,22 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
     type: "object", properties: { code: { type: "string", minLength: 1, maxLength: 20_000 }, tabId: TAB_ID }, required: ["code"], additionalProperties: false,
   }, "write", async (args, objectiveId) => { const result = await service.evaluate(objectiveId, String(args.code), args.tabId ?? null); return result.error ? text({ error: "javascript_failed", message: result.error }, true) : text(result.value === undefined ? "undefined" : result.value); });
 
-  const resizeWindow = spec("resize_window", "Set the viewport of your space's tabs, or only one tab when tabId is provided. Presets: mobile (375x812), tablet (768x1024), or desktop (clears emulation and follows the native pane size). Arbitrary width/height emulates that CSS size (not the previous preset). Optionally emulate prefers-color-scheme. The person sees the same size and a “set by agent” mark.", {
-    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number", description: "CSS px width to emulate. With desktop/responsive, this locks an emulated size instead of the native pane." }, height: { type: "number", description: "CSS px height to emulate." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, tabId: TAB_ID }, additionalProperties: false,
+  const resizeWindow = spec("resize_window", "Set the viewport of your space's tabs, or only one tab when tabId is provided. Presets: mobile (375x812), tablet (768x1024), or desktop (clears emulation and follows the native pane size). Arbitrary width/height emulates that CSS size (not the previous preset). Optionally emulate prefers-color-scheme. Space-wide resize is refused with tab_owned_by_other if other participants hold tabs in your space unless force:true is passed (prefer explicit tabId). The person sees the same size and a “set by agent” mark.", {
+    type: "object", properties: { preset: { type: "string", enum: ["mobile", "tablet", "desktop"] }, width: { type: "number", description: "CSS px width to emulate. With desktop/responsive, this locks an emulated size instead of the native pane." }, height: { type: "number", description: "CSS px height to emulate." }, colorScheme: { type: "string", enum: ["light", "dark", "system"] }, tabId: TAB_ID, force: { type: "boolean", description: "Allow space-wide resize (or resizing another participant's tab) when other participants hold tabs in your space. Default false." } }, additionalProperties: false,
   }, "change", async (args, objectiveId, _signal, caller) => {
     const preset = args.preset === "desktop" ? "responsive" : args.preset;
     const targetTabId = typeof args.tabId === "string" && args.tabId ? args.tabId : undefined;
-    if (targetTabId) service.assertOwnTab(objectiveId, caller, targetTabId);
+    if (targetTabId) service.assertOwnTab(objectiveId, caller, targetTabId, { checkOwnership: true, force: args.force === true, action: "resize" });
+    else service.assertSpaceResizeAllowed?.(objectiveId, caller, { force: args.force === true });
     const viewport = await service.setViewport(objectiveId, { preset, width: typeof args.width === "number" ? args.width : undefined, height: typeof args.height === "number" ? args.height : undefined, colorScheme: args.colorScheme === "system" ? null : args.colorScheme }, "agent", caller.spaceId, targetTabId ? { tabId: targetTabId } : undefined);
     return text({ viewport, ...(targetTabId ? { tabId: targetTabId, scope: "tab" } : { scope: "space" }) });
   });
 
-  const tabsContextTool = spec("tabs_context", "List your space's tabs with ids, URLs and titles, marking your current tab and the displayed tab, plus the viewport. all lists every space.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
+  const tabsContextTool = spec("tabs_context", "List your space's tabs with ids, URLs, titles, ownership/activity metadata (owner, ownedByYou, activeActor, busy), and per-tab viewportOverride, marking your current tab and the displayed tab, plus the space viewport. all lists every space.", { type: "object", properties: { all: { type: "boolean" } }, additionalProperties: false }, "none", async (args, objectiveId, _signal, caller) => text(tabsContext(objectiveId, caller, args.all === true)));
   const tabsCreate = spec("tabs_create", "Open a blank tab in your space as your current tab and return its tabId. Prefer navigate with a url when you know the destination.", { type: "object", properties: {}, additionalProperties: false }, "change", async (_args, objectiveId, _signal, caller) => { const tab = await service.createTab(objectiveId, null, "agent", { caller }); return text({ tabId: tab.id }); });
-  const tabsClose = spec("tabs_close", "Close one tab in your space.", { type: "object", properties: { tabId: { type: "string" } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
+  const tabsClose = spec("tabs_close", "Close one tab in your space. Refuses tabs owned or occupied by another participant (tab_owned_by_other) unless force:true is passed.", { type: "object", properties: { tabId: { type: "string" }, force: { type: "boolean", description: "Allow closing a tab owned or occupied by another participant in your space. Default false." } }, required: ["tabId"], additionalProperties: false }, "change", async (args, objectiveId, _signal, caller) => {
     const tabId = String(args.tabId);
-    service.assertOwnTab(objectiveId, caller, tabId);
+    service.assertOwnTab(objectiveId, caller, tabId, { checkOwnership: true, force: args.force === true, action: "close" });
     await service.closeTab(objectiveId, tabId);
     return text({ closed: tabId, ...tabsContext(objectiveId, caller) });
   });

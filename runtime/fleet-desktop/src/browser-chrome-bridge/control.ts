@@ -18,16 +18,26 @@ export function chromeControlFor(
   const space = chrome.spaces.find((candidate) => candidate.id === spaceId);
   // 제어권을 모르는 Console(이 필드가 없는 옛 투영)에서는 가드를 세우지 않는다 — 풀어 줄 길이 그쪽에 없어 잠그면 사람이 그 탭을 쓸 수 없게 된다.
   if (!space || space.control === undefined) return null;
-  if (space.control === "user") {
-    return {
-      holder: "user",
-      spaceId: space.id,
-      reason: space.attention?.reason ?? null,
-      ...(space.attention !== undefined ? { attention: space.attention } : {}),
-      pointer: null,
-    };
-  }
   const tabId = chrome.activeTabId;
+  if (space.control === "user") {
+    // C1: 비로그인 탭 단위 인계 중 다른 탭을 에이전트가 활성 조작 중이면 그 탭의 입력 가드를 유지한다.
+    const tabScopedOtherAgentTab =
+      space.controlScope === "tab"
+      && typeof space.controlTabId === "string"
+      && tabId !== null
+      && tabId !== space.controlTabId
+      && space.driving
+      && space.agentTabIds.includes(tabId);
+    if (!tabScopedOtherAgentTab) {
+      return {
+        holder: "user",
+        spaceId: space.id,
+        reason: space.attention?.reason ?? null,
+        ...(space.attention !== undefined ? { attention: space.attention } : {}),
+        pointer: null,
+      };
+    }
+  }
   if (!space.driving || tabId === null || !space.agentTabIds.includes(tabId)) return null;
   const z = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
   const pointer = space.pointer && space.pointer.tabId === tabId

@@ -602,4 +602,60 @@ describe("ChromeSnapshotPublisher", () => {
     expect(projected.chrome?.spaces[3]?.avatar).toBeUndefined();
     expect(JSON.stringify(projected)).not.toContain("strip-me");
   });
+
+  it("keeps agent input guard active on unrelated agent-driven tabs during tab-scoped handoff", () => {
+    const base = sampleChrome();
+    const spaceId = "commodore:cmd-tab-scope";
+    const tabScopeChrome: DesktopBrowserChrome = {
+      ...base,
+      activeTabId: "tab-b",
+      tabs: [
+        { ...base.tabs[0]!, id: "tab-a", spaceId },
+        { ...base.tabs[0]!, id: "tab-b", spaceId },
+        { ...base.tabs[0]!, id: "tab-idle", spaceId },
+      ],
+      spaces: [
+        {
+          id: spaceId,
+          kind: "commodore",
+          label: "Seed 1",
+          viewportPreset: "responsive",
+          driving: true,
+          agentTabIds: ["tab-a", "tab-b"],
+          control: "user",
+          controlScope: "tab",
+          controlTabId: "tab-a",
+          attention: { reason: "Pick option", tabId: "tab-a" },
+          pointer: null,
+        },
+      ],
+    };
+    const project = (chrome: DesktopBrowserChrome) => projectChromeSnapshot({
+      surface: { connectionId: "home", surfaceId: "s-tab-scope" },
+      lang: "en",
+      platform: "darwin",
+      mode: "pane",
+      chrome,
+      spaceId,
+      pinned: true,
+      orientation: "vertical",
+      autoExpand: false,
+      zoom: 1,
+      busy: false,
+      notice: null,
+      info: null,
+      suggest: null,
+      draft: null,
+    });
+
+    // Unrelated agent-driven tab stays guarded (holder: "agent") while requested tab and idle tab stay holder: "user".
+    expect(project(tabScopeChrome).control).toMatchObject({ holder: "agent", spaceId });
+    expect(project({ ...tabScopeChrome, activeTabId: "tab-a" }).control).toMatchObject({ holder: "user", spaceId, reason: "Pick option" });
+    expect(project({ ...tabScopeChrome, activeTabId: "tab-idle" }).control).toMatchObject({ holder: "user", spaceId, reason: "Pick option" });
+    // Space-wide control (manual takeover or login handoff) keeps holder: "user" on every tab.
+    expect(project({
+      ...tabScopeChrome,
+      spaces: [{ ...tabScopeChrome.spaces[0]!, controlScope: "space", controlTabId: null }],
+    }).control).toMatchObject({ holder: "user", spaceId });
+  });
 });
