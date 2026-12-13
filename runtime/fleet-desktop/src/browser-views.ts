@@ -427,8 +427,11 @@ interface LiveView {
   readonly view: WebContentsView;
   readonly spec: DesktopBrowserView;
   readonly session: Session | undefined;
+  readonly contentsId: number | undefined;
   attached: boolean;
   parent: PageHost | null;
+  visibleSet: boolean;
+  presented: boolean | null;
   lastScale: number | null;
   heldPrompt: HeldPromptDialog | null;
   /** 마지막 표시 크기 — 주차 중 창에 맞춘 일시적인 축소로 덮어쓰지 않는다. */
@@ -561,6 +564,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   const fetchFor = deps.fetch ?? globalThis.fetch;
   const log = deps.log ?? (() => {});
   const live = new Map<string, LiveView>();
+  const liveByContentsId = new Map<number, LiveView>();
   const markedSessions = new Set<Session>();
   const executed = new Set<number>();
   let origin: string | null = null;
@@ -884,7 +888,8 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     const presented = entry.spec.visible && pageSize && !target!.host.isDestroyed();
     const host = presented ? target!.host : deps.shell();
     if (!host || host.isDestroyed()) return;
-    if (entry.parent !== host) {
+    const parentChanged = entry.parent !== host;
+    if (parentChanged) {
       try { entry.parent?.remove(entry.view); } catch { /* 이전 창이 먼저 끝났다. */ }
       entry.parent = host;
     }
@@ -917,11 +922,20 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       deps.onViewViewportChanged?.(entry.spec.id, viewStreamMetrics(entry));
     }
     // 이 통합에서는 hidden/0×0 대신 visible + z-order parking — macOS CDP 실험에서 더 안정적이었다.
-    entry.view.setVisible(true);
+    if (!entry.visibleSet) {
+      entry.view.setVisible(true);
+      entry.visibleSet = true;
+    }
+    const presentationChanged = parentChanged || entry.presented !== presented;
+    const inputLocked = presented && deps.surface.inputLocked();
     // 잠긴 페이지가 초점을 쥐고 있으면 사람의 키 입력이 에이전트가 모는 페이지로 간다 — 보이지 않게 된 페이지와 같이 초점을 거둔다.
-    const reclaimFocus = (!presented || deps.surface.inputLocked()) && entry.view.webContents.isFocused();
-    if (presented) host.present(entry.view);
-    else host.park(entry.view);
+    const checkFocus = (!presented && (entry.presented !== false || parentChanged)) || inputLocked;
+    const reclaimFocus = checkFocus && entry.view.webContents.isFocused();
+    if (presentationChanged) {
+      entry.presented = presented;
+      if (presented) host.present(entry.view);
+      else host.park(entry.view);
+    }
     // Parked behind Console but still holding focus leaves keyboard input on an invisible page.
     if (reclaimFocus) {
       try { host.reclaimFocus(); } catch { /* window gone */ }
@@ -936,9 +950,12 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     setRequestGuardExtra(browserSession, (details, headers) => {
       // 페이지가 직접 넣은 값은 신뢰하지 않는다 — 영속 프로필을 공유해도 실제 요청을 낸 뷰를 찾는다.
       for (const name of Object.keys(headers)) if (name.toLowerCase() === DESKTOP_BROWSER_VIEW_HEADER) delete headers[name];
-      const entry = [...live.values()].find((candidate) => candidate.view.webContents.id === details.webContentsId);
-      const url = new URL(details.url);
-      if (entry && url.origin === origin && url.pathname === EVENTS_TICKET_PATH) headers[DESKTOP_BROWSER_VIEW_HEADER] = entry.spec.id;
+      if (!origin || details.webContentsId === undefined || !details.url.startsWith(origin)) return;
+      const entry = liveByContentsId.get(details.webContentsId);
+      if (!entry) return;
+      let url: URL;
+      try { url = new URL(details.url); } catch { return; }
+      if (url.origin === origin && url.pathname === EVENTS_TICKET_PATH) headers[DESKTOP_BROWSER_VIEW_HEADER] = entry.spec.id;
     });
   };
 
@@ -977,16 +994,32 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     // 에이전트가 정한 크기(setDeviceMetricsOverride)는 Chromium 이 페이지 위젯(RWHV) 자체를 그 크기로 키워 만든다 —
     // 표면 캡처와 먼 좌표 입력이 이 확대에 기댄다. 그런데 macOS 의 WebContentsViewCocoa 는 자식을 잘라내지 않아, 커진
     // 위젯이 이 뷰의 bounds(페이지 자리) 밖 Console 위까지 그려진다. 라운드 모서리가 뷰 레이어에 마스크를 걸어 보이는
-    // 곳만 bounds 로 자른다. 1px 은 눈에 띄지 않는다. Electron 이 창에 붙을 때(OnViewAddedToWidget) 다시 적용하고,
-    // 렌더러가 바뀌어도 뷰 쪽 설정이라 남는다. Windows·Linux 에서는 둥근 모서리가 렌더 표면 하나를 더 쓸 뿐 같은 자르기다.
+    // 곳만 bounds 로 자른다. 1px 은 눈에 띄지 않는다.
     view.setBorderRadius(1);
     const contentBounds = shell.contentBounds();
     const target = deps.surface.target();
     const known = target && target.page.width > 0 && target.page.height > 0 ? target.page : deps.surface.lastPage();
     const parkViewport = known ? { width: known.width, height: known.height } : defaultParkViewport(contentBounds);
     const contents = view.webContents;
-    const entry: LiveView = { view, spec, session: contents?.session, attached: false, parent: shell, lastScale: null, heldPrompt: null, parkViewport, lastBounds: null, lastReportedSize: null, agentKeys: [] };
+    const contentsId = typeof contents?.id === "number" ? contents.id : undefined;
+    const entry: LiveView = {
+      view,
+      spec,
+      session: contents?.session,
+      contentsId,
+      attached: false,
+      parent: shell,
+      visibleSet: false,
+      presented: null,
+      lastScale: null,
+      heldPrompt: null,
+      parkViewport,
+      lastBounds: null,
+      lastReportedSize: null,
+      agentKeys: [],
+    };
     live.set(spec.id, entry);
+    if (contentsId !== undefined) liveByContentsId.set(contentsId, entry);
     markSession(contents.session);
     // 비밀번호 격리 월드 — 페이지 JS 와 같은 DOM 을 보되 실행·리스너는 분리된다.
     // 제출·포커스 보고는 뷰별 비공개 접두 콘솔 줄로 오고, 디버거 릴레이는 이를 걸러 Console 에 넘기지 않는다.
@@ -1037,7 +1070,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     view.setBounds(initialBounds);
     entry.lastBounds = initialBounds;
     view.setVisible(true);
+    entry.visibleSet = true;
     shell.park(view);
+    entry.presented = false;
     // 페이지가 연 창은 Console 이 받을 때 opener 와 같은 스페이스의 새 탭으로 연다. 창 기능을 단 window.open(팝업)은 Chrome 의 팝업처럼
     // opener 가 결과를 돌려받고 스스로 닫을 수 있고, 탭형 열기(target=_blank·기능 없는 window.open·수정키 클릭·form POST)는 opener 를
     // 그대로 두고(noopener 면 Chromium 이 끊는다) 새 탭에 열린다. 받을 수 없으면(옛 Console, 탭 상한) 지금처럼 같은 뷰에서 연다.
@@ -1215,6 +1250,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
       held.reply(false, "");
     }
     live.delete(id);
+    if (entry.contentsId !== undefined && liveByContentsId.get(entry.contentsId) === entry) {
+      liveByContentsId.delete(entry.contentsId);
+    }
     stopWatch(id);
     deps.onViewClosed?.(id);
     deps.passwords?.detachView(id);

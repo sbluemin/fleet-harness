@@ -111,7 +111,10 @@ export function createOwnScreenPageHost(
   if (cached) return cached;
   const host: PageHost = {
     isDestroyed: () => shell.isDestroyed(),
-    contentBounds: () => shell.stack.layoutConsole(),
+    contentBounds: () => {
+      const { width, height } = shell.getContentBounds();
+      return { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
+    },
     park: (view) => shell.stack.parkBrowser(view),
     present: (view) => shell.stack.presentBrowser(view),
     remove: (view) => shell.stack.removeBrowser(view),
