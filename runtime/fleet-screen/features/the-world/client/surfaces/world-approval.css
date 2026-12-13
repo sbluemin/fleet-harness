@@ -453,11 +453,6 @@
   color: var(--world-hud-ink-strong, var(--text-primary));
 }
 
-.the-world-approval-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
-}
-
 .the-world-approval-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -488,6 +483,15 @@
   background: color-mix(in oklab, var(--world-ink-crimson, var(--coral)) 10%, var(--world-read-card, transparent));
   color: var(--world-ink-crimson, var(--coral));
   filter: none;
+}
+
+/* 승인·거절 버튼은 역상(.is-allow) 위에서 안쪽 --focus-face가 보이지 않으므로, 키보드 포커스일 때만 은은한 중립 테두리를 띄운다. */
+.the-world-approval-btn:focus-visible {
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 42%, transparent), 0 0 0 2px color-mix(in oklch, var(--text-primary) 16%, transparent);
+}
+
+.the-world-approval-btn.is-allow:focus-visible {
+  box-shadow: 0 0 0 1.5px var(--canvas-abyss), 0 0 0 3px color-mix(in oklch, var(--text-primary) 46%, transparent);
 }
 
 .the-world-approval-error {

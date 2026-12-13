@@ -416,8 +416,10 @@
 .approval-action-btns { display: inline-flex; gap: 8px; margin-left: auto; flex: none; }
 .approval-btn { border: 0; height: 30px; padding: 0 14px; border-radius: var(--radius-pill); background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--t-sm); font-weight: var(--weight-medium); cursor: pointer; box-shadow: inset 0 0 0 0.5px var(--hairline-strong); }
 .approval-btn:hover:not(:disabled, .is-primary) { color: var(--text-primary); }
-.approval-btn:focus-visible { outline: none; box-shadow: var(--focus-face); }
 .approval-btn.is-primary { background: var(--text-primary); color: var(--canvas-abyss); box-shadow: none; }
+/* 승인·거절 버튼은 역상(.is-primary) 위에서 안쪽 --focus-face가 보이지 않으므로, 키보드 포커스일 때만 은은한 중립 테두리를 띄운다. */
+.approval-btn:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--text-primary) 42%, transparent), 0 0 0 2px color-mix(in oklch, var(--text-primary) 16%, transparent); }
+.approval-btn.is-primary:focus-visible { box-shadow: 0 0 0 1.5px var(--canvas-abyss), 0 0 0 3px color-mix(in oklch, var(--text-primary) 46%, transparent); }
 .approval-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .approval-effect { flex: 1 1 140px; margin: 0; font-size: var(--t-xs); color: var(--text-tertiary); line-height: 1.5; }
 .approval-error { margin: 0; font-size: var(--t-sm); color: var(--coral-ink); }
