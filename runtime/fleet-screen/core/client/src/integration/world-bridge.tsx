@@ -1014,11 +1014,22 @@ export function useActorConversation(actor: WorldActorSpec): WorldActorConversat
   ]);
 }
 
-function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string }) {
+function WorldCommodoreAsksView({
+  commodoreId,
+  askId,
+  onAnswered,
+}: {
+  readonly commodoreId: string;
+  readonly askId?: string | undefined;
+  readonly onAnswered?: ((askId: string) => void) | undefined;
+}) {
   const locale = activeLocale();
   const t = getCommodoreT(locale);
   const { view } = useCommodore(commodoreId);
-  const asks = useMemo(() => (view?.state.asks ?? []).filter((ask) => !ask.settled), [view?.state.asks]);
+  const asks = useMemo(() => {
+    const unsettled = (view?.state.asks ?? []).filter((ask) => !ask.settled);
+    return askId ? unsettled.filter((ask) => ask.id === askId) : unsettled;
+  }, [askId, view?.state.asks]);
   if (asks.length === 0) return null;
   return (
     <div className="the-world-asks-stack">
@@ -1029,6 +1040,7 @@ function WorldCommodoreAsksView({ commodoreId }: { readonly commodoreId: string 
           theaterId={commodoreId}
           t={t}
           language={locale}
+          {...(onAnswered ? { onAnswered } : {})}
         />
       ))}
     </div>
@@ -1595,8 +1607,12 @@ export function renderActorConversation(props: {
   );
 }
 
-export function renderCommodoreAsks(commodoreId: string): ReactNode {
-  return <WorldCommodoreAsksView commodoreId={commodoreId} />;
+export function renderCommodoreAsks(
+  commodoreId: string,
+  askId?: string,
+  onAnswered?: (askId: string) => void,
+): ReactNode {
+  return <WorldCommodoreAsksView commodoreId={commodoreId} askId={askId} onAnswered={onAnswered} />;
 }
 
 export function useWorldObjectiveSnapshots(): Readonly<Record<string, WorldObjectiveLiveSummary>> {

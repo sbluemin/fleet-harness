@@ -6127,7 +6127,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && selectedDistrict === null
               && store.interactionMode === "closed"
             }
+            sessionOpen={store.standupOpen}
             entries={visibleStandupEntries}
+            allEntries={standupEntries}
             filterMode={effectiveStandupFilterMode}
             agendaCount={standupAgendaEntries.length}
             agendaApprovalsCount={decisionSummary.approvalsCount}
