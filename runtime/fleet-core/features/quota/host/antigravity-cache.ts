@@ -463,16 +463,10 @@ export function createAntigravityQuotaCache(deps: AntigravityQuotaCacheDeps): An
       return presentRead(current, now());
     },
     readForRouting(): ProviderDto {
-      const at = now();
       const { status, fetchedAt, windows } = current;
-      if (status === "ok" && observedHere) {
-        const live = withoutLapsedWindows(current, at);
-        if (live !== null) return live;
-        if (fetchedAt !== undefined && windows) {
-          return { status: "stale", fetchedAt, windows: windows.map(({ id, scope }) => ({ id, ...(scope ? { scope } : {}) })) };
-        }
-        return { status: "error" };
-      }
+      // 라우팅 경로는 만료된 창을 미리 걷어내지 않는다 — 일부 창(예: 5h)만 리셋을 넘겼을 때
+      // `evaluateModelAllowance`/`normalizeRoutingQuota`가 부분 만료를 감지해 stale/unknown으로 처리해야 한다.
+      if (status === "ok" && observedHere) return current;
       if ((status === "ok" || status === "stale" || status === "error") && fetchedAt !== undefined && windows) {
         // 복원·조회 실패 시에는 어느 풀의 관측이 얼마나 오래됐는지만 남긴다.
         return { status: "stale", fetchedAt, windows: windows.map(({ id, scope }) => ({ id, ...(scope ? { scope } : {}) })) };

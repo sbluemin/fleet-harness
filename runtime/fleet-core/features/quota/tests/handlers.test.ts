@@ -446,12 +446,19 @@ describe("antigravity auto poll, manual refresh, and cache separation", () => {
       fetchedAt: T1,
     });
 
-    // 라우팅 경로는 risk 없는 원시 창(period 포함)을 받는다.
+    // 라우팅 경로는 risk 없는 원시 창(period 포함)을 받으며, 리셋이 지난 창도 미리 걷어내지 않는다.
     expect(cacheA.readForRouting()).toEqual({
       status: "ok",
       windows: [{ id: "session", usedPercent: 25, resetsAt, period }],
       fetchedAt: T1,
     });
+    clock = resetsAt;
+    expect(cacheA.readForRouting()).toEqual({
+      status: "ok",
+      windows: [{ id: "session", usedPercent: 25, resetsAt, period }],
+      fetchedAt: T1,
+    });
+    clock = T1;
     expect(readUsage).toHaveBeenCalledTimes(1);
 
     // 알려진 agy 오류 코드는 유지하되 남은 창이 있으면 stale로 통일하고 fetchedAt=T1 기준 risk를 계산한다.
