@@ -153,6 +153,11 @@ type InlinePreview =
   | { readonly kind: "result"; readonly id: string }
   | { readonly kind: "shared"; readonly path: string };
 
+function inlinePreviewKey(preview: InlinePreview | null): string | null {
+  if (!preview) return null;
+  return preview.kind === "result" ? `result:${preview.id}` : `shared:${preview.path}`;
+}
+
 function shownActivity(activity: string): string {
   return activity === "background" ? "running" : activity;
 }
@@ -380,9 +385,10 @@ function ObjectiveDetailBody({
   const sharedEntries = sharedFolder.list?.entries ?? [];
   const sharedGroups = useMemo(() => groupSharedFolderEntries(sharedEntries), [sharedEntries]);
 
-  // 섹션별 로컬 인터랙션 상태(임무 기록 펼침, 인라인 기준 제안, 인라인 증거/공유 미리보기, 후속 후보 펼침, 지시 컴포저)
+  // 섹션별 로컬 인터랙션 상태(임무 기록 펼침, 인라인 기준 제안, 인라인 증거/공유 행 확장, 후속 후보 펼침, 지시 컴포저)
   const [expandedMissionRecords, setExpandedMissionRecords] = useState<ReadonlySet<string>>(() => new Set());
   const [inlinePreview, setInlinePreview] = useState<InlinePreview | null>(null);
+  const [collapsingPreview, setCollapsingPreview] = useState<InlinePreview | null>(null);
   const [followupOpenId, setFollowupOpenId] = useState<string | null>(null);
 
   const [criteriaBusy, setCriteriaBusy] = useState(false);
@@ -391,13 +397,21 @@ function ObjectiveDetailBody({
 
   const [composerError, setComposerError] = useState<string | null>(null);
 
+  const sheetRootRef = useRef<HTMLDivElement | null>(null);
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   const wideScrollRef = useRef<HTMLDivElement | null>(null);
-  const detailScroll = () => {
+  const detailScroll = useCallback(() => {
     const wide = wideScrollRef.current;
-    return wide && wide.scrollHeight > wide.clientHeight ? wide : mainScrollRef.current;
-  };
+    if (wide) {
+      const overflowY = typeof window !== "undefined" ? window.getComputedStyle?.(wide).overflowY : "";
+      if (overflowY === "auto" || overflowY === "scroll" || wide.scrollHeight > wide.clientHeight) return wide;
+    }
+    return mainScrollRef.current;
+  }, []);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const pendingAnchorRef = useRef<{ readonly key: string; readonly top: number } | null>(null);
+  const viewerOpenRef = useRef(false);
+  const revealCleanupRef = useRef<(() => void) | null>(null);
 
   // 빠른 지시와 상세는 같은 서버·목표 초안을 공유한다. 늦은 응답은 다른 목표의 초안을 지우지 않는다.
   const draft = getQuickDraft(cardDraftKey(commodoreId, objective.id), activeServer ?? getActiveServer());
@@ -608,24 +622,216 @@ function ObjectiveDetailBody({
     return response;
   };
 
+  const activePreviewKey = inlinePreviewKey(inlinePreview);
+  const collapsingPreviewKey = inlinePreviewKey(collapsingPreview);
+
+  const findPreviewRow = useCallback((key: string): HTMLElement | null => {
+    const root = sheetRootRef.current;
+    if (!root) return null;
+    const rows = root.querySelectorAll<HTMLElement>("[data-inline-preview-key]");
+    for (const row of rows) {
+      if (row.dataset.inlinePreviewKey === key) return row;
+    }
+    return null;
+  }, []);
+
+  const stopReveal = useCallback(() => {
+    revealCleanupRef.current?.();
+    revealCleanupRef.current = null;
+  }, []);
+
+  // 선택 행 확장 시 하단 공간이 부족할 때만 필요한 만큼 부드럽게 스크롤한다.
+  const startRowReveal = useCallback((row: HTMLElement, scroll: HTMLElement, trackTransition: boolean) => {
+    stopReveal();
+    const TOP_MARGIN = 12;
+    const BOTTOM_MARGIN = 12;
+    const reduced = prefersReducedMotion();
+    let cancelled = false;
+    let rafId = 0;
+    let tracking = trackTransition && !reduced;
+    const startedAt = performance.now();
+    const drawer = row.querySelector<HTMLElement>(".command-board-sheet-file-drawer");
+    let observer: ResizeObserver | null = null;
+    let idleTimer = 0;
+
+    const revealIfNeeded = (smoothDiscrete: boolean) => {
+      if (cancelled || !row.isConnected || !scroll.isConnected) return;
+      const scrollRect = scroll.getBoundingClientRect();
+      if (scrollRect.height <= 0) return;
+      const rowRect = row.getBoundingClientRect();
+      const overflowBottom = rowRect.bottom - (scrollRect.bottom - BOTTOM_MARGIN);
+      if (overflowBottom <= 1) return;
+      // 행 머리글이 스크롤 상단 위로 밀려나지 않도록 이동량을 제한한다.
+      const maxDown = Math.max(0, rowRect.top - (scrollRect.top + TOP_MARGIN));
+      const delta = Math.min(overflowBottom, maxDown);
+      if (delta <= 1) return;
+      if (smoothDiscrete && !reduced && typeof scroll.scrollTo === "function") {
+        scroll.scrollTo({ top: scroll.scrollTop + delta, behavior: "smooth" });
+      } else {
+        scroll.scrollTop += delta;
+      }
+    };
+
+    const cleanup = () => {
+      if (cancelled) return;
+      cancelled = true;
+      tracking = false;
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      observer?.disconnect();
+      observer = null;
+      drawer?.removeEventListener("transitionend", onTransitionEnd);
+      scroll.removeEventListener("wheel", cleanup);
+      scroll.removeEventListener("touchstart", cleanup);
+      scroll.removeEventListener("pointerdown", cleanup);
+      window.clearTimeout(idleTimer);
+      if (revealCleanupRef.current === cleanup) revealCleanupRef.current = null;
+    };
+
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target !== drawer || event.propertyName !== "grid-template-rows") return;
+      tracking = false;
+      revealIfNeeded(false);
+    };
+
+    drawer?.addEventListener("transitionend", onTransitionEnd);
+    scroll.addEventListener("wheel", cleanup, { passive: true });
+    scroll.addEventListener("touchstart", cleanup, { passive: true });
+    scroll.addEventListener("pointerdown", cleanup, { passive: true });
+
+    if (tracking) {
+      const step = () => {
+        if (cancelled) return;
+        revealIfNeeded(false);
+        if (tracking && performance.now() - startedAt < 340) {
+          rafId = requestAnimationFrame(step);
+        } else {
+          tracking = false;
+        }
+      };
+      rafId = requestAnimationFrame(step);
+    } else {
+      rafId = requestAnimationFrame(() => revealIfNeeded(true));
+    }
+
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        if (cancelled || tracking) return;
+        revealIfNeeded(true);
+      });
+      observer.observe(row);
+    }
+
+    idleTimer = window.setTimeout(cleanup, 1800);
+    revealCleanupRef.current = cleanup;
+    return cleanup;
+  }, [stopReveal]);
+
+  useEffect(() => {
+    stopReveal();
+    pendingAnchorRef.current = null;
+    viewerOpenRef.current = false;
+    setInlinePreview(null);
+    setCollapsingPreview(null);
+  }, [objective.id, stopReveal]);
+
+  useEffect(() => {
+    if (!collapsingPreviewKey) return;
+    const timer = window.setTimeout(() => setCollapsingPreview(null), 240);
+    return () => window.clearTimeout(timer);
+  }, [collapsingPreviewKey]);
+
+  useLayoutEffect(() => {
+    if (!activePreviewKey || viewerOpenRef.current) return;
+    const row = findPreviewRow(activePreviewKey);
+    const scroll = detailScroll();
+    const anchor = pendingAnchorRef.current;
+    pendingAnchorRef.current = null;
+    if (!row || !scroll) return;
+
+    // 위쪽 기존 확장 행이 접힐 때 클릭한 행이 화면에서 위로 튀지 않도록 첫 페인트 전에 앵커 위치를 보정한다.
+    if (anchor && anchor.key === activePreviewKey) {
+      const currentTop = row.getBoundingClientRect().top;
+      const shift = currentTop - anchor.top;
+      if (Math.abs(shift) > 0.5) {
+        scroll.scrollTop = Math.max(0, scroll.scrollTop + shift);
+      }
+    }
+
+    return startRowReveal(row, scroll, true);
+  }, [activePreviewKey, detailScroll, findPreviewRow, startRowReveal]);
+
+  const handleToggleInlinePreview = useCallback((next: InlinePreview) => {
+    const nextKey = inlinePreviewKey(next)!;
+    if (activePreviewKey === nextKey) {
+      pendingAnchorRef.current = null;
+      stopReveal();
+      setCollapsingPreview(prefersReducedMotion() ? null : inlinePreview);
+      setInlinePreview(null);
+      return;
+    }
+    const clickedRow = findPreviewRow(nextKey);
+    pendingAnchorRef.current = clickedRow
+      ? { key: nextKey, top: clickedRow.getBoundingClientRect().top }
+      : null;
+    setCollapsingPreview(null);
+    setInlinePreview(next);
+  }, [activePreviewKey, findPreviewRow, inlinePreview, stopReveal]);
+
   const viewerCallbacks = (): EvidenceViewerCallbacks => {
     const scroll = detailScroll();
-    const top = scroll?.scrollTop ?? 0;
+    const openedTop = scroll?.scrollTop ?? 0;
+    const openedKey = activePreviewKey;
+    let latestKey = openedKey;
+    stopReveal();
+    viewerOpenRef.current = true;
     return {
-      onSelectResult: (id) => setInlinePreview({ kind: "result", id }),
-      onSelectShared: (path) => setInlinePreview({ kind: "shared", path }),
-      onClose: () => requestAnimationFrame(() => {
-        if (scroll?.isConnected) scroll.scrollTop = top;
-      }),
+      onSelectResult: (id) => {
+        latestKey = `result:${id}`;
+        setCollapsingPreview(null);
+        setInlinePreview({ kind: "result", id });
+      },
+      onSelectShared: (path) => {
+        latestKey = `shared:${path}`;
+        setCollapsingPreview(null);
+        setInlinePreview({ kind: "shared", path });
+      },
+      onClose: () => {
+        viewerOpenRef.current = false;
+        requestAnimationFrame(() => {
+          const activeScroll = scroll?.isConnected ? scroll : detailScroll();
+          if (!activeScroll?.isConnected) return;
+          if (latestKey === openedKey) {
+            activeScroll.scrollTop = openedTop;
+            return;
+          }
+          if (!latestKey) return;
+          const row = findPreviewRow(latestKey);
+          if (!row) return;
+          const scrollRect = activeScroll.getBoundingClientRect();
+          const rowRect = row.getBoundingClientRect();
+          const MARGIN = 12;
+          if (rowRect.top < scrollRect.top + MARGIN) {
+            activeScroll.scrollTop = Math.max(0, activeScroll.scrollTop + (rowRect.top - (scrollRect.top + MARGIN)));
+          } else if (rowRect.bottom > scrollRect.bottom - MARGIN) {
+            const overflowBottom = rowRect.bottom - (scrollRect.bottom - MARGIN);
+            const maxDown = Math.max(0, rowRect.top - (scrollRect.top + MARGIN));
+            activeScroll.scrollTop += Math.min(overflowBottom, maxDown);
+          }
+          startRowReveal(row, activeScroll, false);
+          if (!document.activeElement || document.activeElement === document.body) {
+            row.querySelector<HTMLElement>(".command-board-sheet-file-main")?.focus({ preventScroll: true });
+          }
+        });
+      },
     };
   };
 
-  // 현재 선택된 인라인 증거/공유 폴더 미리보기 대상 해소
+  // 현재 선택된 인라인 증거 대상 해소(섹션 헤더의 별도 창으로 보기 초기 선택에 사용)
   const previewResult = inlinePreview?.kind === "result"
     ? results.find((entry) => entry.id === inlinePreview.id) ?? null
-    : null;
-  const previewShared = inlinePreview?.kind === "shared"
-    ? sharedEntries.find((entry) => entry.path === inlinePreview.path) ?? null
     : null;
 
 
@@ -837,190 +1043,241 @@ function ObjectiveDetailBody({
     );
   };
 
-  const renderInlinePreview = () => {
-    if (previewResult && previewResult.kind !== "evidence") {
-      const url = previewResult.kind === "artifact" ? safeExternalResultUrl(previewResult.url) : null;
-      const title = resultDisplayName(previewResult, ot("objectives.results.artifact.untitled"));
-      return <div className="command-board-sheet-preview">
-        <div className="command-board-sheet-preview-head">
-          <span className="command-board-sheet-preview-name">{title}</span>
-          <button type="button" className="command-board-icon-btn is-compact" aria-label={t("commandBoard.sheet.previewClose")} onClick={() => setInlinePreview(null)}>
-            <CloseGlyph />
+  const renderEvidenceRow = (result: Extract<ObjectiveResult, { kind: "evidence" }>, missionTag: string) => {
+    const rowKey = `result:${result.id}`;
+    const isSelected = activePreviewKey === rowKey;
+    const isCollapsing = !isSelected && collapsingPreviewKey === rowKey;
+    const showDrawerContent = isSelected || isCollapsing;
+    const title = resultDisplayName(result, ot("objectives.results.artifact.untitled"));
+    const fileUrl = resultFileUrl(objective.id, result);
+    const resolvedUrl = resolveObjectiveMediaUrl(fileUrl, activeServer);
+    const drawerId = `sheet-preview-result-${result.id}`;
+    const hasDimensions = Boolean(result.width && result.height && result.width > 0 && result.height > 0);
+    const expandedMeta = [
+      result.label && result.label !== result.name ? result.name : null,
+      bytesLabel(result.bytes),
+      hasDimensions ? `${result.width}×${result.height}` : null,
+      missionTag ? missionTag.replace(/^ · /, "") : null,
+      absolute(result.capturedAt, language),
+    ].filter(Boolean).join(" · ");
+
+    return (
+      <div
+        key={result.id}
+        data-inline-preview-key={rowKey}
+        className={`command-board-sheet-file-row is-expandable${isSelected ? " is-selected is-expanded" : ""}${isCollapsing ? " is-collapsing" : ""}`}
+      >
+        <div className="command-board-sheet-file-head">
+          <button
+            type="button"
+            className="command-board-sheet-file-main"
+            data-result-id={result.id}
+            aria-expanded={isSelected}
+            aria-controls={showDrawerContent ? drawerId : undefined}
+            title={isSelected ? t("commandBoard.sheet.previewClose") : undefined}
+            onClick={() => handleToggleInlinePreview({ kind: "result", id: result.id })}
+          >
+            {result.mediaType !== "text/plain" ? (
+              <img
+                className="command-board-sheet-file-thumb"
+                src={resolvedUrl}
+                alt=""
+                loading="lazy"
+                draggable={false}
+              />
+            ) : (
+              <span className="command-board-sheet-file-ext" aria-hidden="true">{fileExtBadge(result.name)}</span>
+            )}
+            <span className="command-board-sheet-file-info">
+              <span className="command-board-sheet-file-name">{title}</span>
+              <span className="command-board-sheet-file-sub">
+                {isSelected
+                  ? expandedMeta
+                  : `${bytesLabel(result.bytes)}${missionTag}${result.note ? ` · ${result.note}` : ""}`}
+              </span>
+            </span>
+            <span className="command-board-sheet-file-chevron" aria-hidden="true">
+              <ChevronGlyph direction="down" />
+            </span>
           </button>
         </div>
-        {url && <a href={url} target="_blank" rel="noopener noreferrer" className="command-board-link-btn">{ot("objectives.results.artifact.newTab")}<ExternalGlyph /></a>}
-        {previewResult.kind === "pr" && <PrRow result={previewResult} t={ot} language={language} now={now} missionTag="" />}
-      </div>;
-    }
-    if (previewResult && previewResult.kind === "evidence") {
-      const title = resultDisplayName(previewResult, ot("objectives.results.artifact.untitled"));
-      const src = resultFileUrl(objective.id, previewResult);
-      return (
-        <div className="command-board-sheet-preview">
-          <div className="command-board-sheet-preview-head">
-            <div className="command-board-sheet-preview-titles">
-              <span className="command-board-sheet-preview-name">{title}</span>
-              <span className="command-board-sheet-preview-meta">
-                {previewResult.name} · {bytesLabel(previewResult.bytes)}
-                {previewResult.width && previewResult.height ? ` · ${previewResult.width}×${previewResult.height}` : ""}
-                {` · ${absolute(previewResult.capturedAt, language)}`}
-              </span>
-            </div>
-            <div className="command-board-sheet-preview-acts">
-              <button
-                type="button"
-                className="command-board-link-btn"
-                onClick={(event) => openResultViewer(objective.id, previewResult.id, event.currentTarget, viewerCallbacks())}
-              >
-                <span>{t("commandBoard.sheet.openViewer")}</span>
-                <ExternalGlyph />
-              </button>
-              <button
-                type="button"
-                className="command-board-icon-btn is-compact"
-                aria-label={t("commandBoard.sheet.previewClose")}
-                onClick={() => setInlinePreview(null)}
-              >
-                <CloseGlyph />
-              </button>
-            </div>
-          </div>
-          {previewResult.note ? (
-            <p className="command-board-sheet-preview-note"><LinkText text={previewResult.note} /></p>
-          ) : null}
-          <div className="command-board-sheet-preview-stage">
-            {previewResult.mediaType === "text/plain" ? (
-              <EvidenceTextContent
-                key={`${previewResult.id}:${previewResult.evidenceId}`}
-                t={ot}
-                src={src}
-                name={previewResult.name}
-              />
-            ) : (
-              <img
-                className="command-board-sheet-preview-img"
-                key={`${previewResult.id}:${previewResult.evidenceId}`}
-                src={resolveObjectiveMediaUrl(src, activeServer)}
-                alt={title}
-                draggable={false}
-              />
-            )}
-          </div>
-        </div>
-      );
-    }
-
-    if (previewShared) {
-      const sharedName = previewShared.path.split("/").at(-1) ?? previewShared.path;
-      const previewable = sharedFolderPreviewable(previewShared);
-      return (
-        <div className="command-board-sheet-preview">
-          <div className="command-board-sheet-preview-head">
-            <div className="command-board-sheet-preview-titles">
-              <span className="command-board-sheet-preview-name">{sharedName}</span>
-              <span className="command-board-sheet-preview-meta">
-                {previewShared.path !== sharedName ? `${previewShared.path} · ` : ""}
-                {bytesLabel(previewShared.bytes)} · {absolute(previewShared.modifiedAt, language)}
-              </span>
-            </div>
-            <div className="command-board-sheet-preview-acts">
-              <a
-                className="command-board-link-btn"
-                href={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, previewShared.path, true), activeServer)}
-                download
-              >
-                {ot("objectives.shared.download")}
-              </a>
-              <button
-                type="button"
-                className="command-board-link-btn"
-                onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, previewShared.path, event.currentTarget, viewerCallbacks())}
-              >
-                <span>{t("commandBoard.sheet.openViewer")}</span>
-                <ExternalGlyph />
-              </button>
-              <button
-                type="button"
-                className="command-board-icon-btn is-compact"
-                aria-label={t("commandBoard.sheet.previewClose")}
-                onClick={() => setInlinePreview(null)}
-              >
-                <CloseGlyph />
-              </button>
-            </div>
-          </div>
-          <div className="command-board-sheet-preview-stage">
-            {!previewable ? (
-              <div className="command-board-sheet-empty">{ot("objectives.shared.noPreview")}</div>
-            ) : previewShared.kind === "image" ? (
-              <img
-                className="command-board-sheet-preview-img"
-                key={previewShared.path}
-                src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, previewShared.path), activeServer)}
-                alt={sharedName}
-                draggable={false}
-              />
-            ) : (
-              <SharedFileTextContent
-                key={previewShared.path}
-                t={ot}
-                objectiveId={objective.id}
-                entry={previewShared}
-                plain={!/\.(md|markdown|json)$/i.test(sharedName)}
-              />
-            )}
+        <div
+          id={drawerId}
+          className="command-board-sheet-file-drawer"
+          aria-hidden={!isSelected}
+          onTransitionEnd={(event) => {
+            if (isCollapsing && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+              setCollapsingPreview(null);
+            }
+          }}
+        >
+          <div className="command-board-sheet-file-drawer-inner">
+            {showDrawerContent ? (
+              <div className="command-board-sheet-file-drawer-body">
+                {result.note ? (
+                  <p className="command-board-sheet-preview-note"><LinkText text={result.note} /></p>
+                ) : null}
+                {result.mediaType === "text/plain" ? (
+                  <div className="command-board-sheet-preview-stage is-text">
+                    <EvidenceTextContent
+                      key={`${result.id}:${result.evidenceId}`}
+                      t={ot}
+                      src={fileUrl}
+                      name={result.name}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className={`command-board-sheet-preview-stage is-image${hasDimensions ? "" : " is-fixed-ratio"}`}
+                    style={hasDimensions ? { aspectRatio: `${result.width} / ${result.height}` } : undefined}
+                  >
+                    <img
+                      className="command-board-sheet-preview-img"
+                      key={`${result.id}:${result.evidenceId}`}
+                      src={resolvedUrl}
+                      alt={title}
+                      draggable={false}
+                    />
+                  </div>
+                )}
+                <div className="command-board-sheet-file-drawer-foot">
+                  <a
+                    className="command-board-link-btn"
+                    href={resolvedUrl}
+                    download={result.name}
+                  >
+                    {ot("objectives.shared.download")}
+                  </a>
+                  <button
+                    type="button"
+                    className="command-board-link-btn"
+                    onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, viewerCallbacks())}
+                  >
+                    <span>{t("commandBoard.sheet.openViewer")}</span>
+                    <ExternalGlyph />
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
-      );
-    }
-
-    return null;
+      </div>
+    );
   };
 
   const renderSharedEntryRow = (entry: SharedFolderEntry) => {
     const fileName = entry.path.split("/").at(-1) ?? entry.path;
-    const isSelected = inlinePreview?.kind === "shared" && inlinePreview.path === entry.path;
+    const rowKey = `shared:${entry.path}`;
+    const isSelected = activePreviewKey === rowKey;
+    const isCollapsing = !isSelected && collapsingPreviewKey === rowKey;
+    const showDrawerContent = isSelected || isCollapsing;
     const previewable = sharedFolderPreviewable(entry);
+    const drawerId = `sheet-preview-shared-${encodeURIComponent(entry.path)}`;
+    const baseSub = `${entry.path !== fileName ? `${entry.path} · ` : ""}${bytesLabel(entry.bytes)}`;
+
     return (
-      <div key={entry.path} className={`command-board-sheet-file-row${isSelected ? " is-selected" : ""}`}>
-        <button
-          type="button"
-          className="command-board-sheet-file-main"
-          data-shared-path={entry.path}
-          aria-pressed={isSelected}
-          onClick={() => setInlinePreview(isSelected ? null : { kind: "shared", path: entry.path })}
-        >
-          {entry.kind === "image" && previewable ? (
-            <img
-              className="command-board-sheet-file-thumb"
-              src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
-              alt=""
-              loading="lazy"
-              draggable={false}
-            />
-          ) : (
-            <span className="command-board-sheet-file-ext" aria-hidden="true">{fileExtBadge(fileName)}</span>
-          )}
-          <span className="command-board-sheet-file-info">
-            <span className="command-board-sheet-file-name">{fileName}</span>
-            <span className="command-board-sheet-file-sub">
-              {entry.path !== fileName ? `${entry.path} · ` : ""}{bytesLabel(entry.bytes)}
+      <div
+        key={entry.path}
+        data-inline-preview-key={rowKey}
+        className={`command-board-sheet-file-row is-expandable${isSelected ? " is-selected is-expanded" : ""}${isCollapsing ? " is-collapsing" : ""}`}
+      >
+        <div className="command-board-sheet-file-head">
+          <button
+            type="button"
+            className="command-board-sheet-file-main"
+            data-shared-path={entry.path}
+            aria-expanded={isSelected}
+            aria-controls={showDrawerContent ? drawerId : undefined}
+            title={isSelected ? t("commandBoard.sheet.previewClose") : undefined}
+            onClick={() => handleToggleInlinePreview({ kind: "shared", path: entry.path })}
+          >
+            {entry.kind === "image" && previewable ? (
+              <img
+                className="command-board-sheet-file-thumb"
+                src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
+                alt=""
+                loading="lazy"
+                draggable={false}
+              />
+            ) : (
+              <span className="command-board-sheet-file-ext" aria-hidden="true">{fileExtBadge(fileName)}</span>
+            )}
+            <span className="command-board-sheet-file-info">
+              <span className="command-board-sheet-file-name">{fileName}</span>
+              <span className="command-board-sheet-file-sub">
+                {isSelected ? `${baseSub} · ${absolute(entry.modifiedAt, language)}` : baseSub}
+              </span>
             </span>
-          </span>
-        </button>
-        <a
-          className="command-board-link-btn"
-          href={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path, true), activeServer)}
-          download
+            <span className="command-board-sheet-file-chevron" aria-hidden="true">
+              <ChevronGlyph direction="down" />
+            </span>
+          </button>
+          <a
+            className="command-board-link-btn command-board-sheet-file-download"
+            href={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path, true), activeServer)}
+            download
+          >
+            {ot("objectives.shared.download")}
+          </a>
+        </div>
+        <div
+          id={drawerId}
+          className="command-board-sheet-file-drawer"
+          aria-hidden={!isSelected}
+          onTransitionEnd={(event) => {
+            if (isCollapsing && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+              setCollapsingPreview(null);
+            }
+          }}
         >
-          {ot("objectives.shared.download")}
-        </a>
+          <div className="command-board-sheet-file-drawer-inner">
+            {showDrawerContent ? (
+              <div className="command-board-sheet-file-drawer-body">
+                {!previewable ? (
+                  <div className="command-board-sheet-preview-stage is-empty">
+                    <div className="command-board-sheet-empty">{ot("objectives.shared.noPreview")}</div>
+                  </div>
+                ) : entry.kind === "image" ? (
+                  <div className="command-board-sheet-preview-stage is-image is-fixed-ratio">
+                    <img
+                      className="command-board-sheet-preview-img"
+                      key={entry.path}
+                      src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
+                      alt={fileName}
+                      draggable={false}
+                    />
+                  </div>
+                ) : (
+                  <div className="command-board-sheet-preview-stage is-text">
+                    <SharedFileTextContent
+                      key={entry.path}
+                      t={ot}
+                      objectiveId={objective.id}
+                      entry={entry}
+                      plain={!/\.(md|markdown|json)$/i.test(fileName)}
+                    />
+                  </div>
+                )}
+                <div className="command-board-sheet-file-drawer-foot">
+                  <button
+                    type="button"
+                    className="command-board-link-btn"
+                    onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget, viewerCallbacks())}
+                  >
+                    <span>{t("commandBoard.sheet.openViewer")}</span>
+                    <ExternalGlyph />
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
       </div>
     );
   };
 
   return (
-    <div className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : "commodore"} style={accent}>
+    <div ref={sheetRootRef} className="command-board-sheet" data-command-board-sheet={objective.id} data-detail-host={item ? "flow" : "commodore"} style={accent}>
       <header className="command-board-sheet-topbar">
         <button type="button" ref={closeRef} data-detail-back="" className="command-board-icon-btn" onClick={onClose}
           aria-label={t(item ? "commandBoard.returnToBoardAria" : "commandBoard.sheet.back")}>
@@ -1370,7 +1627,7 @@ function ObjectiveDetailBody({
             </div>
           </section>
 
-          {/* ⑥ 증거 · 공유 폴더 (트렐로 첨부 목록 + 1층 인라인 미리보기) */}
+          {/* ⑥ 증거 · 공유 폴더 (선택 행 인라인 확장) */}
           <section className="command-board-sheet-sec" data-sheet-section="evidence">
             <div className="command-board-sheet-sec-head">
               <div className="command-board-sheet-sec-heading">
@@ -1395,8 +1652,6 @@ function ObjectiveDetailBody({
             </div>
 
             <div className="command-board-sheet-sec-body">
-              {renderInlinePreview()}
-
               {/* 봉인 증거 · 결과물 */}
               <div className="command-board-sheet-subblock">
                 <div className="command-board-sheet-subhead">
@@ -1413,14 +1668,15 @@ function ObjectiveDetailBody({
 
                       if (result.kind === "pr") {
                         return (
-                          <PrRow
-                            key={result.id}
-                            result={result}
-                            t={ot}
-                            language={language}
-                            now={now}
-                            missionTag={missionTag}
-                          />
+                          <div key={result.id} data-inline-preview-key={`result:${result.id}`}>
+                            <PrRow
+                              result={result}
+                              t={ot}
+                              language={language}
+                              now={now}
+                              missionTag={missionTag}
+                            />
+                          </div>
                         );
                       }
 
@@ -1428,58 +1684,33 @@ function ObjectiveDetailBody({
                         const safeUrl = safeExternalResultUrl(result.url);
                         const title = resultDisplayName(result, ot("objectives.results.artifact.untitled"));
                         return (
-                          <div key={result.id} className="command-board-sheet-file-row">
-                            <div className="command-board-sheet-file-main is-static">
-                              <span className="command-board-sheet-file-ext" aria-hidden="true">↗</span>
-                              <span className="command-board-sheet-file-info">
-                                <span className="command-board-sheet-file-name">{title}</span>
-                                <span className="command-board-sheet-file-sub">
-                                  {result.note ? `${result.note}${missionTag}` : missionTag.replace(/^ · /, "") || "claude.ai"}
+                          <div
+                            key={result.id}
+                            data-inline-preview-key={`result:${result.id}`}
+                            className="command-board-sheet-file-row"
+                          >
+                            <div className="command-board-sheet-file-head">
+                              <div className="command-board-sheet-file-main is-static">
+                                <span className="command-board-sheet-file-ext" aria-hidden="true">↗</span>
+                                <span className="command-board-sheet-file-info">
+                                  <span className="command-board-sheet-file-name">{title}</span>
+                                  <span className="command-board-sheet-file-sub">
+                                    {result.note ? `${result.note}${missionTag}` : missionTag.replace(/^ · /, "") || "claude.ai"}
+                                  </span>
                                 </span>
-                              </span>
+                              </div>
+                              {safeUrl ? (
+                                <a className="command-board-link-btn" href={safeUrl} target="_blank" rel="noopener noreferrer">
+                                  {ot("objectives.results.artifact.newTab")}
+                                  <ExternalGlyph />
+                                </a>
+                              ) : null}
                             </div>
-                            {safeUrl ? (
-                              <a className="command-board-link-btn" href={safeUrl} target="_blank" rel="noopener noreferrer">
-                                {ot("objectives.results.artifact.newTab")}
-                                <ExternalGlyph />
-                              </a>
-                            ) : null}
                           </div>
                         );
                       }
 
-                      const isSelected = inlinePreview?.kind === "result" && inlinePreview.id === result.id;
-                      const title = resultDisplayName(result, ot("objectives.results.artifact.untitled"));
-                      const fileUrl = resultFileUrl(objective.id, result);
-                      return (
-                        <div key={result.id} className={`command-board-sheet-file-row${isSelected ? " is-selected" : ""}`}>
-                          <button
-                            type="button"
-                            className="command-board-sheet-file-main"
-                            data-result-id={result.id}
-                            aria-pressed={isSelected}
-                            onClick={() => setInlinePreview(isSelected ? null : { kind: "result", id: result.id })}
-                          >
-                            {result.mediaType !== "text/plain" ? (
-                              <img
-                                className="command-board-sheet-file-thumb"
-                                src={resolveObjectiveMediaUrl(fileUrl, activeServer)}
-                                alt=""
-                                loading="lazy"
-                                draggable={false}
-                              />
-                            ) : (
-                              <span className="command-board-sheet-file-ext" aria-hidden="true">{fileExtBadge(result.name)}</span>
-                            )}
-                            <span className="command-board-sheet-file-info">
-                              <span className="command-board-sheet-file-name">{title}</span>
-                              <span className="command-board-sheet-file-sub">
-                                {bytesLabel(result.bytes)}{missionTag}{result.note ? ` · ${result.note}` : ""}
-                              </span>
-                            </span>
-                          </button>
-                        </div>
-                      );
+                      return renderEvidenceRow(result, missionTag);
                     })}
                   </div>
                 ) : (
