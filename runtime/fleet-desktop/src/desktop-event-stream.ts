@@ -21,6 +21,8 @@ export interface DesktopEventStreamDeps<T> {
   /** 신뢰하지 않는 페이로드를 이 셸이 쓸 수 있는 값으로 좁힌다. 아니면 null. */
   readonly parseSnapshot: (value: unknown) => T | null;
   readonly apply: (snapshot: T) => void;
+  /** 같은 스트림에서 보조 SSE 이벤트(예: 경량 명령 델타)를 받을 때만 지정한다. 없으면 무시한다. */
+  readonly extraEvents?: Readonly<Record<string, (payload: unknown) => void>>;
   readonly maxFrameChars: number;
   readonly normalizeOrigin: (origin: string) => string;
   /** 관리 Desktop 증명 헤더. 스냅샷과 이벤트 스트림 양쪽에 붙는다. */
@@ -89,8 +91,17 @@ export function createDesktopEventStream<T>(deps: DesktopEventStreamDeps<T>): De
     const response = await fetchFor(url, { headers: { Accept: "text/event-stream", Origin: new URL(url).origin, ...extraHeaders() }, signal });
     if (!response.ok || !response.body) throw new Error("desktop_event_stream_unavailable");
     await consumeDesktopSse(response.body, signal, deps.maxFrameChars, (frame) => {
-      const snapshot = parseDesktopSseFrame(frame, deps.eventName, deps.parseSnapshot);
-      if (snapshot !== null) deps.apply(snapshot);
+      const parsed = parseDesktopSseEvent(frame);
+      if (!parsed) return;
+      if (parsed.event === deps.eventName) {
+        const snapshot = deps.parseSnapshot(parsed.payload);
+        if (snapshot !== null) deps.apply(snapshot);
+        return;
+      }
+      const extra = deps.extraEvents && Object.prototype.hasOwnProperty.call(deps.extraEvents, parsed.event)
+        ? deps.extraEvents[parsed.event]
+        : undefined;
+      extra?.(parsed.payload);
     });
   }
 
@@ -169,19 +180,25 @@ export async function consumeDesktopSse(
   }
 }
 
-export function parseDesktopSseFrame<T>(frame: string, eventName: string, parseSnapshot: (value: unknown) => T | null): T | null {
+export function parseDesktopSseEvent(frame: string): { readonly event: string; readonly payload: unknown } | null {
   let event = "message";
   const data: string[] = [];
   for (const line of frame.split(/\r?\n/u)) {
     if (line.startsWith("event:")) event = line.slice("event:".length).trim();
     if (line.startsWith("data:")) data.push(line.slice("data:".length).trimStart());
   }
-  if (event !== eventName || data.length === 0) return null;
+  if (data.length === 0) return null;
   try {
-    return parseSnapshot(JSON.parse(data.join("\n")));
+    return { event, payload: JSON.parse(data.join("\n")) };
   } catch {
     return null;
   }
+}
+
+export function parseDesktopSseFrame<T>(frame: string, eventName: string, parseSnapshot: (value: unknown) => T | null): T | null {
+  const parsed = parseDesktopSseEvent(frame);
+  if (!parsed || parsed.event !== eventName) return null;
+  return parseSnapshot(parsed.payload);
 }
 
 function streamUrl(origin: string, pathname: string): string {

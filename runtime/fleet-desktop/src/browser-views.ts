@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { HandlerDetails, Rectangle, Session, WebContents, WebContentsView } from "electron";
 import {
+  DESKTOP_BROWSER_CAPABILITIES_HEADER,
+  DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
+  DESKTOP_BROWSER_COMMANDS_EVENT,
   DESKTOP_BROWSER_EVENT,
   DESKTOP_BROWSER_EVENTS_PATH,
   DESKTOP_BROWSER_OWNER_HEADER,
@@ -8,9 +11,11 @@ import {
   DESKTOP_BROWSER_RELAY_PATH,
   DESKTOP_BROWSER_SHELL_VIEW,
   DESKTOP_BROWSER_VIEW_HEADER,
+  isDesktopBrowserCommandsDelta,
   isDesktopBrowserSnapshot,
   VIEWER_CAPTURE_PROFILES,
   type DesktopBrowserAccessPath,
+  type DesktopBrowserCommandsDelta,
   type DesktopBrowserPlatform,
   type DesktopBrowserRelay,
   type DesktopBrowserSnapshot,
@@ -1360,15 +1365,32 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     reconcileWatched(watchedIds, remoteWatchedIds);
   };
 
+  const applyCommandDelta = (delta: DesktopBrowserCommandsDelta): void => {
+    // 첫 전체 스냅샷 전이거나 콘솔 프로세스 수명(epoch)이 다르면 전체 스냅샷 동기화 전까지 델타를 실행하지 않는다.
+    if (generation < 0) return;
+    if ((delta.epoch ?? null) !== epoch) return;
+    if (delta.generation < generation) return;
+    generation = delta.generation;
+    for (const command of delta.commands) run(command);
+  };
+
   const stream: DesktopEventStream = createDesktopEventStream<DesktopBrowserSnapshot>({
     snapshotPath: DESKTOP_BROWSER_PATH,
     eventsPath: DESKTOP_BROWSER_EVENTS_PATH,
     eventName: DESKTOP_BROWSER_EVENT,
     parseSnapshot: (value) => (isDesktopBrowserSnapshot(value) ? value : null),
     apply,
+    extraEvents: {
+      [DESKTOP_BROWSER_COMMANDS_EVENT]: (payload) => {
+        if (isDesktopBrowserCommandsDelta(payload)) applyCommandDelta(payload);
+      },
+    },
     maxFrameChars: MAX_DESKTOP_BROWSER_SSE_BUFFER_CHARS,
     normalizeOrigin: (value) => normalizeAnyConsoleOrigin(value, "desktop_browser_origin_invalid"),
-    headers: authHeaders,
+    headers: () => ({
+      ...authHeaders(),
+      [DESKTOP_BROWSER_CAPABILITIES_HEADER]: DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
+    }),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
 

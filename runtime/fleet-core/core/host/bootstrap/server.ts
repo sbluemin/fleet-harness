@@ -29,7 +29,7 @@ import http2 from "node:http2";
 import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { createBrowserDesktopRouter } from "../../../features/browser/host/desktop-routes.js";
+import { createBrowserDesktopRouter, createDesktopBrowserSsePublisher, type DesktopBrowserSseSubscriber } from "../../../features/browser/host/desktop-routes.js";
 import { createBrowserRemoteStreamAdapter } from "../../../features/browser/host/remote-stream-adapter.js";
 import { createComputerUseRouter } from "../../../features/computer-use/host/routes.js";
 import { createComputerUseDesktopRouter } from "../../../features/computer-use/host/desktop-routes.js";
@@ -746,7 +746,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    */
   const browserViewerSseSubscribers = new Map<http.ServerResponse, { readonly fullDesktop: boolean; readonly owner: string | null; last: string }>();
   /** 셸의 브라우저 스냅샷 구독 — 관리 Desktop 만 `"manager"` 로 붙는다. */
-  const desktopBrowserSseSubscribers = new Map<http.ServerResponse, string>();
+  const desktopBrowserSseSubscribers = new Map<http.ServerResponse, DesktopBrowserSseSubscriber>();
   /** 루프백 Desktop 셸이 관리 창으로 증명되었는가. 증명 없는 루프백 게시가 오면 풀린다. */
   let managingShellProven = false;
   /**
@@ -754,14 +754,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 창이든, 원격에서 건너온 창이든) 붙을 수 있고, 뷰는 그중 호스트 하나의 창에만 산다. 호스트가 아닌 셸은 빈 스냅샷을
    * 받는다 — 그 창에는 뷰가 없어야 한다.
    */
-  const desktopEngine = new DesktopEngine({
-    publish: (snapshot, host) => {
-      if (desktopBrowserSseSubscribers.size === 0) return;
-      settleRemoteExpiry();
-      const full = encodeSseData(DESKTOP_BROWSER_EVENT, snapshot);
-      const empty = encodeSseData(DESKTOP_BROWSER_EVENT, { generation: snapshot.generation, views: [], commands: [] });
-      for (const [res, owner] of desktopBrowserSseSubscribers) if (!res.destroyed) res.write(owner === host ? full : empty);
-    },
+  const desktopEngine: DesktopEngine = new DesktopEngine({
+    ...createDesktopBrowserSsePublisher({
+      subscribers: desktopBrowserSseSubscribers,
+      encodeSseData,
+      snapshot: () => desktopEngine.snapshot(),
+      beforePublish: settleRemoteExpiry,
+    }),
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
   });
   /**

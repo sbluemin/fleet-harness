@@ -160,6 +160,12 @@ export const DESKTOP_BROWSER_EVENTS_PATH = "/api/v1/desktop/browser/events";
 export const DESKTOP_BROWSER_RELAY_PATH = "/api/v1/desktop/browser/relay";
 export const DESKTOP_BROWSER_FRAME_PATH = "/api/v1/desktop/browser/frame";
 export const DESKTOP_BROWSER_EVENT = "desktop:browser";
+/** 경량 명령 델타 SSE 이벤트 — views·chrome 없이 새로 걸린 명령만 내린다(capability 협상 구독자 전용). */
+export const DESKTOP_BROWSER_COMMANDS_EVENT = "desktop:browser:commands";
+/** 셸이 SSE 구독 시 지원하는 경량 전송 능력을 쉼표 구분 토큰으로 알리는 헤더(소문자로 읽는다). */
+export const DESKTOP_BROWSER_CAPABILITIES_HEADER = "x-fleet-browser-capabilities";
+/** 명령 dispatch·완료 시 전체 스냅샷 대신 `DESKTOP_BROWSER_COMMANDS_EVENT` 델타를 받을 수 있음을 뜻하는 능력 토큰. */
+export const DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY = "command-delta";
 /** 네이티브 뷰가 현재 Console의 Objective 스트림을 열 때만 셸이 붙이는 뷰 id. 인증·Desktop 권한 표식이 아니다. */
 export const DESKTOP_BROWSER_VIEW_HEADER = "x-fleet-browser-view";
 /** 관리 Desktop 메인 프로세스가 락 토큰과 함께 보내는 소유자 식별 헤더(소문자로 읽는다). 원격·렌더러 요청에는 없다. */
@@ -234,6 +240,15 @@ export const DESKTOP_BROWSER_CHROME_PROFILES = "Fleet.chromeProfiles";
 export const DESKTOP_BROWSER_IMPORT_COOKIES = "Fleet.importChromeCookies";
 /** 셸이 영속 브라우저 프로필의 저장소를 비운다. 인자: `{ browserProfile }`, 결과: `{ cleared: true }`. */
 export const DESKTOP_BROWSER_CLEAR_PROFILE = "Fleet.clearBrowserProfile";
+
+export interface DesktopBrowserCommandsDelta {
+  /** 스냅샷과 같은 세대 번호 — 재연결·초기 스냅샷과의 순서를 가른다. */
+  readonly generation: number;
+  /** 이 Console 프로세스의 수명 표 — 바뀐 콘솔의 명령을 옛 수명에 흘리지 않는다. */
+  readonly epoch?: string;
+  /** 방금 새로 걸린 명령(배치 순서 유지). 셸은 `executed` 로 중복 실행을 막는다. */
+  readonly commands: readonly DesktopBrowserCommand[];
+}
 
 export interface DesktopBrowserSnapshot {
   /** 스냅샷마다 오른다 — 셸이 옛 스냅샷을 새 것 위에 덮어쓰지 않게. */
@@ -355,6 +370,25 @@ export function isDesktopBrowserView(value: unknown): value is DesktopBrowserVie
 
 export function isDesktopBrowserCommand(value: unknown): value is DesktopBrowserCommand {
   return isRecord(value) && isFiniteNumber(value.id) && isSafeId(value.viewId) && typeof value.method === "string" && /^[A-Za-z]+\.[A-Za-z]+$/u.test(value.method) && isRecord(value.params);
+}
+
+export function isDesktopBrowserCommandsDelta(value: unknown): value is DesktopBrowserCommandsDelta {
+  return isRecord(value) && isFiniteNumber(value.generation)
+    && (value.epoch === undefined || typeof value.epoch === "string")
+    && Array.isArray(value.commands) && value.commands.every(isDesktopBrowserCommand);
+}
+
+export function hasDesktopBrowserCapability(header: string | readonly string[] | undefined, capability: string): boolean {
+  if (header === undefined) return false;
+  const target = capability.trim().toLowerCase();
+  if (!target) return false;
+  const values = typeof header === "string" ? [header] : header;
+  for (const raw of values) {
+    for (const token of raw.split(",")) {
+      if (token.trim().toLowerCase() === target) return true;
+    }
+  }
+  return false;
 }
 
 export function isDesktopBrowserSnapshot(value: unknown): value is DesktopBrowserSnapshot {
