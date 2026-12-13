@@ -4475,28 +4475,3 @@
     padding: calc(8px + var(--m-chrome-top, 0px)) 16px calc(12px + var(--m-dock-h, 0px));
   }
 }
-
-/* 파일 본문은 실행하거나 마크다운으로 바꾸지 않는 읽기 면이다. */
-.agent-chat-file[open] {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  width: min(820px, calc(100vw - 32px));
-  max-height: 85dvh;
-  box-sizing: border-box;
-  margin: auto;
-  padding: var(--space-4);
-  border: none;
-  border-radius: var(--radius-md);
-  color: var(--text-primary);
-  background: var(--popover-face);
-  box-shadow: var(--popover-surface-shadow);
-}
-.agent-chat-file::backdrop { background: var(--dialog-scrim); }
-.agent-chat-file header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
-.agent-chat-file strong { margin-inline-end: auto; }
-.agent-chat-file-path { overflow-wrap: anywhere; color: var(--text-secondary); user-select: text; }
-.agent-chat-file img { min-height: 0; max-width: 100%; object-fit: contain; align-self: center; }
-.agent-chat-file pre { margin: 0; overflow: auto; user-select: text; line-height: 1.55; }
-.agent-chat-file mark { background: var(--wash-selected); color: inherit; }
-.agent-chat-file [data-file-point] { border-inline-start: 2px solid var(--brass-ink); }

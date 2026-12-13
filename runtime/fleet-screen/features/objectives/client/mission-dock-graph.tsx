@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { missionTitle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePointerDrag } from "@fleet-console/ui/react";
-import { resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState } from "./graph.js";
+import { resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState } from "./mission-states.js";
 import { computeMissionDockLayout, missionDockBezierPath, type MissionDockCurve, type MissionDockDirection, type MissionDockEdge, type MissionDockEdgeState, type MissionDockNodeBox } from "./graph-dock-layout.js";
 import { getT } from "./i18n/index.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
-import { getObjectivePopupRequest, openObjectivePopup, subscribeObjectivePopup } from "./objective-popup-state.js";
+import { openObjectiveDetail } from "./unified-detail-nav.js";
 import { useObjectiveSummaries } from "./objectives-state.js";
 import "./mission-dock-graph.css";
 
@@ -103,10 +103,6 @@ function missionSummary(mission: ObjectiveMission, title: string): string {
 export function MissionDockGraph({ objective, direction, controls, language, activityOf }: MissionDockGraphProps) {
   const t = getT(language);
   const summaries = useObjectiveSummaries();
-  const popupRequest = useSyncExternalStore(subscribeObjectivePopup, getObjectivePopupRequest, () => null);
-  const activeMissionId = popupRequest && popupRequest.objectiveId === objective.id && popupRequest.tab === "crew"
-    ? popupRequest.missionId ?? null
-    : null;
 
   const ownActivityOf = useCallback((id: string): string => {
     if (activityOf) return shownObjectiveActivity(activityOf(id));
@@ -566,7 +562,6 @@ export function MissionDockGraph({ objective, direction, controls, language, act
         }
       : undefined;
 
-    const isActive = !isExiting && activeMissionId === mission.id;
 
     return (
       <button
@@ -579,12 +574,10 @@ export function MissionDockGraph({ objective, direction, controls, language, act
         data-mission-id={mission.id}
         data-mission-index={index}
         data-mission-state={state}
-        data-active={isActive ? "true" : undefined}
         data-exiting={isExiting ? "true" : undefined}
         aria-hidden={isExiting ? "true" : undefined}
-        aria-current={isActive ? "true" : undefined}
         tabIndex={isExiting ? -1 : undefined}
-        className={`objectives-mission-dock-node is-${state}${isActive ? " is-active" : ""}`}
+        className={`objectives-mission-dock-node is-${state}`}
         style={inlineStyle}
         aria-label={t("objectives.graph.dock.nodeAria", { index, title, owner: ownerName, state: stateLabel })}
         title={`${index}. ${title} — ${subText}`}
@@ -615,7 +608,7 @@ export function MissionDockGraph({ objective, direction, controls, language, act
               });
             }
           }
-          openObjectivePopup(objective.id, "crew", mission.id, event.currentTarget);
+          openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, missionId: mission.id, section: "missions", opener: event.currentTarget });
         }}
       >
         {hasIn ? <span className={`objectives-mission-dock-port ${inPortClass} is-${state}`} aria-hidden="true" /> : null}

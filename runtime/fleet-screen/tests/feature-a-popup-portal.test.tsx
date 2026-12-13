@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 
-import { act, useRef, useState, type ReactNode } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PopupLayerProvider,
-  PopupPortal,
-  usePopupDismiss,
-  usePopupLayerId,
   type PopupLayerController,
 } from "@fleet-console/ui/popup-layer";
 import { bindConsoleAreaElement, bindConsoleAreaPopupRoot } from "@fleet-console/ui/console-area";
@@ -21,7 +18,6 @@ import {
 import { createServerStore } from "../core/client/src/runtime/server-store.js";
 import { FeatureRegistryProvider, useFeatureRegistry } from "../core/client/src/integration/feature-registry.js";
 import { getState } from "../core/client/src/integration/store.js";
-import { GraphPopup } from "../features/objectives/client/graph-popup.js";
 import { ConversationStage } from "../features/workspace/client/conversation/conversation-shell.js";
 import { closeConversationSurface, openConversationSurface } from "../features/workspace/client/conversation/conversation-surface-store.js";
 
@@ -127,86 +123,7 @@ function pointerDown(target: Element) {
   });
 }
 
-describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopover)", () => {
-  it("GraphPopup portals into Console area popup root, obeys LIFO Escape when stacked over a modal, and closes on dismissAllLayers", () => {
-    const host = setupHost();
-    const boundary = document.createElement("div");
-    const nodeButton = document.createElement("button");
-    nodeButton.dataset.graphNode = "m1";
-    boundary.append(nodeButton);
-    host.mountNode.append(boundary);
-
-    function Harness({ withParentModal }: { readonly withParentModal: boolean }) {
-      const [modalOpen, setModalOpen] = useState(withParentModal);
-      const [popupOpen, setPopupOpen] = useState(true);
-      const modalLayerId = usePopupLayerId();
-      const modalRef = useRef<HTMLDivElement | null>(null);
-      usePopupDismiss({
-        open: modalOpen,
-        layerId: modalLayerId,
-        surfaceRef: modalRef,
-        outsidePolicy: "topmost",
-        onDismiss: () => setModalOpen(false),
-      });
-      const graphPopup = popupOpen ? (
-        <GraphPopup
-          id="test-graph-popup"
-          missionId="m1"
-          layout={{}}
-          boundary={boundary}
-          pinned
-          closing={false}
-          focus={false}
-          hidden={false}
-          label="Mission 1"
-          onKeep={() => {}}
-          onMove={() => {}}
-          onLeave={() => {}}
-          onPin={() => {}}
-          onEscape={() => setPopupOpen(false)}
-          onDismiss={() => setPopupOpen(false)}
-          onAnchorLeave={() => {}}
-        >
-          <button type="button">Detail action</button>
-        </GraphPopup>
-      ) : null;
-
-      if (!withParentModal) return graphPopup;
-      return (
-        <PopupPortal open={modalOpen} layerId={modalLayerId} mode="modal" blocking>
-          <div ref={modalRef} role="dialog" aria-modal="true" data-test-parent-modal="">
-            {graphPopup}
-          </div>
-        </PopupPortal>
-      );
-    }
-
-    // 1) Standalone: portals into popupHost (not direct document.body child), single Escape closes
-    host.render(<Harness withParentModal={false} />);
-    const standalone = host.popupHost.querySelector("#test-graph-popup");
-    expect(standalone).not.toBeNull();
-    expect(document.body.querySelector(":scope > #test-graph-popup")).toBeNull();
-    pressEscape();
-    expect(host.popupHost.querySelector("#test-graph-popup")).toBeNull();
-
-    // 2) Stacked over modal: 1st Escape closes GraphPopup only, 2nd Escape closes parent modal
-    host.render(<Harness key="stacked" withParentModal />);
-    expect(host.popupHost.querySelector("[data-test-parent-modal]")).not.toBeNull();
-    expect(host.popupHost.querySelector("#test-graph-popup")).not.toBeNull();
-    pressEscape();
-    expect(host.popupHost.querySelector("#test-graph-popup")).toBeNull();
-    expect(host.popupHost.querySelector("[data-test-parent-modal]")).not.toBeNull();
-    pressEscape();
-    expect(host.popupHost.querySelector("[data-test-parent-modal]")).toBeNull();
-
-    // 3) dismissAllLayers closes both layers together
-    host.render(<Harness key="dismiss-all" withParentModal />);
-    expect(host.popupHost.querySelector("#test-graph-popup")).not.toBeNull();
-    act(() => { host.getController().dismissAllLayers(); });
-    expect(host.popupHost.querySelector("#test-graph-popup")).toBeNull();
-    expect(host.popupHost.querySelector("[data-test-parent-modal]")).toBeNull();
-  });
-
+describe("ConversationProfilePopover", () => {
   it("ConversationProfilePopover portals into Console area popup root, obeys LIFO Escape with AvatarEditor and inline rename, and closes on dismissAllLayers", () => {
     const host = setupHost();
     const fakeConn = createFakeServerConnection({ id: "s1" });

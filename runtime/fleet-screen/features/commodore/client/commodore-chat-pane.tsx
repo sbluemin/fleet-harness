@@ -271,6 +271,7 @@ export function CommodoreChatPane({
     () => (reveal && target ? {
       entryId: target,
       nonce: reveal.nonce,
+      smoothOnly: reveal.match === "mention",
       applied: () => { onConsumeReveal?.(reveal.nonce); },
     } : null),
     [reveal, target, onConsumeReveal],

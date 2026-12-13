@@ -1,4 +1,4 @@
-import { openObjectivePopup } from "./objectives-panel.js";
+import { openObjectiveDetail } from "./unified-detail-nav.js";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 
@@ -203,7 +203,7 @@ function noteOf(objective: Objective, choices: ReturnType<typeof choicesOf>, liv
     return {
       tone: "lock",
       text: localized((t) => t("objectives.composer.locked", { word: t(edited ? "objectives.steer" : "objectives.commander.start"), reason: t("objectives.band.gated", { count }) })),
-      reveal: { label: localized((t) => t("objectives.composer.reveal")), run: () => openObjectivePopup(objective.id) },
+      reveal: { label: localized((t) => t("objectives.composer.reveal")), run: () => openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId }) },
     };
   }
   if (choices.primary === "decide") return { tone: "awaiting", text: localized((t) => t("objectives.composer.awaitingCommander")) };

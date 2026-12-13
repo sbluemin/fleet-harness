@@ -4,6 +4,7 @@ import { useLocation } from "react-router-dom";
 import type { PersistentComponentContext } from "../../../../features/workspace/shared/surface-contracts.js";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 
+import { UnifiedMediaViewerHost } from "../chrome/media-viewer/unified-media-viewer.js";
 import { useConsoleLocale } from "../i18n/index.js";
 import { useFeatureRegistry } from "./feature-registry.js";
 import { getState, subscribe } from "./store.js";
@@ -29,10 +30,9 @@ export function PersistentPluginComponents() {
   const layout = useViewMode().effective === "mobile" ? "mobile" : "desktop";
   const context = useMemo<PersistentComponentContext>(() => ({ language, theme, layout }), [language, theme, layout]);
 
-  if (persistentComponents.length === 0) return null;
-
   return (
     <>
+      <UnifiedMediaViewerHost language={language} mobile={layout === "mobile"} />
       {persistentComponents.map((descriptor) => (
         <FeatureErrorBoundary key={descriptor.id}>
           <PersistentComponent render={descriptor.render} context={context} />

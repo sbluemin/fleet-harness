@@ -1516,7 +1516,7 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     }
   });
 
-  it("first-visit switch (sw1) to a specific Objective opens 1 agent socket for the clicked Objective and 0 for other Objectives (holding objectives/state and commodore/list), and revisit stays intact", async () => {
+  it("first-visit switch (sw1) to a specific remote Objective opens 0 Objective session sockets and lands directly on the owning Commodore's Objective detail, and revisit stays intact", async () => {
     const BETA_OBJECTIVE_2_ID = "f2222222-2222-4222-8222-222222222222";
     const { serverB, bundle, shell } = await mountTwoServers(
       {},
@@ -1596,33 +1596,35 @@ describe("feature-a switch freshness across inactive server mutations", () => {
     expect(releaseObjectivesState).not.toBeNull();
     expect(releaseCommodoreList).not.toBeNull();
 
-    // While objectives/state is still unknown and commodore/list is still pending:
-    // 0 sockets for the clicked Objective (no premature AgentChatView) and 0 sockets for latest() Objective
+    // While objectives/state and commodore/list are still pending:
+    // 0 Objective session sockets open (no session detour and no premature latest() mount).
     expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
     expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
 
-    // Release objectives/state first (commodore/list still in flight): group status settles -> exactly 1 socket for clicked Objective, 0 for other
+    // Release objectives/state first (commodore/list still in flight): still 0 Objective session sockets.
     act(() => { releaseObjectivesState?.(); });
     await flushUi(200);
-    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
     expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
 
-    // Release commodore/list so pendingJump consumes: still exactly 1 socket for clicked Objective and 0 for other
+    // Release commodore/list so pendingJump consumes: lands directly on owning Commodore + right Objective detail.
     serverB.state.interceptRequest = undefined;
     act(() => { releaseCommodoreList?.(); });
     await flushUi(300);
-    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(1);
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, sw1SocketStart)).toBe(0);
     expect(countChatSockets(BETA_OBJECTIVE_ID, sw1SocketStart)).toBe(0);
-    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
+    expect(getState().activeObjectiveId).toBeNull();
+    expect(root.querySelector(`[data-command-board-sheet="${BETA_OBJECTIVE_2_ID}"]`)).not.toBeNull();
 
-    // Revisit switch B -> A -> B: board is already settled, clicked Objective stays active with 1 socket and 0 for other
+    // Revisit switch B -> A -> B: Commodore conversation + Objectives panel stays active with 0 Objective session sockets.
     selectServer("srv-a");
     await flushUi(300);
     const revisitSocketStart = serverB.connection.sockets.length;
     selectServer("srv-b");
     await flushUi(300);
-    expect(getState().activeObjectiveId).toBe(BETA_OBJECTIVE_2_ID);
-    expect(countChatSockets(BETA_OBJECTIVE_2_ID, revisitSocketStart)).toBe(1);
+    expect(getState().activeObjectiveId).toBeNull();
+    expect(root.querySelector("[data-objective-panel]")).not.toBeNull();
+    expect(countChatSockets(BETA_OBJECTIVE_2_ID, revisitSocketStart)).toBe(0);
     expect(countChatSockets(BETA_OBJECTIVE_ID, revisitSocketStart)).toBe(0);
   });
 

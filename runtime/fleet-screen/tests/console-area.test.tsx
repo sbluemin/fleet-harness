@@ -1381,7 +1381,6 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     const layoutCss = readCss("core/client/src/styles/layout.css");
     const mobileCss = readCss("core/client/src/styles/mobile.css");
     const componentsCss = readCss("core/client/src/styles/components.css");
-    const resultWindowCss = readCss("features/objectives/client/result-window.css");
     const objectivesMobileCss = readCss("features/objectives/client/mobile.css");
     const dockCss = readCss("features/workspace/client/conversation/conversation-dock.css");
     const tokens = collectCssTokens(themeCss, layoutCss);
@@ -1401,14 +1400,10 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
 
     // Shell layers that MUST remain strictly BELOW .console-area-popup-root so portaled popups/sheets are never covered
     const floatingWidgetZ = resolveZIndex(extractRuleProps(layoutCss, ".floating-widget-layer").get("z-index"), tokens, ".floating-widget-layer");
-    const resultWindowZ = resolveZIndex(extractRuleProps(resultWindowCss, ".objectives-result-window").get("z-index"), tokens, ".objectives-result-window");
-    const resultWindowMobileZ = resolveZIndex(extractRuleProps(resultWindowCss, ".objectives-result-window.is-mobile").get("z-index"), tokens, ".objectives-result-window.is-mobile");
     const objectivesMobileSheetZ = resolveZIndex(extractRuleProps(objectivesMobileCss, ".objectives-m-sheet-layer").get("z-index"), tokens, ".objectives-m-sheet-layer");
     const conversationDockMenuZ = resolveZIndex(extractRuleProps(dockCss, ".sidebar-emblem-menu").get("z-index"), tokens, ".sidebar-emblem-menu");
     const sideSubmenuZ = resolveZIndex(extractRuleProps(componentsCss, ".command-band-system-menu.is-side-submenu").get("z-index"), tokens, ".command-band-system-menu.is-side-submenu");
     expect(floatingWidgetZ).toBeLessThan(popupRootZ);
-    expect(resultWindowZ).toBeLessThan(popupRootZ);
-    expect(resultWindowMobileZ).toBeLessThan(popupRootZ);
     expect(objectivesMobileSheetZ).toBeLessThan(popupRootZ);
     expect(conversationDockMenuZ).toBeLessThan(popupRootZ);
     expect(sideSubmenuZ).toBeLessThan(popupRootZ);

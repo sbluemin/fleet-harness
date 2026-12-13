@@ -54,7 +54,7 @@ import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js"
 import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { openObjectivePopup } from "../../../objectives/client/objectives-panel.js";
+import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openLedger } from "../../../execution/client/agent/chat/group/install.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
 import { buildObjectiveHeaderMembers, ConversationAvatarHeader } from "./conversation-avatar-header.js";
@@ -518,9 +518,9 @@ function useStageSubject(state: ConsoleState, pendingJump: PendingServerJump | n
   const objectiveRecordOf = (id: string | null) => id === null ? null : state.objectiveRecords.find((objectiveRecord) => objectiveRecord.id === id) ?? null;
   if (pendingJump !== null) {
     // 서버 간 점프 대상이 정해져 있으면 기본 선택(active·lastRef·latest) 마운트를 건너뛰어 다른 Objective 소켓이 먼저 열리지 않게 한다.
-    const jumpTarget = pendingJump.commanderId !== null ? objectiveRecordOf(pendingJump.commanderId) : null;
-    lastRef.current = jumpTarget?.id ?? null;
-    return jumpTarget;
+    // 좌측 목표 행 점프 역시 사령관 1:1 + 우측 공용 상세로 직행하므로 목표 세션 소켓을 미리 열지 않는다.
+    lastRef.current = null;
+    return null;
   }
   const active = objectiveRecordOf(state.activeObjectiveId);
   const latest = () => state.objectiveRecords
@@ -1691,7 +1691,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
       if (member.hasSession) {
         openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
       } else {
-        openObjectivePopup(objectiveRecord.id, "crew");
+        openObjectiveDetail({ objectiveId: objectiveRecord.id, section: "members" });
       }
     },
   }) : [];

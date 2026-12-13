@@ -1,3 +1,4 @@
+import type { OpenObjectiveDetailRequest } from "../../objectives/client/unified-detail-nav.js";
 import { useSyncExternalStore } from "react";
 import { getConsoleAreaWidth, useConsoleAreaMotionTargetWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
@@ -196,8 +197,9 @@ export interface ObjectivePanelSharedUiState {
 }
 
 interface CommodoreObjectiveData {
-  /** 현재 인라인 아코디언으로 펼쳐진 목표 id. */
+  /** 현재 상세에 표시하는 목표 id. */
   readonly expandedObjectiveId: string | null;
+  readonly detailFocus?: Pick<OpenObjectiveDetailRequest, "missionId" | "section">;
   /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms). */
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
@@ -209,8 +211,9 @@ export interface CommodoreObjectivePanelSnapshot {
   readonly sessionDockedFallback: boolean | null;
   /** `<900px` 드로어 모드에서의 공통 열림 여부. */
   readonly drawerOpen: boolean;
-  /** 현재 인라인 아코디언으로 펼쳐진 목표 id(사령관별). */
+  /** 현재 상세에 표시하는 목표 id(사령관별). */
   readonly expandedObjectiveId: string | null;
+  readonly detailFocus?: Pick<OpenObjectiveDetailRequest, "missionId" | "section">;
   /** 목표 id → 읽음 처리된 최신 패널 항목 시각(ms)(사령관별). */
   readonly readWatermarks: ReadonlyMap<string, number>;
 }
@@ -481,6 +484,7 @@ export function readObjectivePanelState(commodoreId: string | null): CommodoreOb
     sessionDockedFallback: sharedUi.sessionDockedFallback,
     drawerOpen: sharedUi.drawerOpen,
     expandedObjectiveId: data.expandedObjectiveId,
+    detailFocus: data.detailFocus,
     readWatermarks: data.readWatermarks,
   };
   snapshotCache.set(commodoreId, built);
@@ -636,9 +640,17 @@ export function toggleObjectivePanelSearchSectionOverride(section: ObjectivePane
   }));
 }
 
-export function setExpandedObjective(commodoreId: string, objectiveId: string | null): void {
+export function setExpandedObjective(
+  commodoreId: string,
+  objectiveId: string | null,
+  focus?: Pick<OpenObjectiveDetailRequest, "missionId" | "section">,
+): void {
   updateCommodoreData(commodoreId, (current) => (
-    current.expandedObjectiveId === objectiveId ? current : { ...current, expandedObjectiveId: objectiveId }
+    current.expandedObjectiveId === objectiveId && current.detailFocus === focus ? current : {
+      ...current,
+      expandedObjectiveId: objectiveId,
+      detailFocus: focus && { missionId: focus.missionId, section: focus.section },
+    }
   ));
 }
 

@@ -184,22 +184,10 @@ interface SideBarClusterRowProps {
    */
   readonly onContextMenu?: (item: SideBarRowItem, anchor: DOMRect, returnFocus: HTMLElement | null, focusFirst?: boolean) => void;
   /**
-   * 우측 작업 탭 카드의 행 단추 — 아바타는 지휘관 대화를 여는 단추가 되고, 임무 게이지·분수는 행 본문과 나란한 별도 단추가 되어
-   * 임무 팝업을 연다. 없으면 지금 행 그대로다.
-   */
-  readonly popups?: RowPopups | undefined;
-  /**
-   * 펼침 글리프(우측 작업 탭 카드) — 행 오른쪽 끝(위임 표식 왼쪽)에 선다. 없으면 기존 aside 그대로다.
-   * 글리프는 스스로 초점 자리를 가지므로, 있으면 aside를 장식으로 숨기지 않는다.
-   */
-  readonly rowGlyphs?: ReactNode | undefined;
-  /**
    * 컴팩트 목표 행 — 진행 막대와 보이는 상태 문구를 걷고 이름 앞 상태 칩, 중립 제목, 우측 분수·원형 링으로 표현한다.
    * 기본값은 false이며, 사령관 행(`row.commodore`)에는 적용하지 않는다.
    */
   readonly compactObjective?: boolean;
-  /** 인라인 아코디언(사령관 목표 패널)으로 쓸 때의 펼침 상태(`aria-expanded`). */
-  readonly expanded?: boolean;
   /** 우측 aside 끝에 덧붙이는 안 읽음 배지·점. */
   readonly trailing?: ReactNode;
 }
@@ -249,14 +237,6 @@ export function CompactObjectiveStatusChip({ tone, label, title }: {
   );
 }
 
-export interface RowPopups {
-  /** 아바타 단추를 누르면 목표 팝업이 열린다 — 행 본문 선택(지휘관 대화)과 다르다. */
-  readonly onAvatar: (opener: HTMLElement) => void;
-  readonly onProgress: (opener: HTMLElement) => void;
-  readonly avatarLabel: string;
-  readonly progressLabel: (done: number, total: number) => string;
-}
-
 /**
  * 일하는 줄이 지금 하는 일의 계열 — 지휘관의 계열이 먼저고, 지휘관이 쉬는 동안 구성원만 일하면 그 구성원의 계열이다.
  * 진행 줄과 같은 계열 낱말이 「작업하는 중」 자리에 선다. 지휘관의 공개 축은 구성원 활동을 끌어올려 `background` 가 되므로,
@@ -295,7 +275,7 @@ export function clusterRowSummary(item: SideBarRowItem, locale: ConsoleLocale, t
   return { state, label, personNote, conversationLine };
 }
 
-export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, popups, rowGlyphs, presentation, compactObjective = false, expanded, trailing }: SideBarClusterRowProps) {
+export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onContextMenu, presentation, compactObjective = false, trailing }: SideBarClusterRowProps) {
   const t = useT();
   const locale = useConsoleLocale();
   const { layout, row, anchor } = item;
@@ -385,8 +365,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
     event.stopPropagation();
     onContextMenu(item, event.currentTarget.getBoundingClientRect(), event.currentTarget, true);
   };
-  // 목표 줄은 세션 유무와 무관하게 그 대화로 간다. 목표가 아닌 사령관 질문만 기존 질문 카드를 연다.
-  const open = (event?: MouseEvent<HTMLButtonElement>) => {
+  const open = (event?: MouseEvent<HTMLElement>) => {
     const objectiveId = commanderObjectiveId(layout.cluster);
     if (objectiveId === null) { layout.cluster.open?.(); return; }
     const fromPointer = (event?.detail ?? 0) > 0;
@@ -416,37 +395,14 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       />
     </span>
   ) : <span className="side-bar-cluster-row-title" onMouseDown={handleTitleMouseDown} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
-  const hasProgressButton = !!popups && !!progress;
   const compactProgress = compact && progress ? (
-    hasProgressButton ? (
-      <button
-        type="button"
-        className="side-bar-cluster-row-progress"
-        aria-label={popups.progressLabel(progress.done, progress.total)}
-        aria-haspopup="dialog"
-        onClick={(event: MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); popups.onProgress(event.currentTarget); }}
-      >
-        <ClusterRowProgressRing progress={progress} />
-      </button>
-    ) : (
       <span className="side-bar-cluster-row-progress-static" aria-hidden="true">
         <ClusterRowProgressRing progress={progress} />
       </span>
-    )
   ) : null;
   const statusLine = compact ? null : (
-    <span className="side-bar-cluster-row-line" aria-hidden={hasProgressButton ? undefined : true}>
-      {hasProgressButton ? (
-        <button
-          type="button"
-          className="side-bar-cluster-row-progress"
-          aria-label={popups.progressLabel(progress.done, progress.total)}
-          aria-haspopup="dialog"
-          onClick={(event: MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); popups.onProgress(event.currentTarget); }}
-        >
-          <ClusterRowProgress progress={progress} />
-        </button>
-      ) : popups ? null : <ClusterRowProgress progress={progress} />}
+    <span className="side-bar-cluster-row-line" aria-hidden="true">
+      <ClusterRowProgress progress={progress} />
       <span className="side-bar-cluster-row-swap" aria-hidden="true">
         <span className={["side-bar-chip-preview side-bar-cluster-row-preview", `is-${row.personTurnAt !== undefined ? "awaiting" : state}`].filter(Boolean).join(" ")}>{conversationLine}</span>
         <RowToolUse tool={toolUse?.tool ?? null} label={toolUseLabel} />
@@ -467,7 +423,7 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       {headMeta.map((part) => <span key={part.key} className={["side-bar-cluster-row-lead", part.tone ? `is-${part.tone}` : ""].filter(Boolean).join(" ")} aria-hidden="true">{part.text}</span>)}
     </span>
     {renameLimitReached ? <span className="side-bar-cluster-row-rename-hint" role="status">{t("sidebar.chip.renameLimit", { max: MAX_TITLE })}</span> : null}
-    {compact || hasProgressButton ? null : statusLine}
+    {statusLine}
   </>;
   // 편집 입력은 버튼의 자식이 아니다. 두 번째 클릭의 기본 포커스 동작이 막 연 입력을 blur/확정하지 않게 한다.
   const mainButton = rename.renaming ? <div className="side-bar-cluster-row-main">{mainContent}</div> : (
@@ -475,7 +431,6 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       type="button"
       className="side-bar-cluster-row-main"
       aria-current={active ? "true" : undefined}
-      aria-expanded={expanded}
       aria-haspopup={onContextMenu ? "menu" : undefined}
       aria-label={[
         layout.cluster.title,
@@ -511,6 +466,10 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       data-cluster-row-id={layout.cluster.id}
       {...(compactTone ? { "data-compact-tone": compactTone } : {})}
       {...(anchor ? { "data-side-bar-chip-id": anchor.objectiveRecord.id } : {})}
+      onClick={(event) => {
+        if (rename.renaming || (event.target as Element).closest("button, input, a")) return;
+        open(event);
+      }}
       onContextMenu={onContextMenu ? openAtCursor : undefined}
       onPointerDown={(event) => {
         pointerTypeRef.current = event.pointerType;
@@ -520,37 +479,11 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       onPointerUp={onContextMenu ? longPress.onPointerUp : undefined}
       onPointerCancel={onContextMenu ? longPress.onPointerCancel : undefined}
     >
-      {popups ? (
-        <button
-          type="button"
-          className="side-bar-cluster-row-glyph is-actionable"
-          aria-label={popups.avatarLabel}
-          onClick={(event: MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); popups.onAvatar(event.currentTarget); }}
-        >
-          {presentation?.avatar ?? <ClusterRowAvatar item={item} rowState={state} label={label} decorative />}
-        </button>
-      ) : state === "review" && row.review ? (
-        <button
-          type="button"
-          className="side-bar-cluster-row-glyph is-actionable"
-          aria-label={label}
-          title={label}
-          onClick={(event: MouseEvent<HTMLButtonElement>) => { event.stopPropagation(); row.review!(locale); }}
-        >
-          {presentation?.avatar ?? <ClusterRowAvatar item={item} rowState={state} label={label} decorative />}
-        </button>
-      ) : (
-        <span className="side-bar-cluster-row-glyph">
-          {presentation?.avatar ?? <ClusterRowAvatar item={item} rowState={state} label={label} />}
-        </span>
-      )}
-      {/* 본문과 상태 줄은 같은 두 행을 공유한다. 임무 단추는 본문 밖에서 상태 문구 바로 뒤에 선다. */}
-      {!compact && hasProgressButton ? <div className="workspace-cluster-row-body">{mainButton}{statusLine}</div> : mainButton}
-      {/* 표식이 토글이면 칸 안에 버튼이 서므로 칸 전체를 숨기지 않는다 — 장식인 표식만 숨긴다.
-          행 글리프(우측 카드)·컴팩트 임무 단추가 있으면 그 안에 초점 자리가 있으므로 칸을 숨기지 않는다. */}
-      <span className="side-bar-cluster-row-aside" {...(row.mark?.toggle || rowGlyphs || trailing || computerOperators.length > 0 || (compact && hasProgressButton) ? {} : { "aria-hidden": true })}>
-        {/* rowGlyphs는 :hover/:focus-within에서 display:none→inline-flex로 폭이 늘어난다. 링·개별 중지 버튼을 뒤에 두어야 클릭 중 가로 이동하지 않는다. */}
-        {rowGlyphs}
+      <span className="side-bar-cluster-row-glyph" aria-hidden="true">
+        {presentation?.avatar ?? <ClusterRowAvatar item={item} rowState={state} label={label} decorative />}
+      </span>
+      {mainButton}
+      <span className="side-bar-cluster-row-aside" aria-hidden={row.mark?.toggle || trailing || computerOperators.length > 0 ? undefined : true}>
         {compactProgress}
         {computerOperators.map((operator) => {
           const target = operatorTargetLabel(item, operator, t);

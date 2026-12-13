@@ -54,12 +54,14 @@ import {
   useOptionalSlotValue,
 } from "../../../../core/client/src/runtime/screen-context.js";
 import { consumePendingServerJump, usePendingServerJump } from "../../../../core/client/src/runtime/server-navigation.js";
-import { focusObjective } from "../../../../core/client/src/integration/store.js";
 import { restoreContextMenuFocus, useContextMenuKeyboard } from "./context-menu-keyboard.js";
 import { useAvatarClaims } from "../avatars.js";
 import { anchorElementAt, scrollMovesAnchor } from "../anchored-scroll-dismissal.js";
 import { useConversationSubject } from "../conversation/conversation-slots.js";
 import { useConversationSurface } from "../conversation/conversation-surface-store.js";
+import { COMMODORE_SURFACE_ID } from "../../../commodore/client/commodore-conversation-nav.js";
+import { isCurrentObjectivePanelDrawerLayout, isObjectivePanelVisible, useObjectivePanelState } from "../../../commodore/client/commodore-objective-panel-store.js";
+import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { SidebarCommanderList } from "../commander-tab/commander-sidebar-list.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
 import { createSidebarContextNavigator } from "./sidebar-context-navigator.js";
@@ -223,6 +225,16 @@ export function ObjectiveRecordsSideBar({
   const activeStageViewId = useActiveStageViewId();
   const stageViewOpen = activeStageViewId !== null && registry.stageViews.some((view) => view.id === activeStageViewId);
   const stageOverlayOpen = commandBoardOpen || stageViewOpen;
+  const panel = useObjectivePanelState(surfaceOwner);
+  const selectedObjectiveFor = (owner: string) => {
+    if (stageOverlayOpen) return null;
+    if (surface?.surfaceId === COMMODORE_SURFACE_ID) {
+      return owner === surfaceOwner && panel.expandedObjectiveId && isObjectivePanelVisible(owner, true, isCurrentObjectivePanelDrawerLayout())
+        ? panel.expandedObjectiveId : null;
+    }
+    if (typeof surface?.params.objectiveId === "string" && surfaceOwner === owner) return surface.params.objectiveId;
+    return objectiveOwner === owner ? activeObjectiveId : null;
+  };
 
   // 사이드바 행은 사령관과 TF 한 목록이다 — 서버가 내린 전체 순서(order)로 섞어 세운다.
   // 순위에 없는 행(저장 전 새 행)은 뒤에 붙는다. TF 미리보기가 비었으면 원장을 읽어 채운다.
@@ -576,8 +588,7 @@ export function ObjectiveRecordsSideBar({
     renderCommanders: (row) => {
       if (row.commodoreId.startsWith("taskforce:")) return null;
       const expanded = expandedCommanders.has(row.commodoreId);
-      const selected = stageOverlayOpen ? null : typeof surface?.params.objectiveId === "string" && surface.params.commodoreId === row.commodoreId
-        ? surface.params.objectiveId : objectiveOwner === row.commodoreId ? activeObjectiveId : null;
+      const selected = selectedObjectiveFor(row.commodoreId);
       return expanded ? <div className="side-bar-commander-list" data-keep-objective-active="">
         <SidebarCommanderList commodoreId={row.commodoreId} selectedId={selected} />
       </div> : null;
@@ -624,8 +635,8 @@ export function ObjectiveRecordsSideBar({
     if (stageViewOpen) closeStageView();
     if (consumed.commanderId !== null) {
       const targetRecord = objectiveRecords.find((record) => record.id === consumed.commanderId);
-      if (targetRecord) {
-        focusObjective(targetRecord.id);
+      if (targetRecord?.commodoreId === consumed.commodoreId) {
+        openObjectiveDetail({ objectiveId: targetRecord.id, commodoreId: consumed.commodoreId });
         return;
       }
     }
@@ -764,10 +775,7 @@ export function ObjectiveRecordsSideBar({
           // 아바타만 서는 좁은 열에는 목록을 두지 않는다 — 창을 넓히면 저장된 펼침대로 돌아온다.
           const sectionExpanded = !compact && expandedCommanders.has(theater.id);
           // 가운데 채팅이 가리키는 지휘관 — 왼쪽 목록이 이 선택을 말한다.
-          const selectedCommanderId = stageOverlayOpen ? null : (
-            typeof surface?.params.objectiveId === "string" && surface.params.commodoreId === theater.id
-              ? surface.params.objectiveId
-              : objectiveOwner === theater.id ? activeObjectiveId : null);
+          const selectedCommanderId = selectedObjectiveFor(theater.id);
           return (
             <li
               key={theater.id}

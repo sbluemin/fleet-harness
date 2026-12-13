@@ -1,60 +1,51 @@
 import type { ConsoleLocale } from "@fleet-console/i18n";
-import * as React from "react";
-import { PopupPortal } from "@fleet-console/ui/popup-layer";
+import { useLayoutEffect, useRef } from "react";
+import {
+  getUnifiedViewerState, openUnifiedViewer, resetUnifiedViewer, type UnifiedViewerItem,
+} from "../../../../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import type { FileFeedback } from "./chat-file-links.js";
 import { getT } from "./i18n/index.js";
 
-// 줄마다 요소를 만들지 않고 지정한 줄만 나눈다. HTML·SVG도 마크업이 아닌 텍스트다.
-function source(text: string, line?: number, column?: number) {
-  if (!line) return text;
-  let start = 0;
-  for (let i = 1; i < line; i++) {
-    start = text.indexOf("\n", start) + 1;
-    if (!start) return text;
-  }
-  const newline = text.indexOf("\n", start);
-  const end = newline < 0 ? text.length : newline;
-  const point = Math.min(end, start + (column ?? 1) - 1);
-  return <>{text.slice(0, start)}<mark>{text.slice(start, point)}<span data-file-point="" />{text.slice(point, end) || " "}</mark>{text.slice(end)}</>;
-}
-
 interface ChatFileDialogProps {
-  readonly feedback: FileFeedback;
+  readonly feedback: FileFeedback | readonly FileFeedback[];
+  readonly activeIndex?: number;
   readonly language: ConsoleLocale | undefined;
   readonly dismiss: () => void;
 }
 
-export function ChatFileDialog(props: ChatFileDialogProps) {
-  return <PopupPortal mode="modal" blocking><ChatFileContent {...props} /></PopupPortal>;
+function fileItem({ path, content, line, column }: FileFeedback, index: number, t: ReturnType<typeof getT>): UnifiedViewerItem {
+  const title = path.split(/[\\/]/).at(-1) || path;
+  const common = { id: `${index}:${path}`, title, path };
+  if (typeof content === "string") return { ...common, kind: "error", message: t(`terminal.fileLink.${content}`) };
+  if (content.kind === "image") {
+    const src = `data:${content.mime};base64,${content.base64}`;
+    return { ...common, kind: "image", src, downloadUrl: src };
+  }
+  // Chat links always show source, never interpreted markdown or HTML.
+  return { ...common, kind: "text", text: content.text, renderMode: "code", ...(line ? { line } : {}), ...(column ? { column } : {}) };
 }
 
-function ChatFileContent({ feedback, language, dismiss }: ChatFileDialogProps) {
-  const { path, content, line, column } = feedback;
-  const t = getT(language);
-  const ref = React.useRef<HTMLDialogElement>(null);
-  const [copy, setCopy] = React.useState<"ready" | "copied" | "copyFailed">("ready");
-  const [broken, setBroken] = React.useState(false);
-  React.useLayoutEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    dialog.querySelector("[data-file-point]")?.scrollIntoView({ block: "center", inline: "center" });
-    return () => dialog.close();
-  }, []);
-  async function copyPath() {
-    try { await navigator.clipboard.writeText(path); setCopy("copied"); }
-    catch { setCopy("copyFailed"); }
-  }
-  return <dialog ref={ref} className="agent-chat-file" aria-label={t("terminal.fileLink.preview")} onCancel={dismiss}>
-    <header>
-      <strong>{t("terminal.fileLink.preview")}</strong>
-      <button className="fc-btn" type="button" onClick={copyPath}>{copy === "ready" ? t("terminal.fileLink.copy") : t(`terminal.markdown.${copy}`)}</button>
-      <button className="fc-btn" type="button" onClick={dismiss}>{t("terminal.markdown.diagram.close")}</button>
-    </header>
-    <div className="agent-chat-file-path">{path}{line ? `:${line}${column ? `:${column}` : ""}` : ""}</div>
-    {typeof content === "string" || broken
-      ? <p role="alert">{t(`terminal.fileLink.${typeof content === "string" ? content : "unsupported"}`)}</p>
-      : content.kind === "image"
-        ? <img alt={path} src={`data:${content.mime};base64,${content.base64}`} onError={() => setBroken(true)} />
-        : <pre tabIndex={0}>{source(content.text, line, column)}</pre>}
-  </dialog>;
+/** Own the viewer only while this conversation still owns the feedback. */
+export function ChatFileDialog({ feedback, activeIndex = 0, language, dismiss }: ChatFileDialogProps) {
+  const dismissRef = useRef(dismiss);
+  const mounted = useRef(false);
+  useLayoutEffect(() => { dismissRef.current = dismiss; });
+  useLayoutEffect(() => {
+    mounted.current = true;
+    const t = getT(language);
+    const files: readonly FileFeedback[] = Array.isArray(feedback) ? feedback : [feedback];
+    const onClose = () => dismissRef.current();
+    openUnifiedViewer({
+      context: "chat-file", heading: t("terminal.fileLink.preview"), activeIndex,
+      items: files.map((file, index) => fileItem(file, index, t)), onClose,
+    });
+    return () => {
+      mounted.current = false;
+      if (getUnifiedViewerState()?.onClose !== onClose) return;
+      resetUnifiedViewer();
+      // A new request or StrictMode may immediately reattach this bridge.
+      queueMicrotask(() => { if (!mounted.current) onClose(); });
+    };
+  }, [feedback, activeIndex, language]);
+  return null;
 }

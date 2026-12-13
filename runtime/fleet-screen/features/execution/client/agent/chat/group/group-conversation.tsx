@@ -121,7 +121,7 @@ export interface GroupConversationProps {
   /** 첫 줄 위에 이전 기록이 있다 — 칼럼 맨 위 글자 단추가 읽는다. 앞에 붙어도 보던 자리를 지킨다. */
   readonly older?: { readonly label: string; readonly loading: boolean; readonly load: () => void } | null;
   /** 이 줄을 보이는 자리로 데려와 잠깐 표시한다. 같은 줄을 다시 부르면 nonce 가 오른다. */
-  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly applied?: () => void } | null;
+  readonly reveal?: { readonly entryId: string; readonly nonce: number; readonly smoothOnly?: boolean; readonly applied?: () => void } | null;
   /**
    * 구성원 턴 표시 — 그룹 루트는 항상 켜고, 플러그인 소유 대화는 기존 원장 표시를 유지한다. 사용자 선호가 아니다.
    * 짧은 진행 말은 진행 칩 하나로, 긴 말풍선은 높이 상한으로, 말풍선과 겹치는 보고 줄은 머리 꼬리표로 접는다.
@@ -1080,7 +1080,26 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         const itemCenter = idx >= 0 ? headerOffset + curLayout.offsets[idx]! + curLayout.heights[idx]! / 2 : 0;
         top = itemCenter - log.clientHeight / 2;
       }
-      log.scrollTop = Math.max(0, Math.min(top, Math.max(0, log.scrollHeight - log.clientHeight)));
+      const destination = Math.max(0, Math.min(top, Math.max(0, log.scrollHeight - log.clientHeight)));
+      if (reveal.smoothOnly && log.scrollTo && Math.abs(log.scrollTop - destination) > 1
+        && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+        && !["stepped", "inactive"].includes(document.documentElement.dataset.stateMotion ?? "")) {
+        // 목표 언급은 강조 없이 이동한다. 시작 직후 바닥 근처의 스크롤도 사용자 추종으로 오인하지 않는다.
+        autoScrolling.current = true;
+        const finish = () => {
+          log.removeEventListener("scrollend", finish);
+          window.clearTimeout(fallback);
+          if (!autoScrolling.current || revealed.current !== reveal.nonce || logRef.current !== log) return;
+          autoScrolling.current = false;
+          saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
+        };
+        const fallback = window.setTimeout(finish, 1200);
+        log.addEventListener("scrollend", finish);
+        log.scrollTo({ top: destination, behavior: "smooth" });
+        reveal.applied?.();
+        return;
+      }
+      log.scrollTop = destination;
       programmaticTop.current = log.scrollTop;
       const revealedRange = windowRangeRef.current;
       if (revealedRange) setWindowRange(revealedRange);
@@ -1088,6 +1107,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (anchor) lastAnchorRef.current = anchor;
       saveScrollSnapshot(activeServerRef.current, scrollKeyRef.current, log, false);
     }
+    if (reveal.smoothOnly) { reveal.applied?.(); return; }
     target.classList.remove("is-revealed");
     void target.offsetWidth;
     target.classList.add("is-revealed");

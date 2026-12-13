@@ -171,10 +171,9 @@
 }
 
 .commodore-objective-panel {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  min-height: 128px;
-  max-height: calc(100% - var(--objective-panel-top));
+  min-height: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -187,8 +186,6 @@
   font-family: var(--font-ui);
   /* 사령관 메인 채팅(.group-chat)과 같은 코드 서체 채널을 공유한다. */
   --agent-chat-font: var(--font-code);
-  --objective-panel-timeline-max-h: min(460px, 50vh);
-  --objective-panel-timeline-live-floor: 200px;
   box-sizing: border-box;
 }
 
@@ -544,43 +541,35 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 }
 
 /* 목록 영역 — 고정 스크롤 거터로 내부 스크롤 전환 시 가로 폭 흔들림을 차단하고, 상·하단 페이드로 넘침을 알린다. */
-.commodore-objective-panel-list-wrap {
+/* 목록은 언마운트하지 않고 같은 크기로 유지해 스크롤과 검색 결과를 보존한다. */
+.commodore-objective-panel-stage {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1;
   min-height: 0;
+  overflow: clip;
+}
+.commodore-objective-panel-stage > :is(.commodore-objective-panel-list, .commodore-objective-panel-detail) {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
 }
-
-.commodore-objective-panel-list-wrap::before,
-.commodore-objective-panel-list-wrap::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  pointer-events: none;
-  z-index: 2;
+.commodore-objective-panel-detail {
+  transform: translateX(100%);
+  background: var(--surface-panel);
+}
+.commodore-objective-panel[data-panel-mode="detail"] .commodore-objective-panel-detail {
+  transform: translateX(0);
+}
+.commodore-objective-panel[data-panel-mode="detail"] .commodore-objective-panel-list {
+  transform: translateX(-32%);
   opacity: 0;
-  transition: opacity var(--duration-fast) ease;
 }
-
-.commodore-objective-panel-list-wrap::before {
-  top: 0;
-  height: 18px;
-  background: linear-gradient(to bottom, var(--surface-panel) 0%, transparent 100%);
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .commodore-objective-panel-stage > * {
+    transition: transform 320ms cubic-bezier(.22, 1, .36, 1), opacity 240ms var(--ease-glide);
+  }
 }
-
-.commodore-objective-panel-list-wrap::after {
-  bottom: 0;
-  height: 22px;
-  background: linear-gradient(to top, var(--surface-panel) 0%, transparent 100%);
-}
-
-.commodore-objective-panel-list-wrap[data-list-scroll-top="true"]::before,
-.commodore-objective-panel-list-wrap[data-list-scroll-bottom="true"]::after {
-  opacity: 1;
-}
-
 .commodore-objective-panel-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -593,15 +582,6 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   flex-direction: column;
 }
 
-.commodore-objective-panel:not(.is-drawer)[data-scrollable="false"] .commodore-objective-panel-list {
-  scrollbar-color: transparent transparent;
-}
-
-.commodore-objective-panel:not(.is-drawer)[data-scrollable="false"] .commodore-objective-panel-list::-webkit-scrollbar-thumb {
-  background: transparent;
-}
-
-/* 자연 높이 측정 대상 래퍼(flex: 0 0 auto로 부모 카드 높이에 의해 찌그러지지 않는다). */
 .commodore-objective-panel-list-content {
   flex: 0 0 auto;
   display: flex;
@@ -730,23 +710,6 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 }
 
 /* 개별 목표 행 및 인라인 아코디언 카드 */
-.commodore-objective-panel-item {
-  --panel-open-bg: color-mix(in oklch, var(--text-primary) 2.5%, var(--surface-panel));
-  border-radius: var(--radius-lg);
-  transition: background var(--duration-fast) var(--ease-glide), box-shadow var(--duration-fast) var(--ease-glide);
-}
-.commodore-objective-panel-item.is-open {
-  background: var(--panel-open-bg);
-  box-shadow: inset 0 0 0 1px var(--hairline);
-}
-:root[data-theme="light"] .commodore-objective-panel-item {
-  --panel-open-bg: color-mix(in srgb, var(--ink-pearl) 3.5%, var(--surface-panel));
-}
-:root[data-theme="light"] .commodore-objective-panel-item.is-open {
-  background: var(--panel-open-bg);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel)), 0 1px 4px oklch(0% 0 0 / 4%);
-}
-
 .commodore-objective-panel-row-list {
   list-style: none;
   margin: 0;
@@ -757,9 +720,6 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
 .commodore-objective-panel-item .side-bar-cluster-row--compact-objective {
   min-width: 0;
   border-radius: var(--radius-lg);
-}
-.commodore-objective-panel-item.is-open .side-bar-cluster-row--compact-objective {
-  background: transparent;
 }
 .commodore-objective-panel-item.is-unread .side-bar-cluster-row--compact-objective .side-bar-tool-title-box {
   font-weight: var(--weight-medium);
@@ -774,45 +734,6 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   gap: 5px;
 }
 
-/* 행 호버·키보드 초점 시에만 드러나는 1클릭 '목표 열기' 글리프(평시 0px로 진행 링 정렬 유지). */
-.commodore-objective-panel-row-glyphs {
-  display: inline-flex;
-  align-items: center;
-  inline-size: 0;
-  overflow: clip;
-  opacity: 0;
-  pointer-events: none;
-  transition: inline-size var(--duration-fast) var(--ease-soft), opacity var(--duration-fast) var(--ease-soft);
-}
-.commodore-objective-panel-item .side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .commodore-objective-panel-row-glyphs {
-  inline-size: 22px;
-  opacity: 1;
-  pointer-events: auto;
-}
-.commodore-objective-panel-row-open {
-  flex: 0 0 22px;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
-  display: inline-grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
-}
-.commodore-objective-panel-row-open:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-.commodore-objective-panel-row-open svg {
-  width: 13px;
-  height: 13px;
-}
-
-/* 우측 고정 슬롯(안 읽음 점 8px + 펼침 셰브론 14px) — 읽음 여부와 무관하게 진행 링 세로 축을 일치시킨다. */
 .commodore-objective-panel-row-trail {
   display: inline-flex;
   align-items: center;
@@ -849,678 +770,20 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   width: 12px;
   height: 12px;
 }
-.commodore-objective-panel-chevron.is-open {
-  transform: rotate(90deg);
-  color: var(--text-secondary);
-}
-
-/* 아코디언 펼침·접힘 부드러운 높이 전환 */
-.commodore-objective-panel-accordion {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-  transition: grid-template-rows var(--duration-base) var(--ease-spring), opacity var(--duration-fast) var(--ease-glide);
-}
-.commodore-objective-panel-accordion.is-open {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  pointer-events: auto;
-}
-.commodore-objective-panel-accordion-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* 펼친 본문 */
-.commodore-objective-panel-body {
-  padding: 0 8px 8px;
-}
-
-/* 펼친 목표 상단 고정 맥락 바(스크롤되지 않음): 상태·임무 요약 + 1클릭 목표 열기 CTA + 시작전/검토 요약 */
-.commodore-objective-panel-context {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 7px 2px 8px;
-  border-top: 1px solid var(--hairline);
-}
-
-.commodore-objective-panel-context-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-.commodore-objective-panel-context-meta {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.commodore-objective-panel-open-link {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
-}
-.commodore-objective-panel-open-link:hover {
-  background: var(--wash-hover);
-  color: var(--text-primary);
-}
-.commodore-objective-panel-open-link svg {
-  width: 11px;
-  height: 11px;
-}
-
-:root[data-theme="light"] .commodore-objective-panel-open-link {
-  background: var(--surface-panel);
-  border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-panel));
-}
-
-.commodore-objective-panel-summary-note {
-  margin: 0;
-  padding: 6px 9px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--hairline);
-  background: var(--control-rest);
-  font-size: var(--t-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.commodore-objective-panel-summary-note.is-review {
-  border-color: color-mix(in oklch, var(--aurora) 32%, var(--hairline));
-  background: color-mix(in oklch, var(--aurora) 8%, transparent);
-  color: var(--text-primary);
-}
-
-.commodore-objective-panel-summary-brief {
-  margin: 0;
-  font-size: var(--t-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.commodore-objective-panel-mission-preview {
-  list-style: none;
-  margin: 0;
-  padding: 6px 9px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--hairline);
-  background: var(--control-rest);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: var(--t-xs);
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
-:root[data-theme="light"] .commodore-objective-panel-mission-preview {
-  background: var(--surface-panel);
-  border-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-panel));
-}
-.commodore-objective-panel-mission-preview li {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-}
-.commodore-objective-panel-mission-preview li.is-done {
-  color: var(--text-tertiary);
-}
-.commodore-objective-panel-mission-mark {
-  flex: none;
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
-}
-.commodore-objective-panel-mission-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.commodore-objective-panel-mission-more {
-  color: var(--text-tertiary);
-  padding-left: 16px;
-}
-
-/* 타임라인 스크롤 래퍼 — 스크롤 가능 경계에 은은한 상·하단 페이드와 '최신으로' 점프 칩을 둔다. */
-.commodore-objective-panel-timeline-wrap {
-  position: relative;
-  min-width: 0;
-  border-top: 1px solid color-mix(in oklch, var(--hairline) 70%, transparent);
-}
-.commodore-objective-panel-timeline-wrap::before,
-.commodore-objective-panel-timeline-wrap::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  transition: opacity var(--duration-fast) ease;
-}
-.commodore-objective-panel-timeline-wrap::before {
-  top: 0;
-  height: 22px;
-  background: linear-gradient(to bottom, var(--panel-open-bg) 0%, transparent 100%);
-}
-.commodore-objective-panel-timeline-wrap::after {
-  bottom: 0;
-  height: 24px;
-  background: linear-gradient(to top, var(--panel-open-bg) 0%, transparent 100%);
-}
-.commodore-objective-panel-timeline-wrap[data-scroll-top="true"]::before,
-.commodore-objective-panel-timeline-wrap[data-scroll-bottom="true"]::after {
-  opacity: 1;
-}
-
-@keyframes commodore-objective-panel-reveal {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.commodore-objective-panel:not(.is-drawer) .commodore-objective-panel-section-fold,
-.commodore-objective-panel:not(.is-drawer) .commodore-objective-panel-accordion {
-  transition: none;
-}
-
-.commodore-objective-panel-section-fold.is-auto-height,
-.commodore-objective-panel-accordion.is-auto-height {
-  animation: commodore-objective-panel-reveal var(--duration-fast) var(--ease-glide);
-}
-
-.commodore-objective-panel-timeline {
-  max-height: var(--objective-panel-timeline-max-h);
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  font-family: var(--font-ui);
-  font-size: var(--font-body-size);
-}
-
-.commodore-objective-panel:not(.is-drawer) .commodore-objective-panel-timeline.has-live-floor {
-  min-height: var(--objective-panel-timeline-live-floor);
-}
-
-.commodore-objective-panel-timeline-content {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  padding: 10px 2px 10px;
-  min-width: 0;
-}
-
-.commodore-objective-panel-jump-latest {
-  position: absolute;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-pill);
-  background: var(--surface-panel);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  box-shadow: 0 4px 12px -2px oklch(0% 0 0 / 32%);
-  cursor: pointer;
-  transition: background var(--duration-fast), transform var(--duration-fast);
-}
-.commodore-objective-panel-jump-latest:hover {
-  background: var(--surface-panel-raised);
-}
-.commodore-objective-panel-jump-latest svg {
-  width: 11px;
-  height: 11px;
-}
-:root[data-theme="light"] .commodore-objective-panel-jump-latest {
-  box-shadow: 0 3px 10px -2px oklch(0% 0 0 / 16%);
-}
-
-.commodore-objective-panel-timeline-empty {
-  margin: 0;
-  padding: 14px 4px;
-  text-align: center;
-  font-size: var(--t-sm);
-  color: var(--text-tertiary);
-}
-
-/* 시각 구분선 — 양쪽 hairline + 시각만 표시 */
-.commodore-objective-panel-time {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  font-size: var(--t-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.commodore-objective-panel-time-line {
-  flex: 1 1 auto;
-  height: 1px;
-  background: var(--hairline);
-}
-
-/* 임베드 목표 흐름 카드 */
-.commodore-objective-panel-flow {
-  min-width: 0;
-}
-
-/* 메인 대화 [@목표] 언급 참조 — 왼쪽 띠 없이 균일한 1px 둘레와 은은한 면으로 구분한다. */
-.commodore-objective-panel-mainref {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  font-size: var(--t-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.commodore-objective-panel-mainref-btn {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--aurora-ink, var(--aurora));
-  font: inherit;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.commodore-objective-panel-mainref-btn:hover {
-  text-decoration: underline;
-}
-
-/* ── 목표별 지휘관↔사령관 자문 대화 — 화자 분리 최우선 · 아바타 · 왼쪽 세로 띠 없음 ── */
-
-.commodore-objective-panel-consult {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-/* 지휘관 질문: 왼쪽 정렬 + 미세한 오른쪽 여백으로 사령관 답변과 공간축을 가른다. */
-.commodore-objective-panel-consult.is-ask {
-  align-items: flex-start;
-  padding-right: 14px;
-}
-
-/* 사령관 답변: 오른쪽 정렬 + 미세한 왼쪽 여백으로 화자 축을 명확히 분리한다. */
-.commodore-objective-panel-consult.is-reply {
-  align-items: flex-end;
-  padding-left: 14px;
-}
-
-/* OpenUI 카드가 들어 있는 자문 말풍선은 좁은 폭부터 넓은 폭(320px~1200px)까지 패널 폭을 온전히 활용한다. */
-.commodore-objective-panel-consult:has(.openui-block:not([data-openui-state="hidden"])) {
-  padding-left: 0;
-  padding-right: 0;
-}
-
-.commodore-objective-panel-consult-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding-inline: 2px;
-  box-sizing: border-box;
-}
-
-.commodore-objective-panel-consult.is-reply .commodore-objective-panel-consult-head {
-  justify-content: flex-end;
-}
-
-.commodore-objective-panel-consult-avatar {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-}
-
-.commodore-objective-panel-consult-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.3;
-}
-
-.commodore-objective-panel-consult-role {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 6px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
-  color: var(--text-tertiary);
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-}
-
-.commodore-objective-panel-consult-time {
-  flex: none;
-  font-size: var(--t-2xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-
-.commodore-objective-panel-consult.is-ask .commodore-objective-panel-consult-time {
-  margin-left: auto;
-}
-
-.commodore-objective-panel-consult.is-reply .commodore-objective-panel-consult-time {
-  margin-right: auto;
-}
-
-/* 자문 말풍선 — 왼쪽 세로 띠 없이 균일한 1px 둘레·정숙한 면 층위·모서리 방향성으로 화자를 구분한다. */
-.commodore-objective-panel-consult-bubble {
-  max-width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 10px 13px;
-  border: 1px solid var(--hairline);
-  font-family: var(--font-ui);
-  font-size: var(--font-body-size);
-  line-height: 1.55;
-  color: var(--text-primary);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-/* 지휘관 질문 면 — 한 단 정돈된 보조 면 + 좌상단 앵커 모서리 */
-.commodore-objective-panel-consult.is-ask .commodore-objective-panel-consult-bubble {
-  border-radius: var(--radius-xs) var(--bubble-radius) var(--bubble-radius) var(--bubble-radius);
-  background: var(--control-rest);
-  border-color: var(--hairline);
-}
-
-:root[data-theme="light"] .commodore-objective-panel-consult.is-ask .commodore-objective-panel-consult-bubble {
-  border-radius: var(--radius-xs) var(--bubble-radius-light) var(--bubble-radius-light) var(--bubble-radius-light);
-  background: color-mix(in srgb, var(--ink-pearl) 6.5%, var(--surface-panel));
-  border-color: color-mix(in srgb, var(--ink-pearl) 12%, var(--surface-panel));
-  line-height: 22px;
-}
-
-/* 사령관 답변 면 — 전면 카드 면 + 우상단 앵커 모서리 + 은은한 테두리 대비 */
-.commodore-objective-panel-consult.is-reply .commodore-objective-panel-consult-bubble {
-  border-radius: var(--bubble-radius) var(--radius-xs) var(--bubble-radius) var(--bubble-radius);
-  background: var(--surface-capsule);
-  border-color: var(--hairline-strong);
-}
-
-:root[data-theme="light"] .commodore-objective-panel-consult.is-reply .commodore-objective-panel-consult-bubble {
-  border-radius: var(--bubble-radius-light) var(--radius-xs) var(--bubble-radius-light) var(--bubble-radius-light);
-  background: var(--surface-panel);
-  border-color: color-mix(in srgb, var(--ink-pearl) 15%, var(--surface-panel));
-  box-shadow: 0 1px 3px oklch(0% 0 0 / 7%);
-  line-height: 22px;
-}
-
-.commodore-objective-panel-consult-bubble:has(.openui-block:not([data-openui-state="hidden"])) {
-  width: 100%;
-  padding: 8px 10px;
-}
-
-/* 사령관 '별도 조언 없음' — 무거운 말풍선 대신 정숙한 점선 캡슐 1줄로 표현한다. */
-.commodore-objective-panel-consult-noadvice {
-  margin: 0;
-  max-width: 100%;
-  padding: 6px 11px;
-  border: 1px dashed var(--hairline);
-  border-radius: var(--bubble-radius) var(--radius-xs) var(--bubble-radius) var(--bubble-radius);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  line-height: 1.45;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-:root[data-theme="light"] .commodore-objective-panel-consult-noadvice {
-  border-radius: var(--bubble-radius-light) var(--radius-xs) var(--bubble-radius-light) var(--bubble-radius-light);
-  border-color: color-mix(in srgb, var(--ink-pearl) 14%, var(--surface-panel));
-}
-
-/* 마크다운 — 사령관 메인 채팅(.group-chat .markdown-body)과 같은 본문·코드 글꼴·크기를 따르고, 왼쪽 세로 띠(blockquote)를 두지 않는다. */
-.commodore-objective-panel .markdown-body {
-  font-family: var(--font-content);
-  font-size: var(--font-body-size);
-  line-height: 1.55;
-  max-inline-size: 100%;
-  margin-inline: 0;
-  color: var(--text-primary);
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-:root[data-theme="light"] .commodore-objective-panel .markdown-body {
-  line-height: 22px;
-}
-.commodore-objective-panel .markdown-body > :first-child {
-  margin-top: 0;
-}
-.commodore-objective-panel .markdown-body > :last-child {
-  margin-bottom: 0;
-}
-.commodore-objective-panel .markdown-body > * + * {
-  margin-top: var(--space-2);
-}
-.commodore-objective-panel .markdown-body p,
-.commodore-objective-panel .markdown-body li {
-  color: inherit;
-}
-.commodore-objective-panel .markdown-body ul,
-.commodore-objective-panel .markdown-body ol {
-  margin: 4px 0;
-  padding-left: 18px;
-}
-.commodore-objective-panel .markdown-body code,
-.commodore-objective-panel .code-block code {
-  font-family: var(--agent-chat-font);
-  font-size: var(--font-code-size);
-  font-variant-ligatures: none;
-}
-.commodore-objective-panel .markdown-body pre {
-  font-family: var(--agent-chat-font);
-  font-size: var(--font-code-size);
-  max-inline-size: 100%;
-  overflow-x: auto;
-}
-.commodore-objective-panel .markdown-body table {
-  width: 100%;
-  max-width: 100%;
-}
-/* 인용 블록 — 왼쪽 세로 띠 대신 균일한 1px 둘레와 은은한 면 틴트로 구분한다. */
-.commodore-objective-panel .markdown-body blockquote {
-  margin: 6px 0;
-  padding: 6px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-}
-
-/* ── 목표 패널 OpenUI 카드·표·버튼 넘침 방지 및 중첩 테두리 다이어트 ── */
-.commodore-objective-panel .openui-block {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-.commodore-objective-panel .openui {
-  inline-size: 100%;
-  max-inline-size: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  gap: var(--space-2);
-  border-color: color-mix(in oklch, var(--hairline) 65%, transparent);
-  box-shadow: none;
-}
-:root[data-theme="light"] .commodore-objective-panel .openui {
-  background: var(--panel-open-bg);
-  border-color: color-mix(in srgb, var(--ink-pearl) 10%, var(--surface-panel));
-}
-.commodore-objective-panel .openui-frame,
-.commodore-objective-panel .openui-table-frame {
-  max-width: 100%;
-  min-width: 0;
-  overflow-x: auto;
-}
-.commodore-objective-panel .openui-actions {
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-.commodore-objective-panel .openui-button {
-  max-width: 100%;
-  white-space: normal;
-  text-align: left;
-  line-height: 1.35;
-}
-.commodore-objective-panel .openui-entity {
-  max-width: 100%;
-  box-sizing: border-box;
-}
-
-.commodore-objective-panel-error {
-  margin: 4px 0 0;
-  font-size: var(--t-xs);
-  color: var(--coral-ink, var(--coral));
-}
-
-/* 하단 인라인 입력창 — 사령관 메인 채팅과 같은 글꼴·크기(--font-body-size)와 복합 필드 포커스 문법을 따른다. */
-.commodore-objective-panel-composer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  padding: 5px 5px 5px 12px;
-  border-radius: var(--bubble-radius);
-  background: var(--control-field);
-  border: 1px solid var(--surface-capsule-rim, var(--hairline));
-  transition: border-color var(--duration-fast);
-}
-:root[data-theme="light"] .commodore-objective-panel-composer {
-  background: var(--surface-capsule);
-  border-color: var(--surface-capsule-rim, var(--hairline));
-}
-.commodore-objective-panel-composer:focus-within {
-  border-color: var(--hairline-strong);
-}
-
-.commodore-objective-panel-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--font-body-size);
-  line-height: 1.55;
-  outline: none;
-  padding: 3px 2px;
-}
-.commodore-objective-panel-input:focus-visible {
-  box-shadow: none;
-  outline: none;
-}
-.commodore-objective-panel-input::placeholder {
-  color: var(--text-tertiary);
-}
-
-.commodore-objective-panel-send {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--conversation-accent-body, var(--brass));
-  color: var(--conversation-action-ink, var(--text-on-brass));
-  display: inline-grid;
-  place-items: center;
-  cursor: pointer;
-  transition: opacity var(--duration-fast), filter var(--duration-fast);
-}
-.commodore-objective-panel-send:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-.commodore-objective-panel-send:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-.commodore-objective-panel-send svg {
-  width: 14px;
-  height: 14px;
-}
-
 /* 분할선 드래그 중·목표/브라우저 패널 스프링 전환 중·정착 커밋·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·패널 전환을 끈다. */
 .conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(
   .group-chat-column,
   .group-chat-dock,
   .commodore-objective-panel-column,
   .commodore-objective-panel,
-  .commodore-objective-panel-section-fold,
-  .commodore-objective-panel-accordion
+  .commodore-objective-panel-section-fold
 ),
 .console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(
   .group-chat-column,
   .group-chat-dock,
   .commodore-objective-panel-column,
   .commodore-objective-panel,
-  .commodore-objective-panel-section-fold,
-  .commodore-objective-panel-accordion
+  .commodore-objective-panel-section-fold
 ),
 html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(
   .group-chat-column,
@@ -1531,7 +794,6 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   .commodore-objective-panel,
   .commodore-objective-panel-section-fold,
   .commodore-objective-panel-item,
-  .commodore-objective-panel-accordion,
   .commodore-objective-panel-scrim
 ) {
   transition: none;
@@ -1572,18 +834,8 @@ html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [da
   .commodore-objective-panel-section-chevron,
   .commodore-objective-panel-section-fold,
   .commodore-objective-panel-item,
-  .commodore-objective-panel-row-glyphs,
-  .commodore-objective-panel-row-open,
   .commodore-objective-panel-chevron,
-  .commodore-objective-panel-open-link,
-  .commodore-objective-panel-list-wrap::before,
-  .commodore-objective-panel-list-wrap::after,
-  .commodore-objective-panel-timeline-wrap::before,
-  .commodore-objective-panel-timeline-wrap::after,
-  .commodore-objective-panel-jump-latest,
-  .commodore-objective-panel-accordion,
-  .commodore-objective-panel-composer,
-  .commodore-objective-panel-send {
+  .commodore-objective-panel-stage > * {
     animation: none;
     transition: none;
   }

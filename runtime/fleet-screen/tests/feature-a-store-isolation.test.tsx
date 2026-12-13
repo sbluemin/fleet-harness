@@ -71,7 +71,6 @@ import {
   takeFollowupFocus,
   toggleFollowupSelection,
 } from "../features/objectives/client/followups.js";
-import { setGraphOrientation, useGraphOrientation } from "../features/objectives/client/graph.js";
 import {
   findAnyObjective,
   installObjectiveState,
@@ -82,7 +81,8 @@ import {
   takeReveal,
   upsertObjectiveLocally,
 } from "../features/objectives/client/objectives-state.js";
-import { openResultWindow } from "../features/objectives/client/result-window.js";
+import { openResultViewer } from "../features/objectives/client/evidence-viewer.js";
+import { getUnifiedViewerState } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { agentChatAttachmentPreviewUrl } from "../features/execution/client/agent/api.js";
 import { currentTerminalLocale } from "../features/execution/client/agent/i18n/index.js";
 import "../features/objectives/client/shared-folder-count.js";
@@ -132,7 +132,7 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
   "execution:group-timeline",
   "execution:objective-reveals",
-  "objectives:result-window",
+  "core:unified-media-viewer",
   "objectives:shared-folder-count",
   "quota:cli-auth",
   "quota:provider-login",
@@ -257,7 +257,8 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     toggleFollowupSelection("obj-shared", "cand-a", true, 1);
     setFollowupOpen("obj-shared", true);
     requestFollowupFocus("obj-shared");
-    openResultWindow("obj-shared", "res-a");
+    openResultViewer("obj-shared", "res-a");
+    expect(getUnifiedViewerState()?.sourceId).toBe("obj-shared");
     publishQuotaSummary({ updatedAt: 123, providers: {} } as never, 123);
     const fakeQuotaApi: ClientApiCapability = {
       fetch: vi.fn(async () => new Response(JSON.stringify({
@@ -303,6 +304,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
 
+    expect(getUnifiedViewerState()).toBeNull();
     // Late in-flight Server A model-roster response resolves AFTER switch -> must NOT leak into Server B!
     resolveAlphaRoster(new Response(JSON.stringify({ roster: [{ id: "alpha-group", label: "Alpha", rows: [] }] }), { status: 200 }));
     await rosterPromise;
@@ -857,7 +859,7 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
     expect(isCommanderLedgerChosen("obj-shared")).toBe(true);
   });
 
-  it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers, and stores graph orientation in storage.device (Batch 3c)", async () => {
+  it("retains objectives-state and followups per server even with identical commodore/objective IDs, stays silent on closed servers (Batch 3c)", async () => {
     const cleanups: Array<() => void> = [];
     const container = document.createElement("div");
     document.body.append(container);
@@ -985,21 +987,6 @@ describe("feature-a Batch 1 per-server retain & scroll restoration (A -> B 0 lea
       await Promise.resolve();
       expect(apiRequests).toEqual([]);
       expect(closedRequests).toEqual([]);
-
-      // 6. Graph orientation uses ScreenStorage.device (no direct window.localStorage dependency)
-      const orientations: string[] = [];
-      function OrientationProbe() {
-        const value = useGraphOrientation();
-        orientations.push(value);
-        return <div data-orientation={value} />;
-      }
-      act(() => { root.render(<OrientationProbe />); });
-      expect(orientations.at(-1)).toBe("horizontal");
-      act(() => { setGraphOrientation("vertical"); });
-      expect(orientations.at(-1)).toBe("vertical");
-      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("vertical");
-      act(() => { setGraphOrientation("horizontal"); });
-      expect(testStorage!.storage.device.get("fleet.objectives.graph.orientation")).toBe("horizontal");
 
       // 7. Media URL helper accepts explicit ServerStore and terminal locale reads storage.device without HTTP
       const prefixedConn = { ...createFakeServerConnection({ id: "srv-media", kind: "remote", status: "open" }), mediaUrl: (p: string) => `/s/srv-media${p}` };
