@@ -186,7 +186,7 @@ const Stat = defineComponent({
     const t = oneOf(props.tone, TONES);
     const note = optionalPlain(props.note);
     return (
-      <div className={`openui-stat openui-rule${toneClass(t)}`}>
+      <div className={`openui-stat${toneClass(t)}`}>
         <span className="openui-stat-label">{plain(props.label)}</span>
         <span className="openui-stat-value">{t ? <ToneLabel tone={t} /> : null}{plain(props.value)}</span>
         {note ? <span className="openui-stat-note">{note}</span> : null}
@@ -302,7 +302,7 @@ const Callout = defineComponent({
     const title = optionalPlain(props.title);
     const mark = t === "good" ? "✓" : t === "warn" ? "!" : t === "bad" ? "×" : "i";
     return (
-      <div className={`openui-callout openui-rule${toneClass(t)}`} role="note">
+      <div className={`openui-callout${toneClass(t)}`} role="note">
         <span className="openui-callout-mark" aria-hidden="true">{mark}</span>
         <span className="openui-callout-body">
           {title ? <span className="openui-callout-title">{title}</span> : null}
@@ -471,7 +471,7 @@ function EntitySurface({
   return (
     <button
       type="button"
-      className={asButtonClass ? "openui-button openui-entity" : "openui-entity"}
+      className={`${asButtonClass ? "openui-button " : ""}openui-entity is-${target.kind}`}
       title={rawTarget}
       disabled={!block.final}
       onClick={(event) => block.activate(event, safe, key, trigger)}
@@ -789,6 +789,19 @@ function TabsView({ items, renderNode }: { readonly items: readonly Node[]; read
   const safeIndex = active < items.length ? active : 0;
   const current = items[safeIndex];
   const children = current ? list(current.props.children).filter((child) => isNode(child) && LEAF_CHILD_SET.has(child.typeName)) : [];
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = items.length - 1;
+    let next: number | null = null;
+    if (event.key === "ArrowRight") next = index === last ? 0 : index + 1;
+    else if (event.key === "ArrowLeft") next = index === 0 ? last : index - 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = last;
+    if (next === null) return;
+    event.preventDefault();
+    setActive(next);
+    const siblings = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+    siblings?.[next]?.focus();
+  };
   return (
     <div className="openui-tabs">
       <div className="openui-tablist" role="tablist">
@@ -798,14 +811,16 @@ function TabsView({ items, renderNode }: { readonly items: readonly Node[]; read
             type="button"
             role="tab"
             aria-selected={i === safeIndex}
+            tabIndex={i === safeIndex ? 0 : -1}
             className={`openui-tab${i === safeIndex ? " is-active" : ""}`}
             onClick={() => setActive(i)}
+            onKeyDown={(event) => onTabKeyDown(event, i)}
           >
             {plain(item.props.label)}
           </button>
         ))}
       </div>
-      <div className="openui-tabpanel" role="tabpanel">{renderNode(children)}</div>
+      <div key={safeIndex} className="openui-tabpanel" role="tabpanel">{renderNode(children)}</div>
     </div>
   );
 }
@@ -819,13 +834,24 @@ const Tabs = defineComponent({
 
 function CollapsibleView({ label, initialOpen, children, renderNode }: { readonly label: string; readonly initialOpen: boolean; readonly children: readonly unknown[]; readonly renderNode: (nodes: unknown) => React.ReactNode }) {
   const [open, setOpen] = React.useState(initialOpen);
+  const panelId = React.useId();
   return (
     <div className={`openui-collapsible${open ? " is-open" : ""}`}>
-      <button type="button" className="openui-collapsible-trigger" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className="openui-collapsible-trigger"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((v) => !v)}
+      >
         <span className="openui-collapsible-label">{label}</span>
         <ChevronDownIcon rotated={open} />
       </button>
-      {open ? <div className="openui-collapsible-body">{renderNode(children)}</div> : null}
+      <div id={panelId} className="openui-collapsible-panel" aria-hidden={!open}>
+        <div className="openui-collapsible-clip">
+          <div className="openui-collapsible-body">{renderNode(children)}</div>
+        </div>
+      </div>
     </div>
   );
 }

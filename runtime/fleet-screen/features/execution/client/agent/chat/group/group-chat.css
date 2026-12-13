@@ -167,12 +167,13 @@
 .group-chat-bubble.is-human .fc-composer-quote.is-sent .fc-composer-quote__excerpt::after { color: inherit; }
 .group-chat-bubble.is-markdown { white-space: normal; }
 .group-chat-bubble.is-agent {
-  background: var(--surface-panel-raised);
+  --group-chat-bubble-face: var(--surface-panel-raised);
+  background: var(--group-chat-bubble-face);
   border: 1px solid transparent;
   border-radius: var(--bubble-radius);
 }
 /* 대화 다크의 봇 말풍선은 바탕에서 한 단만 떠오른다(레퍼런스 #1b1b1b ≈ --surface-panel). 라이트는 위의 얹힌 면 그대로다. */
-:root[data-view-mode="desktop"]:not([data-theme="light"]) .group-chat-bubble.is-agent { background: var(--surface-panel); }
+:root[data-view-mode="desktop"]:not([data-theme="light"]) .group-chat-bubble.is-agent { --group-chat-bubble-face: var(--surface-panel); }
 /* 라이트만 반경 18·줄높이 22, 에이전트 0.5px 링. 사람 면(고유 색)은 그대로다. */
 :root[data-theme="light"] .group-chat-bubble { border-radius: var(--bubble-radius-light); line-height: 22px; }
 :root[data-theme="light"] .group-chat-bubble.is-agent {
@@ -318,21 +319,33 @@
 }
 
 /* 말풍선 안의 넓은 표·OpenUI — 채팅 공용 표는 내용 폭(fit-content)이라 말풍선보다 좁고,
-   OpenUI 카드는 36em 에 고정된다. 둘 다 말풍선 내용 폭까지 넓히고, 그보다 넓은 내용은
-   조상의 overflow 에 잘리지 않게 상자 안에서 가로로 흐르게 한다.
-   에이전트 채팅(.agent-chat)과 인박스의 표·OpenUI 규칙은 그대로 둔다. */
+   OpenUI는 inline-size containment를 지녀 shrink-to-fit 말풍선에서 폭이 0으로 접힐 수 있다.
+   둘 다 말풍선 가용 폭과 자연스럽게 맞물리게 하고, 넓은 표·비교 블록은 조상 overflow에 잘리지 않게
+   상자 안에서 가로로 흐르게 한다. OpenUI의 컷아웃 표면 변수(--openui-surface)도 말풍선 면에 맞춘다. */
 .group-chat-bubble:has(.markdown-body table, .openui) {
   min-width: 0;
 }
-.group-chat-bubble .markdown-body table {
+.group-chat-bubble-body {
+  min-width: 0;
+}
+.group-chat-bubble .markdown-body table:not(.openui-table) {
   width: 100%;
   max-width: 100%;
+}
+.group-chat-bubble.is-agent:has(.openui) {
+  min-width: min(520px, 88%);
+  max-width: min(680px, 96%);
+}
+.group-chat-bubble.is-agent :is(.openui-block, .openui) {
+  --openui-surface: var(--group-chat-bubble-face);
 }
 .group-chat-bubble .openui {
   inline-size: 100%;
   max-inline-size: 100%;
+  min-width: 0;
 }
-.group-chat-bubble .openui-frame {
+.group-chat-bubble :is(.openui-frame, .openui-table-frame, .openui-compare) {
+  max-inline-size: 100%;
   overflow-x: auto;
   overflow-y: clip;
 }
@@ -1607,6 +1620,8 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-chat-agent.is-solo { grid-template-columns: minmax(0, 1fr); }
 :root[data-view-mode="mobile"] .group-chat-agent-box { align-items: flex-start; gap: 4px; padding-right: 28px; }
 :root[data-view-mode="mobile"] .group-chat-agent.is-solo .group-chat-agent-box { padding-right: 36px; }
+:root[data-view-mode="mobile"] .group-chat-agent-box:has(> .group-chat-bubble.is-agent .openui),
+:root[data-view-mode="mobile"] .group-chat-agent.is-solo .group-chat-agent-box:has(> .group-chat-bubble.is-agent .openui) { padding-right: 12px; }
 :root[data-view-mode="mobile"] .group-chat-agent-mark .group-chat-mark { width: 28px; height: 28px; }
 :root[data-view-mode="mobile"] .group-chat-agent-name,
 :root[data-view-mode="mobile"] .group-chat-agent-name .group-chat-name { color: var(--m-text-muted); font-size: var(--m-fs-caption); font-weight: var(--weight-regular); }
@@ -1620,6 +1635,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-chat-bubble.is-capped > .group-chat-bubble-body { padding: 12px 16px; }
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent { border-color: transparent; background: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); color: var(--m-text); --group-chat-bubble-face: color-mix(in srgb, var(--m-surface) 82%, var(--m-bg)); }
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] .group-chat-bubble.is-agent { background: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); --group-chat-bubble-face: color-mix(in srgb, var(--m-text) 7%, var(--m-bg)); }
+:root[data-view-mode="mobile"] .group-chat-bubble.is-agent:has(.openui) { width: 100%; min-width: 0; max-width: 100%; }
 :root[data-view-mode="mobile"] .group-chat-bubble.is-human { max-width: min(82%, calc(100% - 48px)); padding: 11px 16px; border-color: transparent; background: var(--conversation-bubble-fill, var(--m-inverse)); color: var(--conversation-human-ink, var(--m-on-inverse)); }
 :root[data-view-mode="mobile"] .group-chat-pending { padding-right: 6px; font-family: var(--m-sans); font-size: var(--m-fs-caption); color: var(--m-text-muted); }
 /* 모바일 사령관 말풍선도 사람 말풍선과 같은 최대 폭으로 — 전체 폭이면 오른쪽에 선 것으로 보이지 않는다. */
@@ -1645,7 +1661,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 :root[data-view-mode="mobile"] .group-chat-bubble.is-human :is(.fc-mention-chip, .fc-mention-chip-label) { color: inherit; }
 /* 말풍선 안 코드·표는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. */
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body pre,
-:root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body table,
+:root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body table:not(.openui-table),
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body :not(pre) > code { background: var(--m-bg); }
 
 /* 폰 배치의 전언 줄·대화 화면(「모바일」 시안) — 칩은 얹힌 면(--m-surface), 손가락 높이 44px. 대화 화면은 바탕 면을 덮고 뒤의 기록은

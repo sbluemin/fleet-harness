@@ -7,6 +7,14 @@ import { openReferencedObjective, useCommodoreObjectiveIndex } from "./commodore
 import { readCommodoreList, useCommodoreList } from "./commodore-list.js";
 import { commodoreLanguage } from "./commodore-state.js";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanLabel(value?: string | null): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && !UUID_RE.test(trimmed) ? trimmed : null;
+}
+
 /** 사령관 원장·대화의 열기 포트 — 같은 소유자의 목표와 목록에 있는 사령관만 받고 mission:N은 받지 않는다. */
 export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: string) => void, openCommodore?: (id: string) => void): OpenUIOpenPort {
   // 목록 도착·삭제·아바타 변경 때 렌더 판정도 갱신하고, 클릭 시에는 캐시된 목록이 아닌 현재 목록을 다시 확인한다.
@@ -24,12 +32,26 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         const found = readCommodoreList().find((candidate) => candidate.commodoreId === target.id);
         if (!found) return null;
         const theaters = Array.isArray(found.theaters) ? found.theaters : [];
-        const theaterLabels = theaters.map((item) => item?.label).filter((label): label is string => typeof label === "string" && label.length > 0);
-        const title = found.alias || theaterLabels[0] || found.label || (ko ? "사령관" : "Commodore");
+        const theaterLabels = [...new Set(
+          theaters.map((item) => cleanLabel(item?.label)).filter((label): label is string => label !== null),
+        )];
+        const defaultTitle = ko ? "사령관" : "Commodore";
+        const alias = cleanLabel(found.alias);
+        const title = alias ?? theaterLabels[0] ?? cleanLabel(found.label) ?? defaultTitle;
         const phase = found.run?.phase;
-        const subtitle = theaterLabels.length > 0
-          ? theaterLabels.slice(0, 2).join(" · ")
-          : (ko ? "사령관 · 대기 중" : "Commodore · Idle");
+        let subtitle: string;
+        if (theaterLabels.length > 0) {
+          const shownTheaters = alias ? theaterLabels : theaterLabels.filter((label) => label !== title);
+          if (shownTheaters.length > 0) {
+            const head = shownTheaters.slice(0, 2).join(" · ");
+            const listText = shownTheaters.length > 2 ? `${head} +${shownTheaters.length - 2}` : head;
+            subtitle = alias ? listText : `${defaultTitle} · ${listText}`;
+          } else {
+            subtitle = title === defaultTitle ? "" : defaultTitle;
+          }
+        } else {
+          subtitle = title === defaultTitle ? "" : defaultTitle;
+        }
         const badge = phase === "turn"
           ? (ko ? "작업 중" : "Running")
           : phase === "error"
@@ -56,29 +78,37 @@ export function useCommodoreOpenUIPort(theaterId: string, openObjective?: (id: s
         const live = readTheater(theaterId).objectives.find((candidate) => candidate.id === target.id);
         const obj = live ?? finishedObjectives(theaterId).find((candidate) => candidate.id === target.id);
         if (!obj) return null;
+        const defaultTitle = ko ? "목표" : "Objective";
+        const title = cleanLabel(obj.title) ?? defaultTitle;
         const missions = Array.isArray(obj.missions) ? obj.missions : [];
         const doneCount = missions.filter((m) => Boolean(m.done)).length;
         const subtitle = missions.length > 0
           ? (ko ? `목표 · 임무 ${doneCount}/${missions.length}` : `Objective · ${doneCount}/${missions.length} missions`)
-          : (ko ? "목표" : "Objective");
+          : (title === defaultTitle ? "" : defaultTitle);
         const badge = obj.done
           ? (ko ? "완료" : "Done")
           : obj.awaitingReview
             ? (ko ? "검토 대기" : "Review")
-            : obj.waiting
-              ? (ko ? "확인 대기" : "Waiting")
-              : obj.running
-                ? (ko ? "진행 중" : "Running")
-                : undefined;
+            : obj.awaitingHandoff
+              ? (ko ? "인계 대기" : "Handoff")
+              : obj.waiting
+                ? (ko ? "확인 대기" : "Waiting")
+                : obj.running
+                  ? (ko ? "진행 중" : "Running")
+                  : obj.planning
+                    ? (ko ? "구상 중" : "Planning")
+                    : obj.stopped
+                      ? (ko ? "중지됨" : "Stopped")
+                      : undefined;
         const badgeTone = obj.done
           ? "good" as const
-          : obj.awaitingReview || obj.waiting
+          : obj.awaitingReview || obj.awaitingHandoff || obj.waiting
             ? "wait" as const
-            : obj.running
+            : obj.running || obj.planning
               ? "warn" as const
               : undefined;
         return {
-          title: obj.title,
+          title,
           subtitle,
           ...(badge ? { badge } : {}),
           ...(badgeTone ? { badgeTone } : {}),

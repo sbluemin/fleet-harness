@@ -843,21 +843,33 @@ code.hljs {
 }
 
 /* ===== OpenUI 블록 (사령관·지휘관 말풍선의 생성형 UI) =====
-   Fleet 네이티브 카드·Quiet Controls C′ 문법으로 말풍선 안 구조화 표면을 그린다.
+   심리스 미니멀리즘(Seamless Minimalism) + Quiet Controls C′ 문법으로 말풍선 본문과 하나의
+   연속된 표면으로 읽히는 구조화 UI를 그린다. 외곽 상자·중첩 배경·반복 강조를 덜어내고
+   여백·타이포그래피 위계·최소 헤어라인·단일 채널 신호로 정돈한다.
    색·반경·굵기·크기는 모두 theme.css 토큰만 소비하며, 동작·전송 경계는 렌더러가 소유한다. */
-/* 보조 잉크는 다크 말풍선·카드 표면 위의 판독 하한을 넘되 2단 라벨보다 낮게 둔다. 라이트는 기존 3단을 보존한다. */
 .openui-block, .openui {
   --openui-muted: light-dark(var(--text-tertiary), color-mix(in oklch, var(--text-tertiary) 70%, var(--text-secondary)));
-  --openui-surface: light-dark(var(--surface-panel), color-mix(in oklch, var(--canvas-abyss) 48%, var(--surface-panel)));
+  --openui-surface: transparent;
+  --openui-rule: var(--surface-rule-soft);
 }
-.openui-block { min-width: 0; margin: var(--space-2) 0; }
+.openui-block { min-width: 0; margin: var(--space-3) 0; }
 .openui-block:first-child { margin-top: 0; }
 .openui-block:last-child { margin-bottom: 0; }
 /* 원문 코드는 어떤 상태에서도 보이지 않는다. 그릴 것이 남지 않은 확정 블록은 자리째 숨긴다. */
 .openui-block > pre, .openui-block[data-openui-state="hidden"] { display: none; }
 .openui-pending { margin: 0; font-size: var(--t-sm); color: var(--openui-muted); }
 
-/* 카드 컨테이너 — 말풍선 안의 독립된 하위 표면. 단추가 전체 폭으로 늘어나지 않도록 기본 정렬은 유지하되 개별 단추가 fit-content 를 진다. */
+@keyframes openui-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes openui-panel-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 카드 컨테이너 — 말풍선 본문과 한 면으로 이어지는 심리스 구조. 외곽선·중첩 배경 없이 여백과 타이포 위계만 둔다.
+   최초 마운트 시 은은한 opacity 전환만 적용하며, 스트리밍 갱신은 같은 DOM 노드를 유지해 재재생·레이아웃 점프가 없다. */
 .openui {
   display: flex;
   flex-direction: column;
@@ -865,221 +877,277 @@ code.hljs {
   inline-size: 38em;
   max-inline-size: 100%;
   min-width: 0;
-  padding: var(--space-3) 14px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-md);
-  background: var(--openui-surface);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   container: openui / inline-size;
+  animation: openui-enter var(--duration-fast) var(--ease-glide) both;
 }
 .openui-head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-1) var(--space-3);
-  padding-bottom: var(--space-2);
-  border-bottom: 1px solid var(--hairline);
+  gap: 2px var(--space-3);
+  padding-bottom: 2px;
 }
-.openui-title { margin: 0; font-size: var(--font-content-size); font-weight: var(--weight-medium); color: var(--text-primary); line-height: 1.4; }
+.openui-title,
+.markdown-body .openui p.openui-title {
+  margin: 0;
+  font-size: var(--font-content-size);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
 .openui-subtitle { font-size: var(--t-xs); color: var(--openui-muted); line-height: 1.4; }
-.openui-glyph { flex: none; display: inline-block; vertical-align: middle; }
+.openui-glyph { flex: none; display: inline-block; vertical-align: middle; transition: transform var(--duration-fast) var(--ease-spring); }
 .openui-glyph.is-rotated { transform: rotate(180deg); }
 
-/* tone/state 잉크 — 선·값 잉크·태그 틴트에 쓴다. 의미는 함께 붙는 글자(상태 태그) 또는 읽기 라벨(.openui-sr)이 진다. */
-.openui .is-good { --tone: var(--positive); }
-.openui .is-warn { --tone: var(--warn); }
-.openui .is-bad { --tone: var(--coral); }
-.openui .is-wait { --tone: var(--aurora-ink); }
-.openui .is-muted { --tone: var(--text-secondary); }
+/* tone/state 채널 — --tone은 선·도트·막대·워시, --tone-ink는 글자(AA 보장)로 분리해 다크·라이트 대비를 함께 지킨다. */
+.openui .is-good { --tone: var(--positive); --tone-ink: var(--positive-ink); }
+.openui .is-warn { --tone: var(--warn); --tone-ink: var(--warn-ink); }
+.openui .is-bad { --tone: var(--coral); --tone-ink: var(--coral-ink); }
+.openui .is-wait { --tone: var(--aurora); --tone-ink: var(--aurora-ink); }
+.openui .is-muted { --tone: var(--text-secondary); --tone-ink: var(--text-secondary); }
 
-/* 내부 틀 — 표·사실·비교의 공통 1px 헤어라인 프레임 */
-.openui-frame { border: 1px solid var(--hairline); border-radius: var(--radius-md); overflow: hidden; }
-.openui-fact + .openui-fact { border-top: 1px solid var(--hairline); }
-.openui-facts > .openui-fact:nth-child(even) { background: color-mix(in oklch, var(--text-primary) 2.5%, transparent); }
-/* 왼쪽 선 문법 — KPI·Callout 의 2px 기준선 */
-.openui-rule { border-left: 2px solid var(--tone, var(--hairline-strong)); padding-left: 0.85em; }
-/* 태그 — 6px 반경 · 틴트 면 · 톤 잉크 글자 */
-.openui-tag { display: inline-flex; align-items: center; max-width: 100%; height: 22px; padding: 0 7px; border-radius: var(--radius-xs); background: var(--control-rest); color: var(--text-primary); font-size: var(--t-xs); font-weight: var(--weight-medium); line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.openui-tag[class*="is-"] { background: color-mix(in oklch, var(--tone) 15%, transparent); color: var(--tone); }
+/* 내부 흐름 프레임 — 사방 테두리·줄무늬 없이 좁은 폭 가로 스크롤 경계만 진다. */
+.openui-frame { min-width: 0; border: 0; border-radius: 0; overflow-x: auto; overflow-y: clip; -webkit-overflow-scrolling: touch; }
+.openui-fact + .openui-fact { border-top: 1px solid var(--openui-rule); }
+
+/* 태그 — 단독 Tags 및 엔티티 배지용. 6px 반경 · 부드러운 틴트 면 · AA 톤 잉크. */
+.openui-tag {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  background: var(--control-rest);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.openui-tag[class*="is-"] { background: color-mix(in oklab, var(--tone) 12%, transparent); color: var(--tone-ink); }
 .openui-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 
-/* Stats — KPI 문법: 왼쪽 선 · 값(톤 잉크) 위 · 라벨 아래 */
-.openui-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5em, 1fr)); gap: 0.85em 1.15em; }
-.openui-stat { display: flex; flex-direction: column; min-width: 0; }
-.openui-stat-value { order: -1; font-size: var(--t-lg); font-weight: var(--weight-medium); line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--tone, var(--text-primary)); }
-.openui-stat-label { overflow-wrap: anywhere; color: var(--text-secondary); font-size: calc(var(--font-content-size) * 0.928571); }
-.openui-stat-note { color: var(--openui-muted); font-size: calc(var(--font-content-size) * 0.857143); }
+/* Stats — 세로선·상자 없는 담백한 타이포 위계. 기본은 무채 위계, tone 지정 시 값 잉크 단일 채널로만 의미를 전한다. */
+.openui-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.2em, 1fr)); gap: var(--space-3) var(--space-5); }
+.openui-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.openui-stat-value {
+  order: -1;
+  font-size: var(--t-lg);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--tone-ink, var(--text-primary));
+}
+.openui-stat-label { overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.4; }
+.openui-stat-note { color: var(--openui-muted); font-size: var(--t-xs); line-height: 1.35; }
 
-/* Facts — 키-값 표(선택 복사 버튼 포함) */
+/* Facts — 사방 테두리·줄무늬 없이 최소 수평 헤어라인과 정렬·글자 위계로 구분한다. */
 .openui-facts { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.5; }
-.openui-fact { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 1em; align-items: baseline; padding: 0.5em 0.85em; }
+.openui-fact { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 1.25em; align-items: baseline; padding: 0.48em 0; }
+.openui-fact:first-child { padding-top: 0.15em; }
+.openui-fact:last-child { padding-bottom: 0.15em; }
 .openui-fact-label { color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; }
-.openui-fact-value { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px var(--space-2); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: var(--tone, var(--text-primary)); }
+.openui-fact-value { display: flex; flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 4px var(--space-2); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: var(--tone-ink, var(--text-primary)); }
 
-/* Callout — 의미 표식 + 선택 제목 + 은은한 톤 면 */
+/* Callout — 삼중 강조(배경+테두리+채움 배지)를 제거하고 왼쪽 2px 신호선과 정갈한 글리프·타이포만으로 차분하게 읽히게 한다. */
 .openui-callout {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-2) 0.85em;
-  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
-  background: color-mix(in oklab, var(--tone, var(--text-primary)) 7%, transparent);
+  gap: 0.5em;
+  padding: 2px 0 2px 0.85em;
+  border-left: 2px solid var(--tone, var(--hairline-strong));
+  border-radius: 0;
+  background: transparent;
   font-size: calc(var(--font-content-size) * 0.928571);
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--text-primary);
 }
 .openui-callout-mark {
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--tone, var(--text-primary)) 18%, transparent);
-  color: var(--tone, var(--text-secondary));
-  font-size: var(--t-2xs);
-  font-weight: var(--weight-bold);
-  line-height: 1;
+  color: var(--tone-ink, var(--openui-muted));
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1.65;
+  user-select: none;
 }
 .openui-callout-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .openui-callout-title { font-weight: var(--weight-medium); color: var(--text-primary); }
+.openui-callout-body:has(.openui-callout-title) .openui-callout-text { color: var(--text-secondary); }
 
-/* Steps — 상태 표식·세로 연결선 레일·본문·상태 태그 */
+/* Steps — 원형 채움 배지·유색 연결선·채움 칩의 삼중 강조를 제거한다.
+   레일 마커만 단일 채널 글리프로 상태를 말하고, 연결선은 중립 1px 헤어라인, 오른쪽 상태는 미니멀 텍스트로 둔다. */
 .openui-steps { display: flex; flex-direction: column; gap: 0; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.45; }
-.openui-step { display: grid; grid-template-columns: 1.75em minmax(0, 1fr) auto; column-gap: 0.75em; align-items: start; }
+.openui-step { display: grid; grid-template-columns: 1.35em minmax(0, 1fr) auto; column-gap: 0.65em; align-items: start; }
 .openui-step-rail { display: flex; flex-direction: column; align-items: center; align-self: stretch; }
 .openui-step-index {
-  --openui-muted: light-dark(var(--text-secondary), color-mix(in oklch, var(--text-tertiary) 60%, var(--text-secondary)));
   flex: none;
   display: grid;
   place-items: center;
-  width: 1.75em;
-  height: 1.75em;
-  border-radius: var(--radius-pill);
-  background: var(--control-rest);
+  width: 1.35em;
+  height: 1.45em;
+  background: transparent;
   color: var(--openui-muted);
-  font-size: calc(var(--font-content-size) * 0.857143);
+  font-size: var(--t-xs);
   font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
-.openui-step.is-done .openui-step-index { background: color-mix(in oklab, var(--positive) 18%, transparent); color: var(--positive-ink); }
-.openui-step.is-running .openui-step-index { background: color-mix(in oklab, var(--warn) 18%, transparent); color: var(--warn-ink); }
-.openui-step.is-waiting .openui-step-index { background: color-mix(in oklab, var(--aurora-ink) 16%, transparent); color: var(--aurora-ink); }
-.openui-step.is-blocked .openui-step-index { background: color-mix(in oklab, var(--coral) 18%, transparent); color: var(--coral-ink); }
-.openui-step-connector { width: 1.5px; flex: 1 1 auto; min-height: 10px; margin: 3px 0; background: var(--hairline); }
-.openui-step.is-done .openui-step-connector { background: color-mix(in oklab, var(--positive) 40%, var(--hairline)); }
-.openui-step-body { display: flex; flex-direction: column; min-width: 0; padding: 1px 0 0.75em; }
+.openui-step.is-done .openui-step-index { color: var(--positive-ink); }
+.openui-step.is-running .openui-step-index { color: var(--warn-ink); }
+.openui-step.is-waiting .openui-step-index { color: var(--aurora-ink); }
+.openui-step.is-blocked .openui-step-index { color: var(--coral-ink); }
+.openui-step-connector { width: 1px; flex: 1 1 auto; min-height: 10px; margin: 2px 0; background: var(--hairline); }
+.openui-step-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 0 0.7em; }
 .openui-step.is-last .openui-step-body { padding-bottom: 0; }
 .openui-step-label, .openui-step-note, .openui-moment-label, .openui-moment-note, .openui-callout-text { overflow-wrap: anywhere; }
 .openui-step-label { color: var(--text-primary); }
 .openui-step-note { color: var(--openui-muted); font-size: var(--t-xs); }
 .openui-step.is-done .openui-step-label { color: var(--text-secondary); }
+/* Steps·Timeline 의 상태 표시는 채움 칩 대신 절제된 미니멀 텍스트로 정리한다(레일 마커와 색 중복 방지). */
+.openui-step > .openui-tag,
+.openui-moment .openui-tag {
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--openui-muted);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.45;
+}
+.openui-step:is(.is-running, .is-blocked) > .openui-tag { color: var(--text-secondary); font-weight: var(--weight-medium); }
 
-/* Table — 머리글 줄바꿈 억제 + 좁은 화면 가로 스크롤 */
+/* Table — 사방 테두리·줄무늬 없이 헤더 아래 1px 헤어라인과 행 사이 얇은 구분선만 남긴다. */
 .openui-table-frame { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.markdown-body .openui .openui-table { width: 100%; border-collapse: collapse; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.5; }
-.markdown-body .openui .openui-table th { text-align: left; font-weight: var(--weight-medium); color: var(--openui-muted); padding: 0.55em 0.85em; white-space: nowrap; }
-.markdown-body .openui .openui-table td { padding: 0.55em 0.85em; border-top: 1px solid var(--hairline); vertical-align: top; }
-.markdown-body .openui .openui-table tbody tr:nth-child(even) td { background: color-mix(in oklch, var(--text-primary) 2.5%, transparent); }
+.markdown-body .openui .openui-table { width: 100%; border-collapse: collapse; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.markdown-body .openui .openui-table th {
+  text-align: left;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--openui-muted);
+  padding: 0.35em 0.9em 0.5em 0;
+  white-space: nowrap;
+}
+.markdown-body .openui .openui-table th:last-child,
+.markdown-body .openui .openui-table td:last-child { padding-right: 0; }
+.markdown-body .openui .openui-table td {
+  padding: 0.52em 0.9em 0.52em 0;
+  border-top: 0;
+  vertical-align: top;
+  color: var(--text-primary);
+}
+.markdown-body .openui .openui-table tbody tr + tr td { border-top: 1px solid var(--openui-rule); }
 
-/* Bars·Progress·Sparklines — 비텍스트 3:1 이상 대비를 지키는 고대비 채움·곡선(다크·라이트 모두 --text-secondary / --text-primary 기준) */
-.openui-bars { display: grid; grid-template-columns: minmax(3em, max-content) minmax(4em, 1fr) max-content; align-items: center; gap: 0.6em 0.9em; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.4; }
+/* Bars·Progress·Sparklines — 비텍스트 3:1 이상 대비를 지키는 절제된 트랙·채움·부드러운 너비 전환 */
+.openui-bars { display: grid; grid-template-columns: minmax(3em, max-content) minmax(4em, 1fr) max-content; align-items: center; gap: 0.55em 0.9em; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.4; }
 .openui-bar-label { color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; }
 .openui-bar-label.is-lead { color: var(--text-primary); font-weight: var(--weight-medium); }
-.openui-bar-track { display: block; height: 8px; border-radius: var(--radius-pill); background: var(--control-rest); overflow: hidden; }
-.openui-bar-fill { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--text-secondary); }
+.openui-bar-track { display: block; height: 6px; border-radius: var(--radius-pill); background: var(--control-wash); overflow: hidden; }
+.openui-bar-fill { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--text-secondary); transition: width var(--duration-base) var(--ease-spring); }
 .openui-bar-track.is-lead > .openui-bar-fill { background: var(--text-primary); }
-.openui-bar-track.is-good > .openui-bar-fill { background: var(--positive); }
+.openui-bar-track.is-good > .openui-bar-fill { background: light-dark(var(--positive-ink), var(--positive)); }
 .openui-bar-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .openui-bar-value.is-lead { color: var(--text-primary); font-weight: var(--weight-medium); }
-.openui-progress-note { grid-column: 1 / -1; margin-top: -0.35em; font-size: calc(var(--font-content-size) * 0.857143); color: var(--openui-muted); }
-.openui-spark { display: block; width: 100%; height: 24px; overflow: visible; }
-.openui-spark path { fill: none; stroke: var(--tone, var(--text-secondary)); stroke-width: 2.2px; stroke-linecap: round; stroke-linejoin: round; }
-.openui-spark-value { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 6px; color: var(--tone, var(--text-primary)); }
-.openui-spark-delta { font-size: var(--t-xs); color: var(--tone, var(--openui-muted)); font-weight: var(--weight-medium); }
+.openui-progress-note { grid-column: 1 / -1; margin-top: -0.3em; font-size: var(--t-xs); color: var(--openui-muted); }
+.openui-spark { display: block; width: 100%; height: 22px; overflow: visible; }
+.openui-spark path { fill: none; stroke: var(--tone-ink, var(--text-secondary)); stroke-width: 1.85px; stroke-linecap: round; stroke-linejoin: round; }
+.openui-spark-value { display: inline-flex; align-items: baseline; justify-content: flex-end; gap: 6px; color: var(--text-primary); }
+.openui-spark-delta { font-size: var(--t-xs); color: var(--tone-ink, var(--openui-muted)); font-weight: var(--weight-medium); }
 
-/* Breakdown — 다중 구간 비례 상태 바 + 범례 */
+/* Breakdown — 비례 상태 바 + 절제된 범례(라이트·다크 비텍스트 3:1+ 대비 보장) */
 .openui-breakdown { display: flex; flex-direction: column; gap: var(--space-2); font-size: calc(var(--font-content-size) * 0.928571); }
 .openui-breakdown-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-2); }
 .openui-breakdown-label { color: var(--text-primary); font-weight: var(--weight-medium); }
 .openui-breakdown-note { font-size: var(--t-xs); color: var(--openui-muted); }
-.openui-breakdown-track { display: flex; gap: 2px; height: 10px; padding: 1px; border-radius: var(--radius-pill); background: var(--control-rest); overflow: hidden; }
-.openui-breakdown-seg { flex: 0 1 auto; min-width: 4px; border-radius: var(--radius-pill); background: var(--tone, var(--text-secondary)); }
-.openui-breakdown-legend { display: flex; flex-wrap: wrap; gap: 6px var(--space-3); font-size: var(--t-xs); }
+.openui-breakdown-track { display: flex; gap: 2px; height: 7px; padding: 0; border-radius: var(--radius-pill); background: var(--control-wash); overflow: hidden; }
+.openui-breakdown-seg { flex: 0 1 auto; min-width: 4px; border-radius: var(--radius-pill); background: light-dark(var(--tone-ink, var(--text-secondary)), var(--tone, var(--text-secondary))); }
+.openui-breakdown-legend { display: flex; flex-wrap: wrap; gap: 4px var(--space-3); font-size: var(--t-xs); }
 .openui-breakdown-item { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
-.openui-breakdown-dot { width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--tone, var(--text-secondary)); flex: none; }
+.openui-breakdown-dot { width: 7px; height: 7px; border-radius: var(--radius-pill); background: light-dark(var(--tone-ink, var(--text-secondary)), var(--tone, var(--text-secondary))); flex: none; }
 .openui-breakdown-val { font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); color: var(--text-primary); }
 
-/* Timeline — 상태 점 + 왼쪽 축 */
-.openui-timeline { display: flex; flex-direction: column; gap: 0.7em; border-left: 2px solid var(--hairline); margin-left: 5px; padding-left: 1em; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.45; }
-.openui-moment { position: relative; display: flex; flex-direction: column; min-width: 0; }
-.openui-moment-dot { position: absolute; left: calc(-1em - 5px); top: 0.35em; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--tone, var(--text-tertiary)); box-shadow: 0 0 0 2px var(--openui-surface); }
-.openui-moment-time { font-size: calc(var(--font-content-size) * 0.857143); color: var(--openui-muted); font-variant-numeric: tabular-nums; }
-.openui-moment-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25em 0.55em; }
-.openui-moment-note { color: var(--openui-muted); }
-.openui-moment .openui-tag { height: 20px; padding: 0 6px; }
+/* Timeline — 1px 중립 축 + 작은 상태 점(단일 채널, 배경 링 제거로 어떤 말풍선 위에서도 심리스) */
+.openui-timeline { display: flex; flex-direction: column; gap: 0.65em; border-left: 1px solid var(--hairline); margin-left: 3px; padding-left: 0.95em; font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.45; }
+.openui-moment { position: relative; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.openui-moment-dot { position: absolute; left: calc(-0.95em - 3.5px); top: 0.42em; width: 6px; height: 6px; border-radius: var(--radius-pill); background: light-dark(var(--tone-ink, var(--text-tertiary)), var(--tone, var(--text-tertiary))); }
+.openui-moment-time { font-size: var(--t-xs); color: var(--openui-muted); font-variant-numeric: tabular-nums; }
+.openui-moment-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.55em; }
+.openui-moment-label { color: var(--text-primary); }
+.openui-moment-note { color: var(--openui-muted); font-size: var(--t-xs); }
 
-/* Compare — 변경 전 → 변경 후 4열 표 */
+/* Compare — 변경 전 → 변경 후 4열 표(테두리·줄무늬 제거, 헤더 아래 헤어라인 + 행 사이 얇은 선) */
 .openui-compare { display: grid; grid-template-columns: fit-content(32%) minmax(0, 1fr) auto minmax(0, 1fr); font-size: calc(var(--font-content-size) * 0.928571); line-height: 1.5; }
-.openui-compare-head, .openui-delta { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0.85em; align-items: baseline; padding: 0.5em 0.85em; }
-.openui-compare-head { color: var(--openui-muted); font-weight: var(--weight-medium); }
-.openui-delta { border-top: 1px solid var(--hairline); }
-.openui-delta:nth-child(odd) { background: color-mix(in oklch, var(--text-primary) 2.5%, transparent); }
+.openui-compare-head, .openui-delta { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 0.85em; align-items: baseline; padding: 0.5em 0; }
+.openui-compare-head { padding-top: 0.2em; padding-bottom: 0.48em; border-bottom: 1px solid var(--hairline); font-size: var(--t-xs); color: var(--openui-muted); font-weight: var(--weight-medium); }
+.openui-delta + .openui-delta { border-top: 1px solid var(--openui-rule); }
 .openui-delta-label, .openui-delta-before { color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .openui-delta-arrow { color: var(--openui-muted); user-select: none; }
-.openui-delta-after { color: var(--tone, var(--text-primary)); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
+.openui-delta-after { color: var(--tone-ink, var(--text-primary)); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
 .openui-delta-caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* EntityCard / EntityList — 사령관(몽글)·목표·미션·링크를 생 UUID 없이 해석된 카드 행으로 그린다 */
-.openui-entities { display: flex; flex-direction: column; gap: var(--space-2); }
+/* EntityCard / EntityList — 플릿 공용 목록 행 감각(borderless rest 면 + hover 워시 + 몽글 토큰 + 정갈한 우측 이동 어포던스) */
+.openui-entities { display: flex; flex-direction: column; gap: 4px; }
 .openui-entity {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
   min-width: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--hairline);
+  padding: 8px 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--control-rest);
   font: inherit;
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast), border-color var(--duration-fast);
+  transition: background var(--duration-fast) var(--ease-glide);
 }
 .openui-entity:hover:not(:disabled, [aria-disabled="true"], .is-unavailable) {
   background: var(--control-rest-hover);
-  border-color: var(--hairline-strong);
 }
 .openui-entity:focus-visible { box-shadow: var(--focus-face); }
 .openui-entity:disabled { opacity: var(--control-disabled-opacity); cursor: default; }
 .openui-entity.is-unavailable {
-  border-style: dashed;
+  border: 1px dashed var(--hairline);
   background: transparent;
   color: var(--text-secondary);
   cursor: default;
 }
-/* 카드 직속 내부 버튼 승격(.openui-button.openui-entity)은 단추의 고정 34px 높이와 fit-content 를 덮어 엔티티 행 규격을 따른다 */
+/* 카드 직속 내부 버튼 승격(.openui-button.openui-entity)은 단추의 고정 높이와 fit-content 를 덮어 엔티티 행 규격을 따른다 */
 .openui-button.openui-entity {
   align-self: stretch;
   width: 100%;
   height: auto;
-  min-height: 48px;
-  padding: 9px 11px;
+  min-height: 46px;
+  padding: 8px 10px;
+  border-color: transparent;
   border-radius: var(--radius-md);
+  background: var(--control-rest);
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
   font-weight: var(--weight-regular);
 }
+.openui-button.openui-entity:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--control-rest-hover);
+}
 .openui-entity-avatar {
   flex: none;
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-md);
   background: var(--control-wash);
   color: var(--text-secondary);
@@ -1093,10 +1161,11 @@ code.hljs {
 .openui-entity-avatar.is-mongle.is-tone-indigo { background: var(--mongle-indigo); }
 .openui-entity-avatar.is-mongle.is-tone-plum { background: var(--mongle-plum); }
 .openui-entity-avatar.is-mongle.is-tone-rose { background: var(--mongle-rose); }
-.openui-entity-avatar.is-objective { background: color-mix(in oklab, var(--aurora-ink) 14%, transparent); color: var(--aurora-ink); }
-.openui-entity-avatar.is-mission { background: color-mix(in oklab, var(--positive) 14%, transparent); color: var(--positive-ink); }
+.openui-entity-avatar.is-objective { background: color-mix(in oklab, var(--aurora) 13%, transparent); color: var(--aurora-ink); }
+.openui-entity-avatar.is-mission { background: color-mix(in oklab, var(--positive) 13%, transparent); color: var(--positive-ink); }
+.openui-entity-avatar.is-https { background: color-mix(in oklab, var(--link-ink) 12%, transparent); color: var(--link-ink); }
 .openui-entity-avatar.is-unavailable { background: var(--control-rest); color: var(--openui-muted); }
-.openui-entity-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.openui-entity-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 auto; }
 .openui-entity-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .openui-entity-name { font-size: var(--font-content-size); font-weight: var(--weight-medium); color: var(--text-primary); overflow-wrap: anywhere; line-height: 1.35; }
 .openui-entity.is-unavailable .openui-entity-name { color: var(--text-secondary); }
@@ -1106,21 +1175,25 @@ code.hljs {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs);
-  background: var(--control-wash);
-  color: var(--text-secondary);
+  padding: 0 2px;
+  color: var(--openui-muted);
   font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   white-space: nowrap;
-  transition: color var(--duration-fast), background var(--duration-fast);
+  transition: color var(--duration-fast) var(--ease-glide);
 }
+.openui-entity.is-https .openui-entity-go { color: var(--link-ink); }
 .openui-entity:hover:not(:disabled, [aria-disabled="true"], .is-unavailable) .openui-entity-go {
   color: var(--text-primary);
-  background: var(--control-rest-hover);
+}
+.openui-entity.is-https:hover:not(:disabled, [aria-disabled="true"], .is-unavailable) .openui-entity-go {
+  color: var(--link-ink);
+}
+.openui-entity:hover:not(:disabled, [aria-disabled="true"], .is-unavailable) .openui-entity-go .openui-glyph {
+  transform: translateX(2px);
 }
 
-/* Actions / Button — Quiet Controls C′ 문법: 내용 폭 맞춤(fit-content), 채운 쉬는 면, primary/draft 위계 분리 */
+/* Actions / Button — Quiet Controls C′ 문법: rest 테두리 없이 면(--control-rest)으로만 존재를 알리고 primary/default/draft/pressed 위계를 가른다 */
 .openui-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .openui-button {
   align-self: flex-start;
@@ -1132,7 +1205,7 @@ code.hljs {
   max-width: 100%;
   min-height: 34px;
   padding: 6px 12px;
-  border: 1px solid var(--hairline);
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: var(--control-rest);
   font: inherit;
@@ -1143,20 +1216,20 @@ code.hljs {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: background var(--duration-fast), border-color var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast) var(--ease-glide), border-color var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
 }
 .openui-button:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--control-rest-hover);
-  border-color: var(--hairline-strong);
 }
 .openui-button:focus-visible { box-shadow: var(--focus-face); }
 .openui-button:disabled, .openui-button[aria-disabled="true"] { opacity: var(--control-disabled-opacity); cursor: default; }
-.openui-button.is-primary { background: var(--brass); border-color: var(--brass); color: var(--text-on-brass); }
-.openui-button.is-primary:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in oklch, var(--brass) 88%, var(--openui-surface)); border-color: var(--brass); }
-.openui-button.is-draft { background: transparent; border-style: dashed; border-color: var(--hairline-strong); color: var(--text-primary); }
-.openui-button.is-draft:hover:not(:disabled, [aria-disabled="true"]) { background: var(--control-rest); border-style: solid; }
-.openui-button.is-drafted { background: color-mix(in oklab, var(--positive) 14%, transparent); border-style: solid; border-color: color-mix(in oklab, var(--positive) 42%, var(--hairline)); color: var(--positive-ink); }
-.openui-button[aria-pressed="true"] { opacity: 1; border-color: var(--brass); background: var(--quiet-choice-fill); color: var(--brass-ink); }
+.openui-button.is-primary { background: var(--brass); border-color: transparent; color: var(--text-on-brass); }
+.openui-button.is-primary:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in oklch, var(--brass) 86%, var(--text-on-brass)); }
+.openui-button.is-draft { background: transparent; border: 1px dashed var(--hairline-strong); color: var(--text-secondary); }
+.openui-button.is-draft:hover:not(:disabled, [aria-disabled="true"]) { background: var(--control-rest); border-style: solid; border-color: transparent; color: var(--text-primary); }
+.openui-button.is-drafted { background: color-mix(in oklab, var(--positive) 12%, transparent); border-style: solid; border-color: transparent; color: var(--positive-ink); }
+.openui-button[aria-pressed="true"] { opacity: 1; border-color: transparent; background: var(--control-wash); color: var(--brass-ink); }
+.openui-button.is-open .openui-glyph { color: var(--link-ink); }
 .openui-button-check { flex: none; }
 .openui-button-tail { font-weight: var(--weight-regular); color: var(--openui-muted); font-size: 0.9em; }
 .openui-inert {
@@ -1171,7 +1244,7 @@ code.hljs {
   color: var(--text-secondary);
   font-size: calc(var(--font-content-size) * 0.928571);
 }
-.openui-inert.openui-entity { align-self: stretch; padding: 9px 11px; border-radius: var(--radius-md); }
+.openui-inert.openui-entity { align-self: stretch; padding: 8px 10px; border-radius: var(--radius-md); }
 /* 호버·선택 면에서는 보조 글자만 더 밝힌다. */
 .openui-button:hover:not(:disabled, [aria-disabled="true"]), .openui-button[aria-pressed="true"] {
   --openui-muted: light-dark(var(--text-tertiary), color-mix(in oklch, var(--text-tertiary) 40%, var(--text-secondary)));
@@ -1193,23 +1266,25 @@ code.hljs {
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
 }
 .openui-copy-inline:hover { background: var(--control-rest-hover); color: var(--text-primary); }
 .openui-copy-inline:focus-visible { box-shadow: var(--focus-face); }
-.openui-copy-inline.is-copied { background: color-mix(in oklab, var(--positive) 15%, transparent); color: var(--positive-ink); }
+.openui-copy-inline.is-copied { background: color-mix(in oklab, var(--positive) 13%, transparent); color: var(--positive-ink); }
 
-/* Snippet — 경로·명령·코드·diff 복사 상자 */
-.openui-snippet { border: 1px solid var(--hairline); border-radius: var(--radius-md); overflow: hidden; background: var(--control-field); }
+/* Snippet — 마크다운 코드 블록(.code-block)과 같은 borderless 단일 면 + 얇은 헤더 구분선 */
+.openui-snippet { border: 0; border-radius: var(--radius-md); overflow: hidden; background: var(--control-rest); }
 .openui-snippet-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   padding: 6px 10px;
-  border-bottom: 1px solid var(--hairline);
-  background: var(--control-rest);
+  border-bottom: 1px solid var(--openui-rule);
+  background: transparent;
 }
+.openui-snippet-bar .openui-copy-inline { background: transparent; }
+.openui-snippet-bar .openui-copy-inline:hover { background: var(--control-rest-hover); }
 .openui-snippet-label { font-size: var(--t-xs); font-weight: var(--weight-medium); color: var(--text-secondary); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .openui-snippet-body {
   padding: 9px 11px;
@@ -1223,16 +1298,16 @@ code.hljs {
 }
 .openui-snippet.is-diff .openui-snippet-body { display: flex; flex-direction: column; padding: 6px 0; }
 .openui-snippet-line { display: block; padding: 1px 11px; }
-.openui-snippet-line.is-add { background: color-mix(in oklab, var(--positive) 13%, transparent); color: var(--positive-ink); }
-.openui-snippet-line.is-del { background: color-mix(in oklab, var(--coral) 13%, transparent); color: var(--coral-ink); }
+.openui-snippet-line.is-add { background: color-mix(in oklab, var(--positive) 12%, transparent); color: var(--positive-ink); }
+.openui-snippet-line.is-del { background: color-mix(in oklab, var(--coral) 12%, transparent); color: var(--coral-ink); }
 
-/* Tabs — Quiet Controls C′ 배타 선택(워시 + 2px brass 다텀) */
+/* Tabs — Quiet Controls C′ 배타 선택(워시 + 2px brass 다텀, 레이아웃 점프 없는 부드러운 패널 전환) */
 .openui-tabs { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .openui-tablist {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--openui-rule);
   padding-bottom: 0;
 }
 .openui-tab {
@@ -1249,24 +1324,42 @@ code.hljs {
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background var(--duration-fast), color var(--duration-fast);
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+}
+.openui-tab::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 2px;
+  background: var(--brass);
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform var(--duration-fast) var(--ease-spring), opacity var(--duration-fast) var(--ease-glide);
 }
 .openui-tab:hover:not(.is-active) { background: var(--control-wash-hover); color: var(--text-primary); }
 .openui-tab:focus-visible { box-shadow: var(--focus-face); }
-.openui-tab.is-active { background: var(--control-wash); color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--brass); }
-.openui-tabpanel { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.openui-tab.is-active { background: var(--control-wash); color: var(--text-primary); }
+.openui-tab.is-active::after { transform: scaleX(1); opacity: 1; }
+.openui-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  animation: openui-panel-in var(--duration-fast) var(--ease-glide);
+}
 
-/* Collapsible — 점진적 공개 */
-.openui-collapsible { border: 1px solid var(--hairline); border-radius: var(--radius-md); overflow: hidden; }
+/* Collapsible — 외곽 상자 없는 점진적 공개 + CSS Grid(0fr → 1fr) 부드러운 펼침·접힘 */
+.openui-collapsible { border: 0; border-radius: 0; }
 .openui-collapsible-trigger {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  min-height: 36px;
-  padding: 7px 11px;
-  border: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   background: var(--control-rest);
   font: inherit;
   font-size: calc(var(--font-content-size) * 0.928571);
@@ -1274,42 +1367,65 @@ code.hljs {
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast);
+  transition: background var(--duration-fast) var(--ease-glide);
 }
 .openui-collapsible-trigger:hover { background: var(--control-rest-hover); }
 .openui-collapsible-trigger:focus-visible { box-shadow: var(--focus-face); }
 .openui-collapsible-label { min-width: 0; overflow-wrap: anywhere; }
+.openui-collapsible-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--duration-base) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-glide),
+    visibility 0s linear var(--duration-base);
+}
+.openui-collapsible.is-open > .openui-collapsible-panel {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--duration-base) var(--ease-spring),
+    opacity var(--duration-fast) var(--ease-glide),
+    visibility 0s linear 0s;
+}
+.openui-collapsible-clip { min-height: 0; overflow: hidden; }
 .openui-collapsible-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3) 11px;
-  border-top: 1px solid var(--hairline);
+  margin: var(--space-2) 0 0 4px;
+  padding: var(--space-1) 0 var(--space-1) var(--space-3);
+  border-left: 1px solid var(--openui-rule);
 }
 
-/* Form — 필드 수에 맞춘 균등 격자(1·2·3열) + 실시간 조합 미리보기 + 초안/전송 분기 */
+/* Form — 입력 필드만 --control-field + 헤어라인 + --field-focus-edge 규칙을 준수하고, 나머지는 borderless 면으로 정돈한다 */
 .openui-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75em 0.9em; }
 .openui-form[data-cols="1"] { grid-template-columns: minmax(0, 1fr); }
 .openui-form[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .openui-form[data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .openui-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.openui-field-label { font-size: calc(var(--font-content-size) * 0.857143); font-weight: var(--weight-medium); color: var(--text-secondary); }
+.openui-field-label { font-size: var(--t-xs); font-weight: var(--weight-medium); color: var(--text-secondary); }
 .openui-input, .openui-select {
   width: 100%;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--hairline-strong);
+  border: 1px solid var(--hairline);
   border-radius: var(--radius-xs);
   background: var(--control-field);
   font: inherit;
   font-size: calc(var(--font-content-size) * 0.928571);
   color: var(--text-primary);
+  transition: border-color var(--duration-fast) var(--ease-glide);
 }
+.openui-input:hover:not(:disabled), .openui-select:hover:not(:disabled) { border-color: var(--hairline-strong); }
 .openui-input::placeholder { color: var(--openui-muted); }
 .openui-select-wrap { position: relative; display: block; width: 100%; }
 .openui-select { appearance: none; padding-right: 28px; cursor: pointer; }
 .openui-select-chev { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--openui-muted); display: inline-flex; }
-.openui-input:focus-visible, .openui-select:focus-visible { box-shadow: var(--field-focus-edge); }
+.openui-input:focus-visible, .openui-select:focus-visible { outline: none; border-color: var(--hairline-strong); box-shadow: var(--field-focus-edge); }
 .openui-preview {
   grid-column: 1 / -1;
   display: flex;
@@ -1325,22 +1441,22 @@ code.hljs {
 .openui-preview-text { color: var(--text-primary); overflow-wrap: anywhere; }
 .openui-form-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 
-/* Checklist — 다중 항목 선택 + 조합 미리보기 + 초안/전송 */
+/* Checklist — 행 테두리 상자를 덜어내고 호버·선택 워시만으로 정갈하게 구분한다 */
 .openui-checklist { display: flex; flex-direction: column; gap: var(--space-2); }
-.openui-checklist-items { display: flex; flex-direction: column; gap: 5px; }
+.openui-checklist-items { display: flex; flex-direction: column; gap: 2px; }
 .openui-check-row {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  padding: 7px 10px;
-  border: 1px solid var(--hairline);
+  padding: 7px 8px;
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
-  background: var(--control-rest);
+  background: transparent;
   cursor: pointer;
-  transition: background var(--duration-fast), border-color var(--duration-fast);
+  transition: background var(--duration-fast) var(--ease-glide);
 }
-.openui-check-row:hover { background: var(--control-rest-hover); }
-.openui-check-row.is-checked { border-color: var(--hairline-strong); background: var(--control-wash); }
+.openui-check-row:hover { background: var(--wash-hover); }
+.openui-check-row.is-checked { background: var(--control-wash); }
 .openui-checkbox { flex: none; margin: 2px 0 0; width: 15px; height: 15px; accent-color: var(--brass); cursor: pointer; }
 .openui-check-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .openui-check-label { font-size: calc(var(--font-content-size) * 0.928571); color: var(--text-primary); overflow-wrap: anywhere; line-height: 1.4; }
@@ -1365,38 +1481,129 @@ code.hljs {
 [data-mobile-surface] .openui-copy-inline { min-height: 32px; padding: 0 9px; }
 
 @container openui (max-width: 26em) {
-  .openui-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .openui-step { grid-template-columns: 1.75em minmax(0, 1fr); row-gap: 0.25em; }
-  .openui-step > .openui-tag { grid-column: 2; justify-self: start; }
+  .openui-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-4); }
+  .openui-step { grid-template-columns: 1.35em minmax(0, 1fr); row-gap: 0.15em; }
+  .openui-step-rail { grid-row: 1 / span 2; }
+  .openui-step-body { padding-bottom: 0; }
+  .openui-step > .openui-tag { grid-column: 2; justify-self: start; padding-bottom: 0.65em; }
+  .openui-step.is-last > .openui-tag { padding-bottom: 0; }
+  .markdown-body .openui .openui-table th,
+  .markdown-body .openui .openui-table td { padding-right: 0.75em; }
+  .markdown-body .openui .openui-table th:last-child,
+  .markdown-body .openui .openui-table td:last-child { padding-right: 0; }
   .openui-compare { display: block; }
   .openui-compare-head { display: none; }
-  .openui-delta { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 0.75em; }
-  .openui-delta-label { grid-column: 1 / -1; color: var(--text-primary); }
+  .openui-delta { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 0.75em; row-gap: 2px; padding: 0.55em 0; }
+  .openui-delta-label { grid-column: 1 / -1; color: var(--text-primary); font-weight: var(--weight-medium); }
   .openui-delta-arrow { display: none; }
   .openui-delta-before, .openui-delta-after { display: contents; }
-  .openui-delta-caption { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--openui-muted); font-size: calc(var(--font-content-size) * 0.857143); }
+  .openui-delta-caption { position: static; width: auto; height: auto; overflow: visible; clip-path: none; color: var(--openui-muted); font-size: var(--t-xs); }
   .openui-form, .openui-form[data-cols="2"], .openui-form[data-cols="3"] { grid-template-columns: minmax(0, 1fr); }
   .openui-form-actions { flex-direction: column; }
   .openui-form-actions .openui-button { width: 100%; justify-content: center; }
   .openui-entity-go-label { display: none; }
 }
+@container openui (max-width: 18em) {
+  .openui-bars { grid-template-columns: minmax(0, 1fr); gap: 0.25em 0; }
+  .openui-bar-value { text-align: left; justify-content: flex-start; }
+  .openui-bar-value + .openui-bar-label { margin-top: 0.45em; }
+  .openui-facts { grid-template-columns: minmax(0, 1fr); }
+  .openui-fact { row-gap: 2px; }
+  .openui-fact-value { flex-wrap: wrap; }
+}
 
-/* 태그 warn 잉크는 밝은 테마에서도 작은 글자의 대비를 확보하도록 본문 잉크를 섞는다. 틴트 바탕은 원래 신호 토큰이다. */
-.openui-tag.is-warn { color: color-mix(in oklch, var(--tone) 75%, var(--text-primary)); }
-/* 라이트의 작은 tone 글자는 태그 틴트·표 줄무늬 위에서도 읽히도록 잉크를 섞는다. 다크의 기존 색은 보존한다. */
-:is(:root[data-theme="light"]:not([data-view-mode="mobile"]), :root[data-view-mode="mobile"][data-mobile-scheme="light"]) .openui :is(.openui-tag, .openui-fact-value, .openui-delta-after, .openui-spark-delta, .openui-spark-value):is(.is-good, .is-warn, .is-bad),
-:is(:root[data-theme="light"]:not([data-view-mode="mobile"]), :root[data-view-mode="mobile"][data-mobile-scheme="light"]) .openui .openui-stat:is(.is-good, .is-warn, .is-bad) .openui-stat-value { color: color-mix(in oklch, var(--tone) 75%, var(--text-primary)); }
-/* 폰 다크의 문제 잉크만 밝힌다. 톤 자체와 태그 틴트·선은 그대로 두고 붉은 hue를 보존한다. */
-:root[data-view-mode="mobile"][data-mobile-scheme="dark"] .openui :is(.openui-tag, .openui-fact-value, .openui-delta-after).is-bad,
-:root[data-view-mode="mobile"][data-mobile-scheme="dark"] .openui .openui-stat.is-bad .openui-stat-value { color: color-mix(in oklab, var(--tone) 70%, var(--text-primary)); }
+/* 폰 다크의 문제 잉크만 밝힌다. 톤 자체와 선은 그대로 두고 붉은 hue와 AA 대비를 보존한다. */
+:root[data-view-mode="mobile"][data-mobile-scheme="dark"] .openui .is-bad {
+  --tone-ink: color-mix(in oklab, var(--coral-ink) 70%, var(--text-primary));
+}
+
 .openui-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .markdown-body .openui table.openui-table { display: table; width: 100%; max-width: none; margin: 0; border-radius: 0; background: none; }
 .markdown-body .openui .openui-table th { background: none; }
-/* 채팅의 일반 표는 세로 줄·폰 바탕 면을 쓴다. OpenUI에서는 바깥 틀과 데이터 행 가로 줄만 남긴다. */
+/* 채팅의 일반 표는 세로 줄·폰 바탕 면을 쓴다. OpenUI에서는 헤더 아래 1px 헤어라인과 데이터 행 가로 구분선만 남긴다. */
 :is(.agent-chat, .group-chat) .markdown-body .openui table.openui-table,
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body .openui table.openui-table,
 [data-mobile-surface] .agent-chat.is-conversation .agent-chat-speaker-box .markdown-body .openui table.openui-table { border: 0; background: none; }
 .markdown-body .openui .openui-table :is(th, td), .markdown-body .openui .openui-table :is(th, td) + :is(th, td) { border-left: 0; border-bottom: 0; }
+.markdown-body .openui .openui-table thead th,
+.markdown-body .openui .openui-table thead th + th { border-bottom: 1px solid var(--hairline); }
+
+@media (prefers-reduced-motion: reduce) {
+  .openui,
+  .openui-tabpanel {
+    animation: none;
+  }
+  .openui-glyph,
+  .openui-bar-fill,
+  .openui-tab,
+  .openui-tab::after,
+  .openui-collapsible-panel,
+  .openui-collapsible-trigger,
+  .openui-entity,
+  .openui-entity-go,
+  .openui-button,
+  .openui-copy-inline,
+  .openui-check-row,
+  .openui-input,
+  .openui-select {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .openui-button,
+  .openui-entity,
+  .openui-copy-inline,
+  .openui-collapsible-trigger {
+    border-color: ButtonBorder;
+  }
+  .openui-button.is-primary {
+    background: ButtonText;
+    color: ButtonFace;
+    border-color: ButtonText;
+  }
+  .openui-tab.is-active,
+  .openui-button[aria-pressed="true"],
+  .openui-check-row.is-checked {
+    background: SelectedItem;
+    color: SelectedItemText;
+    border-color: SelectedItem;
+  }
+  .openui-tab.is-active::after {
+    background: Highlight;
+  }
+  .openui-button:focus-visible,
+  .openui-entity:focus-visible,
+  .openui-tab:focus-visible,
+  .openui-collapsible-trigger:focus-visible,
+  .openui-copy-inline:focus-visible,
+  .openui-input:focus-visible,
+  .openui-select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+  .openui-snippet {
+    border: 1px solid CanvasText;
+  }
+  .openui-callout,
+  .openui-collapsible-body {
+    border-left-color: CanvasText;
+  }
+  .openui-bar-track,
+  .openui-breakdown-track {
+    border: 1px solid CanvasText;
+  }
+  .openui-bar-fill,
+  .openui-breakdown-seg,
+  .openui-breakdown-dot,
+  .openui-moment-dot {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  .openui-spark path {
+    stroke: Highlight;
+  }
+}
 
 /* 브리프 전용 마크다운 — 소제목·목록·인용·굵게·인라인 코드·링크만 차분하게 그린다.
    표면의 글꼴·크기·줄간격·색을 이어받고, 소제목은 큰 제목 대신 살짝 굵은 작은 소제목으로 둔다. */
