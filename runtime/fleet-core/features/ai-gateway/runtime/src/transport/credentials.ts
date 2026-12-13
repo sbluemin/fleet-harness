@@ -82,3 +82,9 @@ export function credentialRecord(value: unknown): Record<string, unknown> | null
     ? value as Record<string, unknown>
     : null;
 }
+
+export function optionalTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}

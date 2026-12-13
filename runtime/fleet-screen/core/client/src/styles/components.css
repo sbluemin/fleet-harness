@@ -7667,8 +7667,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   letter-spacing: -0.01em;
 }
 
-.fc-settings-toggle__label,
-.fc-settings-field__label {
+.fc-settings-toggle__label {
   color: var(--text-primary);
   font-size: var(--t-md);
   font-weight: var(--weight-bold);
@@ -7682,13 +7681,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   line-height: 1.6;
-}
-
-.fc-settings-field__hint {
-  margin: 4px 0 0;
-  color: var(--text-tertiary);
-  font-size: var(--t-sm);
-  letter-spacing: 0;
 }
 
 .fc-settings-row__control {
@@ -7825,38 +7817,8 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   transform: translateY(1px);
 }
 
-.fc-settings-toggle:has(.fc-settings-toggle__input:focus-visible) .settings-switch,
-.fc-settings-field__control:focus-visible {
+.fc-settings-toggle:has(.fc-settings-toggle__input:focus-visible) .settings-switch {
   box-shadow: var(--focus-face);
-}
-
-.fc-settings-field__control:hover:not(:disabled):not(:focus-visible) {
-  box-shadow: var(--focus-face);
-}
-
-.fc-settings-field__control:disabled {
-  cursor: not-allowed;
-  opacity: var(--control-disabled-opacity);
-}
-
-.fc-settings-field {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.fc-settings-field__control {
-  width: 100%;
-  min-height: 38px;
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-xs);
-  background: color-mix(in oklch, var(--ink-mid) 78%, transparent);
-  color: var(--text-primary);
-  font-weight: var(--weight-regular);
-  font-size: inherit;
-  line-height: inherit;
-  font-family: inherit;
-  letter-spacing: 0;
-  padding: 8px 12px;
 }
 
 .fc-objective-body {

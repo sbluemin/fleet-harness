@@ -38,6 +38,11 @@ export interface NativeAppearanceSnapshot {
   readonly foldWindow: { readonly width: number; readonly height: number } | null;
 }
 
+export interface NativeStorageSnapshot {
+  readonly v: 1;
+  readonly values: Readonly<Record<string, string>>;
+}
+
 export interface NativeServerEntry {
   readonly id: string;
   readonly label: string;
