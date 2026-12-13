@@ -1,4 +1,3 @@
-import { AvatarWorkingSlot } from "../../../workspace/client/avatar-working-slot.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import { PlusGlyph } from "@fleet-console/ui/react";
@@ -184,20 +183,13 @@ const memberName = (id: string, language: string) => {
   return row ? commodoreSectionLabel(row, language === "ko" ? "사령관" : "Commodore") : language === "ko" ? "사령관" : "Commodore";
 };
 
-export function TaskforceStack({ members, judging, size = 32 }: { readonly members: readonly string[]; readonly judging?: readonly string[]; readonly size?: number }) {
+export function TaskforceStack({ members, size = 32 }: { readonly members: readonly string[]; readonly judging?: readonly string[]; readonly size?: number }) {
   const shown = members.slice(0, 4);
   const avatarSize = size === 32 ? 18 : shown.length <= 1 ? size : Math.round(size * 0.6);
   const style = size !== 32 ? { flexBasis: size, width: size, height: size } : undefined;
   return (
     <span className="taskforce-stack" data-count={shown.length} style={style} aria-hidden="true">
-      {shown.map((id) => {
-        const avatar = <CommodoreAvatar key={id} commodoreId={id} state="idle" size={avatarSize} label="" decorative hideBadge />;
-        return size === 80 ? (
-          <AvatarWorkingSlot key={id} size={avatarSize} working={judging?.includes(id) ?? false} glyph="one">
-            {avatar}
-          </AvatarWorkingSlot>
-        ) : avatar;
-      })}
+      {shown.map((id) => <CommodoreAvatar key={id} commodoreId={id} state="idle" size={avatarSize} label="" decorative hideBadge />)}
     </span>
   );
 }
