@@ -120,13 +120,17 @@ export function createWorkingPainter(c: CanvasRenderingContext2D) {
   const pin = (x: number, y: number, r: number) =>
     dot(x, y, r, radial(x - 0.32 * r, y - 0.45 * r, 1.55 * r, "#fffde3", "#ffdb68", "#bb5619", "#ffda62"));
 
-  function capsule(weights: Weights) {
-    rect(0, 0, 90, 40, 20, linear(0, 0, 0, 40, "#363636", "#303030", "#303030", "#2d2d2d"));
-    rect(0.35, 0.35, 89.3, 39.3, 19.65, null, linear(0, 0, 0, 40, "#ffffff1b", "#ffffff05", "#0000001e"), 0.62);
+  function capsule(weights: Weights, light: boolean) {
+    if (light) {
+      rect(0, 0, 90, 40, 20, "#f1f1f2");
+    } else {
+      rect(0, 0, 90, 40, 20, linear(0, 0, 0, 40, "#363636", "#303030", "#303030", "#2d2d2d"));
+      rect(0.35, 0.35, 89.3, 39.3, 19.65, null, linear(0, 0, 0, 40, "#ffffff1b", "#ffffff05", "#0000001e"), 0.62);
+    }
     for (let i = 0; i < 3; i++) {
       let intensity = 0;
       for (const [glyph, { weight }] of weights) intensity += weight * beat(glyph, i, time);
-      const v = Math.round(107 + 94 * intensity);
+      const v = light ? Math.round(198 - 70 * intensity) : Math.round(107 + 94 * intensity);
       dot(45.5 + 12.3 * i, 20.36 - 1.38 * intensity, 2.95 + 0.55 * intensity, `rgb(${v},${v},${v + 2})`);
     }
   }
@@ -436,17 +440,24 @@ export function createWorkingPainter(c: CanvasRenderingContext2D) {
     edit: quill, run: propeller, compact: cargo, text: dispatch,
   };
 
-  return (weights: Weights, seconds: number) => {
+  return (weights: Weights, seconds: number, light = false) => {
     time = seconds;
     c.save();
     c.lineCap = "round";
     c.lineJoin = "round";
-    capsule(weights);
+    capsule(weights, light);
     c.translate(24, 20 + 0.24 * wave(3.8));
     c.save();
     c.translate(0, 9.7);
     c.scale(1, 0.18);
-    dot(0, 0, 10, radial(0, 0, 10, "#0508158a", "#080a1448", "#08091200"));
+    dot(
+      0,
+      0,
+      10,
+      light
+        ? radial(0, 0, 10, "#0b122424", "#0b122410", "#0b122400")
+        : radial(0, 0, 10, "#0508158a", "#080a1448", "#08091200"),
+    );
     c.restore();
 
     let fleet = 0;
