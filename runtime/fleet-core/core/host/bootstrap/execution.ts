@@ -46,6 +46,13 @@ export async function startConsoleExecution(
     return resolution.resolved && resolution.resolved.prefixArgs.length === 0 ? resolution.resolved.bin : undefined;
   };
   const agy = antigravityRuntimeHost(ctx);
+  const readRuntimeAvailability = async (): Promise<Readonly<Record<"claude" | "antigravity", boolean>>> => {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return { claude: true, antigravity: true };
+    return {
+      claude: Boolean(await resolveClaudeExecutable()),
+      antigravity: Boolean(locateAgy(agy)),
+    };
+  };
   const probes = new Map<"shared" | "isolated", Promise<CommodoreCliStatusView>>();
   const readCliStatus = async (model: string, home: "isolated" | "shared" = "isolated"): Promise<CommodoreCliStatusView> => {
     if (runtimeOfModel(model) === "antigravity") {
@@ -68,6 +75,7 @@ export async function startConsoleExecution(
     spawnCliAuthProcess: quota.spawnCliAuthProcess,
     isLocalCliRequest: quota.isLocalCliRequest,
     resolveAgy: quota.resolveAgy,
+    readRuntimeAvailability,
     syncAntigravityAuth: quota.syncAntigravityAuth,
     // 판단은 도구 없는 별도 대화다. agy의 로그인 환경은 유지하되 대화 기록은 목표별 임시 폴더에 둔다.
     openAntigravity: (request) => {

@@ -14,13 +14,13 @@ const MODELS_TOOL_DESCRIPTION =
  * `models` 도구. 결과는 `GET /api/v1/ai-gateway/enabled-models` 본문과 같은 함수가 만든 값 그대로다.
  * 누가 부를 수 있는지는 이 도구가 아니라 싣는 쪽(사령관 세션 묶음·예약 서버 등록)이 정한다.
  */
-export function createGatewayModelsTool(readEnabledModels: () => GatewayEnabledModelsResponse): ConsoleMcpTool {
+export function createGatewayModelsTool(readEnabledModels: () => GatewayEnabledModelsResponse | Promise<GatewayEnabledModelsResponse>): ConsoleMcpTool {
   return {
     name: "models",
     description: MODELS_TOOL_DESCRIPTION,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => {
-      const body = readEnabledModels();
+      const body = await readEnabledModels();
       return { content: [{ type: "text", text: JSON.stringify(body) }], structuredContent: body, isError: false };
     },
   };

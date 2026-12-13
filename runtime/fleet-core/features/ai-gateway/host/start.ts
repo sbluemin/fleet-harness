@@ -13,6 +13,7 @@ import { bundledClaudeExecutablePath, readClaudeSupportedModels } from "@fleet-c
 import {
   DEFAULT_WIRE_LOG_MAX_BYTES,
   DEFAULT_WIRE_TOOL_INPUT_LOG_MAX_BYTES,
+  catalogModelRuntime,
   createClaudeNativeModelSync,
   createQuotaLastGoodStore,
   createQuotaService,
@@ -39,6 +40,7 @@ import {
   setWireLogTarget,
   wireLogEnabled,
   type AiGatewayStoredSettings,
+  type CatalogModelRuntime,
   type GatewayAssignmentExposure,
   type ProviderStatusMap,
 } from "@fleet-console/ai-gateway";
@@ -68,6 +70,8 @@ interface GatewayStartContext {
   readonly readAntigravityQuota: () => ProviderDto;
   readonly isLocalCliRequest: (req: import("node:http").IncomingMessage) => boolean;
   readonly resolveAgy: () => Promise<import("@fleet-console/agent-runtime/antigravity").AgyExecutable | undefined>;
+  /** 각 모델 런타임 CLI(`claude`, `antigravity`)의 설치 여부. 없으면 런타임 필터 없이 노출한다. */
+  readonly readRuntimeAvailability?: () => Promise<Readonly<Record<CatalogModelRuntime, boolean>>>;
   readonly syncAntigravityAuth: (signedIn: boolean) => Promise<void>;
   readonly openAntigravity: OpenAntigravityJudge;
 }
@@ -331,9 +335,12 @@ export function startAiGateway(ctx: GatewayStartContext) {
     ctx.host.http.writeJson(res, 200, view(summary));
     return true;
   }, [{ method: "GET", path: "", summary: "Read or explicitly refresh the shared Gateway quota cache.", category: "Model Gateway", gate: "origin-write", transport: "http" }]);
-  function currentExposure(): GatewayAssignmentExposure {
+  function currentExposure(runtimes?: Readonly<Record<CatalogModelRuntime, boolean>>): GatewayAssignmentExposure {
     const settings = aiGatewayStore.read();
     const selection = resolveAiGatewaySelection(settings);
+    const delegationModels = runtimes
+      ? selection.delegationModels.filter((model) => runtimes[catalogModelRuntime(model.id)] !== false)
+      : selection.delegationModels;
     // 후보·판단 입력·배정 직전 재확인이 같은 캐시를 읽는다. agy 갱신은 Quota 호스트만 한다.
     const summary = quota.peekSummary();
     const allowance = parseGatewayQuotaSnapshot({
@@ -344,7 +351,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
       },
     });
     return {
-      delegationModels: selection.delegationModels,
+      delegationModels,
       ...(selection.effortExposure === undefined ? {} : { effortExposure: selection.effortExposure }),
       ...(selection.providerPriority === undefined ? {} : { providerPriority: selection.providerPriority }),
       ...(allowance === undefined ? {} : { quota: allowance }),
@@ -364,26 +371,28 @@ export function startAiGateway(ctx: GatewayStartContext) {
       anthropic: summary?.providers.anthropic.status,
     } satisfies ProviderStatusMap;
   };
-  /** 설정 카드의 코드 규칙 후보. 갱신은 비동기로, 응답은 현재 캐시로 낸다. */
-  const readCandidates = () => {
+  /** 설정 카드의 코드 규칙 후보. 갱신은 비동기로, 응답은 현재 캐시와 설치 런타임으로 낸다. */
+  const readCandidates = async () => {
     void quota.getSummary().catch(() => undefined);
-    return buildGatewayCandidates(currentExposure());
+    const runtimes = await ctx.readRuntimeAvailability?.();
+    return buildGatewayCandidates(currentExposure(runtimes));
   };
   ctx.registerRouter("ai-gateway/candidates", async ({ req, res }) => {
     if (req.method !== "GET") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    ctx.host.http.writeJson(res, 200, readCandidates());
+    ctx.host.http.writeJson(res, 200, await readCandidates());
     return true;
   }, [{ method: "GET", path: "", summary: "Read eligible candidate models ordered by quota headroom.", category: "Model Gateway", gate: "origin-write", transport: "http" }]);
-  /** `enabled-models` 라우트와 `fleet-ai-gateway` models 도구가 같은 본문을 읽는다. 로그인 상태가 목록을 가르므로 갱신도 같이 건다. */
-  const readEnabledModels = () => {
+  /** `enabled-models` 라우트와 `fleet-ai-gateway` models 도구가 같은 본문을 읽는다. 로그인 상태와 런타임 CLI 설치가 목록을 가른다. */
+  const readEnabledModels = async () => {
     void quota.getSummary().catch(() => undefined);
-    return buildGatewayEnabledModels(currentExposure());
+    const runtimes = await ctx.readRuntimeAvailability?.();
+    return buildGatewayEnabledModels(currentExposure(runtimes));
   };
   ctx.registerRouter("ai-gateway/enabled-models", async ({ req, res }) => {
     if (req.method !== "GET") { ctx.host.http.writeJson(res, 405, { error: "method_not_allowed" }); return true; }
     if (!ctx.host.security.isTerminalAuthorized(req)) { ctx.host.http.writeJson(res, 401, { error: "unauthorized" }); return true; }
-    ctx.host.http.writeJson(res, 200, readEnabledModels());
+    ctx.host.http.writeJson(res, 200, await readEnabledModels());
     return true;
   }, [{ method: "GET", path: "", summary: "Read enabled models in settings order, without quota pressure.", category: "Model Gateway", gate: "origin-write", transport: "http" }]);
   ctx.registerRouter("ai-gateway/routing-assign", async ({ req, res }) => {
@@ -393,13 +402,14 @@ export function startAiGateway(ctx: GatewayStartContext) {
     const input = parseRoutingAssignRequest(await ctx.host.http.readJsonBody<unknown>(req));
     if (!input) { ctx.host.http.writeJson(res, 400, { error: "invalid_request" }); return true; }
     void quota.getSummary().catch(() => undefined);
+    const runtimes = await ctx.readRuntimeAvailability?.();
     const controller = new AbortController();
     const abort = () => { if (!res.writableEnded) controller.abort(); };
     res.once("close", abort);
     if (res.destroyed) controller.abort();
     const assignmentSignal = routingAssignmentSignal(input.objectiveId, input.judge, controller.signal);
     try {
-      const decisions = await decideGatewayRoutingBatch(input.items, currentExposure(), {
+      const decisions = await decideGatewayRoutingBatch(input.items, currentExposure(runtimes), {
         choose: (question, signal) => chooseRoutingModels({
           ...question, ...(signal ? { signal } : {}), objectiveId: input.objectiveId, judge: input.judge,
           codexTurns,
@@ -408,7 +418,7 @@ export function startAiGateway(ctx: GatewayStartContext) {
           ...(ctx.resolveClaudeExecutable ? { resolveExecutable: ctx.resolveClaudeExecutable } : {}),
         }),
         ...(input.commander ? { commanderAssignment: input.commander } : {}),
-        refreshExposure: currentExposure, signal: assignmentSignal,
+        refreshExposure: () => currentExposure(runtimes), signal: assignmentSignal,
       });
       assignmentSignal.throwIfAborted();
       if (!res.destroyed) ctx.host.http.writeJson(res, 200, { decisions });

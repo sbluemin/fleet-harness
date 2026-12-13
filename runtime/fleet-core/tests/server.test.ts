@@ -1111,16 +1111,27 @@ describe("console static and terminal ticket boundary", () => {
 
   it("opens Neon chat without a Claude CLI", async () => {
     const neon = "antigravity--gemini-4-neon";
-    const fixture = await startFixture({ beforeCreateServer: ({ fleetDataDir }) => {
-      const cwd = fs.realpathSync.native(path.dirname(fleetDataDir));
-      const id = workspaceHash(cwd);
-      const at = "2026-01-01T00:00:00.000Z";
-      seedDurableObjectives(fleetDataDir, { id, path: cwd, realpath: cwd, label: "Gate", registeredAt: at, lastOpenedAt: at },
-        [neon, "sonnet"].map((model, i) => ({ id: `gate-${i}`, theaterId: id, cwd, title: model, session: { harness: "claude-code", model }, ts: { createdAt: 1, updatedAt: 1 } })));
-    } });
+    let claudeInstalled = false;
+    const fixture = await startFixture({
+      agentCliDetector: {
+        detect: async () => [{ id: "claude", displayName: "Claude Code", available: claudeInstalled, version: null }],
+      },
+      beforeCreateServer: ({ fleetDataDir }) => {
+        const cwd = fs.realpathSync.native(path.dirname(fleetDataDir));
+        const id = workspaceHash(cwd);
+        const at = "2026-01-01T00:00:00.000Z";
+        seedDurableObjectives(fleetDataDir, { id, path: cwd, realpath: cwd, label: "Gate", registeredAt: at, lastOpenedAt: at },
+          [neon, "sonnet"].map((model, i) => ({ id: `gate-${i}`, theaterId: id, cwd, title: model, session: { harness: "claude-code", model }, ts: { createdAt: 1, updatedAt: 1 } })));
+      },
+    });
     const origin = new URL(fixture.endpoint).origin;
     const post = async (route: string, body: unknown) => {
       const res = await fetch(`${origin}/api/v1/commodore/${route}`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const authGet = async (route: string) => {
+      const res = await fetch(`${origin}${route}`, { headers: { origin, accept: "application/json" } });
       expect(res.status).toBe(200);
       return res.json();
     };
@@ -1133,8 +1144,29 @@ describe("console static and terminal ticket boundary", () => {
       const commander = (id: string) => getJson(`${origin}/api/v1/agent/cli-status?objectiveId=${id}`);
       expect(await commander("gate-0")).toMatchObject({ status: "ready", cli: "agy" });
       expect(await commander("gate-1")).toMatchObject({ status: "missing" });
+      // agy-only launch catalog exposes Antigravity models while keeping Claude disabled, and enabled-models hides Claude-runtime models.
+      const agyOnlyCatalog = await authGet("/api/v1/objectives/records/catalog") as { plugins: { kinds: { id: string; disabled?: boolean; disabledReason?: string; variants?: { id: string; rows: { launch: { model: string } }[] }[] }[] }[] };
+      const agyOnlyKinds = agyOnlyCatalog.plugins[0]!.kinds;
+      expect(agyOnlyKinds.find((kind) => kind.id === "claude")).toMatchObject({ disabled: true, disabledReason: "Not installed" });
+      const agyKind = agyOnlyKinds.find((kind) => kind.id === "antigravity");
+      expect(agyKind?.disabled).toBeUndefined();
+      expect(agyKind?.variants?.flatMap((group) => group.rows).some((row) => row.launch.model === neon)).toBe(true);
+      const agyOnlyEnabled = await authGet("/api/v1/ai-gateway/enabled-models") as { models: { model: string }[] };
+      expect(agyOnlyEnabled.models.some((entry) => !entry.model.startsWith("antigravity--"))).toBe(false);
+
+      // Reverse: Claude installed without agy disables Antigravity in the launch catalog and restores Claude models.
+      claudeInstalled = true;
+      vi.stubEnv("CLAUDE_BIN", process.execPath);
       vi.stubEnv("AGY_BIN", path.join(fixture.dir, "absent"));
       expect(await post("cli-status", { commodoreId })).toMatchObject({ status: "missing", cli: "agy" });
+      const claudeOnlyCatalog = await authGet("/api/v1/objectives/records/catalog") as { plugins: { kinds: { id: string; disabled?: boolean; disabledReason?: string; variants?: { id: string; rows: { launch: { model: string } }[] }[] }[] }[] };
+      const claudeOnlyKinds = claudeOnlyCatalog.plugins[0]!.kinds;
+      expect(claudeOnlyKinds.find((kind) => kind.id === "claude")?.disabled).toBeUndefined();
+      expect(claudeOnlyKinds.find((kind) => kind.id === "claude")?.variants?.some((group) => group.id === "gateway:antigravity")).toBe(false);
+      expect(claudeOnlyKinds.find((kind) => kind.id === "antigravity")).toMatchObject({ disabled: true, disabledReason: "Not installed" });
+      const claudeOnlyEnabled = await authGet("/api/v1/ai-gateway/enabled-models") as { models: { model: string }[] };
+      expect(claudeOnlyEnabled.models.some((entry) => entry.model === "opus[1m]")).toBe(true);
+      expect(claudeOnlyEnabled.models.some((entry) => entry.model.startsWith("antigravity--"))).toBe(false);
     } finally { vi.unstubAllEnvs(); }
   });
 

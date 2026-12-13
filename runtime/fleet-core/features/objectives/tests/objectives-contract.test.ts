@@ -2588,12 +2588,12 @@ describe("Objectives contract", () => {
     const judge = { model: "codex--gpt-6.2-sol", effort: "high" };
     const { ctx, store, launch, call, consoleDetail, route, workspace, launches, activity, outcomes, objectiveRecords, objectiveRecordsHost, objectivesDir, hostChat, hostFault, restart } = harness(() => "http://console.invalid", { commodoreCommander: () => configured, commodoreSession: () => judge });
     // Console 의 실행 카탈로그(루프백) — 모델 메뉴와 사령관의 구성원 모델 선택이 같은 행을 읽는다. 라우팅은 꺼져 있다.
-    const catalog = { plugins: [{ id: "agent", title: "Agent", kinds: [{ id: "agent", type: "agent", title: "Agent", variants: [{ id: "native", label: "Claude", rows: [
+    const catalog = { plugins: [{ id: "agent", title: "Agent", kinds: [{ id: "claude", type: "agent", title: "Claude", variants: [{ id: "native", label: "Claude", rows: [
       { id: "sonnet[1m]", label: "Sonnet", launch: { model: "sonnet[1m]" }, chips: [{ id: "low", label: "LOW", launch: { effort: "low" } }] },
       { id: "opus", label: "Opus", launch: { model: "opus[1m]" }, chips: [{ id: "high", label: "HIGH", launch: { effort: "high" } }] },
     ] }, { id: "gateway:gemini", label: "Gemini", rows: [
       { id: "gemini--gemini-4-carbon", label: "Gemini", launch: { model: "gemini--gemini-4-carbon" }, quotaPool: "gemini:shared" },
-    ] }] }] }] };
+    ] }] }, { id: "antigravity", type: "agent", title: "Antigravity", disabled: true, disabledReason: "Not installed" }] }] };
     const quota = { providers: { gemini: { status: "ok", windows: [
       { id: "weekly", usedPercent: 20 },
     ] } } };
@@ -2644,6 +2644,12 @@ describe("Objectives contract", () => {
     expect(await offPlan({})).toMatchObject({ error: "gateway_models_unavailable", hint: "AI Gateway routing could not assign a model." });
     expect(JSON.parse(judged[0] ?? "{}")).toMatchObject({ judge, items: [expect.objectContaining({ key: unmodeledId })] });
     expect(await offPlan({ commanderModel: "gemini--gemini-4-carbon" })).toMatchObject({ error: "model_not_in_gateway_models", model: "gemini--gemini-4-carbon" });
+    expect(await offPlan({ commanderModel: "antigravity--gemini-4-neon" })).toMatchObject({
+      error: "model_not_in_catalog",
+      model: "antigravity--gemini-4-neon",
+      reason: "Antigravity CLI (agy) is not installed",
+      hint: expect.stringContaining("agy"),
+    });
     expect(objectiveRecords.has(unmodeledId)).toBe(false);
     expect(judged).toHaveLength(1);
     // 사람이 정한 사령관 설정은 사람의 명시 선택이다 — candidates 에 없어도 실행 카탈로그에서 고를 수 있으면 구상·개시가 그 모델을 쓴다.

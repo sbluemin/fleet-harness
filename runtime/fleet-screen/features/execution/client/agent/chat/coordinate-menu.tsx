@@ -143,6 +143,7 @@ export function SessionCoordinateMenu({
         const seen = new Set<string>();
         for (const plugin of catalog) {
           for (const kind of plugin.kinds) {
+            if (kind.disabled) continue;
             for (const group of kind.variants ?? []) {
               const rows = group.rows.filter((row) => {
                 const model = row.launch.model;
