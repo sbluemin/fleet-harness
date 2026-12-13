@@ -2154,7 +2154,19 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-effort button:hover:not([aria-checked="true"]) { color: var(--text-primary); }
 .commodore-composer-effort button[aria-checked="true"] { color: var(--commodore-slide-knob-ink); font-weight: var(--weight-bold); }
 .commodore-composer-effort button:focus-visible { outline: none; box-shadow: var(--focus-face); }
-@container commodore-settings-pop (max-width: 400px) { .commodore-composer-effort button { padding: 0 2px; font-size: var(--t-2xs); } }
+@container commodore-settings-pop (max-width: 400px) {
+  .commodore-composer-effort button { padding: 0 2px; font-size: var(--t-2xs); }
+  .commodore-intel-meta { gap: 6px; }
+}
+@container commodore-settings-pop (max-width: 350px) {
+  .commodore-composer-row { gap: 6px; }
+  .commodore-composer-row-head { gap: 5px; }
+  .commodore-intel-from { gap: 4px; font-size: var(--t-2xs); }
+  .commodore-intel-none { font-size: var(--t-2xs); }
+  .commodore-intel-bars { gap: 1.5px; }
+  .commodore-intel-bars > i { width: 3.5px; }
+  .commodore-intel-judge { margin-left: 12px; }
+}
 .commodore-composer-panel-close { flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--radius-pill); background: none; color: var(--text-tertiary); cursor: pointer; }
 .commodore-composer-panel-close:hover { background: var(--wash-hover); color: var(--text-primary); }
 .commodore-composer-panel-close:focus-visible { outline: none; box-shadow: var(--focus-face); }
@@ -2166,6 +2178,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-group { display: flex; flex-direction: column; gap: 2px; }
 .commodore-composer-group + .commodore-composer-group { margin-top: 4px; }
 .commodore-composer-group-caption { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 10px 4px; color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-medium); }
+.commodore-composer-group > .commodore-composer-group-caption { padding: 8px 10px 4px var(--popover-row-inline); }
 .commodore-composer-group-caption .objective-launch-provider-glyph { width: 14px; height: 14px; }
 .commodore-composer-group-caption.is-off { color: var(--warn-ink); }
 /* 모델 행 — 선택 시 같은 카드 안에서 강도·속도 트랙을 스프링으로 펼친다. */
@@ -2195,6 +2208,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-row.is-extra .objectives-commodore-judgment,
 .commodore-composer-row.is-extra .objectives-commodore-judgment svg { width: 16px; height: 16px; }
 .commodore-composer-row-head { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.commodore-composer-row-head > .commodore-composer-row-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commodore-composer-row-label { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.32; }
 .commodore-composer-row-label small { color: var(--text-tertiary); font-size: var(--t-xs); font-weight: var(--weight-regular); }
 .commodore-composer-row-label.is-inline { flex-direction: row; align-items: baseline; gap: 6px; white-space: nowrap; }
@@ -2205,16 +2219,16 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-composer-fold.is-open { grid-template-rows: 1fr; opacity: 1; }
 .commodore-composer-fold-inner { min-height: 0; overflow: hidden; }
 .commodore-composer-choice { display: flex; flex-direction: column; gap: 8px; padding: 2px var(--popover-row-inline) 10px; }
-.commodore-composer-reading { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
-.commodore-composer-reading .commodore-intel-read { margin: 0; flex: 1 1 auto; min-width: 0; }
-.commodore-composer-speed-wrap { display: inline-flex; align-items: center; gap: 7px; flex: none; margin-left: auto; }
+.commodore-composer-reading { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; min-width: 0; }
+.commodore-composer-reading .commodore-intel-read { margin: 0; flex: 1 1 140px; min-width: 0; }
+.commodore-composer-speed-wrap { display: inline-flex; align-items: center; gap: 7px; flex: none; margin-left: auto; max-width: 100%; }
 .commodore-composer-speed-label { color: var(--text-tertiary); font-size: var(--t-xs); white-space: nowrap; }
 .commodore-composer-speed-track {
   position: relative; isolation: isolate; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   width: 108px; height: 30px; padding: 3px; border-radius: var(--radius-md);
   background: var(--commodore-slide-track); box-shadow: inset 0 0 0 1px var(--commodore-slide-rim);
 }
-.commodore-composer-speed-track.is-wide { width: 186px; }
+.commodore-composer-speed-track.is-wide { width: min(186px, 100%); }
 .commodore-composer-speed-track button {
   position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center;
   min-width: 0; height: 100%; padding: 0 3px; border: 0; border-radius: var(--radius-xs); background: transparent;
