@@ -18,6 +18,12 @@
   overflow-wrap: anywhere;
 }
 
+:root[data-theme="light"] .commodore-plugins-stage {
+  --quiet-switch-track: var(--text-primary);
+  --quiet-switch-rim: var(--text-primary);
+  --quiet-switch-knob: var(--canvas-abyss);
+}
+
 .commodore-plugins-stage-scroll {
   flex: 1 1 auto;
   min-height: 0;
