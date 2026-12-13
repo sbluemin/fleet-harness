@@ -5,6 +5,50 @@ This format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 
 ## [Unreleased]
 
+## [1.345.0] - 2026-12-13
+
+### fleet-console
+
+#### Added
+- During morning standup in The World, select a Mongle in the plaza or on the list to have them step forward and face you.
+- Check where links lead in Commander, Commodore, and Taskforce chats, preview images and text in Fleet, or copy the file path. On your local Desktop, supported documents open in their default app.
+- When Computer Use cannot send a background click, agents can bring the window forward, check the target again and click without moving your pointer.
+- Send a shared instruction during The World morning standup to all or selected commodores in their existing conversations after reviewing recipients and message content.
+
+#### Changed
+- Taskforce messages now show related objectives at the top with the same sequential entrance animation as 1:1 Commodore chats, and clicking any related objective title in either chat opens its Commander conversation directly.
+- Commodore replies after archiving one or more objectives now list those archived objectives at the top of the message with clickable links to their archived details instead of showing a separate tidy card.
+- Keep the Commodore working chip visible centered above the message box when scrolling up through earlier messages, returning it to the left at the bottom of the conversation.
+- The Objectives board is now called Flow and has a new icon with two connected squares.
+- Scan Flow columns on a cleaner open canvas that highlights your pending decisions separately from general review, summarizes active filters and search queries outside the popover, and keeps narrow-width headers and card menus unobstructed.
+- Show provider icons with indented rows in the Commodore and Commander model selectors so same-name models across providers stay easy to tell apart without shifting names on selection.
+- Search the routing pool and model catalog together, filter by provider or pool status, and drag models into the pool from the adjacent list.
+- Keep Plaza Morning Standup active while chatting with a Commodore, with a compact bottom bar to switch Commodores and return to your current standup place.
+- Morning standup in The World now shows progress even when no decisions are pending. You can defer individual items and see what you handled or left for later.
+- Size the docked right-hand objectives panel smoothly to its visible content while keeping its top edge and width fixed, switching to internal scrolling at the viewport limit and keeping live updates steady while reading or typing.
+- Find plugins by component type and marketplace in one filter, then browse a marketplace's plugins directly from its listing.
+- Redesigned the Settings popup into a cleaner single-surface layout with item-level global search that jumps directly to matching controls and an in-place light/dark switcher that preserves your current section and scroll position.
+- Unify floating multi-avatar headers across Commodore, Commander, and TaskForce conversations with a scrollable participant roster, consolidate multi-participant context windows into a single right-rail entry, and remove resting card borders on the right rail so it blends into the canvas.
+- Unified Claude and Antigravity signed-in account rows in Models > Providers with the Codex account row layout, including Antigravity account email display.
+- What's new keeps the version and product tabs in view as you scroll through release notes.
+
+### fleet-desktop
+
+#### Added
+- Double-click the Fleet Browser divider or press Enter while it has focus to widen the browser temporarily. Repeat to restore the previous width.
+
+#### Changed
+- Smoothly animate the docked Fleet Browser panel open and closed in sync with the adjacent conversation area, matching the objective panel's spring motion.
+- Collapsed Fleet Browser tabs can show letters from their titles in place of repeated globe icons to help you tell them apart.
+
+#### Fixed
+- Dropdowns in Fleet Desktop no longer show a misaligned second border.
+
+### fleet-mobile
+
+#### Changed
+- Keep the bottom navigation bar fixed while smoothly sliding between primary tabs by tapping or swiping horizontally, and add directional transitions across detail screens, settings, bottom sheets, popups, and a finger-following navigation drawer.
+
 ## [1.344.0] - 2026-12-12
 
 ### fleet-console
