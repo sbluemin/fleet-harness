@@ -24,6 +24,7 @@ import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { ProviderDto, QuotaSummaryDto, QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import { isHostQuotaProvider, sanitizeProviderOrder, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { accountLabels } from "./codex-accounts.js";
+import { displayPercent, isFinitePercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getT, type QuotaMessageKey } from "./i18n/index.js";
 import { blockMessage, formatSpendSummary, isSpendProvider, spendSeverity } from "./spend-section.js";
@@ -242,7 +243,7 @@ export function toolbarReadings(
       const provider = providerDtoOf(data, id);
       const lines = summaryLines(readableWindows(id, provider));
       const spendPercent = lines.length === 0 && provider?.spend?.budget !== undefined ? provider.spend.usedPercent : undefined;
-      return { id, lines, ...(spendPercent !== undefined ? { spendPercent } : {}) };
+      return { id, lines, ...(isFinitePercent(spendPercent) ? { spendPercent } : {}) };
     });
 }
 
@@ -275,7 +276,7 @@ function pillLinesOf(reading: QuotaToolbarReading, readable: boolean): readonly 
   if (reading.lines.length > 0) {
     const entries = reading.lines.map((window, index) => ({
       index,
-      percent: Math.round(window.usedPercent),
+      percent: displayPercent(window.usedPercent),
       rawPercent: window.usedPercent,
       severity: meterSeverity(window),
     }));
@@ -288,7 +289,7 @@ function pillLinesOf(reading: QuotaToolbarReading, readable: boolean): readonly 
     return selected.map(({ percent, severity }) => ({ percent, severity }));
   }
   if (reading.spendPercent !== undefined) {
-    return [{ percent: Math.round(reading.spendPercent), severity: spendSeverity(reading.spendPercent) }];
+    return [{ percent: displayPercent(reading.spendPercent), severity: spendSeverity(reading.spendPercent) }];
   }
   return [];
 }
@@ -351,9 +352,9 @@ function readingAriaLabel(
   }
   const windowsText = reading.lines.length === 0
     ? (reading.spendPercent !== undefined
-      ? t("quota.gemini.budget.used", { pct: Math.round(reading.spendPercent) })
+      ? t("quota.gemini.budget.used", { pct: displayPercent(reading.spendPercent) })
       : "–")
-    : reading.lines.map((window) => `${windowLabel(window, t)} ${t("quota.meter.used", { pct: Math.round(window.usedPercent) })}`).join(" · ");
+    : reading.lines.map((window) => `${windowLabel(window, t)} ${t("quota.meter.used", { pct: displayPercent(window.usedPercent) })}`).join(" · ");
   return t("quota.toolbar.reading", { provider: name, windows: windowsText });
 }
 
@@ -927,7 +928,7 @@ export function QuotaToolbarSummary({ popoverAnchorRef, layout, placement = "top
           onClick={(event) => togglePopoverFor(null, event.currentTarget)}
         >
           <QuotaBarsGlyph />
-          {mobilePeak && mobilePeak.percent !== null ? <span className="quota-toolbar-summary__mobile-pct">{Math.round(mobilePeak.percent)}%</span> : null}
+          {mobilePeak && mobilePeak.percent !== null ? <span className="quota-toolbar-summary__mobile-pct">{displayPercent(mobilePeak.percent)}%</span> : null}
         </button>
       ) : glyphOnly ? (
         <button
@@ -1201,7 +1202,7 @@ function QuotaHoverCard({
     ? reading.id
     : undefined;
   const spend = spendProvider !== undefined ? provider?.spend : undefined;
-  const spendPct = spend?.budget !== undefined ? spend.usedPercent : undefined;
+  const spendPct = spend?.budget !== undefined && isFinitePercent(spend.usedPercent) ? spend.usedPercent : undefined;
   const spendSev: RingSeverity = spendPct !== undefined ? spendSeverity(spendPct) : "normal";
   const spendText = spendProvider !== undefined && spend !== undefined
     ? formatSpendSummary(spendProvider, spend, locale, t)
@@ -1238,7 +1239,7 @@ function QuotaHoverCard({
               <div className={`quota-hover-card__row-top${spendPct === undefined ? " quota-hover-card__row-top--solo" : ""}`}>
                 <span className="quota-hover-card__label quota-hover-card__spend">{spendText}</span>
                 {spendPct !== undefined ? (
-                  <span className="quota-hover-card__val">{Math.round(spendPct)}%</span>
+                  <span className="quota-hover-card__val">{displayPercent(spendPct)}%</span>
                 ) : null}
               </div>
               {spendPct !== undefined ? (
@@ -1252,7 +1253,7 @@ function QuotaHoverCard({
           {ring.windows.map((window, index) => {
             const severity = meterSeverity(window);
             const label = windowLabel(window, t);
-            const used = window.usedPercent;
+            const used = isMeasuredWindow(window) ? window.usedPercent : undefined;
             const note = riskNote(window, now, t);
             const projection = projectedSpan(window, now);
             const elapsedMark = elapsedMarkPercent(window);
@@ -1263,7 +1264,7 @@ function QuotaHoverCard({
               <div key={`${window.id}-${window.label ?? index}`} className={`quota-hover-card__row quota-hover-card__row--${severity}`}>
                 <div className="quota-hover-card__row-top">
                   <span className="quota-hover-card__label">{label}</span>
-                  <span className="quota-hover-card__val">{used === undefined ? "–" : `${Math.round(used)}%`}</span>
+                  <span className="quota-hover-card__val">{used === undefined ? "–" : `${displayPercent(used)}%`}</span>
                 </div>
                 {/* 사용률을 모르는 창은 막대 없이 빈 값(–)과 리셋 시각만 둔다. */}
                 {used !== undefined ? (

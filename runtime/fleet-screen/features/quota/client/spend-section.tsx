@@ -5,7 +5,7 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 
 import type { ProviderBlock, ProviderSpend } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
 import type { QuotaMessageKey } from "./i18n/index.js";
-import { clampPercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
+import { clampPercent, displayPercent, isFinitePercent, localPercentSeverity, UsageMeter, type MeterSeverity } from "./meter.js";
 
 type T = Translate<QuotaMessageKey>;
 
@@ -274,22 +274,23 @@ export function SpendRows(props: SpendRowProps) {
   const labels = SPEND_LABELS[provider];
   const editor = useBudgetEditor(spend.budget, saveBudget);
   const percent = spend.budget === undefined ? undefined : spend.usedPercent;
+  const usedText = isFinitePercent(percent) ? t(labels.used, { pct: displayPercent(percent) }) : undefined;
   const severity = percent === undefined ? "normal" : spendSeverity(percent);
   return (
     <>
       <div className="quota-m-row">
         <span className="quota-m-copy">
           <span className="quota-m-amount">{formatSpendSummary(provider, spend, locale, t)}</span>
-          {percent !== undefined ? (
+          {isFinitePercent(percent) ? (
             <>
-              <small>{t(labels.used, { pct: Math.round(percent) })}</small>
+              <small>{usedText}</small>
               <span
                 className="quota-m-bar"
                 role="progressbar"
-                aria-label={t(labels.used, { pct: Math.round(percent) })}
+                aria-label={usedText}
                 aria-valuemin={0}
                 aria-valuemax={100}
-                aria-valuenow={Math.round(clampPercent(percent))}
+                aria-valuenow={displayPercent(clampPercent(percent))}
               >
                 <i className={`is-${severity}`} style={{ width: `${clampPercent(percent)}%` }} />
               </span>

@@ -4,12 +4,13 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useStoreSnapshot } from "@fleet-console/ui/store";
 import type { SettingsSectionDescriptor } from "../../settings/shared/types.js";
 
+import { clampPercent, displayPercent } from "./meter.js";
 import { providerGlyph } from "./cli-glyphs.js";
 import { getQuotaToolbarSetting, subscribeQuotaToolbarSetting } from "./toolbar-setting.js";
 import { getT } from "./i18n/index.js";
 import { isSpendProvider, SpendRows } from "./spend-section.js";
 import type { QuotaWindow } from "@fleet-console/protocol/features/ai-gateway/shared/quota";
-import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, meterSeverity, needsConsoleLogin, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
+import { CliAuthControls, creditBalanceText, elapsed, expiredMessageKey, formatUpdatedAgo, hasReadableWindows, isUnqueriedHostProvider, LOGIN_BODY_KEY, LOGIN_FAILURE_KEY, loginExpiredBody, NO_SUBSCRIPTION_KEY, providerName, signedOutMessageKey, UNQUERIED_HOST_PROVIDER, UNREPORTED_PROVIDER, displayPlanName, loginPendingKey, isMeasuredWindow, meterSeverity, needsConsoleLogin, useQuotaData, windowLabel, type LogoutProvider } from "./quota-panel.js";
 import { cancelLogin, getLoginStates, openExternal, resetLogin, startLogin, subscribeLogins } from "./provider-login.js";
 import { isHostQuotaProvider, type ProviderId } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import "./mobile.css";
@@ -74,7 +75,7 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                 const severity = meterSeverity(window);
                 const label = mobileWindowLabel(window, t);
                 // 사용률을 모르는 창은 수치 자리에 빈 값(–)만 두고 막대를 그리지 않는다.
-                const used = window.usedPercent;
+                const used = isMeasuredWindow(window) ? window.usedPercent : undefined;
                 const reset = window.resetsAt === undefined ? null : t("mobile.usage.reset", { t: countdownText(window.resetsAt - now, locale) });
                 return (
                   <div className="quota-m-row" key={`${window.id}-${window.label ?? index}`}>
@@ -82,13 +83,13 @@ function UsageList({ api }: { readonly api: ClientApiCapability }) {
                       <span className="quota-m-meter-head">
                         <span className="quota-m-meter-label">{label}</span>
                         <span className={`quota-m-meter-pct is-${severity}`} {...(used === undefined ? { "aria-label": t("quota.meter.usedUnknown") } : {})}>
-                          {used === undefined ? "–" : t("quota.meter.used", { pct: used })}
+                          {used === undefined ? "–" : t("quota.meter.used", { pct: displayPercent(used) })}
                         </span>
                       </span>
                       {reset ? <small>{reset}</small> : null}
                       {used !== undefined ? (
-                        <span className="quota-m-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={used}>
-                          <i className={`is-${severity}`} style={{ width: `${Math.max(0, Math.min(100, used))}%` }} />
+                        <span className="quota-m-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={displayPercent(clampPercent(used))}>
+                          <i className={`is-${severity}`} style={{ width: `${clampPercent(used)}%` }} />
                         </span>
                       ) : null}
                     </span>
@@ -254,7 +255,7 @@ function summary(locale: ConsoleLocale): string | null {
     const provider = providerDtoOf(data, id);
     if (!hasReadableWindows(id, provider)) continue;
     const line = summaryLines(provider?.windows ?? [])[0];
-    if (line !== undefined) return `${mobileWindowLabel(line, t)} ${t("quota.meter.used", { pct: line.usedPercent })}`;
+    if (line !== undefined) return `${mobileWindowLabel(line, t)} ${t("quota.meter.used", { pct: displayPercent(line.usedPercent) })}`;
   }
   return null;
 }

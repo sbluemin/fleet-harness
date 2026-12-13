@@ -9,6 +9,8 @@ import type { ProviderDto, QuotaSummaryDto } from "@fleet-console/protocol/featu
 import { PROVIDER_ORDER_DEFAULT } from "@fleet-console/protocol/features/quota/shared/provider-order";
 import { resetUnmigratedStoresForConnectionSwitch } from "../../../core/client/src/runtime/store-classification.js";
 import { CliAuthControls, QuotaPanel } from "./quota-panel.js";
+import { quotaSettingsSection } from "./mobile-settings.js";
+import { CodexAccounts } from "./codex-accounts.js";
 import { getT } from "./i18n/index.js";
 import * as events from "../../../core/client/src/integration/objective-records-sse.js";
 import { connectQuotaSummaryApi, getAntigravityRefreshState, getQuotaSummarySnapshot, holdQuotaSummary, providerDtoOf, refreshAccountSummary } from "./summary-store.js";
@@ -67,6 +69,71 @@ describe("Antigravity quota UI contract (host auto poll + manual refresh)", () =
     document.body.replaceChildren();
     resetUnmigratedStoresForConnectionSwitch();
     vi.useRealTimers();
+  });
+
+  it("rounds fractional usage in settings and the panel without rounding the store", async () => {
+    const windows = [
+      { id: "weekly", usedPercent: 13.703924417495728 },
+      { id: "session", usedPercent: 52.19876766204834 },
+    ] as const;
+    const data: QuotaSummaryDto = {
+      providers: {
+        ...baseSummary({ status: "ok", windows, fetchedAt: Date.now() }).providers,
+        claude: { status: "signed_out" },
+        codex: { status: "signed_out" },
+        gemini: { status: "ok", spend: { currency: "USD", basis: "fleet_measured", spent: "12.36", budget: "10", usedPercent: 123.6 } },
+      },
+    };
+    const api: ClientApiCapability = {
+      fetch: vi.fn(async () => jsonResponse(data)),
+      subscribe: vi.fn(() => () => {}), resync: vi.fn(),
+    };
+    const disconnect = connectQuotaSummaryApi(api);
+    try {
+      const mounted = mount(<>{quotaSettingsSection.render?.()}<QuotaPanel api={api} locale="en" labelId="quota" /></>);
+      root = mounted.root;
+      await flushMicrotasks();
+      expect(quotaSettingsSection.mobile?.summary?.("ko")).toContain("52%");
+      const sections = mounted.host.querySelectorAll('[data-provider="antigravity"]');
+      expect(sections).toHaveLength(2);
+      for (const section of sections) {
+        expect(section.textContent).toContain("14%");
+        expect(section.textContent).toContain("52%");
+        const bars = [...section.querySelectorAll('[role="progressbar"]')];
+        expect(bars.map((bar) => bar.getAttribute("aria-valuenow")).sort()).toEqual(["14", "52"]);
+      }
+      const budgets = mounted.host.querySelectorAll('[data-provider="gemini"]');
+      expect(budgets).toHaveLength(2);
+      for (const budget of budgets) {
+        expect(budget.textContent).toContain("124%");
+        expect(budget.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
+      }
+      expect(mounted.host.textContent).toContain("0% left");
+      expect(providerDtoOf(getQuotaSummarySnapshot().data, "antigravity")?.windows?.map((w) => w.usedPercent))
+        .toEqual([13.703924417495728, 52.19876766204834]);
+    } finally {
+      disconnect();
+    }
+  });
+
+  it("keeps a rounded 100% distinct from an account at its limit", () => {
+    const api: ClientApiCapability = { fetch: vi.fn(), subscribe: vi.fn(), resync: vi.fn() };
+    const t = getT("en");
+    const mounted = mount(null);
+    root = mounted.root;
+    for (const [usedPercent, atLimit] of [[99.999999, false], [100, true]] as const) {
+      const quota: ProviderDto = { status: "ok", windows: [{ id: "session", usedPercent }] };
+      const accounts = { revision: 1, selectedId: "primary", rows: [{ id: "primary", primary: true, shortTag: "AB23", quota }] };
+      act(() => { mounted.root.render(<CodexAccounts api={api} accounts={accounts} t={t} />); });
+      expect(mounted.host.textContent).toContain("100%");
+      expect(mounted.host.textContent?.includes(t("quota.accounts.limit"))).toBe(atLimit);
+      const data = baseSummary(quota);
+      const reading = toolbarReadings(data, ["antigravity"], PROVIDER_ORDER_DEFAULT)[0]!;
+      const ring = ringPresentationOf(reading, data, "rail");
+      expect(ring.percent).toBe(usedPercent);
+      expect(ring.pillLines[0]?.percent).toBe(100);
+      expect(ring.exhausted).toBe(atLimit);
+    }
   });
 
   it("unifies manual refresh in the panel header: never POSTs on mount or auto-poll, triggers summary?force=1 + POST on top-right Refresh, omits card-level controls, shows unknown usage as –, and preserves cache on failure", async () => {

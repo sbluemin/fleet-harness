@@ -317,6 +317,21 @@ describe("rail quota ring percent and reorder contracts", () => {
     return { host, writes, mockSlotRects };
   }
 
+  it("shows the same whole percentages in rail labels and the hover card", async () => {
+    const { mockSlotRects } = await mountRail({ shown: ["antigravity"], providerOrder: PROVIDER_ORDER_DEFAULT });
+    act(() => { publishQuotaSummary(makeQuotaData({ antigravity: { status: "ok", windows: [
+      { id: "weekly", usedPercent: 13.703924417495728 },
+      { id: "session", usedPercent: 52.19876766204834 },
+    ] } }), Date.now()); });
+    const button = mockSlotRects()[0]!;
+    act(() => { button.focus(); });
+    for (const shown of ["14%", "52%"]) {
+      expect(button.textContent).toContain(shown);
+      expect(button.getAttribute("aria-label")).toContain(shown);
+      expect(document.querySelector(".quota-hover-card")?.textContent).toContain(shown);
+    }
+  });
+
   it("keeps each Codex account's own usage when the active account changes", async () => {
     const { host } = await mountRail({ shown: ["codex"], providerOrder: PROVIDER_ORDER_DEFAULT });
     const { providers } = makeQuotaData();
