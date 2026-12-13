@@ -343,7 +343,7 @@ export function runAfterSheetRelease(action: () => void): void {
 export interface MobileBarState {
   readonly variant: "centered" | "conversation" | "portrait";
   readonly pill?: { readonly key: string; readonly label: string; readonly node: ReactNode; readonly onPress: () => void; readonly takeover?: ConversationPillTakeover | null };
-  readonly portrait?: { readonly key: string; readonly label: string; readonly avatar: ReactNode; readonly onPress: () => void };
+  readonly portrait?: { readonly key: string; readonly label: string; readonly avatar: ReactNode; readonly section?: string | null; readonly toneKey?: string | null; readonly onPress: () => void };
   readonly title: string;
   readonly subtitle?: string;
   readonly leading: "back" | "menu";

@@ -534,6 +534,16 @@
   gap: 5px;
 }
 
+/* 사령관 1:1 아바타 아래 이름 알약 — 말풍선 머리(SpeakerName)와 같은 시그니처 색상 혼합식과 공용 섹션 칩(.group-chat-section-tag)을 재사용한다. */
+.conversation-pill.conversation-avatar-pill .conversation-pill-title.is-avatar-tone,
+.conversation-pill.conversation-avatar-pill .conversation-avatar-section-tag {
+  color: color-mix(in oklch, var(--conversation-accent, var(--text-primary)) var(--identity-section-chip-ink-mix), var(--conversation-accent-body, var(--text-primary)));
+}
+
+.conversation-pill.conversation-avatar-pill .conversation-avatar-section-tag {
+  max-width: 8em;
+}
+
 .conversation-pill.conversation-avatar-pill .conversation-pill-controls {
   gap: 2px;
 }

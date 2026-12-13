@@ -48,7 +48,6 @@ import {
 } from "./commodore-state.js";
 import { getT } from "./i18n/index.js";
 import { CommodoreMapActiveContext, mapToggleOrigin, useMapReducedMotion, useMorphPresence } from "./commodore-map/map-morph.js";
-import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
 
 /** 드러낼 시각이 읽은 기록 창보다 앞이면 이전 쪽을 이만큼까지 더 읽는다 — 한 요청이 기록 전체를 끌어오지 않게. */
 const REVEAL_PAGE_LIMIT = 10;
@@ -197,7 +196,6 @@ export function CommodoreChatPane({
   const turning = run?.phase === "turn";
   const Conversation = conversationOverride ?? commodoreConversationRenderer();
   const Ledger = ledgerOverride ?? commodoreLedgerRenderer();
-  const speakerSection = useCommodoreSpeakerSection(commodoreId);
   const index = useCommodoreObjectiveIndex(commodoreId);
   const consultationCutoff = commodoreConsultationCutoff(view, clearedAt, { entries, hasMore, transcriptLoaded });
   const splitProjection = useMemo(
@@ -489,10 +487,10 @@ export function CommodoreChatPane({
                     entries={items}
                     participants={participants}
                     speakerMarks={false}
+                    speakerNames={false}
                     working={working}
                     language={language}
                     commodoreId={commodoreId}
-                    speakerSection={speakerSection}
                     messageContent={entry => !readOnly && entry.speaker.kind === "commodore" && entry.speaker.commodoreId === commodoreId
                       ? { fileTarget: commodoreFileTarget(commodoreId) } : undefined}
                     commodoreActivity={activity}

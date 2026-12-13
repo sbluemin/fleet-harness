@@ -6404,7 +6404,28 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 /*
- * 사령관 소속 섹션 칩 — 대화창 말풍선 머리 소속 칩(.group-chat-section-tag, #2419)과 같은 알약 형태·아바타 톤 잉크·
+ * 사령관 소속 섹션 칩 — 말풍선 머리(SpeakerName)·사령관 1:1 헤더·모바일 초상 알약이 같은 알약 형태와 틴트를 공유한다.
+ * 글자색은 감싸는 이름의 지금 잉크(currentColor)를 그대로 읽고, 바탕은 테마의 --identity-section-chip-tint(다크 16%·라이트 12%)를 쓴다.
+ */
+.group-chat-section-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 16em;
+  overflow: hidden;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, currentColor var(--identity-section-chip-tint), transparent);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 사령관 소속 섹션 칩(⌘K 팔레트) — 위 공용 섹션 칩(.group-chat-section-tag)과 같은 알약 형태·아바타 톤 잉크·
  * 배경 틴트(다크 16%·라이트 12%)를 쓴다. 긴 이름은 말줄임하고 title이 전체를 보인다.
  */
 .objective-search-section-tag {
