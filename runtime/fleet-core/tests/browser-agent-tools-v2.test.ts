@@ -2050,6 +2050,15 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         service.endActiveAction(OBJECTIVE, callerB, tokenB);
       }
 
+      // 4b) Peer tabs_select on tabA must not lock out original creator/owner A (nor grant write to B)
+      const selectA = await tool("tabs_select").execute({ tabId: tabA.id }, ctxB) as { isError: boolean };
+      expect(selectA.isError).toBe(false);
+      const ownerStillWrites = await tool("javascript_tool").execute({ code: "1 + 1", tabId: tabA.id }, ctxA) as { isError: boolean };
+      expect(ownerStillWrites.isError).toBe(false);
+      const peerStillBlocked = await tool("javascript_tool").execute({ code: "1 + 1", tabId: tabA.id }, ctxB) as { isError: boolean; content: { type: string; text?: string }[] };
+      expect(peerStillBlocked.isError).toBe(true);
+      expect(parseJson(peerStillBlocked)).toMatchObject({ error: "tab_owned_by_other", tabId: tabA.id });
+
       // 5) tabs_close with force:true closes another participant's tab
       const forcedClose = await tool("tabs_close").execute({ tabId: tabA.id, force: true }, ctxB) as { isError: boolean };
       expect(forcedClose.isError).toBe(false);

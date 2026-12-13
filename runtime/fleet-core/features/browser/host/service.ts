@@ -1326,7 +1326,7 @@ export class BrowserService {
       if (tid === tab.id) currentHolderIds.push(pid);
     }
     const activeParticipantId = (tab.activeParticipantId && activityOf(tab.activeParticipantId)?.action !== "tabs_context" ? tab.activeParticipantId : null) ?? [...busyParticipantIds][0] ?? null;
-    const ownerParticipantId = activeParticipantId ?? currentHolderIds[0] ?? tab.createdByParticipantId ?? null;
+    const ownerParticipantId = activeParticipantId ?? tab.createdByParticipantId ?? currentHolderIds[0] ?? null;
     return {
       ownerParticipantId,
       activeParticipantId,
@@ -1353,6 +1353,8 @@ export class BrowserService {
       const owner = this.participantDisplayName(activeOther);
       return { participantId: activeOther, owner, activeActor: tab.activeActor || owner, busy: true };
     }
+    // 원래 생성·소유 참가자는 다른 참가자의 유휴 tabs_select 때문에 자기 탭에서 잠기지 않는다.
+    if (tab.createdByParticipantId === caller.participantId) return null;
     const holderOther = occ.currentHolderIds.find((pid) => pid !== caller.participantId);
     if (holderOther) {
       const owner = this.participantDisplayName(holderOther);
@@ -1542,7 +1544,9 @@ export class BrowserService {
           : tab.ownerId
             ? this.participantDisplayName(tab.ownerId)
             : undefined;
-      const ownedByYou = tab.id === current || tab.createdByParticipantId === caller.participantId || tab.activeParticipantId === caller.participantId;
+      const ownedByYou = tab.createdByParticipantId
+        ? tab.createdByParticipantId === caller.participantId
+        : (tab.id === current || tab.activeParticipantId === caller.participantId);
       const activeActor = tab.activeActor || (occ.activeParticipantId ? this.participantDisplayName(occ.activeParticipantId) : undefined);
       const hasViewportOverride = tab.viewport !== undefined || tab.colorScheme !== undefined;
       const viewportOverride = hasViewportOverride
