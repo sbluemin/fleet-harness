@@ -67,6 +67,7 @@ import {
   subscribeCommodorePruned,
   useCommodore,
   commodoreTabOf,
+  type CommodoreOutgoingReference,
   type CommodoreTab,
 } from "./commodore-state.js";
 import { subscribeCommodoreLifecycle } from "./commodore-delete-events.js";
@@ -557,7 +558,7 @@ function useClearConfirmation(theaterId: string, onFail: (error: unknown) => voi
     catch (error) { onFail(error); return false; }
     finally { working.current = false; setBusy(false); }
   };
-  return { armed, busy, request, disarm: () => setArmed(false) };
+  return { armed, busy, request, arm: () => setArmed(true), disarm: () => setArmed(false) };
 }
 
 /** 글리프와 /clear 모두 키를 뗀 뒤의 두 번째 입력만 확정으로 받는다. */
@@ -892,6 +893,8 @@ interface CommodoreComposerProps {
   readonly placeholder?: string;
   readonly onFail: (error: unknown) => void;
   readonly onClear: () => void;
+  /** 표면 구분 — 태스크포스는 파일 제안·인용·사령관 `/clear` 로컬 분기를 상속하지 않는다. */
+  readonly surface?: "commodore" | "taskforce";
   /** TaskForce 등 사령관 1:1이 아닌 표면이 공용 캡슐을 그대로 쓸 때의 확장점. 없으면 기존 사령관 길이다. */
   readonly allowedCommodoreIds?: readonly string[];
   readonly attachmentPort?: ComposerAttachmentPort;
@@ -906,7 +909,7 @@ interface CommodoreComposerProps {
   readonly cliModel?: string;
   /** 대화의 최신 실패가 CLI 원인이면 그 원인 — 새로 바뀔 때 C1 상태 줄을 다시 읽는다. */
   readonly cliFailure?: "missing" | "signedout" | null;
-  readonly sender?: (input: { readonly clientSendId?: string; readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly (string | { readonly kind: "commodore"; readonly id: string })[] }) => Promise<void | { readonly entryId: string }>;
+  readonly sender?: (input: { readonly clientSendId?: string; readonly text: string; readonly attachmentIds: readonly string[]; readonly references: readonly CommodoreOutgoingReference[] }) => Promise<void | { readonly entryId: string }>;
   /**
    * 초안 저장·포커스·수신함·메뉴 ID를 사령관 1:1 대화(`theaterId`)와 분리할 때 쓰는 선택 키(예: `card:<objectiveId>`, `board:<commodoreId>`).
    * 지정하면 전역 `registerComposerDraft`를 덮어쓰지 않고, 아바타 톤·`@` 참조 후보는 그대로 `theaterId`를 따른다.
@@ -930,7 +933,8 @@ export function CommodoreComposer(props: CommodoreComposerProps) {
  * 입력창 위 한 줄 안내. 외형·첨부 문구는 SDK(`Execution composer primitives`)가 한 벌로 가진다. 「+」 메뉴의 둘째 행만 사령관의 것
  * (「지휘관 참조」)이다.
  */
-function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running = false, phone, decisionDock, decisionShell = false, placeholder, onFail, onClear, surface: surfaceProp, allowedCommodoreIds, attachmentPort, attachmentLimits, sender, ariaLabel, cliGate = false, cliModel, cliFailure = null, trailingActions }: CommodoreComposerProps & { readonly server: ServerStore | null }) {
+  const isTaskforce = surfaceProp === "taskforce" || allowedCommodoreIds !== undefined;
   const storageKey = draftKey ?? theaterId;
   const accent = useAvatarAccent(commodoreAvatarKey(theaterId));
   const ct = composerT(commodoreLanguage());
@@ -1060,11 +1064,38 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
   }, [quotes.length, phone]);
   useEffect(() => { takeInbox.current(); }, [usable, sending, clear.busy]);
   const uploading = attachments.some((item) => item.uploading);
-  // /clear 는 데스크톱 입력창의 길이다 — 폰에서는 두 번 눌러 확정하는 안내를 둘 자리가 없어 보통 말로 보낸다(지금과 같다).
-  const isClear = !phone && text.trim() === "/clear";
+  // /clear 는 데스크톱 사령관 입력창만의 길이다 — 폰과 태스크포스에서는 사령관 /clear 로컬 분기를 상속하지 않는다.
+  const isClear = !phone && !isTaskforce && text.trim() === "/clear";
   const armed = (usable || isClear) && (!!text.trim() || (!isClear && quotes.length > 0)) && !sending && !clear.busy && !uploading && !cliBlocked;
   // 그룹 채팅 입력창(`group-composer.tsx`)처럼 턴 진행 중이고 보낼 내용(글·첨부·인용)이 없을 때만 한 자리 버튼을 정지로 바꾼다.
   const stopMode = running && !text.trim() && attachments.length === 0 && quotes.length === 0 && !sending && !clear.busy;
+  const attachQuoteFromClipboard = () => {
+    if (isTaskforce || !usable || draft.read().sending || clear.busy) return;
+    const readClipboard = typeof navigator !== "undefined" ? navigator.clipboard?.readText?.bind(navigator.clipboard) : undefined;
+    if (readClipboard) {
+      void readClipboard().then((clipText) => {
+        const trimmed = clipText.trim();
+        if (trimmed) {
+          draft.quotes.add({ kind: "comment", excerpt: trimmed, source: { label: ct("composer.quote.clipboard") } });
+        } else {
+          const current = draft.read();
+          const prefix = current.text.length === 0 || current.text.endsWith("\n") ? "> " : "\n> ";
+          setValue({ text: `${current.text}${prefix}`, references: current.references });
+        }
+        inputRef.current?.focus({ preventScroll: true });
+      }).catch(() => {
+        const current = draft.read();
+        const prefix = current.text.length === 0 || current.text.endsWith("\n") ? "> " : "\n> ";
+        setValue({ text: `${current.text}${prefix}`, references: current.references });
+        inputRef.current?.focus({ preventScroll: true });
+      });
+    } else {
+      const current = draft.read();
+      const prefix = current.text.length === 0 || current.text.endsWith("\n") ? "> " : "\n> ";
+      setValue({ text: `${current.text}${prefix}`, references: current.references });
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  };
   const send = () => {
     const typed = text.trim();
     const sentQuotes = draft.quotes.read();
@@ -1096,9 +1127,14 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
       images: sentItems.map((item) => ({ key: item.key, name: item.name, url: item.previewUrl })),
     });
     const ids = draft.attachments.ids();
-    const references = sent.references.map((reference) => reference.kind === "commodore" ? { kind: "commodore" as const, id: reference.id } : reference.id);
+    const outgoingReferences: readonly CommodoreOutgoingReference[] = sent.references.map((reference) => {
+      if (reference.kind === "commodore") return { kind: "commodore" as const, id: reference.id };
+      if (reference.kind === "plugin") return { kind: "plugin" as const, id: reference.id, label: reference.title };
+      if (reference.kind === "file") return { kind: "file" as const, path: reference.path ?? reference.id, label: reference.title, ...(reference.theaterId ? { theaterId: reference.theaterId } : {}) };
+      return reference.id;
+    });
     // 실패하면 쓴 말과 이미지는 남는다 — 입력창 위 안내 줄이 이유를 말한다. 만료만 칩을 걷는다.
-    const deliver = sender ? sender({ text: message, attachmentIds: ids, references, clientSendId }) : messageCommodore(theaterId, message, ids, references, { clientSendId });
+    const deliver = sender ? sender({ text: message, attachmentIds: ids, references: outgoingReferences, clientSendId }) : messageCommodore(theaterId, message, ids, outgoingReferences, { clientSendId });
     void deliver.then((receipt) => {
       finishSentDraft(sentKeys, sent.textRevision, false, sentQuotes.map((quote) => quote.key));
       finish(mounted.current && receipt ? receipt.entryId : undefined);
@@ -1133,6 +1169,7 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         ref={inputRef}
         t={t}
         theaterId={theaterId}
+        surface={isTaskforce ? "taskforce" : "commodore"}
         {...(phone ? { phone: true } : {})}
         {...(allowedCommodoreIds ? { allowedCommodoreIds } : {})}
         className="fc-composer-input objectives-commodore-composer-input"
@@ -1140,6 +1177,10 @@ function CommodoreComposerBody({ server, t, theaterId, draftKey, active, running
         disabled={clear.busy || sending || (phone ? !usable : false)}
         onFiles={addFiles}
         isFile={isComposerAttachmentCandidate}
+        onAttachImage={() => fileRef.current?.click()}
+        {...(!isTaskforce ? { onAttachQuote: attachQuoteFromClipboard } : {})}
+        {...(!phone && !isTaskforce ? { onPickSlashClear: () => clear.arm() } : {})}
+        onSettingError={onFail}
         ariaDescribedBy={active ? undefined : `objectives-commodore-composer-idle-${theaterId}`}
         placeholder={cliBlocked ? t("commodore.cli.gate.placeholder") : placeholder ?? composerQuotePlaceholder(quotes.length, ct) ?? t("commodore.composer.placeholder")}
         ariaLabel={ariaLabel ?? t("commodore.composer.aria")}

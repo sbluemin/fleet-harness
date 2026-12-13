@@ -1031,6 +1031,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     const parts = [`[seq ${entry.seq}] ${entry.images?.length ? `(image ×${entry.images.length}) ` : ""}${speaker}: ${entry.text}`];
     if (entry.speaker.kind === "commodore") parts.push(entry.mentions.length ? `(to ${entry.mentions.map(aliasOf).join(", ")})` : "(to none)");
     else if (entry.mentions.length) parts.push(`(to ${entry.mentions.map(aliasOf).join(", ")})`);
+    if (entry.contextReferences?.length) parts.push(`(plugins: ${entry.contextReferences.map((ref) => `${ref.label} (${ref.id})`).join(", ")})`);
     if (entry.replyTo !== undefined) parts.push(`(reply to seq ${entry.replyTo})`);
     for (const action of entry.actions ?? []) parts.push(`(action ${action.kind} ${action.objectiveId} ${JSON.stringify(action.title)})`);
     return parts.join(" ");

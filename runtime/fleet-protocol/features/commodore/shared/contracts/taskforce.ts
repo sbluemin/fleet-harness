@@ -65,6 +65,12 @@ export type TaskforceAction = {
   missionId?: string;
 };
 
+export type TaskforcePluginReference = {
+  readonly kind: "plugin";
+  readonly id: string;
+  readonly label: string;
+};
+
 export type TaskforceLedgerEntry = {
   seq: number;
   at: number;
@@ -74,6 +80,7 @@ export type TaskforceLedgerEntry = {
   replyTo?: number;
   actions?: TaskforceAction[];
   images?: TaskforceLedgerImage[];
+  contextReferences?: TaskforcePluginReference[];
 };
 
 /** 쌓을 때 넘기는 모양 — seq·at 는 저장소가 찍는다. */
@@ -212,6 +219,7 @@ export type TaskforcePostInput = {
     mime: TaskforceImageMime;
     dataBase64: string;
   }[];
+  contextReferences?: TaskforcePluginReference[];
 };
 
 export type TaskforceUpdateInput = {

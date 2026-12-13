@@ -235,24 +235,23 @@ describe("composer action buttons first tap above soft keyboard", () => {
       }),
     );
 
-    const textarea = host.querySelector<HTMLTextAreaElement>("textarea.group-composer-input")!;
+    const field = host.querySelector<HTMLElement>(".group-composer-input")!;
     const plus = host.querySelector<HTMLButtonElement>(".fc-composer-plus")!;
 
-    textarea.focus();
+    field.focus();
     const plusDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
     act(() => { plus.dispatchEvent(plusDown); });
     expect(plusDown.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(textarea);
+    expect(document.activeElement).toBe(field);
     act(() => { plus.click(); });
     expect(host.querySelector(".group-composer-plus-menu")).not.toBeNull();
 
     // Close menu, enter text, and tap Send in one tap.
     act(() => { plus.click(); });
-    textarea.focus();
+    field.focus();
     act(() => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-      setter.call(textarea, "hello commander");
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      field.textContent = "hello commander";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const send = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
     expect(send.disabled).toBe(false);

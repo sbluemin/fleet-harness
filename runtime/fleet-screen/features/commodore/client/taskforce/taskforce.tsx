@@ -5,7 +5,7 @@ import type { ContextRailExtraItem } from "../../../workspace/shared/context-rai
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../../workspace/shared/conversation-surfaces.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../../execution/shared/conversation/types.js";
 import type { AgentConversationEntry, AgentConversationProps } from "../../../execution/shared/chat-renderer.js";
-import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceLedgerEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { MAX_TASKFORCE_MEMBERS, MAX_TASKFORCE_NAME, MAX_TASKFORCE_TOPIC, MAX_TASKFORCE_IMAGES, MAX_TASKFORCE_IMAGE_BYTES, TASKFORCE_ROUTE_NAMES, type TaskforceAction, type TaskforceLedgerEntry, type TaskforcePluginReference } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { mongleBase } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarBook, resolveMongleLook } from "../../../workspace/client/avatar-events.js";
@@ -28,8 +28,10 @@ import { openCommanderConversation } from "../../../workspace/client/commander-t
 import { openReferencedObjective } from "../commodore-reference-input.js";
 import { MAX_COMMODORE_MESSAGE_IMAGE_BYTES } from "@fleet-console/protocol/features/commodore/shared/contracts/attachment-budget";
 import type { CommodoreChatWidth } from "@fleet-console/protocol/features/commodore/shared/chat-width";
-import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { CONVERSATION_REFERENCE_MARK, MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { ComposerPluginIcon, InlineRefToken, pluginRefTone } from "../../../execution/client/composer-primitives/inline-ref-icons.js";
 import { MentionChip } from "../../../execution/client/composer-primitives/mention-chip.js";
+import { useComposerPluginIconUrl } from "../installed-composer-plugins.js";
 import { ConfirmDialog } from "@fleet-console/ui/react";
 import { MobileIcon } from "../../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { getMobileDestination, setMobileDestination, setMobileReturnDestination, useMobileDestination } from "../../../../core/client/src/chrome/mobile/mobile-store.js";
@@ -442,21 +444,45 @@ function TaskforceRecipients({ mentions, language }: { readonly mentions: readon
   return <div className="taskforce-recipient-list" role="group" aria-label={t("taskforce.recipients")}>{mentions.map((id) => <span key={id} className="taskforce-recipient"><CommodoreAvatar commodoreId={id} state="idle" size={16} label="" decorative /><span className="taskforce-recipient-name">{memberName(id, language)}</span></span>)}</div>;
 }
 
+function TaskforcePluginIcon({ pluginId }: { readonly pluginId: string }) {
+  const iconUrl = useComposerPluginIconUrl(pluginId);
+  return <ComposerPluginIcon iconUrl={iconUrl} />;
+}
+
 /**
- * 본문 속 지목 — 사령관 1:1 말풍선의 참조 토큰과 같은 표시(공용 MentionChip)다. 중립 면이라
+ * 본문 속 지목·플러그인 참조 — 사령관 1:1 말풍선의 참조 토큰과 같은 표시다. 중립 면이라
  * 사람 말풍선(분홍)에서도 본문색을 이어받고, 문장 흐름 안에 인라인으로 선다. 짝 없는
  * 지목(원문에 `@이름`이 없는 것)은 1:1과 같이 그리지 않는다.
  */
 function MentionText({ entry, language, speaker }: { readonly entry: TaskforceLedgerEntry; readonly language: string; readonly speaker: (id: string) => ConversationSpeaker }) {
-  const pattern = entry.mentions.map((id) => ({ id, token: `@${memberName(id, language)}` })).sort((a, b) => b.token.length - a.token.length);
+  type PatternItem =
+    | { readonly kind: "member"; readonly id: string; readonly token: string }
+    | { readonly kind: "plugin"; readonly id: string; readonly label: string; readonly token: string };
+  const pattern: PatternItem[] = [
+    ...entry.mentions.map((id): PatternItem => ({ kind: "member", id, token: `@${memberName(id, language)}` })),
+    ...(entry.contextReferences ?? []).filter((ref) => ref.label.trim().length > 0).map((ref): PatternItem => ({
+      kind: "plugin",
+      id: ref.id,
+      label: ref.label,
+      token: ref.label,
+    })),
+  ].sort((a, b) => b.token.length - a.token.length);
   const parts: ReactNode[] = [];
   let text = entry.text;
   while (text) {
-    let match: { id: string; token: string; at: number } | undefined;
-    for (const member of pattern) { const at = text.indexOf(member.token); if (at >= 0 && (!match || at < match.at)) match = { ...member, at }; }
+    let match: (PatternItem & { readonly at: number }) | undefined;
+    for (const candidate of pattern) {
+      const at = text.indexOf(candidate.token);
+      if (at >= 0 && (!match || at < match.at)) match = { ...candidate, at };
+    }
     if (!match) { parts.push(text); break; }
-    const person = speaker(match.id);
-    parts.push(text.slice(0, match.at), <MentionChip key={parts.length} label={memberName(match.id, language)} mark={<CommodoreAvatar commodoreId={match.id} state="idle" size={16} label="" decorative />} tone={person.mark?.tone ?? null} />);
+    parts.push(text.slice(0, match.at));
+    if (match.kind === "member") {
+      const person = speaker(match.id);
+      parts.push(<MentionChip key={parts.length} label={memberName(match.id, language)} mark={<CommodoreAvatar commodoreId={match.id} state="idle" size={16} label="" decorative />} tone={person.mark?.tone ?? null} />);
+    } else {
+      parts.push(<InlineRefToken key={parts.length} label={match.label} tone={pluginRefTone(match.id)} icon={<TaskforcePluginIcon pluginId={match.id} />} title={match.label} ariaLabel={match.label} />);
+    }
     text = text.slice(match.at + match.token.length);
   }
   return <span className="taskforce-message-text">{parts}</span>;
@@ -603,7 +629,7 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
     // 지목 칩은 사람 말풍선(일반 글)에만 덧그린다. 사령관 말은 지목이 있어도 마크다운·OpenUI 본문을 그대로 쓴다 — 일부 성원을 지목한 경우에만 하단 별도 구분에 아바타·이름으로 세운다.
     const recipients = owner && shouldShowTaskforceRecipients(owner, entry.mentions, state?.members) ? <TaskforceRecipients mentions={entry.mentions} language={language} /> : null;
     return { fileTarget: owner && state?.members.includes(owner) ? commodoreFileTarget(owner) : undefined,
-      ...(entry.speaker.kind === "person" && entry.mentions.length ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(recipients ? { footer: recipients } : {}) };
+      ...(entry.speaker.kind === "person" && (entry.mentions.length || entry.contextReferences?.length) ? { body: <MentionText entry={entry} language={language} speaker={speaker} /> } : {}), ...(recipients ? { footer: recipients } : {}) };
   };
   const cards = <>{state && state.chain.paused ? <div className="taskforce-paused"><span aria-hidden="true">Ⅱ</span><div><strong>{t("taskforce.paused", { n: state.chain.count })}</strong><small>{t("taskforce.pausedHint")}</small></div><span><button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => void run("continue")}>{t("taskforce.continue")}</button></span></div> : null}</>;
   // 판단 중 표시는 사령관 1:1 채팅과 같은 자리·형태(대화 독의 working 줄)로 낸다. 별도 cards 줄을 세우지 않는다.
@@ -613,10 +639,19 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
   // 자리표는 사령관 입력과 같은 성격(상태·대상 정보, 사용법 설명 없음) — 판단할 성원 이름을 " · "로 잇는다.
   const composerPlaceholder = state ? state.members.map((id) => memberName(id, language)).join(" · ") : "";
   const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t("taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
-    {state ? <CommodoreComposer t={composerT} theaterId={state.id} active
+    {state ? <CommodoreComposer t={composerT} theaterId={state.id} surface="taskforce" active
       trailingActions={chatWidth ? <CommodoreChatWidthButton t={composerT} variant="composer" /> : null}
       placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
       const mentions = references.flatMap((reference) => typeof reference === "string" ? [] : reference.kind === "commodore" && state.members.includes(reference.id) ? [reference.id] : []);
+      const seenPlugins = new Set<string>();
+      const contextReferences: TaskforcePluginReference[] = [];
+      for (const reference of references) {
+        if (typeof reference === "string" || reference.kind !== "plugin") continue;
+        if (seenPlugins.has(reference.id)) continue;
+        seenPlugins.add(reference.id);
+        contextReferences.push({ kind: "plugin", id: reference.id, label: reference.label ?? reference.id });
+        if (contextReferences.length >= MAX_COMPOSER_CONTEXT_REFERENCES) break;
+      }
       const payloads = taskforceImageBuckets.current(activeServer ?? getActiveServer());
       const images = attachmentIds.flatMap((imageId) => {
         const payload = payloads.get(imageId);
@@ -625,14 +660,23 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
       // 한 발언의 이미지 합계는 사령관 1:1 메시지와 같은 상한이다 — host가 거절하기 전에 같은 안내로 막는다.
       const imageBytes = images.reduce((total, image) => total + Math.floor(image.dataBase64.length * 3 / 4), 0);
       if (imageBytes > MAX_COMMODORE_MESSAGE_IMAGE_BYTES) throw new Error("attachment_budget_exceeded");
-      // 공용 입력은 지목 자리에 자리표시 문자를 둔다 — 원장에는 사람이 읽는 「@이름」으로 남긴다(말풍선이 같은 자리에 칩을 세운다).
+      // 공용 입력은 지목·플러그인 자리에 자리표시 문자를 둔다 — 원장에는 사람이 읽는 표기(`@이름` 또는 플러그인 이름)로 남긴다.
       let referenceIndex = 0;
       const plain = text.replace(new RegExp(CONVERSATION_REFERENCE_MARK, "g"), () => {
         const reference = references[referenceIndex++];
-        return reference && typeof reference !== "string" && reference.kind === "commodore" ? `@${memberName(reference.id, language)}` : "";
+        if (!reference || typeof reference === "string") return "";
+        if (reference.kind === "commodore") return `@${memberName(reference.id, language)}`;
+        if (reference.kind === "plugin") return reference.label ?? reference.id;
+        return "";
       }).trim();
       let receipt: { entryId: string } | undefined;
-      await mutateTaskforce("post", { taskforceId: state.id, text: plain, ...(mentions.length ? { mentions } : {}), ...(images.length ? { images } : {}) }, (entry) => {
+      await mutateTaskforce("post", {
+        taskforceId: state.id,
+        text: plain,
+        ...(mentions.length ? { mentions } : {}),
+        ...(contextReferences.length ? { contextReferences } : {}),
+        ...(images.length ? { images } : {}),
+      }, (entry) => {
         if (entry.speaker.kind === "person") receipt = { entryId: String(entry.seq) };
       }, clientSendId);
       for (const imageId of attachmentIds) payloads.delete(imageId);

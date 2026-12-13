@@ -8469,6 +8469,7 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
    소유한다 — 표면은 자리(메뉴가 뜨는 위치·감싼 칸의 여백)만 덧붙인다. 폰 배치에서는 theme.css 가 데스크톱 토큰을 모바일
    토큰으로 바꿔 같은 규칙이 폰 값으로 선다. */
 .fc-composer-capsule {
+  position: relative;
   --fc-composer-circle: 28px;
   --fc-composer-line: calc(var(--font-body-size) + 6px);
   --fc-composer-line-pad: calc((var(--fc-composer-circle) - var(--fc-composer-line)) / 2);
@@ -9381,9 +9382,8 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
 }
 /* 멘션 행 문법 — 모든 '@' 목록이 이 한 모양으로 선다(SDK `ComposerMentionRow`: [머리 20][이름][흐린 보조] … [오른쪽 끝 흐린 종류]).
    한 줄·말줄임(행 공용 규칙). 멘션과 다른 덱 모두 활성 행은 은은한 중립 워시 한 겹으로 표시한다. */
-/* 멘션 덱 폭 — 컴포저 왼쪽 끝에 붙는 480px 카드다. 덱을 띄우는 각 멘션 컴포저가 이 폭을 쓴다.
-   높이는 덱 배치(deck.tsx)가 정한다. */
-.fc-composer-deck { --fc-mention-deck-width: min(100%, 480px); }
+/* 멘션 덱 폭 — 입력창 캡슐과 100% 동일 폭(480px 캡 제거). 높이는 덱 배치가 정한다. */
+.fc-composer-deck { --fc-mention-deck-width: 100%; }
 /* 멘션·슬래시 덱의 행 문법 — 높이 28px, 간격 2px, 반경 8px. */
 .fc-composer-deck-row.is-mention {
   min-height: 28px;
@@ -9483,6 +9483,338 @@ button.fc-mention-chip:focus-visible { box-shadow: var(--focus-face); }
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   letter-spacing: 0.08em;
+}
+
+/* ── Unified @ / / Composer Deck & Inline Mention Token (v2 spec) ───────────
+   입력창 캡슐과 100% 동일 폭, 위 간격 5px, 최대 높이 min(384px, 46vh), 반경 20px(--radius-xl),
+   패딩 6px(--popover-pad), 행 높이 34px, 행 반경 10px(--radius-md), 아이콘 16px,
+   스티키 섹션 헤더, 선택 행은 중립 워시(--wash-selected)만 쓴다. 일반 메뉴(--popover-*)는 유지. */
+.fc-unified-deck {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: calc(100% + 6px);
+  width: calc(100% + 2px);
+  max-height: min(384px, 46vh);
+  border-radius: var(--radius-xl);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  z-index: 20;
+  padding: 0 var(--popover-pad) var(--popover-pad);
+  cursor: default;
+  font-family: var(--font-ui);
+}
+.fc-unified-deck.is-below {
+  top: calc(100% + 5px);
+  bottom: auto;
+}
+.fc-unified-deck-submenu-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 34px;
+  margin: 0 calc(-1 * var(--popover-pad));
+  padding: 0 12px;
+  background: var(--popover-face);
+  border-bottom: 1px solid var(--surface-rule-soft);
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+}
+.fc-unified-deck-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.fc-unified-deck-back:hover { background: var(--wash-hover); }
+.fc-unified-deck-back:focus-visible { box-shadow: var(--focus-face); }
+.fc-unified-deck-back-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-unified-deck-back-hint {
+  flex: none;
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+}
+.fc-unified-deck-section { position: relative; }
+.fc-unified-deck-section:first-child .fc-unified-deck-section-header { padding-top: 9px; }
+.fc-unified-deck-section-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--popover-face);
+  padding: 8px 10px 4px;
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+  user-select: none;
+}
+.fc-unified-deck.has-submenu .fc-unified-deck-section-header { top: 34px; }
+.fc-unified-deck-row {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: var(--t-md);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--motion-tap) ease;
+}
+.fc-unified-deck-row:hover:not(.is-dim) { background: var(--wash-hover); }
+.fc-unified-deck-row:focus-visible { background: var(--wash-hover); box-shadow: none; }
+.fc-unified-deck-row.is-active { background: var(--wash-selected); }
+.fc-unified-deck-row.is-dim {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.fc-unified-deck-icon {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+.fc-unified-deck-icon > svg,
+.fc-unified-deck-icon > img,
+.fc-unified-deck-icon > * {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.fc-unified-deck-icon > img {
+  border-radius: 3px;
+  object-fit: cover;
+}
+.fc-unified-deck-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.fc-unified-deck-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--t-md);
+  line-height: 18px;
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+.fc-unified-deck-name mark {
+  background: none;
+  color: inherit;
+  font-weight: var(--weight-bold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
+}
+.fc-unified-deck-desc {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--t-sm);
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+.fc-unified-deck-trail {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fc-unified-deck-value {
+  font-size: var(--t-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.fc-unified-deck-replace-hint {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.fc-unified-deck-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.fc-unified-deck-chevron > svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+.fc-unified-deck-check {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--positive-ink);
+}
+.fc-unified-deck-check > svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.fc-unified-deck-note {
+  margin: 0;
+  padding: 6px 10px 2px;
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+}
+.fc-unified-deck-empty {
+  padding: 18px 14px;
+  text-align: center;
+  font-size: var(--t-sm);
+  color: var(--text-tertiary);
+}
+.fc-unified-deck.is-phone {
+  max-height: min(300px, 44vh);
+  border-radius: var(--radius-lg);
+}
+.fc-unified-deck.is-phone .fc-unified-deck-row {
+  height: 44px;
+  min-height: 44px;
+}
+
+/* 공용 리치 인라인 에디터 — 커서 위치에 무장식 인라인 토큰을 품고, Shift+Enter 줄바꿈·한글 IME·원자 삭제를 지킨다. */
+.fc-rich-editor {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 28px;
+  max-height: 160px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  cursor: text;
+  outline: none;
+  caret-color: var(--text-primary);
+  scrollbar-width: none;
+}
+.fc-rich-editor::-webkit-scrollbar { display: none; }
+.fc-rich-editor.is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+.fc-rich-editor[aria-disabled="true"] {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+/* 무장식 인라인 참조 토큰 — @·배경·테두리·× 없이 16px 색상 로고 + 색상 이름만 문장 속 단어처럼 선다.
+   white-space: nowrap 으로 462px 좁은 입력창에서도 토큰 중간 끊김 없이 자연 줄바꿈한다. */
+.fc-inline-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: -3px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--composer-ref-blue);
+  font-size: inherit;
+  font-weight: var(--weight-medium);
+  line-height: 20px;
+  white-space: nowrap;
+  user-select: all;
+  cursor: text;
+}
+button.fc-inline-ref {
+  font-family: inherit;
+  cursor: pointer;
+}
+button.fc-inline-ref:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+button.fc-inline-ref:focus-visible {
+  box-shadow: var(--focus-face);
+}
+.fc-inline-ref-icon {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16px;
+  color: inherit;
+}
+.fc-inline-ref-icon > svg,
+.fc-inline-ref-icon > img,
+.fc-inline-ref-icon > * {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.fc-inline-ref-icon > img {
+  border-radius: 3px;
+  object-fit: cover;
+}
+.fc-inline-ref-label {
+  color: inherit;
+  letter-spacing: -0.01em;
+}
+
+/* 시맨틱 톤 클래스 — 테마별 --composer-ref-* 토큰만 소비(생 리터럴 없음). */
+.fc-inline-ref.is-ref-blue, .fc-unified-deck-icon.is-ref-blue { color: var(--composer-ref-blue); }
+.fc-inline-ref.is-ref-red, .fc-unified-deck-icon.is-ref-red { color: var(--composer-ref-red); }
+.fc-inline-ref.is-ref-emerald, .fc-unified-deck-icon.is-ref-emerald { color: var(--composer-ref-emerald); }
+.fc-inline-ref.is-ref-violet, .fc-unified-deck-icon.is-ref-violet { color: var(--composer-ref-violet); }
+.fc-inline-ref.is-ref-amber, .fc-unified-deck-icon.is-ref-amber { color: var(--composer-ref-amber); }
+.fc-inline-ref.is-ref-teal, .fc-unified-deck-icon.is-ref-teal { color: var(--composer-ref-teal); }
+.fc-inline-ref.is-ref-rose, .fc-unified-deck-icon.is-ref-rose { color: var(--composer-ref-rose); }
+.fc-inline-ref.is-ref-indigo, .fc-unified-deck-icon.is-ref-indigo { color: var(--composer-ref-indigo); }
+
+@media (forced-colors: active) {
+  .fc-unified-deck-row.is-active {
+    background: SelectedItem;
+    color: SelectedItemText;
+  }
 }
 
 /* ── Shared SDK Select listbox grammar (Option B1) ─────────────────────────── */

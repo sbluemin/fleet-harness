@@ -30,3 +30,55 @@ export type { ComposerQuote, ComposerQuoteAttachResult, ComposerQuoteItem, Compo
 export { ComposerQuoteList, ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "./quote-tray.js";
 export type { ComposerQuoteTrayProps } from "./quote-tray.js";
 export type { ComposerMessageKey } from "./messages.js";
+export {
+  FLEET_COMPOSER_CLIPBOARD_MIME,
+  createEditorHistory,
+  detectDeckTrigger,
+  editorNodesKey,
+  hasSendableNodes,
+  insertOrReplaceMention,
+  isEditorEmpty,
+  nodesFromPlainText,
+  nodesFromReferenceValue,
+  nodesToPlainText,
+  nodesToReferenceValue,
+  normalizeEditorNodes,
+  parseClipboardComposerNodes,
+  sameEditorNodes,
+  sliceEditorNodes,
+  spliceEditorNodes,
+  stripReferenceMarks,
+  totalEditorUnits,
+} from "./rich-editor-model.js";
+export type {
+  ComposerDeckTrigger,
+  ComposerEditorNode,
+  ComposerInlineRef,
+  ComposerRefIconKey,
+  ComposerRefTone,
+  EditorHistorySnapshot,
+  EditorHistoryStack,
+} from "./rich-editor-model.js";
+export {
+  ComposerPluginIcon,
+  ComposerRefIcon,
+  DeckCheckIcon,
+  DeckChevronLeft,
+  DeckChevronRight,
+  InlineRefToken,
+  pluginRefTone,
+  refToneFromIdentityTone,
+} from "./inline-ref-icons.js";
+export type { InlineRefTokenProps } from "./inline-ref-icons.js";
+export { UnifiedComposerDeck, scrollUnifiedDeckRowIntoView, useUnifiedDeckController } from "./unified-deck.js";
+export type {
+  UnifiedComposerDeckProps,
+  UnifiedDeckController,
+  UnifiedDeckItem,
+  UnifiedDeckKeyEvent,
+  UnifiedDeckSection,
+} from "./unified-deck.js";
+export { RichInlineEditor } from "./rich-inline-editor.js";
+export type { RichInlineEditorHandle, RichInlineEditorProps } from "./rich-inline-editor.js";
+export { useChatFileSuggestions } from "./chat-file-suggest.js";
+export type { ChatFileSuggestState, ChatFileSuggestTarget } from "./chat-file-suggest.js";

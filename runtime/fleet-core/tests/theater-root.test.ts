@@ -4,7 +4,9 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { inspectChatFile, resolveChatRoot } from "../features/workspace/host/chat-file.js";
+import { inspectChatFile, resolveChatRoot, suggestChatFiles, validateChatFileReference } from "../features/workspace/host/chat-file.js";
+import { createWorkspaceRoutes } from "../features/workspace/host/routes.js";
+import { MAX_CHAT_FILE_SUGGEST_RESULTS } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 import { resolveTheaterRoot } from "../features/workspace/host/theaters/theater-domain.js";
 
 const tempDirs: string[] = [];
@@ -95,4 +97,98 @@ it("resolves Commander project links from the owned Theater, not the Objective m
   expect(resolveChatRoot(paths, { ...source, commodoreId: "other" }, "view.tsx")).toBeNull();
   expect(resolveChatRoot(paths, { ...source, theaterId: "beta" }, "view.tsx")).toBeNull();
   expect(resolveChatRoot({ ...paths, resolveObjectiveTheaterId: () => null }, source, "view.tsx")).toBe(cwd);
+});
+
+it("suggests bounded Theater-relative files without following symlinks or leaking ambiguous/outside roots", async () => {
+  const root = fs.realpathSync.native(makeRoot());
+  const second = fs.realpathSync.native(makeRoot());
+  const outside = fs.realpathSync.native(makeRoot());
+  fs.writeFileSync(path.join(outside, "secret.txt"), "top-secret");
+  fs.mkdirSync(path.join(root, "src", "nested"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+  fs.mkdirSync(path.join(root, "node_modules", "pkg"), { recursive: true });
+  fs.mkdirSync(path.join(root, "dist"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".git", "HEAD"), "ref: refs/heads/main");
+  fs.writeFileSync(path.join(root, "node_modules", "pkg", "index.js"), "x");
+  fs.writeFileSync(path.join(root, "dist", "bundle.js"), "x");
+  fs.writeFileSync(path.join(root, "README.md"), "# readme");
+  fs.writeFileSync(path.join(root, "src", "App.tsx"), "app");
+  fs.writeFileSync(path.join(root, "src", "nested", "app-helper.ts"), "helper");
+  fs.symlinkSync(outside, path.join(root, "escape-dir"), "junction");
+  fs.symlinkSync(path.join(outside, "secret.txt"), path.join(root, "escape-file.txt"));
+
+  const multiPaths = {
+    listCommodoreTheaters: (id: string) => id === "multi" ? [{ id: "a", label: "A" }, { id: "b", label: "B" }] : id === "single" ? [{ id: "a", label: "A" }] : [],
+    resolveCommodoreTheaterPath: (_owner: string, id: string) => id === "a" ? root : id === "b" ? second : null,
+    resolveObjectiveOwner: (id: string) => id === "obj" ? "multi" : null,
+    resolveObjectiveTheaterId: (id: string) => id === "obj" ? "a" : null,
+    resolveObjectivePath: () => root,
+  } as unknown as Parameters<typeof suggestChatFiles>[0];
+
+  // 경계가 모호(다중 작전 구역 미지정)하거나 없는 화면(태스크포스 등)은 available: false.
+  expect(suggestChatFiles(multiPaths, {})).toEqual({ available: false, files: [] });
+  expect(suggestChatFiles(multiPaths, { commodoreId: "multi" })).toEqual({ available: false, files: [] });
+  expect(suggestChatFiles(multiPaths, { commodoreId: "multi", theaterId: "unknown" })).toEqual({ available: false, files: [] });
+  expect(suggestChatFiles(multiPaths, { objectiveId: "obj", theaterId: "a" })).toEqual({ available: false, files: [] });
+  expect(suggestChatFiles(multiPaths, { objectiveId: "obj", commodoreId: "other" })).toEqual({ available: false, files: [] });
+
+  // 단일 작전 구역 사령관, 명시적 theaterId, 소유 검증된 objectiveId는 정상 조회.
+  const listed = suggestChatFiles(multiPaths, { commodoreId: "single" });
+  expect(listed.available).toBe(true);
+  expect(listed.files.map((f) => f.path)).toEqual(["README.md", "src/App.tsx", "src/nested/app-helper.ts"]);
+  expect(listed.files.every((f) => !path.isAbsolute(f.path) && !f.path.includes("escape") && !f.path.includes(".git") && !f.path.includes("node_modules") && !f.path.includes("dist"))).toBe(true);
+
+  // 대소문자 무시 + basename 우선 정렬.
+  const queried = suggestChatFiles(multiPaths, { commodoreId: "multi", theaterId: "a" }, "APP");
+  expect(queried.available).toBe(true);
+  expect(queried.files.map((f) => f.path)).toEqual(["src/App.tsx", "src/nested/app-helper.ts"]);
+  expect(queried.files[0]).toEqual({ path: "src/App.tsx", name: "App.tsx", dir: "src", ext: ".tsx" });
+
+  // validateChatFileReference: 정상 상대 경로만 허용, 심볼릭 링크·이탈·모호 루트·디렉터리 거부.
+  expect(validateChatFileReference(multiPaths, { objectiveId: "obj" }, "src/App.tsx")).toEqual({ ok: true, path: "src/App.tsx", name: "App.tsx" });
+  expect(validateChatFileReference(multiPaths, { commodoreId: "single" }, "escape-file.txt").ok).toBe(false);
+  expect(validateChatFileReference(multiPaths, { commodoreId: "single" }, "escape-dir/secret.txt").ok).toBe(false);
+  expect(validateChatFileReference(multiPaths, { commodoreId: "single" }, "../secret.txt").ok).toBe(false);
+  expect(validateChatFileReference(multiPaths, { commodoreId: "single" }, path.join(root, "README.md")).ok).toBe(false);
+  expect(validateChatFileReference(multiPaths, { commodoreId: "single" }, "src").ok).toBe(false);
+  expect(validateChatFileReference(multiPaths, { commodoreId: "multi" }, "README.md").ok).toBe(false);
+  expect(validateChatFileReference(multiPaths, { commodoreId: "multi", theaterId: "a" }, "README.md")).toEqual({ ok: true, path: "README.md", name: "README.md" });
+
+  // 결과 상한(40) 및 truncated 표시.
+  const manyDir = path.join(root, "many");
+  fs.mkdirSync(manyDir);
+  for (let i = 0; i < MAX_CHAT_FILE_SUGGEST_RESULTS + 5; i += 1) {
+    fs.writeFileSync(path.join(manyDir, `file-${String(i).padStart(2, "0")}.txt`), "x");
+  }
+  const capped = suggestChatFiles(multiPaths, { commodoreId: "single" });
+  expect(capped.available).toBe(true);
+  expect(capped.files).toHaveLength(MAX_CHAT_FILE_SUGGEST_RESULTS);
+  expect(capped.truncated).toBe(true);
+
+  // HTTP 라우트 인증·검증 경계.
+  let responseStatus = 0;
+  let responseBody = "";
+  const routes = createWorkspaceRoutes({
+    paths: multiPaths,
+    localDesktop: () => false,
+    folderGrants: {} as never,
+    deletionCoordinator: { restore: async () => ({}) as never },
+    isTerminalAuthorized: (req) => req.headers?.authorization === "ok",
+    readJsonBody: async (req) => (req as unknown as { body: unknown }).body as never,
+    writeJson: (_res, status, body) => { responseStatus = status; responseBody = JSON.stringify(body); },
+  });
+  const res = {
+    writeHead: (status: number) => { responseStatus = status; },
+    end: (chunk: string) => { responseBody = chunk; },
+  } as never;
+  await routes.handleChatFileSuggest({ method: "POST", headers: {}, body: { commodoreId: "single" } } as never, res);
+  expect(responseStatus).toBe(401);
+  await routes.handleChatFileSuggest({ method: "POST", headers: { authorization: "ok" }, body: { commodoreId: "single", query: "x".repeat(201) } } as never, res);
+  expect(responseStatus).toBe(400);
+  await routes.handleChatFileSuggest({ method: "POST", headers: { authorization: "ok" }, body: { commodoreId: "single", query: "readme" } } as never, res);
+  expect(responseStatus).toBe(200);
+  expect(JSON.parse(responseBody)).toEqual({
+    available: true,
+    files: [{ path: "README.md", name: "README.md", dir: "", ext: ".md" }],
+  });
 });

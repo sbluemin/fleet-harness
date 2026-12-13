@@ -1,0 +1,909 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type CompositionEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import type { ConversationReferenceKind } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import { ComposerPluginIcon, ComposerRefIcon } from "./inline-ref-icons.js";
+import {
+  createEditorHistory,
+  detectDeckTrigger,
+  FLEET_COMPOSER_CLIPBOARD_MIME,
+  insertOrReplaceMention,
+  isEditorEmpty,
+  nodesFromPlainText,
+  nodesToPlainText,
+  normalizeEditorNodes,
+  parseClipboardComposerNodes,
+  sameEditorNodes,
+  sliceEditorNodes,
+  spliceEditorNodes,
+  stripReferenceMarks,
+  totalEditorUnits,
+  type ComposerDeckTrigger,
+  type ComposerEditorNode,
+  type ComposerInlineRef,
+  type ComposerRefIconKey,
+  type ComposerRefTone,
+} from "./rich-editor-model.js";
+
+/**
+ * 사령관·지휘관·태스크포스 공용 리치 인라인 에디터(v2 시안 사양).
+ *
+ * - 무장식 인라인 멘션 토큰(`.fc-inline-ref`: 16px 아이콘 + 색상 이름, `@`·배경·테두리·`×` 없음, `white-space: nowrap`)
+ * - 토큰 삽입 시 뒤 공백(" ") 추가 → Backspace 1회로 공백 삭제, 다음 Backspace 1회로 토큰 전체 원자 삭제
+ * - 명시적 `<br data-nl="1">` + 끝 빈 줄용 `<br data-sentinel="1">` 로 크롬 합성 `<br>` 과 실제 Shift+Enter 줄바꿈을 구분
+ * - 한글 IME 조합(`compositionstart`/`compositionend` + 조합 중 Enter/Tab 지연 선택)
+ * - 복사/잘라내기/붙여넣기(`application/x-fleet-composer` + `text/plain` + 이미지 파일)
+ * - 결정적 스냅샷 Undo/Redo (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`)
+ */
+
+export interface RichInlineEditorHandle {
+  focus: (options?: FocusOptions) => void;
+  insertTrigger: (char: "@" | "/") => void;
+  insertMention: (
+    ref: ComposerInlineRef,
+    trigger: { readonly start: number; readonly end: number },
+    options?: { readonly replacePredicate?: (existing: ComposerInlineRef) => boolean },
+  ) => void;
+  replaceRange: (start: number, end: number, text: string) => void;
+  getNodes: () => readonly ComposerEditorNode[];
+  placeCaretAtEnd: () => void;
+}
+
+export interface RichInlineEditorProps {
+  readonly value: readonly ComposerEditorNode[];
+  readonly onChange: (nodes: readonly ComposerEditorNode[]) => void;
+  readonly disabled?: boolean;
+  readonly className: string;
+  readonly placeholder: string;
+  readonly ariaLabel: string;
+  readonly ariaDescribedBy?: string;
+  readonly ariaControls?: string;
+  readonly ariaExpanded?: boolean;
+  readonly ariaActiveDescendant?: string;
+  readonly allowSlash?: boolean;
+  readonly allowAt?: boolean;
+  readonly maxLength?: number;
+  /** 커서 이동·입력으로 `@` 또는 `/` 트리거가 바뀌면 알린다. */
+  readonly onTriggerChange?: (trigger: ComposerDeckTrigger | null) => void;
+  /** 덱이 열려 있을 때 키 이벤트를 먼저 처리한다. true 를 반환하면 에디터 기본 동작을 건너뛴다. */
+  readonly onDeckKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => boolean;
+  /** 한글 IME 조합 중 Enter/Tab 으로 덱 항목 선택을 지연해야 할 때 현재 활성 선택 실행 함수를 반환한다. */
+  readonly getPendingImeDeckCommit?: () => (() => void) | null;
+  /** 덱이 소비하지 않은 키(전송 Enter·`/clear` 확인 등). */
+  readonly onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  readonly onKeyUp?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  readonly onFocus?: () => void;
+  readonly onBlur?: () => void;
+  readonly onCompositionStart?: () => void;
+  readonly onCompositionEnd?: () => void;
+  /** 붙여넣기·끌어놓기 이미지 파일 처리. */
+  readonly onFiles?: (files: readonly File[]) => void;
+  readonly isFile?: (file: File) => boolean;
+  /** 인라인 토큰의 16px 아이콘 커스텀 렌더러(사령관·목표·구성원 아바타 등). 없으면 기본 아이콘을 쓴다. */
+  readonly renderRefIcon?: (ref: ComposerInlineRef) => ReactNode | undefined;
+}
+
+interface IconSlot {
+  readonly node: HTMLElement;
+  readonly ref: ComposerInlineRef;
+  readonly key: string;
+}
+
+function isInlineRefEl(node: Node | null | undefined): node is HTMLElement {
+  return !!node && node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).classList.contains("fc-inline-ref");
+}
+
+function isRealNewlineBr(node: Node | null | undefined): node is HTMLBRElement {
+  return !!node && node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR" && (node as HTMLElement).dataset.nl === "1";
+}
+
+function createNewlineBr(): HTMLBRElement {
+  const br = document.createElement("br");
+  br.dataset.nl = "1";
+  return br;
+}
+
+function createInlineRefSpan(ref: ComposerInlineRef): HTMLSpanElement {
+  const span = document.createElement("span");
+  const tone = ref.tone ?? "blue";
+  span.className = `fc-inline-ref is-ref-${tone}`;
+  span.contentEditable = "false";
+  span.dataset.refId = ref.id;
+  span.dataset.refKind = ref.kind;
+  span.dataset.refLabel = ref.label;
+  span.dataset.refTone = tone;
+  if (ref.detail) span.dataset.refDetail = ref.detail;
+  if (ref.scopeId) span.dataset.refScopeId = ref.scopeId;
+  if (ref.iconKey) span.dataset.refIcon = ref.iconKey;
+  if (ref.iconUrl) span.dataset.refIconUrl = ref.iconUrl;
+  span.setAttribute("aria-label", ref.label);
+  span.title = ref.detail ?? ref.label;
+
+  const iconSpan = document.createElement("span");
+  iconSpan.className = "fc-inline-ref-icon";
+  iconSpan.setAttribute("aria-hidden", "true");
+
+  const labelSpan = document.createElement("span");
+  labelSpan.className = "fc-inline-ref-label";
+  labelSpan.textContent = ref.label;
+
+  span.appendChild(iconSpan);
+  span.appendChild(labelSpan);
+  return span;
+}
+
+function readInlineRefFromEl(el: HTMLElement): ComposerInlineRef {
+  return {
+    id: el.dataset.refId ?? "",
+    label: el.dataset.refLabel ?? el.textContent ?? "",
+    kind: (el.dataset.refKind as ConversationReferenceKind | undefined) ?? "plugin",
+    ...(el.dataset.refTone ? { tone: el.dataset.refTone as ComposerRefTone } : {}),
+    ...(el.dataset.refDetail ? { detail: el.dataset.refDetail } : {}),
+    ...(el.dataset.refScopeId ? { scopeId: el.dataset.refScopeId } : {}),
+    ...(el.dataset.refIcon ? { iconKey: el.dataset.refIcon as ComposerRefIconKey } : {}),
+    ...(el.dataset.refIconUrl ? { iconUrl: el.dataset.refIconUrl } : {}),
+  };
+}
+
+function serializeDomToNodes(root: HTMLElement): readonly ComposerEditorNode[] {
+  const nodes: ComposerEditorNode[] = [];
+  const walk = (parent: Node) => {
+    for (let i = 0; i < parent.childNodes.length; i += 1) {
+      const child = parent.childNodes[i]!;
+      if (child.nodeType === Node.TEXT_NODE) {
+        const clean = stripReferenceMarks((child as Text).data);
+        if (clean.length > 0) {
+          const last = nodes[nodes.length - 1];
+          if (last?.type === "text") {
+            nodes[nodes.length - 1] = { type: "text", text: last.text + clean };
+          } else {
+            nodes.push({ type: "text", text: clean });
+          }
+        }
+      } else if (isInlineRefEl(child)) {
+        nodes.push({ type: "mention", ref: readInlineRefFromEl(child) });
+      } else if (child.nodeType === Node.ELEMENT_NODE && (child as HTMLElement).tagName === "BR") {
+        if (isRealNewlineBr(child)) nodes.push({ type: "br" });
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const tag = (child as HTMLElement).tagName;
+        if ((tag === "DIV" || tag === "P") && nodes.length > 0 && nodes[nodes.length - 1]!.type !== "br") {
+          nodes.push({ type: "br" });
+        }
+        walk(child);
+      }
+    }
+  };
+  walk(root);
+  return nodes;
+}
+
+function getLinearOffsetFromPoint(root: HTMLElement, container: Node, offset: number): number {
+  let total = 0;
+  let found = false;
+
+  const measureNode = (n: Node): number => {
+    if (n.nodeType === Node.TEXT_NODE) return stripReferenceMarks((n as Text).data).length;
+    if (isInlineRefEl(n)) return 1;
+    if (n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName === "BR") return isRealNewlineBr(n) ? 1 : 0;
+    let sum = 0;
+    for (let i = 0; i < n.childNodes.length; i += 1) sum += measureNode(n.childNodes[i]!);
+    return sum;
+  };
+
+  const walk = (node: Node) => {
+    if (found) return;
+    if (node === container) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        total += stripReferenceMarks((node as Text).data.slice(0, offset)).length;
+        found = true;
+        return;
+      }
+      for (let i = 0; i < offset && i < node.childNodes.length; i += 1) {
+        total += measureNode(node.childNodes[i]!);
+      }
+      found = true;
+      return;
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      total += stripReferenceMarks((node as Text).data).length;
+    } else if (isInlineRefEl(node)) {
+      total += 1;
+    } else if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR") {
+      if (isRealNewlineBr(node)) total += 1;
+    } else {
+      for (let i = 0; i < node.childNodes.length; i += 1) {
+        walk(node.childNodes[i]!);
+        if (found) return;
+      }
+    }
+  };
+  walk(root);
+  return total;
+}
+
+function getCaretOffset(root: HTMLElement): number {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return totalEditorUnits(serializeDomToNodes(root));
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer)) return totalEditorUnits(serializeDomToNodes(root));
+  return getLinearOffsetFromPoint(root, range.startContainer, range.startOffset);
+}
+
+function getSelectionOffsets(root: HTMLElement): { readonly start: number; readonly end: number; readonly collapsed: boolean } | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) return null;
+  const a = getLinearOffsetFromPoint(root, range.startContainer, range.startOffset);
+  const b = getLinearOffsetFromPoint(root, range.endContainer, range.endOffset);
+  return { start: Math.min(a, b), end: Math.max(a, b), collapsed: range.collapsed };
+}
+
+function restoreCaretOffset(root: HTMLElement, targetOffset: number): void {
+  const sel = window.getSelection();
+  if (!sel) return;
+  let rem = Math.max(0, targetOffset);
+  const children = Array.from(root.childNodes).filter(
+    (node) => !(node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).tagName === "BR" && !isRealNewlineBr(node)),
+  );
+  if (children.length === 0) {
+    const r = document.createRange();
+    r.setStart(root, 0);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    return;
+  }
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    if (child.nodeType === Node.TEXT_NODE) {
+      const len = (child as Text).data.length;
+      if (rem <= len) {
+        const r = document.createRange();
+        r.setStart(child, rem);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return;
+      }
+      rem -= len;
+    } else if (isInlineRefEl(child) || isRealNewlineBr(child)) {
+      const domIndex = Array.from(root.childNodes).indexOf(child);
+      if (rem === 0) {
+        const r = document.createRange();
+        r.setStart(root, domIndex);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return;
+      }
+      rem -= 1;
+      if (rem === 0) {
+        const r = document.createRange();
+        r.setStart(root, domIndex + 1);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return;
+      }
+    }
+  }
+  const r = document.createRange();
+  r.setStart(root, children.length);
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+function ensureTrailingSentinelBr(root: HTMLElement): void {
+  root.querySelectorAll('br[data-sentinel="1"]').forEach((el) => el.remove());
+  const last = root.lastChild;
+  if (last && isRealNewlineBr(last)) {
+    const sentinel = document.createElement("br");
+    sentinel.dataset.sentinel = "1";
+    root.appendChild(sentinel);
+  }
+}
+
+function renderNodesToDom(root: HTMLElement, nodes: readonly ComposerEditorNode[], caretOffset?: number): void {
+  root.replaceChildren();
+  for (const node of nodes) {
+    if (node.type === "text") {
+      if (node.text.length > 0) root.appendChild(document.createTextNode(node.text));
+    } else if (node.type === "mention") {
+      root.appendChild(createInlineRefSpan(node.ref));
+    } else if (node.type === "br") {
+      root.appendChild(createNewlineBr());
+    }
+  }
+  ensureTrailingSentinelBr(root);
+  root.classList.toggle("is-empty", isEditorEmpty(nodes));
+  if (typeof caretOffset === "number") restoreCaretOffset(root, caretOffset);
+}
+
+function dropRangeFromPoint(x: number, y: number): Range | null {
+  if (typeof document.caretRangeFromPoint === "function") return document.caretRangeFromPoint(x, y);
+  const pos = (document as Document & {
+    caretPositionFromPoint?: (px: number, py: number) => { offsetNode: Node; offset: number } | null;
+  }).caretPositionFromPoint?.(x, y);
+  if (!pos) return null;
+  const range = document.createRange();
+  range.setStart(pos.offsetNode, pos.offset);
+  return range;
+}
+
+function defaultRefIcon(ref: ComposerInlineRef): ReactNode {
+  if (ref.kind === "plugin") return <ComposerPluginIcon iconUrl={ref.iconUrl} />;
+  if (ref.iconKey) return <ComposerRefIcon name={ref.iconKey} />;
+  switch (ref.kind) {
+    case "file": return <ComposerRefIcon name="folder" />;
+    case "objective": return <ComposerRefIcon name="target" />;
+    case "commodore":
+    case "member": return <ComposerRefIcon name="person" />;
+    case "broadcast": return <ComposerRefIcon name="users" />;
+    case "agent": return <ComposerRefIcon name="spark" />;
+  }
+}
+
+function clampNodesMaxLength(nodes: readonly ComposerEditorNode[], maxLength: number | undefined): readonly ComposerEditorNode[] {
+  if (maxLength === undefined || maxLength <= 0) return nodes;
+  let remaining = maxLength;
+  const out: ComposerEditorNode[] = [];
+  for (const node of nodes) {
+    if (node.type === "text") {
+      if (remaining <= 0) continue;
+      if (node.text.length <= remaining) {
+        out.push(node);
+        remaining -= node.text.length;
+      } else {
+        out.push({ type: "text", text: node.text.slice(0, remaining) });
+        remaining = 0;
+      }
+    } else if (node.type === "br") {
+      if (remaining <= 0) continue;
+      out.push(node);
+      remaining -= 1;
+    } else {
+      out.push(node);
+    }
+  }
+  return out;
+}
+
+export const RichInlineEditor = forwardRef<RichInlineEditorHandle, RichInlineEditorProps>(
+  function RichInlineEditor(props, ref) {
+    const {
+      value,
+      disabled = false,
+      className,
+      placeholder,
+      ariaLabel,
+      ariaDescribedBy,
+      ariaControls,
+      ariaExpanded,
+      ariaActiveDescendant,
+      allowSlash = true,
+      allowAt = true,
+      renderRefIcon,
+    } = props;
+
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const emittedRef = useRef<readonly ComposerEditorNode[] | null>(null);
+    const historyRef = useRef(createEditorHistory(value, totalEditorUnits(value)));
+    const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const composingRef = useRef(false);
+    const pendingImeCommitRef = useRef<(() => void) | null>(null);
+    const slotsRef = useRef<readonly IconSlot[]>([]);
+    const [slots, setSlots] = useState<readonly IconSlot[]>([]);
+    const latest = useRef(props);
+    latest.current = props;
+
+    const clearTypingTimer = useCallback(() => {
+      if (typingTimerRef.current !== null) {
+        clearTimeout(typingTimerRef.current);
+        typingTimerRef.current = null;
+      }
+    }, []);
+
+    useEffect(() => () => clearTypingTimer(), [clearTypingTimer]);
+
+    const scanIconSlots = useCallback(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const next: IconSlot[] = [];
+      let index = 0;
+      for (const el of root.querySelectorAll<HTMLElement>(".fc-inline-ref")) {
+        const iconHost = el.querySelector<HTMLElement>(".fc-inline-ref-icon");
+        if (!iconHost) continue;
+        const parsed = readInlineRefFromEl(el);
+        next.push({ node: iconHost, ref: parsed, key: `${parsed.kind}:${parsed.id}:${index++}` });
+      }
+      const current = slotsRef.current;
+      if (current.length === next.length && current.every((slot, i) => slot.node === next[i]!.node && slot.key === next[i]!.key)) {
+        return;
+      }
+      const known = new Set(current.map((slot) => slot.node));
+      for (const slot of next) {
+        if (!known.has(slot.node)) slot.node.replaceChildren();
+      }
+      slotsRef.current = next;
+      setSlots(next);
+    }, []);
+
+    const evaluateTrigger = useCallback((nodesOverride?: readonly ComposerEditorNode[], caretOverride?: number) => {
+      const root = rootRef.current;
+      const cb = latest.current.onTriggerChange;
+      if (!cb) return;
+      if (!root || latest.current.disabled || document.activeElement !== root) {
+        cb(null);
+        return;
+      }
+      if (caretOverride === undefined) {
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0 || !sel.isCollapsed || !root.contains(sel.getRangeAt(0).startContainer)) {
+          cb(null);
+          return;
+        }
+      }
+      const nodes = nodesOverride ?? serializeDomToNodes(root);
+      const caret = caretOverride ?? getCaretOffset(root);
+      const trigger = detectDeckTrigger(nodes, caret, {
+        allowSlash: latest.current.allowSlash ?? true,
+        allowAt: latest.current.allowAt ?? true,
+      });
+      cb(trigger);
+    }, []);
+
+    const commitHistoryNow = useCallback((nodes: readonly ComposerEditorNode[], caret: number, force = false) => {
+      clearTypingTimer();
+      historyRef.current.commit(nodes, caret, force);
+    }, [clearTypingTimer]);
+
+    const scheduleTypingHistory = useCallback(() => {
+      clearTypingTimer();
+      typingTimerRef.current = setTimeout(() => {
+        typingTimerRef.current = null;
+        const root = rootRef.current;
+        if (!root) return;
+        historyRef.current.commit(serializeDomToNodes(root), getCaretOffset(root), false);
+      }, 360);
+    }, [clearTypingTimer]);
+
+    const applyAndEmitNodes = useCallback((nextNodes: readonly ComposerEditorNode[], caretOffset: number, options?: { readonly recordHistory?: boolean; readonly focus?: boolean }) => {
+      const root = rootRef.current;
+      if (!root) return;
+      const clamped = normalizeEditorNodes(clampNodesMaxLength(nextNodes, latest.current.maxLength));
+      const boundedCaret = Math.min(caretOffset, totalEditorUnits(clamped));
+      if (options?.recordHistory !== false) {
+        commitHistoryNow(serializeDomToNodes(root), getCaretOffset(root), false);
+      }
+      renderNodesToDom(root, clamped, boundedCaret);
+      emittedRef.current = clamped;
+      scanIconSlots();
+      if (options?.recordHistory !== false) {
+        commitHistoryNow(clamped, boundedCaret, true);
+      }
+      if (options?.focus) root.focus({ preventScroll: true });
+      if (!sameEditorNodes(clamped, latest.current.value)) {
+        latest.current.onChange(clamped);
+      }
+      evaluateTrigger(clamped, boundedCaret);
+    }, [commitHistoryNow, scanIconSlots, evaluateTrigger]);
+
+    const emitFromDom = useCallback(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      ensureTrailingSentinelBr(root);
+      const raw = serializeDomToNodes(root);
+      const clamped = clampNodesMaxLength(raw, latest.current.maxLength);
+      if (clamped !== raw && !sameEditorNodes(clamped, raw)) {
+        const caret = Math.min(getCaretOffset(root), totalEditorUnits(clamped));
+        renderNodesToDom(root, clamped, caret);
+      }
+      root.classList.toggle("is-empty", isEditorEmpty(clamped));
+      emittedRef.current = clamped;
+      scanIconSlots();
+      if (!sameEditorNodes(clamped, latest.current.value)) {
+        latest.current.onChange(clamped);
+      }
+    }, [scanIconSlots]);
+
+    // 바깥 값 변경(초안 복원·전송 후 비우기·서버 전환 등)만 DOM 을 재구축한다.
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      if (emittedRef.current && sameEditorNodes(emittedRef.current, value)) return;
+      const normalized = normalizeEditorNodes(value);
+      const endOffset = totalEditorUnits(normalized);
+      const focused = document.activeElement === root;
+      renderNodesToDom(root, normalized, focused ? endOffset : undefined);
+      emittedRef.current = normalized;
+      historyRef.current.reset(normalized, endOffset);
+      scanIconSlots();
+      if (focused) evaluateTrigger(normalized, endOffset);
+    }, [value, scanIconSlots, evaluateTrigger]);
+
+    useEffect(() => {
+      const onSelectionChange = () => {
+        const root = rootRef.current;
+        if (root && document.activeElement === root && !composingRef.current) {
+          evaluateTrigger();
+        }
+      };
+      document.addEventListener("selectionchange", onSelectionChange);
+      return () => document.removeEventListener("selectionchange", onSelectionChange);
+    }, [evaluateTrigger]);
+
+    useEffect(() => {
+      if (disabled) latest.current.onTriggerChange?.(null);
+    }, [disabled]);
+
+    // 모바일 Enter·문단 삽입·서식 단축키를 가로채 명시적 <br data-nl="1"> 규약을 지킨다.
+    useEffect(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const onBeforeInput = (event: InputEvent) => {
+        if (latest.current.disabled) {
+          event.preventDefault();
+          return;
+        }
+        const type = event.inputType;
+        if (type.startsWith("format") || type === "insertFromDrop" || type === "insertFromPasteAsQuotation") {
+          event.preventDefault();
+          return;
+        }
+        if (type === "insertParagraph" || type === "insertLineBreak") {
+          event.preventDefault();
+          const sel = getSelectionOffsets(root);
+          const start = sel?.start ?? getCaretOffset(root);
+          const end = sel?.end ?? start;
+          const next = spliceEditorNodes(serializeDomToNodes(root), start, end, [{ type: "br" }]);
+          applyAndEmitNodes(next, start + 1);
+        }
+      };
+      root.addEventListener("beforeinput", onBeforeInput);
+      return () => root.removeEventListener("beforeinput", onBeforeInput);
+    }, [applyAndEmitNodes]);
+
+    useImperativeHandle(ref, () => ({
+      focus: (options) => {
+        const root = rootRef.current;
+        if (!root) return;
+        root.focus(options);
+        if (!getSelectionOffsets(root)) {
+          restoreCaretOffset(root, totalEditorUnits(serializeDomToNodes(root)));
+        }
+      },
+      placeCaretAtEnd: () => {
+        const root = rootRef.current;
+        if (!root) return;
+        restoreCaretOffset(root, totalEditorUnits(serializeDomToNodes(root)));
+      },
+      insertTrigger: (char) => {
+        const root = rootRef.current;
+        if (!root || latest.current.disabled) return;
+        root.focus({ preventScroll: true });
+        const nodes = serializeDomToNodes(root);
+        const sel = getSelectionOffsets(root);
+        const caret = sel ? sel.start : totalEditorUnits(nodes);
+        const end = sel ? sel.end : caret;
+        if (char === "/") {
+          applyAndEmitNodes([{ type: "text", text: "/" }], 1, { focus: true });
+          return;
+        }
+        const prevText = nodesToPlainText(sliceEditorNodes(nodes, Math.max(0, caret - 1), caret));
+        const needsSpace = prevText.length > 0 && !/\s$/.test(prevText);
+        const insertText = needsSpace ? " @" : "@";
+        const next = spliceEditorNodes(nodes, caret, end, [{ type: "text", text: insertText }]);
+        applyAndEmitNodes(next, caret + insertText.length, { focus: true });
+      },
+      insertMention: (mentionRef, trigger, options) => {
+        const root = rootRef.current;
+        if (!root) return;
+        const nodes = serializeDomToNodes(root);
+        const { nodes: next, caret } = insertOrReplaceMention(nodes, trigger, mentionRef, options?.replacePredicate);
+        applyAndEmitNodes(next, caret, { focus: true });
+      },
+      replaceRange: (start, end, text) => {
+        const root = rootRef.current;
+        if (!root) return;
+        const nodes = serializeDomToNodes(root);
+        const insert = text ? nodesFromPlainText(text) : [];
+        const next = spliceEditorNodes(nodes, start, end, insert);
+        applyAndEmitNodes(next, start + totalEditorUnits(insert), { focus: true });
+      },
+      getNodes: () => {
+        const root = rootRef.current;
+        return root ? serializeDomToNodes(root) : latest.current.value;
+      },
+    }), [applyAndEmitNodes]);
+
+    const performUndo = () => {
+      const root = rootRef.current;
+      if (!root) return;
+      clearTypingTimer();
+      const prev = historyRef.current.undo(serializeDomToNodes(root), getCaretOffset(root));
+      if (!prev) return;
+      renderNodesToDom(root, prev.nodes, prev.caret);
+      emittedRef.current = prev.nodes;
+      scanIconSlots();
+      root.focus({ preventScroll: true });
+      if (!sameEditorNodes(prev.nodes, latest.current.value)) latest.current.onChange(prev.nodes);
+      evaluateTrigger(prev.nodes, prev.caret);
+    };
+
+    const performRedo = () => {
+      const root = rootRef.current;
+      if (!root) return;
+      clearTypingTimer();
+      const next = historyRef.current.redo();
+      if (!next) return;
+      renderNodesToDom(root, next.nodes, next.caret);
+      emittedRef.current = next.nodes;
+      scanIconSlots();
+      root.focus({ preventScroll: true });
+      if (!sameEditorNodes(next.nodes, latest.current.value)) latest.current.onChange(next.nodes);
+      evaluateTrigger(next.nodes, next.caret);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+      const root = rootRef.current;
+      if (!root || latest.current.disabled) return;
+
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && !event.altKey && (event.key.toLowerCase() === "z" || event.key.toLowerCase() === "y")) {
+        event.preventDefault();
+        if (event.key.toLowerCase() === "y" || event.shiftKey) performRedo();
+        else performUndo();
+        return;
+      }
+
+      const imeKey = composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229;
+      if (imeKey) {
+        if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+          const commit = latest.current.getPendingImeDeckCommit?.();
+          if (commit) {
+            event.preventDefault();
+            if (composingRef.current) pendingImeCommitRef.current = commit;
+            else window.setTimeout(commit, 0);
+          }
+        }
+        return;
+      }
+
+      if (latest.current.onDeckKeyDown?.(event)) return;
+
+      // 원자 Backspace / Delete: 뒤 공백은 브라우저가 1회로 지우고, 토큰 바로 앞뒤에서는 1회로 토큰 전체 삭제.
+      if ((event.key === "Backspace" || event.key === "Delete") && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        const sel = getSelectionOffsets(root);
+        if (sel && sel.collapsed) {
+          const nodes = serializeDomToNodes(root);
+          const checkOffset = event.key === "Backspace" ? sel.start - 1 : sel.start;
+          if (checkOffset >= 0) {
+            let pos = 0;
+            for (const node of nodes) {
+              const len = node.type === "text" ? node.text.length : 1;
+              if (checkOffset >= pos && checkOffset < pos + len) {
+                if (node.type === "mention") {
+                  event.preventDefault();
+                  const next = spliceEditorNodes(nodes, pos, pos + 1, []);
+                  applyAndEmitNodes(next, pos);
+                  return;
+                }
+                break;
+              }
+              pos += len;
+            }
+          }
+        }
+      }
+
+      // Shift+Enter: 명시적 <br data-nl="1"> 줄바꿈
+      if (event.key === "Enter" && event.shiftKey) {
+        event.preventDefault();
+        const sel = getSelectionOffsets(root);
+        const start = sel?.start ?? getCaretOffset(root);
+        const end = sel?.end ?? start;
+        const next = spliceEditorNodes(serializeDomToNodes(root), start, end, [{ type: "br" }]);
+        applyAndEmitNodes(next, start + 1);
+        return;
+      }
+
+      latest.current.onKeyDown?.(event);
+    };
+
+    const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
+      const root = rootRef.current;
+      const target = event.target instanceof Element ? event.target.closest(".fc-inline-ref") : null;
+      if (!root || !target || !root.contains(target) || latest.current.disabled || event.button !== 0) return;
+      event.preventDefault();
+      root.focus({ preventScroll: true });
+      const rect = target.getBoundingClientRect();
+      const after = event.clientX >= rect.left + rect.width / 2;
+      const idx = Array.from(root.childNodes).indexOf(target);
+      if (idx < 0) return;
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.setStart(root, after ? idx + 1 : idx);
+      range.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      evaluateTrigger();
+    };
+
+    const handleCopy = (event: ClipboardEvent<HTMLDivElement>) => {
+      const root = rootRef.current;
+      if (!root) return;
+      const sel = getSelectionOffsets(root);
+      if (!sel || sel.collapsed) return;
+      const sliced = sliceEditorNodes(serializeDomToNodes(root), sel.start, sel.end);
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", nodesToPlainText(sliced));
+      event.clipboardData.setData(FLEET_COMPOSER_CLIPBOARD_MIME, JSON.stringify(sliced));
+    };
+
+    const handleCut = (event: ClipboardEvent<HTMLDivElement>) => {
+      const root = rootRef.current;
+      if (!root || latest.current.disabled) return;
+      const sel = getSelectionOffsets(root);
+      if (!sel || sel.collapsed) return;
+      const nodes = serializeDomToNodes(root);
+      const sliced = sliceEditorNodes(nodes, sel.start, sel.end);
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", nodesToPlainText(sliced));
+      event.clipboardData.setData(FLEET_COMPOSER_CLIPBOARD_MIME, JSON.stringify(sliced));
+      const next = spliceEditorNodes(nodes, sel.start, sel.end, []);
+      applyAndEmitNodes(next, sel.start);
+    };
+
+    const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+      const root = rootRef.current;
+      if (!root || latest.current.disabled) return;
+      event.preventDefault();
+      const { onFiles, isFile } = latest.current;
+      const files = Array.from(event.clipboardData.files).filter((file) => (isFile ? isFile(file) : false));
+      if (files.length > 0) {
+        onFiles?.(files);
+        return;
+      }
+      const custom = event.clipboardData.getData(FLEET_COMPOSER_CLIPBOARD_MIME);
+      let insertNodes = custom ? parseClipboardComposerNodes(custom) : null;
+      if (!insertNodes || insertNodes.length === 0) {
+        const plain = event.clipboardData.getData("text/plain");
+        insertNodes = plain ? nodesFromPlainText(plain) : [];
+      }
+      if (insertNodes.length === 0) return;
+      const sel = getSelectionOffsets(root);
+      const start = sel?.start ?? getCaretOffset(root);
+      const end = sel?.end ?? start;
+      const next = spliceEditorNodes(serializeDomToNodes(root), start, end, insertNodes);
+      applyAndEmitNodes(next, start + totalEditorUnits(insertNodes));
+    };
+
+    const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+      if (latest.current.disabled) return;
+      const types = event.dataTransfer.types;
+      if (types.includes("text/plain") || types.includes("Files")) event.preventDefault();
+    };
+
+    const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+      const root = rootRef.current;
+      if (!root || latest.current.disabled) return;
+      event.preventDefault();
+      const { onFiles, isFile } = latest.current;
+      const files = Array.from(event.dataTransfer.files).filter((file) => (isFile ? isFile(file) : false));
+      if (files.length > 0) {
+        onFiles?.(files);
+        return;
+      }
+      const text = event.dataTransfer.getData("text/plain");
+      if (!text) return;
+      const range = dropRangeFromPoint(event.clientX, event.clientY);
+      let dropOffset = totalEditorUnits(serializeDomToNodes(root));
+      if (range && root.contains(range.startContainer)) {
+        const inToken = range.startContainer instanceof Element
+          ? range.startContainer.closest(".fc-inline-ref")
+          : range.startContainer.parentElement?.closest(".fc-inline-ref");
+        if (inToken && root.contains(inToken)) {
+          const idx = Array.from(root.childNodes).indexOf(inToken);
+          dropOffset = getLinearOffsetFromPoint(root, root, idx + 1);
+        } else {
+          dropOffset = getLinearOffsetFromPoint(root, range.startContainer, range.startOffset);
+        }
+      }
+      const insertNodes = nodesFromPlainText(text);
+      if (insertNodes.length === 0) return;
+      const next = spliceEditorNodes(serializeDomToNodes(root), dropOffset, dropOffset, insertNodes);
+      applyAndEmitNodes(next, dropOffset + totalEditorUnits(insertNodes), { focus: true });
+    };
+
+    const handleCompositionStart = (_event: CompositionEvent<HTMLDivElement>) => {
+      composingRef.current = true;
+      latest.current.onCompositionStart?.();
+    };
+
+    const handleCompositionEnd = (_event: CompositionEvent<HTMLDivElement>) => {
+      composingRef.current = false;
+      emitFromDom();
+      latest.current.onCompositionEnd?.();
+      const pending = pendingImeCommitRef.current;
+      pendingImeCommitRef.current = null;
+      if (pending) {
+        window.setTimeout(pending, 0);
+        return;
+      }
+      evaluateTrigger();
+      scheduleTypingHistory();
+    };
+
+    return (
+      <>
+        <div
+          ref={rootRef}
+          className={`${className} fc-rich-editor${isEditorEmpty(value) ? " is-empty" : ""}`}
+          contentEditable={!disabled}
+          suppressContentEditableWarning
+          role="textbox"
+          aria-multiline="true"
+          aria-label={ariaLabel}
+          aria-placeholder={placeholder}
+          aria-disabled={disabled || undefined}
+          aria-describedby={ariaDescribedBy}
+          aria-autocomplete={allowAt || allowSlash ? "list" : undefined}
+          aria-controls={ariaControls}
+          aria-expanded={ariaExpanded}
+          aria-activedescendant={ariaActiveDescendant}
+          data-placeholder={placeholder}
+          spellCheck={false}
+          tabIndex={disabled ? -1 : 0}
+          onInput={() => {
+            emitFromDom();
+            if (!composingRef.current) {
+              evaluateTrigger();
+              scheduleTypingHistory();
+            } else {
+              // 한글 조합 중에도 쿼리 필터링을 갱신한다(Enter 선택만 조합 완료 뒤로 지연).
+              evaluateTrigger();
+            }
+          }}
+          onKeyDown={handleKeyDown}
+          onKeyUp={(event) => latest.current.onKeyUp?.(event)}
+          onMouseDown={handleMouseDown}
+          onCopy={handleCopy}
+          onCut={handleCut}
+          onPaste={handlePaste}
+          onDragOver={handleDragOver}
+          onDrop={handleDrop}
+          onCompositionStart={handleCompositionStart}
+          onCompositionEnd={handleCompositionEnd}
+          onFocus={() => {
+            evaluateTrigger();
+            latest.current.onFocus?.();
+          }}
+          onBlur={() => {
+            latest.current.onTriggerChange?.(null);
+            latest.current.onBlur?.();
+          }}
+        />
+        {slots.map((slot) => {
+          const custom = renderRefIcon?.(slot.ref);
+          const content = custom !== undefined ? custom : defaultRefIcon(slot.ref);
+          return createPortal(content, slot.node, slot.key);
+        })}
+      </>
+    );
+  },
+);

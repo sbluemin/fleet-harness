@@ -147,7 +147,7 @@ function setCatalogInBucket(bucket: PluginsCatalogBucket, server: ServerStore | 
   emitKind(bucket, server, "catalog");
 }
 
-function usePluginCatalog(): CatalogState {
+export function usePluginCatalog(): CatalogState {
   const contextServer = useOptionalActiveServerStore();
   const subscribe = useCallback((listener: () => void) => {
     activeCatalogListeners.add(listener);
@@ -166,7 +166,7 @@ function usePluginCatalog(): CatalogState {
 }
 const codeOf = (error: unknown): string => (error instanceof Error && /^[a-z_]{1,64}$/.test(error.message) ? error.message : "failed");
 
-function loadPluginCatalog(force = false, targetServer?: ServerStore | null): Promise<void> {
+export function loadPluginCatalog(force = false, targetServer?: ServerStore | null): Promise<void> {
   const { bucket, server } = resolveCatalogBucket(targetServer);
   if (bucket.disposed) return Promise.resolve();
   if (bucket.inflight && !force) return bucket.inflight;
@@ -407,7 +407,7 @@ function initialsOf(name: string): string {
   return (words.length === 1 ? first(words[0]!) : first(words[0]!) + first(words[1]!)).toUpperCase();
 }
 
-function resolvePluginMediaUrl(path: string): string {
+export function resolvePluginMediaUrl(path: string): string {
   const server = getActiveServer();
   return server ? server.mediaUrl(path) : path;
 }

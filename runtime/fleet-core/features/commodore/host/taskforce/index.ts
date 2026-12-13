@@ -18,6 +18,8 @@ export interface TaskforceFeatureDeps {
   readonly security: HttpSecurityPort;
   /** 아는 사령관인가 — TF 성원 검증이 여기에 기대어 선다. */
   readonly isKnownCommodore?: (commodoreId: string) => boolean;
+  /** 전역 설치 플러그인 조회 — 설치된 플러그인만 참조로 허용한다. */
+  readonly resolveGlobalPlugin?: (pluginId: string) => { readonly id: string; readonly label: string } | null;
   /** TF가 지워진 뒤 사이드바 한 줄을 걷는 조합의 뒷정리 — 순서·섹션 소속에서 id를 뺀다. */
   readonly onDeleted?: (taskforceId: string) => void;
 }
@@ -38,7 +40,7 @@ export function createTaskforceFeature(deps: TaskforceFeatureDeps): {
   const routes = createTaskforceRoutes(
     { host: { http: deps.http, security: deps.security } },
     store,
-    { ...(deps.isKnownCommodore ? { isKnownCommodore: deps.isKnownCommodore } : {}), ...(deps.onDeleted ? { onDeleted: deps.onDeleted } : {}) },
+    { ...(deps.isKnownCommodore ? { isKnownCommodore: deps.isKnownCommodore } : {}), ...(deps.resolveGlobalPlugin ? { resolveGlobalPlugin: deps.resolveGlobalPlugin } : {}), ...(deps.onDeleted ? { onDeleted: deps.onDeleted } : {}) },
   );
   return { store, routes };
 }

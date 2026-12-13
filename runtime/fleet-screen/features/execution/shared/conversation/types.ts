@@ -3,7 +3,7 @@ import type { ComposerQuote } from "@fleet-console/protocol/features/execution/c
 import type { ReactNode } from "react";
 
 import type { LocalizedText } from "@fleet-console/i18n";
-import type { ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type { ComposerContextReference, ConversationReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
 
 export type { GroupWriteResult };
@@ -189,11 +189,24 @@ export interface GroupConversationActions {
   /**
    * `attachmentIds` 는 사람이 입력창에 올린 이미지(실행 기능의 런치 첨부 id)다. 지휘관 또는 구성원 한 명에게만 실린다 —
    * id 하나는 한 세션에만 묶이므로 「모두」·사령관 받는 이에는 입력창이 싣지 않는다.
+   * `contextReferences` 는 문장 속 비수신 인라인 참조(설치 플러그인·목표 작전 구역 파일)다.
    */
-  readonly send: (target: GroupMessageTarget, text: string, attachmentIds?: readonly string[], clientSendId?: string) => Promise<GroupWriteResult>;
+  readonly send: (
+    target: GroupMessageTarget,
+    text: string,
+    attachmentIds?: readonly string[],
+    clientSendId?: string,
+    contextReferences?: readonly ComposerContextReference[],
+  ) => Promise<GroupWriteResult>;
   readonly stopAll: () => Promise<GroupWriteResult>;
   /** 보드 동작 — 입력창 위 제안 줄. 보드가 없는 대화(목표가 아닌 채팅)에는 없다. */
   readonly board?: GroupBoardActions;
+  /** 지휘관 모델·강도 설정(`/model` · `/effort` 슬래시 설정 드릴다운). */
+  readonly commanderLaunch?: {
+    readonly model?: string;
+    readonly effort?: string;
+    readonly patch: (launch: { readonly model?: string; readonly effort?: string }) => Promise<void>;
+  };
 }
 
 /** 제안 칩의 글리프 — 호스트가 입력창과 같은 선 굵기로 그린다. */

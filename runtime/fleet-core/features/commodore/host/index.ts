@@ -12,7 +12,7 @@ import { ClaudeTrustError, trustClaudeTheater } from "../../workspace/host/theat
 import { createCommodoreDeletion, type CommodoreDeletionHost } from "./deletion.js";
 export type { CommodoreDeletionHost } from "./deletion.js";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
-import { objectiveSessionPlugins } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
+import { objectiveSessionPlugins, splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { EMPTY_RUN_TOTALS } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { CommodoreStoreError } from "./errors.js";
 import { createCommodoreOwnership } from "./ownership.js";
@@ -155,6 +155,10 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   const taskforce = createTaskforceFeature({
     consoleDataDir: deps.paths.consoleDataDir, events: deps.events, http: deps.http, security: deps.security,
     isKnownCommodore: (id) => entities.ids().includes(id),
+    resolveGlobalPlugin: (pluginId) => {
+      if (!plugins.listGlobal().includes(pluginId)) return null;
+      return { id: pluginId, label: plugins.displayName(pluginId) || plugins.resolve([pluginId])[0]?.name || splitPluginId(pluginId).plugin };
+    },
     onDeleted: forgetTaskforceRow,
   });
   const createFromCommodore = createCommodoreCreator({ ownership, store, sendMessage: (from, input) => messageFromCommodore(from, input), ...(deps.models ? { models: deps.models } : {}), ...(deps.created ? { created: deps.created } : {}) });
@@ -315,7 +319,7 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
   });
   const commodoreRoutes = createCommodoreRoutes(context, store, {
     ...(deps.models ? { models: deps.models } : {}),
-    sidebar, plugins, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
+    sidebar, plugins, paths: deps.paths, pluginAuth, pluginsChanged, globalPluginsChanged, globalPluginReachChanged, deletion, assertWritable: ownership.assertWritable,
     ...(deps.readCliStatus ? { cliStatus: (id) => deps.readCliStatus!(supervisor.coordinates(id)?.model ?? "") } : {}),
     theaterIds, summary,
     list: () => orderedIds().filter((id) => entities.dirOf(id) !== null).map((id) => summary(id)),
@@ -432,6 +436,9 @@ export function createCommodoreFeature(deps: CommodoreFeatureDeps) {
     sync: () => { restored = true; supervisor.sync("restart"); },
     /** 응답 말투가 바뀌었다 — 진행 중인 턴은 끊지 않고 다음 턴을 새 세션으로 연다(모델 변경과 같은 경로). */
     replaceSessionNext: (commodoreId: string) => supervisor.replaceSessionNext(commodoreId),
+    /** 목표 세션에 활성화된 전역 플러그인 목록(`objectiveSessionPlugins` 결과)과 표시 이름. */
+    objectivePlugins: (): readonly { readonly id: string; readonly label: string }[] =>
+      objectiveIds().map((id) => ({ id, label: plugins.resolve([id])[0]?.name || splitPluginId(id).plugin })),
     /** 목표의 지휘관·구성원 세션이 여는 전역 플러그인 경로 — `objectiveExcluded` 만 거른다. 사령관 세션은 거르지 않는다. */
     pluginDirs: (_commodoreId?: string): readonly string[] => plugins.resolve(objectiveIds()).map((plugin) => plugin.path),
     /** 그 플러그인 MCP 선언의 `${VAR}` 키 — 목표 세션에 실리는 전역 id만. 같은 세션의 자식 환경에 얹는다. */

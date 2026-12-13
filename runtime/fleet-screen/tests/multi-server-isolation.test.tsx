@@ -557,10 +557,11 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
       alphaFileInput!.dispatchEvent(new Event("change", { bubbles: true }));
     });
     await flushUi(250);
-    const alphaObjTextarea = root.querySelector<HTMLTextAreaElement>(
-      "textarea.group-composer-input, textarea.agent-chat-composer-input",
+    const alphaObjInput = root.querySelector<HTMLElement>(
+      ".group-composer-input, textarea.agent-chat-composer-input",
     );
-    expect(alphaObjTextarea?.value).toBe("ALPHA_SAME_ID_OBJ_DRAFT");
+    const alphaObjValue = alphaObjInput instanceof HTMLTextAreaElement ? alphaObjInput.value : alphaObjInput?.textContent?.trim();
+    expect(alphaObjValue).toBe("ALPHA_SAME_ID_OBJ_DRAFT");
     expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBeGreaterThanOrEqual(1);
     expect(getComposerDraft(SHARED_OBJECTIVE_ID).read().attachments.length).toBe(1);
 
@@ -590,11 +591,12 @@ describe("multi-server real App isolation & live stream verification (M1-다)", 
     expect(serverB.connection.openStreams.size).toBeGreaterThan(0);
 
     // Same-ID Objective composer on Beta (both GroupComposer DOM/store and standalone store) must be empty, never Alpha's
-    const betaObjTextarea = root.querySelector<HTMLTextAreaElement>(
-      "textarea.group-composer-input, textarea.agent-chat-composer-input",
+    const betaObjInput = root.querySelector<HTMLElement>(
+      ".group-composer-input, textarea.agent-chat-composer-input",
     );
-    if (betaObjTextarea) {
-      expect(betaObjTextarea.value).toBe("");
+    if (betaObjInput) {
+      const betaObjValue = betaObjInput instanceof HTMLTextAreaElement ? betaObjInput.value : betaObjInput.textContent?.trim() ?? "";
+      expect(betaObjValue).toBe("");
     }
     expect(readGroupComposerDraftText(SHARED_OBJECTIVE_ID)).toBe("");
     expect(root.querySelectorAll(".group-composer img[src^='blob:']").length).toBe(0);

@@ -1,8 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { ConsoleActionInput, ConsoleCaller, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTurnEnd, ConsoleTurnFailure } from "@fleet-console/protocol/features/execution/shared/control";
+import { MAX_COMPOSER_CONTEXT_REFERENCES, type ComposerContextReference } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import type { GroupWriteResult } from "@fleet-console/protocol/features/execution/shared/conversation/write-result";
+import { splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import { readChatCommandLaneName } from "../../execution/host/agent/chat-events.js";
+import { validateChatFileReference } from "../../workspace/host/chat-file.js";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
@@ -184,6 +188,7 @@ export interface MusterMember {
 
 interface MessageOptions extends LaunchOptions {
   readonly clientSendId?: string;
+  readonly contextReferences?: readonly ComposerContextReference[];
 }
 
 export interface LaunchOptions {
@@ -366,7 +371,62 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
    * 한 번만 붙고 소비된다. 표시 문면(`display`)·보드·알림에는 싣지 않는다. 구성원은 OpenUI를 그리지 않으므로 모으지 않는다.
    */
   const pendingOpenUIFeedback = new Map<string, string>();
+  const isSlashCommand = (text: string): boolean => text.trimStart().startsWith("/");
+  const resolveContextReferences = (
+    objectiveId: string,
+    rawRefs: readonly ComposerContextReference[] | undefined,
+  ): readonly ComposerContextReference[] => {
+    if (!rawRefs?.length) return [];
+    if (rawRefs.length > MAX_COMPOSER_CONTEXT_REFERENCES) throw new ObjectiveStoreError("invalid_context_reference");
+    const activePlugins = rawRefs.some((ref) => ref.kind === "plugin")
+      ? new Map((ctx.objectivePlugins?.() ?? []).map((entry) => [entry.id, entry.label || splitPluginId(entry.id).plugin]))
+      : null;
+    const seen = new Set<string>();
+    const resolved: ComposerContextReference[] = [];
+    for (const ref of rawRefs) {
+      if (ref.kind === "plugin") {
+        if (!activePlugins?.has(ref.id)) throw new ObjectiveStoreError("plugin_not_found");
+        const key = `plugin:${ref.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        resolved.push({ kind: "plugin", id: ref.id, label: activePlugins.get(ref.id)!.slice(0, 200) });
+        continue;
+      }
+      const validated = validateChatFileReference(ctx.paths, { objectiveId }, ref.path);
+      if (!validated.ok) throw new ObjectiveStoreError("invalid_context_reference");
+      const key = `file:${validated.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      resolved.push({ kind: "file", path: validated.path, label: validated.name.slice(0, 200) });
+    }
+    return resolved;
+  };
+  const applyContextReferences = (text: string, refs: readonly ComposerContextReference[]): string => {
+    if (!refs.length) return text;
+    const headerLines: string[] = [];
+    const plugins = refs.filter((ref): ref is Extract<ComposerContextReference, { kind: "plugin" }> => ref.kind === "plugin");
+    const files = refs.filter((ref): ref is Extract<ComposerContextReference, { kind: "file" }> => ref.kind === "file");
+    if (plugins.length) {
+      headerLines.push(
+        "Installed plugins referenced by the person:",
+        ...plugins.map((ref) => `- ${JSON.stringify({ id: ref.id, name: ref.label })}`),
+      );
+    }
+    if (files.length) {
+      headerLines.push(
+        "Theater files referenced by the person (relative paths only; read them yourself if needed):",
+        ...files.map((ref) => `- ${JSON.stringify({ path: ref.path, name: ref.label })}`),
+      );
+    }
+    const header = headerLines.join("\n");
+    if (isSlashCommand(text)) {
+      if (readChatCommandLaneName(text.trimStart()) !== null) return text;
+      return `${text}\n\n${header}`;
+    }
+    return text ? `${header}\n\n${text}` : header;
+  };
   const withCommanderFreshNotice = (sessionId: string, text: string): string => {
+    if (isSlashCommand(text)) return text;
     if (!ctx.consoleControl?.isNextOpenFresh?.(sessionId)) return text;
     if (text.startsWith(`목표 \`${sessionId}\`: Console 이 다시 시작돼`) || text.startsWith(`Objective \`${sessionId}\`: Console restarted`) || text.includes(`지휘관 새 세션`) || text.includes(`commander fresh session`)) {
       ctx.consoleControl?.consumeFreshNotice?.(sessionId);
@@ -379,6 +439,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
     return `${commanderFreshTurnNotice(sessionId, lang, memberNotice)}${text}`;
   };
   const withOpenUIFeedback = (sessionId: string, text: string): string => {
+    if (isSlashCommand(text)) return text;
     const textWithFresh = withCommanderFreshNotice(sessionId, text);
     const note = pendingOpenUIFeedback.get(sessionId);
     if (note === undefined) return textWithFresh;
@@ -2129,6 +2190,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (member === undefined) throw new ObjectiveStoreError("unknown_member");
       const target = member ? member.id : current.id;
       if (!referenceNode(target)) throw new ObjectiveStoreError("unknown_objectiveRecord");
+      const validatedRefs = resolveContextReferences(objectiveId, options?.contextReferences);
+      const deliveredText = applyContextReferences(text, validatedRefs);
       // 보관된 완료 목표의 지휘관은 「복원」처럼 휴면으로 되살린 뒤 전한다 — 완료는 남는다.
       const wasArchived = current.archived;
       await accessObjective(target);
@@ -2138,7 +2201,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const humanInput = (options?.actor ?? "human") === "human" ? { id: randomUUID(), ...(member ? { targetObjectiveId: member.id } : {}) } : undefined;
       const clientSendId = humanInput ? options?.clientSendId : undefined;
       const attached = humanInput && attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {};
-      await control().request({ kind: "send", objectiveId: target, text: member ? text : withOpenUIFeedback(target, text), display: text.trim(), displayFormat: humanInput ? "text" : "markdown", ...(humanInput ? { humanInput } : {}), ...(clientSendId ? { clientSendId } : {}), ...attached }).catch(asStoreError);
+      await control().request({ kind: "send", objectiveId: target, text: member ? deliveredText : withOpenUIFeedback(target, deliveredText), display: text.trim(), displayFormat: humanInput ? "text" : "markdown", ...(humanInput ? { humanInput } : {}), ...(clientSendId ? { clientSendId } : {}), ...attached }).catch(asStoreError);
       if (member) { store.acknowledgeMemberFailure(member.id); store.refresh(objectiveId); }
       // 보드를 거친 말 — 사람이면 그 구성원의 다음 턴은 사람에게 답하는 턴이고, 지휘관·사령관이면 그 구성원에게 일을 맡긴 발주다(본문은 남기지 않는다).
       if (member) {
@@ -2218,6 +2281,8 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const clientSendId = options?.actor === "human" ? options.clientSendId : undefined;
       if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
       const current = editableObjective(objectiveId);
+      const validatedRefs = resolveContextReferences(objectiveId, options?.contextReferences);
+      const deliveredText = applyContextReferences(text, validatedRefs);
       const ids = [current.id, ...current.members.map((member) => member.id)];
       const humanId = randomUUID();
       const targets = await Promise.all(ids.map(async (targetId): Promise<GroupWriteResult["targets"][number]> => {
@@ -2225,7 +2290,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
         if (ctx.consoleControl?.observe(targetId)?.lifecycle !== "live") return { targetId, outcome: "skipped", reason: "session_not_live" };
         try {
           // 호스트도 live-only를 검사한다. 스냅샷 뒤 휴면이 된 대상을 send가 자동 재개해서는 안 된다.
-          await control().request({ kind: "send", objectiveId: targetId, text, display: text.trim(), displayFormat: "text", liveOnly: true, humanInput: { id: humanId, ...(targetId !== current.id ? { copy: true } : {}) }, ...(clientSendId ? { clientSendId } : {}) });
+          await control().request({ kind: "send", objectiveId: targetId, text: deliveredText, display: text.trim(), displayFormat: "text", liveOnly: true, humanInput: { id: humanId, ...(targetId !== current.id ? { copy: true } : {}) }, ...(clientSendId ? { clientSendId } : {}) });
           if (targetId !== current.id) { personPrompts.add(targetId); store.acknowledgeMemberFailure(targetId); }
           touchLive(targetId);
           return { targetId, outcome: "sent" };
