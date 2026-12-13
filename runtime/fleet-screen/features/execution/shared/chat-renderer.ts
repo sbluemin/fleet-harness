@@ -128,6 +128,11 @@ export interface AgentConversationProps {
    * agent ever speaks in bubbles and the other participants appear only in relay lines, as in a one-to-one Commodore chat.
    */
   readonly speakerMarks?: boolean;
+  /**
+   * Nameplates (speaker name and section chip) above agent bubbles and dispatch turns. Defaults to `true`.
+   * Pass `false` in one-to-one Commodore chats where the top avatar header already identifies the speaker.
+   */
+  readonly speakerNames?: boolean;
   /** Speakers working right now — the working line above the composer. */
   readonly working: readonly ConversationSpeaker[];
   readonly language: "en" | "ko";

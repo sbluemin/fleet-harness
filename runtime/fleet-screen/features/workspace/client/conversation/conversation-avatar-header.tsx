@@ -10,6 +10,7 @@ import { ChevronGlyph } from "../../../../foundation/ui/react.js";
 import type { ObjectiveCluster } from "../../../objectives/shared/objective-clusters.js";
 import type { ConversationPillTakeover } from "../../shared/conversation-pill.js";
 import type { ConversationAvatarHeaderConfig, ConversationHeaderMember } from "../../shared/conversation-surfaces.js";
+import { useAvatarAccent } from "../avatar-accent.js";
 import { KeyedAvatar, objectiveRecordMongleState } from "../avatars.js";
 import { ClusterRowAvatar } from "../sidebar/side-bar-cluster-row.js";
 import { ConversationPill } from "./pill-takeover.js";
@@ -287,6 +288,7 @@ export function ConversationAvatarHeader({
   const lead = config.lead;
   const stage = config.stage;
   const roster = config.roster;
+  const leadAccent = useAvatarAccent(lead && (config.titleTone || config.section) ? lead.key : null);
   const rosterEntries = useMemo<readonly ConversationHeaderMember[]>(() => {
     if (roster?.leadEntry) return [roster.leadEntry, ...members];
     return members;
@@ -344,6 +346,7 @@ export function ConversationAvatarHeader({
     <div
       ref={headerRef}
       className={`conversation-avatar-header${hasMembers ? " has-members" : ""}`}
+      style={leadAccent}
       data-avatar-header=""
       data-avatar-layout={stageLayout}
     >
@@ -393,7 +396,13 @@ export function ConversationAvatarHeader({
         ) : null}
       </div>
       {config.context && !takeover && lead ? (
-        <AvatarContextPill key={config.context.id} session={config.context} avatarKey={lead.key} />
+        <AvatarContextPill
+          key={config.context.id}
+          session={config.context}
+          avatarKey={lead.key}
+          section={config.section}
+          titleTone={config.titleTone}
+        />
       ) : (
         <ConversationPill
           className="conversation-avatar-pill"
@@ -404,7 +413,12 @@ export function ConversationAvatarHeader({
           label={triggerMode === "pill" && hasRoster ? rosterAria : undefined}
           controls={pillControls}
         >
-          <span className="conversation-pill-title">{title}</span>
+          {config.section ? (
+            <span className="group-chat-section-tag conversation-avatar-section-tag" title={config.section}>
+              {config.section}
+            </span>
+          ) : null}
+          <span className={`conversation-pill-title${config.titleTone ? " is-avatar-tone" : ""}`}>{title}</span>
           {subtitle}
           {triggerMode === "pill" && hasRoster ? (
             <>

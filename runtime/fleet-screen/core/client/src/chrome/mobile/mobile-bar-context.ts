@@ -161,9 +161,11 @@ export function useMobilePluginBar(fallback: { readonly title: string }): Client
 
 function pluginPortrait(spec: MobileBarSpec, portrait: NonNullable<MobileBarSpec["portrait"]>): NonNullable<MobileBarState["portrait"]> {
   return {
-    key: `${spec.title}\u0001${portrait.avatarKey ?? ""}`,
+    key: `${spec.title}\u0001${portrait.avatarKey ?? ""}\u0001${portrait.section ?? ""}\u0001${portrait.toneKey ?? ""}`,
     label: portrait.label,
     avatar: portrait.avatar,
+    ...(portrait.section ? { section: portrait.section } : {}),
+    ...(portrait.toneKey ? { toneKey: portrait.toneKey } : {}),
     onPress: portrait.onPress,
   };
 }

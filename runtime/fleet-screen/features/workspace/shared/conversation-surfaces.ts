@@ -71,6 +71,10 @@ export interface ConversationAvatarHeaderConfig {
   readonly members?: readonly ConversationHeaderMember[];
   /** 명단 팝오버 설정 — 구성원이 있는 지휘관 목표나 태스크포스에서 전원 명단을 연다. */
   readonly roster?: ConversationHeaderRosterConfig;
+  /** 소속 섹션 칩 — 사령관 1:1 헤더 이름 알약에서 이름 앞에 시그니처 톤 칩으로 세운다. */
+  readonly section?: string | null;
+  /** 이름에 대표 아바타의 시그니처 색상(말풍선 머리 `SpeakerName` 과 같은 식)을 입힌다. */
+  readonly titleTone?: boolean;
 }
 
 export interface ConversationSurfaceDescriptor {

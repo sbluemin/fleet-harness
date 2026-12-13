@@ -19,6 +19,7 @@ import { SettingsCard, SettingsRow } from "../../settings/client/preferences-con
 import { setMobileDestination, setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
 import { getT as getCoreT } from "../../../core/client/src/i18n/index.js";
 
+import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MemoryEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/memory";
 import type { CommodoreLiveEvent, CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { CommodoreMobileSessions } from "./deps.js";
@@ -37,8 +38,8 @@ import { CommodoreMapGlyph } from "./commodore-map/map-toggle.js";
 import { setCommodoreMapMode, useCommodoreMapMode } from "./commodore-map/map-mode.js";
 import { useCommodoreObjectiveIndex, useCommodoreReferenceHost } from "./commodore-reference-input.js";
 import { clockTime, nextRoutineWord, commodoreMongleState, commodoreSummary } from "./commodore-header.js";
-import { useCommodoreList, useMobileCommodoreSelection } from "./commodore-list.js";
-import { useCommodoreSpeakerSection } from "./sidebar-sections.js";
+import { useCommodoreList, useCommodoreSidebarLayout, useMobileCommodoreSelection } from "./commodore-list.js";
+import { commodoreSectionName } from "./sidebar-sections.js";
 import { RoutingPoolGlyphStack, useRoutingPoolData } from "./commodore-routing-pool.js";
 import { requestModelsPage } from "./commodore-conversation-nav.js";
 import { mobileRowNote, roleGuide } from "./commodore-intelligence.js";
@@ -250,6 +251,8 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   const [failure, setFailure] = useState<string | null>(null);
   const shownFailure = failure ?? (transcriptError ? actionFailureWord(t, new Error(transcriptError)) : null);
   const mongle = commodoreMongleState(view, board.objectives);
+  const sidebarLayout = useCommodoreSidebarLayout();
+  const commodoreSection = commodoreId ? commodoreSectionName(sidebarLayout, commodoreId) : null;
   const mapMode = useCommodoreMapMode(commodoreId);
   // 사령관 대화 화면(세부가 아닌 동안)의 대화 머리에 컨텍스트 칩이 선다.
   // 지도일 때는 채팅 세션의 컨텍스트 칩·▥ 단추를 내려 막대에 사령관 이름 자리를 둔다(데스크톱 지도도 칩을 가린다).
@@ -282,6 +285,8 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
           label: t("commodore.mobile.openPanel"),
           avatar: commodoreId ? <CommodoreAvatar commodoreId={commodoreId} state={mongle} size={72} label="" decorative /> : null,
           avatarKey: `${commodoreId ?? ""}:${mongle}`,
+          ...(commodoreId ? { toneKey: commodoreAvatarKey(commodoreId) } : {}),
+          ...(commodoreSection ? { section: commodoreSection } : {}),
           onPress: () => { setSection(null); setPanel(true); },
         },
         ...(!inMap && commodoreId ? {
@@ -317,7 +322,7 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
       depth: depthBase + 2 + (section === "info" ? memoryTrail.length : 0),
       onBack: () => { if (section === "info" && memoryTrail.length) setMemoryTrail((trail) => trail.slice(0, -1)); else setSection(null); },
     });
-  }, [bar, panel, section, memoryTrail, title, mongle, commodoreId, online, t, actions, mapMode]);
+  }, [bar, panel, section, memoryTrail, title, mongle, commodoreId, commodoreSection, online, t, actions, mapMode]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -544,7 +549,6 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
   readonly onOpenLog: () => void;
 }) {
   const Conversation = commodoreConversationRenderer();
-  const speakerSection = useCommodoreSpeakerSection(commodoreId);
   const board = useObjectiveTheater(commodoreId);
   const asks = view?.state.asks;
   const [pending, setPending] = useState<CommodorePendingMessage | null>(null);
@@ -606,10 +610,10 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           entries={items}
           participants={participants}
           speakerMarks={false}
+          speakerNames={false}
           working={working}
           language={language}
           commodoreId={commodoreId}
-          speakerSection={speakerSection}
           commodoreActivity={activity}
           loading={!loaded}
           empty={t("commodore.log.empty")}

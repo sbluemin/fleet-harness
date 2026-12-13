@@ -1746,6 +1746,7 @@ html[data-view-mode="mobile"] .app-toast-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   box-sizing: border-box;
   max-width: 100%;
   min-height: 36px;
@@ -1758,6 +1759,12 @@ html[data-view-mode="mobile"] .app-toast-action {
   background: var(--m-surface);
   border: 1px solid var(--m-hairline-strong);
   border-radius: var(--radius-pill);
+}
+.mobile-portrait-name.is-avatar-tone {
+  color: color-mix(in oklch, var(--conversation-accent, var(--m-text)) var(--identity-section-chip-ink-mix), var(--conversation-accent-body, var(--m-text)));
+}
+.mobile-portrait-section-tag {
+  max-width: 8em;
 }
 .mobile-portrait-name-text {
   min-width: 0;

@@ -156,6 +156,8 @@ export interface GroupConversationProps {
   readonly onOpenUIDraft?: (draft: string, speaker: ConversationSpeaker) => void;
   /** 말풍선 옆 표식 — 주지 않으면 명부의 에이전트 수로 정한다. 전언 줄에만 서는 상대가 명부에 있는 1:1 대화는 false 를 준다. */
   readonly speakerMarks?: boolean;
+  /** 말풍선·디스패치 턴 위의 발화자 이름표(네임플레이트). 기본 true. 상단 아바타 헤더가 이미 화자를 밝히는 1:1 사령관 대화는 false 를 준다. */
+  readonly speakerNames?: boolean;
   /** 사령관 1:1 대화 등에서 연속 보드 행위·자문·질문을 중앙 텍스트 로그 대신 인라인 디스패치 플로우로 묶어 표시한다. */
   readonly boardActionFlow?: boolean;
 }
@@ -179,7 +181,7 @@ const END_PIN_GRACE_MS = 600;
 const DEFER_LAYOUT_MIN_ITEMS = 100;
 const EAGER_TAIL_ITEMS = 8;
 
-export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, boardActionFlow = false }: GroupConversationProps) {
+export function GroupConversation({ snapshot, language, accessibleNames, onOpenLedger, onOpenReportObjective, onOpenCommodoreRecord, cards, composer, inlineWorking: inlineWorkingRow = false, workingCapsule, composerTopEntries = false, composerLead = null, renderComposerWithWorking, boardActionLabel, empty, older, reveal, fold = false, overlay, decision = null, decisionInComposer = false, computerActor = null, commodoreActivity = null, onOpenUISend, onOpenUIDraft, speakerMarks, speakerNames = true, boardActionFlow = false }: GroupConversationProps) {
   const t = getGroupT(language);
   const { onClick: onCodeCopyClick, announcement: codeCopyAnnouncement } = useCodeBlockCopy(getT(language));
   const relay = useRelayConversation();
@@ -1099,6 +1101,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   // 상대가 하나뿐이면(사령관 채팅, 구성원 없는 지휘관) 말풍선 옆 아바타를 두지 않는다. 구성원이 명부에 서면 다시 붙는다.
   // 사령관 채팅은 전언 상대가 명부에 서도 말풍선의 화자는 하나라 대화가 직접 끈다.
   const showMark = speakerMarks ?? showsSpeakerMarks(snapshot.participants);
+  const showName = speakerNames;
   const now = Date.now();
 
   // 키보드 Tab/Shift+Tab 이 비마운트 경계를 넘으려 할 때 한 번에 전체 읽기 모드로 전환해
@@ -1206,7 +1209,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         speakerKey(prev.entry.speaker) === speakerKey(item.group.hub);
       body = (
         <>
-          {sameSpeakerPrev ? null : (
+          {!showName || sameSpeakerPrev ? null : (
             <DispatchTurnHead
               speaker={item.group.hub}
               participants={snapshot.participants}
@@ -1267,6 +1270,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           deferLayout={!virtualized && (fold || findExpanded || a11yExpanded) && items.length >= DEFER_LAYOUT_MIN_ITEMS && index < items.length - EAGER_TAIL_ITEMS}
           report={"report" in item ? item.report : undefined}
           showMark={showMark}
+          showName={showName}
           onOpenRelay={relay.open}
           onOpenUISend={onOpenUISend}
           onOpenUIDraft={onOpenUIDraft}
@@ -1854,7 +1858,7 @@ function DispatchTurnHead({
   );
 }
 
-const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenLedger, onOpenReportObjective, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
+const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, breakBefore, continuedAfterDispatch = false, tail, live, participants, language, onOpenLedger, onOpenReportObjective, onOpenCommodoreRecord, boardActionLabel, capped = false, deferLayout, report, showMark = true, showName = true, onOpenRelay, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: AgentConversationEntry;
   readonly previous: AgentConversationEntry | undefined;
   /** 이 말 앞에 가운데 시각 줄이 선다 — 같은 발화자의 이어진 말이어도 새 묶음의 머리다. */
@@ -1874,6 +1878,8 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly report?: DelegationEntry | undefined;
   /** 말풍선 옆 아바타. 상대가 하나뿐인 대화에서는 끄고, 그 칸은 말풍선이 쓴다. */
   readonly showMark?: boolean;
+  /** 말풍선 위 발화자 이름표. 1:1 사령관 대화처럼 상단 아바타 헤더가 화자를 밝히는 대화에서는 끈다. */
+  readonly showName?: boolean;
   /** 전언 줄(위임·플러그인 지시)을 눌러 대화 화면을 연다. */
   readonly onOpenRelay?: RelayOpener;
   readonly onOpenUISend?: GroupConversationProps["onOpenUISend"];
@@ -1882,7 +1888,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   readonly onStickyStateChange?: ((rowKey: string, sticky: boolean) => void) | undefined;
 }) {
   switch (entry.kind) {
-    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenReportObjective={onOpenReportObjective} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
+    case "message": return <MessageBubble entry={entry} continued={(continuedAfterDispatch || sameSpeaker(previous, entry)) && !breakBefore} tail={tail} live={live} participants={participants} language={language} onOpenLedger={onOpenLedger} onOpenReportObjective={onOpenReportObjective} capped={capped} deferLayout={deferLayout} report={report} showMark={showMark} showName={showName} onOpenUISend={onOpenUISend} onOpenUIDraft={onOpenUIDraft} rowKey={rowKey} onStickyStateChange={onStickyStateChange} />;
     case "delegation": return <RelayLine entry={entry} language={language} onOpen={onOpenRelay} />;
     case "member-joined":
     case "member-left": return <MembershipLine entry={entry} language={language} />;
@@ -1894,7 +1900,7 @@ const TimelineEntry = React.memo(function TimelineEntry({ entry, previous, break
   }
 }, (before, after) => {
   if (before.entry !== after.entry || before.live !== after.live || before.language !== after.language || before.onOpenLedger !== after.onOpenLedger || before.onOpenReportObjective !== after.onOpenReportObjective || before.onOpenCommodoreRecord !== after.onOpenCommodoreRecord || before.boardActionLabel !== after.boardActionLabel || before.onOpenRelay !== after.onOpenRelay || before.onOpenUISend !== after.onOpenUISend || before.onOpenUIDraft !== after.onOpenUIDraft || before.rowKey !== after.rowKey || before.onStickyStateChange !== after.onStickyStateChange) return false;
-  if (before.breakBefore !== after.breakBefore || before.continuedAfterDispatch !== after.continuedAfterDispatch || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark) return false;
+  if (before.breakBefore !== after.breakBefore || before.continuedAfterDispatch !== after.continuedAfterDispatch || before.tail !== after.tail || before.capped !== after.capped || before.deferLayout !== after.deferLayout || before.report !== after.report || before.showMark !== after.showMark || before.showName !== after.showName) return false;
   // 결정 답 줄은 받는 이(지휘관)를 참여자에서 읽는다 — 명부가 늦게 와도 그 표식이 선다.
   if (after.entry.kind === "decision-answer") {
     const commander = (participants: readonly ConversationParticipant[]) => participants.find((participant) => participant.speaker.kind === "commander")?.speaker;
@@ -1937,7 +1943,7 @@ function showsSpeakerMarks(participants: readonly ConversationParticipant[]): bo
   return false;
 }
 
-function MessageBubble({ entry, continued, tail, live, participants, language, onOpenLedger, onOpenReportObjective, capped = false, deferLayout, report, showMark = true, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
+function MessageBubble({ entry, continued, tail, live, participants, language, onOpenLedger, onOpenReportObjective, capped = false, deferLayout, report, showMark = true, showName = true, onOpenUISend, onOpenUIDraft, rowKey, onStickyStateChange }: {
   readonly entry: Extract<GroupTimelineEntry, { kind: "message" }>;
   readonly continued: boolean;
   readonly tail: boolean;
@@ -1953,6 +1959,8 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
   readonly report?: DelegationEntry | undefined;
   /** 말풍선 옆 아바타. 상대가 하나뿐이면 끄고 이름만 남긴다. 원장을 여는 이름 단추는 그대로다. */
   readonly showMark?: boolean;
+  /** 말풍선 위 발화자 이름표. 1:1 사령관 대화에서는 끈다. */
+  readonly showName?: boolean;
   readonly onOpenUISend?: GroupConversationProps["onOpenUISend"];
   readonly onOpenUIDraft?: GroupConversationProps["onOpenUIDraft"];
   readonly rowKey?: string | undefined;
@@ -2091,6 +2099,8 @@ function MessageBubble({ entry, continued, tail, live, participants, language, o
             <SpeakerName speaker={entry.recipient} />
             {via}
           </span>
+        ) : !showName ? (
+          report ? <span className="group-chat-agent-head">{reportTag}</span> : null
         ) : report ? <span className="group-chat-agent-head">{name}{reportTag}</span> : name}
         <div className={`group-chat-bubble is-agent is-markdown${clip.className}`}>
           {/* 본문 칸 — 높이 상한에 걸리면 이 칸이 그 자리에서 스크롤되고 흐림은 말풍선(바깥 틀)에 고정된다. 상한이 없으면 꾸밈 없는 블록이다. */}

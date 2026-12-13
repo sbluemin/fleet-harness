@@ -344,6 +344,10 @@ export interface MobileBarPortrait {
   readonly avatar: ReactNode;
   /** 아바타의 모습이 바뀌면 함께 바뀌는 값 — 호스트는 이것과 제목으로 막대를 다시 그릴지 정한다(ReactNode는 비교하지 않는다). */
   readonly avatarKey?: string;
+  /** 소속 섹션 칩 — 이름 알약에서 이름 앞에 시그니처 톤 칩으로 세운다. */
+  readonly section?: string | null;
+  /** 이름과 섹션 칩에 아바타 시그니처 색상을 입힐 아바타 키. */
+  readonly toneKey?: string | null;
   readonly onPress: () => void;
 }
 

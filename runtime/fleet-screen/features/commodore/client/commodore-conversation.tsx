@@ -35,7 +35,8 @@ import { openCommanderConversation } from "../../workspace/client/commander-tab/
 import { useCommandBoardAsk } from "../../workspace/client/command-board/command-board-store.js";
 import { useConversationSurface } from "../../workspace/client/conversation/conversation-surface-store.js";
 import { useTheaterInboxState } from "../../workspace/client/theater-inbox/store.js";
-import { setZoneCommodore, useZoneCommodore } from "./commodore-list.js";
+import { readCommodoreSidebarLayout, setZoneCommodore, subscribeCommodoreList, useZoneCommodore } from "./commodore-list.js";
+import { commodoreSectionName } from "./sidebar-sections.js";
 import {
   COMMODORE_SURFACE_ID,
   COMMODORE_UUID,
@@ -641,8 +642,11 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
     const t = getT(ctx.language);
     const label = commodoreName(params.commodoreId, t);
     const { view } = readCommodore(params.commodoreId);
+    const section = commodoreSectionName(readCommodoreSidebarLayout(), params.commodoreId);
     return {
       context: commodoreContextSession(params.commodoreId, label, view?.run?.context, t),
+      section,
+      titleTone: true,
       lead: {
         key: commodoreAvatarKey(params.commodoreId),
         role: "commodore",
@@ -654,10 +658,11 @@ export const commodoreConversationSurface: ConversationSurfaceDescriptor = {
   subscribe: (listener) => {
     const offCommodore = subscribeCommodore(listener);
     const offBoard = subscribeObjective(listener);
+    const offList = subscribeCommodoreList(listener);
     // 지도 모드 전환과 목표 패널 토글도 머리·스테이지 다시 그리기가 알아야 한다.
     const offMapMode = subscribeCommodoreMapMode(listener);
     const offObjectivePanel = subscribeObjectivePanel(listener);
-    return () => { offCommodore(); offBoard(); offMapMode(); offObjectivePanel(); };
+    return () => { offCommodore(); offBoard(); offList(); offMapMode(); offObjectivePanel(); };
   },
   // 사령관 세션은 이 scope 로 Session 브라우저를 얻는다(Console 사령관 feature의 tools.browser). 호스트가 지구본·카드·칸을 그린다.
   sessionBrowser: (ctx) => {

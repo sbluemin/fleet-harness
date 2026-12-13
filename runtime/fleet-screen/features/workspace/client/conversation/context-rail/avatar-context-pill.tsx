@@ -9,7 +9,17 @@ import { getContextRailState, setContextFlyout, useContextRailState } from "./st
 import "./avatar-context-pill.css";
 
 /** 이름표가 앵커다. 아바타의 실제 캔버스와 상단 도구는 열고 닫을 때도 옮기지 않는다. */
-export function AvatarContextPill({ session, avatarKey }: { readonly session: ContextRailSession; readonly avatarKey: string }) {
+export function AvatarContextPill({
+  session,
+  avatarKey,
+  section = null,
+  titleTone = false,
+}: {
+  readonly session: ContextRailSession;
+  readonly avatarKey: string;
+  readonly section?: string | null;
+  readonly titleTone?: boolean;
+}) {
   const accent = useAvatarAccent(avatarKey);
   const t = useT();
   const state = useContextRailState();
@@ -79,7 +89,12 @@ export function AvatarContextPill({ session, avatarKey }: { readonly session: Co
         onKeyDown={(event) => { if (event.key === "Escape") setHintDismissed(true); }}
       >
         <span className="conversation-pill-details">
-          <span className="conversation-pill-title">{session.name}</span>
+          {section ? (
+            <span className="group-chat-section-tag conversation-avatar-section-tag" title={section}>
+              {section}
+            </span>
+          ) : null}
+          <span className={`conversation-pill-title${titleTone ? " is-avatar-tone" : ""}`}>{session.name}</span>
           <span className="avatar-context-mode" aria-hidden="true">
             <span className="avatar-context-meter">
               <ContextArc ratio={ratioOf(measure)} size={14} />

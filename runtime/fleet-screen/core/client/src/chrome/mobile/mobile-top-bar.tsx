@@ -7,6 +7,7 @@ import { MobileIcon } from "./mobile-icons.js";
 import { MobileMenu } from "./mobile-menu.js";
 import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { getLiveMobileBar, useMobileBar, type MobileBarState } from "./mobile-store.js";
+import { useAvatarAccent } from "../../../../../features/workspace/client/avatar-accent.js";
 import { ConversationPill } from "../../../../../features/workspace/client/conversation/pill-takeover.js";
 
 const DEFAULT_BAR: MobileBarState = { variant: "centered", title: "", leading: "back" };
@@ -19,6 +20,7 @@ export function MobileTopBar() {
   const t = useT();
   const claimed = useMobileBar();
   const bar = claimed ?? DEFAULT_BAR;
+  const portraitAccent = useAvatarAccent(bar.variant === "portrait" ? bar.portrait?.toneKey ?? null : null);
   const activeServerKey = useOptionalActiveServerStore()?.id ?? "__standalone__";
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => { setMenuOpen(false); }, [activeServerKey]);
@@ -42,7 +44,12 @@ export function MobileTopBar() {
         onClick={() => getLiveMobileBar()?.portrait?.onPress()}
       >
         <span className="mobile-portrait-av">{bar.portrait.avatar}</span>
-        <span className="mobile-portrait-name">
+        <span className={`mobile-portrait-name${bar.portrait.toneKey ? " is-avatar-tone" : ""}`} style={portraitAccent}>
+          {bar.portrait.section ? (
+            <span className="group-chat-section-tag mobile-portrait-section-tag" title={bar.portrait.section}>
+              {bar.portrait.section}
+            </span>
+          ) : null}
           <span className="mobile-portrait-name-text">{bar.title}</span>
         </span>
       </button>
