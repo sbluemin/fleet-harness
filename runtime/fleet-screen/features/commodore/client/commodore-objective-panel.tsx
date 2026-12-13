@@ -349,6 +349,7 @@ export function CommodoreObjectivePanel({
   }, [isDrawerViewport]);
 
   const [mountedForExit, setMountedForExit] = useState(visible);
+  const browserMotionRevealRef = useRef(false);
   const springRef = useRef<PanelSpringRuntime>({
     p: visible ? 1 : 0,
     v: 0,
@@ -492,6 +493,7 @@ export function CommodoreObjectivePanel({
     if (isBrowserPanelMotion() && modeChanged && !isDrawerViewport && visible) {
       // 브라우저 닫힘 전환이 좁은 폭(드로어)에서 넓은 폭(도킹)으로 복귀할 때는
       // 독립 스프링 대신 BrowserColumn 스프링이 0px → 정착 폭까지 한 박자로 펼친다.
+      browserMotionRevealRef.current = true;
       springRef.current.p = 1;
       springRef.current.v = 0;
       springRef.current.target = 1;
@@ -500,12 +502,9 @@ export function CommodoreObjectivePanel({
       springRef.current.active = false;
       setMountedForExit(true);
       if (splitRef.current) {
+        splitRef.current.setAttribute("data-browser-motion-reveal", "true");
         splitRef.current.classList.add("is-animating");
-        splitRef.current.style.width = "0px";
         splitRef.current.inert = false;
-      }
-      if (trackRef.current) {
-        trackRef.current.style.opacity = "0";
       }
       return;
     }
@@ -1519,11 +1518,13 @@ export function CommodoreObjectivePanel({
   const shouldRender = commodoreSwitched ? visible : (visible || mountedForExit);
   if (!shouldRender) return null;
 
-  const browserMotionReveal = !commodoreSwitched
-    && isBrowserPanelMotion()
-    && prevContextRef.current.isDrawerViewport
-    && !isDrawerViewport
-    && visible;
+  const browserMotionActive = isBrowserPanelMotion();
+  if (!browserMotionActive || isDrawerViewport || !visible || commodoreSwitched) {
+    browserMotionRevealRef.current = false;
+  } else if (prevContextRef.current.isDrawerViewport) {
+    browserMotionRevealRef.current = true;
+  }
+  const browserMotionReveal = browserMotionRevealRef.current;
   const isEnteringOrClosing = !commodoreSwitched && !browserMotionReveal && visible !== prevContextRef.current.visible;
   const instantTransition = prefersReducedMotion() || isViewportResizing() || widthSplit.dragging || typeof requestAnimationFrame !== "function";
   const renderAnimating = !commodoreSwitched && (springRef.current.active || (isEnteringOrClosing && !instantTransition));
@@ -1840,7 +1841,7 @@ export function CommodoreObjectivePanel({
   );
 
   const splitStyle: CSSProperties | undefined = browserMotionReveal
-    ? { width: "0px" }
+    ? undefined
     : renderAnimating
       ? { width: `${renderP * settledSplitWidth}px` }
       : holdClosedRender
@@ -1849,7 +1850,7 @@ export function CommodoreObjectivePanel({
   const trackStyle: CSSProperties = {
     width: `${settledSplitWidth}px`,
     ...(browserMotionReveal
-      ? { opacity: 0 }
+      ? {}
       : renderAnimating
         ? { opacity: objectivePanelOpacity(renderP) }
         : holdClosedRender
@@ -1884,6 +1885,7 @@ export function CommodoreObjectivePanel({
             className={`commodore-objective-panel-split${widthSplit.dragging ? " is-resizing" : ""}${lockMotionRender ? " is-animating" : ""}`}
             style={splitStyle}
             data-objective-panel-split=""
+            data-browser-motion-reveal={browserMotionReveal ? "true" : undefined}
             data-closing={closing ? "true" : undefined}
             data-opening-guard={openingGuardRender ? "true" : undefined}
             aria-hidden={closing ? "true" : undefined}

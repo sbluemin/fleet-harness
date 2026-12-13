@@ -476,13 +476,134 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     expect(splitEl.classList.contains("is-animating")).toBe(false);
     expect(settledEvents).toHaveLength(2);
 
-    // Full close settles and detaches cleanly.
+    // Full close from drawer-collapsed state remounts objective panel at 0px reveal, animates smoothly, and cleans up.
+    objSplit.remove();
     act(() => { closeBrowserSurface(); });
+    const revealedObjSplit = document.createElement("div");
+    revealedObjSplit.className = "commodore-objective-panel-split is-animating";
+    revealedObjSplit.setAttribute("data-browser-motion-reveal", "true");
+    const revealedObjTrack = document.createElement("div");
+    revealedObjTrack.className = "commodore-objective-panel-split-track";
+    revealedObjTrack.style.width = "348px";
+    revealedObjSplit.appendChild(revealedObjTrack);
+    stage.appendChild(revealedObjSplit);
     stepFrame(80);
     expect(frame.querySelector(".browser-column-host")).not.toBeNull();
+    const midRevealObjWidth = Number.parseFloat(revealedObjSplit.style.width);
+    expect(midRevealObjWidth).toBeGreaterThan(0);
+    expect(midRevealObjWidth).toBeLessThan(348);
     stepFrame(700);
     expect(frame.querySelector(".browser-column-host")).toBeNull();
+    expect(revealedObjSplit.getAttribute("data-browser-motion-reveal")).toBeNull();
+    expect(revealedObjSplit.style.width).toBe("");
     expect(desktopFake.pages!.attached.size).toBe(0);
     expect(settledEvents).toHaveLength(3);
+  });
+
+  it("keeps an already-compact sidebar steady and smoothly resizes a docked objective panel (408->348px) during C-open", () => {
+    cleanups.push(installReducedMotionMock(false));
+    const desktopFake = createFakeScreenSlots({ withPages: true });
+
+    let nowMs = 2000;
+    const nowSpy = vi.spyOn(performance, "now").mockImplementation(() => nowMs);
+    let nextRaf = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRaf++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+    cleanups.push(() => {
+      nowSpy.mockRestore();
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    });
+
+    const stepFrame = (deltaMs: number) => {
+      nowMs += deltaMs;
+      const entries = [...rafQueue.entries()];
+      rafQueue.clear();
+      act(() => {
+        for (const [, cb] of entries) cb(nowMs);
+      });
+    };
+
+    const frame = document.createElement("div");
+    frame.className = "console-layout-frame";
+    Object.defineProperty(frame, "clientWidth", { value: 1280, configurable: true });
+    const consoleBody = document.createElement("div");
+    consoleBody.className = "console-body is-conversation";
+    const sideBarEl = document.createElement("aside");
+    sideBarEl.className = "objective-records-side-bar is-compact";
+    vi.spyOn(sideBarEl, "getBoundingClientRect").mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 72, bottom: 800, width: 72, height: 800, toJSON: () => ({}),
+    });
+    consoleBody.appendChild(sideBarEl);
+    const stage = document.createElement("div");
+    stage.className = "conversation-stage";
+    const objSplit = document.createElement("div");
+    objSplit.className = "commodore-objective-panel-split";
+    const objTrack = document.createElement("div");
+    objTrack.className = "commodore-objective-panel-split-track";
+    objTrack.style.width = "408px";
+    const objColumn = document.createElement("div");
+    objColumn.className = "commodore-objective-panel-column";
+    objColumn.style.width = "380px";
+    objTrack.appendChild(objColumn);
+    objSplit.appendChild(objTrack);
+    stage.appendChild(objSplit);
+    consoleBody.appendChild(stage);
+    frame.appendChild(consoleBody);
+    document.body.appendChild(frame);
+    cleanups.push(() => frame.remove());
+
+    const testStorage = bindTestStorage();
+    cleanups.push(() => testStorage.unbind());
+    testStorage.storage.device.set(BROWSER_COLUMN_WIDTH_KEY, "340");
+    const storage = testStorage.storage.device;
+    const hostMount = document.createElement("div");
+    frame.appendChild(hostMount);
+    root = createRoot(hostMount);
+    const surface = { connectionId: "home", surfaceId: "default" };
+    act(() => {
+      root!.render(createElement(BrowserColumn, {
+        pages: desktopFake.slots.pages,
+        surface,
+        open: false,
+        widthStorage: storage,
+      }));
+    });
+
+    act(() => {
+      root!.render(createElement(BrowserColumn, {
+        pages: desktopFake.slots.pages,
+        surface,
+        open: true,
+        widthStorage: storage,
+      }));
+    });
+
+    // Already-compact sidebar must NOT be hijacked back to 280px at p=0.
+    expect(consoleBody.dataset.objectivePanelSidebarMotion).toBeUndefined();
+    expect(consoleBody.style.getPropertyValue("--objective-panel-sidebar-width")).toBe("");
+    // Docked objective panel starts at 408px and smoothly interpolates toward 348px.
+    expect(objSplit.style.width).toBe("408px");
+
+    stepFrame(80);
+    const midObjWidth = Number.parseFloat(objSplit.style.width);
+    expect(midObjWidth).toBeLessThan(408);
+    expect(midObjWidth).toBeGreaterThan(348);
+    expect(Number.parseFloat(objTrack.style.width)).toBeCloseTo(midObjWidth, 1);
+    expect(Number.parseFloat(objColumn.style.width)).toBeCloseTo(midObjWidth - 28, 1);
+
+    stepFrame(700);
+    expect(objSplit.style.width).toBe("");
+    expect(objTrack.style.width).toBe("348px");
+    expect(objColumn.style.width).toBe("320px");
   });
 });
