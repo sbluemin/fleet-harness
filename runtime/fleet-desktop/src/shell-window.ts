@@ -104,10 +104,19 @@ export function createDesktopViewStack(base: BaseWindow, consoleView: WebContent
     for (let index = 0; index < ordered.length; index++) root.addChildView(ordered[index]!, index);
   };
 
+  let lastConsoleWidth = -1;
+  let lastConsoleHeight = -1;
+
   const layoutConsole = (): Rectangle => {
     const { width, height } = base.getContentBounds();
-    const bounds = { x: 0, y: 0, width: Math.max(1, width), height: Math.max(1, height) };
-    consoleView.setBounds(bounds);
+    const nextWidth = Math.max(1, width);
+    const nextHeight = Math.max(1, height);
+    const bounds = { x: 0, y: 0, width: nextWidth, height: nextHeight };
+    if (nextWidth !== lastConsoleWidth || nextHeight !== lastConsoleHeight) {
+      lastConsoleWidth = nextWidth;
+      lastConsoleHeight = nextHeight;
+      consoleView.setBounds(bounds);
+    }
     return bounds;
   };
 

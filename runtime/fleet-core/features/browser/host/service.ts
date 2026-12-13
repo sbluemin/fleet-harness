@@ -517,7 +517,8 @@ const FAVICON_OBSERVER = `(() => {
       for (const record of records) {
         if (record.type === "attributes") {
           const target = record.target;
-          if (iconLink(target) || (record.attributeName === "rel" && target.nodeName === "LINK" && /icon/i.test(record.oldValue || ""))) return notify();
+          if (!target || target.nodeName !== "LINK") continue;
+          if (iconLink(target) || (record.attributeName === "rel" && /icon/i.test(record.oldValue || ""))) return notify();
           continue;
         }
         for (const node of record.addedNodes) if (iconLink(node)) return notify();
@@ -542,6 +543,7 @@ const SELECT_OBSERVER = `(() => {
   const holdsSelect = (node) => {
     if (!node || node.nodeType !== 1) return false;
     if (node.nodeName === "SELECT") return true;
+    if (!node.firstElementChild) return false;
     try { return typeof node.querySelector === "function" && node.querySelector("select") !== null; } catch { return false; }
   };
   const watch = () => {
@@ -2433,6 +2435,11 @@ export class BrowserService {
   /** 탭이 사라졌다 — 그 탭을 작업 탭으로 쥔 참가자의 기억을 같은 스페이스의 남은 쓰기 가능 탭(opener·인접·마지막 활성 우선)으로 재지정하거나, 없으면 비운다. */
   private forgetTab(op: ObjectiveBrowser, tab: Tab, fallbackTabId?: string | null): void {
     if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
+    tab.network.clear();
+    tab.networkBodies.clear();
+    tab.networkBodyPending.clear();
+    tab.console.length = 0;
+    tab.refs.clear();
     const remainingSpaceTabs = this.spaceTabs(op, tab.spaceId);
     for (const [participant, id] of [...op.currentTabs]) {
       if (id !== tab.id) continue;
