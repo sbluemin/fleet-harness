@@ -6,11 +6,9 @@ import { getOptionalScreenStorage } from "../../../../core/client/src/runtime/sc
 import { createServerBucket, getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import type { DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
-import { getGlobalSettingsStoreState } from "../../../settings/client/global-settings-store.js";
 import { setContextFlyout } from "../conversation/context-rail/store.js";
 import { getConversationSurface, subscribeConversationSurface } from "../conversation/conversation-surface-store.js";
 import { closeStageView, onStageViewOpen } from "../conversation/stage-view-store.js";
-import { isCommandBoardEnabled, subscribeCommandBoardEnabled } from "./command-board-experiment.js";
 
 /**
  * 지휘판(Command Board) 클라이언트 상태 — 좌측 사이드바 상단 고정 행과 ⌘B, 우측 컨텍스트 레일 딥링크가
@@ -269,23 +267,8 @@ function updateBucket(
   if (bucket.server === getActiveServer()) emit();
 }
 
-function isCommandBoardEnabledFor(server: ServerStore | null): boolean {
-  return server !== null
-    ? getGlobalSettingsStoreState(server).state?.experiments.commandBoard === true
-    : isCommandBoardEnabled();
-}
-
 commandBoardBucket.subscribeActive((nextStore, reason, previousStore) => {
   if (reason === "initial" || previousStore === nextStore) return;
-  if (nextStore !== null) {
-    const bucket = commandBoardBucket.peek(nextStore);
-    if (bucket && (bucket.open || bucket.returnTarget !== null) && !isCommandBoardEnabledFor(nextStore)) {
-      bucket.open = false;
-      bucket.returnTarget = null;
-      bucket.resumeReview = null;
-      bucket.snapshot = makeSnapshot(bucket);
-    }
-  }
   emit();
 });
 
@@ -322,14 +305,6 @@ onStageViewOpen(() => {
   const bucket = resolveBucket();
   if (!bucket.open && bucket.returnTarget === null) return;
   updateBucket(bucket, { open: false, returnTarget: null });
-});
-
-// 실험이 꺼지면 열려 있던 해당 서버의 보드와 복귀 표식도 닫는다 — 꺼진 기능의 화면이 가운데 칸에 남지 않게.
-subscribeCommandBoardEnabled(() => {
-  const { server, bucket } = commandBoardBucket.resolve();
-  if ((bucket.open || bucket.returnTarget !== null) && !isCommandBoardEnabledFor(server)) {
-    updateBucket(bucket, { open: false, returnTarget: null });
-  }
 });
 
 export function getCommandBoardState(targetServer?: ServerStore | null): CommandBoardStoreState {
@@ -383,7 +358,7 @@ export function openCommandBoard(
   targetServer?: ServerStore | null,
 ): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
-  if (getViewModeSnapshot().effective === "mobile" || !isCommandBoardEnabledFor(server)) return false;
+  if (getViewModeSnapshot().effective === "mobile") return false;
   const bucket = resolveBucket(server);
   closeStageView();
   setContextFlyout(null, server);
@@ -418,10 +393,6 @@ export function closeCommandBoard(targetServer?: ServerStore | null): void {
 export function toggleCommandBoard(targetServer?: ServerStore | null): boolean {
   const server = targetServer === undefined ? getActiveServer() : targetServer;
   if (getViewModeSnapshot().effective === "mobile") return false;
-  if (!isCommandBoardEnabledFor(server)) {
-    closeCommandBoard(server);
-    return false;
-  }
   const bucket = resolveBucket(server);
   if (bucket.open) {
     closeCommandBoard(server);

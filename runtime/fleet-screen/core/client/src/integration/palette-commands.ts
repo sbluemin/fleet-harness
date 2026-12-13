@@ -8,7 +8,6 @@ import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 
 import { CORE_SHORTCUT_COMMANDS } from "./shortcut-bindings.js";
 import { getDisplaySettingsStoreState, getGlobalSettingsStoreState } from "../../../../features/settings/client/global-settings-store.js";
-import { isCommandBoardEnabled } from "../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { getT, type CoreMessageKey } from "../i18n/index.js";
 import { fuzzyMatchPaletteLabel, searchTokens, type PaletteCommandMatch } from "./palette-match.js";
 
@@ -167,7 +166,7 @@ export function buildPaletteCommands(
     const undoKey = options.undoKind === "deletion" ? "palette.undoClose" : "palette.undoArchive";
     push({ commandId: "undo-close", label: t(undoKey), aliasLabel: alias(undoKey), action: { kind: "undo-close" }, group: "console", glyph: "console-undo", shortcut: "console.undo-close" });
   }
-  if (isCommandBoardEnabled()) push({ commandId: "open-command-board", label: t("palette.openCommandBoard"), aliasLabel: alias("palette.openCommandBoard"), action: { kind: "open-command-board" }, group: "console", glyph: "console-flow", shortcut: "console.command-board" });
+  push({ commandId: "open-command-board", label: t("palette.openCommandBoard"), aliasLabel: alias("palette.openCommandBoard"), action: { kind: "open-command-board" }, group: "console", glyph: "console-flow", shortcut: "console.command-board" });
   const theWorldEnabled = options?.theWorldEnabled ?? (getGlobalSettingsStoreState().state?.experiments.theWorld === true);
   if (theWorldEnabled) {
     push({

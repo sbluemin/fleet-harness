@@ -13,7 +13,6 @@ import { selectNestedBody, focusObjective } from "../../integration/store.js";
 import type { ObjectiveRecord, ObjectiveNotification } from "../../integration/types.js";
 import { useOptionalActiveServerStore, useOptionalSlotValue } from "../../runtime/screen-context.js";
 import { MobileCommandBoard } from "../../../../../features/workspace/client/command-board/command-board.js";
-import { useCommandBoardEnabled, useCommandBoardSettingKnown } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { openCommanderConversation } from "../../../../../features/workspace/client/commander-tab/commander-navigation.js";
 import { useClaimMobileBar } from "./mobile-bar-context.js";
 import { MobileIcon } from "./mobile-icons.js";
@@ -75,15 +74,7 @@ export function MobileShell({ objectiveRecords, activeObjectiveId, objectiveReco
 }) {
   const t = useT();
   const activeTool = useMobileTool();
-  const storedDestination = useMobileDestination();
-  // 목표 보드 실험이 꺼져 있으면 저장·복원된 보드 목적지도 홈으로 떨어진다(빈 화면 대신).
-  const commandBoardEnabled = useCommandBoardEnabled();
-  const commandBoardSettingKnown = useCommandBoardSettingKnown();
-  const commandBoardBlocked = storedDestination.kind === "command-board" && !commandBoardEnabled;
-  const destination = commandBoardBlocked ? { kind: "home" as const } : storedDestination;
-  useEffect(() => {
-    if (commandBoardBlocked && commandBoardSettingKnown) setMobileDestination({ kind: "home" });
-  }, [commandBoardBlocked, commandBoardSettingKnown]);
+  const destination = useMobileDestination();
   const consoleState = useConsoleState();
   const commodores = useCommodoreList();
   // 심리스 콘솔 도착(계약 6절·r1) — 문서 적재 때 실려 온 사령관(·목표)을 한 번 연다.

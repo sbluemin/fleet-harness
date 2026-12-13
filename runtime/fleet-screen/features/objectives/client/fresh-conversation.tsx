@@ -2,7 +2,6 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
-import { useCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
 import type { ClientConversationCapability, ConversationSurfaceDescriptor } from "../../workspace/shared/conversation-surfaces.js";
 
@@ -182,7 +181,6 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
   const objective = useSyncExternalStore(subscribeObjectiveOrFinished, () => findObjective(objectiveId), () => findObjective(objectiveId));
   const accent = useAvatarAccent(objectiveRecordAvatarKey(objectiveId));
   const live = useSyncExternalStore(subscribeObjective, () => commanderLive(objectiveId), () => commanderLive(objectiveId));
-  const commandBoardEnabled = useCommandBoardEnabled();
   const launchRows = useLaunchRows();
   const [loadState, setLoadState] = useState({ objectiveId, pending: true, failed: false });
   const [attempt, retry] = useState(0);
@@ -237,16 +235,14 @@ function FreshObjectiveBody({ objectiveId, language, onClose, composer }: { read
                   </span>
                 ) : null}
               </div>
-              {commandBoardEnabled ? (
-                <button
-                  type="button"
-                  className="objectives-fresh-board-link"
-                  onClick={() => openCommandBoard()}
-                >
-                  <span aria-hidden="true">←</span>
-                  <span>{t("objectives.fresh.backToBoard")}</span>
-                </button>
-              ) : null}
+              <button
+                type="button"
+                className="objectives-fresh-board-link"
+                onClick={() => openCommandBoard()}
+              >
+                <span aria-hidden="true">←</span>
+                <span>{t("objectives.fresh.backToBoard")}</span>
+              </button>
             </div>
             <h2 className="objectives-fresh-title">{objective.title}</h2>
           </header>

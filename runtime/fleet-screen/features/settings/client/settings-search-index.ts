@@ -442,14 +442,6 @@ export function buildSettingsSearchItems(input: BuildSettingsSearchItemsInput): 
         keywords: ["window share computer use 원격 기기 화면 공유"],
       }),
       makeItem({
-        id: "experiments-command-board",
-        sectionId: "experiments",
-        label: t("settings.commandBoard.title"),
-        path: `${experimentsLabel} › ${aiCardLabel}`,
-        directAliases: ["목표 보드", "플로우", "objectives board", "command board", "flow"],
-        keywords: ["board canvas 보드 캔버스"],
-      }),
-      makeItem({
         id: "experiments-the-world",
         sectionId: "experiments",
         label: t("settings.theWorld.title"),

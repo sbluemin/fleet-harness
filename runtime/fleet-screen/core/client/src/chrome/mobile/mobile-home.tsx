@@ -22,7 +22,6 @@ import { useAvatarClaims, KeyedAvatar } from "../../../../../features/workspace/
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import type { MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useObjectiveClusters } from "../../../../../features/workspace/client/objective-clusters.js";
-import { useCommandBoardEnabled } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { isNotStartedRow } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
 import type { ObjectiveCluster } from "../../../../../features/objectives/shared/objective-clusters.js";
 import { resolveObjectiveActivity } from "../../../../../features/execution/client/objective-activity.js";
@@ -131,7 +130,6 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
   const allTaskforces = useTaskforces();
   const order = useSidebarOrder();
   const clusters = useObjectiveClusters();
-  const commandBoardEnabled = useCommandBoardEnabled();
   const attentionRows = useMobileAttentionRows();
   const bindings = useRailEntries();
 
@@ -473,22 +471,18 @@ export function MobileHome({ state }: { readonly state: ConsoleState }) {
         ) : null}
         {sections.error ? <p className="mobile-home-section-error" role="alert">{t("sidebar.commodoreSection.error")}</p> : null}
         <div className="mobile-home-roster">
-          {commandBoardEnabled || (faces.length > 0 && sections.layout.sections.length === 0) ? (
-            <div className="mobile-home-roster-head">
-              <span>{t("mobile.search.kind.commodore")}</span>
-              {commandBoardEnabled ? (
-                <button
-                  type="button"
-                  data-press="r1"
-                  className="mobile-home-all-objectives"
-                  onClick={() => setMobileDestination({ kind: "command-board" })}
-                >
-                  {t("commandBoard.mobileAllObjectives")}
-                  <MobileIcon name="right" size={14} />
-                </button>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="mobile-home-roster-head">
+            <span>{t("mobile.search.kind.commodore")}</span>
+            <button
+              type="button"
+              data-press="r1"
+              className="mobile-home-all-objectives"
+              onClick={() => setMobileDestination({ kind: "command-board" })}
+            >
+              {t("commandBoard.mobileAllObjectives")}
+              <MobileIcon name="right" size={14} />
+            </button>
+          </div>
           <MobileConsoleHomeList scrollRef={scrollRef} local={<>
             {faces.length === 0 && commodoreListLoaded() && sections.layout.sections.length === 0 ? <p className="mobile-conv-empty-note">{t("mobile.home.noCommodore")}</p> : null}
             {buckets.map((bucket) => {

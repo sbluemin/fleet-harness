@@ -185,7 +185,7 @@ function setupShellHarness() {
   } as unknown as CommodoreClientDeps));
   cleanups.push(installGlobalPlugins(consoleEvents));
 
-  // Enable commandBoard & theWorld experiments on this server store so openCommandBoard succeeds.
+  // Enable theWorld experiment on this server store for stage shell transitions.
   hydrateGlobalSettings({
     experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commodore: true, commandBoard: true, theWorld: true },
     shortcuts: {},

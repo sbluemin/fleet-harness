@@ -237,23 +237,35 @@ describe("global settings routes", () => {
     expect(invalid.updateCalls).toBe(0);
   });
 
-  it("keeps the objectives board experiment off by default and never resets it from a request that omits the key", async () => {
-    expect(DEFAULT_EXPERIMENT_SETTINGS.commandBoard).toBe(false);
-    expect(sanitizeConsoleSettingsData({ version: 1, general: { experiments: { taskforce: true } } }).general?.experiments?.commandBoard).toBe(false);
-    const on = createRouterHarness({ general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS } }, body: { experiments: { commandBoard: true } } });
-    await on.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(on.writes[0]?.status).toBe(200);
-    expect(on.currentGeneral()?.experiments?.commandBoard).toBe(true);
-    // 이 키를 모르는 옛 클라이언트의 저장이 켜 둔 보드를 끄지 않는다.
-    on.setBody({ experiments: { taskforce: true } });
-    await on.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(on.currentGeneral()?.experiments?.commandBoard).toBe(true);
-    on.setBody({ experiments: { commandBoard: false } });
-    await on.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(on.currentGeneral()?.experiments?.commandBoard).toBe(false);
+  it("keeps Flow (commandBoard) always enabled across missing defaults, legacy false on disk, and old-client false saves", async () => {
+    expect(DEFAULT_EXPERIMENT_SETTINGS.commandBoard).toBe(true);
+    expect(resolveExperimentSettings(undefined).commandBoard).toBe(true);
+    expect(resolveExperimentSettings({}).commandBoard).toBe(true);
+    expect(resolveExperimentSettings({ commandBoard: false }).commandBoard).toBe(true);
+    expect(sanitizeConsoleSettingsData({ version: 1, general: { experiments: { commandBoard: false } } }).general?.experiments?.commandBoard).toBe(true);
+
+    const missing = createRouterHarness({});
+    expect(readExperimentSettings(missing.store).commandBoard).toBe(true);
+    await missing.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(missing.writes[0]?.body).toMatchObject({ experiments: { commandBoard: true } });
+
+    const legacyDisk = createRouterHarness({
+      general: { experiments: { ...DEFAULT_EXPERIMENT_SETTINGS, commandBoard: false } },
+      body: { experiments: { commandBoard: false } },
+    });
+    expect(readExperimentSettings(legacyDisk.store).commandBoard).toBe(true);
+    await legacyDisk.router({ req: jsonReq("GET"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(legacyDisk.writes[0]?.body).toMatchObject({ experiments: { commandBoard: true } });
+
+    await legacyDisk.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
+    expect(legacyDisk.writes[1]?.status).toBe(200);
+    expect(legacyDisk.writes[1]?.body).toMatchObject({ state: { experiments: { commandBoard: true } } });
+    expect(legacyDisk.currentGeneral()?.experiments?.commandBoard).toBe(true);
+
     const invalid = createRouterHarness({ body: { experiments: { commandBoard: "yes" } } });
     await invalid.router({ req: jsonReq("PUT"), res: res(), pathname: "/api/v1/settings/global" });
-    expect(invalid.writes[0]?.status).toBe(400);
+    expect(invalid.writes[0]).toEqual({ status: 400, body: { error: "invalid_experiments" } });
+    expect(invalid.updateCalls).toBe(0);
   });
 
   it("keeps The World experiment off by default, preserves opt-in across partial saves, and gates its metrics route", async () => {
