@@ -6,7 +6,6 @@ import type { GroupWriteResult } from "@fleet-console/protocol/features/executio
 import { splitPluginId } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { readChatCommandLaneName } from "../../execution/host/agent/chat-events.js";
-import { validateChatFileReference } from "../../workspace/host/chat-file.js";
 import { messageChannelKnown, readObjectiveLaunch, withObjectiveLaunchPreset } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ObjectivesFeatureDeps } from "./deps.js";
 
@@ -373,52 +372,29 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
   const pendingOpenUIFeedback = new Map<string, string>();
   const isSlashCommand = (text: string): boolean => text.trimStart().startsWith("/");
   const resolveContextReferences = (
-    objectiveId: string,
     rawRefs: readonly ComposerContextReference[] | undefined,
   ): readonly ComposerContextReference[] => {
     if (!rawRefs?.length) return [];
     if (rawRefs.length > MAX_COMPOSER_CONTEXT_REFERENCES) throw new ObjectiveStoreError("invalid_context_reference");
-    const activePlugins = rawRefs.some((ref) => ref.kind === "plugin")
-      ? new Map((ctx.objectivePlugins?.() ?? []).map((entry) => [entry.id, entry.label || splitPluginId(entry.id).plugin]))
-      : null;
+    const activePlugins = new Map(
+      (ctx.objectivePlugins?.() ?? []).map((entry) => [entry.id, entry.label || splitPluginId(entry.id).plugin]),
+    );
     const seen = new Set<string>();
     const resolved: ComposerContextReference[] = [];
     for (const ref of rawRefs) {
-      if (ref.kind === "plugin") {
-        if (!activePlugins?.has(ref.id)) throw new ObjectiveStoreError("plugin_not_found");
-        const key = `plugin:${ref.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        resolved.push({ kind: "plugin", id: ref.id, label: activePlugins.get(ref.id)!.slice(0, 200) });
-        continue;
-      }
-      const validated = validateChatFileReference(ctx.paths, { objectiveId }, ref.path);
-      if (!validated.ok) throw new ObjectiveStoreError("invalid_context_reference");
-      const key = `file:${validated.path}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      resolved.push({ kind: "file", path: validated.path, label: validated.name.slice(0, 200) });
+      if (!activePlugins.has(ref.id)) throw new ObjectiveStoreError("plugin_not_found");
+      if (seen.has(ref.id)) continue;
+      seen.add(ref.id);
+      resolved.push({ kind: "plugin", id: ref.id, label: activePlugins.get(ref.id)!.slice(0, 200) });
     }
     return resolved;
   };
   const applyContextReferences = (text: string, refs: readonly ComposerContextReference[]): string => {
     if (!refs.length) return text;
-    const headerLines: string[] = [];
-    const plugins = refs.filter((ref): ref is Extract<ComposerContextReference, { kind: "plugin" }> => ref.kind === "plugin");
-    const files = refs.filter((ref): ref is Extract<ComposerContextReference, { kind: "file" }> => ref.kind === "file");
-    if (plugins.length) {
-      headerLines.push(
-        "Installed plugins referenced by the person:",
-        ...plugins.map((ref) => `- ${JSON.stringify({ id: ref.id, name: ref.label })}`),
-      );
-    }
-    if (files.length) {
-      headerLines.push(
-        "Theater files referenced by the person (relative paths only; read them yourself if needed):",
-        ...files.map((ref) => `- ${JSON.stringify({ path: ref.path, name: ref.label })}`),
-      );
-    }
-    const header = headerLines.join("\n");
+    const header = [
+      "Installed plugins referenced by the person:",
+      ...refs.map((ref) => `- ${JSON.stringify({ id: ref.id, name: ref.label })}`),
+    ].join("\n");
     if (isSlashCommand(text)) {
       if (readChatCommandLaneName(text.trimStart()) !== null) return text;
       return `${text}\n\n${header}`;
@@ -2190,7 +2166,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       if (member === undefined) throw new ObjectiveStoreError("unknown_member");
       const target = member ? member.id : current.id;
       if (!referenceNode(target)) throw new ObjectiveStoreError("unknown_objectiveRecord");
-      const validatedRefs = resolveContextReferences(objectiveId, options?.contextReferences);
+      const validatedRefs = resolveContextReferences(options?.contextReferences);
       const deliveredText = applyContextReferences(text, validatedRefs);
       // 보관된 완료 목표의 지휘관은 「복원」처럼 휴면으로 되살린 뒤 전한다 — 완료는 남는다.
       const wasArchived = current.archived;
@@ -2281,7 +2257,7 @@ export function createLaunchService(ctx: ObjectivesFeatureDeps, store: Objective
       const clientSendId = options?.actor === "human" ? options.clientSendId : undefined;
       if (pending.has(objectiveId) || pending.has(`${objectiveId}:muster`)) throw new ObjectiveStoreError("objective_busy");
       const current = editableObjective(objectiveId);
-      const validatedRefs = resolveContextReferences(objectiveId, options?.contextReferences);
+      const validatedRefs = resolveContextReferences(options?.contextReferences);
       const deliveredText = applyContextReferences(text, validatedRefs);
       const ids = [current.id, ...current.members.map((member) => member.id)];
       const humanId = randomUUID();

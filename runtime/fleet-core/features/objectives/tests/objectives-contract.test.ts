@@ -4254,25 +4254,19 @@ describe("Objectives contract", () => {
     expect(h.markedFresh).toEqual([]);
   });
 
-  it("validates contextReferences on commander/message and conversation/broadcast and guards slash commands against fresh-notice and OpenUI wrappers", async () => {
+  it("validates plugin contextReferences on commander/message and conversation/broadcast, rejects file references, and guards slash commands against fresh-notice and OpenUI wrappers", async () => {
     const freshNotices = new Set<string>();
     const h = harness(() => "http://console.invalid", {
       freshNotices,
       objectivePlugins: () => [{ id: "active@team", label: "Active Tool" }],
     });
-    fs.mkdirSync(path.join(h.theaterPath, "src"), { recursive: true });
-    fs.writeFileSync(path.join(h.theaterPath, "src", "index.ts"), "SECRET_CONTENT_DO_NOT_INLINE");
-    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-obj-out-")));
-    dirs.push(outsideDir);
-    fs.writeFileSync(path.join(outsideDir, "outside.txt"), "outside");
-    fs.symlinkSync(path.join(outsideDir, "outside.txt"), path.join(h.theaterPath, "escape.txt"));
 
     const obj = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context refs", missions: [{ text: "work" }] });
     await h.launch.startCommander(obj.id);
     const commander = obj.id;
     h.activity.set(commander, "idle");
 
-    // 비활성/미설치 플러그인 및 심볼릭 링크·경계 밖 파일은 400으로 거절한다.
+    // 비활성/미설치 플러그인은 400 plugin_not_found, 신규 파일 참조는 스키마 경계에서 400 invalid_request로 거절한다.
     expect(await h.route("commander/message", {
       objectiveId: commander,
       text: "use excluded",
@@ -4280,41 +4274,35 @@ describe("Objectives contract", () => {
     })).toMatchObject({ status: 400, value: { error: "plugin_not_found" } });
     expect(await h.route("commander/message", {
       objectiveId: commander,
-      text: "read escape",
-      contextReferences: [{ kind: "file", path: "escape.txt", label: "escape.txt" }],
-    })).toMatchObject({ status: 400, value: { error: "invalid_context_reference" } });
+      text: "read file ref",
+      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+    })).toMatchObject({ status: 400, value: { error: "invalid_request" } });
     expect(await h.route("conversation/broadcast", {
       objectiveId: commander,
-      text: "broadcast escape",
-      contextReferences: [{ kind: "file", path: "../outside.txt", label: "outside.txt" }],
-    })).toMatchObject({ status: 400, value: { error: "invalid_context_reference" } });
+      text: "broadcast file ref",
+      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+    })).toMatchObject({ status: 400, value: { error: "invalid_request" } });
 
-    // 검증된 플러그인·파일 참조는 구조화 헤더(상대 경로만, 내용 미포함)로 전달된다.
+    // 검증된 플러그인 참조는 구조화 헤더로 전달된다.
     const validMsg = await h.route("commander/message", {
       objectiveId: commander,
-      text: "inspect this file",
-      contextReferences: [
-        { kind: "plugin", id: "active@team", label: "spoofed" },
-        { kind: "file", path: "src/index.ts", label: "spoofed" },
-      ],
+      text: "inspect with plugin",
+      contextReferences: [{ kind: "plugin", id: "active@team", label: "spoofed" }],
     });
     expect(validMsg.status).toBe(200);
     const delivered = h.sent.at(-1)!.text;
     expect(delivered).toContain('{"id":"active@team","name":"Active Tool"}');
-    expect(delivered).toContain('{"path":"src/index.ts","name":"index.ts"}');
-    expect(delivered).toContain("inspect this file");
-    expect(delivered).not.toContain("SECRET_CONTENT_DO_NOT_INLINE");
-    expect(delivered).not.toContain(h.theaterPath);
-    expect(h.deliveries.at(-1)?.display).toBe("inspect this file");
+    expect(delivered).toContain("inspect with plugin");
+    expect(h.deliveries.at(-1)?.display).toBe("inspect with plugin");
 
-    // conversation/broadcast도 검증된 contextReferences를 함께 전달한다.
+    // conversation/broadcast도 검증된 플러그인 contextReferences를 함께 전달한다.
     const validBroadcast = await h.route("conversation/broadcast", {
       objectiveId: commander,
       text: "sync all",
-      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+      contextReferences: [{ kind: "plugin", id: "active@team", label: "Active Tool" }],
     });
     expect(validBroadcast.status).toBe(200);
-    expect(h.sent.at(-1)!.text).toContain('{"path":"src/index.ts","name":"index.ts"}');
+    expect(h.sent.at(-1)!.text).toContain('{"id":"active@team","name":"Active Tool"}');
     expect(h.sent.at(-1)!.text).toContain("sync all");
 
     // 슬래시 명령 보호: fresh-notice(앞 추가)와 OpenUI 피드백(뒤 추가)이 `/` 명령을 오염시키거나 소비하지 않는다.
@@ -4329,7 +4317,7 @@ describe("Objectives contract", () => {
     const compactSlash = await h.route("commander/message", {
       objectiveId: commander,
       text: "/compact",
-      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+      contextReferences: [{ kind: "plugin", id: "active@team", label: "Active Tool" }],
     });
     expect(compactSlash.status).toBe(200);
     expect(h.sent.at(-1)!.text).toBe("/compact");
@@ -4338,11 +4326,11 @@ describe("Objectives contract", () => {
     const skillSlash = await h.route("commander/message", {
       objectiveId: commander,
       text: "/review",
-      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+      contextReferences: [{ kind: "plugin", id: "active@team", label: "Active Tool" }],
     });
     expect(skillSlash.status).toBe(200);
     expect(h.sent.at(-1)!.text.startsWith("/review")).toBe(true);
-    expect(h.sent.at(-1)!.text).toContain('{"path":"src/index.ts","name":"index.ts"}');
+    expect(h.sent.at(-1)!.text).toContain('{"id":"active@team","name":"Active Tool"}');
     expect(h.sent.at(-1)!.text).not.toContain("NonExistentWidget");
     expect(freshNotices.has(commander)).toBe(true);
 
