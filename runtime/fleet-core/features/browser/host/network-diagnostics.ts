@@ -62,6 +62,7 @@ export const RESPONSE_HEADER_ALLOWLIST: ReadonlySet<string> = new Set([
 const HEADER_VALUE_MAX_LEN = 200;
 const HEADER_MAX_COUNT = 24;
 const URL_MAX_LEN = 512;
+const URL_MATCH_MAX_LEN = 4096;
 const URL_MAX_QUERY_PARAMS = 16;
 const URL_MAX_QUERY_KEY_LEN = 64;
 
@@ -191,6 +192,42 @@ export function sanitizeNetworkUrl(rawUrl: string): string {
     const withoutQuery = withoutHash.replace(/\?.*$/, "");
     const withoutUserinfo = withoutQuery.replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@]*@/, "$1");
     return clampString(withoutUserinfo, URL_MAX_LEN);
+  }
+}
+
+/**
+ * `wait_for(network_url_contains)` 내부 매칭 전용 URL 정제.
+ * 출력에는 절대 노출하지 않으며 userinfo·#hash·민감 쿼리값·시크릿 패턴은 제거하고,
+ * 비민감 쿼리값과 긴 경로(최대 4096자)는 매칭을 위해 유지한다.
+ */
+export function sanitizeNetworkMatchUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
+  const trimmed = rawUrl.trim();
+  if (/^data:/i.test(trimmed)) return sanitizeNetworkUrl(trimmed);
+  const isRelative = trimmed.startsWith("/") && !trimmed.startsWith("//");
+  try {
+    const parsed = isRelative ? new URL(trimmed, "http://placeholder.invalid") : new URL(trimmed);
+    const parts: string[] = [];
+    for (const [rawKey, rawVal] of parsed.searchParams) {
+      const sensitive = SENSITIVE_QUERY_KEY_RE.test(rawKey)
+        || containsHeaderSecret(rawKey)
+        || isOpaqueSecretString(rawKey)
+        || containsHeaderSecret(rawVal)
+        || isOpaqueSecretString(rawVal.trim());
+      parts.push(`${rawKey}=${sensitive ? "[redacted]" : rawVal}`);
+    }
+    const search = parts.length > 0 ? `?${parts.join("&")}` : "";
+    if (isRelative) {
+      return `${parsed.pathname}${search}`.slice(0, URL_MATCH_MAX_LEN);
+    }
+    parsed.username = "";
+    parsed.password = "";
+    parsed.hash = "";
+    parsed.search = "";
+    const base = `${parsed.origin !== "null" ? `${parsed.origin}${parsed.pathname}` : `${parsed.protocol}//${parsed.host}${parsed.pathname}`}`;
+    return `${base}${search}`.slice(0, URL_MATCH_MAX_LEN);
+  } catch {
+    return sanitizeNetworkUrl(trimmed);
   }
 }
 

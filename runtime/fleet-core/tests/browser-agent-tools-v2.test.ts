@@ -949,6 +949,19 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(errorsRes.content[0]!.text).toContain("req-slow-500");
       expect(errorsRes.content[0]!.text).not.toContain("req-very-slow");
 
+      // wait_for(network_url_contains) matches non-sensitive query values and >512-char paths while returning sanitized URL and never matching redacted secrets
+      const longSeg = `${"a".repeat(520)}/final-tail`;
+      desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-search-q", loaderId: "l1", type: "Fetch", request: { method: "GET", url: `http://127.0.0.1/api/search/${longSeg}?q=widget&token=secret-wait-val` } }, sessionId: viewId });
+      desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-search-q", response: { status: 200, mimeType: "application/json" } }, sessionId: viewId });
+      desktop.emit({ method: "Network.loadingFinished", params: { requestId: "req-search-q", encodedDataLength: 16 }, sessionId: viewId });
+      const waitQuery = parseJson(await waitFor.execute({ condition: { network_url_contains: "final-tail?q=widget" }, timeout_ms: 200 }, ctx) as { content: { type: string; text: string }[] });
+      expect(waitQuery.matched).toBe(true);
+      expect((waitQuery.request as Record<string, unknown>).requestId).toBe("req-search-q");
+      expect(String((waitQuery.request as Record<string, unknown>).url)).not.toContain("secret-wait-val");
+      expect(String((waitQuery.request as Record<string, unknown>).url)).not.toContain("widget");
+      const waitSecretOracle = parseJson(await waitFor.execute({ condition: { network_url_contains: "secret-wait-val" }, timeout_ms: 60 }, ctx) as { content: { type: string; text: string }[] });
+      expect(waitSecretOracle.matched).toBe(false);
+
       // responseBody recovers after transient No data found race
       desktop.emit({ method: "Network.requestWillBeSent", params: { requestId: "req-race", loaderId: "l1", type: "Fetch", request: { method: "POST", url: "http://127.0.0.1/api/race" } }, sessionId: viewId });
       desktop.emit({ method: "Network.responseReceived", params: { requestId: "req-race", response: { status: 500, mimeType: "application/json" } }, sessionId: viewId });

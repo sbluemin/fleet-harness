@@ -58,7 +58,10 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
             const entry = entries[i]!;
             if (!entry.finished) continue;
             if ((entry.finishedAt ?? entry.at) < started - RECENT_NETWORK_WINDOW_MS) continue;
-            if (!entry.url.includes(condition.network_url_contains!)) continue;
+            const urlMatched = typeof service.networkUrlMatches === "function"
+              ? service.networkUrlMatches(objectiveId, tabId, entry.requestId, condition.network_url_contains!)
+              : entry.url.includes(condition.network_url_contains!);
+            if (!urlMatched) continue;
             if (condition.status_min !== undefined && (entry.status === null || entry.status < condition.status_min)) continue;
             if (condition.status_max !== undefined && (entry.status === null || entry.status > condition.status_max)) continue;
             matchedRequest = {

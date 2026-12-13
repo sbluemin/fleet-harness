@@ -14,7 +14,7 @@ import { acceptBrowserPasswordResult, browserPasswordDispatchError, BrowserPassw
 import { macEditCommand, modifierBits, parseKeyChord, type Modifiers } from "./keys.js";
 import { applyRemoteInputBatch, applySelectChoice, createRemoteSelectRegistry, probeSelectPresence, probeSelectTarget, RemoteInputError, type RemoteBatchResult, type RemoteInputCommand, type RemotePointerState } from "./remote-input.js";
 import { DESKTOP_BROWSER_POPUP_EVENT, type BrowserPageDialog, type DesktopEngine } from "./desktop-engine.js";
-import { isSensitiveNetworkPath, sanitizeHeaders, sanitizeNetworkUrl, sanitizeResponseBody, summarizeRequestBody, type NetworkRequestBodySummary } from "./network-diagnostics.js";
+import { isSensitiveNetworkPath, sanitizeHeaders, sanitizeNetworkMatchUrl, sanitizeNetworkUrl, sanitizeResponseBody, summarizeRequestBody, type NetworkRequestBodySummary } from "./network-diagnostics.js";
 import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isDesktopRecordCommand, isDesktopRecordReply, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, sanitizeDesktopBrowserSpaceAvatar, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserRecordParams, type DesktopBrowserSpaceAvatar, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type DesktopRecordCommand, type DesktopRecordReply, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
@@ -333,6 +333,7 @@ interface Tab {
   console: ConsoleEntry[];
   consoleErrors: number;
   network: Map<string, NetworkEntry>;
+  networkMatchUrls: Map<string, string>;
   networkBodies: Map<string, CachedResponseBody>;
   networkBodyPending: Map<string, Promise<void>>;
   loaderId?: string;
@@ -2469,7 +2470,7 @@ export class BrowserService {
         const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId: created.targetId, flatten: true });
         this.assertContextGeneration(op, generation);
         assertSpace();
-        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
+        tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId, targetId: created.targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
         // 사람의 새 탭·에이전트 `tabs_create` 는 그 스페이스 끝에 선다 — 크롬 Ctrl+T 와 같고 삽입 관계가 없다.
         this.registerTab(op, tab, Number.MAX_SAFE_INTEGER);
       } catch (error) {
@@ -2550,7 +2551,7 @@ export class BrowserService {
       const attached = await client.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
       // 준비 중에 팝업이 스스로 닫혀도(detachedFromTarget) 이 탭을 찾아 접을 수 있게 먼저 등록한다.
       const slot = this.popupOrderTarget(op, opener, flags.background === true);
-      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
+      tab = { id: crypto.randomUUID().slice(0, 8), displayNumber: ++op.nextTabNumber, spaceId, ownerId: opener.ownerId, openerTabId: opener.id, ...(flags.windowPopup === true ? { windowPopup: true } : {}), ...(slot.openerId !== null ? { orderOpener: slot.openerId } : {}), targetId, sessionId: attached.sessionId, url: "about:blank", title: "", favicon: null, faviconData: null, faviconSource: null, frameId: null, loading: false, history: { index: 0, length: 1, leadingBlank: true }, console: [], consoleErrors: 0, network: new Map(), networkMatchUrls: new Map(), networkBodies: new Map(), networkBodyPending: new Map(), previousNavigationFailures: new Map(), previousNavigationBodies: new Map(), refs: new Map(), refFrames: new Map(), selectProbe: null };
       // 앞으로 여는 열기는 이 스페이스에 살아 있던 삽입 관계를 모두 지운 뒤 새 탭만 opener 에 매단다(크롬과 같다).
       if (!flags.background && slot.openerId !== null) this.forgetOrderOpeners(op, spaceId);
       this.registerTab(op, tab, slot.index);
@@ -2674,6 +2675,7 @@ export class BrowserService {
     this.cancelRecordings((entry) => entry.tabId === tab.id);
     if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
     tab.network.clear();
+    tab.networkMatchUrls.clear();
     tab.networkBodies.clear();
     tab.networkBodyPending.clear();
     tab.previousNavigationFailures.clear();
@@ -3118,6 +3120,7 @@ export class BrowserService {
               tab.networkBodyPending.delete(id);
             }
             tab.network.delete(id);
+            tab.networkMatchUrls.delete(id);
             tab.networkBodies.delete(id);
           }
         }
@@ -3199,12 +3202,13 @@ export class BrowserService {
       case "Network.requestWillBeSent": {
         if (tab.network.size >= NETWORK_RING) {
           const oldest = tab.network.keys().next().value;
-          if (oldest) { tab.network.delete(oldest); tab.networkBodies.delete(oldest); tab.networkBodyPending.delete(oldest); }
+          if (oldest) { tab.network.delete(oldest); tab.networkMatchUrls.delete(oldest); tab.networkBodies.delete(oldest); tab.networkBodyPending.delete(oldest); }
         }
         const rawUrl = typeof p.request?.url === "string" ? p.request.url : "";
         const sanitizedReqHeaders = sanitizeHeaders(p.request?.headers, "request");
         const requestBody = summarizeRequestBody(rawUrl, p.request?.headers, p.request?.postData, p.request?.hasPostData);
         const startedMonotonic = typeof p.timestamp === "number" && Number.isFinite(p.timestamp) ? p.timestamp : undefined;
+        tab.networkMatchUrls.set(p.requestId, sanitizeNetworkMatchUrl(rawUrl));
         tab.network.set(p.requestId, {
           requestId: p.requestId,
           loaderId: String(p.loaderId ?? ""),
@@ -5047,6 +5051,19 @@ export class BrowserService {
       return regex.test(entry.url) || regex.test(entry.method) || regex.test(entry.type) || regex.test(String(entry.status ?? ""));
     });
     return entries.slice(-(options.limit ?? 100));
+  }
+
+  /** `wait_for(network_url_contains)` 전용 비노출 매칭: 민감값은 제외하고 비민감 쿼리·긴 경로 매칭을 유지한다. */
+  networkUrlMatches(objectiveId: string, tabId: string | null | undefined, requestId: string, substring: string): boolean {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return false;
+    const tab = tabId ? op.tabs.get(tabId) : (op.activeTabId ? op.tabs.get(op.activeTabId) : undefined);
+    if (!tab) return false;
+    const entry = tab.network.get(requestId);
+    if (!entry) return false;
+    if (entry.url.includes(substring)) return true;
+    const matchUrl = tab.networkMatchUrls.get(requestId);
+    return matchUrl !== undefined && matchUrl.includes(substring);
   }
 
   /** 상세 네트워크 조회가 실제 페이지 CDP 호출(Network.getResponseBody)을 필요로 하는지 판별한다. */
