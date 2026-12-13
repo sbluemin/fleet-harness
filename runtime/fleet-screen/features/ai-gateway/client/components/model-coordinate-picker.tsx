@@ -356,9 +356,10 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
     return () => window.cancelAnimationFrame(frame);
   }, [open, maxWidth]);
 
-  // 열릴 때 선택된 행이 스크롤 밖에 있으면 시야 안으로 가져오고, 키보드 열기 의도가 있으면 초점을 옮긴다.
+  const placed = placement !== null;
+  // 배치가 적용되어 보이기 시작한 직후 선택 행을 시야 안으로 가져오고, 키보드 열기 의도가 있으면 초점을 옮긴다.
   React.useLayoutEffect(() => {
-    if (!open || !panelRef.current) return;
+    if (!open || !placed || !panelRef.current) return;
     const activeRow = panelRef.current.querySelector<HTMLElement>('.commodore-composer-row-line.is-active, .commodore-composer-row.is-extra.is-active');
     activeRow?.scrollIntoView?.({ block: "nearest" });
     if (!focusIntent.current) return;
@@ -366,7 +367,7 @@ function DesktopCoordinatePicker(props: ModelCoordinatePickerProps): React.React
     const target = focusIntent.current === "last" ? radios.at(-1) : (radios.find((el) => el.getAttribute("aria-checked") === "true") ?? radios[0]);
     focusIntent.current = null;
     target?.focus({ preventScroll: true });
-  }, [open]);
+  }, [open, placed]);
 
   const anchorRefs = React.useMemo(() => [triggerRef] as const, []);
   usePopupDismiss({
