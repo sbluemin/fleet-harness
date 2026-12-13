@@ -175,6 +175,20 @@ describe("PageSlotController (own-screen page bounds pass-through & detached win
     expect(surfaceHost.target()?.page).toEqual({ x: 580, y: 92, width: 620, height: 708 });
     expect(surfaceHost.lastPage()).toEqual({ width: 620, height: 708 });
 
+    // Horizontal dock slide preserves settled page width without right-edge clamping or per-frame viewportChanged IPCs
+    controller.setBounds({ ...surface, bounds: { x: 1000, y: 92, width: 620, height: 708 }, sliding: true }, mainCaller);
+    expect(surfaceHost.target()?.page).toEqual({ x: 1000, y: 92, width: 620, height: 708 });
+    const viewportsAfterSlideStart = viewports.length;
+    controller.setBounds({ ...surface, bounds: { x: 820, y: 92, width: 620, height: 708 }, sliding: true }, mainCaller);
+    expect(surfaceHost.target()?.page).toEqual({ x: 820, y: 92, width: 620, height: 708 });
+    expect(viewports.length).toBe(viewportsAfterSlideStart);
+    // Fully offscreen to the right during slide stays parked (target === null)
+    controller.setBounds({ ...surface, bounds: { x: 1200, y: 92, width: 620, height: 708 }, sliding: true }, mainCaller);
+    expect(surfaceHost.target()).toBeNull();
+    // Settling without sliding restores exact non-sliding bounds
+    controller.setBounds({ ...surface, bounds: { x: 580, y: 92, width: 620, height: 708 } }, mainCaller);
+    expect(surfaceHost.target()?.page).toEqual({ x: 580, y: 92, width: 620, height: 708 });
+
     // Zoom 1.5 scales CSS rect and clamps strictly to window content bounds (1200x800)
     mainZoom = 1.5;
     controller.notifyMainWindowZoomChanged(1.5);

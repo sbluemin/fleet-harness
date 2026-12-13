@@ -205,20 +205,27 @@ export function createPageSlot(
       let currentPageArea: HTMLElement | null = null;
       let pendingRafId: number | null = null;
       let lastSentBounds: BridgePageBounds | null = null;
+      let lastSentSliding = false;
+      const splitContainer = host.closest<HTMLElement>(".browser-column-split");
 
       const emitBoundsIfChanged = (target: HTMLElement): void => {
         if (detached) return;
+        if (splitContainer?.dataset.preparing === "true") return;
         const next = measureElementBounds(target);
-        if (boundsEqual(lastSentBounds, next)) return;
+        const sliding = doc.documentElement.dataset.browserPanelMotion === "true";
+        if (boundsEqual(lastSentBounds, next) && lastSentSliding === sliding) return;
         lastSentBounds = next;
+        lastSentSliding = sliding;
         void bridge.pages.setBounds({
           connectionId: surface.connectionId,
           surfaceId: surface.surfaceId,
           bounds: next,
+          ...(sliding ? { sliding: true } : {}),
         }).catch(() => {
           // 예산 거절 등으로 전송이 실패하면 다음 프레임에 최신 경계를 다시 보낸다.
-          if (!detached && boundsEqual(lastSentBounds, next)) {
+          if (!detached && boundsEqual(lastSentBounds, next) && lastSentSliding === sliding) {
             lastSentBounds = null;
+            lastSentSliding = false;
             scheduleBoundsFrame();
           }
         });
@@ -277,7 +284,6 @@ export function createPageSlot(
         ? new ResizeObserver(() => syncImmediately())
         : null;
       resizeObserver?.observe(host);
-      const splitContainer = host.closest<HTMLElement>(".browser-column-split");
       if (splitContainer && splitContainer !== host) {
         resizeObserver?.observe(splitContainer);
       }

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { getConsoleAreaWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
+import { getConsoleAreaWidth, useConsoleAreaMotionTargetWidth, useConsoleAreaRect } from "@fleet-console/ui/console-area";
 import type { CommodoreBoardObjective } from "../../objectives/shared/commodore-board-client.js";
 import type { ColumnSplitWidthSpec } from "../../../core/client/src/chrome/pane/column-split-width.js";
 import {
@@ -138,10 +138,19 @@ export function useObjectivePanelDrawerMode(): {
   readonly dockStageWidth: number;
   readonly areaWidth: number;
 } {
-  const areaWidth = useConsoleAreaRect().width;
-  const { width: stageWidth, left: stageLeft } = useConversationStageGeometry();
+  const rectAreaWidth = useConsoleAreaRect().width;
+  const motionTargetAreaWidth = useConsoleAreaMotionTargetWidth();
+  const { width: measuredStageWidth, left: stageLeft } = useConversationStageGeometry();
   const sideBar = useSideBarState();
-  const reclaimPx = sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
+  const areaWidth = motionTargetAreaWidth ?? rectAreaWidth;
+  const stageWidth = motionTargetAreaWidth !== null
+    ? Math.max(0, motionTargetAreaWidth - (sideBar.manualCompact ? sideBar.compactWidth : sideBar.width))
+    : measuredStageWidth;
+  const reclaimPx = sidebarCompactReclaimPx(
+    areaWidth,
+    sideBar,
+    motionTargetAreaWidth !== null ? 0 : stageLeft,
+  );
   return {
     isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, reclaimPx),
     stageWidth,

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -101,12 +102,14 @@ export function useColumnSplitWidth({
   }, [active]);
 
   // 부모 분할 컨테이너 폭 실측(`containerWidth`가 외부에서 주어지지 않았을 때).
-  useEffect(() => {
+  // 첫 페인트 전에 동기 측정해 열기 첫 프레임의 비클램프 폭 점프를 막는다.
+  useLayoutEffect(() => {
     if (!active || providedContainerWidth !== undefined) return;
     const parent = splitRef.current?.parentElement;
     if (!parent) return;
     const measure = () => {
-      setMeasuredContainerWidth(parent.clientWidth);
+      const next = parent.clientWidth;
+      setMeasuredContainerWidth((current) => (current === next ? current : next));
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;

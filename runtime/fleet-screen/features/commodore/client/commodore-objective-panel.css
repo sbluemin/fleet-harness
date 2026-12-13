@@ -1493,7 +1493,7 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   height: 14px;
 }
 
-/* 분할선 드래그 중·패널 스프링 전환 중·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·패널 전환을 끈다. */
+/* 분할선 드래그 중·목표/브라우저 패널 스프링 전환 중·정착 커밋·뷰포트 리사이즈 중에는 지터 방지를 위해 대화 열·패널 전환을 끈다. */
 .conversation-stage:has(.commodore-objective-panel-split:is(.is-resizing, .is-animating)) :is(
   .group-chat-column,
   .group-chat-dock,
@@ -1502,7 +1502,17 @@ html[data-window-drag="true"] .commodore-objective-panel-scrim {
   .commodore-objective-panel-section-fold,
   .commodore-objective-panel-accordion
 ),
-html[data-viewport-resizing="true"] :is(
+.console-layout-frame:has(> .browser-column-split:is(.is-resizing, .is-animating)) :is(
+  .group-chat-column,
+  .group-chat-dock,
+  .commodore-objective-panel-column,
+  .commodore-objective-panel,
+  .commodore-objective-panel-section-fold,
+  .commodore-objective-panel-accordion
+),
+html:is([data-viewport-resizing="true"], [data-browser-panel-motion="true"], [data-browser-panel-settling="true"]) :is(
+  .group-chat-column,
+  .group-chat-dock,
   .commodore-objective-panel-split,
   .commodore-objective-panel-split-track,
   .commodore-objective-panel-column,

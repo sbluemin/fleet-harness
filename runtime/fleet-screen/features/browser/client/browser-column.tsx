@@ -8,6 +8,10 @@ import {
   type ReactElement,
 } from "react";
 
+import {
+  setConsoleAreaMotionTargetWidth,
+  setConsoleAreaResizeSuspended,
+} from "@fleet-console/ui/console-area";
 import type { PageSlot, PageSurface } from "../../../slots/index.js";
 import { ColumnSplitDivider, useColumnSplitWidth } from "../../../core/client/src/chrome/pane/column-split-divider.js";
 import {
@@ -18,6 +22,12 @@ import {
 import type { KeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { useOptionalScreenSlots, useOptionalScreenStorage } from "../../../core/client/src/runtime/screen-context.js";
 import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import {
+  CONVERSATION_SIDE_PANEL_DRAWER_PX,
+  CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX,
+  CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX,
+  conversationSidePanelDockMinStagePx,
+} from "../../workspace/client/conversation/conversation-layout.js";
 import {
   isSideBarRailCompact,
   setSideBarMotionWidth,
@@ -61,6 +71,69 @@ interface BrowserPanelSpringRuntime {
     readonly expandedWidth: number;
     readonly compactWidth: number;
   } | null;
+  objectivePanelSync: {
+    readonly splitEl: HTMLElement;
+    readonly trackEl: HTMLElement | null;
+    readonly expandedWidth: number;
+  } | null;
+  expectObjectivePanelReveal: boolean;
+  settleLockRafA: number;
+  settleLockRafB: number;
+}
+
+function resolveObjectivePanelSync(frame: HTMLElement | null): BrowserPanelSpringRuntime["objectivePanelSync"] {
+  const splitEl = frame?.querySelector<HTMLElement>(".commodore-objective-panel-split") ?? null;
+  if (!splitEl) return null;
+  const trackEl = splitEl.querySelector<HTMLElement>(".commodore-objective-panel-split-track");
+  const styledTrackWidth = trackEl ? Number.parseFloat(trackEl.style.width) : Number.NaN;
+  const expandedWidth = Number.isFinite(styledTrackWidth) && styledTrackWidth > 0
+    ? styledTrackWidth
+    : (trackEl?.offsetWidth || splitEl.getBoundingClientRect().width || splitEl.offsetWidth);
+  if (!Number.isFinite(expandedWidth) || expandedWidth <= 0) return null;
+  return { splitEl, trackEl, expandedWidth };
+}
+
+function releaseObjectivePanelSync(rt: BrowserPanelSpringRuntime, keepCollapsed: boolean): void {
+  const sync = rt.objectivePanelSync;
+  if (!sync) return;
+  if (keepCollapsed) {
+    sync.splitEl.classList.add("is-animating");
+    sync.splitEl.style.width = "0px";
+    if (sync.trackEl) sync.trackEl.style.opacity = "0";
+  } else {
+    sync.splitEl.classList.remove("is-animating");
+    sync.splitEl.style.width = "";
+    if (sync.trackEl) sync.trackEl.style.opacity = "";
+  }
+  rt.objectivePanelSync = null;
+}
+
+function releaseSettleLock(rt: BrowserPanelSpringRuntime): void {
+  if (rt.settleLockRafA !== 0) {
+    cancelAnimationFrame(rt.settleLockRafA);
+    rt.settleLockRafA = 0;
+  }
+  if (rt.settleLockRafB !== 0) {
+    cancelAnimationFrame(rt.settleLockRafB);
+    rt.settleLockRafB = 0;
+  }
+  if (typeof document !== "undefined") {
+    delete document.documentElement.dataset.browserPanelSettling;
+  }
+}
+
+function armSettleLock(rt: BrowserPanelSpringRuntime): void {
+  releaseSettleLock(rt);
+  if (typeof document === "undefined") return;
+  if (prefersReducedMotion() || typeof requestAnimationFrame !== "function") return;
+  document.documentElement.dataset.browserPanelSettling = "true";
+  rt.settleLockRafA = requestAnimationFrame(() => {
+    rt.settleLockRafA = 0;
+    rt.settleLockRafB = requestAnimationFrame(() => {
+      rt.settleLockRafB = 0;
+      delete document.documentElement.dataset.browserPanelSettling;
+    });
+  });
 }
 
 function prefersReducedMotion(): boolean {
@@ -175,6 +248,10 @@ export function BrowserColumn({
     prepareCleanup: null,
     frameEl: null,
     sidebarSync: null,
+    objectivePanelSync: null,
+    expectObjectivePanelReveal: false,
+    settleLockRafA: 0,
+    settleLockRafB: 0,
   });
   const latestLayoutRef = useRef({ settledSplitWidth });
   latestLayoutRef.current = { settledSplitWidth };
@@ -212,6 +289,20 @@ export function BrowserColumn({
         springRef.current.sidebarSync = null;
       }
     }
+
+    const objSync = springRef.current.objectivePanelSync;
+    if (objSync) {
+      if (active) {
+        const objProgress = Math.max(0, Math.min(1, 1 - progress));
+        objSync.splitEl.classList.add("is-animating");
+        objSync.splitEl.style.width = `${objProgress * objSync.expandedWidth}px`;
+        if (objSync.trackEl) {
+          objSync.trackEl.style.opacity = String(columnSplitOpacity(objProgress));
+        }
+      } else {
+        releaseObjectivePanelSync(springRef.current, progress >= 1);
+      }
+    }
   }, []);
 
   const clearMotion = useCallback((notifySettled: boolean) => {
@@ -224,10 +315,17 @@ export function BrowserColumn({
       cancelAnimationFrame(rt.rafId);
       rt.rafId = 0;
     }
+    const hadMotion = rt.active || rt.frameEl !== null || rt.sidebarSync !== null || rt.objectivePanelSync !== null;
     rt.active = false;
     rt.preparing = false;
+    rt.expectObjectivePanelReveal = false;
     splitRef.current?.removeAttribute("data-opening-guard");
     splitRef.current?.removeAttribute("data-preparing");
+    if (notifySettled && hadMotion) {
+      armSettleLock(rt);
+    } else if (!notifySettled) {
+      releaseSettleLock(rt);
+    }
     if (rt.sidebarSync) {
       delete rt.sidebarSync.consoleBody.dataset.objectivePanelSidebarMotion;
       rt.sidebarSync.consoleBody.style.removeProperty("--objective-panel-sidebar-width");
@@ -235,9 +333,12 @@ export function BrowserColumn({
       setSideBarMotionWidth(null);
       rt.sidebarSync = null;
     }
+    releaseObjectivePanelSync(rt, notifySettled && rt.target === 1);
+    setConsoleAreaMotionTargetWidth(null);
     if (typeof document !== "undefined") {
       delete document.documentElement.dataset.browserPanelMotion;
     }
+    setConsoleAreaResizeSuspended(false);
     if (rt.frameEl) {
       const frame = rt.frameEl;
       delete frame.dataset.browserPanelMotion;
@@ -401,6 +502,8 @@ export function BrowserColumn({
       rt.target = target;
       rt.startMs = performance.now();
 
+      releaseSettleLock(rt);
+      setConsoleAreaResizeSuspended(true);
       if (typeof document !== "undefined") {
         document.documentElement.dataset.browserPanelMotion = "true";
       }
@@ -409,18 +512,63 @@ export function BrowserColumn({
         frame.dataset.browserPanelMotion = "true";
       }
 
-      // 브라우저 칸 여닫기가 Console 영역의 사이드바 축소 경계(800px)를 넘나들면
-      // 좌측 사이드바 폭도 같은 스프링 진행률 p로 함께 움직여 중간 점프를 막는다.
+      // 브라우저 칸 여닫기가 Console 영역의 사이드바 축소 경계(800px 또는 목표 패널 열림 시 1140px)나
+      // 목표 패널 도킹↔드로어 경계(900px/828px)를 넘나들면 같은 스프링 진행률 p로 함께 움직여 중간 스냅과 끝점 점프를 막는다.
       const frameWidth = providedContainerWidth ?? frame?.clientWidth ?? 0;
       const clampedSplitWidth = frameWidth > 0
         ? clampBrowserColumnWidth(split.effectiveWidth, frameWidth) + BROWSER_COLUMN_DIVIDER_PX
         : latestLayoutRef.current.settledSplitWidth;
+      latestLayoutRef.current = { settledSplitWidth: clampedSplitWidth };
       const openAreaWidth = frameWidth > 0
         ? Math.max(CONSOLE_MIN_WIDTH_PX, frameWidth - clampedSplitWidth)
         : 0;
-      const crossesSidebarCompact = frameWidth > SIDE_BAR_COMPACT_VIEWPORT_MAX_PX
+
+      const objDockMinStage = conversationSidePanelDockMinStagePx(CONVERSATION_SIDE_PANEL_MIN_WIDTH_PX);
+      const existingObjSplit = frame?.querySelector<HTMLElement>(".commodore-objective-panel-split") ?? null;
+      const openForcesDrawer = openAreaWidth > 0 && (
+        openAreaWidth < CONVERSATION_SIDE_PANEL_DRAWER_PX
+        || Math.max(0, openAreaWidth - sideBar.compactWidth) < objDockMinStage
+      );
+      const closedSidebarWidthForDock = frameWidth < CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX
+        ? sideBar.compactWidth
+        : (sideBar.manualCompact ? sideBar.compactWidth : sideBar.width);
+      const closedAllowsDock = frameWidth >= CONVERSATION_SIDE_PANEL_DRAWER_PX
+        && Math.max(0, frameWidth - closedSidebarWidthForDock) >= objDockMinStage;
+
+      if (target === 1 && existingObjSplit && openForcesDrawer) {
+        rt.objectivePanelSync = rt.objectivePanelSync ?? resolveObjectivePanelSync(frame);
+        rt.expectObjectivePanelReveal = false;
+        setConsoleAreaMotionTargetWidth(null);
+      } else if (target === 0 && openForcesDrawer && closedAllowsDock) {
+        if (existingObjSplit) {
+          rt.objectivePanelSync = rt.objectivePanelSync ?? resolveObjectivePanelSync(frame);
+          rt.expectObjectivePanelReveal = false;
+        } else {
+          rt.expectObjectivePanelReveal = true;
+          setConsoleAreaMotionTargetWidth(frameWidth);
+        }
+      } else {
+        releaseObjectivePanelSync(rt, false);
+        rt.expectObjectivePanelReveal = false;
+        setConsoleAreaMotionTargetWidth(null);
+      }
+
+      const hasDockedObjWhenClosed = (existingObjSplit !== null || rt.expectObjectivePanelReveal) && closedAllowsDock;
+      const hasDockedObjWhenOpen = existingObjSplit !== null && !openForcesDrawer;
+      const closedNeedsSidePanelCompact = hasDockedObjWhenClosed
+        && frameWidth >= CONVERSATION_SIDE_PANEL_DRAWER_PX
+        && frameWidth < CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
+      const openNeedsSidePanelCompact = hasDockedObjWhenOpen
+        && openAreaWidth >= CONVERSATION_SIDE_PANEL_DRAWER_PX
+        && openAreaWidth < CONVERSATION_SIDE_PANEL_SIDEBAR_COMPACT_PX;
+      const closedCompact = (frameWidth > 0 && frameWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX)
+        || closedNeedsSidePanelCompact;
+      const openCompact = (openAreaWidth > 0 && openAreaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX)
+        || openNeedsSidePanelCompact;
+      const crossesSidebarCompact = frameWidth > 0
         && openAreaWidth > 0
-        && openAreaWidth <= SIDE_BAR_COMPACT_VIEWPORT_MAX_PX;
+        && !closedCompact
+        && openCompact;
       const canDriveSidebar = consoleBody !== null
         && crossesSidebarCompact
         && !sideBar.manualCompact
@@ -476,6 +624,13 @@ export function BrowserColumn({
           setSideBarMotionWidth(null);
           rt.sidebarSync = null;
         }
+        if (rt.expectObjectivePanelReveal && !rt.objectivePanelSync && rt.frameEl) {
+          const synced = resolveObjectivePanelSync(rt.frameEl);
+          if (synced) {
+            rt.objectivePanelSync = synced;
+            rt.expectObjectivePanelReveal = false;
+          }
+        }
         const sample = evaluateCriticallyDampedSpring(
           rt.from,
           rt.speed,
@@ -496,6 +651,12 @@ export function BrowserColumn({
 
     rt.active = true;
     rt.target = target;
+    const initialFrameWidth = providedContainerWidth ?? frame?.clientWidth ?? 0;
+    if (initialFrameWidth > 0) {
+      latestLayoutRef.current = {
+        settledSplitWidth: clampBrowserColumnWidth(split.effectiveWidth, initialFrameWidth) + BROWSER_COLUMN_DIVIDER_PX,
+      };
+    }
     const chromeHost = hostRef.current;
     if (target === 1 && rt.p === 0 && chromeHost?.dataset.browserChromeReady === "pending") {
       // 크롬 첫 페인트(DOCK_CHROME_PAINT)가 완료되어 네이티브 뷰가 즉시 경계 추종을 시작할 수 있을 때까지

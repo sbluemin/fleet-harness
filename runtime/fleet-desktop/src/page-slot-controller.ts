@@ -97,6 +97,35 @@ export function computeClampedPageBoundsDip(
   return { x: clamped.x, y: clamped.y, width: clamped.width, height: clamped.height };
 }
 
+/**
+ * 수평 슬라이드 전환 중의 페이지 사각형을 DIP로 옮긴다.
+ * 우측 창 경계로 폭을 자르지 않아 웹 뷰포트가 매 프레임 리사이즈·리플로우되지 않으며,
+ * 창 오른쪽 바깥으로 완전히 벗어나면 null을 돌려줘 네이티브 뷰를 주차 상태로 유지한다.
+ */
+export function computeSlidingPageBoundsDip(
+  boundsCss: BridgePageBounds | null,
+  zoomFactor: number,
+  contentBounds: { readonly width: number; readonly height: number },
+): Rectangle | null {
+  if (!boundsCss || boundsCss.width <= 0 || boundsCss.height <= 0) return null;
+  const zoom = normalizeZoomFactor(zoomFactor);
+  const maxW = Math.floor(contentBounds.width);
+  const maxH = Math.floor(contentBounds.height);
+  if (maxW <= 0 || maxH <= 0) return null;
+  const rawX = Math.round(boundsCss.x * zoom);
+  const rawY1 = Math.round(boundsCss.y * zoom);
+  const rawY2 = Math.round((boundsCss.y + boundsCss.height) * zoom);
+  const rawW = Math.round(boundsCss.width * zoom);
+  if (rawW <= 0 || rawX >= maxW || rawX + rawW <= 0) return null;
+  const y1 = Math.max(0, Math.min(maxH, rawY1));
+  const y2 = Math.max(0, Math.min(maxH, rawY2));
+  const height = y2 - y1;
+  if (height <= 0) return null;
+  const x = Math.max(0, rawX);
+  const width = Math.min(maxW, rawW);
+  return { x, y: y1, width, height };
+}
+
 const ownScreenPageHosts = new WeakMap<DesktopShellWindow, PageHost>();
 
 /**
@@ -206,6 +235,7 @@ interface SurfaceRecord<TView> {
   readonly key: string;
   presentation: BridgePagePresentation;
   attachedBoundsCss: BridgePageBounds | null;
+  attachedBoundsSliding: boolean;
   detached: DetachedSurfaceState<TView> | null;
   spaceId: string;
   lastPageDip: { readonly width: number; readonly height: number } | null;
@@ -269,6 +299,7 @@ export function createPageSlotController<TView = WebContentsView>(
         key,
         presentation: "none",
         attachedBoundsCss: null,
+        attachedBoundsSliding: false,
         detached: null,
         spaceId: "default",
         lastPageDip: null,
@@ -294,11 +325,17 @@ export function createPageSlotController<TView = WebContentsView>(
     if (record.presentation === "attached") {
       const main = deps.getMainWindow();
       if (!main || main.isDestroyed()) return null;
-      const page = computeClampedPageBoundsDip(
-        record.attachedBoundsCss,
-        main.getZoomFactor(),
-        main.getContentBounds(),
-      );
+      const page = record.attachedBoundsSliding
+        ? computeSlidingPageBoundsDip(
+            record.attachedBoundsCss,
+            main.getZoomFactor(),
+            main.getContentBounds(),
+          )
+        : computeClampedPageBoundsDip(
+            record.attachedBoundsCss,
+            main.getZoomFactor(),
+            main.getContentBounds(),
+          );
       if (!page) return null;
       record.lastPageDip = { width: page.width, height: page.height };
       return { host: main.pageHost, page };
@@ -425,6 +462,7 @@ export function createPageSlotController<TView = WebContentsView>(
     if (activeMainSurfaceKey === record.key) {
       activeMainSurfaceKey = null;
       record.attachedBoundsCss = null;
+      record.attachedBoundsSliding = false;
     }
 
     const windowId = `detached-${++nextDetachedSeq}`;
@@ -481,12 +519,14 @@ export function createPageSlotController<TView = WebContentsView>(
         const previous = surfaces.get(activeMainSurfaceKey);
         if (previous && previous.presentation === "attached") {
           previous.attachedBoundsCss = null;
+          previous.attachedBoundsSliding = false;
           setPresentation(previous, "none");
           deps.onSurfaceChanged?.(previous.ref);
         }
       }
       activeMainSurfaceKey = record.key;
       record.attachedBoundsCss = args.bounds ? { ...args.bounds } : null;
+      record.attachedBoundsSliding = false;
       setPresentation(record, "attached");
       syncViewportEvent();
       deps.onSurfaceChanged?.(record.ref);
@@ -518,6 +558,7 @@ export function createPageSlotController<TView = WebContentsView>(
 
       const record = ensureSurface(args);
       record.attachedBoundsCss = { ...args.bounds };
+      record.attachedBoundsSliding = args.sliding === true;
       if (record.presentation === "attached") {
         syncViewportEvent();
         deps.onSurfaceChanged?.(record.ref);
@@ -534,6 +575,7 @@ export function createPageSlotController<TView = WebContentsView>(
       // pages.detach는 주 창 칸에서 떼어내는 동작이다. 이미 떼어낸 독립 창은 건드리지 않는다.
       if (record.presentation === "attached") {
         record.attachedBoundsCss = null;
+        record.attachedBoundsSliding = false;
         if (activeMainSurfaceKey === record.key) {
           activeMainSurfaceKey = null;
         }
@@ -663,6 +705,10 @@ export function createPageSlotController<TView = WebContentsView>(
       if (main && !main.isDestroyed()) {
         deps.popupPools.get(main.windowId)?.onResize();
       }
+      if (activeMainSurfaceKey !== null) {
+        const activeRecord = surfaces.get(activeMainSurfaceKey);
+        if (activeRecord) activeRecord.attachedBoundsSliding = false;
+      }
       syncViewportEvent();
       if (activeMainSurfaceKey !== null) {
         const activeRecord = surfaces.get(activeMainSurfaceKey);
@@ -675,6 +721,10 @@ export function createPageSlotController<TView = WebContentsView>(
       if (main && !main.isDestroyed()) {
         const nextZoom = zoom ?? main.getZoomFactor();
         deps.popupPools.get(main.windowId)?.syncZoom(nextZoom);
+      }
+      if (activeMainSurfaceKey !== null) {
+        const activeRecord = surfaces.get(activeMainSurfaceKey);
+        if (activeRecord) activeRecord.attachedBoundsSliding = false;
       }
       syncViewportEvent();
       if (activeMainSurfaceKey !== null) {

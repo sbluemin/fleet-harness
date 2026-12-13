@@ -55,6 +55,8 @@ export type BridgePageAttachResult =
 
 export interface BridgePageSetBoundsInput extends BridgePageSurfaceRef {
   readonly bounds: BridgePageBounds;
+  /** 수평 슬라이드 전환 중이면 우측 창 경계 클리핑 대신 정착 폭을 유지해 매 프레임 웹 뷰포트 리사이즈를 막는다. */
+  readonly sliding?: boolean;
 }
 
 export interface BridgePageSelectSpaceInput extends BridgePageSurfaceRef {
@@ -131,7 +133,8 @@ function validatePageSetBoundsArgs(raw: unknown): BridgePageSetBoundsInput | nul
   if (!surface || !isPlainRecord(raw)) return null;
   const bounds = validatePageBounds(raw.bounds);
   if (!bounds) return null;
-  return { ...surface, bounds };
+  if (raw.sliding !== undefined && typeof raw.sliding !== "boolean") return null;
+  return raw.sliding === true ? { ...surface, bounds, sliding: true } : { ...surface, bounds };
 }
 
 function validatePageSelectSpaceArgs(raw: unknown): BridgePageSelectSpaceInput | null {

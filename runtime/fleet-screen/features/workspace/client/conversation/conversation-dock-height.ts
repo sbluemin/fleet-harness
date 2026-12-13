@@ -31,11 +31,23 @@ export function useConversationStageGeometry(): { readonly width: number; readon
       const left = Math.round(host.offsetLeft);
       setGeometry((current) => (current.width === width && current.left === left ? current : { width, left }));
     };
+    const onResize = () => {
+      if (typeof document !== "undefined" && document.documentElement.dataset.browserPanelMotion === "true") {
+        return;
+      }
+      measure();
+    };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    host.addEventListener("fleet:browser-panel-settled", measure);
+    if (typeof ResizeObserver === "undefined") {
+      return () => host.removeEventListener("fleet:browser-panel-settled", measure);
+    }
+    const observer = new ResizeObserver(onResize);
     observer.observe(host);
-    return () => observer.disconnect();
+    return () => {
+      host.removeEventListener("fleet:browser-panel-settled", measure);
+      observer.disconnect();
+    };
   }, [host]);
   return geometry;
 }

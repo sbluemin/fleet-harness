@@ -414,9 +414,17 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     const settledEvents: number[] = [];
     const frame = document.createElement("div");
     frame.className = "console-layout-frame";
+    Object.defineProperty(frame, "clientWidth", { value: 1280, configurable: true });
     const stage = document.createElement("div");
     stage.className = "conversation-stage";
     stage.addEventListener("fleet:browser-panel-settled", () => settledEvents.push(nowMs));
+    const objSplit = document.createElement("div");
+    objSplit.className = "commodore-objective-panel-split";
+    const objTrack = document.createElement("div");
+    objTrack.className = "commodore-objective-panel-split-track";
+    objTrack.style.width = "348px";
+    objSplit.appendChild(objTrack);
+    stage.appendChild(objSplit);
     frame.appendChild(stage);
     document.body.appendChild(frame);
     cleanups.push(() => frame.remove());
@@ -426,7 +434,7 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     root = createRoot(hostMount);
     act(() => { root!.render(createElement(BrowserColumnHost)); });
 
-    // Open starts at 0px, animates smoothly to intermediate width, and settles with settled event.
+    // Open starts at 0px, animates smoothly to intermediate width, collapses docked objective panel in lockstep, and settles with settled event.
     act(() => { toggleBrowserPane(); });
     const splitEl = frame.querySelector<HTMLElement>(".browser-column-split")!;
     expect(splitEl).not.toBeNull();
@@ -439,10 +447,14 @@ describe("BrowserColumn and PageSlot contract (section 6.4)", () => {
     const midOpenWidth = Number.parseFloat(splitEl.style.width);
     expect(midOpenWidth).toBeGreaterThan(100);
     expect(midOpenWidth).toBeLessThan(564);
+    const midObjWidth = Number.parseFloat(objSplit.style.width);
+    expect(midObjWidth).toBeGreaterThan(0);
+    expect(midObjWidth).toBeLessThan(348);
 
     stepFrame(700);
     expect(splitEl.classList.contains("is-animating")).toBe(false);
     expect(splitEl.style.width).toBe("");
+    expect(objSplit.style.width).toBe("0px");
     expect(document.documentElement.dataset.browserPanelMotion).toBeUndefined();
     expect(settledEvents).toHaveLength(1);
 
