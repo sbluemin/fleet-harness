@@ -1,4 +1,24 @@
-/* 아침 점호 '오늘의 한마디' 독립 스타일시트 (.the-world-standup-dock 내부, 낮·밤 --world-* 토큰 공용) */
+/* 아침 점호 '오늘의 한마디' 독립 스타일시트 (.the-world-standup-dock 내부, 낮·밤 --world-* 토큰 우선 + theme.css fallback) */
+
+.the-world-standup-note-trigger,
+.the-world-muster-note {
+  --muster-glass-sub: var(--world-read-glass-sub, var(--control-rest));
+  --muster-card: var(--world-read-card, var(--control-rest));
+  --muster-card-hover: var(--world-read-card-hover, var(--control-rest-hover));
+  --muster-field: var(--world-read-field, var(--control-field));
+  --muster-chip: var(--world-read-chip, var(--control-rest));
+  --muster-border: var(--world-read-border, var(--hairline-strong));
+  --muster-border-subtle: var(--world-read-border-subtle, var(--hairline));
+  --muster-divider: var(--world-read-divider, var(--hairline));
+  --muster-active: var(--world-glass-chip-active-bg, var(--wash-selected));
+  --muster-active-border: var(--world-glass-chip-active-border, var(--hairline-strong));
+  --muster-ink-strong: var(--world-hud-ink-strong, var(--text-primary));
+  --muster-ink: var(--world-hud-ink, var(--text-secondary));
+  --muster-ink-muted: var(--world-hud-ink-muted, var(--text-tertiary));
+  --muster-accent-amber: var(--world-ink-amber, var(--warn-ink));
+  --muster-accent-teal: var(--world-ink-teal, var(--positive-ink));
+  --muster-accent-crimson: var(--world-ink-crimson, var(--coral-ink));
+}
 
 .the-world-standup-note-trigger {
   display: inline-flex;
@@ -7,9 +27,9 @@
   height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 44%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-card));
-  color: var(--world-hud-ink-strong);
+  border: 1px solid color-mix(in oklab, var(--muster-accent-amber) 44%, var(--muster-border));
+  background: color-mix(in oklab, var(--muster-accent-amber) 14%, var(--muster-card));
+  color: var(--muster-ink-strong);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -19,14 +39,14 @@
 }
 
 .the-world-standup-note-trigger:hover:not(:disabled) {
-  background: color-mix(in oklab, var(--world-ink-amber) 22%, var(--world-read-card-hover));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 64%, var(--world-read-border));
+  background: color-mix(in oklab, var(--muster-accent-amber) 22%, var(--muster-card-hover));
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 64%, var(--muster-border));
 }
 
 .the-world-standup-note-trigger.is-active {
-  background: var(--world-glass-chip-active-bg);
-  border-color: var(--world-glass-chip-active-border);
-  color: var(--world-hud-ink-strong);
+  background: var(--muster-active);
+  border-color: var(--muster-active-border);
+  color: var(--muster-ink-strong);
   font-weight: var(--weight-bold);
 }
 
@@ -45,9 +65,9 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  border-top: 1px solid var(--world-read-divider);
+  border-top: 1px solid var(--muster-divider);
   background: transparent;
-  color: var(--world-hud-ink);
+  color: var(--muster-ink);
 }
 
 .the-world-muster-note-body {
@@ -70,7 +90,7 @@
   margin: 0;
   font-size: var(--t-2xs);
   line-height: 1.45;
-  color: var(--world-hud-ink-muted);
+  color: var(--muster-ink-muted);
 }
 
 .the-world-muster-note-section {
@@ -96,7 +116,7 @@
 .the-world-muster-note-label {
   font-size: var(--t-2xs);
   font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-strong);
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-count {
@@ -105,9 +125,9 @@
   height: 18px;
   padding: 0 7px;
   border-radius: var(--radius-pill);
-  background: var(--world-read-chip);
-  border: 1px solid var(--world-read-border-subtle);
-  color: var(--world-hud-ink);
+  background: var(--muster-chip);
+  border: 1px solid var(--muster-border-subtle);
+  color: var(--muster-ink);
   font-size: var(--t-2xs);
   font-variant-numeric: tabular-nums;
 }
@@ -125,9 +145,9 @@
   height: 22px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink);
+  border: 1px solid var(--muster-border);
+  background: var(--muster-card);
+  color: var(--muster-ink);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -136,9 +156,9 @@
 }
 
 .the-world-muster-note-chip-btn:hover:not(:disabled) {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
+  background: var(--muster-card-hover);
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 48%, var(--muster-border));
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-chip-btn:disabled {
@@ -167,9 +187,9 @@
   min-width: 0;
   padding: 5px 8px;
   border-radius: 9px;
-  border: 1px solid var(--world-read-border-subtle);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink);
+  border: 1px solid var(--muster-border-subtle);
+  background: var(--muster-card);
+  color: var(--muster-ink);
   font-size: var(--t-2xs);
   cursor: pointer;
   user-select: none;
@@ -177,14 +197,14 @@
 }
 
 .the-world-muster-note-recipient:hover {
-  background: var(--world-read-card-hover);
-  border-color: var(--world-read-border);
+  background: var(--muster-card-hover);
+  border-color: var(--muster-border);
 }
 
 .the-world-muster-note-recipient.is-selected {
-  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-card));
-  border-color: color-mix(in oklab, var(--world-ink-amber) 52%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
+  background: color-mix(in oklab, var(--muster-accent-amber) 14%, var(--muster-card));
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 52%, var(--muster-border));
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-recipient:has(input:focus-visible) {
@@ -194,7 +214,7 @@
 .the-world-muster-note-checkbox {
   margin: 0;
   flex-shrink: 0;
-  accent-color: var(--world-ink-amber);
+  accent-color: var(--muster-accent-amber);
   cursor: pointer;
 }
 
@@ -210,10 +230,10 @@
   flex-shrink: 0;
   padding: 1px 5px;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--world-ink-amber) 18%, var(--world-read-card));
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
-  font-size: 10px;
+  background: color-mix(in oklab, var(--muster-accent-amber) 18%, var(--muster-card));
+  border: 1px solid color-mix(in oklab, var(--muster-accent-amber) 48%, var(--muster-border));
+  color: var(--muster-ink-strong);
+  font-size: var(--t-2xs);
   line-height: 1.2;
 }
 
@@ -224,9 +244,9 @@
   resize: vertical;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-field);
-  color: var(--world-hud-ink-strong);
+  border: 1px solid var(--muster-border);
+  background: var(--muster-field);
+  color: var(--muster-ink-strong);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   line-height: 1.5;
@@ -234,20 +254,20 @@
 }
 
 .the-world-muster-note-textarea::placeholder {
-  color: var(--world-hud-ink-muted);
+  color: var(--muster-ink-muted);
 }
 
 .the-world-muster-note-textarea:focus {
   outline: none;
-  border-color: color-mix(in oklab, var(--world-ink-amber) 60%, var(--world-read-border));
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 60%, var(--muster-border));
   box-shadow: var(--focus-face);
 }
 
 .the-world-muster-note-confirm-banner {
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 44%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 12%, var(--world-read-card));
+  border: 1px solid color-mix(in oklab, var(--muster-accent-amber) 44%, var(--muster-border));
+  background: color-mix(in oklab, var(--muster-accent-amber) 12%, var(--muster-card));
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -256,14 +276,14 @@
 .the-world-muster-note-confirm-title {
   font-size: var(--t-xs);
   font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-strong);
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-confirm-desc {
   margin: 0;
   font-size: var(--t-2xs);
   line-height: 1.45;
-  color: var(--world-hud-ink);
+  color: var(--muster-ink);
 }
 
 .the-world-muster-note-target-pills {
@@ -280,9 +300,9 @@
   gap: 5px;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border-subtle);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink-strong);
+  border: 1px solid var(--muster-border-subtle);
+  background: var(--muster-card);
+  color: var(--muster-ink-strong);
   font-size: var(--t-2xs);
 }
 
@@ -290,9 +310,9 @@
   margin: 0;
   padding: 9px 11px;
   border-radius: 10px;
-  border: 1px solid var(--world-read-border-subtle);
-  background: var(--world-read-field);
-  color: var(--world-hud-ink-strong);
+  border: 1px solid var(--muster-border-subtle);
+  background: var(--muster-field);
+  color: var(--muster-ink-strong);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
   line-height: 1.5;
@@ -305,21 +325,21 @@
 .the-world-muster-note-summary-banner {
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-card);
+  border: 1px solid var(--muster-border);
+  background: var(--muster-card);
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
 .the-world-muster-note-summary-banner.is-success {
-  border-color: color-mix(in oklab, var(--world-ink-teal) 52%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-teal) 14%, var(--world-read-card));
+  border-color: color-mix(in oklab, var(--muster-accent-teal) 52%, var(--muster-border));
+  background: color-mix(in oklab, var(--muster-accent-teal) 14%, var(--muster-card));
 }
 
 .the-world-muster-note-summary-banner.is-warn {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 54%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 14%, var(--world-read-card));
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 54%, var(--muster-border));
+  background: color-mix(in oklab, var(--muster-accent-amber) 14%, var(--muster-card));
 }
 
 .the-world-muster-note-result-list {
@@ -340,18 +360,18 @@
   gap: 8px;
   padding: 6px 9px;
   border-radius: 9px;
-  border: 1px solid var(--world-read-border-subtle);
-  background: var(--world-read-card);
+  border: 1px solid var(--muster-border-subtle);
+  background: var(--muster-card);
 }
 
 .the-world-muster-note-result-row.is-failed {
-  border-color: color-mix(in oklab, var(--world-ink-crimson) 48%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-crimson) 10%, var(--world-read-card));
+  border-color: color-mix(in oklab, var(--muster-accent-crimson) 48%, var(--muster-border));
+  background: color-mix(in oklab, var(--muster-accent-crimson) 10%, var(--muster-card));
 }
 
 .the-world-muster-note-result-row.is-uncertain {
-  border-color: color-mix(in oklab, var(--world-ink-amber) 50%, var(--world-read-border));
-  background: color-mix(in oklab, var(--world-ink-amber) 10%, var(--world-read-card));
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 50%, var(--muster-border));
+  background: color-mix(in oklab, var(--muster-accent-amber) 10%, var(--muster-card));
 }
 
 .the-world-muster-note-result-main {
@@ -379,7 +399,7 @@
 .the-world-muster-note-result-name {
   font-size: var(--t-xs);
   font-weight: var(--weight-medium);
-  color: var(--world-hud-ink-strong);
+  color: var(--muster-ink-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -387,7 +407,7 @@
 
 .the-world-muster-note-result-detail {
   font-size: var(--t-2xs);
-  color: var(--world-hud-ink-muted);
+  color: var(--muster-ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -399,35 +419,35 @@
   height: 18px;
   padding: 0 7px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .the-world-muster-note-status.is-sent {
-  background: color-mix(in oklab, var(--world-ink-teal) 18%, var(--world-read-card));
-  border: 1px solid color-mix(in oklab, var(--world-ink-teal) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
+  background: color-mix(in oklab, var(--muster-accent-teal) 18%, var(--muster-card));
+  border: 1px solid color-mix(in oklab, var(--muster-accent-teal) 48%, var(--muster-border));
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-status.is-failed {
-  background: color-mix(in oklab, var(--world-ink-crimson) 18%, var(--world-read-card));
-  border: 1px solid color-mix(in oklab, var(--world-ink-crimson) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
+  background: color-mix(in oklab, var(--muster-accent-crimson) 18%, var(--muster-card));
+  border: 1px solid color-mix(in oklab, var(--muster-accent-crimson) 48%, var(--muster-border));
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-status.is-uncertain {
-  background: color-mix(in oklab, var(--world-ink-amber) 18%, var(--world-read-card));
-  border: 1px solid color-mix(in oklab, var(--world-ink-amber) 50%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
+  background: color-mix(in oklab, var(--muster-accent-amber) 18%, var(--muster-card));
+  border: 1px solid color-mix(in oklab, var(--muster-accent-amber) 50%, var(--muster-border));
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-status.is-sending,
 .the-world-muster-note-status.is-pending {
-  background: var(--world-read-chip);
-  border: 1px solid var(--world-read-border-subtle);
-  color: var(--world-hud-ink-muted);
+  background: var(--muster-chip);
+  border: 1px solid var(--muster-border-subtle);
+  color: var(--muster-ink-muted);
 }
 
 .the-world-muster-note-chat-btn {
@@ -437,9 +457,9 @@
   height: 24px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--world-read-border);
-  background: var(--world-read-card);
-  color: var(--world-hud-ink);
+  border: 1px solid var(--muster-border);
+  background: var(--muster-card);
+  color: var(--muster-ink);
   font-family: var(--font-ui);
   font-size: var(--t-2xs);
   font-weight: var(--weight-medium);
@@ -450,9 +470,9 @@
 }
 
 .the-world-muster-note-chat-btn:hover:not(:disabled) {
-  background: var(--world-read-card-hover);
-  border-color: color-mix(in oklab, var(--world-ink-amber) 48%, var(--world-read-border));
-  color: var(--world-hud-ink-strong);
+  background: var(--muster-card-hover);
+  border-color: color-mix(in oklab, var(--muster-accent-amber) 48%, var(--muster-border));
+  color: var(--muster-ink-strong);
 }
 
 .the-world-muster-note-chat-btn:disabled {
@@ -471,8 +491,8 @@
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px 9px;
-  border-top: 1px solid var(--world-read-border-subtle);
-  background: var(--world-read-glass-sub);
+  border-top: 1px solid var(--muster-border-subtle);
+  background: var(--muster-glass-sub);
   flex-shrink: 0;
 }
 
@@ -488,5 +508,5 @@
   padding: 12px;
   text-align: center;
   font-size: var(--t-xs);
-  color: var(--world-hud-ink-muted);
+  color: var(--muster-ink-muted);
 }
