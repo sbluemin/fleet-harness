@@ -549,4 +549,266 @@ describe("in-world permission approval flow", () => {
     expect(answerApproval).toHaveBeenCalledWith("appr-bori-cu", "always");
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("delivers morning standup muster notes to selected commodores from the full roster with cancel, Escape isolation, and double-click lock", async () => {
+    const { render, mountNode: container } = setupMount();
+    const onClose = vi.fn();
+    const onOpenChat = vi.fn();
+    let releaseFirstSend: (() => void) | null = null;
+    const sendMessageToCommodore = vi.fn<(commodoreId: string, text: string) => Promise<{ ok: boolean; error?: string }>>(
+      (commodoreId) => {
+        if (commodoreId === "tori") {
+          return new Promise((resolve) => {
+            releaseFirstSend = () => resolve({ ok: true });
+          });
+        }
+        return Promise.resolve({ ok: true });
+      },
+    );
+
+    const allCommodores = [
+      { commodoreId: "tori", alias: "토리", label: "토리", theaters: [], active: true, run: { status: "idle" } },
+      { commodoreId: "bori", alias: "보리", label: "보리", theaters: [], active: true, run: { status: "idle" } },
+      { commodoreId: "mongi", alias: "몽이", label: "몽이", theaters: [], active: true, run: { status: "idle" } },
+    ] as unknown as ReturnType<TheWorldClientDeps["readCommodores"]>;
+
+    const agendaOnlyEntries = [
+      {
+        commodoreId: "tori",
+        actorId: "commodore:tori",
+        villageId: "v1",
+        name: "토리",
+        tone: "amber" as const,
+        status: "decision" as const,
+        statusLabel: "확인 필요",
+        statusTone: "amber" as const,
+        stepLabel: null,
+        modelDisplayLabel: null,
+        modelRawTitle: null,
+        doneCount: 0,
+        inProgressCount: 0,
+        attentionCount: 1,
+        pendingApprovalsCount: 0,
+        pendingApprovals: [],
+        openAsksCount: 1,
+        askIds: [],
+        reviewObjectives: [],
+        report: { goal: null, progress: null, blocker: null, activity: [] },
+        summaryLine: "질문 있음",
+      },
+    ];
+
+    const deps = {
+      ...makeDeps(vi.fn().mockResolvedValue(undefined)),
+      renderCommodoreAsks: () => null,
+      openCreateCommodore: vi.fn(),
+      readCommodores: () => allCommodores,
+      subscribeCommodores: () => () => {},
+      sendMessageToCommodore,
+    } as unknown as TheWorldClientDeps;
+
+    render(
+      <WorldStandupOverlay
+        open
+        sessionOpen
+        entries={agendaOnlyEntries}
+        allEntries={agendaOnlyEntries}
+        filterMode="agenda"
+        agendaCount={1}
+        totalCommodoreCount={allCommodores.length}
+        focusedCommodoreId="tori"
+        clearedIds={new Set()}
+        celebratedCommodoreId={null}
+        deps={deps}
+        locale="ko"
+        onChangeFilter={vi.fn()}
+        onSelectCommodore={vi.fn()}
+        onStepCommodore={vi.fn()}
+        onCheckOffCommodore={vi.fn()}
+        onOpenChat={onOpenChat}
+        onOpenObjective={vi.fn()}
+        onResetCleared={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    // Open muster note and verify full roster (all 3 commodores, not only the 1 agenda entry)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-muster-note-recipient-tori"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-recipient-bori"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-recipient-mongi"]')).not.toBeNull();
+
+    // Deselect bori so only tori and mongi are targeted
+    await act(async () => {
+      container.querySelector<HTMLInputElement>('[data-testid="world-muster-note-recipient-bori"] input')!.click();
+    });
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="world-muster-note-textarea"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "오늘 오후 3시까지 PR 정리");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // Review -> Escape returns to compose without sending or closing standup
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-review"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-muster-note-confirm-panel"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-confirm-target-bori"]')).toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-confirm-message"]')?.textContent).toBe("오늘 오후 3시까지 PR 정리");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="world-muster-note-confirm-panel"]')).toBeNull();
+    expect(sendMessageToCommodore).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Confirm again and trigger two synchronous clicks on send: immediate lock must prevent duplicate dispatch
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-review"]')!.click();
+    });
+    const sendBtn = container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-confirm-send"]')!;
+    await act(async () => {
+      sendBtn.click();
+      sendBtn.click();
+    });
+    expect(sendMessageToCommodore).toHaveBeenCalledTimes(1);
+    expect(sendMessageToCommodore).toHaveBeenCalledWith("tori", "오늘 오후 3시까지 PR 정리");
+
+    // Finish in-flight delivery and verify each selected commodore got exactly 1 message, unselected got 0
+    await act(async () => {
+      releaseFirstSend?.();
+      await Promise.resolve();
+    });
+    expect(sendMessageToCommodore).toHaveBeenCalledTimes(2);
+    expect(sendMessageToCommodore).toHaveBeenNthCalledWith(1, "tori", "오늘 오후 3시까지 PR 정리");
+    expect(sendMessageToCommodore).toHaveBeenNthCalledWith(2, "mongi", "오늘 오후 3시까지 PR 정리");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-tori"]')?.getAttribute("data-delivery-status")).toBe("sent");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-mongi"]')?.getAttribute("data-delivery-status")).toBe("sent");
+
+    // Follow-up opens existing chat with actorId ("commodore:<id>")
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open-chat-mongi"]')!.click();
+    });
+    expect(onOpenChat).toHaveBeenCalledWith("commodore:mongi");
+  });
+
+  it("retries only definitively failed recipients without resending to sent or uncertain recipients", async () => {
+    const { render, mountNode: container } = setupMount();
+    const onOpenChat = vi.fn();
+    let boriAttempts = 0;
+    const sendMessageToCommodore = vi.fn<(commodoreId: string, text: string) => Promise<{ ok: boolean; error?: string }>>(
+      async (commodoreId) => {
+        if (commodoreId === "tori") return { ok: true };
+        if (commodoreId === "bori") {
+          boriAttempts += 1;
+          return boriAttempts === 1 ? { ok: false, error: "commodore_inactive" } : { ok: true };
+        }
+        return { ok: false, error: "http_502" };
+      },
+    );
+
+    const allCommodores = [
+      { commodoreId: "tori", alias: "토리", label: "토리", theaters: [], active: true, run: { status: "idle" } },
+      { commodoreId: "bori", alias: "보리", label: "보리", theaters: [], active: true, run: { status: "idle" } },
+      { commodoreId: "dori", alias: "도리", label: "도리", theaters: [], active: true, run: { status: "idle" } },
+    ] as unknown as ReturnType<TheWorldClientDeps["readCommodores"]>;
+
+    const deps = {
+      ...makeDeps(vi.fn().mockResolvedValue(undefined)),
+      renderCommodoreAsks: () => null,
+      openCreateCommodore: vi.fn(),
+      readCommodores: () => allCommodores,
+      subscribeCommodores: () => () => {},
+      sendMessageToCommodore,
+    } as unknown as TheWorldClientDeps;
+
+    const renderStandup = (open: boolean) => {
+      render(
+        <WorldStandupOverlay
+          open={open}
+          sessionOpen={open}
+          entries={[]}
+          allEntries={[]}
+          filterMode="all"
+          agendaCount={0}
+          totalCommodoreCount={allCommodores.length}
+          focusedCommodoreId={null}
+          clearedIds={new Set()}
+          celebratedCommodoreId={null}
+          deps={deps}
+          locale="ko"
+          onChangeFilter={vi.fn()}
+          onSelectCommodore={vi.fn()}
+          onStepCommodore={vi.fn()}
+          onCheckOffCommodore={vi.fn()}
+          onOpenChat={onOpenChat}
+          onOpenObjective={vi.fn()}
+          onResetCleared={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    };
+
+    renderStandup(true);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open"]')!.click();
+    });
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="world-muster-note-textarea"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "긴급 점검 공지");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-review"]')!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-confirm-send"]')!.click();
+    });
+
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-tori"]')?.getAttribute("data-delivery-status")).toBe("sent");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-bori"]')?.getAttribute("data-delivery-status")).toBe("failed");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-dori"]')?.getAttribute("data-delivery-status")).toBe("uncertain");
+    expect(sendMessageToCommodore).toHaveBeenCalledTimes(3);
+
+    // Open follow-up chat for uncertain recipient -> standup hides (open=false) -> returns (open=true)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open-chat-dori"]')!.click();
+    });
+    expect(onOpenChat).toHaveBeenCalledWith("commodore:dori");
+
+    renderStandup(false);
+    expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
+
+    renderStandup(true);
+    expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-tori"]')?.getAttribute("data-delivery-status")).toBe("sent");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-bori"]')?.getAttribute("data-delivery-status")).toBe("failed");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-dori"]')?.getAttribute("data-delivery-status")).toBe("uncertain");
+
+    // Retry failed after restoring from chat: must call ONLY bori, never tori (sent) or dori (uncertain)
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-retry-failed"]')!.click();
+    });
+
+    expect(sendMessageToCommodore).toHaveBeenCalledTimes(4);
+    expect(sendMessageToCommodore).toHaveBeenLastCalledWith("bori", "긴급 점검 공지");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-bori"]')?.getAttribute("data-delivery-status")).toBe("sent");
+    expect(container.querySelector('[data-testid="world-muster-note-result-row-dori"]')?.getAttribute("data-delivery-status")).toBe("uncertain");
+    expect(container.querySelector('[data-testid="world-muster-note-retry-failed"]')).toBeNull();
+
+    // Explicit close clears preserved result so next open starts fresh in compose phase
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-done"]')!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="world-muster-note-open"]')!.click();
+    });
+    expect(container.querySelector('[data-testid="world-muster-note-textarea"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="world-muster-note-result-panel"]')).toBeNull();
+  });
 });
