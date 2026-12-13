@@ -1,3 +1,4 @@
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import type { ReactNode } from "react";
 import { registerConnectionSwitchReset } from "../../runtime/store-classification.js";
 
@@ -13,6 +14,7 @@ export type UnifiedViewerItem =
     readonly src: string;
     readonly thumbSrc?: string;
     readonly downloadUrl?: string;
+    readonly downloadName?: string;
     readonly width?: number;
     readonly height?: number;
     readonly bytes?: number;
@@ -32,6 +34,7 @@ export type UnifiedViewerItem =
     readonly line?: number;
     readonly column?: number;
     readonly downloadUrl?: string;
+    readonly downloadName?: string;
     readonly bytes?: number;
     readonly capturedAt?: number;
     readonly note?: string;
@@ -57,6 +60,8 @@ export type UnifiedViewerItem =
     readonly title: string;
     readonly path?: string;
     readonly message: string;
+    readonly downloadUrl?: string;
+    readonly downloadName?: string;
     readonly badge?: string;
     readonly groupLabel?: string;
   };
@@ -69,19 +74,14 @@ export interface UnifiedViewerState {
   readonly opener: HTMLElement | null;
   readonly onSelect?: (item: UnifiedViewerItem, index: number) => void;
   readonly onClose?: (lastItem: UnifiedViewerItem | null, lastIndex: number) => void;
-  /** Live source updater (e.g. objective board/shared folder updates while viewer is open). */
+  /** Mounted only for this session; owns live subscriptions and server requests. */
+  readonly renderSource?: (language: ConsoleLocale) => ReactNode;
   readonly sourceId?: string;
 }
 
-export interface OpenUnifiedViewerRequest {
-  readonly context: UnifiedViewerContext;
-  readonly heading?: string;
-  readonly items: readonly UnifiedViewerItem[];
+export interface OpenUnifiedViewerRequest extends Omit<UnifiedViewerState, "activeIndex" | "opener"> {
   readonly activeIndex?: number;
   readonly opener?: HTMLElement | null;
-  readonly onSelect?: (item: UnifiedViewerItem, index: number) => void;
-  readonly onClose?: (lastItem: UnifiedViewerItem | null, lastIndex: number) => void;
-  readonly sourceId?: string;
 }
 
 let state: UnifiedViewerState | null = null;
@@ -107,17 +107,10 @@ export function getUnifiedViewerState(): UnifiedViewerState | null {
 
 export function openUnifiedViewer(request: OpenUnifiedViewerRequest): void {
   const activeIndex = clampIndex(request.activeIndex ?? 0, request.items.length);
-  const opener = request.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-  state = {
-    context: request.context,
-    ...(request.heading !== undefined ? { heading: request.heading } : {}),
-    items: request.items,
-    activeIndex,
-    opener,
-    ...(request.onSelect ? { onSelect: request.onSelect } : {}),
-    ...(request.onClose ? { onClose: request.onClose } : {}),
-    ...(request.sourceId !== undefined ? { sourceId: request.sourceId } : {}),
-  };
+  const previous = state;
+  const opener = request.opener ?? previous?.opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  state = { ...request, activeIndex, opener };
+  previous?.onClose?.(previous.items[previous.activeIndex] ?? null, previous.activeIndex);
   emit();
 }
 
@@ -133,9 +126,10 @@ export function selectUnifiedViewerIndex(index: number): void {
   const nextIndex = clampIndex(index, state.items.length);
   if (nextIndex === state.activeIndex) return;
   const nextItem = state.items[nextIndex]!;
+  const { onSelect } = state;
   state = { ...state, activeIndex: nextIndex };
   emit();
-  state.onSelect?.(nextItem, nextIndex);
+  onSelect?.(nextItem, nextIndex);
 }
 
 export function closeUnifiedViewer(): void {
@@ -145,9 +139,6 @@ export function closeUnifiedViewer(): void {
   state = null;
   emit();
   current.onClose?.(lastItem, current.activeIndex);
-  if (current.opener?.isConnected && current.opener.getClientRects().length > 0 && !current.opener.closest("[hidden], [inert]")) {
-    current.opener.focus({ preventScroll: true });
-  }
 }
 
 export function resetUnifiedViewer(): void {

@@ -16,7 +16,7 @@ import { commodoreAliasOf, commodoreBoardOf, livePersonHolds, openAsks, openComm
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
-import { openResultWindow, openSharedFolderWindow } from "./result-window.js";
+import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { bytesLabel, groupSharedFolderEntries } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
 import { setMobileReturnDestination } from "../../../core/client/src/chrome/mobile/mobile-store.js";
@@ -626,13 +626,13 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
             <div className="objectives-m-rows">
               <DetailRow tab="goal" icon={<GoalIcon />} label={t("objectives.tabs.goal")} value={rows.goal} onOpen={pickTab} />
               <DetailRow tab="crew" icon={<CrewIcon />} label={t("objectives.tabs.crew")} value={rows.crew} onOpen={pickTab} />
-              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openResultWindow(objective.id, "", event.currentTarget)}>
+              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openResultViewer(objective.id, "", event.currentTarget)}>
                 <span className="objectives-m-prow-ic"><ResultsIcon /></span>
                 <span className="objectives-m-prow-lb">{t("objectives.results.title")}</span>
                 {rows.results ? <span className={`objectives-m-prow-val${rows.results.tone ? ` is-${rows.results.tone}` : ""}`}>{rows.results.text}</span> : null}
                 <span className="objectives-m-prow-caret"><Chevron open={false} size={18} /></span>
               </button>
-              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderWindow(objective.id, sharedEntries, firstSharedPath, event.currentTarget)}>
+              <button type="button" data-press="r2" className="objectives-m-prow" onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, firstSharedPath, event.currentTarget)}>
                 <span className="objectives-m-prow-ic"><FolderIcon /></span>
                 <span className="objectives-m-prow-lb">{t("objectives.shared.title")}</span>
                 {sharedCountText ? <span className="objectives-m-prow-val">{sharedCountText}</span> : null}
@@ -694,7 +694,7 @@ export function MobileObjectiveDetail({ ctx, objectiveId }: { readonly ctx: Pane
                       {mission.title ? <span className="objectives-m-detail">{mission.text}</span> : null}
                       {latestLine ? <span className="objectives-m-mission-record">{latestLine}</span> : null}
                       {missionResults.length > 0 ? (
-                        <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultWindow(objective.id, missionResults[0]!.id, event.currentTarget)}>
+                        <button type="button" data-press="r3" className="objectives-m-mission-ev" onClick={(event) => openResultViewer(objective.id, missionResults[0]!.id, event.currentTarget)}>
                           <ResultsIcon size={14} />
                           <span>{t("objectives.graph.results", { count: missionResults.length })}</span>
                         </button>
@@ -1164,7 +1164,7 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                   : (entry.note ?? entry.url);
               const isImage = entry.kind === "evidence" && entry.mediaType !== "text/plain";
               return (
-                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav" onClick={(event) => openResultWindow(objective.id, entry.id, event.currentTarget)}>
+                <button key={entry.id} type="button" data-press="r2" className="objectives-m-row is-nav" onClick={(event) => openResultViewer(objective.id, entry.id, event.currentTarget)}>
                   <span className="objectives-m-prow-ic">{isImage ? <ImageIcon /> : <ResultsIcon />}</span>
                   <span className="objectives-m-tx">
                     <span className="objectives-m-row-title">{title}</span>
@@ -1195,7 +1195,7 @@ function ArtifactsSection({ objective, sharedEntries, sharedOrdered, sharedFaile
                 const dir = slash > 0 ? entry.path.slice(0, slash) : "";
                 const meta = [dir || null, bytesLabel(entry.bytes)].filter(Boolean).join(" · ");
                 return (
-                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderWindow(objective.id, sharedEntries, entry.path, event.currentTarget)}>
+                  <button key={entry.path} type="button" data-press="r2" className="objectives-m-row is-nav" aria-label={t("objectives.shared.openAria", { name: entry.path })} onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget)}>
                     <span className="objectives-m-prow-ic">{entry.kind === "image" ? <ImageIcon /> : <ResultsIcon />}</span>
                     <span className="objectives-m-tx">
                       <span className="objectives-m-row-title">{name}</span>

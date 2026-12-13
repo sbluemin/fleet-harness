@@ -1,0 +1,9 @@
+.objectives-viewer-artifact { display: grid; gap: 10px; }
+.objectives-viewer-artifact b { font-weight: var(--weight-medium); }
+.objectives-viewer-artifact p { margin: 0; color: var(--text-secondary); }
+.objectives-viewer-artifact a { justify-self: start; color: var(--text-primary); text-underline-offset: 3px; }
+.objectives-result-row:where(.media-viewer-external > *) { flex-wrap: wrap; gap: 10px; }
+.objectives-result-body:where(.media-viewer-external *) { min-width: 120px; }
+.objectives-result-markdown.markdown-body:where(.media-viewer-text *) { flex: 1; min-height: 0; overscroll-behavior: contain; }
+.objectives-shared-text-viewer:where(.media-viewer-text > *) { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.objectives-shared-text-viewer:where(.media-viewer-text > *) .objectives-shared-text-toolbar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 14px; }

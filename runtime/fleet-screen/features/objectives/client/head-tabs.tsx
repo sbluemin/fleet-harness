@@ -7,7 +7,7 @@ import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
 import { objectiveOfObjective } from "./mobile.js";
 import { DETAIL_TABS, detailTabOf, type DetailTab } from "./objectives-panel.js";
 import { patchOwnerView, readOwnerView, subscribeObjective, subscribeObjectiveView } from "./objectives-state.js";
-import { openResultWindow } from "./result-window.js";
+import { openResultViewer } from "./evidence-viewer.js";
 
 const T = (key: ObjectiveMessageKey): LocalizedText => (locale: ConsoleLocale) => getT(locale)(key);
 const TAB_TITLES: Record<DetailTab, LocalizedText> = {
@@ -57,7 +57,7 @@ export const objectiveMobileConversationTabs: NonNullable<RailEntryConversationP
       // 구성원 대화에서는 objectiveId 가 구성원 id 다 — 뷰어에는 그 구성원이 속한 목표를 넘긴다.
       // 목록에 없는(끝난) 목표는 받은 id 그대로 연다.
       const target = objectiveOfObjective(objectiveId)?.id ?? objectiveId;
-      if (target) openResultWindow(target, "", opener);
+      if (target) openResultViewer(target, "", opener);
       return;
     }
     const objective = objectiveOfObjective(objectiveId);

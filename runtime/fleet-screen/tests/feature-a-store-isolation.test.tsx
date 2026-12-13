@@ -82,7 +82,8 @@ import {
   takeReveal,
   upsertObjectiveLocally,
 } from "../features/objectives/client/objectives-state.js";
-import { openResultWindow } from "../features/objectives/client/result-window.js";
+import { openResultViewer } from "../features/objectives/client/evidence-viewer.js";
+import { getUnifiedViewerState } from "../core/client/src/chrome/media-viewer/unified-media-viewer-store.js";
 import { agentChatAttachmentPreviewUrl } from "../features/execution/client/agent/api.js";
 import { currentTerminalLocale } from "../features/execution/client/agent/i18n/index.js";
 import "../features/objectives/client/shared-folder-count.js";
@@ -132,7 +133,7 @@ const EXPECTED_FEATURE_A_RESET_KEYS = [
   "ai-gateway:model-roster",
   "execution:group-timeline",
   "execution:objective-reveals",
-  "objectives:result-window",
+  "core:unified-media-viewer",
   "objectives:shared-folder-count",
   "quota:cli-auth",
   "quota:provider-login",
@@ -257,7 +258,8 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     toggleFollowupSelection("obj-shared", "cand-a", true, 1);
     setFollowupOpen("obj-shared", true);
     requestFollowupFocus("obj-shared");
-    openResultWindow("obj-shared", "res-a");
+    openResultViewer("obj-shared", "res-a");
+    expect(getUnifiedViewerState()?.sourceId).toBe("obj-shared");
     publishQuotaSummary({ updatedAt: 123, providers: {} } as never, 123);
     const fakeQuotaApi: ClientApiCapability = {
       fetch: vi.fn(async () => new Response(JSON.stringify({
@@ -303,6 +305,7 @@ describe("feature-a store isolation across server switches (Batch 0)", () => {
     unbindServer = bindActiveServerForTest(serverB);
     resetUnmigratedStoresForConnectionSwitch();
 
+    expect(getUnifiedViewerState()).toBeNull();
     // Late in-flight Server A model-roster response resolves AFTER switch -> must NOT leak into Server B!
     resolveAlphaRoster(new Response(JSON.stringify({ roster: [{ id: "alpha-group", label: "Alpha", rows: [] }] }), { status: 200 }));
     await rosterPromise;

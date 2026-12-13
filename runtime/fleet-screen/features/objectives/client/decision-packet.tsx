@@ -36,7 +36,7 @@ import {
 import { DecisionList } from "./decisions.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "./followups.js";
-import { graphMissionStates } from "./graph.js";
+import { graphMissionStates } from "./mission-states.js";
 import { HandedFollowupCard } from "./handed-followups.js";
 import { HandedInboxDetail } from "./handed-inbox.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
@@ -52,7 +52,7 @@ import {
   useObjectiveSummaries,
 } from "./objectives-state.js";
 import { bytesLabel, PrRow, safeExternalResultUrl, useNow } from "./result-content.js";
-import { openResultWindow } from "./result-window.js";
+import { openResultViewer } from "./evidence-viewer.js";
 import { Retrospective } from "./retrospective.js";
 
 export interface DecisionPacketObjectiveEntry {
@@ -1085,7 +1085,7 @@ export function DecisionPacket({
                 <button
                   type="button"
                   className="objectives-packet-link-btn"
-                  onClick={(event) => openResultWindow(objective.id, results[0]!.id, event.currentTarget)}
+                  onClick={(event) => openResultViewer(objective.id, results[0]!.id, event.currentTarget)}
                 >
                   <span>{t("objectives.packet.openEvidence")}</span>
                   <ExternalGlyph />
@@ -1236,7 +1236,7 @@ export function DecisionPacket({
                       key={result.id}
                       type="button"
                       className="objectives-packet-evidence-btn"
-                      onClick={(event) => openResultWindow(objective.id, result.id, event.currentTarget)}
+                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget)}
                     >
                       <span className="objectives-packet-evidence-info">
                         <span className="objectives-packet-evidence-name">{title}</span>
@@ -1346,7 +1346,7 @@ export function DecisionPacket({
                 memberMark={memberMarkOf}
                 onOpenResults={(missionId, opener) => {
                   const first = results.find((result) => result.sourceMissionId === missionId) ?? results[0];
-                  if (first && objective) openResultWindow(objective.id, first.id, opener);
+                  if (first && objective) openResultViewer(objective.id, first.id, opener);
                 }}
               />
               {decisions.length > MAX_COMPACT_DECISIONS ? (

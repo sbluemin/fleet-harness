@@ -17,12 +17,12 @@ import type { AgentChatAttachment } from "../features/execution/client/agent/cha
 import { removeObjectiveLocally, upsertObjectiveLocally } from "../features/objectives/client/objectives-state.js";
 import { safeExternalResultUrl } from "../features/objectives/client/result-content.js";
 import {
-  openAttachmentWindow,
-  openResultWindow,
-  openSharedFolderWindow,
-  resetResultWindow,
-  ResultWindowHost,
-} from "../features/objectives/client/result-window.js";
+  openAttachmentViewer,
+  openResultViewer,
+  openSharedFolderViewer,
+  resetEvidenceViewer,
+} from "../features/objectives/client/evidence-viewer.js";
+import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/unified-media-viewer.js";
 import type { SharedFolderEntry } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 
@@ -40,7 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetResultWindow();
+  resetEvidenceViewer();
   act(() => root?.unmount());
   container?.remove();
   root = null;
@@ -123,7 +123,7 @@ describe("document media URL routing through serverMediaUrl", () => {
     }
   });
 
-  it("rewrites result-window img src and shared download href through serverMediaUrl without double-prefixing EvidenceTextContent serverRequest", async () => {
+  it("rewrites viewer img src and shared download href through serverMediaUrl without double-prefixing EvidenceTextContent serverRequest", async () => {
     const sharedEntries: readonly SharedFolderEntry[] = [
       { path: "captures/ui.png", kind: "image", bytes: 300, modifiedAt: 3 },
       { path: "bundle.zip", kind: "file", bytes: 400, modifiedAt: 2 },
@@ -166,47 +166,48 @@ describe("document media URL routing through serverMediaUrl", () => {
     upsertObjectiveLocally(objective);
     cleanups.push(() => removeObjectiveLocally(objective.id));
 
-    // 1) Attachment mode: main <img> + strip <img> use serverMediaUrl
+    // 1) A single attachment has no strip; its full-size image uses serverMediaUrl.
     act(() => {
-      openAttachmentWindow(objective.id, "att-1");
-      root!.render(createElement(ResultWindowHost, { language: "en" }));
+      openAttachmentViewer(objective.id, "att-1");
+      root!.render(createElement(UnifiedMediaViewerHost, { language: "en" }));
     });
-    const attSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
+    const attSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(attSrcs).toEqual([
-      "/s/srv-mobile/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
       "/s/srv-mobile/api/v1/objectives/attachment/file?objectiveId=op-media-1&attachmentId=att-1",
     ]);
 
     // 2) Shared folder mode: image <img> and <a download> use serverMediaUrl; text file requests raw contract path via serverRequest.
-    act(() => { openSharedFolderWindow(objective.id, sharedEntries, "captures/ui.png"); });
-    const sharedImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
+    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "captures/ui.png"); });
+    const sharedImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(sharedImgSrcs).toEqual([
       "/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
       "/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=captures%2Fui.png",
     ]);
 
-    act(() => { openSharedFolderWindow(objective.id, sharedEntries, "bundle.zip"); });
-    const downloadLinks = [...document.body.querySelectorAll<HTMLAnchorElement>(".objectives-result-window a[download]")];
-    expect(downloadLinks).toHaveLength(2);
+    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "bundle.zip"); });
+    const downloadLinks = [...document.body.querySelectorAll<HTMLAnchorElement>(".media-viewer a[download]")];
+    expect(downloadLinks).toHaveLength(1);
     for (const link of downloadLinks) {
       expect(link.getAttribute("href")).toBe("/s/srv-mobile/api/v1/objectives/shared/file?objectiveId=op-media-1&path=bundle.zip&download=1");
       expect(link.hasAttribute("download")).toBe(true);
     }
 
-    act(() => { openSharedFolderWindow(objective.id, sharedEntries, "notes/report.md"); });
+    act(() => { openSharedFolderViewer(objective.id, sharedEntries, "notes/report.md"); });
     await vi.waitFor(() => {
       expect(requestedPaths).toContain("/api/v1/objectives/shared/file?objectiveId=op-media-1&path=notes%2Freport.md");
     });
 
     // 3) Sealed evidence mode: PNG <img> uses serverMediaUrl; text/plain uses raw contract path via serverRequest.
-    act(() => { openResultWindow(objective.id, "res-img"); });
-    const resImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".objectives-result-window img")].map((img) => img.getAttribute("src"));
+    const onSelectResult = vi.fn();
+    act(() => { openResultViewer(objective.id, "res-img", null, { onSelectResult }); });
+    const resImgSrcs = [...document.body.querySelectorAll<HTMLImageElement>(".media-viewer img")].map((img) => img.getAttribute("src"));
     expect(resImgSrcs).toEqual([
       "/s/srv-mobile/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
       "/s/srv-mobile/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-img&v=ev-1",
     ]);
 
-    act(() => { openResultWindow(objective.id, "res-txt"); });
+    act(() => { document.querySelector(".media-viewer")!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" })); });
+    expect(onSelectResult).toHaveBeenCalledWith("res-txt");
     await vi.waitFor(() => {
       expect(requestedPaths).toContain("/api/v1/objectives/result/file?objectiveId=op-media-1&resultId=res-txt&v=ev-2");
     });
@@ -313,31 +314,31 @@ describe("document media URL routing through serverMediaUrl", () => {
 
     // Safe PR -> renders external <a href> with target="_blank".
     act(() => {
-      openResultWindow(objective.id, "pr-ok");
-      root!.render(createElement(ResultWindowHost, { language: "en" }));
+      openResultViewer(objective.id, "pr-ok");
+      root!.render(createElement(UnifiedMediaViewerHost, { language: "en" }));
     });
-    const okPrLink = document.body.querySelector<HTMLAnchorElement>(".objectives-rw-link-card a.objectives-result-title");
+    const okPrLink = document.body.querySelector<HTMLAnchorElement>(".media-viewer-external a.objectives-result-title");
     expect(okPrLink?.getAttribute("href")).toBe("https://github.com/org/repo/pull/42");
     expect(okPrLink?.getAttribute("target")).toBe("_blank");
 
     // Rejected PRs (relative /s/... and same-origin) -> plain text span, zero <a>.
     for (const [id, label] of [["pr-relay", "Relay PR"], ["pr-same-origin", "Same Origin PR"]] as const) {
-      act(() => { openResultWindow(objective.id, id); });
-      const card = document.body.querySelector<HTMLElement>(".objectives-rw-link-card")!;
+      act(() => { openResultViewer(objective.id, id); });
+      const card = document.body.querySelector<HTMLElement>(".media-viewer-external")!;
       expect(card.querySelector("a")).toBeNull();
       expect(card.querySelector("span.objectives-result-title")?.textContent).toContain(label);
     }
 
     // Safe Artifact -> renders external <a href> with target="_blank".
-    act(() => { openResultWindow(objective.id, "art-ok"); });
-    const okArtLink = document.body.querySelector<HTMLAnchorElement>(".objectives-rw-artifact a");
+    act(() => { openResultViewer(objective.id, "art-ok"); });
+    const okArtLink = document.body.querySelector<HTMLAnchorElement>(".objectives-viewer-artifact a");
     expect(okArtLink?.getAttribute("href")).toBe("https://claude.ai/public/artifacts/safe-id");
     expect(okArtLink?.getAttribute("target")).toBe("_blank");
 
     // Rejected Artifacts (javascript: and /s/...) -> plain text only, zero <a>.
     for (const [id, rawUrl] of [["art-bad-js", "javascript:alert(1)"], ["art-bad-relay", "/s/srv-other/api/v1/secret"]] as const) {
-      act(() => { openResultWindow(objective.id, id); });
-      const artCard = document.body.querySelector<HTMLElement>(".objectives-rw-artifact")!;
+      act(() => { openResultViewer(objective.id, id); });
+      const artCard = document.body.querySelector<HTMLElement>(".objectives-viewer-artifact")!;
       expect(artCard.querySelector("a")).toBeNull();
       expect(artCard.textContent).toContain(rawUrl);
     }

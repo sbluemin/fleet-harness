@@ -24,8 +24,9 @@ import { composerT } from "../features/execution/client/composer-primitives/mess
 import { ComposerQuoteTray } from "../features/execution/client/composer-primitives/quote-tray.js";
 import { ComposerAttachmentViewer } from "../features/execution/client/composer-primitives/attachment-surface.js";
 import { GroupComposer } from "../features/execution/client/agent/chat/group/group-composer.js";
-import { GraphPopup } from "../features/objectives/client/graph-popup.js";
-import { openResultWindow, resetResultWindow, ResultWindowHost } from "../features/objectives/client/result-window.js";
+import { UnifiedMediaViewerHost } from "../core/client/src/chrome/media-viewer/unified-media-viewer.js";
+import { ChatFileDialog } from "../features/execution/client/agent/chat-file-dialog.js";
+import { openResultViewer, resetEvidenceViewer } from "../features/objectives/client/evidence-viewer.js";
 import { SidebarEmblemMenu } from "../features/workspace/client/conversation/conversation-dock.js";
 import type { GroupTimelineSnapshot } from "../features/execution/shared/conversation/types.js";
 
@@ -100,7 +101,7 @@ class FakeResizeObserver {
 }
 
 afterEach(() => {
-  resetResultWindow();
+  resetEvidenceViewer();
   act(() => root?.unmount());
   areaNode?.remove();
   root = null;
@@ -202,87 +203,36 @@ function ExternalModal({ open, onClose }: { readonly open: boolean; readonly onC
 }
 
 describe("feature-a usePopupDismiss layer registration (LIFO Escape + dismissAllLayers)", () => {
-  it("ResultWindowHost obeys LIFO Escape over GraphPopup, preserves composer Escape when unfocused, and closes on dismissAllLayers", () => {
+  it("opens chat files above the calling modal, returns focus on Escape and releases evidence on dismissAllLayers", () => {
     const host = setupHost();
-    const boundary = document.createElement("div");
-    const nodeBtn = document.createElement("button");
-    nodeBtn.dataset.graphNode = "m1";
-    boundary.append(nodeBtn);
-    host.mountNode.append(boundary);
-
-    function Harness() {
-      const [graphOpen, setGraphOpen] = useState(true);
-      return (
-        <>
-          <input data-test-composer="" />
-          {graphOpen ? (
-            <GraphPopup
-              id="rw-graph-popup"
-              missionId="m1"
-              layout={{}}
-              boundary={boundary}
-              pinned
-              closing={false}
-              focus={false}
-              hidden={false}
-              label="Mission 1"
-              onKeep={() => {}}
-              onMove={() => {}}
-              onLeave={() => {}}
-              onPin={() => {}}
-              onEscape={() => setGraphOpen(false)}
-              onDismiss={() => setGraphOpen(false)}
-              onAnchorLeave={() => {}}
-            >
-              <span>detail</span>
-            </GraphPopup>
-          ) : null}
-          <ResultWindowHost language="en" mobile={false} />
-        </>
-      );
+    const dismiss = vi.fn();
+    function Harness({ preview }: { preview: boolean }) {
+      const [open, setOpen] = useState(true);
+      return <>
+        <ExternalModal open={open} onClose={() => setOpen(false)} />
+        <UnifiedMediaViewerHost />
+        {preview && <ChatFileDialog feedback={{ path: "source.ts", line: 2, column: 2, content: { kind: "text", text: "first\n<script>" } }} language="en" dismiss={dismiss} />}
+      </>;
     }
-
-    host.render(<Harness />);
-    expect(host.popupHost.querySelector("#rw-graph-popup")).not.toBeNull();
-
-    // Open ResultWindow on top of GraphPopup
-    act(() => { openResultWindow("obj-1", "res-1"); });
-    const rw = host.popupHost.querySelector<HTMLElement>(".objectives-result-window");
-    expect(rw).not.toBeNull();
-    expect(document.activeElement).toBe(rw);
-
-    // 1) Stacked Escape: 1st Escape closes ResultWindow only, 2nd closes GraphPopup
-    pressEscape(rw!);
-    expect(host.popupHost.querySelector(".objectives-result-window")).toBeNull();
-    expect(host.popupHost.querySelector("#rw-graph-popup")).not.toBeNull();
-
+    host.render(<Harness preview={false} />);
+    const opener = host.popupHost.querySelector<HTMLButtonElement>("[data-test-ext-modal] button")!;
+    opener.focus();
+    host.render(<Harness preview />);
+    const viewer = host.popupHost.querySelector<HTMLElement>(".media-viewer")!;
+    expect(document.activeElement).toBe(viewer);
+    expect(viewer.querySelector("pre mark")?.textContent).toBe("<script>");
+    expect(viewer.querySelector("script, nav")).toBeNull();
+    pressEscape(viewer);
+    expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(opener);
+    host.render(<Harness preview={false} />);
     pressEscape();
-    expect(host.popupHost.querySelector("#rw-graph-popup")).toBeNull();
-
-    // 2) Single floating ResultWindow: when focus moves to composer input, Escape does NOT close non-modal ResultWindow (canary parity),
-    //    yet dismissAllLayers still closes it!
-    act(() => { openResultWindow("obj-1", "res-1"); });
-    const rw2 = host.popupHost.querySelector<HTMLElement>(".objectives-result-window")!;
-    expect(rw2).not.toBeNull();
-    const composerInput = host.mountNode.querySelector<HTMLInputElement>("[data-test-composer]")!;
-    act(() => { composerInput.focus(); });
-    let composerEscapeSeen = false;
-    composerInput.addEventListener("keydown", (e) => { if (e.key === "Escape") composerEscapeSeen = true; }, { once: true });
-    pressEscape(composerInput);
-    expect(composerEscapeSeen).toBe(true);
-    expect(host.popupHost.querySelector(".objectives-result-window")).not.toBeNull();
-
-    // Refocus inside ResultWindow -> single Escape closes it
-    act(() => { rw2.focus(); });
-    pressEscape(rw2);
-    expect(host.popupHost.querySelector(".objectives-result-window")).toBeNull();
-
-    // 3) dismissAllLayers closes ResultWindow even when unfocused
-    act(() => { openResultWindow("obj-1", "res-1"); });
-    act(() => { composerInput.focus(); });
-    expect(host.popupHost.querySelector(".objectives-result-window")).not.toBeNull();
+    expect(host.popupHost.querySelector("[data-test-ext-modal]")).toBeNull();
+    act(() => { openResultViewer("obj-1", "res-1"); });
+    expect(host.popupHost.querySelector(".media-viewer")).not.toBeNull();
     act(() => { host.getController().dismissAllLayers(); });
-    expect(host.popupHost.querySelector(".objectives-result-window")).toBeNull();
+    expect(host.popupHost.querySelector(".media-viewer")).toBeNull();
   });
 
   it("QuoteEditor and AttachmentViewer InkMenu obey LIFO Escape without leaking to composer turn-stop, and close on dismissAllLayers", async () => {

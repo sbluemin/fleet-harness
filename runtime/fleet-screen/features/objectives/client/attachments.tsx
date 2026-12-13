@@ -10,7 +10,7 @@ import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/s
 import { getActiveServer, requestServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { isConnectionSwitchedError, isNoActiveConnectionError, type ServerStore } from "../../../core/client/src/runtime/server-store.js";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
-import { openAttachmentWindow } from "./result-window.js";
+import { openAttachmentViewer } from "./evidence-viewer.js";
 import { attachmentFileUrl } from "./file-urls.js";
 
 /**
@@ -160,7 +160,7 @@ export function NoteAttachments({ objective, t, touchable, error, sending, onRem
         <div className="objectives-att-strip">
           {attachments.map((attachment) => (
             <div key={attachment.id} className="objectives-att-thumb">
-              <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentWindow(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null)}>
+              <button type="button" className="objectives-att-open" aria-label={t("objectives.att.open", { label: label(attachment), name: attachment.name })} title={`${label(attachment)} · ${attachment.name}`} ref={(node) => { if (node) thumbRefs.current.set(attachment.id, node); else thumbRefs.current.delete(attachment.id); }} onClick={() => openAttachmentViewer(objective.id, attachment.id, thumbRefs.current.get(attachment.id) ?? null)}>
                 <img src={resolveAttachmentImageSrc(objective.id, attachment.id, activeServer)} alt="" loading="lazy" draggable={false} />
               </button>
               <span className="objectives-att-n" aria-hidden="true">{attachment.n}</span>

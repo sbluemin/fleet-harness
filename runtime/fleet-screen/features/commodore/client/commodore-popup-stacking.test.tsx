@@ -499,7 +499,6 @@ const MOBILE_SHEET_STACKING_CSS = [
   readFileSync(resolve(STYLES_DIR, "layout.css"), "utf8"),
   readFileSync(resolve(STYLES_DIR, "components.css"), "utf8"),
   readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8"),
-  readFileSync(resolve(import.meta.dirname, "../../objectives/client/result-window.css"), "utf8"),
   readFileSync(resolve(import.meta.dirname, "taskforce/taskforce.css"), "utf8"),
 ].join("\n");
 
@@ -839,34 +838,28 @@ describe("Feature B mobile sheets on shared MobileSheet PopupPortal (commodore-m
       const tfScreenZ = resolveComputedZIndex(tfScreen!);
       const popupRootZ = resolveComputedZIndex(host.popupRoot);
 
-      // Probe in-shell peers from real CSS: request banner (48), floating widget (60), mobile result window (70) < taskforce screen (89) < popup root (92) < update screen (95).
+      // Probe in-shell peers from real CSS: request banner (48), floating widget (60) < taskforce screen (89) < popup root (92) < update screen (95).
       const probeBanner = document.createElement("div");
       probeBanner.className = "mobile-request-banner";
       const probeFloating = document.createElement("div");
       probeFloating.className = "floating-widget-layer";
-      const probeResult = document.createElement("div");
-      probeResult.className = "objectives-result-window is-mobile";
       const probeUpdate = document.createElement("div");
       probeUpdate.className = "mobile-update-screen";
-      host.shell.append(probeBanner, probeFloating, probeResult, probeUpdate);
+      host.shell.append(probeBanner, probeFloating, probeUpdate);
       const bannerZ = resolveComputedZIndex(probeBanner);
       const floatingZ = resolveComputedZIndex(probeFloating);
-      const mobileResultZ = resolveComputedZIndex(probeResult);
       const updateScreenZ = resolveComputedZIndex(probeUpdate);
       probeBanner.remove();
       probeFloating.remove();
-      probeResult.remove();
       probeUpdate.remove();
 
       expect(bannerZ).toBe(48);
       expect(floatingZ).toBe(60);
-      expect(mobileResultZ).toBe(70);
       expect(tfScreenZ).toBe(89);
       expect(popupRootZ).toBe(92);
       expect(updateScreenZ).toBe(95);
       expect(bannerZ).toBeLessThan(tfScreenZ);
       expect(floatingZ).toBeLessThan(tfScreenZ);
-      expect(mobileResultZ).toBeLessThan(tfScreenZ);
       expect(tfScreenZ).toBeLessThan(popupRootZ);
       expect(popupRootZ).toBeLessThan(updateScreenZ);
 

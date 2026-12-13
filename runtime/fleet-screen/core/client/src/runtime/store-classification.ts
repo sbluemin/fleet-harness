@@ -125,7 +125,6 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "features/ai-gateway/client/model-roster-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('ai-gateway:model-roster') 등록" },
   { path: "features/execution/client/agent/chat/group-timeline-store.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:group-timeline') 등록" },
   { path: "features/execution/client/agent/experiments-api.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('execution:objective-reveals') 등록" },
-  { path: "features/objectives/client/result-window.tsx", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:result-window') 등록" },
   { path: "features/objectives/client/shared-folder-count.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('objectives:shared-folder-count') 등록" },
   { path: "features/quota/client/cli-auth.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:cli-auth') 등록" },
   { path: "features/quota/client/provider-login.ts", category: "reset-on-switch", owner: "feature-a", note: "registerConnectionSwitchReset('quota:provider-login') 등록" },
