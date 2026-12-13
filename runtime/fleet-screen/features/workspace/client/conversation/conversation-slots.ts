@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { registerConnectionSwitchReset } from "../../../../core/client/src/runtime/store-classification.js";
 
 import type { ClientNavigateCapability } from "../../shared/navigation.js";

@@ -10,7 +10,6 @@ import {
   GATEWAY_PROVIDER_NAMES,
   GATEWAY_ROLE_THRESHOLDS,
   GATEWAY_PROVIDERS,
-  GATEWAY_REASONING_EFFORTS,
   buildGatewayModelConstraints,
   findGatewayModel,
   gatewayModelIntelligence,

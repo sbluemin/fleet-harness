@@ -14,14 +14,6 @@ export type WorldPrDisplayState =
   | "unavailable"
   | "error";
 
-export interface WorldPrBreakdownCounts {
-  readonly merged: number;
-  readonly open: number;
-  readonly closed: number;
-  readonly unverified: number;
-  readonly error: number;
-}
-
 type TrophyMessageMap = Readonly<Record<string, string>>;
 
 const KO_MESSAGES = {
@@ -379,14 +371,6 @@ export function getPrErrorReasonLabel(
     default:
       return null;
   }
-}
-
-export function formatPrBreakdown(counts: WorldPrBreakdownCounts, t: TrophyTranslate): string {
-  const parts: string[] = [t("kpiPrBreakdown", { merged: counts.merged, open: counts.open })];
-  if (counts.closed > 0) parts.push(t("kpiPrClosedPart", { count: counts.closed }));
-  if (counts.unverified > 0) parts.push(t("kpiPrUnverifiedPart", { count: counts.unverified }));
-  if (counts.error > 0) parts.push(t("kpiPrErrorPart", { count: counts.error }));
-  return parts.join(" · ");
 }
 
 export function getSectionLabel(section: WorldTrophyHallSection, t: TrophyTranslate): string {

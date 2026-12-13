@@ -1,5 +1,4 @@
 import { chatCliGateStatus, type ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
-import type { ObjectiveGeometry, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { getActiveServer, requestServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
@@ -9,10 +8,6 @@ import {
   type AgentChatJobDetail,
 } from "./chat/chat-events.js";
 import type { AgentCliMetadata, ObjectiveWorkspace, SessionInfo, SessionStep } from "./types.js";
-
-export interface ObjectiveRecordsSnapshot {
-  readonly objectiveRecords: readonly ObjectiveRecord[];
-}
 
 const FORBIDDEN_BROWSER_PAYLOAD_KEYS = ["canonicalCwd", "cwd", "providerSession", "ticket", "token", "transcriptPath", "prompt", "persona", "toolAllowlist"] as const;
 
@@ -60,14 +55,6 @@ export async function fetchSessions(signal?: AbortSignal, targetStore?: ServerSt
   return payload.sessions.map((session) => assertSessionInfo(session, response.status));
 }
 
-export async function fetchObjectiveRecordsSnapshot(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ObjectiveRecordsSnapshot> {
-  const response = await requestServer("/api/v1/objectives/records", { signal }, targetStore ?? getActiveServer());
-  await assertOk(response);
-  const payload = await response.json() as { readonly objectiveRecords?: unknown };
-  if (!Array.isArray(payload.objectiveRecords)) throw new AgentApiError(response.status, "Invalid objectives response");
-  return { objectiveRecords: payload.objectiveRecords.map((objectiveRecord) => assertObjectiveRecord(objectiveRecord, response.status)) };
-}
-
 export async function messageAgentSession(
   sessionId: string,
   text: string,
@@ -94,33 +81,6 @@ export async function messageAgentSession(
   // 접수증이 없는 이전 서버의 성공도 성공이다. 화면 전환만 건너뛴다.
   const receipt = await response.json().catch(() => null) as { readonly queueId?: unknown } | null;
   return typeof receipt?.queueId === "string" ? receipt.queueId : undefined;
-}
-
-/**
- * 대기 중인 질문에 답한다. message 라우트가 아닌 이유는 그쪽이 새 턴을 큐에 넣기 때문이다 —
- * 이 답은 진행 중 턴 안으로 들어간다.
- */
-export async function answerAgentChatAsk(
-  sessionId: string,
-  body: {
-    readonly askId: string;
-    readonly answers?: readonly string[];
-    readonly approve?: boolean;
-    readonly message?: string;
-  },
-  signal?: AbortSignal,
-  targetStore?: ServerStore | null,
-): Promise<void> {
-  const response = await requestServer(`/api/v1/agent/sessions/${encodeURIComponent(sessionId)}/chat-answer`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  }, targetStore ?? getActiveServer());
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null) as { readonly error?: unknown } | null;
-    throw new AgentApiError(response.status, typeof payload?.error === "string" ? payload.error : `Agent plugin request failed: ${response.status}`);
-  }
 }
 
 /**
@@ -346,37 +306,6 @@ function assertAgentCliMetadata(value: unknown, status: number): AgentCliMetadat
     label: payload.label,
     available: payload.available === true,
     signedIn: payload.signedIn !== false,
-  };
-}
-
-function assertObjectiveRecord(value: unknown, status: number): ObjectiveRecord {
-  const payload = value as Partial<ObjectiveRecord>;
-  if (
-    !payload
-    || typeof payload.id !== "string"
-    || typeof payload.commodoreId !== "string"
-    || typeof payload.theaterId !== "string"
-    || typeof payload.type !== "string"
-    || (payload.pluginId !== null && typeof payload.pluginId !== "string")
-    || typeof payload.title !== "string"
-    || !payload
-    || typeof payload !== "object"
-    || Array.isArray(payload)
-    || !payload.ts
-    || typeof payload.ts.createdAt !== "number"
-    || typeof payload.ts.updatedAt !== "number"
-    || hasForbiddenBrowserPayloadKey(payload)
-    || hasForbiddenBrowserPayloadKey(payload)
-  ) {
-    throw new AgentApiError(status, "Invalid objectiveRecord response");
-  }
-  return {
-    id: payload.id,
-    commodoreId: payload.commodoreId!,
-    theaterId: payload.theaterId,
-    title: payload.title,
-    ...(payload),
-    ts: payload.ts,
   };
 }
 

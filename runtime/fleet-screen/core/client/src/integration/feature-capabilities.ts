@@ -37,7 +37,7 @@ import { theaterInboxCapability } from "../../../../features/workspace/client/th
 import { closeConversationSurface, getConversationSurface, openConversationSurface, subscribeConversationSurface, type ConversationSurfaceSelection } from "../../../../features/workspace/client/conversation/conversation-surface-store.js";
 import { getConversationSubject, subscribeConversationSubject } from "../../../../features/workspace/client/conversation/conversation-slots.js";
 import { clearObjectiveRuntime, dismissNotificationsForObjective, focusObjective, getState, ownObjectiveRuntime,
-  raiseObjectiveNotification, setObjectiveRuntime, setObjectiveRuntimeHydration, subscribe } from "./store.js";
+  raiseObjectiveNotification, setObjectiveRuntime, setObjectiveRuntimeHydration } from "./store.js";
 
 /** 그 폴더를 지금 가진 사령관들 — 같은 폴더를 여러 사령관이 나눌 수 있다. */
 function theaterOwners(theaterId: string) {

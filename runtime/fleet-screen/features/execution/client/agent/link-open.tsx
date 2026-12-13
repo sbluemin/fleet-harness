@@ -87,23 +87,6 @@ export function useLinkOpenChoice(target: LinkOpenChoiceTarget): LinkOpenChoice 
   return { choose, card };
 }
 
-/** Shell 에는 Session 이 없다 — 카드를 세우지 않고 내 브라우저로 연다. */
-export function useShellLinkChoice(_language: ObjectiveRenderContext["language"]): LinkOpenChoice {
-  const slots = useOptionalScreenSlots();
-  const slotsRef = React.useRef(slots);
-  slotsRef.current = slots;
-  const engine = useBrowserEngine();
-  const canOfferRef = React.useRef(true);
-  canOfferRef.current = engine === null || engine.available;
-  const choose = React.useCallback((url: string, _at: LinkOpenAt) => {
-    const hasWindowShell = (slotsRef.current?.shell.window ?? null) !== null;
-    if (!hasWindowShell || !canOfferRef.current) return false;
-    openInDefaultOsBrowser(url);
-    return true;
-  }, []);
-  return { choose, card: null };
-}
-
 /** 브라우저 가용성 스냅샷 — 카드를 건너뛰는 손짓이 세션 브라우저를 열 수 있는지를 가른다. */
 export interface LinkAvailability {
   /** Session 브라우저를 열 수 있는가. */
@@ -139,20 +122,6 @@ export function openObjectiveLink(
     return true;
   }
   return false;
-}
-
-/** Shell 의 직접 열기 — Session 이 없으므로 수정키도 내 브라우저로 연다. click 은 choose 가 맡는다. */
-export function openShellLink(url: string, gesture: OpenLinkGesture, availability: LinkAvailability): boolean {
-  if (availability.viewOnly) {
-    if (gesture === "click") return false;
-    openInDefaultOsBrowser(url);
-    return true;
-  }
-  if ((getScreenSlots()?.shell.window ?? null) === null) return false;
-  if (!availability.canOffer) return false;
-  if (gesture === "click") return false;
-  openInDefaultOsBrowser(url);
-  return true;
 }
 
 /**

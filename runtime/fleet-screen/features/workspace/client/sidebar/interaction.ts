@@ -1,10 +1,6 @@
-import type { ObjectiveCatalogPlugin, ObjectiveLaunchKind, ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
-
 export type SideBarObjectiveAction =
   | "rename"
   | "assign-group";
-
-export type SideBarObjectiveMenuAction = Extract<SideBarObjectiveAction, "assign-group">;
 
 interface PendingObjectiveAction {
   readonly objectiveId: string;
@@ -19,12 +15,6 @@ const listeners = new Set<ObjectiveActionListener>();
 export function requestSideBarObjectiveAction(objectiveId: string, action: SideBarObjectiveAction): void {
   pendingRequest = { objectiveId, action };
   notifyListeners();
-}
-
-// 소비 리스너(ObjectiveRecordsSideBar)가 언마운트된 동안 들어온 요청을 폐기한다 — 리스너 없이
-// 잔류한 요청은 리마운트 시 subscribe의 즉시 재생으로 뒤늦게 실행된다.
-export function clearSideBarObjectiveAction(): void {
-  pendingRequest = null;
 }
 
 export function subscribeSideBarObjectiveAction(listener: ObjectiveActionListener): () => void {
@@ -43,13 +33,4 @@ function notifyListener(listener: ObjectiveActionListener): boolean {
   if (pendingRequest === null || !listener(pendingRequest)) return false;
   pendingRequest = null;
   return true;
-}
-
-type LaunchKindObjective = Pick<ObjectiveRecord, "type" | "payload">;
-
-export function resolveObjectiveLaunchKind(catalog: readonly ObjectiveCatalogPlugin[], objectiveRecord: LaunchKindObjective): ObjectiveLaunchKind | null {
-  const candidates = catalog
-    .flatMap((plugin) => plugin.kinds)
-    .filter((kind) => kind.type === objectiveRecord.type);
-  return candidates.length === 1 ? candidates[0]! : null;
 }

@@ -2,16 +2,14 @@ import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useEffect, useRef, useState } from "react";
 
-import type { Translate } from "@fleet-console/i18n";
-
 import { refreshConsole, useConsoleUpdateAction, useVersionRefresh } from "./console-update-action.js";
 import { fetchPublicGithubStars, isGithubStarCacheFresh, isPublicReadDisabledForLayout, readCachedGithubStars, writeCachedGithubStars } from "../../runtime/public-read.js";
 import { useOptionalActiveServerStore, useOptionalScreenSlots } from "../../runtime/screen-context.js";
 import { requestDesktopShellUpdate, type DesktopShellUpdate } from "../../integration/desktop-shell-update.js";
 import { useUpdateSignals } from "./update-notice-bubble.js";
 import { useConsoleState } from "../../hooks/use-store.js";
-import { useT, type CoreMessageKey } from "../../i18n/index.js";
-import { openFeatureCardsReplay, openFleetAtAGlance, openWhatsNew, setState } from "../../integration/store.js";
+import { useT } from "../../i18n/index.js";
+import { openFeatureCardsReplay, openFleetAtAGlance, openWhatsNew } from "../../integration/store.js";
 import { KeyboardShortcutsDialog } from "./keyboard-shortcuts-dialog.js";
 import { useMenuButtonKeyboard } from "./use-menu-button-keyboard.js";
 import { useSideSubmenu, type SideSubmenuGroup } from "./use-side-submenu.js";
@@ -43,27 +41,6 @@ export function ConsoleHelpMenu({ menuItem = false, sideSubmenuGroup }: { readon
       releaseDisabled={state.releaseNotesLoading || state.releaseNotes.length === 0}
     />
   );
-}
-
-/**
- * 집에 서 있는가 — 호스트 칩과 독 아바타가 함께 쓰는 단 하나의 판정이다.
- *
- * 셸이 창을 들고 있는데 아직 집 주소를 못 받았다면 집이 아니다. 셸이 집을 말하지 않으면
- * "이 컴퓨터" 목록에 지금 콘솔이 실렸는지(`nearbyCurrent`)로 대신한다.
- */
-export function useStandingAway(): boolean {
-  const activeStore = useOptionalActiveServerStore();
-  return activeStore?.kind === "remote";
-}
-
-/** 루프백 콘솔만 이 창이 주소 그대로 열 수 있다 — 다른 기계의 127.0.0.1은 여기서 우리 기계다. */
-export function isLoopbackOrigin(origin: string): boolean {
-  try {
-    const { protocol, hostname } = new URL(origin);
-    return protocol === "http:" && (hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]");
-  } catch {
-    return false;
-  }
 }
 
 function HelpMenu({ releaseDisabled, updateAvailable, shellUpdateRequired, latestVersion, version, menuItem, sideSubmenuGroup }: {

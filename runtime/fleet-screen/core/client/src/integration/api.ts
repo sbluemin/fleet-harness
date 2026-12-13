@@ -1,8 +1,6 @@
-import { parseConsoleUpdateFailureReason, parseConsoleUpdateOldConsoleEnding } from "@fleet-console/protocol/lifecycle/update";
-import { parseConsoleLifecycleWait } from "@fleet-console/protocol/lifecycle/wait";
 import { requestServer } from "../runtime/server-bucket.js";
 import type { ServerStore } from "../runtime/server-store.js";
-import type { ConsoleUpdateApplyFailureProgress, ConsoleUpdateApplyAcceptedResponse, ConsoleUpdateProgress, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
+import type { ConsoleUpdateApplyFailureProgress, ObjectiveRecord, ObserverStatus, ReleaseNoteItem, ReleaseNoteProduct, ReleaseNoteSection, ReleaseNotes, ReleaseNotesLocale, ReleaseNotesResponse } from "./types.js";
 
 export interface TheaterFolderListEntry {
   readonly name: string;
@@ -87,16 +85,6 @@ export async function fetchReleaseNotes(options: ReleaseNotesFetchOptions = {}, 
   return assertReleaseNotesResponse(await response.json(), response.status);
 }
 
-export interface ApplyConsoleUpdateOptions {
-  /**
-   * 원격에서 누른 손은 이 기계 앞에 없다. 이 콘솔을 내리는 일이 그 자리에 앉은 사람의
-   * 화면까지 내린다는 사실을 읽고 눌렀다는 표식이며, 서버는 원격 리스너로 들어온 요청에만
-   * 이것을 요구한다.
-   */
-  readonly acknowledgeHostRestart?: boolean;
-  readonly signal?: AbortSignal;
-}
-
 /** 캐시를 건너뛰고 Release를 지금 다시 묻는다. 응답이 곧 최신 상태다. */
 export async function checkConsoleUpdate(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<{ readonly updateAvailable: boolean; readonly latestVersion: string | null; readonly shellUpdateRequired: boolean }> {
   const response = await requestServer("/api/v1/updates/check", { method: "POST", ...(signal ? { signal } : {}) }, targetStore);
@@ -107,40 +95,6 @@ export async function checkConsoleUpdate(signal?: AbortSignal, targetStore?: Ser
     latestVersion: typeof payload.latestVersion === "string" ? payload.latestVersion : null,
     shellUpdateRequired: payload.shellUpdateRequired === true,
   };
-}
-
-export async function applyConsoleUpdate(options: ApplyConsoleUpdateOptions = {}, targetStore?: ServerStore | null): Promise<ConsoleUpdateApplyAcceptedResponse> {
-  const body = options.acknowledgeHostRestart === true ? JSON.stringify({ acknowledgeHostRestart: true }) : undefined;
-  const response = await requestServer("/api/v1/updates/apply", {
-    method: "POST",
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body }),
-    ...(options.signal ? { signal: options.signal } : {}),
-  }, targetStore);
-  if (response.status === 503) {
-    const body: unknown = await response.clone().json().catch(() => null);
-    const failure = body as { error?: unknown; progress?: Partial<ConsoleUpdateApplyFailureProgress> } | null;
-    const progress = failure?.progress;
-    if (failure?.error === "update_worker_unavailable" && progress?.state === "failed" && progress.phase === "failed"
-      && typeof progress.startedAt === "string" && progress.startedAt.length > 0
-      && typeof progress.fromVersion === "string" && typeof progress.targetVersion === "string"
-      && typeof progress.reason === "string" && typeof progress.description === "string"
-      && (progress.failureStage === "preflight" || progress.failureStage === "handoff")) {
-      throw new ConsoleUpdateApplyFailure(response.status, {
-        state: "failed", phase: "failed", startedAt: progress.startedAt,
-        fromVersion: progress.fromVersion, targetVersion: progress.targetVersion,
-        reason: parseConsoleUpdateFailureReason(progress.reason) ?? "unknown",
-        failureStage: progress.failureStage, description: progress.description,
-      });
-    }
-  }
-  await assertOk(response);
-  return assertConsoleUpdateApplyAccepted(await response.json(), response.status);
-}
-
-export async function fetchUpdateProgress(signal?: AbortSignal, targetStore?: ServerStore | null): Promise<ConsoleUpdateProgress> {
-  const response = await requestServer("/api/v1/updates/progress", { cache: "no-store", signal }, targetStore);
-  await assertOk(response);
-  return assertConsoleUpdateProgress(await response.json(), response.status);
 }
 
 /** 별칭은 사령관 UUID로 쓴다. 자율 운영 상태와 무관하다. */
@@ -301,48 +255,6 @@ function assertObserverStatus(value: unknown, status: number): ObserverStatus {
     requestedPort: payload.requestedPort,
     effectivePort: payload.effectivePort,
     portHonored: payload.portHonored,
-  };
-}
-
-function assertConsoleUpdateApplyAccepted(value: unknown, status: number): ConsoleUpdateApplyAcceptedResponse {
-  const payload = value as Partial<ConsoleUpdateApplyAcceptedResponse>;
-  if (!payload || (payload.status !== "accepted" && payload.status !== "delegated")) throw new ApiError(status, "Invalid update response");
-  return { status: payload.status };
-}
-
-function assertConsoleUpdateProgress(value: unknown, status: number): ConsoleUpdateProgress {
-  const payload = value as Partial<ConsoleUpdateProgress>;
-  const state = payload?.state;
-  if (state !== "idle" && state !== "running" && state !== "completed" && state !== "failed") {
-    throw new ApiError(status, "Invalid update progress response");
-  }
-  return {
-    state,
-    ...(typeof payload.phase === "string" ? { phase: payload.phase } : {}),
-    ...(typeof payload.startedAt === "string" ? { startedAt: payload.startedAt } : {}),
-    ...(typeof payload.targetVersion === "string" ? { targetVersion: payload.targetVersion } : {}),
-    ...(typeof payload.fromVersion === "string" ? { fromVersion: payload.fromVersion } : {}),
-    ...(payload.endpointChanged === true ? { endpointChanged: true } : {}),
-    ...(typeof payload.error === "string" ? { error: payload.error } : {}),
-    ...readUpdateFailureFields(payload),
-    ...readUpdateWait(payload.wait),
-  };
-}
-
-function readUpdateWait(value: unknown): { readonly wait: NonNullable<ReturnType<typeof parseConsoleLifecycleWait>> } | Record<string, never> {
-  const wait = parseConsoleLifecycleWait(value);
-  return wait ? { wait } : {};
-}
-
-/** The contract's own parsers read what the Console sent; anything they do not name reads as `unknown`. */
-function readUpdateFailureFields(payload: Partial<ConsoleUpdateProgress>): Pick<ConsoleUpdateProgress, "oldConsoleOutcome" | "reason" | "description" | "failureStage"> {
-  const oldConsoleOutcome = parseConsoleUpdateOldConsoleEnding(payload.oldConsoleOutcome);
-  const reason = parseConsoleUpdateFailureReason(payload.reason);
-  return {
-    ...(oldConsoleOutcome ? { oldConsoleOutcome } : {}),
-    ...(reason ? { reason } : {}),
-    ...(typeof payload.description === "string" ? { description: payload.description } : {}),
-    ...(payload.failureStage === "preflight" || payload.failureStage === "handoff" ? { failureStage: payload.failureStage } : {}),
   };
 }
 

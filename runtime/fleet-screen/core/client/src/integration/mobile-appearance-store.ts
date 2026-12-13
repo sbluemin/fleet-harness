@@ -322,11 +322,6 @@ export function forgetReportedMobileEdge(): void {
   lastEdge = "";
 }
 
-/** 옛 네이티브 브리지 호환 스텁(새 화면에서는 사용하지 않으며 항상 false). */
-export function postMobileShellMessage(_body: Record<string, string | number | boolean>): boolean {
-  return false;
-}
-
 /** 새 화면은 서버 전환 시트를 `fleet-screen` 자체가 그리므로 false를 돌려 내부 시트를 연다. */
 export function openConsoleSwitcher(): boolean {
   return false;

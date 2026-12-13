@@ -167,10 +167,6 @@ export function switchServerRoute(
   return nextBucket.route;
 }
 
-export function getServerRoute(store: ServerStore): ServerRouteSnapshot {
-  return getBucket(store).route;
-}
-
 export function resetServerRouteSession(): void {
   routeNavigator = null;
   initialUrlClaimed = false;

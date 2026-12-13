@@ -158,7 +158,7 @@ import type {
   WorldTrophyObjectiveItem,
   WorldTrophyVillageRollup,
 } from "../../../../features/the-world/shared/world-types.js";
-import { getWorldT, type TheWorldMessageKey } from "../../../../features/the-world/client/i18n/index.js";
+import { getWorldT } from "../../../../features/the-world/client/i18n/index.js";
 import {
   openTaskforce,
   requestTaskforceCreate,

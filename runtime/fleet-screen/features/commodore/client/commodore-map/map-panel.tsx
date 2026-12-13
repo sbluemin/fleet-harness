@@ -16,7 +16,6 @@ import {
 } from "./map-graph.js";
 import {
   MEMORY_BRANCH_HINT,
-  MEMORY_BRANCH_LABEL,
   MemoryHighlight,
   memoryDay,
   memoryExcerpt,

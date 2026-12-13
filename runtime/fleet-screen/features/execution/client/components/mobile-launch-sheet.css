@@ -1,31 +1,5 @@
-/*
- * 모바일 「새 작업」 시트(S-11a~e). 칩 줄·모델 시트·옵션은 NT-1(S-56)을 따른다. 시트 골격·행·보조 알약·입력칸은 셸의 모바일 클래스(mobile-sheet·mobile-sheet-row·
- * mobile-pill-secondary·mobile-field)를 그대로 쓰고, 여기서는 시안에만 있는 칩 줄·묶음 카드·라디오·토글·강도 글자 탭·
- * 멘션 목록만 더한다. 색은 모바일 토큰(--m-*)만 쓴다.
- */
+/* 모바일 모델·강도 선택 시트와 옵션. 색은 모바일 토큰(--m-*)만 쓴다. */
 .mls-sheet .mobile-sheet-body { gap: 10px; }
-
-.mls-compose { position: relative; }
-.mls-input { display: block; height: 104px; min-height: 104px; max-height: 40vh; line-height: 22px; resize: none; }
-/* 입력칸 면 — 다크는 화면 바탕, 라이트는 흰 면(S-02 .field). */
-html[data-mobile-scheme="light"] .mls-input { background: var(--m-surface); }
-
-/* 칩 한 줄(NT-1b) — [＋ 원형 40] [Theater ≤176, 이름 말줄임] [모델 칩], 줄바꿈 없음, 간격 8. 강도 글자만 text-nav. */
-.mls-chips { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-width: 0; }
-.mls-chips .mobile-pill-secondary { flex: none; max-width: 100%; white-space: nowrap; }
-.mls-circ { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; color: var(--m-text); background: var(--m-chip); border: 0; border-radius: 50%; }
-.mls-chips .mls-theater-chip { flex: 0 1 auto; min-width: 0; max-width: 176px; }
-.mls-chips .mls-model-chip { flex: 0 1 auto; min-width: 0; }
-/* 「사령관 › Theater」 — 사령관은 이 대화의 고정 표식이라 칩 면이 없는 글자 줄이고, 이어짐 기호는 위치를 말하지 않는
-   구두점이라 가장 흐린 잉크를 쓴다. 고르는 것은 뒤의 Theater 칩뿐이다. 좁은 폭에서는 사령관 이름이 먼저 줄어든다. */
-.mls-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.mls-crumb .mls-commodore { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; max-width: 45%; padding-left: 4px; color: var(--m-text-nav); }
-.mls-crumb .mls-crumb-sep { display: inline-flex; flex: none; margin: 0 -2px; color: var(--m-text-faint); }
-.mls-crumb .mls-theater-chip { flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; }
-.mls-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mls-chip-effort { flex: none; margin-left: 4px; color: var(--m-text-nav); }
-.mls-secnote { margin: 0; padding: 0 2px; color: var(--m-text-faint); font-size: var(--m-fs-caption); }
-.mls-message { margin: 0; padding: 0 2px; color: var(--m-danger); font-size: var(--m-fs-caption); }
 
 /* 묶음 카드 — 행 사이 2 틈, 행 반경은 공통 모바일 메뉴 값이다. */
 .mls-grp { display: flex; flex-direction: column; gap: 2px; }
@@ -58,26 +32,6 @@ html[data-mobile-scheme="light"] .mls-input { background: var(--m-surface); }
 .mls-efft button { position: relative; padding: 4px 0; color: var(--m-text-muted); font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
 .mls-efft button::after { position: absolute; inset: -6px -10px -8px; content: ""; }
 .mls-efft button.is-on { color: var(--m-text); font-weight: var(--weight-bold); border-bottom-color: var(--m-text); }
-
-/* '@' 멘션 — 입력칸 바로 위에 서는 목록(메뉴 문법: surface, 모서리 14, shadow, 행 52). 시트 본문은 스크롤 영역이라
-   절대 위치로 띄우면 잘린다 — 흐름 안에 두어 시트가 위로 늘어난다. 행은 멘션 문법 한 줄([표식 20][이름][이름 옆 흐린 보조] …
-   [오른쪽 끝 흐린 종류], 말줄임)이다. */
-.mls-mentions { display: flex; flex-direction: column; max-height: 260px; margin-bottom: 8px; overflow-y: auto; padding: 8px 0; background: var(--m-surface); border: 1px solid var(--m-hairline); border-radius: 14px; box-shadow: var(--m-shadow); }
-.mls-mention-row { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 16px; color: var(--m-text); font: inherit; font-size: var(--m-fs-list); text-align: left; background: none; border: 0; cursor: pointer; }
-.mls-mention-row:active { background: var(--m-selected); }
-.mls-mention-row:disabled { opacity: .5; cursor: default; }
-/* 묶음 머리 — 데스크톱 덱과 같은 문법(SDK `fc-composer-deck-category`: 글자 + 오른쪽 구분선). 여백·글자만 시트 행에 맞춘다. */
-.mls-mentions .fc-composer-deck-category { padding: 8px 16px 4px; color: var(--m-text-muted); font-size: var(--m-fs-caption); }
-.mls-mention-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mls-mention-aux { color: var(--m-text-muted); font-size: var(--m-fs-caption); margin-left: 8px; }
-.mls-mention-kind { flex: none; color: var(--m-text-muted); font-size: var(--m-fs-caption); }
-.mls-mention-mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; color: var(--m-text-muted); }
-/* 고른 받는 곳 — 면 없는 인라인 멘션. 지우기 ×는 터치 몫을 넓힌다. */
-.mls-mention-chip { display: flex; align-items: center; gap: 6px; min-height: 32px; margin-bottom: 8px; padding: 0 4px; color: var(--m-text); font-size: var(--m-fs-list); font-weight: var(--weight-medium); }
-.mls-mention-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mls-mention-chip-clear { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--m-text-muted); }
-.mls-mention-chip-clear::before { content: ""; position: absolute; inset: -8px; }
-.mls-mention-chip-clear:active { background: var(--m-selected); }
 
 @media (prefers-reduced-motion: reduce) {
   .mls-toggle::after { transition: none; }

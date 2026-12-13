@@ -52,11 +52,6 @@ export function useConversationStageGeometry(): { readonly width: number; readon
   return geometry;
 }
 
-/** 대화 스테이지(`.conversation-stage`)의 현재 폭(CSS px). 사이드 작업대·사이드바 등으로 좁아지면 즉시 반영된다. */
-export function useConversationStageWidth(): number {
-  return useConversationStageGeometry().width;
-}
-
 /** React 바깥(명령 팔레트·온보딩 등)에서 현재 대화 스테이지 폭(CSS px)을 읽는다. 마운트 전이면 `0`. */
 export function getConversationStageWidth(): number {
   if (typeof document === "undefined") return 0;

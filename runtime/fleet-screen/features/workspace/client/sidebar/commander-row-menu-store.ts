@@ -28,10 +28,6 @@ export function closeCommanderRowMenu(): void {
   emit();
 }
 
-export function commanderRowMenuIsOpen(): boolean {
-  return request !== null;
-}
-
 export function useCommanderRowMenuRequest(): CommanderRowMenuRequest | null {
   return useSyncExternalStore(
     (listener) => {

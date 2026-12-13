@@ -1,9 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { AttachImageIcon } from "../../execution/client/composer-primitives/icons.js";
 import type { Translate } from "@fleet-console/i18n";
-import { getConsoleAreaPopupRoot, getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
-import { PopupPortal } from "@fleet-console/ui/popup-layer";
 
 import type { ObjectiveAttachment, Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { useOptionalActiveServerStore } from "../../../core/client/src/runtime/screen-context.js";
@@ -20,7 +17,6 @@ import { attachmentFileUrl } from "./file-urls.js";
  */
 
 const TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const ACCEPT = [...TYPES].join(",");
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_COUNT = 20;
 type T = Translate<ObjectiveMessageKey>;
@@ -28,11 +24,6 @@ type T = Translate<ObjectiveMessageKey>;
 function resolveAttachmentImageSrc(objectiveId: string, attachmentId: string, serverStore: ServerStore | null): string {
   const path = attachmentFileUrl(objectiveId, attachmentId);
   return (serverStore ?? getActiveServer())?.mediaUrl(path) ?? path;
-}
-
-/** 클립보드·끌어놓기에서 이미지 파일만 고른다. */
-export function imageFiles(list: FileList | readonly File[] | null | undefined): File[] {
-  return [...(list ?? [])].filter((file) => file.type.startsWith("image/"));
 }
 
 /** 올리기 — 형식·크기·개수를 먼저 보고 하나씩 보낸다. 시작 서버에 묶어 전환 중에도 끝까지 올리고, 항목 갱신은 `objectives:objective` 사건으로 들어온다. */
@@ -91,54 +82,6 @@ export function useAttachmentUpload(objective: Objective, t: T) {
 }
 
 const CloseGlyph = () => <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>;
-
-/**
- * 브리핑 머리의 첨부 글리프 — 파일 픽커 입구. 이름은 aria-label 에, 형식·크기 안내는 hover·focus 로 여닫는 말풍선에 싣는다
- * 말풍선은 문서 끝으로 포털해 패널의 클리핑·스태킹과 분리한다.
- */
-export function AttachButton({ objective, t, upload, sending }: {
-  readonly objective: Objective;
-  readonly t: T;
-  readonly upload: (files: readonly File[]) => Promise<void>;
-  readonly sending: number;
-}) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const tipId = useId();
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<{ readonly top: number; readonly right: number } | null>(null);
-  const full = (objective.attachments?.length ?? 0) >= MAX_COUNT;
-  const label = t("objectives.att.addAria");
-  useLayoutEffect(() => {
-    if (!open) return;
-    const rect = buttonRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const area = getConsoleAreaRect();
-    const portalTarget = getConsoleAreaPopupRoot() ?? document.body;
-    const origin = getFixedOrigin(portalTarget);
-    setAnchor({ top: rect.bottom + 6 - origin.y, right: Math.max(8, area.right - rect.right) });
-  }, [open]);
-  return (
-    <span className="objectives-att-slot" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <button ref={buttonRef} type="button" className="objectives-att-add" aria-label={label} aria-describedby={open && anchor !== null ? tipId : undefined} disabled={sending > 0 || full}
-        onClick={() => { setOpen(false); inputRef.current?.click(); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>
-        {sending > 0 ? <i className="objectives-att-spin" aria-hidden="true" /> : <AttachImageIcon />}
-      </button>
-      <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden onChange={(event) => { const files = imageFiles(event.target.files); event.target.value = ""; if (files.length) void upload(files); }} />
-      <PopupPortal open={open && anchor !== null} mode="passive">
-        <span className="objectives-att-tip" role="tooltip" id={tipId} style={anchor ? { top: anchor.top, right: anchor.right } : undefined}>
-          <b>{label}</b>
-          {full ? t("objectives.att.errCount") : t("objectives.att.hint")}
-        </span>
-      </PopupPortal>
-    </span>
-  );
-}
-
-/** 끌어놓는 동안 브리핑 구획 위에 겹치는 판 — 자리를 밀지 않는다. */
-export function AttachmentDropVeil({ t }: { readonly t: T }) {
-  return <div className="objectives-att-drop" aria-hidden="true"><span><AttachImageIcon />{t("objectives.att.drop")}</span></div>;
-}
 
 export function NoteAttachments({ objective, t, touchable, error, sending, onRemove }: {
   readonly objective: Objective;

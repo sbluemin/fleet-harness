@@ -21,7 +21,7 @@ import { clampPrimaryWidth, maxPrimaryWidth, MIN_PANE_PX, type PaneSplitLimits }
 import { resolvePaneDefaultWidth } from "../rail/pane-width.js";
 import { requestRailPanelSoloWidth, useRailPanelWidthReset } from "../rail/rail-store.js";
 import { setPaneWidth, usePaneWidths } from "./pane-width-store.js";
-import { usePaneIndex, type HostPaneContext, type RailEntryBinding } from "./pane-registry.js";
+import { usePaneIndex, type RailEntryBinding } from "./pane-registry.js";
 import { closePane, focusPane, getPaneStoreSnapshot, openPane, replacePaneParams, resetSurfacePanes, useFocusedPaneId, useRailPanes } from "./pane-store.js";
 import "../mobile/mobile-overlay-motion.css";
 

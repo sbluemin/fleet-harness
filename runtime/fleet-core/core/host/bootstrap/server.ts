@@ -1,5 +1,5 @@
 import { readObjectiveLaunchSource } from "../../../features/objectives/shared/records/launch-source.js";
-import type { ObjectiveCatalogPlugin, ObjectiveLaunchCatalogProvider, ObjectiveLaunchKind } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import type { ObjectiveCatalogPlugin, ObjectiveLaunchCatalogProvider } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleControlHost } from "../../../features/execution/shared/control-port.js";
 import type { ConsoleHostPorts } from "./host-ports.js";
 import { createObjectiveStorage, createObjectivesFeature, type ObjectivesFeature } from "../../../features/objectives/host/index.js";
@@ -52,13 +52,11 @@ import { createConsoleRuntimeContext } from "../transport/runtime-context.js";
 import type { RequestLifetime } from "../../../features/execution/host/context.js";
 import { CORE_AGENT_SENSITIVE_FIELDS, startConsoleExecution } from "./execution.js";
 
-import { createAiGatewaySettingsStore, resolveAiGatewaySelection } from "@fleet-console/ai-gateway";
+import { createAiGatewaySettingsStore } from "@fleet-console/ai-gateway";
 import { reclaimLegacyTrees } from "@fleet-console/agent-runtime/fleet";
 import { adoptLegacyWorkspaces, ensureWorkspaceDirectory, getFleetDataDir, withDirectoryLock } from "@fleet-console/infra";
-import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import { OBJECTIVE_LAUNCH_CHANGED_EVENT_CHANNEL, readObjectiveLaunch, type ObjectiveLaunchChangedEvent } from "@fleet-console/protocol/features/objectives/shared/records/types";
-import { resolveExperimentSettings, type ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
-import { readConsoleQuotaSnapshot } from "../../../features/ai-gateway/host/gateway-loadout.js";
+import type { ConsoleExperimentSettings } from "@fleet-console/protocol/features/settings/shared/experiments";
 import { COMMANDER_MODELS_INSTRUCTIONS, createGatewayModelsTool, FLEET_AI_GATEWAY_MCP_SERVER } from "../../../features/ai-gateway/host/models-tool.js";
 import { probeClaudeAuth } from "../../../features/execution/host/agent/claude-auth-status.js";
 import { createModelRosterHost } from "../../../features/ai-gateway/host/model-roster.js";
@@ -67,7 +65,7 @@ import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-m
 
 import { createFleetComputerUsePlatform } from "../../../features/computer-use/runtime/fleet-helper.js";
 import { DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_COMPUTER_USE_RELAY_PATH } from "@fleet-console/protocol/desktop";
-import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
 import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessRegistry } from "@fleet-console/lifecycle";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createApprovalCore } from "@fleet-console/approval";
@@ -91,12 +89,11 @@ import { createUseContext } from "../../../features/execution/host/use-context.j
 import type { ObjectiveRecord } from "../../../features/objectives/host/records/objective-records-domain.js";
 import { createObjectiveRecordsStore, createObjectiveRecordsRouter, createSanitizedOpDto } from "../../../features/objectives/host/records/objective-records-domain.js";
 import { CONTROL_RECLAIMED_EVENT, controlReclaimedSnapshot, type ControlReclaimedReason } from "../../../features/remote-access/host/access-control-contract.js";
-import { parseAccessLink, sanitizeAccessLabel } from "../../../features/remote-access/host/access-link.js";
+import { sanitizeAccessLabel } from "../../../features/remote-access/host/access-link.js";
 import { createAccessRegistry, createLoopbackListenerIdentity, listenerAuthority, listenerOrigin, readPairingCookie, readSessionCookie, resolveListenerIdentity, type AccessAudience, type AccessClass, type ListenerIdentity } from "../../../features/remote-access/host/auth.js";
 import { createPairedDeviceStore } from "../../../features/remote-access/host/paired-devices.js";
-import { probeRemoteIdentity } from "../../../features/remote-access/host/remote-discovery.js";
 import { createRemoteEndpointStore } from "../../../features/remote-access/host/remote-endpoint.js";
-import { createRemoteHostStore, type RemoteHostRecord } from "../../../features/remote-access/host/remote-hosts.js";
+import { createRemoteHostStore } from "../../../features/remote-access/host/remote-hosts.js";
 import { createRemoteIdentityStore, fingerprintsMatch } from "../../../features/remote-access/host/remote-identity.js";
 import { createRemoteJoinGuard } from "../../../features/remote-access/host/remote-join-guard.js";
 import { createAgentOptionsService, createCommodoreSystemPromptService } from "../../../features/settings/host/agent-options.js";
@@ -106,7 +103,7 @@ import { createConsoleUpdateApplyService, type ConsoleUpdateApplyService } from 
 import { createConsoleUpdateCheckService, type ConsoleUpdateCheckService } from "../../../features/updates/host/update-check.js";
 import { createDeferredDeletionCoordinator, type DeferredDeletionReceipt } from "../../../features/workspace/host/deferred-deletion.js";
 import { deletionObjectiveRecords, STATE_VERSION, createConsoleDurableStateStore, type DurableConsoleState } from "../../../features/workspace/host/durable-state.js";
-import { TheaterFolderListError, canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
+import { canonicalizeTheaterPathSync, createFolderGrantStore, workspaceHash } from "../../../features/workspace/host/theaters/theater-domain.js";
 
 import { DESKTOP_SHELL_UPDATE_COMMAND_EVENT, DESKTOP_SHELL_UPDATE_EVENT, DESKTOP_SHELL_EVENT, DESKTOP_THEME_EVENT, DESKTOP_UPDATE_EVENT, browserSurfaceMode, createDesktopScreenPermissionRouter, createDesktopShellUpdateRouter, createDesktopShellRouter, createDesktopThemeRouter, createDesktopUpdateRouter, createDesktopWindowCommandRouter, desktopThemeSnapshot, emptyDesktopShell, emptyDesktopShellUpdate, emptyDesktopShellUpdateCommand, emptyDesktopUpdateRequest, type DesktopShellSnapshot, type DesktopUpdateRequestSnapshot } from "../shell/desktop-contract.js";
 import { readDesktopProtocolEnvironment } from "../shell/desktop-protocol.js";
@@ -4158,16 +4155,6 @@ function consoleLabel(): string {
 }
 
 
-/** 경로에서 온 이름은 그대로 비교하지 않는다 — 디코드 실패는 존재하지 않는 이름으로 본다. */
-function decodeHandle(raw: string): string {
-  if (raw.includes("/")) return "";
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return "";
-  }
-}
-
 /** 원격 바인드 실패 사유를 안전한 코드로만 표면화한다 — 주소·경로는 밖으로 내보내지 않는다. */
 function remoteAccessErrorCode(error: unknown): string {
   const code = errorCodeOf(error);
@@ -4190,19 +4177,11 @@ function errorCodeOf(error: unknown): string {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
 }
 
-function isAddressInUse(error: unknown): boolean {
-  return errorCodeOf(error) === "EADDRINUSE";
-}
-
 /**
  * 공표한 포트를 열지 못한 실패는 다른 바인드 실패와 결이 다르다 — 주소는 멀쩡하고, 막힌 것은
  * 이미 손님에게 알려 준 한 지점이다. 그래서 사용자에게 나가는 안내도 달라야 한다.
  */
 const REMOTE_PORT_UNAVAILABLE = "FLEET_REMOTE_PORT_UNAVAILABLE";
-
-function remotePortUnavailable(cause: unknown): Error {
-  return Object.assign(new Error("remote_port_unavailable"), { code: REMOTE_PORT_UNAVAILABLE, cause });
-}
 
 /**
  * 업그레이드는 요청 경로와 같은 Host 경계를 먼저 통과해야 한다. 업그레이드 핸들러는
@@ -4374,10 +4353,6 @@ function readUrl(req: http.IncomingMessage): URL {
   return new URL(req.url ?? "/", "http://127.0.0.1");
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 const CONSOLE_RESUME_PORT_ENV = "FLEET_CONSOLE_RESUME_PORT";
 
 export function takeConsoleResumePort(env: NodeJS.ProcessEnv): number | null {
@@ -4390,19 +4365,6 @@ export function takeConsoleResumePort(env: NodeJS.ProcessEnv): number | null {
 
 function isValidConsoleStaticPort(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= MIN_CONSOLE_STATIC_PORT && value <= MAX_CONSOLE_STATIC_PORT;
-}
-
-function sanitizeLaunchKind(value: unknown): ObjectiveLaunchKind | null {
-  if (!isPlainObject(value) || typeof value.id !== "string" || typeof value.type !== "string" || typeof value.title !== "string") return null;
-  const variants = readLaunchVariantGroups(value.variants);
-  return {
-    id: value.id,
-    type: value.type,
-    title: value.title,
-    ...(typeof value.disabled === "boolean" ? { disabled: value.disabled } : {}),
-    ...(typeof value.disabledReason === "string" ? { disabledReason: value.disabledReason } : {}),
-    ...(variants.length > 0 ? { variants } : {}),
-  };
 }
 
 async function readJsonBody<T>(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<T | null> {
@@ -4510,8 +4472,4 @@ function isExactRawPath(rawUrl: string | undefined, pathname: string, expectedPa
 
 function isExactConsoleRosterPath(rawUrl: string | undefined, pathname: string): boolean {
   return isExactRawPath(rawUrl, pathname, CONSOLE_ROSTER_PATH);
-}
-
-function isNodeError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && "code" in error;
 }

@@ -1487,14 +1487,6 @@ export function setToolsMenuOpen(open: boolean): void {
   emit();
 }
 
-export function toggleToolsMenu(): void {
-  setToolsMenuOpen(!storeRef.state.toolsMenuOpen);
-}
-
-export function closeToolsMenu(): void {
-  setToolsMenuOpen(false);
-}
-
 export function setWeatherPopoverOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
@@ -1524,14 +1516,6 @@ export function setWeatherPopoverOpen(open: boolean): void {
   emit();
 }
 
-export function toggleWeatherPopover(): void {
-  setWeatherPopoverOpen(!storeRef.state.weatherPopoverOpen);
-}
-
-export function closeWeatherPopover(): void {
-  setWeatherPopoverOpen(false);
-}
-
 export function setDebugPopoverOpen(open: boolean): void {
   if (open && hasOpenWorldModal(storeRef.state)) {
     return;
@@ -1559,14 +1543,6 @@ export function setDebugPopoverOpen(open: boolean): void {
     debugPopoverOpen: open,
   };
   emit();
-}
-
-export function toggleDebugPopover(): void {
-  setDebugPopoverOpen(!storeRef.state.debugPopoverOpen);
-}
-
-export function closeDebugPopover(): void {
-  setDebugPopoverOpen(false);
 }
 
 /**
@@ -2258,11 +2234,6 @@ export function closeWarRoom(): void {
   emit();
 }
 
-export function toggleWarRoom(): void {
-  if (storeRef.state.warRoomOpen) closeWarRoom();
-  else openWarRoom();
-}
-
 export function setAdmiralStyle(patch: Partial<WorldAdmiralStyle>): void {
   const nextTone = patch.tone !== undefined && isIdentityTone(patch.tone) ? patch.tone : storeRef.state.admiralStyle.tone;
   const nextHat = patch.hat !== undefined && isAdmiralHat(patch.hat) ? patch.hat : storeRef.state.admiralStyle.hat;
@@ -2403,14 +2374,6 @@ export function setStampBookOpen(open: boolean): void {
     overviewMode: false,
   };
   emit();
-}
-
-export function openStampBook(): void {
-  setStampBookOpen(true);
-}
-
-export function closeStampBook(): void {
-  setStampBookOpen(false);
 }
 
 export function toggleStampBook(): void {
@@ -2641,11 +2604,6 @@ export function closeAdmiralCustomizer(): void {
   emit();
 }
 
-export function toggleAdmiralCustomizer(): void {
-  if (storeRef.state.admiralCustomizerOpen) closeAdmiralCustomizer();
-  else openAdmiralCustomizer();
-}
-
 export function setSittingAtCampfire(sitting: boolean): void {
   if (storeRef.state.sittingAtCampfire === sitting) return;
   storeRef.state = {
@@ -2654,10 +2612,6 @@ export function setSittingAtCampfire(sitting: boolean): void {
     ...(sitting ? { overviewMode: false, districtContextMenu: null } : {}),
   };
   emit();
-}
-
-export function toggleCampfireSit(): void {
-  setSittingAtCampfire(!storeRef.state.sittingAtCampfire);
 }
 
 export function setDistrictNote(districtId: string, note: string): void {
@@ -2890,11 +2844,6 @@ export function closeQuestBoard(): void {
   emit();
 }
 
-export function toggleQuestBoard(): void {
-  if (storeRef.state.questBoardOpen) closeQuestBoard();
-  else openQuestBoard();
-}
-
 export function setChatActive(active: boolean): void {
   if (storeRef.state.chatActive === active) return;
   storeRef.state = {
@@ -3114,15 +3063,6 @@ export function removeCompanionActorId(id: string): void {
     companionActorIds: storeRef.state.companionActorIds.filter((existing) => existing !== id),
   };
   emit();
-}
-
-export function toggleCompanionActorId(id: string): void {
-  if (!id) return;
-  if (storeRef.state.companionActorIds.includes(id)) {
-    removeCompanionActorId(id);
-  } else {
-    addCompanionActorId(id);
-  }
 }
 
 export function clearCompanionActorIds(): void {
@@ -3379,10 +3319,6 @@ export function setAmbientChatCollapsed(collapsed: boolean): void {
   emit();
 }
 
-export function toggleAmbientChatCollapsed(): void {
-  setAmbientChatCollapsed(!storeRef.state.ambientChatCollapsed);
-}
-
 export function setMinimapMode(mode: WorldMinimapMode): void {
   const collapsed = mode === "collapsed";
   const hasOpenHudPopover =
@@ -3421,10 +3357,6 @@ export function cycleMinimapMode(): void {
 
 export function setMinimapCollapsed(collapsed: boolean): void {
   setMinimapMode(collapsed ? "collapsed" : "compact");
-}
-
-export function toggleMinimapCollapsed(): void {
-  setMinimapCollapsed(!storeRef.state.minimapCollapsed);
 }
 
 export function markMailboxRead(keys: readonly string[]): void {
@@ -3502,10 +3434,6 @@ export function openMailbox(): void {
 
 export function closeMailbox(): void {
   setMailboxOpen(false);
-}
-
-export function toggleMailbox(): void {
-  setMailboxOpen(!storeRef.state.mailboxOpen);
 }
 
 export function setRoundtableOpen(open: boolean): void {

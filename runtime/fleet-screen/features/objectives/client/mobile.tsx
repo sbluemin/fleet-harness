@@ -15,7 +15,7 @@ import { bandChoices, bandFailure } from "./board-actions.js";
 import { commodoreAliasOf, commodoreBoardOf, livePersonHolds, openAsks, openCommodoreMobile, personTurnAt, subscribeCommodore } from "./board-commodore.js";
 import type { CommodoreAsk } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
-import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberLaunched, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
+import { CommanderLaunchControl, hasLaunchReason, launchedWords, MemberLaunchControl, memberActivityWord, memberStatus, launchReason, useLaunchRows, type MemberLaunchChoice } from "./launch-control.js";
 import { openResultViewer, openSharedFolderViewer } from "./evidence-viewer.js";
 import { bytesLabel, groupSharedFolderEntries } from "./result-content.js";
 import { useSharedFolder } from "./shared-folder-count.js";
@@ -30,7 +30,7 @@ import { clearSelection, discardedFollowups, followupHoldRoute, isFollowupSelect
 import { FollowupBatchResults, FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { Retrospective } from "./retrospective.js";
 import { detailTabOf, type DetailTab } from "./objectives-panel.js";
-import { loadObjective, ensureFinishedObjectives, findAnyObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
+import { loadObjective, findAnyObjective, finishedObjectives, focusObjective, followMobileFinishedObjectives, objectiveRecordSummaries, openObjectiveOnPhone, patchOwnerView, post, readAllTheaters, readBoard, subscribeFinishedObjectivesStore, subscribeObjective, subscribeObjectiveOrFinished, takeReveal, upsertObjectiveLocally, useOwnerView, useObjectiveSummaries, useReveal } from "./objectives-state.js";
 import { registerConnectionSwitchReset } from "../../../core/client/src/runtime/store-classification.js";
 import "./mobile.css";
 

@@ -15,7 +15,6 @@ import { resolveObjectiveActivity } from "../../../../features/execution/client/
 import { fuzzyMatchPaletteLabel, searchTokens } from "./palette-match.js";
 
 export { searchTokens } from "./palette-match.js";
-import { recentObjectiveRank } from "./palette-recent.js";
 import type { ConsoleState, ObjectiveRecord, TheaterInfo } from "./types.js";
 import { resolveConsoleLanguage } from "../../../../features/updates/client/whatsnew-i18n.js";
 
@@ -53,7 +52,6 @@ function readSessionModel(payload: Record<string, unknown>): string | null {
  * 스위치를 모르는 손도, 접두를 모르는 눈도 같은 곳에 닿는다.
  */
 export type PaletteMode = "objectiveRecords" | "commands";
-export const PALETTE_MODES: readonly PaletteMode[] = ["objectiveRecords", "commands"];
 export const COMMAND_MODE_PREFIX = ">";
 
 export function paletteModeForPrefix(character: string): "commands" | null {
@@ -65,15 +63,6 @@ export function parsePaletteSeed(seed: string | null): { readonly mode: PaletteM
   if (!seed) return { mode: "objectiveRecords", text: "" };
   const mode = paletteModeForPrefix(seed[0] ?? "");
   return mode ? { mode, text: seed.slice(1) } : { mode: "objectiveRecords", text: seed };
-}
-
-export interface ObjectiveSearchGroup {
-  readonly archived?: boolean;
-  readonly theaterId: string | null;
-  readonly theaterLabel: string;
-  /** 그 Theater 의 Inbox 섹션 행(사령관 등) — 묶음의 Objective 행보다 먼저 선다. */
-  readonly sections: readonly TheaterSectionSearchEntry[];
-  readonly entries: readonly ObjectiveSearchEntry[];
 }
 
 /**
@@ -108,8 +97,6 @@ export interface RailSearchGroup {
 export const RAIL_SEARCH_DEBOUNCE_MS = 150;
 export const RAIL_SEARCH_PROVIDER_TIMEOUT_MS = 500;
 export const RAIL_SEARCH_PROVIDER_LIMIT = 8;
-
-const UNASSIGNED_GROUP_KEY = "__unassigned__";
 
 /**
  * 팔레트가 검색 공급자에게 요구하는 최소 형태.
@@ -216,101 +203,8 @@ export function buildObjectiveSearchEntries(current: ConsoleState): readonly Obj
 }
 
 /**
- * 검색 모드도 명령 모드와 같은 퍼지 규칙을 쓴다 — 한 창 안에서 손버릇이 갈리면 안 된다.
- * 빈 질의는 전부 돌려주고, 질의가 있으면 점수 순(정확 토큰 우선)으로 정렬한다.
- */
-export function filterObjectiveSearchEntries(entries: readonly ObjectiveSearchEntry[], query: string): readonly ObjectiveSearchEntry[] {
-  const tokens = searchTokens(query);
-  if (tokens.length === 0) return entries;
-  return entries
-    .flatMap((entry, originalIndex) => {
-      const match = fuzzyMatchPaletteLabel(objectiveRecordSearchText(entry), query);
-      return match ? [{ entry, match, originalIndex }] : [];
-    })
-    .sort((left, right) =>
-      right.match.exactTokens - left.match.exactTokens
-      || right.match.score - left.match.score
-      || left.originalIndex - right.originalIndex)
-    .map(({ entry }) => entry);
-}
-
-/**
- * 활성 Theater 묶음이 먼저 서고, 그 안은 최근 포커스 순이다. 질의가 있을 때는 점수 순서를
- * 지키되 묶음 순서만 활성 우선으로 둔다 — 점수가 같은 행끼리는 최근 순이 이미 원래 순서다.
- */
-export function orderObjectiveSearchEntries(
-  entries: readonly ObjectiveSearchEntry[],
-  viewedTheaterId: string | null,
-  hasQuery: boolean,
-): readonly ObjectiveSearchEntry[] {
-  return entries
-    .map((entry, index) => ({ entry, index }))
-    .sort((left, right) => {
-      const archiveDelta = Number(left.entry.archived === true) - Number(right.entry.archived === true);
-      if (archiveDelta !== 0) return archiveDelta;
-      const viewedDelta = Number(right.entry.theaterId === viewedTheaterId) - Number(left.entry.theaterId === viewedTheaterId);
-      if (viewedDelta !== 0) return viewedDelta;
-      if (hasQuery) return left.index - right.index;
-      return recentObjectiveRank(left.entry.objectiveId) - recentObjectiveRank(right.entry.objectiveId) || left.index - right.index;
-    })
-    .map(({ entry }) => entry);
-}
-
-/**
- * 섹션 행은 같은 Theater 의 보관 아닌 묶음 맨 앞에 붙는다. 그 묶음이 없으면 새 묶음을 세운다 — 보고 있는
- * Theater 면 맨 앞, 아니면 마지막 활성 묶음 뒤(보관 묶음 앞)다.
- */
-export function groupObjectiveSearchEntries(
-  entries: readonly ObjectiveSearchEntry[],
-  viewedTheaterId: string | null = null,
-  sectionEntries: readonly TheaterSectionSearchEntry[] = [],
-): readonly ObjectiveSearchGroup[] {
-  const groups: ObjectiveSearchGroup[] = [];
-  const groupIndexes = new Map<string, number>();
-  for (const entry of entries) {
-    const key = `${entry.archived ? "archive:" : "active:"}${entry.theaterId ?? UNASSIGNED_GROUP_KEY}`;
-    const existingIndex = groupIndexes.get(key);
-    if (existingIndex !== undefined) {
-      const group = groups[existingIndex];
-      if (group) groups[existingIndex] = { ...group, entries: [...group.entries, entry] };
-      continue;
-    }
-    groupIndexes.set(key, groups.length);
-    groups.push({
-      theaterId: entry.theaterId,
-      theaterLabel: entry.theaterLabel,
-      sections: [],
-      entries: [entry],
-      archived: entry.archived,
-    });
-  }
-  for (const section of sectionEntries) {
-    const index = groups.findIndex((group) => !group.archived && group.theaterId === section.theaterId);
-    const existing = index === -1 ? undefined : groups[index];
-    if (existing) {
-      groups[index] = { ...existing, sections: [...existing.sections, section] };
-      continue;
-    }
-    const created: ObjectiveSearchGroup = {
-      theaterId: section.theaterId,
-      theaterLabel: section.theaterLabel,
-      sections: [section],
-      entries: [],
-    };
-    if (section.theaterId === viewedTheaterId) {
-      groups.unshift(created);
-      continue;
-    }
-    const firstArchived = groups.findIndex((group) => group.archived === true);
-    groups.splice(firstArchived === -1 ? groups.length : firstArchived, 0, created);
-  }
-  return groups;
-}
-
-/**
- * CMD+K 이동 모드의 사령관 묶음 행. Theater 묶음(`ObjectiveSearchGroup`, @멘션이 그대로 쓴다)과
- * 달리 소유는 `objectiveRecord.commodoreId`로만 정한다 — 보관 항목의 theaterId는 사령관마다 다른
- * 해시라 Theater로 주인을 찾을 수 없다.
+ * CMD+K 이동 모드의 사령관 묶음 행. 소유는 `objectiveRecord.commodoreId`로만 정한다.
+ * 보관 항목의 theaterId는 사령관마다 다른 해시라 Theater로 주인을 찾을 수 없다.
  */
 export type CommodorePaletteRow =
   | { readonly kind: "commodore"; readonly commodoreId: string; readonly label: string; readonly context: boolean }
@@ -477,25 +371,6 @@ export function buildTheaterSectionSearchEntries(
   return rows;
 }
 
-/** 빈 질의는 보고 있는 Theater 의 행만, 질의가 있으면 모든 Theater 를 Objective 행과 같은 정렬 키로 거른다. */
-export function filterTheaterSectionSearchEntries(
-  entries: readonly TheaterSectionSearchEntry[],
-  query: string,
-  viewedTheaterId: string | null,
-): readonly TheaterSectionSearchEntry[] {
-  if (searchTokens(query).length === 0) return entries.filter((entry) => entry.theaterId === viewedTheaterId);
-  return entries
-    .flatMap((entry, originalIndex) => {
-      const match = fuzzyMatchPaletteLabel(entry.searchText, query);
-      return match ? [{ entry, match, originalIndex }] : [];
-    })
-    .sort((left, right) =>
-      right.match.exactTokens - left.match.exactTokens
-      || right.match.score - left.match.score
-      || left.originalIndex - right.originalIndex)
-    .map(({ entry }) => entry);
-}
-
 
 function commodoreAliasOf(commodoreId: string | undefined): string | null {
   return commodoreId ? readCommodoreList().find((row) => row.commodoreId === commodoreId)?.alias ?? null : null;
@@ -520,8 +395,4 @@ function toObjectiveSearchEntry(
     launchProvider: launchProviderFromModelId(readSessionModel(objectiveRecord)),
     parentObjectiveId: objectiveRecord.parentObjectiveId,
   };
-}
-
-function objectiveRecordSearchText(entry: ObjectiveSearchEntry): string {
-  return [entry.objectiveRecordName, entry.commodoreAlias, entry.theaterLabel, entry.pluginId].filter(Boolean).join(" ");
 }

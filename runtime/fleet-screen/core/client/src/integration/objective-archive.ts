@@ -201,29 +201,3 @@ export function ensureServerObjectiveArchiveInstalled(store: ServerStore): void 
   };
   void refreshBucket(bucket);
 }
-
-/**
- * 앱이 한 번 부른다. 활성 `ServerStore`가 묶여 있으면 서버별 설치(`ensureServerObjectiveArchiveInstalled`)를
- * 위임해 전환 너머 보관함 스냅숏을 유지하고, 미바인딩 테스트에서는 전달받은 채널 구독자에 직접 붙는다.
- */
-export function installObjectiveArchive(subscribeConsoleChannel: (channel: string, listener: (payload: unknown) => void) => () => void): () => void {
-  const store = buckets.activeServer();
-  if (store) {
-    ensureServerObjectiveArchiveInstalled(store);
-    return () => undefined;
-  }
-  const bucket = buckets.unbound;
-  const onChanged = (payload: unknown) => {
-    const changed = readArchiveChanged(payload);
-    if (!changed) return;
-    if (changed.revision === bucket.state.revision && changed.total === bucket.state.total) return;
-    setBucketState(bucket, { total: changed.total, revision: changed.revision });
-    if (bucket.viewers > 0 || bucket.state.snapshot !== null) void refreshBucket(bucket);
-  };
-  const offChanged = subscribeConsoleChannel(OBJECTIVE_ARCHIVE_CHANGED_EVENT, onChanged);
-  const offCluster = subscribeConsoleChannel(OBJECTIVE_CLUSTER_CHANGED_EVENT, () => {
-    if (bucket.viewers > 0) void refreshBucket(bucket);
-  });
-  void refreshBucket(bucket);
-  return () => { offChanged(); offCluster(); };
-}

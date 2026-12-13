@@ -1033,12 +1033,6 @@ export function finishedObjectivesLoading(commodoreId: string, targetStore?: Ser
   return getBucket(targetStore).finishedInflight.has(commodoreId);
 }
 
-/** 그 Theater 의 마지막 끝난 목표 읽기가 실패했다(읽는 중이 아니다). */
-export function finishedObjectivesFailed(commodoreId: string, targetStore?: ServerStore | null): boolean {
-  const bucket = getBucket(targetStore);
-  return bucket.finishedFailed.has(commodoreId) && !bucket.finishedInflight.has(commodoreId);
-}
-
 /** 그 Theater 의 끝난 목표를 한 번이라도 읽었다. */
 export function finishedObjectivesLoaded(commodoreId: string, targetStore?: ServerStore | null): boolean {
   return getBucket(targetStore).finishedByOwner.has(commodoreId);

@@ -16,24 +16,6 @@ export function legacyTheaterAliases(source: Record<string, unknown>): readonly 
   return aliases;
 }
 
-/** 원본 순서·버전·나머지 필드와 객체를 그대로 두고 별칭 키만 제거한다. 저널에는 이 투영만 적용한다. */
-export function withoutTheaterAliases(source: Record<string, unknown>): Record<string, unknown> {
-  let changed = false;
-  const clean = (value: unknown): unknown => {
-    if (!record(value) || !Object.hasOwn(value, "alias")) return value;
-    changed = true;
-    const { alias: _alias, ...rest } = value;
-    return rest;
-  };
-  const theaters = Array.isArray(source.theaters) ? source.theaters.map(clean) : source.theaters;
-  const deletionTombstones = Array.isArray(source.deletionTombstones) ? source.deletionTombstones.map((row) => {
-    if (!record(row) || row.kind !== "theater") return row;
-    const theater = clean(row.theater);
-    return theater === row.theater ? row : { ...row, theater };
-  }) : source.deletionTombstones;
-  return changed ? { ...source, ...(Array.isArray(theaters) ? { theaters } : {}), ...(Array.isArray(deletionTombstones) ? { deletionTombstones } : {}) } : source;
-}
-
 /** 복구 중인 구 저널은 기존 해시의 입력을 유지한다. 기동이 끝나면 이 임시 사본도 정리한다. */
 export function retainRegistrationAliases(source: Record<string, unknown>, normalized: Record<string, unknown>): Record<string, unknown> {
   const retain = (value: unknown, old: unknown): unknown => record(value) && record(old) && Object.hasOwn(old, "alias") ? { ...value, alias: old.alias } : value;

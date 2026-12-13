@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
-import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
+import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import type { ObjectiveClusterRow, ObjectiveClusterRowGlyph, ObjectiveClusterRowMark } from "../../../objectives/shared/objective-clusters.js";
 import { MAX_TITLE } from "@fleet-console/protocol/features/objectives/shared/types";
@@ -147,11 +147,6 @@ function localIsoDate(at: number): string {
 /** 완료일의 긴 표기 — 접근 이름이 날짜 자리를 대신 읽는다. 완료 줄이 아니거나 시각이 없으면 null. */
 export function clusterRowDoneLabel(row: ObjectiveClusterRow, locale: ConsoleLocale): string | null {
   return row.doneAt !== undefined ? formatDue(localIsoDate(row.doneAt), locale) : null;
-}
-
-/** 통합 목록·접힌 레일이 날짜 자리에 적는 날의 긴 표기 — 시작 전은 기한, 완료는 완료일. */
-export function clusterRowDateLabel(row: ObjectiveClusterRow, locale: ConsoleLocale): string | null {
-  return row.glyph === "done" ? clusterRowDoneLabel(row, locale) : row.due ? formatDue(row.due.date, locale) : null;
 }
 
 /** 사령관 아바타·진행 게이지·상태 요약이 있는 지휘관 행. */

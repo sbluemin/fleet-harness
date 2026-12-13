@@ -16,15 +16,6 @@ export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).byteLength;
 }
 
-export function isValidStorageKey(key: string): boolean {
-  return (
-    typeof key === "string" &&
-    key.length >= 1 &&
-    key.length <= DEVICE_STORAGE_MAX_KEY_LENGTH &&
-    !CONTROL_CHAR_RE.test(key)
-  );
-}
-
 function createQuotaExceededError(message: string): Error {
   if (typeof DOMException === "function") {
     return new DOMException(message, "QuotaExceededError");

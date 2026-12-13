@@ -96,13 +96,6 @@ export function backupDurableStateV3(stateFilePath: string): void {
   }
 }
 
-/** 이전 버전의 원본을 덮어쓰지 않는 백업. 승계 저장 실패 시에도 원본을 되찾을 수 있다. */
-export function backupDurableStateV4(stateFilePath: string): void {
-  if (!fs.existsSync(stateFilePath)) return;
-  try { fs.copyFileSync(stateFilePath, `${stateFilePath}.v4-backup`, fs.constants.COPYFILE_EXCL); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-}
-
 function readObjectiveRecords(value: unknown): readonly ObjectiveRecord[] {
   if (!Array.isArray(value)) return [];
   const nodes: ObjectiveRecord[] = [];
@@ -176,28 +169,12 @@ function sanitizeObjectiveTimestamps(value: unknown): ObjectiveRecord["ts"] | nu
   return { createdAt, updatedAt };
 }
 
-function sanitizeObjectiveGeometry(value: unknown): ObjectiveRecord["geometry"] {
-  if (value === null || value === undefined) return null;
-  if (!isRecord(value)) return null;
-  const x = readFiniteNumber(value.x);
-  const y = readFiniteNumber(value.y);
-  const width = readFiniteNumber(value.width);
-  const height = readFiniteNumber(value.height);
-  const zIndex = readFiniteNumber(value.zIndex);
-  if (x === null || y === null || width === null || height === null || zIndex === null) return null;
-  return { x, y, width, height, zIndex };
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readNonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function readOptionalString(value: unknown): string | undefined {
-  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
 function readRecord(value: unknown): Record<string, unknown> {

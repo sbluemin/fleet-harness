@@ -34,9 +34,6 @@
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row,
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:first-child,
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:last-child,
-:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check,
-:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:first-child,
-:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:last-child,
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > :not(.fc-settings-row),
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > :first-child:not(.fc-settings-row),
 :root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > :last-child:not(.fc-settings-row) {
@@ -44,8 +41,7 @@
   background: transparent;
 }
 
-:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:active,
-:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-check:active {
+:root[data-view-mode="mobile"] .fc-settings-card.is-mobile .fc-settings-card__body > .fc-settings-row:active {
   background: var(--m-selected);
 }
 

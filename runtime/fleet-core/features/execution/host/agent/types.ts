@@ -24,13 +24,6 @@ export const AGENT_ATTENTION_REASONS = [
 
 export type AgentAttentionReason = (typeof AGENT_ATTENTION_REASONS)[number];
 
-/** hook stdin(JSON)의 notification_type을 알려진 reason으로 정규화한다. 알 수 없거나 부재면 undefined. */
-export function normalizeAttentionReason(value: unknown): AgentAttentionReason | undefined {
-  return typeof value === "string" && (AGENT_ATTENTION_REASONS as readonly string[]).includes(value)
-    ? (value as AgentAttentionReason)
-    : undefined;
-}
-
 export type AgentLabelSource = "user" | "auto";
 
 // Provider-derived titles are durable server state. Keep this separate from

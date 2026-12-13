@@ -49,16 +49,6 @@ export function resolveSurfaceRoot(
   return { ok: false, status: 400, error: "invalid_request" };
 }
 
-export function selectorFromSearch(params: { get(name: string): string | null }): SurfaceSelectorSource {
-  const theaterId = params.get("theaterId");
-  const objectiveId = params.get("objectiveId");
-  return {
-    ...(params.get("commodoreId") === null ? {} : { commodoreId: params.get("commodoreId") }),
-    ...(theaterId === null ? {} : { theaterId }),
-    ...(objectiveId === null ? {} : { objectiveId }),
-  };
-}
-
 function isDirectory(candidate: string): boolean {
   try {
     return statSync(candidate).isDirectory();

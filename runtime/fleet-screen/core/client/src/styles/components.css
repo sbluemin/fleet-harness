@@ -1752,12 +1752,9 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
 .remote-card-alert { margin: 0; color: var(--warn-ink); font-family: var(--font-ui); font-size: var(--t-sm); }
 
 /* 폼 선택 컨트롤은 브라우저 기본 외형을 빌리지 않는다 — 같은 Console 안에서 OS마다
-   checkbox/radio의 크기·stroke·focus가 갈리면 나머지 instrument 문법과 한 제품으로 읽히지 않는다.
-   SDK의 `SettingsCheckbox`(.fc-settings-check__input)도 같은 레시피를 쓴다 — 체크박스가 표면마다
-   자기 모양을 발명하면 스위치가 한 모양으로 통일되기 전의 분산이 체크박스 쪽에서 재발한다. */
+   checkbox/radio의 크기·stroke·focus가 갈리면 나머지 instrument 문법과 한 제품으로 읽히지 않는다. */
 .remote-acknowledgment input[type="checkbox"],
 .remote-monitoring input[type="checkbox"],
-.fc-settings-check__input,
 .remote-port-control input[type="radio"] {
   appearance: none;
   flex: none;
@@ -1773,13 +1770,11 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
 }
 
 .remote-acknowledgment input[type="checkbox"],
-.remote-monitoring input[type="checkbox"],
-.fc-settings-check__input { border-radius: calc(var(--radius-xs) - 2px); }
+.remote-monitoring input[type="checkbox"] { border-radius: calc(var(--radius-xs) - 2px); }
 .remote-port-control input[type="radio"] { border-radius: var(--radius-pill); }
 
 .remote-acknowledgment input[type="checkbox"]:hover:not(:disabled):not(:checked),
 .remote-monitoring input[type="checkbox"]:hover:not(:disabled):not(:checked),
-.fc-settings-check__input:hover:not(:disabled):not(:checked):not(:indeterminate),
 .remote-port-control input[type="radio"]:hover:not(:disabled):not(:checked) {
   border-color: var(--control-hover-rim);
   background: var(--control-hover-fill);
@@ -1790,7 +1785,6 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
    그래서 각 gradient의 각도는 그 획이 향하는 방향을 뜻으로 읽고 고른다: 45deg의 띠는 `\`,
    135deg의 띠는 `/`로 눕는다. */
 .remote-acknowledgment input[type="checkbox"]:checked,
-.fc-settings-check__input:checked,
 .remote-monitoring input[type="checkbox"]:checked {
   border-color: var(--brass);
   background:
@@ -1799,19 +1793,8 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
     var(--brass);
 }
 
-/* 묶음 머리의 혼합 상태 — 아래가 일부만 골라졌다. 체크 표시와 같은 brass 면 위에 가로 막대를
-   올리지 않고, 테두리만 brass로 서고 안쪽에 막대 하나가 선다. 채워진 면은 "전부"를 뜻하므로
-   그 자리를 혼합이 빌리면 두 상태가 같은 무게로 읽힌다. */
-.fc-settings-check__input:indeterminate {
-  border-color: var(--brass);
-  background:
-    linear-gradient(var(--brass), var(--brass)) center / 8px 2px no-repeat,
-    color-mix(in oklab, var(--ink-deep) 82%, transparent);
-}
-
 .remote-acknowledgment input[type="checkbox"]:active:not(:disabled),
 .remote-monitoring input[type="checkbox"]:active:not(:disabled),
-.fc-settings-check__input:active:not(:disabled),
 .remote-port-control input[type="radio"]:active:not(:disabled) {
   transform: translateY(1px);
 }
@@ -1831,49 +1814,7 @@ button.remote-step-head:hover .remote-step-change { color: var(--text-primary); 
 @media (forced-colors: active) {
     .remote-acknowledgment input[type="checkbox"],
   .remote-monitoring input[type="checkbox"],
-  .fc-settings-check__input,
   .remote-port-control input[type="radio"] { appearance: auto; }
-}
-
-/* 목록에서 고르는 한 줄 — 상자와 글이 한 과녁이라 <label> 전체가 누를 수 있는 면이다.
-   설명은 코어의 다른 각주(.global-settings-help)와 같은 모노 티어를 쓴다. */
-.fc-settings-check {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-}
-
-.fc-settings-check:hover:not(:has(.fc-settings-check__input:disabled)) { background: var(--control-hover-fill); }
-.fc-settings-check:has(.fc-settings-check__input:disabled) { cursor: not-allowed; opacity: var(--control-disabled-opacity); }
-.fc-settings-check:has(.fc-settings-check__input:focus-visible) {
-  box-shadow: var(--focus-face);
-}
-
-/* 상자가 첫 줄 글자의 중심에 서도록 한 단 내린다 — flex-start만으로는 글자 위에 뜬다. */
-.fc-settings-check__input { margin-top: 3px; }
-
-.fc-settings-check__copy { display: grid; gap: 2px; min-width: 0; }
-
-.fc-settings-check__label {
-  color: var(--text-primary);
-  font-size: var(--t-base);
-  font-weight: var(--weight-medium);
-  letter-spacing: -0.01em;
-}
-
-.fc-settings-check__label.is-mono {
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-}
-
-.fc-settings-check__desc {
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  line-height: 1.6;
 }
 
 /* 켬/끔은 콘솔 전체에서 이 한 모양이다. 그리는 컴포넌트도 하나 — SDK의 SettingsToggle이 코어의
@@ -6249,58 +6190,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
   flex: 1 1 0;
 }
 
-/* ⌘K Objective 행의 "지금 어디" — 이름이 먼저 자리를 갖고 위치 줄은 남은 폭에서 한 줄로 잘린다.
-   긴 이름에도 위치를 남기되 좁은 화면에서는 하한도 비례해 줄인다. 상한은 이름을 과하게 밀지 않게 한다.
-   이 문법은 팔레트만 쓴다. 위치 사실은 중립 보조색으로만 말하고 활성 행에서도 잉크가 바뀌지 않는다. */
-.objective-search-result-text-inline .objective-context {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: 1 1 0;
-  min-width: min(8rem, 30%);
-  max-width: min(24rem, 45%);
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  line-height: 1.3;
-  letter-spacing: 0;
-  white-space: nowrap;
-  transform: translateY(-0.5px);
-}
-
-.objective-search-result-text-inline .objective-context > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.objective-search-result-text-inline .objective-context-branch,
-.objective-search-result-text-inline .objective-context-folder {
-  flex: 0 1 auto;
-}
-
-.objective-search-result-text-inline .objective-context-branch::before {
-  content: "⎇ ";
-  opacity: 0.8;
-}
-
-.objective-search-result-text-inline .objective-context-sep {
-  flex: none;
-  opacity: 0.6;
-}
-
-.objective-search-result-text-inline .objective-context-folder.is-outside::before {
-  content: "↗ ";
-  opacity: 0.8;
-}
-
-.objective-search-result-text-inline .objective-context--deviates {
-  color: var(--text-secondary);
-}
-
-/* 위치 줄의 문장형(브랜치 …, 폴더 …)은 보조기기에만 — 활동 마크의 이름과 함께 option의 접근성 이름에 남는다. */
 .objective-search-sr-only {
   position: absolute;
   width: 1px;

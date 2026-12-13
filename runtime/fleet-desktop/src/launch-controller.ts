@@ -18,9 +18,6 @@ export type RuntimeEntryState =
 
 type EntryWait = Exclude<ConsoleLifecycleWait, "update-preflight">;
 
-/** 오프라인 진입의 이유. 업데이트 설치가 실패했는지, 조회 자체가 닿지 않았는지를 가른다. */
-export type OfflineReason = "install-failed" | "unreachable";
-
 export type EntryLanguage = "ko" | "en";
 
 export interface LaunchWindow {

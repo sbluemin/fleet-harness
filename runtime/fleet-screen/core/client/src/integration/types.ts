@@ -57,10 +57,6 @@ export interface TheaterInfo {
   readonly activeAdmiralCount: number;
 }
 
-export interface TheaterBootstrap {
-  readonly theaters: readonly TheaterInfo[];
-}
-
 export interface ObserverStatus {
   readonly name: string;
   readonly workspaces: number;

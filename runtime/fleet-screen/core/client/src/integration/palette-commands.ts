@@ -314,11 +314,6 @@ export function bestPaletteMatch(command: PaletteCommandEntry, query: string): P
   return best;
 }
 
-export function filterPaletteCommands(commands: readonly PaletteCommandEntry[], query: string): readonly PaletteCommandEntry[] {
-  if (searchTokens(query).length === 0) return commands;
-  return matchPaletteCommands(commands, query).map(({ command }) => command);
-}
-
 function resolveActiveLocale() {
   const preference = getDisplaySettingsStoreState().state?.language ?? "auto";
   const navigatorLanguage =

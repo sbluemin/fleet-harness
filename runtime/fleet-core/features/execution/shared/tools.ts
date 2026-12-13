@@ -1,6 +1,5 @@
 import type { ConsoleCaller } from "@fleet-console/protocol/features/execution/shared/control";
 import type { ConsoleActionSchema } from "./actions.js";
-import type { ConsoleActionInput, ConsoleActionKind, ConsoleHumanInput, ConsoleHumanInputAct, ConsoleActionResult, ConsoleActivity, ConsoleAutomation, ConsoleAutomationInput, ConsoleControlState, ConsoleCoordinates, ConsoleCoordinatesFailureCause, ConsoleCoordinatesResult, ConsoleObjectiveObservation, ConsoleTranscriptPage, ConsoleTurnFailure, ConsoleTurnEnd, ConsoleTurnReport } from "@fleet-console/protocol/features/execution/shared/control";
 
 /** 검증기의 원문·메시지가 아닌 필드·코드·상한만 받는 구조적 계약. */
 interface ArgumentIssue {

@@ -406,10 +406,6 @@ function normalizeRef(ref: string): string {
   return refOf(parsed.branch, parsed.topic, parsed.slug);
 }
 
-function isRealDir(target: string): boolean {
-  try { return fs.lstatSync(target).isDirectory(); } catch { return false; }
-}
-
 function isRealFile(target: string): boolean {
   try { return fs.lstatSync(target).isFile(); } catch { return false; }
 }

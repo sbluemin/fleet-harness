@@ -9,7 +9,6 @@ import { resolveObjectiveActivity, resolveObjectiveMarkVisual } from "../../../.
 import { getIdleArrivalIds, subscribeIdleArrival } from "../../../../../features/execution/client/objective-marks.js";
 import { useConsoleLocale, useT } from "../../i18n/index.js";
 import type { ConsoleState, ObjectiveRecord } from "../../integration/types.js";
-import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { MobileMarkedRow } from "./mobile-row-mark.js";
 
 /**
@@ -105,20 +104,6 @@ export function conversationStateWord(face: MongleState, t: ReturnType<typeof us
     case "done": return t("mobile.search.state.done");
     default: return t("mobile.search.state.idle");
   }
-}
-
-/** 상태 요약 — 상태 낱말(색이 상태를 말한다)에 구성원 수나 하네스·보는 방식을 잇는다. 이미 클라이언트에 있는 사실만 쓴다. */
-export function ConversationSummary({ conversation }: { readonly conversation: MobileConversation }) {
-  const t = useT();
-  const { face, memberCount, objectiveRecord } = conversation;
-  const word = conversationStateWord(face, t);
-  const detail = memberCount > 0 ? t("mobile.list.members", { count: memberCount }) : objectiveRecordHarnessLabel(objectiveRecord, t);
-  return (
-    <>
-      <span className={`mobile-conv-state is-${face}`}>{word}</span>
-      {detail ? ` · ${detail}` : null}
-    </>
-  );
 }
 
 const timeFormats = new Map<string, Intl.DateTimeFormat>();

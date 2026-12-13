@@ -207,10 +207,6 @@ export function setWorldAudioMuted(nextMuted: boolean): void {
   }
 }
 
-export function isWorldAudioMuted(): boolean {
-  return muted;
-}
-
 /** 구역 호버 시 가볍고 맑은 나무/크리스탈 틱음 (90ms 쿨다운). */
 export function playDistrictHover(): void {
   const now = performance.now();
@@ -1183,11 +1179,6 @@ export function setBgmEnabled(enabled: boolean): void {
   startBgmInternal();
 }
 
-/** 현재 힐링 배경음(BGM) 활성화 여부. */
-export function isBgmEnabled(): boolean {
-  return bgmDesired;
-}
-
 /** 현재 월드의 야간 계수(`0..1`)와 날씨(`clear|sakura|rain|snow`)를 BGM 신스에 반영한다. */
 export function updateBgmEnvironment(night: number, weather: WorldWeatherMode): void {
   bgmNightFactor = Math.max(0, Math.min(1, night));
@@ -1203,11 +1194,6 @@ export function updateBgmEnvironment(night: number, weather: WorldWeatherMode): 
 }
 
 // --- Sprint 14: 별빛 상공 비행 & 유성 급강하 착지 효과음 4종 ---
-
-/** `M` 별빛 비행 이륙 시 영롱하게 솟아오르는 상승 하프 글리산도 (하위 호환). */
-export function playStarTakeoff(): void {
-  playStarTakeoffAscend();
-}
 
 /** `M` 이륙 1단계(`charge`): 귀엽고 힘찬 제자리 화이팅 상승 차임. */
 export function playStarTakeoffCharge(): void {
@@ -1727,41 +1713,6 @@ const SKY_RING_PENTATONIC = [
   1174.66, // D6 레
   1318.51, // E6 미
 ] as const;
-
-/** 하늘 순찰 별빛 링 통과 시 콤보에 따라 올라가는 5음계 하프 화음. */
-export function playSkyRingChime(comboIndex: number): void {
-  const eng = getAudioEngine();
-  if (!eng) return;
-
-  const idx = Math.max(0, Math.floor(comboIndex)) % SKY_RING_PENTATONIC.length;
-  const root = SKY_RING_PENTATONIC[idx]!;
-  const fifth = root * 1.4983;
-  const octave = root * 2.0;
-
-  scheduleTone(eng.ctx, eng.out, {
-    type: "triangle",
-    freqStart: root,
-    duration: 0.28,
-    peakGain: 0.34,
-    attack: 0.006,
-  });
-  scheduleTone(eng.ctx, eng.out, {
-    type: "sine",
-    freqStart: fifth,
-    delay: 0.038,
-    duration: 0.26,
-    peakGain: 0.24,
-    attack: 0.006,
-  });
-  scheduleTone(eng.ctx, eng.out, {
-    type: "sine",
-    freqStart: octave,
-    delay: 0.075,
-    duration: 0.34,
-    peakGain: 0.19,
-    attack: 0.008,
-  });
-}
 
 /** 별빛 항해 수첩 스탬프 최초 해금 시 맑은 오르골 팡파르. */
 export function playStampUnlock(): void {

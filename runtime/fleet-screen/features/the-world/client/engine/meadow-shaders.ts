@@ -496,41 +496,6 @@ void main() {
 }
 `;
 
-export const HIGHLIGHT_FRAGMENT = /* glsl */ `
-in vec2 vUv;
-out vec4 fragColor;
-
-uniform vec3 uColor;
-uniform float uTime;
-uniform float uSelected;
-
-void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  float r = length(p);
-  if (r > 1.0) discard;
-
-  float angle = atan(p.y, p.x);
-  float pulse = 0.84 + 0.16 * sin(uTime * (uSelected > 0.5 ? 3.8 : 2.6));
-
-  // 외곽 발광 링
-  float outerRing = smoothstep(0.98, 0.94, r) * smoothstep(0.82, 0.89, r);
-  float dash = smoothstep(-0.1, 0.25, sin(angle * 16.0 - uTime * 2.4));
-  float ringAlpha = outerRing * mix(0.45 + dash * 0.55, 0.95, uSelected) * pulse;
-
-  // 선택 시 내부 이중 링 + 4개 심시티 코너 아크 강조
-  float innerRing = uSelected * smoothstep(0.79, 0.76, r) * smoothstep(0.69, 0.73, r) * 0.65;
-  float cornerArc = uSelected * smoothstep(0.55, 0.85, abs(cos(angle * 2.0))) * smoothstep(1.0, 0.95, r) * smoothstep(0.87, 0.91, r) * 0.55;
-
-  // 바닥 은은한 반투명 워시
-  float fill = smoothstep(0.90, 0.15, r) * mix(0.14, 0.22, uSelected);
-
-  float alpha = clamp(ringAlpha + innerRing + cornerArc + fill, 0.0, 0.92);
-  vec3 col = mix(uColor, vec3(1.0, 0.98, 0.92), (outerRing * 0.35 + cornerArc * 0.45));
-  fragColor = vec4(col, alpha);
-${GLSL3_TONEMAP_AND_COLORSPACE}
-}
-`;
-
 /**
  * 모닥불 이중 레이어 흔들리는 화염 셰이더 (InstancedMesh 공용, 외곽 주황·황금 화염 + 내부 밝은 코어).
  */
@@ -703,47 +668,6 @@ void main() {
   #endif
   vSeed = fract(sin(dot(instOrigin.xz, vec2(17.3, 41.9))) * 43758.5453) * 6.2831;
   gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
-
-export const HOLO_TABLE_RING_FRAGMENT = /* glsl */ `
-in vec2 vUv;
-in vec3 vColor;
-in float vSeed;
-out vec4 fragColor;
-
-uniform float uTime;
-uniform float uNight;
-
-void main() {
-  vec2 p = vUv * 2.0 - 1.0;
-  float r = length(p);
-  if (r > 1.0) discard;
-
-  float ang = atan(p.y, p.x);
-  float outerRing = smoothstep(0.98, 0.92, r) * smoothstep(0.78, 0.86, r);
-  float ticks = smoothstep(0.15, 0.55, sin(ang * 12.0 - uTime * 2.2 + vSeed));
-  float innerRing = smoothstep(0.58, 0.54, r) * smoothstep(0.45, 0.50, r);
-  float innerDash = smoothstep(-0.2, 0.35, sin(ang * 6.0 + uTime * 3.1 + vSeed));
-
-  // 회전 레이더 스캔선 + 중앙 좌표 십자
-  float scan = smoothstep(0.84, 0.99, cos(ang - uTime * 2.6 - vSeed)) * smoothstep(0.90, 0.14, r) * 0.42;
-  float crossH = smoothstep(0.045, 0.012, abs(p.y)) * smoothstep(0.62, 0.08, abs(p.x)) * 0.45;
-  float crossV = smoothstep(0.045, 0.012, abs(p.x)) * smoothstep(0.62, 0.08, abs(p.y)) * 0.45;
-  float coreDot = smoothstep(0.16, 0.04, r) * (0.72 + 0.28 * sin(uTime * 4.5 + vSeed));
-
-  float pattern = outerRing * (0.55 + ticks * 0.45)
-    + innerRing * (0.45 + innerDash * 0.55) * 0.85
-    + scan + crossH + crossV + coreDot;
-  float baseWash = smoothstep(0.92, 0.10, r) * 0.16;
-
-  float alpha = clamp(pattern * 0.78 + baseWash, 0.0, 0.92) * (0.85 + uNight * 0.25);
-  if (alpha < 0.02) discard;
-
-  vec3 col = mix(vColor, vec3(0.94, 0.99, 1.0), clamp(coreDot * 0.65 + outerRing * 0.35, 0.0, 0.85));
-  col *= 1.05 + uNight * 0.35;
-  fragColor = vec4(col, alpha);
-${GLSL3_TONEMAP_AND_COLORSPACE}
 }
 `;
 

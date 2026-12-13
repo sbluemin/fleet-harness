@@ -11,7 +11,6 @@ import {
 import type {
   GeminiBlockObservation,
   GeminiBlockReason,
-  GeminiUsageObservation,
   GeminiUsagePort,
 } from "./gemini-usage.js";
 import {

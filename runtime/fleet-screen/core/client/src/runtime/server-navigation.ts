@@ -179,10 +179,6 @@ export function useAddServerModalState(): AddServerModalState {
   );
 }
 
-export function useAddServerModalOpen(): boolean {
-  return useAddServerModalState().open;
-}
-
 export function serverUrgentCount(attention: ServerAttentionSnapshot): number {
   return attention.pendingApprovals + attention.pendingUseRequests + attention.awaitingInput;
 }

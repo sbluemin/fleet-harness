@@ -6,10 +6,9 @@ import path from "node:path";
 import process from "node:process";
 import { z } from "zod";
 
-import { buildDisabledSkillOverrides, createFleetGatewayAgentRuntimeLifecycle, GATEWAY_DISABLED_CLAUDE_SKILLS, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, parseAgentCliId, resolveNativeClaudeModelAlias, sanitizeAgentMessageText, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
+import { createFleetGatewayAgentRuntimeLifecycle, getAgentCliIds, getAgentCliMetadata, isHostSessionToolAllowed, MAX_LAUNCH_PROMPT_CHARS, NATIVE_CLAUDE_EFFORTS, resolveNativeClaudeModelAlias, sanitizeAgentMessageText, sanitizeLaunchPrompt, type AgentCliId } from "@fleet-console/agent-runtime/fleet";
 import { writeGatewayModelCacheForHome } from "@fleet-console/ai-gateway";
-import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
-import { ensureWorkspaceDirectory, withDirectoryLock, type AgentOptionsService } from "@fleet-console/infra";
+import type { AgentOptionsService } from "@fleet-console/infra";
 import type { ConsoleCaller, ConsoleCoordinatesResult } from "@fleet-console/protocol/features/execution/shared/control";
 import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import { ConsoleControlError } from "../console-control.js";
@@ -765,29 +764,6 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
       return false;
     }
     return value as readonly string[];
-  }
-
-  function readOptionalGeometry(value: unknown, res: AgentResponse): ObjectiveGeometry | undefined | false {
-    if (value === undefined) return undefined;
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_geometry" });
-      return false;
-    }
-    const candidate = value as Record<string, unknown>;
-    const x = candidate.x;
-    const y = candidate.y;
-    const width = candidate.width;
-    const height = candidate.height;
-    const zIndex = candidate.zIndex;
-    if (typeof x !== "number" || !Number.isFinite(x)
-      || typeof y !== "number" || !Number.isFinite(y)
-      || typeof width !== "number" || !Number.isFinite(width)
-      || typeof height !== "number" || !Number.isFinite(height)
-      || typeof zIndex !== "number" || !Number.isFinite(zIndex)) {
-      ctx.host.http.writeJson(res, 400, { error: "invalid_geometry" });
-      return false;
-    }
-    return { x, y, width, height, zIndex };
   }
 
   function readLaunchOptions(
@@ -1950,22 +1926,6 @@ function isObjectiveRenamedEvent(payload: unknown): payload is ObjectiveRenamedE
     && typeof event.previousTitle === "string";
 }
 
-function readOptionalAgentCliId(value: unknown, res: Parameters<ConsoleRuntimeContext["host"]["http"]["writeJson"]>[0]): AgentCliId | undefined | false {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") {
-    res.writeHead(400, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid_agent_cli" }));
-    return false;
-  }
-  try {
-    return parseAgentCliId(value);
-  } catch {
-    res.writeHead(400, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "invalid_agent_cli" }));
-    return false;
-  }
-}
-
 /** hook stdin(JSON 문자열)의 `cwd` — 절대 경로일 때만 믿는다. 파싱 실패는 무의견이다. */
 function readProviderTitle(value: Record<string, unknown> | undefined): AgentProviderTitleMarker | undefined {
   const marker = value?.providerTitle;
@@ -1984,10 +1944,3 @@ function readPayloadString(payload: Record<string, unknown>, key: string): strin
   const value = payload[key];
   return typeof value === "string" ? value : "";
 }
-
-function readPayloadNumber(payload: Record<string, unknown>, key: string): number {
-  const value = payload[key];
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-

@@ -1,4 +1,3 @@
-import type { ObjectiveRecord } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { sessionRuntime } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 export { sessionRuntime, sessionActivity } from "@fleet-console/protocol/features/objectives/shared/records/activity";
 import type { ClientNotificationsCapability } from "../../shared/notification-ports.js";
