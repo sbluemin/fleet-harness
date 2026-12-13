@@ -99,6 +99,7 @@
 
 .models-intel { padding-top: var(--space-5); border-top: 1px solid var(--hairline); }
 .models-intel .commodore-pool-intel { background: transparent; padding: 0; gap: var(--space-3); }
+.models-intel .commodore-pool-intel-axis > span { white-space: nowrap; }
 .models-intel .commodore-pool-intel-zone { background: transparent; top: -2px; bottom: -2px; }
 .models-intel .commodore-pool-intel-track { background: linear-gradient(var(--hairline), var(--hairline)) center / 100% 1px no-repeat; }
 .models-intel .commodore-pool-intel-head b { font-size: var(--t-md); }

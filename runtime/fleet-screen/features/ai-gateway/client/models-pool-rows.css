@@ -400,10 +400,13 @@
 @media (hover: hover) and (forced-colors: none) {
   @container models (width > 640px) {
     .models-pool-row:not(:hover, :focus-within, :has([aria-expanded="true"])) {
-      .models-pool-x, .models-pool-opt:not(.is-on), .models-slide-marker,
-      .models-slide button[aria-checked="false"] { opacity: 0; }
-      .models-slide, .models-speed3 .fc-select__trigger { background: transparent; box-shadow: none; }
-      .models-slide button[aria-checked="true"] { color: var(--text-primary); }
+      .models-pool-x { opacity: 0; }
+      .models-pool-opt:not(.is-on) { opacity: 0.38; }
+      .models-pool-opt.is-met:not(.is-on) { opacity: 0.64; }
+      .models-pool-opt.is-na { opacity: 0.32; }
+      .models-slide { background: var(--control-wash); box-shadow: none; }
+      .models-slide button[aria-checked="false"] { opacity: 0.72; }
+      .models-speed3 .fc-select__trigger { background: transparent; box-shadow: none; }
     }
   }
 }
