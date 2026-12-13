@@ -67,6 +67,8 @@ export interface CommodoreSessionOptions {
   readonly onInput?: (event: { readonly id: string; readonly state: "started" | "cancelled" }) => void;
   /** 자식의 백그라운드 작업(예: Bash `run_in_background`) 활성이 바뀌었다 — 유휴 회수·교대 보호에 쓴다. */
   readonly onBackgroundTasks?: (active: boolean) => void;
+  /** 런타임 세션이 종료·폐기됐다 — 이후 턴이 죽은 세션을 재사용하지 않게 알린다. */
+  readonly onSessionEnded?: () => void;
   readonly now?: () => number;
   /** 속한 TaskForce 원장 — 판단 턴의 taskforce 말하기와 conversation 읽기에 닿는다. */
   readonly taskforce?: CommodoreTaskforceLedger;
@@ -152,6 +154,8 @@ export interface CommodoreSession {
   contextUsage(): Promise<AgentContextBreakdown | null>;
   /** 자식에 아직 끝나지 않은 백그라운드 작업이 살아 있는가. */
   hasBackgroundTasks(): boolean;
+  /** 런타임 세션이 아직 살아 있어 다음 턴을 받을 수 있는가. */
+  isAlive(): boolean;
   dispose(): Promise<void>;
 }
 
@@ -168,6 +172,8 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
   let session: ConsoleResidentSession | null = null;
   let starting: Promise<void> | null = null;
   let disposed = false;
+  let ended = false;
+  let disposing: Promise<void> | null = null;
   let turnActive = false;
   let backgroundTasksActive = false;
 
@@ -456,6 +462,12 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
         flushText(); flushTools();
         if (!turnResult) { turnResult = { outcome: "cancelled", actions: turnActions }; record({ kind: "result", ...turnMeta(), outcome: "cancelled" }); }
         return;
+      case "session-ended":
+        if (!ended) {
+          ended = true;
+          options.onSessionEnded?.();
+        }
+        return;
       default: return;
     }
   };
@@ -551,6 +563,9 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
     },
     hasBackgroundTasks() {
       return !disposed && backgroundTasksActive;
+    },
+    isAlive() {
+      return !disposed && !ended;
     },
     async turn(input) {
       if (disposed) throw new Error("session_disposed");
@@ -651,13 +666,19 @@ export function createCommodoreSession(options: CommodoreSessionOptions): Commod
       return result;
     },
     cancel(mode) { if (turnActive) session?.cancel(mode); },
-    async dispose() {
+    dispose() {
+      if (disposing) return disposing;
       disposed = true;
+      ended = true;
       backgroundTasksActive = false;
       stepReporter?.dispose();
-      await starting?.catch(() => undefined);
-      await session?.dispose();
-      session = null;
+      disposing = (async () => {
+        await starting?.catch(() => undefined);
+        const current = session;
+        session = null;
+        await current?.dispose();
+      })();
+      return disposing;
     },
   };
 }

@@ -647,9 +647,15 @@ async function openLoop(
   let active: Turn | null = null;
   const seen = new Set<string>();
   let closing: Promise<void> | undefined;
+  let sessionEnded = false;
 
   const observe = (event: ClaudeExecutionEvent | ClaudeResidentEvent): void => {
     const current = active;
+    if (event.kind === "session-ended") {
+      sessionEnded = true;
+      if (!active) emit({ kind: "session-ended" });
+      return;
+    }
     if (event.kind === "input-started" || event.kind === "input-cancelled") {
       emit({ kind: event.kind, turnId: current?.id ?? event.id, inputId: event.id });
       return;
@@ -724,6 +730,7 @@ async function openLoop(
     if (!current.started && result.status !== "success") emit({ kind: "input-cancelled", turnId: current.id, inputId: current.id });
     else if (!current.started) emit({ kind: "input-started", turnId: current.id, inputId: current.id });
     emit({ kind: "turn-ended", turnId: current.id, result });
+    if (sessionEnded) emit({ kind: "session-ended" });
   };
 
   return {
@@ -731,6 +738,7 @@ async function openLoop(
     capabilities,
     events: stream.events,
     async send(next) {
+      if (sessionEnded) throw new RuntimeError("disconnected", "agent_session_ended");
       if (closing || active || seen.has(next.id)) throw new RuntimeError("invalid-request", "Claude session is closed, busy, or the input id was reused");
       seen.add(next.id);
       limits = next.limits;

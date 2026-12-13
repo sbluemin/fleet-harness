@@ -317,6 +317,8 @@ interface Runner {
   stopping: boolean;
   /** 사람이 멈춘 턴의 정산 중 — 듣지 못한 입력은 보존하되 스스로 재시작하지 않는다. */
   turnStopRequested: boolean;
+  /** 중지 요청 이후 새로 도착한 사람 메시지가 있다 — 정산이 끝나면 다음 턴을 예약한다. */
+  postStopMessageArrived: boolean;
   /** 마지막 턴이 끝났을 때의 대화 크기(마지막 호출의 입력 토큰). */
   lastInputTokens: number;
   /** 마지막 턴이 끝난 시각(ms, now()) — 유휴 교대 판정용. 아직 돈 턴이 없으면 null. */
@@ -863,6 +865,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         if (active) clearTimer(runner, "idleTimer");
         else scheduleIdleReclaim(runner);
       },
+      onSessionEnded: () => {
+        if (runner.session !== session || runner.stopping || disposed) return;
+        runner.session = null;
+        runner.rotateNext ??= "replaced";
+        if (!runner.inflight && !runner.turning) void session.dispose().catch(() => undefined);
+      },
       ...(deps.recordFailure ? { recordFailure: deps.recordFailure } : {}),
     });
     await session.start();
@@ -1299,6 +1307,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     runner.turning = true;
     let turnSucceeded = false;
     let turnQuiet = false;
+    let activeSession: CommodoreSession | null = null;
     runner.inflight = (async () => {
       if (runner.reclaiming) await runner.reclaiming;
       if (runner.stopping || disposed) return;
@@ -1380,6 +1389,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           : prepareTaskforceTurn(runner.commodoreId, batchChars + mailChars, batchBytes);
         batchBytes += taskforceInput.tfImageBytes;
         batchBase64Bytes += taskforceInput.tfImageBase64Bytes;
+        if (session && !session.isAlive()) {
+          if (runner.session === session) runner.session = null;
+          runner.rotateNext ??= "replaced";
+          await session.dispose().catch(() => undefined);
+          session = null;
+        }
         const sizedOut = session !== null && (coordinatesChanged(runner) || runner.sessionImageBytes + batchBytes > MAX_COMMODORE_SESSION_IMAGE_BYTES || runner.sessionImageBase64Bytes + batchBase64Bytes > MAX_COMMODORE_SESSION_IMAGE_BASE64_BYTES);
         const idleProtected = (session?.hasBackgroundTasks() === true) || hasOpenAsks(runner.commodoreId);
         const idleExpired = runner.idleReclaimed || (!idleProtected && session !== null && runner.lastTurnAt !== null && now() - runner.lastTurnAt > COMMODORE_IDLE_ROTATE_MS);
@@ -1395,6 +1410,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
           runner.idleReclaimed = false;
           if (event === "replaced" && !silentIdle) wake(runner, "rotated");
         }
+        activeSession = session;
       } catch (error) {
         if (runner.stopping) return;
         const code = failureCode(error, "session_failed");
@@ -1565,7 +1581,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         runner.openUIFeedback = undefined;
         runner.sessionFirstTurn = false;
         outcome = await session.turn({ turnId, source: turnSource, hasNonObjectiveWake, ...(turnThreadObjectiveId ? { threadObjectiveId: turnThreadObjectiveId } : {}), reasons, sentences, ...(openUIFeedback ? { openUIFeedback } : {}), ...(scope ? { scope } : {}), ...(board ? { board } : {}), ...firstTurnSummary(runner), ...(messages.length ? { messages: preparedMessages } : {}), ...(mail.length ? { mail: preparedMail } : {}), ...(mailImages.length ? { mailImages } : {}), ...(tfPrompt.length ? { taskforce: tfPrompt } : {}), ...(tfImages.length ? { taskforceImages: tfImages } : {}), ...(quiet ? { quietText: true as const } : {}), ...(codexTurnCarry ? { codexTurnCarry } : {}) });
-        stoppedByPerson = runner.turnStopRequested && outcome.outcome === "cancelled";
+        stoppedByPerson = runner.turnStopRequested && outcome.outcome !== "ok";
         // 성공하거나 사람이 멈춘 턴에 건넨 말은 소비됐다. 재실리지 않으므로 아직 전하지 않은 멘션도 여기서 확정한다.
         if (outcome.outcome === "ok" || stoppedByPerson) for (const message of runner.turnMessages) if (message.mentions?.length) record(runner, { kind: "mention-result", messageSeq: message.seq, unrelayed: message.mentions.filter((peer) => !runner.turnSent.has(peer.id)) });
       } finally { runner.turnMessages = []; runner.turnMail = []; }
@@ -1620,6 +1636,11 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         }
       }
       noteOutcome(runner, outcome);
+      if (!session.isAlive()) {
+        if (runner.session === session) runner.session = null;
+        runner.rotateNext ??= "replaced";
+        await session.dispose().catch(() => undefined);
+      }
       refreshContextDetail(runner);
       /** 실패·취소된 TF 턴의 항목은 다시 줄을 선다 — 말한 성원은 말할 때 이미 spoke로 남았다. */
       const markTurnTfFailed = () => {
@@ -1657,6 +1678,12 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
         const code = outcome.error ?? "turn_failed";
         if (runner.turnStopRequested) {
           // 중지는 실패 재시도가 아니다. 건넨 사람 입력은 소비하고, 미배달 입력·mail·깨움만 다음 새 사건에 함께 싣는다.
+          // 단, 중지 중 런타임 세션이 이미 종료됐거나 오류로 끝난 경우 다음 턴이 죽은 세션을 재사용하지 않게 교체한다.
+          if (outcome.outcome === "error" || !session.isAlive()) {
+            if (runner.session === session) runner.session = null;
+            runner.rotateNext ??= "replaced";
+            await session.dispose().catch(() => undefined);
+          }
           runner.retryAttempt = 0;
           runner.retryCodexCarry = null;
           setPhase(runner, "idle");
@@ -1723,9 +1750,16 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       runner.turning = false;
       runner.inflight = null;
       const stoppedTurn = runner.turnStopRequested;
+      const postStopMessage = runner.postStopMessageArrived;
       runner.turnStopRequested = false;
-      // 사람이 멈춘 턴의 대기 입력은 남기되 즉시 되살리지 않는다. 이후 새 메시지·보드·루틴 깨움은 평소대로 돈다.
-      if (stoppedTurn || !runner.pending.size || runner.stopping || disposed || runner.phase === "retrying" || runner.phase === "error") {
+      runner.postStopMessageArrived = false;
+      if (activeSession && !activeSession.isAlive()) {
+        if (runner.session === activeSession) runner.session = null;
+        runner.rotateNext ??= "replaced";
+        void activeSession.dispose().catch(() => undefined);
+      }
+      // 사람이 멈춘 턴의 기존 대기 입력은 남기되 즉시 되살리지 않는다. 중지 요청 이후 새로 도착한 사람 메시지가 있으면 정산 뒤 다음 턴을 예약한다.
+      if ((stoppedTurn && !postStopMessage) || !runner.pending.size || runner.stopping || disposed || runner.phase === "retrying" || runner.phase === "error") {
         runner.immediateNext = false;
         // 일반 턴(조용한 TF 턴 제외)이 정상 종료되어 유휴 상태일 때만 1회 메모리 정리 자격을 본다.
         if (turnSucceeded && !turnQuiet && !stoppedTurn && !runner.pending.size && !runner.stopping && !disposed && runner.phase === "idle") {
@@ -1812,7 +1846,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
     if (runner && !runner.stopping) return;
     // 기동 자체는 깨움이 아니다 — 지난 종료가 듣지 못했다고 남긴 보드 깨움만 다시 본다. Clear 는 지우기 전에 읽어 건넨다.
     const unheard = carried !== undefined ? carried : unheardOf(commodoreId);
-    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, idleTimer: null, retryAttempt: 0, retryCodexCarry: null, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
+    runner = { commodoreId, contextDetail: null, session: null, sessionFirstTurn: false, phase: "idle", step: null, currentTurn: null, pending: new Map(), messages: [], mail: [], tfPosts: [], turnSent: new Set(), hosted: new Map(), turnMessages: [], turnMail: [], sessionImageBytes: 0, sessionImageBase64Bytes: 0, transientFailures: 0, failedBatch: null, cliUndelivered: new Set(), immediateNext: false, coalesce: null, routineTimer: null, routineTimes: new Map(), retry: null, idleTimer: null, retryAttempt: 0, retryCodexCarry: null, inflight: null, reclaiming: null, turning: false, stopping: false, turnStopRequested: false, postStopMessageArrived: false, lastTurnAt: null, sessionOpenedAt: null, idleReclaimed: false, lastInputTokens: 0, contextWindow: 0, compactAt: 0, coordinates: null, language: "en", rotateNext: reason === "restart" ? "restarted" : null, recentActions: restoreRecentActions(commodoreId), board: null, stalledReported: new Set(), unheard: { codes: new Set(), ids: new Set(), all: false } };
     const current = runner;
     current.board = deps.board()?.watch(commodoreId, {
       automatic: () => !current.stopping && canRun(commodoreId),
@@ -1977,7 +2011,9 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       // 턴이 돌고 있으면 그 턴에 건넨다 — 다음 도구 경계에서 같은 턴이 읽는다. 이미지가 붙은 말은 보관·예산을 지는 다음 턴에 싣는다.
       const id = `m${entry.seq}`;
       if (!message.messageId && runner.phase === "turn" && !runner.stopping && !runner.turnStopRequested && runner.session?.steer(text, id, entry.threadObjectiveId ? { threadObjectiveId: entry.threadObjectiveId } : undefined)) { runner.hosted.set(id, message); return; }
-      runner.messages.push(message); wake(runner, "message");
+      runner.messages.push(message);
+      if (runner.turnStopRequested && !runner.stopping) runner.postStopMessageArrived = true;
+      wake(runner, "message");
     }
   }));
 
@@ -2122,6 +2158,7 @@ export function createCommodoreSupervisor(deps: CommodoreSupervisorDeps): Commod
       }
       if (!runner.turnStopRequested) {
         runner.turnStopRequested = true;
+        runner.postStopMessageArrived = false;
         runner.retryCodexCarry = null;
         runner.session?.cancel();
       }

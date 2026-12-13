@@ -2,6 +2,8 @@ import { openUIFeedbackNote } from "@fleet-console/openui/feedback";
 import type { CommodoreRouteContext } from "../features/commodore/host/routes.js";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { pathToFileURL } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +22,9 @@ import { z } from "zod";
 import { commodoreActive, createCommodoreRoutes, type CommodoreRouteHooks } from "../features/commodore/host/routes.js";
 import { commodoreTranscriptEntrySchema } from "../features/commodore/host/schemas/types.js";
 import { commodoreLastMessage } from "@fleet-console/protocol/features/commodore/shared/last-message";
-import type { ConsoleResidentAgentHost as AgentHost, ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
+import { createConsoleResidentAgentHost, type ConsoleResidentAgentHost as AgentHost, type ConsoleResidentOptions as AgentSessionOptions } from "../features/execution/host/agent/console-resident.js";
+import type { AgyProcessSpawner } from "@fleet-console/agent-runtime/antigravity";
+import type { ClaudeGatewayMessage, ClaudeGatewaySdk } from "@fleet-console/agent-runtime/claude";
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createCommodoreFeature, createCommodoreOwnership } from "../features/commodore/host/index.js";
 import { createModelRosterHost } from "../features/ai-gateway/host/model-roster.js";
@@ -3261,6 +3265,416 @@ describe("commodore supervisor", () => {
       expect(sessions.at(-1)!.sent[0]).toContain("A different instruction after restart.");
       expect(sessions.at(-1)!.sent[0]).not.toContain("Stop this instruction permanently.");
     } finally { await supervisor.dispose(); vi.useRealTimers(); }
+  });
+  it("replaces a dead Antigravity session after stopTurn while keeping a healthy cancelled session alive", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+    const waitUntil = async (ready: () => boolean, label: string) => {
+      const deadline = performance.now() + 3_000;
+      while (!ready()) {
+        if (performance.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    };
+    const stubBrowserMcp = {
+      connectPlugin: () => ({
+        embeddedServer: {} as never,
+        toolNames: [],
+        tools: [],
+        recordCaller: () => null,
+        endTurn: () => undefined,
+        dispose: async () => undefined,
+      }),
+    };
+    try {
+      // Antigravity: 10초 interrupt 초과로 런타임 세션이 폐기된 뒤 다음 요청은 새 세션으로 회복하고, 정상 취소는 같은 세션을 유지한다.
+      const h = harness(Date.now);
+      const isolatedHome = path.join(h.objectivesDir, "isolated-home");
+      fs.mkdirSync(isolatedHome, { recursive: true });
+      vi.stubEnv("HOME", isolatedHome);
+      vi.stubEnv("USERPROFILE", isolatedHome);
+      type AgyBehavior = "hang-on-cancel" | "normal-cancel" | "reply-ok";
+      let behavior: AgyBehavior = "hang-on-cancel";
+      const spawned: { prompts: string[]; closed: boolean }[] = [];
+      let activePrompt: { id: number; write: (frame: Record<string, unknown>) => void } | null = null;
+      const stubTransport = { mount: () => ({ url: async () => "http://127.0.0.1:1/mcp/test", dispose: () => undefined }) };
+      const host = createConsoleResidentAgentHost({
+        baseUrl: () => "http://127.0.0.1:1",
+        resolveExecutablePath: async () => "/unused/claude",
+        browserMcp: stubBrowserMcp,
+        runtimes: {
+          antigravity: {
+            geminiDir: path.join(h.objectivesDir, "agy-gemini"),
+            transport: stubTransport,
+            executableOverride: () => process.execPath,
+            spawnProcess: () => {
+              const child = new EventEmitter() as EventEmitter & {
+                pid: number;
+                stdin: PassThrough;
+                stdout: PassThrough;
+                stderr: PassThrough;
+                kill: () => boolean;
+              };
+              const stdin = new PassThrough();
+              const stdout = new PassThrough();
+              const stderr = new PassThrough();
+              const record = { prompts: [] as string[], closed: false };
+              spawned.push(record);
+              const finishChild = () => {
+                if (record.closed) return;
+                record.closed = true;
+                stdout.end();
+                child.emit("exit", 0, null);
+              };
+              child.pid = 40_000 + spawned.length;
+              child.stdin = stdin;
+              child.stdout = stdout;
+              child.stderr = stderr;
+              child.kill = () => { finishChild(); return true; };
+              stdin.on("end", () => finishChild());
+              const write = (frame: Record<string, unknown>) => {
+                if (!stdout.writableEnded) stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+              };
+              let buffer = "";
+              stdin.on("data", (chunk) => {
+                buffer += chunk.toString("utf8");
+                let nl = buffer.indexOf("\n");
+                while (nl >= 0) {
+                  const line = buffer.slice(0, nl).trim();
+                  buffer = buffer.slice(nl + 1);
+                  nl = buffer.indexOf("\n");
+                  if (!line) continue;
+                  const msg = JSON.parse(line) as { id?: number; method?: string; params?: Record<string, unknown> };
+                  if (msg.method === "initialize") {
+                    write({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { close: {}, additionalDirectories: {} }, _meta: { antigravity: { systemPrompt: { append: true } } } } } });
+                  } else if (msg.method === "session/new") {
+                    write({ id: msg.id, result: { sessionId: `agy-${spawned.length}`, configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "high" }] } });
+                  } else if (msg.method === "session/set_config_option") {
+                    const configId = String(msg.params?.configId ?? "model");
+                    const value = String(msg.params?.value ?? "high");
+                    write({ id: msg.id, result: { configOptions: [{ id: "model", currentValue: configId === "model" ? value : "gemini-4-neon" }, { id: "thought_level", currentValue: configId === "thought_level" ? value : "high" }] } });
+                  } else if (msg.method === "session/close") {
+                    write({ id: msg.id, result: {} });
+                  } else if (msg.method === "session/prompt") {
+                    const blocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt as { text?: string }[] : [];
+                    record.prompts.push(blocks.map((block) => block.text ?? "").join("\n"));
+                    if (behavior === "reply-ok") {
+                      write({ method: "session/update", params: { sessionId: `agy-${spawned.length}`, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } } } });
+                      write({ id: msg.id, result: { stopReason: "end_turn" } });
+                    } else {
+                      activePrompt = { id: msg.id!, write };
+                    }
+                  } else if (msg.method === "session/cancel") {
+                    if (behavior === "normal-cancel" && activePrompt) {
+                      const current = activePrompt;
+                      activePrompt = null;
+                      current.write({ id: current.id, result: { stopReason: "cancelled" } });
+                    }
+                  }
+                }
+              });
+              return child as unknown as ReturnType<AgyProcessSpawner>;
+            },
+          },
+        },
+      });
+      const supervisor = createCommodoreSupervisor({ store: h.store, agent: host, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+      try {
+        h.setExperiments({ commodore: true });
+        h.store.setCoordinates("t1", { model: "antigravity--gemini-4-neon", effort: "high" });
+        h.store.transcriptAppend("t1", { kind: "message", text: "Slow agy task." });
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+        await waitUntil(() => spawned.length >= 1 && supervisor.status("t1")?.phase === "turn", `agy turn 1 open: ${JSON.stringify(supervisor.status("t1"))}`);
+        expect(spawned).toHaveLength(1);
+        expect(supervisor.status("t1")).toMatchObject({ phase: "turn" });
+        const stopping = supervisor.stopTurn("t1");
+        await vi.advanceTimersByTimeAsync(15_000);
+        await stopping;
+        expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+        expect(spawned[0]!.closed).toBe(true);
+        // 멈춘 요청은 자동으로 다시 돌지 않는다.
+        await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + COALESCE_MS + 1);
+        expect(spawned).toHaveLength(1);
+        expect(spawned[0]!.prompts).toHaveLength(1);
+        // 다음 요청은 죽은 agy 세션 대신 새 세션으로 성공한다.
+        behavior = "reply-ok";
+        const resultsBefore = h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "result").length;
+        h.store.transcriptAppend("t1", { kind: "message", text: "Follow-up after dead agy." });
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+        await waitUntil(() => supervisor.status("t1")?.phase !== "turn" && h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "result").length > resultsBefore, `agy turn 2 settle: ${JSON.stringify(supervisor.status("t1"))}`);
+        expect(spawned).toHaveLength(2);
+        expect(spawned[1]!.prompts[0]).toContain("Follow-up after dead agy.");
+        expect(spawned[1]!.prompts[0]).not.toContain("Slow agy task.");
+        expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+        expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result")).toMatchObject({ kind: "result", outcome: "ok" });
+        // 정상 취소는 살아 있는 agy 세션을 그대로 유지한다.
+        behavior = "normal-cancel";
+        h.store.transcriptAppend("t1", { kind: "message", text: "Healthy cancel on agy." });
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+        await waitUntil(() => supervisor.status("t1")?.phase === "turn", "agy healthy cancel turn");
+        await supervisor.stopTurn("t1");
+        expect(spawned[1]!.closed).toBe(false);
+        behavior = "reply-ok";
+        h.store.transcriptAppend("t1", { kind: "message", text: "Reuse healthy agy session." });
+        await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+        await waitUntil(() => spawned[1]!.prompts.some((prompt) => prompt.includes("Reuse healthy agy session.")) && supervisor.status("t1")?.phase === "idle", "agy reuse turn");
+        expect(spawned).toHaveLength(2);
+        expect(spawned[1]!.prompts.at(-1)).toContain("Reuse healthy agy session.");
+        expect(spawned[1]!.prompts.at(-1)).not.toContain("Healthy cancel on agy.");
+      } finally {
+        await supervisor.dispose();
+        await host.dispose();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+  it("replaces a dead Claude resident-loop or errored session after stopTurn without resuming stopped work", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+    const waitUntil = async (ready: () => boolean, label: string) => {
+      const deadline = performance.now() + 3_000;
+      while (!ready()) {
+        if (performance.now() > deadline) throw new Error(`waitUntil timed out: ${label}`);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    };
+    const stubBrowserMcp = {
+      connectPlugin: () => ({
+        embeddedServer: {} as never,
+        toolNames: [],
+        tools: [],
+        recordCaller: () => null,
+        endTurn: () => undefined,
+        dispose: async () => undefined,
+      }),
+    };
+    try {
+      // 1. Claude resident-loop: 중지 중 미확인 steer 때문에 endChild()로 자식이 닫히면 다음 요청이 새 세션으로 회복한다.
+      {
+        const h = harness(Date.now);
+        const isolatedClaude = path.join(h.objectivesDir, "isolated-claude");
+        fs.mkdirSync(isolatedClaude, { recursive: true });
+        vi.stubEnv("CLAUDE_CONFIG_DIR", isolatedClaude);
+        const children: { prompts: string[]; closed: boolean }[] = [];
+        let replyMode: "hold-with-unconfirmed-steer" | "reply-ok" = "hold-with-unconfirmed-steer";
+        const host = createConsoleResidentAgentHost({
+          baseUrl: () => "http://127.0.0.1:1",
+          resolveExecutablePath: async () => "/unused/claude",
+          browserMcp: stubBrowserMcp,
+          createSdk: async () => ({
+            dispose: async () => undefined,
+            openSession: async () => {
+              const record = { prompts: [] as string[], closed: false };
+              children.push(record);
+              const queue: ClaudeGatewayMessage[] = [];
+              let wake: (() => void) | null = null;
+              let done = false;
+              const push = (message: ClaudeGatewayMessage) => { queue.push(message); wake?.(); };
+              return {
+                send: (input: unknown, opts?: { messageId?: string }) => {
+                  if (opts?.messageId) return;
+                  record.prompts.push(typeof input === "string" ? input : JSON.stringify(input));
+                  if (replyMode === "reply-ok") push({ type: "result", is_error: false });
+                },
+                close: () => { record.closed = true; done = true; wake?.(); },
+                // 미확인 steer(turn.hosted)를 취소 알림 없이 두고 result를 보내 resident-loop의 endChild() 경로를 밟는다.
+                interrupt: async () => { push({ type: "result", is_error: true }); },
+                async *[Symbol.asyncIterator]() {
+                  for (;;) {
+                    while (queue.length) yield queue.shift()!;
+                    if (done) return;
+                    await new Promise<void>((resolve) => { wake = resolve; });
+                    wake = null;
+                  }
+                },
+              };
+            },
+          } as unknown as ClaudeGatewaySdk),
+        });
+        const supervisor = createCommodoreSupervisor({ store: h.store, agent: host, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+        try {
+          h.setExperiments({ commodore: true });
+          h.store.setCoordinates("t1", { model: "sonnet", effort: "high" });
+          h.store.transcriptAppend("t1", { kind: "message", text: "Slow claude task." });
+          await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+          await waitUntil(() => children.length >= 1 && supervisor.status("t1")?.phase === "turn", "claude turn 1 open");
+          expect(children).toHaveLength(1);
+          expect(supervisor.status("t1")).toMatchObject({ phase: "turn" });
+          // 도는 턴에 steer를 건넨 뒤 수락 전 stopTurn -> resident-loop endChild() 발동.
+          h.store.transcriptAppend("t1", { kind: "message", text: "Unread claude steer." });
+          await supervisor.stopTurn("t1");
+          expect(children[0]!.closed).toBe(true);
+          expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+          // 이전 요청이나 미독 steer가 자동으로 재개되지 않는다.
+          await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + COALESCE_MS + 1);
+          expect(children).toHaveLength(1);
+          // 새 메시지가 도착하면 죽은 루프(agent_session_ended)를 재사용하지 않고 새 세션을 열어 미독 steer와 함께 전달한다.
+          replyMode = "reply-ok";
+          const resultsBefore = h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "result").length;
+          h.store.transcriptAppend("t1", { kind: "message", text: "Follow-up after dead claude." });
+          await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+          await waitUntil(() => supervisor.status("t1")?.phase !== "turn" && h.store.transcriptRead("t1").entries.filter((entry) => entry.kind === "result").length > resultsBefore, "claude turn 2 settle");
+          expect(children).toHaveLength(2);
+          expect(children[1]!.prompts[0]).toContain("Unread claude steer.");
+          expect(children[1]!.prompts[0]).toContain("Follow-up after dead claude.");
+          expect(children[1]!.prompts[0]).not.toContain("Slow claude task.");
+          expect(children[1]!.prompts[0]!.indexOf("Unread claude steer.")).toBeLessThan(children[1]!.prompts[0]!.indexOf("Follow-up after dead claude."));
+          expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+          expect(h.store.transcriptRead("t1").entries.findLast((entry) => entry.kind === "result")).toMatchObject({ kind: "result", outcome: "ok" });
+        } finally {
+          await supervisor.dispose();
+          await host.dispose();
+        }
+      }
+
+      // 3. stopTurn 정산이 error 결말로 끝난 경우도 세션을 정리·교체하고 멈춘 요청을 되살리지 않는다.
+      {
+        const h = harness(Date.now);
+        const sessions: { sent: string[]; disposed: boolean }[] = [];
+        let failOnCancel = true;
+        let finishError: (() => void) | undefined;
+        const agent: AgentHost = {
+          createSession: async (options) => {
+            const entry = { sent: [] as string[], disposed: false };
+            sessions.push(entry);
+            return {
+              send: async (text) => {
+                entry.sent.push(text as string);
+                if (failOnCancel) {
+                  await new Promise<void>((resolve) => {
+                    finishError = () => {
+                      options.onEvent?.({ kind: "result", isError: true, detail: "upstream aborted", source: "message" });
+                      resolve();
+                    };
+                  });
+                } else {
+                  options.onEvent?.({ kind: "result", isError: false, source: "message" });
+                }
+              },
+              steer: () => false,
+              cancel: () => finishError?.(),
+              dispose: async () => { entry.disposed = true; },
+            };
+          },
+        };
+        const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+        try {
+          h.setExperiments({ commodore: true });
+          h.store.transcriptAppend("t1", { kind: "message", text: "Error on stop." });
+          await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+          await supervisor.stopTurn("t1");
+          expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+          expect(sessions[0]!.disposed).toBe(true);
+          failOnCancel = false;
+          h.store.transcriptAppend("t1", { kind: "message", text: "Fresh after errored stop." });
+          await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+          expect(sessions).toHaveLength(2);
+          expect(sessions[1]!.sent[0]).toContain("Fresh after errored stop.");
+          expect(sessions[1]!.sent[0]).not.toContain("Error on stop.");
+          expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+        } finally {
+          await supervisor.dispose();
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+    }
+  });
+  it("schedules new human messages arriving during stopTurn settlement without duplicating, losing, or auto-resuming stopped work", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-08T12:00:00Z"));
+    const h = harness(Date.now);
+    const sessions: { sent: string[]; disposed: boolean; emit: (event: AgentEvent) => void }[] = [];
+    let hold = true;
+    let finishCancel: ((die?: boolean) => void) | undefined;
+    const agent: AgentHost = {
+      createSession: async (options) => {
+        const entry = { sent: [] as string[], disposed: false, emit: (event: AgentEvent) => options.onEvent?.(event) };
+        sessions.push(entry);
+        const hosted: string[] = [];
+        return {
+          send: async (text) => {
+            entry.sent.push(text as string);
+            if (hold) {
+              await new Promise<void>((resolve) => {
+                finishCancel = (die = false) => {
+                  for (const id of hosted.splice(0)) options.onEvent?.({ kind: "input-cancelled", id });
+                  options.onEvent?.({ kind: "cancelled" });
+                  if (die) options.onEvent?.({ kind: "session-ended" });
+                  resolve();
+                };
+              });
+            } else {
+              options.onEvent?.({ kind: "result", isError: false, source: "message" });
+            }
+          },
+          steer: (_text, id) => { hosted.push(id); return true; },
+          cancel: () => undefined,
+          dispose: async () => { entry.disposed = true; },
+        };
+      },
+    };
+    const supervisor = createCommodoreSupervisor({ store: h.store, agent, experiments: h.experiments, theater: () => ({ label: "test", root: h.objectivesDir }), objectives: () => [], subscribeObjectives: () => () => undefined, boardTools: () => [], emit: () => undefined });
+    try {
+      h.setExperiments({ commodore: true });
+      h.store.transcriptAppend("t1", { kind: "message", text: "Initial task to stop." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(1);
+      // 중지 전 미독 steer 입력
+      h.store.transcriptAppend("t1", { kind: "message", text: "Pre-stop unread steer." });
+      // stopTurn 요청 후 아직 정산이 끝나지 않은 구간(inflight !== null)에 새 사람 입력 두 건과 중복 stopTurn 도착.
+      const stopping1 = supervisor.stopTurn("t1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "New message 1 during stop." });
+      const stopping2 = supervisor.stopTurn("t1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "New message 2 during stop." });
+      hold = false;
+      finishCancel!(false);
+      await Promise.all([stopping1, stopping2]);
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      // 정상 취소이므로 같은 세션을 유지한 채 새 입력과 미독 steer가 순서대로 중복·유실 없이 실행된다.
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.disposed).toBe(false);
+      expect(sessions[0]!.sent).toHaveLength(2);
+      const secondTurn = sessions[0]!.sent[1]!;
+      expect(secondTurn).not.toContain("Initial task to stop.");
+      expect(secondTurn.match(/Pre-stop unread steer\./g)).toHaveLength(1);
+      expect(secondTurn.match(/New message 1 during stop\./g)).toHaveLength(1);
+      expect(secondTurn.match(/New message 2 during stop\./g)).toHaveLength(1);
+      expect(secondTurn.indexOf("Pre-stop unread steer.")).toBeLessThan(secondTurn.indexOf("New message 1 during stop."));
+      expect(secondTurn.indexOf("New message 1 during stop.")).toBeLessThan(secondTurn.indexOf("New message 2 during stop."));
+      // 반대로 중지 전 미독 steer만 있고 중지 후 새 입력이 없으면 자동 재개하지 않는다.
+      hold = true;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Second task to stop." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      h.store.transcriptAppend("t1", { kind: "message", text: "Only pre-stop steer." });
+      const stoppingOnlyPre = supervisor.stopTurn("t1");
+      finishCancel!(false);
+      await stoppingOnlyPre;
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]! + COALESCE_MS + 1);
+      expect(sessions[0]!.sent).toHaveLength(3);
+      // 두 결함 결합: 중지 정산 중 세션이 죽고 새 사람 입력도 함께 도착하면 새 세션으로 자동 예약·성공한다.
+      hold = true;
+      h.store.transcriptAppend("t1", { kind: "message", text: "Task whose stop kills session." });
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      const stoppingDead = supervisor.stopTurn("t1");
+      h.store.transcriptAppend("t1", { kind: "message", text: "Message during dying stop." });
+      hold = false;
+      finishCancel!(true);
+      await stoppingDead;
+      await vi.advanceTimersByTimeAsync(COALESCE_MS + 1);
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0]!.disposed).toBe(true);
+      expect(sessions[1]!.sent).toHaveLength(1);
+      expect(sessions[1]!.sent[0]).toContain("Message during dying stop.");
+      expect(sessions[1]!.sent[0]).not.toContain("Task whose stop kills session.");
+      expect(supervisor.status("t1")).toMatchObject({ phase: "idle" });
+    } finally {
+      await supervisor.dispose();
+      vi.useRealTimers();
+    }
   });
   it("runs only enabled routines, removes one-time schedules, defers person removals and skips missed repeats on restart without routine person authority", async () => {
     vi.useFakeTimers();

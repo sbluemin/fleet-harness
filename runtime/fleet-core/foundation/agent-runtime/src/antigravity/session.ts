@@ -289,6 +289,7 @@ export class AgySession implements RuntimeSession {
       ]);
       clearTimeout(timer);
       if (late) await this.dispose({ code: "disconnected", message: "Antigravity did not stop the turn in time." }).catch(() => {});
+      else if (this.closing) await this.closing.catch(() => {});
       await turn.done;
     })();
   }
