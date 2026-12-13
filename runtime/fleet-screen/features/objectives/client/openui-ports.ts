@@ -80,8 +80,12 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
       if (!found) return null;
       const baseSubtitle = ko ? `임무 #${target.number}` : `Mission #${target.number}`;
       const title = cleanLabel(missionTitle(found)) ?? baseSubtitle;
-      const member = cleanLabel(found.member);
-      const subtitle = member ? `${baseSubtitle} · ${member}` : (title === baseSubtitle ? "" : baseSubtitle);
+      const assigned = Boolean(found.member && found.member.trim().length > 0);
+      const memberRecord = assigned && Array.isArray(parent?.members)
+        ? parent.members.find((item) => item.id === found.member || item.role === found.member)
+        : undefined;
+      const memberLabel = cleanLabel(memberRecord?.role) ?? cleanLabel(found.member);
+      const subtitle = memberLabel ? `${baseSubtitle} · ${memberLabel}` : (title === baseSubtitle ? "" : baseSubtitle);
       const prereqs = Array.isArray(found.prerequisites) ? found.prerequisites : [];
       const waitingOnPrereq = !found.done && prereqs.length > 0
         && prereqs.some((id) => parent?.missions.some((m) => m.id === id && !m.done));
@@ -89,14 +93,14 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
         ? (ko ? "완료" : "Done")
         : waitingOnPrereq
           ? (ko ? "대기 중" : "Waiting")
-          : member
+          : assigned
             ? (ko ? "진행 중" : "Running")
             : (ko ? "대기" : "Queued");
       const badgeTone = found.done
         ? "good" as const
         : waitingOnPrereq
           ? "wait" as const
-          : member
+          : assigned
             ? "warn" as const
             : undefined;
       return {
