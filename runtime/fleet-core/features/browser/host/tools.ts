@@ -140,7 +140,26 @@ export function createBrowserToolSpecs(deps: BrowserToolDeps): AgentToolSpec[] {
           requestedTabId = typeof input.tabId === "string" && input.tabId ? input.tabId : null;
           const mode = typeof access === "function" ? access(input) : access;
           // 사람이 제어 중이면 조작 호출은 대상 탭을 정하기도 전에 멈춘다 — 페이지에도 탭에도 아무것도 가지 않는다.
-          if (mode === "write" || mode === "open" || mode === "change") service.assertAgentControl(objectiveId, caller.spaceId);
+          // C1: 비로그인 인계는 요청 탭만 잠그고, 수동 전체 제어·로그인 보호는 스페이스 전체를 잠근다.
+          if (mode === "write") {
+            const controlTabId = requestedTabId ?? service.currentTabOf?.(objectiveId, caller.participantId) ?? null;
+            service.assertAgentControl(objectiveId, caller.spaceId, { tabId: controlTabId });
+          } else if (mode === "open") {
+            const controlTabId = requestedTabId ?? service.currentTabOf?.(objectiveId, caller.participantId) ?? null;
+            service.assertAgentControl(objectiveId, caller.spaceId, controlTabId ? { tabId: controlTabId } : { newTab: true });
+          } else if (mode === "change") {
+            if (id === "tabs_create") {
+              service.assertAgentControl(objectiveId, caller.spaceId, { newTab: true });
+            } else if (id === "tabs_close") {
+              service.assertAgentControl(objectiveId, caller.spaceId, { tabId: requestedTabId });
+            } else if (id === "tabs_select") {
+              service.assertAgentControl(objectiveId, caller.spaceId, { tabId: requestedTabId, spaceWide: input.show === true });
+            } else if (id === "resize_window") {
+              service.assertAgentControl(objectiveId, caller.spaceId, requestedTabId ? { tabId: requestedTabId } : { spaceWide: true });
+            } else {
+              service.assertAgentControl(objectiveId, caller.spaceId, { tabId: requestedTabId, spaceWide: !requestedTabId });
+            }
+          }
           // 대상 탭은 여기서 한 번 정한다 — 이후 서비스 호출은 늘 명시 tabId 를 받으므로 사람이 띄운 탭으로 새지 않는다.
           if (mode === "read" || mode === "write") input.tabId = service.agentTab(objectiveId, caller, input.tabId, mode);
           else if (mode === "open") input.tabId = input.tabId || service.currentTabOf(objectiveId, caller.participantId) ? service.agentTab(objectiveId, caller, input.tabId, "write") : null;

@@ -382,6 +382,12 @@ interface Space {
    * 사람이 로그인하는 중에 다음 턴이 말없이 페이지를 가져가면 안 되기 때문이다. 메모리 상태라 Console 이 다시 뜨면 `agent` 다.
    */
   control: DesktopBrowserControl;
+  /** C1: 잠금 범위. 비로그인 `handoff`는 `"tab"`, 명시적 수동 전체 제어·로그인/공유 세션 보호는 `"space"`. */
+  controlScope: "space" | "tab" | null;
+  /** C1: `controlScope === "tab"`일 때 잠긴 대상 탭 id. */
+  controlTabId: string | null;
+  /** C1: 현재 잠금을 건 주체(`"user"` 수동 제어 vs `"handoff"` 에이전트 인계). */
+  controlBy: "user" | "handoff" | null;
   /** 비동기 대상 확인 중 수동 인수와 반환이 모두 끝난 경우도 구분한다. */
   controlGeneration?: number;
   /** 에이전트가 `handoff` 로 사람에게 부탁한 일. 사람이 제어를 돌려주면 지운다. */
@@ -403,6 +409,8 @@ interface Space {
   handoffReschedulers: Set<() => void>;
   /** 제어가 돌아오기를 기다리는 `handoff` 호출들을 깨우는 함수. */
   controlWaiters: Set<() => void>;
+  /** B2: 수동 제어·잠금 전환 시 진행 중 `wait_for`를 즉시 깨우는 리스너 목록. */
+  controlLockListeners: Set<{ readonly tabId: string | null; readonly notify: (error: BrowserPolicyError) => void }>;
 }
 
 /** Console 전체의 브라우저 하나. 필드 이름은 옛 Objective 단위에서 왔다. */
@@ -680,6 +688,7 @@ const AGENT_SESSION_IDLE_MS = 5 * 60_000;
 export const BROWSER_HANDOFF_MAX_MS = 240_000;
 /** 사람이 제어 중일 때 조작 호출이 받는 말. 에이전트가 읽는 문구다 — '프롬프트 자문'을 거친 문구만 쓴다. */
 const USER_IN_CONTROL_MESSAGE = 'This action was not dispatched because the person controls this space. Call handoff with action "wait" instead of retrying it.';
+const USER_IN_CONTROL_TAB_MESSAGE = 'This action was not dispatched because the person controls this tab. Call handoff with action "wait" instead of retrying it.';
 /** 에이전트가 작업 탭을 모는 동안 사람 입력이 받는 말. */
 const AGENT_IN_CONTROL_MESSAGE = "This input was not dispatched because the agent is driving this tab. Take control of its space before sending input.";
 
@@ -906,9 +915,12 @@ export class BrowserService {
 
     this.assertCanRecord();
     if (command.action === "stop") {
-      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
       const entry = this.recordings.get(id);
-      if (!entry) throw new BrowserPolicyError("record_not_found", "Recording is not active.");
+      if (!entry) {
+        this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
+        throw new BrowserPolicyError("record_not_found", "Recording is not active.");
+      }
+      this.assertAgentControl(BROWSER_GLOBAL_ID, entry.spaceId, { tabId: entry.tabId });
       if (entry.participantId !== caller.participantId) {
         throw new BrowserPolicyError("browser_space_foreign", "You can only stop your own recording.");
       }
@@ -923,9 +935,10 @@ export class BrowserService {
       try {
         return await this.agentCall(BROWSER_GLOBAL_ID, signal, async (callSignal) => {
           const reply = await this.sendRecordCommand({ command });
-          if (this.recordings.get(id) !== entry || callSignal.aborted || op.spaces.get(entry.spaceId)?.control === "user") {
+          const blocked = this.isControlBlocked(op, entry.spaceId, { tabId: entry.tabId });
+          if (this.recordings.get(id) !== entry || callSignal.aborted || blocked) {
             this.recordings.delete(id);
-            throw new BrowserPolicyError(op.spaces.get(entry.spaceId)?.control === "user" ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
+            throw new BrowserPolicyError(blocked ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
           }
           if (!isDesktopRecordReply(reply) || reply.status !== "stopped") {
             throw new BrowserPolicyError("record_invalid_reply", "Desktop returned an invalid recording reply.");
@@ -943,12 +956,13 @@ export class BrowserService {
     if (this.recordings.has(id)) throw new BrowserPolicyError("record_busy", "Recording already exists.");
     const startCommand = command;
     return this.agentCall(BROWSER_GLOBAL_ID, signal, async (callSignal) => {
-      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
+      const targetTabId = typeof req.tabId === "string" && req.tabId ? req.tabId : this.currentTabOf(BROWSER_GLOBAL_ID, caller.participantId);
+      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId, { tabId: targetTabId });
       const tabId = this.agentTab(BROWSER_GLOBAL_ID, caller, req.tabId, "write");
       const op = this.objectiveRecord(BROWSER_GLOBAL_ID);
       const tab = op.tabs.get(tabId);
       if (!tab) throw new BrowserPolicyError("browser_tab_not_found", `Tab ${tabId} is not open. Check tabs_context.`, { tabId });
-      this.assertAgentControl(BROWSER_GLOBAL_ID, tab.spaceId);
+      this.assertAgentControl(BROWSER_GLOBAL_ID, tab.spaceId, { tabId: tab.id });
       const openDialog = this.tabDialog(BROWSER_GLOBAL_ID, tabId);
       if (openDialog) {
         throw new BrowserPolicyError("browser_dialog_open", this.pageDialogNotice(BROWSER_GLOBAL_ID, caller.spaceId, tabId, openDialog, false), { tabId, dialogId: openDialog.id });
@@ -965,10 +979,11 @@ export class BrowserService {
       this.recordings.set(id, entry);
       try {
         const reply = await this.sendRecordCommand({ viewId: tab.targetId, command: startCommand });
-        if (this.recordings.get(id) !== entry || callSignal.aborted || op.tabs.get(tab.id) !== tab || op.spaces.get(tab.spaceId)?.control === "user") {
+        const blocked = this.isControlBlocked(op, tab.spaceId, { tabId: tab.id });
+        if (this.recordings.get(id) !== entry || callSignal.aborted || op.tabs.get(tab.id) !== tab || blocked) {
           this.recordings.delete(id);
           this.dispatchRecordCancel(id);
-          throw new BrowserPolicyError(op.spaces.get(tab.spaceId)?.control === "user" ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
+          throw new BrowserPolicyError(blocked ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
         }
         if (!isDesktopRecordReply(reply) || reply.status !== "started") {
           this.recordings.delete(id);
@@ -1146,7 +1161,7 @@ export class BrowserService {
   private space(op: ObjectiveBrowser, spaceId: string): Space {
     let space = op.spaces.get(spaceId);
     if (!space) {
-      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", attention: null, pointer: null, activeAction: null, activeActionToken: 0, handoffReschedulers: new Set(), controlWaiters: new Set() };
+      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", controlScope: null, controlTabId: null, controlBy: null, attention: null, pointer: null, activeAction: null, activeActionToken: 0, handoffReschedulers: new Set(), controlWaiters: new Set(), controlLockListeners: new Set() };
       if (op.pane) space.viewport = { ...space.viewport, width: op.pane.width, height: op.pane.height };
       op.spaces.set(spaceId, space);
     }
@@ -1328,15 +1343,16 @@ export class BrowserService {
   }
 
   /**
-   * 표시 탭과 작업 탭의 관계를 판정한다 — 둘 다 호출자와 같은 과제(ownerId)·스페이스일 때만
-   * `same` / `different` 를 돌려주고, 외부·타 과제·사람 탭·미확인은 `unknown` 으로 접는다.
+   * 표시 탭과 작업 탭의 관계를 판정한다 — 작업 탭은 호출자와 같은 과제(ownerId)·스페이스여야 하고,
+   * 표시 탭은 사령관 스페이스에서는 같은 스페이스 내 타 목표 탭도 `different`로 판정한다(디폴트 스페이스·타 스페이스는 `unknown`).
    */
   tabRelation(objectiveId: string, caller: BrowserCaller, tabId?: string | null): "same" | "different" | "unknown" {
     if (!caller.ownerId) return "unknown";
     const op = this.objectiveRecords.get(objectiveId);
     if (!op || !op.activeTabId) return "unknown";
     const active = op.tabs.get(op.activeTabId);
-    if (!active || active.spaceId !== caller.spaceId || active.ownerId !== caller.ownerId) return "unknown";
+    if (!active || active.spaceId !== caller.spaceId) return "unknown";
+    if (caller.spaceId === DESKTOP_BROWSER_DEFAULT_SPACE_ID && active.ownerId !== caller.ownerId) return "unknown";
     const workingId = typeof tabId === "string" && tabId.length > 0 ? tabId : op.currentTabs.get(caller.participantId) ?? null;
     if (!workingId) return "unknown";
     const working = op.tabs.get(workingId);
@@ -1600,7 +1616,7 @@ export class BrowserService {
           activeOperators.push({ participantId, actor, tabId, active: isActive });
         }
       }
-      return { id, kind, label: this.deps.spaceLabel?.(objectiveId, id) ?? "", ...(avatar ? { avatar } : {}), driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null, ...(activeOperators.length > 0 ? { activeOperators } : {}) };
+      return { id, kind, label: this.deps.spaceLabel?.(objectiveId, id) ?? "", ...(avatar ? { avatar } : {}), driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", ...(space?.control === "user" && space.controlScope ? { controlScope: space.controlScope, controlTabId: space.controlTabId } : {}), attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null, ...(activeOperators.length > 0 ? { activeOperators } : {}) };
     });
     const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
     const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };
@@ -1951,8 +1967,20 @@ export class BrowserService {
       return space.control;
     }
     if (action === "take") {
-      if (space.control !== "user") { space.handoffResult = undefined; space.control = "user"; this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`); }
+      const wasUser = space.control === "user";
+      if (!wasUser) {
+        space.handoffResult = undefined;
+        space.control = "user";
+        this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`);
+      } else if (space.controlScope === "tab") {
+        this.deps.log(`control escalated to full space by the person in ${op.objectiveId} space ${spaceId}`);
+      }
+      // 명시적 수동 제어는 항상 스페이스 전체 보호로 우선 적용한다.
+      space.controlScope = "space";
+      space.controlTabId = null;
+      space.controlBy = "user";
       this.cancelRecordings((entry) => entry.spaceId === spaceId);
+      this.notifyControlLocked(op, space);
       // 사람이 제어를 가져오면 시청 측 맞춤은 그 자리에서 끝난다 — 실행 측은 자기 크기로 돌아간다.
       this.clearRemoteFit(op, space, { reapply: true });
       this.emitState(op);
@@ -2019,6 +2047,9 @@ export class BrowserService {
 
   private releaseControl(space: Space, returned = false): void {
     space.control = "agent";
+    space.controlScope = null;
+    space.controlTabId = null;
+    space.controlBy = null;
     space.controlGeneration = (space.controlGeneration ?? 0) + 1;
     const request = space.handoffResult;
     if (request && request.target !== undefined) {
@@ -2031,10 +2062,71 @@ export class BrowserService {
     for (const wake of [...space.controlWaiters]) wake();
   }
 
+  private isControlBlocked(
+    op: ObjectiveBrowser,
+    spaceId: string,
+    options?: { readonly tabId?: string | null; readonly spaceWide?: boolean; readonly newTab?: boolean },
+  ): boolean {
+    const space = op.spaces.get(spaceId);
+    if (!space || space.control !== "user") return false;
+    if (space.controlScope !== "tab" || !space.controlTabId) return true;
+    if (options?.spaceWide === true) return true;
+    if (options?.newTab === true) return false;
+    const tabId = options?.tabId ?? null;
+    return tabId === null || tabId === space.controlTabId;
+  }
+
+  private userInControlError(space: Space): BrowserPolicyError {
+    const scope: "space" | "tab" = space.controlScope === "tab" && space.controlTabId ? "tab" : "space";
+    const controlledBy = space.controlBy === "handoff"
+      ? (space.attention?.actor || "handoff")
+      : "user";
+    const reason = space.attention?.reason ?? "The person took manual control of this space.";
+    const targetTabId = scope === "tab" ? space.controlTabId : (space.attention?.tabId ?? null);
+    return new BrowserPolicyError(
+      "browser_user_in_control",
+      scope === "tab" ? USER_IN_CONTROL_TAB_MESSAGE : USER_IN_CONTROL_MESSAGE,
+      { spaceId: space.id, scope, controlledBy, reason, targetTabId },
+    );
+  }
+
+  private notifyControlLocked(op: ObjectiveBrowser, space: Space): void {
+    for (const entry of [...space.controlLockListeners]) {
+      if (this.isControlBlocked(op, space.id, { tabId: entry.tabId })) {
+        entry.notify(this.userInControlError(space));
+      }
+    }
+  }
+
+  /** B2: 수동 제어·잠금 전환 시 진행 중 `wait_for`를 타임아웃 전에 즉시 깨운다. */
+  onControlLocked(
+    objectiveId: string,
+    tabId: string | null | undefined,
+    notify: (error: BrowserPolicyError) => void,
+  ): () => void {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return () => {};
+    const resolvedTabId = typeof tabId === "string" && tabId ? tabId : null;
+    const spaceId = resolvedTabId ? op.tabs.get(resolvedTabId)?.spaceId ?? null : null;
+    if (!spaceId) return () => {};
+    const space = this.space(op, spaceId);
+    const entry = { tabId: resolvedTabId, notify };
+    space.controlLockListeners.add(entry);
+    return () => { space.controlLockListeners.delete(entry); };
+  }
+
   /** 사람이 제어 중이면 조작 호출을 거절한다 — 페이지와 탭에는 아무것도 가지 않는다. 읽기는 이 문을 지나지 않는다. */
-  assertAgentControl(objectiveId: string, spaceId: string): void {
-    const space = this.objectiveRecords.get(objectiveId)?.spaces.get(spaceId);
-    if (space?.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId });
+  assertAgentControl(
+    objectiveId: string,
+    spaceId: string,
+    options?: { readonly tabId?: string | null; readonly spaceWide?: boolean; readonly newTab?: boolean },
+  ): void {
+    const op = this.objectiveRecords.get(objectiveId);
+    if (!op) return;
+    if (this.isControlBlocked(op, spaceId, options)) {
+      const space = op.spaces.get(spaceId)!;
+      throw this.userInControlError(space);
+    }
   }
 
   /**
@@ -2049,15 +2141,16 @@ export class BrowserService {
     if (input.action === "request") {
       const reason = typeof input.reason === "string" ? input.reason.trim() : "";
       if (!reason) throw new BrowserPolicyError("browser_handoff_reason_required", "request needs a reason: one sentence saying what the person should do.");
-      if (space.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId: space.id });
+      if (space.control === "user") throw this.userInControlError(space);
       const workTabId = op.currentTabs.get(caller.participantId);
       const currentTabId = workTabId ?? op.activeTabId;
       let currentTab = currentTabId ? op.tabs.get(currentTabId) : undefined;
       let target: HandoffTarget | null | undefined;
       const ref = input.ref;
+      const isLogin = isLoginHandoffAttention({ reason, kind: input.kind });
       if (ref) {
         target = null;
-        if (!isLoginHandoffAttention({ reason, kind: input.kind })) {
+        if (!isLogin) {
           const tab = currentTab;
           const node = tab?.refs.get(ref);
           const nodeFrameId = node !== undefined ? (tab?.refFrames.get(node) ?? tab?.frameId ?? null) : null;
@@ -2069,7 +2162,7 @@ export class BrowserService {
             if (!current()) {
               target?.release();
               target = null;
-              this.assertAgentControl(objectiveId, space.id);
+              this.assertAgentControl(objectiveId, space.id, { spaceWide: true });
               if (signal.aborted || op.spaces.get(space.id) !== space || space.controlGeneration !== generation) throw new Error("browser_call_interrupted");
               currentTab = undefined;
             }
@@ -2077,8 +2170,13 @@ export class BrowserService {
         }
       }
       const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, space.id) || "";
+      // C1: 로그인·공유 세션 보호는 스페이스 전체를 잠그고, 일반 요청은 요청 탭만 잠가 무관한 탭 작업을 유지한다.
+      const lockTabId = !isLogin && currentTab?.spaceId === caller.spaceId ? currentTab.id : null;
       space.control = "user";
-      this.cancelRecordings((entry) => entry.spaceId === space.id);
+      space.controlScope = lockTabId ? "tab" : "space";
+      space.controlTabId = lockTabId;
+      space.controlBy = "handoff";
+      this.cancelRecordings((entry) => entry.spaceId === space.id && (lockTabId === null || entry.tabId === lockTabId));
       space.handoffResult = { requester: caller.participantId, outcome: null, target };
       space.attention = {
         reason: target?.label && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
@@ -2088,7 +2186,8 @@ export class BrowserService {
         ...(currentTab?.spaceId === caller.spaceId ? { tabId: currentTab.id, tabTitle: currentTab.title } : {}),
         ...(actor ? { actor } : {}),
       };
-      this.deps.log(`control handed to the person in ${op.objectiveId} space ${space.id}`);
+      this.notifyControlLocked(op, space);
+      this.deps.log(`control handed to the person in ${op.objectiveId} space ${space.id} (${space.controlScope}${lockTabId ? `:${lockTabId}` : ""})`);
       this.emitState(op);
     } else if (space.control === "user" && space.attention) {
       space.attention = { ...space.attention, expiresAt: Math.max(space.attention.expiresAt ?? 0, started + limit) };
@@ -2167,14 +2266,15 @@ export class BrowserService {
 
   /** 에이전트 입력의 마지막 문 — 도구가 시작된 뒤 사람이 제어를 가져가도 남은 입력이 페이지로 가지 않는다. */
   private guardInput(op: ObjectiveBrowser, tab: Tab): void {
-    if (op.spaces.get(tab.spaceId)?.control === "user") throw new BrowserPolicyError("browser_user_in_control", USER_IN_CONTROL_MESSAGE, { spaceId: tab.spaceId });
+    if (this.isControlBlocked(op, tab.spaceId, { tabId: tab.id })) {
+      throw this.userInControlError(op.spaces.get(tab.spaceId)!);
+    }
   }
 
   /** 사람 입력의 문 — 에이전트가 지금 그 스페이스를 사용 중이고 그 탭이 에이전트의 작업 탭일 때만 막는다(로컬 가드와 동일). */
   private assertHumanMayOperate(op: ObjectiveBrowser, tab: Tab): void {
     const space = op.spaces.get(tab.spaceId);
-    const control = space?.control ?? "agent";
-    if (control === "agent" && space?.agentSession != null && [...op.currentTabs.values()].includes(tab.id)) {
+    if (!this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) && space?.agentSession != null && [...op.currentTabs.values()].includes(tab.id)) {
       throw new BrowserPolicyError("browser_agent_in_control", AGENT_IN_CONTROL_MESSAGE, { spaceId: tab.spaceId, tabId: tab.id });
     }
   }
@@ -2402,7 +2502,7 @@ export class BrowserService {
   pageDialogNotice(objectiveId: string, callerSpaceId: string, tabId: string | null, dialog: BrowserPageDialog, dispatched: boolean): string {
     const op = this.objectiveRecord(objectiveId);
     const spaceId = tabId ? op.tabs.get(tabId)?.spaceId ?? null : null;
-    const personHolds = spaceId !== null && spaceId === callerSpaceId && op.spaces.get(spaceId)?.control === "user";
+    const personHolds = spaceId !== null && spaceId === callerSpaceId && this.isControlBlocked(op, spaceId, { tabId });
     const answerHint = dialog.type === "prompt"
       ? "Answer it with the computer action accept_dialog (pass prompt_text to submit text) or dismiss_dialog and this dialog_id on this tab, then read the page again."
       : "Answer it with the computer action accept_dialog or dismiss_dialog and this dialog_id on this tab, then read the page again.";
@@ -2701,6 +2801,10 @@ export class BrowserService {
     }
     const space = op.spaces.get(tab.spaceId);
     if (space?.pointer?.tabId === tab.id) space.pointer = null;
+    if (space?.control === "user" && space.controlScope === "tab" && space.controlTabId === tab.id) {
+      if (space.handoffResult) space.handoffResult.outcome = "unknown";
+      this.releaseControl(space, false);
+    }
     this.remotePointers.delete(tab.id);
     if (this.pendingFileChooser?.tabId === tab.id) this.pendingFileChooser = null;
     this.cleanupStagedWhere((entry) => entry.tabId === tab.id);

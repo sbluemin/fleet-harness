@@ -47,105 +47,124 @@ export async function waitForBrowser(service: BrowserService, objectiveId: strin
   const deadline = started + Math.min(30000, Math.max(0, timeoutMs));
   let last: unknown = null;
   let idleSince: number | null = null;
-  do {
-    if (signal.aborted) throw new Error("browser_call_interrupted");
-    try {
-      if (hasNetwork) {
-        const entries = service.networkRequests(objectiveId, { tabId, includeDataUrls: false, limit: 400 });
-        let matchedRequest: { requestId: string; method: string; url: string; status: number | null; failed?: string } | null = null;
-        if (hasNetworkUrl) {
-          for (let i = entries.length - 1; i >= 0; i -= 1) {
-            const entry = entries[i]!;
-            if (!entry.finished) continue;
-            if ((entry.finishedAt ?? entry.at) < started - RECENT_NETWORK_WINDOW_MS) continue;
-            const urlMatched = typeof service.networkUrlMatches === "function"
-              ? service.networkUrlMatches(objectiveId, tabId, entry.requestId, condition.network_url_contains!)
-              : entry.url.includes(condition.network_url_contains!);
-            if (!urlMatched) continue;
-            if (condition.status_min !== undefined && (entry.status === null || entry.status < condition.status_min)) continue;
-            if (condition.status_max !== undefined && (entry.status === null || entry.status > condition.status_max)) continue;
-            matchedRequest = {
-              requestId: entry.requestId,
-              method: entry.method,
-              url: entry.url,
-              status: entry.status,
-              ...(entry.failed ? { failed: entry.failed } : {}),
-            };
-            break;
-          }
-        }
-        let idleOk = !hasNetworkIdle;
-        let currentIdleMs = 0;
-        const pendingCount = entries.filter((entry) => !entry.finished).length;
-        if (hasNetworkIdle) {
-          const now = Date.now();
-          if (pendingCount > 0) {
-            idleSince = null;
-          } else {
-            let latestFinish = 0;
-            for (const entry of entries) {
-              if (entry.finishedAt && entry.finishedAt > latestFinish) latestFinish = entry.finishedAt;
+  let controlError: BrowserPolicyError | null = null;
+  let wakeSleep: (() => void) | null = null;
+  const unsubscribeControl = service.onControlLocked?.(objectiveId, tabId, (error) => {
+    if (!controlError) controlError = error;
+    wakeSleep?.();
+  });
+  try {
+    do {
+      if (controlError) throw controlError;
+      if (signal.aborted) throw new Error("browser_call_interrupted");
+      try {
+        if (hasNetwork) {
+          const entries = service.networkRequests(objectiveId, { tabId, includeDataUrls: false, limit: 400 });
+          let matchedRequest: { requestId: string; method: string; url: string; status: number | null; failed?: string } | null = null;
+          if (hasNetworkUrl) {
+            for (let i = entries.length - 1; i >= 0; i -= 1) {
+              const entry = entries[i]!;
+              if (!entry.finished) continue;
+              if ((entry.finishedAt ?? entry.at) < started - RECENT_NETWORK_WINDOW_MS) continue;
+              const urlMatched = typeof service.networkUrlMatches === "function"
+                ? service.networkUrlMatches(objectiveId, tabId, entry.requestId, condition.network_url_contains!)
+                : entry.url.includes(condition.network_url_contains!);
+              if (!urlMatched) continue;
+              if (condition.status_min !== undefined && (entry.status === null || entry.status < condition.status_min)) continue;
+              if (condition.status_max !== undefined && (entry.status === null || entry.status > condition.status_max)) continue;
+              matchedRequest = {
+                requestId: entry.requestId,
+                method: entry.method,
+                url: entry.url,
+                status: entry.status,
+                ...(entry.failed ? { failed: entry.failed } : {}),
+              };
+              break;
             }
-            if (idleSince === null) idleSince = Math.max(started, latestFinish);
-            else if (latestFinish > idleSince) idleSince = latestFinish;
-            currentIdleMs = Math.max(0, now - idleSince);
-            idleOk = currentIdleMs >= condition.network_idle_ms!;
           }
-        }
-        last = {
-          pendingCount,
-          ...(hasNetworkIdle ? { idleMs: currentIdleMs } : {}),
-          ...(matchedRequest ? { request: matchedRequest } : {}),
-        };
-        if ((!hasNetworkUrl || matchedRequest !== null) && idleOk) {
-          return {
-            matched: true,
-            elapsedMs: Date.now() - started,
+          let idleOk = !hasNetworkIdle;
+          let currentIdleMs = 0;
+          const pendingCount = entries.filter((entry) => !entry.finished).length;
+          if (hasNetworkIdle) {
+            const now = Date.now();
+            if (pendingCount > 0) {
+              idleSince = null;
+            } else {
+              let latestFinish = 0;
+              for (const entry of entries) {
+                if (entry.finishedAt && entry.finishedAt > latestFinish) latestFinish = entry.finishedAt;
+              }
+              if (idleSince === null) idleSince = Math.max(started, latestFinish);
+              else if (latestFinish > idleSince) idleSince = latestFinish;
+              currentIdleMs = Math.max(0, now - idleSince);
+              idleOk = currentIdleMs >= condition.network_idle_ms!;
+            }
+          }
+          last = {
+            pendingCount,
+            ...(hasNetworkIdle ? { idleMs: currentIdleMs } : {}),
             ...(matchedRequest ? { request: matchedRequest } : {}),
-            ...(hasNetworkIdle ? { idleMs: currentIdleMs, pendingCount } : {}),
           };
+          if ((!hasNetworkUrl || matchedRequest !== null) && idleOk) {
+            return {
+              matched: true,
+              elapsedMs: Date.now() - started,
+              ...(matchedRequest ? { request: matchedRequest } : {}),
+              ...(hasNetworkIdle ? { idleMs: currentIdleMs, pendingCount } : {}),
+            };
+          }
+        } else if (hasUrl) {
+          if (hasElement) throw new BrowserPolicyError("browser_condition_invalid", "URL condition cannot be combined with an element condition.");
+          const result = await service.evaluate<string>(objectiveId, "location.href", tabId);
+          if (controlError) throw controlError;
+          last = result.value;
+          const href = typeof result.value === "string" ? result.value : "";
+          const urlOk = !result.error && typeof result.value === "string"
+            && (condition.url === undefined || href === condition.url)
+            && (condition.url_prefix === undefined || href.startsWith(condition.url_prefix))
+            && (condition.url_contains === undefined || href.includes(condition.url_contains));
+          if (urlOk) return { matched: true, elapsedMs: Date.now() - started, actual: last };
+        } else {
+          if (!condition.target) throw new BrowserPolicyError("browser_condition_invalid", "An element condition requires target.");
+          const ref = await service.targetRef(objectiveId, condition.target, tabId);
+          if (controlError) throw controlError;
+          const state = await service.elementState(objectiveId, ref, condition.attribute ? [condition.attribute] : [], tabId);
+          if (controlError) throw controlError;
+          last = state;
+          const hasOtherCheck = condition.attribute !== undefined || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined;
+          const expected = condition.state ?? (hasOtherCheck ? undefined : "visible");
+          const stateMatches = expected === undefined || ({ visible: state.visible, hidden: !state.visible, enabled: state.enabled, disabled: !state.enabled, checked: state.checked === true, unchecked: state.checked === false })[expected];
+          const attrMatches = condition.attribute === undefined || state.attributes[condition.attribute] === condition.equals;
+          const valueMatches = condition.value === undefined || state.value === condition.value;
+          const textMatches = condition.text === undefined || state.text.trim() === condition.text.trim();
+          const textContainsMatches = condition.text_contains === undefined || state.text.includes(condition.text_contains);
+          if (stateMatches && attrMatches && valueMatches && textMatches && textContainsMatches) return { matched: true, elapsedMs: Date.now() - started, actual: state };
         }
-      } else if (hasUrl) {
-        if (hasElement) throw new BrowserPolicyError("browser_condition_invalid", "URL condition cannot be combined with an element condition.");
-        const result = await service.evaluate<string>(objectiveId, "location.href", tabId);
-        last = result.value;
-        const href = typeof result.value === "string" ? result.value : "";
-        const urlOk = !result.error && typeof result.value === "string"
-          && (condition.url === undefined || href === condition.url)
-          && (condition.url_prefix === undefined || href.startsWith(condition.url_prefix))
-          && (condition.url_contains === undefined || href.includes(condition.url_contains));
-        if (urlOk) return { matched: true, elapsedMs: Date.now() - started, actual: last };
-      } else {
-        if (!condition.target) throw new BrowserPolicyError("browser_condition_invalid", "An element condition requires target.");
-        const ref = await service.targetRef(objectiveId, condition.target, tabId);
-        const state = await service.elementState(objectiveId, ref, condition.attribute ? [condition.attribute] : [], tabId);
-        last = state;
-        const hasOtherCheck = condition.attribute !== undefined || condition.value !== undefined || condition.text !== undefined || condition.text_contains !== undefined;
-        const expected = condition.state ?? (hasOtherCheck ? undefined : "visible");
-        const stateMatches = expected === undefined || ({ visible: state.visible, hidden: !state.visible, enabled: state.enabled, disabled: !state.enabled, checked: state.checked === true, unchecked: state.checked === false })[expected];
-        const attrMatches = condition.attribute === undefined || state.attributes[condition.attribute] === condition.equals;
-        const valueMatches = condition.value === undefined || state.value === condition.value;
-        const textMatches = condition.text === undefined || state.text.trim() === condition.text.trim();
-        const textContainsMatches = condition.text_contains === undefined || state.text.includes(condition.text_contains);
-        if (stateMatches && attrMatches && valueMatches && textMatches && textContainsMatches) return { matched: true, elapsedMs: Date.now() - started, actual: state };
+      } catch (error) {
+        if (controlError) throw controlError;
+        if (!(error instanceof BrowserPolicyError) || !["browser_target_missing", "browser_ref_unknown"].includes(error.code)) throw error;
+        last = { error: error.code };
+        if (condition.state === "hidden" && condition.attribute === undefined && condition.value === undefined && condition.text === undefined && condition.text_contains === undefined) return { matched: true, elapsedMs: Date.now() - started, actual: last };
       }
-    } catch (error) {
-      if (!(error instanceof BrowserPolicyError) || !["browser_target_missing", "browser_ref_unknown"].includes(error.code)) throw error;
-      last = { error: error.code };
-      if (condition.state === "hidden" && condition.attribute === undefined && condition.value === undefined && condition.text === undefined && condition.text_contains === undefined) return { matched: true, elapsedMs: Date.now() - started, actual: last };
-    }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) break;
-    const pollStep = hasNetwork ? 25 : 100;
-    await new Promise<void>((resolve) => {
-      const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); resolve(); };
-      const timer = setTimeout(done, Math.min(pollStep, remaining));
-      signal.addEventListener("abort", done, { once: true });
-      if (signal.aborted) done();
-    });
-  } while (Date.now() <= deadline);
-  if (signal.aborted) throw new Error("browser_call_interrupted");
-  return { matched: false, elapsedMs: Date.now() - started, actual: last, reason: "timeout" };
+      if (controlError) throw controlError;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const pollStep = hasNetwork ? 25 : 100;
+      await new Promise<void>((resolve) => {
+        const done = () => { clearTimeout(timer); signal.removeEventListener("abort", done); if (wakeSleep === done) wakeSleep = null; resolve(); };
+        wakeSleep = done;
+        const timer = setTimeout(done, Math.min(pollStep, remaining));
+        signal.addEventListener("abort", done, { once: true });
+        if (signal.aborted || controlError) done();
+      });
+    } while (Date.now() <= deadline);
+    if (controlError) throw controlError;
+    if (signal.aborted) throw new Error("browser_call_interrupted");
+    return { matched: false, elapsedMs: Date.now() - started, actual: last, reason: "timeout" };
+  } finally {
+    wakeSleep = null;
+    unsubscribeControl?.();
+  }
 }
 
 export async function actOnBrowser(

@@ -12,6 +12,7 @@ import type { DesktopBrowserRelay, DesktopBrowserSnapshot } from "@fleet-console
 import { BrowserHistory } from "../features/browser/host/history.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
 import { BrowserService, GLOBAL_BROWSER_OWNER_ID } from "../features/browser/host/service.js";
+import { createBrowserToolSpecs } from "../features/browser/host/tools.js";
 import { createBrowserRouter } from "../features/browser/host/routes.js";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 import { DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_TAB_LIMITS, commodoreBrowserSpaceId } from "@fleet-console/protocol/desktop";
@@ -612,6 +613,10 @@ describe("session browser host contract", () => {
               error: "browser_user_in_control",
               message: expect.stringContaining('action "wait"'),
               spaceId: scopeId,
+              scope: "space",
+              controlledBy: "user",
+              reason: "The person took manual control of this space.",
+              targetTabId: null,
               tabRelation: "unknown",
             });
           }
@@ -638,6 +643,10 @@ describe("session browser host contract", () => {
               error: "browser_user_in_control",
               message: expect.stringContaining('action "wait"'),
               spaceId: scopeId,
+              scope: "space",
+              controlledBy: "user",
+              reason: "The person took manual control of this space.",
+              targetTabId: null,
               tabRelation: "different",
             });
           } finally { duringInsertText = undefined; }
@@ -1168,5 +1177,163 @@ describe("session browser host contract", () => {
     expect(
       service.viewerSnapshot(GLOBAL_BROWSER_OWNER_ID).chrome?.spaces.find((s) => s.id === commodoreBrowserSpaceId("c-world"))?.avatar,
     ).toEqual({ base: 9, tone: "teal" });
+  });
+
+  it("scopes non-login handoff to the requested tab, keeps manual/login space locks, interrupts wait_for on take, and classifies cross-objective tabRelation", async () => {
+    const attached = new Set<string>();
+    const answered = new Set<number>();
+    const urls = new Map<string, string>();
+    const engine = new DesktopEngine({
+      publish: (snapshot: DesktopBrowserSnapshot) => queueMicrotask(() => {
+        const attaching = snapshot.views.filter((view) => !attached.has(view.id));
+        for (const view of attaching) { attached.add(view.id); urls.set(view.id, view.url); }
+        const commands = snapshot.commands.filter((command) => !answered.has(command.id));
+        const events: NonNullable<DesktopBrowserRelay["events"]>[number][] = [];
+        const results = commands.map((command) => {
+          answered.add(command.id);
+          let result: Record<string, unknown> = {};
+          if (command.method === "Runtime.evaluate") {
+            result = { result: { value: urls.get(command.viewId) ?? "https://example.com/" } };
+          } else if (command.method === "Page.navigate") {
+            const url = String(command.params?.url ?? "https://example.com/");
+            urls.set(command.viewId, url);
+            result = { frameId: "frame-1" };
+            events.push({ viewId: command.viewId, method: "Page.loadEventFired", params: {} });
+          } else if (command.method === "Page.getNavigationHistory") {
+            result = { currentIndex: 0, entries: [{ url: urls.get(command.viewId) ?? "about:blank", title: "" }] };
+          }
+          return { id: command.id, result };
+        });
+        if (attaching.length || results.length || events.length) {
+          engine.relay("local", {
+            attached: attaching.map((view) => view.id),
+            results,
+            events,
+          });
+        }
+      }),
+      log: () => {},
+    });
+    engine.subscriberOpened("local");
+    engine.setHost("local");
+    const spaceId = commodoreBrowserSpaceId("c-c1b2b5");
+    const service = new BrowserService({
+      enabled: () => true,
+      availability: () => ({ available: true, reason: null, host: "local" }),
+      desktop: engine,
+      log: () => {},
+      defaultProfile: { read: () => null, write: () => {} },
+      commodores: () => ["c-c1b2b5"],
+      spaceLabel: () => "Seed 1",
+      actorLabel: (id) => (id === "agent-a" ? "Agent A" : id === "agent-b" ? "Agent B" : ""),
+    });
+    const tools = new Map(createBrowserToolSpecs({
+      service,
+      screenshots: { save: () => "/tmp/unused.jpg" } as never,
+    }).map((spec) => [spec.id, spec]));
+    const parse = (res: { content: { text?: string }[] }) => JSON.parse(res.content[0]?.text ?? "{}") as Record<string, unknown>;
+    const callerA = { participantId: "agent-a", spaceId, ownerId: "obj-a" };
+    const callerB = { participantId: "agent-b", spaceId, ownerId: "obj-b" };
+    const exec = async (name: string, args: Record<string, unknown>, caller: typeof callerA) => (
+      await tools.get(name)!.execute(args, {
+        cwd: "/tmp",
+        sessionLabel: BROWSER_GLOBAL_ID,
+        signal: new AbortController().signal,
+        ...caller,
+      } as Parameters<ReturnType<typeof createBrowserToolSpecs>[number]["execute"]>[1])
+    ) as { content: { text?: string }[]; isError: boolean };
+    const tabA = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/a", "agent", { caller: callerA });
+    const tabB = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/b", "agent", { caller: callerB });
+    await service.selectTab(BROWSER_GLOBAL_ID, tabA.id);
+
+    // C1: non-login handoff locks only Tab A; unrelated Tab B keeps working.
+    const generalHandoff = exec("handoff", { action: "request", kind: "general", reason: "Pick deploy environment" }, callerA);
+    await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).spaces.find((s) => s.id === spaceId)).toMatchObject({
+      control: "user",
+      controlScope: "tab",
+      controlTabId: tabA.id,
+    }));
+
+    const blockedOnTabA = await exec("computer", { action: "type", text: "nope", tabId: tabA.id }, callerA);
+    expect(blockedOnTabA.isError).toBe(true);
+    expect(parse(blockedOnTabA)).toMatchObject({
+      error: "browser_user_in_control",
+      spaceId,
+      scope: "tab",
+      controlledBy: "Agent A",
+      reason: "Pick deploy environment",
+      targetTabId: tabA.id,
+      tabRelation: "same",
+    });
+
+    // Unrelated Agent B on Tab B succeeds (write + single-tab resize), while space-wide resize and show:true stay blocked.
+    const allowedOnTabB = await exec("computer", { action: "type", text: "ok", tabId: tabB.id }, callerB);
+    expect(allowedOnTabB.isError).toBe(false);
+    const allowedResizeB = await exec("resize_window", { preset: "mobile", tabId: tabB.id }, callerB);
+    expect(allowedResizeB.isError).toBe(false);
+    const blockedSpaceResize = await exec("resize_window", { preset: "mobile" }, callerB);
+    expect(blockedSpaceResize.isError).toBe(true);
+    expect(parse(blockedSpaceResize)).toMatchObject({ error: "browser_user_in_control", scope: "tab", targetTabId: tabA.id });
+    const blockedShowSelect = await exec("tabs_select", { tabId: tabB.id, show: true }, callerB);
+    expect(blockedShowSelect.isError).toBe(true);
+    expect(parse(blockedShowSelect)).toMatchObject({ error: "browser_user_in_control", scope: "tab", targetTabId: tabA.id });
+
+    // B2 negative: Agent B's wait_for on Tab B is NOT interrupted by Agent A's tab-scoped handoff on Tab A.
+    const waitB = await exec("wait_for", { condition: { url_contains: "/b" }, timeout_ms: 500, tabId: tabB.id }, callerB);
+    expect(waitB.isError).toBe(false);
+    expect(parse(waitB)).toMatchObject({ matched: true });
+
+    service.setControl(BROWSER_GLOBAL_ID, spaceId, "return", undefined, "completed");
+    await generalHandoff;
+
+    // C1 login/shared-session safety: login handoff locks the entire space (Agent B on Tab B is blocked) + B5 tabRelation="different".
+    const loginHandoff = exec("handoff", { action: "request", kind: "login", reason: "Sign in to staging account" }, callerA);
+    await vi.waitFor(() => expect(service.state(BROWSER_GLOBAL_ID).spaces.find((s) => s.id === spaceId)).toMatchObject({
+      control: "user",
+      controlScope: "space",
+      controlTabId: null,
+    }));
+    const blockedDuringLogin = await exec("computer", { action: "type", text: "blocked", tabId: tabB.id }, callerB);
+    expect(blockedDuringLogin.isError).toBe(true);
+    expect(parse(blockedDuringLogin)).toMatchObject({
+      error: "browser_user_in_control",
+      spaceId,
+      scope: "space",
+      controlledBy: "Agent A",
+      reason: "Sign in to staging account",
+      targetTabId: tabA.id,
+      tabRelation: "different",
+    });
+    service.setControl(BROWSER_GLOBAL_ID, spaceId, "return", undefined, "completed");
+    await loginHandoff;
+
+    // B2 + B5: explicit manual Take control immediately terminates in-flight wait_for (well under 12s timeout)
+    // and reports tabRelation="different" when another Objective's tab in the same commodore space is displayed.
+    const waitStarted = Date.now();
+    const longWait = exec("wait_for", { condition: { url_contains: "/never-matches" }, timeout_ms: 12_000, tabId: tabB.id }, callerB);
+    setTimeout(() => { service.setControl(BROWSER_GLOBAL_ID, spaceId, "take"); }, 40);
+    const waitRes = await longWait;
+    const waitElapsed = Date.now() - waitStarted;
+    expect(waitRes.isError).toBe(true);
+    expect(waitElapsed).toBeLessThan(1500);
+    expect(parse(waitRes)).toMatchObject({
+      error: "browser_user_in_control",
+      spaceId,
+      scope: "space",
+      controlledBy: "user",
+      targetTabId: null,
+      tabRelation: "different",
+    });
+
+    // B5: switching displayed tab to Tab B flips Agent B's tabRelation to "same"; default-space foreign tab stays "unknown".
+    await service.selectTab(BROWSER_GLOBAL_ID, tabB.id);
+    const blockedOnSameTab = await exec("computer", { action: "type", text: "blocked", tabId: tabB.id }, callerB);
+    expect(parse(blockedOnSameTab)).toMatchObject({ error: "browser_user_in_control", tabRelation: "same" });
+
+    const defaultSpaceTab = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/user", "user");
+    const defaultAgent = { participantId: "solo-a", spaceId: DESKTOP_BROWSER_DEFAULT_SPACE_ID, ownerId: "solo-a" };
+    const defaultAgentTab = await service.createTab(BROWSER_GLOBAL_ID, "https://example.com/solo", "agent", { caller: defaultAgent });
+    await service.selectTab(BROWSER_GLOBAL_ID, defaultSpaceTab.id);
+    expect(service.tabRelation(BROWSER_GLOBAL_ID, defaultAgent, defaultAgentTab.id)).toBe("unknown");
   });
 });

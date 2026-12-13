@@ -205,6 +205,10 @@ export interface DesktopBrowserChromeSpace {
   readonly viewportPreset: DesktopBrowserViewportPreset;
   /** 제어권. 없으면 `agent` 다 — 이 필드를 모르는 Console 과 섞여도 브라우저가 닫히지 않게 선택 항목이다. */
   readonly control?: DesktopBrowserControl;
+  /** C1: 제어권 잠금 범위. `"tab"`이면 `controlTabId` 탭만 잠기고 같은 스페이스의 무관한 탭은 계속 작업한다. 없으면 `"space"`(스페이스 전체). */
+  readonly controlScope?: "space" | "tab";
+  /** C1: `controlScope === "tab"`일 때 사람이 제어 중인 대상 탭 id. */
+  readonly controlTabId?: string | null;
   /** 에이전트가 사람에게 부탁한 일. 사람이 제어를 돌려주면 사라진다. */
   readonly attention?: DesktopBrowserAttention | null;
   readonly pointer?: DesktopBrowserPointer | null;

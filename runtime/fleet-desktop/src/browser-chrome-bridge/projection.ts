@@ -359,6 +359,8 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
         driving: space.driving,
         agentTabIds: [...space.agentTabIds],
         ...(space.control !== undefined ? { control: space.control } : {}),
+        ...(space.controlScope !== undefined ? { controlScope: space.controlScope } : {}),
+        ...(space.controlTabId !== undefined ? { controlTabId: space.controlTabId } : {}),
         ...(space.attention !== undefined
           ? {
               attention: space.attention
