@@ -1364,6 +1364,7 @@ export function CommandBoardStage() {
               <button
                 type="button"
                 className={`command-board-filter-trigger${activeFilterCount > 0 || filterOpen ? " is-active" : ""}`}
+                title={t("commandBoard.filter.button")}
                 aria-expanded={filterOpen}
                 aria-haspopup="dialog"
                 onClick={() => {
@@ -2706,7 +2707,8 @@ function MoveStatusMenu({
     const items = menuRef.current ? [...menuRef.current.querySelectorAll<HTMLButtonElement>("[role=menuitem]")] : [];
     if (items.length === 0) return;
     event.preventDefault();
-    const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+    const activeEl = menuRef.current?.ownerDocument.activeElement ?? document.activeElement;
+    const cur = items.indexOf(activeEl as HTMLButtonElement);
     const next = event.key === "ArrowDown"
       ? (cur + 1 + items.length) % items.length
       : (cur - 1 + items.length) % items.length;
