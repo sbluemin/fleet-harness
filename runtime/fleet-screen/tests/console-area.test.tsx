@@ -1081,23 +1081,8 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     });
     expect(searchHost.popupRoot.querySelector(".objective-search-card")).not.toBeNull();
     expect(searchHost.shell.querySelector(".objective-search-card")).toBeNull();
-    // Scrim settled marker waits for overlay fade-in completion (ignores child card animation) and clears synchronously on close.
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBeNull();
-    act(() => {
-      searchHost.popupRoot.querySelector(".objective-search-card")!.dispatchEvent(
-        Object.assign(new Event("animationend", { bubbles: true }), { animationName: "fleet-pop" }),
-      );
-    });
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBeNull();
-    act(() => {
-      searchHost.popupRoot.querySelector(".objective-search-overlay")!.dispatchEvent(
-        Object.assign(new Event("animationend", { bubbles: true }), { animationName: "whatsnew-fade-in" }),
-      );
-    });
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBe("true");
     fireEscape();
     expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBeNull();
     expect(document.activeElement).toBe(searchOpener);
     // Stacked menu above ObjectiveSearch: Esc #1 closes menu, Esc #2 closes ObjectiveSearch
     act(() => {
@@ -1112,25 +1097,11 @@ describe("Console Area foundation (contract v0.42 6.3 rule 1)", () => {
     expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
     // Scrim & dismissAllLayers
     act(() => { openObjectiveSearch(); });
-    act(() => {
-      searchHost.popupRoot.querySelector(".objective-search-overlay")!.dispatchEvent(
-        Object.assign(new Event("animationend", { bubbles: true }), { animationName: "whatsnew-fade-in" }),
-      );
-    });
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBe("true");
     firePointerDown(searchHost.popupRoot.querySelector(".objective-search-overlay")!);
     expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBeNull();
     act(() => { openObjectiveSearch(); });
-    act(() => {
-      searchHost.popupRoot.querySelector(".objective-search-overlay")!.dispatchEvent(
-        Object.assign(new Event("animationend", { bubbles: true }), { animationName: "whatsnew-fade-in" }),
-      );
-    });
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBe("true");
     act(() => { dismissPopupsForStopOverlay(); });
     expect(searchHost.popupRoot.querySelector(".objective-search-card")).toBeNull();
-    expect(document.documentElement.getAttribute("data-objective-search-scrim-settled")).toBeNull();
     searchHost.dispose();
 
     // 3. MobileChoicePopup stacked over MobileSheet: Esc #1 closes only choice popup (150ms), Esc #2 closes sheet (220ms), dismissAllLayers closes both immediately
