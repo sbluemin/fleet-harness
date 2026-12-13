@@ -23,6 +23,7 @@ import { commodoreAvatarKey, objectiveRecordAvatarKey, type MongleActivity, type
 import { CONVERSATION_ROW_PHRASE } from "./side-bar-row-style.js";
 import { ComputerUseStopButton, useObjectiveComputerOperators, useObjectivesToolUse, type ComputerUseOperator, type ObjectiveUseTool } from "../../../computer-use/client/computer-screen-share.js";
 import { CaptionBrowserUseGlyph, CaptionComputerUseGlyph } from "../components/caption-actions.js";
+import { SidebarToolUseTitle } from "./tool-use-title.js";
 
 /**
  * 묶음 줄 — 플러그인이 `row` 로 선언한 묶음(목표)이 사령관의 지휘관 목록에 서는 한 줄.
@@ -401,19 +402,20 @@ export function SideBarClusterRow({ item, onFocus, onRenameBegin, selected, onCo
       rename.begin();
     }
     : undefined;
-  const titleText = <span className="side-bar-cluster-row-title" onMouseDown={(event) => { if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault(); }} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
+  const handleTitleMouseDown = (event: MouseEvent<HTMLSpanElement>) => {
+    if (event.button === 0 && pointerTypeRef.current !== "touch") event.preventDefault();
+  };
   const titleNode = compact ? (
     <span className="side-bar-cluster-row-title-slot">
-      <span className="side-bar-cluster-row-title-box">
-        {titleText}
-        {toolUse ? (
-          <span className="side-bar-cluster-row-title-crest" aria-hidden="true">
-            <span>{layout.cluster.title}</span>
-          </span>
-        ) : null}
-      </span>
+      <SidebarToolUseTitle
+        text={layout.cluster.title}
+        toolUsing={toolUse !== null}
+        titleClassName="side-bar-cluster-row-title"
+        onMouseDown={handleTitleMouseDown}
+        onDoubleClick={renameOnTitleDoubleClick}
+      />
     </span>
-  ) : titleText;
+  ) : <span className="side-bar-cluster-row-title" onMouseDown={handleTitleMouseDown} onDoubleClick={renameOnTitleDoubleClick}>{layout.cluster.title}</span>;
   const hasProgressButton = !!popups && !!progress;
   const compactProgress = compact && progress ? (
     hasProgressButton ? (
@@ -622,7 +624,7 @@ const ROW_TOOL_USE_LEAVE_MS = 160;
  * 도구 사용 문구 — 상태 줄 자리에 글리프와 문구로 서고, 문구 위로 명도 물결이 지나간다. 끝나면 페이드하고 걷힌다.
  * 물결은 밝은 사본을 비추는 창이 transform 으로만 지나가고 사본은 반대로 움직여 제자리에 선다(conversation.css).
  */
-export function RowToolUse({ tool, label }: { readonly tool: ObjectiveUseTool | null; readonly label: string | null }) {
+function RowToolUse({ tool, label }: { readonly tool: ObjectiveUseTool | null; readonly label: string | null }) {
   const live = tool !== null && label !== null ? { tool, label } : null;
   const [shown, setShown] = useState(live);
   useEffect(() => {

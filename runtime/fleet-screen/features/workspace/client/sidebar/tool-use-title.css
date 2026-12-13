@@ -1,0 +1,94 @@
+/* 좌측 사이드바 사령관·지휘관 컴팩트 행이 공유하는 브라우저·컴퓨터 제어 제목 표시.
+   제어 중에는 제목을 보라색 dim→vivid 톤으로 바꾸고 GPU 합성 물결 마루를 흘린다.
+   마스크 창과 안쪽 사본이 반대 방향으로 transform 해 긴 제목 말줄임과 부드러운 색상 전환을 유지한다. */
+.side-bar-tool-title-box {
+  position: relative;
+  display: block;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.side-bar-tool-title-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--duration-slow) var(--ease-soft);
+}
+
+.side-bar-tool-title-crest {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  color: var(--agent-control-badge-title-crest-dim);
+  -webkit-mask-image: linear-gradient(90deg, transparent 28%, #000 45% 55%, transparent 72%);
+  mask-image: linear-gradient(90deg, transparent 28%, #000 45% 55%, transparent 72%);
+  pointer-events: none;
+  transform: translateX(-76%);
+  transition: color var(--duration-slow) var(--ease-soft);
+  animation: side-bar-title-tool-crest 3.2s ease-in-out infinite;
+  animation-name: var(--state-motion, side-bar-title-tool-crest);
+}
+
+.side-bar-tool-title-crest > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(76%);
+  animation: side-bar-title-tool-crest-text 3.2s ease-in-out infinite;
+  animation-name: var(--state-motion, side-bar-title-tool-crest-text);
+}
+
+@keyframes side-bar-title-tool-crest {
+  0% { transform: translateX(-76%); }
+  62%, 100% { transform: translateX(76%); }
+}
+
+@keyframes side-bar-title-tool-crest-text {
+  0% { transform: translateX(76%); }
+  62%, 100% { transform: translateX(-76%); }
+}
+
+.side-bar-tool-title-box.is-tool-using > .side-bar-tool-title-text,
+.side-bar-theater-header.is-tool-using .side-bar-tool-title-box > .side-bar-tool-title-text,
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.is-tool-using .side-bar-tool-title-box > .side-bar-tool-title-text {
+  color: var(--agent-control-badge-title-dim);
+}
+
+.side-bar-theater-header.is-tool-using:is(:hover, :has(:focus-visible)) .side-bar-tool-title-box > .side-bar-tool-title-text,
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.is-tool-using:is(:hover, :has(:focus-visible)) .side-bar-tool-title-box > .side-bar-tool-title-text {
+  color: var(--agent-control-badge-title-vivid);
+  transition-duration: var(--duration-base);
+}
+
+.side-bar-theater-header.is-tool-using:is(:hover, :has(:focus-visible)) .side-bar-tool-title-crest,
+.side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective.is-tool-using:is(:hover, :has(:focus-visible)) .side-bar-tool-title-crest {
+  color: var(--agent-control-badge-title-crest-vivid);
+  transition-duration: var(--duration-base);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .side-bar-tool-title-text,
+  .side-bar-tool-title-crest {
+    transition: none;
+  }
+  .side-bar-tool-title-crest,
+  .side-bar-tool-title-crest > span {
+    display: none;
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .side-bar-tool-title-crest {
+    display: none;
+  }
+}
