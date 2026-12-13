@@ -1550,9 +1550,13 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         if (!isLiveView()) { activeRecordings.delete(command.id); reply({ error: "record_target_closed" }); return; }
         scaledCommand = { ...command, region: scaleRecordRegion(command.region, scale) };
       }
+      // 녹화가 수락된 동안에만 주차된 탭의 렌더링을 유지한다.
+      let release: (() => void) | undefined;
       const capture = async (): Promise<Buffer> => {
-        if (session !== token) throw new Error("record_disconnected");
         if (!isLiveView()) throw new Error("record_target_closed");
+        release ??= hold(entry, true);
+        if (entry.repaint) await entry.repaint.ready;
+        if (!isLiveView() || !activeRecordings.has(command.id)) throw new Error("record_cancelled");
         if (entry.heldPrompt !== null) throw new Error("record_capture_blocked");
         const shot = await withTimeout(
           entry.view.webContents.debugger.sendCommand("Page.captureScreenshot", {
@@ -1569,7 +1573,7 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
         return Buffer.from(shot.data, "base64");
       };
       if (!activeRecordings.has(command.id)) { reply({ error: "record_cancelled" }); return; }
-      const result = await rec.run(scaledCommand, capture);
+      const result = await rec.run(scaledCommand, capture, () => release?.());
       if (session !== token || !activeRecordings.has(command.id)) {
         activeRecordings.delete(command.id);
         void rec.run({ action: "cancel", id: command.id }).catch(() => undefined);
