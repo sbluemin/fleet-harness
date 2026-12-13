@@ -81,7 +81,7 @@ internal sealed unsafe class PlatformPipe
     }
 }
 
-/// <summary>One-shot `--platform` commands: independent of the input helper's hello, self-check and request queue.</summary>
+/// <summary>`--platform` commands: independent of the input helper's hello, self-check and request queue.</summary>
 internal static class PlatformCommands
 {
     public static int Run()
@@ -103,6 +103,27 @@ internal static class PlatformCommands
             case "readPermissions":
                 result = HelperPermissions.Json();
                 break;
+            case "recordWindow":
+            {
+                if (frame == null || Identity(parameters) is not { } target) return Fail("invalid_params");
+                var catalog = new WindowCatalog();
+                // Each frame requires the identical request. Never follow a new address on this pipe.
+                try
+                {
+                    do
+                    {
+                        if (!WindowCapture.Supported || WindowState(catalog, target, includingHidden: false).Window is not { Visible: true } window)
+                            return Fail("record_capture_failed");
+                        var image = WindowCapture.Capture(window, null, CancellationToken.None);
+                        var current = WindowState(catalog, target, includingHidden: false).Window;
+                        if (current is not { Visible: true } || current.Key != window.Key || current.Frame != window.Frame || clock.ElapsedMilliseconds >= 15_000)
+                            return Fail("record_capture_failed");
+                        if (!PlatformPipe.Emit(new Obj(("version", PlatformPipe.Version), ("ok", true), ("result", image.ToJson())))) return 1;
+                    } while (pipe.ReadFrame(frame.Length, clock, 15_000) is { } next && next.SequenceEqual(frame));
+                    return 0;
+                }
+                catch { return Fail("record_capture_failed"); }
+            }
             case "verifyWindowIdentity" or "windowState" or "captureStill":
             {
                 if (Identity(parameters) is not { } target) return Fail("invalid_params");

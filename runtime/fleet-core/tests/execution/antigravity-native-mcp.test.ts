@@ -1,4 +1,11 @@
+import fs from "node:fs";
 import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { DesktopRecordCommand, DesktopRecordReply } from "@fleet-console/protocol/desktop";
+import { createBrowserMcpHost } from "../../features/browser/host/mcp.js";
+import { createRecordMcpHost } from "../../features/record/host/mcp.js";
+import { readSharedEvidence } from "../../features/objectives/host/evidence.js";
 
 import type { RuntimeMcpEndpoint } from "@fleet-console/agent-runtime/canonical";
 import { afterEach, expect, it, vi } from "vitest";
@@ -97,4 +104,75 @@ it("hands Fleet tools to agy as their own MCP servers, with original names, sche
   await built.dispose();
   expect(signals[0]!.aborted).toBe(true);
   expect((await rpc(browser, "tools/list")).status).not.toBe(200);
+});
+
+it("keeps recordings and cancellation with the calling turn and returns sealable evidence only to objective participants", async () => {
+  const transport = await startTransport();
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "fleet-record-")));
+  cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
+  const shared = path.join(root, "shared");
+  fs.mkdirSync(shared);
+  const ids = ["commander", "member"];
+  const browser = createBrowserMcpHost({
+    service: { availability: () => ({ available: true }), interrupt() {}, endAgentSession() {}, forgetParticipant() {}, dispose() {} } as never,
+    screenshots: { cleanup() {} } as never,
+    objectiveRecords: () => ids.map((id) => ({ id, commodoreId: "team" })) as never,
+    useContext: (participantId) => ({ participantId, contextId: "commander" }),
+  });
+  cleanups.push(() => browser.dispose());
+  // Two 2x2 lossless frames, red and blue. No real browser, Desktop or encoder is involved.
+  const webpBase64 = "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAQAAAQAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAEAAAEAAMgAAAJWUDhMDwAAAC8BQAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAEAAAEAAMgAAAJWUDhMDwAAAC8BQAAABxDR//4HIqL/AQA=";
+  const calls: { participantId: string; ownerId: string; action: DesktopRecordCommand["action"] }[] = [];
+  let available = false;
+  const host = createRecordMcpHost({
+    transport, dataDir: root, available: () => available, isParticipant: (id) => ids.includes(id),
+    evidenceDirectory: (id) => id === "member" ? shared : null,
+    computerUse: { record: async () => { throw new Error("unexpected computer access"); } },
+    browser: { async record({ participantId, ownerId }, { command }): Promise<DesktopRecordReply> {
+      calls.push({ participantId, ownerId, action: command.action });
+      return command.action === "stop" ? { status: "stopped", webpBase64, width: 2, height: 2, frames: 2, durationMs: 400 }
+        : { status: command.action === "start" ? "started" : "cancelled" };
+    } },
+  });
+  cleanups.push(() => host.dispose());
+  const turns = new Map(ids.map((id) => [id, new AbortController()]));
+  const connection = host.connect(browser.connect(), undefined, (id) => turns.get(id)?.signal);
+  const issue = (id: string) => connection.issueSessionToken({ label: `chat:${id}`, cwd: root, inputSchema: "antigravity", abortOnCallDisconnect: true });
+  const resident = browser.connectPlugin({ pluginId: "commodore", scopeId: "commodore:team", enabled: () => true });
+  const session = new AbortController();
+  const turn = new AbortController();
+  const bind = () => host.bindCommodore(resident, undefined, session.signal, () => turn.signal);
+  expect(bind()).toBeNull();
+  expect(issue("member")).toEqual([]);
+  available = true;
+  expect(issue("unknown")).toEqual([]);
+  const endpoint = (await connection.getEndpoint()).servers[0]!;
+  const open = (id: string) => ({ ...endpoint, transport: "http" as const, headers: { Authorization: `Bearer ${issue(id)[0]!.token}` } });
+  const member = open("member"), commander = open("commander");
+  const built = await buildAntigravityRuntimeInputs({ embeddedToolGroups: [bind()!] }, { agy: { bin: "unused" }, transport, label: "resident", cwd: root });
+  cleanups.push(() => built.dispose());
+  const commodore = built.mcp[0]!;
+  const call = async (server: RuntimeMcpEndpoint, name: string) => {
+    const result = (await rpc(server, "tools/call", { name, arguments: name === "start" ? { target: "browser" } : {} })).body.result!;
+    return JSON.parse((result.content as { text: string }[])[0]!.text);
+  };
+  expect(await call(member, "start")).toMatchObject({ status: "started" });
+  expect(calls[0]).toEqual({ participantId: "member", ownerId: "commander", action: "start" });
+  expect(await call(commander, "stop")).toMatchObject({ error: "record_not_started" });
+  const clip = await call(member, "stop");
+  expect(clip.path).toBe(path.join(shared, clip.evidencePath));
+  await expect(readSharedEvidence(clip.path, shared)).resolves.toMatchObject({ mediaType: "image/webp", data: Buffer.from(webpBase64, "base64") });
+  await call(commander, "start");
+  turns.get("commander")!.abort();
+  expect(calls.at(-1)).toMatchObject({ participantId: "commander", action: "cancel" });
+  connection.releaseSessionToken("chat:member");
+  expect((await rpc(member, "tools/list")).status).not.toBe(200);
+  expect(fs.existsSync(clip.path)).toBe(true);
+  await call(commodore, "start");
+  const temp = await call(commodore, "stop");
+  expect(calls.at(-1)).toMatchObject({ ownerId: "commodore:team", action: "stop" });
+  turn.abort();
+  expect(fs.existsSync(temp.path)).toBe(true);
+  session.abort();
+  expect(fs.existsSync(temp.path)).toBe(false);
 });

@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { Readable, Writable } from "node:stream";
-import type { DesktopComputerUseCommand, DesktopComputerUseEvent, DesktopComputerUseHello, DesktopComputerUseMode, DesktopComputerUsePlatform, DesktopComputerUseRelayBody } from "@fleet-console/protocol/desktop";
+import type { DesktopComputerRecordTarget, DesktopComputerUseCommand, DesktopComputerUseEvent, DesktopComputerUseHello, DesktopComputerUseMode, DesktopComputerUsePlatform, DesktopComputerUseRelayBody, DesktopRecordCommand, DesktopRecordReply } from "@fleet-console/protocol/desktop";
 import type { ComputerUseHelperHost } from "../runtime/fleet-helper.js";
 import type { ComputerUseHostState, HelperProcess } from "../runtime/platform.js";
 
@@ -18,6 +18,7 @@ export interface ComputerUseRelayHub extends ComputerUseHelperHost {
   attach(channel: string, sink: ComputerUseRelaySink): () => void;
   /** Desktop의 relay POST. 살아 있는 채널이 아니면 false(409). */
   receive(body: DesktopComputerUseRelayBody): boolean;
+  record(command: DesktopRecordCommand, target?: DesktopComputerRecordTarget, signal?: AbortSignal): Promise<DesktopRecordReply>;
   /** 연결이 바뀔 때(hello 도착, 끊김, 채널 교체). */
   onChange(listener: () => void): () => void;
   dispose(): void;
@@ -27,6 +28,7 @@ interface Channel {
   readonly id: string;
   readonly sink: ComputerUseRelaySink;
   readonly processes: Map<string, RelayedProcess>;
+  readonly requests: Map<string, (result: DesktopRecordReply | Error) => void>;
   hello: DesktopComputerUseHello | null;
 }
 
@@ -127,6 +129,7 @@ export function createComputerUseRelayHub(options: ComputerUseRelayHubOptions): 
   const drop = (target: Channel) => {
     for (const process of target.processes.values()) process.finish(null);
     target.processes.clear();
+    for (const finish of target.requests.values()) finish(new Error("record_disconnected"));
   };
 
   const host = (): ComputerUseHostState => {
@@ -148,6 +151,27 @@ export function createComputerUseRelayHub(options: ComputerUseRelayHubOptions): 
   return {
     host,
     hello: () => channel?.hello ?? null,
+    async record(command, target, signal) {
+      const current = channel;
+      if (!options.managed || !current?.hello?.recording) throw new Error("record_desktop_unavailable");
+      if (signal?.aborted) throw new Error("record_cancelled");
+      const request = `r${(++sequence).toString(36)}`;
+      return new Promise<DesktopRecordReply>((resolve, reject) => {
+        const finish = (result: DesktopRecordReply | Error) => {
+          current.requests.delete(request);
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", cancel);
+          if (result instanceof Error) reject(result);
+          else resolve(result);
+        };
+        const cancel = () => finish(new Error("record_cancelled"));
+        const timer = setTimeout(() => finish(new Error("record_timeout")), 20_000);
+        timer.unref();
+        signal?.addEventListener("abort", cancel, { once: true });
+        current.requests.set(request, finish);
+        if (!send(current, { op: "record", request, command, target })) finish(new Error("record_disconnected"));
+      });
+    },
     spawn(mode: DesktopComputerUseMode): HelperProcess {
       const target = channel;
       const id = `p${(++sequence).toString(36)}`;
@@ -163,7 +187,7 @@ export function createComputerUseRelayHub(options: ComputerUseRelayHubOptions): 
     attach(id, sink) {
       if (disposed) { sink.close(); return () => undefined; }
       const previous = channel;
-      const next: Channel = { id, sink, processes: new Map(), hello: null };
+      const next: Channel = { id, sink, processes: new Map(), requests: new Map(), hello: null };
       channel = next;
       if (previous) {
         drop(previous);
@@ -207,6 +231,10 @@ export function createComputerUseRelayHub(options: ComputerUseRelayHubOptions): 
   };
 
   function dispatch(target: Channel, event: DesktopComputerUseEvent): void {
+    if (event.op === "record") {
+      target.requests.get(event.request)?.("reply" in event ? event.reply : new Error(event.error));
+      return;
+    }
     const process = target.processes.get(event.process);
     if (!process) return;
     switch (event.op) {

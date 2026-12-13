@@ -294,6 +294,7 @@ describe("Codex logical-turn account pinning on long-lived sessions", () => {
       // The resident host requires a browser port even when no browser tools are used.
       browserMcp: {
         connectPlugin: () => ({
+          recordCaller: () => null,
           embeddedServer: createEmbeddedMcpServer({ name: "test-browser", tools: [] }),
           tools: [], toolNames: [], endTurn() {}, async dispose() {},
         }),

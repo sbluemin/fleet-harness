@@ -206,7 +206,12 @@ export function createObjectivesFeature(deps: ObjectivesFeatureDeps) {
       board,
       dispose,
       listAll: store.all,
-      isCommanderSession: (sessionId: string) => store.findMember(sessionId) === null && store.find(sessionId) !== null,
+      isCommanderSession: isCommander,
+      isParticipantSession: (sessionId: string) => store.findMember(sessionId) !== null || store.find(sessionId) !== null,
+      evidenceDirectory(sessionId: string): string | null {
+        const objective = store.findMember(sessionId)?.objective ?? store.find(sessionId);
+        return objective && !objective.removed && !objective.archived ? store.sharedDir(objective.commodoreId, objective.id) : null;
+      },
       forgetOwner: store.forgetOwner,
     };
   } catch (error) {

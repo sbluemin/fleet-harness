@@ -1,0 +1,41 @@
+import { RESULT_LIMITS } from "../features/objectives/shared/results.js";
+
+// Target identities belong to the Browser and Computer Use channels, never to the codec.
+export const DESKTOP_RECORD_MAX_MS = 10_000;
+export const DESKTOP_RECORD_MAX_EDGE = 1280;
+export const DESKTOP_RECORD_MAX_BYTES = RESULT_LIMITS.imageBytes;
+export interface DesktopRecordRegion {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+export type DesktopRecordCommand =
+  | { readonly action: "start"; readonly id: string; readonly region?: DesktopRecordRegion }
+  | { readonly action: "stop" | "cancel"; readonly id: string };
+export type DesktopRecordReply =
+  | { readonly status: "started" | "cancelled" }
+  | { readonly status: "stopped"; readonly webpBase64: string; readonly width: number; readonly height: number; readonly frames: number; readonly durationMs: number };
+
+function integer(value: unknown, min: number, max: number): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+}
+
+export function isDesktopRecordCommand(input: unknown): input is DesktopRecordCommand {
+  if (!input || typeof input !== "object") return false;
+  const { id, action, region } = input as { id?: unknown; action?: unknown; region?: DesktopRecordRegion };
+  if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/u.test(id)) return false;
+  if (action !== "start") return (action === "stop" || action === "cancel") && region === undefined;
+  return region === undefined || (!!region && integer(region.x, 0, 65535) && integer(region.y, 0, 65535)
+    && integer(region.width, 1, 65535) && integer(region.height, 1, 65535));
+}
+
+export function isDesktopRecordReply(input: unknown): input is DesktopRecordReply {
+  if (!input || typeof input !== "object") return false;
+  const reply = input as Partial<DesktopRecordReply>;
+  if (reply.status !== "stopped") return reply.status === "started" || reply.status === "cancelled";
+  return integer(reply.width, 1, DESKTOP_RECORD_MAX_EDGE) && integer(reply.height, 1, DESKTOP_RECORD_MAX_EDGE)
+    && integer(reply.frames, 1, DESKTOP_RECORD_MAX_MS) && integer(reply.durationMs, 1, DESKTOP_RECORD_MAX_MS)
+    && typeof reply.webpBase64 === "string" && reply.webpBase64.length >= 16
+    && reply.webpBase64.length <= Math.ceil(DESKTOP_RECORD_MAX_BYTES / 3) * 4;
+}

@@ -14,7 +14,7 @@ import { acceptBrowserPasswordResult, browserPasswordDispatchError, BrowserPassw
 import { macEditCommand, modifierBits, parseKeyChord, type Modifiers } from "./keys.js";
 import { applyRemoteInputBatch, applySelectChoice, createRemoteSelectRegistry, probeSelectPresence, probeSelectTarget, RemoteInputError, type RemoteBatchResult, type RemoteInputCommand, type RemotePointerState } from "./remote-input.js";
 import { DESKTOP_BROWSER_POPUP_EVENT, type BrowserPageDialog, type DesktopEngine } from "./desktop-engine.js";
-import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, sanitizeDesktopBrowserSpaceAvatar, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserSpaceAvatar, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionAction, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_ANSWER_PERMISSION, DESKTOP_BROWSER_CHROME_PROFILES, DESKTOP_BROWSER_CLEANUP_FILES, DESKTOP_BROWSER_CLEAR_PROFILE, DESKTOP_BROWSER_DEFAULT_PROFILE, DESKTOP_BROWSER_DEFAULT_SPACE_ID, DESKTOP_BROWSER_IMPORT_COOKIES, DESKTOP_BROWSER_PASSWORD_ACTION, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_SELECT_POPUP, DESKTOP_BROWSER_STAGE_FILES, DESKTOP_BROWSER_TAB_LIMITS, browserSpaceKindOf, browserSpaceTabLimit, commodoreBrowserSpaceId, commodoreOfBrowserSpace, isDesktopRecordCommand, isDesktopRecordReply, isRemoteBrowserFileChooserAction, isRemoteBrowserInputBatch, isRemoteBrowserPasswordAction, isRemoteBrowserPermissionAction, isRemoteBrowserSelectPopupAction, sanitizeDesktopBrowserSpaceAvatar, type BrowserExecutionHost, type DesktopBrowserActiveAction, type DesktopBrowserAttention, type DesktopBrowserChrome, type DesktopBrowserChromeSpace, type DesktopBrowserControl, type DesktopBrowserPointer, type DesktopBrowserRecordParams, type DesktopBrowserSpaceAvatar, type DesktopBrowserTabViewport, type DesktopBrowserViewerSnapshot, type DesktopRecordCommand, type DesktopRecordReply, type RemoteBrowserFileChooserPrompt, type RemoteBrowserInputBatch, type RemoteBrowserPasswordAction, type RemoteBrowserPasswordPrompt, type RemoteBrowserPermissionAction, type RemoteBrowserPermissionPrompt, type RemoteBrowserSelectPopup, type RemoteBrowserSelectPopupAction } from "@fleet-console/protocol/desktop";
 import type { BrowserChatPreview } from "@fleet-console/protocol/features/browser/shared/chat-preview";
 import { BROWSER_GLOBAL_ID } from "@fleet-console/protocol/features/browser/shared/browser-id";
 
@@ -87,6 +87,22 @@ export type BrowserSpaceState = DesktopBrowserChromeSpace;
  * 이 묶음으로 가린다: 사령관 세션은 그 스페이스 id, Objective 세션은 루트 Objective id, 그 밖의 세션은 자기 별칭이다.
  */
 export interface BrowserCaller { readonly participantId: string; readonly spaceId: string; readonly ownerId: string }
+
+export interface BrowserRecordRequest {
+  readonly command: DesktopRecordCommand;
+  readonly tabId?: string | null;
+}
+export type BrowserRecordResult = DesktopRecordReply & { readonly tabId?: string };
+
+interface ActiveBrowserRecording {
+  readonly id: string;
+  readonly tabId: string;
+  readonly spaceId: string;
+  readonly ownerId: string;
+  readonly participantId: string;
+  starting: boolean;
+  stopping: boolean;
+}
 
 export interface BrowserObjectiveState {
   readonly owner?: { readonly kind: "objectiveRecord"; readonly objectiveId: string };
@@ -767,6 +783,7 @@ export class BrowserService {
   private pendingFileChooser: { readonly id: string; readonly tabId: string; readonly backendNodeId: number } | null = null;
   private fileChooserSerial = 0;
   private readonly stagedFiles = new Map<string, { readonly stagingId: string; readonly objectiveId: string; readonly tabId: string; readonly spaceId: string; readonly backendNodeId: number; readonly timer: ReturnType<typeof setTimeout> }>();
+  private readonly recordings = new Map<string, ActiveBrowserRecording>();
   /** 원격 입력을 페이지에 넣는 훅. 비어 있으면 기본 CDP 입력 중계를 쓴다. */
   private remoteInputRelay: RemoteInputRelay | null = null;
   private engine: BrowserServiceStatus["engine"] = "idle";
@@ -804,6 +821,152 @@ export class BrowserService {
   }
 
   available(): boolean { return this.availability().available; }
+
+  /** 관리 Desktop 브라우저가 연결되어 있고 `Fleet.browserRecord` 능력을 지원하는가. */
+  canRecord(): boolean {
+    return this.availability().available && Boolean(this.deps.desktop.supportsRecord);
+  }
+
+  /**
+   * 허용된 Fleet Browser 탭의 녹화를 시작·종료·취소한다.
+   * - `start`: 호출자 스페이스/소유권(`writable`) 범위 탭과 에이전트 제어권(`control !== "user"`)을 검증해 해당 `viewId` 로 연다.
+   * - `stop`/`cancel`: 시작한 `participantId` 만 회수·취소한다. 권한·탭 상실 시 장부에서 즉시 제거하고 Desktop 에 취소한다.
+   */
+  async record(caller: BrowserCaller, req: BrowserRecordRequest, signal?: AbortSignal): Promise<BrowserRecordResult> {
+    if (!req || !isDesktopRecordCommand(req.command)) {
+      throw new BrowserPolicyError("record_invalid_arguments", "Invalid recording command.");
+    }
+    const { command } = req;
+    const { id } = command;
+
+    if (command.action === "cancel") {
+      const entry = this.recordings.get(id);
+      if (entry && entry.participantId !== caller.participantId) {
+        throw new BrowserPolicyError("browser_space_foreign", "You can only cancel your own recording.");
+      }
+      if (entry) this.recordings.delete(id);
+      if (this.canRecord()) await this.sendRecordCommand({ command }).catch(() => undefined);
+      return { status: "cancelled", ...(entry ? { tabId: entry.tabId } : {}) };
+    }
+
+    this.assertCanRecord();
+    if (command.action === "stop") {
+      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
+      const entry = this.recordings.get(id);
+      if (!entry) throw new BrowserPolicyError("record_not_found", "Recording is not active.");
+      if (entry.participantId !== caller.participantId) {
+        throw new BrowserPolicyError("browser_space_foreign", "You can only stop your own recording.");
+      }
+      if (entry.starting || entry.stopping) throw new BrowserPolicyError("record_busy", "Recording is not ready to stop.");
+      const op = this.objectiveRecord(BROWSER_GLOBAL_ID);
+      const tab = op.tabs.get(entry.tabId);
+      if (!tab || !this.writable(tab, caller)) {
+        this.cancelRecordings((item) => item === entry);
+        throw new BrowserPolicyError(tab ? "browser_space_foreign" : "browser_tab_not_found", tab ? "You no longer have access to the recorded tab." : "The recorded tab was closed.");
+      }
+      entry.stopping = true;
+      try {
+        return await this.agentCall(BROWSER_GLOBAL_ID, signal, async (callSignal) => {
+          const reply = await this.sendRecordCommand({ command });
+          if (this.recordings.get(id) !== entry || callSignal.aborted || op.spaces.get(entry.spaceId)?.control === "user") {
+            this.recordings.delete(id);
+            throw new BrowserPolicyError(op.spaces.get(entry.spaceId)?.control === "user" ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
+          }
+          if (!isDesktopRecordReply(reply) || reply.status !== "stopped") {
+            throw new BrowserPolicyError("record_invalid_reply", "Desktop returned an invalid recording reply.");
+          }
+          this.recordings.delete(id);
+          return { ...reply, tabId: entry.tabId };
+        }, caller);
+      } catch (error) {
+        if (this.recordings.get(id) === entry) this.recordings.delete(id);
+        throw this.mapRecordError(error);
+      }
+    }
+
+    if (command.action !== "start") throw new BrowserPolicyError("record_invalid_arguments", "Invalid recording command.");
+    if (this.recordings.has(id)) throw new BrowserPolicyError("record_busy", "Recording already exists.");
+    const startCommand = command;
+    return this.agentCall(BROWSER_GLOBAL_ID, signal, async (callSignal) => {
+      this.assertAgentControl(BROWSER_GLOBAL_ID, caller.spaceId);
+      const tabId = this.agentTab(BROWSER_GLOBAL_ID, caller, req.tabId, "write");
+      const op = this.objectiveRecord(BROWSER_GLOBAL_ID);
+      const tab = op.tabs.get(tabId);
+      if (!tab) throw new BrowserPolicyError("browser_tab_not_found", `Tab ${tabId} is not open. Check tabs_context.`, { tabId });
+      this.assertAgentControl(BROWSER_GLOBAL_ID, tab.spaceId);
+      const openDialog = this.tabDialog(BROWSER_GLOBAL_ID, tabId);
+      if (openDialog) {
+        throw new BrowserPolicyError("browser_dialog_open", this.pageDialogNotice(BROWSER_GLOBAL_ID, caller.spaceId, tabId, openDialog, false), { tabId, dialogId: openDialog.id });
+      }
+      const entry: ActiveBrowserRecording = {
+        id,
+        tabId: tab.id,
+        spaceId: tab.spaceId,
+        ownerId: caller.ownerId,
+        participantId: caller.participantId,
+        starting: true,
+        stopping: false,
+      };
+      this.recordings.set(id, entry);
+      try {
+        const reply = await this.sendRecordCommand({ viewId: tab.targetId, command: startCommand });
+        if (this.recordings.get(id) !== entry || callSignal.aborted || op.tabs.get(tab.id) !== tab || op.spaces.get(tab.spaceId)?.control === "user") {
+          this.recordings.delete(id);
+          this.dispatchRecordCancel(id);
+          throw new BrowserPolicyError(op.spaces.get(tab.spaceId)?.control === "user" ? "browser_user_in_control" : "record_cancelled", "Recording was cancelled.");
+        }
+        if (!isDesktopRecordReply(reply) || reply.status !== "started") {
+          this.recordings.delete(id);
+          this.dispatchRecordCancel(id);
+          throw new BrowserPolicyError("record_invalid_reply", "Desktop returned an invalid recording reply.");
+        }
+        entry.starting = false;
+        return { status: "started", tabId: tab.id };
+      } catch (error) {
+        if (this.recordings.get(id) === entry) this.recordings.delete(id);
+        if (callSignal.aborted) this.dispatchRecordCancel(id);
+        throw this.mapRecordError(error);
+      }
+    }, caller);
+  }
+
+  private assertCanRecord(): void {
+    const { available, reason, executionHost } = this.availability();
+    if (!available) throw new BrowserPolicyError("browser_unavailable", unavailableMessage(reason, executionHost), { reason, executionHost });
+    if (!this.deps.desktop.supportsRecord) {
+      throw new BrowserPolicyError("record_unavailable", "This Console's managing Fleet Desktop does not support recording.");
+    }
+  }
+
+  private async sendRecordCommand(params: DesktopBrowserRecordParams): Promise<unknown> {
+    const client = await this.engineClient();
+    return client.send(DESKTOP_BROWSER_RECORD, params as unknown as Record<string, unknown>);
+  }
+
+  private dispatchRecordCancel(id: string): void {
+    if (!this.deps.desktop.connected || !this.deps.desktop.supportsRecord) return;
+    const params: DesktopBrowserRecordParams = { command: { action: "cancel", id } };
+    void this.deps.desktop.send(DESKTOP_BROWSER_RECORD, params as unknown as Record<string, unknown>).catch(() => undefined);
+  }
+
+  private cancelRecordings(predicate: (entry: ActiveBrowserRecording) => boolean, notifyDesktop = true): void {
+    for (const [id, entry] of [...this.recordings]) {
+      if (!predicate(entry)) continue;
+      this.recordings.delete(id);
+      if (notifyDesktop) this.dispatchRecordCancel(id);
+    }
+  }
+
+  private mapRecordError(error: unknown): Error {
+    if (error instanceof BrowserPolicyError) return error;
+    if (error instanceof CdpError) {
+      if (/^record_[a-z_]+$/u.test(error.message)) return new BrowserPolicyError(error.message, error.message);
+      if (error.message === "desktop_shell_unsupported") return new BrowserPolicyError("record_unavailable", "This Console's managing Fleet Desktop does not support recording.");
+      if (error.message === "desktop_browser_disconnected") return new BrowserPolicyError("record_disconnected", "This Console's managing Fleet Desktop is disconnected.");
+      if (error.message === "desktop_view_missing" || error.message === "desktop_view_closed") return new BrowserPolicyError("browser_tab_not_found", "The recorded tab was closed.");
+    }
+    return error instanceof Error ? error : new BrowserPolicyError("record_capture_failed", "Recording failed.");
+  }
 
   /**
    * 붙은 클라이언트·제어 보유자가 바뀌었다. 엔진 호스트와 열린 탭은 그대로 두고 가용성만 다시 알린다.
@@ -845,6 +1008,7 @@ export class BrowserService {
   }
 
   private onEngineClosed(): void {
+    this.cancelRecordings(() => true, false);
     this.client = null;
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = null;
@@ -891,6 +1055,7 @@ export class BrowserService {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.cancelRecordings(() => true, false);
     this.unsubscribeSurface();
     for (const op of this.objectiveRecords.values()) {
       for (const call of op.agentCalls) call.abort();
@@ -1257,6 +1422,7 @@ export class BrowserService {
 
   /** 스페이스 하나를 통째로 거둔다 — 그 사령관이 지워질 때. 같은 브라우저의 다른 스페이스는 그대로다. */
   async closeSpace(spaceId: string): Promise<void> {
+    this.cancelRecordings((entry) => entry.spaceId === spaceId);
     for (const op of [...this.objectiveRecords.values()]) {
       if (!op.spaces.has(spaceId) && !this.spaceTabs(op, spaceId).length && !op.pendingSpaces.has(spaceId)) continue;
       op.spaceGenerations.set(spaceId, (op.spaceGenerations.get(spaceId) ?? 0) + 1);
@@ -1276,6 +1442,7 @@ export class BrowserService {
    * 그 묶음 참가자의 호출만 끊는다. 같은 스페이스를 쓰는 사령관과 다른 Objective 의 탭·호출은 그대로다.
    */
   async closeOwner(ownerId: string): Promise<void> {
+    this.cancelRecordings((entry) => entry.ownerId === ownerId);
     for (const op of [...this.objectiveRecords.values()]) {
       const participants = new Set([...op.participantOwners].filter(([, owner]) => owner === ownerId).map(([participant]) => participant));
       const tabs = [...op.tabs.values()].filter((tab) => tab.ownerId === ownerId);
@@ -1517,6 +1684,7 @@ export class BrowserService {
    */
   private async resetContext(op: ObjectiveBrowser): Promise<void> {
     // 첫 await 전에 무효화한다 — 빈 contextId여도 진행 중 생성은 더 이상 등록할 수 없다.
+    this.cancelRecordings(() => true);
     op.resetGeneration += 1;
     op.contextPending = null;
     this.browsingHistory.forget(op.objectiveId);
@@ -1563,6 +1731,7 @@ export class BrowserService {
    * 세션은 남은 참가자가 없을 때만 닫는다. 참가자 없이 부르면(사람의 중단 버튼) 이 브라우저의 모든 호출을 끊는다.
    */
   interrupt(objectiveId: string, participantId?: string): number {
+    this.cancelRecordings((entry) => participantId === undefined || entry.participantId === participantId);
     const op = this.objectiveRecords.get(objectiveId);
     if (!op) return 0;
     if (participantId !== undefined) {
@@ -1584,16 +1753,19 @@ export class BrowserService {
 
   /** 참가자가 어느 브라우저에 있든 그 참가자의 호출을 끊는다 — 턴이 끝난 세션은 자기 브라우저를 모를 수 있다. */
   interruptParticipant(participantId: string): void {
+    this.cancelRecordings((entry) => entry.participantId === participantId);
     for (const op of this.objectiveRecords.values()) if (op.participantSpaces.has(participantId) || [...op.callParticipants.values()].includes(participantId)) this.interrupt(op.objectiveId, participantId);
   }
 
   /** 참가자가 어느 브라우저에 있든 그 참가자를 사용 세션에서 뺀다. */
   endParticipant(participantId: string, reason: "turn" | "interrupt" | "revoke" | "idle" = "turn"): void {
+    this.cancelRecordings((entry) => entry.participantId === participantId);
     for (const op of this.objectiveRecords.values()) if (op.participantSpaces.has(participantId)) this.endAgentSession(op.objectiveId, reason, participantId);
   }
 
   /** 세션이 사라졌다 — 작업 탭 기억까지 지운다. 탭은 공유물이라 닫지 않는다. */
   forgetParticipant(participantId: string): void {
+    this.cancelRecordings((entry) => entry.participantId === participantId);
     for (const op of this.objectiveRecords.values()) {
       if (!op.participantSpaces.has(participantId)) continue;
       this.interrupt(op.objectiveId, participantId);
@@ -1652,6 +1824,7 @@ export class BrowserService {
   }
 
   private closeSpaceSession(op: ObjectiveBrowser, space: Space, reason: string): void {
+    this.cancelRecordings((entry) => entry.spaceId === space.id);
     if (!space.agentSession) return;
     if (space.agentSession.idle) clearTimeout(space.agentSession.idle);
     space.agentSession = null;
@@ -1670,6 +1843,7 @@ export class BrowserService {
    * 그의 스페이스 세션에서 빼고, 남은 참가자가 없을 때만 그 스페이스의 세션을 닫는다(닫았으면 true). 참가자가 없으면 모든 스페이스를 닫는다.
    */
   endAgentSession(objectiveId: string, reason: "turn" | "interrupt" | "revoke" | "idle" = "turn", participantId?: string): boolean {
+    this.cancelRecordings((entry) => participantId === undefined || entry.participantId === participantId);
     const op = this.objectiveRecords.get(objectiveId);
     if (!op) return false;
     if (participantId !== undefined) {
@@ -1723,12 +1897,14 @@ export class BrowserService {
     }
     if (action === "take") {
       if (space.control !== "user") { space.handoffResult = undefined; space.control = "user"; this.deps.log(`control taken by the person in ${op.objectiveId} space ${spaceId}`); }
+      this.cancelRecordings((entry) => entry.spaceId === spaceId);
       // 사람이 제어를 가져오면 시청 측 맞춤은 그 자리에서 끝난다 — 실행 측은 자기 크기로 돌아간다.
       this.clearRemoteFit(op, space, { reapply: true });
       this.emitState(op);
       return space.control;
     }
     if (action === "stop" && participantId !== undefined) {
+      this.cancelRecordings((entry) => entry.spaceId === spaceId && entry.participantId === participantId);
       // C3: 개별 참가자 중지 — 이 참가자의 시리얼·활성 호출·세션 항목·탭 표시만 정리하고 형제 참가자는 보존한다.
       op.participantSerials.set(participantId, (op.participantSerials.get(participantId) ?? 0) + 1);
       for (const [call, participant] of [...op.callParticipants]) {
@@ -1767,6 +1943,7 @@ export class BrowserService {
       return space.control;
     }
     if (action === "stop") {
+      this.cancelRecordings((entry) => entry.spaceId === spaceId);
       // 배치는 스텝마다 새 호출을 열므로 참가자 세대를 올려 남은 스텝이 시작하지 못하게 한다.
       const participants = new Set([...op.participantSpaces].filter(([, id]) => id === spaceId).map(([participant]) => participant));
       for (const participant of participants) op.participantSerials.set(participant, (op.participantSerials.get(participant) ?? 0) + 1);
@@ -1843,6 +2020,7 @@ export class BrowserService {
       }
       const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, space.id) || "";
       space.control = "user";
+      this.cancelRecordings((entry) => entry.spaceId === space.id);
       space.handoffResult = { requester: caller.participantId, outcome: null, target };
       space.attention = {
         reason: target && !reason.includes(target.label) && target.label.length + reason.length + 2 <= 200 ? `${target.label}: ${reason}` : reason.slice(0, 200),
@@ -1963,6 +2141,7 @@ export class BrowserService {
   async dispatchRemoteInput(objectiveId: string, body: unknown): Promise<RemoteBatchResult> {
     if (!isRemoteBrowserInputBatch(body)) throw new BrowserPolicyError("invalid_request", "The remote input batch is not valid.");
     this.remoteHumanTab(objectiveId, body.tabId);
+    this.cancelRecordings((entry) => entry.tabId === body.tabId);
     const execute = async (): Promise<RemoteBatchResult> => {
       const { op, tab } = this.remoteHumanTab(objectiveId, body.tabId);
       if (this.remoteInputRelay) {
@@ -2435,6 +2614,7 @@ export class BrowserService {
 
   /** 탭이 사라졌다 — 그 탭을 작업 탭으로 쥔 참가자의 기억을 같은 스페이스의 남은 쓰기 가능 탭(opener·인접·마지막 활성 우선)으로 재지정하거나, 없으면 비운다. */
   private forgetTab(op: ObjectiveBrowser, tab: Tab, fallbackTabId?: string | null): void {
+    this.cancelRecordings((entry) => entry.tabId === tab.id);
     if (tab.faviconCheck !== undefined) { clearTimeout(tab.faviconCheck); tab.faviconCheck = undefined; }
     tab.network.clear();
     tab.networkBodies.clear();
@@ -2533,6 +2713,7 @@ export class BrowserService {
     if (!existing && (target === "back" || target === "forward" || target === "reload")) throw new BrowserPolicyError("browser_tab_not_found", "No tab is open.");
     const tab = existing;
     if (!tab) { const created = await this.createTab(objectiveId, target, actor, caller ? { caller } : spaceId ? { spaceId } : {}); return { tab: created, ok: true, error: null }; }
+    if (actor === "user") this.cancelRecordings((entry) => entry.tabId === tab.id);
     if (caller && this.writable(tab, caller)) { op.currentTabs.set(caller.participantId, tab.id); this.bindParticipant(op, caller); }
     const client = await this.engineClient();
     let outcome: { ok: boolean; error: string | null } = { ok: true, error: null };

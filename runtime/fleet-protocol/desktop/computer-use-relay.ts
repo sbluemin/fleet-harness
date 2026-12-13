@@ -1,9 +1,12 @@
+import { isDesktopRecordCommand, isDesktopRecordReply, type DesktopRecordCommand, type DesktopRecordReply } from "./record.js";
+
 // ---------- Computer Use 헬퍼 중계 ----------
 //
 // 컴퓨터 사용의 헬퍼(네이티브 바이너리)는 Console을 관리하는 Desktop이 띄우고 소유한다. 조작되는 기기는 언제나 그
 // Desktop의 기기다. Console은 헬퍼를 직접 띄우지 않고, 헬퍼 프로세스의 표준 입출력만 이 통로로 주고받는다.
 // 헬퍼와 나누는 JSON 프로토콜(hello·windows·snapshot·act·--platform·--paste-lease)은 그대로 Console이 말한다.
-// Desktop은 내용을 해석하지 않는 파이프다 — 바이트를 옮기고, 정해진 모드만 띄우고, 끊기면 죽인다.
+// Desktop은 헬퍼 중계 바이트를 해석하지 않는다. 별도 `record`는 hello에서 지원을 알린 Desktop에서만,
+// Console이 고른 한 창에 고정해 자체 헬퍼와 인코더를 돌리고 최종 결과만 중계한다.
 //
 // 방향은 플릿 브라우저 통로와 같다(DESKTOP_BROWSER_EVENTS_PATH / DESKTOP_BROWSER_RELAY_PATH).
 // 1. Desktop 메인 프로세스가 자기가 관리한다고 증명한 Console(홈·WSL)마다 `GET events?channel=<id>` SSE를 연다.
@@ -46,8 +49,16 @@ export const DESKTOP_COMPUTER_USE_MODES: readonly DesktopComputerUseMode[] = ["s
 
 export type DesktopComputerUsePlatform = "darwin" | "win32" | "linux";
 
+/** 창 주소만 보낸다. 창 제목·경로·세션 소유자는 포함하지 않는다. */
+export interface DesktopComputerRecordTarget {
+  readonly pid: number;
+  readonly windowId: number;
+  readonly processStartedAt: number;
+}
+
 /** Console → Desktop (SSE). `data`는 base64다. */
 export type DesktopComputerUseCommand =
+  | { readonly op: "record"; readonly request: string; readonly command: DesktopRecordCommand; readonly target?: DesktopComputerRecordTarget }
   | { readonly op: "ready"; readonly channel: string }
   | { readonly op: "spawn"; readonly process: string; readonly mode: DesktopComputerUseMode }
   | { readonly op: "stdin"; readonly process: string; readonly data: string }
@@ -60,6 +71,7 @@ export type DesktopComputerUseCommand =
  */
 export interface DesktopComputerUseHello {
   readonly relayVersion: number;
+  readonly recording?: true;
   readonly platform: DesktopComputerUsePlatform;
   /** `os.release()` 같은 OS 판 문자열. 진단 표시용. */
   readonly osRelease: string;
@@ -72,6 +84,8 @@ export interface DesktopComputerUseHello {
 
 /** Desktop → Console (relay). `data`는 base64다. 한 POST에 여러 건을 순서대로 싣는다. */
 export type DesktopComputerUseEvent =
+  | { readonly op: "record"; readonly request: string; readonly reply: DesktopRecordReply }
+  | { readonly op: "record"; readonly request: string; readonly error: string }
   | { readonly op: "spawned"; readonly process: string }
   | { readonly op: "stdout"; readonly process: string; readonly data: string }
   /** 프로세스가 끝났다. `code`는 종료 코드, 신호로 끝났거나 모르면 null. 이 뒤에 그 프로세스 이벤트는 없다. */
@@ -97,6 +111,15 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/u;
 export function isDesktopComputerUseCommand(value: unknown): value is DesktopComputerUseCommand {
   if (!isRecord(value)) return false;
   switch (value.op) {
+    case "record": {
+      if (!isId(value.request) || !isDesktopRecordCommand(value.command)) return false;
+      const target = value.target;
+      if (value.command.action !== "start") return target === undefined;
+      return isRecord(target)
+        && typeof target.pid === "number" && Number.isSafeInteger(target.pid) && target.pid > 0 && target.pid <= 0x7fffffff
+        && typeof target.windowId === "number" && Number.isSafeInteger(target.windowId) && target.windowId > 0 && target.windowId <= 0xffffffff
+        && typeof target.processStartedAt === "number" && Number.isFinite(target.processStartedAt) && target.processStartedAt > 0;
+    }
     case "ready": return isId(value.channel);
     case "spawn": return isId(value.process) && (DESKTOP_COMPUTER_USE_MODES as readonly unknown[]).includes(value.mode);
     case "stdin": return isId(value.process) && typeof value.data === "string" && BASE64.test(value.data);
@@ -109,7 +132,7 @@ export function isDesktopComputerUseCommand(value: unknown): value is DesktopCom
 export function isDesktopComputerUseHello(value: unknown): value is DesktopComputerUseHello {
   if (!isRecord(value) || !isRecord(value.helper)) return false;
   const { helper } = value;
-  return Number.isSafeInteger(value.relayVersion)
+  return Number.isSafeInteger(value.relayVersion) && (value.recording === undefined || value.recording === true)
     && (value.platform === "darwin" || value.platform === "win32" || value.platform === "linux")
     && typeof value.osRelease === "string" && value.osRelease.length <= 200
     && (value.hostLabel === null || (typeof value.hostLabel === "string" && value.hostLabel.length <= 200))
@@ -119,7 +142,11 @@ export function isDesktopComputerUseHello(value: unknown): value is DesktopCompu
 }
 
 export function isDesktopComputerUseEvent(value: unknown): value is DesktopComputerUseEvent {
-  if (!isRecord(value) || !isId(value.process)) return false;
+  if (!isRecord(value)) return false;
+  if (value.op === "record") return isId(value.request) && ("reply" in value
+    ? !("error" in value) && isDesktopRecordReply(value.reply)
+    : typeof value.error === "string" && /^record_[a-z_]{1,80}$/u.test(value.error));
+  if (!isId(value.process)) return false;
   switch (value.op) {
     case "spawned": return true;
     case "stdout": return typeof value.data === "string" && BASE64.test(value.data);

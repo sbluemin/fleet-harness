@@ -823,14 +823,21 @@ describe("Fleet Computer Use", () => {
     const f = setup();
     const records = [objective("root", allowed), objective("peer")];
     const host = createComputerUseMcpHost({ service: f.service, objectiveRecords: () => records, experimentEnabled: () => true, useContext: (participantId) => ({ contextId: "root", participantId, shared: true }) });
-    const { createToken, call } = await connect(host);
+    const { connection, createToken, call } = await connect(host);
     try {
       const a = createToken("root")[0]!.token;
       const b = createToken("peer")[0]!.token;
       await call(a, "computer_apps");
+      expect(connection.recordCaller("peer")).toBeNull();
       expect(text(await call(a, "computer_state", { window: "w1", image: true }))).toContain("view v1");
       expect(text(await call(b, "computer_action", { window: "w1", action: "click", x: 5, y: 5, view: "v1", reason: "test" }))).toContain("coordinates_need_image");
+      const root = connection.recordCaller("root")!;
+      expect(root.owner).toBe(f.service.activeOwner());
+      const peer = connection.recordCaller("peer")!;
+      expect(peer.owner).toBe(root.owner);
+      expect(peer.actor).not.toBe(root.actor);
       expect(text(await call(a, "computer_session", { op: "end" }))).toBe("end: left; others still use the device");
+      expect(connection.recordCaller("root")).toBeNull();
       expect(f.calls("shutdown")).toHaveLength(0);
       expect(text(await call(b, "computer_session", { op: "end" }))).toBe("end: left; device released");
       expect(f.calls("shutdown")).toHaveLength(1);
@@ -1297,7 +1304,7 @@ describe("Fleet Computer Use", () => {
       experimentEnabled: () => true,
       useContext: (participantId) => ({ contextId: "root", participantId, shared: true }),
     });
-    const { createToken, call } = await connect(host);
+    const { connection, createToken, call } = await connect(host);
     try {
       const tokRoot = createToken("root")[0]!.token;
       const tokPeer = createToken("peer")[0]!.token;
@@ -1335,6 +1342,7 @@ describe("Fleet Computer Use", () => {
       expect(ops).toHaveLength(2);
       expect(ops.map((op) => host.objectiveIdForOwner(op.owner))).toEqual(["root", "root"]);
       expect(new Set(ops.map((op) => host.actorForOwner(op.owner)))).toEqual(new Set(["root", "peer"]));
+      for (const op of ops) expect(connection.recordCaller(host.actorForOwner(op.owner)!)?.owner).toBe(op.owner);
       expect(f.service.captureTargets()).toEqual(expect.arrayContaining([
         expect.objectContaining({ pid: 10, windowId: 101, title: "Alpha 1" }),
         expect.objectContaining({ pid: 20, windowId: 201, title: "Beta 1" }),

@@ -8,15 +8,19 @@ import {
   DESKTOP_BROWSER_EVENTS_PATH,
   DESKTOP_BROWSER_OWNER_HEADER,
   DESKTOP_BROWSER_PATH,
+  DESKTOP_BROWSER_RECORD,
+  DESKTOP_BROWSER_RECORD_CAPABILITY,
   DESKTOP_BROWSER_RELAY_PATH,
   DESKTOP_BROWSER_SHELL_VIEW,
   DESKTOP_BROWSER_VIEW_HEADER,
   isDesktopBrowserCommandsDelta,
+  isDesktopBrowserRecordParams,
   isDesktopBrowserSnapshot,
   VIEWER_CAPTURE_PROFILES,
   type DesktopBrowserAccessPath,
   type DesktopBrowserCommandsDelta,
   type DesktopBrowserPlatform,
+  type DesktopBrowserRecordParams,
   type DesktopBrowserRelay,
   type DesktopBrowserSnapshot,
   type DesktopBrowserChrome,
@@ -24,12 +28,15 @@ import {
   type DesktopBrowserPopup,
   type DesktopBrowserView,
   type DesktopBrowserSurfaceRelay,
+  type DesktopRecordCommand,
+  type DesktopRecordRegion,
   type ViewerCaptureProfile,
   type ViewerCaptureQuality,
 } from "@fleet-console/protocol/desktop";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 
 import { browserJsonHeaders } from "./browser-connection.js";
+import type { DesktopRecorder } from "./recorder.js";
 import { normalizeConsoleOrigin as normalizeAnyConsoleOrigin } from "./console-links.js";
 import { createDesktopEventStream, type DesktopEventStream } from "./desktop-event-stream.js";
 import { installRequestGuard, setRequestGuardExtra } from "./request-guard.js";
@@ -153,6 +160,8 @@ export interface DesktopBrowserViewsDeps {
    * Chromium 의 캡처 에뮬레이션 없이 수행한다 — 없으면 명령을 그대로 보낸다.
    */
   readonly composeCapture?: (png: Buffer, plan: CapturePlan) => string;
+  /** 채널 수명별 브라우저 탭 녹화기 생성기(관리 Desktop 전용). 없으면 `browser-record` 능력을 알리지 않고 거절한다. */
+  readonly createRecorder?: () => DesktopRecorder;
 }
 
 export interface CaptureRect { x: number; y: number; width: number; height: number }
@@ -194,8 +203,34 @@ const CAPTURE_MAX_SURFACE_PIXELS = 7680 * 4800;
 const CAPTURE_QUEUE_LIMIT = 8;
 /** 한 캡처가 이보다 오래 줄에 있거나 돌면 만료한다(콘솔의 명령 시간 초과와 같은 값). 이미 보낸 CDP 명령은 취소되지 않는다. */
 const CAPTURE_TIMEOUT_MS = 60_000;
+/** 녹화 1프레임 캡처·메트릭 조회 상한 — 대화상자·멈춘 렌더러가 녹화 루프를 붙잡지 않게 한다. */
+const RECORD_FRAME_TIMEOUT_MS = 2_500;
 /** 표면이 뷰포트보다 클 수 있는 몫 — 스크롤바(CSS px). 계산한 배율과 실제 표면이 이 이상 어긋나면 잘못 자르지 않고 멈춘다. */
 const CAPTURE_SCROLLBAR_ALLOWANCE_CSS = 32;
+
+function withTimeout<T>(work: Promise<T>, ms: number, errorCode: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(errorCode)), ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error: unknown) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+function scaleRecordRegion(region: DesktopRecordRegion, scale: number): DesktopRecordRegion {
+  if (!Number.isFinite(scale) || scale <= 0) throw new Error("record_invalid_region");
+  const x = Math.floor(region.x * scale);
+  const y = Math.floor(region.y * scale);
+  const right = Math.floor((region.x + region.width) * scale);
+  const bottom = Math.floor((region.y + region.height) * scale);
+  const width = Math.max(1, right - x);
+  const height = Math.max(1, bottom - y);
+  if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || x > 65535 || y > 65535 || width < 1 || width > 65535 || height < 1 || height > 65535) {
+    throw new Error("record_invalid_region");
+  }
+  return { x, y, width, height };
+}
 
 /**
  * 페이지가 선언한 창 드래그 영역(`-webkit-app-region: drag`)을 끄는 사용자 원본 스타일.
@@ -594,6 +629,14 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   let captureChain: Promise<void> = Promise.resolve();
   let capturesWaiting = 0;
   const captureTasks = new Set<{ expire: () => void }>();
+  /** 이 채널 수명에 묶인 브라우저 탭 녹화기와 활성 녹화 id → viewId 표. */
+  let recorder: DesktopRecorder | null = null;
+  const activeRecordings = new Map<string, string>();
+  const ensureRecorder = (): DesktopRecorder | null => {
+    if (!deps.createRecorder) return null;
+    if (!recorder) recorder = deps.createRecorder();
+    return recorder;
+  };
   /** 지금 Console 이 페이지 팝업을 새 탭으로 받는가(스냅샷의 `popups`). 아니면 팝업을 지금처럼 같은 뷰에서 연다. */
   let popupsAccepted = false;
   /** 지금 Console 이 탭형 열기도 새 탭으로 받는가(스냅샷의 `tabOpens`)와, 더 받지 못하는 뷰. null 이면 옛 Console — 탭형 열기는 같은 뷰에서 연다. */
@@ -1366,6 +1409,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   };
 
   const drop = (id: string, report: boolean): void => {
+    for (const [recId, recViewId] of [...activeRecordings]) {
+      if (recViewId !== id) continue;
+      activeRecordings.delete(recId);
+      if (recorder) void recorder.run({ action: "cancel", id: recId }).catch(() => undefined);
+    }
     const pending = pendingPopups.get(id);
     if (pending !== undefined) { clearTimeout(pending); pendingPopups.delete(id); }
     const entry = live.get(id);
@@ -1451,12 +1499,102 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     })).catch(() => undefined);
   };
 
+  const handleRecordCommand = async (commandId: number, params: DesktopBrowserRecordParams, token: number): Promise<void> => {
+    const reply = (outcome: { result?: unknown; error?: string }, isolate = false): void => {
+      if (session !== token) return;
+      if (isolate) flush();
+      push({ results: [{ id: commandId, ...outcome }] });
+      if (isolate) flush();
+    };
+    const rec = ensureRecorder();
+    if (!rec) { reply({ error: "desktop_shell_unsupported" }); return; }
+    const { command } = params;
+    try {
+      if (command.action === "cancel") {
+        activeRecordings.delete(command.id);
+        const result = await rec.run(command);
+        reply({ result });
+        return;
+      }
+      if (command.action === "stop") {
+        activeRecordings.delete(command.id);
+        const result = await rec.run(command);
+        reply({ result }, result.status === "stopped");
+        return;
+      }
+      if (command.action !== "start") { reply({ error: "record_invalid_arguments" }); return; }
+      const viewId = params.viewId;
+      if (typeof viewId !== "string") { reply({ error: "record_invalid_arguments" }); return; }
+      const entry = live.get(viewId);
+      const isLiveView = (): boolean => session === token
+        && live.get(viewId) === entry
+        && Boolean(entry?.attached)
+        && !(typeof entry?.view.webContents.isDestroyed === "function" && entry.view.webContents.isDestroyed());
+      if (!entry || !isLiveView()) { reply({ error: "record_target_closed" }); return; }
+      activeRecordings.set(command.id, viewId);
+      let scaledCommand: DesktopRecordCommand = command;
+      if (command.region) {
+        let scale = entry.lastScale && entry.lastScale > 0 ? entry.lastScale : 1;
+        try {
+          const metrics = await withTimeout(
+            entry.view.webContents.debugger.sendCommand("Page.getLayoutMetrics", {}),
+            RECORD_FRAME_TIMEOUT_MS,
+            "record_capture_timeout",
+          );
+          const scales = captureScales(metrics, 1);
+          if (scales) scale = scales.source;
+        } catch {
+          // 일부 테스트·초기 뷰는 레이아웃 메트릭이 없을 수 있어 직전 화면 배율로 폴백한다.
+        }
+        if (!activeRecordings.has(command.id)) { reply({ error: "record_cancelled" }); return; }
+        if (!isLiveView()) { activeRecordings.delete(command.id); reply({ error: "record_target_closed" }); return; }
+        scaledCommand = { ...command, region: scaleRecordRegion(command.region, scale) };
+      }
+      const capture = async (): Promise<Buffer> => {
+        if (session !== token) throw new Error("record_disconnected");
+        if (!isLiveView()) throw new Error("record_target_closed");
+        if (entry.heldPrompt !== null) throw new Error("record_capture_blocked");
+        const shot = await withTimeout(
+          entry.view.webContents.debugger.sendCommand("Page.captureScreenshot", {
+            format: "jpeg",
+            quality: 80,
+            optimizeForSpeed: true,
+          }) as Promise<{ data?: unknown }>,
+          RECORD_FRAME_TIMEOUT_MS,
+          "record_capture_timeout",
+        );
+        if (session !== token) throw new Error("record_disconnected");
+        if (!isLiveView()) throw new Error("record_target_closed");
+        if (typeof shot?.data !== "string" || shot.data.length === 0) throw new Error("record_capture_failed");
+        return Buffer.from(shot.data, "base64");
+      };
+      if (!activeRecordings.has(command.id)) { reply({ error: "record_cancelled" }); return; }
+      const result = await rec.run(scaledCommand, capture);
+      if (session !== token || !activeRecordings.has(command.id)) {
+        activeRecordings.delete(command.id);
+        void rec.run({ action: "cancel", id: command.id }).catch(() => undefined);
+        reply({ error: "record_cancelled" });
+        return;
+      }
+      reply({ result });
+    } catch (error: unknown) {
+      if (command.action === "start") activeRecordings.delete(command.id);
+      reply({ error: error instanceof Error ? error.message : "record_capture_failed" });
+    }
+  };
+
   const run = (command: DesktopBrowserSnapshot["commands"][number]): void => {
     if (executed.has(command.id)) return;
     executed.add(command.id);
     // 기억은 유한하다 — 오래된 id 는 잊는다(콘솔은 결과를 받은 명령을 스냅샷에서 뺀다).
     if (executed.size > 10_000) for (const id of [...executed].slice(0, 5_000)) executed.delete(id);
     if (command.viewId === DESKTOP_BROWSER_SHELL_VIEW) {
+      if (command.method === DESKTOP_BROWSER_RECORD) {
+        if (!deps.createRecorder) { push({ results: [{ id: command.id, error: "desktop_shell_unsupported" }] }); return; }
+        if (!isDesktopBrowserRecordParams(command.params)) { push({ results: [{ id: command.id, error: "record_invalid_arguments" }] }); return; }
+        void handleRecordCommand(command.id, command.params, session);
+        return;
+      }
       const handler = deps.shellCommand;
       if (!handler) { push({ results: [{ id: command.id, error: "desktop_shell_unsupported" }] }); return; }
       // 셸 명령은 몇 초가 걸린다(헤드리스 Chrome). 그 사이 창이 다른 콘솔로 건너가면 이 답은 옛 콘솔의 것이라 버린다 —
@@ -1574,7 +1712,9 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
     normalizeOrigin: (value) => normalizeAnyConsoleOrigin(value, "desktop_browser_origin_invalid"),
     headers: () => ({
       ...authHeaders(),
-      [DESKTOP_BROWSER_CAPABILITIES_HEADER]: DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
+      [DESKTOP_BROWSER_CAPABILITIES_HEADER]: deps.createRecorder
+        ? `${DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY},${DESKTOP_BROWSER_RECORD_CAPABILITY}`
+        : DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY,
     }),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
@@ -1613,6 +1753,11 @@ export function createDesktopBrowserViews(deps: DesktopBrowserViewsDeps): Deskto
   /** 한 Console 프로세스에 묶인 것 — 그 프로세스의 뷰, 실행한 명령 id, generation, 보내지 못한 relay. */
   function resetLifetime(): void {
     session += 1;
+    activeRecordings.clear();
+    if (recorder) {
+      try { recorder.dispose(); } catch { /* 이미 정리됨 */ }
+      recorder = null;
+    }
     for (const task of [...captureTasks]) task.expire();
     for (const id of [...live.keys()]) drop(id, false);
     deps.surface.dispose();

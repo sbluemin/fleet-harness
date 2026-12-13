@@ -25,6 +25,7 @@ const KNOWN_FLEET_MCP_SERVERS: ReadonlySet<string> = new Set([
   "fleet-member",
   "fleet-browser",
   "fleet-computer-use",
+  "fleet-record",
   "fleet-ai-gateway",
 ]);
 

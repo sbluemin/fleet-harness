@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { marked } from "marked";
 import type { AgentToolSpec } from "@fleet-console/agent-runtime/tools";
+import type { DesktopComputerRecordTarget, DesktopRecordCommand, DesktopRecordReply } from "@fleet-console/protocol/desktop";
+import type { ComputerUseRelayHub } from "./desktop-relay.js";
 import { FleetHelperError, normalizeAppKey, type FleetHelperClient, type Frame, type HelperElement, type HelperHello, type HelperWindow, type SnapshotWindow } from "../runtime/fleet-helper.js";
 import type { ClipboardLease, ClipboardRestoration, ComputerUseCaptureFailure, ComputerUseHostState, ComputerUsePermissions, ComputerUsePlatform, ComputerUseResult, ComputerUseWindowIdentity, ComputerUseWindowState, ResolvedApp } from "../runtime/platform.js";
 import { COMPUTER_USE_PERMISSIONS, type ComputerUseOs, type ComputerUsePermission, type ComputerUseSettingsStatus } from "@fleet-console/protocol/features/computer-use/shared/status";
@@ -97,7 +99,14 @@ interface FrontRetry {
   observed?: { targets: Set<string>; view?: string };
 }
 
+interface WindowGrant {
+  readonly actor: string;
+  readonly lease: AppLease;
+  recording?: { readonly id: string; readonly controller: AbortController };
+}
+
 interface CallerSession {
+  grant?: WindowGrant;
   frontRetry?: FrontRetry;
   readonly id: string;
   readonly owner: string;
@@ -214,9 +223,9 @@ class SharedResourceGate {
   }
 }
 
-const identityOf = (w: SnapshotWindow) => `${w.pid}:${w.windowId}:${w.processStartedAt}`;
+const identityOf = (w: DesktopComputerRecordTarget) => `${w.pid}:${w.windowId}:${w.processStartedAt}`;
 const sameFrame = (a: Frame, b: Frame) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && Math.abs(a.h - b.h) < 1;
-const address = (w: SnapshotWindow) => ({ pid: w.pid, windowId: w.windowId, processStartedAt: w.processStartedAt });
+const address = (w: DesktopComputerRecordTarget) => ({ pid: w.pid, windowId: w.windowId, processStartedAt: w.processStartedAt });
 // 최소화·숨김 창은 앞으로 올리지 않고 읽고 조작한다(헬퍼가 타이핑·키·드래그만 거절한다). 다른 스페이스의 창은 화면 캡처로 보기만 한다(dbdbe742).
 const availableReason = (w: HelperWindow, viewOnly: boolean) => !w.onCurrentSpace && !w.hidden && !w.minimized && !viewOnly ? "other_space" : undefined;
 const unavailable = (reason?: string) => new FleetHelperError("window_unavailable", false, { reason });
@@ -313,6 +322,7 @@ export class ComputerUseService {
   constructor(private readonly deps: {
     readonly enabled: () => boolean;
     readonly platform: ComputerUsePlatform;
+    readonly relay?: Pick<ComputerUseRelayHub, "record">;
     readonly diagnostic?: (event: ComputerUseDiagnostic) => void;
     readonly onFailure?: (kind: string, error: unknown) => void;
     readonly onCaptureTargets?: (targets: readonly ComputerUseCaptureTarget[]) => void;
@@ -427,6 +437,53 @@ export class ComputerUseService {
     const permissionHolder = permissions?.holder ?? hello?.permissionHolder ?? null;
     return { enabled, supported, helperAvailable, missingPermissions, permissionHolder, selfCheckFailed: enabled && helperAvailable && this.selfCheckFailed, ...(this.os === "win32" ? { os: this.os } : {}), host: this.host().status };
   }
+  /** 다른 참가자의 창이나 미리보기 전체 목록은 선택할 수 없다. 같은 창 조작은 녹화와 병행한다. */
+  async record(owner: string, actor: string, command: DesktopRecordCommand, signal?: AbortSignal): Promise<DesktopRecordReply> {
+    const relay = this.deps.relay;
+    const session = this.sessions.get(owner);
+    const grant = session?.grant;
+    const target = session?.captureTarget;
+    if (!relay || !session || !target || !grant || grant.actor !== actor) throw new Error("record_no_target");
+    if (command.action === "start") {
+      if (grant.recording) throw new Error("record_busy");
+      grant.recording = { id: command.id, controller: new AbortController() };
+    }
+    const recording = grant.recording;
+    if (!recording || recording.id !== command.id) throw new Error("record_not_found");
+    if (command.action === "cancel") {
+      delete grant.recording;
+      recording.controller.abort();
+      return relay.record(command);
+    }
+    const call = AbortSignal.any([recording.controller.signal, session.lifetime.signal, ...(signal ? [signal] : [])]);
+    const valid = () => !call.aborted && this.deps.enabled() && session.client?.live && session.grant === grant
+      && this.appLeases.get(grant.lease.appKey) === grant.lease && this.host().status === "connected";
+    try {
+      if (!valid()) throw new Error("record_cancelled");
+      const reply = await relay.record(command, command.action === "start" ? address(target) : undefined, call);
+      if (!valid()) throw new Error("record_cancelled");
+      if (reply.status !== (command.action === "start" ? "started" : "stopped")) throw new Error("record_invalid_reply");
+      if (command.action === "stop") delete grant.recording;
+      return reply;
+    } catch (error) {
+      if (grant.recording === recording) this.cancelRecording(grant);
+      throw error;
+    }
+  }
+
+  private cancelRecording(grant: WindowGrant): void {
+    const recording = grant.recording;
+    if (!recording) return;
+    delete grant.recording;
+    recording.controller.abort();
+    void this.deps.relay?.record({ action: "cancel", id: recording.id }).catch(() => {});
+  }
+
+  private revokeGrant(session: CallerSession): void {
+    if (session.grant) this.cancelRecording(session.grant);
+    delete session.grant;
+  }
+
   async captureWindowState(target: ComputerUseWindowIdentity): Promise<ComputerUseWindowState> {
     return this.deps.enabled() ? this.deps.platform.windowState(target) : { identity: "mismatch", onscreen: false };
   }
@@ -488,7 +545,13 @@ export class ComputerUseService {
     for (const session of this.sessions.values()) if (session.client?.hello) return session.client.hello;
     return this.permissionHelper?.hello ?? null;
   }
-  forgetViews(actor: string): void { this.views.delete(actor); }
+  forgetViews(actor: string): void {
+    this.views.delete(actor);
+    for (const session of this.sessions.values()) {
+      session.actors.delete(actor);
+      if (session.grant?.actor === actor) this.revokeGrant(session);
+    }
+  }
   forgetRecent(actor: string): void { this.recent.delete(actor); }
 
   private firstLiveClient(): FleetHelperClient | null {
@@ -512,10 +575,18 @@ export class ComputerUseService {
     try { this.deps.onFailure?.(kind, error); } catch { /* 진단 실패가 정리를 막지 않는다. */ }
   }
 
-  private publishCapture(session?: CallerSession, window?: SnapshotWindow, failure?: ComputerUseCaptureFailure): void {
+  private publishCapture(session?: CallerSession, window?: SnapshotWindow, source?: WindowGrant | ComputerUseCaptureFailure): void {
     if (session) {
+      const grant = window && !session.stopping && typeof source === "object" && session.actors.has(source.actor)
+        && session.client?.hello?.permissions.screenRecording && session.client.hello.permissions.accessibility ? source : undefined;
+      // 같은 창의 제목·프레임 갱신은 허가 교체가 아니다. 창을 바꿨다가 되돌아오면 새 허가다.
+      if (!grant || !window || !session.captureTarget || identityOf(session.captureTarget) !== identityOf(window)
+        || session.grant?.actor !== grant.actor || session.grant.lease !== grant.lease) {
+        this.revokeGrant(session);
+        if (grant) session.grant = grant;
+      }
       session.captureTarget = window && !session.stopping ? { ...address(window), title: window.title, owner: session.owner } : null;
-      session.captureUnavailable = !window && !session.stopping && failure !== undefined ? failure : null;
+      session.captureUnavailable = !window && !session.stopping && typeof source === "string" ? source : null;
       if (session.captureTarget || session.captureUnavailable) this.lastCaptureOwner = session.owner;
     } else {
       this.lastCaptureOwner = null;
@@ -536,6 +607,7 @@ export class ComputerUseService {
   }
 
   private resetSessionReferences(session: CallerSession): void {
+    this.revokeGrant(session);
     void session.frontRetry?.finish?.();
     delete session.frontRetry;
     session.windows.clear();
@@ -556,6 +628,7 @@ export class ComputerUseService {
   }
 
   private releaseAppLease(session: CallerSession, appKey: string): void {
+    if (session.grant?.lease.appKey === appKey) this.revokeGrant(session);
     if (this.appLeases.get(appKey)?.owner === session.owner) this.appLeases.delete(appKey);
     if (session.leasedAppKeys.delete(appKey)) this.notifyOperatorsChanged();
   }
@@ -643,6 +716,7 @@ export class ComputerUseService {
     session.unsubscribeClient?.();
     const offDisconnect = client.onDisconnect(() => {
       if (this.sessions.get(session.owner) !== session || session.client !== client || session.stopping) return;
+      this.revokeGrant(session);
       // 진행 중 호출이 있으면 원래 오류(timeout/internal)를 가리지 않고 그 호출의 finally에서 회수한다.
       if (!session.busy) {
         void this.stopSession(session).catch((error) => this.reportFailure("computer_use_stop_failed", error));
@@ -851,6 +925,7 @@ export class ComputerUseService {
       captureUnavailable: null,
     };
     const actor = caller?.actor ?? owner;
+    if (session.grant && session.grant.actor !== actor) this.revokeGrant(session);
     session.actors.add(actor);
     session.busy = true;
     session.activeTool = tool;
@@ -898,7 +973,7 @@ export class ComputerUseService {
           }
           break;
         }
-        case "computer_verify": output = await this.verify(session, client, args as VerifyArgs, callSignal); break;
+        case "computer_verify": output = await this.verify(session, client, args as VerifyArgs, actor, callSignal); break;
       }
       this.assertActive(session, callSignal);
       return output!;
@@ -921,7 +996,10 @@ export class ComputerUseService {
         return output = reject("computer_use_stopped");
       }
       let error = cause instanceof FleetHelperError ? cause : new FleetHelperError("internal", sent);
-      if (error.code === "permission_required" && permissionRequest) error = new FleetHelperError(error.code, error.uncertain, { ...error.details, request: permissionRequest });
+      if (error.code === "permission_required") {
+        this.revokeGrant(session);
+        if (permissionRequest) error = new FleetHelperError(error.code, error.uncertain, { ...error.details, request: permissionRequest });
+      }
       if (tool === "computer_state" || tool === "computer_action" || tool === "computer_verify") {
         if (error.code === "window_unavailable") this.publishCapture(session);
         else if (error.code === "permission_required" && Array.isArray(error.details?.missing) && error.details.missing.includes("accessibility")) this.publishCapture(session, undefined, "accessibility_permission_required");
@@ -1138,6 +1216,7 @@ export class ComputerUseService {
     return known;
   }
   private closeWindow(session: CallerSession, known: KnownWindow) {
+    if (session.captureTarget && identityOf(session.captureTarget) === known.identity) this.revokeGrant(session);
     session.liveWindows.delete(known.identity);
     known.closed = true;
     known.issued.clear();
@@ -1226,7 +1305,7 @@ export class ComputerUseService {
       // 필터에 보이지 않는다고 요소가 사라진 것은 아니다. 현재 동일성은 헬퍼가 확인한다.
       if (!args.expand) this.rememberElements(known, elements);
       if (client.hello?.permissions.accessibility === false) this.publishCapture(session, undefined, "accessibility_permission_required");
-      else this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : observed);
+      else this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : observed, { actor, lease });
       let view: string | undefined;
       if (args.image && image && caller?.canDeliver?.() !== false && image.width > 0 && image.height > 0 && ["image/png", "image/jpeg"].includes(image.mime) && image.data) {
         view = `v${++this.viewSequence}`;
@@ -1342,7 +1421,7 @@ export class ComputerUseService {
         throw new FleetHelperError("needs_visible_window", false, { reason: window.hidden ? "hidden" : "minimized" });
       }
       this.assertActive(session, callSignal);
-      this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window);
+      this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window, { actor, lease });
       const target = { ...address(window), ref: args.target };
       const needed: readonly SharedResource[] = retry?.focusToken ? [] : this.resourcesForAction(args);
       const reply = await this.shared.withResources(needed, callSignal, async () => {
@@ -1417,7 +1496,7 @@ export class ComputerUseService {
     }
   }
 
-  private async verify(session: CallerSession, client: FleetHelperClient, args: VerifyArgs, callSignal: AbortSignal): Promise<DeviceOutput> {
+  private async verify(session: CallerSession, client: FleetHelperClient, args: VerifyArgs, actor: string, callSignal: AbortSignal): Promise<DeviceOutput> {
     const unknown = (reason: string, index = 0) => ({ result: renderVerify({ status: "unknown", reason, index, waitedMs: 0 }, args.expect), code: "unknown" });
     try {
       const { window, known } = await this.resolveWindow(session, client, args.window, callSignal);
@@ -1428,7 +1507,7 @@ export class ComputerUseService {
           if (acquired) this.releaseAppLease(session, lease.appKey);
           return unknown("stale_element", stale);
         }
-        this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window);
+        this.publishCapture(session, window.startedAtSource === "kernel" ? undefined : window, { actor, lease });
         const expect = args.expect.map(({ target, role, ...rest }) => ({ ...rest, ref: target, role: role ? nativeRole(role) : undefined }));
         const reply = await client.request("verify", { ...address(window), expect, timeoutMs: args.timeoutMs ?? 0 });
         this.assertActive(session, callSignal);

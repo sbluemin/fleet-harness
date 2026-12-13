@@ -224,12 +224,14 @@ async function holdComputerUse(deps: ComputerUseMcpDeps, sessionLabel: string, t
   return denyComputerUse(deps, sessionLabel);
 }
 export interface ComputerUseMcpConnection extends AdmiralMcpSession {
+  recordCaller(label: string): { readonly owner: string; readonly actor: string } | null;
   cancelSession(label: string): void;
   dispose(): Promise<void>;
 }
 
 /** 플러그인 에이전트 세션 하나에 묻어 들어가는 기기 조작 서버 — Objective 신원이 없는 호출자용. */
 export interface ComputerUsePluginConnection {
+  recordCaller(): { readonly owner: string; readonly actor: string } | null;
   readonly embeddedServer: ClaudeGatewayMcpServer;
   /** `embeddedServer`와 같은 도구·같은 핸들러를 정의 목록으로 — 프로세스 안 서버를 받지 못하는 런타임에 HTTP 로 내줄 때 쓴다. */
   readonly tools: readonly ConsoleMcpTool[];
@@ -298,6 +300,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
       if (disposed) throw new Error("Computer Use MCP host is disposed");
       const prefix = randomUUID();
       const owner = (label: string) => `${prefix}:${label}`;
+      const concurrentOwner = (scope: ComputerUseScope) => owner(`p:${scope.contextId}:${scope.participantId}`);
       const owners = new Set<string>();
       const actors = new Set<string>();
       const controller = new AbortController();
@@ -349,7 +352,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         | { readonly kind: "result"; readonly value: ComputerUseResult }
         | { readonly kind: "branch"; readonly next: Promise<ComputerUseResult> };
       const runConcurrentParticipant = async (spec: ReturnType<ComputerUseService["specs"]>[number], args: unknown, context: Parameters<ReturnType<ComputerUseService["specs"]>[number]["execute"]>[1], scope: ComputerUseScope) => {
-        const participantLabel = owner(`p:${scope.contextId}:${scope.participantId}`);
+        const participantLabel = concurrentOwner(scope);
         const actor = owner(scope.participantId);
         owners.add(participantLabel);
         actors.add(actor);
@@ -481,7 +484,7 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         if (![...groups.values()].some((group) => group.label === id)) { deps.service.release(id); owners.delete(id); objectiveRecordOwners.delete(id); ownerActors.delete(id); }
         // 공유 묶음의 참가자라면 그 참가자만 묶음 또는 동시 참가자 세션에서 뺀다 — 다른 참가자의 호출은 그대로 간다.
         const scope = scopeOf(deps, objectiveIdFromSessionLabel(label));
-        const participantLabel = owner(`p:${scope.contextId}:${scope.participantId}`);
+        const participantLabel = concurrentOwner(scope);
         if (owners.has(participantLabel)) {
           deps.service.release(participantLabel);
           owners.delete(participantLabel);
@@ -499,6 +502,20 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         owners.clear(); manager.cleanup();
       };
       const connection: ComputerUseMcpConnection = {
+        // 같은 연결에서 이 참가자가 이미 받은 소유권만 빌린다. 공유 소유자의 마지막 조작자는 호출자 신원이 아니다.
+        recordCaller: (label) => {
+          if (closed || !deps.service.status().enabled || computerUseDenial(deps, label)) return null;
+          const scope = scopeOf(deps, objectiveIdFromSessionLabel(label));
+          if (!scope.shared) {
+            const id = owner(label);
+            return owners.has(id) ? { owner: id, actor: id } : null;
+          }
+          const actor = owner(scope.participantId);
+          const group = groups.get(scope.contextId);
+          if (group?.participants.has(scope.participantId)) return { owner: group.label, actor };
+          const participantLabel = concurrentOwner(scope);
+          return owners.has(participantLabel) ? { owner: participantLabel, actor } : null;
+        },
         getEndpoint: async () => { if (closed) throw new Error("Computer Use MCP disposed"); return manager.getEndpoint(); },
         issueSessionToken: (request) => {
           if (closed) throw new Error("Computer Use MCP disposed");
@@ -585,6 +602,8 @@ export function createComputerUseMcpHost(deps: ComputerUseMcpDeps) {
         deps.service.release(owner);
       };
       const connection: ComputerUsePluginConnection = {
+        recordCaller: () => !closed && options.enabled() && deps.experimentEnabled?.() === true && deps.service.status().enabled
+          ? { owner, actor: owner } : null,
         embeddedServer,
         tools: handlers.map(({ id, description, inputSchema, run }): ConsoleMcpTool => ({ name: id, description, inputSchema, execute: (args, context) => run(args, context) })),
         toolNames: [...deps.service.specs().map((spec) => spec.id), ...(includeFeedback ? [computerUseFeedbackTool.name] : [])],

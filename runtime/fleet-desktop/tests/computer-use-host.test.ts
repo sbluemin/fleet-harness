@@ -10,6 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedBrowserConnection } from "../src/browser-connection.js";
 import { computerUseHelperConfiguration, createComputerUseHost } from "../src/computer-use-host.js";
 
+// Run the real channel and recorder without an Electron renderer or access to a real window.
+vi.mock("../src/record-webp.js", () => ({
+  createWebpEncoder: async () => ({
+    addFrame: async () => {}, dispose() {},
+    finish: (durationMs: number) => ({ bytes: Buffer.alloc(30), frames: 1, width: 10, height: 10, durationMs }),
+  }),
+}));
+
 const HOME = { key: "home", origin: "http://127.0.0.1:4679", token: "test-lock", ownerId: "test-owner", accessPath: "loopback" } satisfies ManagedBrowserConnection;
 const WSL = { ...HOME, key: "wsl:ubuntu", origin: "http://127.0.0.1:4680", token: "wsl-lock", accessPath: "wsl" } satisfies ManagedBrowserConnection;
 const REMOTE = { ...HOME, key: "viewer", origin: "https://remote.example:4681" };
@@ -103,7 +111,7 @@ describe("Desktop-owned computer use", () => {
     wsl.send({ op: "ready", channel: wsl.id });
     await settle();
     expect(h.posted).toEqual([{ channel: wsl.id, hello: {
-      relayVersion: 1, platform: "win32", osRelease: expect.any(String), hostLabel: "test-windows", accessPath: "wsl",
+      relayVersion: 1, recording: true, platform: "win32", osRelease: expect.any(String), hostLabel: "test-windows", accessPath: "wsl",
       helper: { available: true, platformVersion: 1 },
     } }]);
     wsl.send({ op: "spawn", process: "invalid", mode: "--not-a-mode" });
@@ -149,6 +157,31 @@ describe("Desktop-owned computer use", () => {
     expect(lease.kill).not.toHaveBeenCalled();
     lease.emit("close", 0);
     await stopped;
+  });
+
+  it("keeps raw recording frames in one window-bound helper and tears it down when management ends", async () => {
+    const h = harness();
+    h.host.sync([HOME]);
+    const channel = h.channels[0]!;
+    channel.send({ op: "ready", channel: channel.id });
+    const target = { pid: 15, windowId: 9, processStartedAt: 100 };
+    const command = { op: "record", request: "r1", command: { action: "start", id: "clip" } };
+    channel.send(command); // No target. Never fall back to a display.
+    await settle();
+    expect(h.children).toHaveLength(0);
+    channel.send({ ...command, target });
+    await settle();
+    const child = h.children[0]!;
+    const request = child.stdin.read() as Buffer;
+    expect(JSON.parse(request.subarray(8).toString())).toEqual({ method: "recordWindow", version: 1, params: target });
+    const answer = JSON.stringify({ version: 1, ok: true, result: { mime: "image/png", data: "cHJpdmF0ZQ==" } }) + "\n";
+    child.stdout.write(answer.slice(0, 20));
+    child.stdout.write(answer.slice(20));
+    await settle();
+    expect(h.events()).toEqual([{ op: "record", request: "r1", reply: { status: "started" } }]);
+    h.host.sync([]);
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    await h.host.stop();
   });
 
   it("caps simultaneous helpers, kills them as the stream ends, and replaces revoked credentials", async () => {

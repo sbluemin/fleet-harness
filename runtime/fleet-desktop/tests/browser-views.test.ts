@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createBrowserHistoryStorage, readChromeHistory } from "../src/browser-history.js";
-import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RECORD, DESKTOP_BROWSER_RECORD_CAPABILITY, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_SHELL_VIEW, DESKTOP_BROWSER_VIEW_HEADER, type DesktopBrowserCommandsDelta, type DesktopBrowserRelay, type DesktopBrowserSnapshot, type DesktopRecordCommand, type DesktopRecordReply } from "@fleet-console/protocol/desktop";
 import { EVENTS_TICKET_PATH } from "@fleet-console/protocol/foundation/events/contract";
 import type { WebContentsView } from "electron";
 import { parkedNativeBounds } from "../src/shell-window.js";
@@ -1038,5 +1038,156 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     await vi.waitFor(() => expect(created[1]!.sent?.map((s) => s.params.expression)).toEqual(["e2-c1"]));
 
     views.stop();
+  });
+
+  it("advertises browser-record capability, scales CSS regions, cancels on tab drop, and disposes recorder on reset", async () => {
+    const encoder = new TextEncoder();
+    let lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "rec-epoch-1",
+      views: [{ ...view("view-rec"), visible: true }],
+      commands: [],
+    };
+    const sseHeaders: Array<Record<string, string>> = [];
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const relays: DesktopBrowserRelay[] = [];
+    const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const { pathname } = new URL(String(input));
+      if (pathname === DESKTOP_BROWSER_RELAY_PATH) {
+        relays.push(JSON.parse(String(init?.body ?? "{}")) as DesktopBrowserRelay);
+        return new Response(null, { status: 204 });
+      }
+      if (pathname === DESKTOP_BROWSER_PATH) return Response.json(lifetime);
+      if (pathname === DESKTOP_BROWSER_EVENTS_PATH) {
+        const hdrs: Record<string, string> = {};
+        new Headers(init?.headers).forEach((v, k) => { hdrs[k] = v; });
+        sseHeaders.push(hdrs);
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            streams.push(controller);
+            controller.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
+          },
+        }));
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const recordedCalls: Array<{ readonly command: DesktopRecordCommand; readonly capture?: () => Promise<Buffer> }> = [];
+    let disposedCount = 0;
+    const sampleJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const stoppedReply: DesktopRecordReply = {
+      status: "stopped",
+      webpBase64: Buffer.from("RIFF0000WEBPVP8Xanimated-webp").toString("base64"),
+      width: 200,
+      height: 100,
+      frames: 3,
+      durationMs: 300,
+    };
+    const createRecorder = () => ({
+      async run(command: DesktopRecordCommand, capture?: () => Promise<Buffer>): Promise<DesktopRecordReply> {
+        recordedCalls.push({ command, capture });
+        if (command.action === "start") {
+          const frame = await capture!();
+          expect(frame).toEqual(sampleJpeg);
+          return { status: "started" };
+        }
+        if (command.action === "stop") return stoppedReply;
+        return { status: "cancelled" };
+      },
+      dispose() { disposedCount += 1; },
+    });
+
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; sent?: Array<{ method: string; params: Record<string, unknown> }>; contents: EventEmitter }> = [];
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 2, reclaimFocus: vi.fn() } satisfies PageHost;
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: {
+        apply: vi.fn(),
+        target: () => ({ host: shell, page: { x: 0, y: 0, width: 1200, height: 800 } }),
+        lastPage: () => ({ width: 1200, height: 800 }),
+        inputLocked: () => false,
+        refresh: vi.fn(),
+        dispose: vi.fn(),
+      },
+      createView: (partition) => {
+        const fake = fakeView(partition, created);
+        const origSend = fake.webContents.debugger.sendCommand.bind(fake.webContents.debugger);
+        fake.webContents.debugger.sendCommand = (method: string, params?: Record<string, unknown>) => {
+          if (method === "Page.getLayoutMetrics") {
+            return Promise.resolve({
+              visualViewport: { clientWidth: 2400, clientHeight: 1600, scale: 1 },
+              cssVisualViewport: { clientWidth: 1200, clientHeight: 800 },
+            });
+          }
+          if (method === "Page.captureScreenshot") {
+            return Promise.resolve({ data: sampleJpeg.toString("base64") });
+          }
+          return origSend(method, params);
+        };
+        return fake;
+      },
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+      createRecorder,
+    });
+
+    await views.start(REMOTE);
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    expect(sseHeaders[0]?.[DESKTOP_BROWSER_CAPABILITIES_HEADER]).toContain(DESKTOP_BROWSER_RECORD_CAPABILITY);
+    await vi.waitFor(() => expect(created).toHaveLength(1));
+
+    const pushDelta = (delta: DesktopBrowserCommandsDelta) => {
+      streams.at(-1)!.enqueue(encoder.encode(`event: ${DESKTOP_BROWSER_COMMANDS_EVENT}\ndata: ${JSON.stringify(delta)}\n\n`));
+    };
+    const allResults = () => relays.flatMap((batch) => batch.results ?? []);
+
+    // Start scales CSS region by 2x DPR and captures JPEG without clip; stop returns WebP payload.
+    pushDelta({
+      generation: 2,
+      epoch: "rec-epoch-1",
+      commands: [{
+        id: 10,
+        viewId: DESKTOP_BROWSER_SHELL_VIEW,
+        method: DESKTOP_BROWSER_RECORD,
+        params: { viewId: "view-rec", command: { action: "start", id: "rec-1", region: { x: 10, y: 20, width: 100, height: 50 } } },
+      }],
+    });
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 10)).toEqual({ id: 10, result: { status: "started" } }));
+    expect(recordedCalls[0]?.command).toEqual({ action: "start", id: "rec-1", region: { x: 20, y: 40, width: 200, height: 100 } });
+
+    pushDelta({
+      generation: 3,
+      epoch: "rec-epoch-1",
+      commands: [{
+        id: 11,
+        viewId: DESKTOP_BROWSER_SHELL_VIEW,
+        method: DESKTOP_BROWSER_RECORD,
+        params: { command: { action: "stop", id: "rec-1" } },
+      }],
+    });
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 11)).toEqual({ id: 11, result: stoppedReply }));
+
+    // Dropping the recorded view immediately cancels its active recording and fails subsequent capture calls.
+    pushDelta({
+      generation: 4,
+      epoch: "rec-epoch-1",
+      commands: [{
+        id: 12,
+        viewId: DESKTOP_BROWSER_SHELL_VIEW,
+        method: DESKTOP_BROWSER_RECORD,
+        params: { viewId: "view-rec", command: { action: "start", id: "rec-2" } },
+      }],
+    });
+    await vi.waitFor(() => expect(allResults().find((r) => r.id === 12)).toEqual({ id: 12, result: { status: "started" } }));
+    const rec2Capture = recordedCalls.at(-1)?.capture;
+    created[0]!.contents.emit("render-process-gone");
+    await vi.waitFor(() => expect(recordedCalls.some((c) => c.command.action === "cancel" && c.command.id === "rec-2")).toBe(true));
+    await expect(rec2Capture!()).rejects.toThrow("record_target_closed");
+
+    // Stopping channel disposes the channel-scoped recorder.
+    views.stop();
+    expect(disposedCount).toBe(1);
   });
 });

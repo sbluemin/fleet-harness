@@ -4,7 +4,7 @@ import CoreGraphics
 import Darwin
 import Dispatch
 
-/// The one-shot platform ABI is independent of the input helper's hello,
+/// The platform ABI is independent of the input helper's hello,
 /// self-check, and request queue. Dispatch only explicitly supported methods.
 @MainActor enum PlatformCommands {
   private struct Request: Decodable { let version: Int; let method: String }
@@ -33,6 +33,31 @@ import Dispatch
       var values = HelperPermissions().json
       if let permissionHolder { values["holder"] = permissionHolder }
       result = values
+    case "recordWindow":
+      guard let target = params(Identity.self), target.pid > 0, target.windowId > 0,
+            target.processStartedAt.isFinite, target.processStartedAt > 0 else { return fail("invalid_params") }
+      // One process per recording. Each frame requires the identical request, never a new address.
+      let catalog = WindowCatalog(symbols: windowSymbols)
+      let deadline = PlatformPipe.deadline(after: 15)
+      @MainActor func current() -> WindowInfo? {
+        guard HelperPermissions().allowed,
+              let window = try? catalog.available(target.pid, target.windowId), window.visible,
+              window.key.launched?.timeIntervalSince1970 == target.processStartedAt else { return nil }
+        return window
+      }
+      let timeout = Timer(timeInterval: 15, repeats: false) { _ in }
+      RunLoop.main.add(timeout, forMode: .default)
+      Task { @MainActor in
+        repeat {
+          guard let window = current(), let image = try? await captureWindow(window),
+                current()?.frame == window.frame, DispatchTime.now() < deadline,
+                PlatformPipe.emit(["version": version, "ok": true, "result": image]) else { exit(fail("record_capture_failed")) }
+        } while pipe.readFrame(maxBytes: frame.count, until: deadline) == frame
+        exit(0)
+      }
+      _ = CFRunLoopRunInMode(.defaultMode, 15, false)
+      timeout.invalidate()
+      return fail("record_capture_failed")
     case "verifyWindowIdentity", "windowState", "captureStill":
       guard let target = params(Identity.self), target.pid > 0, target.windowId > 0,
             target.processStartedAt.isFinite, target.processStartedAt > 0 else { return fail("invalid_params") }

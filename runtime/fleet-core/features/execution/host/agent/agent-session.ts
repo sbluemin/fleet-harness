@@ -26,7 +26,7 @@ export interface AgentSessionHostDeps extends AgentRuntimeDeps {
   /** 컴퓨터 사용 서버. 없는 호스트(테스트·실험 없는 구성)나 실험이 꺼진 동안에는 `tools.computerUse` 요청이 조용히 빠진다. */
   readonly computerUseMcp?: { connectPlugin(options: ComputerUsePluginOptions): ComputerUsePluginConnection | null };
   readonly browserMcp?: { connectPlugin(options: Omit<BrowserPluginOptions, "pluginId">): BrowserPluginConnection };
-
+  readonly recordMcp?: Pick<import("../../../record/host/mcp.js").RecordMcpHost, "bindCommodore">;
 }
 
 export interface InternalAgentSendOptions {
@@ -392,7 +392,12 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         });
         embeddedServers.push({ name: FLEET_BROWSER_MCP_SERVER, server: browserConnection.embeddedServer, toolNames: browserConnection.toolNames, tools: browserConnection.tools, ...(browserConnection.instructions ? { instructions: browserConnection.instructions } : {}) });
       }
-      fleetMcpServers = [...(options.tools?.custom ?? []).map((group) => group.name), ...embeddedServers.map((server) => server.name)];
+      const groups = [...(options.tools?.custom ?? [])];
+      if (resources.resident && browserConnection && deps.recordMcp) {
+        const record = deps.recordMcp.bindCommodore(browserConnection, computerConnection, lifetime.signal, () => turnController?.signal);
+        if (record) groups.push(record);
+      }
+      fleetMcpServers = [...groups.map((group) => group.name), ...embeddedServers.map((server) => server.name)];
       const request: AgentRuntimeRequest = {
         model: options.model,
         ...(options.effort ? { effort: options.effort } : {}),
@@ -408,7 +413,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         builtins: [...(options.tools?.builtins ?? [])],
         ...(codexSlot ? { codexSlot } : {}),
         inputs: {
-          embeddedToolGroups: (options.tools?.custom ?? []).map(guarded),
+          embeddedToolGroups: groups.map(guarded),
           embeddedServers,
           ...(options.workspace?.mcpServers ? { externalMcpServers: options.workspace.mcpServers } : {}),
           ...(options.workspace?.env ? { env: options.workspace.env } : {}),

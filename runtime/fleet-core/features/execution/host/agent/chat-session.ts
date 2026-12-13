@@ -882,7 +882,10 @@ class AgentChatSession {
    * 백그라운드 작업이 끝나 자식이 모델을 다시 깨운 뒤 흐르기 시작한 내용이다. 닫는 자리는 `result`
    * 하나이고, 중지도 여기를 닫는다.
    */
-  private turnOpen = false;
+  private turnController?: AbortController;
+  private get turnOpen(): boolean { return this.turnController !== undefined; }
+  /** 턴을 넘기는 도구 호출은 받지 않는다. 토큰이 살아 있어도 중지·종료하면 이 신호는 끝난다. */
+  get currentTurnSignal(): AbortSignal | undefined { return this.turnController?.signal; }
   /** 열린 턴에서 지금 하는 일의 계열을 접어 보고한다. 보고할 곳이 없으면 null. */
   private readonly stepReporter: ChatStepReporter | null;
   /**
@@ -3518,7 +3521,7 @@ class AgentChatSession {
     // 새 턴의 출처와 무관하게 같은 활동축을 켠다. 아직 보내지 않은 지시만 보고 실패 시 거절할 수 있다.
     if (!this.seed.reportActivity(true) && source === "dispatch") return false;
     this.clearIdleTimer();
-    this.turnOpen = true;
+    this.turnController = new AbortController();
     this.observedTurns += 1;
     // 자식이 집어 간 지시도 이미 자식의 턴이다. 새 디스패치만 send()가 닿기를 기다린다.
     this.turnReachedChild = source !== "dispatch";
@@ -3540,8 +3543,10 @@ class AgentChatSession {
    * 않으면 세션은 조용히 멈춘 채 사용자의 다음 문장을 영영 받지 않는다.
    */
   private closeTurn(end: { readonly ok?: boolean; readonly stopped?: boolean; readonly durationMs?: number; readonly answer?: string; readonly failure?: import("@fleet-console/protocol/features/execution/shared/control").ConsoleTurnFailure }): void {
-    if (!this.turnOpen) return;
-    this.turnOpen = false;
+    const controller = this.turnController;
+    if (!controller) return;
+    this.turnController = undefined;
+    controller.abort();
     this.stepReporter?.turnClosed();
     // SDK 대화 세션이 살아 있어도 기기 제어는 이 턴과 함께 끝난다.
     this.seed.cancelComputerUse?.();
