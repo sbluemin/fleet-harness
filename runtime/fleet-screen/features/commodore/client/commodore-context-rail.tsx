@@ -4,7 +4,6 @@ import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
-import { useCommandBoardEnabled } from "../../workspace/client/command-board/command-board-experiment.js";
 import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { openCommanderConversation } from "../../workspace/client/commander-tab/commander-navigation.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
@@ -74,7 +73,6 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
   const name = useCommodoreName(commodoreId ?? "", t);
   const accent = useAvatarAccent(commodoreId ? commodoreAvatarKey(commodoreId) : null);
   const tasks = commodoreTasksList();
-  const commandBoardEnabled = useCommandBoardEnabled();
   const desktop = useViewMode().effective !== "mobile";
   const { isDrawer: isDrawerViewport } = useObjectivePanelDrawerMode();
   const panelState = useObjectivePanelState(commodoreId);
@@ -189,7 +187,7 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
           )}
         </div>
       ),
-      panelFooter: commandBoardEnabled && !hideCommandBoard ? (close) => (
+      panelFooter: !hideCommandBoard ? (close) => (
         <button
           type="button"
           className="commodore-edge-board-link"

@@ -70,7 +70,6 @@ import { CommandBoardGlyph } from "../command-board/command-board.js";
 import { useCommandBoardCounts, type CommandBoardCounts } from "../command-board/command-board-data.js";
 import { closeCommandBoard, openCommandBoard, toggleCommandBoard, useCommandBoardOpen } from "../command-board/command-board-store.js";
 import { closeStageView, useActiveStageViewId } from "../conversation/stage-view-store.js";
-import { useCommandBoardEnabled } from "../command-board/command-board-experiment.js";
 import { ArchiveInlineButton } from "../archive/archive-entry.js";
 import { shortcutCommandLabel, useShortcutOverrides } from "../../../../core/client/src/integration/shortcut-bindings.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
@@ -165,7 +164,6 @@ export function ObjectiveRecordsSideBar({
   const t = useT();
   useShortcutOverrides();
   const commandBoardOpen = useCommandBoardOpen();
-  const commandBoardEnabled = useCommandBoardEnabled();
   const commandBoardCounts = useCommandBoardCounts();
   const commandBoardShortcut = shortcutCommandLabel("console.command-board");
   const commandBoardTooltip = formatCommandBoardSidebarTooltip(t, commandBoardCounts, commandBoardShortcut);
@@ -668,7 +666,7 @@ export function ObjectiveRecordsSideBar({
       <div className={`side-bar-nav-wrap${compact ? " is-compact" : ""}`}>
         <ApprovalSidebarEntry compact={compact} />
         {topEntries}
-        {commandBoardEnabled ? (compact ? (
+        {compact ? (
           <button
             type="button"
             className={`side-bar-command-board-compact${commandBoardOpen ? " is-active" : ""}`}
@@ -705,7 +703,7 @@ export function ObjectiveRecordsSideBar({
           {/* 목표를 보는 자리에서 바로 보관함을 연다 — 하단 메뉴의 보관함과 같은 시트다. */}
           <ArchiveInlineButton />
           </div>
-        )) : null}
+        )}
         {lastTopEntries}
         {navTrailing}
       </div>

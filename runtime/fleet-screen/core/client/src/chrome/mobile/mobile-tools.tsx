@@ -7,7 +7,6 @@ import { MODELS_SETTINGS_SECTION_ID } from "../../../../../features/ai-gateway/c
 import { collectPluginSettingsSections } from "../../../../../features/settings/client/sections.js";
 import { CommandBoardGlyph } from "../../../../../features/workspace/client/command-board/command-board.js";
 import { useCommandBoardCounts } from "../../../../../features/workspace/client/command-board/command-board-data.js";
-import { useCommandBoardEnabled } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 
 import { useT } from "../../i18n/index.js";
 import { useExpandedSurfaceDescriptors, useFeatureRegistry } from "../../integration/feature-registry.js";
@@ -78,7 +77,6 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
   const registry = useFeatureRegistry();
   const attentionRows = useMobileAttentionRows();
   const archiveTotal = useObjectiveArchive().total;
-  const commandBoardEnabled = useCommandBoardEnabled();
   const boardCounts = useCommandBoardCounts();
   const allSettingsSections = collectPluginSettingsSections(registry.providers, language, t, "mobile");
   const settingsRows = allSettingsSections.filter((section) => section.mobile?.pluginRow !== undefined);
@@ -182,22 +180,20 @@ export function MobileTools({ theme, language }: { readonly theme: ConsoleTheme;
       },
     ];
 
-    if (commandBoardEnabled) {
-      cards.push({
-        key: "core:command-board",
-        icon: <CommandBoardGlyph size={22} />,
-        tone: "indigo",
-        title: t("settings.commandBoard.title"),
-        sub: null,
-        ...(boardCounts.review > 0 ? { badge: { text: String(boardCounts.review), tone: "awaiting" as const } } : {}),
-        desktopOnly: false,
-        disabled: false,
-        run: () => {
-          setMobileReturnDestination(null);
-          setMobileDestination({ kind: "command-board" });
-        },
-      });
-    }
+    cards.push({
+      key: "core:command-board",
+      icon: <CommandBoardGlyph size={22} />,
+      tone: "indigo",
+      title: t("commandBoard.title"),
+      sub: null,
+      ...(boardCounts.review > 0 ? { badge: { text: String(boardCounts.review), tone: "awaiting" as const } } : {}),
+      desktopOnly: false,
+      disabled: false,
+      run: () => {
+        setMobileReturnDestination(null);
+        setMobileDestination({ kind: "command-board" });
+      },
+    });
 
     for (const section of settingsRows) {
       cards.push({

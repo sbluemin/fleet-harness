@@ -13,7 +13,6 @@ import { ComputerUseRow } from "./computer-use-row.js";
 import { setGlobalSettingsField } from "./global-settings-store.js";
 import { Select } from "./mobile-host.js";
 import "./settings-mobile.css";
-import { CommandBoardGlyph } from "../../workspace/client/components/command-board-glyph.js";
 import { MobileIcon } from "../../../core/client/src/chrome/mobile/mobile-icons.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
@@ -227,23 +226,6 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
       <ComputerUseRow enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => save({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => save({ ...experiments, computerUseRemotePreview })} />
-      <div className="global-settings-row experiments-row" data-settings-item="experiments-command-board">
-        <div className="global-settings-row-text">
-          <p className="global-settings-resp-title">
-            {t("settings.commandBoard.title")}
-            <SettingsHelp title={t("settings.commandBoard.title")}><p>{t("settings.commandBoard.help")}</p></SettingsHelp>
-          </p>
-        </div>
-        <div className="experiments-row-controls">
-          <SettingsToggle
-            checked={experiments.commandBoard}
-            busy={saving}
-            disabled={saving}
-            ariaLabel={t("settings.commandBoard.title")}
-            onChange={(next) => save({ ...experiments, commandBoard: next })}
-          />
-        </div>
-      </div>
       <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="" data-settings-item="experiments-the-world">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
@@ -301,15 +283,6 @@ function MobileExperiments({ state, saving }: { readonly state: GlobalSettingsSt
     <>
     <SettingsCard title={<>{t("settings.experiments.aiCard")}<ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge></>}>
       <ComputerUseRow mobile enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => saveExperiments({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => saveExperiments({ ...experiments, computerUseRemotePreview })} />
-      <SettingsRow label={t("settings.commandBoard.title")} hint={t("settings.commandBoard.help")} icon={<CommandBoardGlyph size={22} />}>
-        <SettingsToggle
-          checked={experiments.commandBoard}
-          busy={saving}
-          disabled={saving}
-          ariaLabel={t("settings.commandBoard.title")}
-          onChange={(next) => saveExperiments({ ...experiments, commandBoard: next })}
-        />
-      </SettingsRow>
       <SettingsRow label={t("settings.theWorld.title")} hint={t("settings.theWorld.help")} icon={<MobileIcon name="layout" />}>
         <SettingsToggle
           checked={experiments.theWorld}

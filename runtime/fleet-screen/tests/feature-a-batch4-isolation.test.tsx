@@ -506,7 +506,7 @@ describe("feature-a batch 4a/4b/4c multi-server isolation", () => {
     expect(boardProbe.current().viewMode).toBe("commodore");
     expect(testStorage!.storage.device.get("fleet-console.commandBoard.viewMode")).toBe("commodore");
 
-    // Switch A -> B using exact mount-screen notification order (B has commandBoard=false and its own surface)
+    // Switch A -> B using exact mount-screen notification order (B has its own closed board and conversation surface)
     act(() => {
       mountScreenSwitchTo(storeB);
     });

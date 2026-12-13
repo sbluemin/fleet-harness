@@ -279,7 +279,6 @@ export function buildCoreSettingsSections(t: T, state: GlobalSettingsState | nul
         t("settings.experiments.aiCard"),
         t("settings.computerUse.title"),
         "Computer Use",
-        t("settings.commandBoard.title"),
         t("settings.theWorld.title"),
         "The World",
         "더 월드",

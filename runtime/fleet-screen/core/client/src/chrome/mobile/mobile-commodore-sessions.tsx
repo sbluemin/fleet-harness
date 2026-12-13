@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import { useClusterIndex } from "../../../../../features/workspace/client/objective-clusters.js";
 import { useAvatarClaims } from "../../../../../features/workspace/client/avatars.js";
 import { CommandBoardGlyph } from "../../../../../features/workspace/client/command-board/command-board.js";
-import { useCommandBoardEnabled } from "../../../../../features/workspace/client/command-board/command-board-experiment.js";
 import { isNotStartedRow, useCommanderRows } from "../../../../../features/workspace/client/commander-tab/commander-rows.js";
 import { readCommodoreList, refreshCommodoreList, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { addCommodoreTheaterFromPath } from "../../../../../features/commodore/client/theaters-api.js";
@@ -35,7 +34,6 @@ export function useMobileCommodoreAttentionCount(commodoreId: string): number {
  */
 export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commodoreId: string; readonly leave: (run: () => void) => void }) {
   const t = useT(true);
-  const commandBoardEnabled = useCommandBoardEnabled();
   const state = useConsoleState();
   const bindings = useRailEntries();
   const clusterIndex = useClusterIndex();
@@ -143,23 +141,21 @@ export function MobileCommodoreSessions({ commodoreId, leave }: { readonly commo
         </div>
       </> : null}
       <MobileCommanderList key={commodoreId} rows={{ sorted }} leave={leave} hasAttention={attention.length > 0} />
-      {commandBoardEnabled ? (
-        <button
-          type="button"
-          data-press="r1"
-          className="mobile-commodore-board-link"
-          onClick={() => leave(() => setMobileDestination({ kind: "command-board", commodoreId }))}
-        >
-          <span className="mobile-commodore-board-link-main">
-            <CommandBoardGlyph size={16} />
-            <span>{t("commandBoard.mobileOpenBoard")}</span>
-          </span>
-          <span className="mobile-commodore-board-link-meta">
-            {settledSummary ? <span>{settledSummary}</span> : null}
-            <span aria-hidden="true">→</span>
-          </span>
-        </button>
-      ) : null}
+      <button
+        type="button"
+        data-press="r1"
+        className="mobile-commodore-board-link"
+        onClick={() => leave(() => setMobileDestination({ kind: "command-board", commodoreId }))}
+      >
+        <span className="mobile-commodore-board-link-main">
+          <CommandBoardGlyph size={16} />
+          <span>{t("commandBoard.mobileOpenBoard")}</span>
+        </span>
+        <span className="mobile-commodore-board-link-meta">
+          {settledSummary ? <span>{settledSummary}</span> : null}
+          <span aria-hidden="true">→</span>
+        </span>
+      </button>
       <MobileArchivedFinished commodoreId={commodoreId} leave={leave} />
     </div>
   );
