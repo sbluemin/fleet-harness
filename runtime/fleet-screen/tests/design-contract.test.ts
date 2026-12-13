@@ -1400,7 +1400,6 @@ describe("Console core design contract", () => {
       [source("styles/components.css"), ".theater-menu"],
       [source("styles/components.css"), ".command-band-system-menu"],
       [source("styles/components.css"), ".fc-composer-menu"],
-      [source("styles/components.css"), ".fc-coord-menu"],
       [source("../../../features/workspace/client/conversation/conversation-dock.css"), ".sidebar-emblem-menu"],
     ];
     for (const [css, selector] of surfaces) {
@@ -1409,6 +1408,10 @@ describe("Console core design contract", () => {
       expect(block, selector).toContain("border-radius: var(--popover-radius);");
       expect(block, selector).toContain("background: var(--popover-face);");
     }
+    const sharedModelPopover = source("../../../features/commodore/client/commodore.css");
+    expect(rule(sharedModelPopover, ".commodore-settings-popover")).toContain("border-radius: var(--popover-radius);");
+    expect(rule(sharedModelPopover, ".commodore-settings-popover")).toContain("background: var(--popover-face);");
+    expect(rule(sharedModelPopover, ".commodore-settings-popover-clip")).toContain("padding: var(--popover-pad);");
     for (const [css, selector] of [
       [source("styles/components.css"), ".theater-menu-item"],
       [source("styles/components.css"), ".fc-composer-menu__item"],
@@ -2672,7 +2675,6 @@ describe("Effort track interaction grammar", () => {
 
     // 한 공유 계기가 추론 강도 트랙의 hover 문법을 소유한다.
     expect(source("../../../features/execution/client/agent/chat/coordinate-menu.tsx")).toContain("<EffortTrack");
-    expect(source("../../../features/ai-gateway/client/components/model-coordinate-picker.tsx")).toContain("<EffortTrack");
     expect(preview).toContain("background: var(--brass)");
     expect(preview).toContain("transform: scale(3)");
     expect(knobHover).toContain("transform: scale(1.1)");

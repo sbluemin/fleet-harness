@@ -72,7 +72,7 @@ describe("Commander model switch in objective details", () => {
     expect(trigger().disabled).toBe(false);
     expect(trigger().textContent).toContain("Opus");
     await act(async () => { trigger().click(); });
-    const sonnet = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((el) => el.textContent?.includes("Sonnet"));
+    const sonnet = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((el) => el.textContent?.includes("Sonnet"));
     expect(sonnet).toBeTruthy();
     await act(async () => { sonnet!.click(); });
     expect(request).toHaveBeenCalledWith("/objective/patch", { objectiveId: "obj-1", patch: { launch: { model: "sonnet[1m]" } } });

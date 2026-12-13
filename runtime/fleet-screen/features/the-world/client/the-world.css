@@ -372,8 +372,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .commodore-rail-tip,
   .commodore-routines-menu-host,
   .commodore-routines-scrim,
-  .fc-coord-menu,
-  .fc-coord-submenu,
   .fc-model-picker__popup,
   .fc-select__popup,
   .fc-confirm-scrim,
@@ -528,8 +526,6 @@ html[data-window-drag="true"] .the-world-root :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
   .fc-select__popup,
-  .fc-coord-menu,
-  .fc-coord-submenu,
   .quota-popover,
   .quota-hover-card,
   .theater-menu,
@@ -593,9 +589,7 @@ html[data-window-drag="true"] .the-world-root :is(
 :root[data-the-world-open="true"] :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
-  .fc-select__popup,
-  .fc-coord-menu,
-  .fc-coord-submenu
+  .fc-select__popup
 ) {
   --popover-face: oklch(17% 0.024 258 / 58%);
 }
@@ -17231,8 +17225,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .commodore-rail-tip,
   .commodore-routines-menu-host,
   .commodore-routines-scrim,
-  .fc-coord-menu,
-  .fc-coord-submenu,
   .fc-model-picker__popup,
   .fc-select__popup,
   .fc-confirm-scrim,
@@ -17372,9 +17364,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
-  .fc-select__popup,
-  .fc-coord-menu,
-  .fc-coord-submenu
+  .fc-select__popup
 ) {
   --popover-face: oklch(99.6% 0.002 240 / 74%);
 }
@@ -17382,8 +17372,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 /* T2: 낮 모델·라우팅 피커 선택 행에서 회색 띠를 걷어 내고 맑은 고휘도 화이트 크리스탈 유리 필로 부각 */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] :is(
   .commodore-settings-popover .commodore-composer-row-line.is-active,
-  .fc-coord-menu .fc-coord-menu-item.is-active,
-  .fc-coord-submenu .fc-coord-menu-item.is-active,
   .fc-model-picker__popup .fc-select__option[aria-selected="true"],
   .fc-select__popup .fc-select__option[aria-selected="true"]
 ) {
@@ -17442,8 +17430,6 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   .commodore-rail-tip,
   .commodore-routines-menu-host,
   .commodore-routines-scrim,
-  .fc-coord-menu,
-  .fc-coord-submenu,
   .fc-model-picker__popup,
   .fc-select__popup,
   .fc-confirm-scrim,
@@ -17583,9 +17569,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 :root[data-the-world-open="true"][data-the-world-sky-phase="sunset"] :is(
   .commodore-settings-popover,
   .fc-model-picker__popup,
-  .fc-select__popup,
-  .fc-coord-menu,
-  .fc-coord-submenu
+  .fc-select__popup
 ) {
   --popover-face: oklch(22% 0.026 36 / 58%);
 }

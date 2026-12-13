@@ -1,14 +1,16 @@
 import { useMemo } from "react";
 import { ModelCoordinatePicker, rosterCoordinateWords, type ModelCoordinatePickerExtra, type ModelCoordinateValue } from "../../ai-gateway/client/components/model-coordinate-picker.js";
+import { useRoleThresholds } from "../../ai-gateway/client/components/model-coordinate-list.js";
 import { launchProviderFromGroupId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import { compareModelProviders } from "../../ai-gateway/client/model-provider-order.js";
 import type { Translate } from "@fleet-console/i18n";
 import { isAgentEffort, type ModelRosterRow, type ModelRosterTarget } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 
 import { useCommodoreRoster, type useCommodore } from "./commodore-state.js";
+import { roleGuide } from "./commodore-intelligence.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
-import { CommodoreJudgmentMark } from "./commodore-glyphs.js";
+import { CommodoreJudgmentMark, CommodoreRoleInsignia } from "./commodore-glyphs.js";
 
 /**
  * 사령관 설정의 값과 선택기 — 데스크톱 Theater Inbox 의 사령관 「설정」 칸과 폰 사령관 화면이 함께 쓴다.
@@ -40,6 +42,8 @@ export function CommodoreCoordinateField({ t, target, label, value, fallback, di
     () => (rawRoster ? [...rawRoster].sort((left, right) => compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id))) : null),
     [rawRoster],
   );
+  const thresholds = useRoleThresholds();
+  const guide = roleGuide(target === "agent" ? "overseer" : "lead", thresholds);
   const auto = t("commodore.board.commander.effortAuto");
   const fallbackWords = rosterCoordinateWords(roster, fallback, auto);
   const judgmentLabel = t("commodore.settings.commanderJudgment");
@@ -54,15 +58,20 @@ export function CommodoreCoordinateField({ t, target, label, value, fallback, di
       value={value}
       fallback={fallback}
       onChange={onChange}
-      startAt="list"
+      autoEffort={target === "launch"}
+      guide={guide}
       speed={{ fastLabel: t("commodore.settings.fast"), ultrafastLabel: t("commodore.settings.ultrafast") }}
+      popover={{
+        icon: <CommodoreRoleInsignia role={target === "agent" ? "commodore" : "commander"} className="commodore-settings-popover-insignia" />,
+        title: target === "agent" ? t("commodore.settings.model") : t("commodore.settings.commander"),
+        scope: t("commodore.composerSettings.scope"),
+      }}
       {...(disabled ? { disabled } : {})}
       {...(reset ? { reset: { ...reset, description: [fallbackWords.model, fallbackWords.effort].filter(Boolean).join(" · ") } } : {})}
       labels={{
         menu: label,
         effort: t("commodore.board.commander.effortAria"),
         auto,
-        back: t("commodore.board.launch.backToModels"),
         loading: t("commodore.board.launch.loading"),
         empty: t("commodore.board.launch.empty"),
         off: t("commodore.board.launch.off"),

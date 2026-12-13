@@ -114,7 +114,16 @@
 .command-board-sheet-context .dispatch-flow { max-width: 100%; }
 .command-board-sheet-context > .command-board-sheet-sec { order: 1; }
 .command-board-sheet .objectives-members { padding: 0; border-top: 0; }
-.command-board-sheet .objectives-member { min-width: 0; padding-inline: 0; }
+.command-board-sheet .objectives-member {
+  min-width: 0;
+  padding: 7px 8px;
+  margin: 0 -8px;
+  border-radius: var(--radius-xs);
+  transition: background var(--duration-fast);
+}
+.command-board-sheet .objectives-member:hover {
+  background: var(--wash-hover);
+}
 @container objective-detail (min-width: 630px) {
   .command-board-sheet-body {
     display: grid;
