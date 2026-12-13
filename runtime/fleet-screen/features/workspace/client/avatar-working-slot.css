@@ -1,0 +1,18 @@
+[data-avatar-working-slot] {
+  display: grid;
+  flex: none;
+  grid-template: 100% / 100%;
+  pointer-events: none;
+}
+
+[data-avatar-working-slot] > [data-layer] {
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+}
+
+[data-avatar-working-slot] > [data-layer="chip"] { opacity: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  [data-avatar-working-slot] * { animation: none !important; transition: none !important; }
+}

@@ -4,7 +4,6 @@ import { createWorkingPainter, type WorkingGlyph } from "./working-capsule-paint
 export type { WorkingGlyph };
 
 const RATE = 26;
-const WIDTH = 90;
 const HEIGHT = 40;
 
 type Spring = { weight: number; velocity: number };
@@ -42,24 +41,31 @@ function isLightCapsuleSurface(canvas: HTMLCanvasElement): boolean {
   return root.getAttribute("data-theme") === "light";
 }
 
-export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
+export function WorkingCapsule({ glyph, avatarSize, still = false }: {
+  readonly glyph: WorkingGlyph;
+  readonly avatarSize?: number;
+  readonly still?: boolean;
+}) {
+  const compact = avatarSize !== undefined && avatarSize < 80;
+  const width = compact ? 40 : 90;
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const target = React.useRef(glyph);
   React.useLayoutEffect(() => {
     target.current = glyph;
   }, [glyph]);
 
-  // 진행 신호만은 동작 줄이기와 무관하게 계속 움직인다. 상태 변경 때 시계나 프레임 루프를 다시 만들지 않는다.
+  // 정지한 칩은 도구·테마가 바뀔 때만 다시 그린다.
   React.useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
 
     const springs = new Map<WorkingGlyph, Spring>([[target.current, { weight: 1, velocity: 0 }]]);
-    const paint = createWorkingPainter(ctx);
+    const paint = createWorkingPainter(ctx, compact);
     let light = isLightCapsuleSurface(canvas);
     const syncTheme = () => {
       light = isLightCapsuleSurface(canvas);
+      if (still) tick(start);
     };
     const root = canvas.ownerDocument.documentElement;
     const worldRoot = canvas.closest<HTMLElement>(".the-world-root[data-sky-phase]");
@@ -67,7 +73,7 @@ export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
     observer?.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-view-mode", "data-mobile-scheme"] });
     if (worldRoot) observer?.observe(worldRoot, { attributes: true, attributeFilter: ["data-sky-phase"] });
 
-    let frame: number;
+    let frame = 0;
     let last = performance.now();
     const start = last;
     const tick = (timestamp: number) => {
@@ -77,21 +83,23 @@ export function WorkingCapsule({ glyph }: { readonly glyph: WorkingGlyph }) {
 
       // 두 CSS 크기의 종횡비가 같으므로 레이아웃을 읽지 않고도 화면 배율을 따라갈 수 있다.
       const scale = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
-      if (canvas.width !== WIDTH * scale || canvas.height !== HEIGHT * scale) {
-        canvas.width = WIDTH * scale;
+      if (canvas.width !== width * scale || canvas.height !== HEIGHT * scale) {
+        canvas.width = width * scale;
         canvas.height = HEIGHT * scale;
       }
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      ctx.clearRect(0, 0, WIDTH, HEIGHT);
+      ctx.clearRect(0, 0, width, HEIGHT);
       paint(springs, (now - start) / 1000, light);
-      frame = window.requestAnimationFrame(tick);
+      if (!still) frame = window.requestAnimationFrame(tick);
     };
     tick(start);
     return () => {
       observer?.disconnect();
       window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [compact, width, still, still ? glyph : null]);
 
-  return <canvas ref={canvasRef} className="group-chat-working-canvas" aria-hidden="true" />;
+  if (avatarSize === undefined) return <canvas ref={canvasRef} className="group-chat-working-canvas" aria-hidden="true" />;
+  const size = avatarSize === 48 ? 24 : avatarSize;
+  return <canvas ref={canvasRef} style={{ width: compact ? size : 78, height: compact ? size : 35 }} aria-hidden="true" />;
 }

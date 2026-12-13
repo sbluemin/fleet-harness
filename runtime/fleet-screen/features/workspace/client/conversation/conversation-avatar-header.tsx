@@ -1,3 +1,4 @@
+import { AvatarWorkingSlot, useOwnTurn } from "../avatar-working-slot.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { getConsoleAreaRect, getFixedOrigin, subscribeConsoleAreaResize } from "@fleet-console/ui/console-area";
@@ -285,6 +286,7 @@ export function ConversationAvatarHeader({
   const t = useT();
   const members = config.members ?? [];
   const lead = config.lead;
+  const ownTurn = useOwnTurn(lead?.activityObjectiveId);
   const stage = config.stage;
   const roster = config.roster;
   const rosterEntries = useMemo<readonly ConversationHeaderMember[]>(() => {
@@ -359,34 +361,36 @@ export function ConversationAvatarHeader({
         ) : lead ? (
           <div className="conversation-avatar-item is-lead">
             <span className="conversation-avatar-figure">
-              {hasMembers ? (
-                <ClusterRowAvatar
-                  variant="header"
-                  lead={{
-                    key: lead.key,
-                    role: lead.role,
-                    state: lead.state ?? "idle",
-                    label: lead.label,
-                    activityObjectiveId: lead.activityObjectiveId,
-                    figure: lead.role === "commodore",
-                  }}
-                  members={members}
-                  size={LEAD_AVATAR_SIZE}
-                  decorative
-                />
-              ) : (
-                <KeyedAvatar
-                  avatarKey={lead.key}
-                  role={lead.role}
-                  state={lead.state ?? "idle"}
-                  activityObjectiveId={lead.activityObjectiveId}
-                  size={LEAD_AVATAR_SIZE}
-                  label={lead.label}
-                  decorative
-                  figure={lead.role === "commodore"}
-                  className="conversation-pill-mark"
-                />
-              )}
+              <AvatarWorkingSlot key={lead.key} size={LEAD_AVATAR_SIZE} working={lead.workingGlyph != null || ownTurn} glyph={lead.workingGlyph ?? "work"}>
+                {hasMembers ? (
+                  <ClusterRowAvatar
+                    variant="header"
+                    lead={{
+                      key: lead.key,
+                      role: lead.role,
+                      state: lead.state ?? "idle",
+                      label: lead.label,
+                      activityObjectiveId: lead.activityObjectiveId,
+                      figure: lead.role === "commodore",
+                    }}
+                    members={members}
+                    size={LEAD_AVATAR_SIZE}
+                    decorative
+                  />
+                ) : (
+                  <KeyedAvatar
+                    avatarKey={lead.key}
+                    role={lead.role}
+                    state={lead.state ?? "idle"}
+                    activityObjectiveId={lead.activityObjectiveId}
+                    size={LEAD_AVATAR_SIZE}
+                    label={lead.label}
+                    decorative
+                    figure={lead.role === "commodore"}
+                    className="conversation-pill-mark"
+                  />
+                )}
+              </AvatarWorkingSlot>
             </span>
             {lead.tooltip ? <span className="conversation-avatar-tip" aria-hidden="true">{lead.tooltip}</span> : null}
           </div>

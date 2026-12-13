@@ -62,6 +62,7 @@ export interface ConversationAvatarHeaderConfig {
     readonly label: string;
     readonly state?: MongleState;
     readonly activityObjectiveId?: string | null;
+    readonly workingGlyph?: import("../../execution/client/agent/chat/group/working-capsule.js").WorkingGlyph | null;
     /** 지정하면 호버·키보드 포커스 시 대표 아바타의 개별 이름 라벨을 띄운다(지휘관 등). */
     readonly tooltip?: string;
     readonly ariaLabel?: string;
