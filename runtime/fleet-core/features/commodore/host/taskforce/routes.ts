@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   TASKFORCE_ROUTE_NAMES,
   type TaskforceJudgingStatus,
+  type TaskforcePluginReference,
   type TaskforceState,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
 import {
@@ -44,6 +45,8 @@ export interface TaskforceRouteContext {
 export interface TaskforceRouteHooks {
   /** 아는 사령관인가 — 성원 검증이 여기에 기대어 선다. 없으면 모양만 검사한다. */
   readonly isKnownCommodore?: (commodoreId: string) => boolean;
+  /** 전역 설치 플러그인 조회 — 설치된 플러그인만 참조로 허용한다. 없으면 플러그인 참조를 거절한다. */
+  readonly resolveGlobalPlugin?: (pluginId: string) => { readonly id: string; readonly label: string } | null;
   /** TF가 지워진 뒤 부르는 조합의 뒷정리 — 사이드바 순서·섹션 소속에서 id를 뺀다. */
   readonly onDeleted?: (taskforceId: string) => void;
 }
@@ -113,10 +116,19 @@ export function createTaskforceRoutes(
       const taskforce = read(taskforceId);
       return { taskforce, judging: judgingOf(taskforce), ...store.readLedger(taskforceId, { ...(limit !== undefined ? { limit } : {}), ...(before !== undefined ? { before } : {}) }) };
     }) },
-    { name: TASKFORCE_ROUTE_NAMES.post, method: "POST", summary: "Post the person's utterance to a TaskForce.", handler: json(taskforcePostSchema, ({ taskforceId, text, mentions = [], replyTo, images = [] }, req) => {
+    { name: TASKFORCE_ROUTE_NAMES.post, method: "POST", summary: "Post the person's utterance to a TaskForce.", handler: json(taskforcePostSchema, ({ taskforceId, text, mentions = [], replyTo, images = [], contextReferences = [] }, req) => {
       const clientSendId = z.uuid().safeParse(req.headers?.["x-fleet-client-send"]).data;
       read(taskforceId);
       for (const member of mentions) known(member);
+      const seenPlugins = new Set<string>();
+      const resolvedContextReferences: TaskforcePluginReference[] = [];
+      for (const ref of contextReferences) {
+        const resolved = hooks.resolveGlobalPlugin?.(ref.id) ?? null;
+        if (!resolved) throw new TaskforceStoreError("invalid_request");
+        if (seenPlugins.has(resolved.id)) continue;
+        seenPlugins.add(resolved.id);
+        resolvedContextReferences.push({ kind: "plugin", id: resolved.id, label: resolved.label.slice(0, 200) });
+      }
       const decoded = images.map((image) => {
         let bytes: Buffer;
         try { bytes = Buffer.from(image.dataBase64, "base64"); }
@@ -133,6 +145,7 @@ export function createTaskforceRoutes(
           speaker: { kind: "person" }, text, mentions,
           ...(replyTo !== undefined ? { replyTo } : {}),
           ...(saved.length ? { images: saved } : {}),
+          ...(resolvedContextReferences.length ? { contextReferences: resolvedContextReferences } : {}),
         }, clientSendId);
         if (saved.length && entry.seq !== provisional) store.moveImages(taskforceId, provisional, entry.seq);
         return { taskforce: state, entry };

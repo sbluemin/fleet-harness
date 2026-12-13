@@ -44,7 +44,7 @@ import { DESKTOP_OFFSCREEN_PREVIEW_STILL_PATH, DESKTOP_REMOTE_PREVIEW_FRAME_PATH
 import { createRemoteAdminRoutes } from "../../../features/remote-access/host/admin-routes.js";
 import { createPairingRoutes } from "../../../features/remote-access/host/pairing-routes.js";
 import { createUpdatesRoutes } from "../../../features/updates/host/routes.js";
-import { CHAT_FILE_PREVIEW_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
+import { CHAT_FILE_PREVIEW_PATH, CHAT_FILE_SUGGEST_PATH } from "@fleet-console/protocol/features/workspace/shared/chat-file";
 import { createWorkspaceRoutes } from "../../../features/workspace/host/routes.js";
 import { createMcpHttpTransport } from "../transport/mcp-http.js";
 import { consoleRuntimeHosts } from "../../../features/execution/host/agent/runtime-port.js";
@@ -347,6 +347,14 @@ export const SERVER_API_CATALOG: readonly ApiCatalogEntry[] = [
     method: "POST",
     path: CHAT_FILE_PREVIEW_PATH,
     summary: "채팅에서 선택한 작전 구역 파일을 읽기 전용으로 미리 봅니다.",
+    category: "Observer",
+    gate: "origin-write",
+    transport: "http",
+  },
+  {
+    method: "POST",
+    path: CHAT_FILE_SUGGEST_PATH,
+    summary: "현재 대화의 작전 구역/목표 루트 아래 일반 파일의 상대 경로 후보를 조회합니다.",
     category: "Observer",
     gate: "origin-write",
     transport: "http",
@@ -2365,6 +2373,10 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
       runAsyncHandler(handleChatFilePreview(req, res), res);
       return;
     }
+    if (pathname === CHAT_FILE_SUGGEST_PATH) {
+      runAsyncHandler(handleChatFileSuggest(req, res), res);
+      return;
+    }
     if (pathname === "/api/v1/theaters/folder-listings") {
       runAsyncHandler(handleTheaterFoldersList(req, res), res);
       return;
@@ -3434,7 +3446,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
   }
   lifecycle.setShutdown(stopServer);
 
-  const { handleChatFilePreview, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore } = createWorkspaceRoutes({
+  const { handleChatFilePreview, handleChatFileSuggest, handleTheaterFoldersList, handleTheaterFolderGrants, handleDeferredDeletionRestore } = createWorkspaceRoutes({
     paths: workspacePaths, folderGrants, deletionCoordinator, isTerminalAuthorized, readJsonBody, writeJson,
     localDesktop: (req) => isLoopbackListener(req) && clientKindOf(req) === "desktop",
   });
@@ -3715,6 +3727,7 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         commodoreSession: commodore.host.session,
         commodoreCoordinates: commodore.host.coordinates,
         commodoreAutoMemoryEnabled: commodore.commanderAutoMemoryEnabled,
+        objectivePlugins: commodore.objectivePlugins,
       });
       consoleAgentOwners.add("objectives");
       // 구성원 세션에는 토큰을 내지 않고, 직접 불러도 실행 전에 거절한다.

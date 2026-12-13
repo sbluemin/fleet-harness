@@ -219,6 +219,7 @@ export type TaskforcePostInput = {
     mime: TaskforceImageMime;
     dataBase64: string;
   }[];
+  contextReferences?: TaskforcePluginReference[];
 };
 
 export type TaskforceUpdateInput = {

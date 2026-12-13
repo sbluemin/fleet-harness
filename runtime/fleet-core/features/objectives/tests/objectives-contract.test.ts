@@ -127,7 +127,7 @@ function boardCalls(tools: readonly ConsoleMcpTool[]): Pick<ConsoleMcpTool, "exe
   return { execute: (args, context) => toolForAction(tools, (args as { action: unknown }).action).execute(args, context) };
 }
 
-function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null }) {
+function harness(routingOrigin: () => string | null = () => null, options?: { readonly reportQuietMs?: number; readonly commodoreAutoMemoryEnabled?: (commodoreId: string) => boolean; readonly commodoreCommander?: (commodoreId: string) => { readonly model: string; readonly effort?: string; readonly speed?: "standard" | "fast" | "ultrafast"; readonly fast?: boolean } | null; readonly commodoreSession?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly commodoreCoordinates?: (commodoreId: string) => { readonly model: string; readonly effort?: string } | null; readonly objectivePlugins?: () => readonly { readonly id: string; readonly label?: string }[]; readonly freshNotices?: Set<string> }) {
   // 실제 파일 저장소는 심볼릭 링크 경로를 거절한다 — macOS 의 /var 같은 임시 경로도 실경로로 고정한다.
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-objectives-")));
   dirs.push(dir);
@@ -361,11 +361,14 @@ title: input.title});
         disposedChats.push(objectiveId);
         disposeChatCalls.push({ objectiveId, ...(options?.ifIdle !== undefined ? { ifIdle: options.ifIdle } : {}) });
       },
-      markNextOpenFresh: (objectiveId: string) => { markedFresh.push(objectiveId); },
+      markNextOpenFresh: (objectiveId: string) => { markedFresh.push(objectiveId); options?.freshNotices?.add(objectiveId); },
+      isNextOpenFresh: (objectiveId: string) => options?.freshNotices?.has(objectiveId) ?? false,
+      consumeFreshNotice: (objectiveId: string) => { options?.freshNotices?.delete(objectiveId); },
     },
     ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}),
     ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}),
     ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}),
+    ...(options?.objectivePlugins ? { objectivePlugins: options.objectivePlugins } : {}),
     paths: { workspaceHash: () => "t1", resolveCommodoreTheaterPath: () => theaterPath, resolveObjectiveOwner: () => "c1", listCommodoreTheaters: () => [{ id: "t1", label: "Project" }], resolveObjectivePath: () => theaterPath },
   } as unknown as ObjectivesFeatureDeps;
   const launchOptions = { now: () => clock, commodoreAutoMemoryEnabled: options?.commodoreAutoMemoryEnabled, ...(options?.reportQuietMs !== undefined ? { reportQuietMs: options.reportQuietMs } : {}), ...(options?.commodoreCommander ? { commodoreCommander: options.commodoreCommander } : {}), ...(options?.commodoreSession ? { commodoreSession: options.commodoreSession } : {}), ...(options?.commodoreCoordinates ? { commodoreCoordinates: options.commodoreCoordinates } : {}) };
@@ -413,7 +416,7 @@ title: input.title});
   const objectiveFile = (objectiveId: string) => path.join(objectivesDir, objectiveId, "objective.json");
   const savedObjective = (objectiveId: string) => JSON.parse(fs.readFileSync(objectiveFile(objectiveId), "utf8")) as Saved;
   const savedIds = () => (fs.existsSync(objectivesDir) ? fs.readdirSync(objectivesDir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name) : []);
-  return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, activity, outcomes, outputDetails, chatGenerations, turnEndListeners, emitTurnEnd: (id: string) => {
+  return { ctx, store, events, launch, call, consoleTool, consoleDetail, route, resultFile, objectiveRecords, archivedObjectiveRecords, archiveCalls, accessCalls, objectiveRecordsHost, add, sent, deliveries, launches, woken, deleted, objectivesDir, objectiveFile, savedObjective, savedIds, workspace, theaterPath, activity, outcomes, outputDetails, chatGenerations, turnEndListeners, emitTurnEnd: (id: string) => {
     const output = { status: "unavailable" as const, outcome: outcomes.get(id) ?? "unknown", ...outputDetails.get(id) };
     for (const listener of turnEndListeners) listener({ objectiveId: id, generation: chatGenerations.get(id), output });
   }, interrupted, resumed, disposedChats, disposeChatCalls, markedFresh, surfaces, hostChat, hostFault, restart, advertised, advanceClock: (ms: number) => { clock += ms; } };
@@ -4249,5 +4252,109 @@ describe("Objectives contract", () => {
     expect(h.disposedChats.sort()).toEqual([c.id, cMember].sort());
     expect(h.disposeChatCalls.every((entry) => entry.ifIdle === true)).toBe(true);
     expect(h.markedFresh).toEqual([]);
+  });
+
+  it("validates contextReferences on commander/message and conversation/broadcast and guards slash commands against fresh-notice and OpenUI wrappers", async () => {
+    const freshNotices = new Set<string>();
+    const h = harness(() => "http://console.invalid", {
+      freshNotices,
+      objectivePlugins: () => [{ id: "active@team", label: "Active Tool" }],
+    });
+    fs.mkdirSync(path.join(h.theaterPath, "src"), { recursive: true });
+    fs.writeFileSync(path.join(h.theaterPath, "src", "index.ts"), "SECRET_CONTENT_DO_NOT_INLINE");
+    const outsideDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "fleet-obj-out-")));
+    dirs.push(outsideDir);
+    fs.writeFileSync(path.join(outsideDir, "outside.txt"), "outside");
+    fs.symlinkSync(path.join(outsideDir, "outside.txt"), path.join(h.theaterPath, "escape.txt"));
+
+    const obj = await h.launch.create({ commodoreId: "c1", theaterId: "t1", title: "Context refs", missions: [{ text: "work" }] });
+    await h.launch.startCommander(obj.id);
+    const commander = obj.id;
+    h.activity.set(commander, "idle");
+
+    // 비활성/미설치 플러그인 및 심볼릭 링크·경계 밖 파일은 400으로 거절한다.
+    expect(await h.route("commander/message", {
+      objectiveId: commander,
+      text: "use excluded",
+      contextReferences: [{ kind: "plugin", id: "excluded@team", label: "excluded" }],
+    })).toMatchObject({ status: 400, value: { error: "plugin_not_found" } });
+    expect(await h.route("commander/message", {
+      objectiveId: commander,
+      text: "read escape",
+      contextReferences: [{ kind: "file", path: "escape.txt", label: "escape.txt" }],
+    })).toMatchObject({ status: 400, value: { error: "invalid_context_reference" } });
+    expect(await h.route("conversation/broadcast", {
+      objectiveId: commander,
+      text: "broadcast escape",
+      contextReferences: [{ kind: "file", path: "../outside.txt", label: "outside.txt" }],
+    })).toMatchObject({ status: 400, value: { error: "invalid_context_reference" } });
+
+    // 검증된 플러그인·파일 참조는 구조화 헤더(상대 경로만, 내용 미포함)로 전달된다.
+    const validMsg = await h.route("commander/message", {
+      objectiveId: commander,
+      text: "inspect this file",
+      contextReferences: [
+        { kind: "plugin", id: "active@team", label: "spoofed" },
+        { kind: "file", path: "src/index.ts", label: "spoofed" },
+      ],
+    });
+    expect(validMsg.status).toBe(200);
+    const delivered = h.sent.at(-1)!.text;
+    expect(delivered).toContain('{"id":"active@team","name":"Active Tool"}');
+    expect(delivered).toContain('{"path":"src/index.ts","name":"index.ts"}');
+    expect(delivered).toContain("inspect this file");
+    expect(delivered).not.toContain("SECRET_CONTENT_DO_NOT_INLINE");
+    expect(delivered).not.toContain(h.theaterPath);
+    expect(h.deliveries.at(-1)?.display).toBe("inspect this file");
+
+    // conversation/broadcast도 검증된 contextReferences를 함께 전달한다.
+    const validBroadcast = await h.route("conversation/broadcast", {
+      objectiveId: commander,
+      text: "sync all",
+      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+    });
+    expect(validBroadcast.status).toBe(200);
+    expect(h.sent.at(-1)!.text).toContain('{"path":"src/index.ts","name":"index.ts"}');
+    expect(h.sent.at(-1)!.text).toContain("sync all");
+
+    // 슬래시 명령 보호: fresh-notice(앞 추가)와 OpenUI 피드백(뒤 추가)이 `/` 명령을 오염시키거나 소비하지 않는다.
+    freshNotices.add(commander);
+    h.outcomes.set(commander, "completed");
+    h.outputDetails.set(commander, {
+      revision: 1,
+      report: { answer: "```openui\nroot = NonExistentWidget()\n```", sentTo: [], byPerson: false, pendingWork: false },
+    });
+    h.emitTurnEnd(commander);
+
+    const compactSlash = await h.route("commander/message", {
+      objectiveId: commander,
+      text: "/compact",
+      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+    });
+    expect(compactSlash.status).toBe(200);
+    expect(h.sent.at(-1)!.text).toBe("/compact");
+    expect(freshNotices.has(commander)).toBe(true);
+
+    const skillSlash = await h.route("commander/message", {
+      objectiveId: commander,
+      text: "/review",
+      contextReferences: [{ kind: "file", path: "src/index.ts", label: "index.ts" }],
+    });
+    expect(skillSlash.status).toBe(200);
+    expect(h.sent.at(-1)!.text.startsWith("/review")).toBe(true);
+    expect(h.sent.at(-1)!.text).toContain('{"path":"src/index.ts","name":"index.ts"}');
+    expect(h.sent.at(-1)!.text).not.toContain("NonExistentWidget");
+    expect(freshNotices.has(commander)).toBe(true);
+
+    // 다음 일반 메시지에서는 보류된 fresh-notice와 OpenUI 피드백이 정상 적용된다.
+    const normalAfterSlash = await h.route("commander/message", {
+      objectiveId: commander,
+      text: "ordinary follow-up",
+    });
+    expect(normalAfterSlash.status).toBe(200);
+    const wrapped = h.sent.at(-1)!.text;
+    expect(wrapped).toContain("ordinary follow-up");
+    expect(wrapped).not.toBe("ordinary follow-up");
+    expect(freshNotices.has(commander)).toBe(false);
   });
 });

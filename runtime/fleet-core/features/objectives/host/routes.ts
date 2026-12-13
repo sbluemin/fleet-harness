@@ -18,6 +18,7 @@ import type { PrStatusService } from "./pr-status.js";
 import { ObjectiveStoreError, type ObjectiveStore } from "./store.js";
 import { SHARED_FOLDER_LIMITS, type SharedFolderEntry, type SharedFolderKind, type SharedFolderList, type SharedFileChunk } from "@fleet-console/protocol/features/objectives/shared/shared-folder";
 import { ObjectiveArchiveError } from "../../workspace/host/objective-archive-storage.js";
+import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { MAX_CONSULTATION_TEXT, MAX_CONTEXT, PERSON_HOLD_TARGETS, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { criterionAddSchema, criterionPatchSchema, followupSelectionSchema, memberAddSchema, memberPatchSchema, missionAddSchema, missionPatchSchema, patchObjectiveSchema } from "./schemas/types.js";
 
@@ -204,6 +205,11 @@ const objectiveRef = z.object({ objectiveId: ids, language });
 const missionRef = z.object({ objectiveId: ids, missionId: ids, language });
 /** 사람이 지휘관에게 덧붙이는 말 — 구상·개시·스티어링이 같은 상한을 쓴다. */
 const context = z.string().max(MAX_CONTEXT).optional();
+const composerContextReferenceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("plugin"), id: z.string().min(1).max(256), label: z.string().max(200).default("") }).strict(),
+  z.object({ kind: z.literal("file"), path: z.string().min(1).max(1024), label: z.string().max(200).default("") }).strict(),
+]);
+const contextReferencesSchema = z.array(composerContextReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional();
 
 export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: ObjectiveStore, launch: LaunchService = createLaunchService(ctx, store), prStatus?: PrStatusService): readonly ObjectiveRoute[] {
   const actions = createObjectiveActions(ctx, store, launch, "human");
@@ -221,7 +227,7 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     return true;
   };
   const fail = (res: http.ServerResponse, error: unknown) => {
-    if (error instanceof ObjectiveStoreError) { ctx.http.writeJson(res, ["unknown_objective", "unknown_mission", "unknown_member", "unknown_attachment", "unknown_criterion", "unknown_proposal", "unknown_followup", "unknown_evidence", "unknown_result", "unknown_consultation"].includes(error.code) ? 404 : 409, { error: error.code }); return; }
+    if (error instanceof ObjectiveStoreError) { ctx.http.writeJson(res, ["unknown_objective", "unknown_mission", "unknown_member", "unknown_attachment", "unknown_criterion", "unknown_proposal", "unknown_followup", "unknown_evidence", "unknown_result", "unknown_consultation"].includes(error.code) ? 404 : ["invalid_context_reference", "plugin_not_found"].includes(error.code) ? 400 : 409, { error: error.code }); return; }
     if (error instanceof ObjectiveArchiveError) { ctx.http.writeJson(res, error.status, { error: error.message }); return; }
     const code = error instanceof Error ? error.message : "objective_failed";
     ctx.http.writeJson(res, 500, { error: code.length <= 64 && /^[a-z_]+$/.test(code) ? code : "objective_failed" });
@@ -424,12 +430,12 @@ export function createObjectiveRoutes(ctx: ObjectivesFeatureDeps, store: Objecti
     { name: "commander/compact", method: "POST", summary: "Send /compact to the Commander and every member Objective of an objective through the normal delivery path; returns per-target outcomes.", handler: json(objectiveRef, actions.compact) },
     { name: "commander/stop", method: "POST", summary: "Interrupt the Commander and every member Objective of an objective (roster stays).", handler: json(objectiveRef, actions.stop) },
     { name: "commander/start", method: "POST", summary: "Commence: launch or resume every member before sending the Commander's first turn. Optional context from the person is quoted under it once. Members the host refused or that have no model are listed in failed.", handler: json(objectiveRef.extend({ context }), actions.commence) },
-    { name: "commander/message", method: "POST", summary: "Send the person's words verbatim to the Commander or one member session, with the images the person attached (attachmentIds from the Console attachment upload) riding only that one session; text may be empty only when attachmentIds are present; a member message is also quoted to the Commander in one line.", handler: json(objectiveRef.extend({ memberId: ids.nullable().optional(), text: z.string().trim().max(MAX_CONTEXT), attachmentIds: z.array(z.string().min(1).max(128)).min(1).max(MAX_LAUNCH_ATTACHMENTS_PER_LAUNCH).optional() })
+    { name: "commander/message", method: "POST", summary: "Send the person's words verbatim to the Commander or one member session, with the images the person attached (attachmentIds from the Console attachment upload) riding only that one session and optional validated contextReferences (active objective plugins or Theater-relative files); text may be empty only when attachmentIds are present; a member message is also quoted to the Commander in one line.", handler: json(objectiveRef.extend({ memberId: ids.nullable().optional(), text: z.string().trim().max(MAX_CONTEXT), attachmentIds: z.array(z.string().min(1).max(128)).min(1).max(MAX_LAUNCH_ATTACHMENTS_PER_LAUNCH).optional(), contextReferences: contextReferencesSchema })
       // 문면이 비어도 첨부가 있으면 보낼 말이다 — 둘 다 없으면 문면 길이 위반으로 거절한다.
       .superRefine((body, issue) => {
         if (!body.text && !body.attachmentIds?.length) issue.addIssue({ code: "too_small", origin: "string", minimum: 1, inclusive: true, path: ["text"], message: "text is required without attachmentIds" });
       }), (body, req) => actions.message({ ...body, ...sendCorrelation(req) })) },
-    { name: "conversation/broadcast", method: "POST", summary: "Send the person's words to the live Commander and members concurrently, including idle or restored chats, but skipping dormant terminals.", handler: json(objectiveRef.extend({ text: z.string().trim().min(1).max(MAX_CONTEXT) }).strict(), ({ objectiveId, text }, req) => launch.broadcast(objectiveId, text, { actor: "human", ...sendCorrelation(req) })) },
+    { name: "conversation/broadcast", method: "POST", summary: "Send the person's words to the live Commander and members concurrently, including idle or restored chats, but skipping dormant terminals, with optional validated contextReferences.", handler: json(objectiveRef.extend({ text: z.string().trim().min(1).max(MAX_CONTEXT), contextReferences: contextReferencesSchema }).strict(), ({ objectiveId, text, contextReferences }, req) => launch.broadcast(objectiveId, text, { actor: "human", ...sendCorrelation(req), ...(contextReferences?.length ? { contextReferences } : {}) })) },
     { name: "commander/steer", method: "POST", summary: "Tell the Commander (working or awaiting review) the person changed the board (one line, with the person's optional context quoted), clear the pending changes and the criteria it had judged met.", handler: json(objectiveRef.extend({ context }), actions.steer) },
     { name: "commander/next-cancel", method: "POST", summary: "Cancel the Commander's after-turn model reservation (or dismiss its failure): the session keeps its running model.", handler: json(objectiveRef, steerable(() => true, async ({ objectiveId }) => objective(await launch.commanderNextCancel(objectiveId)))) },
     { name: "palette-search", method: "POST", summary: "Search objectives by title for the command palette: open ones first, then completed ones, archived or not.", handler: json(z.object({ commodoreId: ids, language, query: z.string().trim().min(1).max(200), limit: z.number().int().min(1).max(50).optional() }), ({ commodoreId, query, limit }) => {

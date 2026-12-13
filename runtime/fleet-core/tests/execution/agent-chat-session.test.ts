@@ -1922,6 +1922,59 @@ describe("AgentChatRegistry — idle child eviction", () => {
       await registry.disposeAll();
     }
   });
+
+  it("invalidates cached chat catalog when retiring a session across runtime switches", async () => {
+    const claudeHome = tempDir("chat-retire-catalog-");
+    let openCount = 0;
+    let activeSession: ReturnType<typeof fakeSession> | null = null;
+    const catalogs: FakeCatalog[] = [
+      {
+        commands: [
+          { name: "compact", description: "Compact", argumentHint: "", aliases: [] },
+          { name: "claude-only", description: "Claude command", argumentHint: "", aliases: [] },
+        ],
+        agents: [{ name: "claude-agent", description: "Claude agent", model: null }],
+        skills: [{ name: "claude-only", description: "Claude command", argumentHint: "", aliases: [] }],
+      },
+      {
+        commands: [{ name: "agy-cmd", description: "Agy command", argumentHint: "", aliases: [] }],
+        agents: [{ name: "agy-agent", description: "Agy agent", model: null }],
+        skills: [],
+      },
+    ];
+    const openSession = vi.fn(async () => {
+      const catalog = catalogs[Math.min(openCount++, catalogs.length - 1)]!;
+      const session = fakeSession([], { catalog });
+      activeSession = session;
+      return session;
+    });
+    const factory = vi.fn(async (options: { readonly models: readonly string[] }) => ({
+      configDir: claudeHome,
+      models: options.models,
+      startTurn: async () => { throw new Error("unused"); },
+      openSession,
+      dispose: async () => {},
+    }));
+    const registry = new AgentChatRegistry(factory as never, { idleTtlMs: null });
+    try {
+      const chat = await registry.ensure("catalog-retire", () => freshSeedFor(claudeHome));
+      const first = await chat.readCatalog();
+      expect(first?.skills.map((entry) => entry.name)).toContain("claude-only");
+      expect(first?.agents.map((entry) => entry.name)).toEqual(["claude-agent"]);
+
+      // 세션 퇴역(런타임 전환·자식 종료) 시 이전 카탈로그 캐시가 무효화된다.
+      activeSession!.close();
+      await vi.waitFor(() => expect(chat.hasChild).toBe(false));
+
+      const second = await chat.readCatalog();
+      expect(openSession).toHaveBeenCalledTimes(2);
+      expect(second?.skills.map((entry) => entry.name)).not.toContain("claude-only");
+      expect(second?.unclassified).toContain("agy-cmd");
+      expect(second?.agents.map((entry) => entry.name)).toEqual(["agy-agent"]);
+    } finally {
+      await registry.disposeAll();
+    }
+  });
 });
 
 /**

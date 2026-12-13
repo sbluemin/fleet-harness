@@ -41,10 +41,15 @@ function harness() {
       http: { readJsonBody: async () => routeBody, writeJson: (_res: unknown, status: number, value: unknown) => { routeResult = { status, value }; } },
     },
   } as unknown as TaskforceRouteContext;
-  const route = async (name: string, body: Record<string, unknown>, headers?: Record<string, string>) => {
+  const route = async (
+    name: string,
+    body: Record<string, unknown>,
+    headers?: Record<string, string>,
+    hooks?: Partial<import("../features/commodore/host/taskforce/routes.js").TaskforceRouteHooks>,
+  ) => {
     routeBody = body;
     routeResult = { status: 0, value: null };
-    const target = createTaskforceRoutes(ctx, store, { isKnownCommodore: () => true }).find((entry) => entry.name === name)!;
+    const target = createTaskforceRoutes(ctx, store, { isKnownCommodore: () => true, ...hooks }).find((entry) => entry.name === name)!;
     await target.handler({ req: { method: target.method, headers } as never, res: {} as never, pathname: `/api/v1/${name}` });
     return routeResult as { status: number; value: Record<string, unknown> };
   };
@@ -122,6 +127,70 @@ describe("taskforce ledger", () => {
     const codes = h.store.readLedger(taskforceId).entries.flatMap((entry) => (entry.speaker.kind === "system" ? [entry.speaker.code] : []));
     expect(codes).toContain("member-added");
     expect(codes).toContain("member-removed");
+  });
+
+  it("validates installed global plugin references on taskforce/post, strictly rejects file references, and renders plugins in tfEntryLine", async () => {
+    const h = harness();
+    const members = [randomUUID(), randomUUID()];
+    const created = await h.route("taskforce/create", { name: "플러그인 TF", topic: "주제", members });
+    const taskforceId = (created.value.taskforce as { id: string }).id;
+    const hooks = {
+      resolveGlobalPlugin: (id: string) => id === "helper@team" ? { id, label: "Helper Tool" } : null,
+    };
+
+    // 파일 참조는 스키마 경계에서 절대 거부한다.
+    const fileRef = await h.route("taskforce/post", {
+      taskforceId,
+      text: "파일 참조 금지",
+      contextReferences: [{ kind: "file", path: "README.md", label: "README.md" }],
+    }, undefined, hooks);
+    expect(fileRef).toMatchObject({ status: 400, value: { error: "invalid_request" } });
+
+    // 미설치 플러그인도 거부한다.
+    const uninstalled = await h.route("taskforce/post", {
+      taskforceId,
+      text: "미설치 플러그인",
+      contextReferences: [{ kind: "plugin", id: "missing@team", label: "missing" }],
+    }, undefined, hooks);
+    expect(uninstalled).toMatchObject({ status: 400, value: { error: "invalid_request" } });
+
+    // 설치된 전역 플러그인만 서버 표시 이름으로 정규화해 원장에 저장하고 재기동 복원에서도 유지한다.
+    const posted = await h.route("taskforce/post", {
+      taskforceId,
+      text: "플러그인으로 점검해 줘",
+      contextReferences: [{ kind: "plugin", id: "helper@team", label: "spoofed" }],
+    }, undefined, hooks);
+    expect(posted.status).toBe(200);
+    expect(posted.value.entry).toMatchObject({
+      text: "플러그인으로 점검해 줘",
+      contextReferences: [{ kind: "plugin", id: "helper@team", label: "Helper Tool" }],
+    });
+    expect(h.reopen().readLedger(taskforceId).entries.at(-1)).toMatchObject({
+      contextReferences: [{ kind: "plugin", id: "helper@team", label: "Helper Tool" }],
+    });
+
+    // 감독자 tfEntryLine이 원장의 contextReferences를 `(plugins: ...)`로 턴 프롬프트에 싣는다.
+    vi.useFakeTimers();
+    try {
+      const rt = runtimeHarness();
+      const { a, b } = rt.ids;
+      const tf = rt.taskforce.create({ name: "런타임 TF", topic: "주제", members: [a, b] }).state.id;
+      rt.supervisor.sync("started");
+      rt.taskforce.append(tf, {
+        speaker: { kind: "person" },
+        text: "도구 확인",
+        mentions: [a],
+        contextReferences: [{ kind: "plugin", id: "helper@team", label: "Helper Tool" }],
+      });
+      await vi.advanceTimersByTimeAsync(TF_PERSON_QUIET_MS + 10);
+      const alpha = rt.sessions.filter((s) => s.name.includes("Alpha")).at(-1)!;
+      expect(alpha.sent.at(-1)!).toContain("(plugins: Helper Tool (helper@team))");
+      for (const s of rt.sessions) s.finish();
+      await vi.advanceTimersByTimeAsync(10);
+      await rt.supervisor.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

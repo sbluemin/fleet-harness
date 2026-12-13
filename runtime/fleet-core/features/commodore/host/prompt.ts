@@ -7,6 +7,7 @@
  */
 
 import { CONVERSATION_REFERENCE_MARK } from "@fleet-console/protocol/features/execution/shared/conversation/references";
+import type { CommodoreMessageReference } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 
 import { OPENUI_GUIDE } from "@fleet-console/openui/guide";
 import { QUIET_MEMORY_NOTE, renderWakeMemoryNote, type WakeMemoryIndexItem } from "./memory-wake-index.js";
@@ -138,7 +139,7 @@ export function messagePromptText(entry: {
   readonly objective?: { readonly id: string; readonly title: string };
   readonly threadObjective?: { readonly id: string; readonly title?: string };
   readonly threadObjectiveId?: string;
-  readonly references?: readonly { readonly id: string; readonly title: string; readonly kind?: "commodore" }[];
+  readonly references?: readonly CommodoreMessageReference[];
 }): string {
   const lines: string[] = [];
   if (entry.objective) lines.push(`Objective context: ${JSON.stringify(entry.objective)}`);
@@ -152,11 +153,17 @@ export function messagePromptText(entry: {
   const references = entry.references ?? [];
   let body = entry.text;
   if (references.length) {
-    const token = (index: number) => `[@${references[index]?.kind === "commodore" ? "c" : ""}${index + 1}]`;
-    const objectives = references.flatMap((reference, index) => reference.kind !== "commodore" ? [`${token(index)} ${JSON.stringify({ id: reference.id, title: reference.title })}`] : []);
+    const prefixOf = (kind: CommodoreMessageReference["kind"]): string =>
+      kind === "commodore" ? "c" : kind === "plugin" ? "p" : kind === "file" ? "f" : "";
+    const token = (index: number) => `[@${prefixOf(references[index]?.kind)}${index + 1}]`;
+    const objectives = references.flatMap((reference, index) => !reference.kind ? [`${token(index)} ${JSON.stringify({ id: reference.id, title: reference.title })}`] : []);
     const commodores = references.flatMap((reference, index) => reference.kind === "commodore" ? [`${token(index)} ${JSON.stringify({ id: reference.id, alias: reference.title })}`] : []);
+    const plugins = references.flatMap((reference, index) => reference.kind === "plugin" ? [`${token(index)} ${JSON.stringify({ id: reference.id, name: reference.title })}`] : []);
+    const files = references.flatMap((reference, index) => reference.kind === "file" ? [`${token(index)} ${JSON.stringify({ path: reference.path ?? reference.id, name: reference.title })}`] : []);
     if (objectives.length) lines.push("Objectives the person referenced inline as [@n] (read them with your board tools):", ...objectives);
     if (commodores.length) lines.push("Commodores the person mentioned inline as [@cn]; relay what they ask with commodores message:", ...commodores);
+    if (plugins.length) lines.push("Installed plugins the person referenced inline as [@pn]:", ...plugins);
+    if (files.length) lines.push("Theater files the person referenced inline as [@fn] (relative paths only; read them yourself if needed):", ...files);
     let index = 0;
     body = body.replaceAll(CONVERSATION_REFERENCE_MARK, () => (index < references.length ? token(index++) : ""));
   } else body = body.replaceAll(CONVERSATION_REFERENCE_MARK, "");

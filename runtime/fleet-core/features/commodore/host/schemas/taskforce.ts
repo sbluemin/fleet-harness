@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_COMPOSER_CONTEXT_REFERENCES } from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import {
   DEFAULT_TASKFORCE_CHAIN_LIMIT,
   MAX_TASKFORCE_ACTIONS,
@@ -19,12 +20,14 @@ import {
   type TaskforceJudgingSnapshot,
   type TaskforceLedgerEntry,
   type TaskforceLedgerImage,
+  type TaskforcePluginReference,
   type TaskforcePostInput,
   type TaskforceSpeaker,
   type TaskforceState,
   type TaskforceSystemCode,
   type TaskforceUpdateInput,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/taskforce";
+import { pluginIdSchema } from "./plugins.js";
 
 export const taskforceIdSchema = z.string().regex(TASKFORCE_ID, "invalid_taskforce");
 
@@ -62,6 +65,13 @@ export const taskforceActionSchema = z.object({
   missionId: ids.optional(),
 }).strict();
 
+/** TF는 공통 작전 구역이 없어 플러그인 참조만 허용한다(파일 참조 절대 금지). */
+export const taskforcePluginReferenceSchema = z.object({
+  kind: z.literal("plugin"),
+  id: pluginIdSchema,
+  label: z.string().trim().min(1).max(200),
+}).strict();
+
 export const taskforceLedgerEntrySchema = z.object({
   seq: z.number().int().nonnegative(),
   at: z.number().int().nonnegative(),
@@ -71,6 +81,7 @@ export const taskforceLedgerEntrySchema = z.object({
   replyTo: z.number().int().nonnegative().optional(),
   actions: z.array(taskforceActionSchema).max(MAX_TASKFORCE_ACTIONS).optional(),
   images: z.array(taskforceLedgerImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
+  contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),
 }).strict();
 
 /** 말 수 — 사람이 `person`, 사령관이 `commodore`. system 항목은 세지 않는다. */
@@ -136,6 +147,7 @@ export const taskforcePostSchema = z.object({
   mentions: z.array(memberId).max(MAX_TASKFORCE_MEMBERS).optional(),
   replyTo: z.number().int().nonnegative().optional(),
   images: z.array(taskforcePostImageSchema).max(MAX_TASKFORCE_IMAGES).optional(),
+  contextReferences: z.array(taskforcePluginReferenceSchema).max(MAX_COMPOSER_CONTEXT_REFERENCES).optional(),
 }).strict();
 
 export const taskforceUpdateSchema = z.object({
@@ -173,6 +185,7 @@ const _taskforceSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof taskforceImageMimeSchema>, TaskforceImageMime>,
   AssertSame<z.output<typeof taskforceLedgerImageSchema>, TaskforceLedgerImage>,
   AssertSame<z.output<typeof taskforceActionSchema>, TaskforceAction>,
+  AssertSame<z.output<typeof taskforcePluginReferenceSchema>, TaskforcePluginReference>,
   AssertSame<z.output<typeof taskforceLedgerEntrySchema>, TaskforceLedgerEntry>,
   AssertSame<z.output<typeof taskforceCountsSchema>, TaskforceCounts>,
   AssertSame<z.output<typeof taskforceJudgingSnapshotSchema>, TaskforceJudgingSnapshot>,
@@ -180,5 +193,5 @@ const _taskforceSchemasMatchProtocol: readonly [
   AssertSame<z.output<typeof taskforceCreateSchema>, TaskforceCreateInput>,
   AssertSame<z.output<typeof taskforcePostSchema>, TaskforcePostInput>,
   AssertSame<z.output<typeof taskforceUpdateSchema>, TaskforceUpdateInput>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 void _taskforceSchemasMatchProtocol;

@@ -2944,7 +2944,8 @@ class AgentChatSession {
     // 명령과 스킬을 가르는 정보(스킬 목록)를 주는 런타임만 분류한다. 그 밖의 런타임이 광고한 명령은 전부 그 런타임의 명령이다.
     const classified = session.capabilities["skill-catalog"] === true;
     this.catalogClassified = classified;
-    this.catalogFlight = (async () => {
+    let flight: Promise<void> | null = null;
+    flight = (async () => {
       try {
         // 런타임이 그 목록을 내지 않으면 "못 물었다"(`undefined`)와 같다.
         const [commands, agents, skills, onDisk] = await Promise.all([
@@ -2956,6 +2957,8 @@ class AgentChatSession {
           session.listSkills?.(),
           classified ? this.readSkillDirNames() : Promise.resolve([] as readonly string[]),
         ]);
+        // 조회가 끝나는 사이 세션이 퇴역(런타임 전환 등)했다면 낡은 카탈로그를 덮어쓰지 않는다.
+        if (this.session !== session || this.retiredSessions.has(session)) return;
         if (skills) for (const entry of skills) this.skillNames.add(entry.name);
         for (const name of onDisk) this.skillNames.add(name);
         // 답한 축만 굳힌다. `null`을 `[]`로 접으면 "못 물었다"가 "없다"로 바뀌어, 일시적 실패
@@ -2970,10 +2973,11 @@ class AgentChatSession {
       } catch {
         // 카탈로그가 없는 세션도 온전한 세션이다 — 덱만 비고 대화는 그대로 돈다.
       } finally {
-        this.catalogFlight = null;
+        if (this.catalogFlight === flight) this.catalogFlight = null;
         this.refreshIdleTimer();
       }
     })();
+    this.catalogFlight = flight;
   }
 
   /**
@@ -3685,6 +3689,9 @@ class AgentChatSession {
     if (this.session === session) {
       this.clearIdleTimer();
       this.session = null;
+      // 런타임 전환 등으로 자식이 퇴역할 때 이전 세션의 명령·에이전트 카탈로그 캐시를 비운다.
+      this.invalidateCatalog();
+      this.catalogFlight = null;
       // 다음 자식은 그때의 허용으로 Fleet MCP를 다시 받는다 — 실험 스위치(Computer Use 등)는 자식 런치마다
       // 다시 읽힌다. 죽은 자식의 토큰은 여기서 반납해야 같은 라벨로 다시 발급할 수 있다.
       this.fleetMcpServers = null;

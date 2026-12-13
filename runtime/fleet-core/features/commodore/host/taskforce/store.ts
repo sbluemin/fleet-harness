@@ -16,6 +16,7 @@ import {
   type TaskforceJudgingSnapshot,
   type TaskforceLedgerEntry,
   type TaskforceLedgerImage,
+  type TaskforcePluginReference,
   type TaskforceSpeaker,
   type TaskforceState,
   type TaskforceStateChange,
@@ -69,6 +70,7 @@ export interface TaskforceAppendInput {
   readonly replyTo?: number;
   readonly actions?: readonly TaskforceAction[];
   readonly images?: readonly TaskforceLedgerImage[];
+  readonly contextReferences?: readonly TaskforcePluginReference[];
 }
 
 export interface TaskforceImageUpload {
@@ -296,7 +298,9 @@ export function createTaskforceStore(options: TaskforceStoreOptions): TaskforceS
     if (input.speaker.kind !== "system" && mentions.some((id) => !current.members.includes(id))) throw new TaskforceStoreError("invalid_request");
     if (input.replyTo !== undefined && (input.replyTo < 1 || input.replyTo > current.lastSeq)) throw new TaskforceStoreError("invalid_request");
     if (input.speaker.kind !== "system" && !input.text.trim() && !(input.actions?.length)) throw new TaskforceStoreError("invalid_request");
-    const entry = { ...input, mentions, seq: seqOf(taskforceId) + 1, at: now() } as TaskforceLedgerEntry;
+    const { contextReferences: rawContextReferences, ...restInput } = input;
+    const contextReferences = rawContextReferences?.length ? rawContextReferences : undefined;
+    const entry = { ...restInput, mentions, ...(contextReferences ? { contextReferences } : {}), seq: seqOf(taskforceId) + 1, at: now() } as TaskforceLedgerEntry;
     const parsed = taskforceLedgerEntrySchema.safeParse(entry);
     if (!parsed.success) throw new TaskforceStoreError("invalid_request");
     const file = ledgerFile(taskforceId);
