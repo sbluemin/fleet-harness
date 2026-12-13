@@ -1,4 +1,4 @@
-import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene, Vector3 } from "three";
+import { BoxGeometry, DirectionalLight, DynamicDrawUsage, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, PerspectiveCamera, PointLight, Raycaster, Scene, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bindConsoleAreaElement } from "@fleet-console/ui/console-area";
@@ -845,10 +845,6 @@ describe("the-world engine resource cleanup", () => {
     expect(stats.giftCount).toBeGreaterThanOrEqual(20);
     expect(stats.bulbCount).toBeGreaterThanOrEqual(80);
 
-    // Clear weather hides all decorations
-    decor.setWeather("clear");
-    expect(decor.group.visible).toBe(false);
-
     const instanced: InstancedMesh[] = [];
     const mats = new Set<MeshBasicMaterial | import("three").Material>();
     decor.group.traverse((obj) => {
@@ -858,6 +854,35 @@ describe("the-world engine resource cleanup", () => {
       }
     });
     expect(instanced.length).toBe(stats.bucketCount);
+
+    // Conservative frustum culling trims off-screen non-shadow instances, keeps shadow casters, and restores on camera/weather changes
+    const shadowCount = () => instanced.filter((m) => m.castShadow).reduce((acc, m) => acc + m.count, 0);
+    const totalCount = () => instanced.reduce((acc, m) => acc + m.count, 0);
+    const shadowBefore = shadowCount();
+    const cam = new PerspectiveCamera(45, 1280 / 800, 0.5, 220);
+    const viewProj = new Matrix4();
+    const syncView = (pos: [number, number, number], target: [number, number, number]) => {
+      cam.position.set(...pos);
+      cam.lookAt(...target);
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld();
+      decor.syncFrustum(viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    };
+
+    syncView([12, 8, 12], [35, 1, 35]);
+    const culledSubmitted = totalCount();
+    expect(culledSubmitted).toBeLessThan(stats.totalInstances);
+    expect(shadowCount()).toBe(shadowBefore);
+
+    decor.setWeather("clear");
+    expect(decor.group.visible).toBe(false);
+    decor.setWeather("snow");
+    syncView([16, 45, 36], [-12, 0, -12]);
+    expect(totalCount()).toBeGreaterThan(culledSubmitted);
+
+    decor.setWeather("clear");
+    expect(decor.group.visible).toBe(false);
+
     const instSpies = instanced.map((m) => vi.spyOn(m, "dispose"));
     const matSpies = Array.from(mats).map((m) => vi.spyOn(m, "dispose"));
 
