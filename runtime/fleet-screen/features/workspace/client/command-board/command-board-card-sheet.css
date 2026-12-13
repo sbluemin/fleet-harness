@@ -1193,11 +1193,29 @@
 
 .command-board-sheet-preview-stage.is-image {
   position: relative;
+  display: block;
   width: 100%;
   min-height: 120px;
   max-height: clamp(180px, 32vh, 280px);
+  padding: 0;
+  box-sizing: border-box;
   overflow: hidden;
+  border: 1px solid var(--surface-rim);
   background: var(--canvas-abyss);
+  cursor: zoom-in;
+  transition: border-color var(--duration-fast);
+}
+
+.command-board-sheet-preview-stage.is-image:hover,
+.command-board-sheet-preview-stage.is-image:focus-visible {
+  border-color: var(--brass);
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-board-sheet-preview-stage.is-image {
+    transition: none;
+  }
 }
 
 .command-board-sheet-preview-stage.is-image.is-fixed-ratio {
@@ -1430,6 +1448,7 @@
   .command-board-sheet-btn:focus-visible,
   .command-board-sheet-records-toggle:focus-visible,
   .command-board-sheet-file-main:focus-visible,
+  .command-board-sheet-preview-stage.is-image:focus-visible,
   .command-board-sheet [data-sheet-decision]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 1px;

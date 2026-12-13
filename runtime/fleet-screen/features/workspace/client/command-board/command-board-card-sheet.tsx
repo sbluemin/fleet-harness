@@ -1051,6 +1051,7 @@ function ObjectiveDetailBody({
     const title = resultDisplayName(result, ot("objectives.results.artifact.untitled"));
     const fileUrl = resultFileUrl(objective.id, result);
     const resolvedUrl = resolveObjectiveMediaUrl(fileUrl, activeServer);
+    const isImage = result.mediaType !== "text/plain";
     const drawerId = `sheet-preview-result-${result.id}`;
     const hasDimensions = Boolean(result.width && result.height && result.width > 0 && result.height > 0);
     const expandedMeta = [
@@ -1117,7 +1118,7 @@ function ObjectiveDetailBody({
                 {result.note ? (
                   <p className="command-board-sheet-preview-note"><LinkText text={result.note} /></p>
                 ) : null}
-                {result.mediaType === "text/plain" ? (
+                {!isImage ? (
                   <div className="command-board-sheet-preview-stage is-text">
                     <EvidenceTextContent
                       key={`${result.id}:${result.evidenceId}`}
@@ -1127,18 +1128,26 @@ function ObjectiveDetailBody({
                     />
                   </div>
                 ) : (
-                  <div
+                  <button
+                    type="button"
                     className={`command-board-sheet-preview-stage is-image${hasDimensions ? "" : " is-fixed-ratio"}`}
                     style={hasDimensions ? { aspectRatio: `${result.width} / ${result.height}` } : undefined}
+                    aria-label={ot("objectives.results.openAria", { name: title })}
+                    title={title}
+                    tabIndex={isSelected ? undefined : -1}
+                    onClick={(event) => {
+                      if (!isSelected) return;
+                      openResultViewer(objective.id, result.id, event.currentTarget, viewerCallbacks());
+                    }}
                   >
                     <img
                       className="command-board-sheet-preview-img"
                       key={`${result.id}:${result.evidenceId}`}
                       src={resolvedUrl}
-                      alt={title}
+                      alt=""
                       draggable={false}
                     />
-                  </div>
+                  </button>
                 )}
                 <div className="command-board-sheet-file-drawer-foot">
                   <a
@@ -1148,14 +1157,16 @@ function ObjectiveDetailBody({
                   >
                     {ot("objectives.shared.download")}
                   </a>
-                  <button
-                    type="button"
-                    className="command-board-link-btn"
-                    onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, viewerCallbacks())}
-                  >
-                    <span>{t("commandBoard.sheet.openViewer")}</span>
-                    <ExternalGlyph />
-                  </button>
+                  {!isImage ? (
+                    <button
+                      type="button"
+                      className="command-board-link-btn"
+                      onClick={(event) => openResultViewer(objective.id, result.id, event.currentTarget, viewerCallbacks())}
+                    >
+                      <span>{t("commandBoard.sheet.openViewer")}</span>
+                      <ExternalGlyph />
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -1172,6 +1183,7 @@ function ObjectiveDetailBody({
     const isCollapsing = !isSelected && collapsingPreviewKey === rowKey;
     const showDrawerContent = isSelected || isCollapsing;
     const previewable = sharedFolderPreviewable(entry);
+    const isImage = previewable && entry.kind === "image";
     const drawerId = `sheet-preview-shared-${encodeURIComponent(entry.path)}`;
     const baseSub = `${entry.path !== fileName ? `${entry.path} · ` : ""}${bytesLabel(entry.bytes)}`;
 
@@ -1237,16 +1249,26 @@ function ObjectiveDetailBody({
                   <div className="command-board-sheet-preview-stage is-empty">
                     <div className="command-board-sheet-empty">{ot("objectives.shared.noPreview")}</div>
                   </div>
-                ) : entry.kind === "image" ? (
-                  <div className="command-board-sheet-preview-stage is-image is-fixed-ratio">
+                ) : isImage ? (
+                  <button
+                    type="button"
+                    className="command-board-sheet-preview-stage is-image is-fixed-ratio"
+                    aria-label={ot("objectives.shared.openAria", { name: fileName })}
+                    title={fileName}
+                    tabIndex={isSelected ? undefined : -1}
+                    onClick={(event) => {
+                      if (!isSelected) return;
+                      openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget, viewerCallbacks());
+                    }}
+                  >
                     <img
                       className="command-board-sheet-preview-img"
                       key={entry.path}
                       src={resolveObjectiveMediaUrl(sharedFileUrl(objective.id, entry.path), activeServer)}
-                      alt={fileName}
+                      alt=""
                       draggable={false}
                     />
-                  </div>
+                  </button>
                 ) : (
                   <div className="command-board-sheet-preview-stage is-text">
                     <SharedFileTextContent
@@ -1258,16 +1280,18 @@ function ObjectiveDetailBody({
                     />
                   </div>
                 )}
-                <div className="command-board-sheet-file-drawer-foot">
-                  <button
-                    type="button"
-                    className="command-board-link-btn"
-                    onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget, viewerCallbacks())}
-                  >
-                    <span>{t("commandBoard.sheet.openViewer")}</span>
-                    <ExternalGlyph />
-                  </button>
-                </div>
+                {!isImage ? (
+                  <div className="command-board-sheet-file-drawer-foot">
+                    <button
+                      type="button"
+                      className="command-board-link-btn"
+                      onClick={(event) => openSharedFolderViewer(objective.id, sharedEntries, entry.path, event.currentTarget, viewerCallbacks())}
+                    >
+                      <span>{t("commandBoard.sheet.openViewer")}</span>
+                      <ExternalGlyph />
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
