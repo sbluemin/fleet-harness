@@ -1232,12 +1232,18 @@ export interface CommodoreMessageReceipt {
   readonly at: number;
 }
 
-/** `references` — 본문 속 지휘관 참조의 목표 id(본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·Theater·실재를 검증한다. */
+export type CommodoreOutgoingReference =
+  | string
+  | { readonly kind: "commodore"; readonly id: string }
+  | { readonly kind: "plugin"; readonly id: string; readonly label?: string }
+  | { readonly kind: "file"; readonly path: string; readonly label?: string };
+
+/** `references` — 본문 속 인라인 참조(목표·동료 사령관·설치 플러그인·작전 구역 파일, 본문의 표식 글자 순서). `options.threadObjectiveId` — 목표 패널 입력의 귀속 목표 id. 서버가 짝·Theater·실재를 검증한다. */
 export async function messageCommodore(
   commodoreId: string,
   text: string,
   attachmentIds?: readonly string[],
-  references?: readonly (string | { readonly kind: "commodore"; readonly id: string })[],
+  references?: readonly CommodoreOutgoingReference[],
   options?: { readonly threadObjectiveId?: string; readonly clientSendId?: string },
 ): Promise<CommodoreMessageReceipt | undefined> {
   const client = api();

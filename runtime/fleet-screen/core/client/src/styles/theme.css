@@ -231,6 +231,16 @@
   /* 정체성 색 말풍선은 모든 테마에서 짙은 면과 밝은 글자를 짝으로 쓴다. */
   --text-on-identity: oklch(98% 0 0);
 
+  /* 컴포저 인라인 참조(@)·덱 아이콘 시맨틱 톤 — 무장식 인라인 토큰(16px 아이콘 + 이름)이 다크·라이트·모바일에서 함께 재조율된다. */
+  --composer-ref-blue: oklch(71.5% 0.155 252);
+  --composer-ref-red: oklch(67.8% 0.185 26);
+  --composer-ref-emerald: oklch(74.2% 0.135 158);
+  --composer-ref-violet: oklch(71.2% 0.165 292);
+  --composer-ref-amber: oklch(76.8% 0.135 76);
+  --composer-ref-teal: oklch(73.2% 0.095 202);
+  --composer-ref-rose: oklch(71.2% 0.145 356);
+  --composer-ref-indigo: oklch(67.2% 0.165 274);
+
   /* An access-link QR is read by a camera, not by a person, and the spec assumes dark modules on a
      light field. An inverted symbol is outside that spec — many scanners read it, none promise to.
      A single-use credential must not depend on which theme the owner happens to run, so these two
@@ -950,6 +960,16 @@
   --scrollbar-thumb-classic: oklch(44% 0 0 / 45%);
   --identity-section-chip-ink-mix: 100%;
   --identity-section-chip-tint: 12%;
+
+  /* 라이트 바탕 위 인라인 참조(@) 톤 — AA 대비를 지키는 짙은 잉크. */
+  --composer-ref-blue: oklch(54.5% 0.185 256);
+  --composer-ref-red: oklch(55.2% 0.195 27);
+  --composer-ref-emerald: oklch(54.2% 0.135 158);
+  --composer-ref-violet: oklch(53.5% 0.235 284);
+  --composer-ref-amber: oklch(57.5% 0.145 68);
+  --composer-ref-teal: oklch(53.5% 0.105 204);
+  --composer-ref-rose: oklch(52.8% 0.175 356);
+  --composer-ref-indigo: oklch(50.2% 0.195 272);
 }
 
 /* 대화 다크 — 대화 중심 화면(기본)인 데스크톱에서 다크 테마는 이 한 벌로 선다(라이트는 그대로). 저장된 테마는 바꾸지
@@ -1058,6 +1078,14 @@
   --map-stage-core: oklch(20% 0.012 245);
   --map-stage-edge: oklch(13% 0.008 245);
   --map-stage-grid: oklch(78% 0.016 245 / 6.5%);
+  --composer-ref-blue: oklch(71.5% 0.155 252);
+  --composer-ref-red: oklch(67.8% 0.185 26);
+  --composer-ref-emerald: oklch(74.2% 0.135 158);
+  --composer-ref-violet: oklch(71.2% 0.165 292);
+  --composer-ref-amber: oklch(76.8% 0.135 76);
+  --composer-ref-teal: oklch(73.2% 0.095 202);
+  --composer-ref-rose: oklch(71.2% 0.145 356);
+  --composer-ref-indigo: oklch(67.2% 0.165 274);
 }
 
 /* ── 반투명 유리 게이트 ────────────────────────────────────────────────
@@ -1488,6 +1516,14 @@
   --identity-section-chip-ink-mix: 25%;
   --identity-section-chip-tint: 16%;
   --context-rail-accent: oklch(82% 0.07 190);
+  --composer-ref-blue: oklch(71.5% 0.155 252);
+  --composer-ref-red: oklch(67.8% 0.185 26);
+  --composer-ref-emerald: oklch(74.2% 0.135 158);
+  --composer-ref-violet: oklch(71.2% 0.165 292);
+  --composer-ref-amber: oklch(76.8% 0.135 76);
+  --composer-ref-teal: oklch(73.2% 0.095 202);
+  --composer-ref-rose: oklch(71.2% 0.145 356);
+  --composer-ref-indigo: oklch(67.2% 0.165 274);
 }
 
 :root[data-view-mode="mobile"][data-mobile-scheme="light"] {
@@ -1566,6 +1602,14 @@
   --identity-section-chip-ink-mix: 100%;
   --identity-section-chip-tint: 12%;
   --context-rail-accent: oklch(44% 0.095 195);
+  --composer-ref-blue: oklch(54.5% 0.185 256);
+  --composer-ref-red: oklch(55.2% 0.195 27);
+  --composer-ref-emerald: oklch(54.2% 0.135 158);
+  --composer-ref-violet: oklch(53.5% 0.235 284);
+  --composer-ref-amber: oklch(57.5% 0.145 68);
+  --composer-ref-teal: oklch(53.5% 0.105 204);
+  --composer-ref-rose: oklch(52.8% 0.175 356);
+  --composer-ref-indigo: oklch(50.2% 0.195 272);
 }
 
 /* 글자 배율 세 단(브리지 계약 fontScale) — 기본은 위 블록의 1. */

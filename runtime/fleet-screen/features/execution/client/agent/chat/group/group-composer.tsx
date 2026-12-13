@@ -1,18 +1,39 @@
 import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
+import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
+import {
+  MAX_COMPOSER_CONTEXT_REFERENCES,
+  type ComposerContextReference,
+} from "@fleet-console/protocol/features/execution/shared/conversation/references";
 import { useConsoleState } from "../../../../../../core/client/src/hooks/use-store.js";
 import { MenuCheckGlyph } from "@fleet-console/ui/react";
 import type { ConversationSpeaker, GroupBoardAction, GroupBoardActionGlyph, GroupBoardRunResult, GroupConversationActions, GroupMessageTarget, GroupTimelineSnapshot, GroupWriteResult } from "../../../../shared/conversation/types.js";
 import { AttachImageIcon } from "../../../composer-primitives/icons.js";
 import { ComposerAttachmentTray, ComposerMenu, ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerNotice, ComposerPlusButton, ComposerSendButton } from "../../../composer-primitives/attachment-surface.js";
-import { ComposerDeck, ComposerDeckGroup, ComposerMentionRow, composerDeckKeyDown } from "../../../composer-primitives/deck.js";
 import { ComposerQuoteTray, composerQuotePlaceholder, useComposerQuotes } from "../../../composer-primitives/quote-tray.js";
 import { MentionChip } from "../../../composer-primitives/mention-chip.js";
 import { composerAttachmentNoticeText, composerT } from "../../../composer-primitives/messages.js";
 import { composeQuotedPrompt, composerQuoteValues } from "@fleet-console/protocol/features/execution/client/composer-primitives/quotes";
 import { createComposerAttachments } from "../../../composer-primitives/attachment-store.js";
+import { isComposerAttachmentCandidate } from "../../../composer-primitives/attachments.js";
 import { useComposerAttachmentInput, useComposerAttachmentSnapshot } from "../../../composer-primitives/attachment-input.js";
-import { SyncedTextarea, consumeComposerSubmitKey } from "../../../composer-primitives/input.js";
 import { SentBubbleContext } from "../../../composer-primitives/sent-bubble.js";
+import {
+  ComposerPluginIcon,
+  ComposerRefIcon,
+  RichInlineEditor,
+  UnifiedComposerDeck,
+  nodesFromPlainText,
+  nodesToPlainText,
+  refToneFromIdentityTone,
+  useChatFileSuggestions,
+  useUnifiedDeckController,
+  type ComposerDeckTrigger,
+  type ComposerEditorNode,
+  type ComposerInlineRef,
+  type RichInlineEditorHandle,
+  type UnifiedDeckItem,
+  type UnifiedDeckSection,
+} from "../../../composer-primitives/index.js";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { resolveLocalizedText } from "@fleet-console/i18n/translate";
 import * as React from "react";
@@ -24,8 +45,16 @@ import { useOptionalActiveServerStore } from "../../../../../../core/client/src/
 import { createServerBucket, getActiveServer } from "../../../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../../../core/client/src/runtime/server-store.js";
 import { useViewMode } from "../../../../../../core/client/src/integration/view-mode-store.js";
+import { revealContextCard } from "../../../../../workspace/client/conversation/context-rail/store.js";
+import { useDeviceDisplaySettingsStore } from "../../../../../settings/client/global-settings-store.js";
+import { selectConsoleTheme } from "../../../../../settings/client/sections.js";
+import { useModelRoster } from "../../../../../ai-gateway/client/model-roster-store.js";
+import { launchProviderFromGroupId } from "../../../../../ai-gateway/client/components/launch-provider-glyphs.js";
+import { compareModelProviders } from "../../../../../ai-gateway/client/model-provider-order.js";
+import { useComposerPluginIconUrl, useInstalledComposerPlugins } from "../../../../../commodore/client/installed-composer-plugins.js";
 import { claimComposerKeyboardFocus } from "../composer-keyboard-focus.js";
-import { discardLaunchAttachment, fetchAgentCliStatus, uploadLaunchAttachment } from "../../api.js";
+import { discardLaunchAttachment, fetchAgentCliStatus, readAgentChatCatalog, uploadLaunchAttachment } from "../../api.js";
+import type { AgentChatCatalog } from "../chat-events.js";
 import { CommodoreCliGate, cliGateBlocks, useCliStatusProbe } from "../../../../../commodore/client/commodore-cli-status.js";
 import { getT as getCommodoreT } from "../../../../../commodore/client/i18n/index.js";
 import { getComposerDraft } from "../../../objective-view-state.js";
@@ -36,25 +65,13 @@ import { useAvatarAccent } from "../../../../../workspace/client/avatar-accent.j
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 
 /**
- * 그룹 대화 입력창 — 가운데 칸 바닥의 캡슐.
+ * 그룹 대화(지휘관) 입력창 — 공용 리치 인라인 에디터와 통합 `@`·`/` 덱.
  *
- * 받는 이: 멘션이 없으면 지휘관(사람 확정). `@` 로 구성원 한 명 · 모두 · 바깥의 사령관 중 하나를 고른다. 받는 이는 한 번에
- * 하나다 — 구성원 여럿을 고르면 지휘관 사본이 사람 말 하나에 여러 번 가므로, 여럿에게는 「모두」를 쓴다.
- *
- * 쓰기는 계약의 액션(`send`·`stopAll`)과 기존 한 명 정지 경로(`onStopOne`)로만 한다. 결과는 targets 그대로 평이한 문장으로
- * 알리고, 일부만 닿아도 다시 보내지 않는다(자동 재전송 금지). 지휘관 사본이 실패하면 「모두 전달됨」이라고 하지 않는다.
- * 요청 전체가 거절되면 쓴 말을 지운다는 약속을 하지 않는다 — 그대로 남긴다.
- *
- * 정지: 쓴 말이 없고 누군가 일하는 중이면 보내기 단추가 정지가 된다. 누르면 「모두 정지」와 일하는 참여자별 정지를 고른다.
- *
- * 첨부: 캡슐 왼쪽 「+」 하나가 입구다 — 누르면 위로 뜨는 메뉴에서 「이미지 첨부」와 「받는 이 지정」을 고른다. 이미지 붙여넣기는
- * 같은 첨부 길로 들어간다(텍스트 붙여넣기는 브라우저 기본 동작 그대로). 업로드·상한·형식은 1:1 채팅 입력창과 같은 계약이고,
- * 이미지는 받는 세션 한 곳에만 실리므로 「모두」에게는 싣지 않는다. 사령관은 자기 메시지 소유로 받는다.
- *
- * 보드 동작(`actions.board`): 입력창 위 한 줄(제안 줄)에 보드가 고른 지금 할 일이 칩으로 선다. 덧붙일 말을 받는 칩을 고르면
- * 입력창 안에 동작 칩이 앉고, 쓰는 말이 곧 덧붙일 말이다 — 그동안 받는 이는 지휘관으로 고정되고 @ 는 막힌다(고르던 받는 이는
- * 동작을 풀면 돌아온다). 말이 없는 칩은 누르면 곧 실행이고(확인이 걸린 칩은 두 번), 결과는 같은 알림 줄에 선다. 플러그인이
- * 이어받는 칸(후속 후보)은 입력창 바로 위 자리에 플러그인이 그린다. 압축은 「+」 메뉴의 마지막 행이다.
+ * 수신자 정책:
+ * - 플러그인·목표 파일·에이전트 등 비수신 참조는 문장 내 복수 삽입을 허용한다.
+ * - 수신자(구성원·`@모두`·사령관)는 단일 수신자/명시적 `@모두` 계약을 유지한다.
+ *   이미 수신자가 있을 때 팝업의 다른 수신자 행에는 선택 전 「수신자 교체」 안내를 명시하고,
+ *   선택 시 기존 수신자 토큰을 새 수신자로 교체한다(몰래 무시하거나 자동 브로드캐스트하지 않는다).
  */
 type Candidate =
   | { readonly kind: "member"; readonly speaker: ConversationSpeaker }
@@ -63,7 +80,6 @@ type Candidate =
 
 type Notice = { readonly tone: "info" | "warn"; readonly text: string; readonly mobileText?: string };
 
-/** 입력창에 붙은 이미지 — id 가 서기 전(업로드 중)에는 보내지 않는다. */
 export interface GroupComposerProps {
   readonly rootObjectiveId: string;
   readonly snapshot: GroupTimelineSnapshot;
@@ -79,12 +95,12 @@ export interface GroupComposerProps {
   readonly onStopOne: (speaker: ConversationSpeaker) => Promise<void>;
 }
 
-const MENTION_QUERY = /(?:^|\s)@([^\s@]*)$/u;
 /** 두 번 눌러 보내는 칩·압축 행 — 첫 누름 뒤 이 안에 다시 눌러야 보낸다. */
 const ARM_MS = 4000;
+const SKIP_FILTER_SECTIONS = new Set<string>(["add-files"]);
+const SETTING_MANAGED_SLASH = new Set(["model", "effort", "context"]);
 
 const glyphPath = (d: string) => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
-/** 목표 동작 글리프 — 구상·개시·스티어링을 같은 모양으로 나타낸다. */
 const BOARD_GLYPHS: Readonly<Record<GroupBoardActionGlyph, React.ReactNode>> = {
   plan: glyphPath("M3 13l7-7M10 3l.6 1.6L12.2 5l-1.6.6L10 7.2 9.4 5.6 7.8 5l1.6-.6zM13 9l.4 1 1 .4-1 .4-.4 1-.4-1-1-.4 1-.4z"),
   start: glyphPath("M4.5 3.5l8 4.5-8 4.5z"),
@@ -96,8 +112,110 @@ const LockGlyph = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColo
 const RequestGlyph = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3.2 2.8h9.6a1.4 1.4 0 0 1 1.4 1.4v6a1.4 1.4 0 0 1-1.4 1.4H7.4L4.4 14v-2.4H3.2a1.4 1.4 0 0 1-1.4-1.4v-6a1.4 1.4 0 0 1 1.4-1.4z" /><path d="M6.5 5.6a1.5 1.5 0 1 1 2.1 1.4c-.4.2-.6.5-.6.9v.3" /></svg>;
 const CompactGlyph = () => <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 1.75v4M5.75 3.75 8 6l2.25-2.25M8 14.25v-4M5.75 12.25 8 10l2.25 2.25M3 8h10" /></svg>;
 
+function isRecipientInlineRef(ref: ComposerInlineRef): boolean {
+  return ref.kind === "member" || ref.kind === "broadcast" || ref.kind === "commodore";
+}
+
+function recipientIdentityKey(ref: ComposerInlineRef): string {
+  return `${ref.kind}:${ref.id}`;
+}
+
+function findRecipientRef(nodes: readonly ComposerEditorNode[]): ComposerInlineRef | null {
+  for (const node of nodes) {
+    if (node.type === "mention" && isRecipientInlineRef(node.ref)) return node.ref;
+  }
+  return null;
+}
+
+function candidateFromRef(
+  ref: ComposerInlineRef | null,
+  members: readonly ConversationSpeaker[],
+): Candidate | null {
+  if (!ref) return null;
+  if (ref.kind === "broadcast") return { kind: "all" };
+  if (ref.kind === "commodore") return { kind: "commodore" };
+  if (ref.kind === "member") {
+    const speaker = members.find((candidate) => candidate.objectiveId === ref.id);
+    return speaker ? { kind: "member", speaker } : null;
+  }
+  return null;
+}
+
+function extractContextReferences(nodes: readonly ComposerEditorNode[]): readonly ComposerContextReference[] {
+  const seen = new Set<string>();
+  const out: ComposerContextReference[] = [];
+  for (const node of nodes) {
+    if (node.type !== "mention") continue;
+    if (node.ref.kind === "plugin") {
+      const key = `plugin:${node.ref.id}`;
+      if (seen.has(key) || out.length >= MAX_COMPOSER_CONTEXT_REFERENCES) continue;
+      seen.add(key);
+      out.push({ kind: "plugin", id: node.ref.id, label: node.ref.label });
+    } else if (node.ref.kind === "file") {
+      const path = node.ref.detail ?? node.ref.id;
+      const key = `file:${path}`;
+      if (seen.has(key) || out.length >= MAX_COMPOSER_CONTEXT_REFERENCES) continue;
+      seen.add(key);
+      out.push({ kind: "file", path, label: node.ref.label });
+    }
+  }
+  return out;
+}
+
+/** 보낼 본문 조립 — 수신자 토큰은 라우팅(`GroupMessageTarget`)으로 빠지고, 에이전트는 `@name`, 플러그인/파일은 이름으로 남긴다. */
+function serializeGroupMessageText(nodes: readonly ComposerEditorNode[]): string {
+  let out = "";
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    if (node.type === "text") {
+      out += node.text;
+    } else if (node.type === "br") {
+      out += "\n";
+    } else if (isRecipientInlineRef(node.ref)) {
+      // 수신자 토큰 바로 뒤의 공백 한 칸은 토큰 제거와 함께 정리한다.
+      const next = nodes[i + 1];
+      if (next?.type === "text" && next.text.startsWith(" ")) {
+        if (out.endsWith(" ") || out.length === 0 || out.endsWith("\n")) {
+          // 앞이 비었거나 공백이면 뒤 공백 한 칸을 건너뛴다.
+          out += next.text.slice(1);
+          i += 1;
+        }
+      }
+    } else if (node.ref.kind === "agent") {
+      out += `@${node.ref.label}`;
+    } else if (node.ref.kind === "file") {
+      out += node.ref.detail ?? node.ref.label;
+    } else {
+      out += node.ref.label;
+    }
+  }
+  return out;
+}
+
+function effortLabel(effort: string): string {
+  switch (effort) {
+    case "low": return "Low";
+    case "medium": return "Medium";
+    case "high": return "High";
+    case "xhigh": return "XHigh";
+    case "max": return "Max";
+    default: return effort;
+  }
+}
+
+function effortDescKey(effort: string): "composer.deck.effort.low" | "composer.deck.effort.medium" | "composer.deck.effort.high" | "composer.deck.effort.xhigh" | "composer.deck.effort.max" {
+  switch (effort) {
+    case "low": return "composer.deck.effort.low";
+    case "medium": return "composer.deck.effort.medium";
+    case "xhigh": return "composer.deck.effort.xhigh";
+    case "max": return "composer.deck.effort.max";
+    default: return "composer.deck.effort.high";
+  }
+}
+
 interface GroupComposerDraft {
   readonly text: string;
+  readonly nodes: readonly ComposerEditorNode[];
   readonly textRevision: number;
   readonly target: Candidate | null;
   readonly busy: boolean;
@@ -108,7 +226,6 @@ interface GroupComposerDraft {
   readonly held: BoardConsumed | null;
 }
 
-/** 보드 동작이 덧붙일 말로 가져간 초안 — 그 판(textRevision)이 그대로일 때만 보낸 뒤 걷는다. */
 interface BoardConsumed {
   readonly mode: string;
   readonly revision: number;
@@ -131,7 +248,6 @@ function createGroupDraftsBucket(): GroupDraftsBucket {
 }
 
 function disposeGroupDraftsBucket(bucket: GroupDraftsBucket): void {
-  // 서버 스토어 해제에서는 원격 DELETE를 보내지 않고 로컬 상태·미리보기만 비운다.
   for (const draft of bucket.drafts.values()) draft.dispose({ remoteDiscard: false });
   bucket.drafts.clear();
   bucket.focusListeners.clear();
@@ -153,7 +269,7 @@ function createGroupDraft(originatingStore: ServerStore | null) {
     upload: (file) => uploadLaunchAttachment(file, undefined, originatingStore),
     discard: (id) => discardLaunchAttachment(id, undefined, originatingStore),
   });
-  let current: GroupComposerDraft = { text: "", textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+  let current: GroupComposerDraft = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
   const listeners = new Set<() => void>();
   return {
     attachments,
@@ -165,18 +281,20 @@ function createGroupDraft(originatingStore: ServerStore | null) {
     },
     dispose: (options?: { readonly remoteDiscard?: boolean }) => {
       attachments.dispose(options);
-      current = { text: "", textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
+      current = { text: "", nodes: [], textRevision: 0, target: null, busy: false, notice: null, mode: null, held: null };
       for (const listener of [...listeners]) listener();
       listeners.clear();
     },
   };
 }
+
 export function getGroupComposerDraft(rootObjectiveId: string, targetStore?: ServerStore | null) {
   const { server: store, bucket } = groupDraftsBucket.resolve(targetStore);
   let draft = bucket.drafts.get(rootObjectiveId);
   if (!draft) { draft = createGroupDraft(store); bucket.drafts.set(rootObjectiveId, draft); }
   return draft;
 }
+
 export function disposeGroupComposerDraft(
   rootObjectiveId: string,
   targetStore?: ServerStore | null,
@@ -187,7 +305,9 @@ export function disposeGroupComposerDraft(
   bucket.drafts.delete(rootObjectiveId);
   bucket.focusListeners.delete(rootObjectiveId);
 }
+
 const groupDraft = getGroupComposerDraft;
+
 function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void, targetStore?: ServerStore | null): () => void {
   const bucket = getGroupDraftsBucket(targetStore);
   const set = bucket.focusListeners.get(rootObjectiveId) ?? new Set<() => void>();
@@ -195,17 +315,23 @@ function subscribeGroupDraftFocus(rootObjectiveId: string, listener: () => void,
   bucket.focusListeners.set(rootObjectiveId, set);
   return () => { set.delete(listener); if (set.size === 0) bucket.focusListeners.delete(rootObjectiveId); };
 }
+
 /** OpenUI 초안 단추가 그룹 입력창에 텍스트를 채우고(전송하지 않음) 데스크톱 입력창에 초점을 옮긴다. */
 export function fillGroupComposerDraft(rootObjectiveId: string, text: string, targetStore?: ServerStore | null): void {
   const bucket = getGroupDraftsBucket(targetStore);
   const draft = groupDraft(rootObjectiveId, targetStore);
   const current = draft.read();
-  draft.update({ text, textRevision: current.textRevision + 1, notice: null });
+  draft.update({ text, nodes: nodesFromPlainText(text), textRevision: current.textRevision + 1, notice: null });
   for (const listener of [...(bucket.focusListeners.get(rootObjectiveId) ?? [])]) listener();
 }
 
 export function readGroupComposerDraftText(rootObjectiveId: string, targetStore?: ServerStore | null): string {
   return getGroupDraftsBucket(targetStore).drafts.get(rootObjectiveId)?.read().text ?? "";
+}
+
+function GroupPluginIcon({ pluginId, fallbackUrl }: { readonly pluginId: string; readonly fallbackUrl?: string }) {
+  const catalogUrl = useComposerPluginIconUrl(pluginId);
+  return <ComposerPluginIcon iconUrl={fallbackUrl ?? catalogUrl} />;
 }
 
 export function GroupComposer({ rootObjectiveId, snapshot, actions, language, topEntries, workingLine, cliFailure = null, onStopOne }: GroupComposerProps) {
@@ -214,10 +340,22 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const accent = useAvatarAccent(objectiveRecordAvatarKey(rootObjectiveId));
   const t = getGroupT(language);
   const cliT = getCommodoreT(language);
-  // 첨부·「+」 메뉴 문구는 사령관 입력창과 한 벌이다(SDK).
   const ct = composerT(language);
   const draft = groupDraft(rootObjectiveId, activeServer ?? undefined);
-  const { text, target, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+  const { text, nodes, target: storedTarget, busy, notice, mode } = React.useSyncExternalStore(draft.subscribe, draft.read, draft.read);
+
+  const members = React.useMemo(
+    () => snapshot.participants.filter((participant) => participant.speaker.kind === "member").map((participant) => participant.speaker),
+    [snapshot.participants],
+  );
+  const commander = snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null;
+
+  const recipientRef = React.useMemo(() => findRecipientRef(nodes), [nodes]);
+  const target = React.useMemo(
+    () => candidateFromRef(recipientRef, members) ?? storedTarget,
+    [recipientRef, members, storedTarget],
+  );
+
   const cliTarget = !target ? rootObjectiveId : target.kind === "member" ? target.speaker.objectiveId : undefined;
   const records = useConsoleState();
   const cliRecord = cliTarget && (records.objectiveRecords.find((row) => row.id === cliTarget) ?? records.nestedObjectiveRecords.find((row) => row.id === cliTarget));
@@ -227,7 +365,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const cliBlocked = Boolean(actions && cliTarget) && cliGateBlocks(cli.status);
   const attachmentSnap = useComposerAttachmentSnapshot(draft.attachments);
   const attachments = attachmentSnap.items;
-  // 인용 칩은 지휘관 Objective 의 초안이 가진다 — 채팅 원장과 이 그룹 입력창이 같은 묶음을 읽어, 어느 화면으로 열어도 칩이 서 있다.
   const quoteStore = getComposerDraft(rootObjectiveId, activeServer ?? undefined).quotes;
   const quotes = useComposerQuotes(quoteStore);
   const hasQuotes = quotes.length > 0;
@@ -235,47 +372,56 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     disabled: busy || !actions,
     pastedName: ct("composer.attach.pasted"),
   });
-  const setText = (value: string) => draft.update({ text: value, textRevision: draft.read().textRevision + 1 });
-  const setTarget = (value: Candidate | null) => draft.update({ target: value });
+
+  const setNodes = React.useCallback((nextNodes: readonly ComposerEditorNode[]) => {
+    const plain = nodesToPlainText(nextNodes);
+    const nextRecipient = candidateFromRef(findRecipientRef(nextNodes), members);
+    draft.update({
+      nodes: nextNodes,
+      text: plain,
+      target: nextRecipient,
+      textRevision: draft.read().textRevision + 1,
+    });
+  }, [draft, members]);
+
   const setBusy = (value: boolean) => draft.update({ busy: value });
   const setNotice = (value: Notice | null) => draft.update({ notice: value });
-  const [popIndex, setPopIndex] = React.useState(0);
-  const [popDismissed, setPopDismissed] = React.useState(false);
+
+  const [trigger, setTrigger] = React.useState<ComposerDeckTrigger | null>(null);
+  const dismissedKeyRef = React.useRef<string | null>(null);
   const [stopOpen, setStopOpen] = React.useState(false);
-  const inputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = React.useRef<RichInlineEditorHandle | null>(null);
   const capsuleRef = React.useRef<HTMLDivElement | null>(null);
   const beginSend = React.useContext(SentBubbleContext);
-  // 그룹 대화가 루트 본문을 대신할 때 보이는 입력창은 이쪽이다. 키보드 포커스 요청은 그 본문과 같은 계약이다.
+
   const focusRequestId = React.useSyncExternalStore(subscribeConsole, () => {
     const request = getState().keyboardFocusRequest;
     return request?.objectiveId === rootObjectiveId ? request.requestId : 0;
   }, () => 0);
   React.useEffect(() => {
     if (!claimComposerKeyboardFocus(rootObjectiveId)) return;
-    inputRef.current?.focus();
+    editorRef.current?.focus();
   }, [focusRequestId, rootObjectiveId]);
-  // 다른 표면(파일 문서)이 인용을 붙이면 커서가 이 입력창으로 온다. 처음 서는 순간의 기존 칩은 초점을 가져가지 않는다.
+
   const quoteCount = React.useRef(quotes.length);
   React.useEffect(() => {
-    if (quotes.length > quoteCount.current) inputRef.current?.focus({ preventScroll: true });
+    if (quotes.length > quoteCount.current) editorRef.current?.focus({ preventScroll: true });
     quoteCount.current = quotes.length;
   }, [quotes.length]);
-  // 수신함 — 대화 중심 화면에서는 이 입력창이 지휘관(루트)의 입력 자리다. Objective Browser 가 맡긴 주석·스크린샷을 주차된 원장 채팅
-  // 대신 여기서 붙여넣기와 같은 길(업로드 → 칩)로 세운다. 보내지는 않는다.
+
   React.useEffect(() => claimComposerInbox(rootObjectiveId, (entry) => {
     draft.attachments.add(entry.files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"));
-    inputRef.current?.focus();
+    editorRef.current?.focus();
   }, activeServer ?? undefined), [rootObjectiveId, draft, ct, activeServer]);
+
   React.useEffect(() => subscribeGroupDraftFocus(rootObjectiveId, () => {
     if (phone) return;
     window.requestAnimationFrame(() => {
-      const input = inputRef.current;
-      if (!input) return;
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(input.value.length, input.value.length);
+      editorRef.current?.focus({ preventScroll: true });
+      editorRef.current?.placeCaretAtEnd();
     });
   }, activeServer ?? undefined), [rootObjectiveId, phone, activeServer]);
-  const pendingPick = React.useRef<Candidate | null>(null);
+
   const [menuOpen, setMenuOpen] = React.useState(false);
   const plusRootRef = React.useRef<HTMLSpanElement | null>(null);
   const plusRef = React.useRef<HTMLButtonElement | null>(null);
@@ -320,36 +466,46 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       doc.removeEventListener("keydown", onKey);
     };
   }, [menuOpen]);
+
   const menuId = React.useId();
   const deckId = React.useId();
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
   const local = (value: Parameters<typeof resolveLocalizedText>[0]) => resolveLocalizedText(value, language ?? "en");
 
-  // 보드 동작 — 앉힌 동작이 제안에서 사라지면(상태가 바뀜) 걷는다.
   const board = actions?.board ?? null;
   const offered = React.useMemo(() => (board ? [...board.suggestions, ...(board.more ?? [])] : []), [board]);
   const seated: GroupBoardAction | null = mode !== null ? offered.find((action) => action.id === mode && action.context) ?? null : null;
   React.useEffect(() => {
     if (mode !== null && !offered.some((action) => action.id === mode && action.context)) draft.update({ mode: null });
   }, [offered, mode, draft]);
-  // 지휘관에게만 말할 수 있게 되면(목표 완료) 앞서 고른 구성원·「모두」를 걷는다 — 사령관은 목표 밖이라 남는다.
+
   const commanderOnly = !!board?.commanderOnly;
   React.useEffect(() => {
-    if (commanderOnly && (target?.kind === "member" || target?.kind === "all")) draft.update({ target: null });
-  }, [commanderOnly, target, draft]);
-  // 두 번 누름 — 칩 id 또는 압축 행. 다른 일을 하면 풀린다.
+    if (!commanderOnly) return;
+    const current = draft.read();
+    const hasBlockedRecipient = current.nodes.some(
+      (node) => node.type === "mention" && (node.ref.kind === "member" || node.ref.kind === "broadcast"),
+    );
+    if (hasBlockedRecipient || current.target?.kind === "member" || current.target?.kind === "all") {
+      const cleaned = current.nodes.filter(
+        (node) => !(node.type === "mention" && (node.ref.kind === "member" || node.ref.kind === "broadcast")),
+      );
+      draft.update({
+        nodes: cleaned,
+        text: nodesToPlainText(cleaned),
+        target: current.target?.kind === "commodore" ? current.target : null,
+      });
+    }
+  }, [commanderOnly, draft]);
+
   const [armed, setArmed] = React.useState<string | null>(null);
   const armTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   React.useEffect(() => () => clearTimeout(armTimer.current), []);
-  const arm = (key: string | null) => {
+  const arm = React.useCallback((key: string | null) => {
     clearTimeout(armTimer.current);
     setArmed(key);
     if (key !== null) armTimer.current = setTimeout(() => setArmed((current) => (current === key ? null : current)), ARM_MS);
-  };
-  /**
-   * 무장은 그 칸(`data-board-arm`) 밖을 누르면 풀린다. 포커스로 판정하지 않는다 — 대화 칸은 누를 때마다 활성 Objective 을 풀며 포커스를
-   * 먼저 빼므로(호스트 공용 pointerdown), 같은 칩을 다시 누르는 두 번째 누름도 그 직전에 blur 가 온다.
-   */
+  }, []);
   React.useEffect(() => {
     if (armed === null) return;
     const onPointer = (event: PointerEvent) => {
@@ -361,70 +517,122 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     window.addEventListener("pointerdown", onPointer, true);
     return () => window.removeEventListener("pointerdown", onPointer, true);
   }, [armed]);
-  /** 키보드로 다른 컨트롤에 옮겨 가면 푼다 — 다른 요소가 포커스를 받지 않는 blur(위의 호스트 blur 등)는 떠남이 아니다. */
   const disarmOnLeave = (key: string) => (event: React.FocusEvent<HTMLElement>) => {
     if (armed === key && event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) arm(null);
   };
 
-  const members = snapshot.participants.filter((participant) => participant.speaker.kind === "member").map((participant) => participant.speaker);
-  const commander = snapshot.participants.find((participant) => participant.speaker.kind === "commander")?.speaker ?? null;
-  const query = MENTION_QUERY.exec(text)?.[1] ?? null;
-  const candidates = React.useMemo<readonly Candidate[]>(() => {
-    if (query === null) return [];
-    const q = query.toLocaleLowerCase();
-    const hit = (...labels: string[]) => q.length === 0 || labels.some((label) => label.toLocaleLowerCase().includes(q));
-    return [
-      ...(commanderOnly ? [] : members.filter((speaker) => hit(speaker.name)).map((speaker): Candidate => ({ kind: "member", speaker }))),
-      ...(!commanderOnly && hit(t("group.mention.everyone"), "all", "everyone") ? [{ kind: "all" } as const] : []),
-      ...(hit(t("group.commodore"), "commodore") ? [{ kind: "commodore" } as const] : []),
-    ];
-  }, [query, members, t, commanderOnly]);
-  // 동작 칩이 앉아 있는 동안(그리고 동작만 받는 입력창에서는) 받는 이는 지휘관이다 — @ 목록을 열지 않는다.
-  const popOpen = !popDismissed && candidates.length > 0 && seated === null && !board?.actionsOnly;
-  const index = Math.min(popIndex, Math.max(0, candidates.length - 1));
-  const working = snapshot.working;
-  const empty = text.trim().length === 0;
-  const uploading = attachments.some((attachment) => attachment.uploading);
-  // 문면이 비어도 첨부가 있으면 보낼 말이다. 다만 「모두」 방송은 첨부를 싣지 않고 사령관은 말을 기록으로 남기므로 둘에게는 문면이 있어야 한다.
-  // 인용은 문면 끝 줄로 합성되는 글이라 「모두」·사령관에게도 실린다.
-  const blank = empty && !hasQuotes && (attachments.length === 0 || target?.kind === "all" || target?.kind === "commodore");
-  const stopMode = empty && attachments.length === 0 && !hasQuotes && working.length > 0 && seated === null;
-  const stopMenuOpen = stopOpen && stopMode;
-  usePopupDismiss({
-    open: stopMenuOpen,
-    surfaceRef: stopMenuRef,
-    anchorRefs: stopAnchorRefs,
-    outsidePolicy: "topmost",
-    onDismiss: (reason) => {
-      setStopOpen(false);
-      if (reason === "escape") stopBtnRef.current?.focus();
-    },
-  });
-  usePopupDismiss({
-    open: popOpen,
-    surfaceRef: wrapRef,
-    dismissOnOutsidePointer: false,
-    dismissOnEscape: true,
-    onDismiss: () => setPopDismissed(true),
+  // ── 통합 `@` · `/` 덱 데이터 (설치 플러그인 · 목표 파일 · chat-catalog · 설정) ──
+  const handleTriggerChange = React.useCallback((next: ComposerDeckTrigger | null) => {
+    if (!next) {
+      dismissedKeyRef.current = null;
+      setTrigger(null);
+      return;
+    }
+    const key = `${next.mode}:${next.start}`;
+    if (dismissedKeyRef.current === key) {
+      setTrigger(null);
+      return;
+    }
+    setTrigger(next);
+  }, []);
+
+  const allowDeck = Boolean(actions) && seated === null && !board?.actionsOnly;
+  const deckOpen = allowDeck && trigger !== null;
+  const atOpen = deckOpen && trigger.mode === "at";
+  const slashOpen = deckOpen && trigger.mode === "slash";
+  const query = trigger?.query ?? "";
+
+  const installedPlugins = useInstalledComposerPlugins("objective", atOpen);
+  const fileSuggestTarget = React.useMemo(
+    () => (rootObjectiveId ? { objectiveId: rootObjectiveId } : null),
+    [rootObjectiveId],
+  );
+  const fileSuggest = useChatFileSuggestions({
+    enabled: atOpen,
+    target: fileSuggestTarget,
+    query: atOpen ? query : "",
   });
 
-  // 결과 안내는 다음 행동까지 남는다 — 새로 쓰기 시작하면 걷는다.
-  const edit = (value: string) => {
-    setText(value);
-    setPopIndex(0);
-    setPopDismissed(false);
-    if (notice) setNotice(null);
+  // chat-catalog (명령 · 스킬 · 에이전트) 지연 로드
+  const [catalog, setCatalog] = React.useState<AgentChatCatalog | null>(null);
+  const catalogLoadedRef = React.useRef<string | null>(null);
+  const catalogScope = `${activeServer?.id ?? ""}:${rootObjectiveId}`;
+  React.useEffect(() => {
+    setCatalog(null);
+    catalogLoadedRef.current = null;
+  }, [catalogScope]);
+
+  React.useEffect(() => {
+    if (!deckOpen || !rootObjectiveId || catalogLoadedRef.current === catalogScope) return;
+    const abort = new AbortController();
+    const originStore = activeServer ?? getActiveServer();
+    void readAgentChatCatalog(rootObjectiveId, abort.signal, originStore)
+      .then((value) => {
+        if (abort.signal.aborted || originStore !== (activeServer ?? getActiveServer())) return;
+        catalogLoadedRef.current = catalogScope;
+        if (value) setCatalog(value);
+      })
+      .catch(() => {});
+    return () => abort.abort();
+  }, [deckOpen, rootObjectiveId, catalogScope, activeServer]);
+
+  const rawLaunchRoster = useModelRoster("launch");
+  const deviceSettings = useDeviceDisplaySettingsStore();
+  const activeTheme = deviceSettings.state?.theme ?? "dark";
+
+  const contextReferences = React.useMemo(() => extractContextReferences(nodes), [nodes]);
+  const takenContextKeys = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const ref of contextReferences) {
+      set.add(ref.kind === "plugin" ? `plugin:${ref.id}` : `file:${ref.path}`);
+    }
+    return set;
+  }, [contextReferences]);
+  const contextFull = contextReferences.length >= MAX_COMPOSER_CONTEXT_REFERENCES;
+
+  const closeDeck = React.useCallback((recordDismiss: boolean) => {
+    if (recordDismiss && trigger) {
+      dismissedKeyRef.current = `${trigger.mode}:${trigger.start}`;
+    }
+    setTrigger(null);
+  }, [trigger]);
+
+  const clearTriggerRange = React.useCallback(() => {
+    if (!trigger) return;
+    dismissedKeyRef.current = null;
+    editorRef.current?.replaceRange(trigger.start, trigger.end, "");
+    setTrigger(null);
+  }, [trigger]);
+
+  const pickNonRecipientRef = React.useCallback((ref: ComposerInlineRef) => {
+    if (!trigger) return;
+    dismissedKeyRef.current = null;
+    editorRef.current?.insertMention(ref, trigger);
+    setTrigger(null);
+  }, [trigger]);
+
+  const pickRecipientRef = React.useCallback((ref: ComposerInlineRef) => {
+    if (!trigger) return;
+    dismissedKeyRef.current = null;
+    // 이미 다른 수신자가 있으면 기존 수신자 토큰을 새 수신자로 교체한다(단일 수신자/명시적 @모두 계약 유지).
+    editorRef.current?.insertMention(ref, trigger, { replacePredicate: isRecipientInlineRef });
+    setTrigger(null);
+  }, [trigger]);
+
+  const pickImages = React.useCallback(() => {
+    setMenuOpen(false);
+    attachmentInput.pick();
+  }, [attachmentInput]);
+
+  const pickTarget = () => {
+    setMenuOpen(false);
+    dismissedKeyRef.current = null;
+    editorRef.current?.insertTrigger("@");
   };
 
-  const choose = (candidate: Candidate) => {
-    setTarget(candidate);
-    setText(draft.read().text.replace(MENTION_QUERY, (match) => (match.startsWith("@") ? "" : match.slice(0, 1))));
-    setPopIndex(0);
-    inputRef.current?.focus();
-  };
-
-  const targetName = (candidate: Candidate): string =>
-    candidate.kind === "member" ? candidate.speaker.name : candidate.kind === "all" ? t("group.mention.everyone") : t("group.commodore");
+  const targetName = React.useCallback((candidate: Candidate): string =>
+    candidate.kind === "member" ? candidate.speaker.name : candidate.kind === "all" ? t("group.mention.everyone") : t("group.commodore"),
+  [t]);
 
   const nameOf = (targetId: string): string => {
     if (targetId.startsWith("commodore:")) return t("group.commodore");
@@ -440,45 +648,21 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     if (skipped.length > 0) lines.push(t("group.notice.skipped", { names: skipped.join(", ") }));
     if (result.commanderNotified === false && sentTo?.kind === "member") lines.push(t("group.notice.noCopy", { name: sentTo.speaker.name }));
     if (lines.length > 0) return { tone: "warn", text: lines.join(" ") };
-    // 사령관에게 간 말은 이 대화가 아니라 사령관 기록에 선다 — 어디로 갔는지 말해 둔다.
     if (sentTo?.kind === "commodore") return { tone: "info", text: t("group.notice.toCommodore") };
     return null;
   };
 
-  const pickImages = () => {
-    setMenuOpen(false);
-    attachmentInput.pick();
-  };
-
-  const pickTarget = () => {
-    setMenuOpen(false);
-    // 「@」를 넣으면 멘션 목록이 열린다 — 손으로 「@」를 친 것과 같은 길이다.
-    edit(text.length === 0 || /\s$/u.test(text) ? `${text}@` : `${text} @`);
-    window.requestAnimationFrame(() => {
-      const input = inputRef.current;
-      if (!input) return;
-      input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
-    });
-  };
-
-  /**
-   * 보드 동작의 결과를 입력창에 옮긴다. 초안은 그 동작이 덧붙일 말로 가져간 경우(`consumed`)에만, 그때의 판 그대로일 때만 걷는다 —
-   * 말을 받지 않는 동작(완료·인계·압축)은 쓰던 초안을 건드리지 않고, 보내는 사이(또는 칸이 열린 사이) 새로 쓴 말은 남는다.
-   * 칸이 이어받으면(held) 가져간 판을 기억해 두었다가, 칸이 같은 동작으로 끝낼 때 그 판만 걷는다.
-   */
   const settle = (result: GroupBoardRunResult, consumed: BoardConsumed | null) => {
     const current = draft.read();
     const done = result.outcome === "done" && consumed !== null;
     draft.update({
-      ...(done && current.textRevision === consumed.revision ? { text: "" } : {}),
+      ...(done && current.textRevision === consumed.revision ? { text: "", nodes: [] } : {}),
       ...(done && current.mode === consumed.mode ? { mode: null } : {}),
       held: result.outcome === "held" ? consumed ?? current.held : consumed !== null && current.held?.mode === consumed.mode ? null : current.held,
       notice: result.notice ? { tone: result.notice.tone, text: local(result.notice.text), ...(result.notice.mobileText !== undefined ? { mobileText: local(result.notice.mobileText) } : {}) } : null,
     });
   };
 
-  /** 칸이 끝낸 동작 — 그 동작을 제출할 때 기억한 판이 있으면 그 초안만 걷는다. */
   const settlePanel = (result: GroupBoardRunResult) => {
     const held = draft.read().held;
     settle(result, result.actionId !== undefined && held?.mode === result.actionId ? held : null);
@@ -501,26 +685,24 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const submitBoard = (action: GroupBoardAction) => {
     if (attachments.length > 0) { setNotice({ tone: "warn", text: t("group.board.noImages") }); return; }
     if (action.unavailable) { setNotice({ tone: "warn", text: local(action.unavailable) }); return; }
-    if (action.context?.required && empty) { setNotice({ tone: "warn", text: t("group.board.required", { label: local(action.label) }) }); inputRef.current?.focus(); return; }
+    if (action.context?.required && text.trim().length === 0) { setNotice({ tone: "warn", text: t("group.board.required", { label: local(action.label) }) }); editorRef.current?.focus(); return; }
     void runBoard(action, text.trim(), true);
   };
 
-  /**
-   * 제안 칩 — 덧붙일 말을 받으면 입력창에 앉히고, 아니면 곧 실행한다(확인이 걸리면 두 번 눌러). 앉은 칩을 다시 누르면 Enter 와 같이
-   * 제출한다 — 해제는 입력창 칩의 × 와 빈 입력의 Backspace 가 맡는다.
-   */
   const pressChip = (action: GroupBoardAction) => {
     if (busy || action.unavailable) return;
     setNotice(null);
     if (action.context) {
       if (seated?.id === action.id) { arm(null); submitBoard(action); return; }
       arm(null);
-      draft.update({ mode: action.id, ...(draft.read().text.trim().length === 0 && action.context.prefill ? { text: action.context.prefill, textRevision: draft.read().textRevision + 1 } : {}) });
+      const prefill = draft.read().text.trim().length === 0 && action.context.prefill ? action.context.prefill : null;
+      draft.update({
+        mode: action.id,
+        ...(prefill !== null ? { text: prefill, nodes: nodesFromPlainText(prefill), textRevision: draft.read().textRevision + 1 } : {}),
+      });
       window.requestAnimationFrame(() => {
-        const input = inputRef.current;
-        if (!input) return;
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
+        editorRef.current?.focus();
+        editorRef.current?.placeCaretAtEnd();
       });
       return;
     }
@@ -528,27 +710,501 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     arm(null);
     void runBoard(action, "", false);
   };
-  /** 누르고 있는 키의 반복은 누름으로 세지 않는다 — 두 번 눌러야 하는 칩이 길게 누른 한 번으로 실행되지 않게. */
+
   const ignoreRepeat = (event: React.KeyboardEvent<HTMLElement>) => { if ((event.key === "Enter" || event.key === " ") && event.repeat) event.preventDefault(); };
 
-  const pressCompact = async () => {
+  const pressCompact = React.useCallback(async (clearDraftOnRun = false) => {
     const compact = board?.compact;
     if (!compact || compact.sessions === 0 || busy) return;
-    if (armed !== "compact") { arm("compact"); return; }
+    if (armed !== "compact") {
+      arm("compact");
+      setNotice({ tone: "info", text: t("group.board.compactArmed", { count: String(compact.sessions) }) });
+      return;
+    }
     arm(null);
     setMenuOpen(false);
     setBusy(true);
     setNotice(null);
     try {
       settle(await compact.run(), null);
+      if (clearDraftOnRun) {
+        draft.update({ text: "", nodes: [], target: null, textRevision: draft.read().textRevision + 1 });
+      }
     } catch {
       setNotice({ tone: "warn", text: t("group.board.failed") });
     } finally {
       setBusy(false);
     }
-  };
+  }, [board?.compact, busy, armed, arm, t, draft]);
 
-  /** 허용을 기다리는 참여자 — 대화의 요청 카드로 데려간다. */
+  // ── `@` 섹션: 추가 · 플러그인 · 에이전트 · 대화 (빈 섹션 자동 숨김) ──
+  const atSections = React.useMemo((): readonly UnifiedDeckSection[] => {
+    if (!atOpen) return [];
+    const sections: UnifiedDeckSection[] = [];
+    const q = query.trim().toLowerCase();
+
+    // 1. 추가(이미지 첨부 + 목표 파일)
+    const addItems: UnifiedDeckItem[] = [];
+    const imgLabel = ct("composer.attach.image");
+    const imgDesc = ct("composer.deck.addImageDesc");
+    if (!q || `${imgLabel} ${imgDesc} image photo`.toLowerCase().includes(q)) {
+      addItems.push({
+        id: "add:image",
+        label: imgLabel,
+        desc: imgDesc,
+        tone: "emerald",
+        icon: <ComposerRefIcon name="image" />,
+        onSelect: () => {
+          clearTriggerRange();
+          pickImages();
+        },
+      });
+    }
+    if (fileSuggest.available && fileSuggest.files.length > 0) {
+      for (const file of fileSuggest.files) {
+        const key = `file:${file.path}`;
+        const isTaken = takenContextKeys.has(key);
+        addItems.push({
+          id: key,
+          label: file.name,
+          desc: file.path,
+          searchText: `${file.path} ${file.dir}`,
+          tone: "emerald",
+          icon: <ComposerRefIcon name="folder" />,
+          disabled: isTaken || contextFull,
+          checked: isTaken,
+          onSelect: () => pickNonRecipientRef({
+            id: file.path,
+            label: file.name,
+            kind: "file",
+            tone: "emerald",
+            detail: file.path,
+            iconKey: "folder",
+          }),
+        });
+      }
+    }
+    if (addItems.length > 0) {
+      sections.push({ id: "add-files", title: ct("composer.deck.section.add"), items: addItems });
+    }
+
+    // 2. 플러그인(objectiveSessionPlugins)
+    if (installedPlugins.length > 0) {
+      sections.push({
+        id: "plugins",
+        title: ct("composer.deck.section.plugins"),
+        items: installedPlugins.map((plugin) => {
+          const key = `plugin:${plugin.id}`;
+          const isTaken = takenContextKeys.has(key);
+          return {
+            id: key,
+            label: plugin.label,
+            desc: plugin.description,
+            searchText: plugin.id,
+            tone: plugin.tone,
+            icon: <ComposerPluginIcon iconUrl={plugin.iconUrl} />,
+            disabled: isTaken || contextFull,
+            checked: isTaken,
+            onSelect: () => pickNonRecipientRef({
+              id: plugin.id,
+              label: plugin.label,
+              kind: "plugin",
+              tone: plugin.tone,
+              iconKey: "plugin",
+              ...(plugin.iconUrl ? { iconUrl: plugin.iconUrl } : {}),
+            }),
+          };
+        }),
+      });
+    }
+
+    // 3. 에이전트(실제 chat-catalog agents)
+    if (catalog && catalog.agents.length > 0) {
+      sections.push({
+        id: "agents",
+        title: ct("composer.deck.section.agents"),
+        items: catalog.agents.map((agent) => ({
+          id: `agent:${agent.name}`,
+          label: agent.name,
+          desc: agent.description || undefined,
+          tone: "indigo",
+          icon: <ComposerRefIcon name="spark" />,
+          onSelect: () => pickNonRecipientRef({
+            id: agent.name,
+            label: agent.name,
+            kind: "agent",
+            tone: "indigo",
+            iconKey: "spark",
+          }),
+        })),
+      });
+    }
+
+    // 4. 대화(구성원 · @모두 · 사령관 — 이미 수신자가 있으면 다른 수신자에 '수신자 교체' 안내!)
+    const activeRecipientKey = recipientRef ? recipientIdentityKey(recipientRef) : null;
+    const conversationItems: UnifiedDeckItem[] = [];
+
+    if (!commanderOnly) {
+      for (const speaker of members) {
+        if (!speaker.objectiveId) continue;
+        const rowKey = `member:${speaker.objectiveId}`;
+        const isCurrent = activeRecipientKey === rowKey;
+        const willReplace = activeRecipientKey !== null && !isCurrent;
+        const tone = refToneFromIdentityTone(speakerTone(speaker), "indigo");
+        conversationItems.push({
+          id: rowKey,
+          label: speaker.name,
+          desc: t("group.mention.member"),
+          tone,
+          icon: <SpeakerMark speaker={speaker} size="sm" />,
+          checked: isCurrent,
+          meta: willReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
+          onSelect: () => pickRecipientRef({
+            id: speaker.objectiveId!,
+            label: speaker.name,
+            kind: "member",
+            tone,
+            iconKey: "person",
+          }),
+        });
+      }
+
+      const allKey = "broadcast:all";
+      const allIsCurrent = activeRecipientKey === allKey;
+      const allWillReplace = activeRecipientKey !== null && !allIsCurrent;
+      conversationItems.push({
+        id: allKey,
+        label: t("group.mention.everyone"),
+        searchText: "all everyone 모두",
+        desc: t("group.mention.everyoneSub"),
+        tone: "amber",
+        icon: <ComposerRefIcon name="users" />,
+        checked: allIsCurrent,
+        meta: allWillReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
+        onSelect: () => pickRecipientRef({
+          id: "all",
+          label: t("group.mention.everyone"),
+          kind: "broadcast",
+          tone: "amber",
+          iconKey: "users",
+        }),
+      });
+    }
+
+    const commKey = "commodore:owner";
+    const commIsCurrent = activeRecipientKey === commKey;
+    const commWillReplace = activeRecipientKey !== null && !commIsCurrent;
+    conversationItems.push({
+      id: commKey,
+      label: t("group.commodore"),
+      searchText: "commodore 사령관",
+      desc: t("group.mention.commodoreSub"),
+      tone: "amber",
+      icon: <SpeakerMark speaker={{ kind: "commodore", name: t("group.commodore") }} size="sm" />,
+      checked: commIsCurrent,
+      meta: commWillReplace ? <span className="fc-unified-deck-replace-hint">{ct("composer.deck.replaceRecipient")}</span> : undefined,
+      onSelect: () => pickRecipientRef({
+        id: "owner",
+        label: t("group.commodore"),
+        kind: "commodore",
+        tone: "amber",
+        iconKey: "person",
+      }),
+    });
+
+    if (conversationItems.length > 0) {
+      sections.push({ id: "conversations", title: ct("composer.deck.section.conversations"), items: conversationItems });
+    }
+
+    return sections;
+  }, [
+    atOpen,
+    query,
+    ct,
+    t,
+    fileSuggest.available,
+    fileSuggest.files,
+    installedPlugins,
+    catalog,
+    commanderOnly,
+    members,
+    recipientRef,
+    takenContextKeys,
+    contextFull,
+    clearTriggerRange,
+    pickImages,
+    pickNonRecipientRef,
+    pickRecipientRef,
+  ]);
+
+  // ── `/` 섹션: 명령 · 스킬 · 설정(/model > · /effort > · /context · /theme >) ──
+  const slashSections = React.useMemo((): readonly UnifiedDeckSection[] => {
+    if (!slashOpen) return [];
+    const sections: UnifiedDeckSection[] = [];
+
+    // 1. 명령(실제 chat-catalog + /compact 기존 2단계 확인)
+    const commandItems: UnifiedDeckItem[] = [];
+    if (board?.compact) {
+      const compactDisabled = board.compact.sessions === 0 || busy;
+      commandItems.push({
+        id: "cmd:compact",
+        label: "/compact",
+        searchText: "compact",
+        desc: board.compact.sessions === 0 ? t("group.board.compactNone") : t("group.board.compactSub"),
+        icon: <ComposerRefIcon name="terminal" />,
+        disabled: compactDisabled,
+        onSelect: () => {
+          if (!trigger) return;
+          dismissedKeyRef.current = null;
+          editorRef.current?.replaceRange(trigger.start, trigger.end, "/compact");
+          setTrigger(null);
+          void pressCompact(true);
+        },
+      });
+    }
+    for (const cmd of catalog?.commands ?? []) {
+      if (SETTING_MANAGED_SLASH.has(cmd.name)) continue;
+      if (cmd.name === "compact" && board?.compact) continue;
+      commandItems.push({
+        id: `cmd:${cmd.name}`,
+        label: `/${cmd.name}`,
+        searchText: cmd.name,
+        desc: cmd.description || undefined,
+        icon: <ComposerRefIcon name="terminal" />,
+        onSelect: () => {
+          if (!trigger) return;
+          dismissedKeyRef.current = null;
+          editorRef.current?.replaceRange(trigger.start, trigger.end, `/${cmd.name} `);
+          setTrigger(null);
+        },
+      });
+    }
+    if (commandItems.length > 0) {
+      sections.push({ id: "commands", title: ct("composer.deck.section.commands"), items: commandItems });
+    }
+
+    // 2. 스킬(실제 chat-catalog skills)
+    if (catalog && catalog.skills.length > 0) {
+      sections.push({
+        id: "skills",
+        title: ct("composer.deck.section.skills"),
+        items: catalog.skills.map((skill) => ({
+          id: `skill:${skill.name}`,
+          label: `/${skill.name}`,
+          searchText: skill.name,
+          desc: skill.description || undefined,
+          tone: "violet",
+          icon: <ComposerRefIcon name="spark" />,
+          onSelect: () => {
+            if (!trigger) return;
+            dismissedKeyRef.current = null;
+            editorRef.current?.replaceRange(trigger.start, trigger.end, `/${skill.name} `);
+            setTrigger(null);
+          },
+        })),
+      });
+    }
+
+    // 3. 설정(/model > · /effort > · /context · /theme >)
+    const settingItems: UnifiedDeckItem[] = [];
+    const commanderLaunch = actions?.commanderLaunch;
+    if (commanderLaunch && rawLaunchRoster && rawLaunchRoster.length > 0) {
+      const sortedRoster = [...rawLaunchRoster].sort((left, right) =>
+        compareModelProviders(launchProviderFromGroupId(left.id), launchProviderFromGroupId(right.id)),
+      );
+      const currentModel = commanderLaunch.model ?? cliModel ?? "";
+      const canonicalCurrent = currentModel ? canonicalModelId(currentModel) : "";
+      const allRows = sortedRoster.flatMap((group) => group.rows.map((row) => ({ groupLabel: group.label, row })));
+      const currentRow = canonicalCurrent
+        ? allRows.find(({ row }) => canonicalModelId(row.launch.model ?? row.id) === canonicalCurrent)?.row
+        : undefined;
+
+      if (allRows.length > 0) {
+        settingItems.push({
+          id: "set:model",
+          label: "/model",
+          searchText: "model",
+          desc: ct("composer.deck.setting.model"),
+          value: currentRow?.label ?? (currentModel || undefined),
+          icon: <ComposerRefIcon name="sliders" />,
+          children: allRows.map(({ groupLabel, row }) => {
+            const targetModel = row.launch.model ?? row.id;
+            const checked = canonicalCurrent !== "" && canonicalModelId(targetModel) === canonicalCurrent;
+            return {
+              id: `model:${targetModel}`,
+              label: row.label,
+              desc: groupLabel,
+              searchText: `${targetModel} ${groupLabel}`,
+              tone: "amber",
+              icon: <ComposerRefIcon name="spark" />,
+              checked,
+              onSelect: () => {
+                clearTriggerRange();
+                void commanderLaunch.patch({ model: targetModel }).catch(() => {
+                  setNotice({ tone: "warn", text: t("group.board.failed") });
+                });
+              },
+            };
+          }),
+        });
+      }
+
+      const effortChips = currentRow?.chips ?? [];
+      if (effortChips.length > 0) {
+        const currentEffort = commanderLaunch.effort ?? "";
+        settingItems.push({
+          id: "set:effort",
+          label: "/effort",
+          searchText: "effort reasoning",
+          desc: ct("composer.deck.setting.effort"),
+          value: currentEffort ? effortLabel(currentEffort) : ct("composer.deck.effort.auto"),
+          icon: <ComposerRefIcon name="sliders" />,
+          children: effortChips.flatMap((chip) => {
+            const level = chip.launch.effort;
+            if (!level) return [];
+            return [{
+              id: `effort:${level}`,
+              label: chip.label || effortLabel(level),
+              desc: ct(effortDescKey(level)),
+              icon: <ComposerRefIcon name="sliders" />,
+              checked: currentEffort === level,
+              onSelect: () => {
+                clearTriggerRange();
+                void commanderLaunch.patch({
+                  ...(currentModel ? { model: currentModel } : {}),
+                  effort: level,
+                }).catch(() => {
+                  setNotice({ tone: "warn", text: t("group.board.failed") });
+                });
+              },
+            }];
+          }),
+        });
+      }
+    }
+
+    settingItems.push({
+      id: "set:context",
+      label: "/context",
+      searchText: "context",
+      desc: ct("composer.deck.setting.context"),
+      icon: <ComposerRefIcon name="sliders" />,
+      onSelect: () => {
+        clearTriggerRange();
+        revealContextCard(rootObjectiveId);
+      },
+    });
+
+    settingItems.push({
+      id: "set:theme",
+      label: "/theme",
+      searchText: "theme dark light",
+      desc: ct("composer.deck.setting.theme"),
+      value: activeTheme === "light" ? ct("composer.deck.setting.themeLight") : ct("composer.deck.setting.themeDark"),
+      icon: <ComposerRefIcon name="sliders" />,
+      children: [
+        {
+          id: "theme:dark",
+          label: ct("composer.deck.setting.themeDark"),
+          desc: ct("composer.deck.setting.themeDarkDesc"),
+          icon: <ComposerRefIcon name="sliders" />,
+          checked: activeTheme === "dark",
+          onSelect: () => {
+            clearTriggerRange();
+            selectConsoleTheme("dark", activeTheme);
+          },
+        },
+        {
+          id: "theme:light",
+          label: ct("composer.deck.setting.themeLight"),
+          desc: ct("composer.deck.setting.themeLightDesc"),
+          icon: <ComposerRefIcon name="sliders" />,
+          checked: activeTheme === "light",
+          onSelect: () => {
+            clearTriggerRange();
+            selectConsoleTheme("light", activeTheme);
+          },
+        },
+      ],
+    });
+
+    if (settingItems.length > 0) {
+      sections.push({ id: "settings", title: ct("composer.deck.section.settings"), items: settingItems });
+    }
+    return sections;
+  }, [
+    slashOpen,
+    board?.compact,
+    busy,
+    catalog,
+    actions?.commanderLaunch,
+    rawLaunchRoster,
+    cliModel,
+    rootObjectiveId,
+    activeTheme,
+    trigger,
+    ct,
+    t,
+    clearTriggerRange,
+    pressCompact,
+  ]);
+
+  const rawDeckSections = trigger?.mode === "at" ? atSections : trigger?.mode === "slash" ? slashSections : [];
+  const deckController = useUnifiedDeckController({
+    open: deckOpen,
+    mode: trigger?.mode ?? null,
+    query,
+    triggerKey: trigger ? `${trigger.mode}:${trigger.start}` : "",
+    sections: rawDeckSections,
+    chooseSectionTitle: ct("composer.deck.section.choose"),
+    skipFilterSectionIds: trigger?.mode === "at" ? SKIP_FILTER_SECTIONS : undefined,
+  });
+
+  const handleDeckKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!deckOpen) return false;
+    return deckController.onKeyDown(event, () => closeDeck(true));
+  }, [deckOpen, deckController, closeDeck]);
+
+  const getPendingImeDeckCommit = React.useCallback((): (() => void) | null => {
+    if (!deckOpen || deckController.activeIndex < 0) return null;
+    const chosen = deckController.flatRows[deckController.activeIndex];
+    if (!chosen || chosen.disabled) return null;
+    return () => deckController.activateItem(chosen);
+  }, [deckOpen, deckController]);
+
+  const renderRefIcon = React.useCallback((refItem: ComposerInlineRef): React.ReactNode | undefined => {
+    if (refItem.kind === "member") {
+      const speaker = members.find((candidate) => candidate.objectiveId === refItem.id);
+      if (speaker) return <SpeakerMark speaker={speaker} size="sm" />;
+    }
+    if (refItem.kind === "commodore") {
+      return <SpeakerMark speaker={{ kind: "commodore", name: t("group.commodore") }} size="sm" />;
+    }
+    if (refItem.kind === "plugin") {
+      return <GroupPluginIcon pluginId={refItem.id} fallbackUrl={refItem.iconUrl} />;
+    }
+    return undefined;
+  }, [members, t]);
+
+  const working = snapshot.working;
+  const serializedBody = React.useMemo(() => serializeGroupMessageText(nodes), [nodes]);
+  const empty = serializedBody.trim().length === 0 && contextReferences.length === 0;
+  const uploading = attachments.some((attachment) => attachment.uploading);
+  const blank = empty && !hasQuotes && (attachments.length === 0 || target?.kind === "all" || target?.kind === "commodore");
+  const stopMode = text.trim().length === 0 && nodes.length === 0 && attachments.length === 0 && !hasQuotes && working.length > 0 && seated === null;
+  const stopMenuOpen = stopOpen && stopMode;
+
+  usePopupDismiss({
+    open: stopMenuOpen,
+    surfaceRef: stopMenuRef,
+    anchorRefs: stopAnchorRefs,
+    outsidePolicy: "topmost",
+    onDismiss: (reason) => {
+      setStopOpen(false);
+      if (reason === "escape") stopBtnRef.current?.focus();
+    },
+  });
+
   const toCards = () => {
     const card = wrapRef.current?.parentElement?.querySelector<HTMLElement>(".group-card:not(.is-hold)");
     card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -558,17 +1214,23 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const submit = async () => {
     if (seated) { submitBoard(seated); return; }
     if (board?.actionsOnly) { setNotice({ tone: "info", text: t("group.board.pick") }); return; }
+    if (board?.compact && serializedBody.trim() === "/compact") {
+      await pressCompact(true);
+      return;
+    }
     if (cliBlocked) return;
     if (draft.read().busy || !actions || blank || uploading) return;
     const sentTo = target;
-    const sentText = text;
+    const sentNodes = draft.read().nodes;
+    const sentText = serializeGroupMessageText(sentNodes);
+    const sentContextRefs = extractContextReferences(sentNodes);
     const sentRevision = draft.read().textRevision;
     const sentAttachments = draft.attachments.read().items;
     const sentKeys = sentAttachments.map((attachment) => attachment.key);
     const ids = draft.attachments.ids();
     const sentQuotes = quoteStore.read();
-    if (empty && ids.length === 0 && sentQuotes.length === 0) return;
-    if (ids.length > 0 && (sentTo?.kind === "all")) {
+    if (sentText.trim().length === 0 && sentContextRefs.length === 0 && ids.length === 0 && sentQuotes.length === 0) return;
+    if (ids.length > 0 && sentTo?.kind === "all") {
       setNotice({ tone: "warn", text: t("group.notice.attachOneTarget", { name: targetName(sentTo) }) });
       return;
     }
@@ -580,22 +1242,27 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     setBusy(true);
     setNotice(null);
     try {
-      const correlation: [string?] = flight?.clientSendId ? [flight.clientSendId] : [];
-      const result = await actions.send(groupTarget, composeQuotedPrompt(sentText.trim(), composerQuoteValues(sentQuotes)), ids.length > 0 ? ids : undefined, ...correlation);
-      const notice = describeSend(result, sentTo);
-      // 방송은 전부 실패·건너뜀이어도 정상 응답이다. 이때는 다시 보낼 초안을 남긴다.
+      const prompt = composeQuotedPrompt(sentText.trim(), composerQuoteValues(sentQuotes));
+      const attachmentArg = ids.length > 0 ? ids : undefined;
+      let result: GroupWriteResult;
+      if (sentContextRefs.length > 0) {
+        result = await actions.send(groupTarget, prompt, attachmentArg, flight?.clientSendId, sentContextRefs);
+      } else if (flight?.clientSendId) {
+        result = await actions.send(groupTarget, prompt, attachmentArg, flight.clientSendId);
+      } else {
+        result = await actions.send(groupTarget, prompt, attachmentArg);
+      }
+      const nextNotice = describeSend(result, sentTo);
       if (!result.targets.some((entry) => entry.outcome === "sent")) {
-        setNotice(notice);
+        setNotice(nextNotice);
         return;
       }
-      // 일부만 닿았어도 보낸 말이다 — 보낸 스냅샷만 걷고, 기다리는 동안 새로 쓴 말은 남긴다.
       const current = draft.read();
       draft.attachments.releaseSent(sentKeys);
       quoteStore.releaseSent(sentQuotes.map((quote) => quote.key));
       draft.update({
-        ...(current.textRevision === sentRevision ? { text: "" } : {}),
-        target: current.target === sentTo ? null : current.target,
-        notice,
+        ...(current.textRevision === sentRevision ? { text: "", nodes: [], target: null } : {}),
+        notice: nextNotice,
       });
       if (result.humanId) entryId = `human:${result.humanId}`;
     } catch (error) {
@@ -637,26 +1304,14 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
     }
   };
 
-  const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (popOpen) {
-      // 한글 조합 중의 Enter 는 조합을 끝내는 키다 — 조합이 끝난 뒤에 고른다.
-      if ((event.key === "Enter" || event.key === "Tab") && event.nativeEvent.isComposing) {
-        event.preventDefault();
-        pendingPick.current = candidates[index]!;
-        return;
-      }
-      // 덱 키 문법(SDK) — ↑↓ 이동, Enter·Tab 고르기, Esc 는 목록만 닫는다.
-      if (composerDeckKeyDown(event, {
-        rows: candidates,
-        activeIndex: index,
-        setActive: setPopIndex,
-        pick: (at) => choose(candidates[at]!),
-        dismiss: () => setPopDismissed(true),
-      })) return;
+  const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Backspace" && text.length === 0 && nodes.length === 0 && seated) {
+      draft.update({ mode: null });
+      return;
     }
-    if (event.key === "Backspace" && text.length === 0 && seated) { draft.update({ mode: null }); return; }
-    if (event.key === "Backspace" && text.length === 0 && target && !seated) { setTarget(null); return; }
-    if (consumeComposerSubmitKey(event)) void submit();
+    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) void submit();
   };
 
   const placeholder = !actions ? t("group.composer.unavailable")
@@ -664,7 +1319,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       : seated?.context ? local(seated.context.placeholder)
       : board?.actionsOnly ? t("group.board.placeholder")
         : composerQuotePlaceholder(quotes.length, ct) ?? (target ? t("group.composer.placeholderTo", { name: targetName(target) })
-          // 지휘관에게만 말하는 입력창(완료한 목표)은 구성원을 고르라고 권하지 않는다.
           : commanderOnly ? t("group.composer.placeholderTo", { name: commander?.name ?? t("group.commander") })
             : t(phone ? "group.composer.placeholderMobile" : "group.composer.placeholder"));
   const chips = board ? board.suggestions : [];
@@ -674,39 +1328,12 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   const chipClass = (action: GroupBoardAction) => `group-composer-action${action.emphasis === "primary" ? " is-primary" : action.emphasis === "review" ? " is-review" : ""}${armed === action.id ? " is-armed" : ""}`;
   const panel = board?.renderPanel ? board.renderPanel({ language: language === "ko" ? "ko" : "en", layout: phone ? "mobile" : "desktop", settle: settlePanel }) : null;
   const more = board ? board.more ?? [] : [];
-  const inputEmpty = text.length === 0 && placeholder.length > 0;
+  const activeDescendantId = deckOpen && deckController.activeIndex >= 0 ? `${deckId}-opt-${deckController.activeIndex}` : undefined;
 
   return (
     <div ref={wrapRef} className="group-composer-wrap" style={accent}>
       {notice ? <ComposerNotice tone={notice.tone} text={phone ? notice.mobileText ?? notice.text : notice.text} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => setNotice(null)} />
-        : composerAttachmentNoticeText(attachmentSnap.notice, ct) ? <ComposerNotice tone="warn" text={composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { draft.attachments.clearNotice(); inputRef.current?.focus(); }} /> : null}
-      {popOpen ? (
-        // '@' 덱 — 네 컴포저가 같이 쓰는 SDK 덱이다. 묶음은 「이 목표」(구성원 → 모두)와 「바깥 · 목표 밖 운영자」(사령관).
-        <ComposerDeck id={deckId} label={t("group.mention.heading")} listbox contentKey={`${query ?? ""}:${candidates.length}`} className="group-composer-deck">
-          {[
-            { key: "objective", label: t("group.mention.objective"), rows: candidates.flatMap((candidate, at) => (candidate.kind === "commodore" ? [] : [{ candidate, at }])) },
-            { key: "outside", label: t("group.mention.outside"), rows: candidates.flatMap((candidate, at) => (candidate.kind === "commodore" ? [{ candidate, at }] : [])) },
-          ].filter((group) => group.rows.length > 0).map((group) => (
-            <ComposerDeckGroup key={group.key} label={group.label}>
-              {group.rows.map(({ candidate, at }) => (
-                <ComposerMentionRow
-                  key={candidate.kind === "member" ? speakerKey(candidate.speaker) : candidate.kind}
-                  id={`${deckId}-${at}`}
-                  active={at === index}
-                  lead={candidate.kind === "member" ? <SpeakerMark speaker={candidate.speaker} size="md" />
-                    : candidate.kind === "all" ? <span className="cluster-member-glyph is-neutral group-chat-mark" aria-hidden="true">@</span>
-                      : <SpeakerMark speaker={{ kind: "commodore", name: t("group.commodore") }} size="md" />}
-                  name={targetName(candidate)}
-                  aux={candidate.kind === "member" ? null : candidate.kind === "all" ? t("group.mention.everyoneSub") : t("group.mention.commodoreSub")}
-                  kind={candidate.kind === "member" ? t("group.mention.member") : candidate.kind === "all" ? t("group.mention.group") : t("group.commodore")}
-                  onPick={() => choose(candidate)}
-                  onHover={() => setPopIndex(at)}
-                />
-              ))}
-            </ComposerDeckGroup>
-          ))}
-        </ComposerDeck>
-      ) : null}
+        : composerAttachmentNoticeText(attachmentSnap.notice, ct) ? <ComposerNotice tone="warn" text={composerAttachmentNoticeText(attachmentSnap.notice, ct) ?? ""} dismissLabel={ct("composer.notice.dismiss")} onDismiss={() => { draft.attachments.clearNotice(); editorRef.current?.focus(); }} /> : null}
       {stopMenuOpen ? (
         <div ref={stopMenuRef} className="group-composer-pop is-stop" role="menu" aria-label={t("group.stop.heading")}>
           {actions ? <button type="button" role="menuitem" className="group-composer-pop-row" onClick={() => { void stopAll(); }}>{t("group.stop.all")}</button> : null}
@@ -764,7 +1391,6 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
         </ComposerMenu>
       ) : null}
       {panel !== null ? <div className="group-composer-panel">{panel}</div> : null}
-      {/* 데스크톱은 동작 줄(제안·안내)이 입력 캡슐과 한 몸(입력 셸의 위 칸)이다 — CLI 상태 줄은 셸 위에 서서 두 칸 사이를 가르지 않는다. */}
       {!phone && cli.status ? <CommodoreCliGate t={cliT} status={cli.status} checking={cli.checking} recheck={cli.recheck} subject="commander" /> : null}
       {suggest || topEntries || workingLine ? (
         <div className={`group-composer-top${workingLine ? " is-unified" : ""}${!phone && suggest && !topEntries && !workingLine ? " is-shell" : ""}`}>
@@ -807,11 +1433,22 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
       <div
         ref={capsuleRef}
         className={`fc-composer-capsule group-composer${!actions ? " is-disabled" : ""}${cliBlocked ? " is-cli-blocked" : ""}${attachments.length > 0 ? " has-attachments" : ""}${attachmentInput.dragOver ? " is-dragover" : ""}`}
+        onClick={(event) => { if (event.target === event.currentTarget) editorRef.current?.focus(); }}
         onDragOver={attachmentInput.onDragOver}
         onDragLeave={attachmentInput.onDragLeave}
         onDrop={attachmentInput.onDrop}
       >
-        <ComposerQuoteTray store={quoteStore} t={ct} disabled={busy} onDone={() => inputRef.current?.focus()} />
+        {deckOpen ? (
+          <UnifiedComposerDeck
+            id={deckId}
+            t={ct}
+            query={query}
+            controller={deckController}
+            phone={phone}
+            className="group-composer-deck"
+          />
+        ) : null}
+        <ComposerQuoteTray store={quoteStore} t={ct} disabled={busy} onDone={() => editorRef.current?.focus()} />
         <ComposerAttachmentTray store={draft.attachments} t={ct} disabled={busy} />
         <span className="group-composer-plus-root" ref={plusRootRef}>
           <ComposerPlusButton
@@ -829,41 +1466,37 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
           <span className="group-composer-chip is-action">
             {BOARD_GLYPHS[seated.glyph]}
             <span>{local(seated.label)}</span>
-            <button type="button" className="group-composer-chip-x" aria-label={t("group.board.release", { label: local(seated.label) })} onClick={() => { draft.update({ mode: null }); inputRef.current?.focus(); }}>×</button>
+            <button type="button" className="group-composer-chip-x" aria-label={t("group.board.release", { label: local(seated.label) })} onClick={() => { draft.update({ mode: null }); editorRef.current?.focus(); }}>×</button>
           </span>
         ) : board?.actionsOnly ? (
           <MentionChip label={commander?.name ?? t("group.commander")} />
-        ) : target ? (
-          <MentionChip
-            label={targetName(target)}
-            mark={target.kind === "member" ? <SpeakerMark speaker={target.speaker} size="sm" /> : undefined}
-            tone={target.kind === "member" ? speakerTone(target.speaker) : null}
-            removeLabel={t("group.composer.removeTarget", { name: targetName(target) })}
-            onRemove={() => { setTarget(null); inputRef.current?.focus(); }}
-          />
         ) : null}
-        <span className={`group-composer-input-wrap${inputEmpty ? " is-empty" : ""}`} data-placeholder={placeholder}>
-          <SyncedTextarea
-            ref={inputRef}
+        <span className="group-composer-input-wrap">
+          <RichInlineEditor
+            ref={editorRef}
             className="fc-composer-input group-composer-input"
-            rows={1}
-            value={text}
+            value={nodes}
+            onChange={(nextNodes) => {
+              setNodes(nextNodes);
+              if (notice) setNotice(null);
+            }}
             disabled={!actions}
             maxLength={seated?.context?.maxLength}
             placeholder={placeholder}
-            aria-label={t("group.composer.aria")}
-            aria-autocomplete="list"
-            aria-controls={popOpen ? deckId : undefined}
-            aria-expanded={popOpen}
-            aria-activedescendant={popOpen ? `${deckId}-${index}` : undefined}
-            onChange={(event) => edit(event.target.value)}
-            onPaste={attachmentInput.onPaste}
-            onKeyDown={onKeyDown}
-            onCompositionEnd={() => {
-              const pick = pendingPick.current;
-              pendingPick.current = null;
-              if (pick) window.setTimeout(() => choose(pick), 0);
-            }}
+            ariaLabel={t("group.composer.aria")}
+            ariaControls={deckOpen ? deckId : undefined}
+            ariaExpanded={deckOpen}
+            ariaActiveDescendant={activeDescendantId}
+            allowAt={allowDeck}
+            allowSlash={allowDeck}
+            onTriggerChange={handleTriggerChange}
+            onDeckKeyDown={handleDeckKeyDown}
+            getPendingImeDeckCommit={getPendingImeDeckCommit}
+            onKeyDown={handleEditorKeyDown}
+            onBlur={() => setTrigger(null)}
+            onFiles={(files) => draft.attachments.add(files, (file) => file.name.trim().length > 0 ? file.name : ct("composer.attach.pasted"))}
+            isFile={isComposerAttachmentCandidate}
+            renderRefIcon={renderRefIcon}
           />
         </span>
         {stopMode ? (

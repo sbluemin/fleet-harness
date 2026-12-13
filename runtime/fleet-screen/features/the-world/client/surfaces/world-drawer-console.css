@@ -1252,7 +1252,8 @@
 
 .the-world-root .the-world-real-chat-host .group-composer-pop,
 .the-world-root .the-world-real-chat-host .group-composer-panel,
-.the-world-root .the-world-real-chat-host .fc-composer-deck {
+.the-world-root .the-world-real-chat-host .fc-composer-deck,
+.the-world-root .the-world-real-chat-host .fc-unified-deck {
   border: 1px solid var(--wdc-border);
   background: var(--world-drawer-fly-bg);
   backdrop-filter: var(--world-glass-blur-chrome, blur(18px) saturate(165%));

@@ -174,7 +174,17 @@ export function commodoreChatEntries(t: T, theaterId: string, entries: readonly 
  * 맨 앞 표식 하나를 더해도 짝이 맞는다.
  */
 function messageWords(entry: Extract<CommodoreTranscriptEntry, { kind: "message" }>): { readonly text: string; readonly references?: readonly ConversationReference[] } {
-  const references = [...(entry.objective ? [entry.objective] : []), ...(entry.references ?? [])].map((ref) => ({ id: "kind" in ref && ref.kind === "commodore" ? `commodore:${ref.id}` : ref.id, label: ref.title }));
+  const references: ConversationReference[] = [...(entry.objective ? [entry.objective] : []), ...(entry.references ?? [])].map((ref) => {
+    if ("kind" in ref) {
+      if (ref.kind === "commodore") return { id: `commodore:${ref.id}`, label: ref.title, kind: "commodore" };
+      if (ref.kind === "plugin") return { id: `plugin:${ref.id}`, label: ref.title, kind: "plugin" };
+      if (ref.kind === "file") {
+        const path = "path" in ref && typeof ref.path === "string" ? ref.path : ref.id;
+        return { id: `file:${path}`, label: ref.title, kind: "file", detail: path };
+      }
+    }
+    return { id: ref.id, label: ref.title };
+  });
   const text = entry.objective ? `${CONVERSATION_REFERENCE_MARK}\n${entry.text}` : entry.text;
   return references.length ? { text, references } : { text };
 }

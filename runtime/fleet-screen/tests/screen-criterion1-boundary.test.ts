@@ -55,8 +55,8 @@ const PERMANENT_CREATE_PORTAL_ALLOW = new Set<string>([
   "foundation/ui/popup-layer.tsx",
   // 팝업 아님: 모바일 Objective 본문(터미널·대화)을 언마운트 없이 DOM에 주차하는 풀.
   "core/client/src/chrome/mobile/objective-body-pool.tsx",
-  // 팝업 아님: 사령관 `contenteditable` 입력창의 토큰 노드에 인라인 `ReferenceMark` 아이콘을 꽂음.
-  "features/commodore/client/commodore-reference-input.tsx",
+  // 팝업 아님: 공용 `contenteditable` 리치 입력창의 토큰 노드에 인라인 아이콘을 꽂음.
+  "features/execution/client/composer-primitives/rich-inline-editor.tsx",
   // 팝업 아님: 대화 화면 상단 알약 도구를 헤더 띠 슬롯에 꽂음.
   "features/workspace/client/conversation/conversation-shell.tsx",
 ]);

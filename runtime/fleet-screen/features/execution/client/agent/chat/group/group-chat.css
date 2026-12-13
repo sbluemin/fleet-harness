@@ -157,7 +157,7 @@
   border-radius: var(--bubble-radius);
   white-space: pre-wrap;
 }
-.group-chat-bubble.is-human :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md :is(p, h1, h2, h3, h4, blockquote, th, a), .agent-chat-dispatch-text, .fc-mention-chip, .fc-mention-chip-label) { color: inherit; }
+.group-chat-bubble.is-human :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md :is(p, h1, h2, h3, h4, blockquote, th, a), .agent-chat-dispatch-text, .fc-mention-chip, .fc-mention-chip-label, .fc-inline-ref, .fc-inline-ref-label) { color: inherit; }
 /* 앞머리의 행위 문구와 구분점도 말풍선 글자색을 진다 — 보조 글자·선 색은 일반 면 기준이라 색 면 위에서는 묻힌다. */
 .group-chat-human .group-chat-bubble.is-human :is(.group-chat-via, .group-chat-line-sep) { color: inherit; }
 /* 보낸 인용 칩도 같다 — 칩 글자·종류 글리프·따옴표·덧말이 말풍선 글자색을 지고, 테두리는 그 색을 옅게 쓴다. */
@@ -1658,7 +1658,7 @@ button.group-relay-pill-party:focus-visible { box-shadow: var(--focus-face); }
 }
 :root[data-view-mode="mobile"] .group-chat-bubble.is-human :is(.agent-chat-dispatch-md, .agent-chat-dispatch-md :is(p, h1, h2, h3, h4, blockquote, th, a), .agent-chat-dispatch-text) { color: inherit; }
 /* 반전 면 위의 앞머리 멘션도 말풍선 글자색을 그대로 진다 — 본문색·톤 잉크는 일반 면 기준이라 반전 면에서는 대비가 무너진다. */
-:root[data-view-mode="mobile"] .group-chat-bubble.is-human :is(.fc-mention-chip, .fc-mention-chip-label) { color: inherit; }
+:root[data-view-mode="mobile"] .group-chat-bubble.is-human :is(.fc-mention-chip, .fc-mention-chip-label, .fc-inline-ref, .fc-inline-ref-label) { color: inherit; }
 /* 말풍선 안 코드·표는 바탕 면으로 한 단 내려 말풍선 면과 갈린다. */
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body pre,
 :root[data-view-mode="mobile"] .group-chat-bubble.is-agent .markdown-body table:not(.openui-table),
