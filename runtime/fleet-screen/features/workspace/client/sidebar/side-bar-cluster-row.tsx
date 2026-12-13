@@ -1,4 +1,3 @@
-import { AvatarWorkingSlot, useOwnTurn } from "../avatar-working-slot.js";
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
@@ -774,8 +773,7 @@ function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, si
     : anchor
     ? <ObjectiveAvatar objectiveRecord={anchor.objectiveRecord} role="commander" state={commanderState} size={size} label={label} decorative={decorative} />
     : <KeyedAvatar avatarKey={objectiveRecordAvatarKey(layout.cluster.root ?? layout.cluster.avatarObjectiveId ?? layout.cluster.id)} role="commander" state={commanderState} activityObjectiveId={layout.cluster.root} size={size} label={label} decorative={decorative} />;
-  const ownTurn = useOwnTurn(layout.cluster.root ?? layout.cluster.avatarObjectiveId ?? anchor?.objectiveRecord.id);
-  const composite = (
+  return (
     <ClusterAvatarComposite
       full={full}
       placement="sidebar"
@@ -787,8 +785,6 @@ function ClusterRowAvatarSidebar({ item, rowState, label, decorative = false, si
       ))}
     />
   );
-  if (full !== 30 || row.commodore) return composite;
-  return <AvatarWorkingSlot size={full} working={ownTurn}>{composite}</AvatarWorkingSlot>;
 }
 
 function ClusterRowAvatarHeader({ lead, members, decorative = true, size: full = 80 }: ClusterRowAvatarHeaderProps) {

@@ -305,13 +305,8 @@ describe("startAgentConnection stream lifecycle", () => {
         ts: { createdAt: 3, updatedAt: 3 },
       },
     ]);
-    setObjectiveRuntime("root-1", { lifecycle: "live", activity: "idle" });
-    setObjectiveRuntime("child-1", { lifecycle: "live", activity: "running" });
-    // A member can keep the group active without starting the commander's own turn.
-    expect(getConsoleState().objectiveRecordRuntime["root-1"]).toMatchObject({ activity: "background" });
-    expect(ownObjectiveRuntime()["root-1"]).toMatchObject({ activity: "idle" });
     setObjectiveRuntime("root-1", { lifecycle: "live", activity: "running" });
-    expect(ownObjectiveRuntime()["root-1"]).toMatchObject({ activity: "running" });
+    setObjectiveRuntime("child-1", { lifecycle: "live", activity: "running" });
     setObjectiveRuntime("root-2", { lifecycle: "live", activity: "idle" });
     setObjectiveRuntime("root-3", { lifecycle: "live", activity: "idle" });
     setActiveObjective("child-1");

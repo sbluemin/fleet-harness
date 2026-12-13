@@ -1,4 +1,3 @@
-import { AvatarWorkingSlot, useOwnTurn } from "../../../workspace/client/avatar-working-slot.js";
 import { usePopupDismiss } from "@fleet-console/ui/popup-layer";
 import {
   memo,
@@ -223,8 +222,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     [actors],
   );
   const isCommodore = actor.role === "commodore" && Boolean(actor.commodoreId);
-  const run = isCommodore && actor.commodoreId ? deps.commodore?.read?.(actor.commodoreId)?.view?.run : null;
-  const ownTurn = useOwnTurn(actor.objectiveId);
   const showQuickSwitch = isCommodore && commodoreActors.length >= 2;
   const currentCommodoreIndex = useMemo(
     () => (showQuickSwitch ? commodoreActors.findIndex((a) => a.id === actor.id) : -1),
@@ -610,18 +607,16 @@ export const WorldPanelModal = memo(function WorldPanelModal({
       <header className="the-world-drawer-head">
         <div className="the-world-drawer-identity">
           <div className="the-world-drawer-portrait" data-tone={actor.tone}>
-            <AvatarWorkingSlot key={actor.id} size={34} working={isCommodore ? run?.phase === "turn" : ownTurn} glyph={run?.step ?? "work"}>
-              <MongleAvatar
-                base={actor.baseId}
-                tone={actor.tone}
-                role={actor.role}
-                state={actor.state}
-                activity={actor.activity}
-                size={34}
-                label={actor.name}
-                decorative
-              />
-            </AvatarWorkingSlot>
+            <MongleAvatar
+              base={actor.baseId}
+              tone={actor.tone}
+              role={actor.role}
+              state={actor.state}
+              activity={actor.activity}
+              size={34}
+              label={actor.name}
+              decorative
+            />
           </div>
           <div className="the-world-drawer-identity-meta">
             <div className="the-world-drawer-title-row">
