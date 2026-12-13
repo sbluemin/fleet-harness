@@ -21,10 +21,13 @@ export const MAX_TRANSCRIPT_TEXT = 16_000;
 /** 실패 항목의 한 줄 요약 상한 — 민감정보를 가린 요약만 이 길이까지 남는다. */
 export const MAX_TRANSCRIPT_DETAIL = 300;
 /**
- * 사람의 메시지 한 건이 본문 속에 둘 수 있는 지휘관(목표) 참조 수. 본문은 참조마다 표식 글자(SDK `CONVERSATION_REFERENCE_MARK`)를
- * 그 자리에 하나씩 싣고, `references` 는 그 순서다 — 라우트가 둘의 짝과 각 목표(같은 Theater·실재)를 검증한 뒤에만 기록에 남긴다.
+ * 사람의 메시지 한 건이 본문 속에 둘 수 있는 인라인 참조 수(목표·동료 사령관·설치 플러그인·작전 구역 파일).
+ * 본문은 참조마다 표식 글자(SDK `CONVERSATION_REFERENCE_MARK`)를 그 자리에 하나씩 싣고, `references` 는 그 순서다 —
+ * 라우트가 둘의 짝과 각 대상의 실재·권한 경계를 검증한 뒤에만 기록에 남긴다.
  */
-export const MAX_COMMODORE_REFERENCES = 3;
+export const MAX_COMMODORE_REFERENCES = 12;
+/** 한 메시지가 동시에 멘션할 수 있는 동료 사령관·목표 수 상한(릴레이 폭발 방지). */
+export const MAX_COMMODORE_ENTITY_REFERENCES = 3;
 
 /** Theater 별 강도는 Agent SDK 세션이 받는 사다리 전체(low…max)다. */
 export const COMMODORE_EFFORTS = AGENT_EFFORTS;
@@ -326,7 +329,14 @@ export interface CommodoreTranscriptBase {
 export type CommodoreTranscriptInput = CommodoreTranscriptEntry extends infer E ? E extends CommodoreTranscriptBase ? Omit<E, "seq" | "at"> : never : never;
 
 export interface CommodorePeer { readonly id: string; readonly alias: string }
-export interface CommodoreMessageReference { readonly id: string; readonly title: string; readonly kind?: "commodore" }
+export type CommodoreMessageReferenceKind = "commodore" | "plugin" | "file";
+export interface CommodoreMessageReference {
+  readonly id: string;
+  readonly title: string;
+  readonly kind?: CommodoreMessageReferenceKind;
+  /** `kind === "file"` 일 때 작전 구역 기준 상대 경로(호스트 절대 경로 미포함). */
+  readonly path?: string;
+}
 
 /**
  * 저장하지 않는 라이브 사건 — 턴 중 글자 흐름과 진행 중 도구 이름. 기록 줄이 정정 앵커라 놓쳐도 화면은 다음 확정 줄로 수렴한다.

@@ -5,11 +5,23 @@
  * 같아야 한다 — 저자(플러그인 서버)가 그 일치를 검증한 뒤에만 싣는다. 그리는 쪽은 짝이 맞지 않는 글자를 토큰으로 세우지 않고 버린다.
  * 표식 글자는 유니코드 「객체 대체 문자」(U+FFFC)다 — 본래 뜻이 「글자 자리에 선 다른 객체」이고, 사람이 칠 일이 없는 글자다.
  */
+export type ConversationReferenceKind = "objective" | "commodore" | "plugin" | "file" | "member" | "broadcast" | "agent";
+
 export interface ConversationReference {
   readonly id: string;
-  /** 토큰에 보이는 이름(목표 제목 등). */
+  /** 토큰에 보이는 이름(목표 제목·플러그인 이름·파일 이름 등). */
   readonly label: string;
+  readonly kind?: ConversationReferenceKind;
+  /** 파일 참조의 상대 경로 등 보조 메타(절대 경로 미포함). */
+  readonly detail?: string;
 }
+
+/** 비수신 인라인 컨텍스트 참조 — 실제 설치된 플러그인 또는 접근 가능한 작전 구역 내 상대 파일 경로(내용 미포함). */
+export type ComposerContextReference =
+  | { readonly kind: "plugin"; readonly id: string; readonly label: string }
+  | { readonly kind: "file"; readonly path: string; readonly label: string };
+
+export const MAX_COMPOSER_CONTEXT_REFERENCES = 12;
 
 export const CONVERSATION_REFERENCE_MARK = "￼";
 
