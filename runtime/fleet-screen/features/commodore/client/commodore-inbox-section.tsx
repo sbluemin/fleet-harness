@@ -912,7 +912,7 @@ interface CommodoreComposerProps {
    * 지정하면 전역 `registerComposerDraft`를 덮어쓰지 않고, 아바타 톤·`@` 참조 후보는 그대로 `theaterId`를 따른다.
    */
   readonly draftKey?: string;
-  /** 메인 데스크톱 사령관 대화에서만 전송 버튼 왼쪽에 꽂는 보조 동작([기록 지우기] [대화 폭]). */
+  /** 메인 데스크톱 사령관·태스크포스 대화에서 전송 버튼 왼쪽에 꽂는 보조 동작(기록 지우기는 사령관만). */
   readonly trailingActions?: ReactNode;
 }
 

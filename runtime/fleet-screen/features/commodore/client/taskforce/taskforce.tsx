@@ -595,7 +595,9 @@ export function TaskforceBody({ id, language, chatWidth, onOpenObjective }: Task
   // 자리표는 사령관 입력과 같은 성격(상태·대상 정보, 사용법 설명 없음) — 판단할 성원 이름을 " · "로 잇는다.
   const composerPlaceholder = state ? state.members.map((id) => memberName(id, language)).join(" · ") : "";
   const renderComposer = () => <div className="taskforce-foot">{failure || snapshot.error ? <p className="taskforce-error" role="alert">{t("taskforce.failed")} {snapshot.error ? <button type="button" className="taskforce-link" onClick={() => void loadTaskforce(id)}>{t("taskforce.retry")}</button> : null}</p> : null}
-    {state ? <CommodoreComposer t={composerT} theaterId={state.id} active placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
+    {state ? <CommodoreComposer t={composerT} theaterId={state.id} active
+      trailingActions={chatWidth ? <CommodoreChatWidthButton t={composerT} variant="composer" /> : null}
+      placeholder={composerPlaceholder} ariaLabel={t("taskforce.aria.composer")} allowedCommodoreIds={state.members} attachmentPort={port} attachmentLimits={{ max: MAX_TASKFORCE_IMAGES, bytes: MAX_TASKFORCE_IMAGE_BYTES }} sender={async ({ text, attachmentIds, references, clientSendId }) => {
       const mentions = references.flatMap((reference) => typeof reference === "string" ? [] : reference.kind === "commodore" && state.members.includes(reference.id) ? [reference.id] : []);
       const payloads = taskforceImageBuckets.current(activeServer ?? getActiveServer());
       const images = attachmentIds.flatMap((imageId) => {
@@ -684,7 +686,8 @@ export function TaskforceDetails({ id, tab, language, onOpenCommodore }: Taskfor
 
 function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly language: "ko" | "en" }) {
   const chatWidth = useCommodoreChatWidth();
-  return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} />;
+  const desktop = useViewMode().effective !== "mobile";
+  return <TaskforceBody key={id} id={id} language={language} chatWidth={desktop ? chatWidth : undefined} />;
 }
 
 function CurrentStack({ size = 32 }: { readonly size?: number }) {
@@ -727,7 +730,6 @@ export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   },
   subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
-  actions: (ctx) => (idOf(ctx.params) ? <CommodoreChatWidthButton t={getCommodoreT(ctx.language)} /> : null),
   render: (ctx) => <TaskforceSurfaceBody key={idOf(ctx.params)} id={idOf(ctx.params)} language={ctx.language} />,
   // 플릿 브라우저의 주석·스크린샷은 이 TF의 공용 입력창에 붙는다 — 사령관 대화와 같은 수신함 길이다.
   sessionBrowser: (ctx) => {
