@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Translate } from "@fleet-console/i18n";
-import { extensionOf, isLoose, missionReady, missionTitle, unseenRecords, wouldCycle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
+import { extensionOf, isLoose, missionTitle, unseenRecords, wouldCycle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import type { ObjectiveMessageKey } from "./i18n/index.js";
 import { graphLayout, horizontalLayout, type Point } from "./graph-layout.js";
 import { GraphPopup, scrollContainer } from "./graph-popup.js";
@@ -8,13 +8,10 @@ import { ResultsGlyph } from "./results.js";
 import { usePointerDrag } from "@fleet-console/ui/react";
 import type { SubscribableKeyValueStore } from "../../../core/client/src/runtime/screen-storage.js";
 import { getOptionalScreenStorage } from "../../../core/client/src/runtime/screen-runtime.js";
+import { graphMissionStates, resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState, type MissionState } from "./mission-states.js";
 import "./graph.css";
 
-export type MissionState = "done" | "unplaced" | "ready" | "blocked" | "running" | "awaiting";
-export type MissionDockVisualState = MissionState | "error";
-
-/** 호스트 요약의 원시 활동 → 그래프가 그리는 활동. 백그라운드 작업만 남은 Objective 도 진행 중으로 본다. */
-export const shownObjectiveActivity = (activity: string): string => (activity === "background" ? "running" : activity);
+export { graphMissionStates, resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState, type MissionState };
 
 /** 임무 그래프의 형상 — 가로(차수 열, 기본)와 세로(한 줄에 한 임무). 보는 사람의 편의 설정이라 기기 저장소(`storage.device`)에 둔다. */
 export type GraphOrientation = "horizontal" | "vertical";
@@ -71,41 +68,6 @@ export function useGraphOrientation(): GraphOrientation {
 }
 export function MissionNodeIcon({ state, number }: { state: MissionState; number: number }) {
   return <span className={`objectives-graph-shape is-${state}`} aria-hidden="true"><span className="objectives-graph-number">{number}</span></span>;
-}
-/** 노드·상태 셈·대기 안내가 같은 판정을 공유한다. 준비된 첫 임무만 담당의 활동을 받는다. */
-export function graphMissionStates(objective: Objective, objectiveRecordState: (id: string) => string): ReadonlyMap<string, MissionState> {
-  const states = new Map<string, MissionState>(), activeMembers = new Set<string>();
-  for (const mission of objective.missions) {
-    const owner = mission.member ?? objective.id, activity = objectiveRecordState(owner);
-    let state: MissionState = mission.done ? "done" : isLoose(mission) ? "unplaced" : missionReady(objective.missions, mission) ? "ready" : "blocked";
-    if (state === "ready" && !activeMembers.has(owner) && ["running", "awaiting"].includes(activity)) {
-      state = activity === "awaiting" ? "awaiting" : "running";
-      activeMembers.add(owner);
-    }
-    states.set(mission.id, state);
-  }
-  return states;
-}
-
-/** 상시 임무 그래프의 표시 상태 — `graphMissionStates` 판정을 그대로 공유하고, 준비된 임무의 담당 실패만 오류 채널로 승격한다. */
-export function resolveMissionDockStates(objective: Objective, objectiveRecordState: (id: string) => string): ReadonlyMap<string, MissionDockVisualState> {
-  const base = graphMissionStates(objective, objectiveRecordState);
-  const membersById = new Map(objective.members.map((member) => [member.id, member]));
-  const states = new Map<string, MissionDockVisualState>();
-  for (const mission of objective.missions) {
-    const state = base.get(mission.id) ?? "blocked";
-    if (state === "ready") {
-      const ownerFailed = mission.member
-        ? membersById.get(mission.member)?.outcome === "failed"
-        : objective.commander.outcome === "failed";
-      if (ownerFailed) {
-        states.set(mission.id, "error");
-        continue;
-      }
-    }
-    states.set(mission.id, state);
-  }
-  return states;
 }
 
 export interface MissionDetailActions { close: () => void; select: (id: string) => void; state: MissionState }

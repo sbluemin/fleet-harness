@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import { missionTitle, type Objective, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
 import { usePointerDrag } from "@fleet-console/ui/react";
-import { resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState } from "./graph.js";
+import { resolveMissionDockStates, shownObjectiveActivity, type MissionDockVisualState } from "./mission-states.js";
 import { computeMissionDockLayout, missionDockBezierPath, type MissionDockCurve, type MissionDockDirection, type MissionDockEdge, type MissionDockEdgeState, type MissionDockNodeBox } from "./graph-dock-layout.js";
 import { getT } from "./i18n/index.js";
 import { commanderMongleState, memberMongleState, ObjectiveAvatar } from "./objective-avatar.js";
