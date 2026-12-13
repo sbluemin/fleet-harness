@@ -7410,6 +7410,9 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
    뒤를 통과시키고, 투명도 축소 선호·라이트에서는 불투명 언더레이와 기존 표면 별칭으로 복원한다.
    원료 표면 토큰을 팝업이 직접 칠하면 이 게이트를 벗어나므로 채널을 그대로 사용한다. */
 .whatsnew-card {
+  --whatsnew-gutter: clamp(18px, calc(4 * var(--console-vw)), 36px);
+  --whatsnew-control: 34px;
+  grid-template-columns: minmax(0, 1fr);
   position: relative;
   z-index: 1;
   display: grid;
@@ -7425,406 +7428,255 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
 }
 
 .whatsnew-header {
-  padding: clamp(22px, calc(4 * var(--console-vw)), 34px) clamp(22px, calc(4 * var(--console-vw)), 36px) 18px;
-  border-bottom: 1px solid var(--popover-divider);
+  padding: 18px var(--whatsnew-gutter) 0;
+  /* Keep wrapped controls reachable even on short windows. */
+  max-height: 48vh;
+  overflow: auto;
 }
 
 .whatsnew-heading-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  justify-content: space-between;
+  margin-bottom: 12px;
 }
 
-/* 대화상자 제목은 17px 한 단이다 — 화면을 덮는 표제 크기는 대화상자 문법에 없다. */
 .whatsnew-header h2 {
   margin: 0;
-  color: var(--text-primary);
-  font-family: var(--font-ui);
   font-size: var(--t-lg);
   font-weight: var(--weight-medium);
-  line-height: 1.3;
+  color: var(--text-primary);
 }
 
-.whatsnew-version-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  padding: 0 8px;
+.whatsnew-close,
+.whatsnew-refresh,
+.whatsnew-page-button,
+.whatsnew-language-picker button,
+.whatsnew-tab,
+.whatsnew-overview-card,
+.whatsnew-done {
+  min-height: var(--whatsnew-control);
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-xs);
-  background: var(--control-rest);
+  background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--t-md);
 }
 
-.whatsnew-date {
-  display: block;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0;
-}
-
-.whatsnew-meta-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.whatsnew-stale,
-.whatsnew-error {
-  color: var(--warn-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-bold);
-  letter-spacing: 0;
+.whatsnew-close,
+.whatsnew-page-button {
+  display: grid;
+  place-items: center;
+  width: var(--whatsnew-control);
+  padding: 0;
 }
 
 .whatsnew-close {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
   border-radius: 50%;
-  background: none;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: 15px;
-  font-weight: var(--weight-regular);
-  transition:
-    color var(--duration-fast) var(--ease-glide),
-    background var(--duration-fast) var(--ease-glide);
+  font-size: var(--t-lg);
 }
 
-/* 닫기는 설정 모달의 닫기와 같다 — 테두리 없는 원, hover에 중립 면, 포커스는 금색 링. */
-.whatsnew-close:hover { background: var(--wash-hover); color: var(--text-primary); }
-.whatsnew-close:focus-visible { box-shadow: var(--focus-face); }
+.whatsnew-version-selector,
+.whatsnew-pagination,
+.whatsnew-language-picker {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.whatsnew-version-selector {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Override the shared Select's minimum without relying on stylesheet order. */
+.fc-select.whatsnew-version-select {
+  min-width: 0;
+  flex: 1 1 210px;
+}
+
+.whatsnew-version-select .fc-select__trigger {
+  min-height: var(--whatsnew-control);
+  border: 0;
+  padding-inline: 10px;
+  background: var(--control-rest);
+  box-shadow: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.whatsnew-version-select .fc-select__value {
+  overflow-wrap: anywhere;
+}
+
+.whatsnew-page-button svg,
+.whatsnew-overview-card svg {
+  width: 14px;
+  height: 14px;
+}
+
+.whatsnew-page-status {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--t-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.whatsnew-language-picker button[aria-pressed="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.whatsnew-header button:disabled {
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+.whatsnew-tabs {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--popover-divider);
+}
+
+.whatsnew-tab {
+  flex: none;
+  position: relative;
+  padding-block: 10px;
+  white-space: nowrap;
+}
+
+.whatsnew-tab[aria-selected="true"] {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.whatsnew-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 0;
+  height: 2px;
+  background: currentColor;
+}
+
+.whatsnew-card button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+/* Inset focus wash stays inside the tab scroller and the release pane. */
+.whatsnew-card button:focus-visible {
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+}
 
 .whatsnew-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
   min-height: 0;
-  padding: 22px clamp(22px, calc(4 * var(--console-vw)), 36px);
+  padding: 22px var(--whatsnew-gutter);
   overflow: auto;
   scrollbar-color: var(--scrollbar-thumb) transparent;
+  overflow-wrap: anywhere;
 }
 
 .whatsnew-body > * {
   flex: none;
 }
 
-.whatsnew-version-selector {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-}
-
-.whatsnew-refresh {
-  min-height: 34px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
+.whatsnew-stale,
+.whatsnew-fallback,
+.whatsnew-error {
+  margin: 0;
   color: var(--text-secondary);
-  font-family: var(--font-ui);
   font-size: var(--t-md);
-  font-weight: var(--weight-regular);
+  line-height: 1.5;
 }
 
-.whatsnew-language-picker {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklch, var(--ink-deep) 20%, transparent);
-}
-
-.whatsnew-language-picker button {
-  border: 0;
-  border-radius: calc(var(--radius-md) - 2px);
-  padding: 5px 7px;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  cursor: pointer;
-}
-
-.whatsnew-language-picker button.is-active {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-}
-
-.whatsnew-language-picker button:disabled {
-  cursor: wait;
-  opacity: 0.6;
-}
-
-.whatsnew-fallback {
-  border: 1px solid var(--surface-rim);
-  border-radius: var(--radius-pill);
-  padding: 2px 7px;
-  color: var(--text-tertiary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-}
-
-.whatsnew-version-select {
-  min-width: min(260px, 100%);
-}
-
-.whatsnew-refresh {
-  padding: 0 14px;
-}
-
-.whatsnew-refresh:hover { background: var(--control-rest-hover); color: var(--text-primary); }
-.whatsnew-refresh:focus-visible { box-shadow: var(--focus-face); }
-
-.whatsnew-refresh:disabled {
-  cursor: wait;
-  opacity: 0.65;
-}
-
-.whatsnew-tabs {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  overflow-x: auto;
-  padding: 2px;
-  scrollbar-color: var(--scrollbar-thumb) transparent;
-}
-
-/* 탭은 승인안의 세그먼트 부품이다 — 쉬는 탭은 면 없이 보조색, 고른 탭은 중립 워시 + 본문색 굵기. */
-.whatsnew-tab {
-  flex: none;
-  min-height: 32px;
-  border: 0;
-  border-radius: var(--radius-md);
-  padding: 0 12px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-regular);
-  white-space: nowrap;
-}
-
-.whatsnew-tab[aria-selected="true"] {
-  background: var(--wash-selected);
-  color: var(--text-primary);
-  font-weight: var(--weight-medium);
-}
-
-.whatsnew-tab:hover { background: var(--wash-hover); color: var(--text-primary); }
-.whatsnew-tab:focus-visible { box-shadow: var(--focus-face); }
+.whatsnew-error { color: var(--warn-ink); }
 
 .whatsnew-overview {
   display: grid;
-  gap: 10px;
+  gap: 6px;
+  margin: -10px;
 }
 
-/* 묶음 카드 — 설정 모달의 묶음 면(글자색 2.5%, --radius-lg)과 같다. hover는 중립 워시, 포커스는 금색 링. */
 .whatsnew-overview-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 5px 12px;
-  width: 100%;
-  padding: 14px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--text-primary) 2.5%, transparent);
-  color: var(--text-secondary);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 10px;
   text-align: left;
 }
 
-.whatsnew-overview-card:hover { background: var(--wash-hover); }
-.whatsnew-overview-card:focus-visible { box-shadow: var(--focus-face); }
-
 .whatsnew-overview-label,
-.whatsnew-overview-count {
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
+.whatsnew-section h3 {
+  color: var(--text-primary);
+  font-size: var(--t-base);
   font-weight: var(--weight-medium);
 }
 
-.whatsnew-overview-label { color: var(--text-primary); }
-.whatsnew-overview-count { color: var(--text-tertiary); }
+.whatsnew-overview-count {
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .whatsnew-overview-summary {
   grid-column: 1 / -1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   color: var(--text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.whatsnew-pagination {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.whatsnew-page-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 34px;
-  min-height: 34px;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
-  font-weight: var(--weight-regular);
-  line-height: 1;
-}
-
-.whatsnew-page-button svg { flex: none; width: 14px; height: 14px; }
-.whatsnew-page-button:hover:not(:disabled) { background: var(--control-rest-hover); color: var(--text-primary); }
-.whatsnew-page-button:focus-visible { box-shadow: var(--focus-face); }
-
-.whatsnew-page-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
-.whatsnew-page-status {
-  min-width: 44px;
-  text-align: center;
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-regular);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
+  font-size: var(--t-base);
+  line-height: 1.6;
 }
 
 .whatsnew-section {
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: color-mix(in oklch, var(--text-primary) 2.5%, transparent);
-  padding: 18px 18px 16px;
   animation: whatsnew-section-in var(--duration-slow) var(--ease-spring) both;
   animation-delay: var(--whatsnew-delay, 0ms);
 }
 
-/* 묶음 카드는 테두리 없이 면으로만 갈리므로 카드 사이를 띄운다 — 붙으면 한 장으로 읽힌다. */
-.whatsnew-section + .whatsnew-section {
-  margin-top: 10px;
-}
-
-.whatsnew-section h3 {
-  margin: 0 0 12px;
-}
-
-/* 구역 칩은 문장형이다(대문자·자간 없음). 추가·수정·제거·호환성 깨짐의 색은 신호라 남고, 테두리는 걷는다. */
-.whatsnew-section-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--whatsnew-section-bg);
-  color: var(--whatsnew-section-color);
-  font-family: var(--font-ui);
-  font-size: var(--t-sm);
-  font-weight: var(--weight-medium);
-}
-
-.whatsnew-package-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  margin: 0 6px 2px 0;
-  padding: 0 7px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--control-rest);
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--t-xs);
-  font-weight: var(--weight-medium);
-  vertical-align: middle;
-}
+.whatsnew-section + .whatsnew-section { margin-top: 28px; }
+.whatsnew-section h3 { margin: 0 0 10px; }
 
 .whatsnew-section ul {
   display: grid;
   gap: 10px;
   margin: 0;
-  padding: 0 0 0 18px;
+  padding-inline-start: 18px;
   color: var(--text-secondary);
   font-size: var(--t-base);
-  line-height: 1.68;
+  line-height: 1.7;
 }
 
-.whatsnew-section li::marker {
-  color: var(--whatsnew-section-color);
-}
+.whatsnew-section li::marker { color: var(--text-tertiary); }
 
-/* 섹션 의미색은 doctrine 신호 토큰만 사용한다(aurora/warn 금지): 추가/수정=positive, 제거/파괴=coral.
-   변경은 신호가 아니므로 중립이다 — 금색은 포커스 링과 1차 동작 글자에만 쓴다.
-   bg/border도 같은 토큰의 color-mix라 다크·라이트 양쪽을 그대로 추종한다. */
-.whatsnew-section--added {
-  --whatsnew-section-bg: color-mix(in oklch, var(--positive) 11%, transparent);
-  --whatsnew-section-color: var(--positive);
-}
-
-.whatsnew-section--changed {
-  --whatsnew-section-bg: var(--control-rest);
-  --whatsnew-section-color: var(--text-secondary);
-}
-
-.whatsnew-section--fixed {
-  --whatsnew-section-bg: color-mix(in oklch, var(--positive) 9%, transparent);
-  --whatsnew-section-color: var(--positive);
-}
-
-.whatsnew-section--removed {
-  --whatsnew-section-bg: color-mix(in oklch, var(--coral) 8%, transparent);
-  --whatsnew-section-color: var(--coral);
-}
-
-.whatsnew-section--breaking-changes {
-  --whatsnew-section-bg: color-mix(in oklch, var(--coral) 14%, transparent);
-  --whatsnew-section-color: var(--coral);
+.whatsnew-package {
+  margin-inline-end: 4px;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
 }
 
 .whatsnew-footer {
   display: flex;
   justify-content: flex-end;
-  padding: 16px clamp(22px, calc(4 * var(--console-vw)), 36px) 22px;
-  border-top: 1px solid var(--popover-divider);
+  padding: 10px var(--whatsnew-gutter) 18px;
 }
 
-/* 1차 버튼 — 중립 컨트롤 면 + 금색 글자, 13px/600, 라운드 10px, 테두리 없음(휴면 재개 버튼 슬롯과 같은 문장). */
 .whatsnew-done {
-  min-height: 34px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--radius-md);
+  padding-inline: 16px;
+  color: var(--text-primary);
   background: var(--control-rest);
-  color: var(--brass-ink);
-  font-family: var(--font-ui);
-  font-size: var(--t-md);
   font-weight: var(--weight-medium);
 }
 
-.whatsnew-done:hover { background: var(--control-rest-hover); }
-.whatsnew-done:focus-visible { box-shadow: var(--focus-face); }
 
 .fc-settings-card,
 .fc-objective-body,
@@ -8168,21 +8020,6 @@ button.side-bar-cluster-row-glyph.is-actionable:focus-visible {
     border-radius: var(--radius-md);
   }
 
-  .whatsnew-header {
-    padding-right: 64px;
-  }
-
-  .whatsnew-header h2 {
-    font-size: 32px;
-  }
-
-  .whatsnew-section {
-    padding: 15px;
-  }
-
-  .whatsnew-tabs {
-    margin-inline: -2px;
-  }
 }
 
 /* ─── Expanded Surface ───────────────────────────────────────────────────────

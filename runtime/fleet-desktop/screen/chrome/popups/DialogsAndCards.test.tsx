@@ -374,7 +374,7 @@ describe("Chrome dialogs, remote cards, and password cards", () => {
         },
       },
     });
-    const select = importRoot.querySelector<HTMLSelectElement>("select.fc-select")!;
+    const select = importRoot.querySelector<HTMLSelectElement>("select.fc-dialog-select")!;
     act(() => {
       select.value = "Profile 2";
       select.dispatchEvent(new Event("change", { bubbles: true }));

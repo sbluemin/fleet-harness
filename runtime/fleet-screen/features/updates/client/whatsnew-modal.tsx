@@ -172,18 +172,10 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
         <header className="whatsnew-header">
           <div className="whatsnew-heading-row">
             <h2 id="whatsnew-title">{t("chrome.whatsnew.title")}</h2>
-            <span className="whatsnew-version-badge">v{selected.version}</span>
+            <button ref={closeButtonRef} type="button" className="whatsnew-close" onClick={closeWhatsNew} aria-label={t("chrome.whatsnew.closeAria")}>
+              ×
+            </button>
           </div>
-          <div className="whatsnew-meta-row">
-            {selected.date ? <time className="whatsnew-date" dateTime={selected.date}>{t("chrome.whatsnew.released", { date: selected.date })}</time> : <span className="whatsnew-date">{t("chrome.whatsnew.unreleased")}</span>}
-            {state.releaseNotesStale ? <span className="whatsnew-stale">{t("chrome.whatsnew.stale")}</span> : null}
-            {locale === "ko" && selected.localizationFallback ? <span className="whatsnew-fallback">{t("chrome.whatsnew.englishFallback")}</span> : null}
-          </div>
-        </header>
-        <button ref={closeButtonRef} type="button" className="whatsnew-close" onClick={closeWhatsNew} aria-label={t("chrome.whatsnew.closeAria")}>
-          x
-        </button>
-        <div className="whatsnew-body">
           <div className="whatsnew-version-selector">
             <Select
               label={t("chrome.whatsnew.releaseVersion")}
@@ -262,7 +254,11 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
               </button>
             ))}
           </div>
-          {state.releaseNotesError ? <p className="whatsnew-error">{t("chrome.whatsnew.refreshError")}</p> : null}
+        </header>
+        <div className="whatsnew-body" key={`${selectedValue}:${activeTab}`}>
+          {state.releaseNotesStale ? <p className="whatsnew-stale">{t("chrome.whatsnew.stale")}</p> : null}
+          {locale === "ko" && selected.localizationFallback ? <p className="whatsnew-fallback">{t("chrome.whatsnew.englishFallback")}</p> : null}
+          {state.releaseNotesError ? <p className="whatsnew-error" role="alert">{t("chrome.whatsnew.refreshError")}</p> : null}
           <div id="whatsnew-tab-panel" role="tabpanel" aria-labelledby={`whatsnew-tab-${activeTab}`}>
             {activeTab === "overview" ? (
               <div className="whatsnew-overview" aria-label={t("chrome.whatsnew.overviewAria")}>
@@ -270,6 +266,7 @@ export function WhatsNewModal({ state }: WhatsNewModalProps) {
                   <button key={item.id} type="button" className="whatsnew-overview-card" onClick={() => selectTabAndFocus(item.id)}>
                     <span className="whatsnew-overview-label">{item.label}</span>
                     <span className="whatsnew-overview-count">{t(item.count === 1 ? "chrome.whatsnew.updateCount_one" : "chrome.whatsnew.updateCount_other", { count: item.count })}</span>
+                    <ChevronGlyph direction="right" />
                     <span className="whatsnew-overview-summary" lang={contentLanguage}>{item.summary}</span>
                   </button>
                 ))}
@@ -309,13 +306,10 @@ function ReleaseNoteSectionView({
   readonly contentLanguage: "en" | "ko";
 }) {
   const t = useT();
-  const tone = section.heading.toLowerCase().replaceAll(" ", "-");
   const style: WhatsNewSectionStyle = { "--whatsnew-delay": `${index * 55}ms` };
   return (
-    <section className={`whatsnew-section whatsnew-section--${tone}`} style={style}>
-      <h3>
-        <span className="whatsnew-section-chip">{t(SECTION_LABEL_KEYS[section.heading])}</span>
-      </h3>
+    <section className="whatsnew-section" style={style}>
+      <h3>{t(SECTION_LABEL_KEYS[section.heading])}</h3>
       <ul>
         {section.items.map((item, itemIndex) => (
           <li key={`${item.text}:${itemIndex}`}>
@@ -330,11 +324,7 @@ function ReleaseNoteSectionView({
 function ReleaseNoteItemView({ item, contentLanguage }: { readonly item: ReleaseNoteItem; readonly contentLanguage: "en" | "ko" }) {
   return (
     <>
-      {item.packageTags.map((tag, index) => (
-        <span key={`${tag}:${index}`} className="whatsnew-package-chip">
-          {tag}
-        </span>
-      ))}
+      {item.packageTags.length > 0 ? <span className="whatsnew-package">{item.packageTags.join(" · ")} </span> : null}
       <span lang={contentLanguage}>{item.text}</span>
     </>
   );

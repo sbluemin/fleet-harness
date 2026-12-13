@@ -2359,7 +2359,7 @@
   font-size: var(--t-sm);
 }
 
-.fc-select {
+:is(.fc-chrome, .fc-popup-layer-item) .fc-dialog-select {
   flex: 1;
   min-width: 0;
   height: 30px;
