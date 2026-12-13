@@ -746,7 +746,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
             if (isBetterCandidate(scored, bestUnblocked)) bestUnblocked = scored;
           }
 
-          if (chosenX === null && bestUnblocked !== null) {
+          if (chosenX === null && bestUnblocked !== null && (opts.always || bestUnblocked.hidden === 0)) {
             chosenX = bestUnblocked.x;
             chosenY = bestUnblocked.y;
             chosenRect = bestUnblocked.rect;
@@ -793,7 +793,15 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
                 }
               }
               const selfDist = rectCircleDist(rect, point.x, point.y);
-              if (selfDist < selfClear) {
+              if (hub) {
+                const selfBodyR = point.r + 3;
+                if (selfDist < selfBodyR) {
+                  score += (node.kind === "core" ? 1_000_000 : 50_000) + (selfBodyR - selfDist) * (node.kind === "core" ? 10_000 : 1_000);
+                }
+                if (selfDist < selfClear) {
+                  score += (node.kind === "core" ? 100_000 : 10_000) + (selfClear - selfDist) * (node.kind === "core" ? 1_000 : 200);
+                }
+              } else if (selfDist < selfClear) {
                 score += 5_000 + (selfClear - selfDist) * 200;
               }
               if (near(id, rect)) {
@@ -849,18 +857,18 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
 
       if (isSearchingNow) {
         // 검색 중: 1) 현재 강조 검색 결과 → 2) 허브 → 3) 일치 노드 → 4) 줌 LOD 주제.
+        const siblingHitSlots: LabelRect[][] = [];
+        for (const siblingId of hitLabelsRef.current) {
+          if (siblingId === searchFocusId || !visibleRef.current.has(siblingId)) continue;
+          const siblingNode = modelRef.current.graph.byId.get(siblingId);
+          const siblingPoint = spots.get(siblingId);
+          if (!siblingNode || !siblingPoint || isHubKind(siblingNode.kind)) continue;
+          const slots = naturalHorizontalSlots(siblingId, siblingNode, siblingPoint);
+          if (slots.length > 0) siblingHitSlots.push(slots);
+        }
         if (searchFocusId !== null && visibleRef.current.has(searchFocusId)) {
           const node = modelRef.current.graph.byId.get(searchFocusId);
           if (node) {
-            const siblingHitSlots: LabelRect[][] = [];
-            for (const siblingId of hitLabelsRef.current) {
-              if (siblingId === searchFocusId || !visibleRef.current.has(siblingId)) continue;
-              const siblingNode = modelRef.current.graph.byId.get(siblingId);
-              const siblingPoint = spots.get(siblingId);
-              if (!siblingNode || !siblingPoint || isHubKind(siblingNode.kind)) continue;
-              const slots = naturalHorizontalSlots(siblingId, siblingNode, siblingPoint);
-              if (slots.length > 0) siblingHitSlots.push(slots);
-            }
             place(searchFocusId, node, {
               always: true,
               isFocus: true,
@@ -873,25 +881,39 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         for (const id of visibleRef.current) {
           const node = modelRef.current.graph.byId.get(id);
           if (!node || !isHubKind(node.kind)) continue;
-          place(id, node, { always: searchFocusId === null, pad: 2 });
+          place(id, node, {
+            always: searchFocusId === null,
+            pad: 2,
+            checkHubOrbs: true,
+            allowVertical: true,
+            avoidSlots: siblingHitSlots,
+          });
         }
         for (const id of hitLabelsRef.current) {
           if (placed.has(id) || !visibleRef.current.has(id)) continue;
           const node = modelRef.current.graph.byId.get(id);
-          if (!node) continue;
+          if (!node || isHubKind(node.kind)) continue;
           place(id, node, { always: false, pad: 2, checkHubOrbs: true });
         }
       } else if (focusIdNow !== null) {
         // 초점(호버·선택) 활성: 1) 초점 점 → 2) 직접 이웃(배경 허브보다 우선) → 3) 배경 흐림 허브.
         if (visibleRef.current.has(focusIdNow)) {
           const focusNode = modelRef.current.graph.byId.get(focusIdNow);
-          if (focusNode) place(focusIdNow, focusNode, { always: true, isFocus: true });
+          if (focusNode) {
+            const focusHub = isHubKind(focusNode.kind);
+            place(focusIdNow, focusNode, {
+              always: true,
+              isFocus: true,
+              checkHubOrbs: focusHub,
+              allowVertical: focusHub,
+            });
+          }
         }
         for (const id of focusLabelSetRef.current) {
           if (placed.has(id) || !visibleRef.current.has(id)) continue;
           const node = modelRef.current.graph.byId.get(id);
           if (!node || !isHubKind(node.kind)) continue;
-          place(id, node, { always: false, pad: 2 });
+          place(id, node, { always: false, pad: 2, checkHubOrbs: true, allowVertical: true });
         }
         for (const id of focusLabelSetRef.current) {
           if (placed.has(id) || !visibleRef.current.has(id)) continue;
@@ -903,14 +925,14 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           if (placed.has(id)) continue;
           const node = modelRef.current.graph.byId.get(id);
           if (!node || !isHubKind(node.kind)) continue;
-          place(id, node, { always: false, pad: 2 });
+          place(id, node, { always: false, pad: 2, checkHubOrbs: true, allowVertical: true });
         }
       } else {
         // 기본 상태: 1) 핵·설명·갈래 허브 이름표.
         for (const id of visibleRef.current) {
           const node = modelRef.current.graph.byId.get(id);
           if (!node || !isHubKind(node.kind)) continue;
-          place(id, node, { always: true, pad: 2 });
+          place(id, node, { always: true, pad: 2, checkHubOrbs: true, allowVertical: true });
         }
       }
 
