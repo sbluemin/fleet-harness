@@ -1243,27 +1243,11 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 .commodore-market-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .commodore-market-toolbar > .commodore-palette-search.is-inline { flex: 1 1 220px; }
 .commodore-marketplaces-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; width: 100%; }
-.commodore-marketplaces-by { flex: none; padding: 0 6px; border: 1px solid var(--surface-rim); border-radius: var(--radius-pill); color: var(--text-tertiary); font-size: var(--t-2xs); font-weight: var(--weight-regular); line-height: 1.6; white-space: nowrap; }
-.commodore-marketplaces-meta { display: grid; gap: 2px; min-width: 0; }
 .commodore-marketplaces-actions { display: inline-flex; flex: none; align-items: center; gap: 12px; }
 .commodore-marketplaces-confirm { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 4px; color: var(--text-secondary); font-size: var(--t-xs); }
-/* 마켓플레이스 카드 — 설정 페인의 묶음 면은 걷혀 있으므로 테두리는 카드 한 층만 진다. 좁으면 한 열로 접힌다. */
-.commodore-market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px; }
-.commodore-market-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px 14px 12px; border: 1px solid var(--hairline); border-radius: var(--radius-lg); background: color-mix(in oklch, var(--text-primary) 2.5%, transparent); }
-.commodore-market-card-head { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.commodore-market-card-title { display: grid; flex: 1 1 auto; gap: 3px; min-width: 0; }
-.commodore-market-card-namerow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
-.commodore-market-card-name { margin: 0; color: var(--text-primary); font-size: var(--t-md); font-weight: var(--weight-medium); line-height: 1.35; overflow-wrap: anywhere; }
-.commodore-market-card-source { display: flex; flex-wrap: wrap; align-items: center; margin: 0; }
-.commodore-market-card-toggle { flex: none; margin-left: auto; padding-top: 2px; }
-.commodore-market-card-desc { margin: 0; overflow: hidden; color: var(--text-secondary); font-size: var(--t-sm); line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
-.commodore-market-card.is-off :is(.commodore-market-card-title, .commodore-market-card-desc) { opacity: 0.6; }
 .commodore-market-tile.is-off { opacity: 0.5; filter: grayscale(1); }
-.commodore-market-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--hairline); }
-.commodore-market-card-status { flex: 1 1 auto; min-width: 0; color: var(--text-tertiary); font-size: var(--t-xs); line-height: 1.45; }
 .commodore-marketplaces-add { display: grid; gap: 6px; padding-top: 10px; }
 .commodore-marketplaces-add-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px; border-radius: var(--commodore-radius-row); }
-.commodore-marketplaces-add-line:hover:not(:focus-within):has(> input:not(.is-ref):placeholder-shown:not([readonly])) { background: var(--wash-hover); }
 .commodore-marketplaces-add-hint { margin: 0 0 0 26px; color: var(--text-tertiary); font-size: var(--t-xs); }
 .commodore-plugins-field { flex: 1 1 220px; min-width: 0; padding: 6px 10px; border: 1px solid var(--surface-rim); border-radius: var(--radius-md); background: var(--control-field); color: var(--text-primary); font-family: var(--font-code); font-size: var(--t-xs); outline: none; }
 .commodore-plugins-field.is-ref { flex: 0 1 160px; }
@@ -1495,7 +1479,7 @@ html[data-viewport-resizing="true"]:not([data-view-mode="mobile"]) :is(.objectiv
 :root[data-view-mode="mobile"] .commodore-plugin-detail-action > .fc-btn { flex: 1 1 auto; }
 :root[data-view-mode="mobile"] .commodore-plugin-detail-scroll { padding-left: 16px; padding-right: 16px; }
 @media (prefers-reduced-motion: reduce) { .commodore-palette-bar, .commodore-palette-bar.is-detail .commodore-palette-title { transition: none; } }
-.commodore-market-card-failure { margin: 0; font-size: var(--t-sm); line-height: 1.5; }
+.commodore-market-failure { margin: 0; font-size: var(--t-sm); line-height: 1.5; }
 
 /* 「라우팅」 글리프 — 지휘관 모델 선택기의 행·트리거. 기다림·위임 신호의 --aurora 잉크이고 새 토큰은 두지 않는다. */
 .objectives-commodore-judgment { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--aurora); }

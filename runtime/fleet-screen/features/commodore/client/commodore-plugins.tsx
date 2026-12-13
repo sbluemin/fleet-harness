@@ -1,5 +1,6 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode, type Ref } from "react";
 import { PlusGlyph } from "@fleet-console/ui/react";
+import { getConsoleAreaRect, getFixedOrigin } from "@fleet-console/ui/console-area";
 import { getOwnerDocument, getOwnerWindow, PopupPortal, usePopupDismiss, usePopupFocus, usePopupLayerId } from "@fleet-console/ui/popup-layer";
 import type { Translate } from "@fleet-console/i18n";
 import "@fleet-console/markdown/styles.css";
@@ -573,13 +574,17 @@ function MarketplaceTile({ marketplace, size }: { readonly marketplace: Marketpl
 
 /* ── 플러그인 관리 「마켓플레이스」 ─────────────────────────────────────── */
 
-function MarketplaceSettings({ onBrowseMarketplace }: { readonly onBrowseMarketplace?: (name: string) => void }) {
+function MarketplaceSettings({ onBrowseMarketplace, stage }: {
+  readonly onBrowseMarketplace: (name: string) => void;
+  readonly stage?: { readonly query: string; readonly adding: boolean; readonly onCancel: () => void };
+}) {
   const t = getT(useConsoleLocale());
   const enabled = useCommodoreEnabled();
   const { view, loading, error } = useLiveCatalog(enabled);
   const { refreshing, refresh } = useMarketplaceRefresh();
   const [failure, setFailure] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
+  const [mobileQuery, setQuery] = useState("");
+  const query = stage?.query ?? mobileQuery;
   if (!enabled) return <p className="global-settings-help">{t("commodore.marketplaces.disabled")}</p>;
   if (!view) {
     return error ? <p className="global-settings-error" role="alert">{errorWord(t, error)}</p>
@@ -594,42 +599,48 @@ function MarketplaceSettings({ onBrowseMarketplace }: { readonly onBrowseMarketp
   const enabledPresetsCount = view.marketplaces.filter((marketplace) => marketplace.preset && marketplace.enabled).length;
   const anySyncing = view.marketplaces.some((marketplace) => marketplace.status === "syncing" || refreshing.includes(marketplace.name));
   const list = (items: readonly MarketplaceView[]) => (
-    <div className="commodore-market-grid">{items.map((marketplace) => <MarketplaceCard key={marketplace.name} t={t} marketplace={marketplace} act={act} refreshing={refreshing} onRefresh={refresh} onBrowse={onBrowseMarketplace} />)}</div>);
+    <div className="commodore-market-list">
+      {items.map((marketplace) => <MarketplaceRow key={marketplace.name} t={t} marketplace={marketplace} act={act} refreshing={refreshing} onRefresh={refresh} onBrowse={onBrowseMarketplace} />)}
+    </div>
+  );
   return (
     <div className="commodore-marketplaces">
-      <div className="commodore-market-toolbar">
-        <div className="commodore-palette-search is-inline">
-          <SearchGlyph />
-          <input
-            type="search"
-            className="commodore-palette-input"
-            value={query}
-            placeholder={t("commodore.marketplaces.search")}
-            aria-label={t("commodore.marketplaces.search")}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {query ? <button type="button" className="commodore-search-clear" aria-label={t("commodore.plugins.palette.clearSearch")} onClick={() => setQuery("")}><CloseGlyph /></button> : null}
+      {stage ? (stage.adding ? <MarketplaceAdd t={t} onCancel={stage.onCancel} /> : null) : (
+        <div className="commodore-market-toolbar">
+          <div className="commodore-palette-search is-inline">
+            <SearchGlyph />
+            <input
+              type="search"
+              className="commodore-palette-input"
+              value={query}
+              placeholder={t("commodore.marketplaces.search")}
+              aria-label={t("commodore.marketplaces.search")}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query ? <button type="button" className="commodore-search-clear" aria-label={t("commodore.plugins.palette.clearSearch")} onClick={() => setQuery("")}><CloseGlyph /></button> : null}
+          </div>
+          <button type="button" className="fc-btn fc-btn--secondary" disabled={anySyncing} onClick={() => act(() => refresh())}>{t("commodore.marketplaces.updateAll")}</button>
         </div>
-        <button type="button" className="fc-btn fc-btn--secondary" disabled={anySyncing} onClick={() => act(() => refresh())}>{t("commodore.marketplaces.updateAll")}</button>
-      </div>
+      )}
       {failure ? <p className="global-settings-error" role="alert">{failure}</p> : null}
       {needle && presets.length === 0 && customs.length === 0 ? (
         <p className="commodore-plugins-empty">{t("commodore.marketplaces.searchEmpty", { query: query.trim() })}</p>
       ) : null}
       {presets.length > 0 || !needle ? (
-        <SettingsGroup
-          ariaLabel={t("commodore.marketplaces.presets")}
-          title={<span className="commodore-marketplaces-head"><span>{t("commodore.marketplaces.presets")} · {enabledPresetsCount}/{allPresetsCount}</span></span>}
-        >
+        <section className="commodore-stage-section" aria-label={t("commodore.marketplaces.presets")}>
+          <h2 className="commodore-stage-section-title">{t("commodore.marketplaces.presets")} <span className="commodore-stage-section-count">{enabledPresetsCount}/{allPresetsCount}</span></h2>
           {list(presets)}
-        </SettingsGroup>
+        </section>
       ) : null}
-      <SettingsGroup ariaLabel={t("commodore.marketplaces.custom")} title={t("commodore.marketplaces.custom")}>
-        {customs.length ? list(customs) : !needle ? <p className="global-settings-help">{t("commodore.marketplaces.customEmpty")}</p> : null}
-        <MarketplaceAdd t={t} />
-      </SettingsGroup>
+      {customs.length || !needle ? (
+        <section className="commodore-stage-section" aria-label={t("commodore.marketplaces.custom")}>
+          <h2 className="commodore-stage-section-title">{t("commodore.marketplaces.custom")} <span className="commodore-stage-section-count">{customs.length}</span></h2>
+          {customs.length ? list(customs) : <p className="global-settings-help">{t("commodore.marketplaces.customEmpty")}</p>}
+        </section>
+      ) : null}
+      {!stage ? <MarketplaceAdd t={t} /> : null}
     </div>
   );
 }
@@ -652,13 +663,12 @@ function SyncingMark({ t }: { readonly t: T }) {
   );
 }
 
-/** 데스크톱 카드의 상태 한 마디와 행동 단추·제거 확인. */
 function useMarketplaceControls(t: T, marketplace: MarketplaceView, act: Act, refreshing: readonly string[], onRefresh: (name?: string) => Promise<void>, onBrowse?: (name: string) => void) {
   const [confirming, setConfirming] = useState(false);
   const syncing = marketplace.status === "syncing" || refreshing.includes(marketplace.name);
   const failed = marketplace.status === "failed";
-  const failure = failed && !syncing ? <p className="commodore-market-card-failure commodore-plugins-state is-failed">{t("commodore.marketplaces.failed", { reason: errorWord(t, marketplace.error ?? "fetch_failed") })}</p> : null;
-  const cardSummary = syncing
+  const failure = failed && !syncing ? <p className="commodore-market-failure commodore-plugins-state is-failed">{t("commodore.marketplaces.failed", { reason: errorWord(t, marketplace.error ?? "fetch_failed") })}</p> : null;
+  const summary = syncing
     ? <SyncingMark t={t} />
     : !marketplace.enabled
       ? <span>{marketplace.pluginCount === 0 && !marketplace.updatedAt ? t("commodore.marketplaces.offUnsynced") : t("commodore.marketplaces.off", { n: marketplace.pluginCount })}</span>
@@ -675,45 +685,30 @@ function useMarketplaceControls(t: T, marketplace: MarketplaceView, act: Act, re
   const actions = (
     <span className="commodore-marketplaces-actions">
       {marketplace.enabled && onBrowse ? <button type="button" className="commodore-plugins-text" onClick={() => onBrowse(marketplace.name)}>{t("commodore.marketplaces.browse")}</button> : null}
-      <button type="button" className="commodore-plugins-text" disabled={syncing} aria-label={t("commodore.marketplaces.updateAria", { name: marketplace.name })} onClick={() => act(() => onRefresh(marketplace.name))}>{t("commodore.marketplaces.update")}</button>
+      <button type="button" className="commodore-plugins-text" disabled={syncing} aria-label={t("commodore.marketplaces.updateAria", { name: marketplace.name })} onClick={() => act(() => onRefresh(marketplace.name))}>{t(failed && !syncing ? "commodore.plugins.detail.retry" : "commodore.marketplaces.update")}</button>
       {marketplace.preset ? null : <button type="button" className="commodore-plugins-text is-danger" aria-label={t("commodore.marketplaces.removeAria", { name: marketplace.name })} onClick={() => setConfirming(true)}>{t("commodore.marketplaces.remove")}</button>}
     </span>
   );
-  const locator = <span className="commodore-plugins-locator">{marketplace.locator}{marketplace.ref ? ` @${marketplace.ref}` : ""}</span>;
-  return { cardSummary, failure, confirm, actions, locator };
+  const locator = <span className="commodore-plugins-locator" title={marketplace.locator}>{marketplace.locator}{marketplace.ref ? ` @${marketplace.ref}` : ""}</span>;
+  return { summary, failure, confirm, actions, locator };
 }
 
-/**
- * 마켓플레이스 카드 — 머리(타일·이름·공식 배지·출처·SettingsToggle), 설명, 아래 칸(상태·목록 보기·갱신·제거).
- */
-function MarketplaceCard({ t, marketplace, act, refreshing, onRefresh, onBrowse }: { readonly t: T; readonly marketplace: MarketplaceView; readonly act: Act; readonly refreshing: readonly string[]; readonly onRefresh: (name?: string) => Promise<void>; readonly onBrowse?: (name: string) => void }) {
-  const { cardSummary, failure, confirm, actions, locator } = useMarketplaceControls(t, marketplace, act, refreshing, onRefresh, onBrowse);
+function MarketplaceRow({ t, marketplace, act, refreshing, onRefresh, onBrowse }: { readonly t: T; readonly marketplace: MarketplaceView; readonly act: Act; readonly refreshing: readonly string[]; readonly onRefresh: (name?: string) => Promise<void>; readonly onBrowse?: (name: string) => void }) {
+  const { summary, failure, confirm, actions, locator } = useMarketplaceControls(t, marketplace, act, refreshing, onRefresh, onBrowse);
   return (
-    <article className={`commodore-market-card${marketplace.enabled ? "" : " is-off"}`} aria-label={marketplace.name}>
-      <div className="commodore-market-card-head">
-        <MarketplaceTile marketplace={marketplace} size="market" />
-        <div className="commodore-market-card-title">
-          <div className="commodore-market-card-namerow">
-            <p className="commodore-market-card-name">{marketplace.name}</p>
-            {marketplace.preset ? <span className="commodore-marketplaces-by">{t("commodore.marketplaces.by")}</span> : null}
-          </div>
-          <p className="commodore-market-card-source">{locator}</p>
-        </div>
-        <div className="commodore-market-card-toggle">
-          <SettingsToggle
-            checked={marketplace.enabled}
-            ariaLabel={t("commodore.marketplaces.enableAria", { name: marketplace.name })}
-            onChange={(next) => enableMarketplace(marketplace, act)(next)}
-          />
-        </div>
+    <article className={`commodore-market-row${marketplace.enabled ? "" : " is-off"}`} aria-label={marketplace.name}>
+      <MarketplaceTile marketplace={marketplace} size="market" />
+      <div className="commodore-market-copy">
+        <div><strong>{marketplace.name}</strong> {marketplace.owner ?? (marketplace.preset ? t("commodore.marketplaces.by") : null)}</div>
+        {locator}
+        {marketplace.description ? <span className="commodore-stage-item-desc" title={marketplace.description}>{marketplace.description}</span> : null}
+        {summary}
+        {failure}
+        {confirm}
       </div>
-      {marketplace.description ? <p className="commodore-market-card-desc" title={marketplace.description}>{marketplace.description}</p> : null}
-      {!marketplace.preset && marketplace.owner ? <p className="commodore-market-card-desc">{t("commodore.plugins.byAuthor", { name: marketplace.owner })}</p> : null}
-      {failure}
-      {confirm}
-      <div className="commodore-market-card-foot">
-        <span className="commodore-market-card-status">{cardSummary}</span>
+      <div className="commodore-stage-row-actions">
         {actions}
+        <SettingsToggle checked={marketplace.enabled} ariaLabel={t("commodore.marketplaces.enableAria", { name: marketplace.name })} onChange={enableMarketplace(marketplace, act)} />
       </div>
     </article>
   );
@@ -732,7 +727,7 @@ function sourceKind(value: string): { readonly key: CommodoreMessageKey; readonl
   return "bad";
 }
 
-function MarketplaceAdd({ t }: { readonly t: T }) {
+function MarketplaceAdd({ t, onCancel }: { readonly t: T; readonly onCancel?: () => void }) {
   const [source, setSource] = useState("");
   const [ref, setRef] = useState("");
   const [state, setState] = useState<{ readonly kind: "idle" } | { readonly kind: "adding" } | { readonly kind: "failed"; readonly code: string } | { readonly kind: "done"; readonly name: string }>({ kind: "idle" });
@@ -764,6 +759,7 @@ function MarketplaceAdd({ t }: { readonly t: T }) {
         <span className="objectives-row-ic objectives-plus" aria-hidden="true"><PlusGlyph /></span>
         <input
           className="commodore-plugins-field"
+          autoFocus={Boolean(onCancel)}
           value={source}
           placeholder={t("commodore.marketplaces.add.source")}
           aria-label={t("commodore.marketplaces.add.sourceAria")}
@@ -786,6 +782,7 @@ function MarketplaceAdd({ t }: { readonly t: T }) {
           onChange={(event) => setRef(event.target.value)}
         />
         <button type="submit" className="fc-btn fc-btn--secondary" disabled={adding || kind === null || kind === "bad"}>{t("commodore.marketplaces.add.submit")}</button>
+        {onCancel ? <button type="button" className="commodore-plugins-text" onClick={onCancel} disabled={adding}>{t("commodore.marketplaces.removeCancel")}</button> : null}
       </div>
       {line ? <p id={hintId} className="commodore-marketplaces-add-hint">{line}</p> : null}
     </form>
@@ -2025,10 +2022,59 @@ function matchesComponentFilter(entry: PluginCatalogEntry, filter: StageComponen
   return entry.components.hooks > 0;
 }
 
+function StagePopup({ label, icon, triggerKey, children }: {
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly triggerKey: string;
+  readonly children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const layerId = usePopupLayerId();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const anchorRefs = useMemo(() => [anchor], []);
+  const close = () => setOpen(false);
+  usePopupDismiss({
+    open, layerId, surfaceRef, anchorRefs, outsidePolicy: "topmost",
+    dismissOnResize: true, dismissOnBlur: true,
+    dismissOnScroll: (event) => event.target === anchor.current?.closest(".commodore-plugins-stage-scroll"),
+    onDismiss: close,
+  });
+  useLayoutEffect(() => {
+    const menu = surfaceRef.current;
+    if (!open || !menu || !anchor.current) return;
+    const area = getConsoleAreaRect(getOwnerWindow(menu));
+    const origin = getFixedOrigin(menu);
+    const rect = anchor.current.getBoundingClientRect();
+    const right = rect.right - origin.x;
+    const bottom = rect.bottom - origin.y + 6;
+    const above = rect.top - origin.y - 6;
+    menu.style.maxWidth = `${area.width - 16}px`;
+    menu.style.left = `${Math.max(8, Math.min(right, area.width - 8) - menu.offsetWidth)}px`;
+    const flip = bottom + menu.offsetHeight > area.height - 8 && above > area.height - bottom;
+    menu.style.maxHeight = `${(flip ? above : area.height - bottom) - 8}px`;
+    menu.style.top = `${flip ? above - menu.offsetHeight : bottom}px`;
+  }, [open]);
+  usePopupFocus({ open, layerId, containerRef: surfaceRef, autoFocus: true, trapTab: true, returnFocusRef: anchor });
+  return <>
+    <button type="button" ref={anchor} className="commodore-stage-icon" data-trigger-key={triggerKey} aria-label={label} title={label} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}>{icon}</button>
+    <PopupPortal open={open} layerId={layerId} mode="modal">
+      {open ? <div ref={surfaceRef} role="dialog" aria-label={label} className="commodore-stage-popup">{children(close)}</div> : null}
+    </PopupPortal>
+  </>;
+}
+
+function RemovePluginAction({ t, disabled, onRemove }: { readonly t: T; readonly disabled: boolean; readonly onRemove: () => void }) {
+  const [armed, setArmed] = useState(false);
+  return <button type="button" className="is-danger" disabled={disabled} onClick={() => armed ? onRemove() : setArmed(true)}>
+    {t(armed ? "commodore.plugins.removeArmed" : "commodore.plugins.remove")}
+  </button>;
+}
+
 function StageCatalogCard({
   t,
   entry,
-  installed,
+  actions,
   disabled,
   row,
   showTrust,
@@ -2039,7 +2085,7 @@ function StageCatalogCard({
 }: {
   readonly t: T;
   readonly entry: PluginCatalogEntry;
-  readonly installed: boolean;
+  readonly actions: ReactNode;
   readonly disabled: boolean;
   readonly row: StageRowState | null;
   readonly showTrust: boolean;
@@ -2057,7 +2103,6 @@ function StageCatalogCard({
   const byline = [rowVersion(shown.version) || null, shown.author ? t("commodore.plugins.byAuthor", { name: shown.author }) : null].filter(Boolean).join(" · ");
   const sub = shown.description ?? (byline || null);
   const openTriggerKey = `card-open:${entry.id}`;
-  const detailTriggerKey = `card-detail:${entry.id}`;
 
   return (
     <article className="commodore-stage-card">
@@ -2073,43 +2118,18 @@ function StageCatalogCard({
         <span className="commodore-stage-item-copy">
           <span className="commodore-stage-item-head">
             <span className="commodore-stage-item-name">{title}</span>
-            <Components t={t} components={shown.components} />
           </span>
           {sub ? <span className="commodore-stage-item-desc">{sub}</span> : null}
-          <span className="commodore-stage-item-meta">
-            <span>{shown.marketplace}</span>
-            {byline && shown.description ? <span>· {byline}</span> : null}
-          </span>
         </span>
       </button>
+      {actions ?? (row?.phase === "trust" ? null : (
+        <button type="button" className="commodore-stage-icon" disabled={working || disabled}
+          aria-label={t("commodore.plugins.palette.installAria", { plugin: title })} onClick={onInstall}>
+          {working ? "…" : <PlusGlyph />}
+        </button>
+      ))}
       {row?.phase === "failed" && showTrust ? <span className="commodore-plugins-state is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</span> : null}
       {trusting ? <TrustPanel t={t} entry={shown} onTrust={onTrust} onCancel={onCancel} trustRef={trustRef} /> : null}
-      <div className="commodore-stage-card-foot">
-        <button
-          type="button"
-          className="commodore-plugins-text"
-          data-plugin-id={entry.id}
-          data-trigger-key={detailTriggerKey}
-          onClick={() => { if (!working && row?.phase !== "trust") onOpen(detailTriggerKey); }}
-        >
-          {t("commodore.plugins.stage.viewDetail")}
-        </button>
-        <span className="commodore-stage-row-actions">
-          {installed ? (
-            <span className="commodore-stage-pill is-positive">{t("commodore.plugins.palette.installed")}</span>
-          ) : row?.phase === "trust" ? null : (
-            <button
-              type="button"
-              className="fc-btn fc-btn--secondary"
-              disabled={working || disabled}
-              aria-label={t("commodore.plugins.palette.installAria", { plugin: title })}
-              onClick={onInstall}
-            >
-              {working ? t("commodore.plugins.palette.checking") : t("commodore.plugins.palette.install")}
-            </button>
-          )}
-        </span>
-      </div>
     </article>
   );
 }
@@ -2126,6 +2146,7 @@ function StageDetailView({
   reachOn,
   disabled,
   row,
+  updateAction,
   update,
   authServers,
   authControls,
@@ -2151,6 +2172,7 @@ function StageDetailView({
   readonly reachOn: boolean;
   readonly disabled: boolean;
   readonly row: StageRowState | null;
+  readonly updateAction?: ReactNode;
   readonly update?: ReactNode;
   readonly authServers?: readonly ServerAuth[] | undefined;
   readonly authControls?: ReactNode;
@@ -2212,6 +2234,7 @@ function StageDetailView({
           <BackArrowGlyph />
           <span>{backLabel}</span>
         </button>
+        <span aria-hidden="true">›</span> <span>{title}</span>
       </div>
 
       <header className="commodore-stage-detail-hero">
@@ -2235,6 +2258,7 @@ function StageDetailView({
                   label={t(reachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off")}
                   onToggle={() => onToggleReach(!reachOn)}
                 />
+                {!confirmRemove ? updateAction : null}
                 <button
                   type="button"
                   className="fc-btn fc-btn--secondary"
@@ -2278,7 +2302,7 @@ function StageDetailView({
                 onRemove();
               }}
             >
-              {t("commodore.plugins.detail.remove")}
+              {t("commodore.plugins.removeArmed")}
             </button>
           </div>
         </div>
@@ -2319,7 +2343,10 @@ function StageDetailView({
         </p>
       ) : null}
 
-      {sections.map(([key, label, rows]) => <DetailSection key={key} t={t} partKey={key} label={label} rows={rows} />)}
+      {sections.length ? <section className="commodore-stage-components">
+        <h3 className="commodore-plugin-detail-head">{t("commodore.plugins.stage.components")}</h3>
+        {sections.map(([key, label, rows]) => <DetailSection key={key} t={t} partKey={key} label={label} rows={rows} />)}
+      </section> : null}
 
       <section className="commodore-plugin-detail-section" aria-labelledby={`${titleId}-about`}>
         <h3 id={`${titleId}-about`} className="commodore-plugin-detail-head">{t("commodore.plugins.detail.about")}</h3>
@@ -2357,7 +2384,9 @@ export function GlobalPluginsStage(): ReactNode {
   const [typeFilter, setTypeFilter] = useState<StageComponentFilter>("all");
   const [marketFilter, setMarketFilter] = useState<string | null>(null);
   const [expandedCounts, setExpandedCounts] = useState<Readonly<Record<string, number>>>({});
-  const [armed, setArmed] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const { refreshing, refresh } = useMarketplaceRefresh();
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [row, setRow] = useState<StageRowState | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -2384,7 +2413,8 @@ export function GlobalPluginsStage(): ReactNode {
     setTypeFilter("all");
     setMarketFilter(null);
     setExpandedCounts({});
-    setArmed(null);
+    setAdding(false);
+    setRefreshError(null);
     setRow(null);
     setDetailError(null);
     void loadPluginCatalog();
@@ -2509,6 +2539,7 @@ export function GlobalPluginsStage(): ReactNode {
       entry.marketplace,
       entry.license,
       entry.keywords?.join(" "),
+      ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [key, t(label, { n: entry.components[key] })] : []),
     ].some((value) => value?.toLowerCase().includes(needle) ?? false))
   );
 
@@ -2526,8 +2557,10 @@ export function GlobalPluginsStage(): ReactNode {
   const backToList = useCallback(() => {
     invalidateStageOps();
     setOpenedId(null);
+    pluginUpdates.setTrust(null);
+    auth.setForm(null);
     setRow(null);
-  }, [invalidateStageOps]);
+  }, [invalidateStageOps, pluginUpdates, auth]);
 
   const openMyPlugins = () => {
     savedHomeScrollRef.current = scrollRef.current?.scrollTop ?? 0;
@@ -2545,21 +2578,24 @@ export function GlobalPluginsStage(): ReactNode {
 
   const selectTab = useCallback((next: PluginsTopTab) => {
     invalidateStageOps();
+    if (next !== tab) {
+      isComposingRef.current = false;
+      setSearchDraft("");
+      setQuery("");
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    }
+    setRefreshError(null);
     setTab(next);
     setSubview("home");
     setOpenedId(null);
-    setArmed(null);
+    setAdding(false);
     setRow(null);
     pluginUpdates.setTrust(null);
-  }, [invalidateStageOps, pluginUpdates]);
+  }, [invalidateStageOps, pluginUpdates, tab]);
 
   const browseFromMarketplace = (marketplaceName: string) => {
-    setTab("plugins");
-    setSubview("home");
-    setOpenedId(null);
+    selectTab("plugins");
     setMarketFilter(marketplaceName);
-    setSearchDraft("");
-    setQuery("");
     setTypeFilter("all");
   };
 
@@ -2643,7 +2679,6 @@ export function GlobalPluginsStage(): ReactNode {
     void setGlobalPlugin(pluginId, false).then(
       () => {
         if (!isCurrentOp(opGen, originServer)) return;
-        setArmed(null);
         setRow(null);
       },
       (reason) => {
@@ -2664,7 +2699,7 @@ export function GlobalPluginsStage(): ReactNode {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
       if (document.documentElement.hasAttribute("data-modal-open")) return;
       if (dismissConfirm.current()) { event.preventDefault(); return; }
       if (auth.form) { auth.setForm(null); event.preventDefault(); return; }
@@ -2688,7 +2723,7 @@ export function GlobalPluginsStage(): ReactNode {
   }, [auth, backToHome, backToList, cancelPendingRow, marketTab, openedId, pluginUpdates, row, selectTab, subview]);
 
   const filtering = Boolean(needle) || marketFilter !== null || typeFilter !== "all";
-  const pool = (view?.plugins ?? []).filter(matchesEntry);
+  const pool = (view?.plugins ?? []).filter((entry) => marketplacesByName.get(entry.marketplace)?.enabled && matchesEntry(entry));
   const groups = enabled.map((marketplace) => {
     const allForMarket = pool.filter((entry) => entry.marketplace === marketplace.name);
     const defaultCap = filtering ? MAX_RESULTS : PREVIEW_PER_MARKETPLACE;
@@ -2704,48 +2739,14 @@ export function GlobalPluginsStage(): ReactNode {
       return { ...current, [marketplaceName]: Math.min(fullCount, prev + EXPAND_STEP) };
     });
   };
-
-  const renderUpdate = (entry: PluginCatalogEntry, visible: boolean): ReactNode => {
-    if (!installedSet.has(entry.id)) return null;
-    const state = pluginUpdates.updates[entry.id];
-    const trust = visible && pluginUpdates.trust?.pluginId === entry.id ? pluginUpdates.trust : null;
-    const available = Boolean(entry.latestVersion || state?.kind === "failed");
-    if (!available && !state) return null;
-    return (
-      <>
-        <div className="commodore-palette-update">
-          <PluginUpdateMark t={t} entry={entry} state={state} />
-          {available && !trust ? (
-            <button
-              type="button"
-              className="fc-btn fc-btn--secondary"
-              disabled={busy}
-              onClick={() => {
-                if (busy) return;
-                setArmed(null);
-                setRow(null);
-                if (entry.latestVersion && entry.latestRuns?.length) {
-                  pluginUpdates.setTrust({ pluginId: entry.id, version: entry.latestVersion, runs: entry.latestRuns });
-                } else {
-                  void pluginUpdates.update(entry.id);
-                }
-              }}
-            >
-              {t(state?.kind === "failed" ? "commodore.plugins.update.retry" : "commodore.plugins.update.action")}
-            </button>
-          ) : null}
-        </div>
-        {trust ? (
-          <PluginUpdateTrust
-            t={t}
-            trust={trust}
-            busy={busy}
-            onCancel={() => pluginUpdates.setTrust(null)}
-            onUpdate={() => { if (!busy) void pluginUpdates.update(entry.id, trust); }}
-          />
-        ) : null}
-      </>
-    );
+  const requestUpdate = (entry: PluginCatalogEntry) => {
+    if (busy) return;
+    setRow(null);
+    if (entry.latestVersion && entry.latestRuns?.length) {
+      pluginUpdates.setTrust({ pluginId: entry.id, version: entry.latestVersion, runs: entry.latestRuns });
+    } else {
+      void pluginUpdates.update(entry.id);
+    }
   };
 
   const lede = marketTab ? t("commodore.marketplaces.lede") : t("commodore.plugins.global.lede");
@@ -2758,9 +2759,26 @@ export function GlobalPluginsStage(): ReactNode {
     return { id: pluginId, name: parts.plugin, marketplace: parts.marketplace };
   };
 
-  const myPluginIds = useMemo(
-    () => installed.filter((pluginId) => matchesEntry(entryOf(pluginId))),
-    [installed, entriesById, marketFilter, typeFilter, needle],
+  const myPluginIds = installed.filter((pluginId) => matchesEntry(entryOf(pluginId)));
+  const pendingIds = installed.filter((id) => auth.authOf.get(id)?.some(serverNeedsAttention));
+  const banner = pendingIds.length ? (
+    <button type="button" className="commodore-stage-banner" data-trigger-key="auth-banner" onClick={() => openDetail(pendingIds[0]!, subview, "auth-banner")}>
+      {t("commodore.plugins.auth.banner", { n: pendingIds.length })}
+      <span>{pendingIds.map(entryOf).map((entry) => titleOf(entry, entry.name)).join(", ")}</span> ›
+    </button>
+  ) : null;
+
+  const pluginActions = (entry: PluginCatalogEntry, triggerKey: string) => (
+    <StagePopup triggerKey={triggerKey} label={t("commodore.plugins.stage.actions", { plugin: titleOf(entry, entry.name) })} icon="•••">
+      {(close) => <>
+        <button type="button" onClick={() => openDetail(entry.id, subview, triggerKey)}>{t("commodore.plugins.stage.viewDetail")}</button>
+        {entry.latestVersion || pluginUpdates.updates[entry.id]?.kind === "failed" ? (
+          <button type="button" disabled={busy} onClick={() => { openDetail(entry.id, subview, triggerKey); requestUpdate(entry); }}>{t("commodore.plugins.update.action")}</button>
+        ) : null}
+        {auth.authOf.get(entry.id)?.length ? <button type="button" onClick={() => openDetail(entry.id, subview, triggerKey)}>{t("commodore.plugins.auth.section")}</button> : null}
+        <RemovePluginAction t={t} disabled={busy} onRemove={() => { close(); removePlugin(entry.id); }} />
+      </>}
+    </StagePopup>
   );
 
   const renderMyRow = (pluginId: string, origin: StageSubview): ReactNode => {
@@ -2774,7 +2792,7 @@ export function GlobalPluginsStage(): ReactNode {
         : null;
     const openKey = `my-open:${pluginId}`;
     const viewKey = `my-view:${pluginId}`;
-    const removeArmed = armed === pluginId;
+    const metadata = [entry.marketplace, ...COMPONENT_KEYS.flatMap(([key, label]) => entry.components?.[key] ? [t(label, { n: entry.components[key] })] : [])];
     const reachOn = pluginReachOn(globalExcluded, pluginId);
     const reachLabel = t(reachOn ? "commodore.plugins.reach.on" : "commodore.plugins.reach.off");
 
@@ -2793,17 +2811,17 @@ export function GlobalPluginsStage(): ReactNode {
             <span className="commodore-stage-item-copy">
               <span className="commodore-stage-item-head">
                 <span className="commodore-stage-item-name">{title}</span>
-                <span className="commodore-plugins-at">@{entry.marketplace}</span>
-                <Components t={t} components={entry.components} />
+                {statusMark}
+                {pendingIds.includes(pluginId) ? <span className="commodore-plugins-state is-warn">{t("commodore.plugins.auth.needed")}</span> : null}
+                <PluginUpdateMark t={t} entry={entry} state={pluginUpdates.updates[pluginId]} />
               </span>
               {entry.description || rowVersion(entry.version) ? (
                 <span className="commodore-stage-item-desc">{entry.description ?? rowVersion(entry.version)}</span>
               ) : null}
+              <span className="commodore-stage-item-meta">{metadata.join(" · ")}</span>
             </span>
           </button>
           <span className="commodore-stage-row-actions">
-            {statusMark}
-            {auth.renderControls(pluginId, true)}
             <ObjectiveReachButton
               t={t}
               on={reachOn}
@@ -2811,30 +2829,9 @@ export function GlobalPluginsStage(): ReactNode {
               label={reachLabel}
               onToggle={() => toggleReach(pluginId, !reachOn)}
             />
-            <button
-              type="button"
-              className={`fc-btn fc-btn--secondary${removeArmed ? " is-danger" : ""}`}
-              disabled={busy}
-              onClick={() => {
-                if (removeArmed) removePlugin(pluginId);
-                else setArmed(pluginId);
-              }}
-            >
-              {t(removeArmed ? "commodore.plugins.removeArmed" : "commodore.plugins.remove")}
-            </button>
-            <button
-              type="button"
-              className="fc-btn fc-btn--secondary"
-              data-plugin-id={pluginId}
-              data-trigger-key={viewKey}
-              onClick={() => openDetail(pluginId, origin, viewKey)}
-            >
-              {t("commodore.plugins.stage.view")}
-            </button>
+            {pluginActions(entry, viewKey)}
           </span>
         </div>
-        {renderUpdate(entry, openedId === null)}
-        {auth.renderInlineForm(pluginId, title, false)}
         {row?.pluginId === pluginId && row.phase === "failed" ? (
           <span className="commodore-plugins-state is-failed" role="alert">{errorWord(t, row.code ?? "failed")}</span>
         ) : null}
@@ -2862,8 +2859,7 @@ export function GlobalPluginsStage(): ReactNode {
   ];
 
   const toolbar = (
-    <div className="commodore-stage-toolbar">
-      <div className="commodore-stage-toolbar-main">
+      <div className="commodore-stage-toolbar">
         <div className="commodore-palette-search is-inline">
           <SearchGlyph />
           <input
@@ -2871,8 +2867,8 @@ export function GlobalPluginsStage(): ReactNode {
             type="search"
             className="commodore-palette-input"
             value={searchDraft}
-            placeholder={t("commodore.plugins.palette.search", { n: total })}
-            aria-label={t("commodore.plugins.palette.searchAria")}
+            placeholder={marketTab ? t("commodore.marketplaces.search") : t("commodore.plugins.palette.search", { n: total })}
+            aria-label={marketTab ? t("commodore.marketplaces.search") : t("commodore.plugins.palette.searchAria")}
             autoComplete="off"
             spellCheck={false}
             onCompositionStart={() => { isComposingRef.current = true; }}
@@ -2906,51 +2902,55 @@ export function GlobalPluginsStage(): ReactNode {
             </button>
           ) : null}
         </div>
-        <div className="commodore-stage-types" role="radiogroup" aria-label={t("commodore.plugins.stage.typeAria")}>
-          {typeFilters.map(([key, labelKey]) => (
-            <button
-              key={key}
-              type="button"
-              role="radio"
-              aria-checked={typeFilter === key}
-              className="commodore-stage-type-btn"
-              onClick={() => setTypeFilter(key)}
-            >
-              {t(labelKey)}
-            </button>
-          ))}
-        </div>
+        <button type="button" className="commodore-stage-icon" aria-label={t("commodore.plugins.stage.reload")} title={t("commodore.plugins.stage.reload")} onClick={() => { void loadPluginCatalog(true); void loadGlobalPlugins(); }}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 0 4M13 2v4H9" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+        </button>
+        <button type="button" className="fc-btn fc-btn--primary" onClick={() => {
+          if (marketTab && adding) { scrollRef.current?.querySelector<HTMLInputElement>(".commodore-marketplaces-add input")?.focus(); return; }
+          selectTab("marketplaces");
+          setAdding(true);
+        }}><PlusGlyph />{t(marketTab ? "commodore.plugins.stage.addMarketplace" : "commodore.marketplaces.add.submit")}</button>
       </div>
-      {enabled.length > 0 ? (
-        <div className="commodore-palette-filters" role="group" aria-label={t("commodore.plugins.palette.filterAria")}>
-          <button type="button" className="commodore-palette-chip" aria-pressed={marketFilter === null} onClick={() => setMarketFilter(null)}>
-            {t("commodore.plugins.palette.all")} <span>{total}</span>
-          </button>
+  );
+
+  const selectedType = typeFilters.find(([key]) => key !== "all" && key === typeFilter);
+  const summary = [selectedType ? t(selectedType[1]) : null, marketFilter].filter(Boolean).join(" · ");
+  const clearSelection = () => { setTypeFilter("all"); setMarketFilter(null); };
+  const filters = (
+    <div className="commodore-stage-filters">
+      {summary ? <button type="button" className="commodore-stage-summary" aria-label={`${t("commodore.plugins.palette.resetFilters")}: ${summary}`} onClick={clearSelection}><span>{summary}</span> ×</button> : null}
+      <StagePopup triggerKey="filter" label={t("commodore.plugins.stage.filters")} icon={
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M4 8h8M6 12h4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+      }>
+        {(close) => <>
+          <strong>{t("commodore.plugins.stage.typeAria")}</strong>
+          <div className="commodore-stage-types">
+            {typeFilters.map(([key, label]) => <button key={key} type="button" aria-pressed={typeFilter === key} onClick={() => setTypeFilter(key)}>{t(label)}</button>)}
+          </div>
+          <strong>{t("commodore.marketplaces.title")}</strong>
+          <button type="button" aria-pressed={!marketFilter} onClick={() => setMarketFilter(null)}>{t("commodore.plugins.palette.all")} <span>{total}</span></button>
           {enabled.map((marketplace) => (
-            <button
-              key={marketplace.name}
-              type="button"
-              className="commodore-palette-chip"
-              aria-pressed={marketFilter === marketplace.name}
-              onClick={() => setMarketFilter(marketplace.name)}
-            >
+            <button key={marketplace.name} type="button" aria-pressed={marketFilter === marketplace.name} onClick={() => setMarketFilter(marketplace.name)}>
               {marketplace.name} <span>{marketplace.pluginCount}</span>
             </button>
           ))}
-        </div>
-      ) : null}
+          <button type="button" onClick={() => { clearSelection(); close(); }}>{t("commodore.plugins.palette.resetFilters")}</button>
+        </>}
+      </StagePopup>
     </div>
   );
 
   const opened = openedId
     ? entriesById.get(openedId) ?? (installedSet.has(openedId) ? entryOf(openedId) : null)
     : null;
+  const openedUpdate = opened && installedSet.has(opened.id) ? pluginUpdates.updates[opened.id] : undefined;
+  const updateTrust = pluginUpdates.trust?.pluginId === openedId ? pluginUpdates.trust : null;
   const openedDetail = openedId ? readCachedPluginDetail(openedId) : undefined;
 
   return (
     <section className="commodore-plugins-stage" aria-labelledby={opened ? detailTitleId : headingId}>
       <div ref={scrollRef} className="commodore-plugins-stage-scroll">
-        <div className="commodore-plugins-stage-inner">
+        <div key={activeServerId} className="commodore-plugins-stage-inner">
           {opened ? (
             <StageDetailView
               t={t}
@@ -2964,7 +2964,17 @@ export function GlobalPluginsStage(): ReactNode {
               reachOn={pluginReachOn(globalExcluded, opened.id)}
               disabled={!global.view || busy}
               row={row?.pluginId === opened.id ? row : null}
-              update={renderUpdate(opened, true)}
+              updateAction={!updateTrust && (opened.latestVersion || openedUpdate?.kind === "failed") ? (
+                <button type="button" className="fc-btn fc-btn--primary" disabled={busy} onClick={() => requestUpdate(opened)}>
+                  {t(openedUpdate?.kind === "failed" ? "commodore.plugins.update.retry" : "commodore.plugins.update.action")}
+                </button>
+              ) : null}
+              update={installedSet.has(opened.id) ? <>
+                <PluginUpdateMark t={t} entry={opened} state={openedUpdate} />
+                {updateTrust ? <PluginUpdateTrust t={t} trust={updateTrust} busy={busy}
+                  onCancel={() => pluginUpdates.setTrust(null)}
+                  onUpdate={() => { if (!busy) void pluginUpdates.update(opened.id, updateTrust); }} /> : null}
+              </> : null}
               authServers={auth.authOf.get(opened.id)}
               authControls={auth.renderControls(opened.id, false)}
               authInlineForm={auth.renderInlineForm(opened.id, titleOf(openedDetail ?? opened, opened.name), false)}
@@ -2993,11 +3003,8 @@ export function GlobalPluginsStage(): ReactNode {
                 </div>
               </header>
               {toolbar}
-              {auth.pendingCount > 0 ? (
-                <div className="commodore-stage-banner" role="status">
-                  <span>{t("commodore.plugins.auth.banner", { n: auth.pendingCount })}</span>
-                </div>
-              ) : null}
+              {filters}
+              {banner}
               {global.error ? (
                 <p className="commodore-plugins-empty" role="alert">
                   {errorWord(t, global.error)}{" "}
@@ -3027,8 +3034,19 @@ export function GlobalPluginsStage(): ReactNode {
                   <h1 id={headingId} className="commodore-stage-title">{t("commodore.plugins.title")}</h1>
                   <p className="commodore-stage-lede">{lede}</p>
                 </div>
+                {toolbar}
               </header>
-              {tabsBar}
+              <div className="commodore-stage-nav">
+                {tabsBar}
+                {marketTab ? <button type="button" className="fc-btn fc-btn--secondary"
+                  disabled={!view || view.marketplaces.some((m) => m.status === "syncing" || refreshing.includes(m.name))}
+                  onClick={() => {
+                    const generation = opGenRef.current;
+                    const server = getActiveServer();
+                    setRefreshError(null);
+                    void refresh().catch((reason) => { if (isCurrentOp(generation, server)) setRefreshError(codeOf(reason)); });
+                  }}>{t("commodore.marketplaces.updateAll")}</button> : filters}
+              </div>
               <div
                 role="tabpanel"
                 id={`${idBase}-panel-${tab}`}
@@ -3036,18 +3054,14 @@ export function GlobalPluginsStage(): ReactNode {
                 className="commodore-plugins-panel"
               >
                 {marketTab ? (
-                  <MarketplaceSettings onBrowseMarketplace={browseFromMarketplace} />
+                  <>
+                    {refreshError ? <p role="alert" className="global-settings-error">{errorWord(t, refreshError)}</p> : null}
+                    <MarketplaceSettings stage={{ query, adding, onCancel: () => setAdding(false) }} onBrowseMarketplace={browseFromMarketplace} />
+                  </>
                 ) : (
                   <>
-                    {toolbar}
-                    {auth.pendingCount > 0 ? (
-                      <div className="commodore-stage-banner" role="status">
-                        <span>{t("commodore.plugins.auth.banner", { n: auth.pendingCount })}</span>
-                        <button type="button" className="fc-btn fc-btn--secondary" onClick={openMyPlugins}>
-                          {t("commodore.plugins.stage.checkInMy")}
-                        </button>
-                      </div>
-                    ) : null}
+                    {banner}
+
                     {global.error ? (
                       <p className="commodore-plugins-empty" role="alert">
                         {errorWord(t, global.error)}{" "}
@@ -3056,12 +3070,12 @@ export function GlobalPluginsStage(): ReactNode {
                     ) : null}
                     {auth.failure ? <p className="global-settings-error" role="alert">{auth.failure}</p> : null}
 
-                    {!filtering ? (
+                    {!filtering || myPluginIds.length > 0 ? (
                       <section className="commodore-stage-section" aria-label={t("commodore.plugins.stage.myPlugins")}>
                         <div className="commodore-stage-section-head">
                           <h2 className="commodore-stage-section-title">
                             <span>{t("commodore.plugins.stage.myPlugins")}</span>
-                            <span className="commodore-stage-section-count">{installed.length}</span>
+                            <span className="commodore-stage-section-count">{myPluginIds.length}</span>
                           </h2>
                           {installed.length > 0 ? (
                             <button type="button" className="commodore-plugins-text" data-stage-open-my="1" onClick={openMyPlugins}>
@@ -3128,7 +3142,7 @@ export function GlobalPluginsStage(): ReactNode {
                                 key={entry.id}
                                 t={t}
                                 entry={entry}
-                                installed={installedSet.has(entry.id)}
+                                actions={installedSet.has(entry.id) ? pluginActions(entry, `card-actions:${entry.id}`) : null}
                                 disabled={!global.view || busy}
                                 row={row?.pluginId === entry.id ? row : null}
                                 showTrust={openedId === null}
