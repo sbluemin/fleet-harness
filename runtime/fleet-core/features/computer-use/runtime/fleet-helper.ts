@@ -44,7 +44,7 @@ export interface HelperSelfCheck { ok: boolean; reason?: string; ms: number; ret
 /** requested는 지금 macOS에 물은 권한, deferred는 손쉬운 사용이 켜지면 헬퍼가 이어서 물을 권한(화면 기록)이다. */
 export interface HelperPermissionRequest { requested?: ("accessibility" | "screenRecording")[]; deferred?: ("accessibility" | "screenRecording")[]; permissions?: { accessibility: boolean; screenRecording: boolean } }
 export interface HelperFocus { editable: boolean; focusedRef?: string; role?: string }
-interface Replies { focus: HelperFocus; hello: HelperHello; recheck: HelperSelfCheck; windows: HelperWindows; snapshot: HelperSnapshot; act: HelperAction; verify: HelperVerify; cursor: object; requestPermissions: HelperPermissionRequest; shutdown: object }
+interface Replies { bringToFront: { active: boolean }; restoreFront: { restored: boolean }; focus: HelperFocus; hello: HelperHello; recheck: HelperSelfCheck; windows: HelperWindows; snapshot: HelperSnapshot; act: HelperAction; verify: HelperVerify; cursor: object; requestPermissions: HelperPermissionRequest; shutdown: object }
 export class FleetHelperError extends Error {
   constructor(readonly code: string, readonly uncertain = false, readonly details?: Record<string, unknown>) { super(code); }
 }
@@ -209,7 +209,7 @@ export class FleetHelperClient {
   }
 
   request<K extends Exclude<keyof Replies, "shutdown" | "hello" | "recheck">>(method: K, params: object): Promise<Replies[K]> {
-    if (method === "act" || method === "focus") return this.ensureInputAllowed().then(() => this.send(method, params));
+    if (method === "act" || method === "focus" || method === "bringToFront") return this.ensureInputAllowed().then(() => this.send(method, params));
     return this.send(method, params);
   }
 

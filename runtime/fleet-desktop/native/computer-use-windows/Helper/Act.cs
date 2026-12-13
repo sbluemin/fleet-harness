@@ -429,13 +429,14 @@ internal sealed partial class HelperService
     private static bool ElementAlive(UiaNode node) =>
         UiaSession.Current<int>(node.El, UIA_PROPERTY_ID.UIA_ControlTypePropertyId) != 0;
 
-    private Obj Act(JsonObject p, DispatchRecord record, CancellationToken ct)
+    private Obj Act(JsonObject p, DispatchRecord record, CancellationToken ct, FrontLease? lease = null)
     {
         var actionStart = Clock.Now;
         var request = new ActionRequest(p);
         var requiredFrame = ExpectedFrame(p);
         var (pid, id, started) = WindowAddress(p);
         var win = Window(pid, id, started);
+        if (lease != null) RequireFront(lease, win);
         if (check.GetValueOrDefault("ok") is not true) throw new HelperError("self_check_failed", check.GetValueOrDefault("reason") as string ?? "");
         var notVisible = NeedsVisible(win);
         if (!win.Onscreen && request.Name is ActionName.Type or ActionName.Key or ActionName.Drag) throw notVisible;
@@ -461,6 +462,7 @@ internal sealed partial class HelperService
             else if (current.Frame != win.Frame) throw HelperError.Unavailable();
             if (win.Onscreen && !current.Onscreen) throw HelperError.Unavailable(WindowCatalog.UnavailableReason(current));
             if (node != null && !ElementAlive(node)) throw new HelperError("stale_element");
+            if (lease != null) RequireFront(lease, current);
         }
 
         // Pointer-style actions need a screen position; windows that are not drawn have none.
@@ -515,6 +517,13 @@ internal sealed partial class HelperService
                 Revalidate();
                 if (win.Onscreen && cursorPoint is { } cp) CursorTo(win, cp, ct);
                 Revalidate();
+                if (lease != null)
+                {
+                    var x = (int)Math.Round(sx);
+                    var y = (int)Math.Round(sy);
+                    if (!PointOwnedBy(win, x, y) || MessageInput.PointerTarget(win, x, y) != target ||
+                        GetAncestor(target, GA_ROOT) != win.Hwnd || GetForegroundWindow() != win.Hwnd) throw FrontUnavailable();
+                }
                 record.MarkDispatching();
                 if (message)
                 {
@@ -523,7 +532,8 @@ internal sealed partial class HelperService
                 }
                 else
                 {
-                    ForegroundGuard.Run(win, notes, ct, () => UiaActions.Press(actionable!, kind));
+                    if (lease != null) UiaActions.Press(actionable!, kind);
+                    else ForegroundGuard.Run(win, notes, ct, () => UiaActions.Press(actionable!, kind));
                     via = "uia";
                     // A WinUI menu-bar item's flyout closes when the person's window is restored: say so instead of
                     // leaving the agent to look for a menu that is already gone.

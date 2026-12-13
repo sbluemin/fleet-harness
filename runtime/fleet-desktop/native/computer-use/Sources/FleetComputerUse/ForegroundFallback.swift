@@ -119,6 +119,20 @@ enum Foreground {
     return psn.withUnsafeBytes { setFront($0.baseAddress!, wid, userGenerated) } == 0
   }
 
+  @MainActor static func restoreWindow(pid: pid_t, window: CGWindowID, from target: pid_t) async -> Bool {
+    guard front(pid, window: window) else { return false }
+    return await Task { @MainActor in
+      let deadline = clockNow() + 0.35
+      repeat {
+        let current = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if current == pid, frontWindow(of: pid) == window { return true }
+        guard current == target || current == pid else { return false }
+        try? await pause(15)
+      } while clockNow() < deadline
+      return false
+    }.value
+  }
+
   static func frontWindow(of pid: pid_t) -> CGWindowID? {
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Object] ?? []
     return rows.first { $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0 }
@@ -213,14 +227,14 @@ enum Foreground {
         previousHasOnscreenWindow: hasOnscreenWindow(of: previous.processIdentifier)
       )
     }
-    guard canRestore() else { return true }
+    guard canRestore() else { return false }
     let allowed: Set<pid_t> = [session.target, previous.processIdentifier]
     if let wid = session.previousWindow, windowIsOnscreen(pid: previous.processIdentifier, window: wid),
        front(previous.processIdentifier, window: wid) {
       if await waitFront(previous.processIdentifier, ms: 400, abortIfNotOneOf: allowed) { return true }
     }
     // 첫 시도 사이에 제3 앱이 앞으로 왔거나 직전 앱 창이 사라졌으면 fallback activate를 보내지 않는다.
-    guard canRestore() else { return true }
+    guard canRestore() else { return false }
     _ = previous.activate(options: [])
     return await waitFront(previous.processIdentifier, ms: 400, abortIfNotOneOf: allowed)
   }

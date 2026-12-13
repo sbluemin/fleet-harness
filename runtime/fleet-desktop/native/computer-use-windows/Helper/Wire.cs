@@ -119,7 +119,7 @@ internal sealed class PersistentHost
         lifetime.Cancel();
         // Allow in-flight foreground/menu/key-state cleanup to complete, while ensuring a blocked native call cannot linger forever.
         new Thread(() => { Thread.Sleep(EofGraceMs); ProcessExit.Now(0); }) { IsBackground = true }.Start();
-        try { service?.HideCursor(false); } catch { }
+        try { service?.ReleaseFront(); service?.HideCursor(false); } catch { }
     }
 
     // ---- worker ----------------------------------------------------------------------------------------------------
@@ -135,7 +135,7 @@ internal sealed class PersistentHost
         Emit(new Obj(("event", "selfCheck"), ("selfCheck", check)));
         foreach (var request in queue.GetConsumingEnumerable())
         {
-            var isAction = request.Method == "act";
+            var isAction = request.Method is "act" or "bringToFront";
             var deadline = new DeadlineToken();
             var record = new DispatchRecord();
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -145,6 +145,7 @@ internal sealed class PersistentHost
                 cancel.Cancel();
                 // After a timeout this process takes no further input; the caller observes first.
                 new Thread(() => { Thread.Sleep(400); ProcessExit.Now(1); }) { IsBackground = true }.Start();
+                svc.ReleaseFront();
                 if (record.TimeoutResult is { } sent) Emit(new Obj(("id", request.Id), ("ok", true), ("result", sent)));
                 else Fail(request.Id, record.TimeoutError, isAction);
                 svc.HideCursor(false);
@@ -152,27 +153,21 @@ internal sealed class PersistentHost
             }, null, WatchdogMs, Timeout.Infinite);
             Obj? result = null;
             HelperError? failure = null;
-            var uncertainDispatch = false;
             try { result = svc.Handle(request.Method, request.Params, record, cancel.Token); }
             catch (HelperError error) { failure = error; }
             catch (OperationCanceledException)
             {
                 if (record.TimeoutResult is { } sent) result = sent;
-                else
-                {
-                    failure = new HelperError("cancelled");
-                    uncertainDispatch = record.Uncertain;
-                }
+                else failure = new HelperError("cancelled");
             }
             catch (Exception)
             {
                 failure = new HelperError("internal");
-                uncertainDispatch = record.Uncertain;
             }
             watchdog.Change(Timeout.Infinite, Timeout.Infinite);
             // The watchdog answered and owns the exit(1); never race it with a clean exit.
             if (!deadline.Take()) { Thread.Sleep(Timeout.Infinite); return; }
-            if (failure != null) Fail(request.Id, failure, isAction, uncertainDispatch);
+            if (failure != null) Fail(request.Id, failure, isAction, record.Uncertain || record.TimeoutResult != null);
             else
             {
                 Emit(new Obj(("id", request.Id), ("ok", true), ("result", result)));
