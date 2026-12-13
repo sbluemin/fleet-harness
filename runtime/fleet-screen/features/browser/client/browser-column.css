@@ -53,6 +53,47 @@
   will-change: opacity;
 }
 
+/* 콘솔–브라우저 구분선: 4px 트랙과 양쪽 3px 히트 슬롭(::before, 총 10px)을 유지해 드래그 영역을 보존하되,
+   시각 선은 평소·hover·focus·drag 모두 은은한 1px 헤어라인(::after)으로만 표현한다. */
+.browser-column-split .browser-column-divider {
+  z-index: 2;
+  background: var(--canvas-abyss);
+  transition: none;
+}
+
+.browser-column-split .browser-column-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--hairline-column);
+  pointer-events: none;
+  transition: background var(--duration-fast);
+}
+
+.browser-column-split .browser-column-divider:is(:hover, :focus-visible, .is-dragging) {
+  background: var(--canvas-abyss);
+}
+
+.browser-column-split .browser-column-divider:not([aria-disabled="true"]):hover::after {
+  background: var(--hairline-strong);
+}
+
+.browser-column-split .browser-column-divider:not([aria-disabled="true"]):is(:focus-visible, .is-dragging)::after {
+  background: color-mix(in oklch, var(--text-secondary) 32%, var(--hairline-strong));
+}
+
+.browser-column-split .browser-column-divider[aria-disabled="true"] {
+  background: var(--canvas-abyss);
+}
+
+.browser-column-split .browser-column-divider[aria-disabled="true"]::after {
+  background: var(--hairline-column);
+  opacity: 0.6;
+}
+
 .browser-column-host {
   flex: 0 0 auto;
   height: 100%;
@@ -63,9 +104,16 @@
   background: var(--surface-panel);
 }
 
+@media (forced-colors: active) {
+  .browser-column-split .browser-column-divider::after {
+    background: CanvasText;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .browser-column-split,
-  .browser-column-split-track {
+  .browser-column-split-track,
+  .browser-column-split .browser-column-divider::after {
     transition: none;
     animation: none;
   }
