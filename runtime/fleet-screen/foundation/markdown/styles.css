@@ -892,7 +892,8 @@ code.hljs {
   gap: 2px var(--space-3);
   padding-bottom: 2px;
 }
-.openui-title {
+.openui-title,
+.markdown-body .openui p.openui-title {
   margin: 0;
   font-size: var(--font-content-size);
   font-weight: var(--weight-medium);
@@ -956,7 +957,7 @@ code.hljs {
 .openui-fact:first-child { padding-top: 0.15em; }
 .openui-fact:last-child { padding-bottom: 0.15em; }
 .openui-fact-label { color: var(--text-secondary); min-width: 0; overflow-wrap: anywhere; }
-.openui-fact-value { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px var(--space-2); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: var(--tone-ink, var(--text-primary)); }
+.openui-fact-value { display: flex; flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; gap: 4px var(--space-2); min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: var(--tone-ink, var(--text-primary)); }
 
 /* Callout — 삼중 강조(배경+테두리+채움 배지)를 제거하고 왼쪽 2px 신호선과 정갈한 글리프·타이포만으로 차분하게 읽히게 한다. */
 .openui-callout {
@@ -1501,6 +1502,14 @@ code.hljs {
   .openui-form-actions { flex-direction: column; }
   .openui-form-actions .openui-button { width: 100%; justify-content: center; }
   .openui-entity-go-label { display: none; }
+}
+@container openui (max-width: 18em) {
+  .openui-bars { grid-template-columns: minmax(0, 1fr); gap: 0.25em 0; }
+  .openui-bar-value { text-align: left; justify-content: flex-start; }
+  .openui-bar-value + .openui-bar-label { margin-top: 0.45em; }
+  .openui-facts { grid-template-columns: minmax(0, 1fr); }
+  .openui-fact { row-gap: 2px; }
+  .openui-fact-value { flex-wrap: wrap; }
 }
 
 /* 폰 다크의 문제 잉크만 밝힌다. 톤 자체와 선은 그대로 두고 붉은 hue와 AA 대비를 보존한다. */
