@@ -15135,15 +15135,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 .the-world-standup-compact-lead {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
-}
-
-.the-world-standup-compact-title {
-  font-size: var(--t-xs);
-  font-weight: var(--weight-bold);
-  color: var(--world-hud-ink-strong);
-  white-space: nowrap;
 }
 
 .the-world-standup-compact-count {
@@ -15154,28 +15147,9 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   white-space: nowrap;
 }
 
-.the-world-standup-compact-roster-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 4px;
+.the-world-standup-compact-roster {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-.the-world-standup-compact-roster-wrap.has-left-overflow .the-world-standup-roster {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 100%);
-}
-
-.the-world-standup-compact-roster-wrap.has-right-overflow .the-world-standup-roster {
-  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 18px), transparent 100%);
-}
-
-.the-world-standup-compact-roster-wrap.has-left-overflow.has-right-overflow .the-world-standup-roster {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 18px, #000 calc(100% - 18px), transparent 100%);
 }
 
 .the-world-standup-compact-actions {
@@ -15183,6 +15157,12 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  margin-left: auto;
+}
+
+.the-world-standup-compact-return-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .the-world-standup-head {

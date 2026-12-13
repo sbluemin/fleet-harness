@@ -2475,6 +2475,21 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     }
     return map;
   }, [standupEntries]);
+  // 점호 대화 중 안건 필터에서 현재 대화 상대가 빠져도 축소바와 실제 대화 대상을 일치시킨다.
+  const activeStandupChatCommodoreId = useMemo(() => {
+    if (!store.standupOpen || store.interactionMode === "closed" || !store.selectedActorId) return null;
+    return standupEntriesByActorId.get(store.selectedActorId)?.commodoreId ?? null;
+  }, [standupEntriesByActorId, store.interactionMode, store.selectedActorId, store.standupOpen]);
+  const compactStandupEntries = useMemo(() => {
+    if (!activeStandupChatCommodoreId) return visibleStandupEntries;
+    if (visibleStandupEntries.some((entry) => entry.commodoreId === activeStandupChatCommodoreId)) {
+      return visibleStandupEntries;
+    }
+    const activeEntry = standupEntries.find((entry) => entry.commodoreId === activeStandupChatCommodoreId);
+    return activeEntry ? [activeEntry, ...visibleStandupEntries] : visibleStandupEntries;
+  }, [activeStandupChatCommodoreId, standupEntries, visibleStandupEntries]);
+  const compactStandupEntriesRef = useRef(compactStandupEntries);
+  compactStandupEntriesRef.current = compactStandupEntries;
 
   const toStandupPresentationState = useCallback(
     (
@@ -2824,6 +2839,39 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     handleRingParadeBell();
   }, [approachActorAndArrive, deps, handleOpenApprovals, handleRingParadeBell, questBoardData.asks, questBoardData.pendingApprovalsCount, questBoardData.reviewMissions]);
 
+  const syncStandupCommodoreTarget = useCallback(
+    (
+      commodoreId: string,
+      options?: {
+        readonly openMode?: WorldActorPanelMode | undefined;
+        readonly ensureInFilter?: boolean | undefined;
+      },
+    ) => {
+      if (
+        options?.ensureInFilter
+        && standupFilterModeRef.current === "agenda"
+        && !standupAgendaEntriesRef.current.some((e) => e.commodoreId === commodoreId)
+      ) {
+        setStandupFilterMode("all");
+      }
+      setStandupFocusedCommodore(commodoreId);
+      const entry = standupEntriesRef.current.find((e) => e.commodoreId === commodoreId) ?? null;
+      if (entry) {
+        standupHookRef.current?.onFocusActor(
+          toStandupPresentationState(entry, commodoreId, standupClearedIdsRef.current),
+        );
+      }
+      if (options?.openMode) {
+        deps.ensureCommodoreTranscript(commodoreId);
+        deps.syncSelectedCommodoreInConsole?.(commodoreId);
+        openActorPanel(entry?.actorId ?? `commodore:${commodoreId}`, options.openMode, null, {
+          preserveStandup: true,
+        });
+      }
+    },
+    [deps, toStandupPresentationState],
+  );
+
   const handleSelectStandupCommodore = useCallback(
     (commodoreId: string) => {
       const snap = getWorldStoreSnapshot();
@@ -2839,25 +2887,12 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         }
       }
       playDistrictSelect();
-      if (
-        standupFilterModeRef.current === "agenda"
-        && !standupAgendaEntriesRef.current.some((e) => e.commodoreId === commodoreId)
-      ) {
-        setStandupFilterMode("all");
-      }
-      setStandupFocusedCommodore(commodoreId);
-      if (entry) {
-        standupHookRef.current?.onFocusActor(
-          toStandupPresentationState(entry, commodoreId, standupClearedIdsRef.current),
-        );
-        if (chatOpenInStandup) {
-          deps.ensureCommodoreTranscript(commodoreId);
-          deps.syncSelectedCommodoreInConsole?.(commodoreId);
-          openActorPanel(entry.actorId, "chat", null, { preserveStandup: true });
-        }
-      }
+      syncStandupCommodoreTarget(commodoreId, {
+        openMode: chatOpenInStandup ? "chat" : undefined,
+        ensureInFilter: true,
+      });
     },
-    [deps, pushToast, toStandupPresentationState],
+    [deps, pushToast, syncStandupCommodoreTarget],
   );
 
   const handleChangeStandupFilter = useCallback(
@@ -2882,9 +2917,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   const handleStepStandupCommodore = useCallback(
     (delta: -1 | 1) => {
-      const entries = visibleStandupEntriesRef.current;
+      const snap = getWorldStoreSnapshot();
+      const chatOpenInStandup = snap.standupOpen && snap.interactionMode !== "closed";
+      const entries = chatOpenInStandup ? compactStandupEntriesRef.current : visibleStandupEntriesRef.current;
       if (entries.length === 0) return;
-      const currentId = getWorldStoreSnapshot().standupFocusedCommodoreId;
+      const currentId =
+        (chatOpenInStandup && snap.selectedActorId
+          ? standupEntriesByActorId.get(snap.selectedActorId)?.commodoreId
+          : null)
+        ?? snap.standupFocusedCommodoreId;
       const currentIdx = Math.max(
         0,
         entries.findIndex((e) => e.commodoreId === currentId),
@@ -2895,7 +2936,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         handleSelectStandupCommodore(next.commodoreId);
       }
     },
-    [handleSelectStandupCommodore],
+    [handleSelectStandupCommodore, standupEntriesByActorId],
   );
 
   const handleCheckOffStandupCommodore = useCallback(
@@ -2951,15 +2992,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       ?? standupEntriesRef.current.find((e) => e.actorId === actorId)
       ?? null;
     if (entry) {
-      deps.ensureCommodoreTranscript(entry.commodoreId);
-      deps.syncSelectedCommodoreInConsole?.(entry.commodoreId);
-      setStandupFocusedCommodore(entry.commodoreId);
-      standupHookRef.current?.onFocusActor(
-        toStandupPresentationState(entry, entry.commodoreId, standupClearedIdsRef.current),
-      );
+      syncStandupCommodoreTarget(entry.commodoreId, { openMode: "chat" });
+      return;
     }
     openActorPanel(actorId, "chat", null, { preserveStandup: true });
-  }, [deps, standupEntriesByActorId, toStandupPresentationState]);
+  }, [standupEntriesByActorId, syncStandupCommodoreTarget]);
 
   const handleReturnToStandupFromChat = useCallback(() => {
     const tNow = getWorldT(deps.commodore.language());
@@ -4306,26 +4343,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const handleSwitchPanelActor = useCallback((nextActor: WorldActorSpec, nextMode: WorldActorPanelMode) => {
     if (getWorldStoreSnapshot().standupOpen) {
       if (nextActor.role === "commodore" && nextActor.commodoreId) {
-        const nextCommodoreId = nextActor.commodoreId;
-        if (
-          standupFilterModeRef.current === "agenda"
-          && !standupAgendaEntriesRef.current.some((e) => e.commodoreId === nextCommodoreId)
-        ) {
-          setStandupFilterMode("all");
-        }
-        setStandupFocusedCommodore(nextCommodoreId);
-        const entry = standupEntriesRef.current.find((e) => e.commodoreId === nextCommodoreId);
-        if (entry) {
-          standupHookRef.current?.onFocusActor(
-            toStandupPresentationState(entry, nextCommodoreId, standupClearedIdsRef.current),
-          );
-        }
-        deps.ensureCommodoreTranscript(nextCommodoreId);
-        deps.syncSelectedCommodoreInConsole?.(nextCommodoreId);
-      } else {
-        const timelineId = nextActor.rootObjectiveId ?? nextActor.objectiveId ?? null;
-        if (timelineId) deps.ensureObjectiveTimeline(timelineId);
+        syncStandupCommodoreTarget(nextActor.commodoreId, {
+          openMode: nextMode,
+          ensureInFilter: true,
+        });
+        return;
       }
+      const timelineId = nextActor.rootObjectiveId ?? nextActor.objectiveId ?? null;
+      if (timelineId) deps.ensureObjectiveTimeline(timelineId);
       openActorPanel(nextActor.id, nextMode, null, { preserveStandup: true });
       return;
     }
@@ -4335,7 +4360,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       impactSound: "select",
       syncConsoleCommodore: true,
     });
-  }, [approachActorAndArrive, deps, toStandupPresentationState]);
+  }, [approachActorAndArrive, deps, syncStandupCommodoreTarget]);
 
   const handleSelectVillageBiome = useCallback((commodoreId: string, biome: WorldVillageBiome) => {
     setVillageBiome(commodoreId, biome);
@@ -6226,8 +6251,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               && !approvalsOpen
               && selectedDistrict === null
             }
-            entries={visibleStandupEntries}
-            focusedCommodoreId={store.standupFocusedCommodoreId}
+            entries={compactStandupEntries}
+            focusedCommodoreId={activeStandupChatCommodoreId ?? store.standupFocusedCommodoreId}
             clearedIds={standupClearedIds}
             celebratedCommodoreId={standupCelebratedId}
             locale={locale}

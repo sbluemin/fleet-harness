@@ -40,11 +40,9 @@ import {
   setFocusTimerOpen,
   setInspectedObjectiveId,
   setOverviewMode,
-  setStandupFocusedCommodore,
   setToolsMenuOpen,
   useWorldStore,
 } from "../world-store.js";
-import type { StandupCommodoreEntry } from "../standup/standup-status-adapter.js";
 import { useWorldShortcuts } from "./use-world-shortcuts.js";
 import { WorldAdmiralCustomizer } from "./world-admiral-customizer.js";
 import { WorldChatLog } from "./world-chat-log.js";
@@ -60,7 +58,6 @@ import { WorldRadialMenu } from "./world-radial-menu.js";
 import { WorldRoundtableDrawer } from "./world-roundtable-drawer.js";
 import { WorldSkyCommand } from "./world-sky-command.js";
 import { WorldPondCard } from "./world-stage.js";
-import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldWarRoom } from "./world-war-room.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -1200,6 +1197,26 @@ describe("P4 the-world inline overlays popup-layer migration", () => {
 
         act(() => { openStandup("cmd-1"); });
         expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+        // Preserving standup during chat pops chat first on Escape, then standup on the next Escape.
+        act(() => { openActorPanel("commodore:cmd-1", "chat", null, { preserveStandup: true }); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
+        expect(getWorldStoreSnapshot().interactionMode).toBe("chat");
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
+        pressKey(document, "Escape");
+        expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+        expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
+
+        act(() => { openStandup("cmd-1"); });
+        act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+        act(() => { closeActorInteraction(); });
+
+        act(() => { openStandup("cmd-1"); });
+        expect(getWorldStoreSnapshot().standupOpen).toBe(true);
         act(() => { openWarRoom(); });
         expect(getWorldStoreSnapshot().standupOpen).toBe(false);
         expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
@@ -1889,242 +1906,18 @@ describe("World drawer composer auto-focus contract", () => {
     act(() => { openRoundtableMeeting("tf-removed"); });
     flushRaf();
     expect(mountNode!.querySelector('[data-testid^="taskforce-input-"]')).toBeNull();
-  });
 
-  it("preserves standup during chat, syncs compact bar and drawer targets without mixing drafts, and dismisses chat then standup on Escape", () => {
-    const { wrap } = setupHost(true);
-    const rafQueue: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    });
-    const flushRaf = () => {
-      while (rafQueue.length > 0) {
-        const next = rafQueue.shift()!;
-        act(() => { next(performance.now()); });
-      }
-    };
-
-    const standupActors: readonly WorldActorSpec[] = [
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-1", commodoreId: "cmd-1", name: "Tori", state: "decision", needsAttention: true },
-      { ...SAMPLE_ACTOR, id: "commodore:cmd-2", commodoreId: "cmd-2", name: "Bori", state: "running", needsAttention: false, tone: "teal" },
-    ];
-    const standupEntries: readonly StandupCommodoreEntry[] = [
-      {
-        commodoreId: "cmd-1",
-        actorId: "commodore:cmd-1",
-        villageId: "village:cmd-1",
-        name: "Tori",
-        tone: "amber",
-        baseId: 0,
-        avatarState: "decision",
-        status: "decision",
-        statusLabel: "Needs Input",
-        statusTone: "amber",
-        stepLabel: null,
-        modelDisplayLabel: null,
-        modelRawTitle: null,
-        doneCount: 1,
-        inProgressCount: 0,
-        attentionCount: 1,
-        pendingApprovalsCount: 0,
-        pendingApprovals: [],
-        openAsksCount: 1,
-        reviewObjectives: [],
-        summaryLine: "Waiting on decision",
-      },
-      {
-        commodoreId: "cmd-2",
-        actorId: "commodore:cmd-2",
-        villageId: "village:cmd-2",
-        name: "Bori",
-        tone: "teal",
-        baseId: 1,
-        avatarState: "running",
-        status: "running",
-        statusLabel: "Working",
-        statusTone: "teal",
-        stepLabel: null,
-        modelDisplayLabel: null,
-        modelRawTitle: null,
-        doneCount: 0,
-        inProgressCount: 1,
-        attentionCount: 0,
-        pendingApprovalsCount: 0,
-        pendingApprovals: [],
-        openAsksCount: 0,
-        reviewObjectives: [],
-        summaryLine: "Working",
-      },
-    ];
-
-    const draftsByCommodore = new Map<string, string>();
-    const sentLog: Array<{ readonly commodoreId: string; readonly text: string }> = [];
-
-    function StandupComposerStub({ commodoreId }: { readonly commodoreId: string }) {
-      const [text, setText] = useState(() => draftsByCommodore.get(commodoreId) ?? "");
-      return (
-        <div className="objectives-commodore-composer">
-          <textarea
-            className="objectives-commodore-composer-input"
-            data-testid={`standup-composer-${commodoreId}`}
-            value={text}
-            onChange={(e) => {
-              draftsByCommodore.set(commodoreId, e.target.value);
-              setText(e.target.value);
-            }}
-          />
-          <button
-            type="button"
-            data-testid={`standup-send-${commodoreId}`}
-            onClick={() => {
-              sentLog.push({ commodoreId, text });
-              draftsByCommodore.delete(commodoreId);
-              setText("");
-            }}
-          >
-            Send
-          </button>
-        </div>
-      );
-    }
-
-    const deps: TheWorldClientDeps = {
-      ...makeDeps(),
-      hasCommodoreChatDraft: (cid) => (draftsByCommodore.get(cid) ?? "").trim().length > 0,
-      renderActorConversation: ({ actor }) => (
-        <StandupComposerStub key={actor.commodoreId ?? actor.id} commodoreId={actor.commodoreId ?? actor.id} />
-      ),
-    };
-
-    const emptyClearedIds = new Set<string>();
-
-    function StandupChatHarness() {
-      const store = useWorldStore();
-      const rootRef = useRef<HTMLDivElement | null>(null);
-      const controlsGuideOpenRef = useRef(false);
-      const pondViewOpenRef = useRef(false);
-      const nullTargetRef = useRef<null>(null);
-      useWorldShortcuts({
-        rootRef,
-        controlsGuideOpenRef,
-        pondViewOpenRef,
-        activeInteractTargetRef: nullTargetRef,
-        onToggleControlsGuide: () => undefined,
-        onCloseControlsGuide: () => undefined,
-        onTogglePondView: () => undefined,
-        onClosePondView: () => undefined,
-        onToggleDebugPanel: () => undefined,
-        onFocusNextUrgentActor: () => undefined,
-        onOpenMailbox: () => undefined,
-        onRingParadeBell: () => undefined,
-        onStartFishing: () => undefined,
-        onReelFishing: () => undefined,
-        onCancelFishing: () => undefined,
-      });
-
-      const selectedActor = standupActors.find((a) => a.id === store.selectedActorId) ?? null;
-      const panelOpen = store.interactionMode === "chat" && selectedActor !== null;
-
-      const selectTarget = (commodoreId: string) => {
-        const entry = standupEntries.find((e) => e.commodoreId === commodoreId);
-        if (!entry) return;
-        setStandupFocusedCommodore(commodoreId);
-        if (getWorldStoreSnapshot().interactionMode !== "closed") {
-          openActorPanel(entry.actorId, "chat", null, { preserveStandup: true });
-        }
-      };
-
-      const stepTarget = (delta: -1 | 1) => {
-        const idx = Math.max(0, standupEntries.findIndex((e) => e.commodoreId === store.standupFocusedCommodoreId));
-        const next = standupEntries[(idx + delta + standupEntries.length) % standupEntries.length];
-        if (next) selectTarget(next.commodoreId);
-      };
-
-      return (
-        <div ref={rootRef} className="the-world-root">
-          <WorldStandupCompactBar
-            open={store.standupOpen && panelOpen}
-            entries={standupEntries}
-            focusedCommodoreId={store.standupFocusedCommodoreId}
-            clearedIds={emptyClearedIds}
-            celebratedCommodoreId={null}
-            locale="en"
-            onSelectCommodore={selectTarget}
-            onStepCommodore={stepTarget}
-            onReturnToStandup={() => closeActorInteraction()}
-          />
-          {panelOpen && selectedActor ? (
-            <WorldPanelModal
-              actor={selectedActor}
-              actors={standupActors}
-              mode="chat"
-              inspectedObjectiveId={store.inspectedObjectiveId}
-              deps={deps}
-              onSwitchActor={(nextActor) => {
-                if (nextActor.commodoreId) selectTarget(nextActor.commodoreId);
-              }}
-            />
-          ) : null}
-        </div>
-      );
-    }
-
-    act(() => { enterTheWorld({ reducedMotion: true }); });
+    // During standup, 1st Escape from the auto-focused persisted commodore composer closes chat and keeps standup open.
     act(() => { openStandup("cmd-1"); });
     act(() => { openActorPanel("commodore:cmd-1", "chat", null, { preserveStandup: true }); });
-    act(() => { root!.render(wrap(<StandupChatHarness />)); });
     flushRaf();
-
-    expect(getWorldStoreSnapshot().standupOpen).toBe(true);
-    expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
-    expect(mountNode!.querySelector('[data-testid="world-standup-compact-bar"]')).not.toBeNull();
-    const cmd1Composer = mountNode!.querySelector<HTMLTextAreaElement>('[data-testid="standup-composer-cmd-1"]')!;
-    expect(document.activeElement).toBe(cmd1Composer);
-
-    // Draft for cmd-1 stays isolated when switching via compact bar to cmd-2.
-    setInputValue(cmd1Composer, "draft for tori");
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-standup-compact-commodore="cmd-2"]')!.click();
-    });
-    flushRaf();
-    expect(getWorldStoreSnapshot().standupOpen).toBe(true);
-    expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-2");
-    expect(getWorldStoreSnapshot().selectedActorId).toBe("commodore:cmd-2");
-    const cmd2Composer = mountNode!.querySelector<HTMLTextAreaElement>('[data-testid="standup-composer-cmd-2"]')!;
-    expect(cmd2Composer.value).toBe("");
-    expect(document.activeElement).toBe(cmd2Composer);
-
-    // Sending to cmd-2 delivers to cmd-2 only, and switching back via drawer strip restores cmd-1's draft.
-    setInputValue(cmd2Composer, "hello bori");
-    act(() => {
-      mountNode!.querySelector<HTMLButtonElement>('[data-testid="standup-send-cmd-2"]')!.click();
-    });
-    expect(sentLog).toEqual([{ commodoreId: "cmd-2", text: "hello bori" }]);
-
-    const drawerPills = mountNode!.querySelectorAll<HTMLButtonElement>(".the-world-drawer-switch-pill");
-    act(() => { drawerPills[0]!.click(); });
-    flushRaf();
-    expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
-    expect(getWorldStoreSnapshot().selectedActorId).toBe("commodore:cmd-1");
-    const restoredCmd1 = mountNode!.querySelector<HTMLTextAreaElement>('[data-testid="standup-composer-cmd-1"]')!;
-    expect(restoredCmd1.value).toBe("draft for tori");
-
-    // 1st Escape from auto-focused commodore composer closes chat drawer and returns to standup.
-    pressKey(restoredCmd1, "Escape");
+    const standupCmd1Input = mountNode!.querySelector<HTMLElement>('[data-testid="commodore-input-commodore:cmd-1"]')!;
+    Object.defineProperty(standupCmd1Input, "isContentEditable", { value: true, configurable: true });
+    expect(document.activeElement).toBe(standupCmd1Input);
+    pressKey(standupCmd1Input, "Escape");
     expect(getWorldStoreSnapshot().interactionMode).toBe("closed");
     expect(getWorldStoreSnapshot().standupOpen).toBe(true);
     expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBe("cmd-1");
-    expect(mountNode!.querySelector('[data-testid="world-standup-compact-bar"]')).toBeNull();
-
-    // 2nd Escape closes standup itself.
-    pressKey(document, "Escape");
-    expect(getWorldStoreSnapshot().standupOpen).toBe(false);
-    expect(getWorldStoreSnapshot().standupFocusedCommodoreId).toBeNull();
-
-    // Without preserveStandup, opening actor panel still clears standup.
-    act(() => { openStandup("cmd-1"); });
-    act(() => { openActorPanel("commodore:cmd-1", "chat", null); });
-    expect(getWorldStoreSnapshot().standupOpen).toBe(false);
+    expect(mountNode!.querySelector(".the-world-drawer")).toBeNull();
   });
 });

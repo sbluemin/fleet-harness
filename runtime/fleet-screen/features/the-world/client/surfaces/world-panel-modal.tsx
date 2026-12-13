@@ -196,10 +196,6 @@ export const WorldPanelModal = memo(function WorldPanelModal({
     outsidePolicy: "topmost",
     onDismiss: (reason, event) => {
       if (reason === "escape") {
-        if (approvalPanelOpen) {
-          setApprovalPanelOpen(false);
-          return;
-        }
         const target = event?.target instanceof HTMLElement ? event.target : null;
         if (
           target
@@ -208,9 +204,13 @@ export const WorldPanelModal = memo(function WorldPanelModal({
         ) {
           target.blur();
           // 점호 중 자동 포커스된 사령관 채팅 컴포저는 대상별 외부 초안이 보존되므로 Esc 1회로 대화를 닫고 점호로 복귀한다.
-          if (!(store.standupOpen && isPersistedCommodoreComposerField(target))) {
+          if (!(store.standupOpen && !approvalPanelOpen && isPersistedCommodoreComposerField(target))) {
             return;
           }
+        }
+        if (approvalPanelOpen) {
+          setApprovalPanelOpen(false);
+          return;
         }
       }
       handleCloseDrawer();
