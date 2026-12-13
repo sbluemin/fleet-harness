@@ -33,8 +33,10 @@ import type { ChromeTranslator } from "../messages.js";
 import {
   activeTabOf,
   computeEmulatedFrameInPage,
+  deriveAgentTargetTabLabel,
   deriveControlHandoffModel,
   formatActiveActionStatus,
+  formatControlActorsLabel,
   shownSpaceOf,
   spaceName,
 } from "../model.js";
@@ -86,10 +88,16 @@ export function ControlGuard({
   const restoreFocus = useRef(false);
 
   const agent = control.holder === "agent";
+  const otherTabAgent = agent && control.targetScope === "other-tab";
+  const blocksPage = agent && !otherTabAgent;
   const attention = !agent ? (control.attention ?? null) : null;
   const isAsked = !agent && Boolean(attention?.reason || control.reason);
   const hasCountdown = attention?.expiresAt !== undefined;
   const handoff = useMemo(() => deriveControlHandoffModel(state, control, t), [state, control, t]);
+  const agentTarget = useMemo(
+    () => (otherTabAgent ? deriveAgentTargetTabLabel(state, control, t) : { targetTabId: null, targetTabLabel: null }),
+    [otherTabAgent, state, control, t],
+  );
 
   // A new request must not inherit the previous request's minimized or open state.
   useLayoutEffect(() => {
@@ -111,13 +119,14 @@ export function ControlGuard({
     return () => clearInterval(timer);
   }, [hasCountdown]);
 
-  // Keep `guard` slot topmost (zIndex 50): full `pageRect` in agent mode, tight `.fc-guard-pill` box in user mode.
+  // Keep `guard` slot topmost (zIndex 50): full `pageRect` in current-tab agent mode, tight `.fc-guard-pill` box in user and other-tab agent modes.
   useLayoutEffect(() => {
     if (!pool) return;
 
     const pushGuardRect = (measuredPillRect: ViewportRect | null): void => {
       const nextRect = computeGuardSlotRect({
         holder: control.holder,
+        targetScope: control.targetScope,
         measuredPillRect,
         pageRect,
         hostRect,
@@ -128,7 +137,7 @@ export function ControlGuard({
       });
     };
 
-    if (agent) {
+    if (blocksPage) {
       pushGuardRect(null);
       return;
     }
@@ -168,8 +177,14 @@ export function ControlGuard({
   }, [
     pool,
     hostRect,
-    agent,
+    blocksPage,
     control.holder,
+    control.targetScope,
+    control.targetTabId,
+    control.activeActor,
+    control.activeActors,
+    control.activeAction?.tool,
+    control.activeAction?.summary,
     control.reason,
     attention?.expiresAt,
     attention?.tabTitle,
@@ -178,6 +193,7 @@ export function ControlGuard({
     handoff.isDifferentTab,
     handoff.requestedTabLabel,
     handoff.sameSiteOtherTabCount,
+    agentTarget.targetTabLabel,
     pageRect,
   ]);
 
@@ -189,7 +205,7 @@ export function ControlGuard({
     };
   }, [pool]);
 
-  const pointer = agent ? control.pointer : null;
+  const pointer = blocksPage ? control.pointer : null;
   const pointerSeq = pointer?.seq ?? null;
   const pointerKind = pointer?.kind ?? null;
   const lastSeqRef = useRef<number | null>(null);
@@ -235,18 +251,37 @@ export function ControlGuard({
     : null;
   const isLowTime = secondsLeft !== null && secondsLeft <= 30;
 
-  // C2: Show actual working actor + 1-line current action in agent mode; keep handoff context behind the disclosure in user mode.
-  const activeActorName = control.activeAction?.actor || pointer?.actor || displaySpaceName;
+  // C2/V1/V2: Show actual working actor(s) + 1-line current action in agent mode; keep handoff context behind the disclosure in user mode.
+  const controlActors = control.activeActors && control.activeActors.length > 0
+    ? control.activeActors
+    : [control.activeActor, control.activeAction?.actor, pointer?.actor]
+        .map((value) => value?.trim())
+        .filter((value): value is string => Boolean(value));
+  const uniqueControlActors = [...new Set(controlActors)];
+  const activeActorName = formatControlActorsLabel(uniqueControlActors, t) ?? displaySpaceName;
   const fullReason = attention?.reason ?? control.reason ?? "";
   const titleText = agent
     ? activeActorName
     : (fullReason || displaySpaceName);
-  const statusText = agent ? formatActiveActionStatus(control.activeAction, t) : t("control.user");
+  const statusText = otherTabAgent
+    ? (control.activeAction
+        ? (agentTarget.targetTabLabel
+            ? t("control.otherTabAction", {
+                tab: agentTarget.targetTabLabel,
+                action: formatActiveActionStatus(control.activeAction, t),
+              })
+            : `${t("bgAction.working")} · ${formatActiveActionStatus(control.activeAction, t)}`)
+        : (agentTarget.targetTabLabel
+            ? t("control.otherTabIdle", { tab: agentTarget.targetTabLabel })
+            : t("bgAction.working")))
+    : agent
+      ? formatActiveActionStatus(control.activeAction, t)
+      : t("control.user");
   const detailsLabel = t(expanded ? "control.detailsCollapse" : "control.detailsExpand");
 
   const primaryText = t(agent ? "control.take" : "control.return");
   const stopText = t("control.stop");
-  const pillAriaLabel = `${displaySpaceName} · ${t(agent ? "control.agent" : "control.user")}`;
+  const pillAriaLabel = `${displaySpaceName} · ${t(otherTabAgent ? "bgAction.working" : agent ? "control.agent" : "control.user")}`;
 
   // Defect #2 fix: `control.ts` already divides pointer x/y by `state.zoom`.
   // Do NOT divide by zoom a second time here.
@@ -279,7 +314,7 @@ export function ControlGuard({
       : {
           inset: "0px",
         }),
-    pointerEvents: agent ? "auto" : "none",
+    pointerEvents: blocksPage ? "auto" : "none",
     ["--fc-guard-room" as string]: `${roomPx}px`,
     ...(cursorX !== null && cursorY !== null
       ? {
@@ -301,7 +336,7 @@ export function ControlGuard({
       };
 
   const handleBlockedPointerDown = (event: PointerEvent<HTMLDivElement>): void => {
-    if (!agent) return;
+    if (!blocksPage) return;
     if (pillRef.current && pillRef.current.contains(event.target as Node)) return;
     setNudgeTick((prev) => prev + 1);
   };
@@ -335,12 +370,12 @@ export function ControlGuard({
     >
       <div
         ref={guardRef}
-        className={`fc-guard ${agent ? "is-agent" : "is-user"}${isAsked ? " is-asked" : ""}${isLowTime ? " is-low-time" : ""}`}
-        title={agent ? t("control.locked") : undefined}
+        className={`fc-guard ${agent ? "is-agent" : "is-user"}${otherTabAgent ? " is-other-tab" : ""}${isAsked ? " is-asked" : ""}${isLowTime ? " is-low-time" : ""}`}
+        title={blocksPage ? t("control.locked") : undefined}
         style={guardStyle}
         onPointerDown={handleBlockedPointerDown}
       >
-        {agent && (
+        {blocksPage && (
           <div className="fc-guard-stage" style={stageStyle}>
             <div className="fc-guard-fx" aria-hidden="true">
               <div className="fc-guard-dots" />
@@ -583,18 +618,35 @@ export function ControlGuard({
                 </span>
                 <small className="fc-guard-status">{statusText}</small>
               </span>
-              <button
-                className="fc-guard-button"
-                type="button"
-                onClick={() => {
-                  void actions.setControl({
-                    surface: state.surface,
-                    control: agent ? "take" : "return",
-                  });
-                }}
-              >
-                {primaryText}
-              </button>
+              {otherTabAgent ? (
+                agentTarget.targetTabId ? (
+                  <button
+                    className="fc-guard-button is-go-tab"
+                    type="button"
+                    onClick={() => {
+                      void actions.selectTab({
+                        surface: state.surface,
+                        tabId: agentTarget.targetTabId!,
+                      });
+                    }}
+                  >
+                    {t("control.goToWorkingTab")}
+                  </button>
+                ) : null
+              ) : (
+                <button
+                  className="fc-guard-button"
+                  type="button"
+                  onClick={() => {
+                    void actions.setControl({
+                      surface: state.surface,
+                      control: agent ? "take" : "return",
+                    });
+                  }}
+                >
+                  {primaryText}
+                </button>
+              )}
               <button
                 className="fc-guard-button is-stop"
                 type="button"

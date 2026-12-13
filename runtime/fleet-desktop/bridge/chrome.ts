@@ -181,12 +181,22 @@ export interface ChromeControlPointer {
   readonly actor: string;
 }
 
+export type ChromeControlTargetScope = "current-tab" | "other-tab";
+
 export interface ChromeControl {
   readonly holder: "agent" | "user";
   readonly spaceId: string;
   readonly reason: string | null;
   readonly attention?: DesktopBrowserAttention | null;
   readonly activeAction?: DesktopBrowserActiveAction | null;
+  /** V2: `holder === "agent"`일 때 현재 표시 탭이 실제 대상인지(`current-tab`) 다른 탭인지(`other-tab`). 생략 시 `current-tab`. */
+  readonly targetScope?: ChromeControlTargetScope;
+  /** V2: `holder === "agent"`일 때 주 대상 탭 id(`other-tab`이면 이동 대상 탭). */
+  readonly targetTabId?: string | null;
+  /** V1/V2: 대상 탭(들)을 조작 중인 대표 에이전트 이름(작업 사이에도 작업자 이름 유지). */
+  readonly activeActor?: string | null;
+  /** V1/V2: 대상 탭(들)을 동시에 조작 중인 중복 제거된 에이전트 이름 목록. */
+  readonly activeActors?: readonly string[];
   readonly pointer: ChromeControlPointer | null;
 }
 

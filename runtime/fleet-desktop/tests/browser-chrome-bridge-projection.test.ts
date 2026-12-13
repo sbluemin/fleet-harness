@@ -132,6 +132,10 @@ describe("ChromeSnapshot projection & security redaction invariants", () => {
       holder: "agent",
       spaceId: "default",
       reason: null,
+      targetScope: "current-tab",
+      targetTabId: "tab-1",
+      activeActor: "Claude",
+      activeActors: ["Claude"],
       pointer: { x: 200, y: 100, kind: "click", seq: 7, actor: "Claude" },
     });
 
@@ -648,14 +652,198 @@ describe("ChromeSnapshotPublisher", () => {
       draft: null,
     });
 
-    // Unrelated agent-driven tab stays guarded (holder: "agent") while requested tab and idle tab stay holder: "user".
-    expect(project(tabScopeChrome).control).toMatchObject({ holder: "agent", spaceId });
+    // Unrelated agent-driven tab stays guarded (holder: "agent", current-tab) while requested tab and idle tab stay holder: "user".
+    expect(project(tabScopeChrome).control).toMatchObject({ holder: "agent", targetScope: "current-tab", targetTabId: "tab-b", spaceId });
     expect(project({ ...tabScopeChrome, activeTabId: "tab-a" }).control).toMatchObject({ holder: "user", spaceId, reason: "Pick option" });
     expect(project({ ...tabScopeChrome, activeTabId: "tab-idle" }).control).toMatchObject({ holder: "user", spaceId, reason: "Pick option" });
+    // When activeActions targets only hidden tab-b, viewing tab-b keeps current-tab agent guard while viewing tab-idle keeps user handoff.
+    const withHiddenActiveAction: DesktopBrowserChrome = {
+      ...tabScopeChrome,
+      spaces: [
+        {
+          ...tabScopeChrome.spaces[0]!,
+          activeActions: [
+            { tabId: "tab-b", actor: "Worker B", tool: "wait_for", summary: "wait", startedAt: 1000, participantId: "p-b" },
+          ],
+        },
+      ],
+    };
+    expect(project({ ...withHiddenActiveAction, activeTabId: "tab-b" }).control).toMatchObject({ holder: "agent", targetScope: "current-tab", targetTabId: "tab-b", activeActor: "Worker B" });
+    expect(project({ ...withHiddenActiveAction, activeTabId: "tab-idle" }).control).toMatchObject({ holder: "user", spaceId, reason: "Pick option" });
     // Space-wide control (manual takeover or login handoff) keeps holder: "user" on every tab.
     expect(project({
       ...tabScopeChrome,
       spaces: [{ ...tabScopeChrome.spaces[0]!, controlScope: "space", controlTabId: null }],
     }).control).toMatchObject({ holder: "user", spaceId });
+  });
+
+  it("projects activeActions (max 32, whitelisted) and resolves current-tab vs other-tab agent control (V1 + V2)", () => {
+    const base = sampleChrome({
+      activeTabId: "tab-1",
+      tabs: [
+        {
+          id: "tab-1",
+          spaceId: "commodore:ops",
+          title: "Dashboard",
+          url: "https://app.example.org/1",
+          favicon: null,
+          loading: false,
+          canGoBack: false,
+          canGoForward: false,
+          activeActor: "Worker A",
+          activeParticipantId: "p-a",
+        },
+        {
+          id: "tab-2",
+          spaceId: "commodore:ops",
+          title: "Docs",
+          url: "https://app.example.org/2",
+          favicon: null,
+          loading: false,
+          canGoBack: false,
+          canGoForward: false,
+        },
+      ],
+      spaces: [
+        {
+          id: "commodore:ops",
+          kind: "commodore",
+          label: "Ops Commodore",
+          viewportPreset: "responsive",
+          driving: true,
+          agentTabIds: ["tab-1"],
+          control: "agent",
+          activeAction: {
+            tabId: "tab-1",
+            actor: "Worker A",
+            tool: "wait_for",
+            summary: "selector #ready",
+            startedAt: 1000,
+            participantId: "p-a",
+            straySecret: "strip-active-action",
+          } as unknown as NonNullable<DesktopBrowserChrome["spaces"][number]["activeAction"]>,
+          activeActions: Array.from({ length: 35 }, (_, idx) => ({
+            tabId: "tab-1",
+            actor: idx === 0 ? "Worker A" : idx === 1 ? "Worker B" : `Extra ${idx}`,
+            tool: "wait_for",
+            summary: `wait ${idx}`,
+            startedAt: 1000 + idx,
+            participantId: `p-${idx}`,
+            strayField: "strip-array-stray",
+          })) as unknown as NonNullable<DesktopBrowserChrome["spaces"][number]["activeActions"]>,
+          activeOperators: [
+            { participantId: "p-a", actor: "Worker A", tabId: "tab-1", active: true },
+            { participantId: "p-b", actor: "Worker B", tabId: "tab-2", active: false },
+          ],
+          pointer: { tabId: "tab-1", x: 100, y: 50, kind: "click", seq: 2, actor: "Worker A" },
+        },
+      ],
+    });
+
+    const project = (chrome: DesktopBrowserChrome) =>
+      projectChromeSnapshot({
+        surface: { connectionId: "home", surfaceId: "s-1" },
+        lang: "en",
+        platform: "darwin",
+        mode: "pane",
+        chrome,
+        spaceId: "commodore:ops",
+        pinned: true,
+        orientation: "vertical",
+        autoExpand: false,
+        zoom: 1,
+        busy: false,
+        notice: null,
+        info: null,
+        suggest: null,
+        draft: null,
+      });
+
+    // 1. Whitelists participantId + caps activeActions at 32 + strips stray fields.
+    const cappedSnap = project(base);
+    expect(cappedSnap.chrome?.spaces[0]?.activeAction?.participantId).toBe("p-a");
+    expect(cappedSnap.chrome?.spaces[0]?.activeActions).toHaveLength(32);
+    expect(JSON.stringify(cappedSnap)).not.toContain("strip-active-action");
+    expect(JSON.stringify(cappedSnap)).not.toContain("strip-array-stray");
+    expect(cappedSnap.control?.targetScope).toBe("current-tab");
+    expect(cappedSnap.control?.activeActor).toBe("Worker A");
+    expect(cappedSnap.control?.activeActors?.slice(0, 2)).toEqual(["Worker A", "Worker B"]);
+
+    // 2. V1 between-actions (`activeActions: []`): retains worker name from activeOperators on tab-1.
+    const idleOnTab1 = project({
+      ...base,
+      activeTabId: "tab-1",
+      tabs: base.tabs.map((tab) => ({ ...tab, activeActor: undefined, activeParticipantId: undefined })),
+      spaces: [
+        {
+          ...base.spaces[0]!,
+          activeAction: null,
+          activeActions: [],
+          pointer: null,
+          activeOperators: [
+            { participantId: "p-a", actor: "Worker A", tabId: "tab-1", active: false },
+          ],
+        },
+      ],
+    });
+    expect(idleOnTab1.control).toMatchObject({
+      holder: "agent",
+      targetScope: "current-tab",
+      targetTabId: "tab-1",
+      activeActor: "Worker A",
+      activeActors: ["Worker A"],
+      pointer: null,
+    });
+
+    // 3. V2 other-tab (user views tab-2 while Worker A acts on tab-1): non-blocking other-tab scope, no pointer.
+    const otherTabWorking = project({
+      ...base,
+      activeTabId: "tab-2",
+      spaces: [
+        {
+          ...base.spaces[0]!,
+          activeActions: [
+            { tabId: "tab-1", actor: "Worker A", tool: "wait_for", summary: "selector #ready", startedAt: 1000, participantId: "p-a" },
+          ],
+        },
+      ],
+    });
+    expect(otherTabWorking.control).toMatchObject({
+      holder: "agent",
+      targetScope: "other-tab",
+      targetTabId: "tab-1",
+      activeActor: "Worker A",
+      activeActors: ["Worker A"],
+      pointer: null,
+    });
+    expect(otherTabWorking.control?.activeAction?.tool).toBe("wait_for");
+
+    // 4. V2 other-tab between actions (`activeActions: []`, `agentTabIds: ["tab-1"]`): still other-tab with Worker A.
+    const otherTabIdle = project({
+      ...base,
+      activeTabId: "tab-2",
+      tabs: base.tabs.map((tab) => ({ ...tab, activeActor: undefined, activeParticipantId: undefined })),
+      spaces: [
+        {
+          ...base.spaces[0]!,
+          activeAction: null,
+          activeActions: [],
+          pointer: null,
+          agentTabIds: ["tab-1"],
+          activeOperators: [
+            { participantId: "p-a", actor: "Worker A", tabId: "tab-1", active: false },
+          ],
+        },
+      ],
+    });
+    expect(otherTabIdle.control).toMatchObject({
+      holder: "agent",
+      targetScope: "other-tab",
+      targetTabId: "tab-1",
+      activeActor: "Worker A",
+      activeActors: ["Worker A"],
+      pointer: null,
+    });
+    expect(otherTabIdle.control?.activeAction).toBeUndefined();
   });
 });

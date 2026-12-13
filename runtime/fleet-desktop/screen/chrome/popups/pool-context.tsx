@@ -167,11 +167,14 @@ export function computeToastSlotRect(rects: {
 
 /**
  * Compute the `guard` slot rect:
- * - `holder === "agent"`: exact `pageRect` (blocks page clicks while leaving Console & strip clickable).
- * - `holder === "user"`: tight pill box around `.fc-guard-pill` + shadow margin, leaving the rest of the page clickable.
+ * - `holder === "agent"` on the current tab (`targetScope !== "other-tab"`): exact `pageRect`
+ *   (blocks page clicks while leaving Console & strip clickable).
+ * - `holder === "user"` or `holder === "agent"` with `targetScope === "other-tab"`: tight pill
+ *   box around `.fc-guard-pill` + shadow margin, leaving the rest of the page clickable.
  */
 export function computeGuardSlotRect(rects: {
   readonly holder: "agent" | "user";
+  readonly targetScope?: "current-tab" | "other-tab";
   readonly measuredPillRect: ViewportRect | null;
   readonly pageRect: ViewportRect | null;
   readonly hostRect: ViewportRect | null;
@@ -180,7 +183,7 @@ export function computeGuardSlotRect(rects: {
   const host = rects.hostRect ?? page;
   if (!page || !host || page.width <= 0 || page.height <= 0) return null;
 
-  if (rects.holder === "agent") {
+  if (rects.holder === "agent" && rects.targetScope !== "other-tab") {
     return clampRectInside(
       { x: page.x, y: page.y, width: page.width, height: page.height },
       host,

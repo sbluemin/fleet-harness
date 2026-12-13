@@ -368,6 +368,11 @@ interface Tab {
   activeParticipantId?: string;
 }
 
+interface SpaceActiveActionEntry extends DesktopBrowserActiveAction {
+  readonly token: number;
+  readonly participantId: string;
+}
+
 /**
  * 스페이스 하나 — 사령관 스페이스들과 디폴트 스페이스가 한 브라우저(쿠키 저장소 하나) 안에 선다.
  * 뷰포트와 에이전트 사용 세션은 스페이스마다 따로다: 한 스페이스의 에이전트가 모바일 크기로 바꿔도 다른 스페이스는 그대로다.
@@ -410,9 +415,10 @@ interface Space {
   };
   /** 에이전트가 마지막으로 보낸 포인터 — 셸이 페이지 위에 커서를 그린다. 사용 세션이 닫히면 지운다. */
   pointer: DesktopBrowserPointer | null;
-  /** C2: 이 스페이스에서 지금 실행 중인 에이전트 동작 요약(백그라운드 탭 포함). */
-  activeAction: DesktopBrowserActiveAction | null;
-  activeActionToken: number;
+  /** 탭별 마지막 포인터 — 다른 탭의 짧은 동작이 기존 활성 탭 커서를 덮어쓰지 않도록 분리한다. */
+  pointersByTab: Map<string, DesktopBrowserPointer>;
+  /** V1/V2: 이 스페이스에서 지금 실행 중인 에이전트 동작 목록(참가자별 유지). */
+  activeActions: Map<string, SpaceActiveActionEntry>;
   /** C1: 대기 중인 `handoff` 타이머를 시간 연장 시 다시 맞추기 위한 훅 목록. */
   handoffReschedulers: Set<() => void>;
   /** 제어가 돌아오기를 기다리는 `handoff` 호출들을 깨우는 함수. */
@@ -803,6 +809,67 @@ export class BrowserService {
     return changed;
   }
 
+  private syncSpaceTabBadges(op: ObjectiveBrowser, space: Space): boolean {
+    const activeByTab = new Map<string, SpaceActiveActionEntry>();
+    for (const entry of space.activeActions.values()) {
+      if (!op.tabs.has(entry.tabId)) continue;
+      activeByTab.set(entry.tabId, entry);
+    }
+    let changed = false;
+    for (const tab of op.tabs.values()) {
+      if (tab.spaceId !== space.id) continue;
+      const entry = activeByTab.get(tab.id);
+      const nextActor = entry?.actor || undefined;
+      const nextParticipantId = entry?.participantId;
+      if (tab.activeActor !== nextActor || tab.activeParticipantId !== nextParticipantId) {
+        tab.activeActor = nextActor;
+        tab.activeParticipantId = nextParticipantId;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  private spaceActiveActionsList(op: ObjectiveBrowser, space: Space | undefined): DesktopBrowserActiveAction[] {
+    if (!space || space.activeActions.size === 0) return [];
+    const actions: DesktopBrowserActiveAction[] = [];
+    for (const entry of space.activeActions.values()) {
+      if (actions.length >= 32) break;
+      if (!op.tabs.has(entry.tabId)) continue;
+      actions.push({
+        tabId: entry.tabId,
+        actor: entry.actor,
+        tool: entry.tool,
+        summary: entry.summary,
+        startedAt: entry.startedAt,
+        participantId: entry.participantId,
+      });
+    }
+    return actions;
+  }
+
+  private primaryActiveAction(op: ObjectiveBrowser, actions: readonly DesktopBrowserActiveAction[]): DesktopBrowserActiveAction | null {
+    if (actions.length === 0) return null;
+    if (op.activeTabId) {
+      for (let i = actions.length - 1; i >= 0; i -= 1) {
+        if (actions[i]!.tabId === op.activeTabId) return actions[i]!;
+      }
+    }
+    return actions[actions.length - 1] ?? null;
+  }
+
+  private spacePointerFor(op: ObjectiveBrowser, space: Space | undefined, activeTargetTabIds: ReadonlySet<string>): DesktopBrowserPointer | null {
+    if (!space) return null;
+    if (op.activeTabId && activeTargetTabIds.has(op.activeTabId)) {
+      const tabPointer = space.pointersByTab.get(op.activeTabId);
+      if (tabPointer) return tabPointer;
+    }
+    if (space.pointer && (activeTargetTabIds.has(space.pointer.tabId) || !space.agentSession)) {
+      return space.pointer;
+    }
+    return null;
+  }
+
   beginActiveAction(objectiveId: string, caller: BrowserCaller, tool: string, tabId: string | null, summary: string): number {
     const op = this.objectiveRecords.get(objectiveId);
     if (!op) return 0;
@@ -810,19 +877,22 @@ export class BrowserService {
     const token = ++this.actionSeq;
     const effectiveTabId = tabId ?? op.currentTabs.get(caller.participantId) ?? null;
     const actor = this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, caller.spaceId) || "";
-    // 셸 표시는 스페이스 단위지만 채팅의 대상은 참가자 단위다. 명시 대상이 없는 생성 호출은 새 작업 탭을 따라간다.
-    space.agentSession?.participants.set(caller.participantId, { token, target: tabId, action: tool });
-    // C3: 조작자가 다른 탭으로 이동할 때 이전 유휴 탭에 남은 배지를 정리한다.
-    this.clearParticipantTabBadges(op, caller.participantId, effectiveTabId);
+    // 셸 표시는 스페이스 단위지만 활동 추적은 참가자·탭 단위다. 명시 대상이 없는 생성 호출은 새 작업 탭을 따라간다.
+    space.agentSession?.participants.set(caller.participantId, { token, target: effectiveTabId, action: tool });
     if (effectiveTabId) {
-      space.activeAction = { tabId: effectiveTabId, actor, tool, summary: summary.slice(0, 200), startedAt: Date.now() };
-      space.activeActionToken = token;
-      const tab = op.tabs.get(effectiveTabId);
-      if (tab) {
-        if (actor) tab.activeActor = actor;
-        tab.activeParticipantId = caller.participantId;
-      }
+      space.activeActions.set(caller.participantId, {
+        token,
+        participantId: caller.participantId,
+        tabId: effectiveTabId,
+        actor,
+        tool,
+        summary: summary.slice(0, 200),
+        startedAt: Date.now(),
+      });
+    } else {
+      space.activeActions.delete(caller.participantId);
     }
+    this.syncSpaceTabBadges(op, space);
     this.emitState(op);
     return token;
   }
@@ -832,19 +902,18 @@ export class BrowserService {
     const op = this.objectiveRecords.get(objectiveId);
     const space = op?.spaces.get(caller.spaceId);
     if (!op || !space) return;
-    const activity = space.agentSession?.participants.get(caller.participantId);
     let changed = false;
+    const activity = space.agentSession?.participants.get(caller.participantId);
     if (activity?.token === token) {
       activity.action = null;
-      // C3: 액션이 종료되면 유휴 탭에 남아 있던 조작자 배지를 정리해 실행 중인 탭에만 표시되게 한다.
-      this.clearParticipantTabBadges(op, caller.participantId);
       changed = true;
     }
-    if (space.activeActionToken === token) {
-      space.activeAction = null;
-      this.clearParticipantTabBadges(op, caller.participantId);
+    const live = space.activeActions.get(caller.participantId);
+    if (live?.token === token) {
+      space.activeActions.delete(caller.participantId);
       changed = true;
     }
+    if (this.syncSpaceTabBadges(op, space)) changed = true;
     if (changed) this.emitState(op);
   }
   /** 관리 Desktop 이 올린 select·권한·비밀번호·파일 선택 프롬프트. 원격 셸 투영에 실린다. */
@@ -1169,7 +1238,7 @@ export class BrowserService {
   private space(op: ObjectiveBrowser, spaceId: string): Space {
     let space = op.spaces.get(spaceId);
     if (!space) {
-      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", controlScope: null, controlTabId: null, controlBy: null, attention: null, pointer: null, activeAction: null, activeActionToken: 0, handoffReschedulers: new Set(), controlWaiters: new Set(), controlLockListeners: new Set() };
+      space = { id: spaceId, viewport: { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null }, viewportFollowsPane: true, remoteFit: null, agentSession: null, control: "agent", controlScope: null, controlTabId: null, controlBy: null, attention: null, pointer: null, pointersByTab: new Map(), activeActions: new Map(), handoffReschedulers: new Set(), controlWaiters: new Set(), controlLockListeners: new Set() };
       if (op.pane) space.viewport = { ...space.viewport, width: op.pane.width, height: op.pane.height };
       op.spaces.set(spaceId, space);
     }
@@ -1431,7 +1500,14 @@ export class BrowserService {
     this.assertOwnTab(objectiveId, caller, tabId);
     op.currentTabs.set(caller.participantId, tabId);
     this.bindParticipant(op, caller);
-    this.clearParticipantTabBadges(op, caller.participantId, tabId);
+    const space = op.spaces.get(caller.spaceId);
+    const activity = space?.agentSession?.participants.get(caller.participantId);
+    if (activity && !space?.activeActions.has(caller.participantId)) {
+      activity.target = tabId;
+    }
+    if (!space?.activeActions.has(caller.participantId)) {
+      this.clearParticipantTabBadges(op, caller.participantId, tabId);
+    }
     this.emitState(op);
   }
 
@@ -1776,11 +1852,49 @@ export class BrowserService {
     return { ...attention, sameSiteOtherTabCount: count };
   }
 
+  /** 이 스페이스에서 에이전트가 현재 활성 대상으로 점유 중인 탭 id 집합(로컬 가드와 원격 입력 문이 함께 쓴다). */
+  private spaceAgentTargetTabIds(
+    op: ObjectiveBrowser,
+    space: Space | undefined,
+    activeActions?: readonly DesktopBrowserActiveAction[],
+    activeCallParticipants?: ReadonlySet<string>,
+  ): Set<string> {
+    const targetTabIds = new Set<string>();
+    if (!space?.agentSession) {
+      for (const tabId of op.currentTabs.values()) targetTabIds.add(tabId);
+      return targetTabIds;
+    }
+    const actions = activeActions ?? this.spaceActiveActionsList(op, space);
+    let callParticipants = activeCallParticipants;
+    if (!callParticipants) {
+      const collected = new Set<string>();
+      for (const p of op.callParticipants.values()) {
+        if (op.participantSpaces.get(p) === space.id) collected.add(p);
+      }
+      callParticipants = collected;
+    }
+    if (actions.length > 0 || callParticipants.size > 0) {
+      for (const entry of actions) targetTabIds.add(entry.tabId);
+      for (const participantId of callParticipants) {
+        if (space.activeActions.has(participantId)) continue;
+        const candidate = space.agentSession.participants.get(participantId)?.target ?? op.currentTabs.get(participantId) ?? null;
+        if (candidate) targetTabIds.add(candidate);
+      }
+    } else {
+      // 작업 사이(실행 중 호출 없음): 마지막으로 활동한 참가자(`last`)의 실제 대상 탭만 활성 대상으로 유지해
+      // 이전에 다른 탭을 열었던 유휴 참가자의 탭이 보라 테두리로 오인되지 않게 한다.
+      const lastParticipant = space.agentSession.last;
+      const lastActivity = space.agentSession.participants.get(lastParticipant);
+      const candidate = lastActivity?.target ?? op.currentTabs.get(lastParticipant) ?? null;
+      if (candidate) targetTabIds.add(candidate);
+    }
+    return targetTabIds;
+  }
+
   state(objectiveId: string): BrowserObjectiveState {
     const op = this.objectiveRecord(objectiveId);
     const { available, reason, executionHost } = this.availability();
     const active = this.activeSpace(op);
-    const agentTabs = new Set(op.currentTabs.values());
     // 디폴트가 맨 앞, 그 뒤로 지금 있는 사령관들. 목록에 없는데 탭이 남은 스페이스(지워지는 중인 사령관)는 끝에 붙는다.
     const spaceIds = [...new Set([DESKTOP_BROWSER_DEFAULT_SPACE_ID, ...(this.deps.commodores?.() ?? []).map(commodoreBrowserSpaceId), ...[...op.tabs.values()].map((tab) => tab.spaceId), ...[...op.spaces.values()].filter((space) => space.agentSession || space.control === "user").map((space) => space.id)])];
     const avatarBySpace = this.deps.spaceAvatars?.(objectiveId, spaceIds) ?? null;
@@ -1791,22 +1905,42 @@ export class BrowserService {
       const avatar = kind === "commodore"
         ? sanitizeDesktopBrowserSpaceAvatar(avatarBySpace?.[id] ?? null, id)
         : null;
+      const activeActions = this.spaceActiveActionsList(op, space);
+      const activeCallParticipants = new Set<string>();
+      for (const p of op.callParticipants.values()) if (op.participantSpaces.get(p) === id) activeCallParticipants.add(p);
       const activeOperators: DesktopBrowserSpaceOperator[] = [];
       if (space?.agentSession) {
-        const activeCallParticipants = new Set<string>();
-        for (const p of op.callParticipants.values()) if (op.participantSpaces.get(p) === id) activeCallParticipants.add(p);
-        const participantIds = new Set<string>([...space.agentSession.participants.keys(), ...activeCallParticipants]);
+        const participantIds = new Set<string>([...space.agentSession.participants.keys(), ...activeCallParticipants, ...space.activeActions.keys()]);
         for (const participantId of participantIds) {
           if (activeOperators.length >= 32) break;
+          const liveAction = space.activeActions.get(participantId);
           const activity = space.agentSession.participants.get(participantId);
-          const candidateTabId = activity?.target ?? op.currentTabs.get(participantId) ?? null;
+          const candidateTabId = liveAction?.tabId ?? activity?.target ?? op.currentTabs.get(participantId) ?? null;
           const tabId = candidateTabId && op.tabs.has(candidateTabId) ? candidateTabId : null;
-          const actor = (this.resolveActorLabel(participantId) || this.deps.spaceLabel?.(objectiveId, id) || participantId).slice(0, 256);
-          const isActive = Boolean(activity?.action) || activeCallParticipants.has(participantId);
+          const actor = (liveAction?.actor || this.resolveActorLabel(participantId) || this.deps.spaceLabel?.(objectiveId, id) || participantId).slice(0, 256);
+          const isActive = Boolean(liveAction || activity?.action || activeCallParticipants.has(participantId));
           activeOperators.push({ participantId, actor, tabId, active: isActive });
         }
       }
-      return { id, kind, label: this.deps.spaceLabel?.(objectiveId, id) ?? "", ...(avatar ? { avatar } : {}), driving: space?.agentSession != null, agentTabIds: tabs.filter((tab) => agentTabs.has(tab.id)).map((tab) => tab.id), viewportPreset: space?.viewport.preset ?? "responsive", control: space?.control ?? "agent", ...(space?.control === "user" && space.controlScope ? { controlScope: space.controlScope, controlTabId: space.controlTabId } : {}), attention: this.attentionFor(op, space?.attention), pointer: space?.pointer ?? null, activeAction: space?.activeAction ?? null, ...(activeOperators.length > 0 ? { activeOperators } : {}) };
+      const targetTabIds = this.spaceAgentTargetTabIds(op, space, activeActions, activeCallParticipants);
+      const activeAction = this.primaryActiveAction(op, activeActions);
+      const pointer = this.spacePointerFor(op, space, targetTabIds);
+      return {
+        id,
+        kind,
+        label: this.deps.spaceLabel?.(objectiveId, id) ?? "",
+        ...(avatar ? { avatar } : {}),
+        driving: space?.agentSession != null,
+        agentTabIds: tabs.filter((tab) => targetTabIds.has(tab.id)).map((tab) => tab.id),
+        viewportPreset: space?.viewport.preset ?? "responsive",
+        control: space?.control ?? "agent",
+        ...(space?.control === "user" && space.controlScope ? { controlScope: space.controlScope, controlTabId: space.controlTabId } : {}),
+        attention: this.attentionFor(op, space?.attention),
+        pointer,
+        activeAction,
+        ...(activeActions.length > 0 ? { activeActions } : {}),
+        ...(activeOperators.length > 0 ? { activeOperators } : {}),
+      };
     });
     const activeTab = op.activeTabId ? op.tabs.get(op.activeTabId) ?? null : null;
     const effectiveActiveViewport = activeTab ? this.viewportFor(op, activeTab) : active?.viewport ?? { ...BROWSER_DEFAULT_VIEWPORT, scale: op.pane?.scale ?? 1, preset: "responsive", setBy: null, colorScheme: null };
@@ -2090,7 +2224,8 @@ export class BrowserService {
     if (space.agentSession.idle) clearTimeout(space.agentSession.idle);
     space.agentSession = null;
     space.pointer = null;
-    space.activeAction = null;
+    space.pointersByTab.clear();
+    space.activeActions.clear();
     for (const tab of op.tabs.values()) {
       if (tab.spaceId === space.id) { tab.activeActor = undefined; tab.activeParticipantId = undefined; }
     }
@@ -2111,19 +2246,18 @@ export class BrowserService {
       const spaceId = op.participantSpaces.get(participantId);
       const space = spaceId ? op.spaces.get(spaceId) : undefined;
       if (!space?.agentSession) return false;
-      const activity = space.agentSession.participants.get(participantId);
-      if (activity && activity.token === space.activeActionToken) space.activeAction = null;
+      const removedAction = space.activeActions.get(participantId);
+      space.activeActions.delete(participantId);
+      if (removedAction && ![...space.activeActions.values()].some((entry) => entry.tabId === removedAction.tabId)) {
+        space.pointersByTab.delete(removedAction.tabId);
+        if (space.pointer?.tabId === removedAction.tabId) space.pointer = null;
+      }
       space.agentSession.participants.delete(participantId);
       if (space.agentSession.last === participantId) {
         const nextLast = space.agentSession.participants.keys().next().value;
         if (nextLast) space.agentSession.last = nextLast;
       }
-      for (const tab of op.tabs.values()) {
-        if (tab.spaceId === space.id && tab.activeParticipantId === participantId) {
-          tab.activeActor = undefined;
-          tab.activeParticipantId = undefined;
-        }
-      }
+      this.syncSpaceTabBadges(op, space);
       if (space.agentSession.participants.size > 0) { this.emitState(op); return false; }
       this.closeSpaceSession(op, space, reason);
       return true;
@@ -2183,15 +2317,22 @@ export class BrowserService {
       for (const [call, participant] of [...op.callParticipants]) {
         if (participant === participantId) { call.abort(); op.agentCalls.delete(call); op.callParticipants.delete(call); }
       }
+      const removedAction = space.activeActions.get(participantId);
+      space.activeActions.delete(participantId);
       const clearedTabIds = new Set<string>();
+      if (removedAction) clearedTabIds.add(removedAction.tabId);
       for (const tab of op.tabs.values()) {
         if (tab.spaceId === spaceId && tab.activeParticipantId === participantId) {
-          tab.activeActor = undefined;
-          tab.activeParticipantId = undefined;
           clearedTabIds.add(tab.id);
         }
       }
-      if (space.pointer && clearedTabIds.has(space.pointer.tabId)) space.pointer = null;
+      this.syncSpaceTabBadges(op, space);
+      for (const clearedTabId of clearedTabIds) {
+        if (![...space.activeActions.values()].some((entry) => entry.tabId === clearedTabId)) {
+          space.pointersByTab.delete(clearedTabId);
+          if (space.pointer?.tabId === clearedTabId) space.pointer = null;
+        }
+      }
       if (space.control === "user" && space.handoffResult?.requester === participantId) {
         space.handoffResult.outcome = "unknown";
         this.releaseControl(space);
@@ -2200,8 +2341,6 @@ export class BrowserService {
       }
       this.deps.log(`participant ${participantId} stopped in ${op.objectiveId} space ${spaceId}`);
       if (space.agentSession) {
-        const activity = space.agentSession.participants.get(participantId);
-        if (activity && activity.token === space.activeActionToken) space.activeAction = null;
         space.agentSession.participants.delete(participantId);
         if (space.agentSession.last === participantId) {
           const nextLast = space.agentSession.participants.keys().next().value;
@@ -2475,16 +2614,23 @@ export class BrowserService {
     const space = this.spaceOfTab(op, tab);
     const activeViewport = this.viewportFor(op, tab);
     // 좌표 없는 입력(글자·키)은 마지막 포인터 자리에, 그것도 없으면 뷰포트 가운데에 선다.
-    const point = at ?? (space.pointer?.tabId === tab.id ? space.pointer : { x: activeViewport.width / 2, y: activeViewport.height / 2 });
+    const prevPointer = space.pointersByTab.get(tab.id) ?? (space.pointer?.tabId === tab.id ? space.pointer : null);
+    const point = at ?? (prevPointer ?? { x: activeViewport.width / 2, y: activeViewport.height / 2 });
     this.pointerSeq += 1;
-    // 누가 보냈는가 — 그 탭을 작업 탭으로 쥔 참가자가 하나면 그 참가자, 아니면 이 스페이스에서 마지막으로 호출을 연 참가자다.
+    // 누가 보냈는가 — 이 탭에서 실행 중인 참가자가 있으면 그 참가자, 아니면 단독 작업 탭 보유자·마지막 호출 참가자다.
+    let activeForTab: SpaceActiveActionEntry | null = null;
+    for (const entry of space.activeActions.values()) {
+      if (entry.tabId === tab.id) activeForTab = entry;
+    }
     const holders = [...op.currentTabs].filter(([, id]) => id === tab.id).map(([participant]) => participant);
-    const participant = holders.length === 1 ? holders[0]! : space.agentSession?.last ?? null;
-    const actor = this.resolveActorLabel(participant);
-    if (participant) this.clearParticipantTabBadges(op, participant, tab.id);
-    if (actor) tab.activeActor = actor;
-    if (participant) tab.activeParticipantId = participant;
-    space.pointer = {
+    const participant = activeForTab?.participantId ?? (holders.length === 1 ? holders[0]! : space.agentSession?.last ?? null);
+    const actor = activeForTab?.actor || this.resolveActorLabel(participant);
+    if (space.activeActions.size === 0) {
+      if (participant) this.clearParticipantTabBadges(op, participant, tab.id);
+      if (actor) tab.activeActor = actor;
+      if (participant) tab.activeParticipantId = participant;
+    }
+    const nextPointer: DesktopBrowserPointer = {
       tabId: tab.id,
       x: Math.round(point.x),
       y: Math.round(point.y),
@@ -2492,6 +2638,8 @@ export class BrowserService {
       seq: this.pointerSeq,
       ...(actor ? { actor } : {}),
     };
+    space.pointer = nextPointer;
+    space.pointersByTab.set(tab.id, nextPointer);
     this.emitState(op);
   }
 
@@ -2502,10 +2650,10 @@ export class BrowserService {
     }
   }
 
-  /** 사람 입력의 문 — 에이전트가 지금 그 스페이스를 사용 중이고 그 탭이 에이전트의 작업 탭일 때만 막는다(로컬 가드와 동일). */
+  /** 사람 입력의 문 — 에이전트가 지금 그 스페이스를 사용 중이고 그 탭이 에이전트의 활성 작업 탭일 때만 막는다(로컬 가드와 동일). */
   private assertHumanMayOperate(op: ObjectiveBrowser, tab: Tab): void {
     const space = op.spaces.get(tab.spaceId);
-    if (!this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) && space?.agentSession != null && [...op.currentTabs.values()].includes(tab.id)) {
+    if (!this.isControlBlocked(op, tab.spaceId, { tabId: tab.id }) && space?.agentSession != null && this.spaceAgentTargetTabIds(op, space).has(tab.id)) {
       throw new BrowserPolicyError("browser_agent_in_control", AGENT_IN_CONTROL_MESSAGE, { spaceId: tab.spaceId, tabId: tab.id });
     }
   }
@@ -2815,7 +2963,32 @@ export class BrowserService {
       if (left > 0) op.pendingSpaces.set(spaceId, left); else op.pendingSpaces.delete(spaceId);
     }
     await this.prepareTab(client, tab, op, actor);
-    if (caller) { op.currentTabs.set(caller.participantId, tab.id); this.bindParticipant(op, caller); }
+    if (caller) {
+      op.currentTabs.set(caller.participantId, tab.id);
+      this.bindParticipant(op, caller);
+      const callerSpace = op.spaces.get(caller.spaceId);
+      const activity = callerSpace?.agentSession?.participants.get(caller.participantId);
+      if (activity) {
+        activity.target = tab.id;
+      }
+      if (callerSpace) {
+        const live = callerSpace.activeActions.get(caller.participantId);
+        if (live) {
+          callerSpace.activeActions.set(caller.participantId, { ...live, tabId: tab.id });
+        } else if (activity?.action) {
+          callerSpace.activeActions.set(caller.participantId, {
+            token: activity.token,
+            participantId: caller.participantId,
+            tabId: tab.id,
+            actor: this.resolveActorLabel(caller.participantId) || this.deps.spaceLabel?.(objectiveId, caller.spaceId) || "",
+            tool: activity.action,
+            summary: activity.action,
+            startedAt: Date.now(),
+          });
+        }
+        this.syncSpaceTabBadges(op, callerSpace);
+      }
+    }
     // 에이전트의 탭은 사람 화면을 빼앗지 않는다. 사람이 그 스페이스의 빈 화면을 보고 있었다면 셸이 이 탭을 띄워 달라고 요청한다.
     if (actor === "user" || options.show) await this.selectTab(objectiveId, tab.id);
     else this.emitState(op);
@@ -3033,10 +3206,24 @@ export class BrowserService {
       else op.currentTabs.delete(participant);
     }
     const space = op.spaces.get(tab.spaceId);
-    if (space?.pointer?.tabId === tab.id) space.pointer = null;
-    if (space?.control === "user" && space.controlScope === "tab" && space.controlTabId === tab.id) {
-      if (space.handoffResult) space.handoffResult.outcome = "unknown";
-      this.releaseControl(space, false);
+    if (space) {
+      for (const [participantId, entry] of [...space.activeActions]) {
+        if (entry.tabId === tab.id) space.activeActions.delete(participantId);
+      }
+      if (space.agentSession) {
+        for (const [participantId, activity] of space.agentSession.participants) {
+          if (activity?.target === tab.id) {
+            activity.target = op.currentTabs.get(participantId) ?? null;
+          }
+        }
+      }
+      space.pointersByTab.delete(tab.id);
+      if (space.pointer?.tabId === tab.id) space.pointer = null;
+      this.syncSpaceTabBadges(op, space);
+      if (space.control === "user" && space.controlScope === "tab" && space.controlTabId === tab.id) {
+        if (space.handoffResult) space.handoffResult.outcome = "unknown";
+        this.releaseControl(space, false);
+      }
     }
     this.remotePointers.delete(tab.id);
     if (this.pendingFileChooser?.tabId === tab.id) this.pendingFileChooser = null;

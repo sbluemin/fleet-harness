@@ -847,6 +847,37 @@ describe("E-chrome-split (view-pool) React chrome & screen popup integration", (
     expect(agentGuard?.rect).toEqual(geometry.page);
     expect(fixtures.slotDocs.guard.querySelector(".fc-guard.is-agent")).not.toBeNull();
 
+    // Agent control on another tab (`targetScope: "other-tab"`) -> tight pill rect (leaves tab-2 page clickable, no FX stage).
+    act(() => {
+      root.render(
+        <BrowserChrome
+          state={{
+            ...baseState,
+            control: {
+              holder: "agent",
+              spaceId: "default",
+              reason: null,
+              targetScope: "other-tab",
+              targetTabId: "tab-2",
+              activeActor: "Worker A",
+              activeActors: ["Worker A"],
+              pointer: null,
+            },
+          }}
+          actions={actions}
+          popups={popupsHandle.slot}
+          chromePool={popupsHandle.chromePool}
+          onPageAreaElement={() => undefined}
+        />,
+      );
+    });
+    const otherTabGuard = findSlot(popupsHandle.chromePool!.getActiveSlots(), "guard");
+    expect(otherTabGuard?.zIndex).toBe(50);
+    expect(otherTabGuard?.rect).not.toBeNull();
+    expect(rectContainedIn(otherTabGuard!.rect!, geometry.page)).toBe(true);
+    expect(otherTabGuard!.rect!.height).toBeLessThan(150);
+    expect(fixtures.slotDocs.guard.querySelector(".fc-guard-stage")).toBeNull();
+
     // User control -> tight pill rect strictly smaller than pageRect so user clicks reach page.
     act(() => {
       root.render(

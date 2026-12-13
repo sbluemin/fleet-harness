@@ -332,6 +332,26 @@ describe("remote desktop browser control", () => {
     expect(service.setControl(BROWSER_GLOBAL_ID, "default", "return")).toBe("agent");
     await expect(service.dispatchRemoteInput(BROWSER_GLOBAL_ID, batch)).rejects.toMatchObject({ code: "browser_agent_in_control" });
     expect(delivered).toEqual([tabId]);
+
+    // When another participant owns an idle tab while agent-1 is active on tabId, remote human input is allowed on the idle tab.
+    const callerB = { participantId: "agent-2", spaceId: "default", ownerId: "agent-2" };
+    const autoRelay2 = setInterval(() => {
+      const snap = engine.snapshot();
+      for (const candidate of snap.views) engine.relay("manager", { attached: [candidate.id], sizes: [{ viewId: candidate.id, width: 800, height: 600, scale: 1 }] });
+      for (const cmd of snap.commands) engine.relay("manager", { results: [{ id: cmd.id, result: cmd.method === "Page.getNavigationHistory" ? { currentIndex: 0, entries: [{ url: "about:blank" }] } : {} }] });
+    }, 5);
+    let idleTabId = "";
+    try {
+      idleTabId = (await service.agentCall(BROWSER_GLOBAL_ID, undefined, () => service.createTab(BROWSER_GLOBAL_ID, "about:blank", "agent", { caller: callerB }), callerB)).id;
+    } finally { clearInterval(autoRelay2); }
+    const tokA = service.beginActiveAction(BROWSER_GLOBAL_ID, caller, "wait_for", tabId, "wait");
+    try {
+      await expect(service.dispatchRemoteInput(BROWSER_GLOBAL_ID, batch)).rejects.toMatchObject({ code: "browser_agent_in_control" });
+      await service.dispatchRemoteInput(BROWSER_GLOBAL_ID, { tabId: idleTabId, events: [{ kind: "focus" as const, focused: true }] });
+      expect(delivered).toEqual([tabId, idleTabId]);
+    } finally {
+      service.endActiveAction(BROWSER_GLOBAL_ID, caller, tokA);
+    }
   });
 
   it("keeps remote uploaded files staged until navigation, re-pick, control return, or tab close", async () => {
