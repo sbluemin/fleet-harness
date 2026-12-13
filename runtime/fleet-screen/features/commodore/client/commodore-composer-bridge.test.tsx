@@ -190,7 +190,7 @@ describe("CommodoreComposer draftKey isolation", () => {
     expect(menus).toHaveLength(2);
     expect(menus[0]?.id).toBe("commodore-composer-menu-comm-dk-1");
     expect(menus[1]?.id).toBe("commodore-composer-menu-card:obj-1");
-    // trailingActions를 넘기지 않은 컴포저(컴패니언·모바일·인박스·TF·카드 모달)에는 비우기/폭 단추가 붙지 않는다.
+    // trailingActions를 넘기지 않은 컴포저(컴패니언·모바일·인박스·카드 모달)에는 비우기/폭 단추가 붙지 않는다.
     expect(host.querySelector(".objectives-commodore-composer-actions")).toBeNull();
   });
 
