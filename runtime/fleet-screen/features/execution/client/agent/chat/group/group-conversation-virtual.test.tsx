@@ -11,6 +11,8 @@ import { createScreenStorage } from "../../../../../../core/client/src/runtime/s
 import { ScreenRuntimeProvider, type ScreenRuntimeValue } from "../../../../../../core/client/src/runtime/screen-context.js";
 import { createServerStoreRegistry } from "../../../../../../core/client/src/runtime/server-store.js";
 import { bindActiveServerForTest, createFakeScreenSlots, createFakeServerConnection } from "../../../../../../core/client/src/runtime/fake-slots.js";
+import { getServerScrollMemory } from "../../../../../../core/client/src/runtime/scroll-memory.js";
+import { openConversationSurface } from "../../../../../workspace/client/conversation/conversation-surface-store.js";
 import type { AgentConversationEntry } from "../../../../shared/chat-renderer.js";
 import type { ConversationParticipant, ConversationSpeaker } from "../../../../shared/conversation/types.js";
 import { noteSentBubbleEcho, SentBubbleContext } from "../../../composer-primitives/sent-bubble.js";
@@ -645,6 +647,57 @@ describe("GroupConversation mount-window integration contracts", () => {
     expect(log2.querySelector(`[data-virtual-key="${readKey}"]`)).not.toBeNull();
     expect(log2.querySelectorAll("[data-virtual-row]").length).toBeLessThan(45);
     expect(Math.abs((h2.getRowViewportTop(readKey) ?? Infinity) - readOffset)).toBeLessThan(1);
+
+    // 같은 첫 번째 사령관 참여자를 공유하는 태스크포스라도 각 태스크포스별 scrollKey 를 격리해
+    // 이전 1:1/다른 TF 의 scrollTop=0 스냅숏이 새 TF 로 누수되지 않고, scrollTop=0 복원·리사이즈에서도 상단 행이 즉시 마운트된다.
+    h2.dispose();
+    renderWithRuntime(false);
+    getServerScrollMemory(serverA).save("commodore-chat:comm-1", {
+      scrollTop: 0,
+      following: false,
+      bottomDistance: 3200,
+      anchorKey: "foreign-entry",
+      anchorOffset: 0,
+    });
+    const tfParticipants: readonly ConversationParticipant[] = [
+      { speaker: COMMODORE, activity: "idle" },
+      { speaker: { kind: "commodore", name: "사령관 2", commodoreId: "comm-2" }, activity: "idle" },
+    ];
+    act(() => {
+      openConversationSurface("taskforce", { taskforceId: "tf-15" }, serverA);
+    });
+    const h3 = createGeometryHarness({ viewportHeight: 600, defaultRowHeight: 80 });
+    cleanups.push(h3.dispose);
+    act(() => {
+      root.render(
+        <ScreenRuntimeProvider value={runtime}>
+          <GroupConversation snapshot={makeSnapshot([], { rootObjectiveId: null, participants: [], loading: true })} language="en" />
+        </ScreenRuntimeProvider>,
+      );
+    });
+    const log3 = host.querySelector<HTMLElement>(".group-chat-log")!;
+    h3.attach(log3);
+    h3.fireResize();
+    act(() => {
+      root.render(
+        <ScreenRuntimeProvider value={runtime}>
+          <GroupConversation snapshot={makeSnapshot(entries, { rootObjectiveId: null, participants: tfParticipants, loading: false })} language="en" />
+        </ScreenRuntimeProvider>,
+      );
+    });
+    h3.fireResize();
+    expect(log3.scrollTop).toBeGreaterThan(0);
+    expect(log3.querySelector(`[data-entry-id="msg-${entries.length - 1}"]`)).not.toBeNull();
+
+    // 리사이즈 후 scrollTop=0 으로 이동했을 때도 빈 스페이서에 갇히지 않고 첫 행이 즉시 마운트된다.
+    act(() => {
+      log3.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -12000 }));
+      log3.scrollTop = 0;
+      log3.dispatchEvent(new Event("scroll"));
+    });
+    h3.fireResize();
+    expect(log3.scrollTop).toBe(0);
+    expect(log3.querySelector('[data-entry-id="msg-0"]')).not.toBeNull();
   });
 
   it("exposes a discoverable screen-reader full-log control without changing AX log name or Tab order, and preserves DispatchFlowBlock expanded state off-screen", () => {

@@ -193,14 +193,15 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
   const accent = useAvatarAccent(avatarKey);
   const scrollKey = React.useMemo<string | null>(() => {
     if (snapshot.rootObjectiveId) return `group-chat:${snapshot.rootObjectiveId}`;
-    const resolvedCommodoreId = givenCommodoreId ?? commodore?.commodoreId ?? null;
-    if (resolvedCommodoreId) return `commodore-chat:${resolvedCommodoreId}`;
+    if (givenCommodoreId) return `commodore-chat:${givenCommodoreId}`;
+    if (activeSurface && typeof activeSurface.params.taskforceId === "string" && activeSurface.params.taskforceId) {
+      return `surface-chat:${activeSurface.surfaceId}:${activeSurface.params.taskforceId}`;
+    }
+    if (commodore?.commodoreId) return `commodore-chat:${commodore.commodoreId}`;
     if (activeSurface) {
-      const surfaceTarget = typeof activeSurface.params.taskforceId === "string"
-        ? activeSurface.params.taskforceId
-        : typeof activeSurface.params.commodoreId === "string"
-          ? activeSurface.params.commodoreId
-          : "";
+      const surfaceTarget = typeof activeSurface.params.commodoreId === "string"
+        ? activeSurface.params.commodoreId
+        : "";
       return `surface-chat:${activeSurface.surfaceId}:${surfaceTarget}`;
     }
     return null;
@@ -654,11 +655,12 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);
     restoreElementScrollSnapshot(log, pending.snapshot);
     programmaticTop.current = log.scrollTop;
+    syncWindowForScroll(log, false);
     if (!loading && (maxScroll >= pending.snapshot.scrollTop || pending.snapshot.scrollTop === 0)) {
       pendingScrollRestoreRef.current = null;
     }
     return true;
-  }, [setFollowing]);
+  }, [setFollowing, syncWindowForScroll]);
   // 사람이 이 기록을 스크롤한 마지막 입력 시각 — 그 직후의 scroll 사건은 사람의 뜻으로 읽는다.
   const userScrollAt = React.useRef(-Infinity);
   const endPinUntilRef = React.useRef(-Infinity);
@@ -666,6 +668,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
     userScrollAt.current = performance.now();
     endPinUntilRef.current = -Infinity;
     pendingScrollRestoreRef.current = null;
+    programmaticTop.current = null;
   }, []);
   // 스크롤바를 누른 뒤 한참 있다 움직일 수도 있다 — 누르는 동안은 250ms 창과 별개로 사람의 입력이다.
   const scrollPointers = React.useRef(new Set<number>());
@@ -821,8 +824,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
         pendingScrollRestoreRef.current = null;
         setFollowing(log, true);
         if (!log.closest("[inert]") && log.clientHeight > 0) {
-          log.scrollTop = Math.max(0, log.scrollHeight - log.clientHeight);
-          programmaticTop.current = log.scrollTop;
+          const nextTop = Math.max(0, log.scrollHeight - log.clientHeight);
+          if (log.scrollTop !== nextTop) {
+            log.scrollTop = nextTop;
+            programmaticTop.current = log.scrollTop;
+          }
         }
       }
     }
@@ -892,7 +898,11 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
           lastAnchorRef.current = null;
         } else {
           const nextAnchor = readCurrentVisualAnchor(log);
-          if (nextAnchor) lastAnchorRef.current = nextAnchor;
+          if (nextAnchor) {
+            lastAnchorRef.current = nextAnchor;
+          } else if (virtualized && log.getBoundingClientRect().height > 0) {
+            syncWindowForScroll(log, false);
+          }
         }
       }
     } else if (before?.first !== undefined && before.first !== first && entries.some((entry) => entry.id === before.first)) {
@@ -903,7 +913,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
     }
     placed.current = { first, height };
-  }, [first, currentFirstItemKey, effectiveRange, findExpanded, a11yExpanded, keyToIndex, virtualized, windowRange, growth]); // eslint-disable-line react-hooks/exhaustive-deps -- entries 는 growth/first 와 함께 바뀐다.
+  }, [first, currentFirstItemKey, effectiveRange, findExpanded, a11yExpanded, keyToIndex, virtualized, windowRange, growth, syncWindowForScroll]); // eslint-disable-line react-hooks/exhaustive-deps -- entries 는 growth/first 와 함께 바뀐다.
 
   // 초기 배치·흐르는 말·늦은 마크다운·결정 카드·개별 행 동적 크기 변화를 관찰한다.
   React.useEffect(() => {
@@ -996,6 +1006,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       }
       if (pendingRevealIndexRef.current >= 0) return;
       stabilizeScrollOnResize(panelMotion);
+      if (!panelMotion) syncWindowForScroll(log, nearBottomRef.current);
     });
     observer.observe(column);
     observer.observe(log);
@@ -1005,6 +1016,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       updateViewportMetrics();
       if (pendingScrollRestoreRef.current === null && pendingRevealIndexRef.current < 0) {
         stabilizeScrollOnResize(true);
+        syncWindowForScroll(log, nearBottomRef.current);
       }
       if (virtualizedRef.current) {
         setLayoutVersion((v) => v + 1);
@@ -1033,7 +1045,7 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
       if (rowResizeObserverRef.current === rowObserver) rowResizeObserverRef.current = null;
       drawn?.disconnect();
     };
-  }, [sendOwnsScroll, setFollowing, tryApplyPendingScrollRestore]);
+  }, [sendOwnsScroll, setFollowing, syncWindowForScroll, tryApplyPendingScrollRestore]);
 
   // 드러내기 — 그 줄이 아직 없으면(쪽을 읽는 중) 줄이 올 때 다시 찾는다. 찾은 요청만 끝낸다.
   React.useEffect(() => {
@@ -1363,8 +1375,13 @@ export function GroupConversation({ snapshot, language, accessibleNames, onOpenL
             return;
           }
           const now = performance.now();
-          // 우리가 바닥으로 옮긴 scroll 사건은 읽기 의도가 아니다. 포인터 해제가 누락돼도 이 기존 방어는 유지한다.
-          if (log.scrollTop === programmaticTop.current) return;
+          // 우리가 바닥으로 옮긴 scroll 사건은 읽기 의도가 아니다. 포인터 해제가 누락돼도 이 기존 방어는 유지하되
+          // 한 번 소비하고 비추종 상태라면 현재 scrollTop 에 맞춰 가상 창을 동기화한다.
+          if (log.scrollTop === programmaticTop.current) {
+            programmaticTop.current = null;
+            if (!nearBottomRef.current) syncWindowForScroll(log, false);
+            return;
+          }
           // End 키 직후 브라우저의 구 추정 높이 스무스 스크롤이나 꼬리 실측 성장이 바닥 고정을 풀지 못하게 한다.
           if (nearBottomRef.current && now < endPinUntilRef.current) {
             const maxScroll = Math.max(0, log.scrollHeight - log.clientHeight);

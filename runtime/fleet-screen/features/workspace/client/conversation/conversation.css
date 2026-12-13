@@ -405,22 +405,10 @@
   display: inline-flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 2px;
+  width: 80px;
   height: 80px;
   overflow: visible;
   pointer-events: none;
-}
-
-.conversation-avatar-header.has-members .conversation-avatar-item.is-lead {
-  margin-right: 4px;
-}
-
-.conversation-avatar-header.is-dense .conversation-avatar-stage {
-  gap: 0;
-}
-
-.conversation-avatar-header.is-dense .conversation-avatar-item.is-member + .conversation-avatar-item.is-member {
-  margin-left: -8px;
 }
 
 .conversation-avatar-item {
@@ -442,34 +430,50 @@
   transition: transform var(--duration-fast) var(--ease-spring), box-shadow var(--duration-fast) var(--ease-glide);
 }
 
-.conversation-avatar-item.is-lead {
+.conversation-avatar-item.is-lead,
+.conversation-avatar-item.is-stage {
   width: 80px;
   height: 80px;
+}
+
+.conversation-avatar-item.is-stage {
+  border-radius: 0;
 }
 
 .conversation-avatar-item.is-lead:hover {
   z-index: 10;
 }
 
-.conversation-avatar-item.is-member {
-  width: 44px;
-  height: 44px;
-  margin-bottom: 5px;
-  cursor: pointer;
+/* 좌측 사이드바 ClusterRowAvatar를 80×80 상단 부유 무대에 비례 확대(2.6667×)해 재사용한다.
+   미니 하단을 y=70px(bottom: 10px) 턱선에 맞추고 불투명 컷아웃 원판을 걷어 아래 30px 알칩 제목 가림을 0px로 유지한다. */
+.side-bar-cluster-avatars.is-header {
+  overflow: visible;
 }
 
-.conversation-avatar-item.is-member.is-active {
-  box-shadow: 0 0 0 2px var(--conversation-surface), 0 0 0 3.5px var(--brass);
+.side-bar-cluster-avatars.is-header > .mongle-avatar {
+  z-index: 1;
 }
 
-.conversation-avatar-item.is-member:is(:hover, :focus-visible) {
-  z-index: 10;
-  transform: translateY(-2px) scale(1.06);
+.side-bar-cluster-avatars.is-header .side-bar-cluster-avatars-minis {
+  right: -8px;
+  bottom: 10px;
+  align-items: center;
+  z-index: 2;
 }
 
-.conversation-avatar-item.is-member:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-face);
+.side-bar-cluster-avatars.is-header .side-bar-cluster-avatars-mini {
+  width: 37px;
+  height: 37px;
+  margin-left: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 22%));
+}
+
+.side-bar-cluster-avatars.is-header .side-bar-cluster-avatars-mini + .side-bar-cluster-avatars-mini {
+  margin-left: -11px;
 }
 
 .conversation-avatar-figure {
@@ -507,10 +511,6 @@
   transition: opacity var(--duration-fast) var(--ease-glide), transform var(--duration-fast) var(--ease-glide);
 }
 
-.conversation-avatar-item.is-member > .conversation-avatar-tip {
-  top: calc(100% + 26px);
-}
-
 .conversation-avatar-item:is(:hover, :focus-visible) > .conversation-avatar-tip {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
@@ -521,7 +521,7 @@
   z-index: 1;
   height: 30px;
   margin-top: -14px;
-  padding: 0 14px;
+  padding: 0 5px 0 14px;
   pointer-events: auto;
 }
 
@@ -531,24 +531,253 @@
 
 .conversation-pill.conversation-avatar-pill .conversation-pill-details {
   min-height: 28px;
+  gap: 5px;
+}
+
+.conversation-pill.conversation-avatar-pill .conversation-pill-controls {
+  gap: 2px;
+}
+
+.conversation-pill.conversation-avatar-pill .conversation-pill-controls::before {
+  height: 13px;
+  margin: 0 4px 0 6px;
+}
+
+.conversation-avatar-roster-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-glide), color var(--duration-fast) var(--ease-glide);
+}
+
+.conversation-avatar-roster-chip:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.conversation-avatar-roster-chip:focus-visible {
+  box-shadow: var(--focus-face);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.conversation-avatar-roster-chip[aria-expanded="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+.conversation-avatar-roster-count {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.conversation-avatar-roster-chev {
+  flex: none;
+  color: var(--text-secondary);
+  transition: transform var(--duration-fast) var(--ease-glide);
+}
+
+.conversation-avatar-roster-chip[aria-expanded="true"] .conversation-avatar-roster-chev,
+button.conversation-pill-details[aria-expanded="true"] .conversation-avatar-roster-chev {
+  transform: rotate(180deg);
+}
+
+.conversation-avatar-profile-btn[aria-expanded="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+
+/* 명단 팝오버 — 뷰포트 내 max-height 제한 + 내부 스크롤로 15명 이상도 이탈 없이 탐색한다. */
+.conversation-roster-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: min(350px, calc(100 * var(--console-vw) - 24px));
+  border-radius: var(--popover-radius);
+  background: var(--popover-face);
+  box-shadow: var(--popover-surface-shadow);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+html[data-window-drag="true"] .conversation-roster-popover {
+  -webkit-app-region: no-drag;
+}
+
+.conversation-roster-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 10px 10px 9px 13px;
+  border-bottom: 1px solid var(--popover-divider);
+}
+
+.conversation-roster-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.conversation-roster-title {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.conversation-roster-sub {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.conversation-roster-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  cursor: pointer;
+  transition: background var(--duration-fast), color var(--duration-fast);
+}
+
+.conversation-roster-close:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+
+.conversation-roster-close:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.conversation-roster-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: var(--popover-pad);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.conversation-roster-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  transition: background var(--duration-fast) var(--ease-glide);
+}
+
+.conversation-roster-row.is-interactive {
+  cursor: pointer;
+}
+
+.conversation-roster-row.is-interactive:hover {
+  background: var(--wash-hover);
+}
+
+.conversation-roster-row.is-interactive:focus-visible {
+  box-shadow: var(--focus-face);
+  outline: none;
+}
+
+.conversation-roster-row.is-selected {
+  background: var(--wash-selected);
+}
+
+.conversation-roster-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+
+.conversation-roster-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.conversation-roster-name {
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-roster-role {
+  font-size: var(--t-xs);
+  color: var(--text-secondary);
+}
+
+.conversation-roster-active-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--aurora);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .conversation-avatar-item,
-  .conversation-avatar-tip {
+  .conversation-avatar-tip,
+  .conversation-avatar-roster-chip,
+  .conversation-avatar-roster-chev,
+  .conversation-roster-row {
     transition: none;
-  }
-  .conversation-avatar-item.is-member:is(:hover, :focus-visible) {
-    transform: none;
   }
 }
 
 @media (forced-colors: active) {
-  .conversation-avatar-item.is-member:focus-visible {
+  .conversation-avatar-roster-chip:focus-visible,
+  .conversation-roster-row.is-interactive:focus-visible,
+  .conversation-roster-close:focus-visible {
     outline: 2px solid Highlight;
     box-shadow: none;
   }
-  .conversation-avatar-tip {
+  .conversation-avatar-tip,
+  .conversation-roster-popover {
     border: 1px solid CanvasText;
   }
 }
@@ -1187,7 +1416,7 @@ button.conversation-pill-details {
   font-weight: var(--weight-medium);
   line-height: 1.4;
 }
-.console-shell.is-objective-records-view .side-bar-cluster-avatars-mini {
+.console-shell.is-objective-records-view .side-bar-cluster-avatars:not(.is-header) .side-bar-cluster-avatars-mini {
   background: var(--conversation-side);
 }
 

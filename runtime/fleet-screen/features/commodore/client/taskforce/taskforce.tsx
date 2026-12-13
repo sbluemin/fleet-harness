@@ -183,9 +183,15 @@ const memberName = (id: string, language: string) => {
   return row ? commodoreSectionLabel(row, language === "ko" ? "사령관" : "Commodore") : language === "ko" ? "사령관" : "Commodore";
 };
 
-export function TaskforceStack({ members }: { readonly members: readonly string[]; readonly judging?: readonly string[] }) {
+export function TaskforceStack({ members, size = 32 }: { readonly members: readonly string[]; readonly judging?: readonly string[]; readonly size?: number }) {
   const shown = members.slice(0, 4);
-  return <span className="taskforce-stack" data-count={shown.length} aria-hidden="true">{shown.map((id) => <CommodoreAvatar key={id} commodoreId={id} state="idle" size={18} label="" decorative hideBadge />)}</span>;
+  const avatarSize = size === 32 ? 18 : shown.length <= 1 ? size : Math.round(size * 0.6);
+  const style = size !== 32 ? { flexBasis: size, width: size, height: size } : undefined;
+  return (
+    <span className="taskforce-stack" data-count={shown.length} style={style} aria-hidden="true">
+      {shown.map((id) => <CommodoreAvatar key={id} commodoreId={id} state="idle" size={avatarSize} label="" decorative hideBadge />)}
+    </span>
+  );
 }
 
 /**
@@ -681,13 +687,44 @@ function TaskforceSurfaceBody({ id, language }: { readonly id: string; readonly 
   return <TaskforceBody key={id} id={id} language={language} chatWidth={chatWidth} />;
 }
 
-function CurrentStack() { const surface = useConversationSurface(); const id = typeof surface?.params.taskforceId === "string" ? surface.params.taskforceId : ""; const snapshot = useTaskforce(id); return <TaskforceStack members={snapshot.state?.members ?? []} judging={snapshot.judging} />; }
+function CurrentStack({ size = 32 }: { readonly size?: number }) {
+  const surface = useConversationSurface();
+  const id = typeof surface?.params.taskforceId === "string" ? surface.params.taskforceId : "";
+  const snapshot = useTaskforce(id);
+  return <TaskforceStack members={snapshot.state?.members ?? []} judging={snapshot.judging} size={size} />;
+}
 const idOf = (params: Readonly<Record<string, unknown>>) => typeof params.taskforceId === "string" ? params.taskforceId : "";
 export const taskforceConversationSurface: ConversationSurfaceDescriptor = {
   id: SURFACE,
   title: (ctx) => readTaskforce(idOf(ctx.params)).state?.name ?? readTaskforces().find((row) => row.id === idOf(ctx.params))?.name ?? taskforceT(ctx.language)("taskforce.title"),
   subtitle: (ctx) => readTaskforce(idOf(ctx.params)).state?.topic ?? null,
   mark: () => <CurrentStack />,
+  avatarHeader: (ctx) => {
+    const taskforceId = idOf(ctx.params);
+    if (!taskforceId) return null;
+    const snapshot = readTaskforce(taskforceId);
+    const summary = readTaskforces().find((row) => row.id === taskforceId);
+    const memberIds = snapshot.state?.members ?? summary?.members ?? [];
+    const judging = snapshot.judging;
+    const members = memberIds.map((commodoreId) => ({
+      id: commodoreId,
+      name: memberName(commodoreId, ctx.language),
+      avatarKey: commodoreAvatarKey(commodoreId),
+      role: "commodore" as const,
+      state: (judging.includes(commodoreId) ? "running" : "idle") as "running" | "idle",
+      onPress: () => { openCommodoreConversation(commodoreId); },
+    }));
+    return {
+      stage: <CurrentStack size={80} />,
+      members,
+      ...(members.length > 0 ? {
+        roster: {
+          count: members.length,
+          triggerMode: "pill" as const,
+        },
+      } : {}),
+    };
+  },
   subscribe: (listener) => { const off = subscribeTaskforces(listener); const offList = subscribeCommodoreList(listener); return () => { off(); offList(); }; },
   rename: (ctx) => (name) => { void mutateTaskforce("update", { taskforceId: idOf(ctx.params), name: name.slice(0, MAX_TASKFORCE_NAME) }).catch(() => {}); },
   actions: (ctx) => (idOf(ctx.params) ? <CommodoreChatWidthButton t={getCommodoreT(ctx.language)} /> : null),

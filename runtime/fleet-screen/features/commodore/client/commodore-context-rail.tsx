@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 
-import { useConsoleLocale } from "../../../core/client/src/i18n/index.js";
+import { useConsoleLocale, useT } from "../../../core/client/src/i18n/index.js";
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { useAvatarAccent } from "../../workspace/client/avatar-accent.js";
 import { openCommandBoard } from "../../workspace/client/command-board/command-board-store.js";
@@ -10,13 +10,13 @@ import { openCommanderConversation } from "../../workspace/client/commander-tab/
 import { registerContextRailProvider, type ContextRailProvider } from "../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailExtraItem } from "../../workspace/shared/context-rail.js";
 import { commodoreAvatarKey, type MongleState } from "@fleet-console/protocol/features/workspace/shared/avatars";
-import { commodoreContextSession, measureOf } from "./commodore-context.js";
+import { commodoreContextSession } from "./commodore-context.js";
 import { isRunningObjective, useObjectiveTheater } from "./board.js";
 import { CommodoreAvatar } from "./commodore-avatar.js";
 import { commodoreConsultationCutoff } from "./commodore-chat.js";
 import { CommodoreComposerSettings } from "./commodore-composer-settings.js";
 import { reportCommodoreSettingsOutcome } from "./commodore-settings-outcome.js";
-import { COMMODORE_SURFACE_ID } from "./commodore-conversation.js";
+import { COMMODORE_SURFACE_ID, openCommodoreConversation } from "./commodore-conversation.js";
 import { CommodoreMapToggle } from "./commodore-map/map-toggle.js";
 import { nextRoutineWord } from "./commodore-header.js";
 import { CommodoreRoutines } from "./commodore-routines.js";
@@ -256,11 +256,15 @@ const CommodoreContextRail: ContextRailProvider = ({ scope, children }) => {
  * 참여자 수가 달라지므로 훅을 사령관마다 부를 수 없다 — 사령관 상태의 변화를 한 번호로 구독해 한꺼번에 읽는다.
  */
 const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
+  const chromeT = useT();
   const language = useConsoleLocale() === "ko" ? "ko" : "en";
   const desktop = useViewMode().effective !== "mobile";
   const taskforceId = scope.kind === "surface" && scope.surfaceId === TASKFORCE_SURFACE_ID && typeof scope.params.taskforceId === "string" ? scope.params.taskforceId : null;
   const { state } = useTaskforce(taskforceId ?? "");
   const members = state?.members;
+  const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
+    ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
+    : undefined;
   // 참여 사령관의 상태가 아직 읽히지 않았으면 읽는다 — 이 대화를 연 사람이 그 사령관들을 따로 연 적이 없을 수 있다.
   useEffect(() => { for (const id of members ?? []) void loadCommodore(id); }, [members]);
   const revision = useSyncExternalStore(subscribeCommodoreRevision, getCommodoreRevision, getCommodoreRevision);
@@ -268,21 +272,24 @@ const TaskforceContextRail: ContextRailProvider = ({ scope, children }) => {
     const t = getT(language);
     return (members ?? []).map((id) => {
       const view = readCommodore(id).view;
+      const base = commodoreContextSession(id, commodoreName(id, t), view?.run?.context, t);
       return {
-        id,
-        name: commodoreName(id, t),
-        role: "commodore" as const,
-        measure: measureOf(view?.run?.context),
+        ...base,
         focus: false,
         avatar: <CommodoreAvatar commodoreId={id} state={railMongleState(view)} size={26} label="" decorative />,
+        actions: [{
+          id: "open-commodore",
+          label: chromeT("conversation.rail.openCommodore"),
+          onPress: () => {
+            if (onOpenCommodore) onOpenCommodore(id);
+            else openCommodoreConversation(id);
+          },
+        }],
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- revision 이 사령관 상태의 변화를 알린다.
-  }, [members, revision, language]);
+  }, [members, revision, language, onOpenCommodore, chromeT]);
   if (taskforceId === null || !state) return null;
-  const onOpenCommodore = scope.kind === "surface" && typeof scope.params.onOpenCommodore === "function"
-    ? (scope.params.onOpenCommodore as (commodoreId: string) => void)
-    : undefined;
   // TaskForce에는 설정 묶음이 없고 공급자별 쿼터 링만 브라우저 칩 아래에 선다(데스크톱).
   return <>{children(sessions, taskforceRailCards(taskforceId, state.name, language, { onOpenCommodore }), { quota: desktop })}</>;
 };

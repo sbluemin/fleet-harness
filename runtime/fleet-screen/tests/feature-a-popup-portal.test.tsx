@@ -325,31 +325,41 @@ describe("feature-a PopupPortal migrations (GraphPopup, ConversationProfilePopov
     expect(host.popupHost.querySelector(".avatar-editor-popover")).toBeNull();
     expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
 
-    // 5) ConversationAvatarHeader: lead avatar and name pill are non-interactive (no button/tab stop, no profile popover),
-    // while member avatar button preserves tooltip and click action
+    // 5) ConversationAvatarHeader: lead avatar and name pill are non-interactive (no profile popover),
+    // while the roster chip opens the scrollable PopupPortal roster popover and invokes member click actions
     act(() => {
       openConversationSurface("test-avatar-header-surface", {}, store);
     });
     const leadAvatar = host.mountNode.querySelector<HTMLElement>(".conversation-avatar-item.is-lead");
     const avatarPillDetails = host.mountNode.querySelector<HTMLElement>(".conversation-avatar-pill .conversation-pill-details");
-    const memberAvatarBtn = host.mountNode.querySelector<HTMLButtonElement>(".conversation-avatar-item.is-member");
+    const rosterTrigger = host.mountNode.querySelector<HTMLButtonElement>(".conversation-avatar-roster-chip");
     expect(leadAvatar).not.toBeNull();
     expect(leadAvatar!.tagName).not.toBe("BUTTON");
     expect(leadAvatar!.getAttribute("tabindex")).toBeNull();
     expect(leadAvatar!.querySelector(".conversation-avatar-tip")?.textContent).toBe("Commander");
+    expect(leadAvatar!.querySelector(".side-bar-cluster-avatars.is-header")).not.toBeNull();
     expect(avatarPillDetails).not.toBeNull();
     expect(avatarPillDetails!.tagName).toBe("SPAN");
     expect(avatarPillDetails!.getAttribute("tabindex")).toBeNull();
     expect(avatarPillDetails!.getAttribute("aria-label")).toBeNull();
-    expect(memberAvatarBtn).not.toBeNull();
-    expect(memberAvatarBtn!.tagName).toBe("BUTTON");
-    expect(memberAvatarBtn!.querySelector(".conversation-avatar-tip")?.textContent).toBe("Scout");
+    expect(rosterTrigger).not.toBeNull();
     act(() => { leadAvatar!.click(); });
     expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
     act(() => { avatarPillDetails!.click(); });
     expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
-    act(() => { memberAvatarBtn!.click(); });
-    expect(host.popupHost.querySelector(".conversation-profile-popover")).toBeNull();
+    // Open roster popover in PopupPortal -> Escape closes and restores focus
+    act(() => { rosterTrigger!.click(); });
+    expect(host.popupHost.querySelector(".conversation-roster-popover")).not.toBeNull();
+    pressEscape();
+    expect(host.popupHost.querySelector(".conversation-roster-popover")).toBeNull();
+    expect(document.activeElement).toBe(rosterTrigger);
+    // Re-open roster popover and click member entry -> invokes onMemberPress and closes popover
+    act(() => { rosterTrigger!.click(); });
+    const memberRow = host.popupHost.querySelector<HTMLButtonElement>(".conversation-roster-row.is-interactive");
+    expect(memberRow).not.toBeNull();
+    expect(memberRow!.textContent).toContain("Scout");
+    act(() => { memberRow!.click(); });
+    expect(host.popupHost.querySelector(".conversation-roster-popover")).toBeNull();
     expect(onMemberPress).toHaveBeenCalledTimes(1);
   });
 });
