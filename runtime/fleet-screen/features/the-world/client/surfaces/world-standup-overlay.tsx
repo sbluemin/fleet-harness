@@ -9,6 +9,8 @@ import type { StandupCommodoreEntry, StandupFilterMode } from "../standup/standu
 import { useStandupSession } from "../standup/use-standup-session.js";
 import { useApprovalClock, WorldApprovalItem } from "./world-approval-card.js";
 import { WorldIcon } from "./world-icons.js";
+import { getMusterNoteT } from "./world-muster-note-i18n.js";
+import { WorldMusterNote } from "./world-muster-note.js";
 
 export interface WorldStandupOverlayProps {
   readonly open: boolean;
@@ -32,7 +34,13 @@ export interface WorldStandupOverlayProps {
     | "answerApproval"
     | "renderApprovalDiff"
     | "renderApprovalLifeRing"
-  >;
+  > &
+    Partial<
+      Pick<
+        TheWorldClientDeps,
+        "readCommodores" | "subscribeCommodores" | "sendMessageToCommodore"
+      >
+    >;
   readonly locale: ConsoleLocale | undefined;
   readonly onChangeFilter: (mode: StandupFilterMode) => void;
   readonly onSelectCommodore: (commodoreId: string) => void;
@@ -79,6 +87,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   onClose,
 }: WorldStandupOverlayProps) {
   const t = getWorldT(locale);
+  const tNote = getMusterNoteT(locale);
   const effectiveUnassignedApprovals = unassignedApprovals ?? [];
   const session = useStandupSession(
     sessionOpen,
@@ -86,6 +95,8 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     focusedCommodoreId,
     effectiveUnassignedApprovals,
   );
+  const [musterNoteOpen, setMusterNoteOpen] = useState(false);
+  const [musterNoteSending, setMusterNoteSending] = useState(false);
   const rosterRef = useRef<HTMLDivElement | null>(null);
   const pillRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -140,7 +151,14 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
   }, []);
 
   useEffect(() => {
-    if (!open || entries.length <= 1) return;
+    if (!open) {
+      setMusterNoteOpen(false);
+      setMusterNoteSending(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || musterNoteOpen || entries.length <= 1) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const target = event.target;
@@ -160,7 +178,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [entries.length, onStepCommodore, open]);
+  }, [entries.length, musterNoteOpen, onStepCommodore, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -555,6 +573,10 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     ? new Map(deps.commodore.read(focused.commodoreId).asks.map((ask) => [ask.id, ask]))
     : null;
   const handleHeaderEndClick = () => {
+    if (musterNoteSending) return;
+    if (musterNoteOpen) {
+      setMusterNoteOpen(false);
+    }
     if (totalCount > 0 && !inSummaryView) {
       setShowingSummary(true);
       return;
@@ -674,6 +696,10 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
     }
   }
 
+  const canOpenMusterNote =
+    typeof deps.sendMessageToCommodore === "function"
+    && (totalCommodoreCount > 0 || totalCount > 0);
+
   return (
     <section
       className={`the-world-standup-dock${isTrulyAllClear ? " is-all-clear" : ""}${focusedCelebrated ? " is-celebrated" : ""}`}
@@ -689,7 +715,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         <div className="the-world-standup-title-group">
           <WorldIcon name="bell" size={14} tone="amber" />
           <h3 className="the-world-standup-title">{t("theWorld.standup.title")}</h3>
-          {showFilterToggle ? (
+          {showFilterToggle && !musterNoteOpen ? (
             <div
               className="the-world-standup-filter-group"
               role="group"
@@ -718,7 +744,21 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
         </div>
 
         <div className="the-world-standup-head-actions">
-          {totalCount > 1 ? (
+          {canOpenMusterNote ? (
+            <button
+              type="button"
+              className={`the-world-standup-note-trigger${musterNoteOpen ? " is-active" : ""}`}
+              data-testid="world-muster-note-open"
+              aria-pressed={musterNoteOpen}
+              aria-label={musterNoteOpen ? tNote("backToStandupAria") : tNote("entryAria")}
+              disabled={musterNoteSending}
+              onClick={() => setMusterNoteOpen((prev) => !prev)}
+            >
+              <WorldIcon name="note" size={12} tone="amber" />
+              <span>{musterNoteOpen ? tNote("backToStandupBtn") : tNote("entryBtn")}</span>
+            </button>
+          ) : null}
+          {totalCount > 1 && !musterNoteOpen ? (
             <div className="the-world-standup-step-group" role="group" aria-label={t("theWorld.standup.stepGroupAria")}>
               <button
                 type="button"
@@ -750,6 +790,7 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
             type="button"
             className="the-world-standup-close-btn"
             aria-label={t("theWorld.standup.endAria")}
+            disabled={musterNoteSending}
             onClick={handleHeaderEndClick}
           >
             <span>{t("theWorld.standup.endLabel")}</span>
@@ -757,6 +798,22 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
           </button>
         </div>
       </header>
+
+      {musterNoteOpen && deps.sendMessageToCommodore ? (
+        <WorldMusterNote
+          standupEntries={allEntries}
+          deps={{
+            sendMessageToCommodore: deps.sendMessageToCommodore,
+            readCommodores: deps.readCommodores,
+            subscribeCommodores: deps.subscribeCommodores,
+          }}
+          locale={locale}
+          onOpenChat={onOpenChat}
+          onSendingChange={setMusterNoteSending}
+          onClose={() => setMusterNoteOpen(false)}
+        />
+      ) : (
+        <>
 
       {totalCount > 0 ? (
         <div
@@ -1234,6 +1291,8 @@ export const WorldStandupOverlay = memo(function WorldStandupOverlay({
           </footer>
         </>
       ) : null}
+        </>
+      )}
     </section>
   );
 });
