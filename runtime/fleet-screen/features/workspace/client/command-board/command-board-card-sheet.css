@@ -985,9 +985,8 @@
   display: flex;
   flex-direction: column;
   margin: 0 -8px;
-  border: 1px solid transparent;
   border-radius: var(--radius-xs);
-  transition: background var(--duration-fast), border-color var(--duration-fast), border-radius var(--duration-fast);
+  transition: background var(--duration-fast);
 }
 
 .command-board-sheet-file-row:not(.is-expanded):hover {
@@ -998,23 +997,18 @@
   background: var(--wash-selected);
 }
 
-.command-board-sheet-file-row.is-expanded {
-  background: var(--canvas-abyss);
-  border-color: var(--hairline-strong);
-  border-radius: var(--radius-md);
-}
-
 .command-board-sheet-file-head {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
   min-width: 0;
+  border-radius: var(--radius-xs);
+  transition: background var(--duration-fast);
 }
 
 .command-board-sheet-file-row.is-expanded .command-board-sheet-file-head {
-  border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
-  transition: background var(--duration-fast);
+  background: var(--wash-selected);
 }
 
 .command-board-sheet-file-row.is-expanded .command-board-sheet-file-head:hover {
@@ -1165,8 +1159,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 10px;
-  border-top: 1px solid var(--hairline);
+  padding: 8px 8px 14px;
 }
 
 .command-board-sheet-file-drawer-foot {
@@ -1195,8 +1188,7 @@
   min-height: 120px;
   max-height: clamp(180px, 32vh, 280px);
   overflow: hidden;
-  border: 1px solid var(--hairline);
-  background: var(--surface-panel);
+  background: var(--canvas-abyss);
 }
 
 .command-board-sheet-preview-stage.is-image.is-fixed-ratio {
@@ -1206,9 +1198,7 @@
 .command-board-sheet-preview-stage.is-text {
   max-height: clamp(180px, 32vh, 300px);
   overflow: auto;
-  padding: 8px 10px;
-  border: 1px solid var(--hairline);
-  background: var(--surface-panel);
+  padding: 4px 2px;
 }
 
 .command-board-sheet-preview-stage.is-empty {
@@ -1241,7 +1231,7 @@
   }
 
   .command-board-sheet-file-drawer-body {
-    padding: 8px;
+    padding: 6px 6px 12px;
   }
 
   .command-board-sheet-preview-stage.is-image {
