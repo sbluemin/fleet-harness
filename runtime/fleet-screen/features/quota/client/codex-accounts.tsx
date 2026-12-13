@@ -17,7 +17,8 @@ export function accountLabels(row: Row, t: T, rows: readonly Row[]) {
   // 이메일·업무 공간 이름은 같을 수도 있다. 두 화면에서 같은 구분값을 쓴다.
   const ambiguous = rows.some((other) => other.id !== row.id && other.email?.toLowerCase() === row.email?.toLowerCase() && (!row.workspace || !other.workspace || other.workspace === row.workspace));
   const identity = [label, row.workspace, row.email && ambiguous ? row.shortTag : null].filter(Boolean);
-  return { name: identity.join(" · "), label, detail: [...identity.slice(1), row.quota.plan].filter(Boolean).join(" · ") };
+  const meta = identity.slice(1).join(" · ");
+  return { name: identity.join(" · "), label, meta, detail: [...identity.slice(1), row.quota.plan].filter(Boolean).join(" · ") };
 }
 
 export function CurrentAccount({ accounts, t }: { accounts: CodexAccountsDto; t: T }) {

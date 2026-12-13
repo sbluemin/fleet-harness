@@ -249,6 +249,135 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Codex 계정별 조회 목록 — 기존 묶음 카드 안에서 계정 구획·식별·요금제·사용 중·한도·크레딧을 비교한다. */
+.quota-m-account-banner {
+  min-height: 0;
+  padding: 12px 16px;
+}
+
+.quota-m-account {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 15px 16px;
+}
+
+.quota-m-account + .quota-m-account,
+.quota-m-row + .quota-m-account,
+.quota-m-account-banner + .quota-m-account {
+  border-top: 1px solid var(--m-hairline-strong, var(--hairline-strong));
+}
+
+.quota-m-account[data-selected="true"] {
+  background: var(--m-selected, var(--wash-selected));
+}
+
+.quota-m-account-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quota-m-account-id {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quota-m-account-name {
+  color: var(--m-text, var(--text-primary));
+  font-size: var(--m-fs-list, var(--t-lg));
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.quota-m-account-meta {
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-regular);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.quota-m-account-badges {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 55%;
+}
+
+.quota-m-account-badges .quota-m-plan {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quota-m-using {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--m-idle, var(--aurora)) 40%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--m-idle-glow, transparent);
+  color: var(--m-idle, var(--aurora));
+  font-size: var(--m-fs-micro, var(--t-2xs));
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.quota-m-account-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.quota-m-account-window {
+  display: flex;
+  min-width: 0;
+  color: var(--m-text, var(--text-primary));
+  font-size: var(--m-fs-secondary, var(--t-md));
+  font-weight: var(--weight-medium);
+}
+
+.quota-m-account-window + .quota-m-account-window {
+  padding-top: 10px;
+  border-top: 1px solid var(--m-hairline, var(--hairline));
+}
+
+.quota-m-account-credit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--m-hairline, var(--hairline));
+  color: var(--m-text, var(--text-primary));
+  font-size: var(--m-fs-secondary, var(--t-md));
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-m-account-note {
+  margin: 0;
+  color: var(--m-text-muted, var(--text-tertiary));
+  font-size: var(--m-fs-caption, var(--t-sm));
+  font-weight: var(--weight-regular);
+  line-height: 1.4;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .quota-m-action {
     transition: none;
