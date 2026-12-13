@@ -106,6 +106,42 @@ function labelLift(node: MapNode, radius: number, isFocus: boolean): number {
   return Math.ceil(Math.max(r * 1.18 + 6, 10));
 }
 
+const TAG_HALF_H = 10;
+
+interface LabelRect {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
+interface HubOrb {
+  readonly id: string;
+  readonly kind: MapNode["kind"];
+  readonly x: number;
+  readonly y: number;
+  readonly r: number;
+}
+
+function rectCircleDist(rect: LabelRect, cx: number, cy: number): number {
+  const dx = Math.max(rect.x0 - cx, cx - rect.x1, 0);
+  const dy = Math.max(rect.y0 - cy, cy - rect.y1, 0);
+  return Math.hypot(dx, dy);
+}
+
+function rectOverlapArea(a: LabelRect, b: LabelRect): number {
+  const ow = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+  if (ow <= 0) return 0;
+  const oh = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  return oh > 0 ? ow * oh : 0;
+}
+
+/** 검색 초점 라벨이 핵·허브의 시각적 외곽(핵 나침반 틱 ~1.9×, 갈래·설명 칼라 ~1.4×)까지 피하도록 여유 반경을 계산한다. */
+function focusHubClearance(hub: HubOrb): number {
+  if (hub.kind === "core") return Math.max(hub.r * 1.92 + 4, 24);
+  return Math.max(hub.r * 1.45 + 3, hub.r + 5);
+}
+
 function branchChipLabel(t: T, branch: MapBranchKey): string {
   if (branch === "description") return t("commodore.description.label");
   return t(MEMORY_BRANCH_LABEL[branch]);
@@ -406,7 +442,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
     if (!renderer) return;
     try {
       const spots = new Map<string, { x: number; y: number; r: number }>();
-      const hubOrbs: { id: string; x: number; y: number; r: number }[] = [];
+      const hubOrbs: HubOrb[] = [];
       for (const [id, element] of buttonRefs.current) {
         if (!visibleRef.current.has(id)) {
           element.style.display = "none";
@@ -429,7 +465,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
             ? point.radius
             : fallbackR;
           spots.set(id, { x: point.x, y: point.y, r });
-          if (node && isHubKind(node.kind)) hubOrbs.push({ id, x: point.x, y: point.y, r });
+          if (node && isHubKind(node.kind)) hubOrbs.push({ id, kind: node.kind, x: point.x, y: point.y, r });
         }
       }
       const isSearchingNow = searchingRef.current;
@@ -442,33 +478,39 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       const rightLimit = Math.max(120, stageW - panelW - 6);
       const topLimit = (topRef.current?.offsetHeight ?? 44) + 12;
       const bottomLimit = Math.max(topLimit + 40, stageH - 12);
+      const minX = 6;
+      const availW = Math.max(48, Math.floor(rightLimit - minX));
+      const minY = Math.min(topLimit + TAG_HALF_H, bottomLimit);
+      const maxY = Math.max(minY, bottomLimit - TAG_HALF_H);
       const rawZoom = renderer.getZoom?.() ?? 1;
       const zoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
 
-      const shown: { x0: number; y0: number; x1: number; y1: number }[] = [];
+      const shown: LabelRect[] = [];
       const placed = new Set<string>();
-      const rectOf = (x: number, y: number, w: number, pad = 2): { x0: number; y0: number; x1: number; y1: number } => (
-        { x0: x - pad, y0: y - 10 - pad * 0.5, x1: x + w + pad, y1: y + 10 + pad * 0.5 }
+      const rectOf = (x: number, y: number, w: number, pad = 2): LabelRect => (
+        { x0: x - pad, y0: y - TAG_HALF_H - pad * 0.5, x1: x + w + pad, y1: y + TAG_HALF_H + pad * 0.5 }
       );
       // 좁은 패널 옆에서는 호버가 다른 점으로 옮겨도 실제 선택 고리까지 이웃 이름표가 피한다.
       const selectionId = effectiveCanvasSelectionRef.current;
       const ring = selectionId !== null && panelW > 0 && stageW < NARROW_STAGE_PX && containerRef.current?.dataset.renderer === "webgl"
         ? spots.get(selectionId) : undefined;
-      const near = (id: string, rect: ReturnType<typeof rectOf>): boolean => {
+      const near = (id: string, rect: LabelRect): boolean => {
         if (ring && id !== selectionId) {
-          const dx = Math.max(rect.x0 - ring.x, ring.x - rect.x1, 0);
-          const dy = Math.max(rect.y0 - ring.y, ring.y - rect.y1, 0);
           // 레티클 중심선 1.76배에 획과 안티앨리어싱 폭을 포함한 외곽선.
-          if (Math.hypot(dx, dy) < ring.r * 1.90) return true;
+          if (rectCircleDist(rect, ring.x, ring.y) < ring.r * 1.90) return true;
         }
         return shown.some((spot) => rect.x0 < spot.x1 && spot.x0 < rect.x1 && rect.y0 < spot.y1 && spot.y0 < rect.y1);
       };
-      const hitsHubOrb = (id: string, rect: { x0: number; y0: number; x1: number; y1: number }): boolean => {
+      const hitsHubOrb = (id: string, rect: LabelRect, strict = false): boolean => {
         for (const hub of hubOrbs) {
           if (hub.id === id) continue;
-          const padR = hub.r + 3;
-          if (rect.x0 < hub.x + padR && hub.x - padR < rect.x1 && rect.y0 < hub.y + padR && hub.y - padR < rect.y1) {
-            return true;
+          if (strict) {
+            if (rectCircleDist(rect, hub.x, hub.y) < focusHubClearance(hub)) return true;
+          } else {
+            const padR = hub.r + 3;
+            if (rect.x0 < hub.x + padR && hub.x - padR < rect.x1 && rect.y0 < hub.y + padR && hub.y - padR < rect.y1) {
+              return true;
+            }
           }
         }
         return false;
@@ -476,7 +518,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
       const place = (
         id: string,
         node: MapNode,
-        opts: { always: boolean; isFocus?: boolean; pad?: number; checkHubOrbs?: boolean; clipTopBottom?: boolean },
+        opts: { always: boolean; isFocus?: boolean; pad?: number; checkHubOrbs?: boolean; clipTopBottom?: boolean; allowVertical?: boolean },
       ): boolean => {
         if (placed.has(id)) return false;
         const element = tagRefs.current.get(id);
@@ -487,42 +529,187 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
           return false;
         }
         const hub = isHubKind(node.kind);
-        const w = estimateLabelWidth(node.label, hub);
+        const allowVertical = opts.allowVertical === true;
+        const constrainMaxW = allowVertical && stageW > 0 && availW < 220;
+        const estW = estimateLabelWidth(node.label, hub);
+        const w = constrainMaxW ? Math.min(estW, availW) : estW;
         const lift = labelLift(node, point.r, opts.isFocus === true);
         const pad = opts.pad ?? 2;
+        const strictOrbs = allowVertical && opts.checkHubOrbs === true;
         const rightX = point.x + lift;
         const leftX = point.x - lift - w;
-        const canRight = rightX + w <= rightLimit;
-        const canLeft = leftX >= 6;
-        const candidates: number[] = [];
-        if (canRight) candidates.push(rightX);
-        if (canLeft) candidates.push(leftX);
-        if (candidates.length === 0) {
-          candidates.push(Math.max(6, Math.min(rightX, Math.max(6, rightLimit - w))));
+        const canRight = rightX + w <= rightLimit && (!allowVertical || rightX >= minX);
+        const canLeft = leftX >= minX && (!allowVertical || leftX + w <= rightLimit);
+        const horizInY = !allowVertical || (point.y >= minY && point.y <= maxY);
+
+        const candidates: { x: number; y: number }[] = [];
+        if (horizInY) {
+          if (canRight) candidates.push({ x: rightX, y: point.y });
+          if (canLeft) candidates.push({ x: leftX, y: point.y });
+        }
+        if (!allowVertical && candidates.length === 0) {
+          candidates.push({ x: Math.max(minX, Math.min(rightX, Math.max(minX, rightLimit - w))), y: point.y });
         }
 
         let chosenX: number | null = null;
-        let chosenRect: { x0: number; y0: number; x1: number; y1: number } | null = null;
-        for (const candidateX of candidates) {
-          const rect = rectOf(candidateX, point.y, w, pad);
-          const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect));
+        let chosenY: number | null = null;
+        let chosenRect: LabelRect | null = null;
+        for (const candidate of candidates) {
+          const rect = rectOf(candidate.x, candidate.y, w, pad);
+          const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
           if (!blocked) {
-            chosenX = candidateX;
+            chosenX = candidate.x;
+            chosenY = candidate.y;
             chosenRect = rect;
             break;
           }
         }
-        if (chosenX === null || chosenRect === null) {
+
+        // 좁은 폭 검색 초점 라벨은 좌우 후보가 경계·라벨·핵/허브 본체에 막히면 위·아래 빈 공간을 탐색한다.
+        if (chosenX === null && allowVertical) {
+          const maxX = Math.max(minX, rightLimit - w);
+          const clampX = (x: number): number => Math.max(minX, Math.min(maxX, x));
+          const centerX = clampX(point.x - w * 0.5);
+          const xs: number[] = [];
+          const pushX = (rawX: number): void => {
+            const x = clampX(rawX);
+            if (!xs.some((prev) => Math.abs(prev - x) < 2)) xs.push(x);
+          };
+          pushX(centerX);
+          pushX(point.x - point.r);
+          pushX(point.x + point.r - w);
+          pushX(minX);
+          pushX(maxX);
+
+          const vOffset = lift + TAG_HALF_H;
+          const aboveBase = point.y - vOffset;
+          const belowBase = point.y + vOffset;
+          const ys: number[] = [];
+          const pushY = (y: number): void => {
+            if (y < minY || y > maxY) return;
+            if (Math.abs(y - point.y) < vOffset - 0.5) return;
+            if (Math.abs(y - point.y) > 120) return;
+            if (!ys.some((prev) => Math.abs(prev - y) < 2)) ys.push(y);
+          };
+          pushY(aboveBase);
+          pushY(belowBase);
+          for (const step of [24, 48, 72]) {
+            pushY(aboveBase - step);
+            pushY(belowBase + step);
+          }
+          for (const h of hubOrbs) {
+            if (h.id === id) continue;
+            const clear = focusHubClearance(h) + TAG_HALF_H + pad * 0.5 + 2;
+            pushY(Math.floor(h.y - clear));
+            pushY(Math.ceil(h.y + clear));
+          }
+
+          const coreOrb = hubOrbs.find((h) => h.kind === "core" && h.id !== id);
+          // 핵에서 멀어지는 쪽(핵 위 점은 위, 아래 점은 아래)에 약한 우선순위를 둔다.
+          const preferBelow = coreOrb
+            ? (Math.abs(point.y - coreOrb.y) > 4 ? point.y > coreOrb.y : (maxY - point.y) > (point.y - minY))
+            : (aboveBase < minY);
+
+          const verticalCandidates: { x: number; y: number; dist: number }[] = [];
+          for (const y of ys) {
+            const isBelow = y > point.y;
+            const sideBias = isBelow === preferBelow ? 0 : 6;
+            const dy = Math.abs(y - point.y);
+            for (const x of xs) {
+              verticalCandidates.push({ x, y, dist: dy + Math.abs(x - centerX) * 0.35 + sideBias });
+            }
+          }
+          verticalCandidates.sort((a, b) => a.dist - b.dist);
+
+          for (const candidate of verticalCandidates) {
+            const rect = rectOf(candidate.x, candidate.y, w, pad);
+            const blocked = near(id, rect) || (opts.checkHubOrbs === true && hitsHubOrb(id, rect, strictOrbs));
+            if (!blocked) {
+              chosenX = candidate.x;
+              chosenY = candidate.y;
+              chosenRect = rect;
+              break;
+            }
+          }
+
+          if (chosenX === null && opts.always) {
+            // 모든 후보가 겹치더라도 최후 폴백이 핵 본체·핵 링·허브 본체·자기 점과의 겹침을 최소화한다.
+            const fallbackPool: { x: number; y: number }[] = [];
+            const pushFallback = (x: number, y: number): void => {
+              const cx = clampX(x);
+              const cy = Math.max(minY, Math.min(maxY, y));
+              if (!fallbackPool.some((p) => Math.abs(p.x - cx) < 2 && Math.abs(p.y - cy) < 2)) {
+                fallbackPool.push({ x: cx, y: cy });
+              }
+            };
+            for (const c of candidates) pushFallback(c.x, c.y);
+            for (const c of verticalCandidates) pushFallback(c.x, c.y);
+            pushFallback(centerX, minY);
+            pushFallback(centerX, maxY);
+            pushFallback(minX, minY);
+            pushFallback(maxX, minY);
+            pushFallback(minX, maxY);
+            pushFallback(maxX, maxY);
+
+            const selfClear = Math.max(point.r + 4, lift - 2);
+            let bestScore = Infinity;
+            let best: { x: number; y: number; rect: LabelRect } | null = null;
+            for (const c of fallbackPool) {
+              const rect = rectOf(c.x, c.y, w, pad);
+              let score = Math.hypot((c.x + w * 0.5) - point.x, c.y - point.y) * 0.5;
+              if (opts.checkHubOrbs === true) {
+                for (const h of hubOrbs) {
+                  if (h.id === id) continue;
+                  const dist = rectCircleDist(rect, h.x, h.y);
+                  if (h.kind === "core") {
+                    const bodyR = h.r + 3;
+                    if (dist < bodyR) score += 1_000_000 + (bodyR - dist) * 10_000;
+                    const ringR = focusHubClearance(h);
+                    if (dist < ringR) score += 100_000 + (ringR - dist) * 1_000;
+                  } else {
+                    const orbR = focusHubClearance(h);
+                    if (dist < orbR) score += 10_000 + (orbR - dist) * 200;
+                  }
+                }
+              }
+              const selfDist = rectCircleDist(rect, point.x, point.y);
+              if (selfDist < selfClear) {
+                score += 5_000 + (selfClear - selfDist) * 200;
+              }
+              if (near(id, rect)) {
+                score += 2_000;
+                for (const spot of shown) score += rectOverlapArea(rect, spot);
+              }
+              if (score < bestScore) {
+                bestScore = score;
+                best = { x: c.x, y: c.y, rect };
+              }
+            }
+            if (best) {
+              chosenX = best.x;
+              chosenY = best.y;
+              chosenRect = best.rect;
+            }
+          }
+        }
+
+        if (chosenX === null || chosenY === null || chosenRect === null) {
           if (!opts.always) {
             element.style.display = "none";
             return false;
           }
-          chosenX = candidates[0]!;
-          chosenRect = rectOf(chosenX, point.y, w, 2);
+          const fallback = candidates[0] ?? {
+            x: Math.max(minX, Math.min(rightX, Math.max(minX, rightLimit - w))),
+            y: point.y,
+          };
+          chosenX = fallback.x;
+          chosenY = fallback.y;
+          chosenRect = rectOf(chosenX, chosenY, w, 2);
         }
 
         element.style.display = "";
-        element.style.transform = `translate(${chosenX.toFixed(1)}px, ${point.y.toFixed(1)}px) translate(0, -50%)`;
+        element.style.maxWidth = constrainMaxW ? `${availW}px` : "";
+        element.style.transform = `translate(${chosenX.toFixed(1)}px, ${chosenY.toFixed(1)}px) translate(0, -50%)`;
         if (focusNow !== null && !focusNow.has(id)) element.dataset.dim = "true";
         else delete element.dataset.dim;
         if (id === focusIdNow || id === searchFocusId) element.dataset.focus = "true";
@@ -540,7 +727,7 @@ export function CommodoreMapScreen({ t, commodoreId, state, facts, onExit, onNod
         // 검색 중: 1) 현재 강조 검색 결과 → 2) 허브 → 3) 일치 노드 → 4) 줌 LOD 주제.
         if (searchFocusId !== null && visibleRef.current.has(searchFocusId)) {
           const node = modelRef.current.graph.byId.get(searchFocusId);
-          if (node) place(searchFocusId, node, { always: true, isFocus: true });
+          if (node) place(searchFocusId, node, { always: true, isFocus: true, checkHubOrbs: true, allowVertical: true });
         }
         for (const id of visibleRef.current) {
           const node = modelRef.current.graph.byId.get(id);
