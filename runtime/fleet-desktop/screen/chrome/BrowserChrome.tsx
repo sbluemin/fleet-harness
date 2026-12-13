@@ -31,6 +31,7 @@ import { CrossSpaceHandoffBanner } from "./CrossSpaceHandoffBanner.js";
 import { createChromeTranslator } from "./messages.js";
 import {
   activeTabOf,
+  backgroundActiveActionOf,
   deriveAddressBarOverflowLayout,
   deriveCrossSpaceHandoff,
   isAgentLocked,
@@ -436,8 +437,7 @@ function BrowserChromeInner({
 
   const hasBgChip = useMemo(() => {
     const curSpace = shownSpaceOf(state);
-    const activeAction = curSpace?.activeAction ?? state.control?.activeAction ?? null;
-    return Boolean(activeAction && activeAction.tabId && activeAction.tabId !== (state.chrome?.activeTabId ?? null));
+    return backgroundActiveActionOf(curSpace, state.chrome?.activeTabId ?? null) !== null;
   }, [state]);
 
   const hasViewportChip = useMemo(() => {
@@ -611,6 +611,8 @@ function BrowserChromeInner({
     remoteFileChooser ? "rfile" : "",
     remotePermissionPrompt ? "rperm" : "",
     state.control?.holder ?? "",
+    state.control?.targetScope ?? "",
+    state.control?.targetTabId ?? "",
     crossSpaceHandoff?.spaceId ?? "",
     toastRendered ? "toast" : "",
     flyoutRendered ? "flyout" : "",

@@ -810,5 +810,67 @@ describe("remote frame coordinate mapping, shortcut exclusion, and input coalesc
     expect(roomyFrame.scale).toBe(1);
     expect(roomyFrame.width).toBe(375);
     expect(roomyFrame.height).toBe(812);
+
+    // V1 + V2: per-tab activeActions preservation after B finishes, non-locking other-tab scope, and bg chip fallback.
+    const tEn = createChromeTranslator("en");
+    const parallelSnap: ChromeSnapshot = {
+      ...base,
+      spaceId: "commodore:ops",
+      control: {
+        holder: "agent",
+        spaceId: "commodore:ops",
+        reason: null,
+        targetScope: "other-tab",
+        targetTabId: "t-1",
+        activeActor: "Worker A",
+        activeActors: ["Worker A"],
+        activeAction: { tabId: "t-1", actor: "Worker A", tool: "wait_for", summary: "selector #done", startedAt: 1000, participantId: "p-a" },
+        pointer: null,
+      },
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "t-2",
+        spaces: [
+          {
+            id: "commodore:ops",
+            kind: "commodore",
+            label: "Ops",
+            viewportPreset: "responsive",
+            driving: true,
+            control: "agent",
+            agentTabIds: ["t-1"],
+            activeAction: { tabId: "t-1", actor: "Worker A", tool: "wait_for", summary: "selector #done", startedAt: 1000, participantId: "p-a" },
+            activeActions: [
+              { tabId: "t-1", actor: "Worker A", tool: "wait_for", summary: "selector #done", startedAt: 1000, participantId: "p-a" },
+            ],
+            activeOperators: [
+              { participantId: "p-a", actor: "Worker A", tabId: "t-1", active: true },
+              { participantId: "p-b", actor: "Worker B", tabId: "t-2", active: false },
+            ],
+          },
+        ],
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "t-1", spaceId: "commodore:ops", title: "Work Tab", activeActor: "Worker A", activeParticipantId: "p-a" },
+          { ...base.chrome!.tabs[0]!, id: "t-2", spaceId: "commodore:ops", title: "User Tab", activeActor: undefined, activeParticipantId: undefined },
+        ],
+      },
+    };
+    const addr = deriveAddressBarModel(parallelSnap, tEn, false);
+    expect(addr.agentLocked).toBe(false);
+    expect(addr.inputDisabled).toBe(false);
+    expect(addr.bgActiveAction).toMatchObject({ tabId: "t-1", actor: "Worker A", summary: "Waiting" });
+
+    const strip = deriveTabStripModel(parallelSnap, tEn);
+    const tab1 = strip.tabs.find((tab) => tab.id === "t-1")!;
+    const tab2 = strip.tabs.find((tab) => tab.id === "t-2")!;
+    expect(tab1.isWorking).toBe(true);
+    expect(tab1.isAgent).toBe(true);
+    expect(tab1.activeActor).toBe("Worker A");
+    expect(tab1.closeLocked).toBe(true);
+    // Worker B finished on t-2: no residual pulse, actor name, or close lock.
+    expect(tab2.isWorking).toBe(false);
+    expect(tab2.isAgent).toBe(false);
+    expect(tab2.activeActor).toBeNull();
+    expect(tab2.closeLocked).toBe(false);
   });
 });

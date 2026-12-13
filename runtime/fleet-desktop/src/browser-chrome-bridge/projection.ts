@@ -1,6 +1,7 @@
 import type { DesktopBrowserViewerSnapshot } from "@fleet-console/protocol/desktop";
 import {
   sanitizeDesktopBrowserSpaceAvatar,
+  type DesktopBrowserActiveAction,
   type DesktopBrowserChrome,
 } from "@fleet-console/protocol/desktop/browser-chrome";
 import type {
@@ -297,6 +298,19 @@ export function sanitizeChromeNotice(
   return cleaned;
 }
 
+const MAX_ACTIVE_ACTIONS = 32;
+
+function projectActiveAction(action: DesktopBrowserActiveAction): DesktopBrowserActiveAction {
+  return {
+    tabId: action.tabId,
+    actor: action.actor,
+    tool: action.tool,
+    summary: action.summary,
+    startedAt: action.startedAt,
+    ...(action.participantId !== undefined ? { participantId: action.participantId } : {}),
+  };
+}
+
 /** Explicitly whitelist fields on `DesktopBrowserChrome` so no extra server fields pass through. */
 function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserChrome | null {
   if (!raw) return null;
@@ -395,15 +409,12 @@ function projectBrowserChrome(raw: DesktopBrowserChrome | null): DesktopBrowserC
           : {}),
         ...(space.activeAction !== undefined
           ? {
-              activeAction: space.activeAction
-                ? {
-                    tabId: space.activeAction.tabId,
-                    actor: space.activeAction.actor,
-                    tool: space.activeAction.tool,
-                    summary: space.activeAction.summary,
-                    startedAt: space.activeAction.startedAt,
-                  }
-                : null,
+              activeAction: space.activeAction ? projectActiveAction(space.activeAction) : null,
+            }
+          : {}),
+        ...(space.activeActions !== undefined
+          ? {
+              activeActions: space.activeActions.slice(0, MAX_ACTIVE_ACTIONS).map(projectActiveAction),
             }
           : {}),
         ...(space.activeOperators !== undefined

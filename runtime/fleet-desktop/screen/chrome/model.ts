@@ -40,7 +40,60 @@ export function isChromeViewLocked(viewOnly: ChromeViewOnly | null | undefined):
 
 /** True while an agent is actively driving the displayed tab. */
 export function isAgentLocked(state: Pick<ChromeSnapshot, "control">): boolean {
-  return state.control?.holder === "agent";
+  return state.control?.holder === "agent" && state.control.targetScope !== "other-tab";
+}
+
+/**
+ * Finds the most recent in-flight agent action running on a tab other than `activeTabId`.
+ * Checks `space.activeActions` first so finishing one parallel worker never hides another worker's chip.
+ */
+export function backgroundActiveActionOf(
+  space: DesktopBrowserChromeSpace | null | undefined,
+  activeTabId: string | null | undefined,
+): DesktopBrowserActiveAction | null {
+  if (!space) return null;
+  if (space.activeActions && space.activeActions.length > 0) {
+    for (let i = space.activeActions.length - 1; i >= 0; i -= 1) {
+      const candidate = space.activeActions[i]!;
+      if (candidate.tabId !== activeTabId) return candidate;
+    }
+    return null;
+  }
+  if (space.activeAction && space.activeAction.tabId !== activeTabId) {
+    return space.activeAction;
+  }
+  return null;
+}
+
+/** Formats 1 or more working agent names (e.g., `"Worker A"` or `"Worker A +1"` / `"작업자 A 외 1명"`). */
+export function formatControlActorsLabel(
+  actors: readonly string[],
+  t: ChromeTranslator,
+): string | null {
+  if (actors.length === 0) return null;
+  if (actors.length === 1) return actors[0]!;
+  return t("control.actorsMore", { actor: actors[0]!, count: String(actors.length - 1) });
+}
+
+/** Resolves the target tab label (title + duplicate disambiguator) for an agent control pill. */
+export function deriveAgentTargetTabLabel(
+  state: Pick<ChromeSnapshot, "chrome">,
+  control: Pick<ChromeControl, "targetTabId" | "activeAction">,
+  t: ChromeTranslator,
+  registry: StableTabNumberRegistry = defaultTabNumberRegistry,
+): { readonly targetTabId: string | null; readonly targetTabLabel: string | null } {
+  const allTabs = state.chrome?.tabs ?? [];
+  const targetTabId = control.targetTabId ?? control.activeAction?.tabId ?? null;
+  const targetTab = targetTabId ? (allTabs.find((tab) => tab.id === targetTabId) ?? null) : null;
+  if (!targetTab) return { targetTabId, targetTabLabel: null };
+  const duplicateNumbers = resolveDuplicateTabNumbers(allTabs, registry);
+  const dupNum = duplicateNumbers.get(targetTab.id);
+  const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
+  const baseTitle = targetTab.title || hostOf(targetTab.url) || t("newTab");
+  return {
+    targetTabId: targetTab.id,
+    targetTabLabel: disambiguator ? `${baseTitle} · ${disambiguator}` : baseTitle,
+  };
 }
 
 export function shownSpaceOf(state: Pick<ChromeSnapshot, "chrome" | "spaceId">): DesktopBrowserChromeSpace | null {
@@ -501,14 +554,14 @@ export function deriveAddressBarModel(state: ChromeSnapshot, t: ChromeTranslator
           preset: effectiveViewport.preset,
         }
       : null;
-  const bgActiveAction =
-    space?.activeAction && space.activeAction.tabId !== chrome?.activeTabId
-      ? {
-          tabId: space.activeAction.tabId,
-          actor: space.activeAction.actor,
-          summary: formatActiveActionStatus(space.activeAction, t),
-        }
-      : null;
+  const bgAction = backgroundActiveActionOf(space, chrome?.activeTabId ?? null);
+  const bgActiveAction = bgAction
+    ? {
+        tabId: bgAction.tabId,
+        actor: bgAction.actor,
+        summary: formatActiveActionStatus(bgAction, t),
+      }
+    : null;
   const showClose = state.mode === "pane" || viewing;
   const winDockedCloseSep = state.platform === "win32" && state.mode === "pane" && showClose;
 
@@ -642,6 +695,13 @@ export function deriveTabStripModel(
   const name = spaceName(t, space);
   const shownDriving = space?.driving === true && space.control !== "user";
   const agentIds = new Set(space?.agentTabIds ?? []);
+  const spaceActions: readonly DesktopBrowserActiveAction[] =
+    space?.activeActions && space.activeActions.length > 0
+      ? space.activeActions
+      : space?.activeAction
+        ? [space.activeAction]
+        : [];
+  const hasSpaceActions = spaceActions.length > 0;
   const allTabs = chrome?.tabs ?? [];
   const duplicateNumbers = resolveDuplicateTabNumbers(allTabs, registry);
   const spaceTabs = allTabs.filter((tab) => tab.spaceId === state.spaceId);
@@ -665,21 +725,29 @@ export function deriveTabStripModel(
     const title = tab.title || hostOf(tab.url) || t("newTab");
     const dupNum = duplicateNumbers.get(tab.id);
     const disambiguator = dupNum !== undefined ? t("tab.disambiguator", { n: String(dupNum) }) : null;
-    const isAgent = agentIds.has(tab.id);
+    const tabActions = spaceActions.filter((action) => action.tabId === tab.id);
+    const latestTabAction = tabActions.length > 0 ? tabActions[tabActions.length - 1]! : null;
+    const isAgent = hasSpaceActions ? latestTabAction !== null : agentIds.has(tab.id);
     const active = tab.id === chrome?.activeTabId;
     const agentCloseLocked = (space?.driving === true && space.control === "agent" && isAgent) || (agentLocked && (active || isAgent));
     const closeLocked = viewLocked || agentCloseLocked;
-    const operatorMatch = space?.activeOperators?.find((op) => op.tabId === tab.id) ?? null;
-    const activeParticipantId = tab.activeParticipantId ?? operatorMatch?.participantId ?? null;
+    const activeOpMatch = space?.activeOperators?.find((op) => op.tabId === tab.id && op.active) ?? null;
+    const idleOpMatch = isAgent ? (space?.activeOperators?.find((op) => op.tabId === tab.id) ?? null) : null;
+    const operatorMatch = activeOpMatch ?? idleOpMatch;
+    const activeParticipantId =
+      latestTabAction?.participantId
+      ?? tab.activeParticipantId
+      ?? operatorMatch?.participantId
+      ?? null;
     const activeActor =
-      tab.activeActor
+      (latestTabAction?.actor || null)
+      || tab.activeActor
       || operatorMatch?.actor
-      || (space?.activeAction?.tabId === tab.id ? space.activeAction.actor : null)
-      || (space?.pointer?.tabId === tab.id && space.pointer.actor ? space.pointer.actor : null)
+      || (isAgent && space?.pointer?.tabId === tab.id && space.pointer.actor ? space.pointer.actor : null)
       || null;
     const isWorking =
       shownDriving
-      && (isAgent || space?.activeAction?.tabId === tab.id || space?.pointer?.tabId === tab.id || operatorMatch?.active === true);
+      && (isAgent || latestTabAction !== null || activeOpMatch !== null);
     const disambiguatorSuffix = disambiguator ? ` · ${disambiguator}` : "";
     const actorSuffix = activeActor ? ` · ${t("tab.workingBy", { actor: activeActor })}` : isAgent ? ` · ${t("space.agentTab")}` : "";
     // V1: 민감 URL(쿼리 문자열·토큰)을 노출하지 않도록 툴팁에는 호스트만 적는다.
@@ -800,6 +868,16 @@ export function deriveSpaceOperators(
   const byId = new Map<string, DesktopBrowserSpaceOperator>();
   for (const op of space.activeOperators ?? []) {
     byId.set(op.participantId, op);
+  }
+  for (const action of space.activeActions ?? []) {
+    if (action.participantId && !byId.has(action.participantId)) {
+      byId.set(action.participantId, {
+        participantId: action.participantId,
+        actor: action.actor,
+        tabId: action.tabId,
+        active: true,
+      });
+    }
   }
   for (const tab of tabs) {
     if (tab.activeParticipantId && tab.activeActor && !byId.has(tab.activeParticipantId)) {

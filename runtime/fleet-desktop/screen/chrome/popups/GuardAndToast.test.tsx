@@ -332,6 +332,67 @@ describe("Chrome ControlGuard and Toast over @fleet-console/ui/popup-layer", () 
     const manualReturnBtn = manualPill.querySelectorAll<HTMLButtonElement>(".fc-guard-button")[0]!;
     act(() => manualReturnBtn.click());
     expect(actions.setControl).toHaveBeenCalledWith({ surface: base.surface, control: "return" });
+
+    // V1: multi-actor current-tab pill shows "Worker A +1", and retains Worker A between actions.
+    renderWith({
+      ...base,
+      control: {
+        holder: "agent",
+        spaceId: "default",
+        reason: null,
+        targetScope: "current-tab",
+        targetTabId: "tab-1",
+        activeActor: "Worker A",
+        activeActors: ["Worker A", "Worker B"],
+        activeAction: { tabId: "tab-1", actor: "Worker A", tool: "wait_for", summary: "selector #done", startedAt: Date.now() },
+        pointer: null,
+      },
+    });
+    const multiPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
+    expect(multiPill.textContent).toContain("Worker A +1");
+    expect(multiPill.textContent).toContain("Waiting");
+
+    // V2: viewing tab-2 while Worker A works on tab-1 -> no purple border FX/cursor, non-blocking wrapper,
+    // bottom pill shows target tab title + disambiguator + Go to tab button + Stop button, and URL bar stays unlocked.
+    renderWith({
+      ...base,
+      chrome: {
+        ...base.chrome!,
+        activeTabId: "tab-2",
+        tabs: [
+          { ...base.chrome!.tabs[0]!, id: "tab-1", title: "Dashboard", url: "https://app.example.com/1", displayNumber: 1 },
+          { ...base.chrome!.tabs[1]!, id: "tab-2", title: "Dashboard", url: "https://app.example.com/2", displayNumber: 2 },
+        ],
+      },
+      control: {
+        holder: "agent",
+        spaceId: "default",
+        reason: null,
+        targetScope: "other-tab",
+        targetTabId: "tab-1",
+        activeActor: "Worker A",
+        activeActors: ["Worker A"],
+        activeAction: { tabId: "tab-1", actor: "Worker A", tool: "wait_for", summary: "selector #ready", startedAt: Date.now() },
+        pointer: null,
+      },
+    });
+    const otherGuard = popupRoot.querySelector<HTMLElement>(".fc-guard")!;
+    expect(otherGuard.classList.contains("is-agent")).toBe(true);
+    expect(otherGuard.classList.contains("is-other-tab")).toBe(true);
+    expect(otherGuard.style.pointerEvents).toBe("none");
+    expect(popupRoot.querySelector(".fc-guard-stage")).toBeNull();
+    expect(popupRoot.querySelector(".fc-guard-fx")).toBeNull();
+    expect(popupRoot.querySelector(".fc-guard-cursor")).toBeNull();
+    const otherPill = popupRoot.querySelector<HTMLElement>(".fc-guard-pill")!;
+    expect(otherPill.textContent).toContain("Worker A");
+    expect(otherPill.textContent).toContain("Dashboard · Tab 1");
+    expect(otherPill.textContent).toContain("Waiting");
+    const goTabBtn = otherPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-go-tab")!;
+    expect(goTabBtn).not.toBeNull();
+    act(() => goTabBtn.click());
+    expect(actions.selectTab).toHaveBeenCalledWith({ surface: base.surface, tabId: "tab-1" });
+    act(() => otherPill.querySelector<HTMLButtonElement>(".fc-guard-button.is-stop")!.click());
+    expect(actions.setControl).toHaveBeenLastCalledWith({ surface: base.surface, control: "stop" });
   });
 
   it("renders ChromeToast in show(), keeps non-action notices pointer-transparent, and elevates action toast to hold() on keyboard Tab entry", () => {
