@@ -1,3 +1,4 @@
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { ConsoleLocale, LocalizedText } from "@fleet-console/i18n";
 import { FeatureErrorBoundary } from "@fleet-console/ui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -1435,6 +1436,13 @@ function WorldObjectiveConversationHost({
     [rootObjectiveId, bodyObjectiveId],
   );
 
+  const rootRecord = useMemo(() => resolveRecord(rootObjectiveId, false), [resolveRecord, rootObjectiveId]);
+  const rootModel = readObjectiveLaunch(rootRecord).model;
+  const ledgerRecord = useMemo(
+    () => (openLedgerId ? resolveRecord(openLedgerId, openLedgerId !== rootObjectiveId) : null),
+    [openLedgerId, resolveRecord, rootObjectiveId],
+  );
+
   const cards = (
     <>
       {decision ? (
@@ -1451,6 +1459,7 @@ function WorldObjectiveConversationHost({
         <CliFailureCard
           t={cliT}
           cause={snapshot.cliFailure}
+          {...(rootModel ? { model: rootModel } : {})}
           canResend={Boolean(actions && snapshot.cliFailurePrompt)}
           onResend={resendCliFailure}
         />
@@ -1468,12 +1477,6 @@ function WorldObjectiveConversationHost({
       cliFailure={snapshot.cliFailure ?? null}
       onStopOne={stopObjectiveParticipant}
     />
-  );
-
-  const rootRecord = useMemo(() => resolveRecord(rootObjectiveId, false), [resolveRecord, rootObjectiveId]);
-  const ledgerRecord = useMemo(
-    () => (openLedgerId ? resolveRecord(openLedgerId, openLedgerId !== rootObjectiveId) : null),
-    [openLedgerId, resolveRecord, rootObjectiveId],
   );
 
   const graphCollapsed = Boolean(renderGraph) && (graphExpandedOverride !== null ? !graphExpandedOverride : isNarrowHost);

@@ -31,7 +31,7 @@ import { createConsoleObservabilityStore } from "./observability-store.js";
 import { writeAgentSessionEvents } from "./observability-routes.js";
 import { mergeCapturedAgentSession, readAgentSession, readCapturedProviderSession, readProviderSession, resolveTranscriptPath, type CapturedProviderSession } from "./provider-session.js";
 import { createMessageRecipientResolver } from "./message-recipient.js";
-import { consoleRuntimeHosts, loadRuntimeHistory } from "./runtime-port.js";
+import { consoleRuntimeHosts, loadRuntimeHistory, locateAgy, runtimeOfModel } from "./runtime-port.js";
 import { AgentChatRegistry, createChatSdkFactory, readTranscriptHistory, runtimeHistoryJournal, type AgentChatCoordinatesResult, type AgentChatSessionOrigin, type AgentChatSessionSeed, type CreateChatSdk } from "./chat-session.js";
 import { maskChatText, neutralizeChatOriginTag, readChatCommandLaneName, splitDisplayQuotes, type ChatOrigin } from "./chat-events.js";
 import { attachAgentChatSocket } from "./chat-ws.js";
@@ -940,18 +940,32 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
         : !(deps.commodoreAutoMemoryEnabled?.(launchOptions.commodoreId ?? "") ?? true);
       launchOptions = { ...launchOptions, disableAutoMemory };
     }
-    const meta = (await buildAgentCliLaunchMetadata()).find((entry) => entry.id === cliId);
     // dormant 는 프로세스를 띄우지 않는다 — CLI 준비는 첫 send 로 깨울 때 그 기동이 따진다.
-    if (!launchOptions.dormant && (!meta || !meta.available || !meta.signedIn)) {
-      // 이 preflight 거절은 unreserve가 있는 아래 try보다 앞이다 — 여기서 되돌리지 않으면
-      // 예약이 영영 남아 재시도가 전부 attachment_not_found로 떨어진다.
-      if (launchOptions.attachmentIds && launchOptions.attachmentIds.length > 0) {
-        launchAttachments.unreserve(launchOptions.attachmentIds);
+    if (!launchOptions.dormant) {
+      const targetRuntime = runtimeOfModel(launchOptions.model ?? "opus[1m]");
+      if (targetRuntime === "antigravity") {
+        const { antigravity } = await detectRuntimeAvailability();
+        if (!antigravity) {
+          if (launchOptions.attachmentIds && launchOptions.attachmentIds.length > 0) {
+            launchAttachments.unreserve(launchOptions.attachmentIds);
+          }
+          reply(409, { error: "agent_cli_not_installed" });
+          return;
+        }
+      } else {
+        const meta = (await buildAgentCliLaunchMetadata()).find((entry) => entry.id === cliId);
+        if (!meta || !meta.available || !meta.signedIn) {
+          // 이 preflight 거절은 unreserve가 있는 아래 try보다 앞이다 — 여기서 되돌리지 않으면
+          // 예약이 영영 남아 재시도가 전부 attachment_not_found로 떨어진다.
+          if (launchOptions.attachmentIds && launchOptions.attachmentIds.length > 0) {
+            launchAttachments.unreserve(launchOptions.attachmentIds);
+          }
+          // 설치되지 않은 것과 로그인되지 않은 것은 사용자가 할 일이 서로 다르다. 여기서 이미
+          // 둘을 구분해 알고 있으므로, 하나의 코드로 뭉개면 그 구분이 화면에서 사라진다.
+          reply(409, { error: meta && !meta.available ? "agent_cli_not_installed" : "agent_cli_signed_out" });
+          return;
+        }
       }
-      // 설치되지 않은 것과 로그인되지 않은 것은 사용자가 할 일이 서로 다르다. 여기서 이미
-      // 둘을 구분해 알고 있으므로, 하나의 코드로 뭉개면 그 구분이 화면에서 사라진다.
-      reply(409, { error: meta && !meta.available ? "agent_cli_not_installed" : "agent_cli_signed_out" });
-      return;
     }
     launchOptions.assertCurrent?.();
     if (launchOptions.newObjectiveId && ctx.host.objectiveRecords.get(launchOptions.newObjectiveId)) throw new ConsoleControlError("objectiveRecord_id_taken");
@@ -1273,13 +1287,20 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
   }
 
   async function applyChatCoordinates(chat: NonNullable<ReturnType<AgentChatRegistry["get"]>>, model: string, effort: string | null): Promise<AgentChatCoordinatesResult | { readonly ok: false; readonly error: "invalid_model" }> {
-    // 런치 메뉴와 같은 행을 세우되 CLI 설치 탐지는 건너뛴다 — 채팅이 이미 돌고 있으니 CLI는 있고,
-    // 탐지는 바꿀 때마다 자식 프로세스를 띄워 응답을 초 단위로 늦춘다.
+    // 런치 메뉴와 같은 행을 세우되 `--version` 자식 프로세스는 띄우지 않고 각 런타임 실행 파일 존재만 확인한다.
     const requested = resolveNativeClaudeModelAlias(model) ?? model;
     const sameLaunchModel = (candidate: string) => (resolveNativeClaudeModelAlias(candidate) ?? candidate) === requested;
-    const row = buildAgentCliLaunchKinds([{ id: "claude", label: "Claude", available: true, signedIn: true }], AGENT_OBJECTIVE_TYPE, readProviderStatuses())
-      .find((kind) => kind.id === "claude")
-      ?.variants?.flatMap((group) => group.rows)
+    const claudeAvailable = await isClaudeAvailableFast();
+    const antigravityAvailable = await isAgyAvailableFast();
+    const row = buildAgentCliLaunchKinds(
+      [{ id: "claude", label: "Claude", available: claudeAvailable, signedIn: true }],
+      AGENT_OBJECTIVE_TYPE,
+      readProviderStatuses(),
+      { antigravity: antigravityAvailable },
+    )
+      .filter((kind) => !kind.disabled)
+      .flatMap((kind) => kind.variants ?? [])
+      .flatMap((group) => group.rows)
       .find((candidate) => candidate.launch.model === model || (candidate.launch.model !== undefined && sameLaunchModel(candidate.launch.model)));
     if (!row) return { ok: false, error: "invalid_model" };
     if (effort !== null && !(row.chips ?? []).some((chip) => chip.launch.effort === effort)) return { ok: false, error: "invalid_effort" };
@@ -1497,14 +1518,17 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     const gatewayBaseUrl = resolveConsoleAiGatewayBaseUrl(origin);
     // 공유 홈의 discovery 캐시는 호스트 소유다 — SDK 쪽은 이 홈에 쓰지 않으므로 여기서 세운다.
     // 노출 목록 전체를 쓰는 이유는 같은 홈을 PTY 자식이 함께 읽기 때문이다.
-    try {
-      writeGatewayModelCacheForHome({
-        baseUrl: gatewayBaseUrl,
-        configDir: claudeConfigDir,
-        models: visibleGatewayModels(readProviderStatuses()),
-      });
-    } catch {
-      // 캐시를 세우지 못해도 네이티브 모델 세션은 뜬다. 게이트웨이 별칭 세션만 첫 턴에 드러난다.
+    // Claude 없이 agy만 도는 환경에서는 Claude 홈 캐시를 만들지 않는다.
+    if (runtimeOfModel(model) !== "antigravity" || await isClaudeAvailableFast()) {
+      try {
+        writeGatewayModelCacheForHome({
+          baseUrl: gatewayBaseUrl,
+          configDir: claudeConfigDir,
+          models: visibleGatewayModels(readProviderStatuses()),
+        });
+      } catch {
+        // 캐시를 세우지 못해도 네이티브 모델 세션은 뜬다. 게이트웨이 별칭 세션만 첫 턴에 드러난다.
+      }
     }
     // 카탈로그가 이 좌표의 실제 창을 아는 유일한 자리다. 게이트웨이가 usage를 투영할 때 읽는
     // 것과 같은 조회이므로 두 쪽이 같은 수를 쓴다.
@@ -1720,19 +1744,55 @@ async function createAgentApi(ctx: ConsoleRuntimeContext, chatTransport: AgentCh
     };
   }
 
-  async function buildAgentCliLaunchMetadata(): Promise<readonly AgentCliLaunchMetadata[]> {
+  function isAgyAvailable(): boolean {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return true;
+    return Boolean(runtimeHosts.antigravity && locateAgy(runtimeHosts.antigravity));
+  }
+
+  async function isClaudeAvailableFast(): Promise<boolean> {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return true;
+    if (testDetector) {
+      const detected = await testDetector.detect();
+      return detected.find((entry) => entry.id === "claude")?.available ?? false;
+    }
+    const resolution = resolveAgentCliBinary({ cliCommand: "claude", env: process.env, userPaths: await readAgentCliPaths() });
+    return Boolean(resolution.resolved && !resolution.error);
+  }
+
+  async function isAgyAvailableFast(): Promise<boolean> {
+    if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) return true;
+    if (testDetector) {
+      const detected = await testDetector.detect();
+      const detectedAgy = detected.find((entry) => entry.id === "agy");
+      if (detectedAgy) return detectedAgy.available;
+    }
+    return isAgyAvailable();
+  }
+
+  async function detectRuntimeAvailability(): Promise<{ readonly claudeMeta: readonly AgentCliLaunchMetadata[]; readonly antigravity: boolean }> {
     // Console은 게이트웨이 라우트를 가진 유일한 호스트라 console-only CLI까지 후보로 받는다.
     const metadata = getAgentCliMetadata(getAgentCliIds());
     if ((process.env.FLEET_TERMINAL_CMD ?? "").trim().length > 0) {
-      return metadata.map((meta) => ({ id: meta.id, label: meta.label, available: true, signedIn: true }));
+      return {
+        claudeMeta: metadata.map((meta) => ({ id: meta.id, label: meta.label, available: true, signedIn: true })),
+        antigravity: true,
+      };
     }
     const detected = await detector.detect();
-    return combineAgentCliLaunchMetadata(metadata, detected);
+    const detectedAgy = detected.find((entry) => entry.id === "agy");
+    return {
+      claudeMeta: combineAgentCliLaunchMetadata(metadata, detected),
+      antigravity: detectedAgy ? detectedAgy.available : isAgyAvailable(),
+    };
+  }
+
+  async function buildAgentCliLaunchMetadata(): Promise<readonly AgentCliLaunchMetadata[]> {
+    return (await detectRuntimeAvailability()).claudeMeta;
   }
 
   async function buildLaunchKinds(): Promise<readonly ObjectiveLaunchKind[]> {
-    const metadata = await buildAgentCliLaunchMetadata();
-    return buildAgentCliLaunchKinds(metadata, AGENT_OBJECTIVE_TYPE, readProviderStatuses());
+    const { claudeMeta, antigravity } = await detectRuntimeAvailability();
+    return buildAgentCliLaunchKinds(claudeMeta, AGENT_OBJECTIVE_TYPE, readProviderStatuses(), { antigravity });
   }
 
 

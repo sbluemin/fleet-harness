@@ -623,7 +623,7 @@ function CommodoreMobileChat({ t, language, commodoreId, theaterId, view, cleare
           boardActionFlow
           openLedger={openLedger}
           references={references} openUIOpen={openUIOpen}
-          cards={<CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={onFail} />}
+          cards={<CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={onFail} />}
           decision={decision}
           composer={composer}
           inlineWorking

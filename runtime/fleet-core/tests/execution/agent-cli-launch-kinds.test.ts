@@ -69,4 +69,42 @@ describe("buildModelRoster login filter", () => {
       { id: "claude", type: "agent", title: "Claude (Gateway)", disabled: true, disabledReason: "Not installed" },
     ]);
   });
+
+  it("splits launch catalog availability by runtime so agy-only and claude-only environments stay truthful", () => {
+    const agyOnly = buildAgentCliLaunchKinds(
+      [{ id: "claude", label: "Claude", available: false, signedIn: true }],
+      "agent",
+      { claude: "not_connected", antigravity: "ok" },
+      { antigravity: true },
+    );
+    expect(agyOnly).toHaveLength(2);
+    expect(agyOnly[0]).toEqual({ id: "claude", type: "agent", title: "Claude", disabled: true, disabledReason: "Not installed" });
+    expect(agyOnly[1]?.id).toBe("antigravity");
+    expect(agyOnly[1]?.disabled).toBeUndefined();
+    expect(agyOnly[1]?.variants?.map((group) => group.id)).toEqual(["gateway:antigravity"]);
+    expect(agyOnly[1]?.variants?.[0]?.rows.some((row) => row.launch.model === "antigravity--gemini-4-neon")).toBe(true);
+
+    const claudeOnly = buildAgentCliLaunchKinds(
+      [{ id: "claude", label: "Claude", available: true, signedIn: true }],
+      "agent",
+      { claude: "ok", antigravity: "ok" },
+      { antigravity: false },
+    );
+    expect(claudeOnly[0]?.id).toBe("claude");
+    expect(claudeOnly[0]?.disabled).toBeUndefined();
+    expect(claudeOnly[0]?.variants?.some((group) => group.id === "gateway:antigravity")).toBe(false);
+    expect(claudeOnly[0]?.variants?.some((group) => group.id === "gateway:claude")).toBe(true);
+    expect(claudeOnly[1]).toEqual({ id: "antigravity", type: "agent", title: "Antigravity", disabled: true, disabledReason: "Not installed" });
+
+    const agySignedOut = buildAgentCliLaunchKinds(
+      [{ id: "claude", label: "Claude", available: false, signedIn: true }],
+      "agent",
+      { antigravity: "signed_out" },
+      { antigravity: true },
+    );
+    expect(agySignedOut).toEqual([
+      { id: "claude", type: "agent", title: "Claude", disabled: true, disabledReason: "Not installed" },
+      { id: "antigravity", type: "agent", title: "Antigravity", disabled: true, disabledReason: "Sign in required" },
+    ]);
+  });
 });

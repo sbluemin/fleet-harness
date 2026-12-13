@@ -1,5 +1,6 @@
 import * as React from "react";
 import { MenuCheckGlyph, ChevronGlyph } from "@fleet-console/ui/react";
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { objectiveRecordAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarAccent } from "../../../../workspace/client/avatar-accent.js";
 import { UseRequestCards } from "../use-request-card.js";
@@ -957,7 +958,7 @@ export function AgentChatView({
         ? <div className="agent-chat-sys agent-chat-sys--error" role="alert">{t("terminal.chat.sessionIdConflict")}</div>
         : null}
       {cliFailure !== null
-        ? <CliFailureCard t={getCommodoreT(language)} cause={cliFailure} canResend={retryText !== null} onResend={retry} />
+        ? <CliFailureCard t={getCommodoreT(language)} cause={cliFailure} {...(readObjectiveLaunch(context.objectiveRecord).model ? { model: readObjectiveLaunch(context.objectiveRecord).model } : {})} canResend={retryText !== null} onResend={retry} />
         : state.errorCode === "chat_turn_failed"
           ? <div className="agent-chat-sys agent-chat-sys--error">{t("terminal.chat.turnFailed")}</div>
           : null}

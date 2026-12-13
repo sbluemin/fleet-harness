@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Translate } from "@fleet-console/i18n";
 
+import { launchProviderFromModelId } from "../../ai-gateway/client/components/launch-provider-glyphs.js";
 import type { CommodoreMessageKey } from "./i18n/index.js";
 import type { CommodoreTranscriptEntry } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import type { ChatCliGateStatus } from "@fleet-console/protocol/features/commodore/shared/contracts/cli-status";
@@ -134,21 +135,28 @@ export function CommodoreCliGate({ t, status, checking, recheck, subject = "comm
   );
 }
 
+function resolveCliFailureCause(cause: "missing" | "signedout" | "agy-missing", model?: string): "missing" | "signedout" | "agy-missing" {
+  if (cause === "missing" && model && launchProviderFromModelId(model) === "antigravity") return "agy-missing";
+  return cause;
+}
+
 /**
  * C2 — 보낸 뒤 CLI 원인으로 실패했을 때의 원인 카드 본체. 사령관 채팅과 지휘관 채팅이 같은 문구·단추·동작을 공유한다.
  */
-export function CliFailureCard({ t, cause, onResend, canResend = true }: {
+export function CliFailureCard({ t, cause, model, onResend, canResend = true }: {
   readonly t: T;
-  readonly cause: "missing" | "signedout";
+  readonly cause: "missing" | "signedout" | "agy-missing";
+  readonly model?: string;
   readonly onResend?: () => void;
   readonly canResend?: boolean;
 }) {
+  const effective = resolveCliFailureCause(cause, model);
   return (
     <div className="objectives-commodore-cli-card" role="status">
-      <b>{t(`commodore.cli.fail.${cause}.title` as CommodoreMessageKey)}</b>
-      <p>{t(`commodore.cli.fail.${cause}.body` as CommodoreMessageKey)}</p>
+      <b>{t(`commodore.cli.fail.${effective}.title` as CommodoreMessageKey)}</b>
+      <p>{t(`commodore.cli.fail.${effective}.body` as CommodoreMessageKey)}</p>
       <div className="objectives-commodore-cli-card-actions">
-        {cause === "missing" ? (
+        {effective === "agy-missing" ? null : effective === "missing" ? (
           <button type="button" className="objectives-btn is-small" onClick={openClaudeInstallGuide}>{t("commodore.cli.action.install")}</button>
         ) : (
           <button type="button" className="objectives-btn is-small" onClick={openCommodoreLoginCard}>{t("commodore.cli.action.login")}</button>
@@ -165,15 +173,16 @@ export function CliFailureCard({ t, cause, onResend, canResend = true }: {
  * C2 — 보낸 뒤 CLI 원인으로 실패했을 때의 원인 카드. 「오류 · …」 줄 대신 서고,
  * 「다시 보내기」는 같은 대기 말을 다시 턴에 싣는다(자동 재시도는 없다).
  */
-export function CommodoreCliFailureCard({ t, commodoreId, entries, onFail }: {
+export function CommodoreCliFailureCard({ t, commodoreId, model, entries, onFail }: {
   readonly t: T;
   readonly commodoreId: string;
+  readonly model?: string;
   readonly entries: readonly CommodoreTranscriptEntry[];
   readonly onFail: (error: unknown) => void;
 }) {
   const cause = commodoreCliFailure(entries);
   if (!cause) return null;
-  return <CliFailureCard t={t} cause={cause} onResend={() => { void retryCommodore(commodoreId).catch(onFail); }} />;
+  return <CliFailureCard t={t} cause={cause} {...(model ? { model } : {})} onResend={() => { void retryCommodore(commodoreId).catch(onFail); }} />;
 }
 
 export function openClaudeInstallGuide(): void {

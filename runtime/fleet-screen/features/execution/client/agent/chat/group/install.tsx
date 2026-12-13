@@ -1,3 +1,4 @@
+import { readObjectiveLaunch } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import { useConversationDockHeight } from "../../../../../workspace/client/conversation/conversation-dock-height.js";
 import { OpenUINavigationContext } from "../../openui-boundary.js";
 import type { ConversationSpeaker, GroupConversationActions } from "../../../../shared/conversation/types.js";
@@ -194,6 +195,7 @@ function RootConversation({ root, language, phone = false }: { readonly root: Ob
         <CliFailureCard
           t={cliT}
           cause={snapshot.cliFailure}
+          {...(readObjectiveLaunch(root).model ? { model: readObjectiveLaunch(root).model } : {})}
           canResend={Boolean(actions && snapshot.cliFailurePrompt)}
           onResend={resendCliFailure}
         />

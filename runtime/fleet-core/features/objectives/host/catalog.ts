@@ -1,3 +1,4 @@
+import { catalogModelRuntime, type CatalogModelRuntime } from "@fleet-console/ai-gateway";
 import { canonicalModelId } from "@fleet-console/protocol/features/ai-gateway/shared/models";
 import { readLaunchVariantGroups } from "@fleet-console/protocol/features/objectives/shared/records/launch-variants";
 import type { ObjectivesFeatureDeps } from "./deps.js";
@@ -62,11 +63,12 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
     } catch { return null; }
   }
 
-  /** 실행 카탈로그의 모델 행 — 화면의 모델 메뉴(loadLaunchGroups)와 같은 해석이다: 변형 행의 launch.model, 강도는 그 행의 칩. 처음 나온 모델이 이긴다. */
-  async function loadCatalog(signal: AbortSignal | undefined): Promise<CatalogModel[] | null> {
+  /** 실행 카탈로그의 모델 행과 비활성 런타임 사유 — 화면의 모델 메뉴와 같은 해석이다: 변형 행의 launch.model, 강도는 그 행의 칩. 처음 나온 모델이 이긴다. */
+  async function loadCatalog(signal: AbortSignal | undefined): Promise<CatalogSnapshot | null> {
     const body = await loopback(CATALOG_PATH, CATALOG_TIMEOUT_MS, signal);
     if (!isRecord(body) || !Array.isArray(body.plugins)) return null;
     const rows: CatalogModel[] = [];
+    const disabledKinds = new Map<string, string>();
     const seen = new Set<string>();
     for (const plugin of body.plugins) {
       if (!isRecord(plugin) || !Array.isArray(plugin.kinds)) continue;
@@ -74,6 +76,9 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
         if (!isRecord(kind)) continue;
         const available = kind.disabled !== true;
         const reason = !available && typeof kind.disabledReason === "string" ? kind.disabledReason.slice(0, 200) : undefined;
+        if (!available && typeof kind.id === "string" && reason && !disabledKinds.has(kind.id)) {
+          disabledKinds.set(kind.id, reason);
+        }
         for (const group of readLaunchVariantGroups(kind.variants)) {
           for (const row of group.rows) {
             const model = row.launch.model;
@@ -85,7 +90,7 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
         }
       }
     }
-    return rows;
+    return { rows, disabledKinds };
   }
 
   /**
@@ -127,11 +132,38 @@ export function createModelCatalog(ctx: ObjectivesFeatureDeps) {
   return { enabledModels, checkProposal, checkCommander, checkAvailable };
 }
 
-function availableIn(catalog: readonly CatalogModel[] | null, model: string): void {
+interface CatalogSnapshot {
+  readonly rows: readonly CatalogModel[];
+  readonly disabledKinds: ReadonlyMap<string, string>;
+}
+
+function unavailableGuidance(runtime: CatalogModelRuntime, rawReason: string | undefined): { readonly reason?: string; readonly hint?: string } {
+  if (!rawReason) return {};
+  if (rawReason === "Not installed") {
+    return runtime === "antigravity"
+      ? { reason: "Antigravity CLI (agy) is not installed", hint: "Antigravity CLI (agy) is not installed on this machine; install agy or choose a model from fleet-ai-gateway models." }
+      : { reason: "Claude Code CLI is not installed", hint: "Claude Code CLI is not installed on this machine; install claude or choose a model from fleet-ai-gateway models." };
+  }
+  if (rawReason === "Sign in required") {
+    return runtime === "antigravity"
+      ? { reason: "Antigravity sign-in is required", hint: "Sign in to Antigravity (agy) or choose a model from fleet-ai-gateway models." }
+      : { reason: "Claude sign-in is required", hint: "Sign in to Claude Code CLI or choose a model from fleet-ai-gateway models." };
+  }
+  return { reason: rawReason };
+}
+
+function availableIn(catalog: CatalogSnapshot | null, model: string): void {
   if (!catalog) throw new ObjectiveStoreError("catalog_unavailable");
   const wanted = canonicalModelId(model);
-  const row = catalog.find((entry) => canonicalModelId(entry.model) === wanted);
-  if (!row || !row.available) throw new ObjectiveStoreError("model_not_in_catalog", undefined, { model, ...(row?.reason ? { reason: row.reason } : {}) });
+  const row = catalog.rows.find((entry) => canonicalModelId(entry.model) === wanted);
+  if (row && row.available) return;
+  const runtime = catalogModelRuntime(wanted);
+  const guidance = unavailableGuidance(runtime, row?.reason ?? catalog.disabledKinds.get(runtime));
+  throw new ObjectiveStoreError("model_not_in_catalog", undefined, {
+    model,
+    ...(guidance.reason ? { reason: guidance.reason } : {}),
+    ...(guidance.hint ? { hint: guidance.hint } : {}),
+  });
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

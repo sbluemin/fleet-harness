@@ -504,7 +504,7 @@ export function CommodoreChatPane({
                     openLedger={openLedger}
                     references={references}
                     openUIOpen={openUIOpen}
-                    cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} entries={entries} onFail={fail} />}
+                    cards={readOnly ? null : <CommodoreCliFailureCard t={t} commodoreId={commodoreId} {...(view?.state.model ? { model: view.state.model } : {})} entries={entries} onFail={fail} />}
                     decision={dock}
                     decisionInComposer={decisionShell}
                     composer={renderComposer()}

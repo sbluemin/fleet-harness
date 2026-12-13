@@ -222,6 +222,7 @@ export function createModelRosterHost(deps: {
       return { ...resolved, wireModel: rosterWireModelId(resolved.model) };
     },
     pinClaudeVersion: async (wireModel: string): Promise<string> => {
+      if (findClaudeGatewayModel(wireModel)?.provider !== "claude") return wireModel;
       try {
         await deps.ensureClaudeNativeModels?.();
       } catch {

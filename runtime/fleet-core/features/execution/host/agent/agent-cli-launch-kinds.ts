@@ -7,7 +7,7 @@
 
 import type { ObjectiveLaunchKind, ObjectiveLaunchVariantGroup } from "@fleet-console/protocol/features/objectives/shared/records/types";
 import type { AgentCliId } from "@fleet-console/agent-runtime/fleet";
-import type { ProviderStatusMap } from "@fleet-console/ai-gateway";
+import { catalogModelRuntime, type CatalogModelRuntime, type ProviderStatusMap } from "@fleet-console/ai-gateway";
 
 import { buildModelRoster, buildRosterFallbackGroup } from "../../../ai-gateway/host/model-roster.js";
 
@@ -24,6 +24,11 @@ export interface AgentCliInstallStatus {
   // 탐지 단위인 바이너리 명령(cliCommand): claude.
   readonly id: string;
   readonly available: boolean;
+}
+
+export interface AgentRuntimeLaunchAvailability {
+  /** 설치된 Antigravity CLI(`agy`) 가용 여부. 생략하면 기존 단일 Claude 종류만 반환한다. */
+  readonly antigravity?: boolean;
 }
 
 export function combineAgentCliLaunchMetadata(
@@ -50,33 +55,94 @@ export function buildAgentCliLaunchKinds(
   metadata: readonly AgentCliLaunchMetadata[],
   objectiveRecordType: string,
   statuses?: ProviderStatusMap,
+  runtimes?: AgentRuntimeLaunchAvailability,
 ): ObjectiveLaunchKind[] {
-  return metadata
-    .map((cli) => {
-      const disabledReason = resolveDisabledReason(cli);
+  const roster = buildModelRoster("launch", statuses);
+  const splitByRuntime = runtimes?.antigravity !== undefined;
+  const claudeGroups = splitByRuntime ? filterRosterByRuntime(roster, "claude") : roster;
+  const antigravityGroups = splitByRuntime ? filterRosterByRuntime(roster, "antigravity") : [];
+  const antigravityReady = runtimes?.antigravity === true && antigravityGroups.length > 0;
+  const kinds: ObjectiveLaunchKind[] = metadata.map((cli) => {
+    const disabledReason = resolveDisabledReason(cli);
+    if (disabledReason) {
       return {
         id: cli.id,
         type: objectiveRecordType,
         title: cli.label,
-        ...(disabledReason
-          ? { disabled: true, disabledReason }
-          : cli.id === "claude"
-            ? {
-              variants: buildClaudeLaunchVariants(statuses),
-            }
-            : {}),
+        disabled: true,
+        disabledReason,
       };
-    });
+    }
+    if (cli.id !== "claude") {
+      return {
+        id: cli.id,
+        type: objectiveRecordType,
+        title: cli.label,
+      };
+    }
+    if (claudeGroups.length > 0) {
+      return {
+        id: cli.id,
+        type: objectiveRecordType,
+        title: cli.label,
+        variants: claudeGroups,
+      };
+    }
+    if (antigravityReady) {
+      return {
+        id: cli.id,
+        type: objectiveRecordType,
+        title: cli.label,
+        disabled: true,
+        disabledReason: "Sign in required",
+      };
+    }
+    return {
+      id: cli.id,
+      type: objectiveRecordType,
+      title: cli.label,
+      variants: [buildRosterFallbackGroup()],
+    };
+  });
+
+  if (splitByRuntime) {
+    if (!runtimes.antigravity) {
+      kinds.push({
+        id: "antigravity",
+        type: objectiveRecordType,
+        title: "Antigravity",
+        disabled: true,
+        disabledReason: "Not installed",
+      });
+    } else if (antigravityGroups.length === 0) {
+      kinds.push({
+        id: "antigravity",
+        type: objectiveRecordType,
+        title: "Antigravity",
+        disabled: true,
+        disabledReason: "Sign in required",
+      });
+    } else {
+      kinds.push({
+        id: "antigravity",
+        type: objectiveRecordType,
+        title: "Antigravity",
+        variants: antigravityGroups,
+      });
+    }
+  }
+
+  return kinds;
 }
 
-/**
- * Claude 종류의 런치 행은 모델 로스터의 launch 투영 그대로다 — 로그인된 공급자의 카탈로그 전체가
- * 새 세션·채팅 좌표·캔버스·Objectives 보드의 선택지다. 그 카탈로그가 비면(전부 로그아웃) 최후 폴백
- * (sonnet) 한 행의 폴백 띠만 서고, 표면은 그 띠를 폴백 표식으로 그린다.
- */
-function buildClaudeLaunchVariants(statuses: ProviderStatusMap | undefined): readonly ObjectiveLaunchVariantGroup[] {
-  const roster = buildModelRoster("launch", statuses);
-  return roster.length > 0 ? roster : [buildRosterFallbackGroup()];
+function filterRosterByRuntime(
+  roster: readonly ObjectiveLaunchVariantGroup[],
+  runtime: CatalogModelRuntime,
+): readonly ObjectiveLaunchVariantGroup[] {
+  return roster.flatMap((group) => {
+    const rows = group.rows.filter((row) => catalogModelRuntime(row.launch.model ?? row.id) === runtime);
+    return rows.length > 0 ? [{ ...group, rows }] : [];
+  });
 }
 
 function resolveDisabledReason(cli: AgentCliLaunchMetadata): string | undefined {
