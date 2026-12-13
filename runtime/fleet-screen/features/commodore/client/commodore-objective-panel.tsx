@@ -972,7 +972,6 @@ export function CommodoreObjectivePanel({
 
   const settleHeightImmediate = useCallback((targetH: number, maxH: number) => {
     cancelHeightRaf();
-    clearHeightDebounce();
     const hrt = heightSpringRef.current;
     const clamped = clampObjectivePanelHeight(targetH, maxH);
     hrt.h = clamped;
@@ -984,7 +983,7 @@ export function CommodoreObjectivePanel({
     applyPanelHeight(clamped, maxH, false);
     clampListScroll();
     syncListScrollVisuals(false, clamped, hrt.lastNaturalH, maxH);
-  }, [cancelHeightRaf, clearHeightDebounce, applyPanelHeight, clampListScroll, syncListScrollVisuals]);
+  }, [cancelHeightRaf, applyPanelHeight, clampListScroll, syncListScrollVisuals]);
 
   const startHeightSpring = useCallback((targetH: number, maxH: number, omega: number) => {
     const hrt = heightSpringRef.current;
@@ -1067,6 +1066,7 @@ export function CommodoreObjectivePanel({
     const desiredH = clampObjectivePanelHeight(naturalH, maxH);
 
     if (reason === "instant") {
+      clearHeightDebounce();
       hrt.liveLockedAtCap = desiredH >= maxH - 1;
       hrt.highWaterH = desiredH;
       settleHeightImmediate(desiredH, maxH);
