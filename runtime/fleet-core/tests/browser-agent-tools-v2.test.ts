@@ -1607,6 +1607,9 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
       expect(Number(autoCdp?.params.y)).toBeCloseTo(468 * fitScale1, 1);
       const autoAt = await service.clickAt(OBJECTIVE, 490, 468, {}, tab.id);
       expect(autoAt.hit).toMatchObject({ id: "prompt-btn", disabled: false });
+      // Default inspectAt (annotation overlay) keeps frame-to-layout division by visualViewport.scale.
+      const autoInspect = await service.inspectAt(OBJECTIVE, Math.round(490 * autoScale), Math.round(468 * autoScale), tab.id);
+      expect(autoInspect).toMatchObject({ id: "prompt-btn" });
 
       // Pinch-zoom (vv.scale = 2.0) with panned visualViewport offset (40, 60):
       // both clickRef and scrolled hoverRef subtract visualViewport offset without multiplying by vv.scale.

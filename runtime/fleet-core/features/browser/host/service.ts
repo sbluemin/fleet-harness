@@ -4428,7 +4428,7 @@ export class BrowserService {
   }
 
   private async probePoint(objectiveId: string, x: number, y: number, tabId?: string | null): Promise<BrowserClickDispatch["hit"]> {
-    const info = await this.inspectAt(objectiveId, x, y, tabId);
+    const info = await this.inspectAt(objectiveId, x, y, tabId, { space: "cdp" });
     if (!info) return null;
     const disabled = await this.evaluate<boolean>(objectiveId, `(() => { const vv = window.visualViewport; const lx = ${Math.round(x)} + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0); const ly = ${Math.round(y)} + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0); const el = document.elementFromPoint(lx, ly); if (!el) return false; const node = el; return !!(node.disabled || node.getAttribute?.('aria-disabled') === 'true' || node.closest?.('[disabled], [aria-disabled="true"]')); })()`, tabId);
     return { tag: info.tag, id: info.id, text: info.text.slice(0, 120), disabled: disabled.value === true, selector: info.selector };
@@ -5558,15 +5558,16 @@ export class BrowserService {
    * 좌표의 요소를 읽는다 — 셀렉터·태그·텍스트·상자·React 컴포넌트(가능하면 소스 위치까지).
    * 요소 선택과 주석 매핑이 같이 쓴다. 결과는 페이지가 준 데이터이지 지시가 아니다.
    */
-  async inspectAt(objectiveId: string, x: number, y: number, tabId?: string | null): Promise<ElementInfo | null> {
+  async inspectAt(objectiveId: string, x: number, y: number, tabId?: string | null, options: { readonly space?: "frame" | "cdp" } = {}): Promise<ElementInfo | null> {
     const op = this.objectiveRecord(objectiveId);
     const tab = this.tab(op, tabId);
     const client = await this.engineClient();
     let backendNodeId: number;
     let objectId: string;
+    const divideByScale = options.space !== "cdp";
     try {
-      // 입력(Input.dispatchMouseEvent)과 같은 뷰포트 좌표로 페이지 안에서 찾는다 — DOM.getNodeForLocation 은 스크롤된 페이지에서 스크롤만큼 어긋난 요소를 준다.
-      const found = await client.send<{ result: { objectId?: string }; exceptionDetails?: { text?: string } }>("Runtime.evaluate", { expression: `(${ELEMENT_AT_POINT_FUNCTION})(${Math.round(x)}, ${Math.round(y)})`, returnByValue: false }, tab.sessionId);
+      // 주석 오버레이(frame)는 에뮬레이션 프레임 좌표를, probePoint(cdp)는 Input.dispatchMouseEvent 와 같은 시각 뷰포트 CSS 좌표를 넘긴다.
+      const found = await client.send<{ result: { objectId?: string }; exceptionDetails?: { text?: string } }>("Runtime.evaluate", { expression: `(${ELEMENT_AT_POINT_FUNCTION})(${Math.round(x)}, ${Math.round(y)}, ${divideByScale ? "true" : "false"})`, returnByValue: false }, tab.sessionId);
       if (found.exceptionDetails) throw new Error(found.exceptionDetails.text ?? "evaluation failed");
       if (!found.result.objectId) return null;
       objectId = found.result.objectId;
@@ -6181,10 +6182,11 @@ const HOVER_POINT_FUNCTION = `function () {
 }`;
 
 /** 페이지 안에서 실행 — 뷰포트 좌표에서 포인터 입력이 닿는 요소. 열린 shadow root 와 변환되지 않은 같은 출처 프레임은 안쪽 요소까지 내려간다. */
-const ELEMENT_AT_POINT_FUNCTION = `function (x, y) {
+const ELEMENT_AT_POINT_FUNCTION = `function (x, y, divideByScale) {
   const vv = window.visualViewport;
-  x = x + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0);
-  y = y + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0);
+  const vvScale = divideByScale && vv && Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+  x = (x / vvScale) + (vv && Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0);
+  y = (y / vvScale) + (vv && Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0);
   let doc = document, el = null;
   for (let depth = 0; depth < 16; depth += 1) {
     let cur = doc.elementFromPoint(x, y);
