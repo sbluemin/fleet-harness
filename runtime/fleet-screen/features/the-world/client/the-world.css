@@ -24922,6 +24922,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 
 /* 3. 목록 섹션 & 2단 정돈 툴바 (회색 세그먼트 트랙 없음) */
 .the-world-root .the-world-war-room .the-world-wr-list-section {
+  --wr-ranking-height: min(516px, calc(100vh - 308px));
   flex: 1 1 auto;
   min-height: 200px;
   overflow: hidden;
@@ -25174,8 +25175,11 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
 }
 
 /* 4. 확장된 목록 스크롤 영역 */
-.the-world-root .the-world-war-room .the-world-wr-ranking-wrap {
-  flex: 1 1 auto;
+.the-world-root .the-world-war-room .the-world-wr-ranking-wrap,
+.the-world-root .the-world-war-room .the-world-wr-atlas-empty {
+  box-sizing: border-box;
+  flex: 0 1 auto;
+  height: calc(var(--wr-ranking-height) + 37px); /* 하단 스크롤 안내 영역을 결과 수와 무관하게 확보 */
   min-height: 0;
   border-radius: var(--radius-md);
 }
@@ -25185,17 +25189,15 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   min-height: 0;
   padding-bottom: 10px;
   scroll-padding-bottom: 10px;
-  max-height: min(516px, calc(100vh - 308px));
+  max-height: var(--wr-ranking-height);
 }
 
 .the-world-root .the-world-war-room .the-world-wr-ranking.is-ranking-mode {
   gap: 0;
-  max-height: min(516px, calc(100vh - 308px));
 }
 
 .the-world-root .the-world-war-room .the-world-wr-ranking.is-atlas-mode {
   gap: 8px;
-  max-height: min(516px, calc(100vh - 308px));
 }
 
 /* 5. 사령관별 행: 겹겹이 박스·좌측 띠 없이 개방형 반투명 리스트 행 */
@@ -25492,9 +25494,7 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 112px;
   padding: var(--space-4);
-  border-radius: var(--radius-md);
   border: 1px dashed var(--wr-hairline-strong);
   background: var(--wr-surface-whisper);
   color: var(--world-hud-ink-muted);
