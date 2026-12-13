@@ -29,7 +29,7 @@ import http2 from "node:http2";
 import os from "node:os";
 import path from "node:path";
 import type { Duplex } from "node:stream";
-import { createBrowserDesktopRouter, type DesktopBrowserSseSubscriber } from "../../../features/browser/host/desktop-routes.js";
+import { createBrowserDesktopRouter, createDesktopBrowserSsePublisher, type DesktopBrowserSseSubscriber } from "../../../features/browser/host/desktop-routes.js";
 import { createBrowserRemoteStreamAdapter } from "../../../features/browser/host/remote-stream-adapter.js";
 import { createComputerUseRouter } from "../../../features/computer-use/host/routes.js";
 import { createComputerUseDesktopRouter } from "../../../features/computer-use/host/desktop-routes.js";
@@ -66,7 +66,7 @@ import { createAdmiralMcpHost } from "../../../features/execution/host/admiral-m
 
 import { createFleetComputerUsePlatform } from "../../../features/computer-use/runtime/fleet-helper.js";
 import { DESKTOP_COMPUTER_USE_EVENTS_PATH, DESKTOP_COMPUTER_USE_RELAY_PATH } from "@fleet-console/protocol/desktop";
-import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
+import { DESKTOP_BROWSER_COMMODORE_SPACE_PREFIX, DESKTOP_BROWSER_REMOTE_CONTROL_CAPABILITY, commodoreBrowserSpaceId, commodoreOfBrowserSpace, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_OWNER_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, DESKTOP_BROWSER_VIEWER_EVENT, DESKTOP_BROWSER_VIEWER_EVENTS_PATH, DESKTOP_BROWSER_VIEWER_PATH, DESKTOP_SCREEN_PERMISSION_REPORT_AGENT, DESKTOP_WINDOW_COMMAND_EVENT, type BrowserExecutionHost, type BrowserSurfaceModeKind, type DesktopScreenPermissionReason, type DesktopWindowCommand } from "@fleet-console/protocol/desktop";
 import { createOwnedProcessRegistry, pruneConsoleExitRecords, type OwnedProcessRegistry } from "@fleet-console/lifecycle";
 import type { OwnedProcessPort } from "@fleet-console/process";
 import { createApprovalCore } from "@fleet-console/approval";
@@ -754,48 +754,13 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
    * 창이든, 원격에서 건너온 창이든) 붙을 수 있고, 뷰는 그중 호스트 하나의 창에만 산다. 호스트가 아닌 셸은 빈 스냅샷을
    * 받는다 — 그 창에는 뷰가 없어야 한다.
    */
-  const desktopEngine = new DesktopEngine({
-    publish: (snapshot, host) => {
-      if (desktopBrowserSseSubscribers.size === 0) return;
-      settleRemoteExpiry();
-      let full: string | null = null;
-      let empty: string | null = null;
-      for (const [res, subscriber] of desktopBrowserSseSubscribers) {
-        if (res.destroyed) continue;
-        if (subscriber.owner === host) {
-          full ??= encodeSseData(DESKTOP_BROWSER_EVENT, snapshot);
-          res.write(full);
-        } else {
-          empty ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: snapshot.generation, epoch: snapshot.epoch, views: [], commands: [] });
-          res.write(empty);
-        }
-      }
-    },
-    publishCommands: (delta, host) => {
-      if (desktopBrowserSseSubscribers.size === 0) return;
-      settleRemoteExpiry();
-      let deltaFrame: string | null = null;
-      let fullFrame: string | null = null;
-      let emptyFrame: string | null = null;
-      for (const [res, subscriber] of desktopBrowserSseSubscribers) {
-        if (res.destroyed) continue;
-        if (subscriber.owner === host) {
-          if (subscriber.commandDelta) {
-            // 명령 완료·취소(`commands: []`)는 델타 구독자에게 다시 보낼 상태가 없다 — 셸은 실행 id 를 이미 기억한다.
-            if (delta.commands.length === 0) continue;
-            deltaFrame ??= encodeSseData(DESKTOP_BROWSER_COMMANDS_EVENT, delta);
-            res.write(deltaFrame);
-          } else {
-            // 구형 셸은 전체 스냅샷 이벤트만 읽으므로 기존 계약대로 전체 스냅샷을 보낸다.
-            fullFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, desktopEngine.snapshot());
-            res.write(fullFrame);
-          }
-        } else if (!subscriber.commandDelta) {
-          emptyFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: delta.generation, epoch: delta.epoch, views: [], commands: [] });
-          res.write(emptyFrame);
-        }
-      }
-    },
+  const desktopEngine: DesktopEngine = new DesktopEngine({
+    ...createDesktopBrowserSsePublisher({
+      subscribers: desktopBrowserSseSubscribers,
+      encodeSseData,
+      snapshot: () => desktopEngine.snapshot(),
+      beforePublish: settleRemoteExpiry,
+    }),
     log: (message) => process.stdout.write(`[fleet-browser] ${message}\n`),
   });
   /**

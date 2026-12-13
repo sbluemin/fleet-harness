@@ -1,12 +1,68 @@
 import type * as http from "node:http";
-import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay } from "@fleet-console/protocol/desktop";
-import type { DesktopEngine } from "./desktop-engine.js";
+import { DESKTOP_BROWSER_CAPABILITIES_HEADER, DESKTOP_BROWSER_COMMAND_DELTA_CAPABILITY, DESKTOP_BROWSER_COMMANDS_EVENT, DESKTOP_BROWSER_EVENT, DESKTOP_BROWSER_EVENTS_PATH, DESKTOP_BROWSER_FRAME_CSS_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_CSS_WIDTH_HEADER, DESKTOP_BROWSER_FRAME_HEIGHT_HEADER, DESKTOP_BROWSER_FRAME_MAX_BYTES, DESKTOP_BROWSER_FRAME_PATH, DESKTOP_BROWSER_FRAME_WIDTH_HEADER, DESKTOP_BROWSER_PATH, DESKTOP_BROWSER_RELAY_PATH, DESKTOP_BROWSER_VIEW_HEADER, hasDesktopBrowserCapability, isDesktopBrowserRelay, type DesktopBrowserSnapshot } from "@fleet-console/protocol/desktop";
+import type { DesktopEngine, DesktopEngineDeps } from "./desktop-engine.js";
 import type { BrowserService } from "./service.js";
 
 export interface DesktopBrowserSseSubscriber {
   readonly owner: string;
   /** `desktop:browser:commands` 경량 명령 델타 수신 가능 여부(구형 셸은 false). */
   readonly commandDelta: boolean;
+}
+
+/**
+ * 구독자별 capability(`commandDelta`)에 따라 `DesktopEngine` 의 전체 스냅샷·경량 명령 델타를 SSE 로 분배한다.
+ * 서버 부트스트랩과 통합 테스트가 같은 구현을 공유한다.
+ */
+export function createDesktopBrowserSsePublisher(deps: {
+  readonly subscribers: Map<http.ServerResponse, DesktopBrowserSseSubscriber>;
+  readonly encodeSseData: (event: string, payload: unknown) => string;
+  readonly snapshot: () => DesktopBrowserSnapshot;
+  readonly beforePublish?: () => void;
+}): Pick<DesktopEngineDeps, "publish" | "publishCommands"> {
+  const { subscribers, encodeSseData, snapshot, beforePublish } = deps;
+  return {
+    publish: (fullSnapshot, host) => {
+      if (subscribers.size === 0) return;
+      beforePublish?.();
+      let full: string | null = null;
+      let empty: string | null = null;
+      for (const [res, subscriber] of subscribers) {
+        if (res.destroyed) continue;
+        if (subscriber.owner === host) {
+          full ??= encodeSseData(DESKTOP_BROWSER_EVENT, fullSnapshot);
+          res.write(full);
+        } else {
+          empty ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: fullSnapshot.generation, epoch: fullSnapshot.epoch, views: [], commands: [] });
+          res.write(empty);
+        }
+      }
+    },
+    publishCommands: (delta, host) => {
+      if (subscribers.size === 0) return;
+      beforePublish?.();
+      let deltaFrame: string | null = null;
+      let fullFrame: string | null = null;
+      let emptyFrame: string | null = null;
+      for (const [res, subscriber] of subscribers) {
+        if (res.destroyed) continue;
+        if (subscriber.owner === host) {
+          if (subscriber.commandDelta) {
+            // 명령 완료·취소(`commands: []`)는 델타 구독자에게 다시 보낼 상태가 없다 — 셸은 실행 id 를 이미 기억한다.
+            if (delta.commands.length === 0) continue;
+            deltaFrame ??= encodeSseData(DESKTOP_BROWSER_COMMANDS_EVENT, delta);
+            res.write(deltaFrame);
+          } else {
+            // 구형 셸은 전체 스냅샷 이벤트만 읽으므로 기존 계약대로 전체 스냅샷을 보낸다.
+            fullFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, snapshot());
+            res.write(fullFrame);
+          }
+        } else if (!subscriber.commandDelta) {
+          emptyFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: delta.generation, epoch: delta.epoch, views: [], commands: [] });
+          res.write(emptyFrame);
+        }
+      }
+    },
+  };
 }
 
 interface BrowserDesktopRouteDeps {

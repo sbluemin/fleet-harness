@@ -14,7 +14,7 @@ import {
 
 import { encodeSseData, withSecurityHeaders } from "../core/host/transport/http-infra.js";
 import { DesktopEngine } from "../features/browser/host/desktop-engine.js";
-import { createBrowserDesktopRouter, type DesktopBrowserSseSubscriber } from "../features/browser/host/desktop-routes.js";
+import { createBrowserDesktopRouter, createDesktopBrowserSsePublisher, type DesktopBrowserSseSubscriber } from "../features/browser/host/desktop-routes.js";
 
 /**
  * 네이티브 뷰 엔진의 수명 계약 — 호스트 셸이 붙어 있는 동안 탭 생성이 뷰 생성·부착으로 풀리고, 세션 명령이 스냅샷으로
@@ -153,35 +153,11 @@ describe("desktop native browser engine", () => {
   it("negotiates command-delta SSE per subscriber, keeps legacy and multi-client compat, and resyncs pending commands on reconnect", async () => {
     const subscribers = new Map<http.ServerResponse, DesktopBrowserSseSubscriber>();
     const engine: DesktopEngine = new DesktopEngine({
-      publish: (snapshot, host) => {
-        let full: string | null = null;
-        let empty: string | null = null;
-        for (const [res, sub] of subscribers) {
-          if (res.destroyed) continue;
-          if (sub.owner === host) {
-            full ??= encodeSseData(DESKTOP_BROWSER_EVENT, snapshot);
-            res.write(full);
-          } else {
-            empty ??= encodeSseData(DESKTOP_BROWSER_EVENT, { generation: snapshot.generation, epoch: snapshot.epoch, views: [], commands: [] });
-            res.write(empty);
-          }
-        }
-      },
-      publishCommands: (delta, host) => {
-        let deltaFrame: string | null = null;
-        let fullFrame: string | null = null;
-        for (const [res, sub] of subscribers) {
-          if (res.destroyed || sub.owner !== host) continue;
-          if (sub.commandDelta) {
-            if (delta.commands.length === 0) continue;
-            deltaFrame ??= encodeSseData(DESKTOP_BROWSER_COMMANDS_EVENT, delta);
-            res.write(deltaFrame);
-          } else {
-            fullFrame ??= encodeSseData(DESKTOP_BROWSER_EVENT, engine.snapshot());
-            res.write(fullFrame);
-          }
-        }
-      },
+      ...createDesktopBrowserSsePublisher({
+        subscribers,
+        encodeSseData,
+        snapshot: () => engine.snapshot(),
+      }),
       log: () => {},
     });
 
