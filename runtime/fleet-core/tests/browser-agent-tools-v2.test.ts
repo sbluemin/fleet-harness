@@ -1472,42 +1472,80 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
     }
   });
 
-  it("V1(3) fitScale < 1: scales CDP Input.dispatchMouseEvent by fitScale, converts visualViewport offset, keeps ControlGuard pointer unscaled, flushes pending resize, and resets on responsive", async () => {
+  it("V1(3) fitScale < 1 and visualViewport.scale != 1: scales CDP Input.dispatchMouseEvent by fitScale only, preserves offset subtraction across mobile auto-zoom and pinch-zoom, and keeps ControlGuard pointer inside emulated frame", async () => {
     let paneSize = { width: 323, height: 668, scale: 2 };
+    let currentRect = { left: 35, top: 521, width: 160, height: 32, right: 195, bottom: 553 };
+    let currentVv = { offsetLeft: 0, offsetTop: 131.5, scale: 1, width: 375, height: 812 };
+    let forceHoverScroll = false;
+    const makeFakeDom = () => {
+      const fakeBtn: Record<string, unknown> = {
+        nodeType: 1,
+        tagName: "BUTTON",
+        id: "prompt-btn",
+        innerText: "실행",
+        disabled: false,
+        isConnected: true,
+        classList: [],
+        getBoundingClientRect: () => currentRect,
+        getAttribute: () => null,
+        closest: () => null,
+        contains: (other: unknown) => other === fakeBtn,
+        scrollIntoView: () => {},
+        getRootNode: () => fakeDoc,
+      };
+      const fakeDoc: Record<string, unknown> = {
+        elementFromPoint: (x: number, y: number) => (
+          x >= currentRect.left && x <= currentRect.right && y >= currentRect.top && y <= currentRect.bottom ? fakeBtn : null
+        ),
+        defaultView: null as unknown,
+      };
+      const fakeWin: Record<string, unknown> = {
+        innerWidth: currentVv.width,
+        innerHeight: currentVv.height,
+        visualViewport: currentVv,
+        getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+      };
+      fakeWin.top = fakeWin;
+      fakeDoc.defaultView = fakeWin;
+      fakeBtn.ownerDocument = fakeDoc;
+      return { fakeBtn, fakeDoc, fakeWin };
+    };
     const desktop = createV3StubDesktop((method, params) => {
       if (method === "DOM.resolveNode") return { object: { objectId: "obj-btn" } };
+      if (method === "DOM.describeNode") return { node: { backendNodeId: 701 } };
+      if (method === "DOM.getBoxModel") {
+        const { left, top, right, bottom } = currentRect;
+        return { model: { content: [left, top, right, top, right, bottom, left, bottom] } };
+      }
+      if (method === "Runtime.evaluate") {
+        const expr = String(params.expression ?? "");
+        if (expr.includes("elementFromPoint")) {
+          const { fakeBtn, fakeDoc, fakeWin } = makeFakeDom();
+          const evaluated = new Function("window", "document", `return (${expr});`)(fakeWin, fakeDoc);
+          if (params.returnByValue === false) {
+            return { result: evaluated === fakeBtn ? { objectId: "obj-btn" } : {} };
+          }
+          return { result: { value: evaluated } };
+        }
+      }
       if (method === "Runtime.callFunctionOn") {
         const fn = String(params.functionDeclaration ?? "");
         if (fn.includes("isConnected") && fn.includes("hasBox")) {
           return { result: { value: { connected: true, scrolled: false, hasBox: true } } };
         }
-        if (fn.includes("elementFromPoint")) {
-          // Execute the actual HIT_TEST_FUNCTION against a fake element & visualViewport (offsetTop=131.5 like mobile overflow)
-          const fakeBtn: Record<string, unknown> = {
-            nodeType: 1,
-            tagName: "BUTTON",
-            id: "prompt-btn",
-            innerText: "실행",
-            disabled: false,
-            classList: [],
-            getBoundingClientRect: () => ({ left: 35, top: 521, width: 160, height: 32, right: 195, bottom: 553 }),
-            getAttribute: () => null,
-            closest: () => null,
-            contains: (other: unknown) => other === fakeBtn,
-            getRootNode: () => fakeDoc,
-          };
-          const fakeDoc: Record<string, unknown> = {
-            elementFromPoint: (x: number, y: number) => (x >= 35 && x <= 195 && y >= 521 && y <= 553 ? fakeBtn : null),
-            defaultView: null as unknown,
-          };
-          const fakeWin: Record<string, unknown> = {
-            visualViewport: { offsetLeft: 0, offsetTop: 131.5, scale: 1, width: 375, height: 812 },
-          };
-          fakeWin.top = fakeWin;
-          fakeDoc.defaultView = fakeWin;
-          fakeBtn.ownerDocument = fakeDoc;
+        if (fn.includes("__reactFiber$")) {
+          return { result: { value: { selector: "button#prompt-btn", tag: "button", id: "prompt-btn", classes: [], text: "실행", role: null, box: { x: Math.round(currentRect.left), y: Math.round(currentRect.top), width: Math.round(currentRect.width), height: Math.round(currentRect.height) }, component: null, source: null, styles: {} } } };
+        }
+        if (fn.includes("elementFromPoint") || fn.includes("visualViewport")) {
+          const { fakeBtn, fakeDoc, fakeWin } = makeFakeDom();
+          if (forceHoverScroll && fn.includes("scrollIntoView")) {
+            fakeBtn.scrollIntoView = () => {};
+          }
           const compiled = new Function("window", "document", `return (${fn}).call(this);`);
-          const value = compiled.call(fakeBtn, fakeWin, fakeDoc);
+          const value = compiled.call(fakeBtn, fakeWin, fakeDoc) as Record<string, unknown> | null;
+          if (forceHoverScroll && value && "scrolled" in value) {
+            return { result: { value: { ...value, scrolled: true } } };
+          }
           return { result: { value } };
         }
       }
@@ -1552,6 +1590,47 @@ describe("browser agent tools v4 (A1~A3, F1, fixes #1~#3, C1/C3)", () => {
         expect(Number(ev.params.x)).toBeCloseTo(115 * fitScale1, 1);
         expect(Number(ev.params.y)).toBeCloseTo(405.5 * fitScale1, 1);
       }
+
+      // Mobile auto-zoom without viewport meta (980px layout scaled to 375px -> vv.scale = 375/980 ≈ 0.3827):
+      // CDP clickRef/hoverRef/clickAt must NOT multiply or divide by visualViewport.scale, while ControlGuard pointer stays inside 375x812.
+      const autoScale = 375 / 980;
+      currentRect = { left: 320, top: 420, width: 340, height: 96, right: 660, bottom: 516 };
+      currentVv = { offsetLeft: 0, offsetTop: 0, scale: autoScale, width: 980, height: 2122 };
+      desktop.dispatchBatches.length = 0;
+      const autoClicked = await service.clickRef(OBJECTIVE, "ref_prompt", {}, tab.id);
+      expect(autoClicked.x).toBe(490);
+      expect(autoClicked.y).toBe(468);
+      const autoSpace = service.state(OBJECTIVE).spaces.find((s) => s.id === caller.spaceId)!;
+      expect(autoSpace.pointer).toMatchObject({ x: Math.round(490 * autoScale), y: Math.round(468 * autoScale), kind: "click" });
+      const autoCdp = desktop.dispatchBatches.at(-1)!.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed");
+      expect(Number(autoCdp?.params.x)).toBeCloseTo(490 * fitScale1, 1);
+      expect(Number(autoCdp?.params.y)).toBeCloseTo(468 * fitScale1, 1);
+      const autoAt = await service.clickAt(OBJECTIVE, 490, 468, {}, tab.id);
+      expect(autoAt.hit).toMatchObject({ id: "prompt-btn", disabled: false });
+      // Default inspectAt (annotation overlay) keeps frame-to-layout division by visualViewport.scale.
+      const autoInspect = await service.inspectAt(OBJECTIVE, Math.round(490 * autoScale), Math.round(468 * autoScale), tab.id);
+      expect(autoInspect).toMatchObject({ id: "prompt-btn" });
+
+      // Pinch-zoom (vv.scale = 2.0) with panned visualViewport offset (40, 60):
+      // both clickRef and scrolled hoverRef subtract visualViewport offset without multiplying by vv.scale.
+      currentRect = { left: 77.5, top: 100, width: 220, height: 56, right: 297.5, bottom: 156 };
+      currentVv = { offsetLeft: 40, offsetTop: 60, scale: 2, width: 187.5, height: 406 };
+      desktop.dispatchBatches.length = 0;
+      const pinchClicked = await service.clickRef(OBJECTIVE, "ref_prompt", {}, tab.id);
+      expect(pinchClicked.x).toBe(148);
+      expect(pinchClicked.y).toBe(68);
+      const pinchCdp = desktop.dispatchBatches.at(-1)!.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed");
+      expect(Number(pinchCdp?.params.x)).toBeCloseTo(147.5 * fitScale1, 1);
+      expect(Number(pinchCdp?.params.y)).toBeCloseTo(68 * fitScale1, 1);
+      desktop.cdpCalls.length = 0;
+      forceHoverScroll = true;
+      const pinchHovered = await service.hoverRef(OBJECTIVE, "ref_prompt", {}, tab.id);
+      forceHoverScroll = false;
+      expect(pinchHovered.x).toBe(148);
+      expect(pinchHovered.y).toBe(68);
+      const pinchHoverEv = desktop.cdpCalls.find((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mouseMoved");
+      expect(Number(pinchHoverEv?.params.x)).toBeCloseTo(147.5 * fitScale1, 1);
+      expect(Number(pinchHoverEv?.params.y)).toBeCloseTo(68 * fitScale1, 1);
 
       // mouse(wheel) also scales CDP x/y by fitScale1 while preserving unscaled pointer
       desktop.cdpCalls.length = 0;
