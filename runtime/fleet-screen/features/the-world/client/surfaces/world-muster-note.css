@@ -73,8 +73,8 @@
 .the-world-muster-note-body {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 7px 10px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -83,20 +83,20 @@
 .the-world-muster-note-intro {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .the-world-muster-note-subtitle {
   margin: 0;
   font-size: var(--t-2xs);
-  line-height: 1.45;
+  line-height: 1.35;
   color: var(--muster-ink-muted);
 }
 
 .the-world-muster-note-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .the-world-muster-note-section-head {
@@ -104,7 +104,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .the-world-muster-note-label-group {
@@ -173,20 +173,20 @@
 
 .the-world-muster-note-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 5px;
-  max-height: 152px;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 4px;
+  max-height: 96px;
   overflow-y: auto;
-  padding: 2px;
+  padding: 1px;
 }
 
 .the-world-muster-note-recipient {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding: 5px 8px;
-  border-radius: 9px;
+  padding: 3px 6px;
+  border-radius: 8px;
   border: 1px solid var(--muster-border-subtle);
   background: var(--muster-card);
   color: var(--muster-ink);
@@ -239,17 +239,17 @@
 
 .the-world-muster-note-textarea {
   width: 100%;
-  min-height: 76px;
-  max-height: 140px;
+  min-height: 54px;
+  max-height: 88px;
   resize: vertical;
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
   border: 1px solid var(--muster-border);
   background: var(--muster-field);
   color: var(--muster-ink-strong);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
-  line-height: 1.5;
+  line-height: 1.4;
   box-sizing: border-box;
 }
 
@@ -264,13 +264,13 @@
 }
 
 .the-world-muster-note-confirm-banner {
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 6px 9px;
+  border-radius: 9px;
   border: 1px solid color-mix(in oklab, var(--muster-accent-amber) 44%, var(--muster-border));
   background: color-mix(in oklab, var(--muster-accent-amber) 12%, var(--muster-card));
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .the-world-muster-note-confirm-title {
@@ -282,23 +282,23 @@
 .the-world-muster-note-confirm-desc {
   margin: 0;
   font-size: var(--t-2xs);
-  line-height: 1.45;
+  line-height: 1.38;
   color: var(--muster-ink);
 }
 
 .the-world-muster-note-target-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  max-height: 84px;
+  gap: 4px;
+  max-height: 76px;
   overflow-y: auto;
 }
 
 .the-world-muster-note-target-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
+  gap: 4px;
+  padding: 2px 7px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--muster-border-subtle);
   background: var(--muster-card);
@@ -308,28 +308,28 @@
 
 .the-world-muster-note-preview-box {
   margin: 0;
-  padding: 9px 11px;
-  border-radius: 10px;
+  padding: 7px 9px;
+  border-radius: 9px;
   border: 1px solid var(--muster-border-subtle);
   background: var(--muster-field);
   color: var(--muster-ink-strong);
   font-family: var(--font-ui);
   font-size: var(--t-xs);
-  line-height: 1.5;
+  line-height: 1.42;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 104px;
+  max-height: 76px;
   overflow-y: auto;
 }
 
 .the-world-muster-note-summary-banner {
-  padding: 8px 10px;
-  border-radius: 10px;
+  padding: 6px 9px;
+  border-radius: 9px;
   border: 1px solid var(--muster-border);
   background: var(--muster-card);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .the-world-muster-note-summary-banner.is-success {
@@ -348,8 +348,8 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  max-height: 184px;
+  gap: 4px;
+  max-height: 124px;
   overflow-y: auto;
 }
 
@@ -358,8 +358,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 9px;
-  border-radius: 9px;
+  padding: 5px 8px;
+  border-radius: 8px;
   border: 1px solid var(--muster-border-subtle);
   background: var(--muster-card);
 }
@@ -490,7 +490,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px 9px;
+  padding: 6px 10px 7px;
   border-top: 1px solid var(--muster-border-subtle);
   background: var(--muster-glass-sub);
   flex-shrink: 0;
