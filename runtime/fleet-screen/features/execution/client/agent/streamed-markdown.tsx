@@ -1,15 +1,34 @@
 import { useOpenUIOpenPort } from "./openui-boundary.js";
 import { bindChatLinkTooltip } from "./chat-link-tooltip.js";
 import { useMarkdownLinkResolver } from "./markdown-link-boundary.js";
-import { renderMarkdown } from "@fleet-console/markdown/core";
+import { renderMarkdown, type RenderMarkdownOptions } from "@fleet-console/markdown/core";
+import { bindMarkdownLinkActivation, type MarkdownLinkTarget } from "@fleet-console/markdown/link-activation";
 import { installDiagramHydrator, releaseDiagramHydrator } from "@fleet-console/markdown/mermaid";
-import { installOpenUIHydrator, releaseOpenUIHydrator } from "@fleet-console/markdown/openui";
+import { installOpenUIHydrator, releaseOpenUIHydrator, type OpenUIOpenPort } from "@fleet-console/markdown/openui";
 import type { ConsoleLocale } from "@fleet-console/i18n";
 import * as React from "react";
 
 import { diagramHydratorLabels, getT, openUIHydratorLabels } from "./i18n/index.js";
 
 const STREAM_RENDER_DELAY_MS = 32;
+const OBJECTIVE_MARKDOWN_HREF = /^objective:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+function resolveObjectiveMarkdownLink(href: string, port: OpenUIOpenPort): MarkdownLinkTarget | null {
+  const match = OBJECTIVE_MARKDOWN_HREF.exec(href.trim());
+  if (!match) return null;
+  const id = match[1]!.toLowerCase();
+  const target = { kind: "objective" as const, id };
+  if (!port.accepts(target)) return null;
+  const resolved = port.resolve?.(target) ?? null;
+  const destination = resolved
+    ? [resolved.title, resolved.subtitle, resolved.badge].filter(Boolean).join(" · ")
+    : undefined;
+  return {
+    kind: "objective",
+    data: { objectiveId: id },
+    ...(destination ? { destination } : {}),
+  };
+}
 
 function markdownCopyOptions(locale: ConsoleLocale) {
   const t = getT(locale);
@@ -124,14 +143,25 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
   /** OpenUI 초안 단추를 사람이 누르면 보내지 않고 입력창 초안에만 채운다. */
   readonly onOpenUIDraft?: (draft: string) => void;
 }) {
-  const resolveLink = useMarkdownLinkResolver();
+  const inheritedResolveLink = useMarkdownLinkResolver();
+  const openPort = useOpenUIOpenPort();
+  const objectivePort = /objective:/i.test(text) ? openPort : null;
+  const resolveLink = React.useMemo<RenderMarkdownOptions["resolveLink"]>(() => {
+    if (!objectivePort) return inheritedResolveLink;
+    return (href: string) => resolveObjectiveMarkdownLink(href, objectivePort) ?? inheritedResolveLink?.(href) ?? null;
+  }, [inheritedResolveLink, objectivePort]);
+  const resolveLinkRef = React.useRef(resolveLink);
+  resolveLinkRef.current = resolveLink;
+  const openPortRef = React.useRef(openPort);
+  openPortRef.current = openPort;
+  const hasOpenPort = openPort !== null;
   const latestText = React.useRef(text);
   const renderedText = React.useRef(streaming ? text : "");
   const renderTimer = React.useRef<number | null>(null);
   const transform = React.useRef(transformHtml);
   transform.current = transformHtml;
   const render = (value: string, deferUnclosedMermaid: boolean) => {
-    const html = renderMarkdown(value, { ...markdownCopyOptions(language), resolveLink, siteLinks, deferUnclosedMermaid, openui }).html;
+    const html = renderMarkdown(value, { ...markdownCopyOptions(language), resolveLink: resolveLinkRef.current, siteLinks, deferUnclosedMermaid, openui }).html;
     return transform.current ? transform.current(html) : html;
   };
   const [streamedHtml, setStreamedHtml] = React.useState(() => streaming ? render(text, true) : "");
@@ -204,7 +234,23 @@ export const StreamedMarkdown = React.memo(function StreamedMarkdown({
     if (!target) return;
     return () => releaseDiagramHydrator(target);
   }, []);
-  const openPort = useOpenUIOpenPort();
+  React.useEffect(() => {
+    const target = root.current;
+    if (!target || !hasOpenPort) return;
+    return bindMarkdownLinkActivation(target, (kind, data, event) => {
+      if (kind !== "objective" || !data.objectiveId) return;
+      const port = openPortRef.current;
+      if (!port) return;
+      const anchor = event.target instanceof Element ? event.target.closest<HTMLElement>("a[data-md-link-kind]") : null;
+      const rect = anchor?.getBoundingClientRect();
+      const at = "clientX" in event && (event.clientX !== 0 || event.clientY !== 0)
+        ? { x: event.clientX, y: event.clientY }
+        : rect
+          ? { x: rect.left + rect.width / 2, y: rect.bottom }
+          : { x: 0, y: 0 };
+      port.open({ kind: "objective", id: data.objectiveId }, at);
+    }, (kind) => kind === "objective");
+  }, [hasOpenPort]);
   const reply = React.useRef(onOpenUISend);
   reply.current = onOpenUISend;
   const hasReply = onOpenUISend !== undefined;

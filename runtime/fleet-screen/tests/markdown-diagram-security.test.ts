@@ -283,8 +283,48 @@ it("delegates only host-classified Markdown links without trusting source metada
   expect(renderMarkdown("[file](src/main.ts)").html).not.toContain("data-md-link-kind");
   expect(renderMarkdown("[coord](server.ts:10)").html).not.toContain('href="server.ts:10"');
   const unclassified = document.createElement("div");
-  unclassified.innerHTML = renderMarkdown(`[drive](<${windows}>)`).html;
-  expect(unclassified.querySelector("a")?.hasAttribute("href")).toBe(false);
+  unclassified.innerHTML = renderMarkdown(`[drive](<${windows}>) [goal](objective:01234567-89ab-cdef-0123-456789abcdef)`).html;
+  for (const anchor of unclassified.querySelectorAll("a")) {
+    expect(anchor.hasAttribute("href")).toBe(false);
+    expect(anchor.hasAttribute("data-md-link-kind")).toBe(false);
+    expect(anchor.hasAttribute("data-md-destination")).toBe(false);
+  }
+  const goalId = "01234567-89ab-cdef-0123-456789abcdef";
+  const foreignId = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+  const goalActivated = vi.fn();
+  const mixed = document.createElement("div");
+  const inner = document.createElement("div");
+  mixed.append(inner);
+  inner.innerHTML = renderMarkdown(
+    `[goal](objective:${goalId}) [foreign](objective:${foreignId}) [file](src/main.ts) <a data-md-link-kind="objective" data-md-objective-id="${goalId}">forged-goal</a>`,
+    {
+      resolveLink: (href) => href === `objective:${goalId}`
+        ? { kind: "objective", data: { objectiveId: goalId }, destination: "회고 반영 · 목표 · 완료" }
+        : ports.resolveLink(href),
+      siteLinks: true,
+    },
+  ).html;
+  const disposeOuter = bindMarkdownLinkActivation(mixed, ports.onActivate);
+  const disposeInner = bindMarkdownLinkActivation(inner, goalActivated, (kind) => kind === "objective");
+  const goalLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "goal")!;
+  const foreignLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "foreign")!;
+  const mixedFileLink = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "file")!;
+  const forgedGoal = [...inner.querySelectorAll("a")].find((anchor) => anchor.textContent === "forged-goal")!;
+  expect(goalLink.getAttribute("data-md-link-kind")).toBe("objective");
+  expect(goalLink.dataset.mdDestination).toBe("회고 반영 · 목표 · 완료");
+  expect(foreignLink.hasAttribute("href")).toBe(false);
+  expect(foreignLink.hasAttribute("data-md-link-kind")).toBe(false);
+  expect(forgedGoal.hasAttribute("data-md-link-kind")).toBe(false);
+  const goalClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+  goalLink.dispatchEvent(goalClick);
+  expect(goalClick.defaultPrevented).toBe(true);
+  expect(goalActivated).toHaveBeenCalledWith("objective", { objectiveId: goalId }, expect.any(MouseEvent));
+  const openFileCallsBefore = openFile.mock.calls.length;
+  mixedFileLink.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  expect(openFile.mock.calls.length).toBe(openFileCallsBefore + 1);
+  expect(goalActivated).toHaveBeenCalledTimes(1);
+  disposeInner();
+  disposeOuter();
   await Promise.resolve();
 });
 

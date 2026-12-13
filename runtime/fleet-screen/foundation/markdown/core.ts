@@ -146,6 +146,8 @@ const BRIEF_SANITIZE_CONFIG = {
 const FILE_COORDINATE_HREF = /^(?=[^:]*[./])[^:]+:\d+(?::\d+)?$/;
 // marked가 역슬래시를 %5C로 바꾼 경우도 드라이브 경로다. 다른 스킴의 허용 범위는 늘리지 않는다.
 const WINDOWS_DRIVE_HREF = /^[a-z]:(?:[/\\]|%2f|%5c)/i;
+// 사령관·지휘관 응답 본문의 목표 링크(`objective:<uuid>`). 호스트가 분류하지 않으면 decorateLinks가 href를 거둔다.
+const OBJECTIVE_HREF = /^objective:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // `<style>` 요소·`style` 속성은 래퍼 안에 있어도 문서 전역에 적용되므로 공유 출력에서 뺀다.
 // 에이전트 원시 HTML의 폼·버튼·입력 컨트롤이 같은 출처 `/s/<id>/` 경로로 POST·제출을 일으키지 않게
 // 원문 거름에서 모두 금지한다(GFM 작업 목록의 읽기 전용 체크 상자 `<input type="checkbox" disabled>`만 훅 예외).
@@ -167,7 +169,7 @@ const FORBID_FORM_ATTRS = [
   "formtarget",
 ] as const;
 const BASE_SANITIZE_CONFIG = {
-  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[a-z]:(?:[/\\]|%2f|%5c)|[#/]|\.{0,2}\/|[^:]+$|(?=[^:]*[./])[^:]+:\d+(?::\d+)?$)/i,
+  ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|objective:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|[a-z]:(?:[/\\]|%2f|%5c)|[#/]|\.{0,2}\/|[^:]+$|(?=[^:]*[./])[^:]+:\d+(?::\d+)?$)/i,
   ADD_ATTR: ["target", "rel", "data-entry-id"],
   FORBID_ATTR: ["style", ...FORBID_FORM_ATTRS],
 };
@@ -187,7 +189,7 @@ const RELAY_CONTROL_PATH_RE = /^\/(?:s|_multi)(?:\/|$)/i;
 function isBlockedAppRelayUrl(raw: string, includeBareRelative: boolean): boolean {
   const trimmed = raw.replace(/[\u0000-\u001f\u007f]+/g, "").trim();
   if (!trimmed) return false;
-  if (FILE_COORDINATE_HREF.test(trimmed) || WINDOWS_DRIVE_HREF.test(trimmed)) return false;
+  if (FILE_COORDINATE_HREF.test(trimmed) || WINDOWS_DRIVE_HREF.test(trimmed) || OBJECTIVE_HREF.test(trimmed)) return false;
 
   const slashNormalized = trimmed.replaceAll("\\", "/");
   if (/^\/+(?:s|_multi)(?:[/?#]|$)/i.test(slashNormalized)) return true;
@@ -565,11 +567,13 @@ function decorateLinks(document: Document, resolveLink: RenderMarkdownOptions["r
       link.dataset.mdLinkData = JSON.stringify(target.data);
       if (siteLinks && target.kind === "file" && target.data.path) {
         decorateChatLink(link, safeDecodeUri(href), fileIconSvg(target.data.path));
+      } else if (siteLinks && target.kind === "objective" && target.data.objectiveId) {
+        decorateChatLink(link, target.destination || link.textContent?.trim() || safeDecodeUri(href), objectiveIconSvg());
       }
       continue;
     }
-    if (FILE_COORDINATE_HREF.test(href) || WINDOWS_DRIVE_HREF.test(href)) {
-      // 호스트가 분류하지 않은 파일 주소는 브라우저의 낯선 스킴으로 열지 않는다.
+    if (FILE_COORDINATE_HREF.test(href) || WINDOWS_DRIVE_HREF.test(href) || OBJECTIVE_HREF.test(href)) {
+      // 호스트가 분류하지 않은 파일·목표 주소는 브라우저의 낯선 스킴으로 열지 않는다.
       link.removeAttribute("href");
       continue;
     }
@@ -598,6 +602,10 @@ function fileIconSvg(path: string): string {
     ? '<rect x="1.5" y="2" width="13" height="12" rx="2"/><circle cx="5.5" cy="6" r="1.2"/><path d="m2 12 3-3 2 2 4-5 3.5 4"/>'
     : '<path d="M3 1.5h6l4 4v9H3zM9 1.5v4h4M6 9h4m-4 2.5h3"/>';
   return `<svg class="md-site-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${glyph}</svg>`;
+}
+
+function objectiveIconSvg(): string {
+  return '<svg class="md-site-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12.9 6.6A5.2 5.2 0 1 1 9.4 3.1"/><circle cx="8" cy="8" r="2.2"/><path d="M8 8 13.4 2.6"/><path d="M10.9 2.6h2.5v2.5"/></svg>';
 }
 
 function decorateChatLink(link: HTMLAnchorElement, destination: string, icon: string): void {
