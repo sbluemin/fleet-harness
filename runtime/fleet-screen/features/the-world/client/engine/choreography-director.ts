@@ -548,7 +548,7 @@ export function createChoreographyDirector(scene: Scene): ChoreographyDirector {
   const animStates = new Map<string, ActorAnimState>();
   const STANDUP_STEP_MIN_NEIGHBOR_DIST_M = 1.32;
   const STANDUP_STEP_FALLBACK_DISTS: readonly number[] = [0.95, 0.80, 0.66, 0.52, 0.45];
-  const STANDUP_STEP_LATERAL_OFFSETS: readonly number[] = [0, 0.24, -0.24, 0.44, -0.44];
+  const STANDUP_STEP_LATERAL_OFFSETS: readonly number[] = [0, 0.24, -0.24, 0.44, -0.44, 0.66, -0.66];
   const STANDUP_BELL_BASE_DELAY_SEC = 0.12;
   const STANDUP_BELL_DIST_FACTOR = 0.010;
   const STANDUP_BELL_MAX_DELAY_SEC = 0.30;
@@ -2245,7 +2245,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
   }
 
   function computeStandupStepForwardTarget(
-    actorId: string,
+    actorId: string | null,
     baseX: number,
     baseZ: number,
     viewerX: number,
@@ -2261,6 +2261,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
     const minNeighborD2 = STANDUP_STEP_MIN_NEIGHBOR_DIST_M * STANDUP_STEP_MIN_NEIGHBOR_DIST_M;
 
     const isClearOfOtherSlots = (cx: number, cz: number): boolean => {
+      if (actorId === null) return true;
       for (const [otherId, other] of standupParticipants.entries()) {
         if (otherId === actorId || !other.hasBaseSlot) continue;
         const ox = cx - other.baseX;
@@ -2569,6 +2570,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       minClearance: number,
       minSlotDist: number,
       allowSnap: boolean,
+      requireStepForward = true,
     ): boolean => {
       let x = rawX;
       let z = rawZ;
@@ -2581,6 +2583,10 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       }
       if (!isClearOfPlazaProps(x, z)) return false;
       if (!isFarFromPicked(x, z, minSlotDist)) return false;
+      if (requireStepForward) {
+        const step = computeStandupStepForwardTarget(null, x, z, viewerX, viewerZ);
+        if (step.x === x && step.z === z) return false;
+      }
       picked.push({ x, z, row });
       return true;
     };
@@ -2689,7 +2695,7 @@ ${GLSL3_TONEMAP_AND_COLORSPACE}
       const rawX = arcCenterX + Math.cos(ang) * radius;
       const rawZ = -0.4 + Math.sin(ang) * (radius * 0.72);
       const minDist = ring < 4 ? 1.52 : 1.38;
-      tryAcceptSlot(rawX, rawZ, rowSpecs.length + ring, 1, minDist, true);
+      tryAcceptSlot(rawX, rawZ, rowSpecs.length + ring, 1, minDist, true, false);
       fallbackIdx += 1;
     }
     while (picked.length < count) {
