@@ -813,7 +813,7 @@ it("maps concurrent operators per row without scalar cross-attribution, stops in
   expect(row2Use).toBeNull();
 });
 
-it("places sidebar stop button after hover-revealed rowGlyphs and stops only the clicked operator without focusing the row", async () => {
+it("sidebar stops only the clicked operator without focusing the row", async () => {
   const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   try {
   const { SideBarClusterRow } = await import("../features/workspace/client/sidebar/side-bar-cluster-row.js");
@@ -864,7 +864,6 @@ it("places sidebar stop button after hover-revealed rowGlyphs and stops only the
             item,
             selected: false,
             onFocus,
-            rowGlyphs: createElement("span", { className: "commander-row-glyphs" }, "glyphs"),
           }),
         ),
       },
@@ -885,12 +884,8 @@ it("places sidebar stop button after hover-revealed rowGlyphs and stops only the
   });
 
   const aside = node.querySelector(".side-bar-cluster-row-aside")!;
-  const glyphs = aside.querySelector(".commander-row-glyphs")!;
   const stopButton = aside.querySelector<HTMLButtonElement>('button.computer-use-stop-button[data-computer-stop-id="op-row-1"]')!;
-  expect(glyphs).not.toBeNull();
   expect(stopButton).not.toBeNull();
-  // Hover/focus-within reveals .commander-row-glyphs (display:none -> inline-flex); stopButton must come AFTER it so it stays anchored on the right edge.
-  expect(Boolean(glyphs.compareDocumentPosition(stopButton) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(stopButton.closest(".side-bar-cluster-row-main")).toBeNull();
 
   await act(async () => {

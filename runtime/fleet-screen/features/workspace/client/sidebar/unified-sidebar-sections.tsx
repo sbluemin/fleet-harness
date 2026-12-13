@@ -27,7 +27,9 @@ import { commodoreAvatarKey, fallbackMongleBase } from "@fleet-console/protocol/
 import { requestCommodoreCreate } from "../../../commodore/client/commodore-create-modal.js";
 import { MongleAvatar } from "../components/mongle-avatar.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
-import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
+import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
+import { useFeatureRegistry } from "../../../../core/client/src/integration/feature-registry.js";
+import { dispatchSidebarObjectiveSelection } from "./sidebar-context-navigator.js";
 import { selectBrowserSpaceForCommodore } from "../../../browser/client/browser-surface.js";
 import { useSideBarState } from "./objective-records-side-bar-store.js";
 import { useLongPress } from "../long-press.js";
@@ -417,6 +419,7 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
   readonly onCancelPendingDrag: () => void;
   readonly onPointerDragStart: (event: ReactPointerEvent<HTMLDivElement>, key: string) => void;
 }) {
+  const { theWorld } = useFeatureRegistry();
   const t = useT();
   const runtime = useOptionalScreenRuntime();
   const blocked = row.status === "unreachable" || row.status === "untrusted" || row.status === "stopping";
@@ -470,7 +473,10 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     setChipCard(null);
     if (homeHere) {
       if (commanderId !== null) {
-        openCommanderConversation(row.commodoreId, commanderId);
+        dispatchSidebarObjectiveSelection(theWorld, row.commodoreId, commanderId, (commodoreId, objectiveId) => {
+          if (theWorld.getContext() === "world") openCommanderConversation(commodoreId, objectiveId);
+          else openObjectiveDetail({ commodoreId, objectiveId });
+        });
         if (!row.commodoreId.startsWith("taskforce:")) selectBrowserSpaceForCommodore(row.commodoreId);
       } else onOpenHomeCommodore(row);
       return;
@@ -525,14 +531,14 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
       className={`side-bar-theater-header side-bar-theater-header--split is-card unified-row-head${dragging ? " side-bar-theater-header--dragging" : ""}`}
       style={dragging ? ({ "--drag-dy": `${Math.round(dragOffsetY)}px` } as CSSProperties) : undefined}
       onContextMenu={(event) => {
-        if (event.target instanceof Element && event.target.closest(".unified-machine-chip, .unified-row-menu-trigger, .commander-row-glyph")) return;
+        if (event.target instanceof Element && event.target.closest(".unified-machine-chip, .unified-row-menu-trigger")) return;
         event.preventDefault();
         event.stopPropagation();
         if (longPress.claimContextMenu(event)) return;
         openMenu(new DOMRect(event.clientX, event.clientY, 0, 0), null);
       }}
       onPointerDown={(event) => {
-        if (event.target instanceof Element && (event.target.closest(".unified-machine-chip, .unified-row-menu-trigger, .commander-row-glyph") || event.target.closest("button.unified-machine-chip"))) return;
+        if (event.target instanceof Element && (event.target.closest(".unified-machine-chip, .unified-row-menu-trigger") || event.target.closest("button.unified-machine-chip"))) return;
         longPress.onPointerDown(event);
         onPointerDragStart(event, rowKey);
       }}
@@ -572,9 +578,8 @@ function UnifiedCommodoreRow({ rowKey, row, screenStore, screenActive, compact, 
     {!compact && (commanders.length > 0 || moreCommanders > 0) ? <div className="side-bar-commander-list" data-keep-objective-active="">
       <div className="commander-tab">
         <ol className="commander-tab-list side-bar-group-chips">
-          {commanders.map((commander) => <CommanderRosterRow key={commander.id} commodoreId={row.commodoreId} commander={commander} blocked={blocked && !homeHere}
-            onOpen={() => open(commander.id)} localGlyphs={homeHere}
-            onGlyph={homeHere ? (tab, opener) => openCommanderRowGlyphTab(commander.id, tab, opener) : undefined} />)}
+          {commanders.map((commander) => <CommanderRosterRow key={commander.id} commander={commander} blocked={blocked && !homeHere}
+            onOpen={() => open(commander.id)} />)}
         </ol>
         {moreCommanders > 0 ? <p className="side-console-more">{t("chrome.consoles.rosterMore", { count: String(moreCommanders) })}</p> : null}
       </div>

@@ -260,18 +260,8 @@ span.objectives-row-main { cursor: default; }
 .objectives-members.is-compact .objectives-member .objectives-avatar { width: 22px; height: 22px; }
 .objectives-members.is-compact .objectives-member-name { min-height: 22px; }
 .objectives-members.is-compact .objectives-member-meta { flex-wrap: nowrap; white-space: nowrap; }
-/* 임무 팝업의 컴팩트 줄 — 아바타 · 이름 · 역할 문구(이름 오른쪽) · 모델·임무 수 · 휴지통 한 줄. */
-.objectives-members.is-popup-line { padding: 2px 0; }
-.objectives-members.is-popup-line .objectives-member { grid-template-columns: 22px minmax(0, max-content) minmax(0, 1fr) auto; grid-template-areas: "mark name brief meta"; gap: 0 12px; min-height: 30px; padding: 3px 14px 3px 22px; }
-.objectives-members.is-popup-line .objectives-member:has(> .objectives-member-remove) { grid-template-columns: 22px minmax(0, max-content) minmax(0, 1fr) auto auto; grid-template-areas: "mark name brief meta remove"; }
-.objectives-members.is-popup-line .objectives-member .objectives-avatar { width: 22px; height: 22px; }
-.objectives-members.is-popup-line .objectives-member-name { min-height: 22px; }
-.objectives-members.is-popup-line .objectives-member-brief { grid-area: brief; align-self: center; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.objectives-members.is-popup-line .objectives-member-meta { flex-wrap: nowrap; white-space: nowrap; }
 /* 모델 변경 말풍선(예약·실패·적용)은 컴팩트 줄에서도 칩 아래 둘째 줄의 제 칸에 선다 — 이 칸이 없으면 말풍선이 묵시 트랙으로 밀려 줄이 옆으로 늘어난다. */
 .objectives-members.is-compact .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "mark name meta" ". . bubble"; }
-.objectives-members.is-popup-line .objectives-member:has(> .objectives-member-bubble) { grid-template-areas: "mark name brief meta" ". . . bubble"; }
-.objectives-members.is-popup-line .objectives-member:has(> .objectives-member-remove):has(> .objectives-member-bubble) { grid-template-areas: "mark name brief meta remove" ". . . bubble bubble"; }
 .objectives-member-note { margin: 0 14px 6px 62px; padding: 6px 10px; border: 1px solid color-mix(in oklch, var(--aurora) 35%, transparent); border-radius: var(--radius-xs); background: color-mix(in oklch, var(--aurora) 8%, transparent); color: var(--text-secondary); font-size: var(--t-xs); line-height: 1.45; }
 .objectives-member-note.is-error { border-color: color-mix(in oklch, var(--coral) 35%, transparent); background: color-mix(in oklch, var(--coral) 8%, transparent); }
 .objectives-member-note.is-warn { border-color: color-mix(in oklch, var(--warn) 35%, transparent); background: color-mix(in oklch, var(--warn) 8%, transparent); }
@@ -301,13 +291,6 @@ span.objectives-row-main { cursor: default; }
   .objectives-row > .objectives-launch .objectives-launch-view-word { display: none; }
   .objectives-row-lab { overflow-wrap: normal; }
 }
-.objectives-zoom-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 12px; background: var(--dialog-scrim); backdrop-filter: var(--dialog-scrim-backdrop); -webkit-backdrop-filter: var(--dialog-scrim-backdrop); }
-.objectives-zoom { box-sizing: border-box; width: min(940px, 100%); max-height: 100%; overflow: auto; padding: 12px 16px 16px; border: 0; border-radius: var(--dialog-radius); background: var(--dialog-face); box-shadow: var(--dialog-surface-shadow); outline: none; }
-.objectives-zoom-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.objectives-zoom-title { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; font-size: var(--t-base); font-weight: var(--weight-bold); color: var(--text-primary); }
-.objectives-zoom-item { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-sm); font-weight: var(--weight-regular); color: var(--text-secondary); }
-.objectives-zoom-tools { display: inline-flex; flex: none; align-items: center; gap: 12px; margin-left: auto; }
-.objectives-zoom-tools .objectives-graph-counts { margin-left: 0; }
 
 /* 메모 — 테두리 없는 글판(MS 의 「메모 추가」) */
 /* 높이는 스크립트가 잰다 — 쉴 때 3줄(넘치면 「더 보기」), 쓰는 동안이나 펼치면 360px 까지, 비어 있으면 「브리핑 추가」 한 줄. */
@@ -830,12 +813,6 @@ del.objectives-fresh-proposal-text.is-old { color: var(--text-tertiary); }
 
 a.objectives-result-open { text-decoration: none; }
 a.objectives-result-open:focus-visible { color: var(--brass-ink); box-shadow: var(--focus-face); }
-
-/* ── 우측 작업 탭의 임무 팝업 — 편성 확대본 오버레이 안의 구성원 탭(로스터 위, 임무 그래프 아래). ── */
-.commander-missions-dialog .objectives-detail { background: none; }
-.commander-missions-dialog .objectives-tab-body { padding-top: 0; }
-.commander-missions-dialog .objectives-tab-body > .objectives-group:first-child { padding-top: 0; }
-.commander-missions-dialog-empty { margin: 0; padding: 8px 4px; color: var(--text-tertiary); font-size: var(--t-sm); text-align: center; }
 
 /* ── 사람 차례 결정 패킷(Decision Packet) 연속 검토 모드 ── */
 @keyframes objectives-packet-in {

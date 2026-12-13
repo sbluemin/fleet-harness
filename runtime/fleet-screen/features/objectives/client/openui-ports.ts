@@ -1,4 +1,4 @@
-import { openObjectivePopup } from "./objectives-panel.js";
+import { openObjectiveDetail } from "./unified-detail-nav.js";
 import type { OpenUIOpenPort, OpenUIOpenTarget, OpenUIResolvedEntity } from "../../execution/shared/chat-renderer.js";
 import { missionTitle, type Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { goToObjective } from "./fresh-conversation.js";
@@ -70,7 +70,7 @@ export function objectiveOpenUIPort(theaterId: string, objective?: Objective, op
       else if (target.kind === "mission" && objective) {
         const found = mission(target.number);
         if (!found) return;
-        openObjectivePopup(objective.id, "crew", found.id);
+        openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId: found.id });
       }
     },
   };

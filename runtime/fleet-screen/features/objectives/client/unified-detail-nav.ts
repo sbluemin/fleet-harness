@@ -1,3 +1,4 @@
+import { getActiveServer } from "../../../core/client/src/runtime/server-bucket.js";
 import { getViewModeSnapshot } from "../../../core/client/src/integration/view-mode-store.js";
 import { findAnyObjective, loadObjective, openObjectiveOnPhone } from "./objectives-state.js";
 
@@ -12,6 +13,7 @@ export interface OpenObjectiveDetailRequest {
 export type ObjectiveDetailOpener = (request: OpenObjectiveDetailRequest) => void;
 
 let registeredOpener: ObjectiveDetailOpener | null = null;
+let navigation = 0;
 
 /**
  * 데스크톱 사령관 우측 공용 목표 상세 패널 열기 핸들러를 등록한다.
@@ -29,21 +31,23 @@ export function registerObjectiveDetailOpener(opener: ObjectiveDetailOpener): ()
  * 대상 목표의 공용 상세(데스크톱: 사령관 우측 목표 패널 직행, 모바일: 폰 상세)로 이동한다.
  */
 export function openObjectiveDetail(request: OpenObjectiveDetailRequest): void {
+  const ticket = ++navigation;
   if (getViewModeSnapshot().effective === "mobile") {
     openObjectiveOnPhone(request.objectiveId);
     return;
   }
-  const cached = findAnyObjective(request.objectiveId);
-  const resolvedCommodoreId = request.commodoreId ?? cached?.commodoreId;
-  if (!cached) {
-    void loadObjective(request.objectiveId).then((loaded) => {
-      if (!loaded) return;
-      if (!resolvedCommodoreId) {
-        registeredOpener?.({ ...request, commodoreId: loaded.commodoreId });
-      }
-    }).catch(() => undefined);
+  const open = registeredOpener;
+  if (!open) return;
+  const commodoreId = request.commodoreId ?? findAnyObjective(request.objectiveId)?.commodoreId;
+  if (commodoreId) {
+    open({ ...request, commodoreId });
+    return;
   }
-  if (resolvedCommodoreId || !registeredOpener) {
-    registeredOpener?.({ ...request, ...(resolvedCommodoreId ? { commodoreId: resolvedCommodoreId } : {}) });
-  }
+  // 소유자를 찾는 동안 다른 목표로 이동하거나 서버가 바뀌면 이전 응답으로 대화를 덮지 않는다.
+  const server = getActiveServer();
+  void loadObjective(request.objectiveId).then((loaded) => {
+    if (navigation === ticket && open === registeredOpener && server === getActiveServer() && !loaded.removed) {
+      open({ ...request, commodoreId: loaded.commodoreId });
+    }
+  }).catch(() => undefined);
 }

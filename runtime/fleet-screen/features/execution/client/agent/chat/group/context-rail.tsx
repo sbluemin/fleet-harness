@@ -10,7 +10,7 @@ import { ObjectiveAvatar, objectiveRecordMongleState } from "../../../../../work
 import { useConversationClusters } from "../../../../../workspace/client/conversation/conversation-slots.js";
 import { registerContextRailProvider, type ContextRailProvider } from "../../../../../workspace/client/conversation/context-rail/registry.js";
 import type { ContextRailMeasure, ContextRailSession } from "../../../../../workspace/shared/context-rail.js";
-import { openObjectivePopup } from "../../../../../objectives/client/objectives-panel.js";
+import { openObjectiveDetail } from "../../../../../objectives/client/unified-detail-nav.js";
 import type { AgentChatContext } from "../chat-events.js";
 import { setCommanderLedger } from "./commander-ledger.js";
 import { useGroupClusters, useGroupConversationStatus, useParticipantContexts } from "../group-timeline-store.js";
@@ -88,7 +88,7 @@ const ObjectiveContextRail: ContextRailProvider = ({ scope, children }) => {
       } : {
         id: "crew",
         label: t("conversation.rail.viewCrew"),
-        onPress: () => { openObjectivePopup(root, "crew"); },
+        onPress: () => { openObjectiveDetail({ objectiveId: root, section: "members" }); },
       }],
     });
   }

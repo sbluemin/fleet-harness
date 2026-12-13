@@ -7,7 +7,8 @@ import { ChevronGlyph } from "@fleet-console/ui/react";
 import { useConsoleLocale, useT } from "../../../../core/client/src/i18n/index.js";
 import { getSettingsModalSnapshot, openConsoleArchive } from "../../../settings/client/settings-door.js";
 import { useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
-import { useOptionalActiveServerStore } from "../../../../core/client/src/runtime/screen-context.js";
+import { useOptionalActiveServerStore, useOptionalScreenStorage } from "../../../../core/client/src/runtime/screen-context.js";
+import { ColumnSplitDivider, useColumnSplitWidth } from "../../../../core/client/src/chrome/pane/column-split-divider.js";
 import { getActiveServer } from "../../../../core/client/src/runtime/server-bucket.js";
 import type { ServerStore } from "../../../../core/client/src/runtime/server-store.js";
 import {
@@ -22,8 +23,6 @@ import { messageCommodore, type CommodoreMessageReceipt } from "../../../commodo
 import { commodoreAvatarKey } from "@fleet-console/protocol/features/workspace/shared/avatars";
 import { useAvatarToneOf } from "../avatar-accent.js";
 import { openCommanderConversation } from "../commander-tab/commander-navigation.js";
-import { openCommanderRowGlyphTab } from "../commander-tab/commander-popups.js";
-import { CommanderRowGlyphs } from "../commander-tab/commander-row-glyphs.js";
 import { DecisionPacket, resumeReviewKey, type DecisionPacketAskEntry, type DecisionPacketObjectiveEntry, type DecisionPacketResume } from "../../../objectives/client/decision-packet.js";
 import { HandedFollowupCard } from "../../../objectives/client/handed-followups.js";
 import { HandedInboxDetail } from "../../../objectives/client/handed-inbox.js";
@@ -57,7 +56,6 @@ import {
   clearCommandBoardFilters,
   clearCommandBoardReview,
   enterConversationFromCommandBoard,
-  getCommandBoardState,
   getQuickDraft,
   setCommandBoardOnlyAttention,
   setCommandBoardOnlyDue,
@@ -555,9 +553,18 @@ function useCardDispatches(items: readonly CommandBoardCardItem[]) {
   return { beginDispatch, dispatchFor };
 }
 
+const BOARD_DETAIL_WIDTH = {
+  storageKey: "fleet-console.commandBoard.detailWidth",
+  defaultWidthPx: 666,
+  minWidthPx: 320,
+  maxWidthPx: 1000,
+  leadingMinWidthPx: 420,
+  chromeWidthPx: 28,
+};
+
 /**
  * 데스크톱 목표 보드(Command Board) — 단일 52px 헤더 + 통합 필터 팝오버 + 제목 우선 콤팩트 카드
- * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 카드 상세·지시 팝업 + 가드레일 드래그 지시.
+ * + 열별 독립 스크롤 & 인라인 추가 + 하단 플로팅 보기 독 + 우측 도킹 상세 + 가드레일 드래그 지시.
  */
 export function CommandBoardStage() {
   const t = useT();
@@ -627,7 +634,7 @@ export function CommandBoardStage() {
   const modalLayerRef = useRef<HTMLDivElement | null>(null);
   const moveBarRef = useRef<HTMLDivElement | null>(null);
   const holdModalRef = useRef<HTMLDivElement | null>(null);
-  const inspectorModalRef = useRef<HTMLDivElement | null>(null);
+  const detailDockRef = useRef<HTMLDivElement | null>(null);
   const moveInputRef = useRef<HTMLInputElement | null>(null);
   const lastOpenedCardTriggerRef = useRef<HTMLElement | null>(null);
 
@@ -655,6 +662,12 @@ export function CommandBoardStage() {
   const desktopSheet = useCardSheetPresentation(selectedCard, selectedCommodore, {
     onExited: restoreCardTriggerFocus,
   });
+  const detailWidth = useColumnSplitWidth({
+    spec: BOARD_DETAIL_WIDTH,
+    widthStorage: useOptionalScreenStorage()?.device,
+    active: !!desktopSheet.presented,
+    splitRef: detailDockRef,
+  });
 
   // 서버 전환·멈춤 오버레이의 `dismissAllLayers`와 Esc LIFO 한 겹 규칙을 지휘판 안의 모든 뜬 층에 등록한다.
   usePopupDismiss({
@@ -673,7 +686,7 @@ export function CommandBoardStage() {
   });
   usePopupDismiss({
     open: selectedCard !== null && selectedCommodore !== null,
-    surfaceRef: inspectorModalRef,
+    surfaceRef: detailDockRef,
     dismissOnOutsidePointer: false,
     dismissOnEscape: true,
     onDismiss: (reason) => {
@@ -1076,17 +1089,13 @@ export function CommandBoardStage() {
     try {
       const receipt = await dispatchObjectivePrompt(item.commodoreId, item.id, text);
       finish(true);
-      // 빠른 지시의 늦은 응답으로 나중에 연 상세 입력창을 닫지 않는다.
       if (activeServer !== getActiveServer()) return;
-      if (selectedCardId === item.id && getCommandBoardState(activeServer).selectedCardId === item.id) {
-        setCommandBoardSelectedCardId(null, activeServer);
-      }
       showToast({ text: t("commandBoard.toast.sent", { name: commName, title: item.title }), commodoreId: item.commodoreId, receipt });
     } catch (caught) {
       finish(false);
       throw caught;
     }
-  }, [activeServer, beginDispatch, commodoreMap, selectedCardId, showToast, t]);
+  }, [activeServer, beginDispatch, commodoreMap, showToast, t]);
 
   const handleQuickAddSubmit = useCallback(async (commodoreId: string, text: string) => {
     await messageCommodore(commodoreId, text);
@@ -1309,6 +1318,7 @@ export function CommandBoardStage() {
   const personHoldMoveCommodore = personHoldMoveItem ? commodoreMap.get(personHoldMoveItem.commodoreId) ?? null : null;
 
   return (
+    <div className="command-board-workspace">
     <div className="command-board" data-command-board-view={store.viewMode} aria-label={t("commandBoard.aria")}>
       {/* 단일 52px 상단 헤더 — 좌측 제목·카운트, 중앙 Desktop 창 드래그 안전 여백, 우측 검색·필터 팝오버·새 목표 */}
       <header className={`command-board-shell-bar${searchOpen || searchQuery ? " is-search-open" : ""}`}>
@@ -2267,77 +2277,6 @@ export function CommandBoardStage() {
               />
             </div>
           ) : null}
-
-          {/* 트렐로형 가운데 카드 모달(카드 뒷면) — 닫힘 애니메이션 종료 후 언마운트 */}
-          {desktopSheet.presented ? (
-            <div
-              ref={inspectorModalRef}
-              className={`command-board-sheet-backdrop${desktopSheet.closing ? " is-closing" : ""}`}
-              data-sheet-state={desktopSheet.closing ? "closing" : "open"}
-              role="dialog"
-              aria-modal="true"
-              aria-label={desktopSheet.presented.card.title}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  setCommandBoardSelectedCardId(null);
-                }
-              }}
-            >
-              <div
-                ref={desktopSheet.panelRef}
-                className="command-board-sheet-panel command-board-inspector-modal"
-                onAnimationEnd={desktopSheet.handlePanelAnimationEnd}
-              >
-                <CommandBoardCardSheet
-                  key={desktopSheet.presented.card.id}
-                  item={desktopSheet.presented.card}
-                  decisionTarget={decisionTarget}
-                  commodore={desktopSheet.presented.commodore}
-                  tone={toneOf(commodoreAvatarKey(desktopSheet.presented.commodore.id))}
-                  language={language}
-                  autoFocusClose
-                  onClose={() => {
-                    setCommandBoardSelectedCardId(null);
-                  }}
-                  onOpenObjective={() => handleOpenObjectiveChat(desktopSheet.presented!.card.commodoreId, desktopSheet.presented!.card.id)}
-                  onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
-                  onSelectObjective={(nextId) => {
-                    if (!itemMap.has(nextId)) return false;
-                    setDecisionTarget(undefined);
-                    setCommandBoardSelectedCardId(nextId);
-                    return true;
-                  }}
-                  onDispatch={(text) => handleDispatchCard(desktopSheet.presented!.card, text)}
-                  headerAction={(
-                    <>
-                      {triageItemIdSet.has(desktopSheet.presented.card.id) ? (
-                        <button
-                          type="button"
-                          className="command-board-col-btn"
-                          onClick={() => openDecisionPacketFor(desktopSheet.presented!.card.id)}
-                        >
-                          {t("commandBoard.sheet.openPacket")}
-                        </button>
-                      ) : null}
-                      {dispatchFor(desktopSheet.presented.card)?.acceptedAt === null ? null : (
-                        <MoveStatusMenu
-                          from={desktopSheet.presented.card.column}
-                          open={sheetMoveMenuOpen}
-                          onOpenChange={setSheetMoveMenuOpen}
-                          onSelect={(to) => {
-                            setSheetMoveMenuOpen(false);
-                            setCommandBoardSelectedCardId(null);
-                            triggerMoveIntent(desktopSheet.presented!.card.id, to);
-                          }}
-                          variant="inspector"
-                        />
-                      )}
-                    </>
-                  )}
-                />
-              </div>
-            </div>
-          ) : null}
         </>
       )}
 
@@ -2387,10 +2326,69 @@ export function CommandBoardStage() {
         </div>
       ) : null}
     </div>
+    {desktopSheet.presented ? (
+      <div ref={detailDockRef} className={`command-board-detail-dock${desktopSheet.closing ? " is-closing" : ""}`}
+        role="complementary" aria-label={desktopSheet.presented.card.title} inert={desktopSheet.closing}
+        data-detail-dock={desktopSheet.closing ? "closing" : "open"}
+        style={{ "--board-desired-width": `${detailWidth.effectiveWidth}px` } as CSSProperties}>
+        <div ref={desktopSheet.panelRef} onAnimationEnd={desktopSheet.handlePanelAnimationEnd} className="command-board-dock-track">
+          <ColumnSplitDivider label={t("commandBoard.sheet.resize")} split={detailWidth} className="command-board-dock-divider" />
+          <div className="command-board-dock-panel">
+            <CommandBoardCardSheet
+              key={desktopSheet.presented.card.id}
+              item={desktopSheet.presented.card}
+              decisionTarget={decisionTarget}
+              objectiveId={desktopSheet.presented.card.id}
+              language={language}
+              autoFocusClose
+              onClose={() => {
+                setCommandBoardSelectedCardId(null);
+              }}
+              onOpenObjective={() => handleOpenObjectiveChat(desktopSheet.presented!.card.commodoreId, desktopSheet.presented!.card.id)}
+              onOpenCommodore={() => handleOpenCommodoreChat(desktopSheet.presented!.card.commodoreId)}
+              onSelectObjective={(nextId) => {
+                if (!itemMap.has(nextId)) return false;
+                setDecisionTarget(undefined);
+                setCommandBoardSelectedCardId(nextId);
+                return true;
+              }}
+              onDispatch={(text) => handleDispatchCard(desktopSheet.presented!.card, text)}
+              headerAction={(
+                <>
+                  {triageItemIdSet.has(desktopSheet.presented.card.id) ? (
+                    <button
+                      type="button"
+                      className="command-board-col-btn"
+                      onClick={() => openDecisionPacketFor(desktopSheet.presented!.card.id)}
+                    >
+                      {t("commandBoard.sheet.openPacket")}
+                    </button>
+                  ) : null}
+                  {dispatchFor(desktopSheet.presented.card)?.acceptedAt === null ? null : (
+                    <MoveStatusMenu
+                      from={desktopSheet.presented.card.column}
+                      open={sheetMoveMenuOpen}
+                      onOpenChange={setSheetMoveMenuOpen}
+                      onSelect={(to) => {
+                        setSheetMoveMenuOpen(false);
+                        setCommandBoardSelectedCardId(null);
+                        triggerMoveIntent(desktopSheet.presented!.card.id, to);
+                      }}
+                      variant="inspector"
+                    />
+                  )}
+                </>
+              )}
+            />
+          </div>
+        </div>
+      </div>
+    ) : null}
+    </div>
   );
 }
 
-/** 모바일 지휘판(4열 탭 + 사령관 필터 + 카드 탭 시 모달 상세·지시). */
+/** 모바일 지휘판(4열 탭 + 사령관 필터 + 카드 탭 시 모바일 상세). */
 export function MobileCommandBoard({
   initialCommodoreId = null,
   onOpenObjective,
@@ -2523,7 +2521,7 @@ export function MobileCommandBoard({
       {mobileSheet.presented ? (
         <div
           ref={mobileInspectorRef}
-          className={`command-board-sheet-backdrop is-mobile${mobileSheet.closing ? " is-closing" : ""}`}
+          className={`command-board-mobile-sheet${mobileSheet.closing ? " is-closing" : ""}`}
           data-sheet-state={mobileSheet.closing ? "closing" : "open"}
           role="dialog"
           aria-modal="true"
@@ -2532,15 +2530,14 @@ export function MobileCommandBoard({
         >
           <div
             ref={mobileSheet.panelRef}
-            className="command-board-sheet-panel command-board-inspector-modal"
+            className="command-board-sheet-panel"
             onAnimationEnd={mobileSheet.handlePanelAnimationEnd}
           >
             <CommandBoardCardSheet
               key={mobileSheet.presented.card.id}
               item={mobileSheet.presented.card}
               decisionTarget={decisionTarget}
-              commodore={mobileSheet.presented.commodore}
-              tone={toneOf(commodoreAvatarKey(mobileSheet.presented.commodore.id))}
+              objectiveId={mobileSheet.presented.card.id}
               language={language}
               phone
               onClose={() => setSelectedCardId(null)}
@@ -3125,12 +3122,6 @@ function CommandBoardCard({
                   returnFocusTo={() => openButtonRef.current}
                 />
               ) : null}
-              <CommanderRowGlyphs
-                commodoreId={item.commodoreId}
-                objectiveId={item.id}
-                title={item.title}
-                onGlyphTab={(objectiveId, tab, opener) => openCommanderRowGlyphTab(objectiveId, tab, opener)}
-              />
             </div>
           )}
         </div>

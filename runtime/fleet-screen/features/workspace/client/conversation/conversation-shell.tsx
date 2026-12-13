@@ -54,7 +54,7 @@ import { useClusterIndex, useObjectiveClusters } from "../objective-clusters.js"
 import { commanderOwnerOf } from "../commander-tab/commander-rows.js";
 import { ObjectiveChipCommodore } from "./objective-chip-commodore.js";
 import { openCommodoreConversation } from "../../../commodore/client/commodore-conversation.js";
-import { openObjectivePopup } from "../../../objectives/client/objectives-panel.js";
+import { openObjectiveDetail } from "../../../objectives/client/unified-detail-nav.js";
 import { openLedger } from "../../../execution/client/agent/chat/group/install.js";
 import { PluginObjectiveRenderer } from "../objective-renderer.js";
 import { buildObjectiveHeaderMembers, ConversationAvatarHeader } from "./conversation-avatar-header.js";
@@ -1691,7 +1691,7 @@ function ConversationColumn({ state, objectiveRecord, language, objectiveRecordK
       if (member.hasSession) {
         openLedger(objectiveRecord.id, bodyOwner.id === member.id ? null : member.id);
       } else {
-        openObjectivePopup(objectiveRecord.id, "crew");
+        openObjectiveDetail({ objectiveId: objectiveRecord.id, section: "members" });
       }
     },
   }) : [];

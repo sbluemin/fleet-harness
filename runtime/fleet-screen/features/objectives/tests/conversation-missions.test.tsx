@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import type { Objective } from "@fleet-console/protocol/features/objectives/shared/types";
 import { objectiveConversation } from "../client/conversation.js";
 import { upsertObjectiveLocally, removeObjectiveLocally } from "../client/objectives-state.js";
-import { getObjectivePopupRequest, resetObjectivePopup } from "../client/objective-popup-state.js";
+import { registerObjectiveDetailOpener, type OpenObjectiveDetailRequest } from "../client/unified-detail-nav.js";
 
 it("keeps the open Commander conversation on its own live board and opens the updated mission", () => {
   const { beforeDone: board } = JSON.parse(readFileSync(resolve(__dirname, "../../../../fleet-protocol/features/objectives/shared/vectors/objective-clusters.json"), "utf8")) as { beforeDone: Objective };
@@ -15,6 +15,8 @@ it("keeps the open Commander conversation on its own live board and opens the up
   const root = createRoot(host);
   const original = { ...board, missions: [] };
   const neighbor = { ...board, id: "neighbor" };
+  let opened: OpenObjectiveDetailRequest | undefined;
+  const unregister = registerObjectiveDetailOpener((request) => { opened = request; });
   try {
     upsertObjectiveLocally(original);
     const descriptor = objectiveConversation(original, () => "");
@@ -27,11 +29,11 @@ it("keeps the open Commander conversation on its own live board and opens the up
     const node = host.querySelector<HTMLButtonElement>(`button[data-mission-id="${missionId}"]`);
     expect(node).not.toBeNull();
     act(() => node!.click());
-    expect(getObjectivePopupRequest()).toMatchObject({ objectiveId: board.id, tab: "crew", missionId });
+    expect(opened).toMatchObject({ objectiveId: board.id, commodoreId: board.commodoreId, section: "missions", missionId });
   } finally {
     act(() => root.unmount());
     removeObjectiveLocally(board.id);
     removeObjectiveLocally(neighbor.id);
-    resetObjectivePopup();
+    unregister();
   }
 });

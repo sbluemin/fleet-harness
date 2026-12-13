@@ -1,6 +1,78 @@
 /* 목표 보드(Command Board) — 심리스 미니멀리즘 오픈 캔버스 4열 · 단일 52px 헤더 · 글자·여백 필터 요약 ·
-   옅은 목표 카드 · 독립 열 스크롤 · 하단 경량 글래스 보기 독 · 중앙 글래스 상세 · 가드레일 드래그 지시.
+   옅은 목표 카드 · 독립 열 스크롤 · 하단 경량 글래스 보기 독 · 우측 도킹 상세 · 가드레일 드래그 지시.
    색은 theme.css 토큰만 소비하며, 신호색은 상태에만, 정체성 톤은 아바타·이름·전송 단추에만 쓴다. */
+
+.command-board-workspace {
+  position: relative;
+  display: flex;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  container: board-workspace / inline-size;
+  overflow: clip;
+}
+.command-board-detail-dock {
+  --board-detail-width: var(--board-desired-width, 666px);
+  flex: none;
+  width: calc(var(--board-detail-width) + 28px);
+  overflow: clip;
+  box-sizing: border-box;
+}
+.command-board-dock-track {
+  display: flex;
+  height: 100%;
+  width: calc(var(--board-detail-width) + 28px);
+  gap: var(--space-3);
+  padding: max(var(--conversation-top-row, 52px), var(--titlebar-trailing-height, 0px)) var(--space-3) var(--space-3) 0;
+  box-sizing: border-box;
+}
+.command-board-dock-panel {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--surface-panel);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  -webkit-app-region: no-drag;
+}
+@keyframes board-dock-enter {
+  from { width: 0; }
+  to { width: calc(var(--board-detail-width) + 28px); }
+}
+@keyframes board-dock-collapse {
+  to { width: 0; }
+}
+@keyframes board-dock-exit {
+  from { transform: translateX(0); }
+  to { transform: translateX(12px); opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-detail-dock {
+    animation: board-dock-enter 320ms cubic-bezier(.22, 1, .36, 1);
+  }
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-detail-dock.is-closing {
+    animation: board-dock-collapse 220ms var(--ease-glide) both;
+  }
+  :root:not([data-state-motion="stepped"], [data-state-motion="inactive"]) .command-board-detail-dock.is-closing .command-board-dock-track {
+    animation: board-dock-exit 220ms var(--ease-glide) both;
+  }
+}
+@container board-workspace (max-width: 767px) {
+  .command-board-detail-dock {
+    position: absolute;
+    inset: 0 0 0 auto;
+    max-width: 100%;
+    z-index: 18;
+    --board-detail-width: min(390px, calc(100cqi - 28px));
+  }
+  .command-board-detail-dock .command-board-dock-divider { display: none; }
+  .command-board-dock-track { padding-inline: var(--space-3); }
+  .command-board-dock-panel { box-shadow: var(--shadow-soft); }
+}
 
 .command-board {
   position: relative;
@@ -1343,20 +1415,8 @@
   }
 }
 
-.command-board-card .commander-row-glyphs {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 1px;
-}
-
 /* 좁은 카드(1280 4열 등)에서 빠른 지시 라벨이 더해진 필이 카드 폭을 넘지 않도록 글리프·여백만 조인다(라벨은 유지) */
 @container (max-width: 240px) {
-  .command-board-card-actions .commander-row-glyph {
-    width: 20px;
-    height: 20px;
-  }
-
   .command-board-card-quick-btn {
     gap: 3px;
     padding: 0 6px 0 5px;

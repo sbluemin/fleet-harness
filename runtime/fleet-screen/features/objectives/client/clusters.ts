@@ -1,5 +1,5 @@
 import { followupGate, isFollowupSelectable, requestFollowupFocus, setFollowupOpen } from "./followups.js";
-import { openObjectivePopup } from "./objectives-panel.js";
+import { openObjectiveDetail } from "./unified-detail-nav.js";
 import type { GroupBoardActions } from "../../execution/shared/conversation/types.js";
 import type { LocalizedText } from "@fleet-console/i18n";
 import type { ConsoleObjectiveSummary } from "../../execution/shared/client-contract.js";
@@ -218,7 +218,7 @@ function reviewObjective(objective: Objective, language: "en" | "ko"): void {
       setFollowupOpen(objective.id, true);
       requestFollowupFocus(objective.id);
     } else if (followupGate(objective) === "criteria") {
-      openObjectivePopup(objective.id);
+      openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId });
     }
     return;
   }
@@ -308,7 +308,7 @@ export function clustersOf(objectives: readonly Objective[], activity: Map<strin
       const missionId = objectiveId
         ? objectiveId.startsWith("mission:") ? objectiveId.slice("mission:".length) : representative.get(objectiveId)
         : undefined;
-      if (missionId) openObjectivePopup(objective.id, "crew", missionId);
+      if (missionId) openObjectiveDetail({ objectiveId: objective.id, commodoreId: objective.commodoreId, section: "missions", missionId });
       else openObjectiveFromCluster(objective.theaterId, objective.id);
     };
     out.push({ id: objective.id, theaterId: objective.theaterId, commodoreId: objective.commodoreId, title: objective.title, root: commander, members, conversation, open, ...(row ? { row } : {}) });

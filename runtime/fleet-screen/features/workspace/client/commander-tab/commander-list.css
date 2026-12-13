@@ -92,8 +92,6 @@
 .commander-tab--card .side-bar-cluster-row-preview,
 .side-bar-commander-list .side-bar-cluster-row-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 본문 단추와 별도 상태 줄이 두 행을 공유한다. 상태 줄은 정상 흐름에서 임무 단추·문구를 나란히 두고,
-   문구 자리는 뒤의 본문 단추로 누른다. 임무 단추만 독립된 포인터·키보드 대상으로 남는다. */
 .commander-tab--card .workspace-cluster-row-body,
 .side-bar-commander-list .workspace-cluster-row-body {
   display: grid;
@@ -126,7 +124,7 @@
   align-items: center;
   gap: 8px;
   margin: -2px -4px;
-  pointer-events: auto;
+  pointer-events: none;
   padding: 2px 4px;
   border: 0;
   border-radius: var(--radius-xs);
@@ -134,12 +132,7 @@
   color: inherit;
   font: inherit;
   line-height: 1.4;
-  cursor: pointer;
 }
-.side-bar-cluster-row-progress:hover { background: var(--wash-hover); }
-.side-bar-cluster-row-progress:hover .side-bar-cluster-row-fraction { color: var(--text-primary); }
-.side-bar-cluster-row-progress:focus-visible { outline: none; box-shadow: var(--focus-face); }
-/* 글리프·위임 토글은 같은 칸의 정상 흐름에 둔다. 좁아지면 제목 열이 먼저 줄고 도구 폭은 보존한다. */
 .commander-tab--card .side-bar-cluster-row { grid-template-columns: 30px minmax(0, 1fr) auto; }
 .commander-tab--card .side-bar-cluster-row:has(.side-bar-cluster-row-mark-toggle) { padding-right: 10px; }
 /* 위임 토글을 행 끝으로 — 행 전체 세로 가운데. 좌측 목록의 제목 줄 중심 규칙보다 구체성을 올려 카드에서만 덮는다. */
@@ -160,21 +153,6 @@
 .commander-list-owner strong { font-size: var(--t-sm); font-weight: var(--weight-medium); }
 .commander-list-owner small { font-size: var(--t-xs); color: var(--text-tertiary); }
 .commander-list-rule { flex: none; height: 1px; margin: 0 10px; background: var(--hairline); }
-
-/* 행 글리프(우측 카드·좌측 사이드바 지휘관 목록) — 쉬는 행에서는 세 글리프를 숨기고(자리도 차지하지 않는다) 가리키기·행 안 초점에서만 함께 나타난다. */
-.commander-tab--card .commander-row-glyphs,
-.side-bar-commander-list .commander-row-glyphs { display: none; flex: none; align-items: center; gap: 1px; }
-.commander-tab--card .side-bar-cluster-row:hover .commander-row-glyphs,
-.side-bar-commander-list .side-bar-cluster-row:hover .commander-row-glyphs,
-.commander-tab--card .side-bar-cluster-row:focus-within .commander-row-glyphs,
-.side-bar-commander-list .side-bar-cluster-row:focus-within .commander-row-glyphs { display: inline-flex; }
-.commander-row-glyph { position: relative; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-tertiary); cursor: pointer; }
-.commander-row-glyph svg { width: 14px; height: 14px; }
-.commander-row-glyph:hover { background: var(--wash-hover); color: var(--text-primary); }
-.commander-row-glyph:is([aria-expanded="true"], [aria-pressed="true"]) { background: var(--wash-selected); color: var(--text-primary); }
-.commander-row-glyph:focus-visible { outline: none; box-shadow: var(--focus-face); }
-/* 보여 줄 것이 없는 탭 — 흐리고 눌러도 열리지 않는다(disabled). */
-.commander-row-glyph:disabled { opacity: 0.35; cursor: default; background: none; color: var(--text-tertiary); }
 
 /* 좌측 사이드바 비컴팩트 지휘관 행(원격·명부·사령관 질문 등) 글자 위계(시안 3) — 선이나 묶음 배경 없이 굵기와 대비로 사령관 행과 구분한다.
    평소에는 한 단 낮춘 잉크(다크·라이트 모두 본문 AA 4.5:1 이상)로 물러서고, 가리키기·키보드 초점·선택에서
@@ -317,57 +295,6 @@
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective .side-bar-cluster-row-fraction {
   color: color-mix(in oklch, var(--text-secondary) 55%, var(--text-tertiary));
   transition: color var(--duration-slow) var(--ease-soft);
-}
-/* 좌측 행만 목록의 오른쪽 안여백까지 쓴다. 평시에는 호버 글리프 자리를 비워 두지 않고
-   제목 폭으로 회수하며, 가리키거나 초점이 닿을 때만 세 단추를 펼친다. */
-.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--compact-objective:has(.commander-row-glyphs) {
-  column-gap: 6px;
-  margin-inline: 0 -10px;
-  padding-inline: 6px 0;
-}
-.side-bar-commander-list .side-bar-cluster-row.side-bar-cluster-row--compact-objective:has(.commander-row-glyphs) .side-bar-cluster-row-head {
-  gap: 4px;
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside {
-  reading-flow: flex-visual;
-  gap: 0;
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside:has(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) > :not(.commander-row-glyphs):not(.side-bar-cluster-row-progress):not(.side-bar-cluster-row-progress-static),
-.side-bar-commander-list .side-bar-cluster-row--compact-objective .side-bar-cluster-row-aside > :not(.commander-row-glyphs):not(.side-bar-cluster-row-progress):not(.side-bar-cluster-row-progress-static) + :not(.commander-row-glyphs):not(.side-bar-cluster-row-progress):not(.side-bar-cluster-row-progress-static) {
-  margin-inline-start: 6px;
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective :is(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) {
-  order: -1;
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs {
-  --action-width: 22px;
-  --action-gap: 2px;
-  display: inline-flex;
-  justify-content: flex-end;
-  gap: var(--action-gap);
-  inline-size: 0;
-  margin-inline-start: 0;
-  overflow: clip;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: inline-size var(--duration-base) var(--ease-soft), margin-inline-start var(--duration-base) var(--ease-soft), opacity var(--duration-base) var(--ease-soft), visibility 0s var(--duration-base);
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyph {
-  flex: 0 0 var(--action-width);
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .commander-row-glyphs {
-  inline-size: calc(3 * var(--action-width) + 2 * var(--action-gap));
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transition-delay: 0s;
-}
-.side-bar-commander-list .side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) .side-bar-cluster-row-aside:has(.side-bar-cluster-row-progress, .side-bar-cluster-row-progress-static) .commander-row-glyphs {
-  margin-inline-start: 6px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .side-bar-commander-list .side-bar-cluster-row--compact-objective .commander-row-glyphs { transition: none; }
 }
 
 .side-bar-cluster-row.side-bar-cluster-row--conversation.side-bar-cluster-row--compact-objective:is(:hover, :has(:focus-visible)) {

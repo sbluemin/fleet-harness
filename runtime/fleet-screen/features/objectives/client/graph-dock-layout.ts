@@ -1,5 +1,5 @@
 import { isLoose, missionDepths, type ObjectiveMission } from "@fleet-console/protocol/features/objectives/shared/types";
-import type { MissionDockVisualState } from "./graph.js";
+import type { MissionDockVisualState } from "./mission-states.js";
 
 export type MissionDockDirection = "vertical" | "horizontal";
 

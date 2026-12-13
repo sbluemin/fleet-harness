@@ -73,10 +73,8 @@ function renderRow(props: Parameters<typeof SideBarClusterRow>[0]): HTMLElement 
 }
 
 describe("compact objective sidebar row", () => {
-  it("shows the blocking status while preserving the mission popup and status narration", () => {
+  it("opens the objective from its progress ring and retains status narration", () => {
     const onFocus = vi.fn();
-    const onProgress = vi.fn();
-    const onAvatar = vi.fn();
     const item = buildRowItem({
       title: "사이드바 개편",
       row: {
@@ -91,22 +89,13 @@ describe("compact objective sidebar row", () => {
       compactObjective: true,
       onFocus,
       presentation: { state: "running", avatar: createElement("span", null, "av"), activity: "background", toolUse: null },
-      rowGlyphs: createElement("span", { className: "commander-row-glyphs" }, "glyphs"),
-      popups: {
-        onAvatar,
-        onProgress,
-        avatarLabel: "목표 열기",
-        progressLabel: (done, total) => `임무 ${done}/${total}`,
-      },
     });
 
     const li = host.querySelector<HTMLLIElement>("li.side-bar-cluster-row")!;
     expect(li.querySelector(".side-bar-cluster-row-status-chip")?.textContent).toBe("정체");
-    const progressButton = li.querySelector<HTMLButtonElement>("button[aria-label='임무 3/4']")!;
-    // 임무 버튼 클릭은 행 본문 선택과 분리되어 임무 팝업만 연다.
-    act(() => { progressButton.click(); });
-    expect(onProgress).toHaveBeenCalledTimes(1);
-    expect(onFocus).not.toHaveBeenCalled();
+    expect(li.querySelectorAll("button")).toHaveLength(1);
+    act(() => { li.querySelector<HTMLElement>(".side-bar-cluster-row-progress-static")!.click(); });
+    expect(onFocus).toHaveBeenCalledTimes(1);
 
     // 비색상 대안: 본문 버튼 aria-label이 상태·분수·정체 메모를 보존한다.
     const main = li.querySelector<HTMLButtonElement>("button.side-bar-cluster-row-main")!;

@@ -82,7 +82,7 @@ function hydrateDeviceViewModeIfNeeded(): void {
   deviceViewMode = readViewModeFromStorage(device);
 }
 
-/** 빠른 지시와 상세 입력은 같은 대상을 가리키되, 문장을 옮기기 전에는 별개 초안이다. */
+/** 빠른 지시와 공용 상세 입력은 서버별·목표별 같은 초안을 사용한다. */
 export function cardDraftKey(commodoreId: string, objectiveId: string): string {
   return `card:${encodeURIComponent(commodoreId)}:${encodeURIComponent(objectiveId)}`;
 }

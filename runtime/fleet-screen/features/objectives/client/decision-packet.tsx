@@ -36,7 +36,7 @@ import {
 import { DecisionList } from "./decisions.js";
 import { FollowupCandidateList, FollowupDiscardedTrace } from "./followups-view.js";
 import { discardedFollowups, isFollowupSelectable, newBatchId, openFollowups, steeredEdits } from "./followups.js";
-import { graphMissionStates } from "./graph.js";
+import { graphMissionStates } from "./mission-states.js";
 import { HandedFollowupCard } from "./handed-followups.js";
 import { HandedInboxDetail } from "./handed-inbox.js";
 import { getT, type ObjectiveMessageKey } from "./i18n/index.js";
