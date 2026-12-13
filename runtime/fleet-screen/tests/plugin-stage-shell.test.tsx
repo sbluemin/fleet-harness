@@ -378,12 +378,15 @@ describe("plugin stage shell integration", () => {
     // Multi-session conversations collapse into a single unified context button showing peak % and participant count,
     // while keeping per-participant breakdowns, actions, and Escape focus restoration intact.
     act(() => { openConversationSurface(SURFACE_WITH_RAIL_ID, { multi: true }, store); });
+    const railOverlay = mountNode!.querySelector(".context-rail-overlay")!;
+    expect(railOverlay.classList.contains("has-floating")).toBe(false);
     const unifiedChips = mountNode!.querySelectorAll<HTMLButtonElement>("[data-context-unified]");
     expect(unifiedChips).toHaveLength(1);
     const unifiedTrigger = unifiedChips[0]!;
     expect(unifiedTrigger.querySelector(".context-rail-unified-count")?.textContent).toBe("2");
     expect(unifiedTrigger.querySelector(".context-rail-unified-ring-pct")?.textContent).toBe("60%");
     act(() => { unifiedTrigger.click(); });
+    expect(railOverlay.classList.contains("has-floating")).toBe(true);
     const unifiedRows = mountNode!.querySelectorAll<HTMLButtonElement>(".context-rail-unified-head");
     expect(unifiedRows).toHaveLength(2);
     act(() => { unifiedRows[1]!.click(); });
@@ -393,10 +396,13 @@ describe("plugin stage shell integration", () => {
     act(() => { actionBtn.click(); });
     expect(onUnifiedAction).toHaveBeenCalledTimes(1);
     expect(getContextRailState(store).flyout).toBeNull();
+    expect(railOverlay.classList.contains("has-floating")).toBe(false);
     act(() => { unifiedTrigger.click(); });
+    expect(railOverlay.classList.contains("has-floating")).toBe(true);
     act(() => { unifiedTrigger.focus(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
     expect(document.activeElement).toBe(unifiedTrigger);
     expect(getContextRailState(store).flyout).toBeNull();
+    expect(railOverlay.classList.contains("has-floating")).toBe(false);
 
     // 2) Enter Plugins, then leave to a non-sidebar body (Command Board & Plain Surface) -> ContextRail does NOT appear.
     act(() => { navBtn.click(); });

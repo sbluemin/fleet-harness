@@ -252,12 +252,14 @@ function ContextRail({ sessions, headerSessionId, extras, control, settings, acc
     return () => observer.disconnect();
   }, [placeFloating, showQuota, showOverlay]);
 
+  const hasFloating = present !== null || bubbleUnified || bubbleSession !== null || bubbleBrowser || bubbleExtra !== null;
+
   return (
     <>
       {showOverlay ? (
         <div
           ref={overlayRef}
-          className="context-rail-overlay"
+          className={`context-rail-overlay${hasFloating ? " has-floating" : ""}`}
           style={accent}
           role="group"
           aria-label={t("conversation.rail.title")}

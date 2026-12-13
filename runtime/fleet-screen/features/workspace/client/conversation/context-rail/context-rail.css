@@ -86,6 +86,13 @@
   pointer-events: none;
 }
 
+/* 열린 레일 패널·컨텍스트 카드·호버/포커스 말풍선은 좁은 폭(760/480)에서도 상단 부유 알칩(.conversation-pill-row, z-index: 6) 위에
+   그려지고 hit-test 되어야 한다. 닫혀 있을 때는 기존 4를 유지하고, PopupPortal·모달·드로어는 .console-area-popup-root(92)/우측 레일(10)로 항상 더 위다. */
+.context-rail-overlay.has-floating,
+.context-rail-overlay:has(> .context-rail-fly, > .context-rail-bubble) {
+  z-index: 8;
+}
+
 .context-rail-stack {
   position: relative;
   flex: 0 1 auto;
