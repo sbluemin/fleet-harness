@@ -71,6 +71,8 @@ export interface CommodoreReference {
   readonly kind?: "commodore" | "plugin" | "file";
   /** `kind === "file"` 일 때 작전 구역 기준 상대 경로(호스트 절대 경로 미포함). */
   readonly path?: string;
+  /** `kind === "file"` 일 때 다중 Theater 사령관에서 파일 제안을 받은 Theater ID. */
+  readonly theaterId?: string;
   /** 클라이언트 렌더링용 설치 플러그인 아이콘 URL(직렬화·전송 대상 아님). */
   readonly iconUrl?: string;
 }
@@ -166,6 +168,7 @@ function toInlineRef(ref: CommodoreReference): ComposerInlineRef {
       kind: "file",
       tone: "emerald",
       detail: filePath,
+      ...(ref.theaterId ? { scopeId: ref.theaterId } : {}),
       iconKey: "folder",
     };
   }
@@ -179,7 +182,13 @@ function fromInlineRef(ref: ComposerInlineRef): CommodoreReference {
   }
   if (ref.kind === "file") {
     const filePath = ref.detail ?? ref.id;
-    return { id: filePath, title: ref.label, kind: "file", path: filePath };
+    return {
+      id: filePath,
+      title: ref.label,
+      kind: "file",
+      path: filePath,
+      ...(ref.scopeId ? { theaterId: ref.scopeId } : {}),
+    };
   }
   return { id: ref.id, title: ref.label };
 }
@@ -489,6 +498,7 @@ export const CommodoreReferenceInput = forwardRef<CommodoreReferenceInputHandle,
             kind: "file",
             tone: "emerald",
             detail: file.path,
+            ...(defaultTheaterId ? { scopeId: defaultTheaterId } : {}),
             iconKey: "folder",
           }),
         });

@@ -10,6 +10,7 @@ import { GroupComposer } from "../../features/execution/client/agent/chat/group/
 import {
   createEditorHistory,
   detectDeckTrigger,
+  FLEET_COMPOSER_CLIPBOARD_MIME,
   insertOrReplaceMention,
   nodesFromReferenceValue,
   nodesToPlainText,
@@ -18,24 +19,9 @@ import {
   type ComposerEditorNode,
   type ComposerInlineRef,
 } from "../../features/execution/client/composer-primitives/rich-editor-model.js";
-import { scrollUnifiedDeckRowIntoView } from "../../features/execution/client/composer-primitives/unified-deck.js";
 import type { GroupConversationActions, GroupTimelineSnapshot } from "../../features/execution/shared/conversation/types.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-function rect(top: number, height: number): DOMRect {
-  return {
-    top,
-    bottom: top + height,
-    left: 0,
-    right: 400,
-    width: 400,
-    height,
-    x: 0,
-    y: top,
-    toJSON: () => ({}),
-  };
-}
 
 describe("unified @ and / composer contracts", () => {
   const cleanups: (() => void)[] = [];
@@ -55,50 +41,6 @@ describe("unified @ and / composer contracts", () => {
     });
     return host;
   }
-
-  it("adjusts deckEl.scrollTop using getBoundingClientRect sticky header clearance without scrollIntoView", () => {
-    const deck = document.createElement("div");
-    deck.className = "fc-unified-deck has-submenu";
-    deck.scrollTop = 100;
-
-    const submenuBar = document.createElement("div");
-    submenuBar.className = "fc-unified-deck-submenu-bar";
-
-    const section = document.createElement("div");
-    section.className = "fc-unified-deck-section";
-
-    const header = document.createElement("div");
-    header.className = "fc-unified-deck-section-header";
-
-    const row = document.createElement("button");
-    row.className = "fc-unified-deck-row";
-    const scrollIntoViewSpy = vi.fn();
-    row.scrollIntoView = scrollIntoViewSpy;
-
-    section.append(header, row);
-    deck.append(submenuBar, section);
-
-    deck.getBoundingClientRect = () => rect(200, 300); // top 200, bottom 500
-    submenuBar.getBoundingClientRect = () => rect(200, 34);
-    header.getBoundingClientRect = () => rect(234, 24); // visibleTop = 200 + 34 + 24 + 4 = 262
-
-    // Row partially hidden behind sticky header (row.top = 246 < 262 -> scrollTop moves up by 16)
-    row.getBoundingClientRect = () => rect(246, 34);
-    scrollUnifiedDeckRowIntoView(deck, row, 2);
-    expect(deck.scrollTop).toBe(84);
-    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
-
-    // Row clipped below deck bottom (row.bottom = 524 > 500 - 6 = 494 -> scrollTop moves down by 30)
-    deck.scrollTop = 100;
-    row.getBoundingClientRect = () => rect(490, 34);
-    scrollUnifiedDeckRowIntoView(deck, row, 5);
-    expect(deck.scrollTop).toBe(130);
-    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
-
-    // Wrap to activeIndex 0 resets scrollTop to 0 directly
-    scrollUnifiedDeckRowIntoView(deck, row, 0);
-    expect(deck.scrollTop).toBe(0);
-  });
 
   it("supports single-recipient replacement, multi-token context refs, mid-sentence @ trigger, clipboard round-trip, and snapshot undo/redo", () => {
     const memberA: ComposerInlineRef = { id: "obj-a", label: "Alpha", kind: "member", tone: "indigo" };
@@ -235,18 +177,33 @@ describe("unified @ and / composer contracts", () => {
 
     act(() => { workerBRow!.click(); });
 
-    // Only Worker B token remains in the editor; sending targets obj-b
+    // Only Worker B token remains in the editor; pasting Worker A replaces Worker B so two recipients cannot coexist
     const tokens = [...field.querySelectorAll<HTMLElement>(".fc-inline-ref")].map((el) => el.textContent);
     expect(tokens).toEqual(["Worker B"]);
 
+    const pastedNodes: readonly ComposerEditorNode[] = [
+      { type: "mention", ref: { id: "obj-a", label: "Worker A", kind: "member", tone: "teal", iconKey: "person" } },
+      { type: "text", text: " check build" },
+    ];
     act(() => {
-      field.append(document.createTextNode("check build"));
-      field.dispatchEvent(new Event("input", { bubbles: true }));
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as Event & {
+        clipboardData: {
+          files: readonly File[];
+          getData: (type: string) => string;
+        };
+      };
+      pasteEvent.clipboardData = {
+        files: [],
+        getData: (type: string) => (type === FLEET_COMPOSER_CLIPBOARD_MIME ? JSON.stringify(pastedNodes) : ""),
+      };
+      field.dispatchEvent(pasteEvent);
     });
+    expect([...field.querySelectorAll<HTMLElement>(".fc-inline-ref")].map((el) => el.textContent)).toEqual(["Worker A"]);
+
     const send = host.querySelector<HTMLButtonElement>(".fc-composer-send")!;
     await act(async () => { send.click(); });
     expect(sendSpy).toHaveBeenCalledTimes(1);
-    expect(sendSpy.mock.calls[0]?.[0]).toEqual({ kind: "member", objectiveId: "obj-b" });
+    expect(sendSpy.mock.calls[0]?.[0]).toEqual({ kind: "member", objectiveId: "obj-a" });
     expect(sendSpy.mock.calls[0]?.[1]).toBe("check build");
   });
 

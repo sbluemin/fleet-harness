@@ -31,6 +31,8 @@ export interface ComposerInlineRef {
   readonly tone?: ComposerRefTone;
   /** 파일 참조의 상대 경로 등 보조 메타(호스트 절대 경로 미포함). */
   readonly detail?: string;
+  /** 다중 Theater 사령관 파일 참조의 선택된 Theater ID 등 범위 식별자. */
+  readonly scopeId?: string;
   readonly iconKey?: ComposerRefIconKey;
   readonly iconUrl?: string;
 }
@@ -169,6 +171,7 @@ export function sameEditorNodes(a: readonly ComposerEditorNode[], b: readonly Co
         || left.ref.kind !== right.ref.kind
         || left.ref.label !== right.ref.label
         || left.ref.detail !== right.ref.detail
+        || left.ref.scopeId !== right.ref.scopeId
         || left.ref.tone !== right.ref.tone
         || left.ref.iconKey !== right.ref.iconKey
         || left.ref.iconUrl !== right.ref.iconUrl
@@ -399,6 +402,7 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
           ? ref.iconKey as ComposerRefIconKey
           : undefined;
         const detail = typeof ref.detail === "string" && ref.detail ? ref.detail : undefined;
+        const scopeId = typeof ref.scopeId === "string" && ref.scopeId ? ref.scopeId : undefined;
         const iconUrl = typeof ref.iconUrl === "string" && ref.iconUrl ? ref.iconUrl : undefined;
         out.push({
           type: "mention",
@@ -408,6 +412,7 @@ export function parseClipboardComposerNodes(raw: string): readonly ComposerEdito
             kind,
             ...(tone ? { tone } : {}),
             ...(detail ? { detail } : {}),
+            ...(scopeId ? { scopeId } : {}),
             ...(iconKey ? { iconKey } : {}),
             ...(iconUrl ? { iconUrl } : {}),
           },

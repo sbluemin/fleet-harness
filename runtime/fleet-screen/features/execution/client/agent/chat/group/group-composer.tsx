@@ -24,6 +24,7 @@ import {
   UnifiedComposerDeck,
   nodesFromPlainText,
   nodesToPlainText,
+  normalizeEditorNodes,
   refToneFromIdentityTone,
   useChatFileSuggestions,
   useUnifiedDeckController,
@@ -125,6 +126,52 @@ function findRecipientRef(nodes: readonly ComposerEditorNode[]): ComposerInlineR
     if (node.type === "mention" && isRecipientInlineRef(node.ref)) return node.ref;
   }
   return null;
+}
+
+/** 붙여넣기 등으로 수신자 토큰이 둘 이상 들어와도 단일 수신자 규약(새 수신자로 교체)을 유지한다. */
+function enforceSingleRecipientNodes(
+  prevNodes: readonly ComposerEditorNode[],
+  nextNodes: readonly ComposerEditorNode[],
+): readonly ComposerEditorNode[] {
+  const recipientIndices: number[] = [];
+  for (let i = 0; i < nextNodes.length; i += 1) {
+    const node = nextNodes[i]!;
+    if (node.type === "mention" && isRecipientInlineRef(node.ref)) {
+      recipientIndices.push(i);
+    }
+  }
+  if (recipientIndices.length <= 1) return nextNodes;
+
+  const prevRecipient = findRecipientRef(prevNodes);
+  const prevKey = prevRecipient ? recipientIdentityKey(prevRecipient) : null;
+  let keepIndex = prevKey ? recipientIndices[0]! : recipientIndices[recipientIndices.length - 1]!;
+  if (prevKey) {
+    for (let i = recipientIndices.length - 1; i >= 0; i -= 1) {
+      const idx = recipientIndices[i]!;
+      const node = nextNodes[idx]!;
+      if (node.type === "mention" && recipientIdentityKey(node.ref) !== prevKey) {
+        keepIndex = idx;
+        break;
+      }
+    }
+  }
+
+  const dropIndices = new Set(recipientIndices.filter((idx) => idx !== keepIndex));
+  const out: ComposerEditorNode[] = [];
+  for (let i = 0; i < nextNodes.length; i += 1) {
+    const node = nextNodes[i]!;
+    if (dropIndices.has(i)) {
+      const next = nextNodes[i + 1];
+      if (next?.type === "text" && next.text.startsWith(" ")) {
+        const trimmed = next.text.slice(1);
+        if (trimmed.length > 0) out.push({ type: "text", text: trimmed });
+        i += 1;
+      }
+      continue;
+    }
+    out.push(node);
+  }
+  return normalizeEditorNodes(out);
 }
 
 function candidateFromRef(
@@ -374,13 +421,15 @@ export function GroupComposer({ rootObjectiveId, snapshot, actions, language, to
   });
 
   const setNodes = React.useCallback((nextNodes: readonly ComposerEditorNode[]) => {
-    const plain = nodesToPlainText(nextNodes);
-    const nextRecipient = candidateFromRef(findRecipientRef(nextNodes), members);
+    const current = draft.read();
+    const bounded = enforceSingleRecipientNodes(current.nodes, nextNodes);
+    const plain = nodesToPlainText(bounded);
+    const nextRecipient = candidateFromRef(findRecipientRef(bounded), members);
     draft.update({
-      nodes: nextNodes,
+      nodes: bounded,
       text: plain,
       target: nextRecipient,
-      textRevision: draft.read().textRevision + 1,
+      textRevision: current.textRevision + 1,
     });
   }, [draft, members]);
 
