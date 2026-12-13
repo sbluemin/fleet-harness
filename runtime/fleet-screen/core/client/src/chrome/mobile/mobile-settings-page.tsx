@@ -40,6 +40,7 @@ import { consumeMobileSettingsReturn, pushMobileSheet, setMobileSettingsReturn }
 import { clearMobileSubScreens, popMobileSubScreen, useMobileSubScreens } from "./mobile-subscreen-store.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "./mobile-overlay-history.js";
 import "../../styles/mobile.css";
+import "./mobile-overlay-motion.css";
 import "./mobile-settings-page.css";
 
 /**
@@ -216,6 +217,17 @@ export function MobileSettingsPage() {
   const activeId = active?.id ?? null;
   useEffect(() => () => clearMobileSubScreens(), [activeId]);
 
+  // 목록(0) ↔ 섹션 상세(1) ↔ 하위 화면(2+) 깊이 변화에 따른 슬라이드 방향.
+  const navLevel = active === null ? 0 : 1 + subDepth;
+  const navKey = active === null ? "list" : `${active.id}:${subDepth}`;
+  const prevNavRef = useRef({ level: navLevel, key: navKey });
+  const navMotionRef = useRef("");
+  if (prevNavRef.current.key !== navKey) {
+    navMotionRef.current = navLevel >= prevNavRef.current.level ? " mobile-ov-push" : " mobile-ov-pop";
+    prevNavRef.current = { level: navLevel, key: navKey };
+  }
+  const navMotionClass = navMotionRef.current;
+
   // An unknown section — a stale link, or one whose plugin is gone — resolves to the list rather
   // than to an empty screen, and the address is corrected so a reload does not repeat the miss.
   useEffect(() => {
@@ -242,7 +254,7 @@ export function MobileSettingsPage() {
         <h1 id="mobile-settings-detail-title" className="mobile-visually-hidden">{active.title}</h1>
         <span className="mobile-settings-saving" role="status" aria-live="polite">{saving ? t("settings.saving") : ""}</span>
         <div className="mobile-settings-scroll" ref={detailScrollRef}>
-          <div className="mobile-settings-detail">
+          <div key={navKey} className={`mobile-settings-detail${navMotionClass}`}>
             {detailError !== null ? <p className="global-settings-error" role="alert">{detailError}</p> : null}
             {subScreen !== null
               ? subScreen.render()
@@ -308,7 +320,7 @@ export function MobileSettingsPage() {
     <section className="mobile-settings-page" aria-labelledby="mobile-settings-title">
       <h1 id="mobile-settings-title" className="mobile-visually-hidden">{t("mobile.home.settings")}</h1>
       <div className="mobile-settings-scroll">
-        <div className="mobile-settings-groups">
+        <div key="list" className={`mobile-settings-groups${navMotionClass}`}>
           {settings.error !== null ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
           {showConsole ? (
             <button type="button" className="mobile-console-card" data-mobile-console-switcher="" onClick={() => { if (!openConsoleSwitcher()) pushMobileSheet({ kind: "console" }); }}>

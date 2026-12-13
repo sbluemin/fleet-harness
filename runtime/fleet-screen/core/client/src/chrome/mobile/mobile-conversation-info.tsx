@@ -22,6 +22,7 @@ import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
 import { conversationTabId, pushMobileSheet, setMobileDestination, useMobileDestination, useMobileObjectiveMenu } from "./mobile-store.js";
 import { theaterFolderName, theaterLabelOf } from "../../../../../features/commodore/client/theater-owner.js";
 import "./mobile-conversation.css";
+import "./mobile-overlay-motion.css";
 
 type InfoTab =
   | { readonly kind: "info"; readonly id: "info"; readonly title: string }
@@ -103,6 +104,14 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
     ?? (tabId === LEGACY_MEMBERS_TAB_ID ? tabs.find((item) => item.kind === "pane" && item.id.endsWith(":crew")) : undefined)
     ?? tabs.find((item) => item.kind === "pane" && item.routeId === tabId && item.selected)
     ?? tabs[0]!;
+  const tabIndex = Math.max(0, tabs.findIndex((item) => item.id === tab.id));
+  const prevTabRef = useRef({ id: tab.id, index: tabIndex });
+  const tabMotionRef = useRef("");
+  if (prevTabRef.current.id !== tab.id) {
+    tabMotionRef.current = tabIndex >= prevTabRef.current.index ? " mobile-ov-tab-forward" : " mobile-ov-tab-backward";
+    prevTabRef.current = { id: tab.id, index: tabIndex };
+  }
+  const tabMotionClass = tabMotionRef.current;
   // 주소로 들어온 보기는 플러그인에 적용한다. 반대로 본문 동작이 보기를 바꾸면 그 선택을 주소에 남긴다.
   const paneNavigation = useRef<{ readonly route: string; selected: string } | null>(null);
   useEffect(() => {
@@ -250,7 +259,7 @@ export function MobileConversationInfo({ objectiveRecord, bodyOwner, onArchive }
           </button>
         </div>
       )}
-      <div className="mobile-info-body">{infoBody}</div>
+      <div key={tab.id} className={`mobile-info-body${tabMotionClass}`}>{infoBody}</div>
     </section>
   );
 }

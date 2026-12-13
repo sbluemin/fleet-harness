@@ -32,8 +32,9 @@ export function MobileTopBar() {
     else window.history.back();
   };
   const actionsCount = (bar.actions?.length ?? 0) + (bar.menu ? 1 : 0);
+  const titleKey = `${bar.variant}:${bar.title}`;
   const title = bar.variant === "portrait" && bar.portrait ? (
-    <div className="mobile-portrait-slot">
+    <div key={titleKey} className="mobile-portrait-slot mobile-top-bar-swap">
       <button
         type="button"
         className="mobile-portrait-trigger"
@@ -47,9 +48,9 @@ export function MobileTopBar() {
       </button>
     </div>
   ) : bar.variant === "conversation" && bar.pill ? (
-    <ConversationPill mobile takeover={bar.pill.takeover ?? null} label={bar.pill.label} onPress={() => getLiveMobileBar()?.pill?.onPress()}>{bar.pill.node}</ConversationPill>
+    <ConversationPill key={titleKey} mobile takeover={bar.pill.takeover ?? null} label={bar.pill.label} onPress={() => getLiveMobileBar()?.pill?.onPress()}>{bar.pill.node}</ConversationPill>
   ) : (
-    <h1 className="mobile-top-bar-title">
+    <h1 key={titleKey} className="mobile-top-bar-title mobile-top-bar-swap">
       <span className="mobile-top-bar-name">{bar.title}</span>
       {bar.subtitle ? <small>{bar.subtitle}</small> : null}
     </h1>

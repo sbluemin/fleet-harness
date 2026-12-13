@@ -1,5 +1,7 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createListenerSet } from "../../integration/listener-set.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "./mobile-motion.js";
+import "./mobile-overlay-motion.css";
 
 /**
  * 모바일 토스트(S-33). 문구 하나와 선택적 글자 버튼 하나, 6초 뒤 사라진다. 앱 루트의 토스트 호스트(보관 되돌리기 등
@@ -14,15 +16,18 @@ export interface MobileToast {
 const SHOW_MS = 6000;
 const { emit, subscribe } = createListenerSet();
 let current: MobileToast | null = null;
+let clearedImmediately = false;
 let nextId = 1;
 
 export function showMobileToast(text: string, action?: MobileToast["action"]): void {
+  clearedImmediately = false;
   current = { id: nextId++, text, ...(action ? { action } : {}) };
   emit();
 }
 
 function dismiss(id: number): void {
   if (current?.id !== id) return;
+  clearedImmediately = false;
   current = null;
   emit();
 }
@@ -31,23 +36,60 @@ function dismiss(id: number): void {
 export function clearMobileToast(): void {
   archivedTitles.clear();
   if (current === null) return;
+  clearedImmediately = true;
   current = null;
   emit();
 }
 
 export function MobileToastHost() {
   const toast = useSyncExternalStore(subscribe, () => current);
+  const [shown, setShown] = useState<MobileToast | null>(toast);
+  const [leaving, setLeaving] = useState(false);
+  const leaveTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => dismiss(toast.id), SHOW_MS);
     return () => window.clearTimeout(timer);
   }, [toast]);
-  if (!toast) return null;
+
+  useEffect(() => {
+    if (leaveTimerRef.current !== null) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+    if (toast !== null) {
+      setShown(toast);
+      setLeaving(false);
+      return;
+    }
+    if (shown === null) return;
+    if (clearedImmediately) {
+      setShown(null);
+      setLeaving(false);
+      return;
+    }
+    setLeaving(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.toastOut;
+    leaveTimerRef.current = window.setTimeout(() => {
+      leaveTimerRef.current = null;
+      setShown(null);
+      setLeaving(false);
+    }, delay);
+    return () => {
+      if (leaveTimerRef.current !== null) {
+        window.clearTimeout(leaveTimerRef.current);
+        leaveTimerRef.current = null;
+      }
+    };
+  }, [toast, shown]);
+
+  if (!shown) return null;
   return (
     <div className="mobile-toast-host">
-      <div className="app-toast app-toast--info" role="status" aria-live="polite">
-        <div className="app-toast-body"><p className="app-toast-title">{toast.text}</p></div>
-        {toast.action ? <button type="button" className="app-toast-action" onClick={() => { const action = toast.action; dismiss(toast.id); action?.run(); }}>{toast.action.label}</button> : null}
+      <div key={shown.id} className={`app-toast app-toast--info${leaving ? " is-leaving" : ""}`} data-motion="toast" role="status" aria-live="polite">
+        <div className="app-toast-body"><p className="app-toast-title">{shown.text}</p></div>
+        {shown.action ? <button type="button" className="app-toast-action" onClick={() => { const action = shown.action; dismiss(shown.id); action?.run(); }}>{shown.action.label}</button> : null}
       </div>
     </div>
   );
@@ -58,12 +100,34 @@ export function MobileToastHost() {
  * 열림·닫힘은 호출한 쪽이 정한다(되돌리기 창이 끝나면 닫힌다).
  */
 export function MobileActionToast({ open, text, actions }: { readonly open: boolean; readonly text: string; readonly actions: readonly { readonly label: string; readonly run: () => void }[] }) {
-  if (!open) return null;
+  const [rendered, setRendered] = useState<{ readonly text: string; readonly actions: readonly { readonly label: string; readonly run: () => void }[] } | null>(
+    open ? { text, actions } : null,
+  );
+  const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setRendered({ text, actions });
+    setLeaving(false);
+  }, [open, text, actions]);
+
+  useEffect(() => {
+    if (open) return;
+    setLeaving(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.toastOut;
+    const timer = window.setTimeout(() => {
+      setRendered(null);
+      setLeaving(false);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  if (!rendered) return null;
   return (
     <div className="mobile-toast-host">
-      <div className="app-toast app-toast--undo" role="status" aria-live="polite">
-        <div className="app-toast-body"><p className="app-toast-title">{text}</p></div>
-        {actions.map((action) => <button key={action.label} type="button" className="app-toast-action" onClick={action.run}>{action.label}</button>)}
+      <div className={`app-toast app-toast--undo${leaving ? " is-leaving" : ""}`} data-motion="toast" role="status" aria-live="polite">
+        <div className="app-toast-body"><p className="app-toast-title">{rendered.text}</p></div>
+        {rendered.actions.map((action) => <button key={action.label} type="button" className="app-toast-action" onClick={action.run}>{action.label}</button>)}
       </div>
     </div>
   );

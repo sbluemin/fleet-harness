@@ -12,11 +12,12 @@ import { closeMobileChoice, useMobileChoice, type MobileChoiceState } from "./mo
 import { MobileIcon } from "./mobile-icons.js";
 import { openedByKeyboard } from "./mobile-input-modality.js";
 import { pushOverlayHistory, releaseOverlayHistory } from "./mobile-overlay-history.js";
+import { isMobileReducedMotion, MOBILE_MOTION_MS } from "./mobile-motion.js";
 import { showMobileToast } from "./mobile-toast.js";
+import "./mobile-overlay-motion.css";
 
 /** 고른 뒤 닫기까지 — ✓가 그 행으로 옮겨 그려진 것을 보여 준다. */
 const CLOSE_AFTER_PICK_MS = 120;
-const LEAVE_MS = 150;
 
 /**
  * 설정의 선택 팝업(P-1) — 스크림 위 가운데 카드. 하위 화면 없이 현재값을 바로 고친다.
@@ -58,10 +59,11 @@ function ChoiceShell({ title, titleId, onClosed, children, listRef, renderBody }
     if (leavingRef.current) return;
     leavingRef.current = true;
     setLeaving(true);
+    const delay = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.popupOut;
     leaveTimerRef.current = window.setTimeout(() => {
       leaveTimerRef.current = null;
       closedRef.current();
-    }, LEAVE_MS);
+    }, delay);
   };
   const closeImmediately = () => {
     clearLeaveTimer();
@@ -111,7 +113,7 @@ function ChoiceShell({ title, titleId, onClosed, children, listRef, renderBody }
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className={`mobile-choice-scrim${leaving ? " is-leaving" : ""}`}>
+      <div className={`mobile-choice-scrim${leaving ? " is-leaving" : ""}`} data-motion="popup">
         <div ref={cardRef} className="mobile-choice" role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={onKeyDown}>
           <h2 id={titleId} className="mobile-choice-title">{title}</h2>
           {renderBody(requestClose)}

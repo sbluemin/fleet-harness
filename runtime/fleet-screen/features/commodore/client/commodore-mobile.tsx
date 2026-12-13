@@ -74,6 +74,7 @@ import {
 import { getT, type CommodoreMessageKey } from "./i18n/index.js";
 import { COMMANDER_PRESET } from "@fleet-console/protocol/features/objectives/shared/types";
 import { isRunningObjective, openObjectiveOnPhone, useObjectiveTheater } from "./board.js";
+import "../../../core/client/src/chrome/mobile/mobile-overlay-motion.css";
 import "./commodore-mobile.css";
 
 /**
@@ -349,6 +350,19 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
   // 재시도·오류 띠는 알림 띠라 그것이 서면 호스트가 막대 아래에서 화면을 시작한다. CLI 원인은 카드가 받으므로 띠를 세우지 않는다.
   const retryBand = (run?.phase === "retrying" || run?.phase === "error") && commodoreCliCause(run.reason) === null;
   const flow = !retryBand;
+  const navDepth = !panel ? (mapMode === "map" ? 1 : 0) : section === null ? 1 : 2 + (section === "info" ? memoryTrail.length : 0);
+  const navViewKey = !panel
+    ? (mapMode === "map" ? "map" : "chat")
+    : section === null
+      ? "profile"
+      : section === "info" ? `section:info:${memoryTrail.length}` : `section:${section}`;
+  const prevNavRef = useRef({ depth: navDepth, key: navViewKey });
+  const navMotionRef = useRef("");
+  if (prevNavRef.current.key !== navViewKey) {
+    navMotionRef.current = navDepth >= prevNavRef.current.depth ? " mobile-ov-push" : " mobile-ov-pop";
+    prevNavRef.current = { depth: navDepth, key: navViewKey };
+  }
+  const navMotionClass = navMotionRef.current;
   return (
     <div className="objectives-cm" {...(flow ? { "data-mobile-chrome": "flow" } : {})}>
       {retryBand ? (
@@ -365,51 +379,53 @@ function CommodoreScreen({ t, theaterId, commodoreId, enabled, bar, title, alias
           </span>
         </div>
       ) : null}
-      {panel ? (
-        <>
-          {section === null && commodoreId ? <CommodoreMobileProfile t={t} commodoreId={commodoreId} view={view} name={title} sessions={sessionsPort} onOpen={openSection} onOpenMap={openMap} onEdit={editLook} /> : null}
-          {section === "sessions" && SessionsList && commodoreId ? <div className="objectives-cm-fill objectives-cm-sessions"><SessionsList commodoreId={commodoreId} leave={leave} /></div> : null}
-          {section === "log" ? <CommodoreMobileLog t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} view={view} entries={entries} live={live} hasMore={hasMore} loaded={transcriptLoaded} online={online} failure={shownFailure} onFail={fail} onClear={clear} leave={leave} /> : null}
-          {section === "routines" ? <div className="objectives-cm-content"><CommodoreRoutines commodoreId={commodoreId ?? ""} language={commodoreLanguage() ?? "en"} phone /></div> : null}
-          {/* 정보 화면 — 설명 · 정보 아래 기억이 한 스크롤로 선다. 기억 항목을 열면 그 항목이 화면 전체를 받는다. */}
-          {section === "info" && view ? <CommodoreMobileMemory t={t} theaterId={commodoreId ?? ""} trail={memoryTrail} onOpen={openMemory} onTrim={trimMemory} leave={leave} header={<CommodoreMobileDescription t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} />} footer={<CommodoreTrailSection t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} phone onOpenObjective={(objectiveId) => leave(() => { if (commodoreId) setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } }); openObjectiveOnPhone(objectiveId, theaterId); })} />} /> : null}
-          {section === "settings" && view ? <CommodoreMobileSettings t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} /> : null}
-        </>
-      ) : (
-        mapMode === "map" && view && commodoreId ? (
-          <div className="objectives-cm-fill">
-            <CommodoreMapScreen
-              t={t}
-              commodoreId={commodoreId}
-              state={view.state}
-              facts={mapPanelFacts(view.run, view.defaults.model)}
-              showPanel
-              onRequestReview={requestMapReview}
-              onOpenObjective={openChatObjective}
-              onExit={() => setCommodoreMapMode(commodoreId, "chat")}
-            />
-          </div>
+      <div key={navViewKey} className={`objectives-cm-fill${navMotionClass}`}>
+        {panel ? (
+          <>
+            {section === null && commodoreId ? <CommodoreMobileProfile t={t} commodoreId={commodoreId} view={view} name={title} sessions={sessionsPort} onOpen={openSection} onOpenMap={openMap} onEdit={editLook} /> : null}
+            {section === "sessions" && SessionsList && commodoreId ? <div className="objectives-cm-fill objectives-cm-sessions"><SessionsList commodoreId={commodoreId} leave={leave} /></div> : null}
+            {section === "log" ? <CommodoreMobileLog t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} view={view} entries={entries} live={live} hasMore={hasMore} loaded={transcriptLoaded} online={online} failure={shownFailure} onFail={fail} onClear={clear} leave={leave} /> : null}
+            {section === "routines" ? <div className="objectives-cm-content"><CommodoreRoutines commodoreId={commodoreId ?? ""} language={commodoreLanguage() ?? "en"} phone /></div> : null}
+            {/* 정보 화면 — 설명 · 정보 아래 기억이 한 스크롤로 선다. 기억 항목을 열면 그 항목이 화면 전체를 받는다. */}
+            {section === "info" && view ? <CommodoreMobileMemory t={t} theaterId={commodoreId ?? ""} trail={memoryTrail} onOpen={openMemory} onTrim={trimMemory} leave={leave} header={<CommodoreMobileDescription t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} />} footer={<CommodoreTrailSection t={t} language={commodoreLanguage() ?? "en"} theaterId={commodoreId ?? ""} phone onOpenObjective={(objectiveId) => leave(() => { if (commodoreId) setMobileReturnDestination({ kind: "plugin", entryId: "commodore", params: { commodoreId } }); openObjectiveOnPhone(objectiveId, theaterId); })} />} /> : null}
+            {section === "settings" && view ? <CommodoreMobileSettings t={t} theaterId={commodoreId ?? ""} view={view} online={online} failure={failure} onFail={fail} onClear={clear} /> : null}
+          </>
         ) : (
-        <CommodoreMobileChat
-          t={t}
-          language={commodoreLanguage() ?? "en"}
-          commodoreId={commodoreId ?? ""}
-          theaterId={theaterId}
-          view={view}
-          clearedAt={clearedAt}
-          entries={entries}
-          live={live}
-          hasMore={hasMore}
-          loaded={transcriptLoaded}
-          online={online}
-          failure={shownFailure}
-          onFail={fail}
-          onClear={clear}
-          onOpenObjective={openChatObjective}
-          onOpenLog={openLog}
-        />
-        )
-      )}
+          mapMode === "map" && view && commodoreId ? (
+            <div className="objectives-cm-fill">
+              <CommodoreMapScreen
+                t={t}
+                commodoreId={commodoreId}
+                state={view.state}
+                facts={mapPanelFacts(view.run, view.defaults.model)}
+                showPanel
+                onRequestReview={requestMapReview}
+                onOpenObjective={openChatObjective}
+                onExit={() => setCommodoreMapMode(commodoreId, "chat")}
+              />
+            </div>
+          ) : (
+            <CommodoreMobileChat
+              t={t}
+              language={commodoreLanguage() ?? "en"}
+              commodoreId={commodoreId ?? ""}
+              theaterId={theaterId}
+              view={view}
+              clearedAt={clearedAt}
+              entries={entries}
+              live={live}
+              hasMore={hasMore}
+              loaded={transcriptLoaded}
+              online={online}
+              failure={shownFailure}
+              onFail={fail}
+              onClear={clear}
+              onOpenObjective={openChatObjective}
+              onOpenLog={openLog}
+            />
+          )
+        )}
+      </div>
     </div>
   );
 }

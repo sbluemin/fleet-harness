@@ -217,7 +217,7 @@
 .objectives-m-sheet-layer.is-closing .objectives-m-sheet { transform: translateY(100%); transition: transform .22s cubic-bezier(.3,0,.8,.15); }
 .objectives-m-sheet-handle { display: grid; place-items: center; height: 22px; flex: none; touch-action: none; cursor: grab; }
 .objectives-m-sheet-handle i { width: 32px; height: 4px; border-radius: 2px; background: var(--m-handle, var(--m-chip)); }
-.objectives-m-sheet-head { position: relative; flex: none; padding: 2px 56px 10px; text-align: center; }
+.objectives-m-sheet-head { position: relative; flex: none; padding: 2px 56px 10px; text-align: center; touch-action: none; }
 .objectives-m-sheet-head h2 { margin: 0; font-size: var(--m-fs-title); font-weight: var(--weight-bold); line-height: 24px; }
 .objectives-m-sheet-layer .objectives-m-sheet-x { position: absolute; top: -8px; right: 12px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 20px; color: var(--m-text-muted); }
 /* 누름 모양(S-52 PR-2): 시트 ×는 원, 선택지 줄은 좌우 −8, 「더 보기」 글자 단추는 알약. */
@@ -313,4 +313,8 @@ html[data-mobile-scheme="light"] .objectives-m-toast { border: 1px solid var(--m
 @media (prefers-reduced-motion: reduce) {
   .objectives-m-sheet, .objectives-m-scrim, .objectives-m-toast, .objectives-m-field.is-unfold { animation: none; transition: none; }
 }
+:root[data-reduce-motion="on"] .objectives-m-sheet,
+:root[data-reduce-motion="on"] .objectives-m-scrim,
+:root[data-reduce-motion="on"] .objectives-m-toast,
+:root[data-reduce-motion="on"] .objectives-m-field.is-unfold { animation: none; transition: none; }
 

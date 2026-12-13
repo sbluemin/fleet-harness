@@ -24,7 +24,15 @@ import "../../styles/rail.css";
  * (상세 페인이 서면 그 장만), 상단 막대는 호스트가 그린다. 페인은 `ctx.mobileBar`로 제목·깊이·⋮ 항목만 선언한다.
  * 컨테이너의 `data-host-surface="mobile-screen"`은 플러그인 CSS가 「시트」와 「전체 화면」을 가르는 공개 신호다.
  */
-export function MobilePluginScreen({ entryId, theme, language }: { readonly entryId: string; readonly theme: ConsoleTheme; readonly language: "ko" | "en" }) {
+export function MobilePluginScreen({ entryId, theme, language, active = true, passive = false }: {
+  readonly entryId: string;
+  readonly theme: ConsoleTheme;
+  readonly language: "ko" | "en";
+  /** False when kept alive in an off-screen primary tab slot. */
+  readonly active?: boolean;
+  /** True when mounted inside the primary tab pager so mounting does not hijack mobile destination before activation. */
+  readonly passive?: boolean;
+}) {
   const capabilities = useHostCapabilities();
   const bindings = useRailEntries();
   const binding = bindings.find((item) => item.entry.id === entryId);
@@ -53,21 +61,31 @@ export function MobilePluginScreen({ entryId, theme, language }: { readonly entr
   // 주소에 primary 페인의 params가 남아 있으면(새로고침·딥링크) 그 params로 연다.
   // 레이아웃 효과다: 같은 커밋에 마운트하는 페인 본문의 효과보다 먼저 돌아야 한다. 본문이 마운트에서 params를 고쳐 적으면
   // (`panes.replaceParams` — 목표 화면이 착지한 목표를 적는 자리) 뒤늦은 이 열기가 그것을 주소의 문맥(theaterId)만으로 통째로 덮는다.
+  const openedRailRef = useRef(false);
   useLayoutEffect(() => {
     if (!binding || (binding.panes.length === 0) || !theaterReady) return;
+    if (passive && !active) return;
     const current = getMobileDestination();
     const params = current.kind === "plugin" && current.entryId === entryId ? current.params : undefined;
+    openedRailRef.current = true;
     if (params) capabilities.rail.open(entryId, params);
     else capabilities.rail.open(entryId);
-    return () => { closeRailPanel(entryId); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryId, binding === undefined, theaterReady]);
+  }, [entryId, binding === undefined, theaterReady, passive, active]);
+
+  useEffect(() => () => {
+    if (openedRailRef.current) {
+      openedRailRef.current = false;
+      closeRailPanel(entryId);
+    }
+  }, [entryId]);
 
   // primary 페인이 `panes.replaceParams`로 대상을 바꾸면 그 params를 목적지 주소에 옮겨 적는다(SDK: 「주소도 함께 바뀐다」).
   // 호스트가 열 때 붙이는 일회성 `requestId`는 주소가 아니다. 페인 인스턴스가 아직 없으면(여는 중) 쓰지 않는다 — 복원할 params를 지우지 않게.
   const primaryId = binding?.panes.find((pane) => pane.role === "primary")?.id;
   const primaryParams = useRailPanes().find((instance) => instance.paneId === primaryId)?.params;
   useEffect(() => {
+    if (!active) return;
     const current = getMobileDestination();
     if (activeRail !== entryId || current.kind !== "plugin" || current.entryId !== entryId) return;
     // 앞의 열기 효과가 복원한 params를 읽는다 — 이전 Theater의 같은 primary를 렌더가 포착했을 수 있다.
@@ -82,7 +100,7 @@ export function MobilePluginScreen({ entryId, theme, language }: { readonly entr
       ...paneParams,
     };
     setMobileDestination(Object.keys(kept).length > 0 ? { kind: "plugin", entryId, params: kept } : { kind: "plugin", entryId });
-  }, [activeRail, entryId, primaryId, primaryParams]);
+  }, [active, activeRail, entryId, primaryId, primaryParams]);
 
   // 보이는 페인의 본문이 막대 뒤로 흐르는가(data-mobile-chrome="flow") — 화면 루트의 속성으로 옮겨 CSS 가 읽는다. 루트에서
   // `:has()` 로 고르면 문서 어디의 자식 변화(입력창 한 글자)에도 스타일을 넓게 다시 계산한다. 본문 교체·페인 숨김을 따라 다시 잰다.
@@ -105,7 +123,7 @@ export function MobilePluginScreen({ entryId, theme, language }: { readonly entr
     <section ref={screenRef} className="mobile-plugin-screen" data-host-surface="mobile-screen" aria-label={title}>
       <FeatureErrorBoundary>
         <MobileBarContext.Provider value={bar}>
-          {activeRail === entryId ? (
+          {activeRail === entryId || passive ? (
             <RailSurface key={entryId} binding={binding} singlePane theaterId={paneTheaterId} commodoreId={commodoreId} api={capabilities.api} surfaces={capabilities.surfaces} theme={theme} language={language} />
           ) : null}
         </MobileBarContext.Provider>

@@ -75,7 +75,7 @@ export function MobileShortcutSheet({ onClose }: { readonly onClose: () => void 
   }));
   rows.push({ key: "archive", icon: { name: "archive" }, label: t("mobile.home.archive"), count: 0, run: () => setMobileDestination({ kind: "archive" }) });
   return (
-    <MobileSheet className="mobile-glass-drawer" ariaLabel={t("mobile.list.shortcutsAria")} onClose={onClose} focusInputOnTouch={false}
+    <MobileSheet direction="left" className="mobile-glass-drawer" ariaLabel={t("mobile.list.shortcutsAria")} onClose={onClose} focusInputOnTouch={false}
       footer={<>
         <button type="button" className="mobile-drawer-create" onClick={() => pushMobileSheet({ kind: "create" })}><MobileIcon name="pencil" />{t("mobile.list.create")}</button>
         <button type="button" aria-label={t("mobile.home.search")} onClick={() => runAfterSheetRelease(() => setMobileDestination({ kind: "search" }))}><MobileIcon name="search" /></button>

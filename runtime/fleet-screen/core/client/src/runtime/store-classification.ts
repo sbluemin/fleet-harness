@@ -106,6 +106,7 @@ export const CLIENT_STORE_CLASSIFICATION: readonly ClientStoreClassificationEntr
   { path: "core/client/src/chrome/pane/pane-width-store.ts", category: "device", owner: "skeleton", note: "기기 창 기준 페인 폭(storage.device)" },
   { path: "core/client/src/chrome/rail/objective-tabs.ts", category: "device", owner: "skeleton", note: "현재 마운트된 대화 화면의 레일 탭 등록부" },
   { path: "core/client/src/chrome/mobile/mobile-choice-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 선택 팝업(전환 시 닫음)" },
+  { path: "core/client/src/chrome/mobile/mobile-motion.ts", category: "device", owner: "skeleton", note: "일시적 좌측 드로어 가장자리 드래그 추종 상태(기기 화면 제스처)" },
   { path: "core/client/src/chrome/mobile/mobile-subscreen-store.ts", category: "device", owner: "skeleton", note: "일시적 설정 하위 화면 스택(전환 시 비움)" },
   { path: "core/client/src/i18n/index.ts", category: "device", owner: "skeleton", note: "기기 언어(storage.device)" },
   { path: "features/objectives/client/commodore-host.ts", category: "device", owner: "feature-a", note: "화면이 설치한 사령관 호스트 어댑터와 구독" },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { ClientMobileObjectiveCapability } from "../../../../../features/workspace/shared/mobile.js";
 import type { ConsoleTheme } from "@fleet-console/protocol/features/settings/shared/theme";
@@ -10,6 +10,7 @@ import type { ObjectiveGeometry, ObjectiveRecord } from "../../integration/types
 import { commodoreSectionLabel, useCommodoreList } from "../../../../../features/commodore/client/commodore-list.js";
 import { useObjectiveMobileRowValues } from "../../../../../features/objectives/client/mobile.js";
 import { MobileIcon } from "./mobile-icons.js";
+import { MOBILE_MOTION_MS, isMobileReducedMotion } from "./mobile-motion.js";
 import { rememberArchivedTitle } from "./mobile-toast.js";
 import { objectiveRecordHarnessLabel } from "./mobile-objective-label.js";
 import { mobileObjectiveMenuItems } from "./mobile-objective-menu.js";
@@ -69,6 +70,30 @@ export function MobileSessionView({ objectiveRecord, theme, language, active, ru
   const [measureTarget, setMeasureTarget] = useState<HTMLDivElement | null>(null);
   useEffect(() => measure(measureTarget), [measure, measureTarget]);
   const memberBodyId = bodyObjective?.objectiveRecord?.id ?? null;
+  const prevBodyOwnerRef = useRef<{ readonly rootId: string; readonly bodyId: string; readonly isMember: boolean }>({
+    rootId: objectiveRecord.id,
+    bodyId: bodyOwner.id,
+    isMember: memberBodyId !== null,
+  });
+  useEffect(() => {
+    const prev = prevBodyOwnerRef.current;
+    const isMember = memberBodyId !== null;
+    prevBodyOwnerRef.current = { rootId: objectiveRecord.id, bodyId: bodyOwner.id, isMember };
+    if (prev.rootId !== objectiveRecord.id || prev.bodyId === bodyOwner.id || covered) return;
+    if (!measureTarget || typeof measureTarget.animate !== "function") return;
+    if (isMobileReducedMotion()) {
+      measureTarget.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: MOBILE_MOTION_MS.reducedFade, easing: "linear" });
+      return;
+    }
+    const entering = isMember && !prev.isMember;
+    measureTarget.animate(
+      [
+        { transform: entering ? "translate3d(28px, 0, 0)" : "translate3d(-24px, 0, 0)", opacity: 0.55 },
+        { transform: "translate3d(0, 0, 0)", opacity: 1 },
+      ],
+      { duration: entering ? MOBILE_MOTION_MS.push : MOBILE_MOTION_MS.pop, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  }, [bodyOwner.id, covered, measureTarget, memberBodyId, objectiveRecord.id]);
   useEffect(() => {
     if (memberBodyId === null || covered) return;
     // 폰의 구성원 원장은 틀 없이 본문을 바꾼다 — 풀의 본문 이동과 전언 pill 정리가 끝난 뒤 본문 시작이 포커스를 받는다.

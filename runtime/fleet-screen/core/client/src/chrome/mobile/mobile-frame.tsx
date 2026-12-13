@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { commodoreListLoaded, subscribeCommodoreList, useMobileCommodoreSelection } from "../../../../../features/commodore/client/commodore-list.js";
@@ -25,12 +25,25 @@ import { openMobileSubScreen } from "./mobile-subscreen-store.js";
 import { MobileSettingsHostContext } from "../../../../../features/settings/client/mobile-host.js";
 import { useChromeHeightProperty } from "@fleet-console/ui/react";
 import { MobileTopBar } from "./mobile-top-bar.js";
+import { MobileBarActiveContext } from "./mobile-bar-context.js";
 import { installMobileBackBridge } from "./mobile-back.js";
+import {
+  MOBILE_EDGE_GUARD_PX,
+  MOBILE_MOTION_MS,
+  beginDrawerEdgeDrag,
+  clearDrawerEdgeDrag,
+  finishDrawerEdgeDrag,
+  isMobileReducedMotion,
+  spawnFrozenExitGhost,
+  updateDrawerEdgeDrag,
+} from "./mobile-motion.js";
+import { openMobileDrawer } from "./mobile-shortcut-sheet.js";
 import { closeMobileObjective, readMobileObjectiveId } from "./mobile-objective-url.js";
 import { installMobileHistory } from "./mobile-history.js";
-import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getMobileDestination, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, syncMobileDestinationUrl } from "./mobile-store.js";
+import { consumeMobileReturnDestination, consumeMobileSettingsReturn, getLiveMobileBar, getMobileDestination, getMobileSheetStack, useMobileBar, useMobileDestination, useMobileSheetStack, registerMobileDestinationEntries, setMobileDestination, syncMobileDestinationUrl } from "./mobile-store.js";
 import { ledgerObjectiveId, openLedger } from "../../../../../features/execution/client/agent/chat/group/index.js";
 import "../../styles/mobile.css";
+import "./mobile-transition.css";
 
 const EDITABLE_INPUT_SELECTOR = 'textarea, input:not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="submit"]):not([type="reset"]):not([type="file"]), [contenteditable="true"]';
 const SOFT_KEYBOARD_MIN_INSET_PX = 100;
@@ -215,6 +228,142 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
     return observeMobileKeyboardViewport(frame);
   }, []);
 
+  // Left-edge finger-following drag to open the navigation drawer.
+  const drawerEdgeStateRef = useRef({ path, listWidth, choiceOpen });
+  drawerEdgeStateRef.current = { path, listWidth, choiceOpen };
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const SLOP = 10;
+    let drag: {
+      readonly pointerId: number;
+      readonly startX: number;
+      readonly startY: number;
+      readonly frameLeft: number;
+      readonly drawerWidth: number;
+      locked: "pending" | "open" | "cancel";
+      lastX: number;
+      lastTime: number;
+      velocityX: number;
+      openPx: number;
+    } | null = null;
+    let fallbackTimer: number | null = null;
+
+    const detach = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+
+    const end = (cancelled: boolean) => {
+      const current = drag;
+      drag = null;
+      detach();
+      if (!current || current.locked !== "open") return;
+      const shouldOpen = !cancelled && (
+        current.openPx >= current.drawerWidth * 0.28
+        || (current.velocityX > 0.35 && current.openPx >= 24)
+      );
+      finishDrawerEdgeDrag(shouldOpen ? "open" : "close");
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      fallbackTimer = window.setTimeout(() => {
+        fallbackTimer = null;
+        clearDrawerEdgeDrag();
+      }, MOBILE_MOTION_MS.drawer + 120);
+    };
+
+    const onMove = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (drag.locked === "pending") {
+        if (Math.hypot(dx, dy) < SLOP) return;
+        if (dx <= 0 || Math.abs(dy) >= dx * 0.85) {
+          drag.locked = "cancel";
+          drag = null;
+          detach();
+          return;
+        }
+        drag.locked = "open";
+        drag.openPx = Math.max(0, Math.min(drag.drawerWidth, dx));
+        beginDrawerEdgeDrag(drag.drawerWidth, drag.openPx);
+        openMobileDrawer();
+        return;
+      }
+      if (drag.locked !== "open") return;
+      const now = event.timeStamp || performance.now();
+      const dt = Math.max(1, now - drag.lastTime);
+      const inst = (event.clientX - drag.lastX) / dt;
+      drag.velocityX = drag.velocityX * 0.45 + inst * 0.55;
+      drag.lastX = event.clientX;
+      drag.lastTime = now;
+      drag.openPx = Math.max(0, Math.min(drag.drawerWidth, event.clientX - drag.frameLeft));
+      updateDrawerEdgeDrag(drag.openPx);
+    };
+
+    const onUp = (event: PointerEvent) => {
+      if (drag?.pointerId !== event.pointerId) return;
+      end(false);
+    };
+    const onCancel = (event: PointerEvent) => {
+      if (drag?.pointerId !== event.pointerId) return;
+      end(true);
+    };
+
+    const onDown = (event: PointerEvent) => {
+      if (drag !== null) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (event.isPrimary === false) return;
+      const { path: currentPath, listWidth: currentListWidth, choiceOpen: currentChoiceOpen } = drawerEdgeStateRef.current;
+      if (currentPath !== "/objectives" || currentListWidth !== null || currentChoiceOpen) return;
+      if (getMobileSheetStack().length > 0) return;
+      if (frame.hasAttribute("data-soft-keyboard")) return;
+      if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+
+      const dest = getMobileDestination();
+      const liveBar = getLiveMobileBar();
+      const drawerReachable = liveBar?.leading === "menu"
+        || (liveBar?.hidden === true && dest.kind === "home" && readMobileObjectiveId() === null);
+      if (!drawerReachable) return;
+
+      const rect = frame.getBoundingClientRect();
+      const localX = event.clientX - rect.left;
+      if (localX < 0 || localX > MOBILE_EDGE_GUARD_PX) return;
+
+      const drawerWidth = Math.min(Math.max(200, rect.width - 28), 388);
+      const now = event.timeStamp || performance.now();
+      drag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        frameLeft: rect.left,
+        drawerWidth,
+        locked: "pending",
+        lastX: event.clientX,
+        lastTime: now,
+        velocityX: 0,
+        openPx: 0,
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (drag?.locked === "open" && event.cancelable) event.preventDefault();
+    };
+
+    frame.addEventListener("pointerdown", onDown);
+    frame.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      detach();
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      clearDrawerEdgeDrag();
+      frame.removeEventListener("pointerdown", onDown);
+      frame.removeEventListener("touchmove", onTouchMove);
+    };
+  }, []);
+
   const openObjective = (objectiveId: string) => {
     setMobileDestination({ kind: "home" });
     if (path !== "/objectives") navigate("/objectives");
@@ -244,5 +393,101 @@ export function MobileFrame({ state, bands, children }: { readonly state: Consol
       </div>
     </MobileAttentionProvider>
     </MobileSettingsHostContext.Provider>
+  );
+}
+
+/**
+ * Two-layer mobile route stack for `/objectives` <-> `/settings`.
+ * Keeps `/objectives` mounted (scroll & draft preserved, inert, bar-inactive) while `/settings`
+ * slides in from the right, and spawns a frozen static ghost on exit so `/settings` unmounts
+ * immediately (releasing its back-layers) while visually sliding back out to the right.
+ */
+export function MobileRouteStage({
+  isSettings,
+  activeServerKey,
+  objectives,
+  settings,
+}: {
+  readonly isSettings: boolean;
+  readonly activeServerKey: string;
+  readonly objectives: ReactNode;
+  readonly settings: ReactNode;
+}) {
+  const stackRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const ghostCancelRef = useRef<(() => void) | null>(null);
+  const committedRef = useRef<{ readonly isSettings: boolean; readonly serverKey: string }>({
+    isSettings,
+    serverKey: activeServerKey,
+  });
+  const latestRef = useRef<{ readonly isSettings: boolean; readonly serverKey: string }>({
+    isSettings,
+    serverKey: activeServerKey,
+  });
+  latestRef.current = { isSettings, serverKey: activeServerKey };
+
+  // Derived strictly from committed state (no setState during render so layout cleanups never miss transitions).
+  const sameServer = committedRef.current.serverKey === activeServerKey;
+  const animateEnter = sameServer && !committedRef.current.isSettings && isSettings;
+  const [returning, setReturning] = useState(false);
+
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    const overlay = overlayRef.current;
+    const prev = committedRef.current;
+    committedRef.current = { isSettings, serverKey: activeServerKey };
+
+    if (prev.serverKey !== activeServerKey || isSettings) {
+      ghostCancelRef.current?.();
+      ghostCancelRef.current = null;
+      setReturning(false);
+    } else if (prev.isSettings && !isSettings) {
+      setReturning(true);
+    }
+
+    if (!isSettings || !stack || !overlay) return;
+    const mountedServerKey = activeServerKey;
+    return () => {
+      if (latestRef.current.serverKey !== mountedServerKey) return;
+      if (latestRef.current.isSettings) return;
+      ghostCancelRef.current?.();
+      ghostCancelRef.current = spawnFrozenExitGhost(
+        stack,
+        overlay,
+        "mobile-route-overlay is-exit",
+        MOBILE_MOTION_MS.pop,
+      );
+    };
+  }, [isSettings, activeServerKey]);
+
+  useEffect(() => () => {
+    ghostCancelRef.current?.();
+    ghostCancelRef.current = null;
+  }, [activeServerKey]);
+
+  useEffect(() => {
+    if (!returning) return;
+    const duration = isMobileReducedMotion() ? MOBILE_MOTION_MS.reducedFade : MOBILE_MOTION_MS.pop;
+    const timer = window.setTimeout(() => setReturning(false), duration + 30);
+    return () => window.clearTimeout(timer);
+  }, [returning]);
+
+  return (
+    <div ref={stackRef} className="mobile-route-stack">
+      <div
+        className={`mobile-route-base${isSettings ? " is-covered" : ""}${returning ? " is-returning" : ""}`}
+        aria-hidden={isSettings || undefined}
+        inert={isSettings ? true : undefined}
+      >
+        <MobileBarActiveContext.Provider value={!isSettings}>
+          {objectives}
+        </MobileBarActiveContext.Provider>
+      </div>
+      {isSettings ? (
+        <div ref={overlayRef} className={`mobile-route-overlay${animateEnter ? " is-enter" : ""}`}>
+          {settings}
+        </div>
+      ) : null}
+    </div>
   );
 }
