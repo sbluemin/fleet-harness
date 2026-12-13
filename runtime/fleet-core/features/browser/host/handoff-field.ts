@@ -54,8 +54,20 @@ export const HANDOFF_FIELD_FUNCTION = String.raw`function(reveal) {
   }
 
   // 민감 필드는 값 비교와 라벨 노출을 모두 차단한다.
-  if ((el.getAttribute('type') || '').trim().toLowerCase() === 'password'
-    || /^(circle|disc|square)$/i.test(getComputedStyle(el).webkitTextSecurity || '')) return null;
+  const sensitivePattern = /password|passwd|passcode|secret|token|api[ _-]?key|pin\b|otp|one-time|verification|cc-|card|cvv|cvc|webauthn|비밀|암호|인증|보안|카드|주민|계좌|토큰/i;
+  const isSensitiveNode = (node, extraLabel = '') => {
+    if ((node.getAttribute('type') || '').trim().toLowerCase() === 'password'
+      || /^(circle|disc|square)$/i.test(getComputedStyle(node).webkitTextSecurity || '')) return true;
+    const clues = [
+      node.id,
+      node.getAttribute('name'),
+      node.getAttribute('autocomplete'),
+      node.getAttribute('placeholder'),
+      node.getAttribute('aria-label'),
+      extraLabel,
+    ].filter(Boolean).join(' ');
+    return sensitivePattern.test(clues);
+  };
 
   // 라벨 안에 든 선택지, 현재 입력값, 보이지 않는 설명은 요청에 붙이지 않는다.
   const labelText = node => {
@@ -88,15 +100,11 @@ export const HANDOFF_FIELD_FUNCTION = String.raw`function(reveal) {
   };
   const nameOf = node => labelOf(node).replace(/\s+/g, ' ').trim();
   const rawLabel = nameOf(el);
-  const clues = [
-    el.id,
-    el.getAttribute('name'),
-    el.getAttribute('autocomplete'),
-    el.getAttribute('placeholder'),
-    el.getAttribute('aria-label'),
-    rawLabel,
-  ].filter(Boolean).join(' ');
-  if (/password|passwd|passcode|secret|token|api[ _-]?key|pin\b|otp|one-time|verification|cc-|card|cvv|cvc|webauthn|비밀|암호|인증|보안|카드|주민|계좌|토큰/i.test(clues)) return null;
+  if (isSensitiveNode(el, rawLabel)) return null;
+  const nestedComboboxInput = roleOf(el) === 'combobox' && !(el instanceof HTMLInputElement)
+    ? el.querySelector('input:not([type="hidden"])')
+    : null;
+  if (nestedComboboxInput && isSensitiveNode(nestedComboboxInput, nameOf(nestedComboboxInput))) return null;
 
   let label = null;
   if (reveal) {
@@ -181,10 +189,9 @@ export const HANDOFF_FIELD_FUNCTION = String.raw`function(reveal) {
   } else if (role === 'listbox') {
     state = selectedOptionsOf(el);
   } else if (role === 'combobox') {
-    const nestedInput = el.querySelector('input:not([type="hidden"])');
     const nestedListboxes = Array.from(el.querySelectorAll('[role="listbox"]'), selectedOptionsOf);
     state = [
-      nestedInput ? nestedInput.value : null,
+      nestedComboboxInput ? nestedComboboxInput.value : null,
       displayTextOf(el),
       el.getAttribute('aria-valuetext') ?? '',
       el.getAttribute('data-value') ?? '',

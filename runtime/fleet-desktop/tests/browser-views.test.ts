@@ -257,15 +257,10 @@ describe("desktop native browser views across a Console restart", () => {
     expect(created).toHaveLength(2);
     expect(created[1]?.closed).toBe(false);
     // 표면이 사라지면(창을 접거나 닫음) 뷰는 닫히지 않고 메인 창 뒤에 주차된다.
-    // B1: presented true -> false 전환 시 주차 직전 setVisible(false)로 열린 네이티브 select 팝업을 닫고 가시성을 복원한다.
-    const visibilityEvents: string[] = [];
-    native.setVisible = vi.fn((shown: boolean) => { visibilityEvents.push(`visible:${String(shown)}`); });
-    mainHost.park.mockImplementationOnce(() => { visibilityEvents.push("park"); });
     target = null;
     views.places();
     expect(childHost.remove).toHaveBeenLastCalledWith(native);
     expect(mainHost.park).toHaveBeenLastCalledWith(native);
-    expect(visibilityEvents).toEqual(["visible:false", "park", "visible:true"]);
     expect(created[1]?.closed).toBe(false);
     views.stop();
     expect(created[1]?.closed).toBe(true);
@@ -1194,5 +1189,95 @@ describe("V1 emulated viewport fit and Fix #3 prompt dialog holding", () => {
     // Stopping channel disposes the channel-scoped recorder.
     views.stop();
     expect(disposedCount).toBe(1);
+  });
+
+  it("B1: blurs active element on departing tab and focuses newly presented tab or reclaims focus when locked/hidden", async () => {
+    const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+    let lifetime: DesktopBrowserSnapshot = {
+      generation: 1,
+      epoch: "b1-epoch",
+      surface: { id: "surface-1", browserId: "op-1", mode: "pane" },
+      views: [{ ...view("tab-a"), visible: true }, { ...view("tab-b"), visible: false }],
+      commands: [],
+    };
+    const fetch = vi.fn(async (url: string | URL) => {
+      const address = String(url);
+      if (address.endsWith(DESKTOP_BROWSER_PATH)) return Response.json(lifetime);
+      if (address.endsWith(DESKTOP_BROWSER_EVENTS_PATH)) {
+        const stream = new ReadableStream<Uint8Array>({ start(controller) { streams.push(controller); } });
+        return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (address.endsWith(DESKTOP_BROWSER_RELAY_PATH)) return new Response(null, { status: 204 });
+      return new Response(null, { status: 404 });
+    });
+    const created: Array<{ partition: string; closed: boolean; commands: string[]; contents: EventEmitter }> = [];
+    const shell = { isDestroyed: () => false, contentBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }), park: vi.fn(), present: vi.fn(), remove: vi.fn(), scale: () => 1, reclaimFocus: vi.fn() } satisfies PageHost;
+    let target: { host: PageHost; page: { x: number; y: number; width: number; height: number } } | null = {
+      host: shell,
+      page: { x: 0, y: 40, width: 800, height: 600 },
+    };
+    let locked = false;
+    const focusSpies: ReturnType<typeof vi.fn>[] = [];
+    const blurResults: boolean[] = [true, true, false, true];
+    const blurSpies: ReturnType<typeof vi.fn>[] = [];
+    const views = createDesktopBrowserViews({
+      shell: () => shell,
+      consoleContents: () => null,
+      surface: { apply: vi.fn(), target: () => target, lastPage: () => null, inputLocked: () => locked, refresh: vi.fn(), dispose: vi.fn() },
+      createView: (partition) => {
+        const page = fakeView(partition, created);
+        const focusSpy = vi.fn();
+        const blurSpy = vi.fn(async (_worldId: number, scripts: Array<{ code: string }>) => {
+          if (!scripts[0]?.code.includes("active.blur")) return true;
+          return blurResults.shift() ?? false;
+        });
+        focusSpies.push(focusSpy);
+        blurSpies.push(blurSpy);
+        Object.assign(page.webContents, { focus: focusSpy, executeJavaScriptInIsolatedWorld: blurSpy });
+        return page;
+      },
+      product: () => "Chrome/150.0",
+      userAgent: () => "Mozilla/5.0 Chrome/150.0",
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    const blurCallsOf = (spy: ReturnType<typeof vi.fn>) =>
+      spy.mock.calls.filter((call) => String(call[1]?.[0]?.code ?? "").includes("active.blur"));
+    const publish = (next: DesktopBrowserSnapshot): void => {
+      lifetime = next;
+      streams.at(-1)!.enqueue(new TextEncoder().encode(`event: ${DESKTOP_BROWSER_EVENT}\ndata: ${JSON.stringify(lifetime)}\n\n`));
+    };
+    try {
+      await views.start(ORIGIN);
+      await vi.waitFor(() => expect(created).toHaveLength(2));
+
+      // 1. Tab A -> Tab B with active element blurred: focuses Tab B without reclaiming focus to Console.
+      publish({ ...lifetime, generation: 2, views: [{ ...view("tab-a"), visible: false }, { ...view("tab-b"), visible: true }] });
+      await vi.waitFor(() => expect(blurCallsOf(blurSpies[0]!)).toHaveLength(1));
+      await vi.waitFor(() => expect(focusSpies[1]).toHaveBeenCalledOnce());
+      expect(shell.reclaimFocus).not.toHaveBeenCalled();
+
+      // 2. Tab B -> Tab A while agent-locked: reclaims focus instead of focusing locked Tab A.
+      locked = true;
+      publish({ ...lifetime, generation: 3, views: [{ ...view("tab-a"), visible: true }, { ...view("tab-b"), visible: false }] });
+      await vi.waitFor(() => expect(blurCallsOf(blurSpies[1]!)).toHaveLength(1));
+      await vi.waitFor(() => expect(shell.reclaimFocus).toHaveBeenCalledTimes(1));
+      expect(focusSpies[0]).not.toHaveBeenCalled();
+
+      // 3. Tab A -> Tab B with nothing focused (blur returns false): no focus steal.
+      locked = false;
+      publish({ ...lifetime, generation: 4, views: [{ ...view("tab-a"), visible: false }, { ...view("tab-b"), visible: true }] });
+      await vi.waitFor(() => expect(blurCallsOf(blurSpies[0]!)).toHaveLength(2));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(focusSpies[1]).toHaveBeenCalledTimes(1);
+      expect(shell.reclaimFocus).toHaveBeenCalledTimes(1);
+
+      // 4. Surface closes while Tab B has an active element: reclaims focus to close popup.
+      target = null;
+      views.places();
+      await vi.waitFor(() => expect(blurCallsOf(blurSpies[1]!)).toHaveLength(2));
+      await vi.waitFor(() => expect(shell.reclaimFocus).toHaveBeenCalledTimes(2));
+    } finally {
+      views.stop();
+    }
   });
 });
