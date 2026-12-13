@@ -1,6 +1,8 @@
-/* 대화 중심 화면의 설정 모달 — 왼쪽 범주 목록, 오른쪽 범주 제목과 소제목별 둥근 묶음 카드.
-   면과 글자는 대화 중심 화면의 중립 토큰을 그대로 쓰고, 고른 범주는 금색이 아니라 은은한 중립 면으로 말한다
-   (선택은 위치가 아니라 "지금 보는 범주"다 — 대화 사이드바의 고른 행과 같은 문법). 포커스 고리만 brass 다. */
+/* 대화 중심 화면의 설정 모달 — 심리스 미니멀리즘.
+   왼쪽은 항목 단위 전체 검색 + 범주 목록, 오른쪽은 비스크롤 상단 바(제목·?·인플레이스 다크/라이트 전환·닫기)와
+   단일 연속 표면 위 독립 스크롤 본문이다. 중첩 카드 면·장식 칩 행을 걷어내고 여백·글자 위계·40px 단일 좌측선·
+   일관된 조작 어휘(배타 밑줄 세그먼트 · 다중 중립 워시 필터 · 무테 인라인 드롭다운)로 정렬한다.
+   모달 전용 규칙은 모두 `.settings-modal` 아래에 스코프해 레일 페인과 모바일 호스트를 건드리지 않는다. */
 
 /* z 90: 설정 안에서 뜨는 대화상자(기기 페어링·호스트 추가, z 95)가 모달 위에 서야 한다. */
 .settings-modal-scrim {
@@ -22,12 +24,13 @@
 body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 
 .settings-modal {
-  /* 다크 설정 팔레트(아래)가 바꾸는 자리들. 기본값은 지금까지의 면·글자를 그대로 잇는다 — 라이트·모바일은 이 값으로 선다. */
-  --settings-modal-card-face: color-mix(in oklch, var(--text-primary) 2.5%, transparent);
-  --settings-modal-tab-selected: color-mix(in oklch, var(--text-primary) 9%, transparent);
+  --settings-modal-tab-selected: var(--wash-selected);
   --settings-modal-tab-ink: var(--text-secondary);
-  --settings-modal-close-ink: var(--text-secondary);
-  --settings-modal-divider: var(--hairline);
+  --settings-modal-close-ink: var(--text-tertiary);
+  --settings-modal-divider: var(--hairline-column);
+  --settings-modal-rule-soft: color-mix(in oklch, var(--text-primary) 9%, transparent);
+  --settings-modal-rule-strong: color-mix(in oklch, var(--text-primary) 16%, transparent);
+  --settings-modal-row-hover: color-mix(in oklch, var(--text-primary) 2.8%, transparent);
   display: grid;
   grid-template-columns: 252px minmax(0, 1fr);
   width: min(1040px, 100%);
@@ -42,42 +45,75 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   animation: settings-modal-in var(--duration-base) var(--ease-spring);
 }
 
-/* 다크 설정 화면 — 데스크톱 다크에서 설정 모달만 레퍼런스 설정 화면의 실측 팔레트를 입는다. 설정 밖 화면·라이트·모바일은
-   그대로이고, 강조색(켜진 토글)도 이 모달 안에서만 바뀐다. 실측(sRGB → OKLCH L): 바탕 #121212(18.2%), 카드 #1f1f1f(23.9%),
-   카드 테두리 #2c2c2c(29.3%), 고른 범주 #242424(26.0%), 목록 경계 #1f1f1f(23.9% = --hairline-column), 닫기·보조 글자 #8d8d8d(64.3%),
-   범주 목록 글자는 고르지 않아도 본문 글자색이다 — 고른 범주는 면이 말한다. */
+/* 다크 설정 모달 — 단일 연속 바탕(#121212 = L18.2%) 위에서 기존 모달 팔레트와 theme.css 제어 토큰을 잇는다. */
 :root[data-view-mode="desktop"]:not([data-theme="light"]) .settings-modal {
   --dialog-face: oklch(18.2% 0 0);
   --hairline: oklch(29.3% 0 0);
+  --hairline-strong: var(--control-switch-off-rim);
+  --surface-rim-strong: var(--control-switch-off-rim);
   --text-tertiary: oklch(64.3% 0 0);
-  --settings-modal-card-face: oklch(23.9% 0 0);
   --settings-modal-tab-selected: oklch(26% 0 0);
   --settings-modal-tab-ink: var(--text-primary);
   --settings-modal-close-ink: var(--text-tertiary);
   --settings-modal-divider: var(--hairline-column);
 }
 
+/* 라이트 설정 모달 — 흰 바탕 위에서 theme.css의 슬라이더 손잡이 테두리·그림자 토큰으로 대비를 확보한다. */
+:root[data-theme="light"] .settings-modal .fleet-slider {
+  --slider-face: radial-gradient(circle, var(--gauge-face) 0 8.5px, var(--gauge-face-rim) 9px 9.8px, transparent 10.3px);
+  --slider-face-focus: radial-gradient(circle, var(--gauge-face) 0 8.5px, var(--gauge-face-rim) 9px 9.8px, transparent 10.3px 11.5px, var(--focus-wash) 12px 13.5px, transparent 14px);
+  --gauge-face-lift: var(--gauge-slider-lift);
+  --gauge-face-lift-strong: var(--gauge-slider-lift-strong);
+}
+
 /* 켜진 토글 — 데스크톱 설정 모달은 다크·라이트 모두 강조색 트랙(--settings-accent, 실측 #326bcb) 위에 밝은 손잡이
-   #f5f5f5(97%)를 세운다. 손잡이 대비 4.7:1. 꺼진 토글과 설정 밖 스위치는 테마의 중립 슬롯 그대로다. */
+   #f5f5f5(97%)를 세운다. 손잡이 대비 4.7:1. 꺼진 토글은 theme.css의 --control-switch-off-* 토큰을 소비한다. */
 :root[data-view-mode="desktop"] :is(.settings-modal, .commodore-palette) {
   --quiet-switch-track: var(--settings-accent);
   --quiet-switch-rim: var(--settings-accent);
   --quiet-switch-knob: oklch(97% 0 0);
 }
 
-@keyframes settings-modal-scrim-in { from { opacity: 0; } }
-@keyframes settings-modal-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
-@media (prefers-reduced-motion: reduce) {
-  .settings-modal-scrim, .settings-modal { animation: none; }
+.settings-modal .settings-switch {
+  border-color: var(--control-switch-off-rim);
+  background: var(--control-switch-off-track);
+}
+.settings-modal .settings-switch-knob {
+  background: var(--control-switch-off-knob);
 }
 
-/* ── 왼쪽 범주 목록 ── */
+/* display 규칙이 UA [hidden]을 덮어쓰지 않도록 모달 내부 숨김 요소를 명시 차단한다. */
+.settings-modal [hidden] {
+  display: none !important;
+}
+
+@keyframes settings-modal-scrim-in { from { opacity: 0; } }
+@keyframes settings-modal-in { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
+/* 검색 이동 강조 — 왼쪽 세로 띠 없이 중립 배경 워시만 부드럽게 감쌌다 빠진다. */
+@keyframes settings-modal-search-hit {
+  0% { background: color-mix(in oklch, var(--text-primary) 9%, transparent); }
+  35% { background: color-mix(in oklch, var(--text-primary) 4.5%, transparent); }
+  65% { background: color-mix(in oklch, var(--text-primary) 8%, transparent); }
+  100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-modal-scrim,
+  .settings-modal {
+    animation: none;
+  }
+  .settings-modal :is(.is-settings-search-hit, [data-settings-search-hit="true"]) {
+    animation: none;
+    background: var(--wash-selected);
+  }
+}
+
+/* ── 왼쪽 범주 목록 & 항목 검색 ── */
 .settings-modal-nav {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-height: 0;
-  padding: 18px 12px;
+  padding: 18px 12px 14px;
   border-right: 1px solid var(--settings-modal-divider);
   background: var(--dialog-face);
 }
@@ -91,6 +127,7 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   border-radius: var(--radius-pill);
   background: color-mix(in oklch, var(--text-primary) 6%, transparent);
   color: var(--text-tertiary);
+  flex: none;
 }
 .settings-modal-search > svg { flex: none; width: 14px; height: 14px; }
 .settings-modal-search > input {
@@ -105,15 +142,32 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
 }
 .settings-modal-search > input::placeholder { color: var(--text-tertiary); }
 .settings-modal-search > input::-webkit-search-cancel-button { display: none; }
-/* 검색은 은은하게 — 포커스는 면이 한 단 밝아지는 것으로 말하고, 키보드로 들어왔을 때만 위치 채널(brass) 고리가 선다. */
 .settings-modal-search:focus-within { box-shadow: var(--field-focus-edge); }
 .settings-modal-search:has(> input:focus-visible) { box-shadow: var(--field-focus-edge); }
+
+.settings-modal-search-clear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-xs)/1 var(--font-ui);
+  cursor: pointer;
+}
+.settings-modal-search-clear:hover { background: var(--wash-hover); color: var(--text-primary); }
+.settings-modal-search-clear:focus-visible { box-shadow: var(--focus-face); }
 
 .settings-modal-tabs {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-height: 0;
+  flex: 1 1 auto;
   overflow-y: auto;
   scrollbar-width: none;
 }
@@ -133,28 +187,178 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   text-align: left;
   cursor: pointer;
 }
-.settings-modal-tab:hover { background: color-mix(in oklch, var(--text-primary) 5%, transparent); color: var(--text-primary); }
+.settings-modal-tab:hover { background: var(--wash-hover); color: var(--text-primary); }
 .settings-modal-tab[aria-selected="true"] {
   background: var(--settings-modal-tab-selected);
   color: var(--text-primary);
+  font-weight: var(--weight-medium);
 }
 .settings-modal-tab:focus-visible { box-shadow: var(--focus-face); }
-.settings-modal-tab-glyph { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--settings-modal-tab-ink); }
+.settings-modal-tab-glyph { display: grid; place-items: center; flex: none; width: 18px; height: 18px; color: var(--text-secondary); }
+.settings-modal-tab:hover .settings-modal-tab-glyph,
 .settings-modal-tab[aria-selected="true"] .settings-modal-tab-glyph { color: var(--text-primary); }
-.settings-modal-tab-glyph > svg { width: 18px; height: 18px; }
+.settings-modal-tab-glyph > svg { width: 17px; height: 17px; }
 .settings-modal-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-modal-empty { margin: 4px 12px; color: var(--text-tertiary); font: var(--t-sm)/1.5 var(--font-ui); }
 
-/* ── 오른쪽 본문 ── */
-.settings-modal-main { position: relative; min-width: 0; min-height: 0; display: flex; }
-
-.settings-modal-close {
-  position: absolute;
-  z-index: 2;
-  top: 16px;
-  right: 16px;
+.settings-modal-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.settings-modal-result-count {
+  padding: 2px 10px 6px;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-xs)/1.4 var(--font-ui);
+}
+.settings-modal-result {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 2px 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.settings-modal-result:hover,
+.settings-modal-result.is-active {
+  background: var(--settings-modal-tab-selected);
+}
+.settings-modal-result:focus-visible { box-shadow: var(--focus-face); }
+.settings-modal-result-glyph {
+  grid-row: 1 / 3;
   display: grid;
   place-items: center;
+  width: 18px;
+  height: 20px;
+  color: var(--text-tertiary);
+}
+.settings-modal-result-glyph > svg { width: 15px; height: 15px; }
+.settings-modal-result-title {
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--t-md)/1.35 var(--font-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-modal-result-title mark {
+  background: none;
+  color: var(--aurora-ink);
+  font-weight: var(--weight-bold);
+}
+.settings-modal-result-path {
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-xs)/1.35 var(--font-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-modal-empty { margin: 6px 10px; color: var(--text-tertiary); font: var(--weight-regular) var(--t-sm)/1.55 var(--font-ui); }
+
+/* ── 오른쪽 본문: 비스크롤 불투명 헤더 바 + 독립 스크롤 본문 ── */
+.settings-modal-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dialog-face);
+}
+
+.settings-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+  padding: 22px 18px 12px 40px;
+  background: var(--dialog-face);
+  z-index: 2;
+}
+.settings-modal-head-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.settings-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-primary);
+  font: var(--weight-medium) var(--t-xl)/1.3 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+.settings-modal-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-modal-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.settings-modal-head-action {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+.settings-modal-head-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* 인플레이스 라이트/다크 전환기 — 어느 섹션·스크롤 위치에서도 즉시 전환한다. */
+.settings-modal-theme-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 3px;
+  border-radius: var(--radius-pill);
+  background: var(--control-rest);
+}
+.settings-modal-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-xs)/1 var(--font-ui);
+  cursor: pointer;
+}
+.settings-modal-theme-btn > svg { width: 12px; height: 12px; flex: none; }
+.settings-modal-theme-btn:hover:not([aria-pressed="true"]):not(:disabled) { color: var(--text-primary); }
+.settings-modal-theme-btn[aria-pressed="true"] {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.settings-modal-theme-btn:disabled { opacity: var(--control-disabled-opacity); cursor: not-allowed; }
+.settings-modal-theme-btn:focus-visible { box-shadow: var(--focus-face); }
+
+.settings-modal-close {
+  display: grid;
+  place-items: center;
+  flex: none;
   width: 32px;
   height: 32px;
   padding: 0;
@@ -165,33 +369,27 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   cursor: pointer;
 }
 .settings-modal-close > svg { width: 16px; height: 16px; }
-.settings-modal-close:hover { background: color-mix(in oklch, var(--text-primary) 8%, transparent); color: var(--text-primary); }
+.settings-modal-close:hover { background: var(--wash-hover); color: var(--text-primary); }
 .settings-modal-close:focus-visible { box-shadow: var(--focus-face); }
 
 /* 본문 열은 컨테이너다 — 설정 페인의 좁은 폭 규칙(@container)이 모달 폭에서도 같은 판단을 한다. */
 .settings-modal-scroll {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   container-type: inline-size;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in oklch, var(--text-primary) 16%, transparent) transparent;
+  scrollbar-color: color-mix(in oklch, var(--text-primary) 18%, transparent) transparent;
 }
 
-/* 보관함은 상단 정책·검색 바와 하단 선택 바를 고정하고 목록 본문만 내부 스크롤한다. */
+/* 보관함은 상단 정책·검색 바와 하단 선택 바를 고정하고 목록 본문만 내부 스크롤한다.
+   좌측선도 다른 7개 섹션과 같은 40px 축에 맞춘다. */
 .settings-modal-scroll[data-section="archive"] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-.settings-modal-scroll[data-section="archive"] > .settings-modal-head {
-  flex-shrink: 0;
-  padding: 22px 64px 8px 32px;
-}
-@container (max-width: 520px) {
-  .settings-modal-scroll[data-section="archive"] > .settings-modal-head {
-    padding: 18px 52px 8px 16px;
-  }
 }
 .settings-modal-scroll[data-section="archive"] > .settings-pane.settings-modal-sections {
   flex: 1 1 auto;
@@ -205,57 +403,550 @@ body:has(.settings-modal-scrim) .fc-select__popup { z-index: var(--z-overlay); }
   flex: 1 1 auto;
   min-height: 0;
 }
+.settings-modal-scroll[data-section="archive"] :is(.archive-retention, .archive-sheet-toolbar, .archive-sheet-body, .archive-sheet-notice, .archive-sheet-selection) {
+  padding-inline: 40px;
+}
+.settings-modal-scroll[data-section="archive"] .archive-retention {
+  padding-top: 4px;
+  padding-bottom: 10px;
+  border-bottom: 0;
+}
+.settings-modal-scroll[data-section="archive"] .archive-retention-toggle {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+}
+.settings-modal-scroll[data-section="archive"] .archive-retention-panel {
+  border: 0;
+  border-top: 1px solid var(--settings-modal-rule-soft);
+  border-radius: 0;
+  background: none;
+  padding: 14px 0 4px;
+}
+.settings-modal-scroll[data-section="archive"] .archive-retention-chip {
+  border-color: transparent;
+  background: var(--control-rest);
+}
+.settings-modal-scroll[data-section="archive"] .archive-retention-chip[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--wash-selected);
+  color: var(--text-primary);
+}
+.settings-modal-scroll[data-section="archive"] .archive-retention-impact.is-safe {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet-toolbar {
+  padding-bottom: 12px;
+  border-bottom-color: var(--settings-modal-rule-soft);
+  gap: 10px;
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet-search-box {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet-search-box:focus-within {
+  box-shadow: var(--field-focus-edge);
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet-age-filters,
+.settings-modal-scroll[data-section="archive"] .archive-sheet-tabs {
+  gap: 4px 14px;
+}
+.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab) {
+  position: relative;
+  height: auto;
+  padding: 5px 2px 7px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-regular);
+}
+.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab):hover:not([aria-disabled="true"]) {
+  background: none;
+  color: var(--text-primary);
+}
+.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab)[aria-pressed="true"] {
+  background: none;
+  border-color: transparent;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.settings-modal-scroll[data-section="archive"] :is(.archive-sheet-age-pill, .archive-sheet-tab)[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brass);
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet-age-pill.is-warn[aria-pressed="true"]::after {
+  background: var(--warn-ink);
+}
+.settings-modal-scroll[data-section="archive"] .archive-sheet-body {
+  padding-top: 14px;
+  padding-bottom: 28px;
+}
 
-.settings-modal-head { padding: 28px 64px 4px 40px; }
-.settings-modal-title {
+.settings-modal-scroll > .global-settings-error { margin: 8px 40px 0; }
+
+/* ── 심리스 미니멀리즘 공통 문법 (중첩 카드·칩 행 퇴역, 단일 연속 표면 + 여백 + 얇은 그룹 구분선) ── */
+.settings-modal .settings-pane.settings-modal-sections {
+  min-height: 0;
+  gap: 0;
+  padding: 8px 40px 56px;
+}
+
+/* 그룹 간격과 얇은 구분선 — 카드 상자 대신 호흡과 1px 규칙선으로 묶음을 가른다. */
+.settings-modal .settings-pane.settings-modal-sections > :is(.global-settings-card, .fc-settings-card) {
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.settings-modal .settings-pane.settings-modal-sections > :is(.global-settings-card, .fc-settings-card) + :is(.global-settings-card, .fc-settings-card) {
+  margin-top: 26px;
+  padding-top: 24px;
+  border-top: 1px solid var(--settings-modal-rule-soft);
+}
+
+.settings-modal .settings-pane :is(.global-settings-card-title, .fc-settings-card__title) {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--text-primary);
-  font: var(--weight-medium) var(--t-xl)/1.3 var(--font-ui);
+  gap: 7px;
+  min-height: 24px;
+  padding: 0;
+  margin-bottom: 2px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
   letter-spacing: 0;
 }
-.settings-modal-scroll > .global-settings-error { margin: 12px 40px 0; }
 
-/* 카드·행은 설정 페인의 문법(settings-pane.css)을 그대로 받고, 모달의 넓은 그릇에 맞춰 여백과 둥근 면만 키운다.
-   행 사이 선은 걷는다 — 넉넉한 행 높이가 줄을 가른다. */
-.settings-modal .settings-pane.settings-modal-sections { min-height: 0; gap: 28px; padding: 24px 40px 40px; }
-.settings-modal .settings-pane :is(.global-settings-card-title, .fc-settings-card__title) { padding: 0 2px; font-size: var(--t-sm); font-weight: var(--weight-regular); color: var(--text-secondary); }
+/* 중첩 카드 면과 외곽선을 모두 걷어낸다. */
 .settings-modal .settings-pane :is(.appearance-controls, .settings-group-surface, .fc-settings-card__body, .global-settings-shortcut-groups) {
-  border-color: var(--hairline);
-  border-radius: var(--radius-lg);
-  background: var(--settings-modal-card-face);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+
+/* 단일 연속 표면 위의 평면 행 — 좌측선은 40px 본문 축과 정확히 일치하고, 호버 워시만 10px 밖으로 자연스럽게 번진다. */
+.settings-modal .settings-pane :is(.global-settings-row, .fc-settings-row) {
+  min-height: 48px;
+  padding: 9px 10px;
+  margin: 0 -10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+}
+.settings-modal .settings-pane :is(.global-settings-row, .fc-settings-row):hover {
+  background: var(--settings-modal-row-hover);
+}
+.settings-modal .settings-pane :is(.global-settings-row, .fc-settings-row) + :is(.global-settings-row, .fc-settings-row) {
+  padding-top: 9px;
+  border-top: 0;
+}
+
+/* 카드 직속 행(실험 기능·언어 등)도 카드 박스를 입지 않고 연속 표면 위에 선다. */
+.settings-modal .settings-pane .global-settings-card > .global-settings-row {
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+}
+.settings-modal .settings-pane .global-settings-card > .global-settings-row + .global-settings-row {
+  margin-top: 0;
+  border-top: 0;
+  border-radius: var(--radius-md);
+}
+.settings-modal .settings-pane .global-settings-card > .global-settings-row:has(+ .global-settings-row) {
+  border-radius: var(--radius-md);
+}
+
+/* 하위 종속 행(원격 미리보기·데스크톱 컴패니언 등) — 왼쪽 세로 띠 없이 순수 여백 들여쓰기와 글자 위계로만 표현한다. */
+.settings-modal .settings-pane .global-settings-row.experiments-sub-row {
+  margin-inline-start: -10px;
+  padding-inline-start: 28px;
+  border-left: 0;
+  border-radius: var(--radius-md);
+}
+
+/* 단축키 묶음 — 중첩 박스 없이 본문 축에 맞추고 56px 행 높이와 우측 컨트롤 정렬을 통일한다. */
+.settings-modal .settings-pane .global-settings-shortcut-groups {
+  padding: 0;
+  gap: 22px;
+}
+.settings-modal .settings-pane .global-settings-shortcut-group { gap: 2px; }
+.settings-modal .settings-pane .global-settings-shortcut-group-title {
+  padding: 0 0 6px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+.settings-modal .settings-pane .global-settings-shortcut-group .global-settings-shortcut-row {
+  min-height: 56px;
+  padding: 10px;
+  margin: 0 -10px;
+  border-top: 0;
+  border-radius: var(--radius-md);
+}
+.settings-modal .settings-pane .global-settings-shortcut-group .global-settings-shortcut-row:hover {
+  background: var(--settings-modal-row-hover);
+}
+.settings-modal .settings-pane .global-settings-shortcut-controls {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.settings-modal-reset-all {
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  color: var(--text-tertiary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+}
+.settings-modal-reset-all:hover:not(:disabled) {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+.settings-modal-reset-all:disabled {
+  display: inline-block;
+  opacity: var(--control-disabled-opacity);
+  cursor: not-allowed;
+}
+
+.settings-modal .settings-pane :is(.appearance-controls, .fc-settings-card__body, .settings-group-surface) > :is(p, .global-settings-help, .global-settings-error) {
   padding: 6px 0;
 }
-.settings-modal .settings-pane :is(.global-settings-row, .fc-settings-row) { min-height: 56px; padding: 12px 20px; }
-.settings-modal .settings-pane :is(.global-settings-row, .fc-settings-row) + :is(.global-settings-row, .fc-settings-row) { padding-top: 12px; border-top: 0; }
-/* 단축키 — 묶음 이름과 행이 카드 안쪽 같은 선(20px)에서 시작한다. 행이 많아 높이는 한 단 낮춘다. */
-.settings-modal .settings-pane .global-settings-shortcut-groups { padding: 16px 0 8px; gap: 18px; }
-.settings-modal .settings-pane .global-settings-shortcut-group { gap: 0; }
-.settings-modal .settings-pane .global-settings-shortcut-group-title { padding: 0 20px 6px; }
-.settings-modal .settings-pane .global-settings-shortcut-group .global-settings-shortcut-row { min-height: 48px; padding: 8px 20px; border-top: 0; }
-/* 카드에 바로 선 행들(실험 기능 등)은 페인처럼 한 면으로 잇되, 이음매의 선은 걷는다. */
-.settings-modal .settings-pane .global-settings-card > .global-settings-row { border-radius: var(--radius-lg); background: var(--settings-modal-card-face); }
-.settings-modal .settings-pane .global-settings-card > .global-settings-row:has(+ .global-settings-row) { border-bottom: 0; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.settings-modal .settings-pane .global-settings-card > .global-settings-row + .global-settings-row { margin-top: -8px; border-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
-.settings-modal .settings-pane .global-settings-row.experiments-sub-row { padding-inline-start: 36px; }
-.settings-modal .settings-pane :is(.appearance-controls, .fc-settings-card__body, .settings-group-surface) > :is(p, .global-settings-help, .global-settings-error) { padding: 10px 20px; }
-.settings-modal .settings-pane .theme-card { border-radius: 12px; }
-/* 원격 접속의 카드·고급 드로어도 모달의 둥근 면·여백을 입는다. */
-.settings-modal .settings-pane .remote-card { border-color: var(--hairline); border-radius: var(--radius-lg); background: var(--settings-modal-card-face); padding: 18px 20px; }
-.settings-modal .settings-pane .remote-advanced { border-color: var(--hairline); border-radius: var(--radius-lg); background: var(--settings-modal-card-face); }
-.settings-modal .settings-pane .remote-subtab.is-active { background: var(--settings-modal-card-face); }
-.settings-modal .settings-pane .global-settings-card.remote-section { gap: 20px; }
-.settings-modal .settings-pane .remote-card-title { font-size: var(--t-sm); font-weight: var(--weight-regular); }
+.settings-modal .settings-pane .settings-avatar-preview {
+  padding: 12px 0;
+  border-top-color: var(--settings-modal-rule-soft);
+}
+.settings-modal .settings-pane .settings-font-preview {
+  border-top-color: var(--settings-modal-rule-soft);
+}
+.settings-modal .settings-pane .settings-font-preview > div {
+  padding: 12px 0;
+}
+.settings-modal .settings-pane .settings-font-preview > div + div {
+  padding-inline-start: 16px;
+  border-left-color: var(--settings-modal-rule-soft);
+}
+.settings-modal .settings-pane .settings-font-advanced {
+  border-top-color: var(--settings-modal-rule-soft);
+}
+.settings-modal .settings-pane .settings-font-advanced > summary {
+  padding: 10px 0;
+}
 
-/* 좁은 창 — 범주 목록이 위로 올라가 가로로 흐른다. */
+/* 모양 — 이중 테마 박스 제거: 단일 표면 위 얇은 타일과 중립 선택 워시로만 표현한다. */
+.settings-modal .settings-pane .theme-grid {
+  gap: 12px;
+}
+.settings-modal .settings-pane .theme-card {
+  border-radius: var(--radius-md);
+  border-color: var(--settings-modal-rule-soft);
+  background: transparent;
+  padding: 8px;
+}
+.settings-modal .settings-pane .theme-card:hover:not(:disabled) {
+  background: var(--wash-hover);
+}
+.settings-modal .settings-pane .theme-card.is-active {
+  border-color: var(--hairline-strong);
+  background: var(--wash-selected);
+}
+
+/* 모델 게이트웨이 — 상단 모델 열기 행 40px 좌측선 정렬 및 압축 트랙 평탄화. */
+.settings-modal .settings-pane .ai-gateway-moved-row {
+  padding: 9px 10px;
+  margin: 0 -10px;
+  border-radius: var(--radius-md);
+}
+.settings-modal .settings-pane .ai-gateway-moved-row:hover {
+  background: var(--settings-modal-row-hover);
+}
+.settings-modal .settings-pane .compact-timing-body {
+  padding: 8px 0 4px;
+  margin: 0;
+}
+.settings-modal .settings-pane .compact-timing-body:hover {
+  background: none;
+}
+
+/* 원격 접속 — 3중 중첩 카드를 걷고 배타 밑줄 세그먼트 + 연속 표면 + 얇은 구분선으로 정리한다. */
+.settings-modal .settings-pane .remote-subtabs {
+  gap: 4px 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.settings-modal .settings-pane .remote-subtab {
+  position: relative;
+  min-height: 32px;
+  padding: 4px 2px 8px;
+  border-radius: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--t-md);
+  font-weight: var(--weight-regular);
+}
+.settings-modal .settings-pane .remote-subtab:hover:not(.is-active) {
+  color: var(--text-primary);
+}
+.settings-modal .settings-pane .remote-subtab.is-active {
+  background: none;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+.settings-modal .settings-pane .remote-subtab.is-active::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--brass);
+}
+.settings-modal .settings-pane .remote-stepper { gap: 16px; }
+.settings-modal .settings-pane .remote-card {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+}
+.settings-modal .settings-pane .remote-card + .remote-card {
+  padding-top: 16px;
+  border-top: 1px solid var(--settings-modal-rule-soft);
+}
+.settings-modal .settings-pane .remote-interface-preset {
+  padding: 10px 12px;
+  border: 1px solid var(--settings-modal-rule-soft);
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+.settings-modal .settings-pane .remote-interface-preset:hover:not(:disabled):not(.is-selected) {
+  border-color: var(--settings-modal-rule-strong);
+  background: var(--wash-hover);
+}
+.settings-modal .settings-pane .remote-interface-preset.is-selected {
+  border-color: var(--hairline-strong);
+  background: var(--wash-selected);
+}
+.settings-modal .settings-pane .remote-choice-badge {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-tertiary);
+}
+.settings-modal .settings-pane .remote-choice-badge.is-recommended {
+  background: none;
+  color: var(--positive-ink);
+}
+.settings-modal .settings-pane .remote-advanced {
+  border: 0;
+  border-top: 1px solid var(--settings-modal-rule-soft);
+  border-radius: 0;
+  background: none;
+}
+.settings-modal .settings-pane .remote-advanced-toggle {
+  padding: 12px 0;
+}
+.settings-modal .settings-pane .remote-advanced-body {
+  padding: 4px 0 0;
+}
+.settings-modal .settings-pane .global-settings-card.remote-section { gap: 16px; }
+.settings-modal .settings-pane .remote-card-title {
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+.settings-modal .settings-pane .console-port-effective {
+  padding: 8px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* 브라우저 — 14px 리스트 패딩 이탈 해소: 모든 검색·목록·빈 상태가 40px 좌측선에 맞는다. */
+.settings-modal .settings-pane .settings-password-toolbar {
+  padding: 4px 0 0;
+}
+.settings-modal .settings-pane .settings-password-search input {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+}
+.settings-modal .settings-pane .settings-password-search input:focus-visible {
+  box-shadow: var(--field-focus-edge);
+}
+.settings-modal .settings-pane .settings-password-empty {
+  padding: 10px 0;
+}
+.settings-modal .settings-pane .settings-password-site,
+.settings-modal .settings-pane .settings-password-never {
+  width: calc(100% + 20px);
+  padding: 10px;
+  margin: 0 -10px;
+  border-top: 0;
+  border-radius: var(--radius-md);
+}
+.settings-modal .settings-pane .settings-password-site:hover,
+.settings-modal .settings-pane .settings-password-never:hover {
+  background: var(--settings-modal-row-hover);
+}
+
+/* 실험 기능 — 금색 알약 칩(box-shadow 1px 테두리 포함)을 조용한 순수 인라인 라벨(`AI 확장 · 실험`)로 정리한다. */
+.settings-modal .settings-pane .experimental-badge {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--warn-ink);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.settings-modal .settings-pane .experimental-badge::before {
+  content: "·";
+  margin-inline-end: 6px;
+  color: var(--text-tertiary);
+}
+.settings-modal .settings-pane .computer-use-notice {
+  margin-top: 2px;
+}
+
+/* 고급(Backend API) — 전역 검색창과 동일한 높이·반경 + 다중 워시 필터 어휘 통일. */
+.settings-modal .settings-pane .backend-api-search {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklch, var(--text-primary) 6%, transparent);
+}
+.settings-modal .settings-pane .backend-api-search:focus-within {
+  box-shadow: var(--field-focus-edge);
+}
+.settings-modal .settings-pane .backend-api-search-clear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-tertiary);
+  font: var(--weight-regular) var(--t-xs)/1 var(--font-ui);
+  cursor: pointer;
+}
+.settings-modal .settings-pane .backend-api-search-clear:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+.settings-modal .settings-pane .backend-api-group-toggle {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+}
+
+/* 조작 어휘 통일:
+   - 배타 단일 선택(.segmented, .remote-subtabs, .archive-sheet-age-pill): 밑줄 2px brass
+   - 다중 토글 필터(.backend-api-facets): 중립 워시만(밑줄 없음)
+   - 인라인 드롭다운 트리거(.settings-font-trigger, .fc-select__trigger): 무테 + 호버 워시 */
+.settings-modal .settings-pane .backend-api-facets {
+  gap: 4px;
+}
+.settings-modal .settings-pane .backend-api-facet {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-xs);
+  color: var(--text-secondary);
+  font-size: var(--t-xs);
+  font-weight: var(--weight-regular);
+  text-decoration: none;
+}
+.settings-modal .settings-pane .backend-api-facet:hover {
+  background: var(--wash-hover);
+  color: var(--text-primary);
+}
+.settings-modal .settings-pane .backend-api-facet:is(.is-active, [aria-pressed="true"]) {
+  background: var(--wash-selected);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+/* 검색 점프 하이라이트 펄스 */
+.settings-modal :is(.is-settings-search-hit, [data-settings-search-hit="true"]) {
+  border-radius: var(--radius-md);
+  animation: settings-modal-search-hit 2.2s var(--ease-spring) forwards;
+}
+
+/* 좁은 창 — 범주 목록이 위로 올라가 가로로 흐르고, 헤더·본문 패딩이 비례 축소된다. */
 @container console-area (max-width: 760px) {
-  .settings-modal-scrim { padding: 16px; }
-  .settings-modal { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .settings-modal-nav { border-right: 0; border-bottom: 1px solid var(--settings-modal-divider); padding: 12px; }
-  .settings-modal-tabs { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
-  .settings-modal-tab { flex: none; }
-  .settings-modal-head { padding: 20px 56px 4px 20px; }
-  .settings-modal .settings-pane.settings-modal-sections { padding: 16px 20px 28px; }
+  .settings-modal-scrim { padding: 12px; }
+  .settings-modal {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: min(820px, 100%);
+  }
+  .settings-modal-nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--settings-modal-divider);
+    padding: 12px 14px 10px;
+    gap: 10px;
+  }
+  .settings-modal-tabs {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 4px;
+  }
+  .settings-modal-tab {
+    flex: none;
+    min-height: 34px;
+    padding: 0 10px;
+    gap: 7px;
+    font-size: var(--t-md);
+  }
+  .settings-modal-results { max-height: 220px; }
+  .settings-modal-header { padding: 16px 14px 10px 20px; }
+  .settings-modal .settings-pane.settings-modal-sections { padding: 8px 20px 36px; }
+  .settings-modal-scroll > .global-settings-error { margin: 8px 20px 0; }
+  .settings-modal-scroll[data-section="archive"] :is(.archive-retention, .archive-sheet-toolbar, .archive-sheet-body, .archive-sheet-notice, .archive-sheet-selection) {
+    padding-inline: 20px;
+  }
+}
+
+@container console-area (max-width: 520px) {
+  .settings-modal-scrim { padding: 8px; }
+  .settings-modal-header { padding: 14px 12px 10px 16px; gap: 8px; }
+  .settings-modal-title { font-size: var(--t-lg); }
+  .settings-modal-theme-label { display: none; }
+  .settings-modal-theme-btn { padding: 0 7px; }
+  .settings-modal .settings-pane.settings-modal-sections { padding: 6px 16px 32px; }
+  .settings-modal-scroll > .global-settings-error { margin: 6px 16px 0; }
+  .settings-modal-scroll[data-section="archive"] :is(.archive-retention, .archive-sheet-toolbar, .archive-sheet-body, .archive-sheet-notice, .archive-sheet-selection) {
+    padding-inline: 16px;
+  }
 }

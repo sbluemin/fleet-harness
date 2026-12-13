@@ -43,6 +43,7 @@ import { isSavingGlobalSettingsField, setGlobalSettingsField, type GlobalSetting
 import { useViewMode } from "../../../core/client/src/integration/view-mode-store.js";
 import { ShortcutsCard } from "./shortcuts-section.js";
 import { pluginSettingsSectionId } from "./settings-entry.js";
+import { useSettingsRevealKey } from "./settings-search-index.js";
 
 interface LanguageOption {
   readonly id: GlobalSettingsState["language"];
@@ -297,7 +298,7 @@ function BrowserSuggestionsCard() {
   const { settings, saving, failed } = useSuggestionSettings();
   return (
     <SettingsGroup title={t("terminal.browser.title")} ariaLabel={t("terminal.browser.title")}>
-      <SettingsItem label={t("terminal.browser.suggestions.title")} hint={t("terminal.browser.suggestions.disclosure")}>
+      <SettingsItem itemId="browser-suggestions" label={t("terminal.browser.suggestions.title")} hint={t("terminal.browser.suggestions.disclosure")}>
         <SettingsToggle checked={settings?.enabled === true} disabled={settings === null} busy={saving} ariaLabel={t("terminal.browser.suggestions.title")} onChange={(enabled) => { void saveSuggestionSettings(enabled); }} />
       </SettingsItem>
       {failed ? <p role="alert">{t("terminal.browser.suggestions.settingsFailed")}</p> : null}
@@ -418,6 +419,18 @@ function formatPluginLabel(pluginId: string | null, t: T): string {
   return pluginId.split(/[-_]/g).filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ") || pluginId;
 }
 
+/**
+ * 테마를 즉시 전환하고 설정에 저장한다. 저장 중복은 막고, 실패하면 직전 테마로 되돌린다.
+ * 모달 헤더의 인플레이스 전환기와 모양 섹션의 테마 카드가 같은 계약을 공유해 양방향 동기화된다.
+ */
+export function selectConsoleTheme(nextTheme: ThemeId, currentTheme: ThemeId): void {
+  if (nextTheme === currentTheme || isSavingGlobalSettingsField("theme")) return;
+  setActiveTheme(nextTheme);
+  void setGlobalSettingsField("theme", nextTheme).then((saved) => {
+    if (!saved) setActiveTheme(currentTheme);
+  });
+}
+
 export function ThemeCard({
   state,
   saving,
@@ -429,14 +442,7 @@ export function ThemeCard({
   const desktop = useViewMode().effective === "desktop";
   const activeTheme = state?.theme ?? "dark";
   const themes = buildThemeOptions(t, desktop);
-  const selectTheme = (theme: ThemeId) => {
-    if (isSavingGlobalSettingsField("theme")) return;
-    const previousTheme = activeTheme;
-    setActiveTheme(theme);
-    void setGlobalSettingsField("theme", theme).then((saved) => {
-      if (!saved) setActiveTheme(previousTheme);
-    });
-  };
+  const selectTheme = (theme: ThemeId) => selectConsoleTheme(theme, activeTheme);
   return (
     <section className="global-settings-card appearance-card" aria-label={t("settings.theme.aria")}>
       {/* CLI 테마 각주는 카드 전체의 이야기라 카드 제목 팁이 진다 — 행 팁은 자기 줄만 말한다. */}
@@ -445,7 +451,7 @@ export function ThemeCard({
         <SettingsHelp title={t("settings.theme.title")}>{t("settings.theme.cliNote")}</SettingsHelp>
       </h3>
       <div className="appearance-controls">
-          <div className="global-settings-row is-stack">
+          <div className="global-settings-row is-stack" data-settings-item="appearance-theme">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">
                 {t("settings.theme.label")}
@@ -478,7 +484,7 @@ export function ThemeCard({
             </div>
           </div>
 
-          <div className="global-settings-row">
+          <div className="global-settings-row" data-settings-item="appearance-motion-light">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">
                 {t("settings.motion.light")}
@@ -487,7 +493,7 @@ export function ThemeCard({
             </div>
             <SettingsToggle checked={state?.lightMotion === true} disabled={state === null} busy={saving.has("lightMotion")} ariaLabel={t("settings.motion.light")} onChange={(value) => { void setGlobalSettingsField("lightMotion", value); }} />
           </div>
-          <div className="global-settings-row">
+          <div className="global-settings-row" data-settings-item="appearance-motion-unfocused">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">
                 {t("settings.motion.unfocused")}
@@ -496,7 +502,7 @@ export function ThemeCard({
             </div>
             <SettingsToggle checked={state?.lowerUnfocusedFrameRate !== false} disabled={state === null} busy={saving.has("lowerUnfocusedFrameRate")} ariaLabel={t("settings.motion.unfocused")} onChange={(value) => { void setGlobalSettingsField("lowerUnfocusedFrameRate", value); }} />
           </div>
-          <div className="global-settings-row">
+          <div className="global-settings-row" data-settings-item="appearance-bubble-color">
             <div className="global-settings-row-text">
               <p className="global-settings-resp-title">
                 {t("settings.motion.taskforceBubbleColor")}
@@ -545,7 +551,7 @@ export function AvatarCard({
     <section className="global-settings-card appearance-card" aria-label={t("settings.avatar.aria")}>
       <h3 className="global-settings-card-title">{t("settings.avatar.title")}</h3>
       <div className="appearance-controls">
-        <div className="global-settings-row">
+        <div className="global-settings-row" data-settings-item="appearance-avatar-fuzz">
           <div className="global-settings-row-text">
             <p className="global-settings-resp-title">
               {t("settings.avatar.fuzz")}
@@ -582,6 +588,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
   const t = useT();
   const fonts = state?.fonts ?? DEFAULT_FONTS;
   const [advanced, setAdvanced] = useState(false);
+  useSettingsRevealKey("cjk-fonts", () => setAdvanced(true));
   const card = useRef<HTMLElement>(null);
   const [cjkFonts, setCjkFonts] = useState<readonly FontPickerInstalledFont[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -695,7 +702,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
     const selected = value.font.source === "inherit" ? { source: "builtin" as const, id: "inherit" } : value.font;
     const choices: { id: string; label: string; family: string }[] = Object.entries(FONT_BUILT_INS).filter(([id]) => axis === "code" ? id !== "manrope" : id !== "cascadia" && id !== "fira-code").map(([id, font]) => ({ id, label: font.label, family: font.family }));
     if (axis === "content") choices.unshift({ id: "inherit", label: t("settings.fonts.inherit"), family: fontFamilyForAxis(fonts, "ui") });
-    return <div key={axis} className="global-settings-row settings-font-row" data-font-axis={axis}>
+    return <div key={axis} className="global-settings-row settings-font-row" data-font-axis={axis} data-settings-item={`appearance-font-${axis}`}>
       <div className="global-settings-row-text"><p className="global-settings-resp-title">{label}</p><p className="global-settings-help">{t(`settings.fonts.${axis}Hint`)}</p></div>
       <div className="settings-font-controls">
         <FontMenu label={label} selectedLabel={labelFor(value.font)} builtIns={choices} installedFonts={axisFonts} selected={selected}
@@ -728,7 +735,7 @@ export function TypographyCard({ state, saving }: { readonly state: GlobalSettin
         <div><span>{t("settings.fonts.content")}</span><p style={{ fontFamily: fontFamilyForAxis(fonts, "content"), fontSize: fonts.content.size }}>{t("settings.typography.preview")}</p></div>
         <div><span>{t("settings.fonts.code")}</span><p style={{ fontFamily: fontFamilyForAxis(fonts, "code"), fontSize: fonts.code.size }}>const fleet = "ready";<br />{t("settings.fonts.codePreview")}</p></div>
       </div>
-      <details className="settings-font-advanced" open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
+      <details className="settings-font-advanced" data-settings-item="appearance-font-cjk" open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
         <summary>{t("settings.fonts.advanced")}</summary>
         {(["ui", "content", "code"] as const).map((axis) => <div className="global-settings-row" key={axis}>
           <div className="global-settings-row-text"><p className="global-settings-resp-title">{t("settings.fonts.cjkAxis", { axis: t(`settings.fonts.${axis}`) })}</p></div>
@@ -769,7 +776,7 @@ export function LanguageCard({
   return (
     <section className="global-settings-card" aria-label={t("settings.language.aria")}>
       <h3 className="global-settings-card-title">{t("settings.fonts.displayGroup")}</h3>
-      <div className="global-settings-row">
+      <div className="global-settings-row" data-settings-item="appearance-language">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
             {t("settings.language.label")}
@@ -905,7 +912,7 @@ function ConsolePortSettings({
   }, [state.consoleStaticPort]);
 
   return (
-    <div className="global-settings-row is-stack console-port-row">
+    <div className="global-settings-row is-stack console-port-row" data-settings-item="connectivity-console-port">
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">
           {t("settings.port.label")}

@@ -117,14 +117,14 @@ export function ComputerUseRow({ enabled, saving, onChange, remotePreview, onRem
     {showRemotePreview ? <SettingsRow label={remotePreviewTitle} hint={t(remotePreviewHelpKey)} icon={<MobileIcon name="layout" />} disabled={remotePreviewLocked}>{remotePreviewControl}</SettingsRow> : null}
   </>;
   return <>
-    <div className="global-settings-row experiments-row">
+    <div className="global-settings-row experiments-row" data-settings-item="experiments-computer-use">
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">{title}<SettingsHelp title={title}><p>{t(helpKey)}</p><p>{t("settings.computerUse.notice")}</p></SettingsHelp></p>
+        {notice && <p className="global-settings-help computer-use-notice" role="status">{notice}</p>}
       </div>
       <div className="experiments-row-controls computer-use-controls">{switchControl}</div>
     </div>
-    {notice && <p className="global-settings-help" role="status">{notice}</p>}
-    {showRemotePreview ? <div className="global-settings-row experiments-row computer-use-remote-preview-row">
+    {showRemotePreview ? <div className="global-settings-row experiments-row experiments-sub-row computer-use-remote-preview-row" data-settings-item="experiments-remote-preview">
       <div className="global-settings-row-text">
         <p className="global-settings-resp-title">{remotePreviewTitle}<SettingsHelp title={remotePreviewTitle}><p>{t(remotePreviewHelpKey)}</p></SettingsHelp></p>
       </div>

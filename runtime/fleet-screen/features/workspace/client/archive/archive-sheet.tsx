@@ -9,6 +9,7 @@ import { ARCHIVE_RETENTION_MAX_DAYS, ARCHIVE_RETENTION_MIN_DAYS, type ArchiveRet
 
 import { closeSettingsModal, SettingsSectionEscape } from "../../../settings/client/settings-door.js";
 import { loadGlobalSettings, setGlobalSettingsField, useGlobalSettingsStore } from "../../../settings/client/global-settings-store.js";
+import { useSettingsRevealKey } from "../../../settings/client/settings-search-index.js";
 import { useConsoleLocale, useT, type CoreMessageKey } from "../../../../core/client/src/i18n/index.js";
 import { observeArchiveSection, openRestoredObjective, refreshObjectiveArchive, useObjectiveArchive } from "../../../../core/client/src/integration/objective-archive.js";
 import { fetchObjectiveRecords } from "../../../../core/client/src/integration/api.js";
@@ -212,7 +213,7 @@ export function ArchiveRetention({ open, onOpenChange, archivedAts, archiveLoade
     : needsConfirm ? t("archive.retention.applyImmediate", { days: draftDays, count: expired })
     : t("archive.retention.applyDays", { days: draftDays });
 
-  return <section className={`archive-retention${open ? " is-open" : ""}`} aria-labelledby={titleId}>
+  return <section className={`archive-retention${open ? " is-open" : ""}`} data-settings-item="archive-retention" aria-labelledby={titleId}>
     <div className="archive-retention-row">
       {children}
       <div className="archive-retention-bar-right">
@@ -443,6 +444,7 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
   const [restored, setRestored] = useState<readonly ObjectiveDescription[]>([]);
   const [notice, setNotice] = useState<CoreMessageKey | null>(null);
   const [retentionOpen, setRetentionOpen] = useState(false);
+  useSettingsRevealKey("archive-retention", () => setRetentionOpen(true));
   const [previewRetentionDays, setPreviewRetentionDays] = useState<ArchiveRetentionDays | undefined>(undefined);
   const [clock, setClock] = useState(Date.now());
   // 확정 응답의 영수증 — 뒤따르는 목록 새로고침이 실패해도 유예 동안 되돌리기를 보여 준다.
@@ -650,6 +652,9 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
     ? { summary: selectionSummaryText, count: selectedIds.length }
     : lastSelectionRef.current;
 
+  const showScopeTabs = groups.length > 1;
+  const showTopCount = !showScopeTabs && (total > 0 || hasFilter);
+
   return (
     <div ref={panelRef} className="archive-sheet" tabIndex={-1} onKeyDownCapture={handleKeyDown}>
       <ArchiveRetention
@@ -659,9 +664,9 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
         archiveLoaded={archive.snapshot !== null}
         onPreviewDaysChange={setPreviewRetentionDays}
       >
-        <span className="archive-sheet-count">{countDisplay}</span>
+        {showTopCount ? <span className="archive-sheet-count">{countDisplay}</span> : null}
       </ArchiveRetention>
-      <div className="archive-sheet-toolbar">
+      <div className="archive-sheet-toolbar" data-settings-item="archive-search">
         <div className="archive-sheet-tools">
           <div className="archive-sheet-search-box">
             <svg className="archive-sheet-search-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -687,18 +692,20 @@ export function ArchiveContent({ deps, onClose }: { readonly deps: ArchiveConten
             ) : null}
           </div>
         </div>
-        <div className="archive-sheet-tabs" role="group" aria-label={t("archive.scope")}>
-          <button type="button" className="archive-sheet-tab is-all" aria-pressed={commodoreId === null} onClick={() => changeScope(null)}>
-            <span className="archive-sheet-tab-label">{t("archive.allCommodores")}</span><span className="archive-sheet-tab-count">{allMatchingCount}</span>
-          </button>
-          {groups.map(({ owner, total: ownerTotal, count }) => <button key={owner.commodoreId} type="button"
-            className={`archive-sheet-tab${count === 0 ? " is-empty" : ""}`} aria-pressed={commodoreId === owner.commodoreId}
-            aria-disabled={ownerTotal === 0 || undefined} aria-label={`${owner.label} ${count}`} title={owner.label}
-            onClick={() => { if (ownerTotal > 0) changeScope(owner.commodoreId); }}>
-            <ArchiveCommodoreAvatar id={owner.commodoreId} label={owner.label} />
-            <span className="archive-sheet-tab-label">{owner.label}</span><span className="archive-sheet-tab-count">{count}</span>
-          </button>)}
-        </div>
+        {showScopeTabs ? (
+          <div className="archive-sheet-tabs" role="group" aria-label={t("archive.scope")}>
+            <button type="button" className="archive-sheet-tab is-all" aria-pressed={commodoreId === null} onClick={() => changeScope(null)}>
+              <span className="archive-sheet-tab-label">{t("archive.allCommodores")}</span><span className="archive-sheet-tab-count">{allMatchingCount}</span>
+            </button>
+            {groups.map(({ owner, total: ownerTotal, count }) => <button key={owner.commodoreId} type="button"
+              className={`archive-sheet-tab${count === 0 ? " is-empty" : ""}`} aria-pressed={commodoreId === owner.commodoreId}
+              aria-disabled={ownerTotal === 0 || undefined} aria-label={`${owner.label} ${count}`} title={owner.label}
+              onClick={() => { if (ownerTotal > 0) changeScope(owner.commodoreId); }}>
+              <ArchiveCommodoreAvatar id={owner.commodoreId} label={owner.label} />
+              <span className="archive-sheet-tab-label">{owner.label}</span><span className="archive-sheet-tab-count">{count}</span>
+            </button>)}
+          </div>
+        ) : null}
         {ageFilter === "old30" && old.length > 0 ? (
           <div className="archive-sheet-old">
             <span>{t("archive.oldCount", { count: old.length })}</span>

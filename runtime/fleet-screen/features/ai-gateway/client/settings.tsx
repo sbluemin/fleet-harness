@@ -182,9 +182,10 @@ function AiGatewayCompactTimingCard() {
   };
 
   return (
-    <SettingsGroup ariaLabel={t("terminal.settings.compactTiming")}>
+    <SettingsGroup title={t("terminal.settings.compactTiming")} ariaLabel={t("terminal.settings.compactTiming")}>
       {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
       <SettingsItem
+        itemId="gateway-compact"
         label={t("terminal.settings.compactTiming")}
         labelId="compact-timing-label"
         helpTip={(
@@ -209,6 +210,7 @@ function AiGatewayCompactTimingCard() {
       </SettingsItem>
       {previewModels.length > 0 ? (
         <SettingsItem
+          itemId="gateway-preview"
           label={t("terminal.settings.compactTimingPreview")}
           labelId="compact-timing-preview-label"
           helpTip={<SettingsHelp title={t("terminal.settings.compactTimingPreview")}>{t("terminal.settings.compactTimingPreviewHelp")}</SettingsHelp>}
@@ -306,9 +308,10 @@ function AiGatewayDiagnosticsCard() {
   }
 
   return (
-    <SettingsGroup ariaLabel={t("terminal.settings.aiGatewayDiagnostics")}>
+    <SettingsGroup title={t("terminal.settings.aiGatewayDiagnostics")} ariaLabel={t("terminal.settings.aiGatewayDiagnostics")}>
       {settings.error ? <p className="global-settings-error" role="alert">{settings.error}</p> : null}
       <SettingToggleRow
+        itemId="gateway-wirelog"
         title={t("terminal.settings.aiGatewayWireLog")}
         help={t("terminal.settings.aiGatewayWireLogHelp")}
         value={state.wireLogEnabled}
@@ -338,9 +341,9 @@ function useLoadSystemPromptSettings() {
     return () => controller.abort();
   }, []);
 }
-function SettingToggleRow({ title, help, value, busy, onToggle }: SettingToggleRowProps) {
+function SettingToggleRow({ itemId, title, help, value, busy, onToggle }: SettingToggleRowProps) {
   return (
-    <SettingsItem label={title} helpTip={<SettingsHelp title={title}>{help}</SettingsHelp>}>
+    <SettingsItem itemId={itemId} label={title} helpTip={<SettingsHelp title={title}>{help}</SettingsHelp>}>
       {/* 켬/끔은 콘솔 전체에서 SDK 스위치 한 모양이다 — 예전의 "Off" 글자 버튼은 스타일 없는 세 번째 문법이었다. */}
       <SettingsToggle
         checked={value}
@@ -352,4 +355,4 @@ function SettingToggleRow({ title, help, value, busy, onToggle }: SettingToggleR
   );
 }
 
-interface SettingToggleRowProps { readonly title: string; readonly help: string; readonly value: boolean; readonly busy: boolean; readonly onToggle: () => void }
+interface SettingToggleRowProps { readonly itemId?: string; readonly title: string; readonly help: string; readonly value: boolean; readonly busy: boolean; readonly onToggle: () => void }

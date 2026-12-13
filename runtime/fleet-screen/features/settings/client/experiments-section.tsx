@@ -122,6 +122,7 @@ function DesktopCompanionRow({
         ref={rowRef}
         className={`global-settings-row experiments-row experiments-sub-row${locked ? " is-disabled" : ""}${desktopCompanionTarget ? " is-experiment-target" : ""}`}
         data-companion-sub-row=""
+        data-settings-item="experiments-desktop-companion"
       >
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
@@ -226,7 +227,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
         <ExperimentalBadge>{t("common.experimental")}</ExperimentalBadge>
       </h3>
       <ComputerUseRow enabled={experiments.computerUse} saving={saving} onChange={(computerUse) => save({ ...experiments, computerUse })} remotePreview={experiments.computerUseRemotePreview} onRemotePreviewChange={(computerUseRemotePreview) => save({ ...experiments, computerUseRemotePreview })} />
-      <div className="global-settings-row experiments-row">
+      <div className="global-settings-row experiments-row" data-settings-item="experiments-command-board">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
             {t("settings.commandBoard.title")}
@@ -243,7 +244,7 @@ function DesktopExperiments({ state, saving }: { readonly state: GlobalSettingsS
           />
         </div>
       </div>
-      <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="">
+      <div className={`global-settings-row experiments-row${highlightTheWorld ? " is-experiment-target" : ""}`} data-the-world-row="" data-settings-item="experiments-the-world">
         <div className="global-settings-row-text">
           <p className="global-settings-resp-title">
             {t("settings.theWorld.title")}

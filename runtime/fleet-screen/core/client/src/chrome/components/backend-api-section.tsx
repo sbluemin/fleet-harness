@@ -1,7 +1,8 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { Translate } from "@fleet-console/i18n";
 
+import { SettingsSectionEscape } from "../../../../../features/settings/client/settings-door.js";
 import { loadApiCatalog, useApiCatalogStore } from "../../integration/backend-api-catalog.js";
 import { useT, type CoreMessageKey } from "../../i18n/index.js";
 import type { ApiCatalogEntry } from "../../integration/types.js";
@@ -49,11 +50,29 @@ export function BackendApiSection() {
   const [trackedKey, setTrackedKey] = useState(activeServerKey);
   const [query, setQuery] = useState("");
   const [facets, setFacets] = useState<ReadonlySet<FacetKey>>(() => new Set());
+  const searchRef = useRef<HTMLInputElement>(null);
+  const sectionEscape = useContext(SettingsSectionEscape);
   if (trackedKey !== activeServerKey) {
     setTrackedKey(activeServerKey);
     if (query !== "") setQuery("");
     if (facets.size > 0) setFacets(new Set());
   }
+  useLayoutEffect(() => {
+    if (!sectionEscape) return;
+    sectionEscape.current = () => {
+      if (query !== "") {
+        setQuery("");
+        searchRef.current?.focus();
+        return true;
+      }
+      if (facets.size > 0) {
+        setFacets(new Set());
+        return true;
+      }
+      return false;
+    };
+    return () => { sectionEscape.current = null; };
+  });
   const entries = store.state ?? [];
 
   const hierarchy = useMemo(
@@ -86,7 +105,7 @@ export function BackendApiSection() {
   };
 
   return (
-    <section className="global-settings-card backend-api-section" aria-label={t("chrome.backendApi.sectionAria")}>
+    <section className="global-settings-card backend-api-section" data-settings-item="advanced-backend-api" aria-label={t("chrome.backendApi.sectionAria")}>
       <div className="backend-api-head">
         <p className="global-settings-resp-title">
           {t("chrome.backendApi.title")}
@@ -103,6 +122,7 @@ export function BackendApiSection() {
       <div className="settings-search backend-api-search">
         <SearchIcon />
         <input
+          ref={searchRef}
           type="search"
           value={query}
           placeholder={t("chrome.backendApi.findPlaceholder")}
@@ -119,6 +139,18 @@ export function BackendApiSection() {
             setQuery("");
           }}
         />
+        <button
+          type="button"
+          className="backend-api-search-clear"
+          aria-label={t("archive.searchClear")}
+          hidden={query === ""}
+          onClick={() => {
+            setQuery("");
+            searchRef.current?.focus();
+          }}
+        >
+          ×
+        </button>
       </div>
 
       {available.length > 0 ? (
