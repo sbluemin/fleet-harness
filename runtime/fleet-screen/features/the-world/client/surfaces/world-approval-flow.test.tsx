@@ -479,7 +479,9 @@ describe("in-world permission approval flow", () => {
       render(
         <WorldStandupOverlay
           open
+          sessionOpen
           entries={agendaEntries}
+          allEntries={entries}
           filterMode="agenda"
           agendaCount={agendaEntries.length}
           agendaApprovalsCount={approvals.length}
@@ -502,16 +504,37 @@ describe("in-world permission approval flow", () => {
       );
     };
 
-    // Approval-only commodore (도리) renders inline diff and submits approve/reject
+    // Approval-only commodore (도리) renders inline diff, supports defer -> answer -> approve without double-counting, and submits approve/reject
     renderStandup("dori");
     expect(container.querySelector('[data-standup-approval-items="3"]')).not.toBeNull();
     expect(container.querySelector('[data-standup-commodore="dori"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="world-standup-approval-item-appr-dori"]')?.textContent).toContain("도리 → 돌이");
     expect(container.querySelector('[data-testid="world-standup-approval-item-appr-dori"]')?.textContent).toContain("새 돌이 설명");
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-standup-defer-key="approval:appr-dori"]')!.click();
+    });
+    expect(container.querySelector('[data-standup-deferred-key="approval:appr-dori"]')).not.toBeNull();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-standup-answer-key="approval:appr-dori"]')!.click();
+    });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-allow-appr-dori"]')!.click();
     });
     expect(answerApproval).toHaveBeenCalledWith("appr-dori", "approve");
+    expect(container.querySelector('[data-standup-deferred-key="approval:appr-dori"]')).toBeNull();
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".the-world-standup-close-btn")!.click();
+    });
+    expect(container.querySelector('[data-standup-summary-handled="1"]')).not.toBeNull();
+    expect(container.querySelector('[data-standup-summary-deferred="0"]')).not.toBeNull();
+
+    // Return to standup and verify reject + computer.use approval flow
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>(".the-world-standup-finale-actions .the-world-standup-secondary-btn")!.click();
+    });
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="world-standup-approval-deny-appr-dori"]')!.click();
     });

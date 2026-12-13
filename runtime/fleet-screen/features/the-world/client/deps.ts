@@ -207,7 +207,11 @@ export interface TheWorldBridgeDeps {
     readonly onOpenCommodore?: ((commodoreId: string) => void) | undefined;
     readonly onClose: () => void;
   }) => ReactNode;
-  readonly renderCommodoreAsks: (commodoreId: string) => ReactNode;
+  readonly renderCommodoreAsks: (
+    commodoreId: string,
+    askId?: string,
+    onAnswered?: (askId: string) => void,
+  ) => ReactNode;
 }
 
 export interface TheWorldBootstrapDeps extends TheWorldCoreDeps {

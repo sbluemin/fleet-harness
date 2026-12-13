@@ -166,6 +166,13 @@ export interface StandupReviewObjective {
   readonly personWaiting: boolean;
 }
 
+export interface StandupCommodoreReport {
+  readonly goal: string | null;
+  readonly progress: string | null;
+  readonly blocker: string | null;
+  readonly activity: readonly string[];
+}
+
 export interface StandupCommodoreEntry {
   readonly commodoreId: string;
   readonly actorId: string;
@@ -193,8 +200,12 @@ export interface StandupCommodoreEntry {
   readonly pendingApprovals: readonly WorldQuestApprovalSummary[];
   /** 인라인 응답 가능한 열린 사령관 질문 수 */
   readonly openAsksCount: number;
+  /** 인라인 응답 가능한 열린 사령관 질문 ID 목록 */
+  readonly askIds: readonly string[];
   /** 검토/확인이 필요한 목표 목록 */
   readonly reviewObjectives: readonly StandupReviewObjective[];
+  /** 기존 기록 기반 보고(무안건 포함, 자료 부재 시 null / 빈 배열) */
+  readonly report: StandupCommodoreReport;
   /** 점호 카드/브리핑 도크용 한 줄 요약 */
   readonly summaryLine: string;
 }
@@ -229,6 +240,35 @@ export function formatStandupStatusPresentation(
   };
 }
 
+const MAX_STANDUP_ACTIVITY_ITEMS = 4;
+
+function trimNonEmpty(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function indexMissionsByCommodore(
+  missions: readonly WorldQuestMissionSummary[] | undefined,
+): ReadonlyMap<string, readonly WorldQuestMissionSummary[]> {
+  const map = new Map<string, WorldQuestMissionSummary[]>();
+  for (const mission of missions ?? []) {
+    if (!mission.commodoreId) continue;
+    let list = map.get(mission.commodoreId);
+    if (!list) {
+      list = [];
+      map.set(mission.commodoreId, list);
+    }
+    list.push(mission);
+  }
+  for (const list of map.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) => (b.doneAt ?? b.activityAt) - (a.doneAt ?? a.activityAt));
+    }
+  }
+  return map;
+}
+
 export function buildStandupEntries(params: {
   readonly snapshot: WorldSnapshot;
   readonly deps: Pick<TheWorldClientDeps, "commodore">;
@@ -247,10 +287,9 @@ export function buildStandupEntries(params: {
     (a) => a.role === "commodore" && typeof a.commodoreId === "string" && a.commodoreId.length > 0,
   );
 
-  // 퀘스트 보드의 승인 대기·검토·진행 목표를 사령관별로 색인한다.
+  // 퀘스트 보드의 승인 대기·검토·진행·휴면·완료 목표를 사령관별로 색인한다.
   const approvalsByCommodore = new Map<string, WorldQuestApprovalSummary[]>();
   const reviewObjectivesByCommodore = new Map<string, StandupReviewObjective[]>();
-  const activeObjectivesByCommodore = new Map<string, WorldQuestMissionSummary[]>();
   const seenReviewObjKeys = new Set<string>();
 
   for (const approval of questBoardData.pendingApprovals) {
@@ -283,28 +322,35 @@ export function buildStandupEntries(params: {
     });
   }
 
-  for (const mission of questBoardData.activeMissions) {
-    if (!mission.commodoreId) continue;
-    let activeList = activeObjectivesByCommodore.get(mission.commodoreId);
-    if (!activeList) {
-      activeList = [];
-      activeObjectivesByCommodore.set(mission.commodoreId, activeList);
-    }
-    activeList.push(mission);
-  }
+  const activeByCommodore = indexMissionsByCommodore(questBoardData.activeMissions);
+  const reviewMissionsByCommodore = indexMissionsByCommodore(questBoardData.reviewMissions);
+  const dormantByCommodore = indexMissionsByCommodore(questBoardData.dormantMissions);
+  const completedByCommodore = indexMissionsByCommodore(questBoardData.completedMissions);
 
   const entries: StandupCommodoreEntry[] = commodoreActors.map((actor) => {
     const commodoreId = actor.commodoreId!;
     const village = villageByCommodoreId.get(commodoreId) ?? null;
     const snap = deps.commodore.read(commodoreId);
     const view = snap.view;
-    const openAsksCount = snap.asks.length;
+    const asks = snap.asks ?? [];
+    const openAsksCount = asks.length;
+    const askIds = Array.from(
+      new Set(
+        asks
+          .map((ask) => ask.id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0),
+      ),
+    );
     const pendingApprovals = approvalsByCommodore.get(commodoreId) ?? [];
     const pendingApprovalsCount = pendingApprovals.length;
     const reviewObjectives = reviewObjectivesByCommodore.get(commodoreId) ?? [];
-    const activeObjectives = activeObjectivesByCommodore.get(commodoreId) ?? [];
+    const activeObjectives = activeByCommodore.get(commodoreId) ?? [];
+    const reviewMissions = reviewMissionsByCommodore.get(commodoreId) ?? [];
+    const dormantObjectives = dormantByCommodore.get(commodoreId) ?? [];
+    const completedObjectives = completedByCommodore.get(commodoreId) ?? [];
+    const stalledIds = view?.run.stalled ?? snap.stalled ?? [];
 
-    const doneCount = village?.completedObjectiveCount ?? 0;
+    const doneCount = village?.completedObjectiveCount ?? completedObjectives.length;
     const inProgressCount = village?.activeObjectiveCount ?? activeObjectives.length;
     const attentionCount = pendingApprovalsCount + openAsksCount + reviewObjectives.length;
 
@@ -335,10 +381,104 @@ export function buildStandupEntries(params: {
 
     const firstApproval = pendingApprovals[0];
     const firstApprovalSummary = firstApproval ? formatStandupApprovalSummary(firstApproval, t).trim() : "";
-    const firstAsk = snap.asks[0];
+    const firstAsk = asks[0];
     const firstAskPrompt = (firstAsk?.questions[0]?.text ?? firstAsk?.reason ?? "").trim();
-    const firstReviewTitle = reviewObjectives[0]?.title?.trim();
-    const firstActiveTitle = activeObjectives[0]?.title?.trim();
+    const firstReviewTitle = trimNonEmpty(reviewObjectives[0]?.title);
+    const firstActiveTitle = trimNonEmpty(activeObjectives[0]?.title);
+    const firstDormantTitle = trimNonEmpty(dormantObjectives[0]?.title);
+
+    // 기존 기록 기반 보고(무안건 포함, 기록이 없으면 null / 빈 배열)
+    const goal =
+      firstActiveTitle
+      ?? firstReviewTitle
+      ?? firstDormantTitle
+      ?? trimNonEmpty(actor.objectiveTitle)
+      ?? null;
+
+    const primaryMission = activeObjectives[0] ?? reviewMissions[0] ?? dormantObjectives[0] ?? null;
+    const ratioLabel =
+      primaryMission && primaryMission.progressTotal > 0
+        ? t("theWorld.standup.reportProgressRatio", {
+          done: primaryMission.progressDone,
+          total: primaryMission.progressTotal,
+        })
+        : null;
+    const liveWork =
+      trimNonEmpty(actor.workTicker?.text)
+      ?? (statusInfo.status === "running" ? trimNonEmpty(statusInfo.stepLabel) : null);
+    const latestCompletedTitle = trimNonEmpty(completedObjectives[0]?.title);
+    let progress: string | null = null;
+    if (ratioLabel && liveWork) {
+      progress = `${ratioLabel} · ${liveWork}`;
+    } else if (ratioLabel) {
+      progress = ratioLabel;
+    } else if (liveWork) {
+      progress = liveWork;
+    } else if (latestCompletedTitle) {
+      progress = t("theWorld.standup.reportCompleted", { title: latestCompletedTitle });
+    } else if (doneCount > 0) {
+      progress = t("theWorld.standup.summaryDoneOnly", { count: doneCount });
+    }
+
+    let blocker: string | null = null;
+    if (view?.run.phase === "error" || view?.run.phase === "retrying" || view?.run.failedMessage) {
+      blocker =
+        trimNonEmpty(view.run.reason)
+        ?? trimNonEmpty(view.run.failedMessage?.code)
+        ?? statusLabel;
+    } else if (statusInfo.status === "error") {
+      blocker = statusLabel;
+    } else if (stalledIds.length > 0) {
+      const stalledId = stalledIds[0]!;
+      const stalledTitle = trimNonEmpty(
+        [...activeObjectives, ...reviewMissions, ...dormantObjectives].find(
+          (m) => m.objectiveId === stalledId || m.id === stalledId,
+        )?.title,
+      );
+      blocker = stalledTitle
+        ? t("theWorld.standup.reportStalledTitle", { title: stalledTitle })
+        : t("theWorld.standup.reportStalledCount", { count: stalledIds.length });
+    } else if (firstApprovalSummary) {
+      blocker = firstApprovalSummary;
+    } else if (firstAskPrompt) {
+      blocker = firstAskPrompt;
+    } else if (reviewObjectives.length > 0) {
+      const waitingReview = reviewObjectives.find((r) => r.personWaiting) ?? reviewObjectives[0]!;
+      const waitingTitle = trimNonEmpty(waitingReview.title);
+      if (waitingTitle) {
+        blocker = t("theWorld.standup.reportReviewWaiting", { title: waitingTitle });
+      }
+    }
+
+    const activity: string[] = [];
+    const seenActivity = new Set<string>();
+    const pushActivity = (raw: string | null | undefined) => {
+      if (activity.length >= MAX_STANDUP_ACTIVITY_ITEMS) return;
+      const text = trimNonEmpty(raw);
+      if (!text || seenActivity.has(text)) return;
+      seenActivity.add(text);
+      activity.push(text);
+    };
+    pushActivity(liveWork);
+    const seenMissionIds = new Set<string>();
+    for (const mission of [...activeObjectives, ...reviewMissions, ...dormantObjectives, ...completedObjectives]) {
+      if (activity.length >= MAX_STANDUP_ACTIVITY_ITEMS) break;
+      const key = mission.objectiveId ?? mission.id;
+      if (seenMissionIds.has(key)) continue;
+      seenMissionIds.add(key);
+      const title = trimNonEmpty(mission.title);
+      if (!title) continue;
+      pushActivity(
+        mission.progressTotal > 0 ? `${title} (${mission.progressDone}/${mission.progressTotal})` : title,
+      );
+    }
+
+    const report: StandupCommodoreReport = {
+      goal,
+      progress,
+      blocker,
+      activity,
+    };
 
     let summaryLine: string;
     if (firstApprovalSummary) {
@@ -349,6 +489,8 @@ export function buildStandupEntries(params: {
       summaryLine = firstReviewTitle;
     } else if (firstActiveTitle) {
       summaryLine = firstActiveTitle;
+    } else if (report.progress) {
+      summaryLine = report.progress;
     } else if (doneCount > 0) {
       summaryLine = t("theWorld.standup.summaryDoneOnly", { count: doneCount });
     } else {
@@ -376,7 +518,9 @@ export function buildStandupEntries(params: {
       pendingApprovalsCount,
       pendingApprovals,
       openAsksCount,
+      askIds,
       reviewObjectives,
+      report,
       summaryLine,
     };
   });
