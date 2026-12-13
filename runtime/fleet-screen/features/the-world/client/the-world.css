@@ -12,6 +12,18 @@
   -webkit-backdrop-filter: none !important;
 }
 
+/* Cmd+K 풀스크린 스크림(`--dialog-scrim-backdrop`) 안착 뒤에는 스크림 아래 가려진 월드 내부의
+   중복 `backdrop-filter` 패스(HUD·3D 라벨·미니맵·채팅·드로어·승인 카드 등)를 일시 해제해
+   오버레이 12px 블러와 60fps 3D 배경을 유지한 채 다중 RenderPass GPU 비용만 제거한다. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root[data-the-world-open="true"][data-objective-search-scrim-settled="true"] .the-world-root *,
+  :root[data-the-world-open="true"][data-objective-search-scrim-settled="true"] .the-world-root *::before,
+  :root[data-the-world-open="true"][data-objective-search-scrim-settled="true"] .the-world-root *::after {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
 /* T4: 더 월드 글래스 흐림 3단(칩·크롬·시트) 및 4단계 반경 어휘(xs·md·sheet·pill) — 낮·노을·밤 공통 기하 */
 :root[data-the-world-open="true"],
 .the-world-root {
@@ -535,8 +547,9 @@ html[data-window-drag="true"] .the-world-root :is(
   -webkit-backdrop-filter: var(--world-glass-blur-chrome);
 }
 
+/* `.objective-search-card`는 부모 `.objective-search-overlay`가 `--dialog-scrim-backdrop`으로
+   Backdrop Root를 형성하므로 중첩 `backdrop-filter` 패스를 생략해 불필요한 RenderPass를 제거한다. */
 :root[data-the-world-open="true"] :is(
-  .objective-search-card,
   .commodore-create-dialog,
   .commodore-palette,
   .settings-modal,
@@ -17023,12 +17036,8 @@ button.the-world-gazette-highlight-chip.is-mvp:focus-visible {
   font-weight: var(--weight-medium);
 }
 
-/* T5: 더 월드 열린 상태 Cmd+K 빠른 검색 팔레트에 월드 시트 글래스 적용 및 낮 불투명 흰 상자·회색 선택 막대 정합 */
-:root[data-the-world-open="true"] .objective-search-overlay .objective-search-card {
-  backdrop-filter: var(--world-glass-blur-sheet);
-  -webkit-backdrop-filter: var(--world-glass-blur-sheet);
-}
-
+/* T5: 더 월드 열린 상태 Cmd+K 빠른 검색 팔레트의 낮 불투명 흰 상자·회색 선택 막대 정합
+   (카드 자체 `backdrop-filter`는 부모 `.objective-search-overlay` Backdrop Root와 중복되므로 부여하지 않는다.) */
 :root[data-the-world-open="true"][data-the-world-sky-phase="day"] .objective-search-overlay .objective-search-card {
   background: oklch(99.6% 0.002 240 / 74%);
   border: 1px solid oklch(74% 0.012 245 / 34%);

@@ -2719,3 +2719,17 @@ html:root .console-body.is-conversation .objective-records-side-bar[data-screen-
 .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] .objective-records-side-bar-resize-handle:hover {
   background: color-mix(in oklch, var(--text-primary) 16%, var(--world-sidebar-glass-highlight));
 }
+
+/* Cmd+K 풀스크린 스크림(`--dialog-scrim-backdrop`) 안착 뒤에는 스크림 아래 가려진 월드 사이드바·뱃지·메뉴의
+   중복 `backdrop-filter` 패스를 일시 해제한다. 닫힘 시 표식이 다음 페인트 전 동기로 제거되어 즉시 복원된다. */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root[data-the-world-open="true"][data-objective-search-scrim-settled="true"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"]::before,
+  :root[data-the-world-open="true"][data-objective-search-scrim-settled="true"] .console-body.is-conversation .objective-records-side-bar[data-screen-context="world"] :is(
+    .sidebar-emblem-menu::before,
+    .command-band-system-menu,
+    .objectives-commodore-mark-badge
+  ) {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

@@ -108,6 +108,10 @@ interface ObjectiveSearchProps {
 }
 
 const LISTBOX_ID = "objective-search-listbox";
+const SCRIM_SETTLED_ATTRIBUTE = "data-objective-search-scrim-settled";
+const SCRIM_SETTLE_ANIMATION_NAME = "whatsnew-fade-in";
+// `.objective-search-overlay`의 `whatsnew-fade-in`(`--duration-fast`, 140ms)이 발화하지 않는 환경을 위한 안전 폴백.
+const SCRIM_SETTLE_FALLBACK_MS = 180;
 
 export function ObjectiveSearch({
   state,
@@ -142,6 +146,7 @@ export function ObjectiveSearch({
   const [actionsFor, setActionsFor] = useState<string | null>(null);
   const [actionIndex, setActionIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const appliedSeedNonceRef = useRef(0);
@@ -339,6 +344,47 @@ export function ObjectiveSearch({
       const target = previousFocusRef.current;
       previousFocusRef.current = null;
       if (target?.isConnected) target.focus();
+    };
+  }, [open]);
+
+  // 풀스크린 스크림(`whatsnew-fade-in`, 140ms)이 완전히 안착한 뒤에만 루트에 표식을 달아
+  // 스크림 아래 가려진 월드·사이드바의 중복 `backdrop-filter`를 해제한다.
+  // 닫힘·언마운트·강제 닫기 시 cleanup이 다음 페인트 전 동기로 제거해 열기/닫기 깜빡임이 없다.
+  useLayoutEffect(() => {
+    const docEl = document.documentElement;
+    if (!open) {
+      docEl.removeAttribute(SCRIM_SETTLED_ATTRIBUTE);
+      return;
+    }
+    const reducedMotion = typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      docEl.setAttribute(SCRIM_SETTLED_ATTRIBUTE, "true");
+      return () => {
+        docEl.removeAttribute(SCRIM_SETTLED_ATTRIBUTE);
+      };
+    }
+    let settled = false;
+    const overlayEl = overlayRef.current;
+    const onAnimationEnd = (event: Event) => {
+      const animationName = (event as AnimationEvent).animationName;
+      if (event.target !== overlayEl || animationName !== SCRIM_SETTLE_ANIMATION_NAME) return;
+      settle();
+    };
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      overlayEl?.removeEventListener("animationend", onAnimationEnd);
+      docEl.setAttribute(SCRIM_SETTLED_ATTRIBUTE, "true");
+    };
+    overlayEl?.addEventListener("animationend", onAnimationEnd);
+    const fallbackTimer = window.setTimeout(settle, SCRIM_SETTLE_FALLBACK_MS);
+    return () => {
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      overlayEl?.removeEventListener("animationend", onAnimationEnd);
+      docEl.removeAttribute(SCRIM_SETTLED_ATTRIBUTE);
     };
   }, [open]);
 
@@ -802,7 +848,7 @@ export function ObjectiveSearch({
 
   return (
     <PopupPortal open layerId={layerId} mode="modal" blocking>
-      <div className="objective-search-overlay">
+      <div ref={overlayRef} className="objective-search-overlay">
         <section
         ref={cardRef}
         className="objective-search-card"
