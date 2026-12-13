@@ -123,6 +123,8 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
     let cancelled = false;
     /** 호출자가 끊은 턴 — 그 턴이 실제로 닫힌 뒤(건넨 말의 취소가 먼저 흐른 뒤)에 중지를 알린다. */
     let interrupting = false;
+    let runtimeEnded = false;
+    let interruptFlight: Promise<void> | null = null;
     let closing: Promise<void> | null = null;
     let runtime: RuntimeSession | null = null;
     let reader: Promise<void> | null = null;
@@ -167,6 +169,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       if (next === backgroundTasksActive) return;
       backgroundTasksActive = next;
       emit({ kind: "background-tasks", active: next });
+    };
+    const markRuntimeEnded = () => {
+      if (runtimeEnded) return;
+      runtimeEnded = true;
+      if (!closed) options.onEvent?.({ kind: "session-ended" });
     };
     const read = async (session: RuntimeSession): Promise<void> => {
       for await (const event of session.events) {
@@ -215,6 +222,9 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             wake?.(event.result);
             break;
           }
+          case "session-ended":
+            markRuntimeEnded();
+            break;
           default:
             break;
         }
@@ -223,6 +233,7 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
       syncBackgroundTasks();
       for (const wake of turnWaiters.values()) wake({ status: "failed", failure: { code: "disconnected" } });
       turnWaiters.clear();
+      markRuntimeEnded();
     };
     const runTurn = async (content: RuntimeInput["content"]): Promise<void> => {
       const session = runtime;
@@ -285,6 +296,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
             }
             await runTurn(content);
           } finally {
+            while (interruptFlight) {
+              const flight = interruptFlight;
+              interruptFlight = null;
+              await flight;
+            }
             if (turnBound) codexSlot?.endTurn({ draining: false });
             else codexSlot?.settleDraining();
             active = false;
@@ -336,7 +352,11 @@ export function createAgentSessionHost(deps: AgentSessionHostDeps, prepare: (opt
         turnController?.abort();
         interrupting = true;
         // 전체 종료는 새 턴을 받지 않는다. 무응답 자식의 interrupt 기한을 기다리지 않고 닫아 미전달 입력을 정산한다.
-        void (mode === "close" ? runtime?.close() : runtime?.interrupt())?.catch(() => undefined);
+        const nextFlight = (mode === "close" ? runtime?.close() : runtime?.interrupt())?.catch(() => undefined) ?? null;
+        if (nextFlight) {
+          const previous = interruptFlight;
+          interruptFlight = previous ? Promise.all([previous, nextFlight]).then(() => undefined) : nextFlight;
+        }
       },
       dispose() {
         if (closing) return closing;

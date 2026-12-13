@@ -11,7 +11,8 @@ export type ClaudeResidentEvent =
   | { readonly kind: "input-cancelled"; readonly id: string }
   | { readonly kind: "task-started"; readonly taskId: string }
   | { readonly kind: "task-ended"; readonly taskId: string }
-  | { readonly kind: "tasks"; readonly taskIds: readonly string[] };
+  | { readonly kind: "tasks"; readonly taskIds: readonly string[] }
+  | { readonly kind: "session-ended" };
 
 export interface ClaudeResidentLoopOptions {
   readonly createSdk: () => Promise<ClaudeGatewaySdk>;
@@ -126,7 +127,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
       }
     } catch (error) { failure = error; }
     try { owner.session.close(); } catch { /* 자식이 이미 종료됐다. */ }
-    if (child === owner) { child = null; childEnded = true; emit({ kind: "tasks", taskIds: [] }); }
+    if (child === owner) { child = null; childEnded = true; emit({ kind: "tasks", taskIds: [] }); emit({ kind: "session-ended" }); }
     const turn = current;
     if (turn && turn.owner === owner && !disposed) {
       cancelHosted(turn.hosted);
@@ -305,6 +306,7 @@ export function createClaudeResidentLoop(options: ClaudeResidentLoopOptions): Cl
     emit({ kind: "tasks", taskIds: [] });
     cancelHosted(strayHosted);
     cancelHosted(turn.hosted);
+    emit({ kind: "session-ended" });
     turn.settle(null);
   }
 

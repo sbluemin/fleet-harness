@@ -50,7 +50,9 @@ export type AgentEvent =
   /** 건넨 말이 모델에 닿지 못했다(턴 중지·세션 종료) — 호출자가 그 말을 다시 보낼 수 있다. */
   | { readonly kind: "input-cancelled"; readonly id: string }
   /** 자식의 백그라운드 작업(예: Bash `run_in_background`) 활성이 바뀌었다 — 턴 밖에서도 올 수 있다. 모르는 소비자는 무시한다. */
-  | { readonly kind: "background-tasks"; readonly active: boolean };
+  | { readonly kind: "background-tasks"; readonly active: boolean }
+  /** 런타임 세션(자식 프로세스·연결)이 끝났다 — 이후 턴은 이 세션으로 보낼 수 없다. 모르는 소비자는 무시한다. */
+  | { readonly kind: "session-ended" };
 
 export interface AgentToolGroup {
   readonly name: string;
