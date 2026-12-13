@@ -144,14 +144,21 @@ export function useObjectivePanelDrawerMode(): {
   const { width: measuredStageWidth, left: stageLeft } = useConversationStageGeometry();
   const sideBar = useSideBarState();
   const areaWidth = motionTargetAreaWidth ?? rectAreaWidth;
+  // 브라우저 닫힘 복귀 목표 폭이 예고된 경우 BrowserColumn의 자동 사이드바 축소(< 1140px)와 동일한 목표 폭으로
+  // 스테이지를 계산해 1024px 구간에서 이미 축소된 사이드바 때문에 드로어 모드에 갇히지 않게 한다.
+  const targetSidebarWidth = motionTargetAreaWidth !== null
+    ? (
+      motionTargetAreaWidth < OBJECTIVE_PANEL_SIDEBAR_COMPACT_PX || sideBar.manualCompact
+        ? sideBar.compactWidth
+        : sideBar.width
+    )
+    : 0;
   const stageWidth = motionTargetAreaWidth !== null
-    ? Math.max(0, motionTargetAreaWidth - (sideBar.manualCompact ? sideBar.compactWidth : sideBar.width))
+    ? Math.max(0, motionTargetAreaWidth - targetSidebarWidth)
     : measuredStageWidth;
-  const reclaimPx = sidebarCompactReclaimPx(
-    areaWidth,
-    sideBar,
-    motionTargetAreaWidth !== null ? 0 : stageLeft,
-  );
+  const reclaimPx = motionTargetAreaWidth !== null
+    ? 0
+    : sidebarCompactReclaimPx(areaWidth, sideBar, stageLeft);
   return {
     isDrawer: isObjectivePanelDrawerLayout(areaWidth, stageWidth, reclaimPx),
     stageWidth,
