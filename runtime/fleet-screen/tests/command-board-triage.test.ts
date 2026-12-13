@@ -6,6 +6,15 @@ import type { Objective } from "@fleet-console/protocol/features/objectives/shar
 import { installCommodoreState } from "../features/commodore/client/commodore-state.js";
 import { buildCardDispatchPayload } from "../features/workspace/client/command-board/command-board-card-sheet.js";
 import {
+  __resetCommandBoardStoreForTests,
+  clearCommandBoardFilters,
+  getCommandBoardState,
+  setCommandBoardOnlyOverdue,
+  setCommandBoardSearchOpen,
+  setCommandBoardSearchQuery,
+  toggleCommandBoardCommodoreFilter,
+} from "../features/workspace/client/command-board/command-board-store.js";
+import {
   computeCommandBoardCounts,
   dispatchObjectivePrompt,
   selectTriageItems,
@@ -202,5 +211,21 @@ describe("command board unified triage contract", () => {
     } finally {
       cleanup();
     }
+  });
+
+  it("clears both active filters and search query together on clearCommandBoardFilters", () => {
+    __resetCommandBoardStoreForTests();
+    toggleCommandBoardCommodoreFilter("comm-a");
+    setCommandBoardOnlyOverdue(true);
+    setCommandBoardSearchOpen(true);
+    setCommandBoardSearchQuery("no-match");
+
+    clearCommandBoardFilters();
+    const state = getCommandBoardState();
+    expect(state.selectedCommodores.size).toBe(0);
+    expect(state.onlyOverdue).toBe(false);
+    expect(state.searchQuery).toBe("");
+    expect(state.searchOpen).toBe(false);
+    __resetCommandBoardStoreForTests();
   });
 });

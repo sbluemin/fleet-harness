@@ -477,12 +477,23 @@ export function setCommandBoardOnlyOverdue(onlyOverdue: boolean, targetServer?: 
 
 export function clearCommandBoardFilters(targetServer?: ServerStore | null): void {
   const bucket = resolveBucket(targetServer);
-  if (bucket.selectedCommodores.size === 0 && !bucket.onlyAttention && !bucket.onlyDue && !bucket.onlyOverdue) return;
+  if (
+    bucket.selectedCommodores.size === 0
+    && !bucket.onlyAttention
+    && !bucket.onlyDue
+    && !bucket.onlyOverdue
+    && bucket.searchQuery === ""
+    && !bucket.searchOpen
+  ) {
+    return;
+  }
   updateBucket(bucket, {
     selectedCommodores: EMPTY_SET,
     onlyAttention: false,
     onlyDue: false,
     onlyOverdue: false,
+    searchQuery: "",
+    searchOpen: false,
   });
 }
 

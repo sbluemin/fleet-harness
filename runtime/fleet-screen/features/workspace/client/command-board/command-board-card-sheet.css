@@ -82,9 +82,9 @@
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background: color-mix(in oklab, var(--dialog-scrim) 100%, var(--canvas-abyss) 52%);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
+  background: var(--dialog-scrim);
+  backdrop-filter: var(--dialog-scrim-backdrop);
+  -webkit-backdrop-filter: var(--dialog-scrim-backdrop);
   animation: cb-sheet-backdrop-in var(--duration-base) var(--ease-glide) both;
 }
 
@@ -102,9 +102,11 @@
   width: min(1040px, 100%);
   max-width: 100%;
   max-height: 100%;
-  border: 1px solid var(--hairline-strong);
+  border: 0;
   border-radius: var(--dialog-radius, var(--radius-lg));
-  background: var(--surface-panel);
+  background: color-mix(in oklch, var(--popover-face) 84%, transparent);
+  backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
   box-shadow: var(--dialog-surface-shadow, var(--dialog-shadow));
   display: flex;
   flex-direction: column;
@@ -113,6 +115,20 @@
   transform-origin: center top;
   will-change: transform, opacity;
   animation: cb-sheet-modal-in var(--duration-base) var(--ease-spring) both;
+}
+
+:root[data-theme="light"] .command-board-sheet-panel {
+  background: var(--popover-face);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .command-board-sheet-panel {
+    background: var(--popover-face);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 .command-board-sheet-backdrop.is-closing .command-board-sheet-panel {
@@ -208,8 +224,8 @@
   gap: var(--space-3);
   min-height: 48px;
   padding: 8px 14px 8px 22px;
-  border-bottom: 1px solid var(--hairline-column);
-  background: var(--surface-panel);
+  border-bottom: 1px solid var(--surface-rule-soft);
+  background: transparent;
   box-sizing: border-box;
 }
 
@@ -277,12 +293,16 @@
   min-height: 0;
   overflow-y: auto;
   padding: 18px 20px 24px;
-  border-left: 1px solid var(--hairline-column);
-  background: color-mix(in oklab, var(--canvas-side) 58%, var(--surface-panel));
+  border-left: 1px solid var(--surface-rule-soft);
+  background: color-mix(in oklab, var(--canvas-side) 56%, transparent);
   display: flex;
   flex-direction: column;
   gap: 18px;
   box-sizing: border-box;
+}
+
+:root[data-theme="light"] .command-board-sheet-activity {
+  background: var(--ink-abyss);
 }
 
 @media (max-width: 900px) {
@@ -423,22 +443,21 @@
   overflow-wrap: anywhere;
 }
 
-/* ── 사람 차례 요약 띠 ── */
+/* ── 사람 차례 요약 띠 (카드 위 보라색 --apex 채널과 통일) ── */
 .command-board-sheet-hold-banner {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: 10px 12px;
-  border: 1px solid color-mix(in oklab, var(--warn) 55%, var(--hairline));
-  border-left: 3px solid var(--warn);
-  border-radius: var(--radius-xs);
-  background: var(--warn-glow);
+  border: 0;
+  border-left: 2.5px solid var(--apex);
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: color-mix(in oklch, var(--apex-glow) 68%, transparent);
 }
 
 .command-board-sheet-hold-banner.is-review {
-  border-color: color-mix(in oklab, var(--apex) 55%, var(--hairline));
   border-left-color: var(--apex);
-  background: var(--apex-glow);
+  background: color-mix(in oklch, var(--apex-glow) 68%, transparent);
 }
 
 .command-board-sheet-hold-head {
